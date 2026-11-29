@@ -601,11 +601,18 @@ GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
     bearing: 0 is the top, 90 the right edge, 180 the bottom and 270 the left
     (45 the top right corner, and so on); the end color is on the opposite
     side. The blend is worked out at 8 bits a
-    channel and dithered, so it looks smooth even with 16 levels per channel.
+    channel and dithered, so it looks smooth even with 16 levels per channel
+    (DITHER 0 turns the dithering off).
     These only draw in the 4096 color modes (4-6); in modes 0-2 they do
     nothing.
       GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)  (red left, blue right)
       GRADCIRCLE(140, 40, 340, 240, &HFF0, &H00F, 315)   (yellow top left)
+DITHER(0 or 1)
+    Whether GRADRECTANGLE and GRADCIRCLE are dithered. 1 (the start): the blend
+    is dithered and looks smooth. 0: each pixel gets the nearest of the 16
+    levels per channel, so the gradient shows as plain bands. It stays as it is
+    set until it's changed (a cold start sets it back to 1). The parentheses
+    can be left out: DITHER 0.
 
 Colors: 0-15 in modes 0-2 (the standard 16 color palette); in modes 4-6 a 12
 bit $RGB value, 4 bits each of red, green and blue ($F00 is red, $0F0 green,

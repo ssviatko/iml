@@ -191,6 +191,7 @@ D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
 D_GDR		equ	1916		; .w end - start: red
 D_GDG		equ	1918		; .w green
 D_GDB		equ	1920		; .w blue
+D_NODITHER	equ	1922		; .b DITHER 0 (zero, the start: gradients are dithered)
 D_CRUNCH	equ	768		; 512 bytes: crunched program line
 D_DIRBUF	equ	1280		; a direct command as a line: length, $ffff, text, then a zero word
 D_CSTBOT	equ	2048		; control stack
@@ -401,6 +402,7 @@ TX_PACK		equ	13		; a statement
 TX_UNPACK	equ	14		; a statement
 TX_GRADRECT	equ	15		; a statement
 TX_GRADCIRCLE	equ	16		; a statement
+TX_DITHER	equ	17		; a statement
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -528,6 +530,7 @@ setup:
 	move.l d0,D_MEMTOP(a6)
 	clr.b D_TRACE(a6)
 	move.w #$fff,D_GRCOLOR(a6)	; white in every mode
+	clr.b D_NODITHER(a6)		; gradients dithered
 	lea D_VZERO(a6),a0
 	clr.l (a0)+
 	clr.l (a0)+
@@ -1670,7 +1673,7 @@ putkwx:
 kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
-	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0
+	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0
 	dc.b 0
 	even
 
@@ -1966,8 +1969,13 @@ newstmt:
 	bra after_stmt
 .gc:
 	cmp.b #TX_GRADCIRCLE,d0
-	bne .tg
+	bne .di
 	bsr st_gradcircle
+	bra after_stmt
+.di:
+	cmp.b #TX_DITHER,d0
+	bne .tg
+	bsr st_dither
 	bra after_stmt
 .tg:
 	cmp.b #TX_TIMEGET,d0
@@ -7158,6 +7166,20 @@ bf_int:
 
 ; ---------------------------------------------------------------- gradients
 
+; DITHER(0 or 1): gradients dithered (1, the start) or in plain bands (0)
+st_dither:
+	moveq #1,d0
+	moveq #1,d1
+	bsr gargs
+	move.l D_GARG(a6),d0
+	cmp.l #2,d0
+	bcc .fc
+	tst.l d0
+	seq D_NODITHER(a6)		; 0: no dither
+	rts
+.fc:
+	ERROR E_FC
+
 ; GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
 ; GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
 ; Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end color
@@ -7516,8 +7538,11 @@ gradpix:
 	move.w d2,d6
 	and.w #3,d6
 	add.w d6,d4
-	moveq #0,d6
+	moveq #8,d6			; no dither: round to the nearest level
+	tst.b D_NODITHER(a6)
+	bne .nd
 	move.b .bayer(pc,d4.w),d6
+.nd:
 	; each channel: start + (end - start) * f / 256, then 8 bits -> 4
 	moveq #0,d0			; the pixel
 	lea D_GC1(a6),a0
@@ -9929,7 +9954,7 @@ helptab:
 	dc.b "4/5/6: the same sizes in 4096 colors ($RGB).",10
 	dc.b "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
-	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE.",10
+	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER.",10
 	dc.b 0
 	dc.b "GRCLS",0,0
 	dc.b "GRCLS",10
@@ -9960,6 +9985,12 @@ helptab:
 	dc.b "color is, seen from the middle: 0 the top, 90 the right, 180 the bottom, 270",10
 	dc.b "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
 	dc.b "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
+	dc.b "The blend is dithered to look smooth (DITHER 0 turns that off).",10
+	dc.b 0
+	dc.b "DITHER",0,0
+	dc.b "DITHER(0 or 1)",10
+	dc.b "1 (the start): GRADRECTANGLE and GRADCIRCLE are dithered, so the blend looks",10
+	dc.b "smooth. 0: plain bands of the 16 levels per channel.",10
 	dc.b 0
 	dc.b "DEF",0,"FN",0,0
 	dc.b "DEF FNname(params) = expr            a one line function",10
