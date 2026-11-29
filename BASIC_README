@@ -591,13 +591,30 @@ FILLRECTANGLE(x1, y1, x2, y2 [, c])
 CIRCLE(x1, y1, x2, y2 [, c])
 FILLCIRCLE(x1, y1, x2, y2 [, c])
     The circle that fits in that rectangle (an ellipse if it isn't square),
-    outlined or filled. It can be at most 512 pixels wide and high.
+    outlined or filled. It can be any size.
+GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
+GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
+    Like FILLRECTANGLE and FILLCIRCLE, but the color blends evenly from the
+    start color to the end color (both $RGB, 0-$FFF; anything else is an
+    Illegal function call). The angle, 0 to 360 degrees, says where the start
+    color is, seen from the middle of the shape, measured like a compass
+    bearing: 0 is the top, 90 the right edge, 180 the bottom and 270 the left
+    (45 the top right corner, and so on); the end color is on the opposite
+    side. The blend is worked out at 8 bits a
+    channel and dithered, so it looks smooth even with 16 levels per channel.
+    These only draw in the 4096 color modes (4-6); in modes 0-2 they do
+    nothing.
+      GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)  (red left, blue right)
+      GRADCIRCLE(140, 40, 340, 240, &HFF0, &H00F, 315)   (yellow top left)
 
 Colors: 0-15 in modes 0-2 (the standard 16 color palette); in modes 4-6 a 12
 bit $RGB value, 4 bits each of red, green and blue ($F00 is red, $0F0 green,
-$00F blue, $FFF white). Coordinates start at 0,0 in the top left corner;
-anything off the screen is simply not drawn. The parentheses around the
-arguments can be left out (PLOT 10,20).
+$00F blue, $FFF white). Coordinates start at 0,0 in the top left corner and
+can be any 32 bit integer: a shape that's partly off the screen has just its
+visible part drawn, and one that's wholly off it draws nothing (PLOT 600,600 is
+fine). Drawing never touches memory outside the current mode's part of the
+video buffer. The
+parentheses around the arguments can be left out (PLOT 10,20).
 
 Text doesn't show in a graphics mode. When a program ends normally the picture
 stays on the screen (type TEXT(9) to get the text back); an error or Ctrl-Z

@@ -175,6 +175,22 @@ D_TMPBASE	equ	1880		; temporary strings start here (0 = at VARBOT)
 D_GCFLOOR	equ	1884		; garbage collection leaves the heap below this alone (0 = none)
 D_CALLFR	equ	1888		; the innermost multi-line FN/PROC call's frame (0 = none)
 D_PGROW		equ	1892		; .w HELP's pager: rows since the last pause
+D_GRAD		equ	1894		; .b drawing a gradient: pset works out each pixel's color
+D_GDX		equ	1896		; gradient: the change along x (fixed point, 4096 = 1)
+D_GDY		equ	1898		; .w and along y
+D_GMIN		equ	1924		; the value at the start color (64 bits)
+D_GRANGE	equ	1932		; from there to the end color (64 bits)
+D_ECX		equ	1940		; big ellipses: the middle x (a float, 10 bytes),
+D_ECY		equ	1952		; the middle y,
+D_EA		equ	1964		; half the width,
+D_EB		equ	1976		; half the height,
+D_ET		equ	1988		; and a scratch value
+D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
+D_GRNG16	equ	1910		; .w the range shifted
+D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
+D_GDR		equ	1916		; .w end - start: red
+D_GDG		equ	1918		; .w green
+D_GDB		equ	1920		; .w blue
 D_CRUNCH	equ	768		; 512 bytes: crunched program line
 D_DIRBUF	equ	1280		; a direct command as a line: length, $ffff, text, then a zero word
 D_CSTBOT	equ	2048		; control stack
@@ -383,6 +399,8 @@ TX_LASTFN	equ	11
 TX_HELP		equ	12		; a statement
 TX_PACK		equ	13		; a statement
 TX_UNPACK	equ	14		; a statement
+TX_GRADRECT	equ	15		; a statement
+TX_GRADCIRCLE	equ	16		; a statement
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -588,6 +606,7 @@ main:
 
 ; back at the top level: no FN/PROC is running
 toplevel:
+	clr.b D_GRAD(a6)
 	move.l #STACKTOP,D_STMTSP(a6)
 	clr.l D_TMPBASE(a6)
 	clr.l D_GCFLOOR(a6)
@@ -1651,7 +1670,7 @@ putkwx:
 kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
-	dc.b "HELP",0,"PACK",0,"UNPACK",0
+	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0
 	dc.b 0
 	even
 
@@ -1937,8 +1956,18 @@ newstmt:
 	bra after_stmt
 .up:
 	cmp.b #TX_UNPACK,d0
-	bne .tg
+	bne .gr
 	bsr st_unpack
+	bra after_stmt
+.gr:
+	cmp.b #TX_GRADRECT,d0
+	bne .gc
+	bsr st_gradrect
+	bra after_stmt
+.gc:
+	cmp.b #TX_GRADCIRCLE,d0
+	bne .tg
+	bsr st_gradcircle
 	bra after_stmt
 .tg:
 	cmp.b #TX_TIMEGET,d0
@@ -4764,9 +4793,12 @@ gcoords:
 
 ; plot (D2, D3) in color D7 (off the screen: nothing). keeps everything but D0/D1/A0
 pset:
-	cmp.w D_GW(a6),d2
+	moveq #0,d0			; whole coordinates: anything off the screen (however
+	move.w D_GW(a6),d0		; far) is left out, never wrapped around onto it
+	cmp.l d0,d2
 	bcc .r
-	cmp.w D_GH(a6),d3
+	move.w D_GH(a6),d0
+	cmp.l d0,d3
 	bcc .r
 	move.w d3,d0
 	mulu D_GROW(a6),d0
@@ -4777,7 +4809,14 @@ pset:
 	tst.b D_GDEEP(a6)
 	beq .n
 	add.l d1,d1
+	tst.b D_GRAD(a6)
+	bne .g
 	move.w d7,(a0,d1.l)
+	rts
+.g:
+	add.l d1,a0
+	bsr gradpix			; -> D0, the pixel (bytes swapped)
+	move.w d0,(a0)
 	rts
 .n:
 	lsr.w #1,d1
@@ -4801,7 +4840,9 @@ pset:
 
 ; a horizontal line from D2 to D4 on row D3 (D2 <= D4). keeps D2-D7
 hline:
-	cmp.w D_GH(a6),d3
+	moveq #0,d0
+	move.w D_GH(a6),d0
+	cmp.l d0,d3			; (unsigned: a row above the screen is huge)
 	bcc .r
 	movem.l d2/d4,-(sp)
 	tst.l d2
@@ -4827,6 +4868,87 @@ hline:
 
 ; a line from (D2, D3) to (D4, D5) in color D7 (Bresenham)
 dline:
+	; wholly to one side of the screen: nothing to draw
+	moveq #0,d0
+	move.w D_GW(a6),d0
+	tst.l d2
+	bpl .l1
+	tst.l d4
+	bmi .r
+.l1:
+	cmp.l d0,d2
+	blt .l2
+	cmp.l d0,d4
+	bge .r
+.l2:
+	move.w D_GH(a6),d0
+	tst.l d3
+	bpl .l3
+	tst.l d5
+	bmi .r
+.l3:
+	cmp.l d0,d3
+	blt .l4
+	cmp.l d0,d5
+	bge .r
+.l4:
+	; short enough to step along (every end within +-16384)?
+	move.l #16384,d0
+	move.l #-16384,d1
+	cmp.l d0,d2
+	bge .split
+	cmp.l d1,d2
+	blt .split
+	cmp.l d0,d3
+	bge .split
+	cmp.l d1,d3
+	blt .split
+	cmp.l d0,d4
+	bge .split
+	cmp.l d1,d4
+	blt .split
+	cmp.l d0,d5
+	bge .split
+	cmp.l d1,d5
+	blt .split
+	bra dline_raw
+.split:
+	; in two at the middle (worked out without overflowing)
+	movem.l d2-d5,-(sp)
+	move.l d2,d0
+	asr.l #1,d0
+	move.l d4,d1
+	asr.l #1,d1
+	add.l d1,d0
+	move.l d2,d1
+	and.l d4,d1
+	and.l #1,d1
+	add.l d1,d0			; the middle x
+	move.l d3,d1
+	asr.l #1,d1
+	move.l d5,d6
+	asr.l #1,d6
+	add.l d6,d1
+	move.l d3,d6
+	and.l d5,d6
+	and.l #1,d6
+	add.l d6,d1			; the middle y
+	movem.l d0-d1,-(sp)		; mx, my, x0, y0, x1, y1
+	move.l 8(sp),d2
+	move.l 12(sp),d3
+	move.l (sp),d4
+	move.l 4(sp),d5
+	bsr dline
+	movem.l (sp)+,d2-d3
+	move.l 8(sp),d4
+	move.l 12(sp),d5
+	bsr dline
+	lea 16(sp),sp
+.r:
+	rts
+
+; a line from (D2, D3) to (D4, D5), every end within +-16384 (Bresenham)
+dline_raw:
 	move.l d4,d0
 	sub.l d2,d0
 	moveq #1,d1
@@ -4893,7 +5015,6 @@ gfour:
 	moveq #4,d0
 	moveq #5,d1
 	bsr gargs
-	bsr gcoords
 	bsr gsetup
 	moveq #4,d0
 	bsr gcolor
@@ -4930,6 +5051,7 @@ st_rect:
 ; FILLRECTANGLE(x1, y1, x2, y2 [, color])
 st_fillrect:
 	bsr gfour
+fillrect_core:
 	bsr gorder
 	tst.l d3			; only the rows on the screen
 	bpl .a
@@ -4975,6 +5097,7 @@ ellipse:
 	move.l d6,-(sp)
 	bsr gfour
 	move.l (sp)+,d6
+ellipse_core:
 	bsr gorder
 	link a4,#-44
 	move.l d6,E_FILL(a4)
@@ -4983,9 +5106,9 @@ ellipse:
 	move.l d5,d1
 	sub.l d3,d1			; b
 	cmp.l #512,d0
-	bhi .fc
+	bhi .big
 	cmp.l #512,d1
-	bhi .fc
+	bhi .big
 	move.l d0,E_A(a4)
 	move.l d1,E_B(a4)
 	moveq #1,d6
@@ -5092,6 +5215,9 @@ ellipse:
 .done:
 	unlk a4
 	rts
+.big:
+	unlk a4				; more than 512 across: row by row instead
+	bra bigellipse
 .fc:
 	unlk a4
 	ERROR E_FC
@@ -6805,6 +6931,619 @@ st_unpack:
 	ERROR E_PV
 .om:
 	ERROR E_OM
+
+; an ellipse in the rectangle D2-D5 (in order) more than 512 pixels across: worked out a
+; row (and, for the outline, a column) at a time on the screen, with floats. D6 = fill
+bigellipse:
+	cmp.l d2,d4
+	beq .vl				; no width: a line
+	cmp.l d3,d5
+	beq .hl				; no height
+	movem.l d2-d7,-(sp)
+	; the middle and the half sizes
+	move.l d2,d1
+	bsr bf_ldi
+	move.l d4,d1
+	bsr bf_argi
+	move.b #X,FP_ADD
+	bsr bf_half
+	lea D_ECX(a6),a3
+	bsr bf_st
+	move.l 8(sp),d1
+	bsr bf_ldi
+	move.l (sp),d1
+	bsr bf_argi
+	move.b #X,FP_SUB
+	bsr bf_half
+	lea D_EA(a6),a3
+	bsr bf_st
+	move.l 4(sp),d1
+	bsr bf_ldi
+	move.l 12(sp),d1
+	bsr bf_argi
+	move.b #X,FP_ADD
+	bsr bf_half
+	lea D_ECY(a6),a3
+	bsr bf_st
+	move.l 12(sp),d1
+	bsr bf_ldi
+	move.l 4(sp),d1
+	bsr bf_argi
+	move.b #X,FP_SUB
+	bsr bf_half
+	lea D_EB(a6),a3
+	bsr bf_st
+	; the rows on the screen: x = middle +- a * sqrt(1 - ((y - middle) / b)^2)
+	move.l 4(sp),d3
+	bpl .r0
+	moveq #0,d3
+.r0:
+.rl:
+	moveq #0,d0
+	move.w D_GH(a6),d0
+	cmp.l d0,d3
+	bge .rd
+	cmp.l 12(sp),d3
+	bgt .rd
+	move.l d3,d1
+	lea D_ECY(a6),a1
+	lea D_EB(a6),a2
+	lea D_ECX(a6),a3
+	lea D_EA(a6),a4
+	bsr bf_span			; -> D2, D4 (or N set: no span)
+	bmi .rn
+	move.l 20(sp),d7		; the color
+	tst.l 16(sp)			; fill?
+	bne .rf
+	bsr pset
+	exg d2,d4
+	bsr pset
+	bra .rn
+.rf:
+	bsr hline
+.rn:
+	addq.l #1,d3
+	bra .rl
+.rd:
+	tst.l 16(sp)
+	bne .done
+	; the outline needs the columns too (where it's steep, rows leave gaps)
+	move.l (sp),d2
+	bpl .c0
+	moveq #0,d2
+.c0:
+.cl:
+	moveq #0,d0
+	move.w D_GW(a6),d0
+	cmp.l d0,d2
+	bge .done
+	cmp.l 8(sp),d2
+	bgt .done
+	move.l d2,d1
+	move.l d2,-(sp)
+	lea D_ECX(a6),a1
+	lea D_EA(a6),a2
+	lea D_ECY(a6),a3
+	lea D_EB(a6),a4
+	bsr bf_span			; -> D2, D4: the top and bottom
+	bmi .cn
+	move.l d2,d3
+	move.l (sp),d2
+	move.l 24(sp),d7
+	bsr pset
+	move.l d4,d3
+	bsr pset
+.cn:
+	move.l (sp)+,d2
+	addq.l #1,d2
+	bra .cl
+.done:
+	movem.l (sp)+,d2-d7
+	rts
+.vl:
+	move.l d2,d4
+	bra dline
+.hl:
+	bra hline
+
+; for row (or column) D1 of an ellipse with middle (A1) and half size (A2) that way,
+; and middle (A3) and half size (A4) the other way: the two ends of the span across it
+; -> D2, D4 (clamped to -1..32767). N set if it doesn't reach that row. keeps D3, D5-D7
+bf_span:
+	movem.l a1-a4,-(sp)		; middle, half; other middle, other half
+	bsr bf_ldi			; ((D1 - middle) / half) ^ 2
+	move.l (sp),a0
+	bsr bf_arg
+	move.b #X,FP_SUB
+	move.l 4(sp),a0
+	bsr bf_arg
+	move.b #X,FP_DIV
+	lea FPACC,a0
+	bsr bf_arg
+	move.b #X,FP_MUL
+	lea D_ET(a6),a3
+	bsr bf_st
+	move.b #X+1,FP_INIT		; 1 - that
+	lea D_ET(a6),a0
+	bsr bf_arg
+	move.b #X,FP_SUB
+	move.b #X,FP_CLASS
+	btst #1,FPCOND
+	bne .none			; negative: the ellipse doesn't reach this far
+	move.b #X+1,FP_FUNC		; sqrt * the other half: how far either side
+	move.l 12(sp),a0
+	bsr bf_arg
+	move.b #X,FP_MUL
+	lea D_ET(a6),a3
+	bsr bf_st
+	move.l 8(sp),a0			; other middle - that
+	lea FPACC,a3
+	bsr fcopy
+	lea D_ET(a6),a0
+	bsr bf_arg
+	move.b #X,FP_SUB
+	bsr bf_int
+	move.l d1,d2
+	move.l 8(sp),a0			; other middle + that
+	lea FPACC,a3
+	bsr fcopy
+	lea D_ET(a6),a0
+	bsr bf_arg
+	move.b #X,FP_ADD
+	bsr bf_int
+	move.l d1,d4
+	movem.l (sp)+,a1-a4
+	moveq #0,d0
+	rts
+.none:
+	movem.l (sp)+,a1-a4
+	moveq #-1,d0
+	rts
+
+; D1 (32 bits, signed) -> FACC / FARG
+bf_ldi:
+	move.l d1,-(sp)
+	move.l d1,d0
+	smi d0
+	ext.w d0
+	ext.l d0
+	move.l (sp)+,d1
+	bsr wrfpint
+	move.b #X,FP_ILOAD
+	rts
+bf_argi:
+	move.l d1,d0
+	smi d0
+	ext.w d0
+	ext.l d0
+	bsr wrfpint
+	move.b #XA,FP_ILOAD
+	rts
+; FARG = the float at A0
+bf_arg:
+	move.l a3,-(sp)
+	lea FPARG,a3
+	bsr fcopy
+	move.l (sp)+,a3
+	rts
+; the float at A3 = FACC
+bf_st:
+	move.l a0,-(sp)
+	lea FPACC,a0
+	bsr fcopy
+	move.l (sp)+,a0
+	rts
+; FACC = FACC / 2
+bf_half:
+	move.b #XA+2,FP_INIT
+	move.b #X,FP_DIV
+	rts
+; FACC rounded -> D1, clamped to -1..32767 (off the screen either way)
+bf_int:
+	move.b #X+7,FP_FUNC
+	move.b #X,FP_ISAVEC
+	bsr rdfpint
+	tst.l d0
+	bmi .neg
+	bne .big
+	cmp.l #32767,d1
+	bhi .big
+	rts
+.neg:
+	moveq #-1,d1
+	rts
+.big:
+	move.l #32767,d1
+	rts
+
+; ---------------------------------------------------------------- gradients
+
+; GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
+; GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
+; Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end color
+; (12 bit $RGB, as in the 4096 color modes; the blend is worked out at 8 bits a channel
+; and dithered, so it comes out smooth). The angle (0-360 degrees, clockwise like a
+; compass) says where the start color is, seen from the middle: 0 = the top, 90 = the
+; right edge, 180 = the bottom, 270 = the left; the end color is on the opposite side.
+; Only in the 4096 color modes (4-6): in modes 0-2 nothing is drawn
+st_gradrect:
+	moveq #0,d6
+	bra grad
+st_gradcircle:
+	moveq #1,d6
+grad:
+	move.w d6,-(sp)
+	moveq #0,d0
+	move.w d0,-(sp)			; parentheses?
+	bsr peek
+	cmp.b #'(',d0
+	bne .a
+	addq.l #1,a5
+	move.w #1,(sp)
+.a:
+	moveq #0,d5			; argument
+.al:
+	move.w d5,-(sp)
+	bsr evalint
+	move.w (sp)+,d5
+	move.l d1,d2			; it has to fit in 32 bits
+	smi d2
+	ext.w d2
+	ext.l d2
+	cmp.l d2,d0
+	bne .fc
+	cmp.w #4,d5
+	bcs .st				; a coordinate (checked by gcoords)
+	cmp.l #$1000,d1			; a color: 12 bits, $RGB
+	bcc .fc
+.st:
+	move.w d5,d0
+	lsl.w #2,d0
+	lea D_GARG(a6),a0
+	move.l d1,(a0,d0.w)
+	move.w d5,-(sp)
+	EXPECT ','
+	move.w (sp)+,d5
+	addq.w #1,d5
+	cmp.w #6,d5
+	bcs .al
+	; the angle: 0-360
+	bsr evalnum
+	lea D_VA(a6),a0
+	bsr toflt
+	lea D_VA+4(a6),a0
+	lea FPACC,a3
+	bsr fcopy
+	move.b #X,FP_CLASS
+	btst #1,FPCOND
+	bne .fc				; negative
+	moveq #0,d0
+	move.l #360,d1
+	bsr wrfpint
+	move.b #XA,FP_ILOAD
+	move.b #X,FP_CMP
+	btst #2,FPCOND
+	bne .fc				; over 360
+	tst.w (sp)+
+	beq .np
+	EXPECT ')'
+.np:
+	bsr gsetup			; (not a graphics mode: Illegal function call)
+	move.w (sp)+,d6
+	tst.b D_GDEEP(a6)
+	beq .r				; modes 0-2: nothing to do
+	; the direction: the start color at bearing a (0 = up, clockwise) means values grow
+	; toward the opposite side, along (-sin a, cos a) on the screen (y goes down). In
+	; fixed point, 4096 = 1
+	lea D_VA+4(a6),a0
+	lea FPACC,a3
+	bsr fcopy
+	move.b #XA+16,FP_INIT		; FARG = pi
+	move.b #X,FP_MUL
+	moveq #0,d0
+	move.l #180,d1
+	bsr wrfpint
+	move.b #XA,FP_ILOAD
+	move.b #X,FP_DIV		; radians
+	lea FPACC,a0
+	lea D_VC+4(a6),a3
+	bsr fcopy
+	move.b #X,FP_SIN
+	bsr .fix
+	neg.w d1
+	move.w d1,D_GDX(a6)
+	lea D_VC+4(a6),a0
+	lea FPACC,a3
+	bsr fcopy
+	move.b #X,FP_COS
+	bsr .fix
+	move.w d1,D_GDY(a6)
+	; the colors: $RGB, each channel 0-15 made 0-255 (so the blend can be dithered)
+	move.l D_GARG+16(a6),d4		; start
+	move.l D_GARG+20(a6),d5		; end
+	lea D_GC1(a6),a0
+	lea D_GDR(a6),a2
+	moveq #8,d3			; red, then green, then blue
+.cl:
+	move.l d4,d0
+	lsr.l d3,d0
+	and.w #15,d0
+	mulu #17,d0
+	move.b d0,(a0)+
+	move.l d5,d1
+	lsr.l d3,d1
+	and.w #15,d1
+	mulu #17,d1
+	sub.w d0,d1
+	move.w d1,(a2)+
+	subq.w #4,d3
+	bpl .cl
+	; the corners, in order
+	movem.l D_GARG(a6),d2-d5
+	bsr gorder
+	movem.l d2-d5,-(sp)		; x0 y0 x1 y1
+	; x and y parts of the value at the corners, 64 bits each: x0*dx x1*dx y0*dy y1*dy
+	lea -32(sp),sp
+	move.w D_GDX(a6),d3
+	ext.l d3
+	move.l 32(sp),d1
+	bsr .m64
+	movem.l d0-d1,(sp)
+	move.l 40(sp),d1
+	bsr .m64
+	movem.l d0-d1,8(sp)
+	move.w D_GDY(a6),d3
+	ext.l d3
+	move.l 36(sp),d1
+	bsr .m64
+	movem.l d0-d1,16(sp)
+	move.l 44(sp),d1
+	bsr .m64
+	movem.l d0-d1,24(sp)
+	tst.w d6
+	bne .ell
+	; a rectangle: the smallest and largest of the corners' sums
+	movem.l (sp),d0-d3
+	bsr .min64
+	movem.l d0-d1,D_GMIN(a6)
+	movem.l (sp),d0-d3
+	bsr .max64
+	movem.l d0-d1,D_GRANGE(a6)	; (the max, for now)
+	movem.l 16(sp),d0-d3
+	bsr .min64
+	movem.l D_GMIN(a6),d2-d3
+	add.l d3,d1
+	addx.l d2,d0
+	movem.l d0-d1,D_GMIN(a6)
+	movem.l 16(sp),d0-d3
+	bsr .max64
+	movem.l D_GRANGE(a6),d2-d3
+	add.l d3,d1
+	addx.l d2,d0			; the max
+	bra .range
+.ell:
+	; an ellipse: the middle +- sqrt(A^2 + B^2), A and B half the x and y spans
+	movem.l 8(sp),d0-d1
+	movem.l (sp),d2-d3
+	sub.l d3,d1
+	subx.l d2,d0
+	asr.l #1,d0
+	roxr.l #1,d1			; A
+	bsr .sq
+	lea FPACC,a0
+	lea D_VC+4(a6),a3
+	bsr fcopy
+	movem.l 24(sp),d0-d1
+	movem.l 16(sp),d2-d3
+	sub.l d3,d1
+	subx.l d2,d0
+	asr.l #1,d0
+	roxr.l #1,d1			; B
+	bsr .sq
+	lea D_VC+4(a6),a0
+	lea FPARG,a3
+	bsr fcopy
+	move.b #X,FP_ADD
+	move.b #X+1,FP_FUNC		; sqrt
+	move.b #X+7,FP_FUNC		; rounded
+	move.b #X,FP_ISAVEC
+	bsr rdfpint
+	movem.l d0-d1,D_GRANGE(a6)	; e, for now
+	movem.l (sp),d0-d1		; the middle: the sum of all four, halved
+	movem.l 8(sp),d2-d3
+	add.l d3,d1
+	addx.l d2,d0
+	movem.l 16(sp),d2-d3
+	add.l d3,d1
+	addx.l d2,d0
+	movem.l 24(sp),d2-d3
+	add.l d3,d1
+	addx.l d2,d0
+	asr.l #1,d0
+	roxr.l #1,d1
+	movem.l D_GRANGE(a6),d2-d3
+	movem.l d0-d1,-(sp)
+	sub.l d3,d1			; middle - e
+	subx.l d2,d0
+	movem.l d0-d1,D_GMIN(a6)
+	movem.l (sp)+,d0-d1
+	add.l d3,d1			; middle + e
+	addx.l d2,d0
+.range:
+	; D0:D1 = the max: the range is max - min
+	movem.l D_GMIN(a6),d2-d3
+	sub.l d3,d1
+	subx.l d2,d0
+	movem.l d0-d1,D_GRANGE(a6)
+	moveq #0,d2			; the shift that brings it under 65536
+.sh:
+	tst.l d0
+	bne .s1
+	cmp.l #$10000,d1
+	bcs .sd
+.s1:
+	lsr.l #1,d0
+	roxr.l #1,d1
+	addq.w #1,d2
+	bra .sh
+.sd:
+	lea 32(sp),sp
+	move.w d2,D_GSHIFT(a6)
+	move.w d1,D_GRNG16(a6)
+	movem.l (sp)+,d2-d5
+	st D_GRAD(a6)
+	tst.w d6
+	bne .c
+	bsr fillrect_core
+	bra .done
+.c:
+	moveq #1,d6
+	bsr ellipse_core
+.done:
+	clr.b D_GRAD(a6)
+.r:
+	rts
+.fc:
+	ERROR E_FC
+; FACC * 4096, rounded -> D1
+.fix:
+	moveq #0,d0
+	move.l #4096,d1
+	bsr wrfpint
+	move.b #XA,FP_ILOAD
+	move.b #X,FP_MUL
+	move.b #X+7,FP_FUNC
+	move.b #X,FP_ISAVEC
+	bra rdfpint
+; D1 (32 bits, signed) * D3 (32 bits, signed) -> D0:D1 (64 bits)
+.m64:
+	movem.l d2-d3,-(sp)
+	move.l d1,d0
+	smi d0
+	ext.w d0
+	ext.l d0
+	move.l d3,d2
+	smi d2
+	ext.w d2
+	ext.l d2
+	bsr mul64
+	movem.l (sp)+,d2-d3
+	rts
+; the smaller / larger of D0:D1 and D2:D3 (signed) -> D0:D1
+.min64:
+	bsr cmp64
+	cmp.b #4,d4
+	bne .mr
+	move.l d2,d0
+	move.l d3,d1
+.mr:
+	rts
+.max64:
+	bsr cmp64
+	cmp.b #2,d4
+	bne .mr
+	move.l d2,d0
+	move.l d3,d1
+	rts
+; D0:D1 (a 64 bit integer) squared, as a float in FACC
+.sq:
+	bsr wrfpint
+	move.b #X,FP_ILOAD
+	lea FPACC,a0
+	lea FPARG,a3
+	bsr fcopy
+	move.b #X,FP_MUL
+	rts
+
+; the gradient's color at (D2, D3) -> D0 (a 4096 color pixel, bytes swapped). keeps
+; everything else
+gradpix:
+	movem.l d1-d6/a0-a1,-(sp)
+	move.w d2,d1
+	muls D_GDX(a6),d1
+	move.w d3,d0
+	muls D_GDY(a6),d0
+	add.l d0,d1			; the value here (64 bits)
+	smi d0
+	ext.w d0
+	ext.l d0
+	movem.l D_GMIN(a6),d4-d5	; how far along from the start
+	sub.l d5,d1
+	subx.l d4,d0
+	bpl .p
+	moveq #0,d0
+	moveq #0,d1
+.p:
+	movem.l D_GRANGE(a6),d4-d5	; no further than the end
+	cmp.l d4,d0
+	bhi .end
+	bcs .q
+	cmp.l d5,d1
+	bls .q
+.end:
+	move.l d4,d0
+	move.l d5,d1
+.q:
+	moveq #0,d5			; the fraction, 0-256
+	move.w D_GRNG16(a6),d4
+	beq .f
+	move.w D_GSHIFT(a6),d6		; shift right: then it's under 65536
+	cmp.w #32,d6
+	bcs .s32
+	sub.w #32,d6
+	lsr.l d6,d0
+	move.l d0,d1
+	bra .sd
+.s32:
+	lsr.l d6,d1
+	neg.w d6
+	add.w #32,d6
+	lsl.l d6,d0			; (by 32 when the shift is 0: nothing left)
+	or.l d0,d1
+.sd:
+	and.l #$ffff,d1
+	lsl.l #8,d1
+	divu d4,d1
+	move.w d1,d5
+	cmp.w #256,d5
+	bls .f
+	move.w #256,d5
+.f:
+	; the dither for this pixel
+	move.w d3,d4
+	and.w #3,d4
+	lsl.w #2,d4
+	move.w d2,d6
+	and.w #3,d6
+	add.w d6,d4
+	moveq #0,d6
+	move.b .bayer(pc,d4.w),d6
+	; each channel: start + (end - start) * f / 256, then 8 bits -> 4
+	moveq #0,d0			; the pixel
+	lea D_GC1(a6),a0
+	lea D_GDR(a6),a1
+	moveq #2,d4
+.ch:
+	move.w (a1)+,d1
+	muls d5,d1
+	asr.l #8,d1
+	moveq #0,d2
+	move.b (a0)+,d2
+	add.w d1,d2
+	add.w d6,d2			; dither
+	lsr.w #4,d2
+	cmp.w #15,d2
+	bls .cc
+	moveq #15,d2
+.cc:
+	lsl.w #4,d0
+	or.w d2,d0
+	dbra d4,.ch
+	ror.w #8,d0			; video memory is low byte first
+	movem.l (sp)+,d1-d6/a0-a1
+	rts
+.bayer:
+	dc.b 0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5
 
 ; ---------------------------------------------------------------- numbers
 
@@ -9190,7 +9929,7 @@ helptab:
 	dc.b "4/5/6: the same sizes in 4096 colors ($RGB).",10
 	dc.b "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
-	dc.b "FILLCIRCLE.",10
+	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE.",10
 	dc.b 0
 	dc.b "GRCLS",0,0
 	dc.b "GRCLS",10
@@ -9202,7 +9941,8 @@ helptab:
 	dc.b 0
 	dc.b "PLOT",0,0
 	dc.b "PLOT(x, y [, color])",10
-	dc.b "Set one pixel. (0,0) is the top left.",10
+	dc.b "Set one pixel. (0,0) is the top left. Off the screen: nothing is drawn (this",10
+	dc.b "goes for all the drawing commands: just the visible part of a shape is drawn).",10
 	dc.b 0
 	dc.b "RECTANGLE",0,"FILLRECTANGLE",0,0
 	dc.b "RECTANGLE(x1, y1, x2, y2 [, color])  /  FILLRECTANGLE(...)",10
@@ -9210,7 +9950,16 @@ helptab:
 	dc.b 0
 	dc.b "CIRCLE",0,"FILLCIRCLE",0,0
 	dc.b "CIRCLE(x1, y1, x2, y2 [, color])  /  FILLCIRCLE(...)",10
-	dc.b "The circle (or ellipse) that fits in that rectangle, up to 512 pixels across.",10
+	dc.b "The circle (or ellipse) that fits in that rectangle, any size.",10
+	dc.b 0
+	dc.b "GRADRECTANGLE",0,"GRADCIRCLE",0,0
+	dc.b "GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)",10
+	dc.b "GRADCIRCLE(x1, y1, x2, y2, start, end, angle)",10
+	dc.b "Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end",10
+	dc.b "color ($RGB, 0-$FFF). The angle (0-360, a compass bearing) is where the start",10
+	dc.b "color is, seen from the middle: 0 the top, 90 the right, 180 the bottom, 270",10
+	dc.b "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
+	dc.b "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
 	dc.b 0
 	dc.b "DEF",0,"FN",0,0
 	dc.b "DEF FNname(params) = expr            a one line function",10
