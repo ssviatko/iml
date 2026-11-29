@@ -477,6 +477,8 @@ Strings:
   STR$(n)            a number as a string, like PRINT shows it: STR$(12) = "
                      12"
   STRING$(n, c)      n copies of a character (c is a code or a string)
+  TEXTWIDTH(s$)      how many pixels wide DRAWTEXT draws s$ (the letters and
+                     the 1 pixel gaps between them; 0 for "")
   UCASE$(s$)         upper case
   VAL(s$)            the number at the start of s$, 0 if there isn't one:
                      VAL("3.5kg") = 3.5
@@ -607,6 +609,20 @@ GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
     nothing.
       GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)  (red left, blue right)
       GRADCIRCLE(140, 40, 340, 240, &HFF0, &H00F, 315)   (yellow top left)
+DRAWTEXT(x, y, text$ [, color])
+    Draw text in BASIC's own font: x, y is the top left corner of the first
+    letter, and it's drawn in GRCOLOR, or the color given. Only the letters'
+    pixels are drawn, so whatever is behind them shows through, and anything
+    off the screen is left out. The font is proportional (most letters are 6
+    pixels wide, i 2, m and w 8) with letters 1 pixel apart, and 9 pixels tall:
+    capitals take the top 7 rows and descenders (g j p q y) the bottom 2, so
+    lines of text 10 pixels apart work well. It has the characters from 32 to
+    126; anything else is drawn as a small box.
+      DRAWTEXT(10, 10, "Hello, world", &HFF0)
+      FOR I = 0 TO 4: DRAWTEXT(10, 30 + I * 10, "Line " + STR$(I)): NEXT
+    TEXTWIDTH(text$) gives the width in pixels DRAWTEXT draws a string at, so
+    it can be centred or lined up on the right:
+      T$ = "Game over": DRAWTEXT((480 - TEXTWIDTH(T$)) \ 2, 130, T$)
 DITHER(0 or 1)
     Whether GRADRECTANGLE and GRADCIRCLE are dithered. 1 (the start): the blend
     is dithered and looks smooth. 0: each pixel gets the nearest of the 16

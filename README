@@ -112,7 +112,9 @@ boundary after the monitor ($1C2A00 at the moment); the Makefile works the addre
 out from the size of mrom.bin, and m68k checks that basic.bin was built for it. In
 the monitor, B starts BASIC (cold start) and W goes back to it keeping the program
 (warm start); MONITOR in BASIC returns to the monitor. See BASIC_README for the
-language.
+language. BASIC's ROM image ends with the font DRAWTEXT uses (label "font" in
+basic.lst, on a $100 boundary): for each character from 32 to 126, then a box
+for any other, a width byte and 9 row bytes (bit 7 is the leftmost pixel).
 
 68000 memory map:
 

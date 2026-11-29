@@ -403,6 +403,8 @@ TX_UNPACK	equ	14		; a statement
 TX_GRADRECT	equ	15		; a statement
 TX_GRADCIRCLE	equ	16		; a statement
 TX_DITHER	equ	17		; a statement
+TX_DRAWTEXT	equ	18		; a statement
+TX_TEXTWIDTH	equ	19		; a function
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1673,7 +1675,7 @@ putkwx:
 kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
-	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0
+	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0
 	dc.b 0
 	even
 
@@ -1974,8 +1976,13 @@ newstmt:
 	bra after_stmt
 .di:
 	cmp.b #TX_DITHER,d0
-	bne .tg
+	bne .dt
 	bsr st_dither
+	bra after_stmt
+.dt:
+	cmp.b #TX_DRAWTEXT,d0
+	bne .tg
+	bsr st_drawtext
 	bra after_stmt
 .tg:
 	cmp.b #TX_TIMEGET,d0
@@ -4444,6 +4451,8 @@ primary:
 	addq.l #1,a5
 	moveq #0,d0
 	move.b (a5)+,d0
+	cmp.b #TX_TEXTWIDTH,d0
+	beq fn_textwidth
 	cmp.b #TX_FIRSTFN,d0
 	bcs .sn
 	cmp.b #TX_LASTFN,d0
@@ -7163,6 +7172,143 @@ bf_int:
 .big:
 	move.l #32767,d1
 	rts
+
+; DRAWTEXT(x, y, text$ [, color]): text in BASIC's font (see "font" at the end), the top
+; left corner of the first letter at (x, y), in GRCOLOR or the color given. Only the
+; letters' pixels are drawn; anything off the screen is left out
+st_drawtext:
+	moveq #0,d0
+	move.w d0,-(sp)			; parentheses?
+	bsr peek
+	cmp.b #'(',d0
+	bne .a
+	addq.l #1,a5
+	move.w #1,(sp)
+.a:
+	bsr .coord
+	move.l d1,D_GARG(a6)
+	EXPECT ','
+	bsr .coord
+	move.l d1,D_GARG+4(a6)
+	EXPECT ','
+	bsr evalstr
+	move.l D_VA+4(a6),-(sp)		; the text
+	move.l D_VA+8(a6),-(sp)
+	move.w #2,D_GCNT(a6)
+	bsr peek
+	cmp.b #',',d0
+	bne .nc
+	addq.l #1,a5
+	bsr .coord
+	move.l d1,D_GARG+8(a6)
+	move.w #3,D_GCNT(a6)
+.nc:
+	tst.w 8(sp)
+	beq .np
+	EXPECT ')'
+.np:
+	bsr gsetup			; (not a graphics mode: Illegal function call)
+	moveq #2,d0
+	bsr gcolor			; -> D7
+	move.l (sp)+,d4			; characters
+	move.l (sp)+,a2
+	addq.l #2,sp
+	move.l D_GARG(a6),d5		; x
+	move.l D_GARG+4(a6),d6		; y
+.ch:
+	tst.l d4
+	beq .r
+	subq.l #1,d4
+	moveq #0,d0
+	move.b (a2)+,d0
+	sub.b #32,d0
+	bcs .box
+	cmp.b #95,d0
+	bcs .g
+.box:
+	moveq #95,d0			; not in the font: a box
+.g:
+	mulu #10,d0
+	lea font,a1
+	add.l d0,a1
+	moveq #0,d0
+	move.b (a1)+,d0			; its width
+	move.l d0,-(sp)
+	move.l d6,d3			; row by row
+	move.w #8,a4
+.row:
+	moveq #0,d0
+	move.b (a1)+,d0
+	beq .rn				; nothing on this row
+	move.l d0,a3
+	move.l d5,d2
+.col:
+	move.l d2,d0
+	sub.l d5,d0
+	cmp.l (sp),d0
+	bcc .rn
+	moveq #7,d1
+	sub.l d0,d1			; bit 7 is the left pixel
+	move.l a3,d0
+	btst d1,d0
+	beq .cn
+	bsr pset
+.cn:
+	addq.l #1,d2
+	bra .col
+.rn:
+	addq.l #1,d3
+	subq.w #1,a4
+	move.w a4,d0
+	bpl .row
+	move.l (sp)+,d0
+	add.l d0,d5			; on to the next letter, a pixel further
+	addq.l #1,d5
+	bra .ch
+.r:
+	rts
+; a whole number (32 bits) -> D1
+.coord:
+	bsr evalint
+	move.l d1,d2
+	smi d2
+	ext.w d2
+	ext.l d2
+	cmp.l d2,d0
+	bne fcerr
+	rts
+
+; TEXTWIDTH(text$): how many pixels wide DRAWTEXT draws it (the letters and the 1 pixel
+; gaps between them; 0 for "")
+fn_textwidth:
+	bsr pstrarg
+	move.l D_VA+4(a6),a2
+	move.l D_VA+8(a6),d4
+	moveq #0,d1			; the width
+	tst.l d4
+	beq .r
+.l:
+	moveq #0,d0
+	move.b (a2)+,d0
+	sub.b #32,d0
+	bcs .box
+	cmp.b #95,d0
+	bcs .g
+.box:
+	moveq #95,d0
+.g:
+	mulu #10,d0
+	lea font,a1
+	moveq #0,d2
+	move.b (a1,d0.l),d2
+	add.l d2,d1
+	addq.l #1,d1			; and the gap after it
+	subq.l #1,d4
+	bne .l
+	subq.l #1,d1			; (no gap after the last one)
+.r:
+	moveq #0,d0
+	bra setint
 
 ; ---------------------------------------------------------------- gradients
 
@@ -9954,7 +10100,7 @@ helptab:
 	dc.b "4/5/6: the same sizes in 4096 colors ($RGB).",10
 	dc.b "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
-	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER.",10
+	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER, DRAWTEXT.",10
 	dc.b 0
 	dc.b "GRCLS",0,0
 	dc.b "GRCLS",10
@@ -9986,6 +10132,20 @@ helptab:
 	dc.b "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
 	dc.b "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
 	dc.b "The blend is dithered to look smooth (DITHER 0 turns that off).",10
+	dc.b 0
+	dc.b "DRAWTEXT",0,0
+	dc.b "DRAWTEXT(x, y, text$ [, color])",10
+	dc.b "Draw text in BASIC's font, its top left corner at (x, y), in GRCOLOR or the",10
+	dc.b "color given. The font is 9 pixels tall (descenders included), proportional,",10
+	dc.b "characters 32-126 (others are a box). Lines of text 10 pixels apart.",10
+	dc.b "  DRAWTEXT(10, 10, ",34,"Hello, world",34,", &HFF0)",10
+	dc.b "TEXTWIDTH(text$) is its width in pixels, to centre it:",10
+	dc.b "  DRAWTEXT((480 - TEXTWIDTH(T$)) ",92," 2, 130, T$)",10
+	dc.b 0
+	dc.b "TEXTWIDTH",0,0
+	dc.b "TEXTWIDTH(text$)   how many pixels wide DRAWTEXT draws the text (the letters",10
+	dc.b "                   and the 1 pixel gaps between them; 0 for ",34,34,")",10
+	dc.b "  DRAWTEXT((480 - TEXTWIDTH(T$)) ",92," 2, 130, T$)     centred in mode 6",10
 	dc.b 0
 	dc.b "DITHER",0,0
 	dc.b "DITHER(0 or 1)",10
@@ -10182,3 +10342,106 @@ manual:
 
 	dc.b "END OF BASIC"
 	even
+
+; the font (made by a script): for each character from 32 to 126, then a box for
+; anything else: its width (1-8 pixels), then 9 rows (bit 7 is the left pixel).
+; rows 0-6 are above the baseline, 7-8 below it; letters are 1 pixel apart
+	cnop 0,256
+font:
+	dc.b 3,$00,$00,$00,$00,$00,$00,$00,$00,$00	; space
+	dc.b 2,$c0,$c0,$c0,$c0,$c0,$00,$c0,$00,$00	; !
+	dc.b 5,$d8,$d8,$00,$00,$00,$00,$00,$00,$00	; "
+	dc.b 6,$48,$fc,$48,$48,$fc,$48,$00,$00,$00	; #
+	dc.b 6,$20,$78,$d0,$78,$2c,$78,$20,$00,$00	; $
+	dc.b 6,$c4,$c8,$10,$20,$4c,$8c,$00,$00,$00	; %
+	dc.b 7,$70,$d8,$70,$76,$dc,$cc,$76,$00,$00	; &
+	dc.b 2,$c0,$c0,$00,$00,$00,$00,$00,$00,$00	; '
+	dc.b 3,$20,$60,$c0,$c0,$c0,$60,$20,$00,$00	; (
+	dc.b 3,$80,$c0,$60,$60,$60,$c0,$80,$00,$00	; )
+	dc.b 5,$00,$a8,$70,$f8,$70,$a8,$00,$00,$00	; *
+	dc.b 6,$00,$30,$30,$fc,$30,$30,$00,$00,$00	; +
+	dc.b 2,$00,$00,$00,$00,$00,$c0,$c0,$40,$80	; ,
+	dc.b 4,$00,$00,$00,$f0,$00,$00,$00,$00,$00	; -
+	dc.b 2,$00,$00,$00,$00,$00,$c0,$c0,$00,$00	; .
+	dc.b 5,$18,$10,$30,$20,$60,$40,$c0,$00,$00	; /
+	dc.b 6,$78,$cc,$dc,$ec,$cc,$cc,$78,$00,$00	; 0
+	dc.b 4,$30,$70,$f0,$30,$30,$30,$30,$00,$00	; 1
+	dc.b 6,$78,$cc,$0c,$38,$60,$c0,$fc,$00,$00	; 2
+	dc.b 6,$78,$cc,$0c,$38,$0c,$cc,$78,$00,$00	; 3
+	dc.b 6,$18,$38,$78,$d8,$fc,$18,$18,$00,$00	; 4
+	dc.b 6,$fc,$c0,$f8,$0c,$0c,$cc,$78,$00,$00	; 5
+	dc.b 6,$38,$60,$c0,$f8,$cc,$cc,$78,$00,$00	; 6
+	dc.b 6,$fc,$0c,$18,$30,$30,$60,$60,$00,$00	; 7
+	dc.b 6,$78,$cc,$cc,$78,$cc,$cc,$78,$00,$00	; 8
+	dc.b 6,$78,$cc,$cc,$7c,$0c,$18,$70,$00,$00	; 9
+	dc.b 2,$00,$00,$c0,$c0,$00,$c0,$c0,$00,$00	; :
+	dc.b 2,$00,$00,$c0,$c0,$00,$c0,$c0,$40,$80	; ;
+	dc.b 5,$18,$30,$60,$c0,$60,$30,$18,$00,$00	; <
+	dc.b 5,$00,$00,$f8,$00,$f8,$00,$00,$00,$00	; =
+	dc.b 5,$c0,$60,$30,$18,$30,$60,$c0,$00,$00	; >
+	dc.b 6,$78,$cc,$0c,$18,$30,$00,$30,$00,$00	; ?
+	dc.b 7,$7c,$c6,$de,$da,$de,$c0,$7c,$00,$00	; @
+	dc.b 6,$30,$78,$cc,$cc,$fc,$cc,$cc,$00,$00	; A
+	dc.b 6,$f8,$cc,$cc,$f8,$cc,$cc,$f8,$00,$00	; B
+	dc.b 6,$78,$cc,$c0,$c0,$c0,$cc,$78,$00,$00	; C
+	dc.b 6,$f0,$d8,$cc,$cc,$cc,$d8,$f0,$00,$00	; D
+	dc.b 5,$f8,$c0,$c0,$f0,$c0,$c0,$f8,$00,$00	; E
+	dc.b 5,$f8,$c0,$c0,$f0,$c0,$c0,$c0,$00,$00	; F
+	dc.b 6,$78,$cc,$c0,$dc,$cc,$cc,$7c,$00,$00	; G
+	dc.b 6,$cc,$cc,$cc,$fc,$cc,$cc,$cc,$00,$00	; H
+	dc.b 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; I
+	dc.b 5,$18,$18,$18,$18,$18,$d8,$70,$00,$00	; J
+	dc.b 6,$cc,$d8,$f0,$e0,$f0,$d8,$cc,$00,$00	; K
+	dc.b 5,$c0,$c0,$c0,$c0,$c0,$c0,$f8,$00,$00	; L
+	dc.b 7,$c6,$ee,$fe,$d6,$c6,$c6,$c6,$00,$00	; M
+	dc.b 7,$c6,$e6,$f6,$de,$ce,$c6,$c6,$00,$00	; N
+	dc.b 6,$78,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; O
+	dc.b 6,$f8,$cc,$cc,$f8,$c0,$c0,$c0,$00,$00	; P
+	dc.b 6,$78,$cc,$cc,$cc,$dc,$d8,$6c,$00,$00	; Q
+	dc.b 6,$f8,$cc,$cc,$f8,$f0,$d8,$cc,$00,$00	; R
+	dc.b 6,$78,$cc,$c0,$78,$0c,$cc,$78,$00,$00	; S
+	dc.b 6,$fc,$30,$30,$30,$30,$30,$30,$00,$00	; T
+	dc.b 6,$cc,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; U
+	dc.b 6,$cc,$cc,$cc,$cc,$cc,$78,$30,$00,$00	; V
+	dc.b 7,$c6,$c6,$c6,$d6,$fe,$ee,$c6,$00,$00	; W
+	dc.b 6,$cc,$cc,$78,$30,$78,$cc,$cc,$00,$00	; X
+	dc.b 6,$cc,$cc,$cc,$78,$30,$30,$30,$00,$00	; Y
+	dc.b 6,$fc,$0c,$18,$30,$60,$c0,$fc,$00,$00	; Z
+	dc.b 3,$e0,$c0,$c0,$c0,$c0,$c0,$e0,$00,$00	; [
+	dc.b 5,$c0,$40,$60,$20,$30,$10,$18,$00,$00	; \
+	dc.b 3,$e0,$60,$60,$60,$60,$60,$e0,$00,$00	; ]
+	dc.b 6,$30,$78,$cc,$00,$00,$00,$00,$00,$00	; ^
+	dc.b 6,$00,$00,$00,$00,$00,$00,$00,$00,$fc	; _
+	dc.b 3,$c0,$60,$00,$00,$00,$00,$00,$00,$00	; `
+	dc.b 6,$00,$00,$78,$0c,$7c,$cc,$7c,$00,$00	; a
+	dc.b 6,$c0,$c0,$f8,$cc,$cc,$cc,$f8,$00,$00	; b
+	dc.b 5,$00,$00,$78,$c0,$c0,$c0,$78,$00,$00	; c
+	dc.b 6,$0c,$0c,$7c,$cc,$cc,$cc,$7c,$00,$00	; d
+	dc.b 6,$00,$00,$78,$cc,$fc,$c0,$78,$00,$00	; e
+	dc.b 4,$30,$60,$f0,$60,$60,$60,$60,$00,$00	; f
+	dc.b 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$78	; g
+	dc.b 6,$c0,$c0,$f8,$cc,$cc,$cc,$cc,$00,$00	; h
+	dc.b 2,$c0,$00,$c0,$c0,$c0,$c0,$c0,$00,$00	; i
+	dc.b 4,$30,$00,$30,$30,$30,$30,$30,$30,$e0	; j
+	dc.b 6,$c0,$c0,$cc,$d8,$f0,$d8,$cc,$00,$00	; k
+	dc.b 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; l
+	dc.b 8,$00,$00,$fe,$db,$db,$db,$db,$00,$00	; m
+	dc.b 6,$00,$00,$f8,$cc,$cc,$cc,$cc,$00,$00	; n
+	dc.b 6,$00,$00,$78,$cc,$cc,$cc,$78,$00,$00	; o
+	dc.b 6,$00,$00,$f8,$cc,$cc,$cc,$f8,$c0,$c0	; p
+	dc.b 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$0c	; q
+	dc.b 5,$00,$00,$d8,$e0,$c0,$c0,$c0,$00,$00	; r
+	dc.b 6,$00,$00,$7c,$c0,$78,$0c,$f8,$00,$00	; s
+	dc.b 4,$60,$60,$f0,$60,$60,$60,$30,$00,$00	; t
+	dc.b 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$00,$00	; u
+	dc.b 6,$00,$00,$cc,$cc,$cc,$78,$30,$00,$00	; v
+	dc.b 8,$00,$00,$c3,$db,$db,$db,$66,$00,$00	; w
+	dc.b 6,$00,$00,$cc,$78,$30,$78,$cc,$00,$00	; x
+	dc.b 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$0c,$78	; y
+	dc.b 6,$00,$00,$fc,$18,$30,$60,$fc,$00,$00	; z
+	dc.b 4,$30,$60,$60,$c0,$60,$60,$30,$00,$00	; {
+	dc.b 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0	; |
+	dc.b 4,$c0,$60,$60,$30,$60,$60,$c0,$00,$00	; }
+	dc.b 6,$00,$00,$64,$98,$00,$00,$00,$00,$00	; ~
+	dc.b 5,$f8,$88,$88,$88,$88,$88,$f8,$00,$00	; box
+fontend:
