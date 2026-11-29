@@ -88,6 +88,7 @@ STKLIMIT	equ	$3000		; expressions nested deeper than this: FORMULA TOO COMPLEX
 DEF_LOMEM	equ	$10000
 DEF_HIMEM	equ	$16ffff
 RAMTOP		equ	$180000		; video memory starts here
+X1CEND		equ	$200000		; the end of memory (UNPACK can read the ROM too)
 MAGIC		equ	'IMLF'		; (changes when the layout of the block does)
 
 ; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
@@ -290,6 +291,8 @@ E_AN		equ	26		; array not dimensioned
 E_DF		equ	27		; DEF without END FN/END PROC
 E_EF		equ	28		; END FN without RETURN
 E_EP		equ	29		; END PROC without PROC
+E_NP		equ	30		; not a packed program (or a damaged one)
+E_PV		equ	31		; packed by a different version of BASIC
 
 ; ---------------------------------------------------------------- tokens
 
@@ -378,6 +381,14 @@ TX_TIMEGET	equ	1		; the statement
 TX_FIRSTFN	equ	2		; then functions, in the order of fntab2
 TX_LASTFN	equ	11
 TX_HELP		equ	12		; a statement
+TX_PACK		equ	13		; a statement
+TX_UNPACK	equ	14		; a statement
+
+; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
+; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
+; the lines and their checksum, then the lines as they are stored
+PACKVER		equ	1
+PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
 TK_LASTFN	equ	$f6
 
@@ -1640,7 +1651,7 @@ putkwx:
 kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
-	dc.b "HELP",0
+	dc.b "HELP",0,"PACK",0,"UNPACK",0
 	dc.b 0
 	even
 
@@ -1916,8 +1927,18 @@ newstmt:
 	bne .nx
 	move.b (a5)+,d0			; a two byte token: TIMEGET and HELP are statements
 	cmp.b #TX_HELP,d0
-	bne .tg
+	bne .pk
 	bsr st_help
+	bra after_stmt
+.pk:
+	cmp.b #TX_PACK,d0
+	bne .up
+	bsr st_pack
+	bra after_stmt
+.up:
+	cmp.b #TX_UNPACK,d0
+	bne .tg
+	bsr st_unpack
 	bra after_stmt
 .tg:
 	cmp.b #TX_TIMEGET,d0
@@ -2106,11 +2127,13 @@ errmsgs:
 	dc.b "SWITCH without ENDSWITCH",0,"Line too long",0,"Undefined function",0
 	dc.b "RESUME without",0,"Unprintable",0,"Illegal direct",0,"Undefined label",0,"Array not dimensioned",0
 	dc.b "DEF without END",0,"END FN without RETURN",0,"END PROC without PROC",0
+	dc.b "Not a packed program",0,"Packed by another BASIC version",0
 	even
 
 ; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
 gwnum:
 	dc.b 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
+	dc.b 39,40
 	even
 
 ; Ctrl-Z: stop, remembering where for CONT
@@ -5731,7 +5754,7 @@ st_error:
 	cmp.b (a0,d0.w),d1
 	beq .e
 	addq.w #1,d0
-	cmp.w #E_EP+1,d0
+	cmp.w #E_PV+1,d0
 	bcs .l
 	move.l d1,D_ERRNUM(a6)
 	moveq #E_UP,d0
@@ -6566,6 +6589,222 @@ rnline:
 	ERROR E_OM
 .ll2:
 	ERROR E_LL
+
+; ---------------------------------------------------------------- PACK, UNPACK
+
+; a big endian long at A0 (any address) -> D0, A0 after it
+getlong:
+	moveq #3,d1
+.l:
+	lsl.l #8,d0
+	move.b (a0)+,d0
+	dbra d1,.l
+	rts
+; D0 as a big endian long at A1 (any address), A1 after it. keeps D0
+putlong:
+	rol.l #8,d0
+	move.b d0,(a1)+
+	rol.l #8,d0
+	move.b d0,(a1)+
+	rol.l #8,d0
+	move.b d0,(a1)+
+	rol.l #8,d0
+	move.b d0,(a1)+
+	rts
+
+; the sum of D1 bytes at A0 -> D0
+cksum:
+	moveq #0,d0
+	moveq #0,d2
+	tst.l d1
+	beq .r
+.l:
+	move.b (a0)+,d2
+	add.l d2,d0
+	subq.l #1,d1
+	bne .l
+.r:
+	rts
+
+; print D1 as decimal, then " ($hex)"
+pdechex:
+	move.l d1,-(sp)
+	moveq #0,d0
+	bsr pint
+	PRINTS " ($"
+	move.l (sp)+,d1
+	moveq #0,d0
+	moveq #1,d2
+	bsr hextext
+	bsr puts
+	moveq #')',d0
+	bra putc
+
+; PACK address: the program, packed (see PACKVER) at address
+st_pack:
+	bsr evaladdr
+	move.l d1,a1			; where
+	lea D_SIZE(a6),a2		; the lines
+	move.l D_PRGEND(a6),d3
+	addq.l #2,d3
+	sub.l a2,d3			; their length, with the zero word
+	move.l d3,d4
+	add.l #PK_HDR,d4		; the whole thing
+	; it has to be in RAM, not in the stack's low memory, not in BASIC's own block
+	move.l a1,d0
+	cmp.l #DEF_LOMEM,d0
+	bcs .fc
+	add.l d4,d0
+	cmp.l #RAMTOP,d0
+	bhi .fc
+	move.l D_HIMEM(a6),d1
+	addq.l #1,d1			; the block is [LOMEM, HIMEM+1)
+	cmpa.l d1,a1
+	bcc .ok				; starts above it
+	cmp.l a6,d0
+	bhi .fc				; ends inside or above its start
+.ok:
+	move.l a1,-(sp)
+	lea pk_sig(pc),a0
+	moveq #7,d0
+.s:
+	move.b (a0)+,(a1)+
+	dbra d0,.s
+	move.l #PACKVER,d0
+	bsr putlong
+	move.l d3,d0
+	bsr putlong
+	move.l a2,a0
+	move.l d3,d1
+	bsr cksum
+	bsr putlong
+	move.l a2,a0			; the lines
+	move.l d3,d0
+	bsr copyb
+	move.l (sp)+,d5
+	PRINTS "Packed "
+	move.l d4,d1
+	bsr pdechex
+	PRINTS " bytes at $"
+	move.l d5,d1
+	moveq #0,d0
+	moveq #6,d2
+	bsr hextext
+	bsr puts
+	bra crlf
+.fc:
+	ERROR E_FC
+pk_sig:
+	dc.b "IMLBPROG"
+
+; UNPACK address: replace the program with the one packed at address (the variables
+; are cleared). Everything is checked before the program is touched
+st_unpack:
+	bsr evaladdr
+	move.l d1,a2			; the pack
+	move.l d1,d0
+	add.l #PK_HDR,d0
+	cmp.l #X1CEND,d0
+	bhi .np
+	move.l a2,a0
+	lea pk_sig(pc),a1
+	moveq #7,d1
+.s:
+	cmpm.b (a0)+,(a1)+
+	bne .np
+	dbra d1,.s
+	bsr getlong
+	cmp.l #PACKVER,d0
+	bne .pv
+	bsr getlong
+	move.l d0,d3			; the lines' length
+	bsr getlong
+	move.l d0,d4			; their checksum
+	; a sensible length that fits (with room to spare) in this block
+	cmp.l #LH+1+2,d3
+	bcs .np
+	btst #0,d3
+	bne .np
+	move.l a2,d0
+	add.l #PK_HDR,d0
+	add.l d3,d0
+	cmp.l #X1CEND,d0
+	bhi .np
+	lea D_SIZE+1024(a6),a0
+	add.l d3,a0
+	cmpa.l D_MEMTOP(a6),a0
+	bcc .om
+	lea PK_HDR(a2),a0
+	move.l d3,d1
+	bsr cksum
+	cmp.l d4,d0
+	bne .np
+	; the lines: each one's length is even and big enough, the numbers go up, the
+	; text ends with a zero, and the zero word comes right at the end
+	lea PK_HDR(a2),a0		; this line
+	lea -2(a0,d3.l),a3		; where the zero word has to be
+	moveq #0,d5			; lines
+	moveq #0,d6			; the next number has to be at least this
+.ln:
+	moveq #0,d0
+	move.b (a0),d0
+	lsl.w #8,d0
+	move.b 1(a0),d0			; the length (bytes: A0 can be odd)
+	beq .end
+	btst #0,d0
+	bne .np
+	cmp.w #LH+1,d0
+	bcs .np
+	lea (a0,d0.l),a1		; the next line
+	cmpa.l a3,a1
+	bhi .np
+	move.l a0,-(sp)
+	addq.l #LNUM,a0
+	move.l d0,-(sp)
+	bsr getlong
+	move.l d0,d1
+	move.l (sp)+,d0
+	move.l (sp)+,a0
+	cmp.l #DIRECT,d1
+	bcc .np
+	cmp.l d6,d1
+	bcs .np
+	move.l d1,d6
+	addq.l #1,d6
+	tst.b -1(a1)			; the text's zero (or the padding after it)
+	beq .zok
+	tst.b -2(a1)
+	bne .np
+.zok:
+	addq.l #1,d5
+	move.l a1,a0
+	bra .ln
+.end:
+	cmpa.l a3,a0
+	bne .np
+	; all good: in it goes
+	lea PK_HDR(a2),a0
+	lea D_SIZE(a6),a1
+	move.l d3,d0
+	move.l d5,-(sp)
+	bsr movebytes
+	lea D_SIZE-2(a6),a0
+	add.l d3,a0
+	move.l a0,D_PRGEND(a6)
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	PRINTS "Unpacked "
+	moveq #0,d0
+	move.l (sp)+,d1
+	bsr pint
+	PRINTS <" lines",13>
+	jmp ready
+.np:
+	ERROR E_NP
+.pv:
+	ERROR E_PV
+.om:
+	ERROR E_OM
 
 ; ---------------------------------------------------------------- numbers
 
@@ -9134,6 +9373,16 @@ helptab:
 	dc.b "  TIMESECOND   TIMEMS (0-999)   TIMEEPOCH (seconds since 1970, UTC)",10
 	dc.b "For timing use TIMEEPOCH * 1000 + TIMEMS (TIMEMS alone starts again each",10
 	dc.b "second).",10
+	dc.b 0
+	dc.b "PACK",0,"UNPACK",0,0
+	dc.b "PACK address     write the program, packed, at address (any free RAM from",10
+	dc.b "                 $10000 to $17FFFF outside BASIC's block; $170000 is free)",10
+	dc.b "                 and say how many bytes it took",10
+	dc.b "UNPACK address   replace the program with one packed there (checked first;",10
+	dc.b "                 the variables are cleared)",10
+	dc.b "Save a pack with bsave and load it back with bload:",10
+	dc.b "  PACK &H170000   ...   bsave -a 170000h -l <bytes> prog.pak",10
+	dc.b "  bload -a 170000h prog.pak   ...   UNPACK &H170000",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10

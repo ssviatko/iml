@@ -87,10 +87,12 @@ default $010000-$16FFFF, 1.4 MB):
 Because it is all in that block, the block can be saved and loaded back with
 the bsave and bload utilities (with a server running):
 
-  bsave --address 10000h --length 160000h myprog.img     (the whole default
-      block)
-  bload --address 10000h myprog.img                      (then W in the
-      monitor)
+  bsave --address 10000h --length 160000h myprog.img   (the whole block)
+  bload --address 10000h myprog.img                    (then W in the monitor)
+
+That saves everything, variables included, but it's 1.4MB with the default
+block. To keep just the program, PACK it first and save only the pack (see
+PACK and UNPACK); it can then be loaded into any BASIC block.
 
 LOMEM address   Switch to the BASIC block at that address. If there isn't one
                 there, a new empty one is made, with the current HIMEM (or
@@ -341,6 +343,14 @@ ON ERROR GOTO line
       10 ON ERROR GOTO 1000
       20 INPUT "A number"; N: PRINT 100 / N: END
       1000 PRINT "Error"; ERR; "in line"; ERL: RESUME 20
+PACK address
+    Write the program, packed, at address, and show how many bytes that took
+    (in decimal and hex). The pack holds just the program lines, so it can be
+    UNPACKed into any BASIC block later, or saved with bsave. The address can
+    be any RAM from $10000 to $17FFFF that isn't inside BASIC's own block
+    (LOMEM to HIMEM); with the default block, $170000-$17FFFF (64K) is free.
+      PACK &H170000                 Packed 1234 ($4D2) bytes at $170000
+      bsave -a 170000h -l 1234 myprog.pak         (from a shell)
 POKE addr, value
     Store a byte (0-255) at a 24 bit address.
 PRINT [items]
@@ -399,6 +409,13 @@ ENDSWITCH
     expression (number or string), up to the next CASE, DEFAULT or ENDSWITCH.
     Nothing falls through from one case to the next. If no CASE matches,
     DEFAULT's statements run (if there is a DEFAULT). SWITCHes can be nested.
+UNPACK address
+    Replace the program with the one packed at address (the variables are
+    cleared, as with NEW). The pack is checked first (its signature, the BASIC
+    version that made it, a checksum and every line), so a damaged or wrong
+    one leaves the program as it was ("?Not a packed program error").
+      bload -a 170000h myprog.pak                 (from a shell)
+      UNPACK &H170000               Unpacked 42 lines
 TRON, TROFF
     Trace on and off: while it's on, each line number is printed in [brackets]
     as it runs.
@@ -621,6 +638,11 @@ Errors
                                       DEF
    37  ?END FN without RETURN         a function's body reached END FN
    38  ?END PROC without PROC         END PROC outside a procedure
+   39  ?Not a packed program          UNPACK found no packed program
+                                      there (or a damaged one)
+   40  ?Packed by another BASIC version
+                                      UNPACK of a pack from a BASIC whose
+                                      keywords are numbered differently
    10  ?Redimensioned array           DIM of an array that already exists
    15  ?String too long               a string over 65535 characters
    17  ?Can't continue                CONT when there's nothing to continue
