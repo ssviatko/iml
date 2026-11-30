@@ -95,8 +95,10 @@ bits within the bank set with B, except where noted; ? lists the commands:
             listed as it goes in, "addr:" moves on to addr, an empty line ends.
             Branch targets are addresses; immediates are 8 or 16 bits as W says.
   G <addr>  JSL to addr (6 digits for another bank) in native mode, 8 bit A,
-            16 bit X/Y, direct page 0, the data bank set to the program's bank;
-            when it returns with RTL the monitor shows A, X, Y and P.
+            16 bit X/Y, direct page 0, the data bank set to the program's bank,
+            and a stack at $00/01FF (so it can switch to emulation mode, which
+            keeps S in page 1). When it returns with RTL, in any mode, the
+            monitor goes back to native mode and shows A, X, Y and P.
   W [A|X 0|1]  show or set the A and X/Y widths that L and ! use (0 = 8 bit,
             1 = 16 bit). Both start at 8 bit; L and ! also follow REP and SEP.
   B, C, M, F?, Q  bank, colors, video mode (8/9), floating point help, halt

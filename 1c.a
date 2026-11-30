@@ -45,6 +45,7 @@ l_prcdpla = $1c0000 + prcdpla
 l_prcoldpla = $1c0000 + prcoldpla
 l_ucline = $1c0000 + ucline
 
+gosave_s = $06			;G: the monitor's stack pointer
 gosave_a = $08			;G: the registers when the program returned
 gosave_x = $0a
 gosave_y = $0c
@@ -2269,13 +2270,17 @@ gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
 	lda mondump_h
 	sta asmval+2
 .g2
+	tsx					;the program gets a stack in page 1, so it can switch
+	stx gosave_s			;to emulation mode (which puts S there) and still return
+	ldx #$01ff
+	txs
 	lda asmval+2			;the program starts with its own bank as the data bank,
 	pha					;native mode, 8 bit A, 16 bit X/Y, direct page 0
 	plb
 	jsl $1c0000 + .tramp
-	php					;back from the program (by RTL)
+	php					;back from the program (by RTL), in whatever mode it left
 	clc
-	xce
+	xce					;native again
 	rep #$30
 	!al
 	!rl
@@ -2290,6 +2295,9 @@ gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
 	!as
 	pla
 	sta gosave_p
+	ldx gosave_s			;the monitor's stack back
+	txs
+	cld
 	phk
 	plb
 	lda #'A'
