@@ -6,6 +6,7 @@
 #include <signal.h>
 
 #include "memio_driver.h"
+#include "speedreport.h"
 #include "m68k_engine.h"
 
 void ctrlc(int)
@@ -98,6 +99,7 @@ int main(int argc, char **argv)
 	gettimeofday(&start_time, NULL);
 	engine_m68k_init();
 	
+	speed_report_name("m68k");
 	while (1) {
 		if (io_driver_wait_backchannel(&msg) == 0) {
 			if (msg.address == IO_CMD_CLIENTDEAD) {
@@ -120,6 +122,7 @@ int main(int argc, char **argv)
 			for (int i = 0; i < 1000 && !engine_m68k_halted(); ++i)
 				engine_m68k_step();
 			io_throttle(engine_m68k_cycle_count()); // IO_SPEED
+			speed_report_track(engine_m68k_cycle_count());
 		} else {
 			// nighty night
 			ts.tv_sec = 0;
@@ -132,7 +135,7 @@ int main(int argc, char **argv)
 	long elapsed_secs = end_time.tv_sec - start_time.tv_sec - ((end_time.tv_usec - start_time.tv_usec < 0) ? 1 : 0); // subtract 1 if there was a usec rollover
 	long elapsed_usecs = end_time.tv_usec - start_time.tv_usec + ((end_time.tv_usec - start_time.tv_usec < 0) ? 1000000 : 0); // bump usecs by 1 million usec for rollover
 	printf("Elapsed time: %ld seconds %ld usecs.\n", elapsed_secs, elapsed_usecs);
-	printf("estimated emulation speed: %fMhz\n", ((double)engine_m68k_cycle_count() / ((double)elapsed_secs + (double)(elapsed_usecs / 1000000.0))) / 1000000.0);
+	speed_report(engine_m68k_cycle_count(), ((double)engine_m68k_cycle_count() / ((double)elapsed_secs + (double)(elapsed_usecs / 1000000.0))) / 1000000.0);
 	
 	ctrlc(0); // just use the ctrlc handler to shut everything down
 	return 0;

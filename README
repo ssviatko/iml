@@ -174,7 +174,13 @@ IO_SPEED = 0x1bfcbe - (read/write) - CPU speed limit: 0 (the default) = as fast 
     sets it back to 0 when it starts (and so does a console when it connects). For
     example, 8 runs the 68000 at about the speed of an 8 MHz 68000, and 1 the Z80 at
     1 MHz. When the host can't keep up with the speed asked for, the CPU simply runs
-    as fast as it can.
+    as fast as it can. The server prints a line each time it changes ("65816:
+    IO_SPEED is now 5 MHz"). When it exits, its "estimated emulation speed" is the
+    speed since IO_SPEED was last set, and "average over the whole run" counts the
+    time at every speed (so after a change the two differ). From the 65816 monitor, set it
+    with "B 1B" and then "E FCBE 05" (the monitor's addresses are 16 bits within
+    the current bank); from the 68000 monitor, "E 1BFCBE 05"; from BASIC,
+    POKE &H1BFCBE, 5.
 
 Clock (write IO_CLOCK_UPDATE, then read the others: they all describe the same moment,
 in local time; numbers are little endian):

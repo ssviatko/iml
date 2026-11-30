@@ -151,7 +151,8 @@ void mem_driver_startup()
 // servers call this after running instructions, with the CPU's cycle count so far. It
 // only looks at the clock about once per millisecond of emulated time, and sleeps when
 // the CPU is ahead. A new speed (or a reset that restarts the count) starts the timing
-// again; so does falling more than 0.1 seconds behind (no rushing to catch up)
+// again; so does falling more than 0.1 seconds behind (no rushing to catch up). The
+// messages and the speed report are in speedreport.c
 void io_throttle(long a_cycles)
 {
 	static uint8_t s_speed = 0;

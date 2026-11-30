@@ -6,11 +6,11 @@ LD = gcc
 LDFLAGS = -flto -lm
 CONS_LDFLAGS = -flto -lX11 -lm
 
-65816_OBJS = 65816.o 65816_engine.o memio_driver.o
+65816_OBJS = 65816.o 65816_engine.o memio_driver.o speedreport.o
 65816_TARGET = 65816
-Z80_OBJS = z80.o z80_engine.o memio_driver.o
+Z80_OBJS = z80.o z80_engine.o memio_driver.o speedreport.o
 Z80_TARGET = z80
-M68K_OBJS = m68k.o m68k_engine.o memio_driver.o
+M68K_OBJS = m68k.o m68k_engine.o memio_driver.o speedreport.o
 M68K_TARGET = m68k
 # vasm (Motorola syntax, 68000 backend): vasmm68k_mot when built from source, vasm.vasmm68k-mot
 # from the snap package. /snap/bin is only on PATH after logging in again, so fall back to it.

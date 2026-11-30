@@ -6,6 +6,7 @@
 #include <signal.h>
 
 #include "memio_driver.h"
+#include "speedreport.h"
 #include "z80_engine.h"
 
 void ctrlc(int)
@@ -75,6 +76,7 @@ int main(int argc, char **argv)
 	gettimeofday(&start_time, NULL);
 	engine_z80_init();
 	
+	speed_report_name("z80");
 	while (1) {
 		if (io_driver_wait_backchannel(&msg) == 0) {
 			if (msg.address == IO_CMD_CLIENTDEAD) {
@@ -90,6 +92,7 @@ int main(int argc, char **argv)
 		if (!engine_z80_halted()) {
 			engine_z80_step();
 			io_throttle(engine_z80_cycle_count()); // IO_SPEED
+			speed_report_track(engine_z80_cycle_count());
 		} else {
 			// nighty night
 			ts.tv_sec = 0;
@@ -102,7 +105,7 @@ int main(int argc, char **argv)
 	long elapsed_secs = end_time.tv_sec - start_time.tv_sec - ((end_time.tv_usec - start_time.tv_usec < 0) ? 1 : 0); // subtract 1 if there was a usec rollover
 	long elapsed_usecs = end_time.tv_usec - start_time.tv_usec + ((end_time.tv_usec - start_time.tv_usec < 0) ? 1000000 : 0); // bump usecs by 1 million usec for rollover
 	printf("Elapsed time: %ld seconds %ld usecs.\n", elapsed_secs, elapsed_usecs);
-	printf("estimated emulation speed: %fMhz\n", ((double)engine_z80_cycle_count() / ((double)elapsed_secs + (double)(elapsed_usecs / 1000000.0))) / 1000000.0);
+	speed_report(engine_z80_cycle_count(), ((double)engine_z80_cycle_count() / ((double)elapsed_secs + (double)(elapsed_usecs / 1000000.0))) / 1000000.0);
 	
 	ctrlc(0); // just use the ctrlc handler to shut everything down
 	return 0;
