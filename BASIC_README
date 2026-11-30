@@ -302,6 +302,16 @@ IF condition THEN          (nothing after THEN)
 ENDIF
     A block IF over several lines: the part after the first true condition runs
     (or ELSE's, if none is true). Blocks can be nested.
+INGEST address
+    Merge the text at address (up to a zero byte) into the program, a line at
+    a time, as if it were typed: a numbered line goes in (replacing a line
+    with the same number), and a number on its own deletes that line. Blank
+    lines are skipped, lines can end with a line feed, a carriage return or
+    both, tabs count as spaces, and lines can be longer than typing allows.
+    A line without a number stops it ("Line 2 of the text has no line
+    number: ..."); the lines before it are already in. The variables are
+    cleared afterwards, and a running program stops. The text has to be
+    outside BASIC's own block (see MLIST for a way to edit a program as text).
 INPUT ["prompt";] var [, var ...]
 INPUT ["prompt",] var [, var ...]
     Read values typed at the keyboard, separated by commas. With ; after the
@@ -318,6 +328,18 @@ LIST [from-to]
     List the program, or part of it (like DELETE). A long listing stops after
     each screenful with "-- press space for more --": space goes on, any other
     key stops. Ctrl-Z stops it too.
+MLIST address
+    Write the program listing, exactly as LIST shows it, at address: one line
+    per program line, each ending with a line feed (10), then a zero byte. It
+    shows how many bytes that took, the zero included, in decimal and hex.
+    The address rules are the same as PACK's. With bsave and bload a program
+    can be edited as text outside the machine:
+      MLIST &H170000           Listed 1234 ($4D2) bytes at $170000
+      bsave -a 170000h -l 1233 prog.bas     (leave out the zero: plain text)
+      ... edit prog.bas, then add the zero back at the end:
+      printf '\0' >> prog.bas
+      bload -a 170000h prog.bas
+      NEW: INGEST &H170000     (or no NEW, to merge it into the program)
 MID$(var$, start [, n]) = string
     Replace characters in a string variable, from position start (1 = the
     first), n of them at most (or as many as the new string has). The

@@ -185,6 +185,10 @@ D_ECY		equ	1952		; the middle y,
 D_EA		equ	1964		; half the width,
 D_EB		equ	1976		; half the height,
 D_ET		equ	1988		; and a scratch value
+D_OUTPTR	equ	2000		; when not 0, putc writes here instead (MLIST)
+D_INGP		equ	2004		; INGEST: where it is in the text,
+D_INGN		equ	2008		; lines taken in,
+D_INGL		equ	2012		; and the text line it's on
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
 D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
@@ -405,6 +409,8 @@ TX_GRADCIRCLE	equ	16		; a statement
 TX_DITHER	equ	17		; a statement
 TX_DRAWTEXT	equ	18		; a statement
 TX_TEXTWIDTH	equ	19		; a function
+TX_MLIST	equ	20		; a statement
+TX_INGEST	equ	21		; a statement
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -612,6 +618,7 @@ main:
 ; back at the top level: no FN/PROC is running
 toplevel:
 	clr.b D_GRAD(a6)
+	clr.l D_OUTPTR(a6)		; output back on the screen
 	move.l #STACKTOP,D_STMTSP(a6)
 	clr.l D_TMPBASE(a6)
 	clr.l D_GCFLOOR(a6)
@@ -1144,8 +1151,22 @@ restore_at:
 
 ; print D0.B. keeps all registers
 putc:
+	tst.l D_OUTPTR(a6)
+	bne .mem
 	move.b d0,IO_CON_CHAROUT
 	move.b d0,IO_CON_REGISTER
+	rts
+.mem:
+	move.l a0,-(sp)
+	move.l D_OUTPTR(a6),a0
+	move.b d0,(a0)
+	cmp.b #13,d0
+	bne .n
+	move.b #10,(a0)			; lines end with a line feed in memory
+.n:
+	addq.l #1,a0
+	move.l a0,D_OUTPTR(a6)
+	move.l (sp)+,a0
 	rts
 
 crlf:
@@ -1675,7 +1696,7 @@ putkwx:
 kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
-	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0
+	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
 	dc.b 0
 	even
 
@@ -1981,8 +2002,18 @@ newstmt:
 	bra after_stmt
 .dt:
 	cmp.b #TX_DRAWTEXT,d0
-	bne .tg
+	bne .ml
 	bsr st_drawtext
+	bra after_stmt
+.ml:
+	cmp.b #TX_MLIST,d0
+	bne .ig
+	bsr st_mlist
+	bra after_stmt
+.ig:
+	cmp.b #TX_INGEST,d0
+	bne .tg
+	bsr st_ingest
 	bra after_stmt
 .tg:
 	cmp.b #TX_TIMEGET,d0
@@ -6733,6 +6764,211 @@ rnline:
 .ll2:
 	ERROR E_LL
 
+; ---------------------------------------------------------------- MLIST, INGEST
+
+; is [A1, A1+D4) somewhere a pack or listing can go: RAM from $10000 up to the video
+; memory, and not in BASIC's own block? Illegal function call if not. keeps everything
+memrange:
+	movem.l d0-d1,-(sp)
+	move.l a1,d0
+	cmp.l #DEF_LOMEM,d0
+	bcs .fc
+	add.l d4,d0
+	cmp.l #RAMTOP,d0
+	bhi .fc
+	move.l D_HIMEM(a6),d1
+	addq.l #1,d1			; the block is [LOMEM, HIMEM+1)
+	cmpa.l d1,a1
+	bcc .ok				; starts above it
+	cmp.l a6,d0
+	bhi .fc				; ends inside or above its start
+.ok:
+	movem.l (sp)+,d0-d1
+	rts
+.fc:
+	ERROR E_FC
+
+; MLIST address: the program listing (as LIST shows it, each line ending with a line
+; feed) at address, then a zero byte. Says how long that is, the zero included
+st_mlist:
+	bsr evaladdr
+	move.l d1,a1
+	moveq #1,d4			; the length: the zero, and every line with its line feed
+	lea D_SIZE(a6),a0
+.n:
+	tst.w (a0)
+	beq .ne
+	bsr linelen
+	add.l d0,d4
+	addq.l #1,d4
+	adda.w (a0),a0
+	bra .n
+.ne:
+	bsr memrange
+	move.l a1,-(sp)
+	move.l a1,D_OUTPTR(a6)		; putc writes there now
+	lea D_SIZE(a6),a0
+.l:
+	tst.w (a0)
+	beq .e
+	bsr listline
+	adda.w (a0),a0
+	bra .l
+.e:
+	move.l D_OUTPTR(a6),a0
+	clr.b (a0)
+	clr.l D_OUTPTR(a6)		; back on the screen
+	PRINTS "Listed "
+	move.l d4,d1
+	bsr pdechex
+	PRINTS " bytes at $"
+	move.l (sp)+,d1
+	moveq #0,d0
+	moveq #6,d2
+	bsr hextext
+	bsr puts
+	bra crlf
+
+; INGEST address: the text at address, up to a zero byte, is merged into the program a
+; line at a time, as if it had been typed: a numbered line goes in (replacing one with
+; that number), a number on its own deletes that line. Blank lines are skipped; lines
+; end with a line feed, a carriage return, or both. The variables are cleared afterwards
+st_ingest:
+	bsr evaladdr
+	move.l d1,a2
+	move.l a2,a0			; find the end
+.z:
+	cmpa.l #X1CEND,a0
+	bcc .fc				; no zero before the end of memory
+	tst.b (a0)+
+	bne .z
+	move.l a0,d4
+	sub.l a2,d4			; its length (with the zero)
+	move.l a2,a1
+	cmpa.l #DEF_LOMEM,a1		; it mustn't be where the program goes (or in low memory)
+	bcs .fc
+	move.l D_HIMEM(a6),d1
+	addq.l #1,d1
+	cmpa.l d1,a1
+	bcc .ok
+	move.l a1,d0
+	add.l d4,d0
+	cmp.l a6,d0
+	bhi .fc
+.ok:
+	move.l a2,D_INGP(a6)
+	clr.l D_INGN(a6)
+	clr.l D_INGL(a6)
+.line:
+	addq.l #1,D_INGL(a6)
+	move.l D_INGP(a6),a2
+.sp:
+	move.b (a2),d0			; leading spaces and tabs
+	cmp.b #' ',d0
+	beq .sk
+	cmp.b #9,d0
+	bne .se
+.sk:
+	addq.l #1,a2
+	bra .sp
+.se:
+	tst.b d0
+	beq .done
+	cmp.b #13,d0
+	beq .eol			; a blank line
+	cmp.b #10,d0
+	beq .eol
+	; the line, up to its end, into a temporary copy (tabs made spaces)
+	move.l a2,a0
+	moveq #0,d0
+.ll:
+	move.b (a0)+,d1
+	beq .le
+	cmp.b #13,d1
+	beq .le
+	cmp.b #10,d1
+	beq .le
+	addq.l #1,d0
+	bra .ll
+.le:
+	move.l d0,d3
+	addq.l #1,d0
+	cmp.l #65535,d0
+	bhi .ls
+	bsr talloc			; -> A0
+	move.l a0,a5
+	move.l a2,a1
+	move.l d3,d0
+	bra .ce
+.cl:
+	move.b (a1)+,d1
+	cmp.b #9,d1
+	bne .cs
+	moveq #' ',d1
+.cs:
+	move.b d1,(a0)+
+.ce:
+	dbra d0,.cl
+	clr.b (a0)
+	move.l a1,D_INGP(a6)		; (at the end of this line)
+	move.b (a5),d0
+	bsr isdigit
+	bcs .nonum
+	; the same as a line typed in
+	bsr linenum
+	move.l d0,d7
+	bsr skipsp
+	lea D_CRUNCH(a6),a1
+	bsr crunch
+	lea D_CRUNCH(a6),a0
+	move.l a1,d6
+	sub.l a0,d6
+	cmp.l #1,d6
+	bne .ins
+	moveq #0,d6			; just a number: delete that line
+.ins:
+	bsr edit_line
+	bsr clear_all
+	addq.l #1,D_INGN(a6)
+	move.l D_INGP(a6),a2
+.eol:
+	move.b (a2),d0			; past the line end: CR, LF or CR LF
+	beq .done
+	addq.l #1,a2
+	cmp.b #13,d0
+	bne .nx
+	cmp.b #10,(a2)
+	bne .nx
+	addq.l #1,a2
+.nx:
+	move.l a2,D_INGP(a6)
+	bra .line
+.done:
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	PRINTS "Ingested "
+	moveq #0,d0
+	move.l D_INGN(a6),d1
+	bsr pint
+	PRINTS <" lines",13>
+	jmp ready			; (the program has changed: anything running stops)
+.nonum:
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	PRINTS "Line "
+	moveq #0,d0
+	move.l D_INGL(a6),d1
+	bsr pint
+	PRINTS " of the text has no line number: "
+	move.l a5,a0
+	bsr puts
+	bsr crlf
+	ERROR E_SN
+.fc:
+	ERROR E_FC
+.ls:
+	ERROR E_LL
+
 ; ---------------------------------------------------------------- PACK, UNPACK
 
 ; a big endian long at A0 (any address) -> D0, A0 after it
@@ -10323,6 +10559,15 @@ helptab:
 	dc.b "Save a pack with bsave and load it back with bload:",10
 	dc.b "  PACK &H170000   ...   bsave -a 170000h -l <bytes> prog.pak",10
 	dc.b "  bload -a 170000h prog.pak   ...   UNPACK &H170000",10
+	dc.b 0
+	dc.b "MLIST",0,"INGEST",0,0
+	dc.b "MLIST address    the listing (as LIST shows it, lines ending with a line",10
+	dc.b "                 feed) at address, then a zero byte; says how long it is",10
+	dc.b "INGEST address   merge the text at address (up to a zero byte) into the",10
+	dc.b "                 program, as if typed: numbered lines go in, a number on its",10
+	dc.b "                 own deletes that line (variables are cleared afterwards)",10
+	dc.b "Edit a program as text with bsave/bload: MLIST &H170000, bsave it, edit it,",10
+	dc.b "end it with a zero byte, bload it back, then NEW: INGEST &H170000.",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10
