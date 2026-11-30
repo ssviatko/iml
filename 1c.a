@@ -45,6 +45,23 @@ l_prcdpla = $1c0000 + prcdpla
 l_prcoldpla = $1c0000 + prcoldpla
 l_ucline = $1c0000 + ucline
 
+gosave_a = $08			;G: the registers when the program returned
+gosave_x = $0a
+gosave_y = $0c
+gosave_p = $0e
+asmval = $10			;assembler: operand value (24 bits)
+asmdig = $13			;its number of hex digits
+asmmnem = $14			;mnemonic number
+asmshape = $15			;operand shape (see shapetab)
+asmop = $16			;opcode found
+asmmode = $17			;addressing mode being tried
+asmcand = $18			;(16 bits) where it is in the candidate list
+asmch = $1a			;the mnemonic's 3 letters
+asmval2 = $1d			;MVN/MVP source bank
+asmlen = $1e			;instruction length
+asmcnt = $1f
+asmrel = $20			;(16 bits) branch offset
+asmsave = $22			;(16 bits) saved parseptr
 fpregspec = $28
 fpmask = $29
 scratch2 = $2a
@@ -629,6 +646,8 @@ monstart				;main entry point for system monitor
 	sta mondump_h
 	lda #'D'
 	sta monlast
+	stz alarge			;disassemble/assemble immediates as 8 bit until REP says otherwise
+	stz xlarge
 	
 	!zone moncmd
 moncmd
@@ -679,6 +698,18 @@ moncmd
 	beq helpcmd
 	cmp #'F'
 	beq .localfp
+	cmp #'G'
+	bne .local10
+	jmp gocmd
+.local10
+	cmp #'!'
+	bne .local11
+	jmp asmcmd
+.local11
+	cmp #'W'
+	bne .local12
+	jmp widthcmd
+.local12
 	jmp moncmd
 .localfp
 	jsr fpcmd
@@ -916,9 +947,9 @@ entercmd
 	
 	!zone listcmd
 listcmd
-	jsr parse_addr
-	bcc .listmany				;address is optional
-	sty mondump
+	jsr gethex24
+	bcc .listmany				;address is optional (6 digits sets the bank too)
+	jsr setaddr
 .listmany
 	lda IO_VIDMODE
 	cmp #$09
@@ -934,9 +965,40 @@ listcmd
 	dex
 	bne .listmany2
 	jmp moncmd
+listone					;(the assembler lists through here too)
 .listsingle
 	ldy #$0000
 	jsr prdumpaddr
+	lda [mondump]			;follow REP/SEP so immediates have the right size
+	cmp #$c2
+	beq .trrep
+	cmp #$e2
+	bne .trdone
+	ldy #$0001
+	lda [mondump],y
+	bit #$20
+	beq .trs1
+	stz alarge
+.trs1
+	bit #$10
+	beq .trdone
+	stz xlarge
+	bra .trdone
+.trrep
+	ldy #$0001
+	lda [mondump],y
+	tax
+	and #$20
+	beq .trr1
+	lda #$80
+	sta alarge
+.trr1
+	txa
+	and #$10
+	beq .trdone
+	lda #$80
+	sta xlarge
+.trdone
 	lda #$00
 	xba					;clear B
 	lda [mondump]				;get opcode
@@ -1444,6 +1506,8 @@ listamod
 	!16 amod12			;($yyxx)
 	!16 amod13			;($yyxx,X)
 	!16 amod14			;$xx,Y
+	!16 amod15			;[$yyxx]
+	!16 amod16			;$ss,$dd (MVN/MVP: source bank, destination bank)
 	
 mnemlenmode
 	!byte %01000000		;00 brk 2/$xx
@@ -1510,11 +1574,11 @@ mnemlenmode
 	!byte %01101110		;3d and 3/$yyxx,X
 	!byte %01101110		;3e rol 3/$yyxx,X
 	!byte %10010000		;3f and 4/$zzyyxx,X
-	!byte %00100100		;40 ???
+	!byte %00100100		;40 rti 1
 	!byte %01000001		;41 eor 2/($xx,x)
 	!byte %01000000		;42 wdm 2/$00
 	!byte %01000010		;43 eor 2/x,s
-	!byte %00100100		;44 ???
+	!byte %01110110		;44 mvp 3/$ss,$dd
 	!byte %01000000		;45 eor 2/$xx
 	!byte %01000000		;46 lsr 2/$xx
 	!byte %01000011		;47 eor 2/[$xx]
@@ -1530,7 +1594,7 @@ mnemlenmode
 	!byte %01001001		;51 eor 2/($xx),Y
 	!byte %01001010		;52 eor 2/($xx)
 	!byte %01001011		;53 eor 2/(x,s),Y
-	!byte %00100100		;54 ???
+	!byte %01110110		;54 mvn 3/$ss,$dd
 	!byte %01001100		;55 eor 2/$xx,X
 	!byte %01001100		;56 lsr 2/$xx,X
 	!byte %01001101		;57 eor 2/[$xx],Y
@@ -1634,9 +1698,9 @@ mnemlenmode
 	!byte %01101111		;b9 lda 3/$yyxx,Y
 	!byte %00100100		;ba tsx 1
 	!byte %00100100		;bb tyx 1
-	!byte %01100110		;bc ldy 3/$yyxx
+	!byte %01101110		;bc ldy 3/$yyxx,X
 	!byte %01101110		;bd lda 3/$yyxx,X
-	!byte %01101110		;be ldx 3/$yyxx,X
+	!byte %01101111		;be ldx 3/$yyxx,Y
 	!byte %10010000		;bf lda 4/$zzyyxx,X
 	!byte %01000101		;c0 cpy 2/#imm
 	!byte %01000001		;c1 cmp 2/($xx,x)
@@ -1666,7 +1730,7 @@ mnemlenmode
 	!byte %01101111		;d9 cmp 3/$yyxx,Y
 	!byte %00100100		;da phx 1
 	!byte %00100100		;db stp 1
-	!byte %01000011		;dc jml 2/[$xx]
+	!byte %01110101		;dc jml 3/[$yyxx]
 	!byte %01101110		;dd cmp 3/$yyxx,X
 	!byte %01101110		;de dec 3/$yyxx,X
 	!byte %10010000		;df cmp 4/$zzyyxx,X
@@ -1755,7 +1819,7 @@ mnemlist
 	!byte $0c			;31 and
 	!byte $0c			;32 and
 	!byte $0c			;33 and
-	!byte $11			;34 bit
+	!byte $10			;34 bit
 	!byte $0c			;35 and
 	!byte $11			;36 rol
 	!byte $0c			;37 and
@@ -1763,15 +1827,15 @@ mnemlist
 	!byte $0c			;39 and
 	!byte $0f			;3a dec
 	!byte $16			;3b tsc
-	!byte $11			;3c bit
+	!byte $10			;3c bit
 	!byte $0c			;3d and
 	!byte $11			;3e rol
 	!byte $0c			;3f and
-	!byte $17			;40 ???
+	!byte $17			;40 rti
 	!byte $18			;41 eor
 	!byte $19			;42 wdm
 	!byte $18			;43 eor
-	!byte $17			;44 ???
+	!byte $5c			;44 mvp
 	!byte $18			;45 eor
 	!byte $1a			;46 lsr
 	!byte $18			;47 eor
@@ -1787,7 +1851,7 @@ mnemlist
 	!byte $18			;51 eor
 	!byte $18			;52 eor
 	!byte $18			;53 eor
-	!byte $17			;54 ???
+	!byte $5d			;54 mvn
 	!byte $18			;55 eor
 	!byte $1a			;56 lsr
 	!byte $18			;57 eor
@@ -1983,7 +2047,7 @@ mnems
 	!tx "BMI"			;14
 	!tx "SEC"			;15
 	!tx "TSC"			;16
-	!tx "???"			;17
+	!tx "RTI"			;17
 	!tx "EOR"			;18
 	!tx "WDM"			;19
 	!tx "LSR"			;1a
@@ -2052,6 +2116,634 @@ mnems
 	!tx "SED"			;59
 	!tx "PLX"			;5a
 	!tx "XCE"			;5b
+	!tx "MVP"			;5c
+	!tx "MVN"			;5d
+mnemsend
+
+amod15
+	lda #'['
+	jsr prch
+	lda #'$'
+	jsr prch
+	ldy #$0002
+	lda [mondump],y
+	jsr prhex
+	dey
+	lda [mondump],y
+	jsr prhex
+	lda #']'
+	jmp prch
+amod16
+	lda #'$'
+	jsr prch
+	ldy #$0002			;the source bank is the second operand byte
+	lda [mondump],y
+	jsr prhex
+	lda #','
+	jsr prch
+	lda #'$'
+	jsr prch
+	dey
+	lda [mondump],y
+	jmp prhex
+
+	!zone prch
+preq					;print the letter in A, then '='
+	jsr prch
+	lda #'='
+prch					;print the character in A
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	rts
+
+	!zone gethex24
+skipsp					;step over spaces in the line
+	lda [parseptr]
+	cmp #' '
+	bne .x
+	jsr parse_getchar
+	bra skipsp
+.x
+	rts
+
+expect					;is the character in A next (after spaces)? carry set and taken if so
+	pha
+	jsr skipsp
+	pla
+	cmp [parseptr]
+	bne .no
+	jsr parse_getchar
+	sec
+	rts
+.no
+	clc
+	rts
+
+need					;like expect, but if it isn't there, asmline fails
+	jsr expect
+	bcc fail
+	rts
+needhex					;like gethex24, but if there's no number, asmline fails
+	jsr gethex24
+	bcc fail
+	rts
+fail					;return from asmline (via the caller's caller) with carry clear
+	pla
+	pla
+	clc
+	rts
+
+gethex24				;a hex number, optionally after a '$', up to 6 digits, into asmval
+	stz asmval			;with its digit count in asmdig. carry set if there was one
+	stz asmval+1
+	stz asmval+2
+	stz asmdig
+	jsr skipsp
+	lda [parseptr]
+	cmp #'$'
+	bne .l
+	jsr parse_getchar
+.l
+	lda asmdig
+	cmp #$06
+	beq .done
+	lda [parseptr]
+	cmp #'0'
+	bcc .done
+	cmp #'9'+1
+	bcc .dig
+	cmp #'A'
+	bcc .done
+	cmp #'F'+1
+	bcs .done
+	sbc #'A'-10-1			;(carry is clear)
+	bra .add
+.dig
+	sbc #'0'-1			;(carry is clear)
+.add
+	ldx #$0004
+.sh
+	asl asmval
+	rol asmval+1
+	rol asmval+2
+	dex
+	bne .sh
+	ora asmval
+	sta asmval
+	inc asmdig
+	jsr parse_getchar
+	bra .l
+.done
+	lda asmdig
+	cmp #$01			;carry set if we got a digit
+	rts
+
+setaddr					;mondump = asmval; the bank too if it has more than 4 digits
+	ldx asmval
+	stx mondump
+	lda asmdig
+	cmp #$05
+	bcc .sx
+	lda asmval+2
+	sta mondump_h
+.sx
+	rts
+
+	!zone gocmd
+gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
+	jsr gethex24
+	bcs .g1
+	jmp monerror
+.g1
+	lda asmdig
+	cmp #$05
+	bcs .g2
+	lda mondump_h
+	sta asmval+2
+.g2
+	lda asmval+2			;the program starts with its own bank as the data bank,
+	pha					;native mode, 8 bit A, 16 bit X/Y, direct page 0
+	plb
+	jsl $1c0000 + .tramp
+	php					;back from the program (by RTL)
+	clc
+	xce
+	rep #$30
+	!al
+	!rl
+	pha
+	pea $0000
+	pld
+	pla
+	sta gosave_a
+	stx gosave_x
+	sty gosave_y
+	sep #$20
+	!as
+	pla
+	sta gosave_p
+	phk
+	plb
+	lda #'A'
+	jsr preq
+	ldx gosave_a
+	jsr prhex16
+	lda #' '
+	jsr prch
+	lda #'X'
+	jsr preq
+	ldx gosave_x
+	jsr prhex16
+	lda #' '
+	jsr prch
+	lda #'Y'
+	jsr preq
+	ldx gosave_y
+	jsr prhex16
+	lda #' '
+	jsr prch
+	lda #'P'
+	jsr preq
+	lda gosave_p
+	jsr prhex
+	sta IO_CON_CR
+	jmp moncmd
+.tramp
+	!byte $dc			;jml [asmval]
+	!word asmval
+
+	!zone widthcmd
+widthcmd				;W shows the A and X/Y widths the disassembler and assembler use,
+	jsr skipsp			;WA 0/1 and WX 0/1 set them (0 = 8 bit, 1 = 16 bit)
+	jsr parse_getchar
+	cmp #$0d
+	beq .show
+	ldx #alarge
+	cmp #'A'
+	beq .val
+	ldx #xlarge
+	cmp #'X'
+	beq .val
+.err
+	jmp monerror
+.val
+	phx
+	jsr gethex24
+	plx
+	bcc .err
+	jsr skipsp
+	lda [parseptr]
+	cmp #$0d
+	bne .err
+	lda asmval
+	beq .set			;0: 8 bit
+	cmp #$01
+	bne .err
+	lda #$80			;1: 16 bit
+.set
+	sta $00,x
+.show
+	lda #'A'
+	jsr preq
+	lda alarge
+	jsr .bits
+	lda #' '
+	jsr prch
+	lda #'X'
+	jsr preq
+	lda xlarge
+	jsr .bits
+	sta IO_CON_CR
+	jmp moncmd
+.bits					;"8" or "16" for the flag in A
+	bmi .b16
+	lda #'8'
+	jmp prch
+.b16
+	lda #'1'
+	jsr prch
+	lda #'6'
+	jmp prch
+
+	!zone asmcmd
+asmcmd					;! [addr]: assemble a line at a time, an empty line ends
+	jsr gethex24
+	bcc .line
+	jsr setaddr
+.line
+	jsr prdumpaddr
+	jsl l_getline
+	jsl l_ucline
+	jsr parse_setup
+	jsr skipsp
+	lda [parseptr]
+	cmp #$0d
+	bne .notempty
+	jmp moncmd
+.notempty
+	ldx parseptr			;"addr:" moves to addr
+	stx asmsave
+	jsr gethex24
+	bcc .mnem
+	lda #':'
+	jsr expect
+	bcc .mnem
+	jsr setaddr
+	jsr skipsp
+	lda [parseptr]
+	cmp #$0d
+	beq .line
+	bra .asm
+.mnem
+	ldx asmsave
+	stx parseptr
+.asm
+	jsr asmline
+	bcs .line
+	ldx #monsynerr
+	stx dpla
+	lda #$1c
+	sta dpla_h
+	jsl l_prcdpla
+	bra .line
+
+asmline					;assemble the line at parseptr to mondump, list it, and move on.
+	ldx #$0000			;carry clear if it can't be done
+.mc					;the mnemonic
+	lda [parseptr]
+	cmp #'A'
+	bcc .bad
+	cmp #'Z'+1
+	bcs .bad
+	sta asmch,x
+	jsr parse_getchar
+	inx
+	cpx #$0003
+	bne .mc
+	lda [parseptr]
+	cmp #' '
+	beq .mok
+	cmp #$0d
+	bne .bad
+.mok
+	ldx #$0000
+	stz asmmnem
+.ml
+	lda mnems,x
+	cmp asmch
+	bne .mn
+	lda mnems+1,x
+	cmp asmch+1
+	bne .mn
+	lda mnems+2,x
+	cmp asmch+2
+	beq .operand
+.mn
+	inx
+	inx
+	inx
+	inc asmmnem
+	lda asmmnem
+	cmp #(mnemsend - mnems) / 3
+	bne .ml
+.bad
+	clc
+	rts
+.operand				;the operand: work out its shape
+	stz asmval
+	stz asmval+1
+	stz asmval+2
+	stz asmdig
+	jsr skipsp
+	lda [parseptr]
+	cmp #$0d
+	beq .s0				;none
+	cmp #'A'			;"A" on its own is the accumulator
+	bne .o2
+	ldx parseptr
+	stx asmsave
+	jsr parse_getchar
+	jsr skipsp
+	lda [parseptr]
+	cmp #$0d
+	beq .s0
+	ldx asmsave
+	stx parseptr
+.o2
+	lda #'#'
+	jsr expect
+	bcc .o3
+	jsr needhex
+	lda #2				;#imm
+	brl .shape
+.s0
+	lda #0
+	brl .shape
+.o3
+	lda #'('
+	jsr expect
+	bcc .o4
+	jsr needhex
+	lda #','
+	jsr expect
+	bcc .o3b
+	lda #'X'
+	jsr expect
+	bcc .o3s
+	lda #')'
+	jsr need
+	lda #6				;(v,X)
+	brl .shape
+.o3s
+	lda #'S'
+	jsr need
+	lda #')'
+	jsr need
+	lda #','
+	jsr need
+	lda #'Y'
+	jsr need
+	lda #11				;(v,S),Y
+	brl .shape
+.o3b
+	lda #')'
+	jsr need
+	lda #','
+	jsr expect
+	lda #5				;(v)
+	bcc .shape
+	lda #'Y'
+	jsr need
+	lda #7				;(v),Y
+	brl .shape
+.o4
+	lda #'['
+	jsr expect
+	bcc .o5
+	jsr needhex
+	lda #']'
+	jsr need
+	lda #','
+	jsr expect
+	lda #8				;[v]
+	bcc .shape
+	lda #'Y'
+	jsr need
+	lda #9				;[v],Y
+	brl .shape
+.o5
+	jsr needhex
+	lda #','
+	jsr expect
+	lda #1				;v
+	bcc .shape
+	lda #'X'
+	jsr expect
+	lda #3				;v,X
+	bcs .shape
+	lda #'Y'
+	jsr expect
+	lda #4				;v,Y
+	bcs .shape
+	lda #'S'
+	jsr expect
+	lda #10				;v,S
+	bcs .shape
+	lda asmdig			;v,v (MVN/MVP source bank, destination bank)
+	cmp #$03
+	bcs .bad2
+	lda asmval
+	sta asmval2
+	jsr needhex
+	lda asmdig
+	cmp #$03
+	bcs .bad2
+	lda #12
+.shape
+	sta asmshape
+	jsr skipsp			;nothing else on the line
+	lda [parseptr]
+	cmp #$0d
+	beq .shok
+.bad2
+	clc
+	rts
+.shok
+	rep #$30			;try the shape's addressing modes, smallest first
+	!al
+	lda asmshape
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda shapetab,x
+	rep #$20
+	!al
+	and #$00ff
+	tax
+	sep #$20
+	!as
+.cand
+	lda candlists,x
+	cmp #$ff
+	bne .try
+	clc
+	rts
+.try
+	sta asmmode
+	stx asmcand
+	jsr findop
+	bcc .next
+	jsr fits
+	bcs .emit
+.next
+	ldx asmcand
+	inx
+	bra .cand
+.emit
+	lda asmop
+	sta [mondump]
+	lda asmmode
+	cmp #$08
+	beq .rel
+	cmp #$11
+	beq .rel
+	cmp #$16
+	bne .bytes
+	lda asmval2			;MVN/MVP: destination bank, then source bank
+	sta asmval+1
+	bra .bytes
+.rel
+	ldx asmrel
+	stx asmval
+.bytes
+	lda asmlen
+	dec
+	beq .listit
+	sta asmcnt
+	ldx #$0000
+	ldy #$0001
+.eb
+	lda asmval,x
+	sta [mondump],y
+	inx
+	iny
+	dec asmcnt
+	bne .eb
+.listit
+	jsr listone			;show it (this moves mondump past it)
+	sec
+	rts
+
+findop					;the opcode for asmmnem in asmmode: carry set and asmop if there is one
+	ldx #$0000
+.fl
+	lda mnemlist,x
+	cmp asmmnem
+	bne .fn
+	lda mnemlenmode,x
+	and #$1f
+	cmp asmmode
+	beq .fy
+.fn
+	inx
+	cpx #$0100
+	bne .fl
+	clc
+	rts
+.fy
+	txa
+	sta asmop
+	sec
+	rts
+
+fits					;does the operand fit asmop? carry set if so, and asmlen (and asmrel)
+	rep #$20
+	!al
+	lda asmop
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda mnemlenmode,x
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta scratch1
+	lda asmop
+	jsr is816			;immediates follow the M and X flags
+	lda scratch1
+	sta asmlen
+	lda asmmode
+	cmp #$16
+	beq .ok				;(MVN/MVP: checked already)
+	cmp #$08
+	beq .rel8
+	cmp #$11
+	beq .rel16
+	lda asmdig			;bytes the number needs
+	inc
+	lsr
+	sta asmcnt
+	lda asmlen
+	dec
+	cmp asmcnt			;carry set if there's room
+	rts
+.rel8
+	rep #$20
+	!al
+	lda asmval			;the offset from the next instruction (in this bank)
+	clc
+	sbc mondump			;(minus one more)
+	dec
+	sta asmrel
+	clc
+	adc #$0080
+	cmp #$0100			;in -128..127?
+	sep #$20
+	!as
+	bcs .no
+.ok
+	sec
+	rts
+.no
+	clc
+	rts
+.rel16
+	rep #$20
+	!al
+	lda asmval
+	clc
+	sbc mondump
+	dec
+	dec
+	sta asmrel
+	sep #$20
+	!as
+	sec
+	rts
+
+shapetab				;where each operand shape's addressing modes start in candlists
+	!byte .c0 - candlists, .c1 - candlists, .c2 - candlists, .c3 - candlists
+	!byte .c4 - candlists, .c5 - candlists, .c6 - candlists, .c7 - candlists
+	!byte .c8 - candlists, .c9 - candlists, .c10 - candlists, .c11 - candlists
+	!byte .c12 - candlists
+candlists
+.c0	!byte $04, $ff			;none: implied
+.c1	!byte $08, $11, $00, $06, $07, $ff	;v: rel8, rel16, $xx, $yyxx, $zzyyxx
+.c2	!byte $05, $ff			;#v
+.c3	!byte $0c, $0e, $10, $ff	;v,X
+.c4	!byte $14, $0f, $ff		;v,Y
+.c5	!byte $0a, $12, $ff		;(v)
+.c6	!byte $01, $13, $ff		;(v,X)
+.c7	!byte $09, $ff			;(v),Y
+.c8	!byte $03, $15, $ff		;[v]
+.c9	!byte $0d, $ff			;[v],Y
+.c10	!byte $02, $ff			;v,S
+.c11	!byte $0b, $ff			;(v,S),Y
+.c12	!byte $16, $ff			;v,v
 	
 	!zone ucline
 ucline					;convert inbuff at $170400 to upper case
@@ -2239,11 +2931,17 @@ helpmsg
 	!byte $0d
 	!tx "F?        Floating Point Support Help"
 	!byte $0d
+	!tx "G <addr>  Run code (JSL; RTL returns)"
+	!byte $0d
 	!tx "L <addr>  Disassemble 65816 Inst."
 	!byte $0d
 	!tx "M <mode>  Change video mode, 8/9"
 	!byte $0d
 	!tx "Q         Halt the processor"
+	!byte $0d
+	!tx "W[A|X 0|1] A, X/Y width: 0=8 1=16 bit"
+	!byte $0d
+	!tx "! <addr>  Assemble (empty line ends)"
 	!byte $0d
 	!tx "?         This menu"
 	!byte $0d

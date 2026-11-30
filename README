@@ -85,8 +85,21 @@ example: ./gconvert -i photo.jpg -o photo.scr -m 6 -s
 
 65816 - This is my 65816 emulator. It loads up a ROM file called "e4.o" at
 $00/E400 and this contains a mock ROM and all the ROM vectors up to $00/FFFF.
-It initiates a reset cycle, which temporarily just prints a ROM splash message
-and then executes a STP instruction, halting the processor.
+It initiates a reset cycle, which prints a ROM splash message and jumps to the
+system monitor in "1c.o" (loaded at $1C/0000). The monitor's addresses are 16
+bits within the bank set with B, except where noted; ? lists the commands:
+  A, D <addr>[.<addr>]  dump ASCII / hex      E <addr> <byte>...  enter bytes
+  L [addr]  disassemble (a 6 digit address sets the bank too)
+  ! [addr]  mini assembler: type an instruction per line, in the same syntax L
+            shows ("LDA ($12),Y", "MVN $01,$02", "BRA 1040", "ASL A"); each is
+            listed as it goes in, "addr:" moves on to addr, an empty line ends.
+            Branch targets are addresses; immediates are 8 or 16 bits as W says.
+  G <addr>  JSL to addr (6 digits for another bank) in native mode, 8 bit A,
+            16 bit X/Y, direct page 0, the data bank set to the program's bank;
+            when it returns with RTL the monitor shows A, X, Y and P.
+  W [A|X 0|1]  show or set the A and X/Y widths that L and ! use (0 = 8 bit,
+            1 = 16 bit). Both start at 8 bit; L and ! also follow REP and SEP.
+  B, C, M, F?, Q  bank, colors, video mode (8/9), floating point help, halt
 
 randvideo - This cycles through the console's video modes and throws random
 information up on the screen, cycling every second.
