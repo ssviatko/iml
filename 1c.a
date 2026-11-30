@@ -1025,6 +1025,8 @@ listone					;(the assembler lists through here too)
 	iny
 	dex
 	bne .nextbyte
+	lda #' '
+	jsr prch			;(a gap where the cursor can't be moved)
 	lda #$16
 	sta IO_CON_CURSORH	;tab over
 	pla					;get opcode back
@@ -1067,6 +1069,9 @@ listone					;(the assembler lists through here too)
 	lda IO_VIDMODE
 	cmp #$09
 	bne .fixup1
+	lda #' '
+	jsr prch
+	jsr prch			;(a gap where the cursor can't be moved, like tconsole)
 	lda #$25
 	sta IO_CON_CURSORH		;tab over and print our bytes as ASCII in 80 column mode
 	sep #$30				;8 bit indexes here
@@ -1075,8 +1080,11 @@ listone					;(the assembler lists through here too)
 .asc2
 	lda [mondump],y
 	cmp #$20
-	bcs .asc4
-	lda #'.'				;substitute control character with a period
+	bcc .asc3
+	cmp #$7f
+	bcc .asc4
+.asc3
+	lda #'.'				;substitute control and high characters with a period
 .asc4
 	sta IO_CON_CHAROUT
 	sta IO_CON_REGISTER
