@@ -1,0 +1,1108 @@
+; IML BASIC 65816: module fn (see docs/basic816.md)
+	!al
+	!rl
+
+; ---------------------------------------------------------------- DEF FN, DEF PROC
+
+; an FN/PROC call's frame on the stack (bank 0, at S+1 once reserved): the parameters (laid
+; out like variables), then what the call has to put back
+FN_TYPE		= FN_SIZE+0	; .w 1 FN, 2 PROC
+FN_MULTI	= FN_SIZE+2	; .w a multi-line body
+FN_LINE		= FN_SIZE+4	; the DEF's line
+FN_SCURL	= FN_SIZE+8	; saved: D_CURLIN
+FN_SSTMT	= FN_SIZE+12	; D_STMT
+FN_SSP		= FN_SIZE+16	; D_STMTSP
+FN_STMPB	= FN_SIZE+20	; D_TMPBASE
+FN_SGCF		= FN_SIZE+24	; D_GCFLOOR
+FN_SCALL	= FN_SIZE+28	; D_CALLFR
+FN_SSLIF	= FN_SIZE+32	; .b D_SLIF
+FN_SAVE1	= FN_SIZE+36	; D_FORVAR..D_NAME (72-127)
+FN_SAVE2	= FN_SAVE1+56	; D_SWVAL..D_FORSTEP (192-239)
+FN_SAVE3	= FN_SAVE2+48	; PRINT USING (1816-1859)
+FN_XSIZE	= FN_SAVE3+44
+K_PROC		= 5		; the kind of a PROC definition ($40 + 5)
+
+; module scratch (direct page $80-$ff)
+df_fp		= $80		; 4: the frame of the call being set up (bank 0)
+df_src		= $84		; 4: df_xfer
+df_dst		= $88		; 4
+df_dir		= $8c		; 2
+df_t		= $8e		; 2
+df_n		= $90		; 2
+
+; DEF FNname[(param, ...)] = expression            one line
+; DEF FNname[(param, ...)] ... RETURN value ... END FN
+; DEF PROCname[(param, ...)] ... END PROC
+st_def:
+	+LDD32 D_CURLIN,a0
+	ldy #LNUM
+	lda [a0],y
+	iny
+	iny
+	and [a0],y
+	inc				; DIRECT ($ffffffff)?
+	bne +
+	+ERROR E_ID
++	jsr df_peek
+	ldx #TK_FN
+	cmp #TK_FN
+	beq @ok
+	ldx #TK_PROC
+	cmp #TK_PROC
+	beq @ok
+@sn:
+	+ERROR E_SN
+@ok:
+	stx d6
+	stz d6+2
+	+INC32 a5
+	pei (d6)
+	jsr getname
+	pla
+	sta d6
+	stz d6+2
+	cmp #TK_PROC
+	bne @k
+	lda #K_PROC
+	sta d7
+	stz d7+2
+@k:
+	lda d7
+	ora #$40
+	sta d7
+	pei (d6)
+	jsr findvar
+	+TST32 a0
+	beq @new
+	jsr vardata
+	bra @set
+@new:
+	+LDI32 8,d6
+	jsr newvar
+@set:
+	pla
+	sta d6
+	stz d6+2
+	lda a5				; the parameters, then = expression or the body
+	sta [a1]
+	ldy #2
+	lda a5+2
+	sta [a1],y
+	ldy #D_CURLIN
+	lda [a6],y
+	tax
+	iny
+	iny
+	lda [a6],y
+	ldy #6
+	sta [a1],y
+	dey
+	dey
+	txa
+	sta [a1],y
+	; past the parameters
+	jsr df_peek
+	cmp #'('
+	bne @np
+@pp:
+	+GETC a5
+	tax
+	+INC32 a5
+	txa
+	beq @sn1
+	cmp #')'
+	bne @pp
+@np:
+	jsr df_peek
+	cmp #'='
+	bne @multi
+	lda d6
+	cmp #TK_PROC
+	beq @sn1
+	+MOV32 a5,a0			; one line: nothing to run here
+	jsr skipstmt
+	+MOV32 a0,a5
+	rts
+@sn1:
+	+ERROR E_SN
+@multi:
+	; running into a multi-line definition: go past its END FN / END PROC
+	+MOV32 a5,a0
+	+LDD32 D_CURLIN,a1
+	+CLR32 d5			; block IF depth
+	jsr skipstmt
+@l:
+	jsr nextstmt
+	lda d0
+	bmi @df
+	jsr df_pk0
+	cmp #TK_IF
+	beq @if
+	cmp #TK_ENDIF
+	beq @endif
+	cmp #TK_END
+	bne @n
+	+TST32 d5
+	bne @n
+	ldy #1
+@e:
+	lda [a0],y
+	and #$00ff
+	iny
+	cmp #' '
+	beq @e
+	cmp d6
+	bne @n
+	tya				; found: carry on after it
+	clc
+	adc a0
+	sta a5
+	lda a0+2
+	adc #0
+	sta a5+2
+	+STD32 a1,D_CURLIN
+	+CLRDB D_SLIF
+	jmp after_stmt
+@if:
+	jsr isblockif
+	lda d0
+	bne @ie
+	+INC32 d5
+@ie:
+	jsr skipeol
+	bra @l
+@endif:
+	+TST32 d5
+	beq @n
+	+DEC32 d5
+@n:
+	jsr skipstmt
+	bra @l
+@df:
+	+ERROR E_DF
+
+; the definition of FN/PROC D_NAME of kind D7 ($40 set) -> A1 = its data (pointer to the
+; parameters, line). If it hasn't been DEFined yet, it's looked for in the program
+udef:
+	jsr findvar
+	+TST32 a0
+	beq +
+	jmp vardata
++	+PUSH32 d6
+	+PUSH32 d7
+	lda #TK_FN
+	ldx d7
+	cpx #$40+K_PROC
+	bne +
+	lda #TK_PROC
++	sta d6
+	stz d6+2
+	+LEAD D_SIZE,a1
+@l:
+	lda [a1]
+	bne +
+	+POP32 d7
+	+POP32 d6
+	+ERROR E_UF
++	clc
+	lda a1
+	adc #LH
+	sta a0
+	lda a1+2
+	adc #0
+	sta a0+2
+	jsr df_pk0
+	cmp #TK_DEF
+	bne @nx
+	+INC32 a0
+	jsr df_pk0
+	cmp d6
+	bne @nx
+	+INC32 a0
+	jsr df_pk0
+	bra @nm
+@nx:
+	lda [a1]
+	clc
+	adc a1
+	sta a1
+	bcc +
+	inc a1+2
++	jmp @l
+@nm:
+	; the same name? (a3 = a0 - D_NAME, so [a3],y and [a6],y go side by side)
+	sec
+	lda a0
+	sbc #D_NAME
+	sta a3
+	lda a0+2
+	sbc #0
+	sta a3+2
+	+LDD D_NAMELEN
+	clc
+	adc #D_NAME
+	sta df_t
+	ldy #D_NAME
+@c:
+	lda [a3],y
+	eor [a6],y
+	and #$00ff
+	bne @nx
+	iny
+	cpy df_t
+	bne @c
+	tya
+	clc
+	adc a3
+	sta a0
+	lda a3+2
+	adc #0
+	sta a0+2
+	+GETC a0			; the name has to end here
+	sta d0
+	jsr isalpha
+	bcc @nx
+	+GETC a0
+	sta d0
+	jsr isdigit
+	bcc @nx
+	; and have the same type
+	+GETC a0
+	ldx #K_STR
+	cmp #'$'
+	beq @s3
+	ldx #K_INT
+	cmp #'%'
+	beq @s3
+	ldx #K_LONG
+	cmp #'&'
+	beq @s3
+	ldx #K_FLT
+	bra @s4
+@s3:
+	+INC32 a0			; past the suffix
+@s4:
+	lda d6
+	cmp #TK_PROC
+	bne @s5
+	cpx #K_FLT			; a PROC name has no suffix
+	bne @nx2
+	ldx #K_PROC
+@s5:
+	txa
+	ora #$40
+	cmp d7
+	beq +
+@nx2:
+	jmp @nx
++	; found: remember it
+	+PUSH32 a0
+	+PUSH32 a1
+	+LDI32 8,d6
+	jsr newvar
+	+POP32 a2
+	+POP32 a0
+	lda a0
+	sta [a1]
+	ldy #2
+	lda a0+2
+	sta [a1],y
+	iny
+	iny
+	lda a2
+	sta [a1],y
+	iny
+	iny
+	lda a2+2
+	sta [a1],y
+	+POP32 d7
+	+POP32 d6
+	rts
+
+; FNname[(arg, ...)]: a user function
+fn_user:
+	jsr getname
+	lda d7
+	ora #$40
+	sta d7
+	lda #1
+	bra df_uc
+
+; PROCname[(arg, ...)]: run a procedure
+st_proc:
+	jsr getname
+	lda d7
+	cmp #K_FLT			; no suffix
+	beq +
+	+ERROR E_SN
++	lda #$40+K_PROC
+	sta d7
+	stz d7+2
+	lda #2
+df_uc:
+	sta d5
+	stz d5+2
+	; fall into ucall
+
+; call FN/PROC D_NAME (kind D7, $40 set; D5 = 1 FN, 2 PROC), A5 at its arguments
+ucall:
+	pei (d5)
+	jsr udef			; -> A1
+	pla
+	sta d5
+	tsc				; the frame
+	sec
+	sbc #FN_XSIZE
+	tcs
+	jsr df_setfp
+	ldy #FN_TYPE
+	lda d5
+	sta [df_fp],y
+	ldy #FN_CNT
+	lda #0
+	sta [df_fp],y
+	lda d7
+	and #$3f
+	ldy #FN_KIND
+	sta [df_fp],y
+	ldx #a5
+	ldy #FN_CALLER
+	jsr df_putl
+	ldy #4
+	lda [a1],y
+	sta t0
+	iny
+	iny
+	lda [a1],y
+	sta t0+2
+	ldx #t0
+	ldy #FN_LINE
+	jsr df_putl
+	lda [a1]			; the definition
+	sta a5
+	ldy #2
+	lda [a1],y
+	sta a5+2
+	; the parameter names
+	jsr df_peek
+	cmp #'('
+	bne @np
+	+INC32 a5
+@pl:
+	jsr df_cnt
+	cmp #FN_MAX
+	bcs @sn
+	jsr getname
+	jsr df_setfp
+	jsr df_cnt
+	jsr df_ent			; A0 = the entry
+	+LDD D_NAMELEN
+	xba				; kind.b, namelen.b
+	ora d7
+	ldy #4
+	sta [a0],y
+	+LDD D_NAMELEN			; the name (padded to even: the pad is before the data)
+	clc
+	adc #D_NAME
+	sta df_t
+	clc
+	lda a0
+	adc #6-D_NAME
+	sta a3
+	stz a3+2
+	ldy #D_NAME
+-	lda [a6],y
+	sta [a3],y
+	iny
+	iny
+	cpy df_t
+	bcc -
+	jsr df_cnt
+	inc
+	sta [df_fp],y
+	jsr df_peek
+	tax
+	+INC32 a5
+	txa
+	cmp #','
+	beq @pl
+	cmp #')'
+	bne @sn
+@np:
+	ldy #FN_MULTI
+	lda #0
+	sta [df_fp],y
+	jsr df_peek
+	cmp #'='
+	bne @mul
+	ldy #FN_TYPE
+	lda [df_fp],y
+	cmp #2
+	beq @sn
+	+INC32 a5
+	bra @ex
+@sn:
+	+ERROR E_SN
+@tm:
+	+ERROR E_TM
+@mul:
+	lda #1				; the body starts after the DEF statement
+	ldy #FN_MULTI
+	sta [df_fp],y
+@ex:
+	ldx #a5
+	ldy #FN_EXPR
+	jsr df_putl
+	; the arguments, worked out where the function is used
+	ldx #a5
+	ldy #FN_CALLER
+	jsr df_getl
+	jsr df_cnt
+	bne +
+	jmp @go
++	+EXPECT '('
+	lda #0
+@al:
+	pha				; the argument's number
+	jsr eval
+	jsr df_setfp2
+	lda 1,s
+	jsr df_ent			; A0 = the parameter
+	ldy #4
+	lda [a0],y
+	and #$00ff
+	sta d7
+	stz d7+2
+	jsr vardata			; A1 = the parameter's data
+	lda #0				; (a fresh parameter: nothing to free)
+	ldy #6
+-	sta [a1],y
+	dey
+	dey
+	bpl -
+	lda d7
+	cmp #K_STR
+	bne @an
+	+LDD D_VA
+	cmp #T_STR
+	bne @tm
+	sec				; strings are passed as they are
+	lda a1
+	sbc #D_VA+4
+	sta a3
+	lda a1+2
+	sbc #0
+	sta a3+2
+	ldy #D_VA+4
+-	lda [a6],y
+	sta [a3],y
+	iny
+	iny
+	cpy #D_VA+12
+	bne -
+	bra @ad
+@an:
+	jsr assign
+@ad:
+	jsr df_setfp2
+	pla
+	inc
+	ldy #FN_CNT
+	cmp [df_fp],y
+	beq @ae
+	pha
+	+EXPECT ','
+	pla
+	bra @al
+@ae:
+	+EXPECT ')'
+@go:
+	jsr df_setfp
+	+LDD32 D_FNFRAME,t0
+	ldx #t0
+	ldy #FN_PREV
+	jsr df_putl
+	+STD32 df_fp,D_FNFRAME
+	ldx #a5
+	ldy #FN_CALLER
+	jsr df_putl
+	ldy #FN_MULTI
+	lda [df_fp],y
+	bne @body
+	; one line: the expression
+	ldx #a5
+	ldy #FN_EXPR
+	jsr df_getl
+	jsr eval
+	jsr df_peek			; the definition has to end there
+	beq +
+	cmp #':'
+	beq +
+	brl @sn
++	brl @end
+@body:
+	; run the body like a program, until RETURN value or END PROC
+	lda #0
+	jsr df_xfer			; save the caller's state
+	jsr pushframe
+	lda #F_CALL
+	ldy #FR_TYPE
+	sta [a0],y
+	jsr df_setfp
+	+STD32 df_fp,D_CALLFR
+	ldx #D_TMPPTR			; the caller's temporaries stay put
+	ldy #D_TMPBASE
+	jsr df_dd
+	ldx #D_STRTOP			; and so do the strings it can see
+	ldy #D_GCFLOOR
+	jsr df_dd
+	ldx #t0
+	ldy #FN_LINE
+	jsr df_getl
+	+STD32 t0,D_CURLIN
+	ldx #a5
+	ldy #FN_EXPR
+	jsr df_getl
+	+CLRDB D_SLIF
+	jsr @run			; comes back at RETURN value / END PROC
+	jsr df_setfp
+	lda #1
+	jsr df_xfer			; and put it back
+	; string parameters given new values in the body own heap blocks: let them go
+	ldy #FN_CNT
+	lda [df_fp],y
+	sta d3
+	clc
+	lda df_fp
+	adc #FN_ENT
+	sta a0
+	stz a0+2
+@fp:
+	dec d3
+	bmi @end
+	ldy #4
+	lda [a0],y
+	and #$00ff
+	cmp #K_STR
+	bne @fx
+	pei (d3)
+	pei (a0)
+	jsr vardata
+	jsr freestr
+	pla
+	sta a0
+	stz a0+2
+	pla
+	sta d3
+@fx:
+	clc
+	lda a0
+	adc #FN_ESIZE
+	sta a0
+	bra @fp
+@end:
+	jsr df_setfp
+	ldx #t0
+	ldy #FN_PREV
+	jsr df_getl
+	+STD32 t0,D_FNFRAME
+	ldx #a5
+	ldy #FN_CALLER
+	jsr df_getl
+	ldy #FN_KIND
+	lda [df_fp],y
+	sta d7
+	stz d7+2
+	ldy #FN_TYPE
+	lda [df_fp],y
+	sta d5
+	stz d5+2
+	tsc				; drop the frame
+	clc
+	adc #FN_XSIZE
+	tcs
+	lda d5
+	cmp #2
+	beq @rts			; a PROC gives nothing back
+	; the result as the function's type
+	+LDD D_VA
+	ldx d7
+	cpx #K_STR
+	bne @rn
+	cmp #T_STR
+	bne @tm2
+	rts
+@rn:
+	cmp #T_STR
+	beq @tm2
+	+LEAD D_VA,a0
+	lda d7
+	cmp #K_FLT
+	bne +
+	jmp toflt
++	pei (d7)
+	jsr toint
+	pla
+	cmp #K_INT
+	bne @rts
+	lda #0				; 32 bits
+	ldx d1+2
+	bpl +
+	dec
++	sta d0
+	sta d0+2
+	jmp setint
+@rts:
+	rts
+@tm2:
+	+ERROR E_TM
+@run:
+	tsc				; each statement in the body starts from here
+	ldy #D_STMTSP
+	sta [a6],y
+	iny
+	iny
+	lda #0
+	sta [a6],y
+	jmp newstmt
+
+; df_fp = the frame of the call being set up: called from ucall with nothing else on the
+; stack (df_setfp), or with one word on it (df_setfp2)
+df_setfp2:
+	lda #5
+	bra +
+df_setfp:
+	lda #3
++	sta df_fp
+	tsc
+	clc
+	adc df_fp
+	sta df_fp
+	stz df_fp+2
+	rts
+
+; A = FN_CNT of the frame at df_fp (Z set if 0; Y = FN_CNT)
+df_cnt:
+	ldy #FN_CNT
+	lda [df_fp],y
+	rts
+
+; A = a parameter's number -> A0 = its entry in the frame at df_fp
+df_ent:
+	asl
+	asl
+	asl
+	sta df_t			; * 8
+	asl
+	asl
+	asl				; * 64
+	sec
+	sbc df_t			; * 56
+	clc
+	adc #FN_ENT
+	adc df_fp
+	sta a0
+	stz a0+2
+	rts
+
+; the long at frame offset Y = the direct page long at X / the other way round
+df_putl:
+	lda 0,x
+	sta [df_fp],y
+	iny
+	iny
+	lda 2,x
+	sta [df_fp],y
+	rts
+df_getl:
+	lda [df_fp],y
+	sta 0,x
+	iny
+	iny
+	lda [df_fp],y
+	sta 2,x
+	rts
+
+; the long at D_x(A6) (X = x) to D_y(A6) (Y = y)
+df_dd:
+	sty df_t
+	txy
+	lda [a6],y
+	tax
+	iny
+	iny
+	lda [a6],y
+	ldy df_t
+	iny
+	iny
+	sta [a6],y
+	dey
+	dey
+	txa
+	sta [a6],y
+	rts
+
+; what a multi-line call saves: D_xxx offset, frame offset, bytes
+df_xtab:
+	!word D_CURLIN, FN_SCURL, 8	; D_CURLIN, D_STMT
+	!word D_STMTSP, FN_SSP, 16	; D_STMTSP, D_TMPBASE, D_GCFLOOR, D_CALLFR
+	!word D_SLIF, FN_SSLIF, 1
+	!word 72, FN_SAVE1, 56
+	!word D_SWVAL, FN_SAVE2, 48
+	!word D_UFMT, FN_SAVE3, 44
+df_xend:
+
+; A = 0: copy the caller's state (df_xtab) into the frame at df_fp; A <> 0: put it back
+df_xfer:
+	sta df_dir
+	ldx #0
+@e:
+	clc
+	lda a6
+	adc df_xtab,x
+	sta df_src
+	lda a6+2
+	adc #0
+	sta df_src+2
+	clc
+	lda df_fp
+	adc df_xtab+2,x
+	sta df_dst
+	stz df_dst+2
+	lda df_dir
+	beq @c
+	lda df_src			; the other way round
+	ldy df_dst
+	sta df_dst
+	sty df_src
+	lda df_src+2
+	ldy df_dst+2
+	sta df_dst+2
+	sty df_src+2
+@c:
+	ldy df_xtab+4,x
+	+A8
+-	dey
+	lda [df_src],y
+	sta [df_dst],y
+	cpy #0
+	bne -
+	+A16
+	txa
+	clc
+	adc #6
+	tax
+	cpx #df_xend-df_xtab
+	bne @e
+	rts
+
+; peek, with A = the character (high byte 0, Z set if it's 0)
+df_peek:
+	jsr peek
+	lda d0
+	and #$00ff
+	rts
+
+; peeka0, the same way
+df_pk0:
+	jsr peeka0
+	lda d0
+	and #$00ff
+	rts
+
+; ---------------------------------------------------------------- SWAP, MID$ =
+
+; SWAP var, var (the same type)
+st_swap:
+	jsr target
+	+PUSH32 a1
+	pei (d7)
+	+EXPECT ','
+	jsr target
+	pla
+	sta d6
+	+POP32 a2
+	lda d6
+	cmp d7
+	bne @tm
+	ldx d7
+	lda ksize,x
+	and #$00ff
+	tax
+	ldy #0
+@s:
+	lda [a1],y
+	pha
+	lda [a2],y
+	sta [a1],y
+	pla
+	sta [a2],y
+	iny
+	iny
+	dex
+	dex
+	bne @s
+	lda d7
+	cmp #K_STR
+	bne @r
+	; the heap blocks know who owns them
+	+MOV32 a1,a0
+	+MOV32 a2,a3
+	jsr @own
+	+MOV32 a2,a0
+	+MOV32 a1,a3
+@own:					; A0 now holds what A3 had
+	lda [a0]
+	sta a4
+	ldy #2
+	lda [a0],y
+	sta a4+2
+	ora a4
+	beq @r
+	+SUBI32 8,a4
+	lda [a4]
+	cmp a3
+	bne @r
+	ldy #2
+	lda [a4],y
+	cmp a3+2
+	bne @r
+	lda a0
+	sta [a4]
+	lda a0+2
+	sta [a4],y
+@r:
+	rts
+@tm:
+	+ERROR E_TM
+
+; evalint, which has to fit in 32 bits (D0 = 0) -> D1
+df_eint:
+	jsr evalint
+	+TST32 d0
+	bne df_fc
+	rts
+df_fc:
+	+ERROR E_FC
+
+; MID$(var$, start [, n]) = string: replace characters (the length doesn't change)
+st_midset:
+	+EXPECT '('
+	jsr target
+	lda d7
+	cmp #K_STR
+	beq +
+	+ERROR E_TM
++	+PUSH32 a1
+	+EXPECT ','
+	jsr df_eint
+	+TST32 d1
+	beq df_fc
+	+PUSH32 d1
+	+LDI32 65535,d1
+	jsr df_peek
+	cmp #','
+	bne @nn
+	+INC32 a5
+	jsr df_eint
+@nn:
+	+PUSH32 d1
+	+EXPECT ')'
+	+EXPECT '='
+	jsr evalstr
+	+POP32 d2			; n
+	+POP32 d1			; start
+	+POP32 a1			; the variable
+	ldy #4				; its length
+	lda [a1],y
+	sta d3
+	iny
+	iny
+	lda [a1],y
+	sta d3+2
+	+CMP32 d1,d3
+	bcs +
+	jmp df_fc
++	+SUB32 d1,d3
+	+INC32 d3			; room from start to the end
+	+LDD32 D_VA+8,d0
+	+CMP32 d2,d0
+	bcc +
+	+MOV32 d2,d0
++	+CMP32 d3,d0
+	bcc +
+	+MOV32 d3,d0
++	lda [a1]
+	clc
+	adc d1
+	tax
+	ldy #2
+	lda [a1],y
+	adc d1+2
+	sta a1+2
+	stx a1
+	+DEC32 a1
+	+LDD32 D_VA+4,a0
+	jmp movebytes
+
+; copy D0 bytes from A0 to A1, the right way round if they overlap
+movebytes:
+	+TST32 d0
+	beq @r
+	+CMP32 a0,a1
+	bcs +
+	jmp copyb
++	beq @r
+	+ADD32 d0,a0
+	+ADD32 d0,a1
+@c:					; backwards, up to 32K at a time
+	lda d0
+	ldx d0+2
+	beq +
+	lda #$8000
++	sta df_n
+	sec
+	lda a0
+	sbc df_n
+	sta a0
+	bcs +
+	dec a0+2
++	sec
+	lda a1
+	sbc df_n
+	sta a1
+	bcs +
+	dec a1+2
++	sec
+	lda d0
+	sbc df_n
+	sta d0
+	bcs +
+	dec d0+2
++	ldy df_n
+	+A8
+-	dey
+	lda [a0],y
+	sta [a1],y
+	cpy #0
+	bne -
+	+A16
+	+TST32 d0
+	bne @c
+@r:
+	rts
+
+; ELSEIF reached by running: the end of a THEN part, go past ENDIF
+st_elseif:
+	lda #1
+	sta d6
+	stz d6+2
+	jmp skipblock
+
+; ---------------------------------------------------------------- ON ERROR, RESUME, ERROR
+
+; ON ERROR GOTO line (0 = off)
+st_onerror:
+	+INC32 a5
+	jsr df_peek
+	cmp #TK_GOTO
+	bne @sn
+	+INC32 a5
+	jsr jumpline
+	+TST32 d0
+	beq @off
+	+STD32 d0,D_ONERR
+	lda #$ff
+	+STDB D_ONERRF
+	rts
+@off:
+	+CLRDB D_ONERRF
+	+LDDB D_INERR
+	beq @r
+	; inside the handler: stop with the error after all
+	jsr df_rsm
+	+LDD D_ERRCODE
+	jmp error
+@r:
+	rts
+@sn:
+	+ERROR E_SN
+
+; leave the handler: back in the line of the error -> A0 = its statement
+df_rsm:
+	+CLRDB D_INERR
+	ldx #D_ERRLIN
+	ldy #D_CURLIN
+	jsr df_dd
+	+LDD32 D_ERRSTMT,a0
+	rts
+
+; RESUME [0 | NEXT | line]
+st_resume:
+	+LDDB D_INERR
+	beq @rw
+	jsr df_peek
+	beq @same
+	cmp #':'
+	beq @same
+	cmp #TK_ELSE
+	beq @same
+	cmp #TK_NEXT
+	beq @next
+	jsr jumpline
+	+TST32 d0
+	beq @same
+	+CLRDB D_INERR
+	jmp goline
+@same:
+	jsr df_rsm
+	bra @go
+@next:
+	jsr df_rsm
+	jsr skipstmt
+@go:
+	+MOV32 a0,a5
+	+CLRDB D_SLIF
+	jmp newstmt
+@rw:
+	+ERROR E_RW
+
+; ERROR n: cause error n (1-255)
+st_error:
+	jsr df_eint
+	lda d1+2
+	bne @fc
+	lda d1
+	beq @fc
+	cmp #256
+	bcs @fc
+	ldx #0
+@l:
+	lda gwnum,x
+	and #$00ff
+	cmp d1
+	beq @e
+	inx
+	cpx #E_PV+1
+	bcc @l
+	+STD32 d1,D_ERRNUM
+	ldx #E_UP
+@e:
+	txa
+	jmp error
+@fc:
+	jmp df_fc
+
+fn_err:
+	ldy #D_ERRNUM
+	bra +
+fn_erl:
+	ldy #D_ERRLINE
++	lda [a6],y
+	sta d1
+	iny
+	iny
+	lda [a6],y
+	sta d1+2
+	+CLR32 d0
+	jmp setint

@@ -1,0 +1,443 @@
+; IML BASIC 65816: module hlp (see docs/basic816.md)
+	!al
+	!rl
+
+; ---------------------------------------------------------------- HELP
+
+; HELP              the manual (BASIC_README, built in), a screen at a time
+; HELP keyword      a few lines about a keyword (HELP KEYWORDS lists them)
+; HELP VARIABLES    types and limits; HELP OPERATORS
+st_help:
+	jsr textback			; (in a graphics mode the text wouldn't show)
+	jsr pgstart
+	jsr peek
+	beq @manual
+	lda d0
+	and #$00ff
+	cmp #':'
+	beq @manual
+	cmp #TK_ELSE
+	bne @topic
+@manual:
+	+LDI32 manual, a0
+	jmp pager
+@topic:
+	; the topic: a keyword (a token) or a word
+	+LEAD D_WORD, a1
+	lda d0
+	and #$00ff
+	cmp #$80
+	bcc @word
+	+INC32 a5
+	cmp #TK_EXT
+	bne @tk
+	+GETC a5
+	sta d0
+	+INC32 a5
+	jsr kwname2
+	bra @cp
+@tk:
+	jsr kwname
+@cp:
+	ldy #0
+	+A8
+@cpl:
+	lda [a0],y
+	sta [a1],y
+	beq @cpe
+	iny
+	bra @cpl
+@cpe:
+	+A16
+	bra @find
+@word:
+	+GETC a5
+	sta d0
+	cmp #'$'
+	beq @wc
+	cmp #'%'
+	beq @wc
+	cmp #'&'
+	beq @wc
+	jsr islabel
+	bcs @we
+	lda d0
+	and #$00ff
+@wc:
+	cmp #'a'
+	bcc @wu
+	cmp #'z'+1
+	bcs @wu
+	sbc #$20-1			; (carry clear)
+@wu:
+	+A8
+	sta [a1]
+	+A16
+	+INC32 a1
+	+INC32 a5
+	+LEAD D_WORD+40, a0
+	+CMP32 a0, a1
+	bcc @word
+@we:
+	+A8
+	lda #0
+	sta [a1]
+	+A16
+@find:
+	+MOV32 a5, a0			; whatever else is on the statement (HELP FNX: FN)
+	jsr skipstmt
+	+MOV32 a0, a5
+	+LEAD D_WORD, a0
+	+GETC a0
+	beq @none
+	+LEAC hp_kws, a1
+	jsr strsame
+	bne +
+	brl @list
++
+	; the help table: names, an empty name, the text
+	+LDI32 helptab, a2
+@l:
+	jsr hp_a2b
+	beq @none			; the end of the table
+	stz d3				; matched
+@n:
+	jsr hp_a2b
+	beq @ne
+	+LEAD D_WORD, a0
+	+MOV32 a2, a1
+	jsr strsame
+	bne @ns
+	lda #1
+	sta d3
+@ns:
+	jsr hp_skip
+	bra @n
+@ne:
+	+INC32 a2			; the text
+	lda d3
+	bne @show
+	jsr hp_skip
+	bra @l
+@show:
+	+MOV32 a2, a0
+	jmp pager
+@none:
+	jsr pstr
+	!tx "No help for ",0
+	+LEAD D_WORD, a0
+	jsr puts
+	jsr pstr
+	!tx ". HELP KEYWORDS lists what there is, HELP the manual.",13,0
+	rts
+@list:
+	; HELP KEYWORDS: every name in the help table, in columns
+	jsr pstr
+	!tx "HELP is there for these (HELP name):",13,0
+	+LDI32 helptab, a2
+	stz d4				; column
+	ldx #66				; the last column a name can start in
+	jsr hp_vm9
+	beq +
+	ldx #26
++	stx d7
+@ll:
+	jsr hp_a2b
+	beq @le
+@ln:
+	jsr hp_a2b
+	beq @lt
+	+MOV32 a2, a0
+	lda d7				; a new row?
+	cmp d4
+	bcs @lp
+	jsr crlf
+	stz d4
+@lp:
+	jsr puts
+@lsk:
+	inc d4
+	jsr hp_a2b
+	php
+	+INC32 a2
+	plp
+	bne @lsk
+@lpad:
+	lda d4				; to the next 13 column stop
+@lm:
+	cmp #13
+	bcc @lr
+	sbc #13
+	bra @lm
+@lr:
+	cmp #0
+	beq @ln
+	jsr space
+	inc d4
+	bra @lpad
+@lt:
+	+INC32 a2			; skip the text
+	jsr hp_skip
+	bra @ll
+@le:
+	jmp crlf
+
+hp_kws:
+	!tx "KEYWORDS",0
+
+; A = the byte at A2 (Z set if it's 0)
+hp_a2b:
+	lda [a2]
+	and #$00ff
+	rts
+
+; move A2 past the zero that ends the string at A2
+hp_skip:
+	lda [a2]
+	+INC32 a2
+	and #$00ff
+	bne hp_skip
+	rts
+
+; Z set if IO_VIDMODE is 9 (80 columns)
+hp_vm9:
+	+A8
+	lda IO_VIDMODE
+	cmp #9
+	+A16
+	rts
+
+; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
+; (A0 and A1 are kept too)
+strsame:
+	ldy #0
+	+A8
+@l:
+	lda [a0],y
+	cmp [a1],y
+	bne @r
+	iny
+	cmp #0
+	bne @l
+@r:
+	+A16
+	rts
+
+; the name of token D0 -> A0
+kwname:
+	lda d0
+	and #$7f
+	tax
+	ldy #kwtab
+	bra hp_kwn
+; the name of two byte token D0 (the TX_ number) -> A0
+kwname2:
+	lda d0
+	and #$1f
+	dec
+	tax
+	ldy #kwtab2
+; A0 = the address of string X (from 0) of the table at Y (in the code bank)
+hp_kwn:
+	dex
+	bmi @d
+@s:
+	lda+2 0,y
+	iny
+	and #$00ff
+	bne @s
+	bra hp_kwn
+@d:
+	sty a0
+	lda #CB >> 16
+	sta a0+2
+	rts
+
+; the pager: start counting rows (D_PGROW) for a new piece of text
+pgstart:
+	lda #0
+	+STD D_PGROW
+	rts
+
+; print the text at A0 (lines end with 10, the text with 0), word wrapped to the screen
+; width (a long line's next lines keep its indent), stopping every screenful for a key:
+; space goes on, anything else stops
+pager:
+	+MOV32 a0, a2
+	ldx #79				; the width we fill (one less than the screen's)
+	jsr hp_vm9
+	beq +
+	ldx #39
++	stx d5
+@line:
+	jsr hp_a2b
+	bne +
+	rts
++
+	; the indent
+	stz d4
+@in:
+	jsr hp_a2b
+	cmp #' '
+	bne @ie
+	+INC32 a2
+	inc d4
+	bra @in
+@ie:
+	lda d5
+	lsr
+	cmp d4				; at most half the width
+	bcs @is
+	sta d4
+@is:
+	lda d4
+	sta d3				; column
+	jsr @indent
+@w:
+	; spaces before the next word
+	stz d1
+@sp:
+	jsr hp_a2b
+	cmp #' '
+	bne @wl
+	+INC32 a2
+	inc d1
+	bra @sp
+@wl:
+	; the word's length
+	ldy #0
+@wlc:
+	lda [a2],y
+	and #$00ff
+	beq @wle
+	cmp #10
+	beq @wle
+	cmp #' '
+	beq @wle
+	iny
+	bra @wlc
+@wle:
+	sty d2
+	tya
+	beq @eol			; the end of the line
+	clc
+	adc d3
+	adc d1
+	cmp d5
+	beq @fit
+	bcc @fit
+	lda d3				; doesn't fit: on the next line (unless it's the first word)
+	cmp d4
+	beq @fit
+	jsr @nl
+	bmi @stop
+	lda d4
+	sta d3
+	jsr @indent
+	stz d1
+@fit:
+	lda d3
+	clc
+	adc d1
+	sta d3
+@fs:
+	lda d1
+	beq @fw
+	dec d1
+	jsr space
+	bra @fs
+@fw:
+	lda d3
+	clc
+	adc d2
+	sta d3
+@fc:
+	jsr hp_a2b
+	sta d0
+	+INC32 a2
+	jsr putc
+	dec d2
+	bne @fc
+	bra @w
+@eol:
+	jsr hp_a2b
+	cmp #10
+	bne @el
+	+INC32 a2
+@el:
+	jsr @nl
+	bmi @stop
+	brl @line
+@stop:
+	rts
+; the indent: D4 spaces
+@indent:
+	lda d4
+	sta d0
+@ii:
+	lda d0
+	beq @ir
+	dec d0
+	jsr space
+	bra @ii
+@ir:
+	rts
+; a new line, and a pause when the screen is full. N set if the reader wants to stop
+@nl:
+	jsr crlf
+	lda #1
+	sta d0
+	stz d0+2
+	; (falls into pgrows)
+
+; D0 more rows have been printed: pause if that fills the screen. N set (D0 = -1) if
+; the reader wants to stop. keeps D1-D7/A0-A6
+pgrows:
+	+LDD D_PGROW
+	clc
+	adc d0
+	sta [a6],y
+	ldx #33				; rows before a pause
+	jsr hp_vm9
+	beq +
+	ldx #16
++	+LDD D_PGROW			; (doesn't change X)
+	stx d0
+	cmp d0
+	bcc pg_ok
+	lda #0
+	sta [a6],y
+; "-- press space for more --": N set (D0 = -1) if a key other than space was pressed
+pgpause:
+	+PUSH32 a0
+	+LEAC pg_more, a0
+	jsr puts
+	jsr getkey
+	pei (d0)
+	+LEAC pg_more, a0		; rub the prompt out
+@rub:
+	+GETC a0
+	beq @rd
+	jsr pstr
+	!tx 8," ",8,0
+	inc a0
+	bra @rub
+@rd:
+	plx
+	+POP32 a0
+	txa
+	and #$00ff
+	cmp #' '
+	bne pg_no
+pg_ok:
+	stz d0
+	stz d0+2
+	lda #0
+	rts
+pg_no:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	rts
+pg_more:
+	!tx "-- press space for more --",0

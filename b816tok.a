@@ -1,0 +1,1029 @@
+; IML BASIC 65816: module tok (see docs/basic816.md)
+	!al
+	!rl
+
+; ---------------------------------------------------------------- tokenizer
+
+; crunch helpers (A, X, Y scratch; they keep the pseudo registers but d0)
+tk_get5:				; A = d0 = the byte at A5 (taken), Z set if 0
+	lda [a5]
+	+INC32 a5
+	and #$00ff
+	sta d0
+	rts
+tk_peek5:				; A = d0 = the byte at A5 (not taken), Z set if 0
+	lda [a5]
+	and #$00ff
+	sta d0
+	rts
+tk_put:					; the byte at A1 = A, A1 + 1. keeps A
+	+A8
+	sta [a1]
+	+A16
+	+INC32 a1
+	rts
+tk_g1:					; A = the byte at A1 (taken), Z set if 0
+	lda [a1]
+	+INC32 a1
+	and #$00ff
+	rts
+tk_chk:					; Line too long unless A1 - A3 < MAXLINE
+	lda a1
+	sec
+	sbc a3
+	cmp #MAXLINE
+	bcs +
+	rts
++	+ERROR E_LL
+tk_wput:				; D_WORD(A6) + D2 = A (a byte), D2 + 1
+	pha
+	lda d2
+	clc
+	adc #D_WORD
+	tay
+	pla
+	+A8
+	sta [a6],y
+	+A16
+	inc d2
+	rts
+
+; crunch the text at A5 into tokens at A1. Keywords are whole words, so they have to be
+; separated from names (FOR I=1 TO 10, not FORI=1TO10). Letters outside strings, REM and
+; DATA are made upper case. Returns A1 after the final zero
+crunch:
+	+MOV32 a1,a3			; start, for the length check
+@l:
+	jsr tk_chk
+	jsr tk_get5
+	bne +
+	brl @end
++	cmp #'"'
+	beq @str
+	cmp #'?'
+	beq @print
+	cmp #$27
+	beq @apos
+	cmp #'*'
+	beq @star
+	jsr isalpha
+	bcs +
+	brl @word
++	lda d0
+	jsr tk_put
+	bra @l
+@print:
+	lda #TK_PRINT
+	jsr tk_put
+	bra @l
+@apos:
+	lda #TK_APOS
+	jsr tk_put
+	brl @raw
+@str:
+	jsr tk_put
+@sl:
+	jsr tk_get5
+	bne +
+	brl @end
++	jsr tk_put
+	cmp #'"'
+	bne @sl
+	bra @l
+@star:
+	; *name is a label at the start of a statement or after GOTO, GOSUB, THEN, ELSE,
+	; RESTORE, RUN, RESUME or a comma (ON ... GOTO); anywhere else * multiplies
+	jsr tk_put
+	jsr tk_peek5
+	jsr isalpha
+	bcs @l
+	lda a1
+	clc				; Y = the offset of the * from the start, minus 1
+	sbc a3
+	tay
+@sb:
+	cpy #0
+	beq @lab			; the start of the line
+	dey
+	lda [a3],y
+	and #$00ff
+	cmp #' '
+	beq @sb
+	sta t0
+	ldx #@aftere-@after-1
+-	lda @after,x
+	and #$00ff
+	cmp t0
+	beq @lab
+	dex
+	bpl -
+	brl @l
+@lab:
+	jsr tk_peek5
+	jsr islabel
+	bcc +
+	brl @l
++	+INC32 a5
+	lda d0
+	cmp #'a'
+	bcc @lu
+	cmp #'z'+1
+	bcs @lu
+	and #$00df
+@lu:
+	jsr tk_put
+	bra @lab
+@after:
+	!byte ':',',',TK_GOTO,TK_GOSUB,TK_THEN,TK_ELSE,TK_RESTORE,TK_RUN,TK_RESUME
+@aftere:
+@word:
+	; a name or a keyword: letters and digits, then maybe $ % &
+	stz d2				; length
+	+DEC32 a5
+@wl:
+	jsr tk_peek5
+	jsr isalpha
+	bcc @wc
+	jsr isdigit
+	bcs @wsfx
+@wc:
+	lda d0
+	cmp #'a'
+	bcc @wu
+	sbc #$20
+@wu:
+	+INC32 a5
+	ldx d2
+	cpx #40
+	bcs @wl				; much too long to be anything; the name check catches it
+	jsr tk_wput
+	bra @wl
+@wsfx:
+	lda d0
+	cmp #'$'
+	beq @ws
+	cmp #'%'
+	beq @ws
+	cmp #'&'
+	bne @we
+	ldy #1
+	lda [a5],y
+	and #$00ff
+	cmp #'H'			; A&H.. would be odd; &H after a name is not a suffix
+	beq @we
+	cmp #'h'
+	beq @we
+@ws:
+	+INC32 a5
+	lda d0
+	jsr tk_wput
+@we:
+	lda #0
+	jsr tk_wput
+	jsr findkw
+	lda d0
+	bne @kw
+	; FNname / PROCname: the FN or PROC keyword, then the name
+	ldy #D_WORD
+	lda [a6],y
+	cmp #'F'+'N'*256
+	bne @pr
+	ldy #D_WORD+2
+	jsr tk_isal
+	bcs @name
+	lda #TK_FN
+	jsr tk_put
+	lda #D_WORD+2
+	bra @nl0
+@pr:
+	cmp #'P'+'R'*256
+	bne @name
+	ldy #D_WORD+2
+	lda [a6],y
+	cmp #'O'+'C'*256
+	bne @name
+	ldy #D_WORD+4
+	jsr tk_isal
+	bcs @name
+	lda #TK_PROC
+	jsr tk_put
+	lda #D_WORD+4
+	bra @nl0
+@kw:
+	cmp #TK_EXT*256
+	bcc @k1
+	pha
+	lda #TK_EXT			; a two byte token
+	jsr tk_put
+	pla
+	jsr tk_put
+	brl @l
+@k1:
+	jsr tk_put
+	cmp #TK_REM
+	beq @raw
+	cmp #TK_DATA
+	beq @data
+	brl @l
+@name:
+	lda #D_WORD
+@nl0:
+	sta d2
+@nl:
+	ldy d2
+	lda [a6],y
+	and #$00ff
+	bne +
+	brl @l
++	jsr tk_put
+	inc d2
+	bra @nl
+@raw:
+	; the rest of the line as it is
+	jsr tk_chk
+	jsr tk_get5
+	beq @end
+	jsr tk_put
+	bra @raw
+@data:
+	; as it is, up to a ':' outside quotes
+	stz d1				; in quotes
+@dl:
+	jsr tk_chk
+	jsr tk_peek5
+	beq @end0
+	cmp #'"'
+	bne @dq
+	lda d1
+	eor #$00ff
+	sta d1
+@dq:
+	lda d1
+	bne @dc
+	lda d0
+	cmp #':'
+	bne @dc
+	brl @l
+@dc:
+	+INC32 a5
+	lda d0
+	jsr tk_put
+	bra @dl
+@end0:
+	+INC32 a5
+@end:
+	lda #0
+	jmp tk_put
+
+; is the byte at D_WORD+Y(A6) a letter? carry clear if so (d0 = it)
+tk_isal:
+	lda [a6],y
+	and #$00ff
+	sta d0
+	jmp isalpha
+
+; look up the word at D_WORD. D0 = its token, or 0. keeps the pseudo registers but d0
+findkw:
+	ldx #kwtab
+	lda #$80
+	jsr tk_find
+	bne @r
+	ldx #kwtab2
+	lda #TK_EXT*256+1		; two byte tokens
+	jsr tk_find
+@r:
+	rts
+
+; look in table X (numbered from A): D0 = the token, Z clear if found
+tk_find:
+	sta t0
+@l:
+	lda+2 0,x
+	and #$00ff
+	beq @no				; end of the table
+	ldy #D_WORD
+	+A8
+@c:
+	lda+2 0,x
+	cmp [a6],y
+	bne @skip
+	inx
+	iny
+	cmp #0
+	bne @c
+	+A16
+	lda t0
+	sta d0
+	stz d0+2
+	rts
+@skip:
+	+A16
+@s:
+	lda+2 0,x
+	inx
+	and #$00ff
+	bne @s
+	inc t0
+	bra @l
+@no:
+	stz d0
+	stz d0+2
+	lda #0
+	rts
+
+; X = the address of string A (0 = the first) of the zero separated table X. uses A, Y
+tk_nth:
+	tay
+	beq @r
+@s:
+	lda+2 0,x
+	inx
+	and #$00ff
+	bne @s
+	dey
+	bne @s
+@r:
+	rts
+
+; print keyword D0 (a token). keeps the pseudo registers
+putkw:
+	lda d0
+	and #$007f
+	ldx #kwtab
+	bra tk_putn
+
+; print two byte keyword D0 (the TX_ number). keeps the pseudo registers
+putkwx:
+	lda d0
+	and #$001f
+	dec
+	ldx #kwtab2
+; print string A of table X (code bank). keeps the pseudo registers
+tk_putn:
+	jsr tk_nth
+	+PUSH32 a0
+	stx a0
+	lda #CB>>16
+	sta a0+2
+	jsr puts
+	+POP32 a0
+	rts
+
+; the keywords with two byte tokens ($ff, then 1, 2, ...)
+kwtab2:
+	!tx "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
+	!tx "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
+	!tx "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
+	!byte 0
+
+; the keywords in token order (from $80). A word is a keyword only if it matches exactly
+kwtab:
+	!tx "END",0,"FOR",0,"NEXT",0,"DATA",0,"INPUT",0,"DIM",0,"READ",0,"LET",0
+	!tx "GOTO",0,"RUN",0,"IF",0,"RESTORE",0,"GOSUB",0,"RETURN",0,"REM",0,"STOP",0
+	!tx "ON",0,"POKE",0,"PRINT",0,"CONT",0,"LIST",0,"CLEAR",0,"NEW",0,"CLS",0
+	!tx "LOCATE",0,"COLOR",0,"WHILE",0,"WEND",0,"REPEAT",0,"UNTIL",0,"SWITCH",0,"CASE",0
+	!tx "DEFAULT",0,"ENDSWITCH",0,"ELSE",0,"ENDIF",0,"CALL",0,"MONITOR",0,"BYE",0,"DELETE",0
+	!tx "RANDOMIZE",0,"TRON",0,"TROFF",0,"LINE",0,"'",0,"LOMEM",0,"HIMEM",0
+	!tx "GR",0,"TEXT",0,"GRCLS",0,"PLOT",0,"GRCOLOR",0,"RECTANGLE",0,"CIRCLE",0
+	!tx "FILLRECTANGLE",0,"FILLCIRCLE",0
+	!tx "DEF",0,"SWAP",0,"RENUM",0,"RESUME",0,"ERROR",0,"ELSEIF",0,"LABELS",0,"ARRAYS",0,"PROC",0
+	; $c1
+	!tx "THEN",0,"TO",0,"STEP",0,"AND",0,"OR",0,"XOR",0,"NOT",0,"MOD",0,"TAB",0,"SPC",0
+	!tx "USING",0,"FN",0
+	; $cd: functions
+	!tx "SGN",0,"INT",0,"FIX",0,"ABS",0,"SQR",0,"RND",0,"LOG",0,"LN",0
+	!tx "LOG10",0,"EXP",0,"SIN",0,"COS",0,"TAN",0,"ATN",0,"ASN",0,"ACS",0
+	!tx "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
+	!tx "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
+	!tx "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
+	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0
+	!byte 0
+
+; ---------------------------------------------------------------- LIST, DELETE
+
+; parse a line range at A5: [n][-[m]] -> D6 = from, D7 = to. D5 = 1 if anything was given
+range:
+	+CLR32 d6
+	+LDI32 DIRECT-1,d7
+	+CLR32 d5
+	jsr peek
+	jsr isdigit
+	bcs @dash
+	jsr linenum
+	+MOV32 d0,d6
+	+MOV32 d0,d7
+	lda #1
+	sta d5
+	jsr peek
+@dash:
+	lda d0
+	and #$00ff
+	cmp #'-'
+	bne @r
+	+INC32 a5
+	lda #1
+	sta d5
+	+LDI32 DIRECT-1,d7
+	jsr peek
+	jsr isdigit
+	bcs @r
+	jsr linenum
+	+MOV32 d0,d7
+@r:
+	rts
+
+; d0:d1 = 0:the number of line A0. Z set if it's DIRECT (a direct command)
+tk_lnum:
+	stz d0
+	stz d0+2
+	ldy #LNUM
+	lda [a0],y
+	sta d1
+	iny
+	iny
+	lda [a0],y
+	sta d1+2
+	and d1
+	cmp #$ffff
+	rts
+
+; A0 = the next line (A0 + its length). A = the next line's length, Z set if it's the end
+tk_nxl:
+	clc
+	lda [a0]
+	adc a0
+	sta a0
+	lda a0+2
+	adc #0
+	sta a0+2
+	lda [a0]
+	rts
+
+st_list:
+	jsr range
+	+MOV32 d6,d0
+	jsr findline
+	jsr pgstart
+@l:
+	lda [a0]
+	beq @done
+	jsr tk_lnum
+	+CMP32 d1,d7			; past the end of the range?
+	bcc @done
+	jsr listline
+	jsr linelen			; the rows it took (a long line wraps)
+	ldx #80
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #9
+	beq +
+	ldx #40
++	stx t0
+	ldx #1
+	lda d0
+-	cmp t0
+	bcc +
+	sbc t0
+	inx
+	bra -
++	stx d0
+	stz d0+2
+	+PUSH32 a0
+	jsr pgrows			; a full screen: wait for space
+	+POP32 a0
+	lda d0				; (-1: stop)
+	bmi @done
+	jsr tk_nxl
+	jsr brkkey
+	beq @l
+@done:
+	jmp ready
+
+; how many characters LIST prints for line A0 -> D0. keeps everything else
+linelen:
+	+PUSH32 d1
+	+PUSH32 d2
+	+PUSH32 d3
+	+PUSH32 a0
+	+PUSH32 a2
+	+MOV32 a0,a2
+	jsr tk_lnum
+	jsr itoa			; the number
+	lda #1				; and the space after it
+	sta d3
+	ldy #0
+@n:
+	lda [a0],y
+	and #$00ff
+	beq @t
+	inc d3
+	iny
+	bra @n
+@t:
+	lda #LH
+	sta t1
+	stz d2				; in quotes
+	stz d1				; the last keyword
+@l:
+	ldy t1
+	lda [a2],y
+	and #$00ff
+	beq @e
+	inc t1
+	cmp #'"'
+	bne @q
+	pha
+	lda d2
+	eor #$00ff
+	sta d2
+	pla
+@q:
+	ldx d2
+	bne @one
+	cmp #$80
+	bcc @one
+	cmp #TK_EXT
+	bne @kw
+	ldy t1
+	lda [a2],y
+	inc t1
+	and #$001f
+	dec
+	ldx #kwtab2
+	bra @kn
+@kw:
+	sta d1
+	and #$007f
+	ldx #kwtab
+@kn:
+	jsr tk_nth
+@kl:
+	lda+2 0,x
+	inx
+	and #$00ff
+	beq @kd
+	inc d3
+	bra @kl
+@kd:
+	lda d1
+	cmp #TK_REM
+	beq @raw
+	cmp #TK_APOS
+	bne @l
+@raw:
+	ldy t1
+	lda [a2],y
+	and #$00ff
+	beq @e
+	inc t1
+	inc d3
+	bra @raw
+@one:
+	inc d3
+	bra @l
+@e:
+	lda d3
+	sta d0
+	stz d0+2
+	+POP32 a2
+	+POP32 a0
+	+POP32 d3
+	+POP32 d2
+	+POP32 d1
+	rts
+
+; print line A0 (number, a space, the text). keeps A0
+listline:
+	+PUSH32 a0
+	+PUSH32 a1
+	clc
+	lda a0
+	adc #LH
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	jsr tk_lnum
+	jsr pint
+	jsr space
+	stz d1				; in quotes
+@l:
+	jsr tk_g1
+	beq @e
+	cmp #'"'
+	bne @t
+	pha
+	lda d1
+	eor #$00ff
+	sta d1
+	pla
+@t:
+	ldx d1
+	bne @c
+	cmp #$80
+	bcc @c
+	cmp #TK_EXT
+	bne @k
+	jsr tk_g1
+	sta d0
+	jsr putkwx
+	bra @l
+@k:
+	sta d0
+	jsr putkw
+	lda d0
+	cmp #TK_REM
+	beq @raw
+	cmp #TK_APOS
+	beq @raw
+	bra @l
+@c:
+	jsr tk_putc
+	bra @l
+@raw:
+	jsr tk_g1
+	beq @e
+	jsr tk_putc
+	bra @raw
+@e:
+	jsr crlf
+	+POP32 a1
+	+POP32 a0
+	rts
+
+; print the byte in A (d0 = it)
+tk_putc:
+	sta d0
+	jmp putc
+
+; Ctrl-Z (the break key) waiting? Z clear (and the key taken) if so
+brkkey:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq @r
+	+A8
+	lda #BRKKEY
+	sta IO_KEYQ_FIND		; anywhere in the queue
+	+A16
+	stz d0+2
+	lda IO_KEYQ_FOUND
+	and #$00ff
+	sta d0
+@r:
+	rts
+
+st_delete:
+	jsr range
+	+TST32 d5
+	beq @sn
+@l:
+	+MOV32 d6,d0
+	jsr findline
+	lda [a0]
+	beq @done
+	jsr tk_lnum
+	+CMP32 d1,d7
+	bcc @done
+	+MOV32 d1,d6			; delete this one
+	+PUSH32 d6
+	+PUSH32 d7
+	+MOV32 d1,d7
+	+CLR32 d6
+	jsr edit_line
+	+POP32 d7
+	+POP32 d6
+	bra @l
+@done:
+	jsr clear_all
+	+CLRD32 D_CONTPTR
+	jmp ready
+@sn:
+	+ERROR E_SN
+
+; ---------------------------------------------------------------- running
+
+; start the statement at A5 (or the ':' or end of line before it)
+newstmt:
+	ldy #D_STMTSP			; (STACKTOP, or the base of an FN/PROC call)
+	lda [a6],y
+	tcs
+	jsr brkkey			; Ctrl-Z? (even behind keys typed ahead)
+	beq @nb
+	jmp do_break
+@nb:
+	+LDD32 D_VARBOT,d0		; temporaries start again (below the caller's, in a call)
+	+LDD32 D_TMPBASE,d1
+	ora d1
+	beq @tb
+	+CMP32 d0,d1
+	bcs @tb
+	+MOV32 d1,d0
+@tb:
+	+STD32 d0,D_TMPPTR
+	; low on space and some of the heap is dead: compact it now, while no temporary
+	; string can be pointing into it
+	+TSTD32 D_GARBAGE
+	beq @s
+	ldy #D_STRTOP
+	sec
+	lda d0
+	sbc [a6],y
+	sta d0
+	iny
+	iny
+	lda d0+2
+	sbc [a6],y
+	sta d0+2
+	+CMPI32 $22000,d0
+	bcs @s
+	jsr gc
+@s:
+	jsr tk_get5
+	bne +
+	jmp nextline
++	cmp #' '
+	beq @s
+	cmp #':'
+	beq @s
+	ldy #D_STMT
+	lda a5
+	sec
+	sbc #1
+	sta [a6],y
+	iny
+	iny
+	lda a5+2
+	sbc #0
+	sta [a6],y
+	lda d0
+	cmp #$80
+	bcc ns_let
+	cmp #TK_MID
+	bne @nm
+	jsr st_midset
+	bra after_stmt
+@nm:
+	cmp #TK_EXT
+	bne @nx
+	jsr tk_get5			; a two byte token: TIMEGET, HELP... are statements
+	ldx #0
+@xl:
+	lda tk_xst,x
+	beq ns_sn
+	cmp d0
+	beq @xf
+	inx
+	inx
+	inx
+	inx
+	bra @xl
+@xf:
+	jsr (tk_xst+2,x)
+	bra after_stmt
+@nx:
+	cmp #TK_LASTST+1
+	bcs ns_sn
+	and #$007f
+	asl
+	tax
+	jsr (stmttab,x)
+after_stmt:
+	jsr peek
+	beq @ns
+	lda d0
+	and #$00ff
+	cmp #':'
+	beq @ns
+	cmp #TK_ELSE
+	bne ns_sn
+@ns:
+	jmp newstmt
+ns_sn:
+	+ERROR E_SN
+ns_let:
+	lda d0
+	cmp #'*'			; *label: nothing to do
+	bne @nl
+@lb:
+	jsr tk_peek5
+	jsr islabel
+	bcs after_stmt
+	+INC32 a5
+	bra @lb
+@nl:
+	+DEC32 a5
+	jsr isalpha
+	bcs ns_sn
+	jsr st_let
+	bra after_stmt
+
+; the two byte statements: TX_ number, routine
+tk_xst:
+	!word TX_HELP,st_help,TX_PACK,st_pack,TX_UNPACK,st_unpack
+	!word TX_GRADRECT,st_gradrect,TX_GRADCIRCLE,st_gradcircle,TX_DITHER,st_dither
+	!word TX_DRAWTEXT,st_drawtext,TX_MLIST,st_mlist,TX_INGEST,st_ingest
+	!word TX_TIMEGET,st_timeget,0
+
+stmttab:
+	!word st_end,st_for,st_next,st_data,st_input,st_dim,st_read,st_let
+	!word st_goto,st_run,st_if,st_restore,st_gosub,st_return,st_rem,st_stop
+	!word st_on,st_poke,st_print,st_cont,st_list,st_clear,st_new,st_cls
+	!word st_locate,st_color,st_while,st_wend,st_repeat,st_until,st_switch,st_case
+	!word st_case,st_endsw,st_else,st_endif,st_call,st_monitor,st_monitor,st_delete
+	!word st_randomize,st_tron,st_troff,st_line,st_rem,st_lomem,st_himem
+	!word st_gr,st_text,st_grcls,st_plot,st_grcolor,st_rect,st_circle,st_fillrect,st_fillcircle
+	!word st_def,st_swap,st_renum,st_resume,st_error,st_elseif,st_labels,st_arrays,st_proc
+
+; the end of a line: go on to the next one
+nextline:
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	beq @direct
+	jsr tk_nxl
+	beq @end
+	jsr enterline
+	jmp newstmt
+@end:
+	+TSTD32 D_CALLFR		; the end of the program in an FN/PROC body
+	beq @direct
+	+ERROR E_DF
+@direct:
+	jmp ready
+
+; make A0 the current line, A5 its start
+enterline:
+	+STD32 a0,D_CURLIN
+	clc
+	lda a0
+	adc #LH
+	sta a5
+	lda a0+2
+	adc #0
+	sta a5+2
+	+CLRDB D_SLIF
+	+LDDB D_TRACE
+	beq @r
+	lda #'['
+	jsr tk_putc
+	jsr tk_lnum
+	jsr pint
+	lda #']'
+	jsr tk_putc
+	+LDD32 D_CURLIN,a0
+@r:
+	rts
+
+; go to line D0
+goline:
+	jsr findline
+	+TST32 d1
+	beq @us
+	jsr enterline
+	jmp newstmt
+@us:
+	+ERROR E_US
+
+; ---------------------------------------------------------------- errors and break
+
+; error A (16 bits)
+error:
+	ldx #STACKTOP
+	txs
+	pha				; the error
+	+TSTD32 D_CALLFR		; inside an FN/PROC body: not trapped
+	pha
+	jsr toplevel
+	pla
+	sta d2
+	pla
+	sta d0
+	stz d0+2
+	cmp #E_UP
+	beq @num
+	tax
+	lda gwnum,x
+	and #$00ff
+	ldy #D_ERRNUM
+	sta [a6],y
+	iny
+	iny
+	lda #0
+	sta [a6],y
+@num:
+	lda d0
+	+STD D_ERRCODE
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	php
+	+STD32 d1,D_ERRLINE
+	plp
+	bne @p
+	+CLRD32 D_ERRLINE
+	bra @show			; direct commands aren't trapped
+@p:
+	lda d2
+	bne @show
+	+LDDB D_ONERRF
+	beq @show
+	+LDDB D_INERR
+	bne @show			; an error in the handler stops the program
+	+STD32 a0,D_ERRLIN
+	+LDD32 D_STMT,t0
+	+STD32 t0,D_ERRSTMT
+	lda d0
+	sta d7
+	+LDD32 D_ONERR,d0
+	jsr findline
+	+TST32 d1
+	beq @nh
+	lda #$ff
+	+STDB D_INERR
+	jsr enterline
+	jmp newstmt
+@nh:
+	lda d7
+	sta d0
+@show:
+	+CLRDB D_INERR
+	+LDD D_ERRCODE			; (d0 was changed by tk_lnum)
+	pha
+	jsr textback
+	jsr col0
+	lda #'?'
+	jsr tk_putc
+	pla
+	ldx #errmsgs
+	jsr tk_putn
+	+LDD D_ERRCODE
+	cmp #E_UP
+	bne @e
+	+CLR32 d0
+	+LDD32 D_ERRNUM,d1
+	jsr space
+	jsr pint
+@e:
+	jsr pstr
+	!tx " error",0
+; " in <line>", a new line, no CONT, the control stack empty, and back to Ready
+tk_stop:
+	jsr inline
+	jsr crlf
+	+CLRD32 D_CONTPTR
+	+LEAD D_CSTTOP,t0
+	+STD32 t0,D_CSP
+	jmp ready
+
+; print " in <line>" unless it was a direct command
+inline:
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	beq @r
+	jsr pstr
+	!tx " in ",0
+	jmp pint
+@r:
+	rts
+
+errmsgs:
+	!tx "Syntax",0,"Out of memory",0,"Undefined line",0,"Type mismatch",0
+	!tx "Overflow",0,"Division by zero",0,"Illegal function call",0
+	!tx "NEXT without FOR",0,"RETURN without GOSUB",0,"Out of DATA",0
+	!tx "Bad subscript",0,"Redimensioned array",0,"String too long",0
+	!tx "Can't continue",0,"Formula too complex",0,"WEND without WHILE",0
+	!tx "UNTIL without REPEAT",0,"WHILE without WEND",0,"IF without ENDIF",0
+	!tx "SWITCH without ENDSWITCH",0,"Line too long",0,"Undefined function",0
+	!tx "RESUME without",0,"Unprintable",0,"Illegal direct",0,"Undefined label",0,"Array not dimensioned",0
+	!tx "DEF without END",0,"END FN without RETURN",0,"END PROC without PROC",0
+	!tx "Not a packed program",0,"Packed by another BASIC version",0
+
+; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
+gwnum:
+	!byte 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
+	!byte 39,40
+
+; Ctrl-Z: stop, remembering where for CONT
+do_break:
+	jsr textback
+	jsr col0
+	+TSTD32 D_CALLFR
+	beq @top
+	jsr toplevel			; stopped inside an FN/PROC: no CONT
+	jsr tk_break
+	jmp tk_stop
+@top:
+	+STD32 a5,D_CONTPTR
+	+LDD32 D_CURLIN,a0
+	+STD32 a0,D_CONTLIN
+	jsr tk_lnum
+	bne @p
+	+CLRD32 D_CONTPTR		; can't continue a direct command
+@p:
+	jsr tk_break
+	jsr inline
+	jsr crlf
+	jmp ready
+
+tk_break:
+	jsr pstr
+	!tx "Break",0
+	rts

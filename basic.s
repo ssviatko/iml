@@ -944,8 +944,10 @@ st_arrays:
 	move.b (a0,d0.w),d1
 	move.l d6,d0
 	bsr mul32lo
+	move.l d0,d7			; (vardata changes D0)
 	move.l a4,a0
 	bsr vardata
+	move.l d7,d0
 	move.w (a1),d1
 	lsl.w #2,d1
 	addq.w #2,d1
@@ -1295,7 +1297,8 @@ skipsp:
 	subq.l #1,a5
 	rts
 
-; skip spaces at A5, then D0 = the next character (not taken). Z set at the end of the line
+; skip spaces at A5, then D0 = the next character (not taken). Z set at the end of the line.
+; A ' comment counts as the end of the line (D0 = 0), so it can follow any statement
 peek:
 	cmp.b #' ',(a5)
 	bne .p
@@ -1303,6 +1306,12 @@ peek:
 	bra peek
 .p:
 	move.b (a5),d0
+	cmp.b #TK_APOS,d0
+	beq .c
+	tst.b d0
+	rts
+.c:
+	moveq #0,d0
 	rts
 
 ; the next character must be D0, take it
@@ -9428,8 +9437,11 @@ fn_str:
 	beq .c
 	move.b #' ',(a0)+
 .c:
-	move.b (a2)+,(a0)+
-	bne .c
+	move.b (a2)+,d0			; (not the zero: the string has no room for it)
+	beq .e
+	move.b d0,(a0)+
+	bra .c
+.e:
 	rts
 
 ; ( string , n ) -> VA = the string, D1 = n (0-65535)
@@ -10301,12 +10313,15 @@ helptab:
 	dc.b "next CASE/DEFAULT/ENDSWITCH. Numbers or strings.",10
 	dc.b 0
 	dc.b "CALL",0,0
-	dc.b "CALL address [, d0, d1, ...]      call machine code (return with RTS)",10
-	dc.b "X% = CALL(address [, d0, ...])    the same, giving back D0",10
+	dc.b "CALL address [, v, ...]     call machine code. 68000: up to 8 values go in",10
+	dc.b "                            D0-D7, return with RTS. 65816: up to 3 go in A,",10
+	dc.b "                            X and Y (16 bits), return with RTL",10
+	dc.b "X% = CALL(address [, v, ...])   the same, giving back D0 (65816: X:A)",10
 	dc.b 0
 	dc.b "MONITOR",0,"BYE",0,0
 	dc.b "MONITOR (or BYE)",10
-	dc.b "Go back to the 68000 monitor; W there comes back with everything kept.",10
+	dc.b "Go back to the monitor; W there (ZW on the 65816) comes back with everything",10
+	dc.b "kept.",10
 	dc.b 0
 	dc.b "DELETE",0,0
 	dc.b "DELETE from-to",10

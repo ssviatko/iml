@@ -58,10 +58,14 @@ $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 
 	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS)
 
-$(65816_TARGET): $(65816_OBJS)
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 
 	acme -r e4.r e4.a
 	acme -r 1c.r 1c.a
+	python3 b816gen.py
+	acme -DBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
+	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1c0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
+	acme -r b816.r b816.a
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
 $(Z80_TARGET): $(Z80_OBJS)

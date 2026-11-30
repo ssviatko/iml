@@ -1,0 +1,1744 @@
+; IML BASIC 65816: module gfx (see docs/basic816.md)
+	!al
+	!rl
+
+; graphics and gradients (basic.s "graphics" and "gradients"). bigellipse, DRAWTEXT and
+; TEXTWIDTH (in basic.s between UNPACK and the gradients) are in b816pack.a
+;
+; 4096 color pixels: video memory is low byte first. The 68000 keeps the color in D7 (and
+; gradpix returns it in D0) with its bytes swapped, so that its big endian word store puts
+; the low byte first; here D7/D0 hold the color as it is (not swapped), and a 16 bit
+; little endian store writes the same two bytes in the same order.
+;
+; D_GMIN and D_GRANGE (only used here) are plain little endian 64 bit numbers.
+
+VIDSTART	= $180000
+
+; module scratch ($80-$ff)
+gf_k		= $80			; 2: work
+gf_m		= $82			; 2: pset's nibble mask
+gf_sg		= $84			; 2: signs (gf_m64)
+gf_f		= $86			; 2: gradpix: the fraction, 0-256
+gf_dt		= $88			; 2: gradpix: the dither
+gf_c0		= $92			; 2: grad: start color
+gf_c1		= $94			; 2: end color
+gf_mf		= $96			; 2: gf_mmq: 0 min, $8000 max
+gf_p		= $98			; 4: a pointer (floats in the block)
+gf_q		= $a0			; 8: 64 bit accumulator
+gf_t		= $a8			; 8: 64 bit temporary
+gf_p0		= $b0			; 8: grad: x0*dx
+gf_p1		= $b8			; 8: x1*dx
+gf_p2		= $c0			; 8: y0*dy
+gf_p3		= $c8			; 8: y1*dy
+gf_mn		= $d0			; 8: the min
+gf_mx		= $d8			; 8: the max / the middle
+; the ellipse (E_xx on the 68000; overlaps gf_p0.. which are done with by then)
+gf_ex0		= $b0			; x0, y0, x1, y1 in the order of d2-d5
+gf_ey0		= $b4
+gf_ex1		= $b8
+gf_ey1		= $bc
+gf_ea		= $c0
+gf_eb		= $c4
+gf_eb1		= $c8
+gf_edx		= $cc
+gf_edy		= $d0
+gf_eerr		= $d4
+gf_efill	= $d8
+gf_eaa		= $dc
+
+; N set if the long r < the long s (signed). changes A
+!macro gf_slt .r, .s {
+	lda .r
+	cmp .s
+	lda .r+2
+	sbc .s+2
+	bvc +
+	eor #$8000
++
+}
+
+; ---------------------------------------------------------------- graphics
+
+; arguments for a statement, with or without parentheses: D0 = fewest, D1 = most.
+; -> D_GARG (each a 32 bit integer), D_GCNT
+gargs:
+	lda d1
+	pha
+	lda d0
+	pha
+	lda #0
+	ldy #D_GCNT
+	sta [a6],y
+	lda #'('
+	jsr gf_skip
+	pha				; S+1 parentheses?, S+3 fewest, S+5 most
+@l:
+	jsr gf_int32
+	ldy #D_GCNT
+	lda [a6],y
+	cmp 5,s
+	bcs @sn				; too many
+	inc
+	sta [a6],y
+	dec
+	asl
+	asl
+	adc #D_GARG
+	tay
+	jsr gf_std1
+	lda #','
+	jsr gf_skip
+	bne @l
+	pla
+	beq @c
+	+EXPECT ')'
+@c:
+	ldy #D_GCNT
+	lda [a6],y
+	cmp 1,s
+	plx
+	plx
+	bcc @sn
+	rts
+@sn:
+	+ERROR E_SN
+
+; A = a character: if it's next (after spaces), take it and return A = 1 (Z clear),
+; otherwise A = 0 (Z set)
+gf_skip:
+	pha
+	jsr peek
+	pla
+	eor d0
+	and #$00ff
+	bne @n
+	+INC32 a5
+	lda #1
+	rts
+@n:
+	lda #0
+	rts
+
+; a whole number that fits in 32 bits (signed) -> D1
+gf_int32:
+	jsr evalint
+	lda d1+2
+	asl
+	lda #0
+	bcc @p
+	dec
+@p:
+	cmp d0
+	bne @fc
+	cmp d0+2
+	bne @fc
+	rts
+@fc:
+	jmp fcerr
+
+; the long at D_xx(A6) (Y = xx) = D1
+gf_std1:
+	lda d1
+	sta [a6],y
+	iny
+	iny
+	lda d1+2
+	sta [a6],y
+	rts
+
+; gargs with D0 = A, D1 = X
+gf_ga:
+	sta d0
+	stx d1
+	jmp gargs
+
+; one argument -> D0
+gf_arg1:
+	lda #1
+	tax
+	jsr gf_ga
+	+LDD32 D_GARG,d0
+	rts
+
+; the video mode = A
+gf_setmode:
+	+A8
+	sta IO_VIDMODE
+	+A16
+	rts
+
+; after an error or Ctrl-Z in a graphics mode, go back to text so the message shows
+textback:
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #8
+	bcs @r
+	lda #9
+	jsr gf_setmode
+	jmp st_cls
+@r:
+	rts
+
+; GR(mode): 0, 1, 2 (16 colors) or 4, 5, 6 (4096 colors). Clears the screen
+st_gr:
+	jsr gf_arg1
+	lda d0+2
+	bne @fc
+	lda d0
+	cmp #7
+	bcs @fc
+	cmp #3
+	beq @fc
+	jsr gf_setmode
+	jmp st_grcls
+@fc:
+	jmp fcerr
+
+; TEXT(mode): 8 (40 columns) or 9 (80 columns). Clears the screen
+st_text:
+	jsr gf_arg1
+	lda d0+2
+	bne @fc
+	lda d0
+	cmp #8
+	beq @ok
+	cmp #9
+	bne @fc
+@ok:
+	jsr gf_setmode
+	jmp st_cls
+@fc:
+	jmp fcerr
+
+; the size of the graphics mode now in use -> D_GW, D_GH, D_GROW, D_GDEEP. Not a
+; graphics mode: Illegal function call
+gsetup:
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #7
+	bcs @fc
+	cmp #3
+	beq @fc
+	asl
+	asl
+	asl
+	tax
+	ldy #D_GW
+@l:
+	lda gf_modes,x
+	cpy #D_GDEEP
+	beq @b
+	sta [a6],y
+	inx
+	inx
+	iny
+	iny
+	bra @l
+@b:
+	+A8
+	sta [a6],y
+	+A16
+	rts
+@fc:
+	jmp fcerr
+gf_modes:
+	!word 120,68,60,0, 240,136,120,0, 480,272,240,0, 0,0,0,0
+	!word 120,68,240,1, 240,136,480,1, 480,272,960,1
+
+; GRCLS: clear the graphics screen to black
+st_grcls:
+	jsr gsetup
+	ldy #D_GH
+	lda [a6],y
+	sta rt_x
+	ldy #D_GROW
+	lda [a6],y
+	sta rt_y
+	jsr rt_mulu16
+	+MOV32 rt_r,t0
+	+LSR32 t0			; words
+	+LDI32 VIDSTART,a0
+	ldy #0
+@c:
+	lda #0
+	sta [a0],y
+	iny
+	iny
+	bne @n
+	inc a0+2
+@n:
+	+DEC32 t0
+	+TST32 t0
+	bne @c
+	rts
+
+; GRCOLOR(color): the color for drawing when none is given
+st_grcolor:
+	jsr gf_arg1
+	lda d0+2
+	bne @fc
+	lda d0
+	ldy #D_GRCOLOR
+	sta [a6],y
+	rts
+@fc:
+	jmp fcerr
+
+; D7 = the color to draw with: argument D0 if there are more than D0 arguments, otherwise
+; GRCOLOR. 16 color modes: 0-15 (GRCOLOR uses its low 4 bits), put in both nibbles.
+; 4096 color modes: 16 bits (not swapped here: see the top)
+gcolor:
+	lda d0
+	ldy #D_GCNT
+	cmp [a6],y
+	bcs @def
+	asl
+	asl
+	adc #D_GARG
+	tay
+	lda [a6],y
+	sta d7
+	iny
+	iny
+	lda [a6],y
+	sta d7+2
+	bne @fc
+	+LDDB D_GDEEP
+	bne @r
+	lda d7
+	cmp #16
+	bcs @fc
+	bra @nib
+@def:
+	stz d7+2
+	ldy #D_GRCOLOR
+	lda [a6],y
+	sta d7
+	+LDDB D_GDEEP
+	bne @r
+	lda d7
+	and #15
+	sta d7
+@nib:
+	asl
+	asl
+	asl
+	asl
+	ora d7
+	sta d7
+@r:
+	rts
+@fc:
+	jmp fcerr
+
+; coordinates in D_GARG must be within -32768..32767
+gcoords:
+	ldy #D_GCNT
+	lda [a6],y
+	tax
+	ldy #D_GARG
+@l:
+	lda [a6],y
+	asl
+	lda #0
+	bcc @p
+	dec
+@p:
+	iny
+	iny
+	cmp [a6],y
+	bne @fc
+	iny
+	iny
+	dex
+	bne @l
+	rts
+@fc:
+	jmp fcerr
+
+; plot (D2, D3) in color D7 (off the screen: nothing). keeps everything but D0/D1/A0
+pset:
+	lda d2+2			; whole coordinates: anything off the screen (however
+	bne @r				; far) is left out, never wrapped around onto it
+	lda d3+2
+	bne @r
+	ldy #D_GW
+	lda d2
+	cmp [a6],y
+	bcs @r
+	ldy #D_GH
+	lda d3
+	cmp [a6],y
+	bcs @r
+	sta rt_x
+	ldy #D_GROW
+	lda [a6],y
+	sta rt_y
+	jsr rt_mulu16
+	lda rt_r
+	sta a0
+	lda rt_r+2
+	clc
+	adc #VIDSTART >> 16
+	sta a0+2
+	+LDDB D_GDEEP
+	beq @n
+	+LDDB D_GRAD
+	beq @p
+	jsr gradpix			; -> D0, the pixel
+	lda d0
+	bra @s
+@p:
+	lda d7
+@s:
+	pha
+	lda d2
+	asl
+	tay
+	pla
+	sta [a0],y
+@r:
+	rts
+@n:
+	lda d2
+	lsr
+	tay				; carry: the odd pixel
+	+A8
+	lda #$f0			; the even pixel is the high nibble
+	bcc @e
+	lda #$0f
+@e:
+	sta gf_m
+	lda [a0],y
+	eor d7
+	and gf_m
+	eor [a0],y
+	sta [a0],y
+	+A16
+	rts
+
+; the long at X (d2 or d3) at least 0 and the one at X+8 (d4 or d5) at most the word at
+; D_xx(A6) - 1 (Y = xx: D_GW or D_GH)
+gf_clip:
+	lda 2,x
+	bpl @a
+	stz 0,x
+	stz 2,x
+@a:
+	lda [a6],y
+	dec
+	sta t0
+	cmp 8,x
+	lda #0
+	sbc 10,x
+	bvc @v
+	eor #$8000
+@v:
+	bpl @r
+	lda t0
+	sta 8,x
+	stz 10,x
+@r:
+	rts
+
+; a horizontal line from D2 to D4 on row D3 (D2 <= D4). keeps D2-D7
+hline:
+	lda d3+2			; (unsigned: a row above the screen is huge)
+	bne @r
+	ldy #D_GH
+	lda d3
+	cmp [a6],y
+	bcs @r
+	+PUSH32 d2
+	+PUSH32 d4
+	ldx #d2
+	ldy #D_GW
+	jsr gf_clip
+@b:
+	+gf_slt d4,d2
+	bmi @e
+	jsr pset
+	+INC32 d2
+	bra @b
+@e:
+	+POP32 d4
+	+POP32 d2
+@r:
+	rts
+
+; carry set if the longs at X and X+8 are both negative, or both at least the word at
+; D_xx(A6) (Y = xx)
+gf_off:
+	lda [a6],y
+	sta gf_k
+	lda 2,x
+	and 10,x
+	bmi @y
+	jsr @ge
+	bcc @r
+	txa
+	clc
+	adc #8
+	tax
+@ge:
+	lda 2,x
+	bmi @n
+	bne @y
+	lda 0,x
+	cmp gf_k
+	rts
+@y:
+	sec
+	rts
+@n:
+	clc
+@r:
+	rts
+
+; D0 = the middle of the longs at X and X+8, worked out without overflowing
+gf_mid:
+	lda 2,x
+	cmp #$8000
+	ror
+	sta d0+2
+	lda 0,x
+	ror
+	sta d0
+	lda 10,x
+	cmp #$8000
+	ror
+	sta t0+2
+	lda 8,x
+	ror
+	sta t0
+	lda 0,x
+	and 8,x
+	and #1
+	clc
+	adc t0
+	sta t0
+	bcc @n
+	inc t0+2
+@n:
+	+ADD32 t0,d0
+	rts
+
+; Z set if the longs at X and X+8 are equal
+gf_eq:
+	lda 0,x
+	cmp 8,x
+	bne @r
+	lda 2,x
+	cmp 10,x
+@r:
+	rts
+
+; a line from (D2, D3) to (D4, D5) in color D7 (Bresenham)
+dline:
+	; wholly to one side of the screen: nothing to draw
+	ldx #d2
+	ldy #D_GW
+	jsr gf_off
+	bcs @r
+	ldx #d3
+	ldy #D_GH
+	jsr gf_off
+	bcs @r
+	; short enough to step along (every end within +-16384)?
+	ldx #d2
+@k:
+	lda 0,x
+	clc
+	adc #16384
+	tay
+	lda 2,x
+	adc #0
+	bne @split
+	tya
+	bmi @split
+	inx
+	inx
+	inx
+	inx
+	cpx #d5+4
+	bne @k
+	jmp dline_raw
+@split:
+	; in two at the middle (worked out without overflowing)
+	+PUSH32 d5
+	+PUSH32 d4
+	ldx #d3
+	jsr gf_mid
+	+MOV32 d0,d5			; the middle y
+	+PUSH32 d0
+	ldx #d2
+	jsr gf_mid
+	+MOV32 d0,d4			; the middle x
+	+PUSH32 d0
+	jsr dline			; (x0, y0) to the middle
+	+POP32 d2
+	+POP32 d3
+	+POP32 d4
+	+POP32 d5
+	jmp dline			; the middle to (x1, y1)
+@r:
+	rts
+
+; the long at X = its absolute value, the long at X+8 = 1 or -1 (its sign)
+gf_abss:
+	lda #1
+	sta 8,x
+	stz 10,x
+	lda 2,x
+	bpl @r
+	lda #$ffff
+	sta 8,x
+	sta 10,x
+	sec
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+@r:
+	rts
+
+; a line from (D2, D3) to (D4, D5), every end within +-16384 (Bresenham)
+dline_raw:
+	sec
+	lda d4
+	sbc d2
+	sta a1
+	lda d4+2
+	sbc d2+2
+	sta a1+2
+	ldx #a1
+	jsr gf_abss			; a1 = dx, a3 = sx
+	sec
+	lda d5
+	sbc d3
+	sta a2
+	lda d5+2
+	sbc d3+2
+	sta a2+2
+	ldx #a2
+	jsr gf_abss			; a4 = sy
+	+NEG32 a2			; -dy
+	+MOV32 a1,d6
+	+ADD32 a2,d6			; err
+@l:
+	jsr pset
+	ldx #d2
+	jsr gf_eq
+	bne @s
+	ldx #d3
+	jsr gf_eq
+	beq @r
+@s:
+	lda d6
+	asl
+	sta d0
+	lda d6+2
+	rol
+	sta d0+2			; e2
+	+gf_slt d0,a2
+	bmi @n1
+	+ADD32 a2,d6
+	+ADD32 a3,d2
+@n1:
+	+gf_slt a1,d0
+	bmi @l
+	+ADD32 a1,d6
+	+ADD32 a4,d3
+	bra @l
+@r:
+	rts
+
+; d2-d5 = the first four arguments
+gf_ldargs:
+	ldx #0
+	ldy #D_GARG
+@l:
+	lda [a6],y
+	sta d2,x
+	iny
+	iny
+	inx
+	inx
+	cpx #16
+	bne @l
+	rts
+
+; PLOT(x, y [, color])
+st_plot:
+	lda #2
+	ldx #3
+	jsr gf_gac
+	jmp pset
+
+; LINE(x1, y1, x2, y2 [, color])
+st_gline:
+	jsr gfour
+	jmp dline
+
+; the four corners and the color of LINE, RECTANGLE and CIRCLE -> D2-D5, D7
+gfour:
+	lda #4
+	ldx #5
+; A to X arguments, the last one the color: gsetup, D7 = the color, D2-D5 = the arguments
+gf_gac:
+	pha
+	jsr gf_ga
+	jsr gsetup
+	pla
+	sta d0
+	jsr gcolor
+	jmp gf_ldargs
+
+; put the corners in order: D2 <= D4, D3 <= D5
+gorder:
+	ldx #d2
+	jsr gf_ord
+	ldx #d3
+; swap the longs at X and X+8 if the one at X+8 is less (signed)
+gf_ord:
+	lda 8,x
+	cmp 0,x
+	lda 10,x
+	sbc 2,x
+	bvc @v
+	eor #$8000
+@v:
+	bmi gf_swap
+	rts
+; swap the longs at X and X+8
+gf_swap:
+	lda 0,x
+	ldy 8,x
+	sta 8,x
+	sty 0,x
+	lda 2,x
+	ldy 10,x
+	sta 10,x
+	sty 2,x
+	rts
+
+; RECTANGLE(x1, y1, x2, y2 [, color])
+st_rect:
+	jsr gfour
+	jsr gorder
+	jsr hline			; top
+	ldx #d3
+	jsr gf_swap
+	jsr hline			; bottom
+	ldx #d3
+	jsr gf_swap
+	+PUSH32 d5
+	+PUSH32 d4
+	+PUSH32 d3
+	+PUSH32 d2
+	+MOV32 d2,d4
+	jsr dline			; left
+	+POP32 d2
+	+POP32 d3
+	+POP32 d4
+	+POP32 d5
+	+MOV32 d4,d2
+	jmp dline			; right
+
+; FILLRECTANGLE(x1, y1, x2, y2 [, color])
+st_fillrect:
+	jsr gfour
+fillrect_core:
+	jsr gorder
+	ldx #d3				; only the rows on the screen
+	ldy #D_GH
+	jsr gf_clip
+@l:
+	+gf_slt d5,d3
+	bmi @r
+	jsr hline
+	+INC32 d3
+	bra @l
+@r:
+	rts
+
+; CIRCLE(x1, y1, x2, y2 [, color]): the circle (or ellipse) that fits in the rectangle
+st_circle:
+	stz d6
+	stz d6+2
+	bra ellipse
+; FILLCIRCLE(x1, y1, x2, y2 [, color])
+st_fillcircle:
+	lda #1
+	sta d6
+	stz d6+2
+
+; Alois Zingl's ellipse in a rectangle. D6 = 1 to fill. The rectangle can be at most 512
+; pixels wide and high (to keep the arithmetic in 32 bits)
+ellipse:
+	+PUSH32 d6
+	jsr gfour
+	+POP32 d6
+ellipse_core:
+	jsr gorder
+	lda d6
+	sta gf_efill
+	sec
+	lda d4
+	sbc d2
+	sta gf_ea			; a
+	lda d4+2
+	sbc d2+2
+	bne @big
+	lda gf_ea
+	cmp #513
+	bcs @big
+	sec
+	lda d5
+	sbc d3
+	sta gf_eb			; b
+	lda d5+2
+	sbc d3+2
+	bne @big
+	stz gf_ea+2
+	stz gf_eb+2
+	lda gf_eb
+	cmp #513
+	bcc @ok
+@big:
+	jmp bigellipse			; more than 512 across: row by row instead
+@ok:
+	and #1
+	sta d6				; b1 = b & 1
+	stz d6+2
+	; dx = 4*(1-a)*b*b
+	lda gf_eb
+	sta rt_x
+	sta rt_y
+	jsr rt_mulu16			; b*b
+	+MOV32 rt_r,gf_eb1
+	+MOV32 rt_r,rt_x
+	lda gf_ea
+	sec
+	sbc #1
+	sta rt_y
+	lda #0
+	sbc #0
+	sta rt_y+2			; a-1
+	jsr rt_mulu32			; (the low 32 bits)
+	+MOV32 rt_r,gf_edx
+	+LSL32 gf_edx
+	+LSL32 gf_edx
+	+NEG32 gf_edx
+	; dy = 4*(b1+1)*a*a
+	lda gf_ea
+	sta rt_x
+	sta rt_y
+	jsr rt_mulu16			; a*a
+	+MOV32 rt_r,gf_eaa
+	+MOV32 rt_r,gf_edy
+	+LSL32 gf_edy
+	+LSL32 gf_edy
+	lda d6
+	beq @d1
+	+LSL32 gf_edy
+@d1:
+	; err = dx + dy + b1*a*a
+	+MOV32 gf_edx,gf_eerr
+	+ADD32 gf_edy,gf_eerr
+	lda d6
+	beq @e1
+	+ADD32 gf_eaa,gf_eerr
+@e1:
+	; y0 += (b+1)/2, y1 = y0 - b1
+	lda gf_eb
+	inc
+	lsr
+	clc
+	adc d3
+	sta d3
+	lda d3+2
+	adc #0
+	sta d3+2
+	sec
+	lda d3
+	sbc d6
+	sta d5
+	lda d3+2
+	sbc #0
+	sta d5+2
+	; a = 8*a*a, b1 = 8*b*b
+	+MOV32 gf_eaa,gf_ea
+	ldx #3
+@sh:
+	+LSL32 gf_ea
+	+LSL32 gf_eb1
+	dex
+	bne @sh
+	ldx #14
+@c:
+	lda d2,x
+	sta gf_ex0,x
+	dex
+	dex
+	bpl @c
+@loop:
+	jsr gf_eld			; d2 = x0, d3 = y0, d4 = x1
+	jsr gf_row
+	+MOV32 gf_ey1,d3
+	jsr gf_row
+	lda gf_eerr
+	asl
+	sta d0
+	lda gf_eerr+2
+	rol
+	sta d0+2			; e2
+	+gf_slt gf_edy,d0
+	bmi @nx
+	+INC32 gf_ey0			; y step
+	+DEC32 gf_ey1
+	+ADD32 gf_ea,gf_edy
+	+ADD32 gf_edy,gf_eerr
+@nx:
+	+gf_slt d0,gf_edx
+	bpl @xs
+	lda gf_eerr
+	asl
+	sta d1
+	lda gf_eerr+2
+	rol
+	sta d1+2
+	+gf_slt gf_edy,d1
+	bpl @ny
+@xs:
+	+INC32 gf_ex0			; x step
+	+DEC32 gf_ex1
+	+ADD32 gf_eb1,gf_edx
+	+ADD32 gf_edx,gf_eerr
+@ny:
+	+gf_slt gf_ex1,gf_ex0
+	bmi @tip
+	jmp @loop
+	; flat ellipses: finish the tips
+@tip:
+	sec
+	lda gf_ey0
+	sbc gf_ey1
+	sta d0
+	lda gf_ey0+2
+	sbc gf_ey1+2
+	sta d0+2
+	+gf_slt d0,gf_eb
+	bpl @done
+	jsr gf_eld
+	+DEC32 d2
+	+INC32 d4
+	jsr gf_row
+	+INC32 gf_ey0
+	+MOV32 gf_ey1,d3
+	jsr gf_row
+	+DEC32 gf_ey1
+	bra @tip
+@done:
+	rts
+
+; d2-d5 = the ellipse's x0, y0, x1, y1
+gf_eld:
+	ldx #14
+@l:
+	lda gf_ex0,x
+	sta d2,x
+	dex
+	dex
+	bpl @l
+	rts
+
+; row D3: the points D2 and D4, or everything between them
+gf_row:
+	lda gf_efill
+	beq @p
+	jmp hline
+@p:
+	jsr pset
+	ldx #d2
+	jsr gf_swap
+	jsr pset
+	ldx #d2
+	jmp gf_swap
+
+; ---------------------------------------------------------------- FP unit helpers
+
+; FARG = A (a positive integer)
+gf_argn:
+	sta d1
+	stz d1+2
+	jsr gf_wri
+	lda #XA
+	ldx #FP_ILOAD-IO
+	bra gf_fa
+; FPINT = D1, sign extended
+gf_wri:
+	lda d1
+	sta FPINT
+	lda d1+2
+	sta FPINT+2
+	cmp #$8000
+	lda #0
+	bcc @p
+	dec
+@p:
+	sta FPINT+4
+	sta FPINT+6
+	rts
+
+; FP command: X = the soft switch (FP_xxx - IO), the command X (gf_fx) or A (gf_fa)
+gf_fx:
+	lda #X
+gf_fa:
+	+A8
+	sta IO,x
+	+A16
+	rts
+
+; FARG (A = xx) = the float at D_xx(A6)
+gf_argD:
+	jsr gf_ptr
+	lda #FPARG-FPACC
+	bra gf_get
+; FACC = the float at D_xx(A6) (A = xx)
+gf_accD:
+	jsr gf_ptr
+	lda #0
+; FACC (A = 0) or FARG (A = 16) = the float at (gf_p)
+gf_get:
+	sta gf_k
+	ldy #8
+@l:
+	tya
+	ora gf_k
+	tax
+	lda [gf_p],y
+	sta FPACC,x
+	dey
+	dey
+	bpl @l
+	rts
+
+; the float at D_xx(A6) (A = xx) = FACC
+gf_stD:
+	jsr gf_ptr
+	ldy #8
+@l:
+	tyx
+	lda FPACC,x
+	sta [gf_p],y
+	dey
+	dey
+	bpl @l
+	rts
+
+; gf_p = the address of D_xx(A6) (A = xx)
+gf_ptr:
+	clc
+	adc a6
+	sta gf_p
+	lda a6+2
+	adc #0
+	sta gf_p+2
+	rts
+
+; FARG = FACC
+gf_a2r:
+	ldx #8
+@l:
+	lda FPACC,x
+	sta FPARG,x
+	dex
+	dex
+	bpl @l
+	rts
+
+; Z clear if FACC is negative
+gf_neg:
+	ldx #FP_CLASS-IO
+	jsr gf_fx
+	lda FPCOND
+	and #2
+	rts
+
+; ---------------------------------------------------------------- gradients
+
+; DITHER(0 or 1): gradients dithered (1, the start) or in plain bands (0)
+st_dither:
+	jsr gf_arg1
+	lda d0+2
+	bne @fc
+	lda d0
+	cmp #2
+	bcs @fc
+	dec				; 0: $ff, no dither
+	+STDB D_NODITHER
+	rts
+@fc:
+	jmp fcerr
+
+; GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
+; GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
+; Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end color
+; (12 bit $RGB, as in the 4096 color modes; the blend is worked out at 8 bits a channel
+; and dithered, so it comes out smooth). The angle (0-360 degrees, clockwise like a
+; compass) says where the start color is, seen from the middle: 0 = the top, 90 = the
+; right edge, 180 = the bottom, 270 = the left; the end color is on the opposite side.
+; Only in the 4096 color modes (4-6): in modes 0-2 nothing is drawn
+st_gradrect:
+	stz d6
+	stz d6+2
+	bra grad
+st_gradcircle:
+	lda #1
+	sta d6
+	stz d6+2
+grad:
+	lda d6
+	pha
+	lda #'('
+	jsr gf_skip
+	pha				; parentheses?
+	lda #0
+	pha				; the argument
+@al:
+	jsr gf_int32
+	lda 1,s
+	cmp #4
+	bcc @st				; a coordinate
+	lda d1+2			; a color: 12 bits, $RGB
+	bne @fc
+	lda d1
+	cmp #$1000
+	bcs @fc
+	lda 1,s
+@st:
+	asl
+	asl
+	adc #D_GARG
+	tay
+	jsr gf_std1
+	+EXPECT ','
+	pla
+	inc
+	pha
+	cmp #6
+	bcc @al
+	pla
+	; the angle: 0-360
+	jsr evalnum
+	+LEAD D_VA,a0
+	jsr toflt
+	lda #D_VA+4
+	jsr gf_accD
+	jsr gf_neg
+	bne @fc				; negative
+	lda #360
+	jsr gf_argn
+	ldx #FP_CMP-IO
+	jsr gf_fx
+	lda FPCOND
+	and #4
+	bne @fc				; over 360
+	pla
+	beq @np
+	+EXPECT ')'
+@np:
+	jsr gsetup			; (not a graphics mode: Illegal function call)
+	pla
+	sta d6
+	stz d6+2
+	+LDDB D_GDEEP
+	bne @go
+	rts				; modes 0-2: nothing to do
+@fc:
+	jmp fcerr
+@go:
+	; the direction: the start color at bearing a (0 = up, clockwise) means values grow
+	; toward the opposite side, along (-sin a, cos a) on the screen (y goes down). In
+	; fixed point, 4096 = 1
+	lda #D_VA+4
+	jsr gf_accD
+	lda #XA+16			; FARG = pi
+	ldx #FP_INIT-IO
+	jsr gf_fa
+	ldx #FP_MUL-IO
+	jsr gf_fx
+	lda #180
+	jsr gf_argn
+	ldx #FP_DIV-IO
+	jsr gf_fx			; radians
+	lda #D_VC+4
+	jsr gf_stD
+	ldx #FP_SIN-IO
+	jsr gf_fx
+	jsr @fix
+	lda #0
+	sec
+	sbc d1
+	ldy #D_GDX
+	sta [a6],y
+	lda #D_VC+4
+	jsr gf_accD
+	ldx #FP_COS-IO
+	jsr gf_fx
+	jsr @fix
+	lda d1
+	ldy #D_GDY
+	sta [a6],y
+	; the colors: $RGB, each channel 0-15 made 0-255 (so the blend can be dithered)
+	ldy #D_GARG+16
+	lda [a6],y
+	sta gf_c0			; start
+	ldy #D_GARG+20
+	lda [a6],y
+	sta gf_c1			; end
+	ldx #0				; red, then green, then blue
+@cl:
+	lda gf_c0
+	jsr @n17
+	sta gf_k
+	txa
+	clc
+	adc #D_GC1
+	tay
+	lda gf_k
+	+A8
+	sta [a6],y
+	+A16
+	lda gf_c1
+	jsr @n17
+	sec
+	sbc gf_k
+	pha
+	txa
+	asl
+	adc #D_GDR
+	tay
+	pla
+	sta [a6],y
+	ldy #4
+@c4:
+	asl gf_c0
+	asl gf_c1
+	dey
+	bne @c4
+	inx
+	cpx #3
+	bne @cl
+	; the corners, in order
+	jsr gf_ldargs
+	jsr gorder
+	; x and y parts of the value at the corners, 64 bits each: x0*dx x1*dx y0*dy y1*dy
+	ldx #d2
+	ldy #D_GDX
+	jsr gf_m64
+	ldx #gf_p0
+	jsr gf_stq
+	ldx #d4
+	ldy #D_GDX
+	jsr gf_m64
+	ldx #gf_p1
+	jsr gf_stq
+	ldx #d3
+	ldy #D_GDY
+	jsr gf_m64
+	ldx #gf_p2
+	jsr gf_stq
+	ldx #d5
+	ldy #D_GDY
+	jsr gf_m64
+	ldx #gf_p3
+	jsr gf_stq
+	lda d6
+	bne @ell
+	; a rectangle: the smallest and largest of the corners' sums
+	stz gf_mf
+	jsr @mm
+	ldx #gf_mn
+	jsr gf_stq			; the min
+	lda #$8000
+	sta gf_mf
+	jsr @mm				; the max
+	brl @range
+@ell:
+	; an ellipse: the middle +- sqrt(A^2 + B^2), A and B half the x and y spans
+	ldx #gf_p1
+	jsr gf_ldq
+	ldx #gf_p0
+	jsr gf_subq
+	jsr gf_asrq			; A
+	jsr @sq
+	lda #D_VC+4
+	jsr gf_stD
+	ldx #gf_p3
+	jsr gf_ldq
+	ldx #gf_p2
+	jsr gf_subq
+	jsr gf_asrq			; B
+	jsr @sq
+	lda #D_VC+4
+	jsr gf_argD
+	ldx #FP_ADD-IO
+	jsr gf_fx
+	lda #X+1			; sqrt
+	ldx #FP_FUNC-IO
+	jsr gf_fa
+	lda #X+7			; rounded
+	ldx #FP_FUNC-IO
+	jsr gf_fa
+	ldx #FP_ISAVEC-IO
+	jsr gf_fx
+	ldx #6
+@fq:
+	lda FPINT,x
+	sta gf_t,x			; e
+	dex
+	dex
+	bpl @fq
+	ldx #gf_p0			; the middle: the sum of all four, halved
+	jsr gf_ldq
+	ldx #gf_p1
+	jsr gf_addq
+	ldx #gf_p2
+	jsr gf_addq
+	ldx #gf_p3
+	jsr gf_addq
+	jsr gf_asrq
+	ldx #gf_mx
+	jsr gf_stq
+	ldx #gf_t
+	jsr gf_subq			; middle - e
+	ldx #gf_mn
+	jsr gf_stq
+	ldx #gf_mx
+	jsr gf_ldq
+	ldx #gf_t
+	jsr gf_addq			; middle + e
+@range:
+	; Q = the max: the range is max - min
+	ldx #gf_mn
+	jsr gf_subq
+	ldy #D_GRANGE
+	ldx #gf_q
+	jsr gf_xput
+	ldy #D_GMIN
+	ldx #gf_mn
+	jsr gf_xput
+	stz gf_k			; the shift that brings it under 65536
+@sh:
+	lda gf_q+2
+	ora gf_q+4
+	ora gf_q+6
+	beq @sd
+	lsr gf_q+6
+	ror gf_q+4
+	ror gf_q+2
+	ror gf_q
+	inc gf_k
+	bra @sh
+@sd:
+	lda gf_k
+	ldy #D_GSHIFT
+	sta [a6],y
+	lda gf_q
+	ldy #D_GRNG16
+	sta [a6],y
+	lda #$ff
+	+STDB D_GRAD
+	lda d6
+	bne @c
+	jsr fillrect_core
+	bra @done
+@c:
+	jsr ellipse_core		; (D6 = 1: filled)
+@done:
+	+CLRDB D_GRAD
+	rts
+; FACC * 4096, rounded -> D1
+@fix:
+	lda #4096
+	jsr gf_argn
+	ldx #FP_MUL-IO
+	jsr gf_fx
+	lda #X+7
+	ldx #FP_FUNC-IO
+	jsr gf_fa
+	ldx #FP_ISAVEC-IO
+	jsr gf_fx
+	lda FPINT
+	sta d1
+	lda FPINT+2
+	sta d1+2
+	rts
+; the channel in bits 8-11 of A, 0-15, made 0-255
+@n17:
+	xba
+	and #15
+	sta gf_sg
+	asl
+	asl
+	asl
+	asl
+	ora gf_sg
+	rts
+; Q = the min (gf_mf = 0) or max ($8000) of x0*dx and x1*dx, plus that of y0*dy and y1*dy
+@mm:
+	ldx #gf_p0
+	jsr gf_ldq
+	ldx #gf_p1
+	jsr gf_mmq
+	ldx #gf_t
+	jsr gf_stq
+	ldx #gf_p2
+	jsr gf_ldq
+	ldx #gf_p3
+	jsr gf_mmq
+	ldx #gf_t
+	jmp gf_addq
+; Q (a 64 bit integer) squared, as a float in FACC
+@sq:
+	ldx #6
+@sl:
+	lda gf_q,x
+	sta FPINT,x
+	dex
+	dex
+	bpl @sl
+	ldx #FP_ILOAD-IO
+	jsr gf_fx
+	jsr gf_a2r
+	ldx #FP_MUL-IO
+	jmp gf_fx
+
+; Q (gf_q, 64 bits) = the long at X (32 bits, signed) * the word at D_yy(A6) (Y = yy,
+; signed)
+gf_m64:
+	stz gf_sg
+	lda 0,x
+	sta rt_x
+	lda 2,x
+	sta rt_x+2
+	bpl @a
+	+NEG32 rt_x
+	inc gf_sg
+@a:
+	stz rt_y+2
+	lda [a6],y
+	bpl @b
+	eor #$ffff
+	inc
+	inc gf_sg
+@b:
+	sta rt_y
+	jsr rt_mulu32
+	ldx #6
+@c:
+	lda rt_r,x
+	sta gf_q,x
+	dex
+	dex
+	bpl @c
+	lda gf_sg
+	lsr
+	bcc @r
+	ldx #0				; Q = -Q
+	sec
+@n:
+	lda #0
+	sbc gf_q,x
+	sta gf_q,x
+	inx
+	inx
+	txa
+	and #8
+	beq @n
+@r:
+	rts
+
+; Q = the smaller (gf_mf = 0) or the larger (gf_mf = $8000) of Q and the 64 bits at X
+; (signed)
+gf_mmq:
+	jsr gf_cmpq
+	eor gf_mf
+	bpl gf_ldq
+	rts
+; Q = the 64 bits at X (direct page)
+gf_ldq:
+	lda 0,x
+	sta gf_q
+	lda 2,x
+	sta gf_q+2
+	lda 4,x
+	sta gf_q+4
+	lda 6,x
+	sta gf_q+6
+	rts
+; the 64 bits at X = Q
+gf_stq:
+	lda gf_q
+	sta 0,x
+	lda gf_q+2
+	sta 2,x
+	lda gf_q+4
+	sta 4,x
+	lda gf_q+6
+	sta 6,x
+	rts
+; Q = Q + the 64 bits at X
+gf_addq:
+	clc
+	lda gf_q
+	adc 0,x
+	sta gf_q
+	lda gf_q+2
+	adc 2,x
+	sta gf_q+2
+	lda gf_q+4
+	adc 4,x
+	sta gf_q+4
+	lda gf_q+6
+	adc 6,x
+	sta gf_q+6
+	rts
+; Q = Q - the 64 bits at X
+gf_subq:
+	sec
+	lda gf_q
+	sbc 0,x
+	sta gf_q
+	lda gf_q+2
+	sbc 2,x
+	sta gf_q+2
+	lda gf_q+4
+	sbc 4,x
+	sta gf_q+4
+	lda gf_q+6
+	sbc 6,x
+	sta gf_q+6
+	rts
+; N set (and bit 15 of A) if Q < the 64 bits at X (signed)
+gf_cmpq:
+	sec
+	lda gf_q
+	sbc 0,x
+	lda gf_q+2
+	sbc 2,x
+	lda gf_q+4
+	sbc 4,x
+	lda gf_q+6
+	sbc 6,x
+	bvc @v
+	eor #$8000
+@v:
+	rts
+; Q = Q / 2 (signed)
+gf_asrq:
+	lda gf_q+6
+	cmp #$8000
+	ror gf_q+6
+	ror gf_q+4
+	ror gf_q+2
+	ror gf_q
+	rts
+; the 64 bits at D_yy(A6) (Y = yy) = the 64 bits at X (direct page)
+gf_xput:
+	lda #4
+	sta gf_sg
+@l:
+	lda 0,x
+	sta [a6],y
+	inx
+	inx
+	iny
+	iny
+	dec gf_sg
+	bne @l
+	rts
+; the 64 bits at X (direct page) = the 64 bits at D_yy(A6) (Y = yy)
+gf_xget:
+	lda #4
+	sta gf_sg
+@l:
+	lda [a6],y
+	sta 0,x
+	inx
+	inx
+	iny
+	iny
+	dec gf_sg
+	bne @l
+	rts
+
+; the gradient's color at (D2, D3) -> D0 (a 4096 color pixel, not swapped: see the top).
+; keeps everything else
+gradpix:
+	lda d2
+	sta rt_x
+	ldy #D_GDX
+	lda [a6],y
+	sta rt_y
+	jsr rt_muls16
+	+MOV32 rt_r,gf_q
+	lda d3
+	sta rt_x
+	ldy #D_GDY
+	lda [a6],y
+	sta rt_y
+	jsr rt_muls16
+	+ADD32 rt_r,gf_q		; the value here (64 bits)
+	lda gf_q+2
+	cmp #$8000
+	lda #0
+	bcc @x
+	dec
+@x:
+	sta gf_q+4
+	sta gf_q+6
+	ldx #0				; how far along from the start
+	ldy #D_GMIN
+	sec
+@s:
+	lda gf_q,x
+	sbc [a6],y
+	sta gf_q,x
+	iny
+	iny
+	inx
+	inx
+	txa
+	and #8
+	beq @s
+	lda gf_q+6
+	bpl @p
+	stz gf_q
+	stz gf_q+2
+	stz gf_q+4
+	stz gf_q+6
+@p:
+	ldx #0				; no further than the end
+	ldy #D_GRANGE
+	sec
+@c:
+	lda [a6],y
+	sbc gf_q,x
+	iny
+	iny
+	inx
+	inx
+	txa
+	and #8
+	beq @c
+	bcs @q
+	ldy #D_GRANGE
+	ldx #gf_q
+	jsr gf_xget
+@q:
+	stz gf_f			; the fraction, 0-256
+	ldy #D_GRNG16
+	lda [a6],y
+	beq @f
+	sta rt_y
+	ldy #D_GSHIFT			; shift right: then it's under 65536
+	lda [a6],y
+	tax
+@sl:
+	dex
+	bmi @sd
+	lsr gf_q+6
+	ror gf_q+4
+	ror gf_q+2
+	ror gf_q
+	bra @sl
+@sd:
+	lda gf_q			; (that, 16 bits) << 8 / the range
+	xba
+	tax
+	and #$ff00
+	sta rt_x
+	txa
+	and #$00ff
+	sta rt_x+2
+	jsr rt_divu16
+	lda rt_r
+	cmp #257
+	bcc @fs
+	lda #256
+@fs:
+	sta gf_f
+@f:
+	; the dither for this pixel
+	lda d3
+	and #3
+	asl
+	asl
+	sta gf_k
+	lda d2
+	and #3
+	ora gf_k
+	tax
+	lda #8				; no dither: round to the nearest level
+	sta gf_dt
+	+LDDB D_NODITHER
+	bne @nd
+	lda gf_bayer,x
+	and #$00ff
+	sta gf_dt
+@nd:
+	; each channel: start + (end - start) * f / 256, then 8 bits -> 4
+	stz d0				; the pixel
+	stz d0+2
+	ldx #0
+@ch:
+	phx
+	txa
+	asl
+	adc #D_GDR
+	tay
+	lda [a6],y
+	sta rt_x
+	lda gf_f
+	sta rt_y
+	jsr rt_muls16
+	lda rt_r+1			; (asr 8, the low word)
+	sta gf_k
+	lda 1,s
+	clc
+	adc #D_GC1
+	tay
+	lda [a6],y
+	and #$00ff
+	clc
+	adc gf_k
+	clc
+	adc gf_dt			; dither
+	lsr
+	lsr
+	lsr
+	lsr
+	cmp #16
+	bcc @cc
+	lda #15
+@cc:
+	sta gf_k
+	lda d0
+	asl
+	asl
+	asl
+	asl
+	ora gf_k
+	sta d0
+	plx
+	inx
+	cpx #3
+	bne @ch
+	rts
+gf_bayer:
+	!byte 0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5

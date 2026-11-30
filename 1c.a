@@ -89,6 +89,9 @@ dpla_h = $3f
 
 inbuff = $170400
 
+	jmp+2 x1crominit		;$1C0000: power on (from the E4 ROM)
+	jmp+2 monreenter		;$1C0003: back to the monitor (JML here from BASIC, any mode)
+
 x1crominit
 	phk
 	plb
@@ -674,7 +677,9 @@ moncmd
 	bra moncmd			;else recycle and try a new command
 .local2
 	cmp #'A'
-	beq asciidumpcmd
+	bne .localb
+	jmp asciidumpcmd
+.localb
 	cmp #'B'
 	bne .local5
 	jmp+2 bankcmd
@@ -711,6 +716,10 @@ moncmd
 	bne .local12
 	jmp widthcmd
 .local12
+	cmp #'Z'
+	bne .local13
+	jmp basiccmd
+.local13
 	jmp moncmd
 .localfp
 	jsr fpcmd
@@ -2328,6 +2337,52 @@ gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
 	!byte $dc			;jml [asmval]
 	!word asmval
 
+	!zone basiccmd
+monreenter				;back from BASIC: native, D = 0, the monitor's stack and banks
+	clc
+	xce
+	rep #$30
+	!al
+	!rl
+	lda #$0000
+	tcd
+	ldx #$dfff
+	txs
+	sep #$20
+	!as
+	phk
+	plb
+	jmp moncmd
+
+basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
+	ldx #$0000
+.sig
+	lda basicbase+8,x		;is it there? "IMLBASIC" at +8
+	cmp .sigtxt,x
+	bne .none
+	inx
+	cpx #$0008
+	bne .sig
+	jsr skipsp
+	lda [parseptr]
+	cmp #'W'
+	beq .warm
+	jml $1c0000 + basicbase
+.warm
+	jml $1c0000 + basicbase + 4
+.none
+	ldx #.nobasic
+	stx dpla
+	lda #$1c
+	sta dpla_h
+	jsl l_prcdpla
+	jmp moncmd
+.sigtxt
+	!tx "IMLBASIC"
+.nobasic
+	!tx "No BASIC loaded"
+	!byte $0d, $00
+
 	!zone widthcmd
 widthcmd				;W shows the A and X/Y widths the disassembler and assembler use,
 	jsr skipsp			;WA 0/1 and WX 0/1 set them (0 = 8 bit, 1 = 16 bit)
@@ -2957,6 +3012,8 @@ helpmsg
 	!byte $0d
 	!tx "W[A|X 0|1] A, X/Y width: 0=8 1=16 bit"
 	!byte $0d
+	!tx "Z[W]      BASIC (ZW: warm start)"
+	!byte $0d
 	!tx "! <addr>  Assemble (empty line ends)"
 	!byte $0d
 	!tx "?         This menu"
@@ -2995,5 +3052,6 @@ fphelpmsg
 	!tx $0d
 	!byte $00
 	
-!align $ffff, $ffff,$00	;fill up to top of memory
+monend					;BASIC goes at the next $100 boundary (65816.c loads it there)
+basicbase = (monend + $ff) & $ff00
 

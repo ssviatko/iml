@@ -1,0 +1,1412 @@
+; IML BASIC 65816: module num (see docs/basic816.md)
+	!al
+	!rl
+
+; numbers, strings, evaluation helpers (basic.s: the same routines, the same contracts)
+
+; module scratch ($80-$ff: only good inside one call of a routine here)
+nm_p		= $80			; 4: pointer (FP copies, gc: from)
+nm_q		= $84			; 4: pointer (gc: to)
+nm_w		= $88			; 8: 64 bit work (little endian), mul64/divs64/itoa
+nm_t		= $90			; 8: parsenum: the number * 2
+nm_s		= $98			; 2: signs
+nm_f		= $9a			; 2: parsenum: a float?
+nm_n		= $9c			; 2: parsenum: digits
+nm_len		= $9e			; 2: parsenum: length of the number
+nm_st		= $a0			; 4: parsenum: its start
+nm_top		= $a4			; 4: gc: the top of the heap
+nm_bl		= $a8			; 4: gc: a block's length
+nm_sz		= $ac			; 4: BLKSIZE result
+nm_own		= $b0			; 4: gc: a block's owner
+nm_root		= $b4			; 4: gc: D_GCROOT
+nm_r		= $b8			; 4: gc: the root pointer
+nm_e		= $bc			; 4: gc: the end of the characters
+
+; ---------------------------------------------------------------- numbers
+
+; the 10 byte float at A0 to A3. keeps all registers
+fcopy:
+	ldy #8
+-	lda [a0],y
+	sta [a3],y
+	dey
+	dey
+	bpl -
+	rts
+
+; FPACC = the 10 bytes at D_VA+4 / at A0+4; and back. They keep the pseudo registers
+nm_vain:
+	jsr nm_pva
+nm_fin:
+	ldy #0
+-	tyx
+	lda [nm_p],y
+	sta FPACC,x
+	iny
+	iny
+	cpy #10
+	bne -
+	rts
+nm_a0in:
+	jsr nm_pa0
+	bra nm_fin
+nm_vaout:
+	jsr nm_pva
+	bra nm_fout
+nm_a0out:
+	jsr nm_pa0
+nm_fout:
+	ldy #0
+-	tyx
+	lda FPACC,x
+	sta [nm_p],y
+	iny
+	iny
+	cpy #10
+	bne -
+	rts
+nm_pva:
+	+LEAD D_VA+4,nm_p
+	rts
+nm_pa0:
+	clc
+	lda a0
+	adc #4
+	sta nm_p
+	lda a0+2
+	adc #0
+	sta nm_p+2
+	rts
+
+; FP_CLASS on FACC -> A = FPCOND
+nm_class:
+	+A8
+	lda #X
+	sta FP_CLASS
+	lda FPCOND
+	+A16
+	and #$00ff
+	rts
+
+; FACC after an operation: infinite -> Overflow, not a number -> Illegal function call
+fcheck:
+	jsr nm_class
+	bit #$20
+	bne nm_ov
+	bit #$10
+	bne nm_fc
+	rts
+
+; D0:D1 to FPINT (little endian). keeps all registers
+wrfpint:
+	lda d1
+	sta FPINT
+	lda d1+2
+	sta FPINT+2
+	lda d0
+	sta FPINT+4
+	lda d0+2
+	sta FPINT+6
+	rts
+
+; FPINT -> D0:D1
+rdfpint:
+	lda FPINT
+	sta d1
+	lda FPINT+2
+	sta d1+2
+	lda FPINT+4
+	sta d0
+	lda FPINT+6
+	sta d0+2
+	rts
+
+nm_ov:
+	+ERROR E_OV
+nm_fc:
+	+ERROR E_FC
+nm_tm:
+	+ERROR E_TM
+nm_om:
+	+ERROR E_OM
+nm_ls:
+	+ERROR E_LS
+
+; the value at A0 to an integer (floats are rounded), in place -> D0:D1. keeps A0-A2
+toint:
+	lda [a0]
+	cmp #T_INT
+	bne @f
+	ldy #4				; D0:D1 = the 8 bytes at A0+4 (high long first)
+	ldx #0
+-	lda [a0],y
+	sta d0,x
+	iny
+	iny
+	inx
+	inx
+	cpx #8
+	bne -
+	rts
+@f:
+	cmp #T_FLT
+	bne nm_tm
+	jsr nm_a0in
+	+A8
+	lda #X+7			; round
+	sta FP_FUNC
+	lda #X
+	sta FP_ISAVEC
+	lda FPCOND
+	+A16
+	and #$20
+	bne nm_ov
+	jsr rdfpint
+	lda #T_INT
+	sta [a0]
+	ldy #4
+	ldx #0
+-	lda d0,x
+	sta [a0],y
+	iny
+	iny
+	inx
+	inx
+	cpx #8
+	bne -
+	rts
+
+; the value at A0 to a float, in place. keeps A0-A2 (and all the others)
+toflt:
+	lda [a0]
+	cmp #T_FLT
+	beq @r
+	cmp #T_INT
+	bne nm_tm
+	ldy #8				; FPINT = the low long, then the high long
+	lda [a0],y
+	sta FPINT
+	ldy #10
+	lda [a0],y
+	sta FPINT+2
+	ldy #4
+	lda [a0],y
+	sta FPINT+4
+	ldy #6
+	lda [a0],y
+	sta FPINT+6
+	+A8
+	lda #X
+	sta FP_ILOAD
+	+A16
+	lda #T_FLT
+	sta [a0]
+	jsr nm_a0out
+@r:
+	rts
+
+; compare D0:D1 with D2:D3 (signed) -> D4 = 1 equal, 2 less, 4 greater
+cmp64:
+	lda d2+2
+	eor #$8000
+	sta nm_s
+	lda d0+2
+	eor #$8000
+	cmp nm_s
+	bne @ne
+	lda d0
+	cmp d2
+	bne @ne
+	lda d1+2
+	cmp d3+2
+	bne @ne
+	lda d1
+	cmp d3
+	beq nm_eq
+@ne:
+	bcc nm_lt
+nm_gt:
+	lda #4
+	bra nm_d4
+nm_lt:
+	lda #2
+	bra nm_d4
+nm_eq:
+	lda #1
+nm_d4:
+	sta d4
+	stz d4+2
+	rts
+
+; compare the strings VB and VA -> D4 = 1 equal, 2 less, 4 greater
+strcmp:
+	+LDD32 D_VB+4,a0
+	+LDD32 D_VB+8,d0
+	+LDD32 D_VA+4,a1
+	+LDD32 D_VA+8,d1
+	+CMP32 d1,d0			; the shorter length (strings are at most 65535 long)
+	ldx d0
+	bcc @m
+	ldx d1
+@m:
+	ldy #0
+	cpx #0
+	beq @len
+@l:
+	+A8
+	lda [a0],y
+	cmp [a1],y
+	+A16
+	bcc nm_lt
+	bne nm_gt
+	iny
+	dex
+	bne @l
+@len:
+	+CMP32 d1,d0
+	bcc nm_lt
+	bne nm_gt
+	bra nm_eq
+
+; D0 = D0 * D1, the low 32 bits. keeps D1-D7
+mul32lo:
+	jsr nm_mu
+	+MOV32 rt_r,d0
+	rts
+
+; D0:D1 = D0 * D1 (unsigned 32 x 32 -> 64). keeps D2-D7
+umul32:
+	jsr nm_mu
+	+MOV32 rt_r,d1
+	+MOV32 rt_r+4,d0
+	rts
+
+nm_mu:
+	+MOV32 d0,rt_x
+	+MOV32 d1,rt_y
+	jmp rt_mulu32
+
+; D0:D1 = D0:D1 * D2:D3 (the low 64 bits). keeps D2-D7
+mul64:
+	+MOV32 d1,rt_x			; alo*blo, 64 bits
+	+MOV32 d3,rt_y
+	jsr rt_mulu32
+	ldx #6
+-	lda rt_r,x
+	sta nm_w,x
+	dex
+	dex
+	bpl -
+	+MOV32 d0,rt_x			; + ahi*blo << 32
+	+MOV32 d3,rt_y
+	jsr nm_mad
+	+MOV32 d1,rt_x			; + alo*bhi << 32
+	+MOV32 d2,rt_y
+	jsr nm_mad
+	+MOV32 nm_w,d1
+	+MOV32 nm_w+4,d0
+	rts
+
+nm_mad:
+	jsr rt_mulu32
+	clc
+	lda nm_w+4
+	adc rt_r
+	sta nm_w+4
+	lda nm_w+6
+	adc rt_r+2
+	sta nm_w+6
+	rts
+
+; the 64 bit number at direct page X (high long), X+4 (low long) = -itself
+nm_neg64:
+	sec
+	lda #0
+	sbc 4,x
+	sta 4,x
+	lda #0
+	sbc 6,x
+	sta 6,x
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+	rts
+
+; D0:D1 / D2:D3 (signed, rounding toward zero) -> D0:D1 quotient, D2:D3 remainder (with
+; the sign of the dividend). keeps D4-D7
+divs64:
+	lda d2
+	ora d2+2
+	ora d3
+	ora d3+2
+	bne @go
+	+ERROR E_DZ
+@go:
+	stz nm_s
+	lda d0+2
+	bpl @p1
+	ldx #d0
+	jsr nm_neg64
+	lda #3
+	sta nm_s
+@p1:
+	lda d2+2
+	bpl @p2
+	ldx #d2
+	jsr nm_neg64
+	lda nm_s
+	eor #1
+	sta nm_s
+@p2:
+	stz nm_w			; the remainder (little endian)
+	stz nm_w+2
+	stz nm_w+4
+	stz nm_w+6
+	ldx #64
+@l:
+	asl d1
+	rol d1+2
+	rol d0
+	rol d0+2
+	rol nm_w
+	rol nm_w+2
+	rol nm_w+4
+	rol nm_w+6
+	lda nm_w+6
+	cmp d2+2
+	bne @c
+	lda nm_w+4
+	cmp d2
+	bne @c
+	lda nm_w+2
+	cmp d3+2
+	bne @c
+	lda nm_w
+	cmp d3
+@c:
+	bcc @nx
+	sec
+	lda nm_w
+	sbc d3
+	sta nm_w
+	lda nm_w+2
+	sbc d3+2
+	sta nm_w+2
+	lda nm_w+4
+	sbc d2
+	sta nm_w+4
+	lda nm_w+6
+	sbc d2+2
+	sta nm_w+6
+	inc d1				; a quotient bit (bit 0 is clear after the shift)
+@nx:
+	dex
+	bne @l
+	+MOV32 nm_w,d3
+	+MOV32 nm_w+4,d2
+	lsr nm_s
+	bcc @q
+	ldx #d0
+	jsr nm_neg64
+@q:
+	lsr nm_s
+	bcc @r
+	ldx #d2
+	jsr nm_neg64
+@r:
+	rts
+
+; D0:D1 as signed decimal text -> A0 (zero terminated, in D_NUMBUF). keeps D0-D7/A1-A6
+itoa:
+	+MOV32 d0,nm_w			; nm_w = |D0:D1| (high long first)
+	+MOV32 d1,nm_w+4
+	stz nm_s
+	lda d0+2
+	bpl @p
+	inc nm_s
+	ldx #nm_w
+	jsr nm_neg64
+@p:
+	ldy #D_NUMBUF+40
+	lda #0
+@l:
+	+A8
+	sta [a6],y
+	+A16
+	lda #0				; nm_w = nm_w / 10, A = the remainder
+	ldx #64
+@d:
+	asl nm_w+4
+	rol nm_w+6
+	rol nm_w
+	rol nm_w+2
+	rol
+	cmp #10
+	bcc @n
+	sbc #10
+	inc nm_w+4
+@n:
+	dex
+	bne @d
+	ora #'0'
+	dey
+	ldx nm_w
+	bne @l
+	ldx nm_w+2
+	bne @l
+	ldx nm_w+4
+	bne @l
+	ldx nm_w+6
+	bne @l
+	+A8
+	sta [a6],y
+	+A16
+	lda nm_s
+	beq nm_a0y
+	dey
+	lda #'-'
+	+A8
+	sta [a6],y
+	+A16
+; A0 = A6 + Y
+nm_a0y:
+	tya
+	clc
+	adc a6
+	sta a0
+	lda a6+2
+	adc #0
+	sta a0+2
+	rts
+
+; VA (a number) as text -> A0 (zero terminated), no spaces added
+numtext:
+	+LDD D_VA
+	cmp #T_INT
+	bne @f
+	+LDD32 D_VA+4,d0
+	+LDD32 D_VA+8,d1
+	jmp itoa
+@f:
+	jsr nm_vain
+	+A8
+	lda #X+18			; 18 significant digits
+	sta FP_TOA
+	ldx #0
+	ldy #D_NUMBUF
+-	lda FPASCII,x
+	sta [a6],y
+	beq @z
+	inx
+	iny
+	cpx #32
+	bne -
+	lda #0
+	sta [a6],y
+@z:
+	+A16
+	ldy #D_NUMBUF
+	jsr nm_a0y
+	lda [a0]			; -0 is 0
+	cmp #'-'+'0'*256
+	bne @r
+	ldy #2
+	lda [a0],y
+	and #$00ff
+	bne @r
+	+INC32 a0
+@r:
+	rts
+
+; is the character in A (low byte) a hex digit? -> carry clear and A = its value if so
+nm_hexa:
+	and #$00ff
+	cmp #'a'
+	bcc @u
+	sbc #$20
+@u:
+	sec
+	sbc #'0'
+	bcc @no
+	cmp #10
+	bcc @ok
+	sbc #7
+	cmp #10
+	bcc @no
+	cmp #16
+	bcs @r
+@ok:
+	clc
+@r:
+	rts
+@no:
+	sec
+	rts
+
+; is the character in A a digit? carry clear if so. keeps A
+nm_dig:
+	cmp #'0'
+	bcc @no
+	cmp #'9'+1
+	rts
+@no:
+	sec
+	rts
+
+; is D0.B a hex digit? -> D0 = its value, carry clear if so
+hexval:
+	lda d0
+	jsr nm_hexa
+	bcs @r
+	sta d0
+@r:
+	rts
+
+; D0:D1 = D0:D1 << 1
+nm_x2:
+	asl d1
+	rol d1+2
+	rol d0
+	rol d0+2
+	rts
+
+; hex digits at A0 -> D0:D1, D2 = how many. Overflow if more than 16
+hexnum:
+	+CLR32 d0
+	+CLR32 d1
+	+CLR32 d2
+@l:
+	lda [a0]
+	jsr nm_hexa
+	bcs @e
+	sta d3
+	stz d3+2
+	+INC32 a0
+	inc d2
+	lda d2
+	cmp #17
+	bcs @ov
+	ldx #4
+-	jsr nm_x2
+	dex
+	bne -
+	lda d1
+	ora d3
+	sta d1
+	bra @l
+@e:
+	rts
+@ov:
+	jmp nm_ov
+
+; a number at A0 -> VA, A0 after it. N set (D0 = -1) if there isn't one. Forms: 123 (an
+; integer), 1.5 or 1E10 (a float), &HFF or 0FFh (hex, 64 bits)
+parsenum:
+	lda [a0]
+	and #$00ff
+	cmp #'&'
+	bne @h
+	ldy #1
+	lda [a0],y
+	and #$00ff
+	cmp #'H'
+	beq @amp
+	cmp #'h'
+	bne @fl
+@amp:
+	+ADDI32 2,a0
+	jsr hexnum
+	lda d2
+	bne @int
+@fl:
+	brl @fail
+@h:
+	ldy #0				; hex with an h at the end? (it has to start with a digit)
+@hl:
+	lda [a0],y
+	jsr nm_hexa
+	bcs @he
+	iny
+	bra @hl
+@he:
+	cpy #0
+	beq @dec
+	lda [a0],y
+	and #$00ff
+	cmp #'H'
+	beq @hx
+	cmp #'h'
+	bne @dec
+@hx:
+	jsr hexnum
+	+INC32 a0			; the h
+@int:
+	jsr setint
+	lda #0
+	sta d0
+	sta d0+2
+	rts
+@dec:
+	ldy #0				; Y: length so far
+	ldx #0				; digits
+	stz nm_f			; float?
+@d1:
+	lda [a0],y
+	and #$00ff
+	jsr nm_dig
+	bcs @pt
+	iny
+	inx
+	bra @d1
+@pt:
+	cmp #'.'
+	bne @ex
+	inc nm_f
+	iny
+@d2:
+	lda [a0],y
+	and #$00ff
+	jsr nm_dig
+	bcs @ex
+	iny
+	inx
+	bra @d2
+@ex:
+	stx nm_n
+	txa
+	beq @chk			; no digits: fails below
+	lda [a0],y
+	and #$00ff
+	cmp #'E'
+	beq @e1
+	cmp #'e'
+	bne @chk
+@e1:
+	tyx				; in case it isn't an exponent
+	iny
+	lda [a0],y
+	and #$00ff
+	cmp #'+'
+	beq @e2
+	cmp #'-'
+	bne @e3
+@e2:
+	iny
+@e3:
+	lda [a0],y
+	and #$00ff
+	jsr nm_dig
+	bcc @e4
+	txy				; not an exponent after all
+	bra @chk
+@e4:
+	inc nm_f
+@e5:
+	iny
+	lda [a0],y
+	and #$00ff
+	jsr nm_dig
+	bcc @e5
+@chk:
+	sty nm_len			; nm_st = the start, A0 after the number
+	+MOV32 a0,nm_st
+	tya
+	clc
+	adc a0
+	sta a0
+	lda a0+2
+	adc #0
+	sta a0+2
+	lda nm_n
+	bne @nz
+	jmp @fail
+@nz:
+	lda nm_f
+	bne @flt
+	lda nm_n
+	cmp #20
+	bcs @flt
+	; an integer of up to 19 digits (too big for 64 bits signed: a float)
+	+CLR32 d0
+	+CLR32 d1
+	ldy #0
+@il:
+	cpy nm_len
+	beq @ichk
+	jsr nm_x2			; *2
+	+MOV32 d0,nm_t
+	+MOV32 d1,nm_t+4
+	jsr nm_x2			; *8
+	jsr nm_x2
+	lda [nm_st],y			; + the digit
+	and #$00ff
+	sec
+	sbc #'0'
+	clc
+	adc d1
+	sta d1
+	lda d1+2
+	adc #0
+	sta d1+2
+	lda d0
+	adc #0
+	sta d0
+	lda d0+2
+	adc #0
+	sta d0+2
+	clc				; + *2
+	lda d1
+	adc nm_t+4
+	sta d1
+	lda d1+2
+	adc nm_t+6
+	sta d1+2
+	lda d0
+	adc nm_t
+	sta d0
+	lda d0+2
+	adc nm_t+2
+	sta d0+2
+	iny
+	bra @il
+@ichk:
+	lda d0+2
+	bmi @flt
+	jmp @int
+@flt:
+	; the driver reads it
+	lda nm_len
+	cmp #32
+	bcs @fail
+	ldy #0
+	+A8
+-	cpy nm_len
+	beq +
+	lda [nm_st],y
+	tyx
+	sta FPASCII,x
+	iny
+	bra -
++	tyx
+	lda #0
+	sta FPASCII,x
+	lda #X
+	sta FP_FROMA
+	lda FPCOND
+	+A16
+	and #$40
+	bne @fail
+	jsr fcheck
+	jsr nm_vaout
+	lda #T_FLT
+	+STD D_VA
+	lda #0
+	sta d0
+	sta d0+2
+	rts
+@fail:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	rts
+
+; text at A0, length D0, to a number in VA. D0 = 0 if it was all a number (spaces around
+; it are fine), 1 if a number had other text after it, -1 if there was no number (VA = 0)
+strnum:
+	lda d0+2
+	bne @63
+	lda d0
+	cmp #64
+	bcc @c
+@63:
+	lda #63
+@c:
+	tax
+	+LEAD D_SCRATCH,a1
+	ldy #0
+	+A8
+	cpx #0
+	beq @z
+-	lda [a0],y
+	sta [a1],y
+	iny
+	dex
+	bne -
+@z:
+	lda #0
+	sta [a1],y
+	+A16
+	+MOV32 a1,a0
+	jsr peeka0
+	+CLR32 d7			; negative
+	lda d0
+	and #$00ff
+	cmp #'-'
+	bne @pl
+	inc d7
+	bra @sg
+@pl:
+	cmp #'+'
+	bne @n
+@sg:
+	+INC32 a0
+@n:
+	lda [a0]
+	and #$00ff
+	cmp #'.'
+	beq @p
+	cmp #'&'
+	beq @p
+	jsr nm_dig
+	bcs @none
+@p:
+	jsr parsenum			; (keeps D7)
+	lda d0+2
+	bmi @none
+	lda d7
+	beq @e
+	+PUSH32 a0
+	jsr negva
+	+POP32 a0
+@e:
+	jsr peeka0
+	lda d0
+	and #$00ff
+	beq @s
+	lda #1
+@s:
+	stz d0+2
+	sta d0
+	rts
+@none:
+	+CLR32 d0
+	+CLR32 d1
+	jsr setint
+	lda #$ffff
+	sta d0
+	sta d0+2
+	rts
+
+; ---------------------------------------------------------------- strings
+
+; D1 = (D0 + 1) and -2
+nm_even:
+	clc
+	lda d0
+	adc #1
+	and #$fffe
+	sta d1
+	lda d0+2
+	adc #0
+	sta d1+2
+	rts
+
+; room for D0 bytes of temporary string -> A0. keeps D0
+talloc:
+	jsr nm_even
+	+LDD32 D_TMPPTR,a0
+	+SUB32 d1,a0
+	ldy #D_STRTOP+2
+	lda a0+2
+	cmp [a6],y
+	bne @c
+	ldy #D_STRTOP
+	lda a0
+	cmp [a6],y
+@c:
+	bcs @ok
+	jmp nm_om
+@ok:
+	+STD32 a0,D_TMPPTR
+	rts
+
+; copy D0 bytes from A0 to A1 (A0 and A1 end after them, D0 = 0)
+copyb:
+	lda d0
+	ora d0+2
+	beq @r
+	ldy #0
+	ldx d0				; X: the count mod 65536, D0+2: the 64K rounds left
+	bne @l
+	dec d0+2
+@l:
+	+A8
+	lda [a0],y
+	sta [a1],y
+	+A16
+	iny
+	bne @n
+	inc a0+2
+	inc a1+2
+@n:
+	dex
+	bne @l
+	lda d0+2
+	beq @d
+	dec d0+2
+	bra @l
+@d:
+	stz d0
+	tya
+	clc
+	adc a0
+	sta a0
+	lda a0+2
+	adc #0
+	sta a0+2
+	tya
+	clc
+	adc a1
+	sta a1
+	lda a1+2
+	adc #0
+	sta a1+2
+@r:
+	rts
+
+; VA = a new temporary string of D0 bytes -> A0 = where to put them. keeps D0
+mkstr:
+	lda d0+2
+	bne nm_lsj
+	jsr talloc
+nm_setstr:
+	lda #T_STR
+	+STD D_VA
+	+STD32 a0,D_VA+4
+	+STD32 d0,D_VA+8
+	rts
+nm_lsj:
+	jmp nm_ls
+
+; VA = VB + VA (strings)
+concat:
+	+LDD32 D_VB+8,d0
+	ldy #D_VA+8
+	clc
+	lda d0
+	adc [a6],y
+	sta d0
+	iny
+	iny
+	lda d0+2
+	adc [a6],y
+	sta d0+2
+	bne nm_lsj
+	jsr talloc
+	+MOV32 a0,a1
+	+PUSH32 a0
+	+PUSH32 d0
+	+LDD32 D_VB+4,a0
+	+LDD32 D_VB+8,d0
+	jsr copyb
+	+LDD32 D_VA+4,a0
+	+LDD32 D_VA+8,d0
+	jsr copyb
+	+POP32 d0
+	+POP32 a0
+	brl nm_setstr
+
+; nm_sz = the size of a heap block holding as many characters as the long at direct
+; page X (BLKSIZE: ((n + 1) and -2) + 8)
+nm_bsz:
+	clc
+	lda 0,x
+	adc #9
+	and #$fffe
+	sta nm_sz
+	lda 2,x
+	adc #0
+	sta nm_sz+2
+	rts
+
+; D1 = BLKSIZE(D0)
+nm_blksz:
+	ldx #d0
+	jsr nm_bsz
+	+MOV32 nm_sz,d1
+	rts
+
+; A0 = STRTOP, A2 = A0 + D1: carry set if A2 <= TMPPTR (it fits)
+nm_fit:
+	+LDD32 D_STRTOP,a0
+	clc
+	lda a0
+	adc d1
+	sta a2
+	lda a0+2
+	adc d1+2
+	sta a2+2
+	ldy #D_TMPPTR+2
+	lda [a6],y
+	cmp a2+2
+	bne @r
+	ldy #D_TMPPTR
+	lda [a6],y
+	cmp a2
+@r:
+	rts
+
+; store the string VA in the descriptor at A1 (a string variable)
+strassign:
+	+LDD32 D_VA+8,d0
+	lda d0
+	ora d0+2
+	bne @ne
+	jsr freestr			; empty
+	lda #0
+	sta [a1]
+	ldy #2
+	sta [a1],y
+	ldy #4
+	sta [a1],y
+	ldy #6
+	sta [a1],y
+	rts
+@ne:
+	jsr nm_blksz
+	jsr nm_fit
+	bcs @ok
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 a1
+	+LEAD D_VA+4,t0			; the source can move too
+	+STD32 t0,D_GCROOT
+	jsr gc
+	+POP32 a1
+	+POP32 d1
+	+POP32 d0
+	jsr nm_fit
+	bcs @ok
+	jmp nm_om
+@ok:
+	+STD32 a2,D_STRTOP
+	lda a1				; owner
+	sta [a0]
+	ldy #2
+	lda a1+2
+	sta [a0],y
+	ldy #4				; length
+	lda d0
+	sta [a0],y
+	ldy #6
+	lda d0+2
+	sta [a0],y
+	+ADDI32 8,a0
+	+MOV32 a0,a3			; the characters
+	+PUSH32 d0
+	+PUSH32 a1
+	+PUSH32 a3
+	+MOV32 a0,a1
+	+LDD32 D_VA+4,a0
+	jsr copyb
+	+POP32 a3
+	+POP32 a1
+	+POP32 d0
+	jsr freestr
+	lda a3
+	sta [a1]
+	ldy #2
+	lda a3+2
+	sta [a1],y
+	ldy #4
+	lda d0
+	sta [a1],y
+	ldy #6
+	lda d0+2
+	sta [a1],y
+nm_rts:
+	rts
+
+; the descriptor at A1 lets go of its heap block. keeps D0/A1/A3
+freestr:
+	lda [a1]
+	sta d2
+	ldy #2
+	lda [a1],y
+	sta d2+2
+	ora d2
+	beq nm_rts
+	lda d2				; only a heap block can be let go of (a parameter can
+	lsr				; point at program text or a temporary string)
+	bcs nm_rts
+	+LDD32 D_STRBOT,t0
+	+CMP32 t0,d2
+	bcc @r
+	+LDD32 D_STRTOP,t0
+	+CMP32 t0,d2
+	bcs @r
+	sec
+	lda d2
+	sbc #8
+	sta a2
+	lda d2+2
+	sbc #0
+	sta a2+2
+	lda [a2]			; the block's owner must be A1
+	cmp a1
+	bne @r
+	ldy #2
+	lda [a2],y
+	cmp a1+2
+	bne @r
+	lda #0
+	sta [a2]
+	sta [a2],y
+	ldy #4				; its length
+	lda [a2],y
+	sta t0
+	ldy #6
+	lda [a2],y
+	sta t0+2
+	ldx #t0
+	jsr nm_bsz
+	+MOV32 nm_sz,d1
+	ldy #D_GARBAGE
+	clc
+	lda [a6],y
+	adc d1
+	sta [a6],y
+	iny
+	iny
+	lda [a6],y
+	adc d1+2
+	sta [a6],y
+@r:
+	rts
+
+; garbage collection: slide the live strings in the heap down over the dead ones. A live
+; block's owner still points at it. D_GCROOT, if set, is one more string pointer to update.
+; keeps all the pseudo registers
+gc:
+	+LDD32 D_GCFLOOR,nm_p		; in an FN/PROC call: only what the call made
+	+TST32 nm_p
+	bne @fl
+	+LDD32 D_STRBOT,nm_p
+@fl:
+	+MOV32 nm_p,nm_q		; nm_p: from, nm_q: to
+	+LDD32 D_STRTOP,nm_top
+	+LDD32 D_GCROOT,nm_root
+@l:
+	+CMP32 nm_top,nm_p
+	bcc @go
+	+STD32 nm_q,D_STRTOP
+	+CLRD32 D_GARBAGE
+	+CLRD32 D_GCROOT
+	rts
+@same:
+	+ADD32 nm_sz,nm_q
+@dead:
+	+ADD32 nm_sz,nm_p
+	bra @l
+@go:
+	ldy #4				; the length
+	lda [nm_p],y
+	sta nm_bl
+	iny
+	iny
+	lda [nm_p],y
+	sta nm_bl+2
+	ldx #nm_bl
+	jsr nm_bsz
+	lda [nm_p]			; owner
+	sta nm_own
+	ldy #2
+	lda [nm_p],y
+	sta nm_own+2
+	ora nm_own
+	beq @dead
+	clc				; nm_e = from + 8
+	lda nm_p
+	adc #8
+	sta nm_e
+	lda nm_p+2
+	adc #0
+	sta nm_e+2
+	lda [nm_own]
+	cmp nm_e
+	bne @dead
+	lda [nm_own],y
+	cmp nm_e+2
+	bne @dead
+	clc				; the owner points at the new place
+	lda nm_q
+	adc #8
+	sta [nm_own]
+	lda nm_q+2
+	adc #0
+	sta [nm_own],y
+	lda nm_root
+	ora nm_root+2
+	beq @mv
+	lda [nm_root]			; root pointer
+	sta nm_r
+	lda [nm_root],y
+	sta nm_r+2
+	+CMP32 nm_e,nm_r
+	bcc @mv
+	+ADD32 nm_bl,nm_e
+	+CMP32 nm_e,nm_r
+	beq @rt
+	bcs @mv
+@rt:
+	clc
+	lda nm_r
+	adc nm_q
+	sta nm_r
+	lda nm_r+2
+	adc nm_q+2
+	sta nm_r+2
+	sec
+	lda nm_r
+	sbc nm_p
+	sta [nm_root]
+	ldy #2
+	lda nm_r+2
+	sbc nm_p+2
+	sta [nm_root],y
+@mv:
+	+CMP32 nm_p,nm_q
+	bne @cp
+	jmp @same
+@cp:
+	lda nm_sz+2			; X = words to move
+	lsr
+	lda nm_sz
+	ror
+	tax
+	ldy #0
+@c:
+	lda [nm_p],y
+	sta [nm_q],y
+	iny
+	iny
+	bne @cn
+	inc nm_p+2
+	inc nm_q+2
+@cn:
+	dex
+	bne @c
+	tya
+	clc
+	adc nm_p
+	sta nm_p
+	lda nm_p+2
+	adc #0
+	sta nm_p+2
+	tya
+	clc
+	adc nm_q
+	sta nm_q
+	lda nm_q+2
+	adc #0
+	sta nm_q+2
+	brl @l
+
+; ---------------------------------------------------------------- evaluation helpers
+
+evalnum:
+	jsr eval
+	+LDD D_VA
+	cmp #T_STR
+	beq @tm
+	rts
+@tm:
+	jmp nm_tm
+
+evalstr:
+	jsr eval
+	+LDD D_VA
+	cmp #T_STR
+	bne @tm
+	rts
+@tm:
+	jmp nm_tm
+
+; -> D0:D1
+evalint:
+	jsr evalnum
+	+LEAD D_VA,a0
+	jmp toint
+
+; a 24 bit address -> D1
+evaladdr:
+	jsr evalint
+	lda d1+2
+	cmp #$0100
+	bra nm_chk
+
+; 0-255 -> D1
+evalbyte:
+	jsr evalint
+	lda d1+2
+	bne nm_fcj
+	lda d1
+	cmp #256
+nm_chk:					; carry clear and D0 = 0, or Illegal function call
+	bcs nm_fcj
+	lda d0
+	ora d0+2
+	bne nm_fcj
+	rts
+nm_fcj:
+	jmp nm_fc
+
+; a condition -> D0 = 0 if false (Z set if so)
+evaltruth:
+	jsr evalnum
+	+LDD D_VA
+	cmp #T_INT
+	bne @f
+	+LDD32 D_VA+4,d0
+	ldy #D_VA+8
+	lda [a6],y
+	ora d0
+	sta d0
+	iny
+	iny
+	lda [a6],y
+	ora d0+2
+	sta d0+2
+	ora d0
+	rts
+@f:
+	jsr nm_vain
+	jsr nm_class
+	and #1
+	eor #1
+	stz d0+2
+	sta d0
+	rts
+
+; ( number ) -> VA
+pnum:
+	+EXPECT '('
+	jsr evalnum
+	bra nm_close
+
+; ( string ) -> VA
+pstrarg:
+	+EXPECT '('
+	jsr evalstr
+nm_close:
+	+EXPECT ')'
+	rts
+
+; VA = the integer D0:D1
+setint:
+	lda #T_INT
+	+STD D_VA
+	ldy #D_VA+4
+	ldx #0
+-	lda d0,x
+	sta [a6],y
+	iny
+	iny
+	inx
+	inx
+	cpx #8
+	bne -
+	rts

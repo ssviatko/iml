@@ -1,0 +1,242 @@
+; IML BASIC for the 65816: multiply and divide (the 68000's MULU/MULS/DIVU/DIVS, and 32 bit
+; versions). They work on their own direct page cells, rt_x, rt_y and rt_r, keep the pseudo
+; registers and t0-t7, and change A, X and Y.
+
+rt_x		= $60			; 4 bytes: first operand
+rt_y		= $64			; 4 bytes: second operand
+rt_r		= $68			; 8 bytes: result
+rt_t		= $70			; 4 bytes: work
+rt_s		= $74			; 2 bytes: signs
+
+; rt_r (32 bits) = rt_x.w * rt_y.w, unsigned (MULU.W)
+rt_mulu16:
+	stz rt_r
+	stz rt_r+2
+	lda rt_x
+	sta rt_t
+	stz rt_t+2
+	lda rt_y
+	ldx #16
+@l:
+	lsr
+	bcc @n
+	pha
+	clc
+	lda rt_r
+	adc rt_t
+	sta rt_r
+	lda rt_r+2
+	adc rt_t+2
+	sta rt_r+2
+	pla
+@n:
+	asl rt_t
+	rol rt_t+2
+	dex
+	bne @l
+	rts
+
+; rt_r (32 bits) = rt_x.w * rt_y.w, signed (MULS.W)
+rt_muls16:
+	stz rt_s
+	lda rt_x
+	bpl @a
+	eor #$ffff
+	inc
+	sta rt_x
+	inc rt_s
+@a:
+	lda rt_y
+	bpl @b
+	eor #$ffff
+	inc
+	sta rt_y
+	inc rt_s
+@b:
+	jsr rt_mulu16
+	lda rt_s
+	lsr
+	bcc @r
+	sec
+	lda #0
+	sbc rt_r
+	sta rt_r
+	lda #0
+	sbc rt_r+2
+	sta rt_r+2
+@r:
+	rts
+
+; rt_x (32 bits) / rt_y.w, unsigned (DIVU.W): rt_r.w = the quotient, rt_r+2.w = the
+; remainder, as the 68000 leaves them in a long. carry set (and rt_r not changed) if the
+; quotient doesn't fit in 16 bits, or rt_y is 0
+rt_divu16:
+	lda rt_y
+	beq @ov
+	lda rt_x+2
+	cmp rt_y
+	bcs @ov				; the high word must be below the divisor
+	sta rt_t			; remainder (the high word, already below rt_y)
+	lda rt_x
+	sta rt_t+2			; the bits still to bring in
+	ldx #16
+@l:
+	asl rt_t+2
+	rol rt_t
+	bcs @sub			; 17 bits: always bigger than the divisor
+	lda rt_t
+	cmp rt_y
+	bcc @z
+@sub:
+	lda rt_t
+	sec
+	sbc rt_y
+	sta rt_t
+	inc rt_t+2			; a quotient bit
+@z:
+	dex
+	bne @l
+	lda rt_t+2
+	sta rt_r
+	lda rt_t
+	sta rt_r+2
+	clc
+	rts
+@ov:
+	sec
+	rts
+
+; rt_x (32 bits) / rt_y.w, signed (DIVS.W): quotient and remainder as rt_divu16 (the
+; remainder has the dividend's sign). carry set if it doesn't fit, or rt_y is 0
+rt_divs16:
+	stz rt_s
+	lda rt_x+2
+	bpl @a
+	sec
+	lda #0
+	sbc rt_x
+	sta rt_x
+	lda #0
+	sbc rt_x+2
+	sta rt_x+2
+	lda #3				;bit 0: negate the quotient, bit 1: the remainder
+	sta rt_s
+@a:
+	lda rt_y
+	bpl @b
+	eor #$ffff
+	inc
+	sta rt_y
+	lda rt_s
+	eor #1
+	sta rt_s
+@b:
+	jsr rt_divu16
+	bcs @r
+	lda rt_s
+	lsr
+	bcc @q
+	pha
+	lda rt_r
+	cmp #$8001
+	bcs @ovp			; more than 32768
+	eor #$ffff
+	inc
+	sta rt_r
+	pla
+	bra @c
+@q:
+	pha
+	lda rt_r
+	bmi @ovp			; 32768 or more
+	pla
+@c:
+	lsr
+	bcc @ok
+	lda rt_r+2
+	eor #$ffff
+	inc
+	sta rt_r+2
+@ok:
+	clc
+@r:
+	rts
+@ovp:
+	pla
+	sec
+	rts
+
+; rt_r (64 bits) = rt_x * rt_y, unsigned 32 x 32
+rt_mulu32:
+	stz rt_r
+	stz rt_r+2
+	stz rt_r+4
+	stz rt_r+6
+	ldx #32
+@l:
+	asl rt_r			; shift the product left, then add rt_x if the top bit of rt_y is set
+	rol rt_r+2
+	rol rt_r+4
+	rol rt_r+6
+	asl rt_y
+	rol rt_y+2
+	bcc @n
+	clc
+	lda rt_r
+	adc rt_x
+	sta rt_r
+	lda rt_r+2
+	adc rt_x+2
+	sta rt_r+2
+	bcc @n
+	inc rt_r+4
+	bne @n
+	inc rt_r+6
+@n:
+	dex
+	bne @l
+	rts
+
+; rt_x / rt_y, unsigned 32 bits: rt_r = the quotient, rt_r+4 = the remainder. carry set if
+; rt_y is 0
+rt_divu32:
+	lda rt_y
+	ora rt_y+2
+	bne @go
+	sec
+	rts
+@go:
+	stz rt_r+4
+	stz rt_r+6
+	lda rt_x
+	sta rt_r
+	lda rt_x+2
+	sta rt_r+2
+	ldx #32
+@l:
+	asl rt_r			; the dividend shifts into the remainder, quotient bits come in
+	rol rt_r+2
+	rol rt_r+4
+	rol rt_r+6
+	bcs @sub			; 33 bits: always bigger
+	lda rt_r+6
+	cmp rt_y+2
+	bne @c
+	lda rt_r+4
+	cmp rt_y
+@c:
+	bcc @z
+@sub:
+	lda rt_r+4
+	sec
+	sbc rt_y
+	sta rt_r+4
+	lda rt_r+6
+	sbc rt_y+2
+	sta rt_r+6
+	inc rt_r			; a quotient bit (bit 0 is clear after the shift)
+@z:
+	dex
+	bne @l
+	clc
+	rts

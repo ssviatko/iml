@@ -1,0 +1,1335 @@
+; IML BASIC 65816: module expr (see docs/basic816.md)
+	!al
+	!rl
+
+; module scratch (good only until a call into another module)
+xp_key		= $80			; .w kind.b | namelen.b << 8: the word at +4 of an entry
+xp_cnt		= $82			; .w
+
+; ---------------------------------------------------------------- variables
+
+; parse a name at A5 into D_NAME/D_NAMELEN. D7 = its kind from the suffix
+getname:
+	jsr peek
+	lda d0
+	and #$00ff
+	jsr xp_alpha
+	bcs @sn
+	ldy #D_NAME
+@l:
+	lda [a5]
+	and #$00ff
+	jsr xp_alpha
+	bcc @c
+	jsr xp_digit
+	bcs @sfx
+@c:
+	cmp #'a'			; (crunch made it upper case already, apart from DATA/INPUT text)
+	bcc @u
+	sbc #$20
+@u:
+	+INC32 a5
+	cpy #D_NAME+32
+	bcs @sn
+	+A8
+	sta [a6],y
+	+A16
+	iny
+	bra @l
+@sfx:
+	tax				; the character after the name
+	tya
+	sec
+	sbc #D_NAME
+	+STD D_NAMELEN
+	txa
+	ldx #K_FLT
+	cmp #'$'
+	bne @i
+	ldx #K_STR
+	bra @t
+@i:
+	cmp #'%'
+	bne @lg
+	ldx #K_INT
+	bra @t
+@lg:
+	cmp #'&'
+	bne @r
+	ldy #1
+	lda [a5],y
+	and #$00ff
+	cmp #'H'			; &H after a name starts a number, not a suffix
+	beq @r
+	ldx #K_LONG
+@t:
+	+INC32 a5
+@r:
+	stx d7
+	stz d7+2
+	rts
+@sn:
+	+ERROR E_SN
+
+; A = a character (high byte 0): carry clear if it's a letter. keeps A, X and Y
+xp_alpha:
+	pha
+	and #$ffdf
+	sec
+	sbc #'A'
+	cmp #26
+	pla
+	rts
+
+; A = a character (high byte 0): carry clear if it's a digit. keeps A, X and Y
+xp_digit:
+	pha
+	sec
+	sbc #'0'
+	cmp #10
+	pla
+	rts
+
+; xp_key = D7.b | D_NAMELEN.b << 8, t0 = A6+D_NAME-6 (so [t0],y lines up with [entry],y)
+; -> X = the name length
+xp_mkkey:
+	+LDD D_NAMELEN
+	tax
+	xba
+	sta xp_key
+	lda d7
+	and #$00ff
+	ora xp_key
+	sta xp_key
+	+LEAD D_NAME-6, t0
+	rts
+
+; the entry at A0: Z set if it's D7/D_NAME (xp_mkkey made the key)
+xp_match:
+	ldy #4
+	lda [a0],y
+	cmp xp_key
+	bne @r
+	xba
+	and #$00ff
+	tax
+	ldy #6
+	+A8
+@c:
+	lda [a0],y
+	cmp [t0],y
+	bne @x
+	iny
+	dex
+	bne @c
+@x:
+	+A16
+@r:
+	rts
+
+; find the variable D_NAME of kind D7 (bit 7 = array) -> A0 entry, or 0 (Z set if 0).
+; keeps D7
+findvar:
+	jsr xp_mkkey
+	+TSTD32 D_FNFRAME
+	beq @vars
+	lda d7
+	and #$00ff
+	cmp #$40
+	bcs @vars
+	+LDD32 D_FNFRAME, a2
+@fr:
+	ldy #FN_CNT
+	lda [a2],y
+	sta xp_cnt
+	clc
+	lda a2
+	adc #FN_ENT
+	sta a0
+	lda a2+2
+	adc #0
+	sta a0+2
+@fl:
+	lda xp_cnt
+	beq @fn
+	dec xp_cnt
+	jsr xp_match
+	beq @ok				; a parameter: A0 is laid out like a variable
+	+ADDI32 FN_ESIZE, a0
+	bra @fl
+@fn:
+	ldy #FN_PREV+2			; the next call out
+	lda [a2],y
+	tax
+	lda [a2]
+	sta a2
+	stx a2+2
+	ora a2+2
+	bne @fr
+@vars:
+	+LDD32 D_VARBOT, a0
+	+LDD32 D_MEMTOP, a2
+@l:
+	+CMP32 a2, a0
+	bcs @nf
+	jsr xp_match
+	beq @ok
+	clc
+	lda a0
+	adc [a0]
+	tax
+	ldy #2
+	lda a0+2
+	adc [a0],y
+	sta a0+2
+	stx a0
+	bra @l
+@nf:
+	+CLR32 a0
+@ok:
+	+TST32 a0
+	rts
+
+; A0 = a variable entry -> A1 = its data (D0 = the name length rounded up to even)
+vardata:
+	ldy #5
+	lda [a0],y
+	and #$00ff
+	inc
+	and #$fffe
+	sta d0
+	stz d0+2
+	clc
+	adc #6
+	adc a0				; (no carry out of the add above)
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	rts
+
+; sizes of the kinds
+ksize:
+	!byte 0,4,8,10,8
+
+; the scalar D_NAME of kind D7: find it or make it -> A1 data. keeps D7
+scalar:
+	jsr findvar
+	beq @new
+	jmp vardata
+@new:
+	lda d7
+	and #$00ff
+	tax
+	lda ksize,x
+	and #$00ff
+	sta d6
+	stz d6+2
+	; fall into newvar
+
+; make a variable D_NAME of kind D7 with D6 bytes of data (even) -> A0 entry, A1 data
+; (zeroed). Only done when no temporary strings are in use. keeps D7
+newvar:
+	+LDD D_NAMELEN
+	inc
+	and #$fffe
+	clc
+	adc #6
+	sta d0
+	stz d0+2
+	+ADD32 d6, d0			; entry size
+	jsr @room
+	bcc @ok
+	+TSTD32 D_GARBAGE
+	beq @om
+	+PUSH32 d0
+	+PUSH32 d6
+	+PUSH32 d7
+	jsr gc
+	+POP32 d7
+	+POP32 d6
+	+POP32 d0
+	jsr @room
+	bcc @ok
+@om:
+	+ERROR E_OM
+@ok:
+	; the new entry goes below any temporary strings still in use (an FN body making a
+	; variable while the caller is half way through an expression); its size then covers
+	; them too, so the table can still be walked
+	+LDD32 D_TMPPTR, a0
+	+SUB32 d0, a0
+	+LDD32 D_VARBOT, d1
+	+SUB32 a0, d1
+	+STD32 a0, D_VARBOT
+	+STD32 a0, D_TMPPTR
+	lda d1
+	sta [a0]
+	ldy #2
+	lda d1+2
+	sta [a0],y
+	jsr xp_mkkey			; -> X = the name length
+	ldy #4
+	lda xp_key
+	sta [a0],y			; kind, name length
+	ldy #6
+	+A8
+@n:
+	lda [t0],y
+	sta [a0],y
+	iny
+	dex
+	bne @n
+	+A16
+	jsr vardata
+	+MOV32 a1, t0
+	+MOV32 d6, t1			; bytes to clear
+	ldy #0
+@z:
+	lda #0
+	ldx t1+2
+	beq @lo
+@zk:					; 64K at a time
+	sta [t0],y
+	iny
+	iny
+	bne @zk
+	inc t0+2
+	dec t1+2
+	bra @z
+@lo:
+	ldx t1
+	beq @r
+@zl:
+	sta [t0],y
+	iny
+	iny
+	dex
+	dex
+	bne @zl
+@r:
+	rts
+@room:					; carry set if D0 bytes don't fit below the variables
+	+LDD32 D_TMPPTR, d1
+	ldy #D_STRTOP
+	sec
+	lda d1
+	sbc [a6],y
+	sta d1
+	iny
+	iny
+	lda d1+2
+	sbc [a6],y
+	sta d1+2
+	+SUBI32 256, d1
+	bcc @no
+	+CMP32 d0, d1
+	bcc @no
+	clc
+	rts
+@no:
+	sec
+	rts
+
+; subscripts in parentheses at A5, for the array D_NAME of kind D7. The caller makes
+; SUBBLK bytes on the stack: the values go there (up to 8, longs, at S+1 for the caller).
+; D6 = how many. Keeps the name and D7 (expressions in the subscripts can use other
+; variables). Block: +0 the values, +32 name length, +34 kind, +36 name, +68 count
+SUBBLK		= 72
+subscripts:
+	+LDD D_NAMELEN
+	sta 3+32,s
+	lda d7
+	sta 3+34,s
+	jsr xp_blk
+	ldy #36
+@sv:
+	lda [t1],y
+	sta [t0],y
+	iny
+	iny
+	cpy #68
+	bne @sv
+	lda #0
+	sta 3+68,s
+	+INC32 a5			; the (
+@l:
+	jsr eval
+	+LEAD D_VA, a0
+	jsr toint
+	+TST32 d0
+	bne @bs
+	lda d1+2
+	cmp #$0100
+	bcs @bs
+	lda 3+68,s
+	cmp #8
+	bcc @k
+@bs:
+	+ERROR E_BS
+@k:
+	jsr xp_blk
+	lda 3+68,s
+	asl
+	asl
+	tay
+	lda d1
+	sta [t0],y
+	iny
+	iny
+	lda d1+2
+	sta [t0],y
+	lda 3+68,s
+	inc
+	sta 3+68,s
+	jsr peek
+	+INC32 a5
+	lda d0
+	and #$00ff
+	cmp #','
+	beq @l
+	cmp #')'
+	bne @sn
+	lda 3+32,s
+	+STD D_NAMELEN
+	lda 3+34,s
+	sta d7
+	jsr xp_blk
+	ldy #36
+@rs:
+	lda [t0],y
+	sta [t1],y
+	iny
+	iny
+	cpy #68
+	bne @rs
+	lda 3+68,s
+	sta d6
+	stz d6+2
+	rts
+@sn:
+	+ERROR E_SN
+
+; (called by subscripts only) t0 = subscripts' block on the stack, t1 = A6+D_NAME-36
+xp_blk:
+	tsc
+	clc
+	adc #5
+	sta t0
+	stz t0+2
+	+LEAD D_NAME-36, t1
+	rts
+
+; D0 = D0 * D1 (the low 32 bits). keeps the other registers
+xp_mullo:
+	+MOV32 d0, rt_x
+	+MOV32 d1, rt_y
+	jsr rt_mulu32
+	+MOV32 rt_r, d0
+	rts
+
+; an assignment target at A5 (variable or array element) -> A1 data, D7 kind
+target:
+	jsr getname
+	lda [a5]
+	and #$00ff
+	cmp #'('
+	beq @a
+	jmp scalar
+@a:
+	lda #1				; make the array if it isn't there
+	sta d5
+	stz d5+2
+	; fall into arrayref
+
+; an array element: D_NAME, kind D7, A5 at the (. The array has to have been made with
+; DIM (D5 isn't used any more)
+; -> A1 element, D7 kind
+arrayref:
+	lda d5
+	pha
+	tsc
+	sec
+	sbc #SUBBLK
+	tcs
+	jsr subscripts
+	lda SUBBLK+1,s
+	sta d5
+	lda d7
+	ora #$80
+	sta d7
+	jsr findvar
+	bne @have
+	+ERROR E_AN			; no DIM for it
+@have:
+	jsr vardata			; A1 = ndims.w, counts
+	lda [a1]
+	cmp d6
+	beq @nd
+@bs:
+	+ERROR E_BS
+@nd:
+	+ADDI32 2, a1
+	; offset = ((i0 * c1 + i1) * c2 + i2) ...
+	+CLR32 d0
+	tsc
+	inc
+	sta t2				; the indexes
+	stz t2+2
+	stz t3
+@o:
+	lda [a1]			; count
+	sta d1
+	ldy #2
+	lda [a1],y
+	sta d1+2
+	+ADDI32 4, a1
+	ldy t3				; index
+	lda [t2],y
+	sta d2
+	iny
+	iny
+	lda [t2],y
+	sta d2+2
+	+CMP32 d1, d2
+	bcs @bs
+	jsr xp_mullo
+	+ADD32 d2, d0
+	lda t3
+	clc
+	adc #4
+	sta t3
+	lsr
+	lsr
+	cmp d6
+	bne @o
+	lda d7
+	and #$007f
+	sta d7
+	tax
+	lda ksize,x
+	and #$00ff
+	sta d1
+	stz d1+2
+	jsr xp_mullo
+	+ADD32 d0, a1
+	tsc
+	clc
+	adc #SUBBLK+2
+	tcs
+	rts
+
+; make array D_NAME of kind D7 (bit 7 set or not) with D6 dimensions, counts at A2
+makearray:
+	lda d7
+	ora #$80
+	sta d7
+	lda #1				; elements
+	sta d4
+	stz d4+2
+	stz t3
+@t:
+	ldy t3
+	lda [a2],y
+	sta rt_y
+	iny
+	iny
+	lda [a2],y
+	sta rt_y+2
+	ora rt_y
+	beq @fc
+	+MOV32 d4, rt_x
+	jsr rt_mulu32
+	lda rt_r+4
+	ora rt_r+6
+	bne @fc
+	lda rt_r+2
+	cmp #$0100
+	bcc @k
+@fc:
+	+ERROR E_FC
+@k:
+	+MOV32 rt_r, d4
+	lda t3
+	clc
+	adc #4
+	sta t3
+	lsr
+	lsr
+	cmp d6
+	bne @t
+	lda d7
+	and #$007f
+	tax
+	lda ksize,x
+	and #$00ff
+	sta d1
+	stz d1+2
+	+MOV32 d4, d0
+	jsr xp_mullo			; bytes of elements
+	+PUSH32 d6
+	+PUSH32 a2
+	lda d6
+	asl
+	asl
+	inc
+	inc
+	clc
+	adc d0
+	sta d6				; data size
+	lda d0+2
+	adc #0
+	sta d6+2
+	jsr newvar
+	+POP32 a2
+	+POP32 d6
+	lda d6
+	sta [a1]
+	+ADDI32 2, a1
+	lda d6
+	asl
+	asl
+	sta t3
+	ldy #0
+@c:
+	lda [a2],y
+	sta [a1],y
+	iny
+	iny
+	cpy t3
+	bne @c
+	rts
+
+; store VA in the variable at A1 of kind D7
+assign:
+	lda d7
+	cmp #K_STR
+	beq @str
+	+LDD D_VA
+	cmp #T_STR
+	beq @tm
+	+LEAD D_VA, a0
+	lda d7
+	cmp #K_FLT
+	beq @flt
+	+PUSH32 a1
+	+PUSH32 d7
+	jsr toint
+	+POP32 d7
+	+POP32 a1
+	ldy #0
+	lda d7
+	cmp #K_INT
+	beq @i32
+	lda d0
+	sta [a1]
+	ldy #2
+	lda d0+2
+	sta [a1],y
+	ldy #4
+@i32:
+	lda d1
+	sta [a1],y
+	iny
+	iny
+	lda d1+2
+	sta [a1],y
+	rts
+@flt:
+	+PUSH32 a1
+	jsr toflt
+	+POP32 a3
+	+LEAD D_VA+4, a0
+	jmp fcopy
+@str:
+	+LDD D_VA
+	cmp #T_STR
+	bne @tm
+	jmp strassign
+@tm:
+	+ERROR E_TM
+
+; load the variable at A1 of kind D7 into VA
+loadvar:
+	+LEAD D_VA, a0
+	lda d7
+	cmp #K_INT
+	beq @i32
+	ldx #8
+	ldy #T_INT
+	cmp #K_STR
+	bne @nf
+	ldy #T_STR
+@nf:
+	cmp #K_FLT
+	bne @cp
+	ldy #T_FLT
+	ldx #10
+@cp:
+	tya
+	sta [a0]			; the type
+	+LEAD D_VA+4, t0
+	ldy #0
+@l:
+	lda [a1],y
+	sta [t0],y
+	iny
+	iny
+	dex
+	dex
+	bne @l
+	rts
+@i32:
+	lda [a1]
+	sta d1
+	ldy #2
+	lda [a1],y
+	sta d1+2
+	ldx #0
+	cmp #$8000
+	bcc @p
+	dex
+@p:
+	stx d0
+	stx d0+2
+	jmp setint
+
+; ---------------------------------------------------------------- expressions
+
+; evaluate the expression at A5 into VA
+eval:
+	tsc
+	cmp #STKLIMIT
+	bcs ex_xor
+	+ERROR E_ST
+
+ex_xor:
+	ldx #xp_dxor-xp_d
+	bra xp_level
+ex_or:
+	ldx #xp_dor-xp_d
+	bra xp_level
+ex_and:
+	ldx #xp_dand-xp_d
+	bra xp_level
+ex_add:
+	ldx #xp_dadd-xp_d
+	bra xp_level
+ex_mod:
+	ldx #xp_dmod-xp_d
+	bra xp_level
+ex_idiv:
+	ldx #xp_didiv-xp_d
+	bra xp_level
+ex_mul:
+	ldx #xp_dmul-xp_d
+	bra xp_level
+ex_pow:
+	ldx #xp_dpow-xp_d
+	; fall into xp_level
+
+; a level of binary operators: X = its descriptor in xp_d. left operand, then while one of
+; the level's operators follows: push VA, the right operand, VA = VB op VA
+xp_level:
+	phx
+	jsr (xp_d,x)
+@l:
+	jsr peek
+	lda 1,s
+	tax
+	lda d0
+	and #$00ff
+	sta t0
+	lda xp_d+4,x
+	and #$00ff
+	cmp t0
+	beq @o1
+	lda xp_d+6,x
+	and #$00ff
+	cmp t0
+	bne @r
+	lda xp_d+7,x
+	bra @o
+@o1:
+	lda xp_d+5,x
+@o:
+	and #$00ff
+	pha				; the operator
+	+INC32 a5
+	+PUSHVA
+	lda 16+2+1,s			; the level (under VA and the operator)
+	tax
+	jsr (xp_d+2,x)
+	+POPVB
+	pla
+	sta d0
+	stz d0+2
+	jsr binop
+	bra @l
+@r:
+	plx
+	rts
+
+; the levels: left operand, right operand, then two operator characters with their
+; OP_ codes (the same one twice when the level has one operator)
+xp_d:
+xp_dxor:
+	!word ex_or, ex_or
+	!byte TK_XOR, OP_XOR, TK_XOR, OP_XOR
+xp_dor:
+	!word ex_and, ex_and
+	!byte TK_OR, OP_OR, TK_OR, OP_OR
+xp_dand:
+	!word ex_not, ex_not
+	!byte TK_AND, OP_AND, TK_AND, OP_AND
+xp_dadd:
+	!word ex_mod, ex_mod
+	!byte '+', OP_ADD, '-', OP_SUB
+xp_dmod:
+	!word ex_idiv, ex_idiv
+	!byte TK_MOD, OP_MOD, TK_MOD, OP_MOD
+xp_didiv:
+	!word ex_mul, ex_mul
+	!byte 92, OP_IDIV, 92, OP_IDIV	; backslash
+xp_dmul:
+	!word ex_neg, ex_neg
+	!byte '*', OP_MUL, '/', OP_DIV
+xp_dpow:
+	!word primary, powarg		; the right side of ^ can have a sign (2^-1)
+	!byte '^', OP_POW, '^', OP_POW
+
+ex_not:
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #TK_NOT
+	bne ex_rel
+	+INC32 a5
+	jsr ex_not
+	+LEAD D_VA, a0
+	jsr toint
+	+NOT32 d0
+	+NOT32 d1
+	jmp setint
+
+ex_rel:
+	jsr ex_add
+@l:
+	jsr peek
+	ldx #0				; mask
+	lda d0
+@o:
+	and #$00ff
+	cmp #'='
+	bne @lt
+	txa
+	ora #1
+	bra @n
+@lt:
+	cmp #'<'
+	bne @gt
+	txa
+	ora #2
+	bra @n
+@gt:
+	cmp #'>'
+	bne @e
+	txa
+	ora #4
+@n:
+	tax
+	+INC32 a5
+	lda [a5]
+	bra @o
+@e:
+	txa
+	beq @r
+	cmp #7				; <=> isn't an operator
+	beq @sn
+	pha
+	+PUSHVA
+	jsr ex_add
+	+POPVB
+	pla
+	clc
+	adc #OP_REL
+	sta d0
+	stz d0+2
+	jsr binop
+	bra @l
+@r:
+	rts
+@sn:
+	+ERROR E_SN
+
+; unary minus binds less tightly than ^ (-2^2 is -4)
+ex_neg:
+	ldx #ex_pow
+	bra xp_sign
+powarg:					; the right side of ^ can have a sign (2^-1)
+	ldx #primary
+	; fall into xp_sign
+
+; signs, then the operand: X = the routine for the operand without a sign
+xp_sign:
+	dex
+	phx				; rts goes to it
+@l:
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #'+'
+	bne @m
+	+INC32 a5
+	bra @l
+@m:
+	cmp #'-'
+	beq @n
+	rts				; to the routine
+@n:
+	+INC32 a5
+	lda 1,s
+	tax
+	inx
+	jsr xp_sign
+	pla
+	; fall into negva
+
+; VA = -VA
+negva:
+	+LDD D_VA
+	cmp #T_INT
+	bne @f
+	+LEAD D_VA, a0
+	jsr toint
+	sec
+	lda #0
+	sbc d1
+	sta d1
+	lda #0
+	sbc d1+2
+	sta d1+2
+	lda #0
+	sbc d0
+	sta d0
+	lda #0
+	sbc d0+2
+	sta d0+2
+	jmp setint
+@f:
+	cmp #T_FLT
+	bne @tm
+	ldy #D_VA+13			; the sign is the top bit of the last byte
+	+A8
+	lda [a6],y
+	eor #$80
+	sta [a6],y
+	+A16
+	rts
+@tm:
+	+ERROR E_TM
+
+primary:
+	tsc
+	cmp #STKLIMIT
+	bcc @st
+	jsr peek
+	lda d0
+	and #$00ff
+	jsr xp_digit
+	bcc @num
+	cmp #'.'
+	beq @num
+	cmp #'&'
+	beq @num
+	cmp #34
+	beq @str
+	cmp #'('
+	beq @par
+	jsr xp_alpha
+	bcc @var
+	jmp xp_ptok
+@st:
+	+ERROR E_ST
+@sn:
+	+ERROR E_SN
+@num:
+	+MOV32 a5, a0
+	jsr parsenum
+	lda d0
+	bmi @sn				; D0 = -1: not a number
+	+MOV32 a0, a5
+	rts
+@str:
+	+INC32 a5
+	+MOV32 a5, d0			; the pointer
+	ldy #0
+@sl:
+	lda [a5],y
+	and #$00ff
+	beq @se
+	iny
+	cmp #34
+	bne @sl
+	dey				; the closing quote isn't part of it
+	sty d1
+	iny
+	bra @sz
+@se:
+	sty d1
+@sz:
+	stz d1+2
+	tya
+	clc
+	adc a5
+	sta a5
+	lda a5+2
+	adc #0
+	sta a5+2
+	lda #T_STR
+	jmp xp_setv
+@par:
+	+INC32 a5
+	jsr eval
+	lda #')'
+	sta d0
+	jmp expect
+@var:
+	jsr getname
+	lda [a5]
+	and #$00ff
+	cmp #'('
+	bne @scalar
+	stz d5
+	stz d5+2
+	jsr arrayref
+	jmp loadvar
+@scalar:
+	jsr findvar
+	beq @zero
+	jsr vardata
+	jmp loadvar
+@zero:
+	+LEAD D_VZERO, a1		; a variable that doesn't exist yet reads as 0 or ""
+	jmp loadvar
+
+; primary: a token (a function, CALL, LOMEM, HIMEM, FN, a two byte token)
+xp_ptok:
+	cmp #TK_FIRSTFN
+	bcc @kw
+	cmp #TK_LASTFN+1
+	bcs @ext
+	+INC32 a5
+	sbc #TK_FIRSTFN-1		; carry is clear
+	asl
+	tax
+	jmp (fntab,x)
+@kw:
+	+INC32 a5
+	cmp #TK_CALL
+	bne @k1
+	jmp fn_call
+@k1:
+	cmp #TK_LOMEM
+	bne @k2
+	jmp fn_lomem
+@k2:
+	cmp #TK_HIMEM
+	bne @k3
+	jmp fn_himem
+@k3:
+	cmp #TK_FN
+	bne @sn
+	jmp fn_user
+@sn:
+	+ERROR E_SN
+; a two byte token in an expression
+@ext:
+	cmp #TK_EXT
+	bne @sn
+	+INC32 a5
+	lda [a5]
+	and #$00ff
+	+INC32 a5
+	cmp #TX_TEXTWIDTH
+	bne @x1
+	jmp fn_textwidth
+@x1:
+	cmp #TX_FIRSTFN
+	bcc @sn
+	cmp #TX_LASTFN+1
+	bcs @sn
+	sbc #TX_FIRSTFN-1		; carry is clear
+	asl
+	tax
+	jmp (fntab2,x)
+
+
+; VA = type A, data D0:D1 (8 bytes)
+xp_setv:
+	ldy #D_VA
+	sta [a6],y
+	ldx #0
+	ldy #D_VA+4
+@l:
+	lda d0,x
+	sta [a6],y
+	iny
+	iny
+	inx
+	inx
+	cpx #8
+	bne @l
+	rts
+
+fntab2:
+	!word fn_time,fn_tyear,fn_tmonth,fn_tdom,fn_tdow,fn_thour,fn_tminute,fn_tsecond
+	!word fn_tms,fn_tepoch
+
+fntab:
+	!word fn_sgn,fn_int,fn_fix,fn_abs,fn_sqr,fn_rnd,fn_log,fn_log
+	!word fn_log10,fn_exp,fn_sin,fn_cos,fn_tan,fn_atn,fn_asn,fn_acs
+	!word fn_pi,fn_root,fn_peek,fn_fre,fn_len,fn_asc,fn_val,fn_chr
+	!word fn_str,fn_left,fn_right,fn_mid,fn_hex,fn_dec,fn_instr
+	!word fn_string,fn_space,fn_ucase,fn_lcase,fn_inkey,fn_pos,fn_cint,fn_err,fn_erl,fn_rndbyte,fn_irnd
+
+; ---------------------------------------------------------------- operators
+
+; VA = VB op VA, D0 = the operator (D7 = it too, as on the 68000). The operator stays on
+; the stack (3,s in xp_bop) so no callee has to keep D7
+binop:
+	lda d0
+	sta d7
+	stz d7+2
+	pha
+	jsr xp_bop
+	pla
+	rts
+
+xp_bop:
+	+LDD D_VA
+	tax
+	+LDD D_VB
+	cmp #T_STR
+	bne @ns
+	jmp @str
+@ns:
+	cpx #T_STR
+	bne @nt
+	jmp @tm
+@nt:
+	sta t1				; VB's type
+	stx t0				; VA's
+	lda 3,s
+	cmp #OP_REL
+	bcs @mixed
+	tax
+	lda xp_cls-1,x
+	and #$00ff
+	beq @mixed
+	lsr
+	bcs @float
+	bra @int
+@mixed:
+	lda t0				; + - * and comparisons: integers if both are
+	cmp #T_INT
+	bne @float
+	lda t1
+	cmp #T_INT
+	bne @float
+@int:
+	+LEAD D_VB, a0
+	jsr toint
+	+PUSH32 d0
+	+PUSH32 d1
+	+LEAD D_VA, a0
+	jsr toint
+	+MOV32 d0, d2
+	+MOV32 d1, d3
+	+POP32 d1
+	+POP32 d0
+	; D0:D1 = left, D2:D3 = right
+	lda 3,s
+	cmp #OP_REL
+	bcs @icmp
+	asl
+	tax
+	jsr (xp_it-2,x)
+	jmp setint
+@icmp:
+	jsr cmp64
+	brl @relres
+@float:
+	+LEAD D_VB, a0
+	jsr toflt
+	+LEAD D_VA, a0
+	jsr toflt
+	ldy #D_VB+4
+	ldx #0
+	jsr xp_tofp
+	ldy #D_VA+4
+	ldx #FPARG-FPACC
+	jsr xp_tofp
+	lda 3,s
+	cmp #OP_REL
+	bcs @fcmp
+	tax
+	lda xp_ft-1,x
+	and #$00ff
+	tax
+	+A8
+	lda #X
+	sta IO,x
+	+A16
+	lda 3,s
+	cmp #OP_DIV
+	bne @fk
+	lda FPCOND
+	and #$0080
+	bne @dz
+@fk:
+	jsr fcheck
+	ldx #0
+	ldy #D_VA+4
+@fc:
+	lda FPACC,x
+	sta [a6],y
+	iny
+	iny
+	inx
+	inx
+	cpx #10
+	bne @fc
+	lda #T_FLT
+	+STD D_VA
+	rts
+@fcmp:
+	+A8
+	lda #X
+	sta FP_CMP
+	+A16
+	lda FPCOND
+	and #$00ff
+	sta d4
+@relres:
+	; D4 = what was found (1 equal, 2 less, 4 greater); the operator wants op-OP_REL
+	lda 3,s
+	sec
+	sbc #OP_REL
+	and d4
+	beq @z
+	lda #$ffff
+@z:
+	sta d0
+	sta d0+2
+	sta d1
+	sta d1+2
+	jmp setint
+@str:
+	cpx #T_STR
+	bne @tm
+	lda 3,s
+	cmp #OP_ADD
+	bne @s1
+	jmp concat
+@s1:
+	cmp #OP_REL
+	bcc @tm
+	jsr strcmp
+	brl @relres
+@dz:
+	+ERROR E_DZ
+@tm:
+	+ERROR E_TM
+
+; 10 bytes from D_xx(A6) (Y) to FPACC+X (X = 0 or 16 for FPARG)
+xp_tofp:
+	lda [a6],y
+	sta FPACC,x
+	iny
+	iny
+	inx
+	inx
+	txa
+	and #$000f
+	cmp #10
+	bne xp_tofp
+	rts
+
+; how each operator 1-10 is done: 0 integers if both are, 1 float, 2 integers
+xp_cls:
+	!byte 0,0,0,1,2,2,1,2,2,2
+
+; the FP command for + - * / and ^ (the low byte of its address)
+xp_ft:
+	!byte <FP_ADD,<FP_SUB,<FP_MUL,<FP_DIV,0,0,<FP_POW
+
+; integer operations: D0:D1 = D0:D1 op D2:D3
+xp_it:
+	!word xp_iadd,xp_isub,mul64,0,divs64,xp_imod,0,xp_iand,xp_ior,xp_ixor
+
+xp_iadd:
+	clc
+	lda d1
+	adc d3
+	sta d1
+	lda d1+2
+	adc d3+2
+	sta d1+2
+	lda d0
+	adc d2
+	sta d0
+	lda d0+2
+	adc d2+2
+	sta d0+2
+	rts
+xp_isub:
+	sec
+	lda d1
+	sbc d3
+	sta d1
+	lda d1+2
+	sbc d3+2
+	sta d1+2
+	lda d0
+	sbc d2
+	sta d0
+	lda d0+2
+	sbc d2+2
+	sta d0+2
+	rts
+xp_imod:
+	jsr divs64
+	+MOV32 d2, d0
+	+MOV32 d3, d1
+	rts
+xp_iand:
+	ldx #6
+@l:
+	lda d0,x
+	and d2,x
+	sta d0,x
+	dex
+	dex
+	bpl @l
+	rts
+xp_ior:
+	ldx #6
+@l:
+	lda d0,x
+	ora d2,x
+	sta d0,x
+	dex
+	dex
+	bpl @l
+	rts
+xp_ixor:
+	ldx #6
+@l:
+	lda d0,x
+	eor d2,x
+	sta d0,x
+	dex
+	dex
+	bpl @l
+	rts

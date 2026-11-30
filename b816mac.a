@@ -1,0 +1,315 @@
+; IML BASIC for the 65816: direct page, macros and the conventions every module follows
+; (see docs/basic816.md for the full porting notes)
+;
+; The code runs in bank $1D (PBR = DB = $1D) in native mode with A, X and Y 16 bits wide
+; at every JSR/RTS boundary. Direct page is BDP while BASIC runs.
+;
+; The 68000 BASIC's registers are direct page "pseudo registers" of 4 bytes each, little
+; endian, with the same names: D0-D7 hold data, A0-A6 hold 24 bit addresses (the top byte
+; is 0). A5 is the text pointer and A6 is LOMEM (the internal variables, D_xxx), exactly as
+; on the 68000, and the same rules apply: a routine can change D0-D7/A0-A4 unless it says it
+; keeps them. The real A, X and Y are scratch and are never kept by a call.
+;
+; Values (16 bytes): type.w at +0, data at +4. A 64 bit integer is two little endian longs,
+; the HIGH long first (+4 high, +8 low), the same order as the 68000 version, so a pair of
+; long loads maps one to one. A float is the Intel 80 bit format (10 bytes at +4), a string
+; is pointer.l at +4, length.l at +8. Every other word and long in memory (line headers,
+; variable entries, pointers in the block) is little endian.
+
+CB		= $1d0000		; the code bank: CB+label is a label's long address
+BDP		= $0200			; BASIC's direct page (bank 0)
+
+; ---------------------------------------------------------------- direct page
+
+d0		= $00			; pseudo registers, 32 bits each
+d1		= $04
+d2		= $08
+d3		= $0c
+d4		= $10
+d5		= $14
+d6		= $18
+d7		= $1c
+a0		= $20
+a1		= $24
+a2		= $28
+a3		= $2c
+a4		= $30
+a5		= $34			; text pointer
+a6		= $38			; LOMEM: the internal variables
+t0		= $40			; scratch: any JSR can change these
+t1		= $44
+t2		= $48
+t3		= $4c
+t4		= $50
+t5		= $54
+t6		= $58
+t7		= $5c
+; $60-$7f: the runtime routines in b816rt.a (mul/div work space)
+; $80-$ff: module scratch (see docs/basic816.md for who owns what): like t0-t7, only good
+; until the module calls a routine in another module
+
+; ---------------------------------------------------------------- width
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro XY8 {
+	sep #$10
+	!rs
+}
+!macro XY16 {
+	rep #$10
+	!rl
+}
+
+; ---------------------------------------------------------------- 32 bit pseudo register work
+; r, s: direct page addresses. All of these use A (16 bits) and keep X and Y
+
+!macro CLR32 .r {			; r = 0
+	stz .r
+	stz .r+2
+}
+!macro LDI32 .v, .r {			; r = constant (or a 24 bit address)
+	lda #(.v) & $ffff
+	sta .r
+	lda #((.v) >> 16) & $ffff
+	sta .r+2
+}
+!macro LEAC .l, .r {			; r = the long address of code bank label l
+	lda #.l
+	sta .r
+	lda #CB >> 16
+	sta .r+2
+}
+!macro MOV32 .s, .r {			; r = s
+	lda .s
+	sta .r
+	lda .s+2
+	sta .r+2
+}
+!macro ADD32 .s, .r {			; r = r + s (carry out as for adc)
+	clc
+	lda .r
+	adc .s
+	sta .r
+	lda .r+2
+	adc .s+2
+	sta .r+2
+}
+!macro SUB32 .s, .r {			; r = r - s (carry clear if it borrowed)
+	sec
+	lda .r
+	sbc .s
+	sta .r
+	lda .r+2
+	sbc .s+2
+	sta .r+2
+}
+!macro ADDI32 .v, .r {			; r = r + constant
+	clc
+	lda .r
+	adc #(.v) & $ffff
+	sta .r
+	lda .r+2
+	adc #((.v) >> 16) & $ffff
+	sta .r+2
+}
+!macro SUBI32 .v, .r {			; r = r - constant
+	sec
+	lda .r
+	sbc #(.v) & $ffff
+	sta .r
+	lda .r+2
+	sbc #((.v) >> 16) & $ffff
+	sta .r+2
+}
+!macro INC32 .r {			; r = r + 1
+	inc .r
+	bne +
+	inc .r+2
++
+}
+!macro DEC32 .r {			; r = r - 1
+	lda .r
+	bne +
+	dec .r+2
++	dec .r
+}
+!macro NEG32 .r {			; r = -r
+	sec
+	lda #0
+	sbc .r
+	sta .r
+	lda #0
+	sbc .r+2
+	sta .r+2
+}
+!macro NOT32 .r {
+	lda .r
+	eor #$ffff
+	sta .r
+	lda .r+2
+	eor #$ffff
+	sta .r+2
+}
+!macro TST32 .r {			; Z set if r = 0 (N is meaningless)
+	lda .r
+	ora .r+2
+}
+!macro CMP32 .s, .r {			; compare r with s, unsigned: carry set if r >= s, Z if equal
+	lda .r+2
+	cmp .s+2
+	bne +
+	lda .r
+	cmp .s
++
+}
+!macro CMPI32 .v, .r {			; compare r with a constant, unsigned (as CMP32)
+	lda .r+2
+	cmp #((.v) >> 16) & $ffff
+	bne +
+	lda .r
+	cmp #(.v) & $ffff
++
+}
+!macro LSL32 .r {			; r = r << 1 (carry = the bit out)
+	asl .r
+	rol .r+2
+}
+!macro LSR32 .r {			; r = r >> 1, unsigned
+	lsr .r+2
+	ror .r
+}
+!macro ASR32 .r {			; r = r >> 1, signed
+	lda .r+2
+	cmp #$8000
+	ror .r+2
+	ror .r
+}
+!macro PUSH32 .r {			; push r (4 bytes). changes nothing but S
+	pei (.r+2)
+	pei (.r)
+}
+!macro POP32 .r {			; pull r (the reverse of PUSH32). changes A and N/Z
+	pla
+	sta .r
+	pla
+	sta .r+2
+}
+
+; ---------------------------------------------------------------- the block (D_xxx at A6)
+
+!macro LDD .o {				; A = the word at D_o(A6)
+	ldy #.o
+	lda [a6],y
+}
+!macro STD .o {				; the word at D_o(A6) = A
+	ldy #.o
+	sta [a6],y
+}
+!macro LDD32 .o, .r {			; r = the long at D_o(A6)
+	ldy #.o
+	lda [a6],y
+	sta .r
+	iny
+	iny
+	lda [a6],y
+	sta .r+2
+}
+!macro STD32 .r, .o {			; the long at D_o(A6) = r
+	ldy #.o
+	lda .r
+	sta [a6],y
+	iny
+	iny
+	lda .r+2
+	sta [a6],y
+}
+!macro CLRD32 .o {			; the long at D_o(A6) = 0
+	ldy #.o
+	lda #0
+	sta [a6],y
+	iny
+	iny
+	sta [a6],y
+}
+!macro TSTD32 .o {			; Z set if the long at D_o(A6) is 0
+	ldy #.o
+	lda [a6],y
+	iny
+	iny
+	ora [a6],y
+}
+!macro LDDB .o {			; A = the byte at D_o(A6) (high byte 0, Z set if 0)
+	ldy #.o
+	lda [a6],y
+	and #$00ff
+}
+!macro STDB .o {			; the byte at D_o(A6) = A (low byte)
+	ldy #.o
+	+A8
+	sta [a6],y
+	+A16
+}
+!macro CLRDB .o {			; the byte at D_o(A6) = 0
+	ldy #.o
+	+A8
+	lda #0
+	sta [a6],y
+	+A16
+}
+!macro LEAD .o, .r {			; r = A6 + o (the address of D_o)
+	clc
+	lda a6
+	adc #.o
+	sta .r
+	lda a6+2
+	adc #0
+	sta .r+2
+}
+
+; ---------------------------------------------------------------- text and errors
+
+!macro GETC .r {			; A = the byte at (r), high byte 0, Z set if it's 0
+	lda [.r]
+	and #$00ff
+}
+!macro ERROR .e {			; stop with error e
+	lda #.e
+	jmp error
+}
+; print a string: write it after the call, ending with a zero ("pstr keeps all registers")
+;	jsr pstr
+;	!tx "Ready",13,0
+
+!macro EXPECT .c {			; the next character (after spaces) must be c: take it
+	lda #.c
+	sta d0
+	jsr expect
+}
+
+; ---------------------------------------------------------------- values
+
+!macro PUSHVA {				; push the 16 bytes of D_VA (keeps the pseudo registers)
+	ldy #D_VA+14
+-	lda [a6],y
+	pha
+	dey
+	dey
+	cpy #D_VA-2
+	bne -
+}
+!macro POPVB {				; pull them into D_VB
+	ldy #D_VB
+-	pla
+	sta [a6],y
+	iny
+	iny
+	cpy #D_VB+16
+	bne -
+}

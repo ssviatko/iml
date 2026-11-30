@@ -1,0 +1,1243 @@
+; IML BASIC 65816: module func (see docs/basic816.md)
+	!al
+	!rl
+
+; numeric functions, time, CALL, string functions (basic.s, same sections)
+
+; ---------------------------------------------------------------- numeric functions
+
+; FPCOND after FP_CLASS: zero or negative -> Illegal function call (for logs)
+!macro POSITIVE {
+	jsr fu_positive
+}
+
+; ( number ) as a float in FACC
+pflt:
+	jsr pnum
+	jsr fu_vaflt
+	ldy #D_VA+4
+; the float at D_Y(A6) -> FACC (fu_yarg: -> FARG). changes A, X, Y, t0
+fu_yacc:
+	ldx #0
+fu_yfp:
+	lda #5
+	sta t0
+-	lda [a6],y
+	sta FPACC,x
+	iny
+	iny
+	inx
+	inx
+	dec t0
+	bne -
+	rts
+fu_yarg:
+	ldx #FPARG-FPACC
+	bra fu_yfp
+
+; FACC -> the float at D_Y(A6). changes A, X, Y
+fu_accy:
+	ldx #0
+-	lda FPACC,x
+	sta [a6],y
+	iny
+	iny
+	inx
+	inx
+	cpx #10
+	bne -
+	rts
+
+; FP command: write A (8 bits) to the switch at IO+X -> A = FPCOND (16 bits, Z if 0)
+fu_class:
+	lda #X
+	ldx #FP_CLASS-IO
+fu_fp:
+	+A8
+	sta IO,x
+	+A16
+	lda FPCOND
+	and #$00ff
+	rts
+
+fu_positive:
+	jsr fu_class
+	and #3
+	bne fcerr
+	rts
+
+; A = the byte limit check: D0:D1 must be 0-255 (fu_u8) or 0-65535 (fu_u16)
+fu_u8:
+	lda d1
+	cmp #256
+	bcs fcerr
+fu_u16:
+	lda d0
+	ora d0+2
+	ora d1+2
+	bne fcerr
+	rts
+
+fcerr:
+	+ERROR E_FC
+
+; VA to a float / an integer (-> D0:D1), in place
+fu_vaflt:
+	+LEAD D_VA,a0
+	jmp toflt
+fu_vaint:
+	+LEAD D_VA,a0
+	jmp toint
+
+; VA (a string) -> A0 = its text, D0 = its length
+fu_vastr:
+	+LDD32 D_VA+4,a0
+	+LDD32 D_VA+8,d0
+	rts
+
+; Z set if the next character at A5 (after spaces) is A. fu_take also takes it
+fu_isnext:
+	pha
+	jsr peek
+	pla
+	eor d0
+	and #$00ff
+	rts
+fu_take:
+	jsr fu_isnext
+	bne +
+	+INC32 a5
+	lda #0
++	rts
+
+; VA = an integer: fu_setsx: A (signed 16 bits); fu_set32s: D1 (signed 32 bits);
+; fu_setb: A.b; fu_setw: A.w; fu_setd1: D1 (unsigned); fu_zero: 0
+fu_setsx:
+	sta d1
+	asl
+	lda #0
+	bcc +
+	dec
++	sta d1+2
+	bra fu_setd0a
+fu_set32s:
+	lda d1+2
+	asl
+	lda #0
+	bcc fu_setd0a
+	dec
+	bra fu_setd0a
+fu_zero:
+	lda #0
+	bra fu_setw
+fu_setb:
+	and #$00ff
+fu_setw:
+	sta d1
+	stz d1+2
+fu_setd1:
+	lda #0
+fu_setd0a:
+	sta d0
+	sta d0+2
+	jmp setint
+
+fn_sgn:
+	jsr pnum
+	+LDD D_VA
+	cmp #T_INT
+	bne @f
+	ldy #D_VA+6
+	lda [a6],y			; the top word
+	bmi @neg
+	ldy #D_VA+4
+	ora [a6],y
+	ldy #D_VA+8
+	ora [a6],y
+	ldy #D_VA+10
+	ora [a6],y
+	beq fu_setsx
+	bra @one
+@f:
+	ldy #D_VA+4
+	jsr fu_yacc
+	jsr fu_class
+	lsr
+	bcs @zero
+	lsr
+	bcs @neg
+@one:
+	lda #1
+	bra fu_setsx
+@zero:
+	lda #0
+	bra fu_setsx
+@neg:
+	lda #$ffff
+	bra fu_setsx
+
+; INT(number or string): the largest integer not above it. A string that isn't a number is 0
+; (fn_round: A = the FP_FUNC command instead of D6)
+fn_int:
+	lda #X+4			; floor
+fn_round:
+	pha
+	jsr pnum0
+	+LDD D_VA
+	cmp #T_STR
+	bne @n
+	jsr fu_vastr
+	jsr strnum
+	+TST32 d0
+	beq @n
+	pla
+	bra fu_zero
+@n:
+	+LDD D_VA
+	cmp #T_INT
+	beq @r
+	ldy #D_VA+4
+	jsr fu_yacc
+	pla
+	ldx #FP_FUNC-IO
+	jsr fu_fp
+	lda #X
+	ldx #FP_ISAVEC-IO
+	jsr fu_fp
+	and #$20
+	bne @ov
+	jsr rdfpint
+	jmp setint
+@r:
+	pla
+	rts
+@ov:
+	+ERROR E_OV
+
+fn_fix:
+	lda #X+6			; toward zero
+	bra fn_round
+fn_cint:
+	lda #X+7			; nearest
+	bra fn_round
+
+fn_abs:
+	jsr pnum
+	+LDD D_VA
+	cmp #T_INT
+	bne @f
+	ldy #D_VA+6
+	lda [a6],y
+	bpl @r
+	jmp negva
+@f:
+	ldy #D_VA+12			; the sign and exponent word
+	lda [a6],y
+	and #$7fff
+	sta [a6],y
+@r:
+	rts
+
+fn_sqr:
+	jsr pflt
+	jsr fu_class
+	and #2
+	beq +
+	jmp fcerr
++	lda #X+1
+	bra fu_fpfunc
+
+fn_log:
+	jsr pflt
+	+POSITIVE
+	lda #X
+	ldx #FP_LN-IO
+	bra fu_fpres
+
+fn_log10:
+	jsr pflt
+	+POSITIVE
+	lda #X+0
+	bra fu_fpfunc
+
+fn_exp:
+	lda #X
+	ldx #FP_EXP-IO
+	bra fu_pfx
+fn_sin:
+	lda #X
+	ldx #FP_SIN-IO
+	bra fu_pfx
+fn_cos:
+	lda #X
+	ldx #FP_COS-IO
+	bra fu_pfx
+fn_tan:
+	lda #X
+	ldx #FP_TAN-IO
+	bra fu_pfx
+fn_atn:
+	lda #X
+	ldx #FP_ATN-IO
+	bra fu_pfx
+fn_asn:
+	lda #X+8
+	bra fu_pffunc
+fn_acs:
+	lda #X+9
+	bra fu_pffunc
+
+fn_pi:
+	lda #X+16
+	ldx #FP_INIT-IO
+	bra fu_fpres
+
+; ( number ) to FACC, then the FP command A at IO+X, then fresult (fu_pffunc: an FP_FUNC)
+fu_pffunc:
+	ldx #FP_FUNC-IO
+fu_pfx:
+	pha
+	phx
+	jsr pflt
+	plx
+	pla
+	bra fu_fpres
+fu_fpfunc:
+	ldx #FP_FUNC-IO
+fu_fpres:
+	jsr fu_fp
+; FACC -> VA, after checking it
+fresult:
+	jsr fcheck
+	ldy #D_VA+4
+	jsr fu_accy
+	lda #T_FLT
+	+STD D_VA
+	rts
+
+; D0:D1 = 8 random bytes
+fu_rnd8:
+	ldx #7
+	+A8
+-	sta IO_RANDBYTE			; makes a new random byte
+	lda IO_RANDBYTE
+	sta d0,x
+	dex
+	bpl -
+	+A16
+	rts
+
+; RND or RND(x): a random number from 0 up to (not including) 1
+fn_rnd:
+	lda #'('
+	jsr fu_isnext
+	bne @g
+	jsr pnum
+@g:
+	jsr fu_rnd8
+	lda d0+2
+	and #$3fff			; 62 bits
+	sta d0+2
+	jsr wrfpint
+	lda #X
+	ldx #FP_ILOAD-IO
+	jsr fu_fp
+	+LDI32 $40000000,d0		; 2^62
+	+CLR32 d1
+	jsr wrfpint
+	lda #XA
+	ldx #FP_ILOAD-IO
+	jsr fu_fp
+	lda #X
+	ldx #FP_DIV-IO
+	bra fu_fpres
+
+; ---------------------------------------------------------------- time
+
+; TIMEGET: read the clock. TIME$ and the TIME... variables all describe that moment
+st_timeget:
+	+A8
+	sta IO_CLOCK_UPDATE
+	+A16
+	rts
+
+; a clock byte at A0 -> VA
+tbyte:
+	lda [a0]
+	jmp fu_setb
+; a 16 bit little endian clock value at A0 -> D1
+tword:
+	lda [a0]
+	sta d1
+	stz d1+2
+	rts
+
+fn_tyear:
+	lda IO_CLOCK_YEAR
+	jmp fu_setw
+fn_tms:
+	lda IO_CLOCK_MS
+	jmp fu_setw
+fn_tmonth:
+	lda IO_CLOCK_MONTH
+	jmp fu_setb
+fn_tdom:
+	lda IO_CLOCK_DOM
+	jmp fu_setb
+fn_tdow:
+	lda IO_CLOCK_DOW
+	jmp fu_setb
+fn_thour:
+	lda IO_CLOCK_HOUR
+	jmp fu_setb
+fn_tminute:
+	lda IO_CLOCK_MINUTE
+	jmp fu_setb
+fn_tsecond:
+	lda IO_CLOCK_SECOND
+	jmp fu_setb
+fn_tepoch:
+	ldx #2				; 8 bytes, little endian: low long -> D1, high -> D0
+-	lda IO_CLOCK_EPOCH,x
+	sta d1,x
+	lda IO_CLOCK_EPOCH+4,x
+	sta d0,x
+	dex
+	dex
+	bpl -
+	jmp setint
+
+; D1.W as D2.W decimal digits (with leading zeros, more digits if it needs them) at A1
+; (A1 advances). keeps D0-D3/A0
+tdec:
+	lda d1
+	sta rt_x
+	ldx #0				; digits (pushed on the stack, last first)
+@l:
+	stz rt_x+2
+	lda #10
+	sta rt_y
+	phx
+	jsr rt_divu16
+	plx
+	lda rt_r+2
+	ora #'0'
+	pha
+	inx
+	lda rt_r
+	sta rt_x
+	bne @l
+@z:
+	cpx d2
+	bcs @c
+	lda #'0'
+	pha
+	inx
+	bra @z
+@c:
+	pla
+	jsr fu_put1
+	dex
+	bne @c
+	rts
+
+; the byte A at A1, A1 + 1
+fu_put1:
+	+A8
+	sta [a1]
+	+A16
+	+INC32 a1
+	rts
+
+; TIME$: the time in ISO 8601 form, YYYY-MM-DDTHH:MM:SS.mmm (local time)
+fn_time:
+	+LEAD D_NUMBUF,a1
+	ldx #0
+@l:
+	phx
+	lda fu_ttab+3,x			; added to it
+	and #$00ff
+	sta d1
+	lda fu_ttab+1,x			; digits
+	and #$00ff
+	sta d2
+	lda fu_ttab,x			; the clock field
+	and #$00ff
+	tax
+	lda IO,x
+	ldy d2
+	cpy #2
+	bne @w
+	and #$00ff			; 2 digits: a byte
+@w:
+	clc
+	adc d1
+	sta d1
+	jsr tdec
+	plx
+	lda fu_ttab+2,x			; what follows it
+	and #$00ff
+	beq @e
+	jsr fu_put1
+	inx
+	inx
+	inx
+	inx
+	bra @l
+@e:
+	+LEAD D_NUMBUF,a0
+	sec
+	lda a1
+	sbc a0
+	sta d0
+	stz d0+2
+	jmp copystr
+
+fu_ttab:				; clock field, digits, what follows, added to it
+	!byte IO_CLOCK_YEAR-IO, 4, '-', 0
+	!byte IO_CLOCK_MONTH-IO, 2, '-', 1
+	!byte IO_CLOCK_DOM-IO, 2, 'T', 0
+	!byte IO_CLOCK_HOUR-IO, 2, ':', 0
+	!byte IO_CLOCK_MINUTE-IO, 2, ':', 0
+	!byte IO_CLOCK_SECOND-IO, 2, '.', 0
+	!byte IO_CLOCK_MS-IO, 3, 0, 0
+
+; RNDBYTE or RNDBYTE(): a random byte, 0-255
+fn_rndbyte:
+	lda #'('
+	jsr fu_take
+	bne @g
+	+EXPECT ')'
+@g:
+	+A8
+	sta IO_RANDBYTE
+	lda IO_RANDBYTE
+	+A16
+	jmp fu_setb
+
+; IRND(limit): a random integer from 0 to limit-1 (limit 1 or more, up to 64 bits)
+fn_irnd:
+	jsr pnum
+	jsr fu_vaint
+	lda d0+2
+	bmi @fc
+	ora d0
+	ora d1
+	ora d1+2
+	beq @fc
+	+MOV32 d0,d2			; the limit
+	+MOV32 d1,d3
+	jsr fu_rnd8			; 64 random bits, top bit cleared (so it's positive)
+	lda d0+2
+	and #$7fff
+	sta d0+2
+	jsr divs64			; the remainder
+	+MOV32 d2,d0
+	+MOV32 d3,d1
+	jmp setint
+@fc:
+	jmp fcerr
+
+; ROOT(x, n): the nth root of x (an odd root of a negative number is negative)
+fn_root:
+	+EXPECT '('
+	jsr evalnum
+	jsr fu_vaflt
+	+PUSHVA
+	+EXPECT ','
+	jsr evalnum
+	+EXPECT ')'
+	+POPVB				; VB = x, VA = n
+	jsr fu_vaflt
+	; VC = 1/n
+	ldy #D_VA+4
+	jsr fu_yarg
+	lda #XA
+	ldx #FP_CLASS-IO
+	jsr fu_fp
+	lsr
+	bcc +
+	jmp fcerr
++
+	lda #X+1
+	ldx #FP_INIT-IO
+	jsr fu_fp
+	lda #X
+	ldx #FP_DIV-IO
+	jsr fu_fp
+	ldy #D_VC+4
+	jsr fu_accy
+	stz d7				; negate the result?
+	ldy #D_VB+4
+	jsr fu_yacc
+	jsr fu_class
+	and #2
+	beq @pos
+	; x < 0: n has to be an odd integer. FACC = n, FARG = n rounded
+	ldy #D_VA+4
+	jsr fu_yacc
+	lda #X+7
+	ldx #FP_FUNC-IO
+	jsr fu_fp
+	ldx #8
+-	lda FPACC,x
+	sta FPARG,x
+	dex
+	dex
+	bpl -
+	ldy #D_VA+4
+	jsr fu_yacc
+	lda #X
+	ldx #FP_CMP-IO
+	jsr fu_fp
+	lsr
+	bcc @fc				; not an integer
+	jsr fu_vaint
+	lda d1
+	lsr
+	bcc @fc				; even
+	ldy #D_VB+4
+	jsr fu_yacc
+	lda #X+2			; |x|
+	ldx #FP_FUNC-IO
+	jsr fu_fp
+	inc d7
+@pos:
+	ldy #D_VC+4
+	jsr fu_yarg
+	lda #X
+	ldx #FP_POW-IO
+	jsr fu_fp
+	lda d7
+	bne +
+	jmp fresult
++	lda #X+3			; negate
+	jmp fu_fpfunc
+@fc:
+	jmp fcerr
+
+fn_peek:
+	+EXPECT '('
+	jsr evaladdr
+	+EXPECT ')'
+	lda [d1]
+	jmp fu_setb
+
+fn_fre:
+	jsr pnum0
+	jsr fre
+	jmp setint
+
+; ( anything ), ignored
+pnum0:
+	+EXPECT '('
+	jsr eval
+	+EXPECT ')'
+	rts
+
+fn_pos:
+	jsr pnum0
+	lda IO_CON_CURSORH		; 0 = the first column, like LOCATE
+	jmp fu_setb
+
+fn_lomem:
+	+MOV32 a6,d1
+	jmp fu_setd1
+fn_himem:
+	+LDD32 D_HIMEM,d1
+	jmp fu_setd1
+
+; ---------------------------------------------------------------- CALL
+
+; CALL address [, A [, X [, Y]]]    (a statement)
+; CALL(address [, A ...])           (a function: X:A when it returns, X the high word)
+; JSL to the address in native mode, A/X/Y 16 bits, D = 0, DB = its bank. It returns with RTL
+docall:
+	lda #0
+	bra callcore
+fn_call:
+	+EXPECT '('
+	lda #1
+callcore:
+	pha				; the form
+	jsr evaladdr
+	+PUSH32 d1			; the address
+	pea 0				; the count (in bytes)
+	pea 0				; Y
+	pea 0				; X
+	pea 0				; A: the frame is S+1: A, X, Y, count, address, form
+@l:
+	lda #','
+	jsr fu_take
+	bne @e
+	jsr evalint
+	lda 7,s
+	cmp #6
+	bcc +
+	jmp fcerr			; more than three
++	tsc
+	clc
+	adc 7,s
+	tax
+	lda d1
+	sta+3 1,x			; bank 0: the frame
+	lda 7,s
+	inc
+	inc
+	sta 7,s
+	bra @l
+@e:
+	lda 13,s
+	beq @go
+	+EXPECT ')'
+@go:
+	+PUSH32 a5			; (the frame is now at S+9)
+	+PUSH32 a6
+	phk				; the return address (S+12)
+	pea @ret-1
+	+A8
+	lda 22,s			; the bank of the routine, for the RTL (S+13)
+	pha
+	+A16
+	lda 21,s			; the address - 1 (S+15)
+	dec
+	pha
+	+A8
+	lda 25,s			; DB = the routine's bank
+	pha
+	plb
+	+A16
+	lda #0
+	tcd
+	lda 19,s			; Y
+	tay
+	lda 17,s			; X
+	tax
+	lda 15,s			; A
+	rtl				; "JSL" to the routine
+@ret:
+	rep #$38			; back: 16 bits, binary
+	phk
+	plb
+	pha
+	lda #BDP
+	tcd
+	pla
+	sta d1
+	stx d1+2
+	+POP32 a6
+	+POP32 a5
+	tsc
+	clc
+	adc #14
+	tcs
+	jmp fu_set32s
+
+; ---------------------------------------------------------------- string functions
+
+fn_len:
+	jsr pstrarg
+	+LDD32 D_VA+8,d1
+	jmp fu_setd1
+
+fn_asc:
+	jsr pstrarg
+	+TSTD32 D_VA+8
+	bne +
+	jmp fcerr
++	jsr fu_vastr
+	lda [a0]
+	jmp fu_setb
+
+; VAL(string): the number at the start of it (0 if none)
+fn_val:
+	jsr pstrarg
+	jsr fu_vastr
+	jmp strnum
+
+fn_chr:
+	jsr pnum
+	jsr fu_vaint
+	jsr fu_u8
+	lda d1
+	sta d2
+	lda #1
+	jmp fu_fill
+
+fn_str:
+	jsr pnum
+	jsr numtext
+	stz d2				; add a space?
+	lda [a0]
+	and #$00ff
+	cmp #'-'
+	beq +
+	inc d2
++	ldy #0
+-	lda [a0],y
+	and #$00ff
+	beq +
+	iny
+	bra -
++	tya				; (the digits are copied without the 68000's extra zero)
+	clc
+	adc d2
+	sta d0
+	stz d0+2
+	+MOV32 a0,a2
+	jsr mkstr
+	+MOV32 a0,a1
+	lda d2
+	beq +
+	lda #' '
+	jsr fu_put1
+	+DEC32 d0
++	+MOV32 a2,a0
+	jmp copyb
+
+; ( string , n ) -> VA = the string, D1 = n (0-65535)
+strn:
+	+EXPECT '('
+	jsr evalstr
+	+PUSHVA
+	+EXPECT ','
+	jsr evalint
+	jsr fu_u16
+	pei (d1)
+	+EXPECT ')'
+	plx
+	ldy #D_VA			; the string back into VA (the 68000 also leaves it in VB)
+-	pla
+	sta [a6],y
+	iny
+	iny
+	cpy #D_VA+16
+	bne -
+	stx d1
+	stz d1+2
+	rts
+
+fn_left:
+	jsr strn
+	ldy #D_VA+8
+	lda d1
+	cmp [a6],y
+	bcs +
+	sta [a6],y
++	rts
+
+fn_right:
+	jsr strn
+	ldy #D_VA+8
+	lda d1
+	cmp [a6],y
+	bcs +
+	lda [a6],y
+	sec
+	sbc d1
+	pha
+	lda d1
+	sta [a6],y
+	pla
+	bra fu_vaadd
++	rts
+
+; D_VA+4 (the string pointer) + A
+fu_vaadd:
+	clc
+	ldy #D_VA+4
+	adc [a6],y
+	sta [a6],y
+	iny
+	iny
+	lda [a6],y
+	adc #0
+	sta [a6],y
+	rts
+
+; MID$(string, start [, length])
+fn_mid:
+	+EXPECT '('
+	jsr evalstr
+	+PUSHVA
+	+EXPECT ','
+	jsr evalint
+	jsr fu_u16
+	lda d1
+	bne +
+	jmp fcerr
++	pei (d1)			; start
+	lda #65535			; the length if none is given
+	sta d1
+	lda #','
+	jsr fu_take
+	bne @nl
+	jsr evalint
+	jsr fu_u16
+@nl:
+	pei (d1)
+	+EXPECT ')'
+	pla
+	sta d5				; length
+	pla
+	sta d6				; start
+	ldy #D_VA
+-	pla
+	sta [a6],y
+	iny
+	iny
+	cpy #D_VA+16
+	bne -
+	ldy #D_VA+8
+	lda d6
+	dec
+	cmp [a6],y
+	bcc @in
+	lda #0				; past the end
+	sta [a6],y
+	rts
+@in:
+	sta d1
+	jsr fu_vaadd
+	ldy #D_VA+8
+	lda [a6],y
+	sec
+	sbc d1				; what's left
+	cmp d5
+	bcc +
+	lda d5
++	sta [a6],y
+	rts
+
+; D0:D1 as hex digits (at least D2.W of them) -> A0 text, D0 length
+hextext:
+	ldy #D_NUMBUF+40
+	lda #0
+	+A8
+	sta [a6],y
+	+A16
+	stz d3				; digits
+@l:
+	dey
+	lda d1
+	and #15
+	tax
+	lda fu_hexdig,x
+	+A8
+	sta [a6],y
+	+A16
+	inc d3
+	ldx #4
+-	lsr d0+2
+	ror d0
+	ror d1+2
+	ror d1
+	dex
+	bne -
+	lda d3
+	cmp d2
+	bcc @l
+	lda d0
+	ora d0+2
+	ora d1
+	ora d1+2
+	bne @l
+	tya
+	clc
+	adc a6
+	sta a0
+	lda a6+2
+	adc #0
+	sta a0+2
+	lda d3
+	sta d0
+	stz d0+2
+	rts
+fu_hexdig:
+	!tx "0123456789ABCDEF"
+
+; VA = a temporary copy of D0 bytes at A0
+copystr:
+	+MOV32 a0,a2
+	jsr mkstr
+	+MOV32 a0,a1
+	+MOV32 a2,a0
+	jmp copyb
+
+; HEX$(n): hex digits without leading zeros. A negative number is shown as its 64 bit
+; two's complement (HEX$(-1) = "FFFFFFFFFFFFFFFF")
+fn_hex:
+	jsr pnum
+	jsr fu_vaint
+	lda #1
+	sta d2
+	jsr hextext
+	bra copystr
+
+; DEC(hex string): its value. A $, 0x or &H in front or an h after are allowed. Anything
+; else that isn't hex gives 0
+fn_dec:
+	jsr pstrarg
+	jsr fu_vastr
+	lda d0				; (a string is 65535 bytes at most)
+	cmp #63
+	bcc +
+	lda #63
++	sta t0
+	+LEAD D_SCRATCH,a1
+	ldy #0
+	+A8
+-	cpy t0
+	beq +
+	lda [a0],y
+	sta [a1],y
+	iny
+	bra -
++	lda #0
+	sta [a1],y
+	+A16
+	+MOV32 a1,a0
+	jsr peeka0
+	lda d0
+	and #$00ff
+	cmp #'$'
+	beq @p1
+	cmp #'&'
+	beq @amp
+	cmp #'0'
+	bne @num
+	jsr fu_dec1
+	cmp #'x'
+	beq @p2
+	cmp #'X'
+	beq @p2
+	bra @num
+@amp:
+	jsr fu_dec1
+	cmp #'H'
+	beq @p2
+	cmp #'h'
+	bne @zero
+@p2:
+	+INC32 a0
+@p1:
+	+INC32 a0
+@num:
+	jsr hexnum
+	lda d2
+	beq @zero
+	lda [a0]
+	and #$00ff
+	cmp #'h'
+	beq @h
+	cmp #'H'
+	bne @e
+@h:
+	+INC32 a0
+@e:
+	+PUSH32 d0
+	+PUSH32 d1
+	jsr peeka0
+	+POP32 d1
+	+POP32 d0
+	lda [a0]
+	and #$00ff
+	bne @zero
+	jmp setint
+@zero:
+	jmp fu_zero
+; A = the byte at 1(A0)
+fu_dec1:
+	ldy #1
+	lda [a0],y
+	and #$00ff
+	rts
+
+; INSTR([start,] string, find): where find is in string (1 = the first character), or 0
+fn_instr:
+	+EXPECT '('
+	pea 0
+	pea 1				; start
+	jsr eval
+	+LDD D_VA
+	cmp #T_STR
+	beq @s
+	jsr fu_vaint
+	lda d0
+	ora d0+2
+	beq +
+	jmp fcerr
++
+	lda d1
+	ora d1+2
+	bne +
+	jmp fcerr
++
+	pla
+	pla
+	+PUSH32 d1
+	+EXPECT ','
+	jsr evalstr
+@s:
+	+PUSHVA
+	+EXPECT ','
+	jsr evalstr
+	+EXPECT ')'
+	+POPVB
+	+POP32 d5			; start
+	+LDD32 D_VB+4,a0		; string
+	+LDD32 D_VB+8,d0
+	+LDD32 D_VA+4,a1		; find
+	+LDD32 D_VA+8,d1
+	sec				; last place it could start (0 based)
+	lda d0
+	sbc d1
+	sta d2
+	lda d0+2
+	sbc d1+2
+	sta d2+2
+	bcc @no
+	+MOV32 d5,d3
+	+DEC32 d3			; place (0 based)
+@l:
+	+CMP32 d3,d2
+	bcc @no
+	clc
+	lda a0
+	adc d3
+	sta a2
+	lda a0+2
+	adc d3+2
+	sta a2+2
+	ldy #0
+@c:
+	cpy d1
+	beq @yes
+	+A8
+	lda [a2],y
+	cmp [a1],y
+	+A16
+	bne @n
+	iny
+	bra @c
+@yes:
+	+MOV32 d3,d1
+	+INC32 d1
+	jmp fu_setd1
+@n:
+	+INC32 d3
+	bra @l
+@no:
+	jmp fu_zero
+@fc:
+	jmp fcerr
+
+; STRING$(n, character code or string)
+fn_string:
+	+EXPECT '('
+	jsr evalint
+	jsr fu_u16
+	pei (d1)
+	+EXPECT ','
+	jsr eval
+	+EXPECT ')'
+	+LDD D_VA
+	cmp #T_STR
+	bne @n
+	+TSTD32 D_VA+8
+	bne +
+	jmp fcerr
++	jsr fu_vastr
+	lda [a0]
+	and #$00ff
+	sta d2
+	bra @m
+@n:
+	jsr fu_vaint
+	jsr fu_u8
+	lda d1
+	sta d2
+@m:
+	pla
+; VA = A copies of the byte D2
+fu_fill:
+	sta d0
+	stz d0+2
+; VA = D0 copies of the byte D2
+fillstr:
+	jsr mkstr
+	+TST32 d0
+	beq @r
+	ldy #0
+	lda d2
+	+A8
+-	sta [a0],y
+	iny
+	cpy d0
+	bne -
+	+A16
+@r:
+	rts
+
+fn_space:
+	jsr pnum
+	jsr fu_vaint
+	jsr fu_u16
+	lda #' '
+	sta d2
+	lda d1
+	bra fu_fill
+
+; (casestr: D5 = 'a' to make capitals, 'A' for small letters)
+fn_ucase:
+	lda #'a'
+	bra casestr
+fn_lcase:
+	lda #'A'
+casestr:
+	pha
+	jsr pstrarg
+	pla
+	sta d5
+	jsr fu_vastr
+	+MOV32 a0,a2
+	jsr mkstr
+	+TST32 d0
+	beq @r
+	ldy #0
+@l:
+	lda [a2],y
+	and #$00ff
+	tax
+	sec
+	sbc d5
+	cmp #26
+	txa
+	bcs +
+	eor #$20
++	+A8
+	sta [a0],y
+	+A16
+	iny
+	cpy d0
+	bne @l
+@r:
+	rts
+
+; INKEY$: the key waiting, or "" if there's none
+fn_inkey:
+	+CLR32 d0
+	+A8
+	lda IO_KEYQ_SIZE
+	+A16
+	and #$00ff
+	bne +
+	jmp mkstr
++	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d2
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	lda #1
+	jmp fu_fill

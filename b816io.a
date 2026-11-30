@@ -1,0 +1,620 @@
+; IML BASIC 65816: module io (see docs/basic816.md)
+; basic.s sections: LET, PRINT / INPUT, LINE INPUT / READ, DATA, RESTORE / DIM / LOMEM, HIMEM
+	!al
+	!rl
+
+io_stop		= $80			; io_scanu: the extra character that ends a field (word)
+
+; ---------------------------------------------------------------- LET, PRINT
+
+st_let:
+	jsr target			; -> A1, D7
+	+PUSH32 a1
+	pei (d7)
+	+EXPECT '='
+	jsr eval
+	pla
+	sta d7
+	+POP32 a1
+	jmp assign
+
+st_print:
+	jsr io_peek
+	cmp #TK_USING
+	bne @p
+	jmp st_using
+@p:
+	stz d7				; 1: the last item was ; or , (no new line)
+	stz d7+2
+	bra @l
+@end:
+	+TST32 d7
+	bne @r
+	jsr crlf
+@r:
+	rts
+@l:
+	jsr io_peek
+	beq @end
+	cmp #':'
+	beq @end
+	cmp #TK_ELSE
+	beq @end
+	ldx #1
+	stx d7
+	stz d7+2
+	cmp #';'
+	bne @c
+	+INC32 a5
+	bra @l
+@c:
+	cmp #','
+	bne @t
+	+INC32 a5
+@z:
+	jsr space			; to the next 14 column zone
+	lda IO_CON_CURSORH
+	and #$00ff
+@m:
+	cmp #14
+	bcc @mz
+	sbc #14
+	bra @m
+@mz:
+	tax
+	bne @z
+	bra @l
+@t:
+	cmp #TK_TAB
+	bne @s
+	+INC32 a5
+	jsr parenbyte			; TAB(0) is the first column
+@tl:
+	lda IO_CON_CURSORH
+	and #$00ff
+	cmp d1
+	bcs @l
+	jsr space
+	bra @tl
+@s:
+	cmp #TK_SPC
+	bne @e
+	+INC32 a5
+	jsr parenbyte
+@sl:
+	lda d1
+	and #$00ff
+	beq @l
+	jsr space
+	dec d1
+	bra @sl
+@e:
+	jsr eval
+	jsr printva
+	stz d7
+	stz d7+2
+	brl @l
+
+; ( byte expression ) -> D1
+parenbyte:
+	+EXPECT '('
+	jsr evalbyte
+	+EXPECT ')'
+	rts
+
+; print VA: strings as they are, numbers with a space (or -) in front and a space after
+printva:
+	+LDD D_VA
+	cmp #T_STR
+	bne @n
+	+LDD32 D_VA+4, a0
+	+LDD32 D_VA+8, d1
+	jmp putn
+@n:
+	jsr numtext			; -> A0
+	lda [a0]
+	and #$00ff
+	cmp #'-'
+	beq @p
+	jsr space
+@p:
+	jsr puts
+	jmp space
+
+; peek, -> A = the character (high byte 0), Z set at the end of the line
+io_peek:
+	jsr peek
+	lda d0
+	and #$00ff
+	rts
+
+; peeka0 (skip spaces at A0) for the text at A3: A0 = A3 first
+io_pka3:
+	+MOV32 a3, a0
+; skip spaces at A0 -> A = the next byte (high byte 0), Z set if it's 0. keeps all but A0
+io_pka0:
+	lda [a0]
+	and #$00ff
+	cmp #' '
+	bne @r
+	+INC32 a0
+	bra io_pka0
+@r:
+	and #$00ff			; Z
+	rts
+
+; ---------------------------------------------------------------- INPUT, LINE INPUT
+
+; an optional "prompt" followed by ; or , : print it. carry set if it ended with a comma
+io_prompt:
+	jsr io_peek
+	cmp #'"'
+	bne @n
+	jsr eval			; the prompt
+	jsr printva
+	jsr io_peek
+	cmp #','
+	bne @s
+	+INC32 a5
+	sec
+	rts
+@s:
+	+EXPECT ';'
+@n:
+	clc
+	rts
+
+; Ctrl-Z in INPUT / LINE INPUT
+io_brk:
+	+LDD32 D_STMT, a5
+	jmp do_break
+
+st_input:
+	+STD32 a5, D_INSAVE
+@again:
+	jsr io_prompt
+	bcs @read
+	jsr pstr
+	!tx "? ",0
+@read:
+	+PUSH32 a5
+	jsr inputline
+	lda d0
+	bmi io_brk
+	+POP32 a5
+	+MOV32 a0, a3			; the typed line
+@var:
+	+PUSH32 a3
+	jsr target			; -> A1, D7
+	+POP32 a3
+	+MOV32 a3, a0
+	jsr field			; -> A0 = text, D1 = length, A3 after the field (keeps A1, D7)
+	jsr io_val
+	bne @redo
+	+PUSH32 a3
+	jsr assign
+	+POP32 a3
+	jsr io_peek
+	cmp #','
+	bne @done
+	+INC32 a5
+	jsr io_pka3
+	beq @redo			; not enough typed
+	bra @var
+@done:
+	jsr io_pka3
+	beq @r
+	jsr pstr
+	!tx "?Extra ignored",13,0
+@r:
+	rts
+@redo:
+	jsr pstr
+	!tx "?Redo from start",13,0
+	+LDD32 D_INSAVE, a5
+	brl @again
+
+; the text at A0 (length D1) into VA for a variable of kind D7: a string as it is, or a
+; number (strnum). Z set if fine, clear if the text isn't a number. keeps A1, A3, D7
+io_val:
+	lda d7
+	cmp #K_STR
+	beq io_vstr
+	+MOV32 d1, d0
+	+PUSH32 a1
+	+PUSH32 a3
+	pei (d7)
+	jsr strnum
+	pla
+	sta d7
+	+POP32 a3
+	+POP32 a1
+	+TST32 d0
+	rts
+; VA = the string at A0, length D1. Z set
+io_vstr:
+	ldy #D_VA+4
+	lda a0
+	sta [a6],y
+	iny
+	iny
+	lda a0+2
+	sta [a6],y
+	iny
+	iny
+	lda d1
+	sta [a6],y
+	iny
+	iny
+	lda d1+2
+	sta [a6],y
+	lda #T_STR
+	+STD D_VA
+	lda #0
+	rts
+
+; the next field of an INPUT line at A0: a quoted string, or text up to a comma (spaces
+; around it removed). -> A0 = start, D1 = length, A3 = after it (and after its comma)
+field:
+	jsr io_pka0
+	cmp #'"'
+	bne @u
+	+INC32 a0
+	jsr io_scanq
+	jsr io_pka0
+	bra @comma
+@u:
+	lda #','
+	jsr io_scanu
+@comma:
+	lda [a0]
+	and #$00ff
+	cmp #','
+	bne @r
+	+INC32 a0
+@r:
+	+MOV32 a0, a3
+	+MOV32 a2, a0
+	rts
+
+; A0 just after an opening quote: A2 = A0, D1 = the length up to the closing quote (or the
+; end of the line), A0 after the closing quote (or at the zero)
+io_scanq:
+	+MOV32 a0, a2
+	ldy #0
+@l:
+	lda [a2],y
+	and #$00ff
+	beq @e
+	iny
+	cmp #'"'
+	bne @l
+	tya
+	dec
+	bra @s
+@e:
+	tya
+@s:
+	sta d1
+	stz d1+2
+; A0 = A2 + Y
+io_a0y:
+	tya
+	clc
+	adc a2
+	sta a0
+	lda a2+2
+	adc #0
+	sta a0+2
+	rts
+
+; text at A0 up to a zero, a comma or the character A: A2 = A0, A0 at the end, D1 = the
+; length without the spaces at the end
+io_scanu:
+	sta io_stop
+	+MOV32 a0, a2
+	ldy #0
+@l:
+	lda [a2],y
+	and #$00ff
+	beq @e
+	cmp #','
+	beq @e
+	cmp io_stop
+	beq @e
+	iny
+	bra @l
+@e:
+	jsr io_a0y
+@t:
+	tya				; trim spaces off the end
+	beq @z
+	dey
+	lda [a2],y
+	and #$00ff
+	cmp #' '
+	beq @t
+	iny
+@z:
+	sty d1
+	stz d1+2
+	rts
+
+; LINE INPUT ["prompt";] string variable: the whole line
+st_line:
+	jsr io_peek
+	cmp #TK_INPUT
+	beq @i
+	jmp st_gline
+@i:
+	+INC32 a5
+	jsr io_prompt
+	jsr target
+	lda d7
+	cmp #K_STR
+	bne @tm
+	+PUSH32 a1
+	+PUSH32 a5
+	jsr inputline
+	lda d0
+	bpl @ok
+	jmp io_brk
+@ok:
+	+POP32 a5
+	+POP32 a1
+	ldy #0
+@len:
+	lda [a0],y
+	and #$00ff
+	beq @le
+	iny
+	bra @len
+@le:
+	sty d1
+	stz d1+2
+	jsr io_vstr
+	lda #K_STR
+	sta d7
+	stz d7+2
+	jmp assign
+@tm:
+	+ERROR E_TM
+
+; ---------------------------------------------------------------- READ, DATA, RESTORE
+
+st_read:
+@l:
+	jsr target			; -> A1, D7
+	+PUSH32 a1
+	pei (d7)
+	jsr dataitem			; -> A0, D1
+	pla
+	sta d7
+	+POP32 a1
+	jsr io_val
+	bne @sn
+	jsr assign
+	jsr io_peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	bra @l
+@r:
+	rts
+@sn:
+	+LDD32 D_DATLIN, t0		; the error is in the DATA line
+	+STD32 t0, D_CURLIN
+	+ERROR E_SN
+
+; the next DATA item -> A0 = text, D1 = length
+dataitem:
+	+LDD32 D_DATPTR, a0
+	+LDD32 D_DATLIN, a1
+	+LDDB D_DATIN
+	beq @search
+	cmp #1
+	beq @item
+	jsr io_pka0			; after an item: a comma, or the end of the statement
+	cmp #','
+	bne @search
+	+INC32 a0
+	bra @item
+@search:
+	lda [a1]			; no program at all
+	beq @od
+@sl:
+	jsr io_pka0
+	beq @next
+	cmp #':'
+	beq @next
+	cmp #TK_DATA
+	beq @found
+	jsr skipstmt
+@next:
+	jsr nextstmt
+	lda d0
+	bmi @od
+	bra @sl
+@found:
+	+INC32 a0
+@item:
+	jsr io_pka0
+	cmp #'"'
+	bne @u
+	+INC32 a0
+	jsr io_scanq
+	bra @save
+@u:
+	lda #':'
+	jsr io_scanu
+@save:
+	+STD32 a0, D_DATPTR
+	+STD32 a1, D_DATLIN
+	lda #2
+	+STDB D_DATIN
+	+MOV32 a2, a0
+	rts
+@od:
+	+ERROR E_OD
+
+; RESTORE [line]
+st_restore:
+	jsr peek
+	jsr isjump
+	bcs @top
+	jsr jumpline
+	jsr findline
+	+TST32 d1
+	beq @us
+	jmp restore_at
+@top:
+	+LEAD D_SIZE, a0
+	jmp restore_at
+@us:
+	+ERROR E_US
+
+; ---------------------------------------------------------------- DIM
+
+; the SUBBLK bytes on the stack (as the caller sees them at S+1) are at A2 (bank 0)
+st_dim:
+	jsr getname
+	lda [a5]
+	and #$00ff
+	cmp #'('
+	bne @sn
+	tsc
+	sec
+	sbc #SUBBLK
+	tcs
+	jsr subscripts			; -> D6 = number of dimensions, the largest indexes at S+1
+	jsr io_sub
+	ldx d6
+	ldy #0
+@c:
+	clc				; counts are one more than the largest index
+	lda [a2],y
+	adc #1
+	sta [a2],y
+	iny
+	iny
+	lda [a2],y
+	adc #0
+	sta [a2],y
+	iny
+	iny
+	dex
+	bne @c
+	lda d7
+	ora #$80
+	sta d7
+	jsr findvar
+	+TST32 a0
+	bne @dd
+	jsr io_sub
+	jsr makearray
+	tsc
+	clc
+	adc #SUBBLK
+	tcs
+	jsr io_peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	bra st_dim
+@r:
+	rts
+@sn:
+	+ERROR E_SN
+@dd:
+	+ERROR E_DD
+
+; A2 = the caller's S+1 (S+3 here)
+io_sub:
+	tsc
+	inc
+	inc
+	inc
+	sta a2
+	stz a2+2
+	rts
+
+; ---------------------------------------------------------------- LOMEM, HIMEM
+
+; HIMEM address: the last byte the variables can use. Clears the variables
+st_himem:
+	jsr evaladdr
+	+MOV32 d1, d0
+	+CMPI32 RAMTOP, d0
+	bcs io_fc
+	+LDD32 D_PRGEND, d2
+	+ADDI32 1024, d2
+	+CMP32 d2, d0
+	bcc io_fc
+	+STD32 d0, D_HIMEM
+	+INC32 d0
+	lda d0
+	and #$fffe
+	sta d0
+	+STD32 d0, D_MEMTOP
+	jmp clear_all
+io_fc:
+	+ERROR E_FC
+
+; LOMEM address: use the BASIC buffer there, or start a new empty one there
+st_lomem:
+	jsr evaladdr
+	+MOV32 d1, d0
+	lda d0
+	lsr
+	bcs io_fc
+	+CMPI32 DEF_LOMEM, d0
+	bcc io_fc
+	+PUSH32 a6
+	+MOV32 d0, a6
+	jsr checkblock
+	beq @use
+	; nothing there: a new buffer, up to the same HIMEM (or the default HIMEM if the
+	; current one is below the new buffer)
+	lda 1,s
+	sta a0
+	lda 3,s
+	sta a0+2
+	ldy #D_HIMEM
+	lda [a0],y
+	sta d0
+	iny
+	iny
+	lda [a0],y
+	sta d0+2
+	+MOV32 a6, d1
+	+ADDI32 D_SIZE+1024, d1
+	+CMP32 d1, d0
+	bcs @hm
+	+LDI32 DEF_HIMEM, d0
+	+CMP32 d1, d0
+	bcs @hm
+	+POP32 a6
+	brl io_fc
+@hm:
+	jsr setup
+	jsr do_new
+	pla
+	pla
+	jmp ready
+@use:
+	pla
+	pla
+	lda a6
+	sta+3 BPTR
+	lda a6+2
+	sta+3 BPTR+2
+	+CLRDB D_LBLOK
+	jsr checkprog
+	beq @ok
+	jsr clear_all
+@ok:
+	+CLRD32 D_CONTPTR
+	+LEAD D_CSTTOP, a0
+	+STD32 a0, D_CSP
+	jmp ready
+

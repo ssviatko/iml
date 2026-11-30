@@ -1,0 +1,20 @@
+; IML BASIC for the 65816, part 1: bank $1C, at the next $100 boundary above the monitor
+; (BASE, given by the Makefile). The entry points, then the HELP table, the manual and the
+; DRAWTEXT font. The code is in bank $1D (b816.a).
+;
+; Assemble with: acme -DBASE=<address> -l b816data.lbl b816data.a
+
+	!to "b816data.bin", plain
+	!cpu 65816
+
+	* = BASE & $ffff
+
+	jml $1d0000			; BASE+0: cold start
+	jml $1d0004			; BASE+4: warm start
+	!tx "IMLBASIC"			; the monitor and 65816.c look for this
+	!32 BASE			; where this was assembled for
+	!16 $0100			; version 1.0
+
+	!source "b816help.a"
+
+dataend

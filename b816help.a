@@ -1,0 +1,566 @@
+; made by b816gen.py from basic.s: do not edit
+
+helptab
+	!tx "VARIABLES",0,0
+	!tx "VARIABLES",10
+	!tx "Names start with a letter, then letters and digits (up to 32 characters, all",10
+	!tx "significant). The last character gives the type:",10
+	!tx "  A$  string, up to 65535 characters",10
+	!tx "  A   floating point, 80 bit (about 19 digits, 1E-4951 to 1E+4932)",10
+	!tx "  A&  64 bit integer (-9223372036854775808 to 9223372036854775807)",10
+	!tx "  A%  32 bit integer (-2147483648 to 2147483647)",10
+	!tx "A, A$, A& and A% are different variables. An unset variable is 0 or ",34,34,".",10
+	!tx "Floats stored in integers are rounded; 64 bit values stored in 32 bits keep",10
+	!tx "the low 32 bits. Integer arithmetic is 64 bit and wraps around.",10
+	!tx "Arrays: DIM first (up to 8 dimensions, indexes from 0, up to 16,777,215",10
+	!tx "elements). Using an array without DIM is ",34,"Array not dimensioned",34,".",10
+	!tx "RUN, CLEAR, NEW and editing the program clear all variables.",10
+	!tx "Memory: everything is between LOMEM and HIMEM ($10000-$16FFFF), about 1.4MB.",10
+	!tx "Strings and arrays share it; FRE(0) shows what's free. ARRAYS lists arrays.",10
+	!tx 0
+	!tx "OPERATORS",0,0
+	!tx "OPERATORS, highest priority first:",10
+	!tx "  ^             power (2^10 = 1024)",10
+	!tx "  -             negation (-2^2 = -4)",10
+	!tx "  * /           multiply, divide (/ always gives a float)",10
+	!tx "  ",92,"             integer divide (7",92,"2 = 3)",10
+	!tx "  MOD           remainder (-7 MOD 3 = -1)",10
+	!tx "  + -           add, subtract (+ also joins strings)",10
+	!tx "  = <> < > <= >=  compare (true -1, false 0); strings compare too",10
+	!tx "  NOT, AND, OR, XOR   bitwise on 64 bit integers",10
+	!tx 0
+	!tx "KEYWORDS",0,0
+	!tx 0
+	!tx "END",0,0
+	!tx "END                    end the program",10
+	!tx "END FN / END PROC      the end of a multi-line function or procedure (see DEF)",10
+	!tx 0
+	!tx "FOR",0,"TO",0,"STEP",0,"NEXT",0,0
+	!tx "FOR var = start TO end [STEP step] ... NEXT [var [, var]]",10
+	!tx "A counted loop; it always runs at least once. NEXT with no name ends the",10
+	!tx "innermost loop.   FOR I = 10 TO 1 STEP -1: PRINT I: NEXT",10
+	!tx 0
+	!tx "DATA",0,0
+	!tx "DATA item, item, ...",10
+	!tx "Values for READ: numbers or text (",34,"quoted",34," if it has commas or colons).",10
+	!tx 0
+	!tx "INPUT",0,0
+	!tx "INPUT [",34,"prompt",34,";] var [, var ...]",10
+	!tx "Read values typed at the keyboard, separated by commas. With ; after the",10
+	!tx "prompt a ",34,"? ",34," is shown; with a comma it isn't. Bad input: ",34,"?Redo from start",34,".",10
+	!tx 0
+	!tx "DIM",0,0
+	!tx "DIM name(size [, size ...]) [, ...]",10
+	!tx "Make arrays: DIM A(10), B$(5,5), CUBE%(9,9,9). Indexes start at 0, so A(10)",10
+	!tx "has 11 elements. Up to 8 dimensions and 16,777,215 elements. See ARRAYS.",10
+	!tx 0
+	!tx "READ",0,0
+	!tx "READ var [, var ...]",10
+	!tx "Take the next values from the DATA statements. See RESTORE.",10
+	!tx 0
+	!tx "LET",0,0
+	!tx "[LET] var = expression",10
+	!tx "Assignment; LET can be left out.   LET A = 1: B$ = ",34,"x",34,10
+	!tx 0
+	!tx "GOTO",0,0
+	!tx "GOTO line   or   GOTO *label",10
+	!tx "Jump to a line.",10
+	!tx 0
+	!tx "RUN",0,0
+	!tx "RUN [line]",10
+	!tx "Clear the variables and run the program (from the start or from that line).",10
+	!tx 0
+	!tx "IF",0,"THEN",0,0
+	!tx "IF cond THEN statements [ELSE statements]    (one line)",10
+	!tx "IF cond THEN line [ELSE line]   or   IF cond GOTO line",10
+	!tx "IF cond THEN       (nothing after THEN: a block)",10
+	!tx "  ...",10
+	!tx "ELSEIF cond [THEN]",10
+	!tx "  ...",10
+	!tx "ELSE",10
+	!tx "  ...",10
+	!tx "ENDIF",10
+	!tx 0
+	!tx "ELSE",0,"ELSEIF",0,"ENDIF",0,0
+	!tx "ELSE, ELSEIF and ENDIF belong to IF: see HELP IF.",10
+	!tx 0
+	!tx "RESTORE",0,0
+	!tx "RESTORE [line]",10
+	!tx "READ starts again from the first DATA statement (or the first from that line).",10
+	!tx 0
+	!tx "GOSUB",0,"RETURN",0,0
+	!tx "GOSUB line ... RETURN",10
+	!tx "Call a subroutine; RETURN goes back to just after the GOSUB.",10
+	!tx "RETURN value ends a multi-line function (see DEF).",10
+	!tx 0
+	!tx "REM",0,"'",0,0
+	!tx "REM text   or   ' text",10
+	!tx "A comment; the rest of the line is ignored.",10
+	!tx 0
+	!tx "STOP",0,0
+	!tx "STOP",10
+	!tx "Stop the program as if Ctrl-Z had been pressed; CONT carries on.",10
+	!tx 0
+	!tx "ON",0,0
+	!tx "ON expr GOTO line, line, ...   /   ON expr GOSUB line, line, ...",10
+	!tx "Go to the first line if expr is 1, the second if 2, ... Out of range: nothing.",10
+	!tx "ON ERROR GOTO line: see HELP ERROR.",10
+	!tx 0
+	!tx "POKE",0,0
+	!tx "POKE address, byte",10
+	!tx "Store a byte (0-255) at a 24 bit address.   POKE &H20000, 65",10
+	!tx 0
+	!tx "PRINT",0,"?",0,0
+	!tx "PRINT [items]   (? is short for PRINT)",10
+	!tx "; prints the next item right after, , moves to the next 14 column zone, a",10
+	!tx "; or , at the end stops the new line. TAB(n) and SPC(n) move along.",10
+	!tx "PRINT USING format$; items: see HELP USING.",10
+	!tx 0
+	!tx "USING",0,0
+	!tx "PRINT USING format$; item [; item ...]",10
+	!tx "  ###.##  digits and the point      ,  thousands commas",10
+	!tx "  + or -  sign                      $$ ** **$  dollar / star fill",10
+	!tx "  ^^^^    exponent                  !  ",92,"  ",92,"  &  strings, _ a literal",10
+	!tx "PRINT USING ",34,"Total: $$#,###.##",34,"; T",10
+	!tx 0
+	!tx "CONT",0,0
+	!tx "CONT",10
+	!tx "Carry on after Ctrl-Z or STOP.",10
+	!tx 0
+	!tx "LIST",0,0
+	!tx "LIST [from-to]",10
+	!tx "List the program, or part of it: LIST 100, LIST 100-200, LIST -50, LIST 300-",10
+	!tx "It stops after each screenful: space for more, any other key (or Ctrl-Z) stops.",10
+	!tx 0
+	!tx "CLEAR",0,0
+	!tx "CLEAR",10
+	!tx "Forget all variables and arrays, the FOR/GOSUB stack and the READ position.",10
+	!tx 0
+	!tx "NEW",0,0
+	!tx "NEW",10
+	!tx "Erase the program and the variables.",10
+	!tx 0
+	!tx "CLS",0,0
+	!tx "CLS",10
+	!tx "Clear the text screen.",10
+	!tx 0
+	!tx "LOCATE",0,0
+	!tx "LOCATE(column, row)   or   LOCATE(row)",10
+	!tx "Move the text cursor (from 0: columns 0-79, rows 0-33 in 80 columns).",10
+	!tx 0
+	!tx "COLOR",0,0
+	!tx "COLOR(foreground [, background])",10
+	!tx "Text colors, 0-15.",10
+	!tx 0
+	!tx "WHILE",0,"WEND",0,0
+	!tx "WHILE cond ... WEND",10
+	!tx "A loop that runs while cond is true (maybe not at all).",10
+	!tx 0
+	!tx "REPEAT",0,"UNTIL",0,0
+	!tx "REPEAT ... UNTIL cond",10
+	!tx "A loop that runs until cond is true (at least once).",10
+	!tx 0
+	!tx "SWITCH",0,"CASE",0,"DEFAULT",0,"ENDSWITCH",0,0
+	!tx "SWITCH expr",10
+	!tx "CASE value [, value ...]",10
+	!tx "  ...",10
+	!tx "DEFAULT",10
+	!tx "  ...",10
+	!tx "ENDSWITCH",10
+	!tx "Runs the statements after the first matching CASE (or DEFAULT), up to the",10
+	!tx "next CASE/DEFAULT/ENDSWITCH. Numbers or strings.",10
+	!tx 0
+	!tx "CALL",0,0
+	!tx "CALL address [, v, ...]     call machine code. 68000: up to 8 values go in",10
+	!tx "                            D0-D7, return with RTS. 65816: up to 3 go in A,",10
+	!tx "                            X and Y (16 bits), return with RTL",10
+	!tx "X% = CALL(address [, v, ...])   the same, giving back D0 (65816: X:A)",10
+	!tx 0
+	!tx "MONITOR",0,"BYE",0,0
+	!tx "MONITOR (or BYE)",10
+	!tx "Go back to the monitor; W there (ZW on the 65816) comes back with everything",10
+	!tx "kept.",10
+	!tx 0
+	!tx "DELETE",0,0
+	!tx "DELETE from-to",10
+	!tx "Delete program lines: DELETE 100, DELETE 100-200, DELETE -50, DELETE 300-",10
+	!tx 0
+	!tx "RANDOMIZE",0,0
+	!tx "RANDOMIZE [n]",10
+	!tx "Accepted, but not needed: the random numbers come from the machine.",10
+	!tx 0
+	!tx "TRON",0,"TROFF",0,0
+	!tx "TRON / TROFF",10
+	!tx "Trace on and off: each line number is shown in [brackets] as it runs.",10
+	!tx 0
+	!tx "LINE",0,0
+	!tx "LINE(x1, y1, x2, y2 [, color])   draw a line (see HELP GR)",10
+	!tx "LINE INPUT [",34,"prompt",34,";] var$      read a whole line into a string",10
+	!tx 0
+	!tx "LOMEM",0,"HIMEM",0,0
+	!tx "LOMEM address / HIMEM address",10
+	!tx "LOMEM switches to (or makes) the BASIC memory block there; HIMEM sets its top",10
+	!tx "(clears the variables). As functions they give the current values.",10
+	!tx "Defaults: $10000-$16FFFF. The block can be saved with bsave and loaded with",10
+	!tx "bload, then W in the monitor.",10
+	!tx 0
+	!tx "GR",0,"TEXT",0,0
+	!tx "GR(mode): graphics, cleared. 0/1/2: 120x68, 240x136, 480x272 in 16 colors;",10
+	!tx "4/5/6: the same sizes in 4096 colors ($RGB).",10
+	!tx "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
+	!tx "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
+	!tx "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER, DRAWTEXT.",10
+	!tx 0
+	!tx "GRCLS",0,0
+	!tx "GRCLS",10
+	!tx "Clear the graphics screen to black.",10
+	!tx 0
+	!tx "GRCOLOR",0,0
+	!tx "GRCOLOR(color)",10
+	!tx "The color used when a drawing command doesn't give one.",10
+	!tx 0
+	!tx "PLOT",0,0
+	!tx "PLOT(x, y [, color])",10
+	!tx "Set one pixel. (0,0) is the top left. Off the screen: nothing is drawn (this",10
+	!tx "goes for all the drawing commands: just the visible part of a shape is drawn).",10
+	!tx 0
+	!tx "RECTANGLE",0,"FILLRECTANGLE",0,0
+	!tx "RECTANGLE(x1, y1, x2, y2 [, color])  /  FILLRECTANGLE(...)",10
+	!tx "A rectangle with these opposite corners, outlined or filled.",10
+	!tx 0
+	!tx "CIRCLE",0,"FILLCIRCLE",0,0
+	!tx "CIRCLE(x1, y1, x2, y2 [, color])  /  FILLCIRCLE(...)",10
+	!tx "The circle (or ellipse) that fits in that rectangle, any size.",10
+	!tx 0
+	!tx "GRADRECTANGLE",0,"GRADCIRCLE",0,0
+	!tx "GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)",10
+	!tx "GRADCIRCLE(x1, y1, x2, y2, start, end, angle)",10
+	!tx "Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end",10
+	!tx "color ($RGB, 0-$FFF). The angle (0-360, a compass bearing) is where the start",10
+	!tx "color is, seen from the middle: 0 the top, 90 the right, 180 the bottom, 270",10
+	!tx "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
+	!tx "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
+	!tx "The blend is dithered to look smooth (DITHER 0 turns that off).",10
+	!tx 0
+	!tx "DRAWTEXT",0,0
+	!tx "DRAWTEXT(x, y, text$ [, color])",10
+	!tx "Draw text in BASIC's font, its top left corner at (x, y), in GRCOLOR or the",10
+	!tx "color given. The font is 9 pixels tall (descenders included), proportional,",10
+	!tx "characters 32-126 (others are a box). Lines of text 10 pixels apart.",10
+	!tx "  DRAWTEXT(10, 10, ",34,"Hello, world",34,", &HFF0)",10
+	!tx "TEXTWIDTH(text$) is its width in pixels, to centre it:",10
+	!tx "  DRAWTEXT((480 - TEXTWIDTH(T$)) ",92," 2, 130, T$)",10
+	!tx 0
+	!tx "TEXTWIDTH",0,0
+	!tx "TEXTWIDTH(text$)   how many pixels wide DRAWTEXT draws the text (the letters",10
+	!tx "                   and the 1 pixel gaps between them; 0 for ",34,34,")",10
+	!tx "  DRAWTEXT((480 - TEXTWIDTH(T$)) ",92," 2, 130, T$)     centred in mode 6",10
+	!tx 0
+	!tx "DITHER",0,0
+	!tx "DITHER(0 or 1)",10
+	!tx "1 (the start): GRADRECTANGLE and GRADCIRCLE are dithered, so the blend looks",10
+	!tx "smooth. 0: plain bands of the 16 levels per channel.",10
+	!tx 0
+	!tx "DEF",0,"FN",0,0
+	!tx "DEF FNname(params) = expr            a one line function",10
+	!tx "DEF FNname(params) ... RETURN value ... END FN      over several lines",10
+	!tx "Use it as FNname(args). Parameters are local. Example:",10
+	!tx "  100 DEF FNSQ(X) = X * X",10
+	!tx 0
+	!tx "PROC",0,0
+	!tx "DEF PROCname(params) ... END PROC    a procedure",10
+	!tx "PROCname(args)                       run it (it gives nothing back)",10
+	!tx "END PROC can be used early inside an IF block.",10
+	!tx 0
+	!tx "SWAP",0,0
+	!tx "SWAP var, var",10
+	!tx "Exchange two variables (or array elements) of the same type.",10
+	!tx 0
+	!tx "RENUM",0,0
+	!tx "RENUM [new [, from [, step]]]",10
+	!tx "Renumber the lines (defaults 10, all, 10) and the GOTO/GOSUB/THEN/ELSE/ON/",10
+	!tx "RESTORE/RUN/RESUME line numbers that go with them. Labels don't change.",10
+	!tx 0
+	!tx "RESUME",0,0
+	!tx "RESUME / RESUME NEXT / RESUME line",10
+	!tx "End an ON ERROR handler: retry the statement, go on after it, or go to a line.",10
+	!tx 0
+	!tx "ERROR",0,"ERR",0,"ERL",0,0
+	!tx "ON ERROR GOTO line   send errors to a handler (ON ERROR GOTO 0: off)",10
+	!tx "ERR, ERL             the error number and its line",10
+	!tx "ERROR n              cause error n",10
+	!tx "RESUME               end the handler (see HELP RESUME)",10
+	!tx 0
+	!tx "LABELS",0,0
+	!tx "LABELS",10
+	!tx "List the *labels and their lines. A line starting with *name can be used",10
+	!tx "instead of a line number: GOTO *LOOP, GOSUB *DRAW.",10
+	!tx 0
+	!tx "ARRAYS",0,0
+	!tx "ARRAYS",10
+	!tx "List the arrays: their dimensions, elements and bytes.",10
+	!tx 0
+	!tx "AND",0,"OR",0,"XOR",0,"NOT",0,0
+	!tx "AND, OR, XOR, NOT",10
+	!tx "Bitwise on 64 bit integers, and logical with comparisons (true is -1).",10
+	!tx "  IF A > 0 AND B > 0 THEN ...      PRINT 5 OR 2      (7)",10
+	!tx 0
+	!tx "MOD",0,0
+	!tx "a MOD b    the remainder of a ",92," b, with the sign of a:  -7 MOD 3 = -1",10
+	!tx 0
+	!tx "TAB",0,"SPC",0,0
+	!tx "TAB(n) / SPC(n)   in PRINT: move to column n (0 = the first) / print n spaces",10
+	!tx 0
+	!tx "SGN",0,0
+	!tx "SGN(x)     -1, 0 or 1",10
+	!tx 0
+	!tx "INT",0,0
+	!tx "INT(x)     the largest integer not above x: INT(-3.2) = -4",10
+	!tx "INT(s$)    a string as a number (0 if it isn't one)",10
+	!tx 0
+	!tx "FIX",0,0
+	!tx "FIX(x)     the integer part, toward zero: FIX(-3.7) = -3",10
+	!tx 0
+	!tx "CINT",0,0
+	!tx "CINT(x)    rounded to the nearest integer: CINT(2.5) = 3",10
+	!tx 0
+	!tx "ABS",0,0
+	!tx "ABS(x)     absolute value",10
+	!tx 0
+	!tx "SQR",0,0
+	!tx "SQR(x)     square root",10
+	!tx 0
+	!tx "ROOT",0,0
+	!tx "ROOT(x, n)   the nth root: ROOT(27, 3) = 3, ROOT(-8, 3) = -2",10
+	!tx 0
+	!tx "RND",0,0
+	!tx "RND or RND(x)   a random number, 0 <= r < 1",10
+	!tx 0
+	!tx "IRND",0,0
+	!tx "IRND(n)    a random integer from 0 to n-1:  IRND(6) + 1 is a die",10
+	!tx 0
+	!tx "RNDBYTE",0,0
+	!tx "RNDBYTE()  a random byte, 0-255",10
+	!tx 0
+	!tx "LOG",0,"LN",0,0
+	!tx "LOG(x), LN(x)   natural logarithm",10
+	!tx 0
+	!tx "LOG10",0,0
+	!tx "LOG10(x)   base 10 logarithm",10
+	!tx 0
+	!tx "EXP",0,0
+	!tx "EXP(x)     e to the power x",10
+	!tx 0
+	!tx "SIN",0,"COS",0,"TAN",0,0
+	!tx "SIN(x), COS(x), TAN(x)   x in radians",10
+	!tx 0
+	!tx "ATN",0,"ASN",0,"ACS",0,0
+	!tx "ATN(x), ASN(x), ACS(x)   arctangent, arcsine, arccosine (radians)",10
+	!tx 0
+	!tx "PI",0,0
+	!tx "PI         3.14159265358979324",10
+	!tx 0
+	!tx "PEEK",0,0
+	!tx "PEEK(address)   the byte at a 24 bit address",10
+	!tx 0
+	!tx "FRE",0,0
+	!tx "FRE(0)     free memory in bytes",10
+	!tx 0
+	!tx "POS",0,0
+	!tx "POS(0)     the cursor's column (0 = the first)",10
+	!tx 0
+	!tx "LEN",0,0
+	!tx "LEN(s$)    the length of a string",10
+	!tx 0
+	!tx "ASC",0,0
+	!tx "ASC(s$)    the code of the first character",10
+	!tx 0
+	!tx "VAL",0,0
+	!tx "VAL(s$)    the number at the start of s$ (0 if none): VAL(",34,"3.5kg",34,") = 3.5",10
+	!tx 0
+	!tx "CHR$",0,0
+	!tx "CHR$(n)    the character with code n (0-255)",10
+	!tx 0
+	!tx "STR$",0,0
+	!tx "STR$(n)    a number as a string, as PRINT shows it: STR$(12) = ",34," 12",34,10
+	!tx 0
+	!tx "LEFT$",0,0
+	!tx "LEFT$(s$, n)    the first n characters",10
+	!tx 0
+	!tx "RIGHT$",0,0
+	!tx "RIGHT$(s$, n)   the last n characters",10
+	!tx 0
+	!tx "MID$",0,0
+	!tx "MID$(s$, start [, n])         n characters from position start (1 = the first)",10
+	!tx "MID$(var$, start [, n]) = x$  as a statement: replace characters in var$",10
+	!tx 0
+	!tx "HEX$",0,0
+	!tx "HEX$(n)    n in hex: HEX$(255) = ",34,"FF",34," (negative: 64 bit two's complement)",10
+	!tx 0
+	!tx "DEC",0,0
+	!tx "DEC(s$)    a hex string's value: DEC(",34,"FF",34,") = 255 ($, 0x, &H or h allowed)",10
+	!tx 0
+	!tx "INSTR",0,0
+	!tx "INSTR([start,] s$, find$)   where find$ is in s$ (1 = the first), or 0",10
+	!tx 0
+	!tx "STRING$",0,0
+	!tx "STRING$(n, c)   n copies of a character (a code or a string)",10
+	!tx 0
+	!tx "SPACE$",0,0
+	!tx "SPACE$(n)  n spaces",10
+	!tx 0
+	!tx "UCASE$",0,"LCASE$",0,0
+	!tx "UCASE$(s$), LCASE$(s$)   upper / lower case",10
+	!tx 0
+	!tx "INKEY$",0,0
+	!tx "INKEY$     the key waiting, or ",34,34," (it doesn't wait)",10
+	!tx 0
+	!tx "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0,"TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0,0
+	!tx "TIMEGET reads the clock; then (all from that moment, local time):",10
+	!tx "  TIME$  ",34,"2026-11-27T17:43:36.311",34,"    TIMEYEAR   TIMEMONTH (0-11)",10
+	!tx "  TIMEDOM (1-31)   TIMEDOW (0-6, 0 = Sunday)   TIMEHOUR   TIMEMINUTE",10
+	!tx "  TIMESECOND   TIMEMS (0-999)   TIMEEPOCH (seconds since 1970, UTC)",10
+	!tx "For timing use TIMEEPOCH * 1000 + TIMEMS (TIMEMS alone starts again each",10
+	!tx "second).",10
+	!tx 0
+	!tx "PACK",0,"UNPACK",0,0
+	!tx "PACK address     write the program, packed, at address (any free RAM from",10
+	!tx "                 $10000 to $17FFFF outside BASIC's block; $170000 is free)",10
+	!tx "                 and say how many bytes it took",10
+	!tx "UNPACK address   replace the program with one packed there (checked first;",10
+	!tx "                 the variables are cleared)",10
+	!tx "Save a pack with bsave and load it back with bload:",10
+	!tx "  PACK &H170000   ...   bsave -a 170000h -l <bytes> prog.pak",10
+	!tx "  bload -a 170000h prog.pak   ...   UNPACK &H170000",10
+	!tx 0
+	!tx "MLIST",0,"INGEST",0,0
+	!tx "MLIST address    the listing (as LIST shows it, lines ending with a line",10
+	!tx "                 feed) at address, then a zero byte; says how long it is",10
+	!tx "INGEST address   merge the text at address (up to a zero byte) into the",10
+	!tx "                 program, as if typed: numbered lines go in, a number on its",10
+	!tx "                 own deletes that line (variables are cleared afterwards)",10
+	!tx "Edit a program as text with bsave/bload: MLIST &H170000, bsave it, edit it,",10
+	!tx "end it with a zero byte, bload it back, then NEW: INGEST &H170000.",10
+	!tx 0
+	!tx "HELP",0,0
+	!tx "HELP            the whole manual (space for more, any other key stops)",10
+	!tx "HELP keyword    help on one keyword:  HELP PRINT, HELP MID$",10
+	!tx "HELP VARIABLES  types and limits     HELP OPERATORS    HELP KEYWORDS",10
+	!tx 0
+	!tx 0
+	!align 1,0,0
+; HELPTAB end
+
+
+; the manual (BASIC_README), as it is, ending with a zero
+manual
+	!binary "BASIC_README"
+	!tx 0
+	!align 1,0,0
+
+	!tx "END OF BASIC"
+	!align 1,0,0
+
+; the font (made by a script): for each character from 32 to 126, then a box for
+; anything else: its width (1-8 pixels), then 9 rows (bit 7 is the left pixel).
+; rows 0-6 are above the baseline, 7-8 below it; letters are 1 pixel apart
+	!align 255,0,0
+font
+	!tx 3,$00,$00,$00,$00,$00,$00,$00,$00,$00	; space
+	!tx 2,$c0,$c0,$c0,$c0,$c0,$00,$c0,$00,$00	; !
+	!tx 5,$d8,$d8,$00,$00,$00,$00,$00,$00,$00	; "
+	!tx 6,$48,$fc,$48,$48,$fc,$48,$00,$00,$00	; #
+	!tx 6,$20,$78,$d0,$78,$2c,$78,$20,$00,$00	; $
+	!tx 6,$c4,$c8,$10,$20,$4c,$8c,$00,$00,$00	; %
+	!tx 7,$70,$d8,$70,$76,$dc,$cc,$76,$00,$00	; &
+	!tx 2,$c0,$c0,$00,$00,$00,$00,$00,$00,$00	; '
+	!tx 3,$20,$60,$c0,$c0,$c0,$60,$20,$00,$00	; (
+	!tx 3,$80,$c0,$60,$60,$60,$c0,$80,$00,$00	; )
+	!tx 5,$00,$a8,$70,$f8,$70,$a8,$00,$00,$00	; *
+	!tx 6,$00,$30,$30,$fc,$30,$30,$00,$00,$00	; +
+	!tx 2,$00,$00,$00,$00,$00,$c0,$c0,$40,$80	;
+	!tx 4,$00,$00,$00,$f0,$00,$00,$00,$00,$00	; -
+	!tx 2,$00,$00,$00,$00,$00,$c0,$c0,$00,$00	; .
+	!tx 5,$18,$10,$30,$20,$60,$40,$c0,$00,$00	; /
+	!tx 6,$78,$cc,$dc,$ec,$cc,$cc,$78,$00,$00	; 0
+	!tx 4,$30,$70,$f0,$30,$30,$30,$30,$00,$00	; 1
+	!tx 6,$78,$cc,$0c,$38,$60,$c0,$fc,$00,$00	; 2
+	!tx 6,$78,$cc,$0c,$38,$0c,$cc,$78,$00,$00	; 3
+	!tx 6,$18,$38,$78,$d8,$fc,$18,$18,$00,$00	; 4
+	!tx 6,$fc,$c0,$f8,$0c,$0c,$cc,$78,$00,$00	; 5
+	!tx 6,$38,$60,$c0,$f8,$cc,$cc,$78,$00,$00	; 6
+	!tx 6,$fc,$0c,$18,$30,$30,$60,$60,$00,$00	; 7
+	!tx 6,$78,$cc,$cc,$78,$cc,$cc,$78,$00,$00	; 8
+	!tx 6,$78,$cc,$cc,$7c,$0c,$18,$70,$00,$00	; 9
+	!tx 2,$00,$00,$c0,$c0,$00,$c0,$c0,$00,$00	; :
+	!tx 2,$00,$00,$c0,$c0,$00,$c0,$c0,$40,$80	; ;
+	!tx 5,$18,$30,$60,$c0,$60,$30,$18,$00,$00	; <
+	!tx 5,$00,$00,$f8,$00,$f8,$00,$00,$00,$00	; =
+	!tx 5,$c0,$60,$30,$18,$30,$60,$c0,$00,$00	; >
+	!tx 6,$78,$cc,$0c,$18,$30,$00,$30,$00,$00	; ?
+	!tx 7,$7c,$c6,$de,$da,$de,$c0,$7c,$00,$00	; @
+	!tx 6,$30,$78,$cc,$cc,$fc,$cc,$cc,$00,$00	; A
+	!tx 6,$f8,$cc,$cc,$f8,$cc,$cc,$f8,$00,$00	; B
+	!tx 6,$78,$cc,$c0,$c0,$c0,$cc,$78,$00,$00	; C
+	!tx 6,$f0,$d8,$cc,$cc,$cc,$d8,$f0,$00,$00	; D
+	!tx 5,$f8,$c0,$c0,$f0,$c0,$c0,$f8,$00,$00	; E
+	!tx 5,$f8,$c0,$c0,$f0,$c0,$c0,$c0,$00,$00	; F
+	!tx 6,$78,$cc,$c0,$dc,$cc,$cc,$7c,$00,$00	; G
+	!tx 6,$cc,$cc,$cc,$fc,$cc,$cc,$cc,$00,$00	; H
+	!tx 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; I
+	!tx 5,$18,$18,$18,$18,$18,$d8,$70,$00,$00	; J
+	!tx 6,$cc,$d8,$f0,$e0,$f0,$d8,$cc,$00,$00	; K
+	!tx 5,$c0,$c0,$c0,$c0,$c0,$c0,$f8,$00,$00	; L
+	!tx 7,$c6,$ee,$fe,$d6,$c6,$c6,$c6,$00,$00	; M
+	!tx 7,$c6,$e6,$f6,$de,$ce,$c6,$c6,$00,$00	; N
+	!tx 6,$78,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; O
+	!tx 6,$f8,$cc,$cc,$f8,$c0,$c0,$c0,$00,$00	; P
+	!tx 6,$78,$cc,$cc,$cc,$dc,$d8,$6c,$00,$00	; Q
+	!tx 6,$f8,$cc,$cc,$f8,$f0,$d8,$cc,$00,$00	; R
+	!tx 6,$78,$cc,$c0,$78,$0c,$cc,$78,$00,$00	; S
+	!tx 6,$fc,$30,$30,$30,$30,$30,$30,$00,$00	; T
+	!tx 6,$cc,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; U
+	!tx 6,$cc,$cc,$cc,$cc,$cc,$78,$30,$00,$00	; V
+	!tx 7,$c6,$c6,$c6,$d6,$fe,$ee,$c6,$00,$00	; W
+	!tx 6,$cc,$cc,$78,$30,$78,$cc,$cc,$00,$00	; X
+	!tx 6,$cc,$cc,$cc,$78,$30,$30,$30,$00,$00	; Y
+	!tx 6,$fc,$0c,$18,$30,$60,$c0,$fc,$00,$00	; Z
+	!tx 3,$e0,$c0,$c0,$c0,$c0,$c0,$e0,$00,$00	; [
+	!tx 5,$c0,$40,$60,$20,$30,$10,$18,$00,$00	; \
+	!tx 3,$e0,$60,$60,$60,$60,$60,$e0,$00,$00	; ]
+	!tx 6,$30,$78,$cc,$00,$00,$00,$00,$00,$00	; ^
+	!tx 6,$00,$00,$00,$00,$00,$00,$00,$00,$fc	; _
+	!tx 3,$c0,$60,$00,$00,$00,$00,$00,$00,$00	; `
+	!tx 6,$00,$00,$78,$0c,$7c,$cc,$7c,$00,$00	; a
+	!tx 6,$c0,$c0,$f8,$cc,$cc,$cc,$f8,$00,$00	; b
+	!tx 5,$00,$00,$78,$c0,$c0,$c0,$78,$00,$00	; c
+	!tx 6,$0c,$0c,$7c,$cc,$cc,$cc,$7c,$00,$00	; d
+	!tx 6,$00,$00,$78,$cc,$fc,$c0,$78,$00,$00	; e
+	!tx 4,$30,$60,$f0,$60,$60,$60,$60,$00,$00	; f
+	!tx 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$78	; g
+	!tx 6,$c0,$c0,$f8,$cc,$cc,$cc,$cc,$00,$00	; h
+	!tx 2,$c0,$00,$c0,$c0,$c0,$c0,$c0,$00,$00	; i
+	!tx 4,$30,$00,$30,$30,$30,$30,$30,$30,$e0	; j
+	!tx 6,$c0,$c0,$cc,$d8,$f0,$d8,$cc,$00,$00	; k
+	!tx 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; l
+	!tx 8,$00,$00,$fe,$db,$db,$db,$db,$00,$00	; m
+	!tx 6,$00,$00,$f8,$cc,$cc,$cc,$cc,$00,$00	; n
+	!tx 6,$00,$00,$78,$cc,$cc,$cc,$78,$00,$00	; o
+	!tx 6,$00,$00,$f8,$cc,$cc,$cc,$f8,$c0,$c0	; p
+	!tx 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$0c	; q
+	!tx 5,$00,$00,$d8,$e0,$c0,$c0,$c0,$00,$00	; r
+	!tx 6,$00,$00,$7c,$c0,$78,$0c,$f8,$00,$00	; s
+	!tx 4,$60,$60,$f0,$60,$60,$60,$30,$00,$00	; t
+	!tx 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$00,$00	; u
+	!tx 6,$00,$00,$cc,$cc,$cc,$78,$30,$00,$00	; v
+	!tx 8,$00,$00,$c3,$db,$db,$db,$66,$00,$00	; w
+	!tx 6,$00,$00,$cc,$78,$30,$78,$cc,$00,$00	; x
+	!tx 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$0c,$78	; y
+	!tx 6,$00,$00,$fc,$18,$30,$60,$fc,$00,$00	; z
+	!tx 4,$30,$60,$60,$c0,$60,$60,$30,$00,$00	; {
+	!tx 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0	; |
+	!tx 4,$c0,$60,$60,$30,$60,$60,$c0,$00,$00	; }
+	!tx 6,$00,$00,$64,$98,$00,$00,$00,$00,$00	; ~
+	!tx 5,$f8,$88,$88,$88,$88,$88,$f8,$00,$00	; box
+fontend
+

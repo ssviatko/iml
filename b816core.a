@@ -1,0 +1,1496 @@
+; IML BASIC 65816: module core (see docs/basic816.md)
+; basic.s sections: entry, command loop, program lines, console, text scanning
+	!al
+	!rl
+
+; module scratch ($80-$ff): only good until a call to another module
+cr_p		= $80			; 4: a label cache entry
+cr_q		= $84			; 4: a label name
+cr_h		= $88			; 2: a label hash
+cr_c		= $8a			; 2: a count
+cr_s		= $8c			; 2: an offset
+cr_t		= $8e			; 2: work
+cr_u		= $90			; 4: work
+
+; ---------------------------------------------------------------- entry
+
+; from the monitor (JML $1D0000/$1D0004): native mode, 16 bit, D and DB set (S isn't)
+cr_enter:
+	clc
+	xce
+	rep #$30
+	lda #BDP
+	tcd
+	phk
+	plb
+	rts
+
+cold:
+	jsr cr_enter
+	ldx #STACKTOP
+	txs
+	+LDI32 DEF_LOMEM, a6
+	+LDI32 DEF_HIMEM, d0
+	jsr setup
+	jsr do_new
+	jsr banner
+	jmp ready
+
+warm:
+	jsr cr_enter
+	ldx #STACKTOP
+	txs
+	lda+3 BPTR			; where BASIC was last
+	sta a6
+	lda+3 BPTR+2
+	sta a6+2
+	jsr checkblock
+	beq @ok
+	+LDI32 DEF_LOMEM, a6		; or the default place (an image just loaded with bload)
+	jsr checkblock
+	bne cold
+@ok:
+	jsr cr_setbptr
+	jsr checkprog			; the program could have been changed from outside
+	beq @same
+	jsr pstr
+	!tx "Program changed: variables cleared",13,0
+	jsr clear_all
+@same:
+	+CLRDB D_LBLOK
+	ldy #D_CONTPTR
+	jsr cr_sty0
+	jsr cr_cspinit
+	jsr banner
+	jmp ready
+
+; BPTR = A6
+cr_setbptr:
+	lda a6
+	sta+3 BPTR
+	lda a6+2
+	sta+3 BPTR+2
+	rts
+
+; D_CSP = the top of the control stack
+cr_cspinit:
+	+LEAD D_CSTTOP, a0
+	ldy #D_CSP
+	; fall into cr_puta0
+
+; the long at [A6],Y = A0
+cr_puta0:
+	lda a0
+	sta [a6],y
+	iny
+	iny
+	lda a0+2
+	sta [a6],y
+	rts
+
+; A0 = the long at [A6],Y
+cr_geta0:
+	lda [a6],y
+	sta a0
+	iny
+	iny
+	lda [a6],y
+	sta a0+2
+	rts
+
+; the long at [A6],Y = 0
+cr_sty0:
+	lda #0
+	sta [a6],y
+	iny
+	iny
+	sta [a6],y
+	rts
+
+; compare the long at direct page X with D_MEMTOP: carry set if >=
+cr_cmpmt:
+	ldy #D_MEMTOP+2
+	lda 2,x
+	cmp [a6],y
+	bne +
+	ldy #D_MEMTOP
+	lda 0,x
+	cmp [a6],y
++	rts
+
+; is there a BASIC block at A6? Z set if so
+checkblock:
+	lda a6
+	lsr
+	bcs @no
+	+CMPI32 DEF_LOMEM, a6
+	bcc @no
+	+CMPI32 RAMTOP-D_SIZE, a6
+	bcs @no
+	lda [a6]
+	cmp #MAGIC_LO
+	bne @r
+	ldy #D_MAGIC+2
+	lda [a6],y
+	cmp #MAGIC_HI
+	bne @r
+	ldy #D_LOMEM
+	lda [a6],y
+	cmp a6
+	bne @r
+	iny
+	iny
+	lda [a6],y
+	cmp a6+2
+@r:
+	rts
+@no:
+	lda #1				; clear Z
+	rts
+
+; walk the program: Z set if it's intact and ends at D_PRGEND. Otherwise it's cut off at
+; the first bad line (or emptied), D_PRGEND is updated and Z is clear
+checkprog:
+	+LEAD D_SIZE, a0
+	+CLR32 d3			; the next line number must be at least this
+@l:
+	lda [a0]
+	beq @end
+	sta cr_t
+	lsr
+	bcs @bad
+	lda cr_t
+	cmp #LH+1
+	bcc @bad
+	ldy #LNUM
+	lda [a0],y
+	sta d1
+	iny
+	iny
+	lda [a0],y
+	sta d1+2
+	and d1
+	cmp #$ffff			; DIRECT
+	beq @bad
+	+CMP32 d3, d1
+	bcc @bad
+	+MOV32 d1, d3
+	+INC32 d3
+	clc
+	lda a0
+	adc cr_t
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	ldx #a1
+	jsr cr_cmpmt
+	bcs @bad
+	+MOV32 a1, a0
+	bra @l
+@bad:
+	lda #0
+	sta [a0]
+@end:
+	ldy #D_PRGEND
+	lda [a6],y
+	cmp a0
+	bne @ch
+	iny
+	iny
+	lda [a6],y
+	cmp a0+2
+	beq @r
+@ch:
+	ldy #D_PRGEND
+	jsr cr_puta0
+	lda #1				; changed: clear Z
+@r:
+	rts
+
+; set up an empty block at A6 with HIMEM D0
+setup:
+	jsr cr_setbptr
+	lda #MAGIC_LO
+	sta [a6]
+	ldy #D_MAGIC+2
+	lda #MAGIC_HI
+	sta [a6],y
+	ldy #D_LOMEM
+	lda a6
+	sta [a6],y
+	iny
+	iny
+	lda a6+2
+	sta [a6],y
+	+STD32 d0, D_HIMEM
+	+INC32 d0
+	lda d0
+	and #$fffe
+	sta d0
+	+STD32 d0, D_MEMTOP
+	+CLRDB D_TRACE
+	lda #$fff			; white in every mode
+	+STD D_GRCOLOR
+	+CLRDB D_NODITHER		; gradients dithered
+	ldy #D_VZERO
+	lda #0
+-	sta [a6],y
+	iny
+	iny
+	cpy #D_VZERO+16
+	bne -
+	rts
+
+banner:
+	jsr pstr
+	!tx "IML BASIC 65816 1.0",13,0
+	jsr fre
+	jsr pint
+	jsr pstr
+	!tx " bytes free",13,0
+	rts
+
+; free bytes in D0:D1 (as an int64)
+fre:
+	ldy #D_TMPPTR
+	lda [a6],y
+	sta d1
+	iny
+	iny
+	lda [a6],y
+	sta d1+2
+	ldy #D_STRTOP
+	sec
+	lda d1
+	sbc [a6],y
+	sta d1
+	iny
+	iny
+	lda d1+2
+	sbc [a6],y
+	sta d1+2
+	ldy #D_GARBAGE
+	clc
+	lda d1
+	adc [a6],y
+	sta d1
+	iny
+	iny
+	lda d1+2
+	adc [a6],y
+	sta d1+2
+	+CLR32 d0
+	rts
+
+; ---------------------------------------------------------------- command loop
+
+ready:
+	ldx #STACKTOP
+	txs
+	jsr toplevel
+	jsr col0
+	jsr pstr
+	!tx "Ready",13,0
+main:
+	ldx #STACKTOP
+	txs
+	jsr toplevel
+	ldy #D_VARBOT
+	jsr cr_geta0
+	ldy #D_TMPPTR
+	jsr cr_puta0
+	jsr inputline
+	bmi main			; Ctrl-Z
+	+MOV32 a0, a5
+	jsr peek
+	beq main
+	cmp #'0'
+	bcc @direct
+	cmp #'9'+1
+	bcc @number
+@direct:
+	+LEAD D_DIRBUF+LH, a1
+	jsr crunch
+	+LEAD D_DIRBUF, a0
+	lda a1
+	sec
+	sbc a0
+	inc
+	and #$fffe
+	sta d0
+	stz d0+2
+	sta [a0]
+	tay
+	lda #0
+	sta [a0],y			; no line after it
+	ldy #LNUM
+	lda #$ffff			; DIRECT
+	sta [a0],y
+	iny
+	iny
+	sta [a0],y
+	ldy #D_CURLIN
+	jsr cr_puta0
+	clc
+	lda a0
+	adc #LH
+	sta a5
+	lda a0+2
+	adc #0
+	sta a5+2
+	+CLRDB D_SLIF
+	jmp newstmt
+
+@number:
+	jsr linenum
+	+MOV32 d0, d7
+	jsr skipsp
+	+LEAD D_CRUNCH, a1
+	jsr crunch
+	lda a1				; length with the final zero
+	sec
+	sbc a6
+	sec
+	sbc #D_CRUNCH
+	cmp #1
+	bne +
+	lda #0				; no text: delete the line
++	sta d6
+	stz d6+2
+	jsr edit_line
+	jsr clear_all
+	ldy #D_CONTPTR
+	jsr cr_sty0
+	brl main
+
+; back at the top level: no FN/PROC is running
+toplevel:
+	+CLRDB D_GRAD
+	ldy #D_OUTPTR			; output back on the screen
+	jsr cr_sty0
+	ldy #D_STMTSP
+	lda #STACKTOP
+	sta [a6],y
+	lda #0				; and D_TMPBASE, D_GCFLOOR, D_CALLFR = 0
+	iny
+	iny
+-	sta [a6],y
+	iny
+	iny
+	cpy #D_CALLFR+4
+	bne -
+	ldy #D_FNFRAME
+	jmp cr_sty0
+
+; parse a line number at A5 into D0 (0-4294967294). keeps D2-D7
+linenum:
+	jsr peek
+	cmp #'0'
+	bcc @sn
+	cmp #'9'+1
+	bcs @sn
+	+CLR32 d0
+@l:
+	+GETC a5
+	sec
+	sbc #'0'
+	bcc @e
+	cmp #10
+	bcs @e
+	sta d1
+	stz d1+2
+	+INC32 a5
+	+CMPI32 429496729, d0		; *10 would overflow
+	beq +
+	bcs @sn
++	+MOV32 d0, cr_u
+	+LSL32 d0
+	+LSL32 d0
+	+ADD32 cr_u, d0
+	+LSL32 d0
+	+ADD32 d1, d0
+	bcs @sn
+	and d0
+	cmp #$ffff			; DIRECT
+	bne @l
+@sn:
+	+ERROR E_SN
+@e:
+	rts
+
+; a line number or a *label at A5 -> D0 = the line number. keeps D2-D7 (and A0-A2)
+jumpline:
+	jsr peek
+	cmp #'*'
+	beq +
+	jmp linenum
++	+PUSH32 d2
+	+PUSH32 a0
+	+PUSH32 a2
+	+INC32 a5
+	+MOV32 a5, a2			; the name
+@n:
+	+GETC a5
+	sta d0
+	jsr cr_islab
+	bcs @e
+	+INC32 a5
+	bra @n
+@e:
+	lda a5
+	sec
+	sbc a2
+	sta d2				; its length
+	stz d2+2
+	beq @sn
+	jsr lblfind
+	+TST32 a0
+	beq @ul
+	ldy #LNUM
+	lda [a0],y
+	sta d0
+	iny
+	iny
+	lda [a0],y
+	sta d0+2
+	+POP32 a2
+	+POP32 a0
+	+POP32 d2
+	rts
+@ul:
+	+ERROR E_UL
+@sn:
+	+ERROR E_SN
+
+; the line that label A2 (D2 characters) starts -> A0, or 0. keeps D2/A2 (and the rest)
+lblfind:
+	+LDDB D_LBLOK
+	bne +
+	jsr lblbuild
++	jsr cr_hash
+	jsr cr_lookup
+	bcs @nf
+	ldy #LB_LINE
+	lda [cr_p],y
+	sta a0
+	iny
+	iny
+	lda [cr_p],y
+	sta a0+2
+	rts
+@nf:
+	+CLR32 a0
+	+LDDB D_LBLOK
+	cmp #2
+	beq lblscan			; the cache is full: look through the program
+	rts
+
+; look through the program for label A2 (D2 characters) -> A0 line, or 0. keeps D2/A2
+lblscan:
+	+LEAD D_SIZE, a0
+@l:
+	lda [a0]
+	beq @no
+	jsr cr_lblat
+	cmp d2
+	bne @n
+	jsr cr_cmpn
+	beq @r
+@n:
+	jsr cr_nextline
+	bra @l
+@no:
+	+CLR32 a0
+@r:
+	rts
+
+; hash of the label A2 (D2 characters) -> D3.W. keeps the rest
+lblhash:
+	jsr cr_hash
+	sta d3
+	stz d3+2
+	rts
+
+; the hash of label A2 (D2 characters) -> A and cr_h. keeps the pseudo registers
+cr_hash:
+	stz cr_h
+	ldy #0
+-	lda [a2],y
+	and #$ff
+	sta cr_t
+	lda cr_h
+	asl
+	asl
+	asl
+	asl
+	asl
+	sec
+	sbc cr_h			; * 31
+	clc
+	adc cr_t
+	sta cr_h
+	iny
+	cpy d2
+	bne -
+	rts
+
+; look for label A2 (D2 characters, hash cr_h) in the cache: carry clear and cr_p = its
+; entry if it's there, else carry set and cr_p = the entry after the last one
+cr_lookup:
+	+LEAD D_LBLTAB, cr_p
+	+LDD D_LBLCNT
+	sta cr_c
+@l:
+	lda cr_c
+	beq @no
+	dec cr_c
+	ldy #LB_HASH
+	lda [cr_p],y
+	cmp cr_h
+	bne @n
+	ldy #LB_LEN
+	lda [cr_p],y
+	cmp d2
+	bne @n
+	ldy #LB_NAME
+	lda [cr_p],y
+	sta cr_q
+	iny
+	iny
+	lda [cr_p],y
+	sta cr_q+2
+	jsr cr_cmpn
+	bne @n
+	clc
+	rts
+@n:
+	+ADDI32 LB_SIZE, cr_p
+	bra @l
+@no:
+	sec
+	rts
+
+; compare the D2 characters at cr_q and A2: Z set if they're the same
+cr_cmpn:
+	ldy #0
+-	lda [cr_q],y
+	eor [a2],y
+	and #$ff
+	bne +
+	iny
+	cpy d2
+	bne -
++	rts
+
+; the label at the start of line A0 -> A1 = its name, D0 = its length (0 if none)
+lblat:
+	jsr cr_lblat
+	sta d0
+	stz d0+2
+	+MOV32 cr_q, a1
+	lda d0
+	rts
+
+; the same -> cr_q = the name, A = its length (Z set if none). keeps the pseudo registers
+cr_lblat:
+	ldy #LH
+-	lda [a0],y
+	and #$ff
+	iny
+	cmp #' '
+	beq -
+	cmp #'*'
+	bne @none
+	sty cr_s
+-	lda [a0],y
+	and #$ff
+	jsr cr_islab
+	bcs +
+	iny
+	bra -
++	clc
+	lda a0
+	adc cr_s
+	sta cr_q
+	lda a0+2
+	adc #0
+	sta cr_q+2
+	tya
+	sec
+	sbc cr_s
+	rts
+@none:
+	lda #0
+	rts
+
+; A0 = the next line
+cr_nextline:
+	lda [a0]
+	clc
+	adc a0
+	sta a0
+	bcc +
+	inc a0+2
++	rts
+
+; build the label cache from the program (the first line with a label wins). keeps all
+lblbuild:
+	+PUSH32 a0
+	+PUSH32 a2
+	+PUSH32 d2
+	ldy #D_LBLCNT
+	lda #0
+	sta [a6],y
+	lda #1
+	+STDB D_LBLOK
+	+LEAD D_SIZE, a0
+@l:
+	lda [a0]
+	beq @done
+	jsr cr_lblat
+	beq @nx
+	sta d2
+	stz d2+2
+	+MOV32 cr_q, a2
+	jsr cr_hash
+	jsr cr_lookup			; already there?
+	bcc @nx				; a duplicate: the first one counts
+	+LDD D_LBLCNT
+	cmp #LBLMAX
+	bcc @add
+	lda #2				; full: the rest are found by looking
+	+STDB D_LBLOK
+	bra @nx
+@add:
+	ldy #LB_NAME
+	lda a2
+	sta [cr_p],y
+	iny
+	iny
+	lda a2+2
+	sta [cr_p],y
+	ldy #LB_LINE
+	lda a0
+	sta [cr_p],y
+	iny
+	iny
+	lda a0+2
+	sta [cr_p],y
+	ldy #LB_HASH
+	lda cr_h
+	sta [cr_p],y
+	ldy #LB_LEN
+	lda d2
+	sta [cr_p],y
+	+LDD D_LBLCNT
+	inc
+	sta [a6],y
+@nx:
+	jsr cr_nextline
+	bra @l
+@done:
+	+POP32 d2
+	+POP32 a2
+	+POP32 a0
+	rts
+
+; A0 = the next variable entry
+cr_nextvar:
+	ldy #2
+	lda [a0],y
+	tax
+	lda [a0]
+	clc
+	adc a0
+	sta a0
+	txa
+	adc a0+2
+	sta a0+2
+	; fall into cr_isarr
+
+; Z clear if the variable entry at A0 is an array
+cr_isarr:
+	ldy #4
+	lda [a0],y
+	and #$80
+	rts
+
+; A0 = D_VARBOT
+cr_vbot:
+	ldy #D_VARBOT
+	jmp cr_geta0
+
+; ARRAYS: list the arrays (in the order they were made): name(largest indexes),
+; elements, bytes
+st_arrays:
+	; count them first, then show the oldest (highest in memory) first
+	+CLR32 d5
+	jsr cr_vbot
+@c:
+	ldx #a0
+	jsr cr_cmpmt
+	bcs @show
+	jsr cr_isarr
+	beq @cn
+	+INC32 d5
+@cn:
+	jsr cr_nextvar
+	bra @c
+@show:
+	+TST32 d5
+	bne +
+	rts
++	+DEC32 d5			; the one to show: number D5 from the bottom
+	jsr cr_vbot
+	+MOV32 d5, d4
+	jsr cr_isarr
+@f:
+	beq @fn
+	+TST32 d4
+	beq @got
+	+DEC32 d4
+@fn:
+	jsr cr_nextvar
+	bra @f
+@got:
+	+MOV32 a0, d7			; the entry (A4 on the 68000)
+	; the name and its suffix
+	ldy #5
+	lda [a0],y
+	and #$ff
+	sta d1
+	stz d1+2
+	+ADDI32 6, a0
+	jsr putn
+	jsr cr_kind
+	lda cr_sfx,x
+	and #$ff
+	beq +
+	jsr cr_putca
++	lda #'('
+	jsr cr_putca
+	+MOV32 d7, a0
+	jsr vardata			; A1 = ndims.w, counts
+	lda [a1]
+	dec
+	sta d3
+	clc
+	lda a1
+	adc #2
+	sta d2				; D2 = the counts
+	lda a1+2
+	adc #0
+	sta d2+2
+	+LDI32 1, d6			; elements
+@d:
+	lda [d2]
+	sta d1
+	ldy #2
+	lda [d2],y
+	sta d1+2
+	+ADDI32 4, d2
+	+PUSH32 d1
+	+DEC32 d1			; the largest index
+	+CLR32 d0
+	jsr pint
+	+POP32 d1
+	+MOV32 d6, d0
+	jsr mul32lo
+	+MOV32 d0, d6
+	lda d3
+	beq +
+	lda #','
+	jsr cr_putca
++	dec d3
+	bpl @d
+	lda #')'
+	jsr cr_putca
+-	jsr space
+	lda IO_CON_CURSORH
+	and #$ff
+	cmp #24
+	bcc -
+	+CLR32 d0
+	+MOV32 d6, d1
+	jsr pint
+	jsr pstr
+	!tx " elements, ",0
+	jsr cr_kind			; bytes: elements * size + the header
+	lda ksize,x
+	and #$ff
+	sta d1
+	stz d1+2
+	+MOV32 d6, d0
+	jsr mul32lo
+	+PUSH32 d0			; (vardata changes D0)
+	+MOV32 d7, a0
+	jsr vardata
+	+POP32 d0
+	lda [a1]
+	asl
+	asl
+	clc
+	adc #2
+	clc
+	adc d0
+	sta d0
+	lda d0+2
+	adc #0
+	sta d0+2
+	sec				; D1 = A1 - the entry + D0
+	lda a1
+	sbc d7
+	sta d1
+	lda a1+2
+	sbc d7+2
+	sta d1+2
+	+ADD32 d0, d1
+	+CLR32 d0
+	jsr pint
+	jsr pstr
+	!tx " bytes",13,0
+	jsr brkkey
+	bne +
+	brl @show
++	rts
+
+; X = the kind of the variable entry at D7 (without the array bit)
+cr_kind:
+	+MOV32 d7, a0
+	ldy #4
+	lda [a0],y
+	and #$7f
+	tax
+	rts
+
+cr_sfx:
+	!by 0,'%','&',0,'$'
+
+; LABELS: list the labels and their lines
+st_labels:
+	+LEAD D_SIZE, a0
+@l:
+	lda [a0]
+	bne +
+	rts
++	jsr cr_lblat
+	bne +
+	brl @nx
++
+	sta d2				; D2 = the length, D6 = the name, D7 = the line
+	stz d2+2
+	+MOV32 a0, d7
+	+MOV32 cr_q, d6
+	lda #'*'
+	jsr cr_putca
+	+MOV32 d6, a0
+	+MOV32 d2, d1
+	jsr putn
+-	jsr space			; the line number in column 20 (or after a space)
+	lda IO_CON_CURSORH
+	and #$ff
+	cmp #20
+	bcc -
+	+MOV32 d7, a0
+	+CLR32 d0
+	ldy #LNUM
+	lda [a0],y
+	sta d1
+	iny
+	iny
+	lda [a0],y
+	sta d1+2
+	jsr pint
+	+MOV32 d6, a2
+	jsr lblfind			; the one a jump would go to
+	+CMP32 d7, a0
+	beq +
+	jsr pstr
+	!tx "  (duplicate: not used)",0
++	jsr crlf
+	jsr brkkey
+	bne @r
+	+MOV32 d7, a0
+@nx:
+	jsr cr_nextline
+	brl @l
+@r:
+	rts
+
+; ---------------------------------------------------------------- program lines
+
+; line D0 -> A0 = the first line with that number or above (or the end of the program).
+; D1 = 1 if it's that line exactly. keeps D0
+findline:
+	+LEAD D_SIZE, a0
+findfrom:
+	+CLR32 d1
+@l:
+	lda [a0]
+	beq @r
+	ldy #LNUM+2
+	lda [a0],y
+	cmp d0+2
+	bne +
+	ldy #LNUM
+	lda [a0],y
+	cmp d0
++	bcs @f				; LNUM >= D0
+	jsr cr_nextline
+	bra @l
+@f:
+	bne @r
+	inc d1
+@r:
+	rts
+
+; replace, insert or delete line D7 with the D6 bytes at D_CRUNCH (D6 = 0: delete)
+edit_line:
+	+MOV32 d7, d0
+	jsr findline
+	lda d1
+	beq @ins
+	; delete the old line
+	lda [a0]
+	sta d0
+	stz d0+2
+	jsr cr_pe2			; A1 = D_PRGEND + 2
+	clc				; cr_u = the end of the line
+	lda a0
+	adc d0
+	sta cr_u
+	lda a0+2
+	adc #0
+	sta cr_u+2
+	sec				; bytes to move
+	lda a1
+	sbc cr_u
+	sta d1
+	lda a1+2
+	sbc cr_u+2
+	sta d1+2
+	+MOV32 cr_u, a1			; from
+	+MOV32 a0, a2
+	jsr movedown
+	ldy #D_PRGEND
+	sec
+	lda [a6],y
+	sbc d0
+	sta [a6],y
+	iny
+	iny
+	lda [a6],y
+	sbc d0+2
+	sta [a6],y
+@ins:
+	+TST32 d6
+	bne +
+	rts
++
+	lda d6
+	clc
+	adc #LH+1
+	and #$fffe			; new line size
+	sta d5
+	stz d5+2
+	jsr cr_pe2
+	clc
+	lda a1
+	adc d5
+	sta cr_u
+	lda a1+2
+	adc #0
+	sta cr_u+2
+	+ADDI32 1024, cr_u
+	ldx #cr_u
+	jsr cr_cmpmt
+	bcs @om
+	; open a gap
+	sec				; A1 = the end of the block to move
+	lda a1
+	sbc a0
+	sta d1				; bytes
+	lda a1+2
+	sbc a0+2
+	sta d1+2
+	jsr moveup			; moves [A0, A1) up by D5
+	ldy #D_PRGEND
+	clc
+	lda [a6],y
+	adc d5
+	sta [a6],y
+	iny
+	iny
+	lda [a6],y
+	adc #0
+	sta [a6],y
+	lda d5
+	sta [a0]
+	ldy #LNUM
+	lda d7
+	sta [a0],y
+	iny
+	iny
+	lda d7+2
+	sta [a0],y
+	+ADDI32 LH, a0
+	+LEAD D_CRUNCH, a1
+	ldy #0
+	+A8
+-	lda [a1],y
+	sta [a0],y
+	iny
+	cpy d6
+	bne -
+	lda d6				; LH + an odd length: there's a padding byte
+	lsr
+	bcc +
+	lda #0
+	sta [a0],y
++	+A16
+@r:
+	rts
+@om:
+	+ERROR E_OM
+
+; A1 = D_PRGEND + 2
+cr_pe2:
+	ldy #D_PRGEND
+	clc
+	lda [a6],y
+	adc #2
+	sta a1
+	iny
+	iny
+	lda [a6],y
+	adc #0
+	sta a1+2
+	rts
+
+; copy D1 bytes from A1 down to A2 (A2 < A1), word aligned. keeps D0/D5
+movedown:
+	+LSR32 d1
+	+TST32 d1
+	beq @r
+	ldy #0
+-	lda [a1],y
+	sta [a2],y
+	iny
+	iny
+	bne +
+	inc a1+2			; on to the next 64K
+	inc a2+2
++	+DEC32 d1
+	+TST32 d1
+	bne -
+@r:
+	rts
+
+; move the D1 bytes ending at A1 up by D5 bytes (word aligned). keeps A0/D5
+moveup:
+	clc
+	lda a1
+	adc d5
+	sta a2
+	lda a1+2
+	adc d5+2
+	sta a2+2
+	+LSR32 d1
+	+TST32 d1
+	beq @r
+	ldy #0
+-	cpy #0
+	bne +
+	dec a1+2			; Y wraps: down to the 64K below
+	dec a2+2
++	dey
+	dey
+	lda [a1],y
+	sta [a2],y
+	+DEC32 d1
+	+TST32 d1
+	bne -
+@r:
+	rts
+
+; NEW: no program, nothing else either
+do_new:
+	+LEAD D_SIZE, a0
+	lda #0
+	sta [a0]
+	ldy #D_PRGEND
+	jsr cr_puta0
+	ldy #D_CONTPTR
+	jsr cr_sty0
+	; fall into clear_all
+
+; CLEAR: forget the variables, strings, the control stack and the READ position
+clear_all:
+	ldy #D_MEMTOP
+	jsr cr_geta0
+	ldy #D_VARBOT
+	jsr cr_puta0
+	ldy #D_TMPPTR
+	jsr cr_puta0
+	jsr cr_pe2
+	+MOV32 a1, a0
+	ldy #D_STRBOT
+	jsr cr_puta0
+	ldy #D_STRTOP
+	jsr cr_puta0
+	ldy #D_GARBAGE
+	jsr cr_sty0
+	ldy #D_GCROOT
+	jsr cr_sty0
+	ldy #D_ONERRF			; and D_INERR
+	lda #0
+	sta [a6],y
+	+CLRDB D_LBLOK
+	jsr cr_cspinit
+	+LEAD D_SIZE, a0
+	; fall into restore_at
+
+; RESTORE to the line at A0
+restore_at:
+	ldy #D_DATLIN
+	jsr cr_puta0
+	+ADDI32 LH, a0
+	ldy #D_DATPTR
+	jsr cr_puta0
+	+CLRDB D_DATIN
+	rts
+
+; ---------------------------------------------------------------- console
+
+; print D0.B. keeps all registers
+putc:
+	ldy #D_OUTPTR
+	lda [a6],y
+	iny
+	iny
+	ora [a6],y
+	bne @mem
+	+A8
+	lda d0
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	+A16
+	rts
+@mem:
+	+PUSH32 a0
+	ldy #D_OUTPTR
+	jsr cr_geta0
+	+A8
+	lda d0
+	cmp #13
+	bne +
+	lda #10				; lines end with a line feed in memory
++	sta [a0]
+	+A16
+	+INC32 a0
+	ldy #D_OUTPTR
+	jsr cr_puta0
+	+POP32 a0
+	rts
+
+crlf:
+	lda #13
+	bra cr_putca
+
+space:
+	lda #' '
+	; fall into cr_putca
+
+; print A.B. keeps all the pseudo registers (and X)
+cr_putca:
+	pei (d0)
+	sta d0
+	jsr putc
+	pla
+	sta d0
+	rts
+
+; start a new line unless the cursor is at the left edge
+col0:
+	lda IO_CON_CURSORH
+	and #$ff
+	bne crlf
+	rts
+
+; print the zero terminated string after the call. keeps all registers
+pstr:
+	lda 1,s				; the JSR's last byte
+	tax
+-	inx
+	lda+2 0,x			; (DB = the code bank)
+	and #$ff
+	beq +
+	jsr cr_putca
+	bra -
++	txa				; return after the zero
+	sta 1,s
+	rts
+
+; print the zero terminated string at A0. keeps all registers
+puts:
+	ldy #0
+-	lda [a0],y
+	and #$ff
+	beq +
+	phy
+	jsr cr_putca
+	ply
+	iny
+	bra -
++	rts
+
+; print D1 bytes at A0
+putn:
+	+TST32 d1
+	beq @r
+-	+GETC a0
+	sta d0
+	jsr putc
+	+INC32 a0
+	+DEC32 d1
+	+TST32 d1
+	bne -
+@r:
+	rts
+
+; print D0:D1 as a signed decimal number
+pint:
+	jsr itoa
+	bra puts
+
+; wait for a key -> D0 (Z set if it's 0)
+getkey:
+	lda IO_KEYQ_SIZE
+	and #$ff
+	beq getkey
+	+A8
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$ff
+	sta d0
+	stz d0+2
+	rts
+
+; read a line into D_INBUF -> A0. N set (D0 = -1) if Ctrl-Z was pressed
+inputline:
+	+LEAD D_INBUF, a0
+	+CLR32 d1
+@l:
+	jsr getkey
+	cmp #13
+	beq @cr
+	cmp #8
+	beq @bs
+	cmp #BRKKEY
+	beq @brk
+	cmp #' '
+	bcc @l
+	lda d1
+	cmp #250
+	bcs @l
+	+A8
+	lda d0
+	sta [a0]
+	+A16
+	+INC32 a0
+	inc d1
+	jsr putc
+	bra @l
+@bs:
+	lda d1
+	beq @l
+	dec d1
+	+DEC32 a0
+	jsr pstr
+	!by 8,' ',8,0
+	bra @l
+@cr:
+	+A8
+	lda #0
+	sta [a0]
+	+A16
+	jsr crlf
+	+LEAD D_INBUF, a0
+	+CLR32 d0
+	lda #0				; Z set, N clear
+	rts
+@brk:
+	jsr pstr
+	!tx "^Z",13,0
+	lda #$ffff
+	sta d0
+	sta d0+2			; N set
+	rts
+
+; ---------------------------------------------------------------- text scanning
+
+; skip spaces at A5 (A = the next character)
+skipsp:
+	+GETC a5
+	cmp #' '
+	bne +
+	+INC32 a5
+	bra skipsp
++	rts
+
+; skip spaces at A5, then D0 = the next character (not taken). Z set at the end of the line
+peek:
+	jsr skipsp
+	cmp #TK_APOS			; a ' comment counts as the end of the line (D0 = 0),
+	bne cr_setd0			; so it can follow any statement
+	lda #0
+cr_setd0:
+	sta d0
+	stz d0+2
+	tax				; Z set if it's 0
+	rts
+
+; the next character must be D0, take it
+expect:
+	lda d0
+	pha
+	jsr peek
+	pla
+	eor d0
+	and #$ff
+	bne +
+	+INC32 a5
+	rts
++	+ERROR E_SN
+
+; is D0.B a letter? carry clear if so
+isalpha:
+	lda d0
+	and #$ff
+; the same for A (keeps A, X, Y)
+cr_isal:
+	cmp #'A'
+	bcc cr_no
+	cmp #'Z'+1
+	bcc +
+	cmp #'a'
+	bcc cr_no
+	cmp #'z'+1			; carry clear if below
++	rts
+cr_no:
+	sec
+	rts
+
+; is D0.B a digit? carry clear if so
+isdigit:
+	lda d0
+	and #$ff
+; the same for A (keeps A, X, Y)
+cr_isdg:
+	cmp #'0'
+	bcc cr_no
+	cmp #'9'+1			; carry clear if below
+	rts
+
+; is D0.B the start of a jump target (a digit or the * of a label)? carry clear if so
+isjump:
+	lda d0
+	and #$ff
+	cmp #'*'
+	bne cr_isdg
+	clc
+	rts
+
+; can D0.B be in a label (letters, digits, _)? carry clear if so
+islabel:
+	lda d0
+	and #$ff
+; the same for A (keeps A, X, Y)
+cr_islab:
+	cmp #'_'
+	beq +
+	jsr cr_isal
+	bcs cr_isdg
++	clc
+	rts
+
+; A0 at a statement: move it to the ':' or the zero that ends it (keeps D1-D7/A1-A4)
+skipstmt:
+@l:
+	+GETC a0
+	beq @e
+	cmp #':'
+	beq @e
+	cmp #34
+	bne @t
+	+INC32 a0
+@q:
+	+GETC a0
+	beq @e
+	+INC32 a0
+	cmp #34
+	bne @q
+	bra @l
+@t:
+	cmp #TK_REM
+	beq skipeol
+	cmp #TK_APOS
+	beq skipeol
+	+INC32 a0
+	bra @l
+@e:
+	sta d0
+	stz d0+2
+	rts
+
+; A0 to the zero at the end of the line
+skipeol:
+	+GETC a0
+	beq +
+	+INC32 a0
+	bra skipeol
++	rts
+
+; A0 at the ':' or zero after a statement in line A1: go to the start of the next statement
+; (into the next line if need be). N set (D0 = -1) at the end of the program
+nextstmt:
+	+GETC a0
+	beq @nl
+	+INC32 a0
+	bra @ok
+@nl:
+	lda [a1]
+	clc
+	adc a1
+	sta a1
+	bcc +
+	inc a1+2
++	lda [a1]
+	beq @end
+	clc
+	lda a1
+	adc #LH
+	sta a0
+	lda a1+2
+	adc #0
+	sta a0+2
+@ok:
+	+CLR32 d0
+	lda #0
+	rts
+@end:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	rts
+
+; skip spaces at A0, D0 = the next byte (Z set if it's 0)
+peeka0:
+	+GETC a0
+	cmp #' '
+	bne +
+	+INC32 a0
+	bra peeka0
++	jmp cr_setd0

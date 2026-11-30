@@ -1,0 +1,1168 @@
+; IML BASIC 65816: module using (see docs/basic816.md)
+	!al
+	!rl
+
+; module scratch ($80-$ff, only good until a call to another module)
+us_rem		= $80			; .w ustart: format bytes left from the field's start
+us_tmp		= $82			; .w
+us_f		= $84			; 14 bytes: a copy of D_UBEF..D_UEXP (+pad) while ustart works
+us_bef		= us_f+D_UBEF-D_UBEF
+us_dig		= us_f+D_UDIG-D_UBEF
+us_dec		= us_f+D_UDEC-D_UBEF
+us_pt		= us_f+D_UPT-D_UBEF
+us_comma	= us_f+D_UCOMMA-D_UBEF
+us_plus		= us_f+D_UPLUS-D_UBEF
+us_trail	= us_f+D_UTRAIL-D_UBEF
+us_star		= us_f+D_USTAR-D_UBEF
+us_dollar	= us_f+D_UDOLLAR-D_UBEF
+us_exp		= us_f+D_UEXP-D_UBEF
+
+; ---------------------------------------------------------------- PRINT USING
+
+; PRINT USING format$; item [, or ; item ...]
+st_using:
+	+INC32 a5
+	jsr evalstr
+	+LDD32 D_VA+4, t0
+	+STD32 t0, D_UFMT
+	+LDD32 D_VA+8, t0
+	+STD32 t0, D_UFLEN
+	+TST32 t0
+	bne +
+	+ERROR E_FC
++	+CLRD32 D_UPOS
+	+CLRDB D_UNL
+	jsr us_peek
+	cmp #';'
+	beq @s
+	cmp #','
+	beq @s
+	+ERROR E_SN
+@s:
+	+INC32 a5
+@item:
+	jsr us_peek
+	beq @fin
+	cmp #':'
+	beq @fin
+	cmp #TK_ELSE
+	beq @fin
+	lda #1				; print up to the next field, going round if need be
+	sta d0
+	jsr ufield
+	jsr eval
+	+LDDB D_UTYPE
+	cmp #1
+	beq @num
+	+LDD D_VA
+	cmp #T_STR
+	bne @tm
+	jsr ustr
+	bra @sep
+@num:
+	+LDD D_VA
+	cmp #T_STR
+	beq @tm
+	jsr unum
+@sep:
+	+CLRDB D_UNL
+	jsr us_peek
+	cmp #';'
+	beq @more
+	cmp #','
+	bne @fin
+@more:
+	+INC32 a5
+	lda #$ff
+	+STDB D_UNL
+	bra @item
+@fin:
+	stz d0				; the text after the last field
+	jsr ufield
+	+LDDB D_UNL
+	bne @r
+	jsr crlf
+@r:
+	rts
+@tm:
+	+ERROR E_TM
+
+; peek, then A = the character (high byte 0), Z set at the end of the line
+us_peek:
+	jsr peek
+	lda d0
+	and #$00ff
+	rts
+
+; D_UPOS = D_UPOS + 1 -> A (the format is at most 65535 bytes: the high word stays 0)
+us_incpos:
+	ldy #D_UPOS
+	lda [a6],y
+	inc
+	sta [a6],y
+	rts
+
+; print the format's text from D_UPOS up to the next field and read that field into D_U...
+; D0 = 1: go round to the start at the end (there must be a field somewhere); 0: stop at
+; the end
+ufield:
+	lda d0
+	sta d4
+	stz d5				; went round already
+	+LDD32 D_UFMT, a2
+@l:
+	+LDD D_UPOS
+	sta d3
+	ldy #D_UFLEN
+	cmp [a6],y
+	bcc @c
+	lda d4
+	beq @none
+	lda d5
+	bne @fc
+	inc d5
+	+CLRD32 D_UPOS
+	bra @l
+@c:
+	clc				; A0 = the format + D_UPOS
+	lda a2
+	adc d3
+	sta a0
+	lda a2+2
+	adc #0
+	sta a0+2
+	jsr ustart			; a field here?
+	+LDDB D_UTYPE
+	bne @r
+	+GETC a0
+	cmp #'_'			; _ prints the next character as it is
+	bne @p
+	jsr us_incpos
+	ldy #D_UFLEN
+	cmp [a6],y
+	bcs @l
+	ldy #1
+	lda [a0],y
+@p:
+	sta d0
+	jsr putc
+	jsr us_incpos
+	bra @l
+@none:
+	+CLRDB D_UTYPE
+@r:
+	rts
+@fc:
+	+ERROR E_FC
+
+; D_UTYPE = A, D_UPOS = D_UPOS + Y
+us_settype:
+	sty us_tmp
+	+STDB D_UTYPE
+	ldy #D_UPOS
+	lda [a6],y
+	clc
+	adc us_tmp
+	sta [a6],y
+	rts
+
+; is there a field at A0 (position D_UPOS)? sets D_UTYPE (0 = no) and moves D_UPOS past it
+; (Y below is the 68000's A3 - A0, us_rem is A1 - A0)
+ustart:
+	+CLRDB D_UTYPE
+	ldy #D_UFLEN
+	lda [a6],y
+	ldy #D_UPOS
+	sec
+	sbc [a6],y
+	sta us_rem
+	+GETC a0
+	cmp #'!'
+	bne @bs
+	lda #2
+	bra @one
+@bs:
+	cmp #'&'
+	bne @bk
+	lda #4
+@one:
+	ldy #1
+	bra us_settype
+@bk:
+	cmp #92				; backslash
+	bne @n
+	ldy #1
+@bl:
+	jsr us_chr
+	bcs @no				; no closing \: just text
+	cmp #' '
+	bne @be
+	iny
+	bra @bl
+@be:
+	cmp #92
+	bne @no
+	iny
+	tya
+	+STD D_UWID
+	tay
+	lda #3
+	bra us_settype
+@no:
+	rts
+@n:
+	; a number field? + # . $$ ** **$
+	ldx #12
+-	stz us_f,x			; UBEF UDIG UDEC UPT UCOMMA UPLUS UTRAIL USTAR UDOLLAR UEXP
+	dex
+	dex
+	bpl -
+	ldy #0
+	cmp #'+'
+	bne @st
+	; + only starts a field if # or . (then #) or $$ or ** follows
+	iny
+	jsr us_numahead
+	bcs @no
+	ldx #us_plus
+	jsr us_setff
+	inc us_bef
+@st:
+	jsr us_is2star
+	bne @dl
+	ldx #us_star
+	jsr us_setff
+	inc us_bef
+	inc us_bef
+	iny
+	iny
+	jsr us_chr
+	bcs @digs
+	cmp #'$'
+	bne @digs
+	bra @dol1
+@dl:
+	jsr us_chr
+	cmp #'$'
+	bne @digs0
+	iny
+	jsr us_chr
+	bcs @no
+	cmp #'$'
+	bne @no
+	inc us_bef
+@dol1:
+	ldx #us_dollar
+	jsr us_setff
+	inc us_bef
+	iny
+	bra @digs
+@digs0:
+	; it has to start with # or .#
+	jsr us_numahead
+	bcs @no
+@digs:
+	jsr us_chr
+	bcc +
+	brl @end
++	cmp #'#'
+	bne @cm
+	inc us_bef
+	inc us_dig
+	iny
+	bra @digs
+@cm:
+	cmp #','
+	bne @pt
+	lda us_bef			; a comma only counts inside the digits
+	beq @end
+	ldx #us_comma
+	jsr us_setff
+	inc us_bef
+	iny
+	bra @digs
+@pt:
+	cmp #'.'
+	bne @ex
+	ldx #us_pt
+	jsr us_setff
+	iny
+@dd:
+	jsr us_chr
+	bcs @end
+	cmp #'#'
+	bne @ex
+	inc us_dec
+	iny
+	bra @dd
+@ex:
+	; ^^^^
+	tya
+	clc
+	adc #4
+	cmp us_rem
+	beq +
+	bcs @tr
++	tyx
+	lda [a0],y
+	cmp #'^'+'^'*256
+	bne @tr0
+	iny
+	iny
+	lda [a0],y
+	cmp #'^'+'^'*256
+	bne @tr0
+	ldx #us_exp
+	jsr us_setff
+	iny
+	iny
+	bra @tr
+@tr0:
+	txy
+@tr:
+	jsr us_chr
+	bcs @end
+	cmp #'-'
+	bne @tp
+	lda #1
+	bra @tset
+@tp:
+	cmp #'+'
+	bne @end
+	lda us_plus
+	and #$00ff
+	bne @end
+	lda #2
+@tset:
+	ldx #us_trail
+	jsr us_setb
+	iny
+@end:
+	ldx #0				; the field's description to D_UBEF..D_UEXP
+	phy
+	ldy #D_UBEF
+-	lda us_f,x
+	sta [a6],y
+	inx
+	inx
+	iny
+	iny
+	cpx #14
+	bne -
+	ply
+	lda #1
+	jmp us_settype
+
+; the format byte at A0+Y -> A (carry clear), or carry set at the end of the format
+us_chr:
+	cpy us_rem
+	bcs +
+	lda [a0],y
+	and #$00ff
++	rts
+
+; the byte at direct page X = $ff (us_setff) or A (us_setb)
+us_setff:
+	lda #$ff
+us_setb:
+	+A8
+	sta 0,x
+	+A16
+	rts
+
+; does a number field start at A0+Y? (# or .# or $$ or **) carry clear if so. keeps Y
+us_numahead:
+	phy
+	jsr us_chr
+	bcs @nah
+	cmp #'#'
+	beq @yes
+	cmp #'.'
+	bne @na2
+	iny
+	jsr us_chr
+	bcs @nah
+	cmp #'#'
+	beq @yes
+	bra @nah
+@na2:
+	cmp #'$'
+	beq @na3
+	cmp #'*'
+	bne @nah
+@na3:
+	sta us_tmp
+	iny
+	jsr us_chr
+	bcs @nah
+	cmp us_tmp
+	beq @yes
+@nah:
+	ply
+	sec
+	rts
+@yes:
+	ply
+	clc
+	rts
+
+; ** at A0+Y? Z set if so. keeps Y
+us_is2star:
+	tya
+	inc
+	cmp us_rem
+	bcs +
+	lda [a0],y
+	cmp #'*'+'*'*256
+	rts
++	lda #1
+	rts
+
+; print the string VA in the field just read
+ustr:
+	+LDD32 D_VA+4, a0
+	+LDD32 D_VA+8, d1
+	+LDDB D_UTYPE
+	cmp #4
+	bne +
+	jmp putn			; & all of it
++	ldx #1				; ! one character
+	cmp #2
+	beq @w
+	+LDD D_UWID
+	tax
+@w:
+	stx d2
+	stz d2+2
+	+CMP32 d1, d2			; D1 <= D2: all of it
+	bcs @p
+	+MOV32 d2, d1
+@p:
+	+SUB32 d1, d2			; padding
+	pei (d2)
+	jsr putn
+	pla
+	sta d2
+@sp:
+	lda d2
+	beq @r
+	jsr space
+	dec d2
+	bra @sp
+@r:
+	rts
+
+; A (low byte) to (A1)+, for unum. keeps X and Y
+us_out:
+	+A8
+	sta [a1]
+	+A16
+	+INC32 a1
+	rts
+
+; print the number VA in the field just read
+unum:
+	+LEAD D_VA, a0
+	jsr toflt
+	ldx #0				; the float to FPACC (both little endian)
+	ldy #D_VA+4
+-	lda [a6],y
+	sta FPACC,x
+	iny
+	iny
+	inx
+	inx
+	cpx #10
+	bne -
+	+A8
+	lda #X
+	sta FP_CLASS
+	+A16
+	lda FPCOND
+	and #2
+	sta d7				; D7 = negative
+	stz d7+2
+	+A8
+	lda #X+2			; |x|
+	sta FP_FUNC
+	+A16
+	+LDDB D_UEXP
+	tax
+	+LDD D_UDEC
+	cmp #20
+	bcc +
+	lda #19
++	ora #X
+	+A8
+	cpx #0
+	bne @e
+	sta FP_TOAF
+	bra @t
+@e:
+	sta FP_TOAE
+@t:
+	lda FPCOND
+	+A16
+	and #$20
+	beq +
+	brl @over
++	; the digits before the point (or the mantissa's one digit), then the rest
+	ldx #0				; integer digits
+	ldy #D_SCRATCH
+	+A8
+@i:
+	lda FPASCII,x
+	beq @ie
+	cmp #'.'
+	beq @ie
+	cmp #'E'
+	beq @ie
+	sta [a6],y
+	inx
+	iny
+	bra @i
+@ie:
+	+A16
+	stx d3
+	txa				; A4 = the rest: .digits and/or E+nn
+	clc
+	adc #FPASCII & $ffff
+	sta a4
+	lda #FPASCII >> 16
+	sta a4+2
+	; "0" with no # before the point prints nothing there
+	cpx #1
+	bne @bl
+	+LDDB D_SCRATCH
+	cmp #'0'
+	bne @bl
+	+LDD D_UDIG
+	bne @bl
+	stz d3
+@bl:
+	; build the left part at D_NUMBUF: sign, $, digits with commas
+	+LEAD D_NUMBUF, a1
+	+LDDB D_UPLUS
+	beq @ns
+	lda #'+'
+	ldx d7
+	beq @ps
+	lda #'-'
+@ps:
+	jsr us_out
+	bra @dol
+@ns:
+	+LDDB D_UTRAIL
+	bne @dol
+	lda d7
+	beq @dol
+	lda #'-'
+	jsr us_out
+@dol:
+	+LDDB D_UDOLLAR
+	beq @dg
+	lda #'$'
+	jsr us_out
+@dg:
+	+LDDB D_UCOMMA
+	sta t1
+	lda d3
+	sta d4				; digits left
+	ldy #D_SCRATCH
+	bra @de
+@dl:
+	lda [a6],y
+	iny
+	jsr us_out
+	dec d4
+	beq @de
+	lda t1
+	beq @de
+	lda d4				; a comma when the digits left are a multiple of 3
+	sec
+-	sbc #3
+	beq +
+	bcs -
+	bra @de
++	lda #','
+	jsr us_out
+@de:
+	lda d4
+	bne @dl
+	; pad to the width
+	lda a1
+	sec
+	sbc a6
+	sec
+	sbc #D_NUMBUF
+	sta t0				; length
+	lda #0
+	jsr us_out
+	+LDD D_UBEF
+	sec
+	sbc t0
+	bcs @pad
+	lda #'%'			; too wide: % and all of it
+	sta d0
+	jsr putc
+	lda #0
+@pad:
+	sta d2
+	ldx #' '
+	+LDDB D_USTAR
+	beq +
+	ldx #'*'
++	stx d0
+@pl:
+	lda d2
+	beq @pp
+	jsr putc
+	dec d2
+	bra @pl
+@pp:
+	+LEAD D_NUMBUF, a0
+	jsr puts
+	; the point, the decimals and the exponent
+	+MOV32 a4, a0
+	jsr puts
+	; a trailing sign
+	+LDDB D_UTRAIL
+	beq @r
+	tax
+	lda #'-'
+	ldy d7
+	bne @tc
+	lda #' '
+	cpx #2
+	bne @tc
+	lda #'+'
+@tc:
+	sta d0
+	jmp putc
+@r:
+	rts
+@over:
+	lda #'%'			; doesn't fit at all
+	sta d0
+	jsr putc
+	jsr numtext
+	jmp puts
+
+; ---------------------------------------------------------------- RENUM
+
+; RENUM [new [, from [, step]]]: renumber the lines from line "from" on (default: all),
+; starting at new (default 10), step apart (default 10), and change the line numbers in
+; GOTO, GOSUB, THEN, ELSE, ON ... GOTO/GOSUB, RESTORE, RUN and RESUME to match
+st_renum:
+	lda #0				; D_RNEW, D_RFROM, D_RSTEP
+	ldy #D_RNEW
+-	sta [a6],y
+	iny
+	iny
+	cpy #D_RNEW+12
+	bne -
+	lda #10
+	ldy #D_RNEW
+	sta [a6],y
+	ldy #D_RSTEP
+	sta [a6],y
+	lda #D_RNEW
+	sta d2
+	jsr us_optnum
+	bne @go
+	+INC32 a5
+	lda #D_RFROM
+	sta d2
+	jsr us_optnum
+	bne @go
+	+INC32 a5
+	jsr linenum
+	+TST32 d0
+	bne +
+	+ERROR E_FC
++	lda #D_RSTEP
+	sta d2
+	jsr us_stnum
+@go:
+	; the line before "from" has to stay below the new numbers, and the last new number
+	; has to fit
+	+CLR32 d4			; lines being renumbered
+	lda #$ffff			; the line before "from" (none)
+	sta d5
+	sta d5+2
+	jsr us_first
+@c:
+	beq @ce
+	jsr us_cmpfrom
+	bcs @in
+	ldy #LNUM
+	lda [a0],y
+	sta d5
+	ldy #LNUM+2
+	lda [a0],y
+	sta d5+2
+	bra @cn
+@in:
+	+INC32 d4
+@cn:
+	jsr us_next
+	bra @c
+@ce:
+	+TST32 d4
+	bne +
+	brl @done
++	lda d5
+	and d5+2
+	cmp #$ffff
+	beq @lo
+	+LDD32 D_RNEW, t0
+	+CMP32 t0, d5
+	bcs @fc
+@lo:
+	+MOV32 d4, d0
+	+DEC32 d0
+	+LDD32 D_RSTEP, d1
+	jsr umul32
+	+TST32 d0
+	bne @fc
+	+LDD32 D_RNEW, t0
+	+ADD32 t0, d1
+	bcs @fc
+	lda d1
+	and d1+2
+	cmp #$ffff			; DIRECT
+	beq @fc
+	; pass 1: the references (the line numbers aren't changed yet)
+	jsr us_first
+@p1:
+	beq @p2
+	+PUSH32 a0
+	jsr rnline
+	+POP32 a0
+	jsr us_next
+	bra @p1
+@fc:
+	+ERROR E_FC
+@p2:
+	; pass 2: the line numbers
+	+LDD32 D_RNEW, d1
+	jsr us_first
+@q:
+	beq @done
+	jsr us_cmpfrom
+	bcc @qn
+	ldy #LNUM
+	lda d1
+	sta [a0],y
+	iny
+	iny
+	lda d1+2
+	sta [a0],y
+	+LDD32 D_RSTEP, t0
+	+ADD32 t0, d1
+@qn:
+	jsr us_next
+	bra @q
+@done:
+	jsr clear_all
+	+CLRD32 D_CONTPTR
+	jmp ready
+
+; an optional line number at A5 to the long at D2(A6), then Z set if a comma follows
+us_optnum:
+	jsr us_peek
+	jsr isdigit
+	bcs +
+	jsr linenum
+	jsr us_stnum
+	jsr peek
++	lda d0
+	and #$00ff
+	cmp #','
+	rts
+
+; the long at D2(A6) = D0
+us_stnum:
+	ldy d2
+	lda d0
+	sta [a6],y
+	iny
+	iny
+	lda d0+2
+	sta [a6],y
+	rts
+
+; A0 = the first program line, then as us_next
+us_first:
+	+LEAD D_SIZE, a0
+	bra +
+; A0 = the next line; A = its length word, Z set at the end of the program
+us_next:
+	clc
+	lda [a0]
+	adc a0
+	sta a0
+	bcc +
+	inc a0+2
++	lda [a0]
+	rts
+
+; compare line A0's number with D_RFROM: carry set if LNUM(A0) >= D_RFROM. keeps X
+us_cmpfrom:
+	ldy #LNUM+2
+	lda [a0],y
+	ldy #D_RFROM+2
+	cmp [a6],y
+	bne +
+	ldy #LNUM
+	lda [a0],y
+	ldy #D_RFROM
+	cmp [a6],y
++	rts
+
+; the new number for old line D0 -> D1, carry set if there's no such line
+rnmap:
+	+PUSH32 d2
+	+PUSH32 a0
+	+CLR32 d2			; index among the renumbered lines
+	jsr us_first
+@l:
+	beq @no
+	ldy #LNUM
+	lda [a0],y
+	cmp d0
+	bne @n
+	ldy #LNUM+2
+	lda [a0],y
+	cmp d0+2
+	bne @n
+	+MOV32 d0, d1			; found; it keeps its number if it's before "from"
+	jsr us_cmpfrom
+	bcc @yes
+	+MOV32 d2, d0
+	+LDD32 D_RSTEP, d1
+	jsr mul32lo
+	+LDD32 D_RNEW, d1
+	+ADD32 d0, d1
+@yes:
+	clc
+	bra +
+@n:
+	jsr us_cmpfrom
+	bcc @nx
+	+INC32 d2
+@nx:
+	jsr us_next
+	bra @l
+@no:
+	sec
++	+POP32 a0			; (POP32 keeps the carry)
+	+POP32 d2
+	rts
+
+; (A2)+ -> (A3)+ and A, Z set if it's 0
+us_mv:
+	lda [a2]
+	and #$00ff
+	+INC32 a2
+; A (low byte) -> (A3)+. keeps A and gives Z for it
+us_st3:
+	tax
+	+A8
+	sta [a3]
+	+A16
+	+INC32 a3
+	txa
+	rts
+
+; rewrite the references in line A0 (into D_CRUNCH, then back into the line)
+rnline:
+	+MOV32 a0, a4			; the line
+	clc				; from
+	lda a0
+	adc #LH
+	sta a2
+	lda a0+2
+	adc #0
+	sta a2+2
+	+LEAD D_CRUNCH, a3		; to
+@l:
+	jsr us_mv
+	bne +
+	brl @end
++	cmp #34
+	beq @str
+	cmp #TK_REM
+	beq @raw
+	cmp #TK_APOS
+	beq @raw
+	cmp #TK_DATA
+	beq @data
+	cmp #TK_GOTO
+	beq @list
+	cmp #TK_GOSUB
+	beq @list
+	cmp #TK_THEN
+	beq @one
+	cmp #TK_ELSE
+	beq @one
+	cmp #TK_RESTORE
+	beq @one
+	cmp #TK_RUN
+	beq @one
+	cmp #TK_RESUME
+	bne @l
+@one:
+	jsr @num
+	bra @l
+@list:
+	jsr @num
+	bcs @l
+@ll:
+	lda [a2]			; , another number (ON ... GOTO)
+	and #$00ff
+	cmp #' '
+	bne @lc
+	jsr us_mv
+	bra @ll
+@lc:
+	cmp #','
+	bne @l
+	jsr us_mv
+	jsr @num
+	bcc @ll
+	bra @l
+@str:
+	jsr us_mv
+	bne +
+	brl @end
++	cmp #34
+	bne @str
+	bra @l
+@raw:
+	jsr us_mv
+	bne @raw
+	brl @end
+@tol:
+	brl @l
+@data:
+	stz d1
+@dl:
+	lda [a2]
+	and #$00ff
+	beq @tol
+	cmp #34
+	bne @dq
+	tax
+	lda d1
+	eor #1
+	sta d1
+	txa
+@dq:
+	ldx d1
+	bne @dc
+	cmp #':'
+	beq @tol
+@dc:
+	jsr us_mv
+	bra @dl
+; spaces, then a line number to change. carry set if there was no number
+@num:
+	lda [a2]
+	and #$00ff
+	cmp #' '
+	bne @nd
+	jsr us_mv
+	bra @num
+@nd:
+	sta d0
+	jsr isdigit
+	bcc +
+	rts				; carry set: no number
++	; read it (an overflowing number is left alone)
+	+MOV32 a2, a1
+	+CLR32 d0
+@nr:
+	lda [a2]
+	and #$00ff
+	sec
+	sbc #'0'
+	bcc @ne
+	cmp #10
+	bcs @ne
+	sta d1
+	+INC32 a2
+	+CMPI32 429496730, d0
+	bcs @nbig
+	+MOV32 d0, t0			; D0 = D0 * 10 + the digit
+	+LSL32 d0
+	+LSL32 d0
+	+ADD32 t0, d0
+	+LSL32 d0
+	clc
+	lda d0
+	adc d1
+	sta d0
+	lda d0+2
+	adc #0
+	sta d0+2
+	bcc @nr
+@nbig:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	bra @nr
+@ne:
+	+MOV32 d0, d5
+	jsr rnmap
+	bcs @nf
+	; write the new number
+	+CLR32 d0
+	+PUSH32 a2
+	+PUSH32 a3
+	+PUSH32 a4
+	jsr itoa
+	+POP32 a4
+	+POP32 a3
+	+POP32 a2
+@nw:
+	+GETC a0
+	beq @nok
+	jsr us_st3
+	+INC32 a0
+	bra @nw
+@nok:
+	clc
+	rts
+@nf:
+	; no such line: leave it, and say so
+	+PUSH32 a1
+	+PUSH32 a2
+	+PUSH32 a3
+	+PUSH32 a4
+	jsr pstr
+	!tx "Undefined line ",0
+	+CLR32 d0
+	+MOV32 d5, d1
+	jsr pint
+	jsr pstr
+	!tx " in ",0
+	lda 1,s				; A4 again (pint can change it)
+	sta a4
+	lda 3,s
+	sta a4+2
+	+CLR32 d0
+	ldy #LNUM
+	lda [a4],y
+	sta d1
+	ldy #LNUM+2
+	lda [a4],y
+	sta d1+2
+	jsr pint
+	jsr crlf
+	+POP32 a4
+	+POP32 a3
+	+POP32 a2
+	+POP32 a1
+@nc:
+	+CMP32 a2, a1
+	bcs @nok2
+	+GETC a1
+	jsr us_st3
+	+INC32 a1
+	bra @nc
+@nok2:
+	clc
+	rts
+@end:
+	; put it back in the line, which may be longer or shorter now
+	lda a3
+	sec
+	sbc a6
+	sec
+	sbc #D_CRUNCH
+	sta d6				; the text with its zero
+	stz d6+2
+	cmp #MAXLINE+1
+	bcc +
+	+ERROR E_LL
++	clc
+	adc #LH+1
+	and #$fffe
+	sta d5				; the new size
+	stz d5+2
+	lda [a4]
+	sta d4				; the old size
+	stz d4+2
+	lda d5
+	sec
+	sbc d4
+	sta d1				; how much longer
+	lda #0
+	sbc #0
+	sta d1+2
+	lda d1
+	bne +
+	brl @copy
++	+PUSH32 d1
+	+PUSH32 d5
+	+PUSH32 d6
+	+PUSH32 a4
+	lda d1+2
+	bpl +
+	brl @shrink
++	+LDD32 D_PRGEND, a1
+	+ADD32 d1, a1
+	+ADDI32 2+1024, a1
+	+LDD32 D_MEMTOP, t0
+	+CMP32 t0, a1
+	bcc +
+	+ERROR E_OM
++	+MOV32 a4, a0			; the rest of the program moves up
+	+ADD32 d4, a0
+	+LDD32 D_PRGEND, a1
+	+ADDI32 2, a1
+	+MOV32 d1, d5
+	+MOV32 a1, d1
+	+SUB32 a0, d1
+	jsr moveup
+	bra @moved
+@shrink:
+	+MOV32 a4, a1			; the rest of the program moves down
+	+ADD32 d4, a1
+	+MOV32 a4, a2
+	+ADD32 d5, a2
+	+LDD32 D_PRGEND, d1
+	+ADDI32 2, d1
+	+SUB32 a1, d1
+	jsr movedown
+@moved:
+	+POP32 a4
+	+POP32 d6
+	+POP32 d5
+	+POP32 d1
+	+LDD32 D_PRGEND, t0
+	+ADD32 d1, t0
+	+STD32 t0, D_PRGEND
+@copy:
+	lda d5
+	sta [a4]
+	+LEAD D_CRUNCH-LH, t0		; D_CRUNCH to LH(A4), D6 bytes
+	lda d6
+	clc
+	adc #LH
+	sta t1
+	ldy #LH
+	+A8
+-	lda [t0],y
+	sta [a4],y
+	iny
+	cpy t1
+	bne -
+	lda d6				; LH + an odd length: there's a padding byte
+	lsr
+	bcc +
+	lda #0
+	sta [a4],y
++	+A16
+	rts

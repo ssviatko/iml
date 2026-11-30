@@ -1,0 +1,39 @@
+; IML BASIC for the 65816 (see docs/basic816.md): the same BASIC as the 68000 one (basic.s),
+; routine for routine. Part 2: the code, all of bank $1D. Part 1 (b816data.a) is in bank $1C
+; above the monitor.
+;
+; Assemble with: acme b816.a (after b816data.a: b816data.sym gives its labels)
+
+	!to "b816code.bin", plain
+	!cpu 65816
+
+	!source "b816equ.a"
+	!source "b816mac.a"
+	!source "b816data.sym"
+
+	* = $0000
+	!al
+	!rl
+	jmp cold			; $1D0000
+	nop
+	jmp warm			; $1D0004
+	nop
+
+	!source "b816rt.a"
+	!source "b816core.a"		; entry, command loop, program lines, console, text scanning
+	!source "b816tok.a"		; tokenizer, LIST, DELETE, running, errors
+	!source "b816flow.a"		; simple statements, RUN/GOTO/GOSUB/ON, IF, WHILE, SWITCH, FOR
+	!source "b816io.a"		; LET, PRINT, INPUT, READ/DATA, DIM, LOMEM/HIMEM
+	!source "b816expr.a"		; variables, expressions, operators
+	!source "b816gfx.a"		; graphics, gradients
+	!source "b816fn.a"		; DEF FN/PROC, SWAP, MID$ =, ON ERROR, RESUME, ERROR
+	!source "b816using.a"		; PRINT USING, RENUM
+	!source "b816pack.a"		; MLIST, INGEST, PACK, UNPACK
+	!source "b816num.a"		; numbers, strings, evaluation helpers
+	!source "b816func.a"		; numeric functions, time, CALL, string functions
+	!source "b816hlp.a"		; HELP
+
+codeend
+!if codeend > $10000 {
+	!error "the code doesn't fit in bank $1D"
+}

@@ -1,0 +1,1258 @@
+; IML BASIC 65816: module flow (see docs/basic816.md)
+	!al
+	!rl
+
+; simple statements, RUN/GOTO/GOSUB/ON, IF/ELSE/ENDIF, WHILE/REPEAT, SWITCH, FOR/NEXT
+; (basic.s: the sections of the same names)
+
+; ---------------------------------------------------------------- helpers (fl_)
+
+; A = the byte at A5 after spaces (high byte 0), Z set at the end of the line (peek; D0 too)
+fl_peek:
+	jsr peek
+	lda d0
+	and #$00ff
+	rts
+
+; A = the byte at A0, A0 + 1, Z set if it's 0
+fl_getb:
+	lda [a0]
+	+INC32 a0
+	and #$00ff
+	rts
+
+; A0 to the next token outside strings: A = it, carry clear. carry set at the end of the
+; line, or at REM or '
+fl_tok:
+	jsr fl_getb
+	beq @no
+	cmp #34
+	bne @t
+@q:
+	jsr fl_getb
+	beq @no
+	cmp #34
+	bne @q
+	bra fl_tok
+@t:
+	cmp #TK_REM
+	beq @no
+	cmp #TK_APOS
+	beq @no
+	clc
+	rts
+@no:
+	sec
+	rts
+
+; t0 = the long at [A0],Y
+fl_ld0:
+	lda [a0],y
+	sta t0
+	iny
+	iny
+	lda [a0],y
+	sta t0+2
+	rts
+
+; the long at [A0],Y = t0
+fl_st0:
+	lda t0
+	sta [a0],y
+	iny
+	iny
+	lda t0+2
+	sta [a0],y
+	rts
+
+; the long at [A2],Y to the pseudo register at X (a direct page address). Y + 4
+fl_ldl:
+	lda [a2],y
+	sta 0,x
+	iny
+	iny
+	lda [a2],y
+	sta 2,x
+	iny
+	iny
+	rts
+
+; copy 16 bytes (fl_cpv) or A words (fl_cpn) in the block: from D_x (X) to D_y (Y)
+fl_cpv:
+	lda #8
+fl_cpn:
+	sta t0
+@l:
+	phy
+	txy
+	lda [a6],y
+	ply
+	sta [a6],y
+	inx
+	inx
+	iny
+	iny
+	dec t0
+	bne @l
+	rts
+
+; A = the type of the innermost multi-line FN/PROC call (FN_TYPE), 0 if none. -> A0 frame
+fl_calltype:
+	+LDD32 D_CALLFR, a0
+	ora a0
+	beq @r
+	ldy #FN_TYPE
+	lda [a0],y
+@r:
+	rts
+
+; A0 = D_CSP, A1 = the top of the control stack
+fl_csp:
+	+LDD32 D_CSP, a0
+	+LEAD D_CSTTOP, a1
+	rts
+
+; A = the type of the frame on top of the control stack (A0), 0 (Z set) if it's empty
+fl_toptype:
+	jsr fl_csp
+; A = the type of the frame at A0, 0 (Z set) if A0 is at the top (A1)
+fl_type:
+	+CMP32 a1, a0
+	bcs @e
+	lda [a0]			; FR_TYPE
+	rts
+@e:
+	lda #0
+	rts
+
+; A0 to the next frame
+fl_skip:
+	+ADDI32 FRAME, a0
+	rts
+
+; drop the frame at A0 and everything above it: D_CSP = A0 + FRAME
+fl_pop:
+	jsr fl_skip
+	+STD32 a0, D_CSP
+	rts
+
+; the frame at A0 -> D_CURLIN, A5, D_SLIF
+fl_resume:
+	ldy #FR_LINE
+	jsr fl_ld0
+	+STD32 t0, D_CURLIN
+	ldy #FR_TEXT
+	lda [a0],y
+	sta a5
+	iny
+	iny
+	lda [a0],y
+	sta a5+2
+	ldy #FR_SLIF
+	lda [a0],y
+	+STDB D_SLIF
+	rts
+
+; push a frame of type A that comes back to A5 in this line -> A0
+fl_pushf:
+	pha
+	jsr pushframe
+	pla
+	sta [a0]			; FR_TYPE
+	+LDD32 D_CURLIN, t0
+	ldy #FR_LINE
+	jsr fl_st0
+	+MOV32 a5, t0
+	ldy #FR_TEXT
+	jsr fl_st0
+	+LDDB D_SLIF
+	ldy #FR_SLIF
+	+A8
+	sta [a0],y
+	+A16
+	rts
+
+; Z set if FR_VAR of the frame at A0 is D7
+fl_isvar:
+	ldy #FR_VAR
+	lda [a0],y
+	cmp d7
+	bne @r
+	iny
+	iny
+	lda [a0],y
+	cmp d7+2
+@r:
+	rts
+
+; start scanning statements: A0 = A5, A1 = D_CURLIN, D5 = 0 (nesting), past this statement
+fl_scan0:
+	+MOV32 a5, a0
+	+LDD32 D_CURLIN, a1
+	stz d5
+	stz d5+2
+	jmp skipstmt
+
+; the next statement (nextstmt), then its first byte (peeka0): A = it, carry clear.
+; carry set at the end of the program
+fl_nextpk:
+	jsr nextstmt
+	bmi @e
+	jsr peeka0
+	lda d0
+	and #$00ff
+	clc
+	rts
+@e:
+	sec
+	rts
+
+; carry on at A0 + 1 in line A1 (past the keyword found): after_stmt
+fl_past:
+	+INC32 a0
+	jsr fl_go
+	jmp after_stmt
+
+; A5 = A0, D_CURLIN = A1, not in a one line IF
+fl_go:
+	+MOV32 a0, a5
+	+STD32 a1, D_CURLIN
+	+CLRDB D_SLIF
+	rts
+
+; RUN: clear everything, no CONT
+fl_clr:
+	jsr clear_all
+	+CLRD32 D_CONTPTR
+	rts
+
+; ---------------------------------------------------------------- simple statements
+
+st_end:
+	jsr fl_peek
+	cmp #TK_PROC
+	beq @proc
+	cmp #TK_FN
+	beq @fn
+	+CLRD32 D_CONTPTR
+	jmp ready
+@proc:
+	+INC32 a5
+	jsr fl_calltype
+	cmp #2
+	beq endcall
+	+ERROR E_EP
+@fn:
+	+ERROR E_EF			; an FN has to end with RETURN value
+
+; the end of a multi-line FN/PROC: drop its control stack, back to ucall
+endcall:
+	jsr fl_csp
+@l:
+	jsr fl_type
+	beq @r
+	cmp #F_CALL
+	php
+	jsr fl_skip
+	plp
+	bne @l
+	+STD32 a0, D_CSP
+@r:
+	ldy #D_STMTSP
+	lda [a6],y
+	tcs
+	rts
+
+st_stop:
+	jmp do_break
+
+st_new:
+	jsr do_new
+	jmp ready
+
+st_clear:
+	jmp clear_all
+
+st_cont:
+	+LDD32 D_CONTPTR, t0
+	ora t0
+	beq @cn
+	+MOV32 t0, a5
+	+CLRD32 D_CONTPTR
+	+LDD32 D_CONTLIN, t0
+	+STD32 t0, D_CURLIN
+	+CLRDB D_SLIF
+	jmp newstmt
+@cn:
+	+ERROR E_CN
+
+st_rem:
+	+MOV32 a5, a0
+	jsr skipeol
+	bra fl_seta5
+
+st_data:
+	+MOV32 a5, a0
+	jsr skipstmt
+fl_seta5:
+	+MOV32 a0, a5
+	rts
+
+st_monitor:
+	jml $1c0003
+
+st_tron:
+	lda #$ff
+	+STDB D_TRACE
+	rts
+st_troff:
+	+CLRDB D_TRACE
+	rts
+
+st_randomize:
+	jsr fl_peek			; the random numbers come from the machine: nothing to seed
+	beq @r
+	cmp #':'
+	beq @r
+	jmp eval
+@r:
+	rts
+
+st_cls:
+	+A8
+	lda #' '
+	sta IO_CON_CHAROUT
+	lda d0
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	+A16
+	rts
+
+; D0 = 1, D1 = 2: gargs
+fl_g12:
+	lda #1
+	sta d0
+	stz d0+2
+	inc
+	sta d1
+	stz d1+2
+	jmp gargs
+
+; D1 must be below 16
+fl_lt16:
+	lda d1+2
+	bne fl_fc
+	lda d1
+	cmp #16
+	bcs fl_fc
+	rts
+
+fl_fc:
+	+ERROR E_FC
+
+; LOCATE(column, row) or LOCATE(row): move the text cursor (0 based)
+st_locate:
+	jsr fl_g12
+	+LDD32 D_GARG, d3		; column
+	+LDD32 D_GARG+4, d2		; row
+	+LDD D_GCNT
+	cmp #1
+	bne @chk
+	+MOV32 d3, d2			; just a row: column 0
+	+CLR32 d3
+@chk:
+	ldx #80
+	ldy #34
+	+A8
+	lda IO_VIDMODE
+	cmp #9
+	+A16
+	beq @s
+	ldx #40
+	ldy #17
+@s:
+	stx t0
+	sty t1
+	lda d3+2
+	ora d2+2
+	bne fl_fc
+	lda d3
+	cmp t0
+	bcs fl_fc
+	lda d2
+	cmp t1
+	bcs fl_fc
+	+A8
+	lda d3
+	sta IO_CON_CURSORH
+	lda d2
+	sta IO_CON_CURSORV
+	+A16
+	rts
+
+; COLOR(foreground [, background]): text colors, 0-15
+st_color:
+	jsr fl_g12
+	+LDD32 D_GARG, d1
+	jsr fl_lt16
+	+A8
+	lda IO_CON_COLOR
+	+A16
+	and #$f0
+	ora d1
+	sta d2
+	+LDD D_GCNT
+	cmp #2
+	bne @set
+	+LDD32 D_GARG+4, d1
+	jsr fl_lt16
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	sta t0
+	lda d2
+	and #$0f
+	ora t0
+	sta d2
+@set:
+	+A8
+	lda d2
+	sta IO_CON_COLOR
+	+A16
+	rts
+
+; POKE address, byte
+st_poke:
+	jsr evaladdr
+	+PUSH32 d1
+	+EXPECT ','
+	jsr evalbyte
+	+POP32 a0
+	+A8
+	lda d1
+	sta [a0]
+	+A16
+	rts
+
+; CALL address [, D0 [, D1 ...]]
+st_call:
+	jsr docall
+	rts
+
+; ---------------------------------------------------------------- RUN, GOTO, GOSUB, ON
+
+st_run:
+	jsr fl_peek
+	jsr isjump
+	bcs @top
+	jsr jumpline
+	+PUSH32 d0
+	jsr fl_clr
+	+POP32 d0
+	jmp goline
+@top:
+	jsr fl_clr
+	+LEAD D_SIZE, a0
+	lda [a0]
+	beq @r
+	jsr enterline
+	jmp newstmt
+@r:
+	jmp ready
+
+st_goto:
+	jsr jumpline
+	jmp goline
+
+st_gosub:
+	jsr jumpline
+	+PUSH32 d0
+	jsr gosubframe
+	+POP32 d0
+	jmp goline
+
+; push a GOSUB frame returning to A5
+gosubframe:
+	lda #F_GOSUB
+	jmp fl_pushf
+
+; make room for a frame on the control stack -> A0
+pushframe:
+	+LDD32 D_CSP, a0
+	+SUBI32 FRAME, a0
+	+LEAD D_CSTBOT, a1
+	+CMP32 a1, a0
+	bcc @om
+	+STD32 a0, D_CSP
+	rts
+@om:
+	+ERROR E_OM
+
+st_return:
+	jsr fl_peek			; RETURN value: the end of an FN
+	beq @g
+	cmp #':'
+	beq @g
+	cmp #TK_ELSE
+	beq @g
+	jsr fl_calltype
+	cmp #1
+	bne @rg
+	jsr eval
+	jmp endcall
+@g:
+	jsr fl_csp
+@l:
+	jsr fl_type
+	beq @rg
+	cmp #F_GOSUB
+	beq @f
+	cmp #F_CALL
+	beq @rg
+	jsr fl_skip
+	bra @l
+@f:
+	jsr fl_resume
+	jsr fl_pop
+	jmp after_stmt
+@rg:
+	+ERROR E_RG
+
+; ON expr GOTO/GOSUB line, line, ...
+st_on:
+	jsr fl_peek
+	cmp #TK_ERROR
+	bne @ne
+	jmp st_onerror
+@ne:
+	jsr evalint
+	+MOV32 d1, d7			; the choice (only the low long matters if the high is 0)
+	+TST32 d0
+	beq @k
+	+CLR32 d7			; way out of range: nothing chosen
+@k:
+	jsr fl_peek
+	sta d6
+	cmp #TK_GOTO
+	beq @ok
+	cmp #TK_GOSUB
+	beq @ok
+	+ERROR E_SN
+@ok:
+	+INC32 a5
+	+CLR32 d5			; the line chosen, if any
+	stz d4				; found one
+@l:
+	jsr jumpline
+	+DEC32 d7
+	+TST32 d7
+	bne @n
+	+MOV32 d0, d5
+	inc d4
+@n:
+	jsr fl_peek
+	cmp #','
+	bne @e
+	+INC32 a5
+	bra @l
+@e:
+	lda d4
+	beq @r
+	lda d6
+	cmp #TK_GOSUB
+	bne @g
+	+PUSH32 d5
+	jsr gosubframe
+	+POP32 d5
+@g:
+	+MOV32 d5, d0
+	jmp goline
+@r:
+	rts
+
+; ---------------------------------------------------------------- IF, ELSE, ENDIF
+
+; IF cond THEN stmts [ELSE stmts]      on one line
+; IF cond THEN line [ELSE line]
+; IF cond GOTO line [ELSE ...]
+; IF cond THEN                         with nothing after THEN: a block, up to ENDIF,
+;   ... [ELSE ...] ENDIF               with an optional ELSE on a line of its own
+st_if:
+	jsr evaltruth
+	lda d0
+	ora d0+2
+	sta d7				; not 0 if true
+	jsr fl_peek
+	cmp #TK_GOTO
+	beq @goto
+	cmp #TK_THEN
+	beq @then
+	+ERROR E_SN
+@then:
+	+INC32 a5
+	jsr fl_peek
+	beq @block
+	cmp #TK_REM
+	beq @block
+	cmp #TK_APOS
+	beq @block
+	lda d7
+	beq @false
+	jsr isjump
+	bcc @jl
+	lda #$ff			; THEN statements
+	+STDB D_SLIF
+	jmp newstmt
+@goto:
+	+INC32 a5
+	lda d7
+	beq @false
+@jl:
+	jsr jumpline
+	jmp goline
+@block:
+	lda d7
+	beq @bfalse
+	+MOV32 a5, a0			; true: on to the next line
+	jsr skipeol
+	jmp fl_seta5
+@bfalse:
+	stz d6				; find ELSE or ENDIF
+	stz d6+2
+	jmp skipblock
+@false:
+	; find this IF's ELSE on the same line (IFs nested on the line have their own ELSEs)
+	+MOV32 a5, a0
+	stz d1
+@fl:
+	jsr fl_tok
+	bcs @none
+	cmp #TK_IF
+	bne @fe
+	inc d1
+	bra @fl
+@fe:
+	cmp #TK_ELSE
+	bne @fl
+	dec d1
+	bpl @fl
+	+MOV32 a0, a5			; after the ELSE
+	jsr fl_peek
+	jsr isjump
+	bcc @jl
+	jmp newstmt
+@none:
+	jmp nextline
+
+; ELSE reached by running: the end of a THEN part
+st_else:
+	+LDDB D_SLIF
+	beq @block
+	+CLRDB D_SLIF
+	jmp nextline
+@block:
+	lda #1				; find ENDIF
+	sta d6
+	stz d6+2
+	; fall into skipblock
+
+; skip the rest of an IF block from A5: D6 = 0 to stop after ELSE or ENDIF, 1 for ENDIF only
+skipblock:
+	jsr fl_scan0
+@l:
+	jsr fl_nextpk
+	bcs @if
+	cmp #TK_IF
+	beq @nif
+	cmp #TK_ENDIF
+	beq @end
+	cmp #TK_ELSE
+	beq @else
+	cmp #TK_ELSEIF
+	beq @elseif
+@sk:
+	jsr skipstmt
+	bra @l
+@elseif:
+	lda d5
+	ora d6
+	bne @sk1
+	; test it: true runs this part, false keeps looking
+	jsr fl_past1
+	jsr evaltruth
+	lda d0
+	ora d0+2
+	sta d7
+	jsr fl_peek
+	cmp #TK_THEN
+	bne @et
+	+INC32 a5
+@et:
+	+CLRDB D_SLIF
+	lda d7
+	beq @ef
+	jmp newstmt
+@ef:
+	stz d6
+	jsr fl_scan0			; (A0 = A5, A1 = the line, D5 = 0, skipstmt)
+	bra @l
+@nif:
+	jsr isblockif
+	bne @nb
+	inc d5
+@nb:
+	jsr skipeol
+	bra @l
+@end:
+	dec d5
+	bpl @sk1
+	bra @fd				; found: carry on after ENDIF
+@sk1:
+	+INC32 a0
+	bra @sk
+@else:
+	lda d5
+	ora d6
+	bne @sk1
+@fd:
+	jsr fl_past1
+	jmp newstmt
+@if:
+	+ERROR E_IF
+
+; A5 = A0 + 1, D_CURLIN = A1, not in a one line IF
+fl_past1:
+	+INC32 a0
+	jmp fl_go
+
+; is the IF at A0 the start of a block (nothing after its THEN)? Z set if so. keeps A0
+isblockif:
+	+MOV32 a0, a2
+@l:
+	jsr fl_tok
+	bcs @no
+	cmp #TK_THEN
+	bne @l
+@s:
+	jsr fl_getb
+	beq @yes
+	cmp #' '
+	beq @s
+	cmp #TK_REM
+	beq @yes
+	cmp #TK_APOS
+	beq @yes
+@no:
+	ldx #1
+	bra @r
+@yes:
+	ldx #0
+@r:
+	+MOV32 a2, a0
+	stz d0+2
+	stx d0
+	txa
+	rts
+
+st_endif:
+st_endsw:
+	rts
+
+; ---------------------------------------------------------------- WHILE, REPEAT
+
+st_while:
+	jsr evaltruth
+	lda d0
+	ora d0+2
+	beq @skip
+	; true: push a frame that comes back to this WHILE, unless it's already there
+	jsr fl_topwh
+	beq @r
+	lda #F_WHILE
+	jsr fl_pushf
+	+LDD32 D_STMT, t0
+	ldy #FR_TEXT
+	jmp fl_st0
+@r:
+	rts
+@skip:
+	; false: drop this WHILE's frame if it's on top, then go past the matching WEND
+	jsr fl_topwh
+	bne @s
+	jsr fl_pop
+@s:
+	jsr fl_scan0
+@l:
+	jsr fl_nextpk
+	bcs @wh
+	cmp #TK_WHILE
+	bne @w
+	inc d5
+	bra @n
+@w:
+	cmp #TK_WEND
+	bne @n
+	dec d5
+	bpl @n
+	jmp fl_past
+@n:
+	jsr skipstmt
+	bra @l
+@wh:
+	+ERROR E_WH
+
+; Z set if the frame on top of the control stack (A0) is this WHILE's (FR_TEXT = D_STMT)
+fl_topwh:
+	jsr fl_toptype
+	cmp #F_WHILE
+	bne @r
+	+LDD32 D_STMT, t0
+	ldy #FR_TEXT
+	lda [a0],y
+	cmp t0
+	bne @r
+	iny
+	iny
+	lda [a0],y
+	cmp t0+2
+@r:
+	rts
+
+; WEND: back to the WHILE, which tests again
+st_wend:
+	jsr fl_toptype
+	cmp #F_WHILE
+	bne @ww
+	jsr fl_resume
+	jmp newstmt
+@ww:
+	+ERROR E_WW
+
+st_repeat:
+	lda #F_REPEAT
+	jmp fl_pushf
+
+st_until:
+	jsr fl_toptype
+	cmp #F_REPEAT
+	bne @ur
+	jsr evaltruth
+	+LDD32 D_CSP, a0
+	lda d0
+	ora d0+2
+	beq @again
+	jmp fl_pop
+@again:
+	jsr fl_resume
+	jmp newstmt
+@ur:
+	+ERROR E_UR
+
+; ---------------------------------------------------------------- SWITCH
+
+; SWITCH expr
+; CASE value [, value ...]     (statements for the case; the next CASE/DEFAULT ends them)
+; DEFAULT                      (statements when no CASE matches)
+; ENDSWITCH
+st_switch:
+	jsr eval
+	ldx #D_VA
+	ldy #D_SWVAL
+	jsr fl_cpv
+	+CLRD32 D_SWDEFP
+	jsr fl_scan0
+@l:
+	jsr fl_nextpk
+	bcc @c
+	+ERROR E_SW
+@c:
+	cmp #TK_SWITCH
+	beq @nest
+	cmp #TK_ENDSWITCH
+	beq @endsw
+	ldx d5
+	bne @n
+	cmp #TK_DEFAULT
+	beq @def
+	cmp #TK_CASE
+	beq @case
+@n:
+	jsr skipstmt
+	bra @l
+@nest:
+	inc d5
+	bra @n
+@endsw:
+	dec d5
+	bpl @n1
+	; no CASE matched
+	+LDD32 D_SWDEFP, t0
+	ora t0
+	beq @past
+	+MOV32 t0, a0
+	+LDD32 D_SWDEFL, a1
+	jsr fl_go
+	jmp newstmt
+@past:
+	jsr fl_past1
+	jmp newstmt
+@n1:
+	+INC32 a0
+	bra @n
+@def:
+	+TSTD32 D_SWDEFP
+	bne @n1
+	+MOV32 a0, t0
+	+INC32 t0
+	+STD32 t0, D_SWDEFP
+	+STD32 a1, D_SWDEFL
+	bra @n1
+@case:
+	+MOV32 a0, a5
+	+INC32 a5
+	+STD32 a1, D_CURLIN		; for errors in the values
+@cl:
+	jsr eval
+	ldx #D_SWVAL
+	ldy #D_VB
+	jsr fl_cpv
+	lda #OP_EQ
+	sta d0
+	stz d0+2
+	jsr binop
+	+TSTD32 D_VA+8
+	bne @match
+	jsr fl_peek
+	cmp #','
+	bne @cn
+	+INC32 a5
+	bra @cl
+@cn:
+	+MOV32 a5, a0
+	+LDD32 D_CURLIN, a1
+	stz d5
+	brl @n
+@match:
+	+MOV32 a5, a0
+	jsr skipstmt			; past the rest of the values
+	+MOV32 a0, a5
+	+CLRDB D_SLIF
+	jmp newstmt
+
+; CASE or DEFAULT reached by running: the end of a case. Go past ENDSWITCH
+st_case:
+	jsr fl_scan0
+@l:
+	jsr fl_nextpk
+	bcs @sw
+	cmp #TK_SWITCH
+	bne @e
+	inc d5
+	bra @n
+@e:
+	cmp #TK_ENDSWITCH
+	bne @n
+	dec d5
+	bpl @n
+	jmp fl_past
+@n:
+	jsr skipstmt
+	bra @l
+@sw:
+	+ERROR E_SW
+
+; ---------------------------------------------------------------- FOR, NEXT
+
+st_for:
+	jsr getname
+	+GETC a5
+	cmp #'('
+	beq @sn
+	lda d7
+	cmp #K_STR
+	bne @nt
+	+ERROR E_TM
+@nt:
+	jsr scalar			; -> A1
+	+STD32 a1, D_FORVAR
+	lda d7
+	+STD D_FORKIND
+	+EXPECT '='
+	jsr evalnum
+	+LDD32 D_FORVAR, a1
+	+LDD D_FORKIND
+	sta d7
+	jsr assign
+	jsr fl_peek
+	cmp #TK_TO
+	beq @to
+@sn:
+	+ERROR E_SN
+@to:
+	+INC32 a5
+	jsr evalnum
+	jsr forconv
+	ldx #D_VA
+	ldy #D_FORLIM
+	jsr fl_cpv
+	jsr fl_peek
+	cmp #TK_STEP
+	bne @one
+	+INC32 a5
+	jsr evalnum
+	bra @st
+@one:
+	lda #T_INT
+	+STD D_VA
+	+CLRD32 D_VA+4
+	+CLRD32 D_VA+8
+	lda #1
+	+STD D_VA+8
+@st:
+	jsr forconv
+	ldx #D_VA
+	ldy #D_FORSTEP
+	jsr fl_cpv
+	; a FOR for the same variable that's still on the stack goes, with everything above it
+	jsr fl_csp
+	+LDD32 D_FORVAR, d7
+@fl:
+	jsr fl_type
+	beq @push
+	cmp #F_CALL
+	beq @push
+	cmp #F_FOR
+	bne @fn
+	jsr fl_isvar
+	bne @fn
+	jsr fl_pop
+	bra @push
+@fn:
+	jsr fl_skip
+	bra @fl
+@push:
+	lda #F_FOR
+	jsr fl_pushf
+	+LDD D_FORKIND
+	ldy #FR_KIND
+	sta [a0],y
+	+LDD32 D_FORVAR, t0
+	ldy #FR_VAR
+	jsr fl_st0
+	sec				; limit and step (they're next to each other)
+	lda a0
+	sbc a6
+	clc
+	adc #FR_LIMIT
+	tay
+	ldx #D_FORLIM
+	lda #16
+	jmp fl_cpn
+
+; the FOR limit or step in VA to the type of the loop variable
+forconv:
+	+LEAD D_VA, a0
+	+LDD D_FORKIND
+	cmp #K_FLT
+	bne @i
+	jmp toflt
+@i:
+	jmp toint
+
+st_next:
+	+CLR32 d7			; variable address, 0 = any
+	jsr fl_peek
+	jsr isalpha
+	bcs @find
+	jsr getname
+	jsr findvar
+	+TST32 a0
+	beq @nf
+	jsr vardata
+	+MOV32 a1, d7
+@find:
+	jsr fl_csp
+@l:
+	jsr fl_type
+	beq @nf
+	cmp #F_FOR
+	bne @skip
+	+TST32 d7
+	beq @found
+	jsr fl_isvar
+	beq @found
+@skip:
+	lda [a0]
+	cmp #F_GOSUB
+	beq @nf
+	cmp #F_CALL
+	beq @nf
+	jsr fl_skip
+	bra @l
+@nf:
+	+ERROR E_NF
+@found:
+	+STD32 a0, D_CSP
+	+MOV32 a0, a2			; the frame
+	ldy #FR_VAR
+	ldx #a1
+	jsr fl_ldl
+	ldy #FR_KIND
+	lda [a2],y
+	cmp #K_FLT
+	bne @int
+	jmp @flt
+@int:
+	; integer: var += step, compare with the limit
+	cmp #K_INT
+	bne @long
+	lda [a1]
+	sta d1
+	ldy #2
+	lda [a1],y
+	sta d1+2
+	jsr fl_sx
+	bra @ia
+@long:
+	ldy #0
+	ldx #d0
+	jsr fl_lda1
+	ldx #d1
+	jsr fl_lda1
+@ia:
+	clc
+	ldy #FR_STEP+8
+	lda d1
+	adc [a2],y
+	sta d1
+	iny
+	iny
+	lda d1+2
+	adc [a2],y
+	sta d1+2
+	ldy #FR_STEP+4
+	lda d0
+	adc [a2],y
+	sta d0
+	iny
+	iny
+	lda d0+2
+	adc [a2],y
+	sta d0+2
+	ldy #FR_KIND
+	lda [a2],y
+	cmp #K_INT
+	bne @sl
+	lda d1
+	sta [a1]
+	ldy #2
+	lda d1+2
+	sta [a1],y
+	jsr fl_sx			; compare the 32 bit value, sign extended
+	bra @ic
+@sl:
+	ldy #0
+	ldx #d0
+	jsr fl_sta1
+	ldx #d1
+	jsr fl_sta1
+@ic:
+	ldy #FR_LIMIT+4
+	ldx #d2
+	jsr fl_ldl
+	ldx #d3
+	jsr fl_ldl
+	jsr cmp64			; D4 = 1 equal, 2 less, 4 greater (var vs limit)
+	ldy #FR_STEP+6			; the sign of the step
+	brl @test
+@flt:
+	+MOV32 a1, a0
+	+LDI32 FPACC, a3
+	jsr fcopy
+	+MOV32 a2, a0
+	+ADDI32 FR_STEP+4, a0
+	+LDI32 FPARG, a3
+	jsr fcopy
+	+A8
+	lda #X
+	sta FP_ADD
+	+A16
+	jsr fcheck
+	+LDI32 FPACC, a0
+	+MOV32 a1, a3
+	jsr fcopy
+	+MOV32 a2, a0
+	+ADDI32 FR_LIMIT+4, a0
+	+LDI32 FPARG, a3
+	jsr fcopy
+	+A8
+	lda #X
+	sta FP_CMP
+	lda FPCOND
+	+A16
+	and #$00ff
+	sta d4
+	stz d4+2
+	ldy #FR_STEP+12			; the sign of the step (the byte at +13)
+@test:
+	lda [a2],y
+	bmi @neg
+	lda d4
+	and #3				; step >= 0: go on while var <= limit
+	bra @t
+@neg:
+	lda d4
+	and #5				; step < 0: go on while var >= limit
+@t:
+	tax
+	+MOV32 a2, a0
+	txa
+	beq @done
+	jsr fl_resume
+	jmp newstmt
+@done:
+	jsr fl_pop
+	jsr fl_peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	jmp st_next
+@r:
+	rts
+
+; D0 = the sign of D1, extended
+fl_sx:
+	ldx #0
+	lda d1+2
+	bpl @p
+	dex
+@p:
+	stx d0
+	stx d0+2
+	rts
+
+; the long at [A1],Y to the pseudo register at X (fl_lda1), or back (fl_sta1). Y + 4
+fl_lda1:
+	lda [a1],y
+	sta 0,x
+	iny
+	iny
+	lda [a1],y
+	sta 2,x
+	iny
+	iny
+	rts
+fl_sta1:
+	lda 0,x
+	sta [a1],y
+	iny
+	iny
+	lda 2,x
+	sta [a1],y
+	iny
+	iny
+	rts

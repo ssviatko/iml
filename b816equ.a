@@ -1,0 +1,399 @@
+; made by b816gen.py from basic.s: do not edit
+
+BPTR = $001000		; LOMEM of the BASIC in memory (for the warm start), a long
+STACKTOP = $dfff		; the 65816 stack (shared with the monitor)
+STKLIMIT = $2000		; expressions nested deeper than this: FORMULA TOO COMPLEX
+MAGIC_LO = $4d49		; "IML6": the block's magic (the layout differs from the 68000's)
+MAGIC_HI = $364c
+
+; ---------------------------------------------------------------- hardware
+
+IO = $1bfc00
+IO_KEYQ_SIZE = IO+$00
+IO_KEYQ_WAITING = IO+$01
+IO_KEYQ_DEQUEUE = IO+$02
+IO_KEYQ_FIND = IO+$04	; write a key: take it out of the queue if it's there
+IO_KEYQ_FOUND = IO+$05	; 1 if it was
+IO_CON_CLS = IO+$10
+IO_CON_COLOR = IO+$11
+IO_CON_CHAROUT = IO+$12
+IO_CON_REGISTER = IO+$13
+IO_CON_CURSORH = IO+$14
+IO_CON_CURSORV = IO+$15
+IO_VIDMODE = IO+$20
+IO_RANDBYTE = IO+$21
+IO_CLOCK_EPOCH = IO+$a0	; 8 bytes, little endian: seconds since 1970 (UTC)
+IO_CLOCK_MS = IO+$a8	; 2 bytes: milliseconds
+IO_CLOCK_HOUR = IO+$aa
+IO_CLOCK_MINUTE = IO+$ab
+IO_CLOCK_SECOND = IO+$ac
+IO_CLOCK_MONTH = IO+$ad	; 0-11
+IO_CLOCK_DOM = IO+$ae
+IO_CLOCK_YEAR = IO+$af	; 2 bytes
+IO_CLOCK_DOW = IO+$b1	; 0-6, Sunday = 0
+IO_CLOCK_UPDATE = IO+$b2	; write: read the clock into the above
+
+FP_INIT = IO+$40	; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
+FP_MUL = IO+$42
+FP_DIV = IO+$43
+FP_ADD = IO+$44
+FP_SUB = IO+$45
+FP_LN = IO+$46
+FP_ILOAD = IO+$47
+FP_EXP = IO+$49
+FP_SIN = IO+$4a
+FP_COS = IO+$4b
+FP_TAN = IO+$4c
+FP_ATN = IO+$4d
+FP_POW = IO+$4e
+FP_CMP = IO+$4f
+FP_FROMA = IO+$50
+FP_TOA = IO+$51
+FP_FUNC = IO+$52	; low bits: 0 log10 1 sqrt 2 abs 3 neg 4 floor 5 ceil 6 trunc 7 round 8 asin 9 acos
+FP_CLASS = IO+$53	; FPCOND: 1 zero, 2 negative, $10 NaN, $20 infinite
+FP_ISAVEC = IO+$54	; to FPINT, FPCOND $20 if out of range
+FP_TOAF = IO+$55	; fixed point text, low bits = decimals
+FP_TOAE = IO+$56	; exponent text
+FPCOND = $1bfcbf
+FPASCII = $1bfcc0
+FPINT = $1bfcd8
+FPACC = $1bfce0
+FPARG = $1bfcf0
+X = $20	; extended (80 bit) operation on FACC
+XA = $60	; extended operation on FARG
+
+BRKKEY = 26	; Ctrl-Z stops a program (Ctrl-C belongs to tconsole)
+DEF_LOMEM = $10000
+DEF_HIMEM = $16ffff
+RAMTOP = $180000	; video memory starts here
+X1CEND = $200000	; the end of memory (UNPACK can read the ROM too)
+
+; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
+
+D_MAGIC = 0
+D_LOMEM = 4	; where this block was set up (checked by the warm start)
+D_HIMEM = 8	; HIMEM as given (last usable byte)
+D_MEMTOP = 12	; HIMEM+1, even: the variable table grows down from here
+D_PRGEND = 16	; the zero word that ends the program
+D_VARBOT = 20	; bottom of the variable table
+D_STRBOT = 24	; string heap: start
+D_STRTOP = 28	; string heap: next free byte
+D_TMPPTR = 32	; temporary strings: grow down from VARBOT, reset every statement
+D_GARBAGE = 36	; bytes of dead strings in the heap
+D_CURLIN = 40	; line being run (D_DIRBUF for a direct command)
+D_STMT = 44	; start of the statement being run
+D_CSP = 48	; control stack pointer (grows down)
+D_DATLIN = 52	; READ position: line,
+D_DATPTR = 56	; and text pointer
+D_CONTLIN = 60	; CONT: line,
+D_CONTPTR = 64	; and text pointer (0 = can't continue)
+D_GCROOT = 68	; garbage collection: one more string pointer to update
+D_FORVAR = 72	; FOR: variable address
+D_INSAVE = 76	; INPUT: start of the statement, to redo it
+D_SWDEFP = 80	; SWITCH: DEFAULT text pointer (0 = none),
+D_SWDEFL = 84	; and line
+D_SLIF = 88	; .b running the THEN part of a one line IF
+D_TRACE = 89	; .b TRON
+D_DATIN = 90	; .b READ: 0 = find a DATA statement, 1 = at its first item, 2 = after an item
+D_FORKIND = 92	; .w FOR: variable kind
+D_NAMELEN = 94	; .w name just parsed
+D_NAME = 96	; 32 bytes
+D_VA = 128	; value accumulator (16 bytes)
+D_VB = 144	; left operand
+D_VC = 160	; scratch value
+D_VZERO = 176	; 16 zero bytes: the value of a missing array element
+D_SWVAL = 192	; SWITCH value
+D_FORLIM = 208	; FOR limit
+D_FORSTEP = 224	; FOR step
+D_WORK = 240	; 8 bytes
+D_NUMBUF = 256	; 64 bytes: number to text
+D_SCRATCH = 320	; 64 bytes: text to number
+D_WORD = 384	; 64 bytes: keyword being crunched
+D_GARG = 448	; 8 longs: graphics statement arguments
+D_GCNT = 480	; .w how many
+D_GRCOLOR = 482	; .w GRCOLOR
+D_GW = 484	; .w screen width in pixels
+D_GH = 486	; .w height
+D_GROW = 488	; .w bytes per row
+D_GDEEP = 490	; .b 1 = 4096 colors (2 bytes per pixel)
+D_INBUF = 512	; 256 bytes: input line
+D_ONERR = 1800	; ON ERROR GOTO line
+D_ERRLIN = 1804	; the line (pointer) of the last trapped error
+D_ERRSTMT = 1808	; and its statement
+D_FNFRAME = 1812	; the innermost FN call's parameters (0 = none)
+D_UFMT = 1816	; PRINT USING: the format,
+D_UFLEN = 1820	; its length,
+D_UPOS = 1824	; where we are in it
+D_ERRNUM = 1828	; ERR
+D_ERRLINE = 1832	; ERL
+D_ERRCODE = 1836	; .w the error (our number)
+D_ONERRF = 1838	; .b ON ERROR is set
+D_INERR = 1839	; .b running an error handler
+D_UNL = 1840	; .b PRINT USING: no new line at the end
+D_UTYPE = 1841	; .b field: 1 number, 2 !, 3 \ \, 4 &
+D_UBEF = 1842	; .w positions before the point
+D_UDIG = 1844	; .w # positions before the point
+D_UDEC = 1846	; .w digits after the point
+D_UPT = 1848	; .b there is a point
+D_UCOMMA = 1849	; .b commas
+D_UPLUS = 1850	; .b leading +
+D_UTRAIL = 1851	; .b trailing sign: 1 -, 2 +
+D_USTAR = 1852	; .b ** fill
+D_UDOLLAR = 1853	; .b $
+D_UEXP = 1854	; .b ^^^^
+D_UWID = 1856	; .w \ \ width
+D_RNEW = 1860	; RENUM: new first number,
+D_RFROM = 1864	; from this old line,
+D_RSTEP = 1868	; step
+D_LBLCNT = 1872	; .w labels in the cache
+D_LBLOK = 1874	; .b 0 = no cache, 1 = all labels in it, 2 = too many for it
+D_STMTSP = 1876	; the stack pointer each statement starts with
+D_TMPBASE = 1880	; temporary strings start here (0 = at VARBOT)
+D_GCFLOOR = 1884	; garbage collection leaves the heap below this alone (0 = none)
+D_CALLFR = 1888	; the innermost multi-line FN/PROC call's frame (0 = none)
+D_PGROW = 1892	; .w HELP's pager: rows since the last pause
+D_GRAD = 1894	; .b drawing a gradient: pset works out each pixel's color
+D_GDX = 1896	; gradient: the change along x (fixed point, 4096 = 1)
+D_GDY = 1898	; .w and along y
+D_GMIN = 1924	; the value at the start color (64 bits)
+D_GRANGE = 1932	; from there to the end color (64 bits)
+D_ECX = 1940	; big ellipses: the middle x (a float, 10 bytes),
+D_ECY = 1952	; the middle y,
+D_EA = 1964	; half the width,
+D_EB = 1976	; half the height,
+D_ET = 1988	; and a scratch value
+D_OUTPTR = 2000	; when not 0, putc writes here instead (MLIST)
+D_INGP = 2004	; INGEST: where it is in the text,
+D_INGN = 2008	; lines taken in,
+D_INGL = 2012	; and the text line it's on
+D_GSHIFT = 1908	; .w shift that brings the range under 65536
+D_GRNG16 = 1910	; .w the range shifted
+D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
+D_GDR = 1916	; .w end - start: red
+D_GDG = 1918	; .w green
+D_GDB = 1920	; .w blue
+D_NODITHER = 1922	; .b DITHER 0 (zero, the start: gradients are dithered)
+D_CRUNCH = 768	; 512 bytes: crunched program line
+D_DIRBUF = 1280	; a direct command as a line: length, $ffff, text, then a zero word
+D_CSTBOT = 2048	; control stack
+D_CSTTOP = 10240
+D_LBLTAB = 10240	; label cache: LBLMAX entries of LB_SIZE
+D_SIZE = 16384	; the program starts here
+
+; label cache entries (built when a label is first looked up, dropped when the program
+; or the variables are cleared)
+LB_NAME = 0	; the name, in the program text (after the *)
+LB_LINE = 4	; the line it starts
+LB_HASH = 8	; .w
+LB_LEN = 10	; .w
+LB_SIZE = 12
+LBLMAX = (D_SIZE-D_LBLTAB)/LB_SIZE
+
+MAXLINE = 500	; crunched line length limit
+
+; an FN call's parameters, on the stack: entries are laid out like variables
+FN_PREV = 0	; the call outside this one
+FN_CNT = 4	; .w parameters
+FN_KIND = 6	; .w the function's kind
+FN_CALLER = 8	; the caller's text pointer
+FN_EXPR = 12	; the definition's expression
+FN_ENT = 16
+FN_ESIZE = 56	; size.l, kind.b, namelen.b, name (32), data (16)
+FN_MAX = 8
+FN_SIZE = FN_ENT+FN_MAX*FN_ESIZE
+
+; a program line: length.w (whole line, even), number.l, the crunched text, a zero
+LNUM = 2	; offset of the line number
+LH = 6	; offset of the text
+DIRECT = $ffffffff	; the line number of a direct command
+
+; values: a 16 byte block. +0 type.w, +4 data: int64 (hi.l, lo.l), 80 bit float (Intel
+; byte order, 10 bytes), or string (pointer.l, length.l)
+T_INT = 1
+T_FLT = 2
+T_STR = 3
+
+; variable kinds (the suffix): %, &, none, $. Bit 7 set = array
+K_INT = 1	; 32 bit integer (4 bytes)
+K_LONG = 2	; 64 bit integer (8 bytes)
+K_FLT = 3	; 80 bit float (10 bytes)
+K_STR = 4	; string descriptor: pointer.l, length.l (8 bytes)
+
+; variable table entry: size.l, kind.b, namelen.b, name (padded to even), data
+; array data: ndims.w, count.l * ndims, elements
+; string heap block: owner.l (the descriptor), length.l, the characters (padded to even)
+
+; control stack frames
+FRAME = 52
+F_FOR = 1
+F_GOSUB = 2
+F_WHILE = 3
+F_REPEAT = 4
+F_CALL = 5	; a multi-line FN/PROC is running (RETURN, NEXT, FOR stop here)
+FR_TYPE = 0	; .w
+FR_KIND = 2	; .w FOR: variable kind
+FR_VAR = 4	; FOR: variable address
+FR_LINE = 8
+FR_TEXT = 12
+FR_LIMIT = 16	; FOR: limit value (16)
+FR_STEP = 32	; FOR: step value (16)
+FR_SLIF = 48	; .b
+
+; operators for binop
+OP_ADD = 1
+OP_SUB = 2
+OP_MUL = 3
+OP_DIV = 4
+OP_IDIV = 5
+OP_MOD = 6
+OP_POW = 7
+OP_AND = 8
+OP_OR = 9
+OP_XOR = 10
+OP_REL = 16	; relational: OP_REL + mask of 1 = equal, 2 = less, 4 = greater
+OP_EQ = OP_REL+1
+OP_LT = OP_REL+2
+OP_LE = OP_REL+3
+OP_GT = OP_REL+4
+OP_GE = OP_REL+5
+OP_NE = OP_REL+6
+
+; error numbers (index into errmsgs)
+E_SN = 0	; syntax
+E_OM = 1	; out of memory
+E_US = 2	; undefined statement (line)
+E_TM = 3	; type mismatch
+E_OV = 4	; overflow
+E_DZ = 5	; division by zero
+E_FC = 6	; illegal function call
+E_NF = 7	; NEXT without FOR
+E_RG = 8	; RETURN without GOSUB
+E_OD = 9	; out of data
+E_BS = 10	; bad subscript
+E_DD = 11	; redimensioned array
+E_LS = 12	; string too long
+E_CN = 13	; can't continue
+E_ST = 14	; formula too complex
+E_WW = 15	; WEND without WHILE
+E_UR = 16	; UNTIL without REPEAT
+E_WH = 17	; WHILE without WEND
+E_IF = 18	; IF without ENDIF
+E_SW = 19	; SWITCH without ENDSWITCH
+E_LL = 20	; line too long
+E_UF = 21	; undefined function
+E_RW = 22	; RESUME without error
+E_UP = 23	; unprintable error (ERROR n with a number BASIC doesn't use)
+E_ID = 24	; illegal direct
+E_UL = 25	; undefined label
+E_AN = 26	; array not dimensioned
+E_DF = 27	; DEF without END FN/END PROC
+E_EF = 28	; END FN without RETURN
+E_EP = 29	; END PROC without PROC
+E_NP = 30	; not a packed program (or a damaged one)
+E_PV = 31	; packed by a different version of BASIC
+
+; ---------------------------------------------------------------- tokens
+
+TK_END = $80	; statements, in the order of stmttab
+TK_FOR = $81
+TK_NEXT = $82
+TK_DATA = $83
+TK_INPUT = $84
+TK_DIM = $85
+TK_READ = $86
+TK_LET = $87
+TK_GOTO = $88
+TK_RUN = $89
+TK_IF = $8a
+TK_RESTORE = $8b
+TK_GOSUB = $8c
+TK_RETURN = $8d
+TK_REM = $8e
+TK_STOP = $8f
+TK_ON = $90
+TK_POKE = $91
+TK_PRINT = $92
+TK_CONT = $93
+TK_LIST = $94
+TK_CLEAR = $95
+TK_NEW = $96
+TK_CLS = $97
+TK_LOCATE = $98
+TK_COLOR = $99
+TK_WHILE = $9a
+TK_WEND = $9b
+TK_REPEAT = $9c
+TK_UNTIL = $9d
+TK_SWITCH = $9e
+TK_CASE = $9f
+TK_DEFAULT = $a0
+TK_ENDSWITCH = $a1
+TK_ELSE = $a2
+TK_ENDIF = $a3
+TK_CALL = $a4
+TK_MONITOR = $a5
+TK_BYE = $a6
+TK_DELETE = $a7
+TK_RANDOMIZE = $a8
+TK_TRON = $a9
+TK_TROFF = $aa
+TK_LINE = $ab
+TK_APOS = $ac	; ' (a REM)
+TK_LOMEM = $ad
+TK_HIMEM = $ae
+TK_GR = $af
+TK_TEXT = $b0
+TK_GRCLS = $b1
+TK_PLOT = $b2
+TK_GRCOLOR = $b3
+TK_RECTANGLE = $b4
+TK_CIRCLE = $b5
+TK_FILLRECT = $b6
+TK_FILLCIRCLE = $b7
+TK_DEF = $b8
+TK_SWAP = $b9
+TK_RENUM = $ba
+TK_RESUME = $bb
+TK_ERROR = $bc
+TK_ELSEIF = $bd
+TK_LABELS = $be
+TK_ARRAYS = $bf
+TK_PROC = $c0
+TK_LASTST = $c0	; last statement token
+TK_THEN = $c1	; other keywords
+TK_TO = $c2
+TK_STEP = $c3
+TK_AND = $c4
+TK_OR = $c5
+TK_XOR = $c6
+TK_NOT = $c7
+TK_MOD = $c8
+TK_TAB = $c9
+TK_SPC = $ca
+TK_USING = $cb
+TK_FN = $cc
+TK_FIRSTFN = $cd	; functions, in the order of fntab
+TK_EXT = $ff	; a two byte token: $ff, then TX_... (1-31, so it never
+					; looks like another token, a quote, a colon or an end of line)
+TX_TIMEGET = 1	; the statement
+TX_FIRSTFN = 2	; then functions, in the order of fntab2
+TX_LASTFN = 11
+TX_HELP = 12	; a statement
+TX_PACK = 13	; a statement
+TX_UNPACK = 14	; a statement
+TX_GRADRECT = 15	; a statement
+TX_GRADCIRCLE = 16	; a statement
+TX_DITHER = 17	; a statement
+TX_DRAWTEXT = 18	; a statement
+TX_TEXTWIDTH = 19	; a function
+TX_MLIST = 20	; a statement
+TX_INGEST = 21	; a statement
+
+; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
+; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
+; the lines and their checksum, then the lines as they are stored
+PACKVER = 1
+PK_HDR = 20	; header size
+TK_MID = TK_FIRSTFN+27
+TK_LASTFN = $f6
+

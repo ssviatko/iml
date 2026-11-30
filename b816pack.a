@@ -1,0 +1,1192 @@
+; IML BASIC 65816: module pack (see docs/basic816.md)
+	!al
+	!rl
+; basic.s sections "MLIST, INGEST" and "PACK, UNPACK" (which also hold the big ellipses,
+; DRAWTEXT and TEXTWIDTH)
+
+; ---------------------------------------------------------------- MLIST, INGEST
+
+; is [A1, A1+D4) somewhere a pack or listing can go: RAM from $10000 up to the video
+; memory, and not in BASIC's own block? Illegal function call if not. keeps everything
+memrange:
+	jsr pk_inblk
+	+CMPI32 RAMTOP+1,t0		; ends above RAMTOP?
+	bcs pk_fc
+	rts
+
+; [A1, A1+D4) at or above DEF_LOMEM and not in the block (else Illegal function call).
+; t0 = A1+D4 afterwards. keeps everything else
+pk_inblk:
+	+CMPI32 DEF_LOMEM,a1
+	bcc pk_fc
+	clc
+	lda a1
+	adc d4
+	sta t0
+	lda a1+2
+	adc d4+2
+	sta t0+2
+	+LDD32 D_HIMEM,t1
+	+INC32 t1			; the block is [LOMEM, HIMEM+1)
+	+CMP32 t1,a1
+	bcs @ok				; starts above it
+	+CMP32 a6,t0
+	beq @ok
+	bcs pk_fc			; ends inside or above its start
+@ok:
+	rts
+pk_fc:
+	+ERROR E_FC
+
+; A0 = A0 + the word at (A0): the next line
+pk_nxt:
+	lda [a0]
+	clc
+	adc a0
+	sta a0
+	bcc @r
+	inc a0+2
+@r:
+	rts
+
+; MLIST address: the program listing (as LIST shows it, each line ending with a line
+; feed) at address, then a zero byte. Says how long that is, the zero included
+st_mlist:
+	jsr evaladdr
+	+MOV32 d1,a1
+	lda #1				; the length: the zero, and every line with its line feed
+	sta d4
+	stz d4+2
+	jsr pk_first
+@n:
+	lda [a0]
+	beq @ne
+	jsr linelen
+	sec				; + 1
+	lda d4
+	adc d0
+	sta d4
+	lda d4+2
+	adc d0+2
+	sta d4+2
+	jsr pk_nxt
+	bra @n
+@ne:
+	jsr memrange
+	+PUSH32 d4
+	+PUSH32 a1
+	+STD32 a1,D_OUTPTR		; putc writes there now
+	jsr pk_first
+@l:
+	lda [a0]
+	beq @e
+	jsr listline
+	jsr pk_nxt
+	bra @l
+@e:
+	+LDD32 D_OUTPTR,a0
+	+A8
+	lda #0
+	sta [a0]
+	+A16
+	+CLRD32 D_OUTPTR		; back on the screen
+	jsr pstr
+	!tx "Listed ",0
+	+POP32 d5
+	+POP32 d4
+	; fall into pk_tail
+
+; print D4 as pdechex does, then " bytes at $" and D5 in 6 hex digits, a new line
+pk_tail:
+	+PUSH32 d5
+	+MOV32 d4,d1
+	jsr pdechex
+	jsr pstr
+	!tx " bytes at $",0
+	+POP32 d1
+	lda #6
+	jsr pk_hex
+	jmp crlf
+
+; print D1 in hex, at least A digits
+pk_hex:
+	sta d2
+	stz d2+2
+	+CLR32 d0
+	jsr hextext
+	jmp puts
+
+; A0 = the first line (D_SIZE(A6))
+pk_first:
+	lda #D_SIZE
+	ldx #a0
+	; fall into pk_lea
+
+; the pseudo register at X = A6 + A
+pk_lea:
+	clc
+	adc a6
+	sta 0,x
+	lda a6+2
+	adc #0
+	sta 2,x
+	rts
+
+; INGEST address: the text at address, up to a zero byte, is merged into the program a
+; line at a time, as if it had been typed: a numbered line goes in (replacing one with
+; that number), a number on its own deletes that line. Blank lines are skipped; lines
+; end with a line feed, a carriage return, or both. The variables are cleared afterwards
+st_ingest:
+	jsr evaladdr
+	+MOV32 d1,a2
+	+MOV32 d1,a0			; find the end
+@z:
+	+CMPI32 X1CEND,a0
+	bcc @z1
+	jmp pk_fc			; no zero before the end of memory
+@z1:
+	lda [a0]
+	+INC32 a0
+	and #$00ff
+	bne @z
+	+MOV32 a0,d4
+	+SUB32 a2,d4			; its length (with the zero)
+	+MOV32 a2,a1
+	jsr pk_inblk			; it mustn't be where the program goes (or in low memory)
+	+STD32 a2,D_INGP
+	+CLRD32 D_INGN
+	+CLRD32 D_INGL
+@line:
+	ldy #D_INGL
+	jsr pk_incd
+	+LDD32 D_INGP,a2
+@sp:
+	lda [a2]			; leading spaces and tabs
+	and #$00ff
+	cmp #' '
+	beq @sk
+	cmp #9
+	bne @se
+@sk:
+	+INC32 a2
+	bra @sp
+@se:
+	cmp #0
+	bne @s1
+	jmp @done
+@s1:
+	cmp #13
+	beq @e1				; a blank line
+	cmp #10
+	bne @s2
+@e1:
+	jmp @eol
+@s2:
+	; the line, up to its end, into a temporary copy (tabs made spaces)
+	ldy #0
+@ll:
+	lda [a2],y
+	and #$00ff
+	beq @le
+	cmp #13
+	beq @le
+	cmp #10
+	beq @le
+	iny
+	bne @ll				; (65536 or more: too long)
+@ls:
+	+ERROR E_LL
+@le:
+	cpy #$ffff
+	beq @ls				; (with the zero, more than 65535)
+	sty d3
+	stz d3+2
+	iny
+	sty d0
+	stz d0+2
+	+PUSH32 a2
+	+PUSH32 d3
+	jsr talloc			; -> A0
+	+POP32 d3
+	+POP32 a2
+	+MOV32 a0,a5
+	ldy #0
+	+A8
+@cl:
+	cpy d3
+	beq @ce
+	lda [a2],y
+	cmp #9
+	bne @cs
+	lda #' '
+@cs:
+	sta [a0],y
+	iny
+	bra @cl
+@ce:
+	lda #0
+	sta [a0],y
+	+A16
+	+ADD32 d3,a2
+	+STD32 a2,D_INGP		; (at the end of this line)
+	+GETC a5
+	sta d0
+	stz d0+2
+	jsr isdigit
+	bcc @dg
+	jmp @nonum
+@dg:
+	; the same as a line typed in
+	jsr linenum
+	+MOV32 d0,d7
+	jsr skipsp
+	lda #D_CRUNCH
+	ldx #a1
+	jsr pk_lea
+	jsr crunch
+	+MOV32 a1,d6
+	lda #D_CRUNCH
+	ldx #a0
+	jsr pk_lea
+	+SUB32 a0,d6
+	+CMPI32 1,d6
+	bne @ins
+	+CLR32 d6			; just a number: delete that line
+@ins:
+	jsr edit_line
+	jsr clear_all
+	ldy #D_INGN
+	jsr pk_incd
+	+LDD32 D_INGP,a2
+@eol:
+	lda [a2]			; past the line end: CR, LF or CR LF
+	and #$00ff
+	beq @done
+	+INC32 a2
+	cmp #13
+	bne @nx
+	lda [a2]
+	and #$00ff
+	cmp #10
+	bne @nx
+	+INC32 a2
+@nx:
+	+STD32 a2,D_INGP
+	jmp @line
+@done:
+	jsr pk_clr
+	jsr pstr
+	!tx "Ingested ",0
+	+LDD32 D_INGN,d1
+	bra pk_lines
+@nonum:
+	jsr pk_clr
+	jsr pstr
+	!tx "Line ",0
+	+CLR32 d0
+	+LDD32 D_INGL,d1
+	jsr pint
+	jsr pstr
+	!tx " of the text has no line number: ",0
+	+MOV32 a5,a0
+	jsr puts
+	jsr crlf
+	+ERROR E_SN
+
+; the long at D_x(A6) (Y = x) plus one
+pk_incd:
+	lda [a6],y
+	inc
+	sta [a6],y
+	bne @r
+	iny
+	iny
+	lda [a6],y
+	inc
+	sta [a6],y
+@r:
+	rts
+
+; the program has changed: clear the variables, can't CONTinue
+pk_clr:
+	jsr clear_all
+	+CLRD32 D_CONTPTR
+	rts
+
+; print D1 (unsigned), then " lines", a new line, and back to Ready
+pk_lines:
+	+CLR32 d0
+	jsr pint
+	jsr pstr
+	!tx " lines",13,0
+	jmp ready			; (the program has changed: anything running stops)
+
+; ---------------------------------------------------------------- PACK, UNPACK
+
+; a big endian long at A0 (any address) -> D0, A0 after it
+getlong:
+	ldy #2
+	lda [a0],y
+	xba
+	sta d0
+	lda [a0]
+	xba
+	sta d0+2
+	+ADDI32 4,a0
+	rts
+; D0 as a big endian long at A1 (any address), A1 after it. keeps D0
+putlong:
+	lda d0+2
+	xba
+	sta [a1]
+	ldy #2
+	lda d0
+	xba
+	sta [a1],y
+	+ADDI32 4,a1
+	rts
+
+; the sum of D1 bytes at A0 -> D0 (a byte sum: the same whichever way round the words
+; and longs are). changes A0, D1
+cksum:
+	+CLR32 d0
+	ldy #0
+@l:
+	+TST32 d1
+	beq @r
+	lda [a0],y
+	and #$00ff
+	clc
+	adc d0
+	sta d0
+	bcc @n
+	inc d0+2
+@n:
+	iny
+	bne @d
+	inc a0+2			; on to the next 64K
+@d:
+	+DEC32 d1
+	bra @l
+@r:
+	rts
+
+; print D1 as decimal, then " ($hex)"
+pdechex:
+	+PUSH32 d1
+	+CLR32 d0
+	jsr pint
+	jsr pstr
+	!tx " ($",0
+	+POP32 d1
+	lda #1
+	jsr pk_hex
+	lda #')'
+	sta d0
+	jmp putc
+
+; one line header from A0 to A1 with its words and long the other way round (A0 = A1
+; is fine): little endian <-> big endian. -> X = the length word as it was at A0, A =
+; that word swapped
+pk_swl:
+	ldy #4
+	lda [a0],y
+	xba
+	pha
+	ldy #2
+	lda [a0],y
+	xba
+	ldy #4
+	sta [a1],y			; (the high and low words change places too)
+	pla
+	ldy #2
+	sta [a1],y
+	lda [a0]
+	tax
+	xba
+	sta [a1]
+	rts
+
+; the line headers from A0 to A1 (the text is already there), up to the zero word.
+; Carry set: A0 is little endian (PACK); clear: A0 is big endian (UNPACK). A0 ends at
+; the zero word
+pk_conv:
+	php
+@l:
+	lda [a0]
+	beq @d
+	jsr pk_swl
+	plp
+	php
+	bcc @a
+	txa
+@a:
+	pha
+	clc
+	adc a0
+	sta a0
+	bcc @b
+	inc a0+2
+@b:
+	pla
+	clc
+	adc a1
+	sta a1
+	bcc @l
+	inc a1+2
+	bra @l
+@d:
+	plp
+	rts
+
+; PACK address: the program, packed (see PACKVER) at address
+st_pack:
+	jsr evaladdr
+	+MOV32 d1,a1			; where
+	+LDD32 D_PRGEND,d3
+	+ADDI32 2-D_SIZE,d3
+	+SUB32 a6,d3			; the lines' length, with the zero word
+	+MOV32 d3,d4
+	+ADDI32 PK_HDR,d4		; the whole thing
+	; it has to be in RAM, not in the stack's low memory, not in BASIC's own block
+	jsr memrange
+	+PUSH32 a1
+	ldy #6
+@s:
+	lda pk_sig,y
+	sta [a1],y
+	dey
+	dey
+	bpl @s
+	+ADDI32 8,a1
+	+LDI32 PACKVER,d0
+	jsr putlong
+	+MOV32 d3,d0
+	jsr putlong
+	jsr pk_first
+	+MOV32 d3,d1
+	jsr cksum
+	jsr putlong
+	jsr pk_first			; the lines
+	+MOV32 d3,d0
+	jsr copyb
+	; their headers big endian, as the 68000 has them
+	lda 1,s
+	sta a1
+	lda 3,s
+	sta a1+2
+	+ADDI32 PK_HDR,a1
+	jsr pk_first
+	sec
+	jsr pk_conv
+	+POP32 d5
+	jsr pstr
+	!tx "Packed ",0
+	jmp pk_tail
+pk_sig:
+	!tx "IMLBPROG"
+
+; UNPACK address: replace the program with the one packed at address (the variables
+; are cleared). Everything is checked before the program is touched
+st_unpack:
+	jsr evaladdr
+	+MOV32 d1,a2			; the pack
+	+MOV32 d1,d0
+	+ADDI32 PK_HDR,d0
+	+CMPI32 X1CEND+1,d0
+	bcs @np
+	ldy #6
+@s:
+	lda [a2],y
+	cmp pk_sig,y
+	bne @np
+	dey
+	dey
+	bpl @s
+	+MOV32 a2,a0
+	+ADDI32 8,a0
+	jsr getlong
+	+CMPI32 PACKVER,d0
+	beq @v
+	+ERROR E_PV
+@np:
+	+ERROR E_NP
+@om:
+	+ERROR E_OM
+@v:
+	jsr getlong
+	+MOV32 d0,d3			; the lines' length
+	jsr getlong
+	+MOV32 d0,d4			; their checksum
+	; a sensible length that fits (with room to spare) in this block
+	+CMPI32 LH+1+2,d3
+	bcc @np
+	lda d3
+	lsr
+	bcs @np
+	+MOV32 a2,d0
+	+ADDI32 PK_HDR,d0
+	+ADD32 d3,d0
+	+CMPI32 X1CEND+1,d0
+	bcs @np
+	lda #D_SIZE+1024
+	ldx #a0
+	jsr pk_lea
+	+ADD32 d3,a0
+	+LDD32 D_MEMTOP,t0
+	+CMP32 t0,a0
+	bcc @o1
+	jmp @om
+@o1:
+	jsr pk_pkl			; A0 = the pack's lines
+	+MOV32 d3,d1
+	jsr cksum
+	+CMP32 d4,d0
+	beq @c1
+	jmp @np
+@c1:
+	; the lines: each one's length is even and big enough, the numbers go up, the
+	; text ends with a zero, and the zero word comes right at the end
+	jsr pk_pkl			; this line
+	+MOV32 a0,a3
+	+ADD32 d3,a3
+	+SUBI32 2,a3			; where the zero word has to be
+	+CLR32 d5			; lines
+	+CLR32 d6			; the next number has to be at least this
+@ln:
+	lda [a0]			; the length (big endian)
+	xba
+	sta d0
+	stz d0+2
+	lda d0				; (xba sets Z from 8 bits only)
+	bne @nz
+	jmp @end
+@nz:
+	lsr
+	bcs @np2
+	lda d0
+	cmp #LH+1
+	bcc @np2
+	+MOV32 a0,a1
+	+ADD32 d0,a1			; the next line
+	+CMP32 a3,a1
+	beq @in
+	bcs @np2
+@in:
+	ldy #2				; the number (big endian)
+	lda [a0],y
+	xba
+	sta d1+2
+	ldy #4
+	lda [a0],y
+	xba
+	sta d1
+	+CMPI32 DIRECT,d1
+	bcs @np2
+	+CMP32 d6,d1
+	bcc @np2
+	+MOV32 d1,d6
+	+INC32 d6
+	ldy d0				; the text's zero (or the padding after it)
+	dey
+	dey
+	lda [a0],y
+	bit #$ff00
+	beq @zok
+	bit #$00ff
+	beq @zok
+@np2:
+	jmp @np
+@zok:
+	+INC32 d5
+	+MOV32 a1,a0
+	jmp @ln
+@end:
+	+CMP32 a3,a0
+	bne @np2
+	; all good: in it goes
+	+PUSH32 d5
+	jsr pk_pkl
+	lda #D_SIZE
+	ldx #a1
+	jsr pk_lea
+	+MOV32 d3,d0
+	jsr movebytes
+	jsr pk_first			; the headers little endian
+	+MOV32 a0,a1
+	clc
+	jsr pk_conv
+	+STD32 a0,D_PRGEND		; (the zero word)
+	jsr pk_clr
+	jsr pstr
+	!tx "Unpacked ",0
+	+POP32 d1
+	jmp pk_lines
+
+; A0 = the pack's lines (A2 + PK_HDR)
+pk_pkl:
+	+MOV32 a2,a0
+	+ADDI32 PK_HDR,a0
+	rts
+
+; ---------------------------------------------------------------- big ellipses
+
+; FACC (or FARG) = ((the long at X) op (the long at Y)) / 2, op: carry clear +, set -;
+; then stored at D_xxx(A6), A = xxx
+pk_eh:
+	pha
+	php
+	phy
+	jsr pk_ldx
+	jsr bf_ldi
+	plx
+	jsr pk_ldx
+	jsr bf_argi
+	ldx #FP_ADD-FP_INIT
+	plp
+	bcc @a
+	inx				; FP_SUB
+@a:
+	jsr pk_fx
+	jsr bf_half
+	pla
+	ldx #a3
+	jsr pk_lea
+	jmp bf_st
+
+; D1 = the pseudo register at X
+pk_ldx:
+	lda 0,x
+	sta d1
+	lda 2,x
+	sta d1+2
+	rts
+
+; A1-A4 = the four D_E.. addresses from pk_etab+Y (Y = 0 rows, 8 columns)
+pk_ld4:
+	ldx #a1
+@l:
+	lda pk_etab,y
+	jsr pk_lea
+	iny
+	iny
+	inx
+	inx
+	inx
+	inx
+	cpx #a1+16
+	bne @l
+	rts
+pk_etab:
+	!word D_ECY, D_EB, D_ECX, D_EA	; rows
+	!word D_ECX, D_EA, D_ECY, D_EB	; columns
+
+; is the loop over: the pseudo register at X (not negative) >= A (the screen size), or
+; greater than D0 (signed)? carry set if so
+pk_lim:
+	sta t0
+	lda 2,x
+	bne @y
+	lda 0,x
+	cmp t0
+	bcs @y
+	sec
+	lda d0
+	sbc 0,x
+	lda d0+2
+	sbc 2,x
+	bvc @v
+	eor #$8000
+@v:
+	asl				; carry = the sign of D0 - it
+	rts
+@y:
+	sec
+	rts
+
+; an ellipse in the rectangle D2-D5 (in order) more than 512 pixels across: worked out a
+; row (and, for the outline, a column) at a time on the screen, with floats. D6 = fill
+; (stack, after the pushes: D2 at 1,s, D3 5, D4 9, D5 13, D6 17, D7 21)
+bigellipse:
+	+CMP32 d4,d2
+	bne @w
+	jmp dline			; no width: a line (D4 = D2 already)
+@w:
+	+CMP32 d5,d3
+	bne @h
+	jmp hline			; no height
+@h:
+	+PUSH32 d7
+	+PUSH32 d6
+	+PUSH32 d5
+	+PUSH32 d4
+	+PUSH32 d3
+	+PUSH32 d2
+	; the middle and the half sizes
+	ldx #d2
+	ldy #d4
+	lda #D_ECX
+	clc
+	jsr pk_eh
+	ldx #d4
+	ldy #d2
+	lda #D_EA
+	sec
+	jsr pk_eh
+	ldx #d3
+	ldy #d5
+	lda #D_ECY
+	clc
+	jsr pk_eh
+	ldx #d5
+	ldy #d3
+	lda #D_EB
+	sec
+	jsr pk_eh
+	; the rows on the screen: x = middle +- a * sqrt(1 - ((y - middle) / b)^2)
+	lda 5,s
+	sta d3
+	lda 7,s
+	sta d3+2
+	bpl @rl
+	+CLR32 d3
+@rl:
+	lda 13,s
+	sta d0
+	lda 15,s
+	sta d0+2
+	+LDD D_GH
+	ldx #d3
+	jsr pk_lim
+	bcs @rd
+	+MOV32 d3,d1
+	ldy #0
+	jsr pk_ld4
+	jsr bf_span			; -> D2, D4 (or N set: no span)
+	bmi @rn
+	lda 21,s			; the color
+	sta d7
+	lda 23,s
+	sta d7+2
+	lda 17,s			; fill?
+	ora 19,s
+	bne @rf
+	jsr pset
+	lda d2				; exg d2,d4
+	ldx d4
+	sta d4
+	stx d2
+	lda d2+2
+	ldx d4+2
+	sta d4+2
+	stx d2+2
+	jsr pset
+	bra @rn
+@rf:
+	jsr hline
+@rn:
+	+INC32 d3
+	bra @rl
+@rd:
+	lda 17,s
+	ora 19,s
+	bne @done
+	; the outline needs the columns too (where it's steep, rows leave gaps)
+	lda 1,s
+	sta d2
+	lda 3,s
+	sta d2+2
+	bpl @cl
+	+CLR32 d2
+@cl:
+	lda 9,s
+	sta d0
+	lda 11,s
+	sta d0+2
+	+LDD D_GW
+	ldx #d2
+	jsr pk_lim
+	bcs @done
+	+MOV32 d2,d1
+	+PUSH32 d2
+	ldy #8
+	jsr pk_ld4
+	jsr bf_span			; -> D2, D4: the top and bottom
+	bmi @cn
+	+MOV32 d2,d3
+	lda 1,s
+	sta d2
+	lda 3,s
+	sta d2+2
+	lda 25,s
+	sta d7
+	lda 27,s
+	sta d7+2
+	jsr pset
+	+MOV32 d4,d3
+	jsr pset
+@cn:
+	+POP32 d2
+	+INC32 d2
+	bra @cl
+@done:
+	+POP32 d2
+	+POP32 d3
+	+POP32 d4
+	+POP32 d5
+	+POP32 d6
+	+POP32 d7
+	rts
+
+; for row (or column) D1 of an ellipse with middle (A1) and half size (A2) that way,
+; and middle (A3) and half size (A4) the other way: the two ends of the span across it
+; -> D2, D4 (clamped to -1..32767). N set (D0 = -1) if it doesn't reach that row. keeps
+; D3, D5-D7, A1-A4
+bf_span:
+	+PUSH32 a3			; the other middle
+	jsr bf_ldi			; ((D1 - middle) / half) ^ 2
+	+MOV32 a1,a0
+	jsr bf_arg
+	ldx #FP_SUB-FP_INIT
+	jsr pk_fx
+	+MOV32 a2,a0
+	jsr bf_arg
+	ldx #FP_DIV-FP_INIT
+	jsr pk_fx
+	+LDI32 FPACC,a0
+	jsr bf_arg
+	ldx #FP_MUL-FP_INIT
+	jsr pk_fx
+	jsr pk_stet
+	lda #X+1			; 1 - that
+	ldx #0
+	jsr pk_fv
+	jsr pk_aret
+	ldx #FP_SUB-FP_INIT
+	jsr pk_fx
+	ldx #FP_CLASS-FP_INIT
+	jsr pk_fx
+	+A8
+	lda FPCOND
+	+A16
+	and #2
+	bne @none			; negative: the ellipse doesn't reach this far
+	lda #X+1			; sqrt * the other half: how far either side
+	ldx #FP_FUNC-FP_INIT
+	jsr pk_fv
+	+MOV32 a4,a0
+	jsr bf_arg
+	ldx #FP_MUL-FP_INIT
+	jsr pk_fx
+	jsr pk_stet
+	ldx #FP_SUB-FP_INIT		; other middle - that
+	jsr pk_end
+	+MOV32 d1,d2
+	ldx #FP_ADD-FP_INIT		; other middle + that
+	jsr pk_end
+	+MOV32 d1,d4
+	+POP32 a3
+	+CLR32 d0
+	lda #0
+	rts
+@none:
+	+POP32 a3
+	+LDI32 -1,d0
+	lda #$ffff
+	rts
+
+; (bf_span) FACC = the other middle (pushed by bf_span) op D_ET (X = op) -> D1
+pk_end:
+	phx
+	lda 5,s
+	sta a0
+	lda 7,s
+	sta a0+2
+	+LDI32 FPACC,a3
+	jsr fcopy
+	jsr pk_aret
+	plx
+	jsr pk_fx
+	; fall into bf_int
+
+; FACC rounded -> D1, clamped to -1..32767 (off the screen either way)
+bf_int:
+	lda #X+7
+	ldx #FP_FUNC-FP_INIT
+	jsr pk_fv
+	ldx #FP_ISAVEC-FP_INIT
+	jsr pk_fx
+	jsr rdfpint
+	lda d0+2
+	bmi @neg
+	ora d0
+	ora d1+2
+	bne @big
+	lda d1
+	cmp #32768
+	bcs @big
+	rts
+@neg:
+	+LDI32 -1,d1
+	rts
+@big:
+	+LDI32 32767,d1
+	rts
+
+; D_ET(A6) = FACC; FARG = D_ET(A6)
+pk_stet:
+	lda #D_ET
+	ldx #a3
+	jsr pk_lea
+	bra bf_st
+pk_aret:
+	lda #D_ET
+	ldx #a0
+	jsr pk_lea
+	bra bf_arg
+
+; A = the sign of D1 as a word ($0000 or $ffff)
+pk_sgn:
+	lda #0
+	ldx d1+2
+	bpl @r
+	dec
+@r:
+	rts
+
+; D1 (32 bits, signed) -> FACC / FARG (D0 = its sign; keeps D1)
+bf_ldi:
+	lda #X
+	bra pk_ild
+bf_argi:
+	lda #XA
+pk_ild:
+	pha
+	jsr pk_sgn
+	sta d0
+	sta d0+2
+	jsr wrfpint
+	pla
+	ldx #FP_ILOAD-FP_INIT
+	bra pk_fv
+; FARG = the float at A0
+bf_arg:
+	+PUSH32 a3
+	+LDI32 FPARG,a3
+	jsr fcopy
+	+POP32 a3
+	rts
+; the float at A3 = FACC
+bf_st:
+	+PUSH32 a0
+	+LDI32 FPACC,a0
+	jsr fcopy
+	+POP32 a0
+	rts
+; FACC = FACC / 2
+bf_half:
+	lda #XA+2
+	ldx #0
+	jsr pk_fv
+	ldx #FP_DIV-FP_INIT
+	; fall into pk_fx
+
+; an FP command: A (8 bits) to FP_INIT+X; pk_fx sends X (FACC, 80 bit)
+pk_fx:
+	lda #X
+pk_fv:
+	+A8
+	sta FP_INIT,x
+	+A16
+	rts
+
+
+; ---------------------------------------------------------------- DRAWTEXT, TEXTWIDTH
+
+; A1 = the glyph in "font" of character A (not in the font: the box)
+pk_glyph:
+	sec
+	sbc #32
+	bcc @box
+	cmp #95
+	bcc @g
+@box:
+	lda #95
+@g:
+	sta a1				; * 10
+	asl
+	asl
+	adc a1
+	asl
+	clc
+	adc #font & $ffff
+	sta a1
+	lda #(font >> 16) & $ffff
+	adc #0
+	sta a1+2
+	rts
+
+; a whole number (32 bits) to the long at D_xxx(A6), A = xxx
+pk_crd:
+	pha
+	jsr evalint
+	jsr pk_sgn
+	cmp d0
+	bne @fc
+	cmp d0+2
+	bne @fc
+	ply
+	lda d1
+	sta [a6],y
+	iny
+	iny
+	lda d1+2
+	sta [a6],y
+	rts
+@fc:
+	jmp fcerr
+
+; D0 = the next character (peek): A = it, 8 bits
+pk_peek:
+	jsr peek
+	lda d0
+	and #$00ff
+	rts
+
+; DRAWTEXT(x, y, text$ [, color]): text in BASIC's font (see "font" at the end), the top
+; left corner of the first letter at (x, y), in GRCOLOR or the color given. Only the
+; letters' pixels are drawn; anything off the screen is left out
+st_drawtext:
+	pea 0				; parentheses?
+	jsr pk_peek
+	cmp #'('
+	bne @a
+	+INC32 a5
+	lda #1
+	sta 1,s
+@a:
+	lda #D_GARG
+	jsr pk_crd
+	+EXPECT ','
+	lda #D_GARG+4
+	jsr pk_crd
+	+EXPECT ','
+	jsr evalstr
+	ldy #D_VA+6			; the text: pointer, then length (on top)
+	lda [a6],y
+	pha
+	ldy #D_VA+4
+	lda [a6],y
+	pha
+	ldy #D_VA+10
+	lda [a6],y
+	pha
+	ldy #D_VA+8
+	lda [a6],y
+	pha
+	lda #2
+	+STD D_GCNT
+	jsr pk_peek
+	cmp #','
+	bne @nc
+	+INC32 a5
+	lda #D_GARG+8
+	jsr pk_crd
+	lda #3
+	+STD D_GCNT
+@nc:
+	lda 9,s
+	beq @np
+	+EXPECT ')'
+@np:
+	jsr gsetup			; (not a graphics mode: Illegal function call)
+	lda #2
+	sta d0
+	stz d0+2
+	jsr gcolor			; -> D7
+	+POP32 d4			; characters
+	+POP32 a2
+	pla
+	+LDD32 D_GARG,d5		; x
+	+LDD32 D_GARG+4,d6		; y
+@ch:
+	+TST32 d4
+	beq @r
+	+DEC32 d4
+	lda [a2]
+	and #$00ff
+	+INC32 a2
+	jsr pk_glyph
+	lda [a1]			; its width
+	and #$00ff
+	pha
+	+INC32 a1
+	+MOV32 d6,d3			; row by row
+	lda #8
+	sta a4
+@row:
+	lda [a1]
+	and #$00ff
+	sta a3
+	+INC32 a1
+	lda a3
+	beq @rn				; nothing on this row
+	+MOV32 d5,d2
+@col:
+	lda d2
+	sec
+	sbc d5
+	cmp 1,s
+	bcs @rn
+	asl a3				; bit 7 is the left pixel
+	lda a3
+	bit #$0100
+	beq @cn
+	jsr pset
+@cn:
+	+INC32 d2
+	bra @col
+@rn:
+	+INC32 d3
+	dec a4
+	bpl @row
+	pla
+	sec				; on to the next letter, a pixel further
+	adc d5
+	sta d5
+	lda d5+2
+	adc #0
+	sta d5+2
+	jmp @ch
+@r:
+	rts
+
+; TEXTWIDTH(text$): how many pixels wide DRAWTEXT draws it (the letters and the 1 pixel
+; gaps between them; 0 for "")
+fn_textwidth:
+	jsr pstrarg
+	+LDD32 D_VA+4,a2
+	+LDD32 D_VA+8,d4
+	+CLR32 d1			; the width
+	+TST32 d4
+	beq @r
+@l:
+	lda [a2]
+	and #$00ff
+	+INC32 a2
+	jsr pk_glyph
+	lda [a1]
+	and #$00ff
+	sec				; and the gap after it
+	adc d1
+	sta d1
+	bcc @n
+	inc d1+2
+@n:
+	+DEC32 d4
+	+TST32 d4
+	bne @l
+	+DEC32 d1			; (no gap after the last one)
+@r:
+	+CLR32 d0
+	jmp setint

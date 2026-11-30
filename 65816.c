@@ -1,5 +1,6 @@
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -79,12 +80,37 @@ int main(int argc, char **argv)
 		fprintf(stderr, "65816: Cannot open ROM file.\nA file named \"1c.o\" must exist in this directory.\n");
 		exit(-1);
 	}
-	if (fread(mem + X1CROMSTART, 1, 0xffff, x1crom) != 0xffff)
+	size_t l_romsize = fread(mem + X1CROMSTART, 1, 0x10000, x1crom);
+	fclose(x1crom);
+	if (l_romsize == 0)
 	{
 		fprintf(stderr, "65816: Cannot read ROM file. It may be corrupted.\n");
 		exit(-1);
 	}
-	fclose(x1crom);
+
+	// BASIC: its first part (entry points, help text, manual, font) goes at the next $100
+	// boundary above the monitor in bank $1C, where the monitor's Z command expects it, and
+	// its code fills bank $1D. b816data.bin says where it was assembled for, at offset 16
+	uint32_t l_basic = X1CROMSTART + ((l_romsize + 0xff) & ~0xff);
+	FILE *bdata, *bcode;
+	if (((bdata = fopen("b816data.bin", "r")) == NULL) || ((bcode = fopen("b816code.bin", "r")) == NULL)) {
+		fprintf(stderr, "65816: no b816data.bin/b816code.bin, so no BASIC.\n");
+		if (bdata)
+			fclose(bdata);
+	} else {
+		uint8_t *l_b = mem + l_basic;
+		size_t l_dsize = fread(l_b, 1, 0x1d0000 - l_basic, bdata);
+		size_t l_csize = fread(mem + 0x1d0000, 1, 0x10000, bcode);
+		fclose(bdata);
+		fclose(bcode);
+		uint32_t l_org = l_b[16] | (l_b[17] << 8) | (l_b[18] << 16) | (l_b[19] << 24);
+		if ((l_dsize < 22) || memcmp(l_b + 8, "IMLBASIC", 8) || (l_org != l_basic) || (l_csize == 0)) {
+			fprintf(stderr, "65816: b816data.bin isn't a BASIC assembled for $%06X (rebuild it with make), not loaded.\n", l_basic);
+			memset(l_b, 0, l_dsize);
+		} else {
+			printf("65816: read $%lx bytes of BASIC at $%06X and $%lx at $1D0000.\n", l_dsize, l_basic, l_csize);
+		}
+	}
 	
 	struct timeval start_time;
 	struct timeval end_time;
