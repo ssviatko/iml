@@ -107,7 +107,8 @@ int main(int argc, char **argv)
 		}
 			// start executing at PC
 		if (!engine_65816_halted()) {
-			engine_65816_step();
+			for (int c=0; c < 1000; ++c)
+				engine_65816_step();
 			io_throttle(engine_65816_cycle_count()); // IO_SPEED
 		} else {
 			// nighty night
