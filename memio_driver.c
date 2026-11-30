@@ -144,6 +144,43 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
 	g_shm_ptr[IOSTART + IO_CON_CURSORV] = 0; // cursor at top left corner
 	clock_update(); // the clock registers hold something sensible from the start
+	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
+}
+
+// IO_SPEED: when it's 1-255, hold the CPU to that many million cycles a second. The
+// servers call this after running instructions, with the CPU's cycle count so far. It
+// only looks at the clock about once per millisecond of emulated time, and sleeps when
+// the CPU is ahead. A new speed (or a reset that restarts the count) starts the timing
+// again; so does falling more than 0.1 seconds behind (no rushing to catch up)
+void io_throttle(long a_cycles)
+{
+	static uint8_t s_speed = 0;
+	static long s_base_cycles, s_check;
+	static struct timespec s_base;
+	uint8_t l_speed = g_shm_ptr[IOSTART + IO_SPEED];
+	struct timespec l_now;
+
+	if ((l_speed != s_speed) || (a_cycles < s_check)) {
+		s_speed = l_speed;
+		s_base_cycles = s_check = a_cycles;
+		clock_gettime(CLOCK_MONOTONIC, &s_base);
+	}
+	if (l_speed == 0)
+		return;
+	if (a_cycles - s_check < (long)l_speed * 1000)
+		return;
+	s_check = a_cycles;
+	clock_gettime(CLOCK_MONOTONIC, &l_now);
+	long long l_elapsed = (long long)(l_now.tv_sec - s_base.tv_sec) * 1000000000LL + (l_now.tv_nsec - s_base.tv_nsec);
+	long long l_target = (long long)(a_cycles - s_base_cycles) * 1000LL / l_speed; // ns
+	if (l_target > l_elapsed) {
+		long long l_wait = l_target - l_elapsed;
+		struct timespec l_ts = { l_wait / 1000000000LL, l_wait % 1000000000LL };
+		nanosleep(&l_ts, NULL);
+	} else if (l_elapsed - l_target > 100000000LL) {
+		s_base = l_now; // too far behind: start again from here
+		s_base_cycles = a_cycles;
+	}
 }
 
 // read the clock into the IO_CLOCK registers (all little endian)

@@ -108,6 +108,7 @@ int main(int argc, char **argv)
 			// start executing at PC
 		if (!engine_65816_halted()) {
 			engine_65816_step();
+			io_throttle(engine_65816_cycle_count()); // IO_SPEED
 		} else {
 			// nighty night
 			ts.tv_sec = 0;

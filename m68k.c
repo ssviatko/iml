@@ -119,6 +119,7 @@ int main(int argc, char **argv)
 			// run a batch of instructions between checks of the message queue
 			for (int i = 0; i < 1000 && !engine_m68k_halted(); ++i)
 				engine_m68k_step();
+			io_throttle(engine_m68k_cycle_count()); // IO_SPEED
 		} else {
 			// nighty night
 			ts.tv_sec = 0;

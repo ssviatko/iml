@@ -81,6 +81,7 @@ const static uint32_t IO_CON_CR = 0x17;
 // Misc environment
 const static uint32_t IO_VIDMODE = 0x20;
 const static uint32_t IO_RANDBYTE = 0x21;
+const static uint32_t IO_SPEED = 0xbe;	// 0 = as fast as possible, 1-255 = that many MHz
 
 // Clock (all little endian). Write any value to IO_CLOCK_UPDATE, then read the rest: they
 // all describe the same moment. Local time; months 0-11, days of the week 0-6 (Sunday = 0)
@@ -217,6 +218,7 @@ void m68k_mem_write32(uint32_t a_address, uint32_t a_long);
 
 // floating point support
 void clock_update(void);
+void io_throttle(long a_cycles);
 void fp_init_constant(uint8_t a_byte);
 void fp_to_ascii(uint8_t a_byte);
 void fp_multiply(uint8_t a_byte);

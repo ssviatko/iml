@@ -113,6 +113,13 @@ LOMEM so their variables don't overlap:
 
 FRE(0) gives the free memory.
 
+Speed: BASIC normally runs as fast as the emulator can go. To run it at the
+speed of a real machine, set the IO_SPEED soft switch to a number of MHz
+(1-255; 0 is as fast as possible again):
+
+  POKE &H1BFCBE, 8          (an 8 MHz 68000)
+  POKE &H1BFCBE, 0          (full speed)
+
 
 Variables
 ---------

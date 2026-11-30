@@ -89,6 +89,7 @@ int main(int argc, char **argv)
 			// start executing at PC
 		if (!engine_z80_halted()) {
 			engine_z80_step();
+			io_throttle(engine_z80_cycle_count()); // IO_SPEED
 		} else {
 			// nighty night
 			ts.tv_sec = 0;
