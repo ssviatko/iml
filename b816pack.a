@@ -443,13 +443,31 @@ pk_conv:
 st_pack:
 	jsr evaladdr
 	+MOV32 d1,a1			; where
-	+LDD32 D_PRGEND,d3
-	+ADDI32 2-D_SIZE,d3
-	+SUB32 a6,d3			; the lines' length, with the zero word
-	+MOV32 d3,d4
-	+ADDI32 PK_HDR,d4		; the whole thing
+	jsr pklen
 	; it has to be in RAM, not in the stack's low memory, not in BASIC's own block
 	jsr memrange
+	+PUSH32 a1
+	jsr packto
+	+POP32 d5
+	jsr pstr
+	!tx "Packed ",0
+	jmp pk_tail
+pk_sig:
+	!tx "IMLBPROG"
+
+; D3.L = the program's lines' length (with the zero word), D4.L = the length of a pack of
+; them. Keeps the rest
+pklen:
+	+LDD32 D_PRGEND,d3
+	+ADDI32 2-D_SIZE,d3
+	+SUB32 a6,d3
+	+MOV32 d3,d4
+	+ADDI32 PK_HDR,d4
+	rts
+
+; pack the program (D3 from pklen) at A1: the header, then the lines, their headers big
+; endian as the 68000 has them. Keeps D3-D7/A2-A6
+packto:
 	+PUSH32 a1
 	ldy #6
 @s:
@@ -479,22 +497,32 @@ st_pack:
 	jsr pk_first
 	sec
 	jsr pk_conv
-	+POP32 d5
-	jsr pstr
-	!tx "Packed ",0
-	jmp pk_tail
-pk_sig:
-	!tx "IMLBPROG"
+	pla
+	pla
+	rts
 
 ; UNPACK address: replace the program with the one packed at address (the variables
 ; are cleared). Everything is checked before the program is touched
 st_unpack:
 	jsr evaladdr
 	+MOV32 d1,a2			; the pack
-	+MOV32 d1,d0
+	+LDI32 X1CEND,d7		; (it can be anywhere in memory)
+	jsr unpackfrom
+	jsr pstr
+	!tx "Unpacked ",0
+	+MOV32 d5,d1
+	jmp pk_lines
+
+; replace the program with the pack at A2, which can't go past D7 (the variables are
+; cleared, the files closed) -> D5.L = the lines. Everything is checked before the program
+; is touched: Not a packed program, Packed by another BASIC version, Out of memory
+unpackfrom:
+	+MOV32 a2,d0
 	+ADDI32 PK_HDR,d0
-	+CMPI32 X1CEND+1,d0
+	+CMP32 d7,d0
+	beq +
 	bcs @np
++
 	ldy #6
 @s:
 	lda [a2],y
@@ -527,8 +555,10 @@ st_unpack:
 	+MOV32 a2,d0
 	+ADDI32 PK_HDR,d0
 	+ADD32 d3,d0
-	+CMPI32 X1CEND+1,d0
+	+CMP32 d7,d0
+	beq +
 	bcs @np
++
 	lda #D_SIZE+1024
 	ldx #a0
 	jsr pk_lea
@@ -618,10 +648,8 @@ st_unpack:
 	jsr pk_conv
 	+STD32 a0,D_PRGEND		; (the zero word)
 	jsr pk_clr
-	jsr pstr
-	!tx "Unpacked ",0
-	+POP32 d1
-	jmp pk_lines
+	+POP32 d5
+	rts
 
 ; A0 = the pack's lines (A2 + PK_HDR)
 pk_pkl:

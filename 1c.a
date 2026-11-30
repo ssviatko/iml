@@ -99,6 +99,10 @@ x1crominit
 	!rl
 	sep #$20
 	!as
+	lda #$00			;power on/reset: the MLI starts over (nothing open, no prefix)
+	sta+3 $0011fe			;(its "set up" mark, see mli816c.a)
+	sta+3 $0011ff
+	jsr mliinstall
 	ldx #initbanner
 	stx dpla
 	lda #$1c
@@ -664,7 +668,9 @@ moncmd
 	jsr parse_getchar
 .local3
 	cmp #'Q'
-	beq haltcmd
+	bne .localq
+	jmp haltcmd
+.localq
 	cmp #'D'
 	bne .local4
 	jmp+2 dumpcmd
@@ -720,6 +726,10 @@ moncmd
 	bne .local13
 	jmp basiccmd
 .local13
+	cmp #'P'
+	bne .local14
+	jmp filercmd
+.local14
 	jmp moncmd
 .localfp
 	jsr fpcmd
@@ -744,6 +754,10 @@ haltmsg
 	!tx "Halting 65816 engine.."
 	!byte $0d,$00
 	
+filercmd
+	jsl $001018			;P: the ROM filer (through its vector)
+	jmp moncmd
+
 	!zone asciidumpcmd
 asciidumpcmd
 	sta monlast
@@ -2352,6 +2366,7 @@ monreenter				;back from BASIC: native, D = 0, the monitor's stack and banks
 	!as
 	phk
 	plb
+	jsr mliinstall
 	jmp moncmd
 
 basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
@@ -2381,6 +2396,118 @@ basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
 	!tx "IMLBASIC"
 .nobasic
 	!tx "No BASIC loaded"
+	!byte $0d, $00
+
+	!zone mliinstall
+mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $001020)
+	php				;at the MLI: its header has "IMLPRDOS" at +8, on a $100 boundary
+	rep #$10			;between BASIC and the end of bank $1C; they're JML header+0, +4
+	sep #$20			;and +22. No MLI: they go to nomli/nofiler. DB = $1C, D = 0
+	!as
+	!rl
+	stz scratch2
+	lda #>basicbase
+	sta scratch2_m
+	lda #$1c
+	sta scratch2_h
+.look
+	ldy #$0008
+.sig
+	lda [scratch2],y
+	cmp .sigtxt-8,y
+	bne .next
+	iny
+	cpy #$0010
+	bne .sig
+	lda #$5c			;found: JML header, header+4, header+22
+	sta+3 $001010
+	sta+3 $001018
+	sta+3 $001020
+	lda #$1c
+	sta+3 $001013
+	sta+3 $00101b
+	sta+3 $001023
+	rep #$20
+	!al
+	lda scratch2
+	sta+3 $001011
+	clc
+	adc #4
+	sta+3 $001019
+	adc #18
+	sta+3 $001021
+	plp
+	rts
+	!as
+.next
+	inc scratch2_m
+	bne .look
+	lda #$5c			;not there
+	sta+3 $001010
+	sta+3 $001018
+	sta+3 $001020
+	lda #$1c
+	sta+3 $001013
+	sta+3 $00101b
+	sta+3 $001023
+	rep #$20
+	!al
+	lda #nomli
+	sta+3 $001011
+	lda #nofiler
+	sta+3 $001019
+	sta+3 $001021
+	plp
+	rts
+	!as
+.sigtxt
+	!tx "IMLPRDOS"
+
+nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
+	php				;A = 1 (as wide as A is), carry set
+	sep #$20
+	lda 2,s
+	clc
+	adc #4
+	sta 2,s
+	lda 3,s
+	adc #0
+	sta 3,s
+	plp
+	lda+3 $1c0000 + .one
+	sec
+	rtl
+.one
+	!word $0001
+
+nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
+	php				;A = 1, carry set
+	rep #$30
+	!al
+	!rl
+	phx
+	sep #$20
+	!as
+	ldx #$0000
+.pr
+	lda+3 $1c0000 + .msg,x
+	beq .done
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	inx
+	bra .pr
+.done
+	rep #$30
+	!al
+	plx
+	plp
+	lda+3 $1c0000 + .one
+	sec
+	rtl
+	!as
+	!rl
+.msg
+	!tx "No MLI"
 	!byte $0d, $00
 
 	!zone widthcmd
@@ -3007,6 +3134,8 @@ helpmsg
 	!tx "L <addr>  Disassemble 65816 Inst."
 	!byte $0d
 	!tx "M <mode>  Change video mode, 8/9"
+	!byte $0d
+	!tx "P         ROM filer (volumes, catalog)"
 	!byte $0d
 	!tx "Q         Halt the processor"
 	!byte $0d

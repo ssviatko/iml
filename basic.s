@@ -52,6 +52,12 @@ IO_CLOCK_YEAR	equ	IO+$af		; 2 bytes
 IO_CLOCK_DOW	equ	IO+$b1		; 0-6, Sunday = 0
 IO_CLOCK_UPDATE	equ	IO+$b2		; write: read the clock into the above
 
+MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
+MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
+MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
+MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
+MLI_LSBUF	equ	$17a400		; the I/O buffer of LOAD and SAVE
+
 FP_INIT		equ	IO+$40		; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
 FP_MUL		equ	IO+$42
 FP_DIV		equ	IO+$43
@@ -189,6 +195,12 @@ D_OUTPTR	equ	2000		; when not 0, putc writes here instead (MLIST)
 D_INGP		equ	2004		; INGEST: where it is in the text,
 D_INGN		equ	2008		; lines taken in,
 D_INGL		equ	2012		; and the text line it's on
+D_FREF		equ	2016		; 8 bytes: files #1-#8: the ProDOS ref_num (0 = not open)
+D_FMODE		equ	2024		; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPUT):
+					; the last line ended with a CR (a LF next is skipped)
+D_FCOL		equ	2032		; 8 bytes: the column PRINT # is at in each file (stops at 255)
+D_FOUT		equ	2040		; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
+					; (2041-2047 free)
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
 D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
@@ -314,6 +326,20 @@ E_EF		equ	28		; END FN without RETURN
 E_EP		equ	29		; END PROC without PROC
 E_NP		equ	30		; not a packed program (or a damaged one)
 E_PV		equ	31		; packed by a different version of BASIC
+E_BN		equ	32		; bad file number (not 1-8, or not open)
+E_FNF		equ	33		; file not found
+E_BM		equ	34		; bad file mode (INPUT # from an output file, ...)
+E_AO		equ	35		; file already open
+E_IO		equ	36		; device I/O error (and any other ProDOS error)
+E_FE		equ	37		; file already exists
+E_DK		equ	38		; disk full
+E_IE		equ	39		; input past end
+E_NM		equ	40		; bad file name
+E_TF		equ	41		; too many files
+E_DU		equ	42		; device unavailable
+E_PD		equ	43		; permission denied
+E_PN		equ	44		; path not found
+E_LAST		equ	44		; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -411,6 +437,16 @@ TX_DRAWTEXT	equ	18		; a statement
 TX_TEXTWIDTH	equ	19		; a function
 TX_MLIST	equ	20		; a statement
 TX_INGEST	equ	21		; a statement
+TX_OPEN		equ	22		; statements: files (OPEN ... RMDIR, in the order of fsttab)
+TX_CLOSE	equ	23
+TX_WRITE	equ	24
+TX_KILL		equ	25
+TX_NAME		equ	26
+TX_PREFIX	equ	27
+TX_CATALOG	equ	28
+TX_FILER	equ	29
+TX_MKDIR	equ	30
+TX_RMDIR	equ	31
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -418,7 +454,11 @@ TX_INGEST	equ	21		; a statement
 PACKVER		equ	1
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
-TK_LASTFN	equ	$f6
+TK_EOF		equ	$f7
+TK_LOF		equ	$f8
+TK_SAVE		equ	$f9		; statements after the functions (newstmt checks for them)
+TK_LOAD		equ	$fa
+TK_LASTFN	equ	$f8
 
 ; ---------------------------------------------------------------- macros
 
@@ -449,6 +489,7 @@ cold:
 	move.l #DEF_LOMEM,a6
 	move.l #DEF_HIMEM,d0
 	bsr setup
+	bsr mliclose0			; (files left open before a reset)
 	bsr do_new
 	bsr banner
 	bra ready
@@ -539,6 +580,11 @@ setup:
 	clr.b D_TRACE(a6)
 	move.w #$fff,D_GRCOLOR(a6)	; white in every mode
 	clr.b D_NODITHER(a6)		; gradients dithered
+	lea D_FREF(a6),a0		; no files open (D_FREF ... D_FOUT)
+	moveq #7,d1
+.f:
+	clr.l (a0)+
+	dbra d1,.f
 	lea D_VZERO(a6),a0
 	clr.l (a0)+
 	clr.l (a0)+
@@ -619,6 +665,7 @@ main:
 toplevel:
 	clr.b D_GRAD(a6)
 	clr.l D_OUTPTR(a6)		; output back on the screen
+	clr.b D_FOUT(a6)
 	move.l #STACKTOP,D_STMTSP(a6)
 	clr.l D_TMPBASE(a6)
 	clr.l D_GCFLOOR(a6)
@@ -1122,8 +1169,10 @@ do_new:
 	clr.l D_CONTPTR(a6)
 	; fall into clear_all
 
-; CLEAR: forget the variables, strings, the control stack and the READ position
+; CLEAR: forget the variables, strings, the control stack and the READ position, and
+; close the files
 clear_all:
+	bsr closeall
 	move.l D_MEMTOP(a6),a0
 	move.l a0,D_VARBOT(a6)
 	move.l a0,D_TMPPTR(a6)
@@ -1155,8 +1204,22 @@ restore_at:
 putc:
 	tst.l D_OUTPTR(a6)
 	bne .mem
+	tst.b D_FOUT(a6)
+	bne .file
 	move.b d0,IO_CON_CHAROUT
 	move.b d0,IO_CON_REGISTER
+	rts
+.file:
+	movem.l d0-d3/a0,-(sp)
+	move.b d0,-(sp)			; (the byte at (sp))
+	moveq #0,d3
+	move.b D_FOUT(a6),d3
+	subq.w #1,d3
+	move.l sp,a0
+	moveq #1,d2
+	bsr fwrite
+	addq.l #2,sp
+	movem.l (sp)+,d0-d3/a0
 	rts
 .mem:
 	move.l a0,-(sp)
@@ -1214,6 +1277,20 @@ pstr:
 
 ; print the zero terminated string at A0. keeps all registers
 puts:
+	tst.b D_FOUT(a6)		; to a file: in one WRITE
+	beq .c
+	tst.l D_OUTPTR(a6)
+	bne .c
+	movem.l d0-d1/a0,-(sp)
+	moveq #-1,d1
+.n:
+	addq.l #1,d1
+	tst.b (a0,d1.l)
+	bne .n
+	bsr putn
+	movem.l (sp)+,d0-d1/a0
+	rts
+.c:
 	movem.l d0/a0,-(sp)
 .l:
 	move.b (a0)+,d0
@@ -1224,10 +1301,24 @@ puts:
 	movem.l (sp)+,d0/a0
 	rts
 
-; print D1 bytes at A0
+; print D1 bytes at A0 (-> A0 after them, D1 = 0)
 putn:
 	tst.l d1
 	beq .r
+	tst.b D_FOUT(a6)		; to a file: in one WRITE
+	beq .l
+	tst.l D_OUTPTR(a6)
+	bne .l
+	movem.l d2-d3,-(sp)
+	moveq #0,d3
+	move.b D_FOUT(a6),d3
+	subq.w #1,d3
+	move.l d1,d2
+	bsr fwrite
+	adda.l d1,a0
+	moveq #0,d1
+	movem.l (sp)+,d2-d3
+	rts
 .l:
 	move.b (a0)+,d0
 	bsr putc
@@ -1706,6 +1797,8 @@ kwtab2:
 	dc.b "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	dc.b "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
 	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
+	dc.b "OPEN",0,"CLOSE",0,"WRITE",0,"KILL",0,"NAME",0,"PREFIX",0,"CATALOG",0,"FILER",0
+	dc.b "MKDIR",0,"RMDIR",0
 	dc.b 0
 	even
 
@@ -1729,7 +1822,7 @@ kwtab:
 	dc.b "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	dc.b "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	dc.b "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0
+	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0
 	dc.b 0
 	even
 
@@ -1977,9 +2070,32 @@ newstmt:
 	bsr st_midset
 	bra after_stmt
 .nm:
+	cmp.b #TK_SAVE,d0
+	bne .nl
+	bsr st_save
+	bra after_stmt
+.nl:
+	cmp.b #TK_LOAD,d0
+	bne .nk
+	bsr st_load
+	bra after_stmt
+.nk:
 	cmp.b #TK_EXT,d0
 	bne .nx
 	move.b (a5)+,d0			; a two byte token: TIMEGET and HELP are statements
+	cmp.b #TX_OPEN,d0		; the file statements: from a table
+	bcs .hp
+	cmp.b #TX_RMDIR,d0
+	bhi ns_sn
+	sub.b #TX_OPEN,d0
+	and.w #$ff,d0
+	add.w d0,d0
+	add.w d0,d0
+	lea fsttab(pc),a0
+	move.l (a0,d0.w),a0
+	jsr (a0)
+	bra after_stmt
+.hp:
 	cmp.b #TX_HELP,d0
 	bne .pk
 	bsr st_help
@@ -2085,8 +2201,10 @@ nextline:
 	bra newstmt
 .end:
 	tst.l D_CALLFR(a6)		; the end of the program in an FN/PROC body
-	beq .direct
+	beq .pend
 	ERROR E_DF
+.pend:
+	bsr closeall			; the program ended: as END
 .direct:
 	jmp ready
 
@@ -2212,12 +2330,17 @@ errmsgs:
 	dc.b "RESUME without",0,"Unprintable",0,"Illegal direct",0,"Undefined label",0,"Array not dimensioned",0
 	dc.b "DEF without END",0,"END FN without RETURN",0,"END PROC without PROC",0
 	dc.b "Not a packed program",0,"Packed by another BASIC version",0
+	dc.b "Bad file number",0,"File not found",0,"Bad file mode",0,"File already open",0
+	dc.b "Device I/O error",0,"File already exists",0,"Disk full",0,"Input past end",0
+	dc.b "Bad file name",0,"Too many files",0,"Device unavailable",0,"Permission denied",0
+	dc.b "Path not found",0
 	even
 
 ; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
 gwnum:
 	dc.b 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
 	dc.b 39,40
+	dc.b 52,53,54,55,57,58,61,62,64,67,68,70,76
 	even
 
 ; Ctrl-Z: stop, remembering where for CONT
@@ -2256,6 +2379,7 @@ st_end:
 	cmp.b #TK_FN,d0
 	beq .fn
 	clr.l D_CONTPTR(a6)
+	bsr closeall
 	jmp ready
 .proc:
 	addq.l #1,a5
@@ -3228,10 +3352,15 @@ st_let:
 	move.l (sp)+,a1
 	bra assign
 
+; PRINT [#n,] items: to file n if there's a #n (D_FOUT, for putc), else to the screen
 st_print:
+	bsr pfile
 	bsr peek
 	cmp.b #TK_USING,d0
-	beq st_using
+	bne .nu
+	bsr st_using
+	bra .done
+.nu:
 	moveq #0,d7			; 1: the last item was ; or , (no new line)
 .l:
 	bsr peek
@@ -3249,6 +3378,8 @@ st_print:
 	cmp.b #',',d0
 	bne .t
 	addq.l #1,a5
+	tst.b D_FOUT(a6)
+	bne .fz
 .z:
 	bsr space			; to the next 14 column zone
 	moveq #0,d0
@@ -3258,13 +3389,25 @@ st_print:
 	tst.w d0
 	bne .z
 	bra .l
+.fz:
+	bsr outcol			; a file: 14 - column MOD 14 spaces
+	divu #14,d0
+	swap d0
+	moveq #14,d1
+	sub.w d0,d1
+.fzl:
+	bsr space
+	subq.w #1,d1
+	bne .fzl
+	bra .l
 .t:
 	cmp.b #TK_TAB,d0
 	bne .s
 	addq.l #1,a5
-	bsr parenbyte			; TAB(0) is the first column
+	bsr parenbytep			; TAB(0) is the first column
 .tl:
-	cmp.b IO_CON_CURSORH,d1
+	bsr outcol
+	cmp.b d0,d1
 	bls .l
 	bsr space
 	bra .tl
@@ -3272,7 +3415,7 @@ st_print:
 	cmp.b #TK_SPC,d0
 	bne .e
 	addq.l #1,a5
-	bsr parenbyte
+	bsr parenbytep
 .sl:
 	tst.b d1
 	beq .l
@@ -3280,15 +3423,16 @@ st_print:
 	subq.b #1,d1
 	bra .sl
 .e:
-	bsr eval
+	bsr evalp
 	bsr printva
 	moveq #0,d7
 	bra .l
 .end:
 	tst.l d7
-	bne .r
+	bne .done
 	bsr crlf
-.r:
+.done:
+	clr.b D_FOUT(a6)		; output back on the screen
 	rts
 
 ; ( byte expression ) -> D1
@@ -3296,6 +3440,23 @@ parenbyte:
 	EXPECT '('
 	bsr evalbyte
 	EXPECT ')'
+	rts
+
+; parenbyte while printing to a file: as evalp
+parenbytep:
+	move.b D_FOUT(a6),-(sp)
+	clr.b D_FOUT(a6)
+	bsr parenbyte
+	move.b (sp)+,D_FOUT(a6)
+	rts
+
+; eval while printing (PRINT, WRITE): the expression could call a function that prints
+; (to the screen or another file), so D_FOUT is 0 while it runs and put back after it
+evalp:
+	move.b D_FOUT(a6),-(sp)
+	clr.b D_FOUT(a6)
+	bsr eval
+	move.b (sp)+,D_FOUT(a6)
 	rts
 
 ; print VA: strings as they are, numbers with a space (or -) in front and a space after
@@ -3317,6 +3478,9 @@ printva:
 ; ---------------------------------------------------------------- INPUT, LINE INPUT
 
 st_input:
+	bsr peek
+	cmp.b #'#',d0
+	beq st_finput
 	move.l a5,D_INSAVE(a6)
 .again:
 	bsr peek
@@ -3455,6 +3619,8 @@ st_line:
 	bne st_gline
 	addq.l #1,a5
 	bsr peek
+	cmp.b #'#',d0
+	beq st_flinput
 	cmp.b #'"',d0
 	bne .v
 	bsr eval
@@ -3673,6 +3839,7 @@ st_lomem:
 	bne .fc
 	cmp.l #DEF_LOMEM,d0
 	bcs .fc
+	bsr closeall			; (the files belong to this block)
 	move.l a6,-(sp)
 	move.l d0,a6
 	bsr checkblock
@@ -4514,6 +4681,7 @@ fntab:
 	dc.l fn_pi,fn_root,fn_peek,fn_fre,fn_len,fn_asc,fn_val,fn_chr
 	dc.l fn_str,fn_left,fn_right,fn_mid,fn_hex,fn_dec,fn_instr
 	dc.l fn_string,fn_space,fn_ucase,fn_lcase,fn_inkey,fn_pos,fn_cint,fn_err,fn_erl,fn_rndbyte,fn_irnd
+	dc.l fn_eof,fn_lof
 
 ; ---------------------------------------------------------------- operators
 
@@ -5937,7 +6105,7 @@ st_error:
 	cmp.b (a0,d0.w),d1
 	beq .e
 	addq.w #1,d0
-	cmp.w #E_PV+1,d0
+	cmp.w #E_LAST+1,d0
 	bcs .l
 	move.l d1,D_ERRNUM(a6)
 	moveq #E_UP,d0
@@ -5960,7 +6128,10 @@ fn_erl:
 ; PRINT USING format$; item [, or ; item ...]
 st_using:
 	addq.l #1,a5
+	move.b D_FOUT(a6),-(sp)		; (as evalp)
+	clr.b D_FOUT(a6)
 	bsr evalstr
+	move.b (sp)+,D_FOUT(a6)
 	move.l D_VA+4(a6),D_UFMT(a6)
 	move.l D_VA+8(a6),D_UFLEN(a6)
 	beq .fc
@@ -5982,7 +6153,7 @@ st_using:
 	beq .fin
 	moveq #1,d0			; print up to the next field, going round if need be
 	bsr ufield
-	bsr eval
+	bsr evalp
 	cmp.b #1,D_UTYPE(a6)
 	beq .num
 	cmp.w #T_STR,D_VA(a6)
@@ -7032,12 +7203,7 @@ pdechex:
 st_pack:
 	bsr evaladdr
 	move.l d1,a1			; where
-	lea D_SIZE(a6),a2		; the lines
-	move.l D_PRGEND(a6),d3
-	addq.l #2,d3
-	sub.l a2,d3			; their length, with the zero word
-	move.l d3,d4
-	add.l #PK_HDR,d4		; the whole thing
+	bsr pklen
 	; it has to be in RAM, not in the stack's low memory, not in BASIC's own block
 	move.l a1,d0
 	cmp.l #DEF_LOMEM,d0
@@ -7053,22 +7219,7 @@ st_pack:
 	bhi .fc				; ends inside or above its start
 .ok:
 	move.l a1,-(sp)
-	lea pk_sig(pc),a0
-	moveq #7,d0
-.s:
-	move.b (a0)+,(a1)+
-	dbra d0,.s
-	move.l #PACKVER,d0
-	bsr putlong
-	move.l d3,d0
-	bsr putlong
-	move.l a2,a0
-	move.l d3,d1
-	bsr cksum
-	bsr putlong
-	move.l a2,a0			; the lines
-	move.l d3,d0
-	bsr copyb
+	bsr packto
 	move.l (sp)+,d5
 	PRINTS "Packed "
 	move.l d4,d1
@@ -7085,14 +7236,57 @@ st_pack:
 pk_sig:
 	dc.b "IMLBPROG"
 
+; the program's lines -> A2, D3.L = their length (with the zero word), D4.L = the length of
+; a pack of them. Keeps the rest
+pklen:
+	lea D_SIZE(a6),a2
+	move.l D_PRGEND(a6),d3
+	addq.l #2,d3
+	sub.l a2,d3
+	move.l d3,d4
+	add.l #PK_HDR,d4
+	rts
+
+; pack the program (A2, D3 from pklen) at A1: the header, then the lines. Keeps D3-D7/A2-A6
+packto:
+	lea pk_sig(pc),a0
+	moveq #7,d0
+.s:
+	move.b (a0)+,(a1)+
+	dbra d0,.s
+	move.l #PACKVER,d0
+	bsr putlong
+	move.l d3,d0
+	bsr putlong
+	move.l a2,a0
+	move.l d3,d1
+	bsr cksum
+	bsr putlong
+	move.l a2,a0			; the lines
+	move.l d3,d0
+	bra copyb
+
 ; UNPACK address: replace the program with the one packed at address (the variables
 ; are cleared). Everything is checked before the program is touched
 st_unpack:
 	bsr evaladdr
 	move.l d1,a2			; the pack
-	move.l d1,d0
+	move.l #X1CEND,d7		; (it can be anywhere in memory)
+	bsr unpackfrom
+	PRINTS "Unpacked "
+	moveq #0,d0
+	move.l d5,d1
+	bsr pint
+	PRINTS <" lines",13>
+	jmp ready
+
+; replace the program with the pack at A2, which can't go past D7 (the variables are
+; cleared, the files closed) -> D5.L = the lines. Everything is checked before the program
+; is touched: Not a packed program, Packed by another BASIC version, Out of memory
+unpackfrom:
+	move.l a2,d0
 	add.l #PK_HDR,d0
-	cmp.l #X1CEND,d0
+	cmp.l d7,d0
 	bhi .np
 	move.l a2,a0
 	lea pk_sig(pc),a1
@@ -7116,7 +7310,7 @@ st_unpack:
 	move.l a2,d0
 	add.l #PK_HDR,d0
 	add.l d3,d0
-	cmp.l #X1CEND,d0
+	cmp.l d7,d0
 	bhi .np
 	lea D_SIZE+1024(a6),a0
 	add.l d3,a0
@@ -7181,12 +7375,8 @@ st_unpack:
 	move.l a0,D_PRGEND(a6)
 	bsr clear_all
 	clr.l D_CONTPTR(a6)
-	PRINTS "Unpacked "
-	moveq #0,d0
-	move.l (sp)+,d1
-	bsr pint
-	PRINTS <" lines",13>
-	jmp ready
+	move.l (sp)+,d5
+	rts
 .np:
 	ERROR E_NP
 .pv:
@@ -9800,6 +9990,1229 @@ fn_inkey:
 	move.b d2,(a0)
 	rts
 
+; ---------------------------------------------------------------- files
+
+; BASIC's files (docs/mli.md): numbers 1-8, each with a 1024 byte I/O buffer at
+; MLI_FBUFS + (n-1)*1024. Routines work with "the file index" n-1 (0-7) in D3, which indexes
+; D_FREF (the ProDOS ref_num, 0 = not open), D_FMODE (1 INPUT, 2 OUTPUT/APPEND; bit 7: the
+; last line read ended with a CR) and D_FCOL (the column PRINT # is at). MLI parameter tables
+; are made on the stack (byte by byte: their fields are at odd offsets). ProDOS errors become
+; BASIC errors through ferr. Text files are TXT ($04) with lines ending in a CR (13);
+; reading also takes a LF as a line end, and a CR then a LF as one.
+
+; the file statements, from TX_OPEN on
+fsttab:
+	dc.l st_open,st_close,st_write,st_kill,st_name,st_prefix,st_catalog,st_filer
+	dc.l st_mkdir,st_rmdir
+
+; call the MLI: D0.B = the call number, A0 = the parameter table -> D0.L = the ProDOS
+; error, Z set if none. Keeps every other register
+mli:
+	movem.l d6/a6,-(sp)
+	move.b d0,d6
+	move.l a0,a6
+	jsr MLI_ENTRY
+	movem.l (sp)+,d6/a6
+	tst.b d0
+	rts
+
+; CLOSE with ref_num 0: every file the MLI has open (a cold start: files left open before
+; a reset). Keeps all but D0
+mliclose0:
+	move.l a0,-(sp)
+	clr.w -(sp)
+	move.b #1,(sp)			; +0 1, +1 ref_num 0
+	move.l sp,a0
+	move.b #$cc,d0
+	bsr mli
+	addq.l #2,sp
+	move.l (sp)+,a0
+	rts
+
+; store D0.L as a 3 byte little endian pointer at A1 (a parameter table field). Keeps all
+put24:
+	move.l d0,-(sp)
+	move.b d0,(a1)
+	lsr.l #8,d0
+	move.b d0,1(a1)
+	lsr.l #8,d0
+	move.b d0,2(a1)
+	move.l (sp)+,d0
+	rts
+
+; the ProDOS error D0.B as a BASIC error (doesn't return; ON ERROR can trap it)
+ferr:
+	lea .tab(pc),a0
+.l:
+	move.b (a0)+,d1
+	beq .io
+	cmp.b d1,d0
+	beq .f
+	addq.l #1,a0
+	bra .l
+.f:
+	moveq #0,d0
+	move.b (a0),d0
+	jmp error
+.io:
+	moveq #E_IO,d0			; $27, $52 and anything else
+	jmp error
+.tab:
+	dc.b $43,E_BN,$46,E_FNF,$50,E_AO,$47,E_FE,$48,E_DK,$4c,E_IE,$40,E_NM,$4b,E_NM
+	dc.b $42,E_TF,$49,E_TF,$28,E_DU,$45,E_DU,$2b,E_PD,$4e,E_PD,$44,E_PN,$4d,E_FC
+	dc.b 0
+	even
+
+; a file number D0:D1 (from evalint) -> D3.L = its index (0-7); Bad file number if it isn't
+; 1-8. Keeps all but D3
+fnum:
+	tst.l d0
+	bne .bn
+	move.l d1,d3
+	subq.l #1,d3
+	cmp.l #8,d3
+	bcc .bn
+	rts
+.bn:
+	ERROR E_BN
+
+; [#]n at A5 -> D3 = the index of file n, which must be open (else Bad file number), and
+; D2.L = its mode (1 INPUT, 2 OUTPUT)
+fileno:
+	bsr peek
+	cmp.b #'#',d0
+	bne .n
+	addq.l #1,a5
+.n:
+	bsr evalint
+	bsr fnum
+	; fall into fmode
+
+; file index D3 -> D2.L = its mode (1 INPUT, 2 OUTPUT); Bad file number if it isn't open.
+; Keeps all but D2/A0
+fmode:
+	lea D_FREF(a6),a0
+	tst.b (a0,d3.w)
+	beq .bn
+	lea D_FMODE(a6),a0
+	moveq #3,d2
+	and.b (a0,d3.w),d2
+	rts
+.bn:
+	ERROR E_BN
+
+; the "#n," of PRINT # and WRITE # at A5: D_FOUT = n (a file open for output, else Bad file
+; number / Bad file mode). No # there: D_FOUT = 0 (the screen)
+pfile:
+	clr.b D_FOUT(a6)
+	bsr peek
+	cmp.b #'#',d0
+	bne .r
+	bsr fileno
+	cmp.b #2,d2
+	bne .bm
+	addq.b #1,d3
+	move.b d3,D_FOUT(a6)
+	bsr peek			; a comma, or nothing (PRINT #1: a new line)
+	beq .r
+	cmp.b #':',d0
+	beq .r
+	cmp.b #TK_ELSE,d0
+	beq .r
+	EXPECT ','
+.r:
+	rts
+.bm:
+	ERROR E_BM
+
+; the column the output is at (D_FOUT's file, or the screen's cursor) -> D0.L. Keeps the rest
+outcol:
+	moveq #0,d0
+	move.b D_FOUT(a6),d0
+	beq .s
+	move.l a0,-(sp)
+	lea D_FCOL-1(a6),a0
+	move.b (a0,d0.w),d0
+	move.l (sp)+,a0
+	rts
+.s:
+	move.b IO_CON_CURSORH,d0
+	rts
+
+; is the word at A0 (upper case, zero terminated) next at A5 (after spaces), as a whole
+; word? If so A5 goes past it and Z is set (D0 = 0), else Z is clear. For AS, OUTPUT and
+; APPEND, which aren't keywords. Keeps D1-D7/A1-A4
+isword:
+	bsr peek
+	move.l a1,-(sp)
+	move.l a5,a1
+.l:
+	move.b (a0)+,d0
+	beq .e
+	cmp.b (a1)+,d0
+	beq .l
+	bra .no
+.e:
+	move.b (a1),d0			; it mustn't go on as a longer name
+	bsr islabel
+	bcc .no
+	cmp.b #'$',d0
+	beq .no
+	cmp.b #'%',d0
+	beq .no
+	cmp.b #'&',d0
+	beq .no
+	move.l a1,a5
+	move.l (sp)+,a1
+	moveq #0,d0
+	rts
+.no:
+	move.l (sp)+,a1
+	moveq #1,d0
+	rts
+
+w_as:
+	dc.b "AS",0
+w_output:
+	dc.b "OUTPUT",0
+w_append:
+	dc.b "APPEND",0
+	even
+
+; a string expression at A5 -> a counted path (up to 64 characters, else Bad file name) at
+; A1 (65 bytes). Keeps A1
+getpath:
+	move.l a1,-(sp)
+	bsr evalstr
+	move.l (sp)+,a1
+	move.l D_VA+8(a6),d0
+	cmp.l #64,d0
+	bhi .nm
+	move.b d0,(a1)
+	move.l D_VA+4(a6),a0
+	lea 1(a1),a2
+	bra .e
+.l:
+	move.b (a0)+,(a2)+
+.e:
+	dbra d0,.l
+	rts
+.nm:
+	ERROR E_NM
+
+; at the end of a statement (nothing, : or ELSE)? Z set if so. D0 = the next character
+stmtend:
+	bsr peek
+	beq .r
+	cmp.b #':',d0
+	beq .r
+	cmp.b #TK_ELSE,d0
+.r:
+	rts
+
+; MLI call D0.B with a 2 parameter table: +1 the ref_num of file index D3, +2 a 3 byte value
+; D1 -> D1.L = that value after the call (GET_MARK, SET_MARK, GET_EOF, SET_EOF), D0.B = the
+; ProDOS error, Z set if none. Keeps all but D0-D1
+fcall2:
+	movem.l d2/a0-a1,-(sp)
+	subq.l #6,sp
+	move.b d0,d2
+	move.b #2,(sp)
+	lea D_FREF(a6),a0
+	move.b (a0,d3.w),1(sp)
+	move.l d1,d0
+	lea 2(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b d2,d0
+	bsr mli
+	moveq #0,d1
+	move.b 4(sp),d1
+	lsl.l #8,d1
+	move.b 3(sp),d1
+	lsl.l #8,d1
+	move.b 2(sp),d1
+	addq.l #6,sp
+	movem.l (sp)+,d2/a0-a1
+	tst.b d0
+	rts
+
+; CREATE the path at A1 (counted) with file type D1.B and storage type D2.B ($01 a file, $0D
+; a directory), access $C3, dated now; A0 = room for the 13 byte table -> D0.B = the ProDOS
+; error, Z set if none. Keeps all but D0
+create:
+	move.l a1,-(sp)
+	move.b #7,(a0)
+	move.l a1,d0
+	lea 1(a0),a1
+	bsr put24
+	move.b #$c3,4(a0)
+	move.b d1,5(a0)
+	clr.b 6(a0)
+	clr.b 7(a0)
+	move.b d2,8(a0)
+	clr.b 9(a0)
+	clr.b 10(a0)
+	clr.b 11(a0)
+	clr.b 12(a0)
+	move.b #$c0,d0
+	bsr mli
+	move.l (sp)+,a1
+	tst.b d0
+	rts
+
+; close file index D3 (if it's open) -> D0.B = the ProDOS error, Z set if none. The number
+; is free afterwards even if the CLOSE failed. Keeps all but D0
+closef:
+	movem.l d1/a0,-(sp)
+	lea D_FREF(a6),a0
+	moveq #0,d0
+	move.b (a0,d3.w),d1
+	beq .r
+	clr.b (a0,d3.w)
+	lea D_FMODE(a6),a0
+	clr.b (a0,d3.w)
+	subq.l #2,sp
+	move.b #1,(sp)
+	move.b d1,1(sp)
+	move.l sp,a0
+	move.b #$cc,d0
+	bsr mli
+	addq.l #2,sp
+.r:
+	movem.l (sp)+,d1/a0
+	tst.b d0
+	rts
+
+; close every file (RUN, NEW, CLEAR, END, LOMEM, editing the program); errors are ignored.
+; Keeps all registers
+closeall:
+	movem.l d0/d3,-(sp)
+	clr.b D_FOUT(a6)
+	moveq #7,d3
+.l:
+	bsr closef
+	dbra d3,.l
+	movem.l (sp)+,d0/d3
+	rts
+
+; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
+; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
+fwrite:
+	movem.l d1-d4/a0-a1,-(sp)
+	lea -10(sp),sp			; the WRITE table
+.l:
+	tst.l d2
+	beq .x
+	move.l d2,d4			; at most 32K at a time
+	cmp.l #$8000,d4
+	bls .c
+	move.l #$8000,d4
+.c:
+	move.b #4,(sp)
+	lea D_FREF(a6),a1
+	move.b (a1,d3.w),1(sp)
+	move.l a0,d0
+	lea 2(sp),a1
+	bsr put24
+	move.b d4,5(sp)
+	move.w d4,d0
+	lsr.w #8,d0
+	move.b d0,6(sp)
+	move.l a0,a1			; the data
+	move.l sp,a0
+	move.b #$cb,d0
+	bsr mli
+	bne ferr
+	lea D_FCOL(a6),a0		; the column
+	move.b (a0,d3.w),d1
+	move.l d4,d0
+	subq.l #1,d0
+.cl:
+	cmp.b #13,(a1)+
+	bne .cn
+	moveq #0,d1
+	bra .ce
+.cn:
+	cmp.b #$ff,d1
+	beq .ce
+	addq.b #1,d1
+.ce:
+	subq.l #1,d0
+	bpl .cl
+	move.b d1,(a0,d3.w)
+	move.l a1,a0
+	sub.l d4,d2
+	bra .l
+.x:
+	lea 10(sp),sp
+	movem.l (sp)+,d1-d4/a0-a1
+	rts
+
+; go back D0.L bytes in file index D3 (INPUT # read further than it used), and forget the
+; CR at the end of the last line (D_FMODE bit 7) -> D0.B = the ProDOS error, Z set if none.
+; Keeps all but D0-D1
+fback:
+	move.l d0,-(sp)
+	move.b #$cf,d0			; GET_MARK
+	bsr fcall2
+	bne .r
+	sub.l (sp),d1
+	move.b #$ce,d0			; SET_MARK
+	bsr fcall2
+	bne .r
+	move.l a0,-(sp)
+	lea D_FMODE(a6),a0
+	bclr #7,(a0,d3.w)
+	move.l (sp)+,a0
+	moveq #0,d0
+.r:
+	addq.l #4,sp
+	tst.b d0
+	rts
+
+; read the next line of file index D3 (open for INPUT: NEWLINE stops a READ at a CR) into a
+; temporary string -> A0 = the text (a zero after it), D1.L = its length, D2.L = how many
+; bytes ended it (1: a CR or a LF; 0: the end of the file). Carry set (D1 = 0) if the file
+; was already at its end. A LF right after a CR is skipped (D_FMODE bit 7 says the last line
+; ended with a CR); if a READ went past a LF, the mark goes back to just after it. Lines
+; can be up to 65535 characters (else String too long). Keeps D3-D7/A1-A4
+frdline:
+	movem.l d3-d7/a1-a4,-(sp)
+	lea -10(sp),sp			; the READ table
+	move.l #256,d5			; the buffer's size
+	move.l d5,d0
+	addq.l #1,d0
+	bsr talloc
+	move.l a0,a4
+	moveq #0,d4			; the bytes in it
+.rd:
+	move.b #4,(sp)
+	lea D_FREF(a6),a1
+	move.b (a1,d3.w),1(sp)
+	lea (a4,d4.l),a0
+	move.l a0,d0
+	lea 2(sp),a1
+	bsr put24
+	move.l d5,d7
+	sub.l d4,d7			; the request
+	move.b d7,5(sp)
+	move.w d7,d0
+	lsr.w #8,d0
+	move.b d0,6(sp)
+	move.l sp,a0
+	move.b #$ca,d0
+	bsr mli
+	beq .got
+	cmp.b #$4c,d0
+	bne ferr
+	moveq #0,d2			; the end of the file
+	tst.l d4
+	bne .fin
+	lea 10(sp),sp			; nothing at all
+	movem.l (sp)+,d3-d7/a1-a4
+	moveq #0,d1
+	ori.b #1,ccr
+	rts
+.got:
+	moveq #0,d6
+	move.b 8(sp),d6
+	lsl.w #8,d6
+	move.b 7(sp),d6			; the bytes read
+	lea D_FMODE(a6),a1
+	bclr #7,(a1,d3.w)
+	beq .nsk
+	cmp.b #10,(a4)			; the LF of a CR LF: drop it
+	bne .nsk
+	subq.l #1,d6
+	subq.l #1,d7
+	lea 1(a4),a0
+	move.l a4,a1
+	move.l d6,d0
+	bsr copyb
+	tst.l d6
+	beq .rd
+.nsk:
+	lea (a4,d4.l),a0		; a LF in what was read?
+	moveq #0,d0
+.lf:
+	cmp.l d6,d0
+	bcc .nolf
+	cmp.b #10,(a0,d0.l)
+	beq .islf
+	addq.l #1,d0
+	bra .lf
+.islf:
+	add.l d0,d4			; the line ends there
+	sub.l d0,d6
+	subq.l #1,d6			; the bytes read after the LF: go back
+	beq .one
+	move.l d6,d0
+	bsr fback
+	bne ferr
+.one:
+	moveq #1,d2
+	bra .fin
+.nolf:
+	tst.l d6
+	beq .short
+	cmp.b #13,-1(a0,d6.l)
+	bne .nocr
+	add.l d6,d4			; a CR (the NEWLINE stop)
+	subq.l #1,d4
+	lea D_FMODE(a6),a1
+	bset #7,(a1,d3.w)
+	moveq #1,d2
+	bra .fin
+.nocr:
+	add.l d6,d4
+	cmp.l d7,d6
+	bcs .short			; less than asked for: the end of the file
+	cmp.l #65535,d5			; the buffer is full: twice the size
+	bcc .ls
+	add.l d5,d5
+	cmp.l #65535,d5
+	bls .g
+	move.l #65535,d5
+.g:
+	move.l d5,d0
+	addq.l #1,d0
+	bsr talloc
+	move.l a0,a1
+	move.l a4,a0
+	move.l a1,a4
+	move.l d4,d0
+	bsr copyb
+	bra .rd
+.short:
+	moveq #0,d2
+.fin:
+	clr.b (a4,d4.l)
+	move.l a4,a0
+	move.l d4,d1
+	lea 10(sp),sp
+	movem.l (sp)+,d3-d7/a1-a4
+	andi.b #$fe,ccr
+	rts
+.ls:
+	ERROR E_LS
+
+; OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
+;   INPUT: the file must be there. OUTPUT: made if it isn't (TXT), emptied if it is.
+;   APPEND: made if it isn't, written at its end
+st_open:
+	lea -80(sp),sp			; 0: the path (65), 66: the parameter table (13)
+	move.l sp,a1
+	bsr getpath
+	move.b #TK_FOR,d0
+	bsr expect
+	moveq #1,d4			; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
+	bsr peek
+	cmp.b #TK_INPUT,d0
+	bne .o
+	addq.l #1,a5
+	bra .as
+.o:
+	moveq #2,d4
+	lea w_output(pc),a0
+	bsr isword
+	beq .as
+	moveq #3,d4
+	lea w_append(pc),a0
+	bsr isword
+	bne .sn
+.as:
+	lea w_as(pc),a0
+	bsr isword
+	bne .sn
+	move.l d4,-(sp)
+	bsr peek
+	cmp.b #'#',d0
+	bne .n
+	addq.l #1,a5
+.n:
+	bsr evalint
+	bsr fnum
+	move.l (sp)+,d4
+	lea D_FREF(a6),a0
+	tst.b (a0,d3.w)
+	bne .ao
+	cmp.w #1,d4
+	beq .open
+	lea 66(sp),a0			; OUTPUT, APPEND: make it if it isn't there
+	move.l sp,a1
+	moveq #$04,d1			; TXT
+	moveq #$01,d2
+	bsr create
+	beq .open
+	cmp.b #$47,d0			; (it's there already)
+	bne ferr
+.open:
+	lea 66(sp),a1
+	move.b #3,(a1)+
+	move.l sp,d0
+	bsr put24			; +1 the path
+	addq.l #3,a1
+	move.l d3,d0
+	moveq #10,d1
+	lsl.l d1,d0
+	add.l #MLI_FBUFS,d0
+	bsr put24			; +4 the I/O buffer
+	lea 66(sp),a0
+	move.b #$c8,d0
+	bsr mli
+	bne ferr
+	moveq #0,d5
+	move.b 7(a0),d5			; +7 the ref_num
+	lea D_FREF(a6),a0
+	move.b d5,(a0,d3.w)
+	lea D_FCOL(a6),a0
+	clr.b (a0,d3.w)
+	lea D_FMODE(a6),a0
+	move.b #2,(a0,d3.w)
+	cmp.w #1,d4
+	bne .w
+	move.b #1,(a0,d3.w)
+	lea 66(sp),a0			; INPUT: NEWLINE on, at a CR
+	move.b #3,(a0)
+	move.b d5,1(a0)
+	st 2(a0)
+	move.b #13,3(a0)
+	move.b #$c9,d0
+	bsr mli
+	bne .cerr
+	bra .done
+.w:
+	moveq #0,d1
+	move.b #$d0,d0			; OUTPUT: SET_EOF 0
+	cmp.w #2,d4
+	beq .set
+	move.b #$d1,d0			; APPEND: GET_EOF, then SET_MARK there
+	bsr fcall2
+	bne .cerr
+	move.b #$ce,d0
+.set:
+	bsr fcall2
+	bne .cerr
+.done:
+	lea 80(sp),sp
+	rts
+.cerr:
+	move.l d0,-(sp)			; close it again
+	bsr closef
+	move.l (sp)+,d0
+	bra ferr
+.ao:
+	ERROR E_AO
+.sn:
+	ERROR E_SN
+
+; CLOSE [[#]n [, [#]n ...]]: no numbers, every file. Closing a number that isn't open is
+; nothing
+st_close:
+	bsr stmtend
+	beq .all
+.l:
+	bsr peek
+	cmp.b #'#',d0
+	bne .n
+	addq.l #1,a5
+.n:
+	bsr evalint
+	bsr fnum
+	bsr closef
+	bne ferr
+	bsr peek
+	cmp.b #',',d0
+	bne .r
+	addq.l #1,a5
+	bra .l
+.r:
+	rts
+.all:
+	moveq #0,d4			; the first error
+	moveq #7,d3
+.a:
+	bsr closef
+	beq .an
+	tst.b d4
+	bne .an
+	move.b d0,d4
+.an:
+	dbra d3,.a
+	move.b d4,d0
+	bne ferr
+	rts
+
+; WRITE [#n,] items: strings in quotes, numbers without spaces, commas between them, then
+; a CR (to file n, or the screen)
+st_write:
+	bsr pfile
+.l:
+	bsr stmtend
+	beq .end
+	bsr evalp
+	cmp.w #T_STR,D_VA(a6)
+	bne .num
+	moveq #'"',d0
+	bsr putc
+	move.l D_VA+4(a6),a0
+	move.l D_VA+8(a6),d1
+	bsr putn
+	moveq #'"',d0
+	bsr putc
+	bra .sep
+.num:
+	bsr numtext
+	bsr puts
+.sep:
+	bsr peek
+	cmp.b #',',d0
+	beq .c
+	cmp.b #';',d0
+	bne .end
+.c:
+	addq.l #1,a5
+	moveq #',',d0
+	bsr putc
+	bra .l
+.end:
+	bsr crlf
+	clr.b D_FOUT(a6)
+	rts
+
+; INPUT #n, var [, var ...]: fields as INPUT reads them (a quoted string, or text up to a
+; comma), from as many lines as it takes: a field that ends a line without a comma after
+; it makes the next one start on a new line, and empty lines are skipped there. An empty
+; field is "" or 0; one that isn't a number for a numeric variable is a Type mismatch.
+; What's left of the last line is read by the next INPUT # (the file goes back to it)
+st_finput:
+	addq.l #1,a5
+	bsr evalint
+	bsr fnum
+	bsr fmode
+	cmp.b #1,d2
+	bne .bm
+	EXPECT ','
+	lea -16(sp),sp			; 0: where it is in the line (0: no line yet), 4: the
+	clr.l (sp)			; line's end, 8: the bytes that ended it, 12: the index
+	move.l d3,12(sp)
+.var:
+	bsr target			; -> A1, D7
+	move.l (sp),d0
+	beq .rl
+	move.l d0,a0
+	bsr peeka0
+	tst.b d0
+	bne .fld
+	move.l (sp),a0			; the end of the line: after a comma, an empty field
+	cmp.b #',',-1(a0)
+	beq .fld
+.rl:
+	move.l 12(sp),d3
+	bsr frdline			; (keeps A1, D7)
+	bcs .ie
+	move.l a0,(sp)
+	add.l d1,a0
+	move.l a0,4(sp)
+	move.l d2,8(sp)
+	move.l (sp),a0
+	bsr peeka0
+	tst.b d0
+	beq .rl				; an empty line
+.fld:
+	move.l (sp),a0
+	move.l a1,-(sp)
+	move.w d7,-(sp)
+	bsr field			; -> A0, D1, A3 after it
+	move.w (sp)+,d7
+	move.l (sp)+,a1
+	move.l a3,(sp)
+	cmp.w #K_STR,d7
+	bne .num
+	move.l a0,D_VA+4(a6)
+	move.l d1,D_VA+8(a6)
+	move.w #T_STR,D_VA(a6)
+	bra .set
+.num:
+	moveq #0,d0
+	tst.l d1
+	beq .zero
+	move.l d1,d0
+	move.l a1,-(sp)
+	move.w d7,-(sp)
+	bsr strnum
+	move.w (sp)+,d7
+	move.l (sp)+,a1
+	tst.l d0
+	bne .tm
+	bra .set
+.zero:
+	bsr setint
+.set:
+	bsr assign
+	bsr peek
+	cmp.b #',',d0
+	bne .done
+	addq.l #1,a5
+	bra .var
+.done:
+	move.l (sp),d0			; anything left on the line? the file goes back to it
+	beq .x
+	move.l d0,a0
+	bsr peeka0
+	tst.b d0
+	beq .x
+	move.l 4(sp),d0
+	sub.l (sp),d0
+	add.l 8(sp),d0
+	move.l 12(sp),d3
+	bsr fback
+	bne ferr
+.x:
+	lea 16(sp),sp
+	rts
+.bm:
+	ERROR E_BM
+.ie:
+	ERROR E_IE
+.tm:
+	ERROR E_TM
+
+; LINE INPUT #n, var$: the next line, as it is
+st_flinput:
+	addq.l #1,a5
+	bsr evalint
+	bsr fnum
+	bsr fmode
+	cmp.b #1,d2
+	bne .bm
+	EXPECT ','
+	move.l d3,-(sp)
+	bsr target
+	move.l (sp)+,d3
+	cmp.w #K_STR,d7
+	bne .tm
+	bsr frdline			; (keeps A1, D7)
+	bcs .ie
+	move.l a0,D_VA+4(a6)
+	move.l d1,D_VA+8(a6)
+	move.w #T_STR,D_VA(a6)
+	bra assign
+.bm:
+	ERROR E_BM
+.ie:
+	ERROR E_IE
+.tm:
+	ERROR E_TM
+
+; ( [#]n ) -> D3 = the index of open file n, D2 = its mode
+fparen:
+	EXPECT '('
+	bsr fileno
+	EXPECT ')'
+	rts
+
+; EOF(n): -1 if file n is at its end (nothing more to read), else 0
+fn_eof:
+	bsr fparen
+	move.b #$d1,d0			; GET_EOF
+	bsr fcall2
+	bne ferr
+	move.l d1,d4
+	move.b #$cf,d0			; GET_MARK
+	bsr fcall2
+	bne ferr
+	cmp.l d4,d1
+	bcc .yes
+	lea D_FMODE(a6),a0		; one byte left after a line that ended with a CR: the
+	btst #7,(a0,d3.w)		; end, if it's the LF of a CR LF
+	beq .no
+	move.l d1,d5
+	addq.l #1,d1
+	cmp.l d4,d1
+	bne .no
+	lea -12(sp),sp			; READ it (into 10(sp))
+	move.b #4,(sp)
+	lea D_FREF(a6),a0
+	move.b (a0,d3.w),1(sp)
+	lea 10(sp),a0
+	move.l a0,d0
+	lea 2(sp),a1
+	bsr put24
+	move.b #1,5(sp)
+	clr.b 6(sp)
+	move.l sp,a0
+	move.b #$ca,d0
+	bsr mli
+	bne ferr
+	move.b 10(sp),d6
+	lea 12(sp),sp
+	cmp.b #10,d6
+	bne .back
+	lea D_FMODE(a6),a0
+	bclr #7,(a0,d3.w)
+	bra .yes
+.back:
+	move.l d5,d1			; not a LF: back to it
+	move.b #$ce,d0
+	bsr fcall2
+	bne ferr
+.no:
+	moveq #0,d0
+	moveq #0,d1
+	bra setint
+.yes:
+	moveq #-1,d0
+	moveq #-1,d1
+	bra setint
+
+; LOF(n): the length of file n in bytes
+fn_lof:
+	bsr fparen
+	move.b #$d1,d0			; GET_EOF
+	bsr fcall2
+	bne ferr
+	moveq #0,d0
+	bra setint
+
+; MLI call D4.B with a path from A5 and a 1 parameter table: +1 the path (KILL, PREFIX)
+pathop:
+	lea -70(sp),sp			; 0: the table, 4: the path
+	move.l d4,-(sp)
+	lea 8(sp),a1
+	bsr getpath
+	move.l (sp)+,d4
+	move.b #1,(sp)
+	lea 4(sp),a0
+	move.l a0,d0
+	lea 1(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b d4,d0
+	bsr mli
+	bne ferr
+	lea 70(sp),sp
+	rts
+
+; KILL path$: delete a file (or an empty directory)
+st_kill:
+	move.b #$c1,d4			; DESTROY
+	bra pathop
+
+; PREFIX [path$]: set the prefix (a full path, or partial: from the prefix). Alone: print it
+st_prefix:
+	bsr stmtend
+	beq .show
+	move.b #$c6,d4			; SET_PREFIX
+	bra pathop
+.show:
+	lea -70(sp),sp			; 0: the table, 4: the prefix
+	move.b #1,(sp)
+	lea 4(sp),a0
+	clr.b (a0)
+	move.l a0,d0
+	lea 1(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b #$c7,d0			; GET_PREFIX
+	bsr mli
+	bne ferr
+	lea 4(sp),a0
+	moveq #0,d1
+	move.b (a0)+,d1
+	bsr putn
+	bsr crlf
+	lea 70(sp),sp
+	rts
+
+; NAME old$ AS new$: rename a file or directory (in the same directory)
+st_name:
+	lea -140(sp),sp			; 0: the table, 8: the old path, 74: the new one
+	lea 8(sp),a1
+	bsr getpath
+	lea w_as(pc),a0
+	bsr isword
+	bne .sn
+	lea 74(sp),a1
+	bsr getpath
+	move.b #2,(sp)
+	lea 8(sp),a0
+	move.l a0,d0
+	lea 1(sp),a1
+	bsr put24
+	lea 74(sp),a0
+	move.l a0,d0
+	lea 4(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b #$c2,d0			; RENAME
+	bsr mli
+	bne ferr
+	lea 140(sp),sp
+	rts
+.sn:
+	ERROR E_SN
+
+; MKDIR path$: make a directory
+st_mkdir:
+	lea -80(sp),sp			; 0: the path, 66: the table
+	move.l sp,a1
+	bsr getpath
+	lea 66(sp),a0
+	moveq #$0f,d1			; DIR
+	moveq #$0d,d2
+	bsr create
+	bne ferr
+	lea 80(sp),sp
+	rts
+
+; RMDIR path$: delete an empty directory (Path not found if it isn't a directory)
+st_rmdir:
+	lea -86(sp),sp			; 0: the path, 66: the table (18)
+	move.l sp,a1
+	bsr getpath
+	lea 66(sp),a0
+	move.b #$0a,(a0)
+	move.l sp,d0
+	lea 1(a0),a1
+	bsr put24
+	move.b #$c4,d0			; GET_FILE_INFO
+	bsr mli
+	bne ferr
+	cmp.b #$0d,8(a0)		; the storage type
+	bne .pn
+	move.b #1,(a0)
+	move.b #$c1,d0			; DESTROY
+	bsr mli
+	bne ferr
+	lea 86(sp),sp
+	rts
+.pn:
+	ERROR E_PN
+
+; CATALOG [path$]: as the filer's C command (the prefix's directory if no path)
+st_catalog:
+	lea -66(sp),sp
+	bsr stmtend
+	beq .p
+	move.l sp,a1
+	bsr getpath
+	move.l sp,a0
+	bra .go
+.p:
+	suba.l a0,a0
+.go:
+	bsr col0
+	jsr MLI_CATALOG
+	tst.b d0
+	bne ferr
+	lea 66(sp),sp
+	rts
+
+; FILER: the ROM filer's command line; back here when it quits
+st_filer:
+	bsr col0
+	movem.l d0-d7/a0-a6,-(sp)
+	jsr MLI_FILER
+	movem.l (sp)+,d0-d7/a0-a6
+	rts
+
+; ---------------------------------------------------------------- SAVE, LOAD
+
+; SAVE path$: the program, packed as PACK makes it, as a BAS file ($FC). A file that's
+; already there with that name is replaced
+st_save:
+	lea -92(sp),sp			; 0: the parameter tables, 24: the path
+	lea 24(sp),a1
+	bsr getpath
+	bsr pklen			; A2 = the lines, D3 their length, D4 the pack's
+	bsr lsroom
+	move.l D_STRTOP(a6),a1		; the pack goes in the free memory
+	bsr packto
+	move.b #1,(sp)			; DESTROY the old one (not there is fine)
+	bsr lspath
+	move.l sp,a0
+	move.b #$c1,d0
+	bsr mli
+	beq .c
+	cmp.b #$46,d0
+	bne ferr
+.c:
+	lea 24(sp),a1
+	move.l #$fc,d1			; BAS
+	moveq #1,d2
+	move.l sp,a0
+	bsr create
+	bne ferr
+	bsr lsopen
+	move.l D_STRTOP(a6),a2
+	move.b #$cb,d0			; WRITE
+	bsr lsxfer
+	bne ferr
+	lea 92(sp),sp
+	rts
+
+; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
+; cleared and the files closed; a running program stops). A file of another type is a Bad
+; file mode
+st_load:
+	lea -92(sp),sp			; 0: the parameter tables, 24: the path
+	lea 24(sp),a1
+	bsr getpath
+	move.b #$0a,(sp)		; GET_FILE_INFO: is it a BAS file?
+	bsr lspath
+	move.l sp,a0
+	move.b #$c4,d0
+	bsr mli
+	bne ferr
+	cmp.b #$fc,5(sp)
+	bne .bm
+	bsr lsopen
+	move.b #2,(sp)			; GET_EOF: its length -> D4
+	move.b d5,1(sp)
+	move.l sp,a0
+	move.b #$d1,d0
+	bsr mli
+	bne .ce
+	moveq #0,d4
+	move.b 4(sp),d4
+	lsl.l #8,d4
+	move.b 3(sp),d4
+	lsl.l #8,d4
+	move.b 2(sp),d4
+	move.l D_TMPPTR(a6),d0		; room for it in the free memory?
+	sub.l D_STRTOP(a6),d0
+	cmp.l d4,d0
+	bcs .om
+	move.l D_STRTOP(a6),a2
+	move.b #$ca,d0			; READ
+	bsr lsxfer
+	bne ferr
+	move.l D_STRTOP(a6),a2
+	move.l a2,d7
+	add.l d4,d7			; (the pack can't go past what was read)
+	lea 92(sp),sp
+	bsr unpackfrom
+	jmp ready
+.bm:
+	ERROR E_BM
+.ce:
+	move.l d0,d7			; an error with the file open: close it first
+	bsr lsclose
+	move.l d7,d0
+	bra ferr
+.om:
+	bsr lsclose
+	ERROR E_OM
+
+; is there room for D4.L bytes in the free memory (from D_STRTOP up to the temporary
+; strings)? Out of memory if not. Keeps all but D0
+lsroom:
+	move.l D_TMPPTR(a6),d0
+	sub.l D_STRTOP(a6),d0
+	cmp.l d4,d0
+	bcs .om
+	rts
+.om:
+	ERROR E_OM
+
+; (in st_save/st_load's frame, called with one more return address on the stack) store the
+; path's address (28(sp) here) as the pointer at +1 of the table at 4(sp). Keeps all but D0
+lspath:
+	move.l a1,-(sp)
+	lea 32(sp),a1
+	move.l a1,d0
+	lea 9(sp),a1
+	bsr put24
+	move.l (sp)+,a1
+	rts
+
+; (in st_save/st_load's frame) OPEN the path with the LOAD/SAVE I/O buffer -> D5.B = the
+; ref_num. ProDOS errors are BASIC errors. Keeps all but D0
+lsopen:
+	movem.l a0-a1,-(sp)
+	lea 12(sp),a0			; the table
+	move.b #3,(a0)
+	lea 36(sp),a1			; the path
+	move.l a1,d0
+	lea 1(a0),a1
+	bsr put24
+	move.l #MLI_LSBUF,d0
+	lea 4(a0),a1
+	bsr put24
+	move.b #$c8,d0
+	bsr mli
+	bne ferr
+	move.b 7(a0),d5
+	movem.l (sp)+,a0-a1
+	rts
+
+; (in st_save/st_load's frame) READ (D0.B = $CA) or WRITE ($CB) D4.L bytes at A2 with ref_num
+; D5, 32K at a time, then CLOSE -> D0.B = the CLOSE's error, Z set if none. Another ProDOS
+; error (or a READ that comes up short) closes the file and is a BASIC error
+lsxfer:
+	movem.l d2-d4/d6/a0-a3,-(sp)
+	move.b d0,d6
+	lea 36(sp),a0			; the table
+	move.l a2,a3
+.l:
+	tst.l d4
+	beq .c
+	move.l #$8000,d2
+	cmp.l d4,d2
+	bls .n
+	move.l d4,d2
+.n:
+	move.b #4,(a0)
+	move.b d5,1(a0)
+	move.l a3,d0
+	lea 2(a0),a1
+	bsr put24
+	move.b d2,5(a0)
+	move.w d2,d0
+	lsr.w #8,d0
+	move.b d0,6(a0)
+	move.b d6,d0
+	bsr mli
+	bne .e
+	moveq #0,d0
+	move.b 8(a0),d0
+	lsl.w #8,d0
+	move.b 7(a0),d0
+	tst.l d0
+	beq .eof
+	add.l d0,a3
+	sub.l d0,d4
+	bra .l
+.eof:
+	moveq #$4c,d0			; (shorter than it said)
+.e:
+	move.l d0,d7
+	bsr lsclose0
+	move.l d7,d0
+	bra ferr
+.c:
+	bsr lsclose0
+	movem.l (sp)+,d2-d4/d6/a0-a3
+	tst.b d0
+	rts
+
+; CLOSE ref_num D5 (a table on the stack) -> D0.B = the error, Z set if none. Keeps the rest
+lsclose:
+lsclose0:
+	move.l a0,-(sp)
+	subq.l #2,sp
+	move.b #1,(sp)
+	move.b d5,1(sp)
+	move.l sp,a0
+	move.b #$cc,d0
+	bsr mli
+	addq.l #2,sp
+	move.l (sp)+,a0
+	tst.b d0
+	rts
+
 ; ---------------------------------------------------------------- HELP
 
 ; HELP              the manual (BASIC_README, built in), a screen at a time
@@ -10190,6 +11603,7 @@ helptab:
 	dc.b "INPUT [",34,"prompt",34,";] var [, var ...]",10
 	dc.b "Read values typed at the keyboard, separated by commas. With ; after the",10
 	dc.b "prompt a ",34,"? ",34," is shown; with a comma it isn't. Bad input: ",34,"?Redo from start",34,".",10
+	dc.b "INPUT #n, var [, var ...]   fields from file n (HELP FILES)",10
 	dc.b 0
 	dc.b "DIM",0,0
 	dc.b "DIM name(size [, size ...]) [, ...]",10
@@ -10257,6 +11671,7 @@ helptab:
 	dc.b "; prints the next item right after, , moves to the next 14 column zone, a",10
 	dc.b "; or , at the end stops the new line. TAB(n) and SPC(n) move along.",10
 	dc.b "PRINT USING format$; items: see HELP USING.",10
+	dc.b "PRINT #n, items (and PRINT #n, USING ...) print to file n (HELP FILES).",10
 	dc.b 0
 	dc.b "USING",0,0
 	dc.b "PRINT USING format$; item [; item ...]",10
@@ -10338,6 +11753,7 @@ helptab:
 	dc.b "LINE",0,0
 	dc.b "LINE(x1, y1, x2, y2 [, color])   draw a line (see HELP GR)",10
 	dc.b "LINE INPUT [",34,"prompt",34,";] var$      read a whole line into a string",10
+	dc.b "LINE INPUT #n, var$                the next line of file n",10
 	dc.b 0
 	dc.b "LOMEM",0,"HIMEM",0,0
 	dc.b "LOMEM address / HIMEM address",10
@@ -10432,6 +11848,9 @@ helptab:
 	dc.b "ERR, ERL             the error number and its line",10
 	dc.b "ERROR n              cause error n",10
 	dc.b "RESUME               end the handler (see HELP RESUME)",10
+	dc.b "Files: 52 bad file number, 53 not found, 54 bad mode, 55 already open, 57 I/O,",10
+	dc.b "58 exists, 61 disk full, 62 past end, 64 bad name, 67 too many files,",10
+	dc.b "68 no device, 70 permission denied, 76 path not found",10
 	dc.b 0
 	dc.b "LABELS",0,0
 	dc.b "LABELS",10
@@ -10583,6 +12002,24 @@ helptab:
 	dc.b "                 own deletes that line (variables are cleared afterwards)",10
 	dc.b "Edit a program as text with bsave/bload: MLIST &H170000, bsave it, edit it,",10
 	dc.b "end it with a zero byte, bload it back, then NEW: INGEST &H170000.",10
+	dc.b 0
+	dc.b "FILES",0,"OPEN",0,"CLOSE",0,"WRITE",0,"EOF",0,"LOF",0,0
+	dc.b "OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n    n = 1-8; OUTPUT empties the file",10
+	dc.b "CLOSE [[#]n, ...]   (alone: all)      PRINT #n, items    PRINT #n, USING ...",10
+	dc.b "WRITE [#n,] items   strings quoted, commas between   INPUT #n, vars",10
+	dc.b "LINE INPUT #n, a$   EOF(n) -1 at the end   LOF(n) the length in bytes",10
+	dc.b "Text files (TXT, lines end with a return). See HELP KILL, CATALOG, ERROR.",10
+	dc.b "  OPEN ",34,"LOG",34," FOR APPEND AS #1: PRINT #1, TIME$: CLOSE #1",10
+	dc.b 0
+	dc.b "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,0
+	dc.b "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
+	dc.b "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
+	dc.b "FILER           the ROM filer (O volumes, P prefix, C catalog, Q quits)",10
+	dc.b "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
+	dc.b 0
+	dc.b "SAVE",0,"LOAD",0,0
+	dc.b "SAVE path$    the program to disk: a BAS file, as PACK packs it",10
+	dc.b "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10

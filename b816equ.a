@@ -33,6 +33,12 @@ IO_CLOCK_YEAR = IO+$af	; 2 bytes
 IO_CLOCK_DOW = IO+$b1	; 0-6, Sunday = 0
 IO_CLOCK_UPDATE = IO+$b2	; write: read the clock into the above
 
+MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
+MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
+MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
+MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
+MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
+
 FP_INIT = IO+$40	; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
 FP_MUL = IO+$42
 FP_DIV = IO+$43
@@ -166,6 +172,12 @@ D_OUTPTR = 2000	; when not 0, putc writes here instead (MLIST)
 D_INGP = 2004	; INGEST: where it is in the text,
 D_INGN = 2008	; lines taken in,
 D_INGL = 2012	; and the text line it's on
+D_FREF = 2016	; 8 bytes: files #1-#8: the ProDOS ref_num (0 = not open)
+D_FMODE = 2024	; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPUT):
+					; the last line ended with a CR (a LF next is skipped)
+D_FCOL = 2032	; 8 bytes: the column PRINT # is at in each file (stops at 255)
+D_FOUT = 2040	; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
+					; (2041-2047 free)
 D_GSHIFT = 1908	; .w shift that brings the range under 65536
 D_GRNG16 = 1910	; .w the range shifted
 D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
@@ -291,6 +303,20 @@ E_EF = 28	; END FN without RETURN
 E_EP = 29	; END PROC without PROC
 E_NP = 30	; not a packed program (or a damaged one)
 E_PV = 31	; packed by a different version of BASIC
+E_BN = 32	; bad file number (not 1-8, or not open)
+E_FNF = 33	; file not found
+E_BM = 34	; bad file mode (INPUT # from an output file, ...)
+E_AO = 35	; file already open
+E_IO = 36	; device I/O error (and any other ProDOS error)
+E_FE = 37	; file already exists
+E_DK = 38	; disk full
+E_IE = 39	; input past end
+E_NM = 40	; bad file name
+E_TF = 41	; too many files
+E_DU = 42	; device unavailable
+E_PD = 43	; permission denied
+E_PN = 44	; path not found
+E_LAST = 44	; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -388,6 +414,16 @@ TX_DRAWTEXT = 18	; a statement
 TX_TEXTWIDTH = 19	; a function
 TX_MLIST = 20	; a statement
 TX_INGEST = 21	; a statement
+TX_OPEN = 22	; statements: files (OPEN ... RMDIR, in the order of fsttab)
+TX_CLOSE = 23
+TX_WRITE = 24
+TX_KILL = 25
+TX_NAME = 26
+TX_PREFIX = 27
+TX_CATALOG = 28
+TX_FILER = 29
+TX_MKDIR = 30
+TX_RMDIR = 31
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -395,5 +431,9 @@ TX_INGEST = 21	; a statement
 PACKVER = 1
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
-TK_LASTFN = $f6
+TK_EOF = $f7
+TK_LOF = $f8
+TK_SAVE = $f9	; statements after the functions (newstmt checks for them)
+TK_LOAD = $fa
+TK_LASTFN = $f8
 

@@ -109,6 +109,30 @@ int main(int argc, char **argv)
 			memset(l_b, 0, l_dsize);
 		} else {
 			printf("65816: read $%lx bytes of BASIC at $%06X and $%lx at $1D0000.\n", l_dsize, l_basic, l_csize);
+			// the MLI (docs/mli.md): its first part (header, ROM filer) at the next $100
+			// boundary above BASIC's data in bank $1C, where the monitor looks for it,
+			// and its core at the next $100 boundary above BASIC's code in bank $1D
+			uint32_t l_mli = l_basic + ((l_dsize + 0xff) & ~0xff);
+			uint32_t l_core = 0x1d0000 + ((l_csize + 0xff) & ~0xff);
+			FILE *ma = fopen("mli816.bin", "r"), *mc = fopen("mli816c.bin", "r");
+			if ((ma == NULL) || (mc == NULL)) {
+				fprintf(stderr, "65816: no mli816.bin/mli816c.bin, so no MLI.\n");
+			} else {
+				uint8_t *l_m = mem + l_mli;
+				size_t l_asize = fread(l_m, 1, 0x1d0000 - l_mli, ma);
+				size_t l_bsize2 = fread(mem + l_core, 1, 0x1e0000 - l_core, mc);
+				uint32_t l_morg = l_m[16] | (l_m[17] << 8) | (l_m[18] << 16) | (l_m[19] << 24);
+				if ((l_asize < 26) || memcmp(l_m + 8, "IMLPRDOS", 8) || (l_morg != l_mli) || (l_bsize2 == 0)) {
+					fprintf(stderr, "65816: mli816.bin isn't an MLI assembled for $%06X (rebuild it with make), not loaded.\n", l_mli);
+					memset(l_m, 0, l_asize);
+				} else {
+					printf("65816: read $%lx bytes of MLI at $%06X and $%lx at $%06X.\n", l_asize, l_mli, l_bsize2, l_core);
+				}
+			}
+			if (ma)
+				fclose(ma);
+			if (mc)
+				fclose(mc);
 		}
 	}
 	

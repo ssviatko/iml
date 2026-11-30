@@ -1092,6 +1092,7 @@ fntab:
 	!word fn_pi,fn_root,fn_peek,fn_fre,fn_len,fn_asc,fn_val,fn_chr
 	!word fn_str,fn_left,fn_right,fn_mid,fn_hex,fn_dec,fn_instr
 	!word fn_string,fn_space,fn_ucase,fn_lcase,fn_inkey,fn_pos,fn_cint,fn_err,fn_erl,fn_rndbyte,fn_irnd
+	!word fn_eof,fn_lof
 
 ; ---------------------------------------------------------------- operators
 

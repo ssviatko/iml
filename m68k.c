@@ -89,6 +89,24 @@ int main(int argc, char **argv)
 			memset(l_b, 0, l_bsize);
 		} else {
 			printf("read $%lx bytes of BASIC at $%06X.\n", l_bsize, l_basic);
+			// the MLI and the ROM filer (docs/mli.md) at the next $100 boundary above
+			// BASIC, where the monitor looks for them
+			uint32_t l_mli = l_basic + ((l_bsize + 0xff) & ~0xff);
+			FILE *mrom2 = fopen("mli68.bin", "r");
+			if (mrom2 == NULL) {
+				fprintf(stderr, "m68k: no mli68.bin, so no MLI.\n");
+			} else {
+				uint8_t *l_m = mem + l_mli;
+				size_t l_msize = fread(l_m, 1, M68K_ROM_BASE + M68K_ROM_SIZE - l_mli, mrom2);
+				fclose(mrom2);
+				uint32_t l_morg = (l_m[16] << 24) | (l_m[17] << 16) | (l_m[18] << 8) | l_m[19];
+				if ((l_msize < 26) || memcmp(l_m + 8, "IMLPRDOS", 8) || (l_morg != l_mli)) {
+					fprintf(stderr, "m68k: mli68.bin isn't an MLI assembled for $%06X (rebuild it with make), not loaded.\n", l_mli);
+					memset(l_m, 0, l_msize);
+				} else {
+					printf("read $%lx bytes of MLI at $%06X.\n", l_msize, l_mli);
+				}
+			}
 		}
 	}
 	// the 68000 takes its reset vectors from address 0: copy the ROM's vector table there

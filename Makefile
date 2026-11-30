@@ -31,12 +31,14 @@ BSAVE_OBJS = bsave.o
 BSAVE_TARGET = bsave
 BLOAD_OBJS = bload.o
 BLOAD_TARGET = bload
+FILER_OBJS = filer.o prodos.o
+FILER_TARGET = filer
 GCONV_OBJS = gconvert.o
 GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(CONS_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET)
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(CONS_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET)
 
 $(GCONV_TARGET): $(GCONV_OBJS)
 
@@ -45,6 +47,10 @@ $(GCONV_TARGET): $(GCONV_OBJS)
 $(BSAVE_TARGET): $(BSAVE_OBJS)
 
 	$(LD) $(BSAVE_OBJS) -o $(BSAVE_TARGET) $(LDFLAGS)
+
+$(FILER_TARGET): $(FILER_OBJS)
+
+	$(LD) $(FILER_OBJS) -o $(FILER_TARGET) $(LDFLAGS)
 
 $(BLOAD_TARGET): $(BLOAD_OBJS)
 
@@ -58,7 +64,7 @@ $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 
 	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS)
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a
 
 	acme -r e4.r e4.a
 	acme -r 1c.r 1c.a
@@ -66,6 +72,9 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	acme -DBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
 	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1c0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
 	acme -r b816.r b816.a
+	acme -DCORE=$$(( 0x1d0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
+	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$1d0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
+	acme -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
 $(Z80_TARGET): $(Z80_OBJS)
@@ -73,10 +82,11 @@ $(Z80_TARGET): $(Z80_OBJS)
 	z80asm zrom.z80 -o zrom.bin -l 2> zrom.lst
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
 	$(LD) $(M68K_OBJS) -o $(M68K_TARGET) $(LDFLAGS)
 
 $(RV_TARGET): $(RV_OBJS)
@@ -119,5 +129,6 @@ clean:
 	rm -f $(TCONS_TARGET)
 	rm -f $(BSAVE_TARGET)
 	rm -f $(BLOAD_TARGET)
+	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
 

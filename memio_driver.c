@@ -184,6 +184,41 @@ void io_throttle(long a_cycles)
 	}
 }
 
+// IO_BLOCK_READ/IO_BLOCK_WRITE: move a 512 byte block between a volume file and memory.
+// The buffer must be RAM (below the video buffer's end and outside the ROM); a buffer that
+// isn't, or a block past the end of the file, is BLOCK_ERR_RANGE
+static void block_io(int a_write)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	char l_name[8];
+	snprintf(l_name, sizeof(l_name), "vol%x", l_io[IO_BLOCK_DEVICE] & 0x0f);
+	uint32_t l_block = l_io[IO_BLOCK_BLOCK] | (l_io[IO_BLOCK_BLOCK + 1] << 8);
+	uint32_t l_addr = (l_io[IO_BLOCK_ADDRESS] | (l_io[IO_BLOCK_ADDRESS + 1] << 8) |
+		(l_io[IO_BLOCK_ADDRESS + 2] << 16)) & MEMTOP;
+	if ((l_addr + 512 > IOSTART) || ((l_addr < 0x10000) && (l_addr + 512 > 0xe400) && !a_write)) {
+		l_io[IO_BLOCK_ERROR] = BLOCK_ERR_RANGE; // (the 65816 ROM at E400 can't be read into)
+		return;
+	}
+	FILE *l_f = fopen(l_name, a_write ? "r+b" : "rb");
+	if (l_f == NULL) {
+		l_io[IO_BLOCK_ERROR] = (errno == ENOENT) ? BLOCK_ERR_NOFILE : BLOCK_ERR_ACCESS;
+		return;
+	}
+	uint8_t l_err = 0;
+	if ((fseek(l_f, 0, SEEK_END) != 0) || ((long)(l_block + 1) * 512 > ftell(l_f)))
+		l_err = BLOCK_ERR_RANGE;
+	else if (fseek(l_f, (long)l_block * 512, SEEK_SET) != 0)
+		l_err = BLOCK_ERR_ACCESS;
+	else if (a_write) {
+		if (fwrite(g_shm_ptr + l_addr, 1, 512, l_f) != 512)
+			l_err = BLOCK_ERR_ACCESS;
+	} else if (fread(g_shm_ptr + l_addr, 1, 512, l_f) != 512)
+		l_err = BLOCK_ERR_ACCESS;
+	if (fclose(l_f) != 0)
+		l_err = BLOCK_ERR_ACCESS;
+	l_io[IO_BLOCK_ERROR] = l_err;
+}
+
 // read the clock into the IO_CLOCK registers (all little endian)
 void clock_update(void)
 {
@@ -309,6 +344,10 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		g_window[2] = a_byte;
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_C) {
 		g_window[3] = a_byte;
+	} else if (a_address == IOSTART + IO_BLOCK_READ) {
+		block_io(0);
+	} else if (a_address == IOSTART + IO_BLOCK_WRITE) {
+		block_io(1);
 	} else if (a_address == IOSTART + IO_CLOCK_UPDATE) {
 		clock_update();
 	} else if (a_address == IOSTART + IO_RANDBYTE) {

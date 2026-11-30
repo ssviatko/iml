@@ -374,6 +374,8 @@ kwtab2:
 	!tx "TIMEGET",0,"TIME$",0,"TIMEYEAR",0,"TIMEMONTH",0,"TIMEDOM",0,"TIMEDOW",0
 	!tx "TIMEHOUR",0,"TIMEMINUTE",0,"TIMESECOND",0,"TIMEMS",0,"TIMEEPOCH",0
 	!tx "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
+	!tx "OPEN",0,"CLOSE",0,"WRITE",0,"KILL",0,"NAME",0,"PREFIX",0,"CATALOG",0,"FILER",0
+	!tx "MKDIR",0,"RMDIR",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -396,7 +398,7 @@ kwtab:
 	!tx "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	!tx "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	!tx "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0
+	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0
 	!byte 0
 
 ; ---------------------------------------------------------------- LIST, DELETE
@@ -763,9 +765,29 @@ newstmt:
 	jsr st_midset
 	bra after_stmt
 @nm:
+	cmp #TK_SAVE
+	bne @nl
+	jsr st_save
+	brl after_stmt
+@nl:
+	cmp #TK_LOAD
+	bne @nk
+	jsr st_load
+	brl after_stmt
+@nk:
 	cmp #TK_EXT
 	bne @nx
 	jsr tk_get5			; a two byte token: TIMEGET, HELP... are statements
+	cmp #TX_OPEN			; the file statements: from a table
+	bcc @xs
+	cmp #TX_RMDIR+1
+	bcs ns_sn
+	sbc #TX_OPEN-1			; (carry clear)
+	asl
+	tax
+	jsr (fsttab,x)
+	bra after_stmt
+@xs:
 	ldx #0
 @xl:
 	lda tk_xst,x
@@ -845,8 +867,10 @@ nextline:
 	jmp newstmt
 @end:
 	+TSTD32 D_CALLFR		; the end of the program in an FN/PROC body
-	beq @direct
+	beq @pend
 	+ERROR E_DF
+@pend:
+	jsr closeall			; the program ended: as END
 @direct:
 	jmp ready
 
@@ -995,11 +1019,16 @@ errmsgs:
 	!tx "RESUME without",0,"Unprintable",0,"Illegal direct",0,"Undefined label",0,"Array not dimensioned",0
 	!tx "DEF without END",0,"END FN without RETURN",0,"END PROC without PROC",0
 	!tx "Not a packed program",0,"Packed by another BASIC version",0
+	!tx "Bad file number",0,"File not found",0,"Bad file mode",0,"File already open",0
+	!tx "Device I/O error",0,"File already exists",0,"Disk full",0,"Input past end",0
+	!tx "Bad file name",0,"Too many files",0,"Device unavailable",0,"Permission denied",0
+	!tx "Path not found",0
 
 ; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
 gwnum:
 	!byte 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
 	!byte 39,40
+	!byte 52,53,54,55,57,58,61,62,64,67,68,70,76
 
 ; Ctrl-Z: stop, remembering where for CONT
 do_break:

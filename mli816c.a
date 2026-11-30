@@ -1,0 +1,2924 @@
+; IML MLI for the 65816 (see docs/mli.md), part 2: the MLI itself, in bank $1D above the
+; BASIC code (CORE, from the Makefile). A port of prodos.c, routine for routine: the same
+; routine names (fullpath, lookup, alloc, release, mapblock, loaddata, flushfcb ...), the
+; same logic, the same errors and the same blocks on the disk.
+;
+; Conventions inside the MLI: native mode, D = MLIDP ($1100), DB = $00 (so the work blocks,
+; the FCBs and the prefix are plain absolute addresses), A, X and Y 16 bits wide at every
+; JSR/RTS boundary. Constant tables in this bank are read with long addressing (CBL+label).
+;
+; Errors: the C routines return an error that every caller passes straight back; here a
+; routine that fails JMPs to throw with the error in A, which unwinds the stack to the
+; innermost catch: the call dispatcher (mli_done), or trycall where the C code carries on
+; after an error (CLOSE of every file) or has something left to do (READ/WRITE store the
+; transfer count). Routines that C lets return an error to be looked at (lookup, blkread)
+; return it in A, with Z set if it's 0.
+;
+; RAM (docs/mli.md): $1100-$11FF this direct page, $1300-$1BFF the buffers below. Nothing
+; else is touched but the caller's stack, its parameter table, buffers and I/O buffers.
+
+	!to "mli816c.bin", plain
+	!cpu 65816
+
+CBL		= $1d0000		; this bank: CBL+label is a label's long address
+MLIDP		= $1100			; the direct page
+DPB		= MLIDP			; DPB+var: a direct page variable as an absolute address
+
+; the work blocks and tables (bank 0)
+BLK		= $1300			; g_blk: directory and general work block
+BLK2		= $1500			; g_blk2: the bitmap, a master index
+VBLK		= $1700			; g_vblk: the volume directory key block (volinfo)
+FCBT		= $1900			; 8 FCBs of 32 bytes
+PREFIX		= $1a00			; g_prefix: counted, "/VOL/DIR/" or empty (66 bytes)
+PATH		= $1a44			; g_path: the full path being worked on (66)
+OLD		= $1a88			; RENAME: the old full path (66)
+ENT		= $1acc			; the entry lookup found (39 bytes, to $1af2)
+
+; the block device and the clock (memio_driver.h)
+IOB_READ	= $1bfc90
+IOB_WRITE	= $1bfc91
+IOB_DEVICE	= $1bfc92
+IOB_BLOCK	= $1bfc93
+IOB_ADDRESS	= $1bfc95
+IOB_ERROR	= $1bfc99
+IOC_HOUR	= $1bfcaa		; (and the minute after it)
+IOC_MONTH	= $1bfcad		; 0-11
+IOC_DOM		= $1bfcae
+IOC_YEAR	= $1bfcaf		; 2 bytes
+IOC_UPDATE	= $1bfcb2
+
+MAGIC		= $d5a7			; at mlimagic once the MLI has set itself up (the
+					; monitor clears it at power on and reset)
+
+; ---------------------------------------------------------------- direct page ($1100)
+
+savesp		= $00			; S for throw: the innermost catch frame
+curfcb		= $02			; the FCB in f: its offset in FCBT ($FFFF = none)
+errw		= $04			; the error being returned (a word)
+callno		= $06
+ret		= $08			; (3+1) the caller's return address -> the inline bytes
+parm		= $0c			; (3+1) the parameter table
+pp		= $10			; (3+1) a pathname
+ubuf		= $14			; (3+1) a caller's buffer
+io_dev		= $18			; the block I/O: device,
+io_blk		= $1a			; block,
+io_buf		= $1c			; (3+1) and buffer
+tryvec		= $20			; trycall: the routine
+ep		= $22			; an entry (bank 0): (ep),y
+pos		= $24			; nextname: where it is in PATH
+vb_bm		= $26			; volinfo: the bitmap's first block
+vb_total	= $28			; and the volume's size
+; lookup's result (look_t)
+r_dev		= $2a
+r_isvol		= $2c
+r_dirkey	= $2e
+r_block		= $30
+r_entno		= $32
+; low level scratch (block, bitmap and entry helpers)
+t0		= $34
+t1		= $36
+t2		= $38
+t3		= $3a
+t4		= $3c
+t5		= $3e
+; f: a copy of the FCB being worked on (fcb_t)
+f		= $40
+F_USED		= 0
+F_DEV		= 1
+F_STOR		= 2
+F_ACC		= 3
+F_NLM		= 4
+F_NLC		= 5
+F_DIRTY		= 6
+F_ENTNO		= 7
+F_KEY		= 8
+F_BUSED		= 10
+F_DIRBLK	= 12
+F_EOF		= 14			; 4 bytes (24 bits used)
+F_MARK		= 18			; 4 bytes
+F_IOBUF		= 22			; 4 bytes
+F_DATAFB	= 26			; the file block in the data buffer ($FFFF = none)
+F_DATABLK	= 28
+F_IDXBLK	= 30
+f_used		= f+F_USED
+f_dev		= f+F_DEV
+f_stor		= f+F_STOR
+f_acc		= f+F_ACC
+f_nlm		= f+F_NLM
+f_nlc		= f+F_NLC
+f_dirty		= f+F_DIRTY
+f_entno		= f+F_ENTNO
+f_key		= f+F_KEY
+f_bused		= f+F_BUSED
+f_dirblk	= f+F_DIRBLK
+f_eof		= f+F_EOF
+f_mark		= f+F_MARK
+f_iobuf		= f+F_IOBUF
+f_datafb	= f+F_DATAFB
+f_datablk	= f+F_DATABLK
+f_idxblk	= f+F_IDXBLK
+name		= $60			; (16) a counted name
+rname		= $70			; (16) lookup: the last name in the path
+newname		= $80			; (16) RENAME
+info		= $90			; (16) GET_FILE_INFO's results, as in the table at +4
+when		= $a0			; (4) a date and time
+; mid level scratch (lookup, freeslot, freefile, mapblock, loaddata, flushfcb)
+w0		= $a4
+w1		= $a6
+w2		= $a8
+w3		= $aa
+w4		= $ac
+w5		= $ae
+w6		= $b0
+fb		= $b2			; mapblock/loaddata: the file block,
+alloc_f		= $b4			; allocate it?
+mb		= $b6			; mapblock's result
+; the calls' own
+v0		= $b8
+v1		= $ba
+v2		= $bc
+v3		= $be
+v4		= $c0
+v5		= $c2
+v6		= $c4
+v7		= $c6
+v8		= $c8
+trans		= $ca
+count		= $cc
+ch		= $ce
+dv0		= $d0			; div512
+dv1		= $d2
+s0		= $d4			; stamp
+s1		= $d6
+mlimagic	= $fe
+
+; ---------------------------------------------------------------- width macros
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro AXY8 {
+	sep #$30
+	!as
+	!rs
+}
+!macro AXY16 {
+	rep #$30
+	!al
+	!rl
+}
+!macro THROWNZ {			; A nonzero (Z clear): throw it
+	beq .ok
+	jmp throw
+.ok
+}
+
+	* = CORE & $ffff
+
+; ---------------------------------------------------------------- the entry
+
+	!zone core_mli
+core_mli			; +0: the MLI. Entered by JML (from the header in bank $1C) with the
+				; caller's JSL return address on the stack, in any mode
+	php			; the caller's P
+	clc
+	xce			; native; C = the caller's E
+	php			; (P with C = E, and the caller's widths)
+	+AXY16
+	phx
+	phy
+	phd
+	phb
+	; 1,s DB  2,s D  4,s Y  6,s X  8,s P(E)  9,s P  10,s the return address (3)
+	lda #MLIDP
+	tcd
+	pea $0000
+	plb
+	plb
+	lda mlimagic
+	cmp #MAGIC
+	beq +
+	jsr mliinit
++	lda 10,s		; the inline bytes: the call number, then the parameter table
+	sta ret
+	lda 12,s
+	and #$00ff
+	sta ret+2
+	lda 10,s
+	clc
+	adc #4			; return past them
+	sta 10,s
+	ldy #1
+	lda [ret],y
+	and #$00ff
+	sta callno
+	iny
+	lda [ret],y
+	sta parm
+	ldy #4
+	lda [ret],y
+	and #$00ff
+	sta parm+2
+	lda #$ffff
+	sta curfcb
+	lda callno
+	sec
+	sbc #$c0
+	bcc .badcall
+	cmp #$14
+	bcs .badcall
+	tax
+	+A8
+	lda [parm]		; the parameter count
+	cmp+3 CBL+pcounts,x
+	+A16
+	bne .badcount
+	txa
+	asl
+	tax
+	pea mli_done-1		; the catch frame: a throw returns to mli_done
+	tsc
+	sta savesp
+	jsr (calltab,x)		; A = the error
+	ply			; (the catch frame)
+	bra mli_done
+.badcall
+	lda #$01
+	bra mli_done
+.badcount
+	lda #$04
+
+	!zone mli_done
+mli_done			; A = the error
+	+AXY16
+	and #$00ff
+	sta errw
+	ldx curfcb		; an FCB that was being worked on goes back
+	bmi +
+	jsr putfcb
++	+A8			; the caller's P: carry set and Z clear on an error, else
+	lda 9,s			; carry clear and Z set; N clear
+	and #$7c
+	ldx errw
+	bne +
+	ora #$02
+	bra ++
++	ora #$01
+++	sta 9,s
+	+A16
+	plb
+	pld
+	ply
+	plx
+	plp			; the caller's widths,
+	xce			; and mode
+	lda+3 DPB+errw		; A = the error, as wide as A is
+	plp
+	rtl
+
+	!zone mliinit
+mliinit				; the first call since power on or reset: nothing open, no prefix
+	ldx #254
+-	stz FCBT,x
+	dex
+	dex
+	bpl -
+	lda #MAGIC
+	sta mlimagic
+	; (falls into bootprefix)
+
+	!zone bootprefix
+bootprefix			; the prefix: the volume on the lowest numbered device that has a
+	stz PREFIX		; ProDOS volume, "/NAME/" (none if there's none: pd_boot_prefix)
+	stz t4
+.d	lda t4
+	sta io_dev
+	lda #2
+	jsr rd_blk_nt
+	bne .next
+	lda #BLK
+	jsr isvolhdr
+	bcs .found
+.next	inc t4
+	lda t4
+	cmp #16
+	bne .d
+	rts
+.found	+AXY8			; (ep: the header)
+	lda (ep)
+	and #$0f
+	tax
+	inx
+	inx
+	stx PREFIX
+	lda #'/'
+	sta PREFIX+1
+	sta PREFIX,x
+	ldy #1
+-	tya
+	inc
+	cmp PREFIX
+	beq +
+	lda (ep),y
+	sta PREFIX+1,y
+	iny
+	bra -
++	+AXY16
+	rts
+
+	!zone throw
+throw				; A = the error: back to the innermost catch (with A = the error)
+	+AXY16
+	and #$00ff
+	ldx savesp
+	txs
+	rts
+
+	!zone trycall
+trycall				; run the routine at tryvec, catching what it throws: A = its error
+	lda savesp		; (the routine returns A = 0 or an error itself)
+	pha
+	pea .caught-1
+	tsc
+	sta savesp
+	jsr .go
+	tax
+	pla			; (the catch frame)
+	pla
+	sta savesp
+	txa
+	rts
+.caught
+	tax
+	pla
+	sta savesp
+	txa
+	rts
+.go
+	jmp (DPB+tryvec)
+
+	!zone calltab
+calltab
+	!word c_create, c_destroy, c_rename, c_setinfo, c_getinfo, c_online, c_setprefix
+	!word c_getprefix, c_open, c_newline, c_read, c_write, c_close, c_flush, c_setmark
+	!word c_getmark, c_seteof, c_geteof, c_setbuf, c_getbuf
+	!zone pcounts
+pcounts
+	!byte 7, 1, 2, 7, $0a, 2, 1, 1, 3, 3, 4, 4, 1, 1, 2, 2, 2, 2, 2, 2
+
+; ---------------------------------------------------------------- little helpers
+
+	!zone getptr
+getptr				; Y = an offset in the parameter table, X = a direct page pointer:
+	lda [parm],y		; the 3 byte pointer there into it
+	sta 0,x
+	iny
+	iny
+	lda [parm],y
+	and #$00ff
+	sta 2,x
+	rts
+
+	!zone entoff
+entoff	!word 4, 43, 82, 121, 160, 199, 238, 277, 316, 355, 394, 433, 472
+	!zone bitmask
+bitmask	!byte $80, $40, $20, $10, $08, $04, $02, $01
+
+	!zone setep
+setep				; ep = entry X (1-13) of the block at A (entry())
+	sta t5
+	txa
+	asl
+	tax
+	lda CBL+entoff-2,x
+	clc
+	adc t5
+	sta ep
+	rts
+
+	!zone copyent
+copyent				; ENT = the entry at ep
+	+A8
+	ldy #0
+-	lda (ep),y
+	sta ENT,y
+	iny
+	cpy #39
+	bne -
+	+A16
+	rts
+
+	!zone zent
+zent				; zero the entry at ep
+	+A8
+	lda #0
+	ldy #38
+-	sta (ep),y
+	dey
+	bpl -
+	+A16
+	rts
+
+	!zone clrname
+clrname				; zero the name bytes (+1 to +15) of the entry at ep
+	+A8
+	lda #0
+	ldy #15
+-	sta (ep),y
+	dey
+	bne -
+	+A16
+	rts
+
+	!zone putname
+putname				; the counted name at direct page X into the entry at ep (+1 ...)
+	+A8
+	lda 0,x
+	beq +
+	sta t0
+	ldy #1
+-	lda 1,x
+	sta (ep),y
+	inx
+	iny
+	dec t0
+	bne -
++	+A16
+	rts
+
+	!zone putwhen
+putwhen				; when (date, time) into the entry at ep, +Y
+	lda when
+	sta (ep),y
+	iny
+	iny
+	lda when+2
+	sta (ep),y
+	rts
+
+	!zone zblk
+zblk				; zero BLK / BLK2
+	ldx #510
+-	stz BLK,x
+	dex
+	dex
+	bpl -
+	rts
+	!zone zblk2
+zblk2
+	ldx #510
+-	stz BLK2,x
+	dex
+	dex
+	bpl -
+	rts
+
+	!zone dirtyor
+dirtyor				; f_dirty |= A
+	+A8
+	ora f_dirty
+	sta f_dirty
+	+A16
+	rts
+	!zone dirtyand
+dirtyand			; f_dirty &= A
+	+A8
+	and f_dirty
+	sta f_dirty
+	+A16
+	rts
+
+	!zone div512
+div512				; A = (dv1:dv0) >> 9 (dv1 < $80)
+	lda dv1
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta dv1
+	lda dv0
+	xba
+	and #$00ff
+	lsr
+	ora dv1
+	rts
+
+; stamp: when = the date and time words for now (ProDOS: (year % 100) << 9 | month << 5 |
+; day, hour << 8 | minute)
+	!zone stamp
+stamp
+	+A8
+	sta IOC_UPDATE
+	+A16
+	lda IOC_YEAR
+-	cmp #100
+	bcc +
+	sbc #100
+	bra -
++	xba
+	and #$ff00
+	asl
+	sta s0
+	lda IOC_MONTH
+	and #$00ff
+	inc
+	asl
+	asl
+	asl
+	asl
+	asl
+	ora s0
+	sta s0
+	lda IOC_DOM
+	and #$00ff
+	ora s0
+	sta when
+	lda IOC_HOUR		; hour, then minute
+	xba
+	sta when+2
+	rts
+
+; ---------------------------------------------------------------- block I/O
+; io_dev, io_blk, io_buf: blkread/blkwrite return A = the ProDOS error (Z set if none);
+; rdb/wrb throw it. The soft switch errors: $E9 (no volume file) is $28, $EA is $27
+
+	!as
+	!zone blkset
+blkset				; (8 bit A)
+	lda io_dev
+	sta IOB_DEVICE
+	lda io_blk
+	sta IOB_BLOCK
+	lda io_blk+1
+	sta IOB_BLOCK+1
+	lda io_buf
+	sta IOB_ADDRESS
+	lda io_buf+1
+	sta IOB_ADDRESS+1
+	lda io_buf+2
+	sta IOB_ADDRESS+2
+	lda #0
+	sta IOB_ADDRESS+3
+	rts
+	!zone blkread
+blkread
+	+A8
+	jsr blkset
+	sta IOB_READ
+	bra blkerr
+	!zone blkwrite
+blkwrite
+	+A8
+	jsr blkset
+	sta IOB_WRITE
+	!zone blkerr
+blkerr
+	lda IOB_ERROR
+	beq ++
+	cmp #$e9
+	bne +
+	lda #$28
+	bra ++
++	cmp #$ea
+	bne ++
+	lda #$27
+++	+A16
+	and #$00ff
+	rts
+
+	!zone rdb
+rdb	jsr blkread
+	+THROWNZ
+	rts
+	!zone wrb
+wrb	jsr blkwrite
+	+THROWNZ
+	rts
+
+	!zone bufblk
+bufblk				; io_blk = A, io_buf = BLK
+	ldx #BLK
+	!zone bufx
+bufx	sta io_blk		; io_blk = A, io_buf = X (bank 0)
+	stx io_buf
+	stz io_buf+2
+	rts
+
+	!zone rd_blk
+rd_blk	jsr bufblk		; read block A of io_dev into BLK
+	bra rdb
+	!zone wr_blk
+wr_blk	jsr bufblk
+	bra wrb
+	!zone rd_blk2
+rd_blk2	ldx #BLK2
+	jsr bufx
+	bra rdb
+	!zone wr_blk2
+wr_blk2	ldx #BLK2
+	jsr bufx
+	bra wrb
+	!zone rd_vblk
+rd_vblk	ldx #VBLK
+	jsr bufx
+	bra rdb
+	!zone rd_blk_nt
+rd_blk_nt			; (A = the error, not thrown)
+	jsr bufblk
+	jmp blkread
+
+; ---------------------------------------------------------------- paths
+
+	!zone goodname
+goodname			; carry set if name is a valid name (1-15 characters, a letter,
+	!as			; then letters, digits and dots). 8 bit A, X, Y
+	!rs
+	lda name
+	beq .no
+	cmp #16
+	bcs .no
+	ldx #1
+.l	lda name,x
+	cmp #'A'
+	bcc .nl
+	cmp #'Z'+1
+	bcc .next
+.nl	cpx #1
+	beq .no
+	cmp #'.'
+	beq .next
+	cmp #'0'
+	bcc .no
+	cmp #'9'+1
+	bcs .no
+.next	cpx name
+	beq .yes
+	inx
+	bra .l
+.yes	sec
+	rts
+.no	clc
+	rts
+	!al
+	!rl
+
+; fullpath: PATH = the full path for the pathname at pp: the prefix in front of a partial
+; path, upper case, a final / dropped. Every name checked: throws E_BADPATH ($40)
+	!zone fullpath
+fullpath
+	+AXY8
+	lda [pp]
+	beq .bad1
+	cmp #65
+	bcc +
+.bad1	jmp .bad
++	sta t0			; n
+	ldx #0			; len
+	ldy #1
+	lda [pp],y
+	cmp #'/'
+	beq .copy
+	ldx PREFIX
+	beq .bad
+	ldy #0
+-	lda PREFIX+1,y
+	sta PATH+1,y
+	iny
+	dex
+	bne -
+	ldx PREFIX
+.copy	txa
+	clc
+	adc t0
+	cmp #65
+	bcs .bad
+	ldy #1
+-	lda [pp],y
+	and #$7f
+	cmp #'a'
+	bcc +
+	cmp #'z'+1
+	bcs +
+	sbc #$1f		; (carry clear: - $20)
++	inx
+	sta PATH,x
+	tya
+	iny
+	cmp t0
+	bne -
+	cpx #2			; a final / is allowed
+	bcc +
+	lda PATH,x
+	cmp #'/'
+	bne +
+	dex
++	stx PATH
+	; check the names: /NAME/NAME...
+	ldx #1
+.name	txa
+	cmp PATH
+	beq +
+	bcs .ok
++	lda PATH,x
+	cmp #'/'
+	bne .bad
+	inx
+	ldy #0
+.ch	txa
+	cmp PATH
+	beq +
+	bcs .end
++	lda PATH,x
+	cmp #'/'
+	beq .end
+	cpy #15
+	beq .bad
+	iny
+	sta DPB+name,y
+	inx
+	bra .ch
+.end	sty name
+	stx t1
+	jsr goodname
+	bcc .bad
+	ldx t1
+	bra .name
+.ok	+AXY16
+	rts
+.bad	+AXY16
+	lda #$40
+	jmp throw
+
+	!zone nextname
+nextname			; the next name of PATH from pos (at a '/') into name. Carry
+	!as			; clear at the end. 8 bit A, X, Y
+	!rs
+	ldx pos
+	txa
+	cmp PATH
+	beq +
+	bcs .none
++	inx
+	ldy #0
+.l	txa
+	cmp PATH
+	beq +
+	bcs .end
++	lda PATH,x
+	cmp #'/'
+	beq .end
+	iny
+	sta DPB+name,y
+	inx
+	bra .l
+.end	sty name
+	stx pos
+	sec
+	rts
+.none	clc
+	rts
+	!al
+	!rl
+
+	!zone nextname16
+nextname16			; nextname from 16 bit code (carry as it says)
+	+AXY8
+	jsr nextname
+	+AXY16
+	rts
+
+	!zone isvolhdr
+isvolhdr			; carry set if the block at A is a ProDOS volume directory key block
+	sta ep
+	lda (ep)		; no previous block
+	bne .no
+	lda ep
+	clc
+	adc #4
+	sta ep
+	+A8
+	lda (ep)
+	and #$f0
+	cmp #$f0
+	bne .no8
+	lda (ep)
+	and #$0f
+	beq .no8
+	ldy #$1f
+	lda (ep),y
+	cmp #$27
+	bne .no8
+	iny
+	lda (ep),y
+	cmp #$0d
+	bne .no8
+	+A16
+	sec
+	rts
+.no8	+A16
+.no	clc
+	rts
+
+	!zone samename
+samename			; Z set if the entry at ep has the counted name name
+	+AXY8
+	lda (ep)
+	and #$0f
+	cmp name
+	bne .out
+	tax
+	beq .out
+	ldy #1
+-	lda (ep),y
+	cmp DPB+name,y
+	bne .out
+	iny
+	dex
+	bne -
+.out	+AXY16			; (Z kept)
+	rts
+
+	!zone findvol
+findvol				; the device with the volume called name: carry set, A = it
+	stz t4			; (and io_dev). Reads block 2 into BLK
+-	lda t4
+	sta io_dev
+	lda #2
+	jsr rd_blk_nt
+	bne .next
+	lda #BLK
+	jsr isvolhdr
+	bcc .next
+	lda #BLK
+	ldx #1
+	jsr setep
+	jsr samename
+	beq .found
+.next	inc t4
+	lda t4
+	cmp #16
+	bne -
+	clc
+	rts
+.found	lda t4
+	sec
+	rts
+
+	!zone name2rname
+name2rname
+	ldx #14
+-	lda name,x
+	sta rname,x
+	dex
+	dex
+	bpl -
+	rts
+
+; lookup: look PATH up. A = E_NONE ($00): found (ENT, r_block/r_entno), or the path is the
+; volume (r_isvol). E_FILENF ($46): the last name isn't there but its directory is: r_dirkey,
+; rname, and r_block/r_entno the first free slot (r_block 0 if none). Else E_PATHNF ($44) or
+; E_VOLNF ($45). Block errors are thrown
+	!zone lookup
+lookup
+	stz r_dev
+	stz r_isvol
+	stz r_dirkey
+	stz r_block
+	stz r_entno
+	+AXY8
+	lda #1
+	sta pos
+	jsr nextname
+	+AXY16
+	jsr findvol
+	bcs +
+	lda #$45
+	rts
++	sta r_dev
+	lda #2
+	sta r_dirkey
+	jsr name2rname
+	jsr nextname16
+	bcs .loop
+	inc r_isvol
+	lda #BLK
+	ldx #1
+	jsr setep
+	jsr copyent
+	lda #0
+	rts
+.loop	jsr name2rname
+	lda r_dirkey		; search the directory r_dirkey for name
+	sta w0			; b
+	lda #2
+	sta w1			; e
+	stz w2			; found
+	stz r_block
+.blk	lda w0
+	beq .after
+	jsr rd_blk
+.ent	lda w1
+	cmp #14
+	bcs .nextblk
+	lda #BLK
+	ldx w1
+	jsr setep
+	lda (ep)
+	and #$00f0
+	bne .used
+	lda r_block		; a deleted entry: the first free slot
+	bne .cont
+	lda w0
+	sta r_block
+	lda w1
+	sta r_entno
+	bra .cont
+.used	jsr samename
+	bne .cont
+	lda w0
+	sta r_block
+	lda w1
+	sta r_entno
+	jsr copyent
+	inc w2
+	bra .after
+.cont	inc w1
+	bra .ent
+.nextblk
+	lda BLK+2
+	sta w0
+	lda #1
+	sta w1
+	bra .blk
+.after	jsr nextname16
+	lda #0
+	rol
+	sta w3			; more
+	lda w2
+	bne .found
+	lda w3
+	beq +
+	lda #$44
+	rts
++	lda #$46
+	rts
+.found	lda w3
+	bne +
+	rts			; (A = 0)
++	lda ENT			; a file in the middle of the path?
+	and #$00f0
+	cmp #$00d0
+	beq +
+	lda #$44
+	rts
++	lda ENT+$11
+	sta r_dirkey
+	jmp .loop
+
+	!zone isopen
+isopen				; is the entry r_dev/r_block/r_entno open? throws E_OPEN ($50)
+	ldx #0
+.l	lda FCBT+F_USED,x
+	and #$00ff
+	beq .next
+	lda FCBT+F_DEV,x
+	and #$00ff
+	cmp r_dev
+	bne .next
+	lda FCBT+F_DIRBLK,x
+	cmp r_block
+	bne .next
+	lda FCBT+F_ENTNO,x
+	and #$00ff
+	cmp r_entno
+	bne .next
+	lda #$50
+	jmp throw
+.next	txa
+	clc
+	adc #32
+	tax
+	cpx #256
+	bne .l
+	rts
+
+; ---------------------------------------------------------------- the bitmap
+
+	!zone volinfo
+volinfo				; io_dev's bitmap block and size -> vb_bm, vb_total. Block 2 into
+	lda #2			; VBLK; E_NOTPRODOS ($52) if it isn't a ProDOS volume
+	jsr rd_vblk
+	lda #VBLK
+	jsr isvolhdr
+	bcs +
+	lda #$52
+	jmp throw
++	lda VBLK+4+$23
+	sta vb_bm
+	lda VBLK+4+$25
+	sta vb_total
+	rts
+
+	!zone nbitmap
+nbitmap				; A = the number of bitmap blocks: (vb_total + 4095) / 4096
+	lda vb_total
+	clc
+	adc #$0fff
+	ror
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	rts
+
+	!zone alloc
+alloc				; allocate a block of io_dev (zeroed on the disk): A = it.
+	jsr volinfo		; E_DISKFULL ($48) if there's none
+	jsr nbitmap
+	sta t3
+	stz t4			; k: the bitmap block
+.k	lda t4
+	cmp t3
+	bcs .full
+	clc
+	adc vb_bm
+	jsr rd_blk2
+	ldy #0
+.i	lda BLK2,y
+	and #$00ff
+	bne .found
+	iny
+	cpy #512
+	bne .i
+	inc t4
+	bra .k
+.found	ldx #0			; the first free block in this byte
+	+A8
+-	asl
+	bcs +
+	inx
+	bra -
++	+A16
+	stx t1
+	lda t4			; b = k * 4096 + i * 8 + bit
+	xba
+	and #$ff00
+	asl
+	asl
+	asl
+	asl
+	sta t2
+	tya
+	asl
+	asl
+	asl
+	clc
+	adc t2
+	adc t1
+	sta t2
+	cmp vb_total
+	bcs .full
+	+A8
+	lda CBL+bitmask,x
+	eor #$ff
+	and BLK2,y
+	sta BLK2,y
+	+A16
+	lda t4
+	clc
+	adc vb_bm
+	jsr wr_blk2
+	jsr zblk2
+	lda t2
+	jsr wr_blk2
+	lda t2
+	rts
+.full	lda #$48
+	jmp throw
+
+	!zone release
+release				; free block A of io_dev (0 is ignored: a sparse pointer)
+	cmp #0
+	bne +
+	rts
++	sta t2
+	jsr volinfo
+	lda t2
+	xba
+	and #$00ff
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc vb_bm
+	sta t3
+	jsr rd_blk2
+	lda t2
+	and #$0fff
+	lsr
+	lsr
+	lsr
+	tay
+	lda t2
+	and #$0007
+	tax
+	+A8
+	lda CBL+bitmask,x
+	ora BLK2,y
+	sta BLK2,y
+	+A16
+	lda t3
+	jmp wr_blk2
+
+	!zone freecount
+freecount			; A = the number of free blocks on io_dev
+	jsr volinfo
+	stz t1			; n
+	lda vb_total
+	sta t4			; the blocks left to look at
+	beq .done
+	stz t3			; k
+.k	lda t3
+	clc
+	adc vb_bm
+	jsr rd_blk2
+	ldy #0
+.byte	lda BLK2,y
+	and #$00ff
+	sta t2
+	lda t4			; a whole byte?
+	cmp #8
+	bcc .bits
+	lda t2
+	beq .none
+	cmp #$00ff
+	bne .bits
+	lda t1
+	clc
+	adc #8
+	sta t1
+.none	lda t4
+	sec
+	sbc #8
+	sta t4
+	beq .done
+	bra .nextbyte
+.bits	ldx #8
+.bit	asl t2
+	lda t2
+	bit #$0100
+	beq +
+	inc t1
++	dec t4
+	beq .done
+	dex
+	bne .bit
+.nextbyte
+	iny
+	cpy #512
+	bne .byte
+	inc t3
+	bra .k
+.done	lda t1
+	rts
+
+; ---------------------------------------------------------------- directories
+
+	!zone dircount
+dircount			; the file count in the header of directory A (key block) += X
+	sta w5			; (reads the key block into BLK)
+	stx w6
+	jsr rd_blk
+	lda BLK+4+$21
+	clc
+	adc w6
+	sta BLK+4+$21
+	lda w5
+	jmp wr_blk
+
+; freeslot: a free entry slot in directory r_dirkey, adding a block to it if it's full (not
+; the volume directory: E_VOLFULL $49) -> r_block/r_entno
+	!zone freeslot
+freeslot
+	lda r_block
+	beq +
+	rts
++	lda r_dirkey
+	cmp #2
+	bne +
+	lda #$49
+	jmp throw
++	sta w0			; its last block
+-	lda w0
+	jsr rd_blk
+	lda BLK+2
+	beq +
+	sta w0
+	bra -
++	jsr alloc
+	sta w1			; nb
+	lda w0
+	jsr rd_blk
+	lda w1
+	sta BLK+2
+	lda w0
+	jsr wr_blk
+	jsr zblk
+	lda w0
+	sta BLK
+	lda w1
+	jsr wr_blk
+	lda r_dirkey		; the directory grew: its entry in its parent (the header says
+	jsr rd_blk		; where)
+	lda BLK+4+$23
+	sta w2			; pblock
+	lda BLK+4+$25
+	and #$00ff
+	sta w3			; pent
+	lda w2
+	jsr rd_blk
+	lda #BLK
+	ldx w3
+	jsr setep
+	ldy #$13
+	lda (ep),y
+	inc
+	sta (ep),y
+	ldy #$16		; the EOF (3 bytes at $15) + 512
+	lda (ep),y
+	clc
+	adc #2
+	sta (ep),y
+	lda w2
+	jsr wr_blk
+	lda w1
+	sta r_block
+	lda #1
+	sta r_entno
+	rts
+
+; ---------------------------------------------------------------- CREATE, DESTROY, RENAME
+
+	!zone c_create
+c_create			; $C0: +1 pathname, +4 access, +5 file_type, +6 aux_type,
+	ldy #1			; +8 storage_type, +9 create_date, +11 create_time
+	ldx #pp
+	jsr getptr
+	jsr fullpath
+	jsr lookup
+	bne +
+	lda #$47		; (the volume itself too)
+	rts
++	cmp #$46
+	beq +
+	rts
++	ldy #8
+	lda [parm],y
+	and #$00ff
+	sta v0			; storage type
+	cmp #$01
+	beq +
+	cmp #$0d
+	beq +
+	lda #$4b
+	rts
++	jsr freeslot
+	jsr alloc
+	sta v1			; key
+	ldy #9
+	lda [parm],y
+	beq .now
+	sta when
+	ldy #11
+	lda [parm],y
+	sta when+2
+	bra +
+.now	jsr stamp
++	lda v0
+	cmp #$0d
+	bne .entry
+	jsr zblk		; the new directory's key block: its header
+	lda #BLK
+	ldx #1
+	jsr setep
+	ldy #$18
+	jsr putwhen
+	lda r_block
+	ldy #$23
+	sta (ep),y
+	+A8
+	lda rname
+	ora #$e0
+	sta (ep)
+	ldy #$10
+	lda #$75
+	sta (ep),y
+	ldy #$1e
+	lda #$c3
+	sta (ep),y
+	iny
+	lda #$27
+	sta (ep),y
+	iny
+	lda #$0d
+	sta (ep),y
+	ldy #$25
+	lda r_entno
+	sta (ep),y
+	iny
+	lda #$27
+	sta (ep),y
+	+A16
+	ldx #rname
+	jsr putname
+	lda v1
+	jsr wr_blk
+.entry	lda r_block		; the entry
+	jsr rd_blk
+	lda #BLK
+	ldx r_entno
+	jsr setep
+	jsr zent
+	ldx #rname
+	jsr putname
+	+A8
+	lda v0
+	asl
+	asl
+	asl
+	asl
+	ora rname
+	sta (ep)
+	lda #$0f
+	ldx v0
+	cpx #$0d
+	beq +
+	ldy #5
+	lda [parm],y
++	ldy #$10
+	sta (ep),y
+	ldy #4
+	lda [parm],y
+	ldy #$1e
+	sta (ep),y
+	+A16
+	lda v1
+	ldy #$11
+	sta (ep),y
+	lda #1
+	ldy #$13
+	sta (ep),y
+	lda #0
+	ldx v0
+	cpx #$0d
+	bne +
+	lda #$0200
++	ldy #$15
+	sta (ep),y
+	ldy #$18
+	jsr putwhen
+	ldy #6
+	lda [parm],y
+	ldy #$1f
+	sta (ep),y
+	ldy #$21
+	jsr putwhen
+	lda r_dirkey
+	ldy #$25
+	sta (ep),y
+	lda r_block
+	jsr wr_blk
+	lda r_dirkey
+	ldx #1
+	jsr dircount
+	lda #0
+	rts
+
+; freefile: free every block of the file (or directory) whose entry is ENT. (prodos.c keeps
+; a tree's master index in a block of its own; here it's read again for each index block)
+	!zone freefile
+freefile
+	lda ENT+$11
+	sta w0			; key
+	lda ENT
+	and #$00f0
+	cmp #$00d0
+	bne .notdir
+.dir	lda w0
+	bne +
+	rts
++	jsr rd_blk
+	lda BLK+2
+	sta w1
+	lda w0
+	jsr release
+	lda w1
+	sta w0
+	bra .dir
+.notdir	cmp #$0010
+	bne +
+	lda w0
+	jmp release
++	sta w2			; storage type << 4
+	stz w3			; i
+.i	lda w0
+	sta w4			; ib (a sapling: the key)
+	lda w2
+	cmp #$0030
+	bne .have
+	lda w0			; a tree: from the master index
+	jsr rd_blk
+	ldx w3
+	lda BLK,x
+	and #$00ff
+	sta w4
+	lda BLK+256,x
+	and #$00ff
+	xba
+	ora w4
+	sta w4
+	beq .nexti
+.have	lda w4
+	jsr rd_blk
+	stz w5			; j
+.j	ldx w5
+	lda BLK,x
+	and #$00ff
+	sta w6
+	lda BLK+256,x
+	and #$00ff
+	xba
+	ora w6
+	jsr release
+	inc w5
+	lda w5
+	cmp #256
+	bne .j
+	lda w4
+	jsr release
+.nexti	lda w2
+	cmp #$0030
+	bne .ret
+	inc w3
+	lda w3
+	cmp #128
+	bne .i
+	lda w0
+	jmp release
+.ret	rts
+
+	!zone c_destroy
+c_destroy			; $C1: +1 pathname
+	ldy #1
+	ldx #pp
+	jsr getptr
+	jsr fullpath
+	jsr lookup
+	beq +
+	rts
++	lda r_isvol
+	bne .acc
+	lda ENT+$1e
+	and #$0080
+	beq .acc
+	jsr isopen
+	lda ENT
+	and #$00f0
+	cmp #$00d0
+	bne .file
+	lda ENT+$11
+	jsr rd_blk
+	lda BLK+4+$21
+	beq .free
+.acc	lda #$4e		; (a directory that isn't empty too)
+	rts
+.file	cmp #$0010
+	bcc .bst
+	cmp #$0040
+	bcc .free
+.bst	lda #$4b
+	rts
+.free	jsr freefile
+	lda r_block
+	jsr rd_blk
+	lda #BLK
+	ldx r_entno
+	jsr setep
+	+A8
+	lda #0
+	sta (ep)
+	+A16
+	lda r_block
+	jsr wr_blk
+	lda r_dirkey
+	ldx #$ffff
+	jsr dircount
+	lda #0
+	rts
+
+	!zone c_rename
+c_rename			; $C2: +1 pathname, +4 new_pathname
+	ldy #1
+	ldx #pp
+	jsr getptr
+	jsr fullpath
+	ldx #64			; OLD = PATH
+-	lda PATH,x
+	sta OLD,x
+	dex
+	dex
+	bpl -
+	ldy #4
+	ldx #pp
+	jsr getptr
+	jsr fullpath
+	stz v0
+	stz v1
+	+AXY8			; the same directory: everything up to the last / must match
+	ldx OLD
+-	lda OLD,x
+	cmp #'/'
+	beq +
+	dex
+	bra -
++	stx v0			; lo
+	ldx PATH
+-	lda PATH,x
+	cmp #'/'
+	beq +
+	dex
+	bra -
++	stx v1			; ln
+	cpx v0
+	bne .bad8
+-	lda OLD,x
+	cmp PATH,x
+	bne .bad8
+	dex
+	bne -
+	+AXY16
+	jsr lookup
+	bne +
+	lda #$47
+	rts
++	cmp #$46
+	beq .ok
+	cmp #$45
+	bne .ret
+	ldx v0
+	cpx #1
+	beq .ok
+.ret	rts
+.bad8	+AXY16
+	lda #$40
+	rts
+.ok	+AXY8			; newname = what's after the last /
+	ldx v1
+	ldy #0
+-	cpx PATH
+	beq +
+	inx
+	iny
+	lda PATH,x
+	sta DPB+newname,y
+	bra -
++	sty newname
+	+AXY16
+	ldx #64			; PATH = OLD
+-	lda OLD,x
+	sta PATH,x
+	dex
+	dex
+	bpl -
+	jsr lookup
+	beq +
+	rts
++	lda r_isvol
+	beq .file
+	lda #2			; the volume's name
+	jsr rd_blk
+	lda #BLK
+	ldx #1
+	jsr setep
+	jsr clrname
+	+A8
+	lda newname
+	ora #$f0
+	sta (ep)
+	+A16
+	ldx #newname
+	jsr putname
+	lda #2
+	jsr wr_blk
+	lda #0
+	rts
+.file	lda ENT+$1e
+	and #$0040
+	bne +
+	lda #$4e
+	rts
++	jsr isopen
+	lda r_block
+	jsr rd_blk
+	lda #BLK
+	ldx r_entno
+	jsr setep
+	jsr clrname
+	+A8
+	lda (ep)
+	and #$f0
+	ora newname
+	sta (ep)
+	+A16
+	ldx #newname
+	jsr putname
+	lda r_block
+	jsr wr_blk
+	lda ENT
+	and #$00f0
+	cmp #$00d0
+	bne .done
+	lda ENT+$11		; a directory's header carries its name too
+	sta v2
+	jsr rd_blk
+	lda #BLK
+	ldx #1
+	jsr setep
+	jsr clrname
+	+A8
+	lda newname
+	ora #$e0
+	sta (ep)
+	+A16
+	ldx #newname
+	jsr putname
+	lda v2
+	jsr wr_blk
+.done	lda #0
+	rts
+
+; ---------------------------------------------------------------- file info
+
+	!zone c_getinfo
+c_getinfo			; $C4: +1 pathname, then (r) +4 access, +5 file_type, +6 aux_type,
+	ldy #1			; +8 storage_type, +9 blocks_used, +11 mod_date, +13 mod_time,
+	ldx #pp			; +15 create_date, +17 create_time
+	jsr getptr
+	jsr fullpath
+	jsr lookup
+	beq +
+	rts
++	ldx #14
+-	stz info,x
+	dex
+	dex
+	bpl -
+	+A8
+	lda ENT+$1e
+	sta info+0
+	lda ENT
+	lsr
+	lsr
+	lsr
+	lsr
+	sta info+4
+	+A16
+	lda ENT+$18
+	sta info+11
+	lda ENT+$1a
+	sta info+13
+	lda r_isvol
+	beq .file
+	jsr freecount		; the volume: aux = its size, blocks used = what's in use
+	sta v0
+	lda ENT+$25
+	sta info+2
+	sec
+	sbc v0
+	sta info+5
+	+A8
+	lda #$0f
+	sta info+1
+	+A16
+	bra .out
+.file	+A8
+	lda ENT+$10
+	sta info+1
+	+A16
+	lda ENT+$1f
+	sta info+2
+	lda ENT+$13
+	sta info+5
+	lda ENT+$21
+	sta info+7
+	lda ENT+$23
+	sta info+9
+.out	+A8
+	ldx #0
+	ldy #4
+-	lda info,x
+	sta [parm],y
+	inx
+	iny
+	cpy #19
+	bne -
+	+A16
+	lda #0
+	rts
+
+	!zone c_setinfo
+c_setinfo			; $C3: +1 pathname, +4 access, +5 file_type, +6 aux_type,
+	ldy #1			; +8 null_field, +11 mod_date, +13 mod_time
+	ldx #pp
+	jsr getptr
+	jsr fullpath
+	jsr lookup
+	beq +
+	rts
++	lda r_isvol
+	beq .file
+	lda #2
+	jsr rd_blk
+	+A8
+	ldy #4
+	lda [parm],y
+	sta BLK+4+$1e
+	+A16
+	lda #2
+	jsr wr_blk
+	lda #0
+	rts
+.file	lda r_block
+	jsr rd_blk
+	lda #BLK
+	ldx r_entno
+	jsr setep
+	+A8
+	ldy #4
+	lda [parm],y
+	ldy #$1e
+	sta (ep),y
+	ldy #5
+	lda [parm],y
+	ldy #$10
+	sta (ep),y
+	+A16
+	ldy #6
+	lda [parm],y
+	ldy #$1f
+	sta (ep),y
+	ldy #11
+	lda [parm],y
+	beq .now
+	sta when
+	ldy #13
+	lda [parm],y
+	sta when+2
+	bra +
+.now	jsr stamp
++	ldy #$21
+	jsr putwhen
+	lda r_block
+	jsr wr_blk
+	lda #0
+	rts
+
+; ---------------------------------------------------------------- ON_LINE, prefix
+
+	!zone c_online
+c_online			; $C5: +1 unit_num, +2 data_buffer
+	ldy #2
+	ldx #ubuf
+	jsr getptr
+	ldy #1
+	lda [parm],y
+	and #$00ff
+	sta v0			; unit
+	cmp #17
+	bcc +
+	lda #$28
+	rts
++	stz v1			; first
+	lda #15
+	sta v2			; last
+	lda v0
+	beq +
+	dec
+	sta v1
+	sta v2
++	stz v3			; o
+.d	lda v1
+	sta io_dev
+	lda #2
+	jsr rd_blk_nt
+	sta v4			; err
+	+A8
+	ldy v3
+	lda #0
+	ldx #16
+-	sta [ubuf],y
+	iny
+	dex
+	bne -
+	lda v1
+	asl
+	asl
+	asl
+	asl
+	ldy v3
+	sta [ubuf],y
+	+A16
+	lda v4
+	bne .err
+	lda #BLK
+	jsr isvolhdr
+	bcs .good
+	lda #$52
+	sta v4
+.err	lda v0
+	beq +
+	lda v4			; one device: its error
+	rts
++	lda v4
+	cmp #$28
+	beq .next		; no volume file: nothing to say
+	+A8
+	ldy v3
+	iny
+	sta [ubuf],y
+	+A16
+	bra .adv
+.good	lda #BLK
+	ldx #1
+	jsr setep
+	ldy #14
+-	lda (ep),y
+	sta DPB+name,y
+	dey
+	dey
+	bpl -
+	+A8
+	lda name
+	and #$0f
+	sta t0
+	ldy v3
+	ora [ubuf],y
+	sta [ubuf],y
+	iny
+	ldx #1
+-	lda DPB+name,x
+	sta [ubuf],y
+	inx
+	iny
+	dec t0
+	bne -
+	+A16
+.adv	lda v3
+	clc
+	adc #16
+	sta v3
+.next	lda v1
+	cmp v2
+	beq +
+	inc v1
+	jmp .d
++	lda v0
+	bne +
+	ldy v3			; the end: a record with bytes 0 and 1 both 0
+	lda #0
+	sta [ubuf],y
++	lda #0
+	rts
+
+	!zone c_setprefix
+c_setprefix			; $C6: +1 pathname (length 0: no prefix)
+	ldy #1
+	ldx #pp
+	jsr getptr
+	lda [pp]
+	and #$00ff
+	bne +
+	+A8
+	stz PREFIX
+	+A16
+	rts			; (A = 0)
++	jsr fullpath
+	jsr lookup
+	beq +
+	rts
++	lda r_isvol
+	bne .ok
+	lda ENT
+	and #$00f0
+	cmp #$00d0
+	beq .ok
+	lda #$4b
+	rts
+.ok	+AXY8
+	ldx PATH
+-	lda PATH,x
+	sta PREFIX,x
+	dex
+	bpl -
+	ldx PATH
+	inx
+	lda #'/'
+	sta PREFIX,x
+	stx PREFIX
+	+AXY16
+	lda #0
+	rts
+
+	!zone c_getprefix
+c_getprefix			; $C7: +1 data_buffer
+	ldy #1
+	ldx #ubuf
+	jsr getptr
+	lda PREFIX
+	and #$00ff
+	sta v0
+	+A8
+	ldy #0
+-	lda PREFIX,y
+	sta [ubuf],y
+	cpy v0
+	beq +
+	iny
+	bra -
++	+A16
+	lda #0
+	rts
+
+; ---------------------------------------------------------------- open files
+
+	!zone getfcb
+getfcb				; A = a ref_num: its FCB into f (curfcb, io_dev). Carry clear if
+	and #$00ff		; there's no such open file
+	beq .no
+	cmp #9
+	bcs .no
+	dec
+	asl
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda FCBT,x
+	and #$00ff
+	beq .no
+	stx curfcb
+	ldy #0
+-	lda FCBT,x
+	sta DPB+f,y
+	inx
+	inx
+	iny
+	iny
+	cpy #32
+	bne -
+	lda f_dev
+	and #$00ff
+	sta io_dev
+	sec
+	rts
+.no	clc
+	rts
+
+	!zone putfcb
+putfcb				; f back into its slot (curfcb)
+	ldx curfcb
+	ldy #0
+-	lda DPB+f,y
+	sta FCBT,x
+	inx
+	inx
+	iny
+	iny
+	cpy #32
+	bne -
+	rts
+
+	!zone reffcb
+reffcb				; the FCB of the ref_num at +1: E_BADREF ($43) if it isn't open
+	ldy #1
+	lda [parm],y
+	jsr getfcb
+	bcs +
+	lda #$43
+	jmp throw
++	rts
+
+	!zone c_open
+c_open				; $C8: +1 pathname, +4 io_buffer, +7 ref_num (r)
+	ldy #1
+	ldx #pp
+	jsr getptr
+	ldy #4
+	ldx #ubuf
+	jsr getptr
+	jsr fullpath
+	jsr lookup
+	beq +
+	rts
++	lda ENT
+	and #$00f0
+	lsr
+	lsr
+	lsr
+	lsr
+	sta v0			; st
+	lda r_isvol
+	beq +
+	lda #$0d		; the volume directory: read like a directory
+	sta v0
+	stz r_block
+	stz r_entno
+	bra .chk
++	lda v0
+	cmp #$01
+	bcc .bst
+	cmp #$04
+	bcc .chk
+	cmp #$0d
+	beq .chk
+.bst	lda #$4b
+	rts
+.chk	jsr isopen
+	ldx #0
+-	lda FCBT,x
+	and #$00ff
+	beq .free
+	txa
+	clc
+	adc #32
+	tax
+	cpx #256
+	bne -
+	lda #$42
+	rts
+.free	stx v1
+	ldx #30
+-	stz f,x
+	dex
+	dex
+	bpl -
+	+A8
+	lda #1
+	sta f_used
+	lda r_dev
+	sta f_dev
+	lda v0
+	sta f_stor
+	lda ENT+$1e
+	sta f_acc
+	lda r_entno
+	sta f_entno
+	+A16
+	lda r_block
+	sta f_dirblk
+	lda r_isvol
+	beq .file
+	lda #2
+	sta f_key
+	lda #4*512
+	sta f_eof
+	+A8
+	lda #$01		; (read only)
+	sta f_acc
+	+A16
+	bra .buf
+.file	lda ENT+$11
+	sta f_key
+	lda ENT+$13
+	sta f_bused
+	lda ENT+$15
+	sta f_eof
+	lda ENT+$17
+	and #$00ff
+	sta f_eof+2
+	lda v0
+	cmp #$0d
+	bne .buf
+	lda #$fd		; directories are read only
+	jsr dirtyand_acc
+.buf	lda ubuf
+	sta f_iobuf
+	lda ubuf+2
+	sta f_iobuf+2
+	lda #$ffff
+	sta f_datafb
+	lda v1
+	sta curfcb		; (the exit puts f in its slot)
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	inc
+	+A8
+	ldy #7
+	sta [parm],y
+	+A16
+	lda #0
+	rts
+	!zone dirtyand_acc
+dirtyand_acc			; f_acc &= A
+	+A8
+	and f_acc
+	sta f_acc
+	+A16
+	rts
+
+	!zone c_newline
+c_newline			; $C9: +1 ref_num, +2 enable_mask, +3 newline_char
+	jsr reffcb
+	ldy #2
+	lda [parm],y
+	sta f_nlm		; (and f_nlc)
+	lda #0
+	rts
+
+; flushfcb: write f's buffers and its directory entry back if they've changed. Returns A = 0
+	!zone flushfcb
+flushfcb
+	lda f_dev
+	and #$00ff
+	sta io_dev
+	lda f_dirty
+	and #$0001
+	beq +
+	lda f_datablk
+	beq +
+	jsr wrdata
++	lda #$fe
+	jsr dirtyand
+	lda f_dirty
+	and #$0002
+	beq +
+	lda f_idxblk
+	beq +
+	jsr fbuf_idx
+	jsr wrb
++	lda #$fd
+	jsr dirtyand
+	lda f_dirty
+	and #$0004
+	beq .ret
+	lda f_dirblk
+	jsr rd_blk
+	lda f_entno
+	and #$00ff
+	tax
+	lda #BLK
+	jsr setep
+	+A8
+	lda (ep)
+	and #$0f
+	sta w6
+	lda f_stor
+	asl
+	asl
+	asl
+	asl
+	ora w6
+	sta (ep)
+	ldy #$17
+	lda f_eof+2
+	sta (ep),y
+	+A16
+	lda f_key
+	ldy #$11
+	sta (ep),y
+	lda f_bused
+	ldy #$13
+	sta (ep),y
+	lda f_eof
+	ldy #$15
+	sta (ep),y
+	jsr stamp
+	ldy #$21
+	jsr putwhen
+	lda f_dirblk
+	jsr wr_blk
+.ret	lda #$fb
+	jsr dirtyand
+	lda #0
+	rts
+
+	!zone fbuf_data
+fbuf_data			; io: block A of f's device, f's data buffer
+	sta io_blk
+	lda f_iobuf
+	sta io_buf
+	lda f_iobuf+2
+	sta io_buf+2
+	rts
+	!zone fbuf_idx
+fbuf_idx			; io: block A of f's device, f's index buffer (data buffer + 512)
+	sta io_blk
+	lda f_iobuf
+	clc
+	adc #512
+	sta io_buf
+	lda f_iobuf+2
+	adc #0
+	sta io_buf+2
+	rts
+	!zone wrdata
+wrdata				; write the data buffer to f_datablk
+	lda f_datablk
+	jsr fbuf_data
+	jmp wrb
+
+	!zone loadidx
+loadidx				; index block A into f's index buffer (writing the old one back first)
+	cmp f_idxblk
+	bne +
+	rts
++	sta w6
+	lda f_dirty
+	and #$0002
+	beq +
+	lda f_idxblk
+	beq +
+	jsr fbuf_idx
+	jsr wrb
++	lda #$fd
+	jsr dirtyand
+	lda w6
+	jsr fbuf_idx
+	jsr rdb
+	lda w6
+	sta f_idxblk
+	rts
+
+	!zone fileblock
+fileblock			; A = a new zeroed block for f (counted in its blocks used)
+	jsr alloc
+	inc f_bused
+	pha
+	lda #$04
+	jsr dirtyor
+	pla
+	rts
+
+; mapblock: mb = the disk block of file block fb (0 = sparse). alloc_f: allocate it (and
+; any index blocks, growing the file's storage type) if it isn't there
+	!zone mapblock
+mapblock
+	stz mb
+	lda f_stor
+	and #$00ff
+	cmp #$0d
+	bne .nd
+	lda f_key		; a directory: follow the chain
+	sta w1
+	lda fb
+	sta w2
+-	lda w2
+	beq +
+	lda w1
+	beq +
+	dec w2
+	lda w1
+	jsr rd_blk
+	lda BLK+2
+	sta w1
+	bra -
++	lda w1
+	sta mb
+	rts
+.nd	lda fb
+	cmp #128*256
+	bcc +
+	lda #$4d
+	jmp throw
++	lda f_stor
+	and #$00ff
+	cmp #$01
+	bne .notseed
+	lda fb
+	bne +
+	lda f_key
+	sta mb
+	rts
++	lda alloc_f
+	bne +
+	rts
++	jsr fileblock		; becomes a sapling: an index block with the old block first
+	sta w3
+	jsr loadidx
+	+A8
+	ldy #512
+	lda f_key
+	sta [f_iobuf],y
+	ldy #768
+	lda f_key+1
+	sta [f_iobuf],y
+	lda #$02
+	sta f_stor
+	+A16
+	lda #$02
+	jsr dirtyor
+	lda w3
+	sta f_key
+.notseed
+	lda f_key
+	sta w4			; ib
+	lda f_stor
+	and #$00ff
+	cmp #$02
+	bne .tree
+	lda fb
+	cmp #256
+	bcc .idx
+	lda alloc_f
+	bne +
+	rts
++	jsr fileblock		; becomes a tree: a master index with the old index block first
+	sta w3
+	jsr rd_blk2
+	+A8
+	lda f_key
+	sta BLK2
+	lda f_key+1
+	sta BLK2+256
+	+A16
+	lda w3
+	jsr wr_blk2
+	lda w3
+	sta f_key
+	+A8
+	lda #$03
+	sta f_stor
+	+A16
+.tree	lda f_stor
+	and #$00ff
+	cmp #$03
+	bne .idx
+	lda fb
+	xba
+	and #$00ff
+	sta w5			; mi
+	lda f_key
+	jsr rd_blk2
+	ldx w5
+	lda BLK2,x
+	and #$00ff
+	sta w4
+	lda BLK2+256,x
+	and #$00ff
+	xba
+	ora w4
+	sta w4
+	bne .idx
+	lda alloc_f
+	bne +
+	rts
++	jsr fileblock
+	sta w4
+	lda f_key
+	jsr rd_blk2
+	ldx w5
+	+A8
+	lda w4
+	sta BLK2,x
+	lda w4+1
+	sta BLK2+256,x
+	+A16
+	lda f_key
+	jsr wr_blk2
+.idx	lda w4
+	jsr loadidx
+	lda fb
+	and #$00ff
+	clc
+	adc #512
+	tay
+	lda [f_iobuf],y
+	and #$00ff
+	sta mb
+	tya
+	clc
+	adc #256
+	tay
+	lda [f_iobuf],y
+	and #$00ff
+	xba
+	ora mb
+	sta mb
+	bne .ret
+	lda alloc_f
+	beq .ret
+	jsr fileblock
+	sta mb
+	lda fb
+	and #$00ff
+	clc
+	adc #512
+	tay
+	+A8
+	lda mb
+	sta [f_iobuf],y
+	+A16
+	tya
+	clc
+	adc #256
+	tay
+	+A8
+	lda mb+1
+	sta [f_iobuf],y
+	+A16
+	lda #$02
+	jsr dirtyor
+.ret	rts
+
+; loaddata: file block fb into the data buffer (alloc_f: allocated, for writing)
+	!zone loaddata
+loaddata
+	lda f_datafb
+	cmp fb
+	bne .diff
+	lda f_datablk
+	bne .ret
+	lda alloc_f
+	bne .map
+.ret	rts
+.diff	lda f_dirty
+	and #$0001
+	beq +
+	lda f_datablk
+	beq +
+	jsr wrdata
++	lda #$fe
+	jsr dirtyand
+.map	jsr mapblock
+	lda f_datafb
+	cmp fb
+	beq .set
+	lda mb
+	beq .zero
+	jsr fbuf_data
+	jsr rdb
+	bra .set
+.zero	ldy #510
+	lda #0
+-	sta [f_iobuf],y
+	dey
+	dey
+	bpl -
+.set	lda fb
+	sta f_datafb
+	lda mb
+	sta f_datablk
+	rts
+
+	!zone markgeeof
+markgeeof			; carry set if f_mark >= f_eof
+	lda f_mark+2
+	cmp f_eof+2
+	bne +
+	lda f_mark
+	cmp f_eof
++	rts
+
+	!zone c_read
+c_read				; $CA: +1 ref_num, +2 data_buffer, +5 request_count,
+	lda #0			; +7 trans_count (r)
+	ldy #7
+	sta [parm],y
+	jsr reffcb
+	ldy #2
+	ldx #ubuf
+	jsr getptr
+	ldy #5
+	lda [parm],y
+	sta count
+	stz trans
+	lda f_acc
+	and #$0001
+	bne +
+	lda #$4e
+	rts
++	jsr markgeeof
+	bcc +
+	lda count
+	beq ++
+	lda #$4c
+++	rts
++	lda #readloop
+	sta tryvec
+	jsr trycall
+	!zone transout
+transout			; (A = the error) the transfer count into the table
+	pha
+	lda trans
+	ldy #7
+	sta [parm],y
+	pla
+	rts
+	!zone readloop
+readloop
+	lda trans
+	cmp count
+	bcs .done
+	jsr markgeeof
+	bcs .done
+	lda f_mark+1
+	lsr
+	sta fb
+	stz alloc_f
+	jsr loaddata
+	lda f_mark
+	and #$01ff
+	tay
+	+A8
+	lda [f_iobuf],y
+	ldy trans
+	sta [ubuf],y
+	sta ch
+	+A16
+	inc trans
+	inc f_mark
+	bne +
+	inc f_mark+2
++	lda f_nlm
+	and #$00ff
+	beq readloop
+	+A8
+	lda ch
+	and f_nlm
+	cmp f_nlc
+	+A16
+	bne readloop
+.done	lda #0
+	rts
+
+	!zone c_write
+c_write				; $CB: +1 ref_num, +2 data_buffer, +5 request_count,
+	lda #0			; +7 trans_count (r)
+	ldy #7
+	sta [parm],y
+	jsr reffcb
+	ldy #2
+	ldx #ubuf
+	jsr getptr
+	ldy #5
+	lda [parm],y
+	sta count
+	stz trans
+	lda f_acc
+	and #$0002
+	bne +
+	lda #$4e
+	rts
++	lda #writeloop
+	sta tryvec
+	jsr trycall
+	jmp transout
+	!zone writeloop
+writeloop
+	lda trans
+	cmp count
+	bcs .done
+	lda f_mark+2		; mark = $FFFFFF: no further
+	cmp #$00ff
+	bne +
+	lda f_mark
+	cmp #$ffff
+	bne +
+	lda #$4d
+	rts
++	lda f_mark+1
+	lsr
+	sta fb
+	lda #1
+	sta alloc_f
+	jsr loaddata
+	ldy trans
+	+A8
+	lda [ubuf],y
+	sta ch
+	+A16
+	lda f_mark
+	and #$01ff
+	tay
+	+A8
+	lda ch
+	sta [f_iobuf],y
+	+A16
+	lda #$01
+	jsr dirtyor
+	inc trans
+	inc f_mark
+	bne +
+	inc f_mark+2
++	lda f_eof+2		; past the end: the end moves
+	cmp f_mark+2
+	bne +
+	lda f_eof
+	cmp f_mark
++	bcs writeloop
+	lda f_mark
+	sta f_eof
+	lda f_mark+2
+	sta f_eof+2
+	lda #$04
+	jsr dirtyor
+	bra writeloop
+.done	lda count
+	beq +
+	lda #$04		; (the modification date)
+	jsr dirtyor
++	lda #0
+	rts
+
+	!zone c_flush
+c_flush				; $CD: +1 ref_num (0 = all)
+	ldy #1
+	lda [parm],y
+	and #$00ff
+	bne .one
+	ldx #0
+.all	stx v5
+	lda FCBT,x
+	and #$00ff
+	beq .next
+	txa
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	inc
+	jsr getfcb
+	jsr flushfcb
+	jsr putfcb
+	lda #$ffff
+	sta curfcb
+.next	lda v5
+	clc
+	adc #32
+	tax
+	cpx #256
+	bne .all
+	lda #0
+	rts
+.one	jsr getfcb
+	bcs +
+	lda #$43
+	rts
++	jmp flushfcb
+
+	!zone c_close
+c_close				; $CC: +1 ref_num (0 = all)
+	ldy #1
+	lda [parm],y
+	and #$00ff
+	bne .one
+	stz v6			; err
+	ldx #0
+.all	stx v5
+	lda FCBT,x
+	and #$00ff
+	beq .next
+	txa
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	inc
+	jsr getfcb
+	lda #flushfcb
+	sta tryvec
+	jsr trycall
+	ldx v6
+	bne +
+	sta v6
++	+A8
+	stz f_used
+	+A16
+	jsr putfcb
+	lda #$ffff
+	sta curfcb
+.next	lda v5
+	clc
+	adc #32
+	tax
+	cpx #256
+	bne .all
+	lda v6
+	rts
+.one	jsr getfcb
+	bcs +
+	lda #$43
+	rts
++	+A8
+	stz f_used		; (closed even if the flush fails)
+	+A16
+	jmp flushfcb
+
+	!zone c_setmark
+c_setmark			; $CE: +1 ref_num, +2 position
+	jsr reffcb
+	jsr parm24
+	lda f_eof+2
+	cmp v8
+	bne +
+	lda f_eof
+	cmp v7
++	bcs +
+	lda #$4d
+	rts
++	lda v7
+	sta f_mark
+	lda v8
+	sta f_mark+2
+	lda #0
+	rts
+
+	!zone parm24
+parm24				; v8:v7 = the 3 byte value at +2
+	ldy #2
+	lda [parm],y
+	sta v7
+	ldy #4
+	lda [parm],y
+	and #$00ff
+	sta v8
+	rts
+
+	!zone out24
+out24				; the 3 byte value v8:v7 to +2
+	lda v7
+	ldy #2
+	sta [parm],y
+	+A8
+	lda v8
+	ldy #4
+	sta [parm],y
+	+A16
+	lda #0
+	rts
+
+	!zone c_getmark
+c_getmark			; $CF: +1 ref_num, +2 position (r)
+	jsr reffcb
+	lda f_mark
+	sta v7
+	lda f_mark+2
+	sta v8
+	bra out24
+
+	!zone c_geteof
+c_geteof			; $D1: +1 ref_num, +2 eof (r)
+	jsr reffcb
+	lda f_eof
+	sta v7
+	lda f_eof+2
+	sta v8
+	bra out24
+
+	!zone c_seteof
+c_seteof			; $D0: +1 ref_num, +2 eof
+	jsr reffcb
+	lda f_acc
+	and #$0002
+	bne +
+	lda #$4e
+	rts
++	jsr parm24		; (24 bits: never more than $FFFFFF)
+	lda v8
+	cmp f_eof+2
+	bne +
+	lda v7
+	cmp f_eof
++	bcc +
+	jmp .set
++	jsr flushfcb		; shorter: free the data blocks wholly past the new end (block 0
+	lda v7			; always stays)
+	clc
+	adc #511
+	sta dv0
+	lda v8
+	adc #0
+	sta dv1
+	jsr div512
+	bne +
+	lda #1
++	sta v0			; keep
+	lda f_eof
+	clc
+	adc #511
+	sta dv0
+	lda f_eof+2
+	adc #0
+	sta dv1
+	jsr div512
+	sta v1			; have
+	lda v0
+	sta v2			; fb
+.l	lda v2
+	cmp v1
+	bcs .done
+	sta fb
+	stz alloc_f
+	jsr mapblock
+	lda mb
+	beq .next
+	jsr release
+	lda v2
+	and #$00ff
+	clc
+	adc #512
+	tay
+	+A8
+	lda #0
+	sta [f_iobuf],y
+	+A16
+	tya
+	clc
+	adc #256
+	tay
+	+A8
+	lda #0
+	sta [f_iobuf],y
+	+A16
+	lda #$02
+	jsr dirtyor
+	dec f_bused
+.next	inc v2
+	bra .l
+.done	jsr flushfcb
+	lda #$ffff		; (the data buffer may hold a freed block)
+	sta f_datafb
+	stz f_datablk
+.set	lda v7
+	sta f_eof
+	lda v8
+	sta f_eof+2
+	lda f_mark+2		; mark > eof: mark = eof
+	cmp v8
+	bne +
+	lda f_mark
+	cmp v7
++	beq +
+	bcc +
+	lda v7
+	sta f_mark
+	lda v8
+	sta f_mark+2
++	lda #$04
+	jsr dirtyor
+	lda #0
+	rts
+
+	!zone c_setbuf
+c_setbuf			; $D2: +1 ref_num, +2 io_buffer
+	jsr reffcb
+	ldy #2
+	ldx #ubuf
+	jsr getptr
+	ldy #0
+-	lda [f_iobuf],y
+	sta [ubuf],y
+	iny
+	iny
+	cpy #1024
+	bne -
+	lda ubuf
+	sta f_iobuf
+	lda ubuf+2
+	sta f_iobuf+2
+	lda #0
+	rts
+
+	!zone c_getbuf
+c_getbuf			; $D3: +1 ref_num, +2 io_buffer (r)
+	jsr reffcb
+	lda f_iobuf
+	sta v7
+	lda f_iobuf+2
+	sta v8
+	jmp out24
+
+	!zone core_end
+core_end

@@ -32,6 +32,7 @@ cold:
 	+LDI32 DEF_LOMEM, a6
 	+LDI32 DEF_HIMEM, d0
 	jsr setup
+	jsr mliclose0			; (files left open before a reset)
 	jsr do_new
 	jsr banner
 	jmp ready
@@ -233,6 +234,13 @@ setup:
 	lda #$fff			; white in every mode
 	+STD D_GRCOLOR
 	+CLRDB D_NODITHER		; gradients dithered
+	ldy #D_FREF			; no files open (D_FREF ... D_FOUT)
+	lda #0
+-	sta [a6],y
+	iny
+	iny
+	cpy #D_FREF+32
+	bne -
 	ldy #D_VZERO
 	lda #0
 -	sta [a6],y
@@ -369,6 +377,7 @@ toplevel:
 	+CLRDB D_GRAD
 	ldy #D_OUTPTR			; output back on the screen
 	jsr cr_sty0
+	+CLRDB D_FOUT
 	ldy #D_STMTSP
 	lda #STACKTOP
 	sta [a6],y
@@ -1125,8 +1134,10 @@ do_new:
 	jsr cr_sty0
 	; fall into clear_all
 
-; CLEAR: forget the variables, strings, the control stack and the READ position
+; CLEAR: forget the variables, strings, the control stack and the READ position, and
+; close the files
 clear_all:
+	jsr closeall
 	ldy #D_MEMTOP
 	jsr cr_geta0
 	ldy #D_VARBOT
@@ -1171,11 +1182,37 @@ putc:
 	iny
 	ora [a6],y
 	bne @mem
+	+LDDB D_FOUT
+	bne @file
 	+A8
 	lda d0
 	sta IO_CON_CHAROUT
 	sta IO_CON_REGISTER
 	+A16
+	rts
+@file:
+	phx
+	+PUSH32 d0
+	+PUSH32 d2
+	+PUSH32 d3
+	+PUSH32 a0
+	dec
+	sta d3
+	stz d3+2
+	lda d0
+	+A8
+	sta+3 FBYTE
+	+A16
+	+LDI32 FBYTE, a0
+	lda #1
+	sta d2
+	stz d2+2
+	jsr fwrite
+	+POP32 a0
+	+POP32 d3
+	+POP32 d2
+	+POP32 d0
+	plx
 	rts
 @mem:
 	+PUSH32 a0
@@ -1232,8 +1269,41 @@ pstr:
 	sta 1,s
 	rts
 
+; is putc writing to a file (D_FOUT, and D_OUTPTR is 0)? carry set if so, A = the file
+; index
+cr_tofile:
+	+TSTD32 D_OUTPTR
+	bne @no
+	+LDDB D_FOUT
+	beq @no
+	dec
+	sec
+	rts
+@no:
+	clc
+	rts
+
 ; print the zero terminated string at A0. keeps all registers
 puts:
+	jsr cr_tofile			; to a file: in one WRITE
+	bcc @c
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 a0
+	ldy #0
+-	lda [a0],y
+	and #$ff
+	beq +
+	iny
+	bra -
++	sty d1
+	stz d1+2
+	jsr putn
+	+POP32 a0
+	+POP32 d1
+	+POP32 d0
+	rts
+@c:
 	ldy #0
 -	lda [a0],y
 	and #$ff
@@ -1245,10 +1315,25 @@ puts:
 	bra -
 +	rts
 
-; print D1 bytes at A0
+; print D1 bytes at A0 (-> A0 after them, D1 = 0)
 putn:
 	+TST32 d1
 	beq @r
+	jsr cr_tofile			; to a file: in one WRITE
+	bcc @l
+	+PUSH32 d2
+	+PUSH32 d3
+	sta d3
+	stz d3+2
+	+MOV32 d1, d2
+	jsr fwrite
+	+ADD32 d1, a0
+	stz d1
+	stz d1+2
+	+POP32 d3
+	+POP32 d2
+	rts
+@l:
 -	+GETC a0
 	sta d0
 	jsr putc
@@ -1262,7 +1347,7 @@ putn:
 ; print D0:D1 as a signed decimal number
 pint:
 	jsr itoa
-	bra puts
+	jmp puts
 
 ; wait for a key -> D0 (Z set if it's 0)
 getkey:

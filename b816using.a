@@ -22,7 +22,12 @@ us_exp		= us_f+D_UEXP-D_UBEF
 ; PRINT USING format$; item [, or ; item ...]
 st_using:
 	+INC32 a5
+	+LDDB D_FOUT			; (as evalp)
+	pha
+	+CLRDB D_FOUT
 	jsr evalstr
+	pla
+	+STDB D_FOUT
 	+LDD32 D_VA+4, t0
 	+STD32 t0, D_UFMT
 	+LDD32 D_VA+8, t0
@@ -50,7 +55,7 @@ st_using:
 	lda #1				; print up to the next field, going round if need be
 	sta d0
 	jsr ufield
-	jsr eval
+	jsr evalp
 	+LDDB D_UTYPE
 	cmp #1
 	beq @num

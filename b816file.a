@@ -1,0 +1,1518 @@
+; IML BASIC 65816: module file (see docs/basic816.md)
+; basic.s section: files
+;
+; BASIC's files (docs/mli.md): numbers 1-8, each with a 1024 byte I/O buffer at
+; MLI_FBUFS + (n-1)*1024. Routines work with "the file index" n-1 (0-7) in D3, which indexes
+; D_FREF (the ProDOS ref_num, 0 = not open), D_FMODE (1 INPUT, 2 OUTPUT/APPEND; bit 7: the
+; last line read ended with a CR) and D_FCOL (the column PRINT # is at). ProDOS errors become
+; BASIC errors through ferr. Text files are TXT ($04) with lines ending in a CR (13);
+; reading also takes a LF as a line end, and a CR then a LF as one.
+;
+; The 65816 MLI takes its parameter table's address inline after the JSL, and this code is
+; in ROM: so every table is built at FT (bank 0, fixed), and mli calls it through a small
+; trampoline at FTRAMP that it writes there (JSL MLI_ENTRY, the call number, FT, RTL).
+; Paths are built on the stack (bank 0) as on the 68000: table fields are 3 byte pointers.
+	!al
+	!rl
+
+FT		= $000f00		; the MLI parameter table (up to 18 bytes)
+FBYTE		= $000fe0		; one byte: putc's to a file, EOF's look ahead
+FTRAMP		= $000ff0		; 9 bytes: JSL MLI_ENTRY, call, FT (3), RTL
+
+; the file statements, from TX_OPEN on
+fsttab:
+	!word st_open,st_close,st_write,st_kill,st_name,st_prefix,st_catalog,st_filer
+	!word st_mkdir,st_rmdir
+
+; call the MLI: A = the call number, the table at FT -> D0 = the ProDOS error, Z set if
+; none (A = it too). Keeps the other pseudo registers
+mli:
+	+A8
+	sta+3 FTRAMP+4
+	+A16
+	lda #$1022			; JSL $001010
+	sta+3 FTRAMP
+	lda #(MLI_ENTRY >> 8) & $ffff
+	sta+3 FTRAMP+2
+	lda #FT & $ffff
+	sta+3 FTRAMP+5
+	lda #$6b00 | (FT >> 16)		; the bank, RTL
+	sta+3 FTRAMP+7
+	jsl FTRAMP
+	and #$00ff
+	sta d0
+	stz d0+2
+	rts
+
+; CLOSE with ref_num 0: every file the MLI has open (a cold start: files left open before
+; a reset). Keeps all but D0
+mliclose0:
+	lda #1				; +0 1, +1 ref_num 0
+	sta+3 FT
+	lda #$cc
+	bra mli
+
+; store A1 as a 3 byte little endian pointer at FT+X (a parameter table field). Keeps all
+; but A
+put24:
+	lda a1
+	sta+3 FT,x
+	lda a1+1
+	sta+3 FT+1,x
+	rts
+
+; the ProDOS error D0.B as a BASIC error (doesn't return; ON ERROR can trap it)
+ferr:
+	ldx #0
+@l:
+	lda fi_etab,x
+	and #$00ff
+	beq @io
+	cmp d0
+	beq @f
+	inx
+	inx
+	bra @l
+@f:
+	lda fi_etab+1,x
+	and #$00ff
+	jmp error
+@io:
+	+ERROR E_IO			; $27, $52 and anything else
+fi_etab:
+	!byte $43,E_BN,$46,E_FNF,$50,E_AO,$47,E_FE,$48,E_DK,$4c,E_IE,$40,E_NM,$4b,E_NM
+	!byte $42,E_TF,$49,E_TF,$28,E_DU,$45,E_DU,$2b,E_PD,$4e,E_PD,$44,E_PN,$4d,E_FC
+	!byte 0
+
+; Y = A + D3 (the file's byte in one of the D_F... arrays), A = that byte (Z set if 0)
+fi_at:
+	clc
+	adc d3
+	tay
+	lda [a6],y
+	and #$00ff
+	rts
+
+; the byte at D_x+D3 (fi_at's Y) = A
+fi_st:
+	+A8
+	sta [a6],y
+	+A16
+	rts
+
+; A = the ref_num of file index D3 in the high byte, A in the low (+0 pcount, +1 ref_num)
+fi_pref:
+	pha
+	lda #D_FREF
+	jsr fi_at
+	xba
+	ora 1,s
+	ply
+	rts
+
+; a file number D0:D1 (from evalint) -> D3.L = its index (0-7); Bad file number if it isn't
+; 1-8. Keeps all but D3
+fnum:
+	lda d0
+	ora d0+2
+	ora d1+2
+	bne fi_bn
+	lda d1
+	dec
+	cmp #8
+	bcs fi_bn
+	sta d3
+	stz d3+2
+	rts
+fi_bn:
+	+ERROR E_BN
+
+; [#]n at A5 -> D3 = the index of file n (not checked for being open)
+fi_hashn:
+	jsr peek
+	cmp #'#'
+	bne @n
+	+INC32 a5
+@n:
+	jsr evalint
+	bra fnum
+
+; [#]n at A5 -> D3 = the index of file n, which must be open (else Bad file number), and
+; D2.L = its mode (1 INPUT, 2 OUTPUT)
+fileno:
+	jsr fi_hashn
+	; fall into fmode
+
+; file index D3 -> D2.L = its mode (1 INPUT, 2 OUTPUT); Bad file number if it isn't open.
+; Keeps all but D2
+fmode:
+	lda #D_FREF
+	jsr fi_at
+	beq fi_bn
+	lda #D_FMODE
+	jsr fi_at
+	and #3
+	sta d2
+	stz d2+2
+	rts
+
+; the "#n," of PRINT # and WRITE # at A5: D_FOUT = n (a file open for output, else Bad file
+; number / Bad file mode). No # there: D_FOUT = 0 (the screen)
+pfile:
+	+CLRDB D_FOUT
+	jsr peek
+	cmp #'#'
+	bne @r
+	jsr fileno
+	lda d2
+	cmp #2
+	bne fi_bm
+	lda d3
+	inc
+	+STDB D_FOUT
+	jsr stmtend			; a comma, or nothing (PRINT #1: a new line)
+	beq @r
+	+EXPECT ','
+@r:
+	rts
+fi_bm:
+	+ERROR E_BM
+
+; the column the output is at (D_FOUT's file, or the screen's cursor) -> D0.L. Keeps the rest
+outcol:
+	+LDDB D_FOUT
+	beq @s
+	clc
+	adc #D_FCOL-1
+	tay
+	lda [a6],y
+	bra @r
+@s:
+	lda IO_CON_CURSORH
+@r:
+	and #$00ff
+	sta d0
+	stz d0+2
+	rts
+
+; is the word at X (code bank, upper case, zero terminated) next at A5 (after spaces), as a
+; whole word? If so A5 goes past it and Z is set, else Z is clear. For AS, OUTPUT and
+; APPEND, which aren't keywords. Keeps D1-D7/A0-A4
+isword:
+	phx
+	jsr peek
+	plx
+	ldy #0
+@l:
+	lda+2 0,x
+	and #$00ff
+	beq @e
+	sta t0
+	lda [a5],y
+	and #$00ff
+	cmp t0
+	bne @no
+	inx
+	iny
+	bra @l
+@e:
+	lda [a5],y			; it mustn't go on as a longer name
+	and #$00ff
+	jsr cr_islab
+	bcc @no
+	cmp #'$'
+	beq @no
+	cmp #'%'
+	beq @no
+	cmp #'&'
+	beq @no
+	tya
+	clc
+	adc a5
+	sta a5
+	bcc +
+	inc a5+2
++	lda #0
+	rts
+@no:
+	lda #1
+	rts
+
+w_as:
+	!tx "AS",0
+w_output:
+	!tx "OUTPUT",0
+w_append:
+	!tx "APPEND",0
+
+; a string expression at A5 -> a counted path (up to 64 characters, else Bad file name) at
+; A1 (65 bytes). Keeps A1
+getpath:
+	+PUSH32 a1
+	jsr evalstr
+	+POP32 a1
+	+LDD32 D_VA+8, d0
+	lda d0+2
+	bne @nm
+	lda d0
+	cmp #65
+	bcs @nm
+	+LDD32 D_VA+4, a0
+	ldx d0
+	ldy #0
+	+A8
+	lda d0
+	sta [a1]
+	txa
+	beq @r
+@l:
+	lda [a0],y
+	iny
+	sta [a1],y
+	dex
+	bne @l
+@r:
+	+A16
+	rts
+@nm:
+	+ERROR E_NM
+
+; at the end of a statement (nothing, : or ELSE)? Z set if so. D0 = A = the next character
+stmtend:
+	jsr peek
+	beq @r
+	cmp #':'
+	beq @r
+	cmp #TK_ELSE
+@r:
+	rts
+
+; MLI call A with a 2 parameter table: +1 the ref_num of file index D3, +2 a 3 byte value
+; D1 -> D1.L = that value after the call (GET_MARK, SET_MARK, GET_EOF, SET_EOF), D0.B = the
+; ProDOS error, Z set if none. Keeps all but D0-D1
+fcall2:
+	pha
+	lda #2
+	jsr fi_pref
+	sta+3 FT
+	lda d1
+	sta+3 FT+2
+	lda d1+1
+	sta+3 FT+3
+	pla
+	jsr mli
+	lda+3 FT+2
+	sta d1
+	lda+3 FT+4
+	and #$00ff
+	sta d1+2
+	lda d0
+	rts
+
+; CREATE the path at A1 (counted) with file type D1.B and storage type D2.B ($01 a file, $0D
+; a directory), access $C3, dated now -> D0.B = the ProDOS error, Z set if none. Keeps all
+; but D0
+create:
+	lda #7
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda d1
+	xba
+	and #$ff00
+	ora #$c3
+	sta+3 FT+4			; +4 access, +5 file_type
+	lda #0
+	sta+3 FT+6			; aux_type
+	sta+3 FT+10
+	sta+3 FT+11			; the dates
+	lda d2
+	and #$00ff
+	sta+3 FT+8			; storage_type, +9 0
+	lda #$c0
+	jmp mli
+
+; close file index D3 (if it's open) -> D0.B = the ProDOS error, Z set if none. The number
+; is free afterwards even if the CLOSE failed. Keeps all but D0
+closef:
+	stz d0
+	stz d0+2
+	lda #D_FMODE
+	jsr fi_at
+	lda #0
+	jsr fi_st
+	lda #D_FREF
+	jsr fi_at
+	beq @r
+	pha
+	lda #0
+	jsr fi_st
+	pla
+	xba
+	ora #1
+	sta+3 FT
+	lda #$cc
+	jsr mli
+@r:
+	lda d0
+	rts
+
+; close every file (RUN, NEW, CLEAR, END, LOMEM, editing the program); errors are ignored.
+; Keeps all registers
+closeall:
+	+PUSH32 d0
+	+PUSH32 d3
+	+CLRDB D_FOUT
+	lda #7
+	sta d3
+	stz d3+2
+@l:
+	jsr closef
+	dec d3
+	bpl @l
+	+POP32 d3
+	+POP32 d0
+	rts
+
+; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
+; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
+fwrite:
+	+PUSH32 d2
+	+PUSH32 d4
+	+PUSH32 a0
+@l:
+	lda d2
+	ora d2+2
+	beq @x
+	lda d2+2			; at most 32K at a time
+	bne @big
+	lda d2
+	cmp #$8001
+	bcc @c
+@big:
+	lda #$8000
+@c:
+	sta d4
+	sta+3 FT+5
+	lda #4
+	jsr fi_pref
+	sta+3 FT
+	lda a0
+	sta+3 FT+2
+	lda a0+1
+	sta+3 FT+3
+	lda #$cb
+	jsr mli
+	beq @ok
+	jmp ferr
+@ok:
+	lda #D_FCOL			; the column
+	jsr fi_at
+	phy
+	sta t0
+	ldy #0
+@cl:
+	lda [a0],y
+	and #$00ff
+	cmp #13
+	bne @cn
+	stz t0
+	bra @ce
+@cn:
+	lda t0
+	cmp #$ff
+	beq @ce
+	inc t0
+@ce:
+	iny
+	cpy d4
+	bne @cl
+	ply
+	lda t0
+	jsr fi_st
+	clc
+	lda a0
+	adc d4
+	sta a0
+	bcc +
+	inc a0+2
++	sec
+	lda d2
+	sbc d4
+	sta d2
+	bcs @l
+	dec d2+2
+	brl @l
+@x:
+	+POP32 a0
+	+POP32 d4
+	+POP32 d2
+	rts
+
+; go back D0.L bytes in file index D3 (INPUT # read further than it used), and forget the
+; CR at the end of the last line (D_FMODE bit 7) -> D0.B = the ProDOS error, Z set if none.
+; Keeps all but D0-D1
+fback:
+	+PUSH32 d0
+	lda #$cf			; GET_MARK
+	jsr fcall2
+	bne @r
+	sec
+	lda d1
+	sbc 1,s
+	sta d1
+	lda d1+2
+	sbc 3,s
+	sta d1+2
+	lda #$ce			; SET_MARK
+	jsr fcall2
+	bne @r
+	jsr fi_nocr
+@r:
+	pla
+	pla
+	lda d0
+	rts
+
+; clear D_FMODE bit 7 of file index D3
+fi_nocr:
+	lda #D_FMODE
+	jsr fi_at
+	and #$7f
+	jmp fi_st
+
+; read the next line of file index D3 (open for INPUT: NEWLINE stops a READ at a CR) into a
+; temporary string -> A0 = the text (a zero after it), D1.L = its length, D2.L = how many
+; bytes ended it (1: a CR or a LF; 0: the end of the file). Carry set (D1 = 0) if the file
+; was already at its end. A LF right after a CR is skipped (D_FMODE bit 7 says the last line
+; ended with a CR); if a READ went past a LF, the mark goes back to just after it. Lines
+; can be up to 65535 characters (else String too long). Keeps D3-D7/A1-A4
+;   D4 the bytes in the buffer, D5 its size, D6 the bytes read, D7 the request, A4 the buffer
+frdline:
+	+PUSH32 d4
+	+PUSH32 d5
+	+PUSH32 d6
+	+PUSH32 d7
+	+PUSH32 a1
+	+PUSH32 a4
+	lda #256
+	sta d5
+	stz d5+2
+	inc
+	sta d0
+	stz d0+2
+	jsr talloc
+	+MOV32 a0, a4
+	stz d4
+	stz d4+2
+	stz d6+2
+	stz d7+2
+@rd:
+	lda #4
+	jsr fi_pref
+	sta+3 FT
+	clc
+	lda a4
+	adc d4
+	sta+3 FT+2
+	lda a4+2
+	adc #0
+	+A8
+	sta+3 FT+4
+	+A16
+	sec
+	lda d5
+	sbc d4
+	sta d7				; the request
+	sta+3 FT+5
+	lda #$ca
+	jsr mli
+	beq @got
+	cmp #$4c
+	beq @eof
+	jmp ferr
+@eof:
+	stz d2				; the end of the file
+	stz d2+2
+	lda d4
+	beq +
+	brl @fin
++	stz d1				; nothing at all
+	stz d1+2
+	jsr fi_pop
+	sec
+	rts
+@got:
+	lda+3 FT+7
+	sta d6				; the bytes read
+	lda #D_FMODE
+	jsr fi_at
+	bit #$80
+	beq @nsk
+	jsr fi_nocr
+	lda [a4]
+	and #$00ff
+	cmp #10				; the LF of a CR LF: drop it
+	bne @nsk
+	dec d6
+	dec d7
+	+MOV32 a4, a1
+	+MOV32 a4, a0
+	+INC32 a0
+	lda d6
+	sta d0
+	stz d0+2
+	jsr copyb
+	lda d6
+	bne @nsk
+	brl @rd
+@nsk:
+	clc				; a LF in what was read?
+	lda a4
+	adc d4
+	sta a0
+	lda a4+2
+	adc #0
+	sta a0+2
+	ldy #0
+@lf:
+	cpy d6
+	bcs @nolf
+	lda [a0],y
+	and #$00ff
+	cmp #10
+	beq @islf
+	iny
+	bra @lf
+@islf:
+	tya				; the line ends there
+	clc
+	adc d4
+	sta d4
+	sty t0
+	lda d6
+	sec
+	sbc t0
+	dec				; the bytes read after the LF: go back
+	beq @one
+	sta d0
+	stz d0+2
+	jsr fback
+	beq @one
+	jmp ferr
+@nolf:
+	lda d6
+	beq @short
+	ldy d6
+	dey
+	lda [a0],y
+	and #$00ff
+	cmp #13
+	bne @nocr
+	tya				; a CR (the NEWLINE stop)
+	clc
+	adc d4
+	sta d4
+	lda #D_FMODE
+	jsr fi_at
+	ora #$80
+	jsr fi_st
+@one:
+	lda #1
+	sta d2
+	stz d2+2
+	bra @fin
+@nocr:
+	lda d4
+	clc
+	adc d6
+	sta d4
+	lda d6
+	cmp d7
+	bcc @short			; less than asked for: the end of the file
+	lda d5				; the buffer is full: twice the size
+	cmp #$ffff
+	bcs @ls
+	asl
+	bcc +
+	lda #$ffff
++	sta d5
+	sta d0
+	stz d0+2
+	+INC32 d0
+	jsr talloc
+	+MOV32 a0, a1
+	+MOV32 a4, a0
+	+MOV32 a1, a4
+	lda d4
+	sta d0
+	stz d0+2
+	jsr copyb
+	brl @rd
+@short:
+	stz d2
+	stz d2+2
+@fin:
+	ldy d4
+	lda #0
+	+A8
+	sta [a4],y
+	+A16
+	+MOV32 a4, a0
+	lda d4
+	sta d1
+	stz d1+2
+	jsr fi_pop
+	clc
+	rts
+@ls:
+	+ERROR E_LS
+
+; frdline's end: pull what it kept (the return address is under them)
+fi_pop:
+	plx				; (this routine's return address)
+	+POP32 a4
+	+POP32 a1
+	+POP32 d7
+	+POP32 d6
+	+POP32 d5
+	+POP32 d4
+	phx
+	rts
+
+; S -> A1 (bank 0): the space a statement just took on the stack (tsc, sbc, tcs)
+fi_sa1:
+	tsc
+	inc
+	inc
+	inc				; (above this call's return address)
+	sta a1
+	stz a1+2
+	rts
+
+fi_sn:
+	+ERROR E_SN
+fi_ao:
+	+ERROR E_AO
+
+; OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
+;   INPUT: the file must be there. OUTPUT: made if it isn't (TXT), emptied if it is.
+;   APPEND: made if it isn't, written at its end
+st_open:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	+EXPECT TK_FOR
+	lda #1				; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
+	sta d4
+	stz d4+2
+	jsr peek
+	cmp #TK_INPUT
+	bne @o
+	+INC32 a5
+	bra @as
+@o:
+	inc d4
+	ldx #w_output
+	jsr isword
+	beq @as
+	inc d4
+	ldx #w_append
+	jsr isword
+	bne fi_sn
+@as:
+	ldx #w_as
+	jsr isword
+	bne fi_sn
+	pei (d4)
+	jsr fi_hashn
+	pla
+	sta d4
+	lda #D_FREF
+	jsr fi_at
+	bne fi_ao
+	jsr fi_sa1
+	lda d4
+	cmp #1
+	beq @open
+	lda #$04			; OUTPUT, APPEND: make it if it isn't there (TXT)
+	sta d1
+	lda #$01
+	sta d2
+	jsr create
+	beq @open
+	cmp #$47			; (it's there already)
+	beq @open
+	jmp ferr
+@open:
+	lda #3
+	sta+3 FT
+	ldx #1
+	jsr put24			; +1 the path
+	lda #0
+	sta+3 FT+3
+	lda d3				; +4 the I/O buffer
+	asl
+	asl
+	adc #(MLI_FBUFS >> 8) & $ffff
+	sta+3 FT+5
+	lda #$c8
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+7			; +7 the ref_num
+	and #$00ff
+	sta d5
+	lda #D_FREF
+	jsr fi_at
+	lda d5
+	jsr fi_st
+	lda #D_FCOL
+	jsr fi_at
+	lda #0
+	jsr fi_st
+	lda #D_FMODE
+	jsr fi_at
+	lda d4
+	cmp #1
+	beq @in
+	lda #2
+	jsr fi_st
+	stz d1
+	stz d1+2
+	lda #$d0			; OUTPUT: SET_EOF 0
+	ldx d4
+	cpx #2
+	beq @set
+	lda #$d1			; APPEND: GET_EOF, then SET_MARK there
+	jsr fcall2
+	bne @cerr
+	lda #$ce
+@set:
+	jsr fcall2
+	bne @cerr
+	bra @done
+@in:
+	jsr fi_st			; INPUT: NEWLINE on, at a CR
+	lda #3
+	jsr fi_pref
+	sta+3 FT
+	lda #$0dff
+	sta+3 FT+2
+	lda #$c9
+	jsr mli
+	bne @cerr
+@done:
+	tsc
+	clc
+	adc #66
+	tcs
+	rts
+@cerr:
+	pei (d0)			; close it again
+	jsr closef
+	pla
+	sta d0
+	jmp ferr
+
+; CLOSE [[#]n [, [#]n ...]]: no numbers, every file. Closing a number that isn't open is
+; nothing
+st_close:
+	jsr stmtend
+	beq @all
+@l:
+	jsr fi_hashn
+	jsr closef
+	beq +
+	jmp ferr
++	jsr peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	bra @l
+@all:
+	stz d4				; the first error
+	lda #7
+	sta d3
+	stz d3+2
+@a:
+	jsr closef
+	beq @an
+	ldx d4
+	bne @an
+	sta d4
+@an:
+	dec d3
+	bpl @a
+	lda d4
+	beq @r
+	sta d0
+	jmp ferr
+@r:
+	rts
+
+; WRITE [#n,] items: strings in quotes, numbers without spaces, commas between them, then
+; a CR (to file n, or the screen)
+st_write:
+	jsr pfile
+@l:
+	jsr stmtend
+	beq @end
+	jsr evalp
+	+LDD D_VA
+	cmp #T_STR
+	bne @num
+	lda #'"'
+	jsr cr_putca
+	+LDD32 D_VA+4, a0
+	+LDD32 D_VA+8, d1
+	jsr putn
+	lda #'"'
+	jsr cr_putca
+	bra @sep
+@num:
+	jsr numtext
+	jsr puts
+@sep:
+	jsr peek
+	cmp #','
+	beq @c
+	cmp #';'
+	bne @end
+@c:
+	+INC32 a5
+	lda #','
+	jsr cr_putca
+	bra @l
+@end:
+	jsr crlf
+	+CLRDB D_FOUT
+	rts
+
+; [#]n of INPUT #/LINE INPUT # -> D3: a file open for INPUT (else Bad file mode), then the
+; comma
+fi_infile:
+	jsr fileno
+	lda d2
+	cmp #1
+	beq +
+	jmp fi_bm
++	+EXPECT ','
+	rts
+
+fi_ie:
+	+ERROR E_IE
+
+; INPUT #n, var [, var ...]: fields as INPUT reads them (a quoted string, or text up to a
+; comma), from as many lines as it takes: a field that ends a line without a comma after
+; it makes the next one start on a new line, and empty lines are skipped there. An empty
+; field is "" or 0; one that isn't a number for a numeric variable is a Type mismatch.
+; What's left of the last line is read by the next INPUT # (the file goes back to it)
+;   on the stack: 1,s where it is in the line (0: no line yet), 5,s the line's end,
+;   9,s the bytes that ended it, 13,s the index
+st_finput:
+	jsr fi_infile
+	pei (d3+2)
+	pei (d3)
+	ldx #6
+-	pea 0
+	dex
+	bne -
+@var:
+	jsr target			; -> A1, D7
+	lda 1,s
+	ora 3,s
+	beq @rl
+	jsr fi_posa0
+	jsr peeka0
+	bne @fld
+	jsr fi_posa0			; the end of the line: after a comma, an empty field
+	+DEC32 a0
+	+GETC a0
+	cmp #','
+	beq @fld
+@rl:
+	lda 13,s
+	sta d3
+	lda 15,s
+	sta d3+2
+	jsr frdline			; (keeps A1, D7)
+	bcs fi_ie
+	lda a0
+	sta 1,s
+	lda a0+2
+	sta 3,s
+	+ADD32 d1, a0
+	lda a0
+	sta 5,s
+	lda a0+2
+	sta 7,s
+	lda d2
+	sta 9,s
+	jsr fi_posa0
+	jsr peeka0
+	beq @rl				; an empty line
+@fld:
+	jsr fi_posa0
+	jsr field			; -> A0, D1, A3 after it
+	lda a3
+	sta 1,s
+	lda a3+2
+	sta 3,s
+	lda d7
+	cmp #K_STR
+	beq @val
+	lda d1
+	ora d1+2
+	bne @val
+	stz d0				; an empty field: 0
+	stz d0+2
+	jsr setint
+	bra @set
+@val:
+	jsr io_val
+	bne @tm
+@set:
+	jsr assign
+	jsr peek
+	cmp #','
+	bne @done
+	+INC32 a5
+	brl @var
+@done:
+	lda 1,s				; anything left on the line? the file goes back to it
+	ora 3,s
+	beq @x
+	jsr fi_posa0
+	jsr peeka0
+	beq @x
+	sec
+	lda 5,s
+	sbc 1,s
+	sta d0
+	lda 7,s
+	sbc 3,s
+	sta d0+2
+	clc
+	lda d0
+	adc 9,s
+	sta d0
+	bcc +
+	inc d0+2
++	lda 13,s
+	sta d3
+	stz d3+2
+	jsr fback
+	beq @x
+	jmp ferr
+@x:
+	tsc
+	clc
+	adc #16
+	tcs
+	rts
+@tm:
+	+ERROR E_TM
+
+; A0 = st_finput's position in the line (3,s after this call's return address)
+fi_posa0:
+	lda 3,s
+	sta a0
+	lda 5,s
+	sta a0+2
+	rts
+
+; LINE INPUT #n, var$: the next line, as it is
+st_flinput:
+	jsr fi_infile
+	pei (d3)
+	jsr target
+	pla
+	sta d3
+	stz d3+2
+	lda d7
+	cmp #K_STR
+	bne @tm
+	jsr frdline			; (keeps A1, D7)
+	bcc +
+	jmp fi_ie
++
+	jsr io_vstr
+	jmp assign
+@tm:
+	+ERROR E_TM
+
+; ( [#]n ) -> D3 = the index of open file n, D2 = its mode
+fparen:
+	+EXPECT '('
+	jsr fileno
+	+EXPECT ')'
+	rts
+
+fi_ferr:
+	jmp ferr
+
+; EOF(n): -1 if file n is at its end (nothing more to read), else 0
+fn_eof:
+	jsr fparen
+	lda #$d1			; GET_EOF
+	jsr fcall2
+	bne fi_ferr
+	+MOV32 d1, d4
+	lda #$cf			; GET_MARK
+	jsr fcall2
+	bne fi_ferr
+	+CMP32 d4, d1
+	bcs @yes
+	lda #D_FMODE			; one byte left after a line that ended with a CR: the
+	jsr fi_at			; end, if it's the LF of a CR LF
+	and #$80
+	beq @no
+	+MOV32 d1, d5
+	+INC32 d1
+	+CMP32 d4, d1
+	bne @no
+	lda #4				; READ it (into FBYTE)
+	jsr fi_pref
+	sta+3 FT
+	lda #FBYTE & $ffff
+	sta+3 FT+2
+	lda #FBYTE >> 16
+	sta+3 FT+4
+	lda #1
+	sta+3 FT+5
+	lda #$ca
+	jsr mli
+	bne fi_ferr
+	lda+3 FBYTE
+	and #$00ff
+	cmp #10
+	bne @back
+	jsr fi_nocr
+	bra @yes
+@back:
+	+MOV32 d5, d1			; not a LF: back to it
+	lda #$ce
+	jsr fcall2
+	beq +
+	jmp ferr
++
+@no:
+	lda #0
+	bra @set
+@yes:
+	lda #$ffff
+@set:
+	sta d0
+	sta d0+2
+	sta d1
+	sta d1+2
+	jmp setint
+
+; LOF(n): the length of file n in bytes
+fn_lof:
+	jsr fparen
+	lda #$d1			; GET_EOF
+	jsr fcall2
+	beq +
+	jmp ferr
++	stz d0
+	stz d0+2
+	jmp setint
+
+; MLI call D4 with a path from A5 and a 1 parameter table: +1 the path (KILL, PREFIX)
+pathop:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	pei (d4)
+	jsr getpath
+	pla
+	sta d4
+	jsr fi_call1x
+	; fall into fi_drop
+
+; a statement's end: drop the 66 bytes it took on the stack (reached with a branch)
+fi_drop:
+	tsc
+	clc
+	adc #66
+	tcs
+	rts
+
+; KILL path$: delete a file (or an empty directory)
+st_kill:
+	lda #$c1			; DESTROY
+	sta d4
+	bra pathop
+
+; PREFIX [path$]: set the prefix (a full path, or partial: from the prefix). Alone: print it
+st_prefix:
+	jsr stmtend
+	beq @show
+	lda #$c6			; SET_PREFIX
+	sta d4
+	bra pathop
+@show:
+	tsc				; 66 bytes: the prefix
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	lda #0
+	+A8
+	sta [a1]
+	+A16
+	lda #$c7			; GET_PREFIX
+	sta d4
+	jsr fi_call1x
+	lda [a1]
+	and #$00ff
+	sta d1
+	stz d1+2
+	+MOV32 a1, a0
+	+INC32 a0
+	jsr putn
+	jsr crlf
+	jmp fi_drop
+
+; the 1 parameter table with A1, MLI call D4 (errors: ferr)
+fi_call1x:
+	lda #1
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda d4
+	jsr mli
+	beq +
+	jmp ferr
++	rts
+
+; NAME old$ AS new$: rename a file or directory (in the same directory)
+st_name:
+	tsc				; 132 bytes: the old path, the new one (+66)
+	sec
+	sbc #132
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	ldx #w_as
+	jsr isword
+	beq +
+	jmp fi_sn
++
+	jsr fi_sa1
+	lda a1
+	clc
+	adc #66
+	sta a1
+	jsr getpath
+	lda #2
+	sta+3 FT
+	ldx #4
+	jsr put24			; +4 the new path
+	jsr fi_sa1
+	ldx #1
+	jsr put24			; +1 the old one
+	lda #$c2			; RENAME
+	jsr mli
+	beq +
+	jmp ferr
++	tsc
+	clc
+	adc #132
+	tcs
+	rts
+
+; MKDIR path$: make a directory
+st_mkdir:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	lda #$0f			; DIR
+	sta d1
+	lda #$0d
+	sta d2
+	jsr create
+	bne +
+	jmp fi_drop
++	jmp ferr
+
+; RMDIR path$: delete an empty directory (Path not found if it isn't a directory)
+st_rmdir:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	lda #$0a
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda #$c4			; GET_FILE_INFO
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+8			; the storage type
+	and #$00ff
+	cmp #$0d
+	bne @pn
+	lda #$c1			; DESTROY
+	sta d4
+	jsr fi_call1x
+	jmp fi_drop
+@pn:
+	+ERROR E_PN
+
+; CATALOG [path$]: as the filer's C command (the prefix's directory if no path)
+st_catalog:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	stz a1
+	stz a1+2
+	jsr stmtend
+	beq @p
+	jsr fi_sa1
+	jsr getpath
+@p:
+	jsr col0
+	lda a1
+	ldx a1+2
+	jsl MLI_CATALOG
+	and #$00ff
+	sta d0
+	stz d0+2
+	bne +
+	jmp fi_drop
++	jmp ferr
+
+; FILER: the ROM filer's command line; back here when it quits
+st_filer:
+	jsr col0
+	jsl MLI_FILER
+	rts
+
+; ---------------------------------------------------------------- SAVE, LOAD
+
+; SAVE path$: the program, packed as PACK makes it, as a BAS file ($FC). A file that's
+; already there with that name is replaced
+st_save:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	jsr pklen			; D3 = the lines' length, D4 the pack's
+	jsr lsroom
+	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
+	jsr packto
+	lda #1				; DESTROY the old one (not there is fine)
+	sta+3 FT
+	jsr fi_sa1
+	ldx #1
+	jsr put24
+	lda #$c1
+	jsr mli
+	beq +
+	cmp #$46
+	beq +
+	jmp ferr
++	jsr fi_sa1
+	+LDI32 $fc,d1			; BAS
+	+LDI32 1,d2
+	jsr create
+	beq +
+	jmp ferr
++	jsr fi_sa1
+	jsr lsopen
+	+LDD32 D_STRTOP,a2
+	lda #$cb			; WRITE
+	jsr lsxfer
+	beq +
+	jmp ferr
++	jmp fi_drop
+
+; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
+; cleared and the files closed; a running program stops). A file of another type is a Bad
+; file mode
+st_load:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	lda #$0a			; GET_FILE_INFO: is it a BAS file?
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+5
+	and #$00ff
+	cmp #$fc
+	beq +
+	+ERROR E_BM
++	jsr fi_sa1
+	jsr lsopen
+	lda #2				; GET_EOF: its length -> D4
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	lda #$d1
+	jsr mli
+	beq +
+	brl @ce
++	lda+3 FT+2
+	sta d4
+	lda+3 FT+4
+	and #$00ff
+	sta d4+2
+	+LDD32 D_TMPPTR,t0		; room for it in the free memory?
+	+LDD32 D_STRTOP,t1
+	+SUB32 t1,t0
+	+CMP32 d4,t0
+	bcc @om
+	+LDD32 D_STRTOP,a2
+	lda #$ca			; READ
+	jsr lsxfer
+	beq +
+	jmp ferr
++	+LDD32 D_STRTOP,a2
+	+MOV32 a2,d7
+	+ADD32 d4,d7			; (the pack can't go past what was read)
+	tsc
+	clc
+	adc #66
+	tcs
+	jsr unpackfrom
+	jmp ready
+@ce:
+	+PUSH32 d0			; an error with the file open: close it first
+	jsr lsclose
+	+POP32 d0
+	jmp ferr
+@om:
+	jsr lsclose
+	+ERROR E_OM
+
+; is there room for D4.L bytes in the free memory (from D_STRTOP up to the temporary
+; strings)? Out of memory if not
+lsroom:
+	+LDD32 D_TMPPTR,t0
+	+LDD32 D_STRTOP,t1
+	+SUB32 t1,t0
+	+CMP32 d4,t0
+	bcs +
+	+ERROR E_OM
++	rts
+
+; OPEN the counted path at A1 with the LOAD/SAVE I/O buffer -> D5 = the ref_num. ProDOS
+; errors are BASIC errors
+lsopen:
+	lda #3
+	sta+3 FT
+	ldx #1
+	jsr put24
+	+LDI32 MLI_LSBUF,a1
+	ldx #4
+	jsr put24
+	lda #$c8
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+7
+	and #$00ff
+	sta d5
+	stz d5+2
+	rts
+
+; READ (A = $CA) or WRITE ($CB) D4.L bytes at A2 with ref_num D5, 32K at a time, then CLOSE
+; -> D0 = the CLOSE's error, Z set if none. Another ProDOS error (or a READ that comes up
+; short) closes the file and is a BASIC error. Keeps D4/D5/A2
+lsxfer:
+	sta d6
+	+PUSH32 d4
+	+MOV32 a2,a3
+@l:
+	+TST32 d4
+	beq @c
+	lda d4+2
+	bne @big
+	lda d4
+	cmp #$8000
+	bcc @n
+@big:
+	lda #$8000
+@n:
+	sta d2				; this piece
+	lda #4
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	+MOV32 a3,a1
+	ldx #2
+	jsr put24
+	lda d2
+	sta+3 FT+5
+	lda d6
+	jsr mli
+	bne @e
+	lda+3 FT+7
+	beq @eof
+	sta d2
+	clc
+	adc a3
+	sta a3
+	lda a3+2
+	adc #0
+	sta a3+2
+	sec
+	lda d4
+	sbc d2
+	sta d4
+	lda d4+2
+	sbc #0
+	sta d4+2
+	bra @l
+@eof:
+	lda #$4c			; (shorter than it said)
+	sta d0
+	stz d0+2
+@e:
+	+PUSH32 d0
+	jsr lsclose
+	+POP32 d0
+	jmp ferr
+@c:
+	+POP32 d4
+	; fall into lsclose
+
+; CLOSE ref_num D5 -> D0 = the error, Z set if none
+lsclose:
+	lda #1
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	lda #$cc
+	jmp mli

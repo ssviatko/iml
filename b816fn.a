@@ -1083,7 +1083,7 @@ st_error:
 	cmp d1
 	beq @e
 	inx
-	cpx #E_PV+1
+	cpx #E_LAST+1
 	bcc @l
 	+STD32 d1,D_ERRNUM
 	ldx #E_UP

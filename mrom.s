@@ -18,13 +18,16 @@
 ;   H                     halt the processor (STOP)
 ;   B                     BASIC, cold start (clears the BASIC program)
 ;   W                     BASIC, warm start (keeps the program and variables)
+;   P                     the ROM filer (docs/mli.md)
 ;   ?                     help
 ;
 ; Memory map:
 ;   $000000-$0003ff  exception vectors (RAM, copied from the start of the ROM at reset)
 ;   $000400-$000fff  monitor variables
 ;   $001000-$001003  BASIC: where its buffer (LOMEM) is
-;   $001004-$00ffff  supervisor stack (the stack pointer starts at $010000)
+;   $001010-$001025  the MLI, FILER and CATALOG vectors (JMP abs.l, set at reset)
+;   $001100-$001fff  the MLI's and the ROM filer's RAM (docs/mli.md)
+;   $002000-$00ffff  supervisor stack (the stack pointer starts at $010000)
 ;   $010000-$17ffff  user RAM (BASIC uses $010000-$16ffff by default)
 ;   $180000-$1bfbff  video buffer
 ;   $1bfc00-$1bffff  soft switches
@@ -55,6 +58,9 @@ IO_VIDMODE	equ	IO+$20
 ROMBASE		equ	$1c0000
 STACK		equ	$10000		; supervisor stack top
 USERRAM		equ	$10000
+MLIVEC		equ	$1010		; JMP to the MLI (docs/mli.md)
+MLIVEC_FILER	equ	$1018		; JMP to the ROM filer
+MLIVEC_CAT	equ	$1020		; JMP to CATALOG
 
 ; RAM variables
 VARS		equ	$400
@@ -202,6 +208,7 @@ romstart:
 	moveq #9,d0
 	bsr setmode			; 80 column text mode
 	move.l #USERRAM,v_cur
+	bsr mlivec
 	PUTS <"68000 Monitor, ? for help",13>
 
 main:
@@ -256,6 +263,8 @@ cmdtab:
 	dc.l cmd_b
 	dc.w 'W'
 	dc.l cmd_w
+	dc.w 'P'
+	dc.l cmd_p
 	dc.w '?'
 	dc.l cmd_help
 	dc.w 0
@@ -678,6 +687,55 @@ basic:
 .sig:
 	dc.b "IMLBASIC"
 
+; P: the ROM filer, through its vector
+cmd_p:
+	jmp MLIVEC_FILER
+
+; the MLI vectors: find the MLI ("IMLPRDOS" at +8 on a $100 boundary from BASIC to the end
+; of the ROM) and point MLIVEC (+0), MLIVEC_FILER (+4) and MLIVEC_CAT (+22) at it with
+; JMP abs.l. Without an MLI they point at nomli (error $01) / nofiler ("No MLI")
+mlivec:
+	lea BASIC,a0
+.l:
+	cmpa.l #ROMBASE+$40000,a0
+	bcc.s .no
+	lea 8(a0),a1
+	lea .sig(pc),a2
+	moveq #7,d1
+.c:
+	cmpm.b (a1)+,(a2)+
+	dbne d1,.c
+	beq.s .f
+	lea $100(a0),a0
+	bra.s .l
+.f:
+	lea 4(a0),a1
+	lea 22(a0),a2
+	bra.s .s
+.no:
+	lea nomli(pc),a0
+	lea nofiler(pc),a1
+	move.l a1,a2
+.s:
+	move.w #$4ef9,d0		; JMP abs.l
+	move.w d0,MLIVEC
+	move.l a0,MLIVEC+2
+	move.w d0,MLIVEC_FILER
+	move.l a1,MLIVEC_FILER+2
+	move.w d0,MLIVEC_CAT
+	move.l a2,MLIVEC_CAT+2
+	rts
+.sig:
+	dc.b "IMLPRDOS"
+	even
+
+nofiler:
+	PUTS <"No MLI",13>
+nomli:
+	moveq #1,d0
+	ori.b #1,ccr
+	rts
+
 cmd_help:
 	PUTS <"D [s [e]]  dump",13>
 	PUTS <"E a b..    enter",13>
@@ -693,6 +751,7 @@ cmd_help:
 	PUTS <"H          halt",13>
 	PUTS <"B          BASIC (cold start)",13>
 	PUTS <"W          BASIC (warm start)",13>
+	PUTS <"P          ROM filer",13>
 	rts
 
 ; ---------------------------------------------------------------- exceptions

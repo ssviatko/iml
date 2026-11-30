@@ -235,6 +235,7 @@ st_end:
 	cmp #TK_FN
 	beq @fn
 	+CLRD32 D_CONTPTR
+	jsr closeall
 	jmp ready
 @proc:
 	+INC32 a5

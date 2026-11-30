@@ -199,6 +199,8 @@ they work as both logical and bitwise operators: 5 OR 2 = 7, 2>1 AND 3>2 = -1.
 Statements
 ----------
 
+(The file statements, from OPEN to FILER, are under Files.)
+
 ARRAYS
     List the arrays, oldest first: the name with the largest index of each
     dimension (as in the DIM), the number of elements, and the bytes it takes
@@ -327,7 +329,8 @@ INPUT ["prompt";] var [, var ...]
 INPUT ["prompt",] var [, var ...]
     Read values typed at the keyboard, separated by commas. With ; after the
     prompt (or no prompt) a "? " is shown; with a comma it isn't. If what's
-    typed doesn't fit, "?Redo from start" asks again.
+    typed doesn't fit, "?Redo from start" asks again. INPUT #n reads from a
+    file (see Files).
 LABELS
     List the labels and the lines they're on, in program order. A label that's
     used again further down is marked "(duplicate: not used)".
@@ -335,6 +338,7 @@ LET var = expression
     Assignment; the word LET can be left out.
 LINE INPUT ["prompt";] var$
     Read a whole line (commas and quotes included) into a string variable.
+    LINE INPUT #n, var$ reads a line from a file (see Files).
 LIST [from-to]
     List the program, or part of it (like DELETE). A long listing stops after
     each screenful with "-- press space for more --": space goes on, any other
@@ -397,6 +401,7 @@ PRINT [items]
     Print expressions. Between items: ; prints the next item right after, ,
     moves to the next 14 column zone. A ; or , at the end stops the new line.
     TAB(n) moves to column n (0 is the first), SPC(n) prints n spaces.
+    PRINT #n, ... prints to a file (see Files).
 PRINT USING format$; item [; item ...]
     Print items laid out by a format (see "PRINT USING formats" below). Items
     can be separated by ; or , (it makes no difference here); a ; or , at the
@@ -532,6 +537,8 @@ User functions:
 
   FNname[(args)]     a function made with DEF FN (one line or several)
 
+Files: EOF(n), LOF(n) (see Files).
+
 Machine and memory:
 
   CALL(addr [, d0, ...])
@@ -568,6 +575,56 @@ read once, so use TIMEGET before reading the time.
   20 FOR I = 1 TO 100000: NEXT
   30 TIMEGET: PRINT "That took"; TIMEEPOCH * 1000 + TIMEMS - T0; "ms"
   40 PRINT "Today is "; MID$(TIME$, 1, 10)
+
+
+Files
+-----
+
+Text files on the ProDOS volumes (vol0 ... volf, see docs/mli.md), numbers
+1-8. Lines end with a return (13); reading also takes a line feed, and a
+return then a line feed as one end. Paths: /VOL/DIR/NAME, or partial (from the
+prefix, at the start the lowest numbered volume); up to 64 characters.
+
+OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
+    INPUT: the file must be there. OUTPUT: made (TXT) if it isn't there,
+    emptied if it is. APPEND: made if need be, written at its end.
+CLOSE [[#]n [, [#]n ...]]
+    Close files (alone: all). RUN, NEW, CLEAR, LOMEM, END, the end of the
+    program and editing a line close every file; errors and STOP don't.
+PRINT #n, items     PRINT #n, USING format$; items
+    As PRINT, to file n (, zones and TAB count each file's own column).
+WRITE [#n,] items
+    Commas between items, strings in quotes, numbers without spaces:
+    WRITE #1, "A,B", 3.5 writes "A,B",3.5 (to the screen without #n).
+INPUT #n, var [, var ...]
+    Fields as INPUT reads them (quoted, or up to a comma or the line's end),
+    from as many lines as it takes (empty lines are skipped). An empty field
+    is "" or 0. The rest of the last line stays for the next INPUT #.
+LINE INPUT #n, var$     the next line, as it is
+EOF(n), LOF(n)          -1 if file n is at its end (else 0); its length
+KILL path$              delete a file (or an empty directory)
+NAME old$ AS new$       rename (in the same directory)
+MKDIR path$, RMDIR path$    make / delete an (empty) directory
+PREFIX [path$]          set the prefix (alone: print it)
+CATALOG [path$]         list a directory, as the filer does
+FILER                   the ROM filer (O volumes, P prefix, C catalog, Q quit)
+SAVE path$              the program to disk: a BAS file ($FC) holding it as
+                        PACK packs it (a file with that name is replaced)
+LOAD path$              replace the program with one SAVE made (as UNPACK: the
+                        variables are cleared, files closed, a running program
+                        stops). A file that isn't BAS: Bad file mode. Programs
+                        SAVEd on either machine LOAD on both
+
+  10 OPEN "SCORES" FOR OUTPUT AS #1
+  20 FOR I = 1 TO 3: READ N$, S: WRITE #1, N$, S: NEXT: CLOSE #1
+  30 OPEN "SCORES" FOR INPUT AS #1
+  40 WHILE NOT EOF(1): INPUT #1, N$, S: PRINT N$, S: WEND: CLOSE
+  50 DATA ANN, 97, BOB, 85, CAL, 91
+
+Errors are BASIC errors (ERR 52-76, see Errors), so ON ERROR GOTO traps them:
+IF ERR = 53 THEN PRINT "No such file". The filer utility copies files in and
+out: filer vol0 -e -s notes.txt -d NOTES -t TXT --text, filer vol0 -x -s
+SCORES -d scores.txt --text.
 
 
 PRINT USING formats
@@ -740,6 +797,19 @@ Errors
    20  ?RESUME without error          RESUME outside an error handler
    12  ?Illegal direct                DEF FN as a direct command
     8  ?Undefined label               a jump to a *label no line starts with
+   52  ?Bad file number               not 1-8, or not open
+   53  ?File not found
+   54  ?Bad file mode                 PRINT # to an INPUT file, or the reverse
+   55  ?File already open             (the number, or the file)
+   57  ?Device I/O error              (and other ProDOS errors)
+   58  ?File already exists
+   61  ?Disk full
+   62  ?Input past end                reading at the end of a file
+   64  ?Bad file name
+   67  ?Too many files                (or a full volume directory)
+   68  ?Device unavailable            no such volume
+   70  ?Permission denied             a locked file, or writing a directory
+   76  ?Path not found
        ?Unprintable n error           ERROR n with a number BASIC doesn't use
 
 The numbers are GW-BASIC's where it has the same error. In a program, the line

@@ -48,6 +48,7 @@ helptab
 	!tx "INPUT [",34,"prompt",34,";] var [, var ...]",10
 	!tx "Read values typed at the keyboard, separated by commas. With ; after the",10
 	!tx "prompt a ",34,"? ",34," is shown; with a comma it isn't. Bad input: ",34,"?Redo from start",34,".",10
+	!tx "INPUT #n, var [, var ...]   fields from file n (HELP FILES)",10
 	!tx 0
 	!tx "DIM",0,0
 	!tx "DIM name(size [, size ...]) [, ...]",10
@@ -115,6 +116,7 @@ helptab
 	!tx "; prints the next item right after, , moves to the next 14 column zone, a",10
 	!tx "; or , at the end stops the new line. TAB(n) and SPC(n) move along.",10
 	!tx "PRINT USING format$; items: see HELP USING.",10
+	!tx "PRINT #n, items (and PRINT #n, USING ...) print to file n (HELP FILES).",10
 	!tx 0
 	!tx "USING",0,0
 	!tx "PRINT USING format$; item [; item ...]",10
@@ -196,6 +198,7 @@ helptab
 	!tx "LINE",0,0
 	!tx "LINE(x1, y1, x2, y2 [, color])   draw a line (see HELP GR)",10
 	!tx "LINE INPUT [",34,"prompt",34,";] var$      read a whole line into a string",10
+	!tx "LINE INPUT #n, var$                the next line of file n",10
 	!tx 0
 	!tx "LOMEM",0,"HIMEM",0,0
 	!tx "LOMEM address / HIMEM address",10
@@ -290,6 +293,9 @@ helptab
 	!tx "ERR, ERL             the error number and its line",10
 	!tx "ERROR n              cause error n",10
 	!tx "RESUME               end the handler (see HELP RESUME)",10
+	!tx "Files: 52 bad file number, 53 not found, 54 bad mode, 55 already open, 57 I/O,",10
+	!tx "58 exists, 61 disk full, 62 past end, 64 bad name, 67 too many files,",10
+	!tx "68 no device, 70 permission denied, 76 path not found",10
 	!tx 0
 	!tx "LABELS",0,0
 	!tx "LABELS",10
@@ -441,6 +447,24 @@ helptab
 	!tx "                 own deletes that line (variables are cleared afterwards)",10
 	!tx "Edit a program as text with bsave/bload: MLIST &H170000, bsave it, edit it,",10
 	!tx "end it with a zero byte, bload it back, then NEW: INGEST &H170000.",10
+	!tx 0
+	!tx "FILES",0,"OPEN",0,"CLOSE",0,"WRITE",0,"EOF",0,"LOF",0,0
+	!tx "OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n    n = 1-8; OUTPUT empties the file",10
+	!tx "CLOSE [[#]n, ...]   (alone: all)      PRINT #n, items    PRINT #n, USING ...",10
+	!tx "WRITE [#n,] items   strings quoted, commas between   INPUT #n, vars",10
+	!tx "LINE INPUT #n, a$   EOF(n) -1 at the end   LOF(n) the length in bytes",10
+	!tx "Text files (TXT, lines end with a return). See HELP KILL, CATALOG, ERROR.",10
+	!tx "  OPEN ",34,"LOG",34," FOR APPEND AS #1: PRINT #1, TIME$: CLOSE #1",10
+	!tx 0
+	!tx "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,0
+	!tx "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
+	!tx "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
+	!tx "FILER           the ROM filer (O volumes, P prefix, C catalog, Q quits)",10
+	!tx "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
+	!tx 0
+	!tx "SAVE",0,"LOAD",0,0
+	!tx "SAVE path$    the program to disk: a BAS file, as PACK packs it",10
+	!tx "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
 	!tx 0
 	!tx "HELP",0,0
 	!tx "HELP            the whole manual (space for more, any other key stops)",10

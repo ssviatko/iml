@@ -1,0 +1,266 @@
+The IML MLI, the ROM filer and BASIC file I/O
+==============================================
+
+(The proposal is docs/filer.md. This is how it is built.)
+
+Block devices
+-------------
+
+Soft switches $1BFC90-$1BFC99 (memio_driver.h): 16 devices, 0-F, backed by the files
+vol0 ... volf (lower case hex) in the server's directory, 65535 blocks of 512 bytes each
+(33,553,920 bytes: the largest ProDOS volume, the standard full-size .po/.hdv image).
+
+    $1BFC90  IO_BLOCK_READ     write any value: read the block into the buffer
+    $1BFC91  IO_BLOCK_WRITE    write any value: write the buffer to the block
+    $1BFC92  IO_BLOCK_DEVICE   device number, bits 0-3
+    $1BFC93  IO_BLOCK_BLOCK    2 bytes, little endian
+    $1BFC95  IO_BLOCK_ADDRESS  4 bytes, little endian (24 bits used): a 512 byte buffer
+    $1BFC99  IO_BLOCK_ERROR    $00 done, $E9 no volume file, $EA the file couldn't be
+                               used, $27 no such block (or the buffer isn't RAM)
+
+The buffer must be RAM: below $1BFC00 and, for a read, not $00E400-$00FFFF (the 65816's
+ROM in bank 0). The MLI turns $E9 into ProDOS error $28 (no device connected) and $EA
+into $27 (I/O error).
+
+prodos.c / prodos.h: the reference
+----------------------------------
+
+prodos.c is a ProDOS 8 file system in C: the engine of the filer utility, and the
+reference for the two assembly MLIs, which are ports of it, routine for routine (like
+BASIC: the same routine names, the same logic, the same errors). When the MLI changes,
+prodos.c changes first and the ports follow.
+
+filer (the Linux utility): filer VOLFILE [options], see filer.c's header or filer --help.
+--check checks a volume the way Mr. Fixit would (the bitmap against what's in use,
+directory counts and links, blocks used, EOF against storage type); every test of the
+MLIs ends with filer --check.
+
+Memory (both CPUs)
+------------------
+
+    $001000-$001003  BPTR (BASIC)
+    $001010          MLI vector     65816: JML (4 bytes)   68000: JMP abs.l (6 bytes)
+    $001018          FILER vector   (the ROM filer's command line)
+    $001020          CATALOG vector (print a catalog, as the filer's C command)
+    $001100-$0011FF  MLI direct page (65816) / MLI variables (68000)
+    $001200-$0012FF  ROM filer direct page / variables
+    $001300-$001BFF  MLI buffers: three work blocks, FCBs, prefix, path
+    $001C00-$001FFF  ROM filer buffers
+    $178000-$179FFF  BASIC: the I/O buffers of files #1-#8 (1024 bytes each)
+    $17A000-$17A3FF  the ROM filer's / CATALOG's I/O buffer
+    $17A400-$17A7FF  BASIC: the I/O buffer of SAVE and LOAD
+
+Each monitor fills in the three vectors at power on and reset. It finds the MLI ROM by
+looking for its header ("IMLPRDOS" at +8) on each $100 boundary from BASIC's base up to
+the end of the ROM; if it isn't there, the vectors point at a routine that returns error
+$01 (and the filer/catalog vectors print "No MLI").
+
+Where the code is
+-----------------
+
+68000: mli68.s, assembled to mli68.bin at the next $100 boundary above basic.bin (the
+Makefile works it out; m68k.c loads it there). The filer first, then the MLI.
+
+65816: two parts.
+  mli816.a   bank $1C at the next $100 boundary above b816data.bin: the header, the
+             ROM filer and the CATALOG routine (and anything else that fits).
+  mli816c.a  bank $1D at the next $100 boundary above b816code.bin: the MLI itself
+             (its jump table at +0: +0 the MLI entry, +4 CATALOG helper entries, as the
+             author lays out; mli816.a reaches it with JML/JSL). Assembled first; its
+             labels go to mli816c.sym for mli816.a, like BASIC's b816data.sym.
+65816.c loads both.
+
+Header (both CPUs, at the start of mli68.bin / mli816.bin):
+    +0   68000: bra.w to the MLI entry      65816: JML mli entry
+    +4   68000: bra.w to the filer          65816: JML filer
+    +8   "IMLPRDOS"
+    +16  where it was assembled for (a long: 68000 big endian, 65816 little endian)
+    +20  version.w ($0100)
+    +22  68000: bra.w to CATALOG (+22)      65816: JML catalog (+22)
+
+The vectors point at +0, +4 and +22.
+
+Calling the MLI
+---------------
+
+65816:
+        JSL $001010
+        !byte call          ; the call number ($C0 ...)
+        !24 params          ; a 24 bit pointer to the parameter table
+        ; back here: carry clear and A = 0, or carry set and A = the error
+Any mode (native or emulation, any widths). On return A's low byte is the error (A's high
+byte 0 if A is 16 bits), Z is set if it's 0, carry is set if it isn't. X, Y, D, DB, the
+stack and the widths/mode are as they were. Uses the caller's stack (about 64 bytes).
+
+68000:
+        move.b #call,d6
+        lea params,a6       ; (any 24 bit address)
+        jsr $1010
+        ; D0.B = the error (0 = none), the rest of D0 cleared; Z set and carry clear if
+        ; no error, carry set if there was one. Every other register is kept.
+
+Parameter tables
+----------------
+
+The same bytes on both CPUs: the ProDOS 8 tables, little endian, with every pointer
+widened to 3 bytes (24 bits). (r) = filled in by the call. Pathnames are counted strings
+(a length byte, then up to 64 characters), full (/VOL/DIR/NAME) or partial (added to the
+prefix); lower case is taken as upper case. pcount must be as shown, or error $04.
+
+    $C0 CREATE          +0 7, +1 pathname(3), +4 access, +5 file_type, +6 aux_type(2),
+                        +8 storage_type ($01 file, $0D directory), +9 create_date(2),
+                        +11 create_time(2) (0 = now)
+    $C1 DESTROY         +0 1, +1 pathname(3)
+    $C2 RENAME          +0 2, +1 pathname(3), +4 new_pathname(3)
+    $C3 SET_FILE_INFO   +0 7, +1 pathname(3), +4 access, +5 file_type, +6 aux_type(2),
+                        +8 null_field(3), +11 mod_date(2), +13 mod_time(2) (0 = now)
+    $C4 GET_FILE_INFO   +0 $0A, +1 pathname(3), +4 access(r), +5 file_type(r),
+                        +6 aux_type(r,2), +8 storage_type(r), +9 blocks_used(r,2),
+                        +11 mod_date(r,2), +13 mod_time(r,2), +15 create_date(r,2),
+                        +17 create_time(r,2). For a volume: aux_type = its size in
+                        blocks, blocks_used = the blocks in use, storage_type $0F.
+    $C5 ON_LINE         +0 2, +1 unit_num, +2 data_buffer(3)
+                        unit_num 0: every device (16 bytes each, then an end record:
+                        up to 258 bytes); 1-16: device 0-15 (16 bytes). Each record:
+                        byte 0 = (device << 4) | name length, then the name; a length
+                        of 0 means an error, whose number is byte 1. For unit 0, devices
+                        without a volume file are left out, and the list ends with a
+                        record whose bytes 0 and 1 are both 0 (a device 0 error record
+                        starts with 0 but has its error in byte 1).
+    $C6 SET_PREFIX      +0 1, +1 pathname(3) (length 0: no prefix)
+    $C7 GET_PREFIX      +0 1, +1 data_buffer(3) (r: "/VOL/DIR/", counted; 0 if none)
+    $C8 OPEN            +0 3, +1 pathname(3), +4 io_buffer(3) (1024 bytes), +7 ref_num(r)
+    $C9 NEWLINE         +0 3, +1 ref_num, +2 enable_mask, +3 newline_char
+    $CA READ            +0 4, +1 ref_num, +2 data_buffer(3), +5 request_count(2),
+                        +7 trans_count(r,2)
+    $CB WRITE           +0 4, the same
+    $CC CLOSE           +0 1, +1 ref_num (0 = all)
+    $CD FLUSH           +0 1, +1 ref_num (0 = all)
+    $CE SET_MARK        +0 2, +1 ref_num, +2 position(3)
+    $CF GET_MARK        +0 2, +1 ref_num, +2 position(r,3)
+    $D0 SET_EOF         +0 2, +1 ref_num, +2 eof(3)
+    $D1 GET_EOF         +0 2, +1 ref_num, +2 eof(r,3)
+    $D2 SET_BUF         +0 2, +1 ref_num, +2 io_buffer(3)
+    $D3 GET_BUF         +0 2, +1 ref_num, +2 io_buffer(r,3)
+
+The prefix starts (at the MLI's first call after power on) as the volume on the lowest
+numbered device that has one, "/NAME/", like ProDOS's boot volume (prodos.c's
+pd_boot_prefix); no prefix if there is none.
+
+Any other call number: error $01. Up to 8 files open; ref_num 1-8. A file can be open
+only once at a time ($50). Directories (and the volume directory, opened by its name)
+can be opened and READ (the raw directory blocks), not written.
+
+Errors (ProDOS 8): $00 none, $01 bad call number, $04 bad parameter count, $27 I/O error,
+$28 no device connected, $2B write protected, $40 invalid pathname, $42 too many files
+open, $43 invalid reference number, $44 path not found, $45 volume not found, $46 file
+not found, $47 duplicate file name, $48 disk full, $49 volume directory full, $4B
+unsupported storage type, $4C end of file, $4D position out of range, $4E access error,
+$50 file is open, $52 not a ProDOS volume.
+
+Dates and times come from the clock soft switches (IO_CLOCK_*): ProDOS date word
+(year % 100) << 9 | month << 5 | day, time word hour << 8 | minute.
+
+The catalog format
+------------------
+
+The filer utility, the ROM filer's C command and BASIC's CATALOG all print this (80
+columns; in 40 column text mode, the ROM versions print the short form):
+
+    /VOL/DIR                                        (the directory's path)
+    (blank line)
+     NAME            TYPE  BLOCKS  MODIFIED         CREATED          ENDFILE SUBTYPE
+    (blank line)
+    per entry: "%c%-15s %-4s%6u  %-15s  %-15s %8u" then "  R=%5u" for TXT (aux type),
+               "  A=$%04X" for BIN, nothing else. %c is '*' if the file isn't
+               writable (access bit 1 clear), else ' '.
+    (blank line)
+    BLOCKS FREE:%5u     BLOCKS USED:%5u     TOTAL BLOCKS:%5u
+
+Short form (40 columns):
+    header " NAME            TYPE BLOCKS MODIFIED", entries "%c%-15s %-4s%6u %-9s" (the
+    date only), footer "FREE:%5u USED:%5u TOTAL:%5u".
+
+Dates: "DD-MON-YY HH:MM" (JAN ... DEC), or "<NO DATE>      " (padded to 15) when the date
+is 0 or its month isn't 1-12; the short form "DD-MON-YY" / "<NO DATE>". Types: $04 TXT,
+$06 BIN, $0F DIR, $19 ADB, $1A AWP, $1B ASP, $EF PAS, $F0 CMD, $FA INT, $FB IVR, $FC BAS,
+$FD VAR, $FE REL, $FF SYS, anything else "$hh".
+
+CATALOG vector ($001020): print the catalog of a directory.
+  68000:  A0 = a counted pathname (or 0: the prefix); jsr $1020; D0.B = error (Z/C as
+          the MLI), every other register kept.
+  65816:  A (16 bits) = the pathname's low 16 bits, X = its bank (0 and 0: the prefix),
+          JSL $001020; returns like the MLI (A = error, C), X/Y/D/DB/widths kept.
+          Callable in native mode with 16 bit A/X/Y.
+
+The ROM filer
+-------------
+
+Called from the monitor (P on both) or BASIC (FILER) through the FILER vector (65816: JSL
+in native mode; 68000: JSR), it returns when the user quits. A command line like the
+monitor's: the prompt is "FILER>", the first letter of the command decides (so whole
+words work too), anything after the first space is the argument:
+
+    O            the volumes online:  "N  /NAME" per device (N its hex number), or
+                 "N  (error $xx)"
+    P [path]     set the prefix (P alone shows it)
+    C [path]     catalog (the prefix if no path)
+    Q            back to where it was called from
+    ?            these commands
+
+It starts with "IML Filer, ? for help" and errors print "Error $xx" plus the ProDOS
+message (the table in prodos.h's names, as filer.c's errname()).
+
+BASIC
+-----
+
+(Both BASICs, the same.) File numbers 1-8, each with its 1024 byte I/O buffer at
+$178000 + (n-1)*1024. Text files are TXT ($04), lines end with a return (13); INPUT #
+also takes a line feed as a line end (and a return followed by a line feed as one).
+
+    OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
+          INPUT: the file must be there. OUTPUT: made if it isn't (TXT), emptied if it
+          is. APPEND: made if it isn't, written at its end.
+    CLOSE [[#]n [, [#]n ...]]      no numbers: all of them
+    PRINT #n, items                (and PRINT #n, USING ...) as PRINT, to the file; the
+                                   column (for , and TAB) is counted for each file
+    WRITE [#n,] items              items separated by commas, strings in quotes
+    INPUT #n, var [, var ...]      fields as INPUT reads them (commas, quotes)
+    LINE INPUT #n, var$            a whole line
+    EOF(n)                         -1 if file n is at its end, else 0
+    LOF(n)                         its length in bytes
+    KILL path$                     delete a file (or an empty directory)
+    NAME old$ AS new$              rename (in the same directory)
+    MKDIR path$                    make a directory
+    RMDIR path$                    delete an empty directory
+    PREFIX [path$]                 set the prefix (alone: print it)
+    CATALOG [path$]                as the filer's C command
+    FILER                          the ROM filer; Ready when it quits
+    SAVE path$                     the program as a BAS file ($FC): the PACK format
+                                   (an old file of that name is replaced)
+    LOAD path$                     a program SAVE made (as UNPACK); not BAS: Bad
+                                   file mode
+
+RUN, NEW, CLEAR, LOMEM and END close every file. Errors (ERR numbers as GW-BASIC):
+
+    ProDOS error                     BASIC error              ERR
+    $43 invalid ref / file number    Bad file number           52
+    $46                              File not found            53
+    (wrong mode for the statement)   Bad file mode             54
+    $50, or OPEN of an open number   File already open         55
+    $27 $51 $52 $53 and others       Device I/O error          57
+    $47                              File already exists       58
+    $48                              Disk full                 61
+    $4C                              Input past end            62
+    $40 $4B                          Bad file name             64
+    $42 $49                          Too many files            67
+    $28 $45                          Device unavailable        68
+    $2B $4E                          Permission denied         70
+    $44                              Path not found            76
+    $4D                              Illegal function call      5
+
+New tokens: two byte (TK_EXT then TX_n) statements TX_OPEN 22, TX_CLOSE 23, TX_WRITE 24,
+TX_KILL 25, TX_NAME 26, TX_PREFIX 27, TX_CATALOG 28, TX_FILER 29, TX_MKDIR 30, TX_RMDIR
+31; functions TK_EOF $F7 and TK_LOF $F8 (TK_LASTFN is $F8); statements TK_SAVE $F9 and
+TK_LOAD $FA (after the functions: newstmt checks for them). AS, OUTPUT and APPEND aren't
+tokens: the statements read them as words.

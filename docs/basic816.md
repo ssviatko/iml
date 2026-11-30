@@ -42,6 +42,7 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816pack.a    pk_     MLIST/INGEST, PACK/UNPACK
     b816num.a     nm_     numbers, strings, evaluation helpers
     b816func.a    fu_     numeric functions, time, CALL, string functions
+    b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls)
     b816hlp.a     hp_     HELP (the code; the table, the manual and the font are in bank $1C)
 
 Machine state
@@ -172,6 +173,11 @@ The 65816 specifics (the only behaviour that differs from the 68000 version)
   more than three values is Illegal function call), D = $0000, DB = the routine's bank.
   The routine returns with RTL (in native mode). CALL() gives X:A as a signed 32 bit
   integer (X the high word). BASIC puts back its own D, DB and widths afterwards.
+* Files: the MLI takes its parameter table's address inline after the JSL, and the code
+  is in ROM, so b816file.a builds every table at $000F00 (FT) and calls the MLI through a
+  9 byte trampoline it writes at $000FF0 (JSL $001010, the call number, FT, RTL); putc's
+  byte and EOF's look-ahead byte are at $000FE0. Paths are on the stack as on the 68000.
+  Same behaviour and file format as the 68000 version.
 
 Checking a module
 -----------------

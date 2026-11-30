@@ -18,11 +18,14 @@ st_let:
 	+POP32 a1
 	jmp assign
 
+; PRINT [#n,] items: to file n if there's a #n (D_FOUT, for putc), else to the screen
 st_print:
+	jsr pfile
 	jsr io_peek
 	cmp #TK_USING
 	bne @p
-	jmp st_using
+	jsr st_using
+	bra @r
 @p:
 	stz d7				; 1: the last item was ; or , (no new line)
 	stz d7+2
@@ -32,6 +35,7 @@ st_print:
 	bne @r
 	jsr crlf
 @r:
+	+CLRDB D_FOUT			; output back on the screen
 	rts
 @l:
 	jsr io_peek
@@ -51,6 +55,8 @@ st_print:
 	cmp #','
 	bne @t
 	+INC32 a5
+	+LDDB D_FOUT
+	bne @fz
 @z:
 	jsr space			; to the next 14 column zone
 	lda IO_CON_CURSORH
@@ -64,32 +70,52 @@ st_print:
 	tax
 	bne @z
 	bra @l
+@fz:
+	jsr outcol			; a file: 14 - column MOD 14 spaces
+	lda d0
+@fm:
+	cmp #14
+	bcc @fmz
+	sbc #14
+	bra @fm
+@fmz:
+	eor #$ffff
+	sec
+	adc #14
+	sta d1
+@fzl:
+	jsr space
+	dec d1
+	bne @fzl
+	bra @l
 @t:
 	cmp #TK_TAB
 	bne @s
 	+INC32 a5
-	jsr parenbyte			; TAB(0) is the first column
+	jsr parenbytep			; TAB(0) is the first column
 @tl:
-	lda IO_CON_CURSORH
-	and #$00ff
+	jsr outcol
+	lda d0
 	cmp d1
-	bcs @l
+	bcs @gl
 	jsr space
 	bra @tl
 @s:
 	cmp #TK_SPC
 	bne @e
 	+INC32 a5
-	jsr parenbyte
+	jsr parenbytep
 @sl:
 	lda d1
 	and #$00ff
-	beq @l
+	beq @gl
 	jsr space
 	dec d1
 	bra @sl
+@gl:
+	brl @l
 @e:
-	jsr eval
+	jsr evalp
 	jsr printva
 	stz d7
 	stz d7+2
@@ -100,6 +126,35 @@ parenbyte:
 	+EXPECT '('
 	jsr evalbyte
 	+EXPECT ')'
+	rts
+
+; parenbyte while printing to a file: as evalp
+parenbytep:
+	jsr io_fsave
+	jsr parenbyte
+	bra io_frest
+
+; eval while printing (PRINT, WRITE): the expression could call a function that prints
+; (to the screen or another file), so D_FOUT is 0 while it runs and put back after it
+evalp:
+	jsr io_fsave
+	jsr eval
+	; fall into io_frest
+
+; (branch here) D_FOUT = what io_fsave kept on the stack, then return
+io_frest:
+	pla
+	+STDB D_FOUT
+	rts
+
+; D_FOUT on the stack (under the return address: the caller pulls it with io_frest), then 0
+io_fsave:
+	+LDDB D_FOUT
+	tax
+	pla
+	phx
+	pha
+	+CLRDB D_FOUT
 	rts
 
 ; print VA: strings as they are, numbers with a space (or -) in front and a space after
@@ -170,6 +225,11 @@ io_brk:
 	jmp do_break
 
 st_input:
+	jsr io_peek
+	cmp #'#'
+	bne @nf
+	jmp st_finput
+@nf:
 	+STD32 a5, D_INSAVE
 @again:
 	jsr io_prompt
@@ -348,6 +408,11 @@ st_line:
 	jmp st_gline
 @i:
 	+INC32 a5
+	jsr io_peek
+	cmp #'#'
+	bne @nf
+	jmp st_flinput
+@nf:
 	jsr io_prompt
 	jsr target
 	lda d7
@@ -569,6 +634,7 @@ st_lomem:
 	bcs io_fc
 	+CMPI32 DEF_LOMEM, d0
 	bcc io_fc
+	jsr closeall			; (the files belong to this block)
 	+PUSH32 a6
 	+MOV32 d0, a6
 	jsr checkblock

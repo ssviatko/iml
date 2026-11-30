@@ -83,6 +83,21 @@ const static uint32_t IO_VIDMODE = 0x20;
 const static uint32_t IO_RANDBYTE = 0x21;
 const static uint32_t IO_SPEED = 0xbe;	// 0 = as fast as possible, 1-255 = that many MHz
 
+// Block devices (see docs/filer.md): 16 devices, 0-F, each backed by a file volN (N a lower
+// case hex digit) in the server's directory, of 512 byte blocks. Set the device, the block
+// and the address of a 512 byte buffer, then write any value to IO_BLOCK_READ or
+// IO_BLOCK_WRITE; IO_BLOCK_ERROR then says how it went.
+const static uint32_t IO_BLOCK_READ = 0x90;	// (write any value) read the block into the buffer
+const static uint32_t IO_BLOCK_WRITE = 0x91;	// (write any value) write the buffer to the block
+const static uint32_t IO_BLOCK_DEVICE = 0x92;	// the device number in bits 0-3
+const static uint32_t IO_BLOCK_BLOCK = 0x93;	// 2 bytes, little endian: the block number
+const static uint32_t IO_BLOCK_ADDRESS = 0x95;	// 4 bytes, little endian: the buffer (24 bits used)
+const static uint32_t IO_BLOCK_ERROR = 0x99;	// 0 = done, $E9 = no volume file, $EA = the file
+						// couldn't be used, $27 = no such block
+const static uint8_t BLOCK_ERR_NOFILE = 0xe9;
+const static uint8_t BLOCK_ERR_ACCESS = 0xea;
+const static uint8_t BLOCK_ERR_RANGE = 0x27;
+
 // Clock (all little endian). Write any value to IO_CLOCK_UPDATE, then read the rest: they
 // all describe the same moment. Local time; months 0-11, days of the week 0-6 (Sunday = 0)
 const static uint32_t IO_CLOCK_EPOCH = 0xa0;	// 8 bytes: seconds since 1970-01-01 00:00 UTC
