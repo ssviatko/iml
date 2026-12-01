@@ -1,0 +1,22 @@
+; print the catalog of the prefix through the CATALOG vector, then of /DOCS by name
+	!cpu 65816
+	!to "cat816.bin", plain
+ORG	= $021000
+BANK	= ORG & $ff0000
+CATALOG	= $001020
+	* = ORG & $ffff
+	rep #$30		; CATALOG wants native mode, 16 bit A/X/Y
+	!al
+	!rl
+	lda #0			; A = 0, X = 0: the prefix
+	ldx #0
+	jsl CATALOG
+	bcs +			; carry set: A = the ProDOS error
+	lda #path		; A = the path's low 16 bits,
+	ldx #BANK >> 16		; X = its bank
+	jsl CATALOG
++	sep #$20		; (back to the monitor's widths)
+	!as
+	rtl
+path:	!byte 5
+	!tx "/DOCS"

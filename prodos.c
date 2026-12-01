@@ -203,6 +203,27 @@ static int findvol(const uint8_t *a_name)
 	return -1;
 }
 
+// can a directory's chain go to block a_b? (not a boot block, not past the end, not the
+// bitmap)
+static int dirblk_ok(uint16_t a_b, uint16_t a_bm, uint16_t a_total)
+{
+	return (a_b >= 2) && (a_b < a_total) &&
+		!((a_b >= a_bm) && (a_b < a_bm + (a_total + 4095) / 4096));
+}
+
+// read block a_b of a directory's chain, which comes after a_prev (0: the key block), into
+// g_blk. E_BADBLK for a damaged chain: a block that can't be a directory's, or one whose
+// previous pointer isn't a_prev (so a chain that loops back is caught at once)
+static int dirread(int a_dev, uint16_t a_b, uint16_t a_prev, uint16_t a_bm, uint16_t a_total)
+{
+	if (!dirblk_ok(a_b, a_bm, a_total))
+		return E_BADBLK;
+	int err = rdblk(a_dev, a_b, g_blk);
+	if (err)
+		return err;
+	return (rd16(g_blk) == a_prev) ? E_NONE : E_BADBLK;
+}
+
 // look g_path up. On E_NONE the entry was found (or the path is the volume: isvol). On
 // E_FILENF the last name isn't there, but its directory is: dirkey, name, and block/entno
 // is the first free slot (block 0 if the directory has none)
@@ -218,6 +239,7 @@ static int lookup(look_t *a_r)
 	a_r->dev = d;
 	a_r->dirkey = 2;
 	memcpy(a_r->name, name, 16);
+	uint16_t bm = rd16(entry(g_blk, 1) + 0x23), total = rd16(entry(g_blk, 1) + 0x25);
 	if (!nextname(&pos, name)) {
 		a_r->isvol = 1;
 		memcpy(a_r->ent, entry(g_blk, 1), PD_ENTLEN);
@@ -226,11 +248,11 @@ static int lookup(look_t *a_r)
 	for (;;) {
 		memcpy(a_r->name, name, 16);
 		// search the directory a_r->dirkey for name
-		uint16_t b = a_r->dirkey;
+		uint16_t b = a_r->dirkey, prev = 0;
 		int e = 2, found = 0;
 		a_r->block = 0;
 		while (b != 0) {
-			int err = rdblk(d, b, g_blk);
+			int err = dirread(d, b, prev, bm, total);
 			if (err)
 				return err;
 			for (; e <= PD_ENTPB; ++e) {
@@ -252,6 +274,7 @@ static int lookup(look_t *a_r)
 			}
 			if (found)
 				break;
+			prev = b;
 			b = rd16(g_blk + 2);
 			e = 1;
 		}
@@ -292,7 +315,10 @@ static int volinfo(int a_dev, uint16_t *a_bitmap, uint16_t *a_total)
 	return E_NONE;
 }
 
-// allocate a block (zeroed on the disk) -> *a_block. E_DISKFULL if there's none
+// allocate a block (zeroed on the disk) -> *a_block. E_DISKFULL if there's none,
+// E_BADBLK if the bitmap says a block past the end of the volume, a boot block, a volume
+// directory block (2-5) or a bitmap block is free (so it never hands out block 0, which
+// means "none" in an index)
 static int alloc(int a_dev, uint16_t *a_block)
 {
 	uint16_t bm, total;
@@ -310,8 +336,9 @@ static int alloc(int a_dev, uint16_t *a_block)
 			while (!(g_blk2[i] & (0x80 >> bit)))
 				++bit;
 			uint32_t b = base + i * 8 + bit;
-			if (b >= total)
-				return E_DISKFULL;
+			if ((b >= total) || (b < 6) || ((b >= bm) && (b < bm + (total + 4095) / 4096)))
+				return E_BADBLK;	// a free bit past the end, or for a boot, volume
+						// directory or bitmap block: a damaged bitmap
 			g_blk2[i] &= ~(0x80 >> bit);
 			err = wrblk(a_dev, bm + base / 4096, g_blk2);
 			if (err)
@@ -327,7 +354,9 @@ static int alloc(int a_dev, uint16_t *a_block)
 	return E_DISKFULL;
 }
 
-// free a block (0 is ignored: a sparse pointer)
+// free a block (0 is ignored: a sparse pointer). E_BADBLK (a damaged volume) for a block
+// past the end of the volume, or one of the boot blocks, the volume directory (2-5) or
+// the bitmap
 static int release(int a_dev, uint16_t a_block)
 {
 	uint16_t bm, total;
@@ -336,6 +365,9 @@ static int release(int a_dev, uint16_t a_block)
 	int err = volinfo(a_dev, &bm, &total);
 	if (err)
 		return err;
+	if ((a_block >= total) || (a_block < 6) ||
+		((a_block >= bm) && (a_block < bm + (total + 4095) / 4096)))
+		return E_BADBLK;
 	err = rdblk(a_dev, bm + a_block / 4096, g_blk2);
 	if (err)
 		return err;
@@ -385,13 +417,16 @@ static int freeslot(look_t *a_r)
 	if (a_r->dirkey == 2)
 		return E_VOLFULL;
 	// the last block of the directory
-	uint16_t last = a_r->dirkey, nb;
+	uint16_t last = a_r->dirkey, prev = 0, nb, bm, total;
 	int err;
+	if ((err = volinfo(a_r->dev, &bm, &total)) != 0)
+		return err;
 	for (;;) {
-		if ((err = rdblk(a_r->dev, last, g_blk)) != 0)
+		if ((err = dirread(a_r->dev, last, prev, bm, total)) != 0)
 			return err;
 		if (rd16(g_blk + 2) == 0)
 			break;
+		prev = last;
 		last = rd16(g_blk + 2);
 	}
 	if ((err = alloc(a_r->dev, &nb)) != 0)
@@ -411,6 +446,8 @@ static int freeslot(look_t *a_r)
 	uint8_t *h = entry(g_blk, 1);
 	uint16_t pblock = rd16(h + 0x23);
 	uint8_t pent = h[0x25];
+	if (!dirblk_ok(pblock, bm, total) || (pent < 1) || (pent > PD_ENTPB))
+		return E_BADBLK;		// (where the header says its entry is)
 	if ((err = rdblk(a_r->dev, pblock, g_blk)) != 0)
 		return err;
 	uint8_t *p = entry(g_blk, pent);
@@ -493,14 +530,18 @@ int pd_create(const uint8_t *a_path, uint8_t a_access, uint8_t a_type, uint16_t 
 static int freefile(int a_dev, const uint8_t *a_ent)
 {
 	int st = a_ent[0] >> 4, err;
-	uint16_t key = rd16(a_ent + 0x11);
+	uint16_t key = rd16(a_ent + 0x11), bm, total;
+	if ((err = volinfo(a_dev, &bm, &total)) != 0)
+		return err;
 	if (st == ST_DIR) {
+		uint16_t prev = 0;
 		while (key != 0) {
-			if ((err = rdblk(a_dev, key, g_blk)) != 0)
+			if ((err = dirread(a_dev, key, prev, bm, total)) != 0)
 				return err;
 			uint16_t next = rd16(g_blk + 2);
 			if ((err = release(a_dev, key)) != 0)
 				return err;
+			prev = key;
 			key = next;
 		}
 		return E_NONE;
@@ -510,6 +551,8 @@ static int freefile(int a_dev, const uint8_t *a_ent)
 	// sapling or tree: the index blocks (just the one for a sapling)
 	uint8_t master[PD_BLOCK];
 	int nidx = 1;
+	if (key >= total)
+		return E_BADBLK;
 	if (st == ST_TREE) {
 		if ((err = rdblk(a_dev, key, master)) != 0)
 			return err;
@@ -519,6 +562,8 @@ static int freefile(int a_dev, const uint8_t *a_ent)
 		uint16_t ib = (st == ST_TREE) ? (master[i] | (master[256 + i] << 8)) : key;
 		if (ib == 0)
 			continue;
+		if (ib >= total)
+			return E_BADBLK;
 		if ((err = rdblk(a_dev, ib, g_blk)) != 0)
 			return err;
 		for (int j = 0; j < 256; ++j)
@@ -590,14 +635,30 @@ int pd_rename(const uint8_t *a_path, const uint8_t *a_newpath)
 	if ((err = lookup(&r)) != 0)
 		return err;
 	if (r.isvol) {
-		// the volume's name
+		// the volume's name. If the prefix is on this volume, it gets the new name (E_BADPATH
+		// if that would make it too long)
+		int on = old[0] - 1, inpfx = 0, plen = 0;
+		if ((g_prefix[0] >= on + 2) && (memcmp(g_prefix + 1, old + 1, on + 1) == 0) &&
+			(g_prefix[on + 2] == '/')) {
+			inpfx = 1;
+			plen = g_prefix[0] - on + newname[0];
+			if (plen > PD_MAXPATH)
+				return E_BADPATH;
+		}
 		if ((err = rdblk(r.dev, 2, g_blk)) != 0)
 			return err;
 		uint8_t *h = entry(g_blk, 1);
 		memset(h + 1, 0, 15);
 		h[0] = (ST_VOLHDR << 4) | newname[0];
 		memcpy(h + 1, newname + 1, newname[0]);
-		return wrblk(r.dev, 2, g_blk);
+		if ((err = wrblk(r.dev, 2, g_blk)) != 0)
+			return err;
+		if (inpfx) {
+			memmove(g_prefix + 2 + newname[0], g_prefix + 2 + on, g_prefix[0] - on - 1);
+			memcpy(g_prefix + 2, newname + 1, newname[0]);
+			g_prefix[0] = plen;
+		}
+		return E_NONE;
 	}
 	if (!(r.ent[0x1e] & AC_RENAME))
 		return E_ACCESS;
@@ -735,6 +796,8 @@ int pd_set_prefix(const uint8_t *a_path)
 		return E_NONE;
 	}
 	int err = fullpath(a_path);
+	if ((err == E_NONE) && (g_path[0] + 1 > PD_MAXPATH))
+		err = E_BADPATH;		// (with its final '/', too long)
 	if (err == E_NONE)
 		err = lookup(&r);
 	if (err)
@@ -894,19 +957,29 @@ static int fileblock(fcb_t *a_f, uint16_t *a_b)
 }
 
 // the disk block of file block a_fb -> *a_b (0 = sparse). a_alloc: allocate it (and any
-// index blocks, growing the file's storage type) if it isn't there
+// index blocks, growing the file's storage type) if it isn't there. A block number past
+// the end of the volume (in the entry or an index block) is E_BADBLK
 static int mapblock(fcb_t *a_f, uint32_t a_fb, int a_alloc, uint16_t *a_b)
 {
 	int err;
-	uint16_t nb;
+	uint16_t nb, bm, total;
 	*a_b = 0;
+	if ((err = volinfo(a_f->dev, &bm, &total)) != 0)
+		return err;
+	if ((a_f->key == 0) || (a_f->key >= total))
+		return E_BADBLK;
 	if (a_f->storage == ST_DIR) {
 		// a directory: follow the chain
-		uint16_t b = a_f->key;
+		uint16_t b = a_f->key, prev = 0;
+		if (!dirblk_ok(b, bm, total))
+			return E_BADBLK;
 		while (a_fb-- && b) {
-			if ((err = rdblk(a_f->dev, b, g_blk)) != 0)
+			if ((err = dirread(a_f->dev, b, prev, bm, total)) != 0)
 				return err;
+			prev = b;
 			b = rd16(g_blk + 2);
+			if (b && !dirblk_ok(b, bm, total))
+				return E_BADBLK;
 		}
 		*a_b = b;
 		return E_NONE;
@@ -954,6 +1027,8 @@ static int mapblock(fcb_t *a_f, uint32_t a_fb, int a_alloc, uint16_t *a_b)
 		if ((err = rdblk(a_f->dev, a_f->key, g_blk2)) != 0)
 			return err;
 		ib = g_blk2[mi] | (g_blk2[256 + mi] << 8);
+		if (ib >= total)
+			return E_BADBLK;
 		if (ib == 0) {
 			if (!a_alloc)
 				return E_NONE;
@@ -972,6 +1047,8 @@ static int mapblock(fcb_t *a_f, uint32_t a_fb, int a_alloc, uint16_t *a_b)
 	int j = a_fb & 0xff;
 	uint8_t *x = a_f->iobuf + PD_BLOCK;
 	*a_b = x[j] | (x[256 + j] << 8);
+	if (*a_b >= total)
+		return E_BADBLK;
 	if ((*a_b == 0) && a_alloc) {
 		if ((err = fileblock(a_f, a_b)) != 0)
 			return err;

@@ -1,7 +1,8 @@
 The IML MLI, the ROM filer and BASIC file I/O
 ==============================================
 
-(The proposal is docs/filer.md. This is how it is built.)
+(The proposal is docs/filer.md. This is how it is built. For using the MLI from machine
+code, see docs/mli-asm.md.)
 
 Block devices
 -------------
@@ -16,11 +17,14 @@ vol0 ... volf (lower case hex) in the server's directory, 65535 blocks of 512 by
     $1BFC93  IO_BLOCK_BLOCK    2 bytes, little endian
     $1BFC95  IO_BLOCK_ADDRESS  4 bytes, little endian (24 bits used): a 512 byte buffer
     $1BFC99  IO_BLOCK_ERROR    $00 done, $E9 no volume file, $EA the file couldn't be
-                               used, $27 no such block (or the buffer isn't RAM)
+                               used, $27 no such block (or the buffer isn't RAM),
+                               $2B a write to a file that can't be written (its
+                               permissions, or a read-only file system)
 
 The buffer must be RAM: below $1BFC00 and, for a read, not $00E400-$00FFFF (the 65816's
 ROM in bank 0). The MLI turns $E9 into ProDOS error $28 (no device connected) and $EA
-into $27 (I/O error).
+into $27 (I/O error); $27 and $2B (write protected: a read-only volume file) stay as
+they are.
 
 prodos.c / prodos.h: the reference
 ----------------------------------
@@ -32,7 +36,7 @@ prodos.c changes first and the ports follow.
 
 filer (the Linux utility): filer VOLFILE [options], see filer.c's header or filer --help.
 --check checks a volume the way Mr. Fixit would (the bitmap against what's in use,
-directory counts and links, blocks used, EOF against storage type); every test of the
+directory counts and links, blocks used, a directory's EOF against its blocks); every test of the
 MLIs ends with filer --check.
 
 Memory (both CPUs)
@@ -50,7 +54,8 @@ Memory (both CPUs)
     $17A000-$17A3FF  the ROM filer's / CATALOG's I/O buffer
     $17A400-$17A7FF  BASIC: the I/O buffer of SAVE and LOAD
 
-Each monitor fills in the three vectors at power on and reset. It finds the MLI ROM by
+Each monitor fills in the three vectors at power on and reset, and again whenever control
+comes back to it (from BASIC, or a program's return to the monitor). It finds the MLI ROM by
 looking for its header ("IMLPRDOS" at +8) on each $100 boundary from BASIC's base up to
 the end of the ROM; if it isn't there, the vectors point at a routine that returns error
 $01 (and the filer/catalog vectors print "No MLI").
@@ -88,9 +93,12 @@ Calling the MLI
         !byte call          ; the call number ($C0 ...)
         !24 params          ; a 24 bit pointer to the parameter table
         ; back here: carry clear and A = 0, or carry set and A = the error
-Any mode (native or emulation, any widths). On return A's low byte is the error (A's high
+Any mode (native or emulation, any widths, decimal flag set or not: the MLI clears it
+while it works and gives the caller's back). On return A's low byte is the error (A's high
 byte 0 if A is 16 bits), Z is set if it's 0, carry is set if it isn't. X, Y, D, DB, the
-stack and the widths/mode are as they were. Uses the caller's stack (about 64 bytes).
+stack and the widths/mode are as they were. Uses the caller's stack: at most 40 bytes
+(measured by the fuzz tests), so leave 64; in emulation mode S must be at least $0140
+(the MLI goes native at once, so a deeper stack would run into page 0, not wrap).
 
 68000:
         move.b #call,d6
@@ -111,7 +119,10 @@ prefix); lower case is taken as upper case. pcount must be as shown, or error $0
                         +8 storage_type ($01 file, $0D directory), +9 create_date(2),
                         +11 create_time(2) (0 = now)
     $C1 DESTROY         +0 1, +1 pathname(3)
-    $C2 RENAME          +0 2, +1 pathname(3), +4 new_pathname(3)
+    $C2 RENAME          +0 2, +1 pathname(3), +4 new_pathname(3). Renaming the
+                        volume the prefix is on changes the prefix to the new
+                        name ($40, and nothing renamed, if that would make it
+                        over 64 characters)
     $C3 SET_FILE_INFO   +0 7, +1 pathname(3), +4 access, +5 file_type, +6 aux_type(2),
                         +8 null_field(3), +11 mod_date(2), +13 mod_time(2) (0 = now)
     $C4 GET_FILE_INFO   +0 $0A, +1 pathname(3), +4 access(r), +5 file_type(r),
@@ -127,7 +138,9 @@ prefix); lower case is taken as upper case. pcount must be as shown, or error $0
                         without a volume file are left out, and the list ends with a
                         record whose bytes 0 and 1 are both 0 (a device 0 error record
                         starts with 0 but has its error in byte 1).
-    $C6 SET_PREFIX      +0 1, +1 pathname(3) (length 0: no prefix)
+    $C6 SET_PREFIX      +0 1, +1 pathname(3) (length 0: no prefix). $40 if the prefix
+                        (its full path and the final '/') would be over 64
+                        characters
     $C7 GET_PREFIX      +0 1, +1 data_buffer(3) (r: "/VOL/DIR/", counted; 0 if none)
     $C8 OPEN            +0 3, +1 pathname(3), +4 io_buffer(3) (1024 bytes), +7 ref_num(r)
     $C9 NEWLINE         +0 3, +1 ref_num, +2 enable_mask, +3 newline_char
@@ -138,12 +151,17 @@ prefix); lower case is taken as upper case. pcount must be as shown, or error $0
     $CD FLUSH           +0 1, +1 ref_num (0 = all)
     $CE SET_MARK        +0 2, +1 ref_num, +2 position(3)
     $CF GET_MARK        +0 2, +1 ref_num, +2 position(r,3)
-    $D0 SET_EOF         +0 2, +1 ref_num, +2 eof(3)
+    $D0 SET_EOF         +0 2, +1 ref_num, +2 eof(3). Shrinking frees the data blocks
+                        past the new end; the storage type stays, and so do
+                        index blocks that end up empty (counted in blocks_used,
+                        as Mr. Fixit counts them). Growing only sets the EOF (the
+                        new part is sparse)
     $D1 GET_EOF         +0 2, +1 ref_num, +2 eof(r,3)
     $D2 SET_BUF         +0 2, +1 ref_num, +2 io_buffer(3)
     $D3 GET_BUF         +0 2, +1 ref_num, +2 io_buffer(r,3)
 
-The prefix starts (at the MLI's first call after power on) as the volume on the lowest
+The prefix starts (at the MLI's first call after power on or a reset: both monitors clear
+the MLI's set-up mark then, so nothing is open either) as the volume on the lowest
 numbered device that has one, "/NAME/", like ProDOS's boot volume (prodos.c's
 pd_boot_prefix); no prefix if there is none.
 
@@ -156,7 +174,15 @@ $28 no device connected, $2B write protected, $40 invalid pathname, $42 too many
 open, $43 invalid reference number, $44 path not found, $45 volume not found, $46 file
 not found, $47 duplicate file name, $48 disk full, $49 volume directory full, $4B
 unsupported storage type, $4C end of file, $4D position out of range, $4E access error,
-$50 file is open, $52 not a ProDOS volume.
+$50 file is open, $52 not a ProDOS volume, $5A bit map disk address impossible (a
+damaged volume: a block number past the volume's end in an entry or an index block, a
+free bit in the bitmap past the end or for a boot, volume directory or bitmap block, a
+file whose key block is 0, a file that would free a boot, volume directory or bitmap
+block, or a directory whose chain of blocks is broken: a next pointer to a boot
+block, a bitmap block or past the end, a block whose previous pointer isn't the block it
+was reached from (which is how a chain that loops back shows, at once), or a header
+whose parent entry pointer can't be right. The MLI stops there instead of touching the
+bitmap or going round a loop; every walk of a directory chain checks this).
 
 Dates and times come from the clock soft switches (IO_CLOCK_*): ProDOS date word
 (year % 100) << 9 | month << 5 | day, time word hour << 8 | minute.
@@ -192,6 +218,9 @@ CATALOG vector ($001020): print the catalog of a directory.
   65816:  A (16 bits) = the pathname's low 16 bits, X = its bank (0 and 0: the prefix),
           JSL $001020; returns like the MLI (A = error, C), X/Y/D/DB/widths kept.
           Callable in native mode with 16 bit A/X/Y.
+  The listing ends at the directory's end ($4C); any other READ error stops it and is
+  returned. A path is made full with SET_PREFIX (so a directory whose full path is over
+  63 characters can't be listed by name: $40); the old prefix is copied back directly.
 
 The ROM filer
 -------------
@@ -236,19 +265,28 @@ also takes a line feed as a line end (and a return followed by a line feed as on
     PREFIX [path$]                 set the prefix (alone: print it)
     CATALOG [path$]                as the filer's C command
     FILER                          the ROM filer; Ready when it quits
-    SAVE path$                     the program as a BAS file ($FC): the PACK format
-                                   (an old file of that name is replaced)
+    SAVE path$                     the program as a BAS file ($FC): the PACK format.
+                                   An old file of that name is replaced safely:
+                                   the program goes to SAVETEMP in the same
+                                   directory, which is closed, then the old file is
+                                   DESTROYed and SAVETEMP RENAMEd to the name; an
+                                   error before that DESTROYs SAVETEMP and leaves
+                                   the old file. A directory (or volume) of that
+                                   name: File already exists
     LOAD path$                     a program SAVE made (as UNPACK); not BAS: Bad
                                    file mode
 
-RUN, NEW, CLEAR, LOMEM and END close every file. Errors (ERR numbers as GW-BASIC):
+RUN, NEW, CLEAR, LOMEM and END close every file. BASIC's memory (HIMEM, PACK/MLIST/INGEST
+targets) stays below $178000, the file buffers. Files #1-#8 can use all 8 of the MLI's
+FCBs (ProDOS 8 has 8): with all 8 open, SAVE, LOAD, CATALOG and FILER give Too many files.
+Errors (ERR numbers as GW-BASIC):
 
     ProDOS error                     BASIC error              ERR
     $43 invalid ref / file number    Bad file number           52
     $46                              File not found            53
     (wrong mode for the statement)   Bad file mode             54
     $50, or OPEN of an open number   File already open         55
-    $27 $51 $52 $53 and others       Device I/O error          57
+    $27 $51 $52 $53 $5A and others   Device I/O error          57
     $47                              File already exists       58
     $48                              Disk full                 61
     $4C                              Input past end            62

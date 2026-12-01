@@ -65,6 +65,7 @@ E_RANGE		equ	$4d
 E_ACCESS	equ	$4e
 E_OPEN		equ	$50
 E_NOTPRODOS	equ	$52
+E_BADBLK	equ	$5a		; bit map disk address impossible (a damaged volume)
 
 ST_SEED		equ	$1
 ST_SAPLING	equ	$2
@@ -386,6 +387,7 @@ errtab:
 	dc.b E_ACCESS,"access error",0
 	dc.b E_OPEN,"file is open",0
 	dc.b E_NOTPRODOS,"not a ProDOS volume",0
+	dc.b E_BADBLK,"damaged volume",0
 	dc.b 0,"error",0
 	even
 
@@ -483,7 +485,14 @@ catalog:
 	WR16 5,a6,d0
 	move.b #$ca,d6
 	bsr mli
-	bne .dn
+	beq .rk
+	cmp.b #E_EOF,d0			; the end; any other error is returned
+	beq .dn
+	move.l d0,d7
+	bsr .close
+	move.l d7,d0
+	bra .x
+.rk:
 	RD16 7,a6,d0
 	cmp.w #512,d0
 	bne .dn
@@ -507,11 +516,7 @@ catalog:
 	sf f_first
 	bra .rd
 .dn:
-	lea f_parm,a6
-	move.b #1,(a6)
-	move.b f_ref,1(a6)
-	move.b #$cc,d6
-	bsr mli
+	bsr .close
 	; the volume: /VOL from the path
 	lea f_cpath+1,a0
 	lea f_vpath+1,a1
@@ -573,6 +578,12 @@ catalog:
 .n5:
 	moveq #5,d1
 	bra pdec
+.close:
+	lea f_parm,a6
+	move.b #1,(a6)
+	move.b f_ref,1(a6)
+	move.b #$cc,d6
+	bra mli
 
 hdr80:
 	dc.b " NAME            TYPE  BLOCKS  MODIFIED         CREATED          ENDFILE SUBTYPE",0
@@ -1126,7 +1137,7 @@ pptr:
 	rts
 
 ; read (rdnt) or write (wrnt) block D1.W of device D0.B with the buffer at A0. D0.L = the
-; error (flags set): $E9 -> $28, others -> $27. keeps the other registers
+; error (flags set): $E9 -> $28, $2B stays, others -> $27. keeps the other registers
 rdnt:
 	movem.l d1/a1,-(sp)
 	lea IO_BLK,a1
@@ -1143,9 +1154,12 @@ blkend:
 	move.b 9(a1),d0
 	beq .x
 	cmp.b #$e9,d0
-	bne .io
+	bne .wp
 	moveq #E_NODEV,d0
 	bra .x
+.wp:
+	cmp.b #$2b,d0			; write protected: as it is
+	beq .x
 .io:
 	moveq #E_IO,d0
 .x:
@@ -1436,6 +1450,46 @@ findvol:
 ; E_FILENF: the last name isn't there, but its directory is: lk_dirkey, lk_name, and
 ; lk_block/lk_entno is the first free slot (lk_block 0 if the directory has none).
 ; E_PATHNF, E_VOLNF. Flags set from D0. Keeps the other registers
+; throws E_BADBLK unless block D1.W can be in a directory's chain: not a boot block, not
+; past the end, not the bitmap (v_bm, v_total: volinfo). keeps all registers
+dirok:
+	cmp.w #2,d1
+	bcs .bad
+	cmp.w v_total,d1
+	bcc .bad
+	movem.l d0-d1,-(sp)
+	moveq #0,d0
+	move.w v_total,d0
+	add.l #4095,d0
+	lsr.l #8,d0
+	lsr.l #4,d0			; the bitmap's blocks
+	sub.w v_bm,d1
+	cmp.w d0,d1
+	movem.l (sp)+,d0-d1		; (the flags stay)
+	bcs .bad
+	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
+
+; read block D1.W of a directory's chain on device D0.B, which comes after block D2.W (0:
+; the key block), into blk (A0 = blk). Throws E_BADBLK for a damaged chain: a block that
+; can't be a directory's, or one whose previous pointer isn't D2 (so a loop is caught at
+; once). keeps the other registers
+dirread:
+	bsr dirok
+	lea blk,a0
+	bsr rdblk
+	move.l d0,-(sp)
+	RD16 0,a0,d0
+	cmp.w d2,d0
+	movem.l (sp)+,d0		; (the flags stay)
+	bne .bad
+	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
+
 lookup:
 	movem.l d1-d7/a0-a2,-(sp)
 	lea lk,a0
@@ -1452,6 +1506,7 @@ lookup:
 	bmi .volnf
 	move.b d0,lk_dev
 	move.b d0,d7
+	bsr volinfo			; (v_bm, v_total: for the directory chains)
 	move.w #2,lk_dirkey
 	bsr .cpname
 	lea m_name,a0
@@ -1470,6 +1525,7 @@ lookup:
 	bsr .cpname
 	; search the directory lk_dirkey for the name
 	move.w lk_dirkey,d4		; b
+	moveq #0,d2			; the previous block
 	moveq #2,d5			; e
 	moveq #0,d6			; found
 	clr.w lk_block
@@ -1478,8 +1534,7 @@ lookup:
 	beq .d
 	move.b d7,d0
 	move.w d4,d1
-	lea blk,a0
-	bsr rdblk
+	bsr dirread
 .e:
 	cmp.w #ENTPB,d5
 	bhi .nb
@@ -1510,6 +1565,7 @@ lookup:
 	bra .e
 .nb:
 	lea blk,a0
+	move.w d4,d2
 	RD16 2,a0,d4
 	moveq #1,d5
 	bra .b
@@ -1644,7 +1700,16 @@ alloc:
 	moveq #0,d0
 	move.w v_total,d0
 	cmp.l d0,d1
-	bcc .full
+	bcc .bad			; a free bit past the end: a damaged bitmap
+	cmp.l #6,d1			; (or for a boot, volume directory or bitmap block)
+	bcs .bad
+	add.l #4095,d0
+	lsr.l #8,d0
+	lsr.l #4,d0			; the bitmap's blocks
+	move.w d1,d3
+	sub.w v_bm,d3
+	cmp.w d0,d3
+	bcs .bad
 	bclr d2,(a0,d4.w)
 	move.l d1,d3
 	move.b d7,d0
@@ -1660,8 +1725,13 @@ alloc:
 .full:
 	moveq #E_DISKFULL,d0
 	bra throw
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
 
-; free block D1.W of device D0.B (0 is ignored: a sparse pointer). keeps all registers
+; free block D1.W of device D0.B (0 is ignored: a sparse pointer). Throws E_BADBLK (a
+; damaged volume) for a block past the end, a boot or volume directory block (0-5) or a
+; bitmap block. keeps all registers
 release:
 	tst.w d1
 	beq .r
@@ -1669,6 +1739,20 @@ release:
 	move.b d0,d2
 	move.w d1,d3
 	bsr volinfo
+	cmp.w v_total,d3
+	bcc .bad
+	cmp.w #6,d3
+	bcs .bad
+	moveq #0,d0
+	move.w v_total,d0
+	add.l #4095,d0
+	lsr.l #8,d0
+	lsr.l #4,d0			; the bitmap's blocks
+	move.w d3,d1
+	sub.w v_bm,d1
+	cmp.w d0,d1
+	bcs .bad
+	move.b d2,d0			; (the device again)
 	moveq #0,d1
 	move.w d3,d1
 	lsr.w #8,d1
@@ -1686,6 +1770,9 @@ release:
 	movem.l (sp)+,d0-d3/a0
 .r:
 	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
 
 ; the number of free blocks of device D0.B -> D0.L
 freecount:
@@ -1766,14 +1853,17 @@ freeslot:
 .g:
 	move.b lk_dev,d3
 	move.w lk_dirkey,d4		; the last block of the directory
+	move.b d3,d0
+	bsr volinfo
+	moveq #0,d2			; (the previous one)
 .l:
 	move.b d3,d0
 	move.w d4,d1
-	lea blk,a0
-	bsr rdblk
+	bsr dirread
 	RD16 2,a0,d0
 	tst.w d0
 	beq .lst
+	move.w d4,d2
 	move.w d0,d4
 	bra .l
 .lst:
@@ -1796,6 +1886,11 @@ freeslot:
 	RD16 $23,a0,d1			; pblock
 	moveq #0,d2
 	move.b $25(a0),d2		; pent
+	bsr dirok			; (where the header says its entry is: damaged if that
+	tst.b d2			; can't be)
+	beq .bad
+	cmp.b #ENTPB,d2
+	bhi .bad
 	lea blk,a0
 	bsr rdblk
 	move.w d2,d0
@@ -1814,6 +1909,9 @@ freeslot:
 	movem.l (sp)+,d0-d5/a0
 .r:
 	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
 
 ; ---------------------------------------------------------------- CREATE, DESTROY, RENAME
 
@@ -1964,17 +2062,21 @@ freefile:
 	move.b (a2),d4
 	lsr.b #4,d4			; st
 	RD16 $11,a2,d5			; key
+	move.b d3,d0
+	bsr volinfo			; (v_total)
 	cmp.b #ST_DIR,d4
 	bne .nd
+	moveq #0,d7			; (the previous block)
 .dl:
 	tst.w d5
 	beq .x
 	move.b d3,d0
 	move.w d5,d1
-	lea blk,a0
-	bsr rdblk
+	move.w d7,d2
+	bsr dirread
 	RD16 2,a0,d6			; next
 	bsr release
+	move.w d5,d7
 	move.w d6,d5
 	bra .dl
 .nd:
@@ -1986,6 +2088,8 @@ freefile:
 	bra .x
 .ns:
 	; sapling or tree: the index blocks (just the one for a sapling)
+	cmp.w v_total,d5
+	bcc .bad
 	moveq #0,d6			; i
 	moveq #1,d7			; nidx
 	cmp.b #ST_TREE,d4
@@ -2010,20 +2114,23 @@ freefile:
 .gi:
 	tst.w d2
 	beq .nx
+	cmp.w v_total,d2
+	bcc .bad
 	move.b d3,d0
 	move.w d2,d1
 	lea blk,a0
 	bsr rdblk
 	lea blk+256,a1
-	moveq #0,d4
-	move.w #255,d4			; j (counting down: the order doesn't matter)
-.j:
+	moveq #0,d4			; j (in order, as prodos.c: a damaged volume stops
+.j:					; at the same block)
 	moveq #0,d1
 	move.b (a1,d4.w),d1
 	lsl.w #8,d1
 	move.b (a0,d4.w),d1
 	bsr release
-	dbra d4,.j
+	addq.w #1,d4
+	cmp.w #256,d4
+	bcs .j
 	move.w d2,d1
 	bsr release
 	move.b (a2),d4			; (st again)
@@ -2040,6 +2147,9 @@ freefile:
 .x:
 	movem.l (sp)+,d0-d7/a0-a2
 	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
 
 ; $C1 DESTROY: +1 pathname
 pd_destroy:
@@ -2193,8 +2303,39 @@ pd_rename:
 	move.b lk_dev,d4
 	tst.b lk_isvol
 	beq .nv
-	; the volume's name
+	; the volume's name. If the prefix is on this volume, it gets the new name
+	; (E_BADPATH if that would make it too long): D5 = its new length (0: not on it)
+	moveq #0,d5
+	moveq #0,d1
+	move.b oldp,d1
+	subq.w #1,d1			; on: the old name's length
+	moveq #0,d2
+	move.b prefix,d2
+	move.w d1,d0
+	addq.w #2,d0
+	cmp.w d0,d2
+	bcs .np
+	lea prefix+1,a0
+	lea oldp+1,a1
+	move.w d1,d0			; "/NAME": on + 1 bytes
+.pc:
+	cmpm.b (a0)+,(a1)+
+	bne .np
+	dbra d0,.pc
+	cmp.b #'/',(a0)
+	bne .np
+	move.w d2,d5
+	sub.w d1,d5
+	moveq #0,d0
+	move.b m_newname,d0
+	add.w d0,d5
+	cmp.w #64,d5
+	bls .np
+	moveq #E_BADPATH,d0
+	bra throw
+.np:
 	move.b d4,d0
+	move.l d1,d3			; (on)
 	moveq #2,d1
 	lea blk,a0
 	bsr rdblk
@@ -2204,6 +2345,34 @@ pd_rename:
 	move.b d4,d0
 	lea blk,a0
 	bsr wrblk
+	tst.w d5
+	beq .vx
+	; the prefix: "/" new name, then what followed the old name (by way of blk)
+	lea prefix+2,a0
+	add.w d3,a0
+	lea blk,a1
+	moveq #0,d0
+	move.b prefix,d0
+	sub.w d3,d0
+	subq.w #1,d0			; prefix[0] - on - 1
+	move.w d0,d2
+	bsr copy
+	lea m_newname,a0
+	lea prefix+1,a1
+	moveq #0,d0
+	move.b (a0),d0
+	addq.w #1,d0			; (over the count, which becomes '/')
+	bsr copy
+	move.b #'/',prefix+1
+	lea blk,a0
+	lea prefix+2,a1
+	moveq #0,d0
+	move.b m_newname,d0
+	add.w d0,a1
+	move.w d2,d0
+	bsr copy
+	move.b d5,prefix
+.vx:
 	moveq #0,d0
 	rts
 .nv:
@@ -2430,6 +2599,11 @@ pd_set_prefix:
 	rts
 .p:
 	bsr fullpath
+	cmp.b #64,path			; with its final '/', at most 64
+	bcs .ln
+	moveq #E_BADPATH,d0
+	bra throw
+.ln:
 	bsr lookup
 	bne throw
 	tst.b lk_isvol
@@ -2664,11 +2838,20 @@ mapblock:
 	move.l d0,d4			; fb
 	move.b d1,d5			; alloc
 	move.b F_DEV(a5),d7
+	move.b d7,d0
+	bsr volinfo			; (v_total: block numbers past it are a damaged volume)
+	move.w F_KEY(a5),d0
+	beq .bad
+	cmp.w v_total,d0
+	bcc .bad
 	cmp.b #ST_DIR,F_STOR(a5)
 	bne .file
 	; a directory: follow the chain
 	moveq #0,d6
 	move.w F_KEY(a5),d6
+	move.w d6,d1
+	bsr dirok
+	moveq #0,d2			; (the previous block)
 .dl:
 	tst.l d4
 	beq .dd
@@ -2677,9 +2860,13 @@ mapblock:
 	beq .dd
 	move.b d7,d0
 	move.w d6,d1
-	lea blk,a0
-	bsr rdblk
+	bsr dirread
+	move.w d6,d2
 	RD16 2,a0,d6
+	tst.w d6
+	beq .dl
+	move.w d6,d1
+	bsr dirok
 	bra .dl
 .dd:
 	move.l d6,d0
@@ -2750,6 +2937,8 @@ mapblock:
 	move.b (a1,d2.w),d3
 	lsl.w #8,d3
 	move.b (a0,d2.w),d3
+	cmp.w v_total,d3
+	bcc .bad
 	tst.w d3
 	bne .nt
 	tst.b d5
@@ -2777,6 +2966,8 @@ mapblock:
 	move.b (a1,d2.w),d0
 	lsl.w #8,d0
 	move.b (a0,d2.w),d0
+	cmp.w v_total,d0
+	bcc .bad
 	tst.w d0
 	bne .x
 	tst.b d5
@@ -2793,6 +2984,9 @@ mapblock:
 .x:
 	movem.l (sp)+,d1-d7/a0-a1
 	rts
+.bad:
+	moveq #E_BADBLK,d0
+	bra throw
 
 ; get file block D0.L into the data buffer of the file (A5) (D1.B nonzero: allocated, for
 ; writing)

@@ -93,8 +93,11 @@ const static uint32_t IO_BLOCK_DEVICE = 0x92;	// the device number in bits 0-3
 const static uint32_t IO_BLOCK_BLOCK = 0x93;	// 2 bytes, little endian: the block number
 const static uint32_t IO_BLOCK_ADDRESS = 0x95;	// 4 bytes, little endian: the buffer (24 bits used)
 const static uint32_t IO_BLOCK_ERROR = 0x99;	// 0 = done, $E9 = no volume file, $EA = the file
-						// couldn't be used, $27 = no such block
+						// couldn't be used, $27 = no such block, $2B =
+						// a write to a file that can't be written (its
+						// permissions, or a read-only file system)
 const static uint8_t BLOCK_ERR_NOFILE = 0xe9;
+const static uint8_t BLOCK_ERR_WRPROT = 0x2b;
 const static uint8_t BLOCK_ERR_ACCESS = 0xea;
 const static uint8_t BLOCK_ERR_RANGE = 0x27;
 

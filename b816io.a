@@ -609,7 +609,7 @@ io_sub:
 st_himem:
 	jsr evaladdr
 	+MOV32 d1, d0
-	+CMPI32 RAMTOP, d0
+	+CMPI32 BASTOP, d0		; (below the file buffers)
 	bcs io_fc
 	+LDD32 D_PRGEND, d2
 	+ADDI32 1024, d2
@@ -652,6 +652,10 @@ st_lomem:
 	iny
 	lda [a0],y
 	sta d0+2
+	+CMPI32 BASTOP, d0
+	bcc @hb
+	+LDI32 DEF_HIMEM, d0
+@hb:
 	+MOV32 a6, d1
 	+ADDI32 D_SIZE+1024, d1
 	+CMP32 d1, d0
@@ -674,6 +678,7 @@ st_lomem:
 	sta+3 BPTR
 	lda a6+2
 	sta+3 BPTR+2
+	jsr nofiles			; (closed with the old block: none of its files are open)
 	+CLRDB D_LBLOK
 	jsr checkprog
 	beq @ok

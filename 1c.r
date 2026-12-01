@@ -105,14 +105,14 @@
    103  000e 8ffe1100           	sta+3 $0011fe			;(its "set up" mark, see mli816c.a)
    104  0012 8fff1100           	sta+3 $0011ff
    105  0016 207610             	jsr mliinstall
-   106  0019 a27a15             	ldx #initbanner
+   106  0019 a27c15             	ldx #initbanner
    107  001c 863d               	stx dpla
    108  001e a91c               	lda #$1c
    109  0020 853f               	sta dpla_h
-   110  0022 224e151c           	jsl l_prcoldpla
-   111  0026 a2af15             	ldx #initstring
+   110  0022 2250151c           	jsl l_prcoldpla
+   111  0026 a2b115             	ldx #initstring
    112  0029 863d               	stx dpla
-   113  002b 220e151c           	jsl l_prcdpla
+   113  002b 2210151c           	jsl l_prcdpla
    114  002f 4c1c04             	jmp+2 monstart
    115                          
    116                          parse_setup
@@ -269,11 +269,11 @@
    267                          
    268                          	!zone fpcmd
    269                          fphelp
-   270  0119 a20118             	ldx #fphelpmsg
+   270  0119 a20318             	ldx #fphelpmsg
    271  011c 863d               	stx dpla
    272  011e a91c               	lda #$1c
    273  0120 853f               	sta dpla_h
-   274  0122 220e151c           	jsl l_prcdpla
+   274  0122 2210151c           	jsl l_prcdpla
    275  0126 4c3304             	jmp moncmd
    276                          fpcmd
    277  0129 203c00             	jsr parse_getchar
@@ -513,7 +513,7 @@
    511  02d6 863d               	stx dpla
    512  02d8 a91c               	lda #$1c
    513  02da 853f               	sta dpla_h
-   514  02dc 220e151c           	jsl l_prcdpla
+   514  02dc 2210151c           	jsl l_prcdpla
    515  02e0 a20900             	ldx #9
    516  02e3 a529               	lda fpmask
    517  02e5 2920               	and #$20
@@ -537,14 +537,14 @@
    535  0312 863d               	stx dpla
    536  0314 a91b               	lda #$1b
    537  0316 853f               	sta dpla_h
-   538  0318 220e151c           	jsl l_prcdpla
+   538  0318 2210151c           	jsl l_prcdpla
    539  031c 8f17fc1b           	sta IO_CON_CR
    540                          	
    541  0320 a2bb02             	ldx #fpfargtxt			;print FARG: tag
    542  0323 863d               	stx dpla
    543  0325 a91c               	lda #$1c
    544  0327 853f               	sta dpla_h
-   545  0329 220e151c           	jsl l_prcdpla
+   545  0329 2210151c           	jsl l_prcdpla
    546  032d a20900             	ldx #9
    547  0330 a529               	lda fpmask
    548  0332 2920               	and #$20
@@ -569,14 +569,14 @@
    567  0361 863d               	stx dpla
    568  0363 a91b               	lda #$1b
    569  0365 853f               	sta dpla_h
-   570  0367 220e151c           	jsl l_prcdpla
+   570  0367 2210151c           	jsl l_prcdpla
    571  036b 8f17fc1b           	sta IO_CON_CR
    572                          	
    573  036f a2c202             	ldx #fpcondtxt			;print FPCOND: tag
    574  0372 863d               	stx dpla
    575  0374 a91c               	lda #$1c
    576  0376 853f               	sta dpla_h
-   577  0378 220e151c           	jsl l_prcdpla
+   577  0378 2210151c           	jsl l_prcdpla
    578  037c a920               	lda #' '
    579  037e 8f12fc1b           	sta IO_CON_CHAROUT
    580  0382 8f13fc1b           	sta IO_CON_REGISTER
@@ -588,7 +588,7 @@
    586  0394 863d               	stx dpla
    587  0396 a91c               	lda #$1c
    588  0398 853f               	sta dpla_h
-   589  039a 220e151c           	jsl l_prcdpla
+   589  039a 2210151c           	jsl l_prcdpla
    590  039e a920               	lda #' '
    591  03a0 8f12fc1b           	sta IO_CON_CHAROUT
    592  03a4 8f13fc1b           	sta IO_CON_REGISTER
@@ -613,7 +613,7 @@
    611  03ca 863d               	stx dpla
    612  03cc a91c               	lda #$1c
    613  03ce 853f               	sta dpla_h
-   614  03d0 220e151c           	jsl l_prcdpla
+   614  03d0 2210151c           	jsl l_prcdpla
    615  03d4 4c3304             	jmp moncmd
    616                          monsynerr
    617  03d7 53796e7461782065...	!tx "Syntax error!"
@@ -664,8 +664,8 @@
    662  0433 a92a               	lda #promptchar
    663  0435 8f12fc1b           	sta IO_CON_CHAROUT
    664  0439 8f13fc1b           	sta IO_CON_REGISTER
-   665  043d 228c141c           	jsl l_getline
-   666  0441 226a141c           	jsl l_ucline
+   665  043d 228e141c           	jsl l_getline
+   666  0441 226c141c           	jsl l_ucline
    667  0445 203200             	jsr parse_setup
    668  0448 203c00             	jsr parse_getchar
    669                          .local3
@@ -718,11 +718,11 @@
    716                          .local10
    717  049e c921               	cmp #'!'
    718  04a0 d003               	bne .local11
-   719  04a2 4cb511             	jmp asmcmd
+   719  04a2 4cb711             	jmp asmcmd
    720                          .local11
    721  04a5 c957               	cmp #'W'
    722  04a7 d003               	bne .local12
-   723  04a9 4c4d11             	jmp widthcmd
+   723  04a9 4c4f11             	jmp widthcmd
    724                          .local12
    725  04ac c95a               	cmp #'Z'
    726  04ae d003               	bne .local13
@@ -738,11 +738,11 @@
    736  04c0 4c3304             	jmp moncmd
    737                          	
    738                          helpcmd
-   739  04c3 a2c215             	ldx #helpmsg
+   739  04c3 a2c415             	ldx #helpmsg
    740  04c6 863d               	stx dpla
    741  04c8 a91c               	lda #$1c
    742  04ca 853f               	sta dpla_h
-   743  04cc 220e151c           	jsl l_prcdpla
+   743  04cc 2210151c           	jsl l_prcdpla
    744  04d0 4c3304             	jmp moncmd
    745                          	
    746                          haltcmd
@@ -750,7 +750,7 @@
    748  04d6 863d               	stx dpla
    749  04d8 a91c               	lda #$1c
    750  04da 853f               	sta dpla_h
-   751  04dc 220e151c           	jsl l_prcdpla
+   751  04dc 2210151c           	jsl l_prcdpla
    752  04e0 db                 	stp
    753                          haltmsg
    754  04e1 48616c74696e6720...	!tx "Halting 65816 engine.."
@@ -2392,7 +2392,7 @@
   2390  1050 863d               	stx dpla
   2391  1052 a91c               	lda #$1c
   2392  1054 853f               	sta dpla_h
-  2393  1056 220e151c           	jsl l_prcdpla
+  2393  1056 2210151c           	jsl l_prcdpla
   2394  105a 4c3304             	jmp moncmd
   2395                          .sigtxt
   2396  105d 494d4c4241534943   	!tx "IMLBASIC"
@@ -2456,7 +2456,7 @@
   2454                          	!al
   2455  10ec a90811             	lda #nomli
   2456  10ef 8f111000           	sta+3 $001011
-  2457  10f3 a92111             	lda #nofiler
+  2457  10f3 a92311             	lda #nofiler
   2458  10f6 8f191000           	sta+3 $001019
   2459  10fa 8f211000           	sta+3 $001021
   2460  10fe 28                 	plp
@@ -2467,722 +2467,723 @@
   2465                          
   2466                          nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
   2467  1108 08                 	php				;A = 1 (as wide as A is), carry set
-  2468  1109 e220               	sep #$20
-  2469  110b a302               	lda 2,s
-  2470  110d 18                 	clc
-  2471  110e 6904               	adc #4
-  2472  1110 8302               	sta 2,s
-  2473  1112 a303               	lda 3,s
-  2474  1114 6900               	adc #0
-  2475  1116 8303               	sta 3,s
-  2476  1118 28                 	plp
-  2477  1119 af1f111c           	lda+3 $1c0000 + .one
-  2478  111d 38                 	sec
-  2479  111e 6b                 	rtl
-  2480                          .one
-  2481  111f 0100               	!word $0001
-  2482                          
-  2483                          nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
-  2484  1121 08                 	php				;A = 1, carry set
-  2485  1122 c230               	rep #$30
-  2486                          	!al
-  2487                          	!rl
-  2488  1124 da                 	phx
-  2489  1125 e220               	sep #$20
-  2490                          	!as
-  2491  1127 a20000             	ldx #$0000
-  2492                          .pr
-  2493  112a bf45111c           	lda+3 $1c0000 + .msg,x
-  2494  112e f00b               	beq .done
-  2495  1130 8f12fc1b           	sta IO_CON_CHAROUT
-  2496  1134 8f13fc1b           	sta IO_CON_REGISTER
-  2497  1138 e8                 	inx
-  2498  1139 80ef               	bra .pr
-  2499                          .done
-  2500  113b c230               	rep #$30
-  2501                          	!al
-  2502  113d fa                 	plx
-  2503  113e 28                 	plp
-  2504  113f af1f111c           	lda+3 $1c0000 + .one
-  2505  1143 38                 	sec
-  2506  1144 6b                 	rtl
-  2507                          	!as
-  2508                          	!rl
-  2509                          .msg
-  2510  1145 4e6f204d4c49       	!tx "No MLI"
-  2511  114b 0d00               	!byte $0d, $00
-  2512                          
-  2513                          	!zone widthcmd
-  2514                          widthcmd				;W shows the A and X/Y widths the disassembler and assembler use,
-  2515  114d 200e0f             	jsr skipsp			;WA 0/1 and WX 0/1 set them (0 = 8 bit, 1 = 16 bit)
-  2516  1150 203c00             	jsr parse_getchar
-  2517  1153 c90d               	cmp #$0d
-  2518  1155 f02d               	beq .show
-  2519  1157 a22d00             	ldx #alarge
-  2520  115a c941               	cmp #'A'
-  2521  115c f00a               	beq .val
-  2522  115e a22e00             	ldx #xlarge
-  2523  1161 c958               	cmp #'X'
-  2524  1163 f003               	beq .val
-  2525                          .err
-  2526  1165 4cc703             	jmp monerror
-  2527                          .val
-  2528  1168 da                 	phx
-  2529  1169 203a0f             	jsr gethex24
-  2530  116c fa                 	plx
-  2531  116d 90f6               	bcc .err
-  2532  116f 200e0f             	jsr skipsp
-  2533  1172 a737               	lda [parseptr]
-  2534  1174 c90d               	cmp #$0d
-  2535  1176 d0ed               	bne .err
-  2536  1178 a510               	lda asmval
-  2537  117a f006               	beq .set			;0: 8 bit
-  2538  117c c901               	cmp #$01
-  2539  117e d0e5               	bne .err
-  2540  1180 a980               	lda #$80			;1: 16 bit
-  2541                          .set
-  2542  1182 9500               	sta $00,x
-  2543                          .show
-  2544  1184 a941               	lda #'A'
-  2545  1186 20000f             	jsr preq
-  2546  1189 a52d               	lda alarge
-  2547  118b 20a411             	jsr .bits
-  2548  118e a920               	lda #' '
-  2549  1190 20050f             	jsr prch
-  2550  1193 a958               	lda #'X'
-  2551  1195 20000f             	jsr preq
-  2552  1198 a52e               	lda xlarge
-  2553  119a 20a411             	jsr .bits
-  2554  119d 8f17fc1b           	sta IO_CON_CR
-  2555  11a1 4c3304             	jmp moncmd
-  2556                          .bits					;"8" or "16" for the flag in A
-  2557  11a4 3005               	bmi .b16
-  2558  11a6 a938               	lda #'8'
-  2559  11a8 4c050f             	jmp prch
-  2560                          .b16
-  2561  11ab a931               	lda #'1'
-  2562  11ad 20050f             	jsr prch
-  2563  11b0 a936               	lda #'6'
-  2564  11b2 4c050f             	jmp prch
-  2565                          
-  2566                          	!zone asmcmd
-  2567                          asmcmd					;! [addr]: assemble a line at a time, an empty line ends
-  2568  11b5 203a0f             	jsr gethex24
-  2569  11b8 9003               	bcc .line
-  2570  11ba 20880f             	jsr setaddr
-  2571                          .line
-  2572  11bd 20db00             	jsr prdumpaddr
-  2573  11c0 228c141c           	jsl l_getline
-  2574  11c4 226a141c           	jsl l_ucline
-  2575  11c8 203200             	jsr parse_setup
-  2576  11cb 200e0f             	jsr skipsp
-  2577  11ce a737               	lda [parseptr]
-  2578  11d0 c90d               	cmp #$0d
-  2579  11d2 d003               	bne .notempty
-  2580  11d4 4c3304             	jmp moncmd
-  2581                          .notempty
-  2582  11d7 a637               	ldx parseptr			;"addr:" moves to addr
-  2583  11d9 8622               	stx asmsave
-  2584  11db 203a0f             	jsr gethex24
-  2585  11de 9015               	bcc .mnem
-  2586  11e0 a93a               	lda #':'
-  2587  11e2 201a0f             	jsr expect
-  2588  11e5 900e               	bcc .mnem
-  2589  11e7 20880f             	jsr setaddr
-  2590  11ea 200e0f             	jsr skipsp
-  2591  11ed a737               	lda [parseptr]
-  2592  11ef c90d               	cmp #$0d
-  2593  11f1 f0ca               	beq .line
-  2594  11f3 8004               	bra .asm
-  2595                          .mnem
-  2596  11f5 a622               	ldx asmsave
-  2597  11f7 8637               	stx parseptr
-  2598                          .asm
-  2599  11f9 200d12             	jsr asmline
-  2600  11fc b0bf               	bcs .line
-  2601  11fe a2d703             	ldx #monsynerr
-  2602  1201 863d               	stx dpla
-  2603  1203 a91c               	lda #$1c
-  2604  1205 853f               	sta dpla_h
-  2605  1207 220e151c           	jsl l_prcdpla
-  2606  120b 80b0               	bra .line
-  2607                          
-  2608                          asmline					;assemble the line at parseptr to mondump, list it, and move on.
-  2609  120d a20000             	ldx #$0000			;carry clear if it can't be done
-  2610                          .mc					;the mnemonic
-  2611  1210 a737               	lda [parseptr]
-  2612  1212 c941               	cmp #'A'
-  2613  1214 903e               	bcc .bad
-  2614  1216 c95b               	cmp #'Z'+1
-  2615  1218 b03a               	bcs .bad
-  2616  121a 951a               	sta asmch,x
-  2617  121c 203c00             	jsr parse_getchar
-  2618  121f e8                 	inx
-  2619  1220 e00300             	cpx #$0003
-  2620  1223 d0eb               	bne .mc
-  2621  1225 a737               	lda [parseptr]
-  2622  1227 c920               	cmp #' '
-  2623  1229 f004               	beq .mok
-  2624  122b c90d               	cmp #$0d
-  2625  122d d025               	bne .bad
-  2626                          .mok
-  2627  122f a20000             	ldx #$0000
-  2628  1232 6414               	stz asmmnem
-  2629                          .ml
-  2630  1234 bdac0d             	lda mnems,x
-  2631  1237 c51a               	cmp asmch
-  2632  1239 d00e               	bne .mn
-  2633  123b bdad0d             	lda mnems+1,x
-  2634  123e c51b               	cmp asmch+1
-  2635  1240 d007               	bne .mn
-  2636  1242 bdae0d             	lda mnems+2,x
-  2637  1245 c51c               	cmp asmch+2
-  2638  1247 f00d               	beq .operand
-  2639                          .mn
-  2640  1249 e8                 	inx
-  2641  124a e8                 	inx
-  2642  124b e8                 	inx
-  2643  124c e614               	inc asmmnem
-  2644  124e a514               	lda asmmnem
-  2645  1250 c95e               	cmp #(mnemsend - mnems) / 3
-  2646  1252 d0e0               	bne .ml
-  2647                          .bad
-  2648  1254 18                 	clc
-  2649  1255 60                 	rts
-  2650                          .operand				;the operand: work out its shape
-  2651  1256 6410               	stz asmval
-  2652  1258 6411               	stz asmval+1
-  2653  125a 6412               	stz asmval+2
-  2654  125c 6413               	stz asmdig
-  2655  125e 200e0f             	jsr skipsp
-  2656  1261 a737               	lda [parseptr]
-  2657  1263 c90d               	cmp #$0d
-  2658  1265 f027               	beq .s0				;none
-  2659  1267 c941               	cmp #'A'			;"A" on its own is the accumulator
-  2660  1269 d014               	bne .o2
-  2661  126b a637               	ldx parseptr
-  2662  126d 8622               	stx asmsave
-  2663  126f 203c00             	jsr parse_getchar
-  2664  1272 200e0f             	jsr skipsp
-  2665  1275 a737               	lda [parseptr]
-  2666  1277 c90d               	cmp #$0d
-  2667  1279 f013               	beq .s0
-  2668  127b a622               	ldx asmsave
-  2669  127d 8637               	stx parseptr
-  2670                          .o2
-  2671  127f a923               	lda #'#'
-  2672  1281 201a0f             	jsr expect
-  2673  1284 900d               	bcc .o3
-  2674  1286 20300f             	jsr needhex
-  2675  1289 a902               	lda #2				;#imm
-  2676  128b 82b600             	brl .shape
-  2677                          .s0
-  2678  128e a900               	lda #0
-  2679  1290 82b100             	brl .shape
-  2680                          .o3
-  2681  1293 a928               	lda #'('
-  2682  1295 201a0f             	jsr expect
-  2683  1298 904c               	bcc .o4
-  2684  129a 20300f             	jsr needhex
-  2685  129d a92c               	lda #','
-  2686  129f 201a0f             	jsr expect
-  2687  12a2 902a               	bcc .o3b
-  2688  12a4 a958               	lda #'X'
-  2689  12a6 201a0f             	jsr expect
-  2690  12a9 900a               	bcc .o3s
-  2691  12ab a929               	lda #')'
-  2692  12ad 202a0f             	jsr need
-  2693  12b0 a906               	lda #6				;(v,X)
-  2694  12b2 828f00             	brl .shape
-  2695                          .o3s
-  2696  12b5 a953               	lda #'S'
-  2697  12b7 202a0f             	jsr need
-  2698  12ba a929               	lda #')'
-  2699  12bc 202a0f             	jsr need
-  2700  12bf a92c               	lda #','
-  2701  12c1 202a0f             	jsr need
-  2702  12c4 a959               	lda #'Y'
-  2703  12c6 202a0f             	jsr need
-  2704  12c9 a90b               	lda #11				;(v,S),Y
-  2705  12cb 827600             	brl .shape
-  2706                          .o3b
-  2707  12ce a929               	lda #')'
-  2708  12d0 202a0f             	jsr need
-  2709  12d3 a92c               	lda #','
-  2710  12d5 201a0f             	jsr expect
-  2711  12d8 a905               	lda #5				;(v)
-  2712  12da 9068               	bcc .shape
-  2713  12dc a959               	lda #'Y'
-  2714  12de 202a0f             	jsr need
-  2715  12e1 a907               	lda #7				;(v),Y
-  2716  12e3 825e00             	brl .shape
-  2717                          .o4
-  2718  12e6 a95b               	lda #'['
-  2719  12e8 201a0f             	jsr expect
-  2720  12eb 901b               	bcc .o5
-  2721  12ed 20300f             	jsr needhex
-  2722  12f0 a95d               	lda #']'
-  2723  12f2 202a0f             	jsr need
-  2724  12f5 a92c               	lda #','
-  2725  12f7 201a0f             	jsr expect
-  2726  12fa a908               	lda #8				;[v]
-  2727  12fc 9046               	bcc .shape
-  2728  12fe a959               	lda #'Y'
-  2729  1300 202a0f             	jsr need
-  2730  1303 a909               	lda #9				;[v],Y
-  2731  1305 823c00             	brl .shape
-  2732                          .o5
-  2733  1308 20300f             	jsr needhex
-  2734  130b a92c               	lda #','
-  2735  130d 201a0f             	jsr expect
-  2736  1310 a901               	lda #1				;v
-  2737  1312 9030               	bcc .shape
-  2738  1314 a958               	lda #'X'
-  2739  1316 201a0f             	jsr expect
-  2740  1319 a903               	lda #3				;v,X
-  2741  131b b027               	bcs .shape
-  2742  131d a959               	lda #'Y'
-  2743  131f 201a0f             	jsr expect
-  2744  1322 a904               	lda #4				;v,Y
-  2745  1324 b01e               	bcs .shape
-  2746  1326 a953               	lda #'S'
-  2747  1328 201a0f             	jsr expect
-  2748  132b a90a               	lda #10				;v,S
-  2749  132d b015               	bcs .shape
-  2750  132f a513               	lda asmdig			;v,v (MVN/MVP source bank, destination bank)
-  2751  1331 c903               	cmp #$03
-  2752  1333 b01a               	bcs .bad2
-  2753  1335 a510               	lda asmval
-  2754  1337 851d               	sta asmval2
-  2755  1339 20300f             	jsr needhex
-  2756  133c a513               	lda asmdig
-  2757  133e c903               	cmp #$03
-  2758  1340 b00d               	bcs .bad2
-  2759  1342 a90c               	lda #12
-  2760                          .shape
-  2761  1344 8515               	sta asmshape
-  2762  1346 200e0f             	jsr skipsp			;nothing else on the line
-  2763  1349 a737               	lda [parseptr]
-  2764  134b c90d               	cmp #$0d
-  2765  134d f002               	beq .shok
-  2766                          .bad2
-  2767  134f 18                 	clc
-  2768  1350 60                 	rts
-  2769                          .shok
-  2770  1351 c230               	rep #$30			;try the shape's addressing modes, smallest first
-  2771                          	!al
-  2772  1353 a515               	lda asmshape
-  2773  1355 29ff00             	and #$00ff
-  2774  1358 aa                 	tax
-  2775  1359 e220               	sep #$20
-  2776                          	!as
-  2777  135b bd3914             	lda shapetab,x
-  2778  135e c220               	rep #$20
-  2779                          	!al
-  2780  1360 29ff00             	and #$00ff
-  2781  1363 aa                 	tax
-  2782  1364 e220               	sep #$20
-  2783                          	!as
-  2784                          .cand
-  2785  1366 bd4614             	lda candlists,x
-  2786  1369 c9ff               	cmp #$ff
-  2787  136b d002               	bne .try
-  2788  136d 18                 	clc
-  2789  136e 60                 	rts
-  2790                          .try
-  2791  136f 8517               	sta asmmode
-  2792  1371 8618               	stx asmcand
-  2793  1373 20ba13             	jsr findop
-  2794  1376 9005               	bcc .next
-  2795  1378 20da13             	jsr fits
-  2796  137b b005               	bcs .emit
-  2797                          .next
-  2798  137d a618               	ldx asmcand
-  2799  137f e8                 	inx
-  2800  1380 80e4               	bra .cand
-  2801                          .emit
-  2802  1382 a516               	lda asmop
-  2803  1384 873a               	sta [mondump]
-  2804  1386 a517               	lda asmmode
-  2805  1388 c908               	cmp #$08
-  2806  138a f00e               	beq .rel
-  2807  138c c911               	cmp #$11
-  2808  138e f00a               	beq .rel
-  2809  1390 c916               	cmp #$16
-  2810  1392 d00a               	bne .bytes
-  2811  1394 a51d               	lda asmval2			;MVN/MVP: destination bank, then source bank
-  2812  1396 8511               	sta asmval+1
-  2813  1398 8004               	bra .bytes
-  2814                          .rel
-  2815  139a a620               	ldx asmrel
-  2816  139c 8610               	stx asmval
-  2817                          .bytes
-  2818  139e a51e               	lda asmlen
-  2819  13a0 3a                 	dec
-  2820  13a1 f012               	beq .listit
-  2821  13a3 851f               	sta asmcnt
-  2822  13a5 a20000             	ldx #$0000
-  2823  13a8 a00100             	ldy #$0001
-  2824                          .eb
-  2825  13ab b510               	lda asmval,x
-  2826  13ad 973a               	sta [mondump],y
-  2827  13af e8                 	inx
-  2828  13b0 c8                 	iny
-  2829  13b1 c61f               	dec asmcnt
-  2830  13b3 d0f6               	bne .eb
-  2831                          .listit
-  2832  13b5 20c206             	jsr listone			;show it (this moves mondump past it)
-  2833  13b8 38                 	sec
-  2834  13b9 60                 	rts
-  2835                          
-  2836                          findop					;the opcode for asmmnem in asmmode: carry set and asmop if there is one
-  2837  13ba a20000             	ldx #$0000
-  2838                          .fl
-  2839  13bd bdac0c             	lda mnemlist,x
-  2840  13c0 c514               	cmp asmmnem
-  2841  13c2 d009               	bne .fn
-  2842  13c4 bdac0b             	lda mnemlenmode,x
-  2843  13c7 291f               	and #$1f
-  2844  13c9 c517               	cmp asmmode
-  2845  13cb f008               	beq .fy
-  2846                          .fn
-  2847  13cd e8                 	inx
-  2848  13ce e00001             	cpx #$0100
-  2849  13d1 d0ea               	bne .fl
-  2850  13d3 18                 	clc
-  2851  13d4 60                 	rts
-  2852                          .fy
-  2853  13d5 8a                 	txa
-  2854  13d6 8516               	sta asmop
-  2855  13d8 38                 	sec
-  2856  13d9 60                 	rts
-  2857                          
-  2858                          fits					;does the operand fit asmop? carry set if so, and asmlen (and asmrel)
-  2859  13da c220               	rep #$20
-  2860                          	!al
-  2861  13dc a516               	lda asmop
-  2862  13de 29ff00             	and #$00ff
-  2863  13e1 aa                 	tax
-  2864  13e2 e220               	sep #$20
-  2865                          	!as
-  2866  13e4 bdac0b             	lda mnemlenmode,x
-  2867  13e7 4a                 	lsr
-  2868  13e8 4a                 	lsr
-  2869  13e9 4a                 	lsr
-  2870  13ea 4a                 	lsr
-  2871  13eb 4a                 	lsr
-  2872  13ec 852f               	sta scratch1
-  2873  13ee a516               	lda asmop
-  2874  13f0 204d0b             	jsr is816			;immediates follow the M and X flags
-  2875  13f3 a52f               	lda scratch1
-  2876  13f5 851e               	sta asmlen
-  2877  13f7 a517               	lda asmmode
-  2878  13f9 c916               	cmp #$16
-  2879  13fb f029               	beq .ok				;(MVN/MVP: checked already)
-  2880  13fd c908               	cmp #$08
-  2881  13ff f010               	beq .rel8
-  2882  1401 c911               	cmp #$11
-  2883  1403 f025               	beq .rel16
-  2884  1405 a513               	lda asmdig			;bytes the number needs
-  2885  1407 1a                 	inc
-  2886  1408 4a                 	lsr
-  2887  1409 851f               	sta asmcnt
-  2888  140b a51e               	lda asmlen
-  2889  140d 3a                 	dec
-  2890  140e c51f               	cmp asmcnt			;carry set if there's room
-  2891  1410 60                 	rts
-  2892                          .rel8
-  2893  1411 c220               	rep #$20
-  2894                          	!al
-  2895  1413 a510               	lda asmval			;the offset from the next instruction (in this bank)
-  2896  1415 18                 	clc
-  2897  1416 e53a               	sbc mondump			;(minus one more)
-  2898  1418 3a                 	dec
-  2899  1419 8520               	sta asmrel
-  2900  141b 18                 	clc
-  2901  141c 698000             	adc #$0080
-  2902  141f c90001             	cmp #$0100			;in -128..127?
-  2903  1422 e220               	sep #$20
-  2904                          	!as
-  2905  1424 b002               	bcs .no
-  2906                          .ok
-  2907  1426 38                 	sec
-  2908  1427 60                 	rts
-  2909                          .no
-  2910  1428 18                 	clc
-  2911  1429 60                 	rts
-  2912                          .rel16
-  2913  142a c220               	rep #$20
-  2914                          	!al
-  2915  142c a510               	lda asmval
-  2916  142e 18                 	clc
-  2917  142f e53a               	sbc mondump
-  2918  1431 3a                 	dec
-  2919  1432 3a                 	dec
-  2920  1433 8520               	sta asmrel
-  2921  1435 e220               	sep #$20
-  2922                          	!as
-  2923  1437 38                 	sec
-  2924  1438 60                 	rts
-  2925                          
-  2926                          shapetab				;where each operand shape's addressing modes start in candlists
-  2927  1439 0002080a           	!byte .c0 - candlists, .c1 - candlists, .c2 - candlists, .c3 - candlists
-  2928  143d 0e111417           	!byte .c4 - candlists, .c5 - candlists, .c6 - candlists, .c7 - candlists
-  2929  1441 191c1e20           	!byte .c8 - candlists, .c9 - candlists, .c10 - candlists, .c11 - candlists
-  2930  1445 22                 	!byte .c12 - candlists
-  2931                          candlists
-  2932  1446 04ff               .c0	!byte $04, $ff			;none: implied
-  2933  1448 0811000607ff       .c1	!byte $08, $11, $00, $06, $07, $ff	;v: rel8, rel16, $xx, $yyxx, $zzyyxx
-  2934  144e 05ff               .c2	!byte $05, $ff			;#v
-  2935  1450 0c0e10ff           .c3	!byte $0c, $0e, $10, $ff	;v,X
-  2936  1454 140fff             .c4	!byte $14, $0f, $ff		;v,Y
-  2937  1457 0a12ff             .c5	!byte $0a, $12, $ff		;(v)
-  2938  145a 0113ff             .c6	!byte $01, $13, $ff		;(v,X)
-  2939  145d 09ff               .c7	!byte $09, $ff			;(v),Y
-  2940  145f 0315ff             .c8	!byte $03, $15, $ff		;[v]
-  2941  1462 0dff               .c9	!byte $0d, $ff			;[v],Y
-  2942  1464 02ff               .c10	!byte $02, $ff			;v,S
-  2943  1466 0bff               .c11	!byte $0b, $ff			;(v,S),Y
-  2944  1468 16ff               .c12	!byte $16, $ff			;v,v
-  2945                          	
-  2946                          	!zone ucline
-  2947                          ucline					;convert inbuff at $170400 to upper case
-  2948  146a 08                 	php
-  2949  146b c210               	rep #$10
-  2950  146d e220               	sep #$20
-  2951                          	!as
-  2952                          	!rl
-  2953  146f a20000             	ldx #$0000
-  2954                          .local2
-  2955  1472 bf000417           	lda inbuff,x
-  2956  1476 f012               	beq .local4			;hit the zero, so bail
-  2957  1478 c961               	cmp #'a'
-  2958  147a 900b               	bcc .local3			;less then lowercase a, so ignore
-  2959  147c c97b               	cmp #'z' + 1		;less than next character after lowercase z?
-  2960  147e b007               	bcs .local3			;greater than or equal, so ignore
-  2961  1480 38                 	sec
-  2962  1481 e920               	sbc #('z' - 'Z')	;make upper case
-  2963  1483 9f000417           	sta inbuff,x
-  2964                          .local3
-  2965  1487 e8                 	inx
-  2966  1488 80e8               	bra .local2
-  2967                          .local4
-  2968  148a 28                 	plp
-  2969  148b 6b                 	rtl
-  2970                          	
-  2971                          	!zone getline
-  2972                          getline
-  2973  148c 08                 	php
-  2974  148d c210               	rep #$10
-  2975  148f e220               	sep #$20
-  2976                          	!as
-  2977                          	!rl
-  2978  1491 a20000             	ldx #$0000
-  2979                          .local2
-  2980  1494 af00fc1b           	lda IO_KEYQ_SIZE
-  2981  1498 f0fa               	beq .local2
-  2982  149a af01fc1b           	lda IO_KEYQ_WAITING
-  2983  149e 8f02fc1b           	sta IO_KEYQ_DEQUEUE
-  2984  14a2 c90d               	cmp #$0d			;carriage return yet?
-  2985  14a4 f01c               	beq .local3
-  2986  14a6 c908               	cmp #$08			;backspace/back arrow?
-  2987  14a8 f029               	beq .local4
-  2988  14aa c920               	cmp #$20 			;generally any control character besides what we're specifically looking for?
-  2989  14ac 90e6               	bcc .local2		 		;yes, so ignore it
-  2990  14ae 9f000417           	sta inbuff,x 		;any other character, so register it and store it
-  2991  14b2 8f12fc1b           	sta IO_CON_CHAROUT
-  2992  14b6 8f13fc1b           	sta IO_CON_REGISTER
-  2993  14ba e8                 	inx
-  2994  14bb a90d               	lda #$0d			;tee up a CR just in case we have to fall thru below
-  2995  14bd e0fe03             	cpx #$3fe			;overrun end of buffer yet?
-  2996  14c0 d0d2               	bne .local2			;no, so get another char.. otherwise fall thru
-  2997                          .local3
-  2998  14c2 9f000417           	sta inbuff,x		;store CR
-  2999  14c6 8f17fc1b           	sta IO_CON_CR
-  3000  14ca e8                 	inx
-  3001  14cb a900               	lda #$00			;store zero to end it all
-  3002  14cd 9f000417           	sta inbuff,x
-  3003  14d1 28                 	plp
-  3004  14d2 6b                 	rtl
-  3005                          .local4
-  3006  14d3 e00000             	cpx #$0000
-  3007  14d6 f0bc               	beq .local2			;no data in buffer yet, so nothing to backspace over
-  3008  14d8 a908               	lda #$08
-  3009  14da 8f12fc1b           	sta IO_CON_CHAROUT
-  3010  14de 8f13fc1b           	sta IO_CON_REGISTER	;print backspace char, which backs up the cursor
-  3011  14e2 a920               	lda #$20
-  3012  14e4 8f12fc1b           	sta IO_CON_CHAROUT
-  3013  14e8 8f13fc1b           	sta IO_CON_REGISTER	;blot out the character with a space
-  3014  14ec a908               	lda #$08
-  3015  14ee 8f12fc1b           	sta IO_CON_CHAROUT
-  3016  14f2 8f13fc1b           	sta IO_CON_REGISTER	;print backspace char again since we advanced the cursor
-  3017  14f6 ca                 	dex
-  3018  14f7 809b               	bra .local2
-  3019                          	
-  3020                          prinbuff				;feed location of input buffer into dpla and then print
-  3021  14f9 08                 	php
-  3022  14fa c210               	rep #$10
-  3023  14fc e220               	sep #$20
-  3024                          	!as
-  3025                          	!rl
-  3026  14fe a917               	lda #$17
-  3027  1500 853f               	sta dpla_h
-  3028  1502 a904               	lda #$04
-  3029  1504 853e               	sta dpla_m
-  3030  1506 643d               	stz dpla
-  3031  1508 220e151c           	jsl l_prcdpla
-  3032  150c 28                 	plp
-  3033  150d 6b                 	rtl
-  3034                          	
-  3035                          	!zone prcdpla
-  3036                          prcdpla					; print C string pointed to by dp locations $3d-$3f
-  3037  150e 08                 	php					; modified for color coding (0x01/color byte to change colors)
-  3038  150f c210               	rep #$10			;  0x02 = return to default color
-  3039  1511 e220               	sep #$20
-  3040                          	!as
-  3041                          	!rl
-  3042  1513 af11fc1b           	lda IO_CON_COLOR
-  3043  1517 852f               	sta scratch1
-  3044  1519 a00000             	ldy #$0000
-  3045                          .local2
-  3046  151c b73d               	lda [dpla],y
-  3047  151e f013               	beq .local3
-  3048  1520 c901               	cmp #$01
-  3049  1522 f017               	beq .local4
-  3050  1524 c902               	cmp #$02
-  3051  1526 f01d               	beq .local5
-  3052  1528 8f12fc1b           	sta IO_CON_CHAROUT
-  3053  152c 8f13fc1b           	sta IO_CON_REGISTER
-  3054  1530 c8                 	iny
-  3055  1531 80e9               	bra .local2
-  3056                          .local3
-  3057  1533 a52f               	lda scratch1
-  3058  1535 8f11fc1b           	sta IO_CON_COLOR
-  3059  1539 28                 	plp
-  3060  153a 6b                 	rtl
-  3061                          .local4
-  3062  153b c8                 	iny
-  3063  153c b73d               	lda [dpla],y
-  3064  153e 8f11fc1b           	sta IO_CON_COLOR
-  3065  1542 c8                 	iny
-  3066  1543 80d7               	bra .local2
-  3067                          .local5
-  3068  1545 a52f               	lda scratch1
-  3069  1547 8f11fc1b           	sta IO_CON_COLOR
-  3070  154b c8                 	iny
-  3071  154c 80ce               	bra .local2
-  3072                          	
-  3073                          	!zone prcoldpla
-  3074                          prcoldpla				;print colored C string (color byte/character byte pairs) pointed to by dpla
-  3075  154e 08                 	php
-  3076  154f c210               	rep #$10
-  3077  1551 e220               	sep #$20
-  3078                          	!as
-  3079                          	!rl
-  3080  1553 af11fc1b           	lda IO_CON_COLOR
-  3081  1557 852f               	sta scratch1
-  3082  1559 a00000             	ldy #$0000
-  3083                          .local2
-  3084  155c b73d               	lda [dpla],y
-  3085  155e f012               	beq .local3
-  3086  1560 8f11fc1b           	sta IO_CON_COLOR
-  3087  1564 c8                 	iny
-  3088  1565 b73d               	lda [dpla],y
-  3089  1567 8f12fc1b           	sta IO_CON_CHAROUT
-  3090  156b 8f13fc1b           	sta IO_CON_REGISTER
-  3091  156f c8                 	iny
-  3092  1570 80ea               	bra .local2
-  3093                          .local3
-  3094  1572 a52f               	lda scratch1
-  3095  1574 8f11fc1b           	sta IO_CON_COLOR
-  3096  1578 28                 	plp
-  3097  1579 6b                 	rtl
-  3098                          
-  3099                          initbanner
-  3100  157a 0b49014d094c0120   	!byte 0x0b, 'I', 0x01, 'M', 0x09, 'L', 0x01, ' '
-  3101  1582 0336033503380331...	!byte 0x03, '6', 0x03, '5', 0x03, '8', 0x03, '1', 0x03, '6', 0x03, ' '
-  3102  158e 0c310c430c20       	!byte 0x0c, '1', 0x0c, 'C', 0x0c, ' '
-  3103  1594 064606690672066d...	!byte 0x06, 'F', 0x06, 'i', 0x06, 'r', 0x06, 'm', 0x06, 'w', 0x06, 'a', 0x06, 'r', 0x06, 'e', 0x06, ' '
-  3104  15a6 0d760d300d30       	!byte 0x0d, 'v', 0x0d, '0', 0x0d, '0'
-  3105  15ac 010d               	!byte 0x01, 0x0d
-  3106  15ae 00                 	!byte 0x00
-  3107                          
-  3108                          initstring
-  3109  15af 0101               	!byte 0x01, 0x01
-  3110  15b1 53797374656d204d...	!tx "System Monitor"
-  3111  15bf 0d                 	!byte 0x0d
-  3112  15c0 0d                 	!byte 0x0d
-  3113  15c1 00                 	!byte 0
-  3114                          
-  3115                          helpmsg
-  3116  15c2 010e               	!byte 0x01, 0x0e
-  3117  15c4 494d4c2036353831...	!tx "IML 65816 Monitor Commands"
-  3118  15de 02                 	!byte 0x02
-  3119  15df 0d                 	!byte $0d
-  3120  15e0 41203c616464723e...	!tx "A <addr>  Dump ASCII"
-  3121  15f4 0d                 	!byte $0d
-  3122  15f5 42203c62616e6b3e...	!tx "B <bank>  Change bank"
-  3123  160a 0d                 	!byte $0d
-  3124  160b 43203c636f6c6f72...	!tx "C <color> Change terminal colors"
-  3125  162b 0d                 	!byte $0d
-  3126  162c 44203c616464723e...	!tx "D <addr>  Dump hex"
-  3127  163e 0d                 	!byte $0d
-  3128  163f 45203c616464723e...	!tx "E <addr> <byte> <byte>...  Enter bytes"
-  3129  1665 0d                 	!byte $0d
-  3130  1666 463f202020202020...	!tx "F?        Floating Point Support Help"
-  3131  168b 0d                 	!byte $0d
-  3132  168c 47203c616464723e...	!tx "G <addr>  Run code (JSL; RTL returns)"
-  3133  16b1 0d                 	!byte $0d
-  3134  16b2 4c203c616464723e...	!tx "L <addr>  Disassemble 65816 Inst."
-  3135  16d3 0d                 	!byte $0d
-  3136  16d4 4d203c6d6f64653e...	!tx "M <mode>  Change video mode, 8/9"
-  3137  16f4 0d                 	!byte $0d
-  3138  16f5 5020202020202020...	!tx "P         ROM filer (volumes, catalog)"
-  3139  171b 0d                 	!byte $0d
-  3140  171c 5120202020202020...	!tx "Q         Halt the processor"
-  3141  1738 0d                 	!byte $0d
-  3142  1739 575b417c5820307c...	!tx "W[A|X 0|1] A, X/Y width: 0=8 1=16 bit"
-  3143  175e 0d                 	!byte $0d
-  3144  175f 5a5b575d20202020...	!tx "Z[W]      BASIC (ZW: warm start)"
-  3145  177f 0d                 	!byte $0d
-  3146  1780 21203c616464723e...	!tx "! <addr>  Assemble (empty line ends)"
-  3147  17a4 0d                 	!byte $0d
-  3148  17a5 3f20202020202020...	!tx "?         This menu"
-  3149  17b8 0d                 	!byte $0d
-  3150  17b9 3c656e7465723e20...	!tx "<enter>   Repeat last dump command"
-  3151  17db 0d                 	!byte $0d
-  3152  17dc 546f207370656369...	!tx "To specify range, use <addr1.addr2>"
-  3153  17ff 0d00               	!byte $0d, 00
-  3154                          
-  3155                          fphelpmsg
-  3156  1801 010e               	!byte 0x01, 0x0e
-  3157  1803 494d4c20466c6f61...	!tx "IML Floating Point Support"
-  3158  181d 02                 	!byte 0x02
-  3159  181e 0d                 	!byte $0d
-  3160  181f 466f726d61743a20...	!tx "Format: F<cmd><sz><reg>"
-  3161  1836 0d                 	!byte $0d
-  3162  1837 53697a65733a2046...	!tx "Sizes: F=float D=double E=extended"
-  3163  1859 0d                 	!byte $0d
-  3164  185a 5265676973746572...	!tx "Registers: A=FACC B=FARG"
-  3165  1872 0d                 	!byte $0d
-  3166  1873 46443c737a3e2020...	!tx "FD<sz>    Display FACC/FARG"
-  3167  188e 0d                 	!byte $0d
-  3168  188f 46433c737a3e3c72...	!tx "FC<sz><reg> <constID> Load Constant"
-  3169  18b2 0d                 	!byte $0d
-  3170  18b3 46493c737a3e3c72...	!tx "FI<sz><reg> Load Integer from FPINT"
-  3171  18d6 0d                 	!byte $0d
-  3172  18d7 46563c737a3e3c72...	!tx "FV<sz><reg> Save int(reg) to FPINT"
-  3173  18f9 0d                 	!byte $0d
-  3174  18fa 463c6f703e3c737a...	!tx "F<op><sz><reg> Bin Op, result in <reg>"
-  3175  1920 0d                 	!byte $0d
-  3176  1921 42696e617279204f...	!tx "Binary Ops: *, /, +, -"
-  3177  1937 0d                 	!tx $0d
-  3178  1938 464e3c737a3e3c72...	!tx "FN<sz><reg> Natural Log of <reg>"
-  3179  1958 0d                 	!tx $0d
-  3180  1959 46453c737a3e3c72...	!tx "FE<sz><reg> Exponential of <reg>"
-  3181  1979 0d                 	!tx $0d
-  3182  197a 00                 	!byte $00
-  3183                          	
-  3184                          monend					;BASIC goes at the next $100 boundary (65816.c loads it there)
-  3185                          basicbase = (monend + $ff) & $ff00
-  3186                          
+  2468  1109 c208               	rep #$08			;(binary arithmetic: PLP gives the caller's D flag back)
+  2469  110b e220               	sep #$20
+  2470  110d a302               	lda 2,s
+  2471  110f 18                 	clc
+  2472  1110 6904               	adc #4
+  2473  1112 8302               	sta 2,s
+  2474  1114 a303               	lda 3,s
+  2475  1116 6900               	adc #0
+  2476  1118 8303               	sta 3,s
+  2477  111a 28                 	plp
+  2478  111b af21111c           	lda+3 $1c0000 + .one
+  2479  111f 38                 	sec
+  2480  1120 6b                 	rtl
+  2481                          .one
+  2482  1121 0100               	!word $0001
+  2483                          
+  2484                          nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
+  2485  1123 08                 	php				;A = 1, carry set
+  2486  1124 c238               	rep #$38
+  2487                          	!al
+  2488                          	!rl
+  2489  1126 da                 	phx
+  2490  1127 e220               	sep #$20
+  2491                          	!as
+  2492  1129 a20000             	ldx #$0000
+  2493                          .pr
+  2494  112c bf47111c           	lda+3 $1c0000 + .msg,x
+  2495  1130 f00b               	beq .done
+  2496  1132 8f12fc1b           	sta IO_CON_CHAROUT
+  2497  1136 8f13fc1b           	sta IO_CON_REGISTER
+  2498  113a e8                 	inx
+  2499  113b 80ef               	bra .pr
+  2500                          .done
+  2501  113d c230               	rep #$30
+  2502                          	!al
+  2503  113f fa                 	plx
+  2504  1140 28                 	plp
+  2505  1141 af21111c           	lda+3 $1c0000 + .one
+  2506  1145 38                 	sec
+  2507  1146 6b                 	rtl
+  2508                          	!as
+  2509                          	!rl
+  2510                          .msg
+  2511  1147 4e6f204d4c49       	!tx "No MLI"
+  2512  114d 0d00               	!byte $0d, $00
+  2513                          
+  2514                          	!zone widthcmd
+  2515                          widthcmd				;W shows the A and X/Y widths the disassembler and assembler use,
+  2516  114f 200e0f             	jsr skipsp			;WA 0/1 and WX 0/1 set them (0 = 8 bit, 1 = 16 bit)
+  2517  1152 203c00             	jsr parse_getchar
+  2518  1155 c90d               	cmp #$0d
+  2519  1157 f02d               	beq .show
+  2520  1159 a22d00             	ldx #alarge
+  2521  115c c941               	cmp #'A'
+  2522  115e f00a               	beq .val
+  2523  1160 a22e00             	ldx #xlarge
+  2524  1163 c958               	cmp #'X'
+  2525  1165 f003               	beq .val
+  2526                          .err
+  2527  1167 4cc703             	jmp monerror
+  2528                          .val
+  2529  116a da                 	phx
+  2530  116b 203a0f             	jsr gethex24
+  2531  116e fa                 	plx
+  2532  116f 90f6               	bcc .err
+  2533  1171 200e0f             	jsr skipsp
+  2534  1174 a737               	lda [parseptr]
+  2535  1176 c90d               	cmp #$0d
+  2536  1178 d0ed               	bne .err
+  2537  117a a510               	lda asmval
+  2538  117c f006               	beq .set			;0: 8 bit
+  2539  117e c901               	cmp #$01
+  2540  1180 d0e5               	bne .err
+  2541  1182 a980               	lda #$80			;1: 16 bit
+  2542                          .set
+  2543  1184 9500               	sta $00,x
+  2544                          .show
+  2545  1186 a941               	lda #'A'
+  2546  1188 20000f             	jsr preq
+  2547  118b a52d               	lda alarge
+  2548  118d 20a611             	jsr .bits
+  2549  1190 a920               	lda #' '
+  2550  1192 20050f             	jsr prch
+  2551  1195 a958               	lda #'X'
+  2552  1197 20000f             	jsr preq
+  2553  119a a52e               	lda xlarge
+  2554  119c 20a611             	jsr .bits
+  2555  119f 8f17fc1b           	sta IO_CON_CR
+  2556  11a3 4c3304             	jmp moncmd
+  2557                          .bits					;"8" or "16" for the flag in A
+  2558  11a6 3005               	bmi .b16
+  2559  11a8 a938               	lda #'8'
+  2560  11aa 4c050f             	jmp prch
+  2561                          .b16
+  2562  11ad a931               	lda #'1'
+  2563  11af 20050f             	jsr prch
+  2564  11b2 a936               	lda #'6'
+  2565  11b4 4c050f             	jmp prch
+  2566                          
+  2567                          	!zone asmcmd
+  2568                          asmcmd					;! [addr]: assemble a line at a time, an empty line ends
+  2569  11b7 203a0f             	jsr gethex24
+  2570  11ba 9003               	bcc .line
+  2571  11bc 20880f             	jsr setaddr
+  2572                          .line
+  2573  11bf 20db00             	jsr prdumpaddr
+  2574  11c2 228e141c           	jsl l_getline
+  2575  11c6 226c141c           	jsl l_ucline
+  2576  11ca 203200             	jsr parse_setup
+  2577  11cd 200e0f             	jsr skipsp
+  2578  11d0 a737               	lda [parseptr]
+  2579  11d2 c90d               	cmp #$0d
+  2580  11d4 d003               	bne .notempty
+  2581  11d6 4c3304             	jmp moncmd
+  2582                          .notempty
+  2583  11d9 a637               	ldx parseptr			;"addr:" moves to addr
+  2584  11db 8622               	stx asmsave
+  2585  11dd 203a0f             	jsr gethex24
+  2586  11e0 9015               	bcc .mnem
+  2587  11e2 a93a               	lda #':'
+  2588  11e4 201a0f             	jsr expect
+  2589  11e7 900e               	bcc .mnem
+  2590  11e9 20880f             	jsr setaddr
+  2591  11ec 200e0f             	jsr skipsp
+  2592  11ef a737               	lda [parseptr]
+  2593  11f1 c90d               	cmp #$0d
+  2594  11f3 f0ca               	beq .line
+  2595  11f5 8004               	bra .asm
+  2596                          .mnem
+  2597  11f7 a622               	ldx asmsave
+  2598  11f9 8637               	stx parseptr
+  2599                          .asm
+  2600  11fb 200f12             	jsr asmline
+  2601  11fe b0bf               	bcs .line
+  2602  1200 a2d703             	ldx #monsynerr
+  2603  1203 863d               	stx dpla
+  2604  1205 a91c               	lda #$1c
+  2605  1207 853f               	sta dpla_h
+  2606  1209 2210151c           	jsl l_prcdpla
+  2607  120d 80b0               	bra .line
+  2608                          
+  2609                          asmline					;assemble the line at parseptr to mondump, list it, and move on.
+  2610  120f a20000             	ldx #$0000			;carry clear if it can't be done
+  2611                          .mc					;the mnemonic
+  2612  1212 a737               	lda [parseptr]
+  2613  1214 c941               	cmp #'A'
+  2614  1216 903e               	bcc .bad
+  2615  1218 c95b               	cmp #'Z'+1
+  2616  121a b03a               	bcs .bad
+  2617  121c 951a               	sta asmch,x
+  2618  121e 203c00             	jsr parse_getchar
+  2619  1221 e8                 	inx
+  2620  1222 e00300             	cpx #$0003
+  2621  1225 d0eb               	bne .mc
+  2622  1227 a737               	lda [parseptr]
+  2623  1229 c920               	cmp #' '
+  2624  122b f004               	beq .mok
+  2625  122d c90d               	cmp #$0d
+  2626  122f d025               	bne .bad
+  2627                          .mok
+  2628  1231 a20000             	ldx #$0000
+  2629  1234 6414               	stz asmmnem
+  2630                          .ml
+  2631  1236 bdac0d             	lda mnems,x
+  2632  1239 c51a               	cmp asmch
+  2633  123b d00e               	bne .mn
+  2634  123d bdad0d             	lda mnems+1,x
+  2635  1240 c51b               	cmp asmch+1
+  2636  1242 d007               	bne .mn
+  2637  1244 bdae0d             	lda mnems+2,x
+  2638  1247 c51c               	cmp asmch+2
+  2639  1249 f00d               	beq .operand
+  2640                          .mn
+  2641  124b e8                 	inx
+  2642  124c e8                 	inx
+  2643  124d e8                 	inx
+  2644  124e e614               	inc asmmnem
+  2645  1250 a514               	lda asmmnem
+  2646  1252 c95e               	cmp #(mnemsend - mnems) / 3
+  2647  1254 d0e0               	bne .ml
+  2648                          .bad
+  2649  1256 18                 	clc
+  2650  1257 60                 	rts
+  2651                          .operand				;the operand: work out its shape
+  2652  1258 6410               	stz asmval
+  2653  125a 6411               	stz asmval+1
+  2654  125c 6412               	stz asmval+2
+  2655  125e 6413               	stz asmdig
+  2656  1260 200e0f             	jsr skipsp
+  2657  1263 a737               	lda [parseptr]
+  2658  1265 c90d               	cmp #$0d
+  2659  1267 f027               	beq .s0				;none
+  2660  1269 c941               	cmp #'A'			;"A" on its own is the accumulator
+  2661  126b d014               	bne .o2
+  2662  126d a637               	ldx parseptr
+  2663  126f 8622               	stx asmsave
+  2664  1271 203c00             	jsr parse_getchar
+  2665  1274 200e0f             	jsr skipsp
+  2666  1277 a737               	lda [parseptr]
+  2667  1279 c90d               	cmp #$0d
+  2668  127b f013               	beq .s0
+  2669  127d a622               	ldx asmsave
+  2670  127f 8637               	stx parseptr
+  2671                          .o2
+  2672  1281 a923               	lda #'#'
+  2673  1283 201a0f             	jsr expect
+  2674  1286 900d               	bcc .o3
+  2675  1288 20300f             	jsr needhex
+  2676  128b a902               	lda #2				;#imm
+  2677  128d 82b600             	brl .shape
+  2678                          .s0
+  2679  1290 a900               	lda #0
+  2680  1292 82b100             	brl .shape
+  2681                          .o3
+  2682  1295 a928               	lda #'('
+  2683  1297 201a0f             	jsr expect
+  2684  129a 904c               	bcc .o4
+  2685  129c 20300f             	jsr needhex
+  2686  129f a92c               	lda #','
+  2687  12a1 201a0f             	jsr expect
+  2688  12a4 902a               	bcc .o3b
+  2689  12a6 a958               	lda #'X'
+  2690  12a8 201a0f             	jsr expect
+  2691  12ab 900a               	bcc .o3s
+  2692  12ad a929               	lda #')'
+  2693  12af 202a0f             	jsr need
+  2694  12b2 a906               	lda #6				;(v,X)
+  2695  12b4 828f00             	brl .shape
+  2696                          .o3s
+  2697  12b7 a953               	lda #'S'
+  2698  12b9 202a0f             	jsr need
+  2699  12bc a929               	lda #')'
+  2700  12be 202a0f             	jsr need
+  2701  12c1 a92c               	lda #','
+  2702  12c3 202a0f             	jsr need
+  2703  12c6 a959               	lda #'Y'
+  2704  12c8 202a0f             	jsr need
+  2705  12cb a90b               	lda #11				;(v,S),Y
+  2706  12cd 827600             	brl .shape
+  2707                          .o3b
+  2708  12d0 a929               	lda #')'
+  2709  12d2 202a0f             	jsr need
+  2710  12d5 a92c               	lda #','
+  2711  12d7 201a0f             	jsr expect
+  2712  12da a905               	lda #5				;(v)
+  2713  12dc 9068               	bcc .shape
+  2714  12de a959               	lda #'Y'
+  2715  12e0 202a0f             	jsr need
+  2716  12e3 a907               	lda #7				;(v),Y
+  2717  12e5 825e00             	brl .shape
+  2718                          .o4
+  2719  12e8 a95b               	lda #'['
+  2720  12ea 201a0f             	jsr expect
+  2721  12ed 901b               	bcc .o5
+  2722  12ef 20300f             	jsr needhex
+  2723  12f2 a95d               	lda #']'
+  2724  12f4 202a0f             	jsr need
+  2725  12f7 a92c               	lda #','
+  2726  12f9 201a0f             	jsr expect
+  2727  12fc a908               	lda #8				;[v]
+  2728  12fe 9046               	bcc .shape
+  2729  1300 a959               	lda #'Y'
+  2730  1302 202a0f             	jsr need
+  2731  1305 a909               	lda #9				;[v],Y
+  2732  1307 823c00             	brl .shape
+  2733                          .o5
+  2734  130a 20300f             	jsr needhex
+  2735  130d a92c               	lda #','
+  2736  130f 201a0f             	jsr expect
+  2737  1312 a901               	lda #1				;v
+  2738  1314 9030               	bcc .shape
+  2739  1316 a958               	lda #'X'
+  2740  1318 201a0f             	jsr expect
+  2741  131b a903               	lda #3				;v,X
+  2742  131d b027               	bcs .shape
+  2743  131f a959               	lda #'Y'
+  2744  1321 201a0f             	jsr expect
+  2745  1324 a904               	lda #4				;v,Y
+  2746  1326 b01e               	bcs .shape
+  2747  1328 a953               	lda #'S'
+  2748  132a 201a0f             	jsr expect
+  2749  132d a90a               	lda #10				;v,S
+  2750  132f b015               	bcs .shape
+  2751  1331 a513               	lda asmdig			;v,v (MVN/MVP source bank, destination bank)
+  2752  1333 c903               	cmp #$03
+  2753  1335 b01a               	bcs .bad2
+  2754  1337 a510               	lda asmval
+  2755  1339 851d               	sta asmval2
+  2756  133b 20300f             	jsr needhex
+  2757  133e a513               	lda asmdig
+  2758  1340 c903               	cmp #$03
+  2759  1342 b00d               	bcs .bad2
+  2760  1344 a90c               	lda #12
+  2761                          .shape
+  2762  1346 8515               	sta asmshape
+  2763  1348 200e0f             	jsr skipsp			;nothing else on the line
+  2764  134b a737               	lda [parseptr]
+  2765  134d c90d               	cmp #$0d
+  2766  134f f002               	beq .shok
+  2767                          .bad2
+  2768  1351 18                 	clc
+  2769  1352 60                 	rts
+  2770                          .shok
+  2771  1353 c230               	rep #$30			;try the shape's addressing modes, smallest first
+  2772                          	!al
+  2773  1355 a515               	lda asmshape
+  2774  1357 29ff00             	and #$00ff
+  2775  135a aa                 	tax
+  2776  135b e220               	sep #$20
+  2777                          	!as
+  2778  135d bd3b14             	lda shapetab,x
+  2779  1360 c220               	rep #$20
+  2780                          	!al
+  2781  1362 29ff00             	and #$00ff
+  2782  1365 aa                 	tax
+  2783  1366 e220               	sep #$20
+  2784                          	!as
+  2785                          .cand
+  2786  1368 bd4814             	lda candlists,x
+  2787  136b c9ff               	cmp #$ff
+  2788  136d d002               	bne .try
+  2789  136f 18                 	clc
+  2790  1370 60                 	rts
+  2791                          .try
+  2792  1371 8517               	sta asmmode
+  2793  1373 8618               	stx asmcand
+  2794  1375 20bc13             	jsr findop
+  2795  1378 9005               	bcc .next
+  2796  137a 20dc13             	jsr fits
+  2797  137d b005               	bcs .emit
+  2798                          .next
+  2799  137f a618               	ldx asmcand
+  2800  1381 e8                 	inx
+  2801  1382 80e4               	bra .cand
+  2802                          .emit
+  2803  1384 a516               	lda asmop
+  2804  1386 873a               	sta [mondump]
+  2805  1388 a517               	lda asmmode
+  2806  138a c908               	cmp #$08
+  2807  138c f00e               	beq .rel
+  2808  138e c911               	cmp #$11
+  2809  1390 f00a               	beq .rel
+  2810  1392 c916               	cmp #$16
+  2811  1394 d00a               	bne .bytes
+  2812  1396 a51d               	lda asmval2			;MVN/MVP: destination bank, then source bank
+  2813  1398 8511               	sta asmval+1
+  2814  139a 8004               	bra .bytes
+  2815                          .rel
+  2816  139c a620               	ldx asmrel
+  2817  139e 8610               	stx asmval
+  2818                          .bytes
+  2819  13a0 a51e               	lda asmlen
+  2820  13a2 3a                 	dec
+  2821  13a3 f012               	beq .listit
+  2822  13a5 851f               	sta asmcnt
+  2823  13a7 a20000             	ldx #$0000
+  2824  13aa a00100             	ldy #$0001
+  2825                          .eb
+  2826  13ad b510               	lda asmval,x
+  2827  13af 973a               	sta [mondump],y
+  2828  13b1 e8                 	inx
+  2829  13b2 c8                 	iny
+  2830  13b3 c61f               	dec asmcnt
+  2831  13b5 d0f6               	bne .eb
+  2832                          .listit
+  2833  13b7 20c206             	jsr listone			;show it (this moves mondump past it)
+  2834  13ba 38                 	sec
+  2835  13bb 60                 	rts
+  2836                          
+  2837                          findop					;the opcode for asmmnem in asmmode: carry set and asmop if there is one
+  2838  13bc a20000             	ldx #$0000
+  2839                          .fl
+  2840  13bf bdac0c             	lda mnemlist,x
+  2841  13c2 c514               	cmp asmmnem
+  2842  13c4 d009               	bne .fn
+  2843  13c6 bdac0b             	lda mnemlenmode,x
+  2844  13c9 291f               	and #$1f
+  2845  13cb c517               	cmp asmmode
+  2846  13cd f008               	beq .fy
+  2847                          .fn
+  2848  13cf e8                 	inx
+  2849  13d0 e00001             	cpx #$0100
+  2850  13d3 d0ea               	bne .fl
+  2851  13d5 18                 	clc
+  2852  13d6 60                 	rts
+  2853                          .fy
+  2854  13d7 8a                 	txa
+  2855  13d8 8516               	sta asmop
+  2856  13da 38                 	sec
+  2857  13db 60                 	rts
+  2858                          
+  2859                          fits					;does the operand fit asmop? carry set if so, and asmlen (and asmrel)
+  2860  13dc c220               	rep #$20
+  2861                          	!al
+  2862  13de a516               	lda asmop
+  2863  13e0 29ff00             	and #$00ff
+  2864  13e3 aa                 	tax
+  2865  13e4 e220               	sep #$20
+  2866                          	!as
+  2867  13e6 bdac0b             	lda mnemlenmode,x
+  2868  13e9 4a                 	lsr
+  2869  13ea 4a                 	lsr
+  2870  13eb 4a                 	lsr
+  2871  13ec 4a                 	lsr
+  2872  13ed 4a                 	lsr
+  2873  13ee 852f               	sta scratch1
+  2874  13f0 a516               	lda asmop
+  2875  13f2 204d0b             	jsr is816			;immediates follow the M and X flags
+  2876  13f5 a52f               	lda scratch1
+  2877  13f7 851e               	sta asmlen
+  2878  13f9 a517               	lda asmmode
+  2879  13fb c916               	cmp #$16
+  2880  13fd f029               	beq .ok				;(MVN/MVP: checked already)
+  2881  13ff c908               	cmp #$08
+  2882  1401 f010               	beq .rel8
+  2883  1403 c911               	cmp #$11
+  2884  1405 f025               	beq .rel16
+  2885  1407 a513               	lda asmdig			;bytes the number needs
+  2886  1409 1a                 	inc
+  2887  140a 4a                 	lsr
+  2888  140b 851f               	sta asmcnt
+  2889  140d a51e               	lda asmlen
+  2890  140f 3a                 	dec
+  2891  1410 c51f               	cmp asmcnt			;carry set if there's room
+  2892  1412 60                 	rts
+  2893                          .rel8
+  2894  1413 c220               	rep #$20
+  2895                          	!al
+  2896  1415 a510               	lda asmval			;the offset from the next instruction (in this bank)
+  2897  1417 18                 	clc
+  2898  1418 e53a               	sbc mondump			;(minus one more)
+  2899  141a 3a                 	dec
+  2900  141b 8520               	sta asmrel
+  2901  141d 18                 	clc
+  2902  141e 698000             	adc #$0080
+  2903  1421 c90001             	cmp #$0100			;in -128..127?
+  2904  1424 e220               	sep #$20
+  2905                          	!as
+  2906  1426 b002               	bcs .no
+  2907                          .ok
+  2908  1428 38                 	sec
+  2909  1429 60                 	rts
+  2910                          .no
+  2911  142a 18                 	clc
+  2912  142b 60                 	rts
+  2913                          .rel16
+  2914  142c c220               	rep #$20
+  2915                          	!al
+  2916  142e a510               	lda asmval
+  2917  1430 18                 	clc
+  2918  1431 e53a               	sbc mondump
+  2919  1433 3a                 	dec
+  2920  1434 3a                 	dec
+  2921  1435 8520               	sta asmrel
+  2922  1437 e220               	sep #$20
+  2923                          	!as
+  2924  1439 38                 	sec
+  2925  143a 60                 	rts
+  2926                          
+  2927                          shapetab				;where each operand shape's addressing modes start in candlists
+  2928  143b 0002080a           	!byte .c0 - candlists, .c1 - candlists, .c2 - candlists, .c3 - candlists
+  2929  143f 0e111417           	!byte .c4 - candlists, .c5 - candlists, .c6 - candlists, .c7 - candlists
+  2930  1443 191c1e20           	!byte .c8 - candlists, .c9 - candlists, .c10 - candlists, .c11 - candlists
+  2931  1447 22                 	!byte .c12 - candlists
+  2932                          candlists
+  2933  1448 04ff               .c0	!byte $04, $ff			;none: implied
+  2934  144a 0811000607ff       .c1	!byte $08, $11, $00, $06, $07, $ff	;v: rel8, rel16, $xx, $yyxx, $zzyyxx
+  2935  1450 05ff               .c2	!byte $05, $ff			;#v
+  2936  1452 0c0e10ff           .c3	!byte $0c, $0e, $10, $ff	;v,X
+  2937  1456 140fff             .c4	!byte $14, $0f, $ff		;v,Y
+  2938  1459 0a12ff             .c5	!byte $0a, $12, $ff		;(v)
+  2939  145c 0113ff             .c6	!byte $01, $13, $ff		;(v,X)
+  2940  145f 09ff               .c7	!byte $09, $ff			;(v),Y
+  2941  1461 0315ff             .c8	!byte $03, $15, $ff		;[v]
+  2942  1464 0dff               .c9	!byte $0d, $ff			;[v],Y
+  2943  1466 02ff               .c10	!byte $02, $ff			;v,S
+  2944  1468 0bff               .c11	!byte $0b, $ff			;(v,S),Y
+  2945  146a 16ff               .c12	!byte $16, $ff			;v,v
+  2946                          	
+  2947                          	!zone ucline
+  2948                          ucline					;convert inbuff at $170400 to upper case
+  2949  146c 08                 	php
+  2950  146d c210               	rep #$10
+  2951  146f e220               	sep #$20
+  2952                          	!as
+  2953                          	!rl
+  2954  1471 a20000             	ldx #$0000
+  2955                          .local2
+  2956  1474 bf000417           	lda inbuff,x
+  2957  1478 f012               	beq .local4			;hit the zero, so bail
+  2958  147a c961               	cmp #'a'
+  2959  147c 900b               	bcc .local3			;less then lowercase a, so ignore
+  2960  147e c97b               	cmp #'z' + 1		;less than next character after lowercase z?
+  2961  1480 b007               	bcs .local3			;greater than or equal, so ignore
+  2962  1482 38                 	sec
+  2963  1483 e920               	sbc #('z' - 'Z')	;make upper case
+  2964  1485 9f000417           	sta inbuff,x
+  2965                          .local3
+  2966  1489 e8                 	inx
+  2967  148a 80e8               	bra .local2
+  2968                          .local4
+  2969  148c 28                 	plp
+  2970  148d 6b                 	rtl
+  2971                          	
+  2972                          	!zone getline
+  2973                          getline
+  2974  148e 08                 	php
+  2975  148f c210               	rep #$10
+  2976  1491 e220               	sep #$20
+  2977                          	!as
+  2978                          	!rl
+  2979  1493 a20000             	ldx #$0000
+  2980                          .local2
+  2981  1496 af00fc1b           	lda IO_KEYQ_SIZE
+  2982  149a f0fa               	beq .local2
+  2983  149c af01fc1b           	lda IO_KEYQ_WAITING
+  2984  14a0 8f02fc1b           	sta IO_KEYQ_DEQUEUE
+  2985  14a4 c90d               	cmp #$0d			;carriage return yet?
+  2986  14a6 f01c               	beq .local3
+  2987  14a8 c908               	cmp #$08			;backspace/back arrow?
+  2988  14aa f029               	beq .local4
+  2989  14ac c920               	cmp #$20 			;generally any control character besides what we're specifically looking for?
+  2990  14ae 90e6               	bcc .local2		 		;yes, so ignore it
+  2991  14b0 9f000417           	sta inbuff,x 		;any other character, so register it and store it
+  2992  14b4 8f12fc1b           	sta IO_CON_CHAROUT
+  2993  14b8 8f13fc1b           	sta IO_CON_REGISTER
+  2994  14bc e8                 	inx
+  2995  14bd a90d               	lda #$0d			;tee up a CR just in case we have to fall thru below
+  2996  14bf e0fe03             	cpx #$3fe			;overrun end of buffer yet?
+  2997  14c2 d0d2               	bne .local2			;no, so get another char.. otherwise fall thru
+  2998                          .local3
+  2999  14c4 9f000417           	sta inbuff,x		;store CR
+  3000  14c8 8f17fc1b           	sta IO_CON_CR
+  3001  14cc e8                 	inx
+  3002  14cd a900               	lda #$00			;store zero to end it all
+  3003  14cf 9f000417           	sta inbuff,x
+  3004  14d3 28                 	plp
+  3005  14d4 6b                 	rtl
+  3006                          .local4
+  3007  14d5 e00000             	cpx #$0000
+  3008  14d8 f0bc               	beq .local2			;no data in buffer yet, so nothing to backspace over
+  3009  14da a908               	lda #$08
+  3010  14dc 8f12fc1b           	sta IO_CON_CHAROUT
+  3011  14e0 8f13fc1b           	sta IO_CON_REGISTER	;print backspace char, which backs up the cursor
+  3012  14e4 a920               	lda #$20
+  3013  14e6 8f12fc1b           	sta IO_CON_CHAROUT
+  3014  14ea 8f13fc1b           	sta IO_CON_REGISTER	;blot out the character with a space
+  3015  14ee a908               	lda #$08
+  3016  14f0 8f12fc1b           	sta IO_CON_CHAROUT
+  3017  14f4 8f13fc1b           	sta IO_CON_REGISTER	;print backspace char again since we advanced the cursor
+  3018  14f8 ca                 	dex
+  3019  14f9 809b               	bra .local2
+  3020                          	
+  3021                          prinbuff				;feed location of input buffer into dpla and then print
+  3022  14fb 08                 	php
+  3023  14fc c210               	rep #$10
+  3024  14fe e220               	sep #$20
+  3025                          	!as
+  3026                          	!rl
+  3027  1500 a917               	lda #$17
+  3028  1502 853f               	sta dpla_h
+  3029  1504 a904               	lda #$04
+  3030  1506 853e               	sta dpla_m
+  3031  1508 643d               	stz dpla
+  3032  150a 2210151c           	jsl l_prcdpla
+  3033  150e 28                 	plp
+  3034  150f 6b                 	rtl
+  3035                          	
+  3036                          	!zone prcdpla
+  3037                          prcdpla					; print C string pointed to by dp locations $3d-$3f
+  3038  1510 08                 	php					; modified for color coding (0x01/color byte to change colors)
+  3039  1511 c210               	rep #$10			;  0x02 = return to default color
+  3040  1513 e220               	sep #$20
+  3041                          	!as
+  3042                          	!rl
+  3043  1515 af11fc1b           	lda IO_CON_COLOR
+  3044  1519 852f               	sta scratch1
+  3045  151b a00000             	ldy #$0000
+  3046                          .local2
+  3047  151e b73d               	lda [dpla],y
+  3048  1520 f013               	beq .local3
+  3049  1522 c901               	cmp #$01
+  3050  1524 f017               	beq .local4
+  3051  1526 c902               	cmp #$02
+  3052  1528 f01d               	beq .local5
+  3053  152a 8f12fc1b           	sta IO_CON_CHAROUT
+  3054  152e 8f13fc1b           	sta IO_CON_REGISTER
+  3055  1532 c8                 	iny
+  3056  1533 80e9               	bra .local2
+  3057                          .local3
+  3058  1535 a52f               	lda scratch1
+  3059  1537 8f11fc1b           	sta IO_CON_COLOR
+  3060  153b 28                 	plp
+  3061  153c 6b                 	rtl
+  3062                          .local4
+  3063  153d c8                 	iny
+  3064  153e b73d               	lda [dpla],y
+  3065  1540 8f11fc1b           	sta IO_CON_COLOR
+  3066  1544 c8                 	iny
+  3067  1545 80d7               	bra .local2
+  3068                          .local5
+  3069  1547 a52f               	lda scratch1
+  3070  1549 8f11fc1b           	sta IO_CON_COLOR
+  3071  154d c8                 	iny
+  3072  154e 80ce               	bra .local2
+  3073                          	
+  3074                          	!zone prcoldpla
+  3075                          prcoldpla				;print colored C string (color byte/character byte pairs) pointed to by dpla
+  3076  1550 08                 	php
+  3077  1551 c210               	rep #$10
+  3078  1553 e220               	sep #$20
+  3079                          	!as
+  3080                          	!rl
+  3081  1555 af11fc1b           	lda IO_CON_COLOR
+  3082  1559 852f               	sta scratch1
+  3083  155b a00000             	ldy #$0000
+  3084                          .local2
+  3085  155e b73d               	lda [dpla],y
+  3086  1560 f012               	beq .local3
+  3087  1562 8f11fc1b           	sta IO_CON_COLOR
+  3088  1566 c8                 	iny
+  3089  1567 b73d               	lda [dpla],y
+  3090  1569 8f12fc1b           	sta IO_CON_CHAROUT
+  3091  156d 8f13fc1b           	sta IO_CON_REGISTER
+  3092  1571 c8                 	iny
+  3093  1572 80ea               	bra .local2
+  3094                          .local3
+  3095  1574 a52f               	lda scratch1
+  3096  1576 8f11fc1b           	sta IO_CON_COLOR
+  3097  157a 28                 	plp
+  3098  157b 6b                 	rtl
+  3099                          
+  3100                          initbanner
+  3101  157c 0b49014d094c0120   	!byte 0x0b, 'I', 0x01, 'M', 0x09, 'L', 0x01, ' '
+  3102  1584 0336033503380331...	!byte 0x03, '6', 0x03, '5', 0x03, '8', 0x03, '1', 0x03, '6', 0x03, ' '
+  3103  1590 0c310c430c20       	!byte 0x0c, '1', 0x0c, 'C', 0x0c, ' '
+  3104  1596 064606690672066d...	!byte 0x06, 'F', 0x06, 'i', 0x06, 'r', 0x06, 'm', 0x06, 'w', 0x06, 'a', 0x06, 'r', 0x06, 'e', 0x06, ' '
+  3105  15a8 0d760d300d30       	!byte 0x0d, 'v', 0x0d, '0', 0x0d, '0'
+  3106  15ae 010d               	!byte 0x01, 0x0d
+  3107  15b0 00                 	!byte 0x00
+  3108                          
+  3109                          initstring
+  3110  15b1 0101               	!byte 0x01, 0x01
+  3111  15b3 53797374656d204d...	!tx "System Monitor"
+  3112  15c1 0d                 	!byte 0x0d
+  3113  15c2 0d                 	!byte 0x0d
+  3114  15c3 00                 	!byte 0
+  3115                          
+  3116                          helpmsg
+  3117  15c4 010e               	!byte 0x01, 0x0e
+  3118  15c6 494d4c2036353831...	!tx "IML 65816 Monitor Commands"
+  3119  15e0 02                 	!byte 0x02
+  3120  15e1 0d                 	!byte $0d
+  3121  15e2 41203c616464723e...	!tx "A <addr>  Dump ASCII"
+  3122  15f6 0d                 	!byte $0d
+  3123  15f7 42203c62616e6b3e...	!tx "B <bank>  Change bank"
+  3124  160c 0d                 	!byte $0d
+  3125  160d 43203c636f6c6f72...	!tx "C <color> Change terminal colors"
+  3126  162d 0d                 	!byte $0d
+  3127  162e 44203c616464723e...	!tx "D <addr>  Dump hex"
+  3128  1640 0d                 	!byte $0d
+  3129  1641 45203c616464723e...	!tx "E <addr> <byte> <byte>...  Enter bytes"
+  3130  1667 0d                 	!byte $0d
+  3131  1668 463f202020202020...	!tx "F?        Floating Point Support Help"
+  3132  168d 0d                 	!byte $0d
+  3133  168e 47203c616464723e...	!tx "G <addr>  Run code (JSL; RTL returns)"
+  3134  16b3 0d                 	!byte $0d
+  3135  16b4 4c203c616464723e...	!tx "L <addr>  Disassemble 65816 Inst."
+  3136  16d5 0d                 	!byte $0d
+  3137  16d6 4d203c6d6f64653e...	!tx "M <mode>  Change video mode, 8/9"
+  3138  16f6 0d                 	!byte $0d
+  3139  16f7 5020202020202020...	!tx "P         ROM filer (volumes, catalog)"
+  3140  171d 0d                 	!byte $0d
+  3141  171e 5120202020202020...	!tx "Q         Halt the processor"
+  3142  173a 0d                 	!byte $0d
+  3143  173b 575b417c5820307c...	!tx "W[A|X 0|1] A, X/Y width: 0=8 1=16 bit"
+  3144  1760 0d                 	!byte $0d
+  3145  1761 5a5b575d20202020...	!tx "Z[W]      BASIC (ZW: warm start)"
+  3146  1781 0d                 	!byte $0d
+  3147  1782 21203c616464723e...	!tx "! <addr>  Assemble (empty line ends)"
+  3148  17a6 0d                 	!byte $0d
+  3149  17a7 3f20202020202020...	!tx "?         This menu"
+  3150  17ba 0d                 	!byte $0d
+  3151  17bb 3c656e7465723e20...	!tx "<enter>   Repeat last dump command"
+  3152  17dd 0d                 	!byte $0d
+  3153  17de 546f207370656369...	!tx "To specify range, use <addr1.addr2>"
+  3154  1801 0d00               	!byte $0d, 00
+  3155                          
+  3156                          fphelpmsg
+  3157  1803 010e               	!byte 0x01, 0x0e
+  3158  1805 494d4c20466c6f61...	!tx "IML Floating Point Support"
+  3159  181f 02                 	!byte 0x02
+  3160  1820 0d                 	!byte $0d
+  3161  1821 466f726d61743a20...	!tx "Format: F<cmd><sz><reg>"
+  3162  1838 0d                 	!byte $0d
+  3163  1839 53697a65733a2046...	!tx "Sizes: F=float D=double E=extended"
+  3164  185b 0d                 	!byte $0d
+  3165  185c 5265676973746572...	!tx "Registers: A=FACC B=FARG"
+  3166  1874 0d                 	!byte $0d
+  3167  1875 46443c737a3e2020...	!tx "FD<sz>    Display FACC/FARG"
+  3168  1890 0d                 	!byte $0d
+  3169  1891 46433c737a3e3c72...	!tx "FC<sz><reg> <constID> Load Constant"
+  3170  18b4 0d                 	!byte $0d
+  3171  18b5 46493c737a3e3c72...	!tx "FI<sz><reg> Load Integer from FPINT"
+  3172  18d8 0d                 	!byte $0d
+  3173  18d9 46563c737a3e3c72...	!tx "FV<sz><reg> Save int(reg) to FPINT"
+  3174  18fb 0d                 	!byte $0d
+  3175  18fc 463c6f703e3c737a...	!tx "F<op><sz><reg> Bin Op, result in <reg>"
+  3176  1922 0d                 	!byte $0d
+  3177  1923 42696e617279204f...	!tx "Binary Ops: *, /, +, -"
+  3178  1939 0d                 	!tx $0d
+  3179  193a 464e3c737a3e3c72...	!tx "FN<sz><reg> Natural Log of <reg>"
+  3180  195a 0d                 	!tx $0d
+  3181  195b 46453c737a3e3c72...	!tx "FE<sz><reg> Exponential of <reg>"
+  3182  197b 0d                 	!tx $0d
+  3183  197c 00                 	!byte $00
+  3184                          	
+  3185                          monend					;BASIC goes at the next $100 boundary (65816.c loads it there)
+  3186                          basicbase = (monend + $ff) & $ff00
+  3187                          

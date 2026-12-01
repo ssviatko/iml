@@ -57,6 +57,8 @@ MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
 MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
 MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
 MLI_LSBUF	equ	$17a400		; the I/O buffer of LOAD and SAVE
+BASTOP		equ	MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
+					; file, filer and LOAD/SAVE buffers are above it
 
 FP_INIT		equ	IO+$40		; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
 FP_MUL		equ	IO+$42
@@ -523,10 +525,12 @@ checkblock:
 	bne .no
 	cmp.l #DEF_LOMEM,d0
 	bcs .no
-	cmp.l #RAMTOP-D_SIZE,d0
+	cmp.l #BASTOP-D_SIZE,d0
 	bcc .no
 	cmp.l #MAGIC,D_MAGIC(a6)
 	bne .no
+	cmp.l #BASTOP,D_HIMEM(a6)	; (a block must stay below the file buffers)
+	bcc .no
 	cmp.l D_LOMEM(a6),d0
 	rts
 .no:
@@ -580,16 +584,21 @@ setup:
 	clr.b D_TRACE(a6)
 	move.w #$fff,D_GRCOLOR(a6)	; white in every mode
 	clr.b D_NODITHER(a6)		; gradients dithered
-	lea D_FREF(a6),a0		; no files open (D_FREF ... D_FOUT)
-	moveq #7,d1
-.f:
-	clr.l (a0)+
-	dbra d1,.f
+	bsr nofiles
 	lea D_VZERO(a6),a0
 	clr.l (a0)+
 	clr.l (a0)+
 	clr.l (a0)+
 	clr.l (a0)+
+	rts
+
+; no files open in the block at A6 (D_FREF ... D_FOUT)
+nofiles:
+	lea D_FREF(a6),a0
+	moveq #7,d1
+.f:
+	clr.l (a0)+
+	dbra d1,.f
 	rts
 
 banner:
@@ -3848,6 +3857,10 @@ st_lomem:
 	; current one is below the new buffer)
 	move.l (sp),a0
 	move.l D_HIMEM(a0),d0
+	cmp.l #BASTOP,d0
+	bcs .hb
+	move.l #DEF_HIMEM,d0
+.hb:
 	move.l a6,d1
 	add.l #D_SIZE+1024,d1
 	cmp.l d1,d0
@@ -3863,6 +3876,7 @@ st_lomem:
 .use:
 	addq.l #4,sp
 	move.l a6,BPTR
+	bsr nofiles			; (closed with the old block: none of its files are open)
 	clr.b D_LBLOK(a6)
 	bsr checkprog
 	beq .ok
@@ -3881,7 +3895,7 @@ st_lomem:
 st_himem:
 	bsr evaladdr
 	move.l d1,d0
-	cmp.l #RAMTOP,d0
+	cmp.l #BASTOP,d0		; (below the file buffers)
 	bcc .fc
 	move.l D_PRGEND(a6),d2
 	add.l #1024,d2
@@ -6954,7 +6968,7 @@ memrange:
 	cmp.l #DEF_LOMEM,d0
 	bcs .fc
 	add.l d4,d0
-	cmp.l #RAMTOP,d0
+	cmp.l #BASTOP,d0		; (below the file buffers)
 	bhi .fc
 	move.l D_HIMEM(a6),d1
 	addq.l #1,d1			; the block is [LOMEM, HIMEM+1)
@@ -7209,7 +7223,7 @@ st_pack:
 	cmp.l #DEF_LOMEM,d0
 	bcs .fc
 	add.l d4,d0
-	cmp.l #RAMTOP,d0
+	cmp.l #BASTOP,d0		; (below the file buffers)
 	bhi .fc
 	move.l D_HIMEM(a6),d1
 	addq.l #1,d1			; the block is [LOMEM, HIMEM+1)
@@ -7303,7 +7317,7 @@ unpackfrom:
 	bsr getlong
 	move.l d0,d4			; their checksum
 	; a sensible length that fits (with room to spare) in this block
-	cmp.l #LH+1+2,d3
+	cmp.l #2,d3			; (2: an empty program, just the zero word)
 	bcs .np
 	btst #0,d3
 	bne .np
@@ -11021,24 +11035,88 @@ st_filer:
 ; ---------------------------------------------------------------- SAVE, LOAD
 
 ; SAVE path$: the program, packed as PACK makes it, as a BAS file ($FC). A file that's
-; already there with that name is replaced
+; already there with that name is replaced, safely: the program goes into a new file
+; SAVETEMP in the same directory first, and only when that's written and closed is the
+; old file deleted and SAVETEMP renamed to the name. If anything goes wrong before that,
+; SAVETEMP is deleted and the old file is left as it was. A directory (or volume) of that
+; name is File already exists
 st_save:
-	lea -92(sp),sp			; 0: the parameter tables, 24: the path
-	lea 24(sp),a1
+	lea -160(sp),sp			; 0: the parameter tables, 24: the path the MLI calls
+					; use (SAVETEMP's), 92: the path
+	lea 92(sp),a1
 	bsr getpath
+	moveq #0,d0
+	move.b 92(sp),d0
+	cmp.b #1,d0
+	bls .ns
+	cmp.b #'/',92(sp,d0.w)
+	bne .ns
+	subq.b #1,92(sp)		; (a final / is allowed)
+.ns:
 	bsr pklen			; A2 = the lines, D3 their length, D4 the pack's
 	bsr lsroom
 	move.l D_STRTOP(a6),a1		; the pack goes in the free memory
 	bsr packto
-	move.b #1,(sp)			; DESTROY the old one (not there is fine)
+	move.b #$0a,(sp)		; GET_FILE_INFO: not a directory
+	lea 92(sp),a1
+	move.l a1,d0
+	lea 1(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b #$c4,d0
+	bsr mli
+	beq .gi
+	cmp.b #$46,d0			; (not there is fine)
+	bne ferr
+	bra .tp
+.gi:
+	move.b 8(sp),d0
+	cmp.b #$0d,d0
+	beq .fe
+	cmp.b #$0f,d0
+	beq .fe
+.tp:
+	; SAVETEMP's path: the path's directory (up to its last /), then the name
+	moveq #0,d1
+	move.b 92(sp),d1
+.ld:
+	tst.w d1
+	beq .ld2
+	cmp.b #'/',92(sp,d1.w)
+	beq .ld2
+	subq.w #1,d1
+	bra .ld
+.ld2:
+	lea 93(sp),a0
+	lea 25(sp),a1
+	move.w d1,d0
+	bra .c1
+.c0:
+	move.b (a0)+,(a1)+
+.c1:
+	dbra d0,.c0
+	lea savetemp(pc),a0
+	moveq #0,d0
+	move.b (a0)+,d0
+	add.w d0,d1
+	cmp.w #64,d1
+	bls .c3
+	moveq #$40,d0			; too long: Bad file name
+	bra ferr
+.c2:
+	move.b (a0)+,(a1)+
+.c3:
+	dbra d0,.c2
+	move.b d1,24(sp)
+	move.b #1,(sp)			; DESTROY one left behind (not there is fine)
 	bsr lspath
 	move.l sp,a0
 	move.b #$c1,d0
 	bsr mli
-	beq .c
+	beq .cr
 	cmp.b #$46,d0
 	bne ferr
-.c:
+.cr:
 	lea 24(sp),a1
 	move.l #$fc,d1			; BAS
 	moveq #1,d2
@@ -11046,12 +11124,53 @@ st_save:
 	bsr create
 	bne ferr
 	bsr lsopen
+	bne .fail
 	move.l D_STRTOP(a6),a2
-	move.b #$cb,d0			; WRITE
+	move.w #$1cb,d0			; WRITE (and CLOSE), errors back here
 	bsr lsxfer
+	bne .fail
+	move.b #1,(sp)			; DESTROY the old file (not there is fine)
+	lea 92(sp),a1
+	move.l a1,d0
+	lea 1(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b #$c1,d0
+	bsr mli
+	beq .rn
+	cmp.b #$46,d0
+	bne .fail
+.rn:
+	move.b #2,(sp)			; RENAME SAVETEMP to the name (if that fails, the
+	lea 24(sp),a1			; program is in SAVETEMP)
+	move.l a1,d0
+	lea 1(sp),a1
+	bsr put24
+	lea 92(sp),a1
+	move.l a1,d0
+	lea 4(sp),a1
+	bsr put24
+	move.l sp,a0
+	move.b #$c2,d0
+	bsr mli
 	bne ferr
-	lea 92(sp),sp
+	lea 160(sp),sp
 	rts
+.fail:
+	move.l d0,d7			; DESTROY SAVETEMP, then the error
+	move.b #1,(sp)
+	bsr lspath
+	move.l sp,a0
+	move.b #$c1,d0
+	bsr mli
+	move.l d7,d0
+	bra ferr
+.fe:
+	moveq #$47,d0			; a directory: File already exists
+	bra ferr
+savetemp:
+	dc.b 8,"SAVETEMP"
+	even
 
 ; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
 ; cleared and the files closed; a running program stops). A file of another type is a Bad
@@ -11069,6 +11188,7 @@ st_load:
 	cmp.b #$fc,5(sp)
 	bne .bm
 	bsr lsopen
+	bne ferr
 	move.b #2,(sp)			; GET_EOF: its length -> D4
 	move.b d5,1(sp)
 	move.l sp,a0
@@ -11129,7 +11249,7 @@ lspath:
 	rts
 
 ; (in st_save/st_load's frame) OPEN the path with the LOAD/SAVE I/O buffer -> D5.B = the
-; ref_num. ProDOS errors are BASIC errors. Keeps all but D0
+; ref_num, D0.B = the error (Z set if none). Keeps all but D0
 lsopen:
 	movem.l a0-a1,-(sp)
 	lea 12(sp),a0			; the table
@@ -11143,17 +11263,20 @@ lsopen:
 	bsr put24
 	move.b #$c8,d0
 	bsr mli
-	bne ferr
+	bne .x
 	move.b 7(a0),d5
-	movem.l (sp)+,a0-a1
+	moveq #0,d0
+.x:
+	movem.l (sp)+,a0-a1		; (the flags stay)
 	rts
 
 ; (in st_save/st_load's frame) READ (D0.B = $CA) or WRITE ($CB) D4.L bytes at A2 with ref_num
 ; D5, 32K at a time, then CLOSE -> D0.B = the CLOSE's error, Z set if none. Another ProDOS
-; error (or a READ that comes up short) closes the file and is a BASIC error
+; error (or a READ that comes up short) closes the file and is a BASIC error, or with bit 8
+; of D0 set, comes back in D0 (Z clear; D7 is lost)
 lsxfer:
 	movem.l d2-d4/d6/a0-a3,-(sp)
-	move.b d0,d6
+	move.w d0,d6
 	lea 36(sp),a0			; the table
 	move.l a2,a3
 .l:
@@ -11191,7 +11314,11 @@ lsxfer:
 	move.l d0,d7
 	bsr lsclose0
 	move.l d7,d0
-	bra ferr
+	btst #8,d6
+	beq ferr
+	movem.l (sp)+,d2-d4/d6/a0-a3
+	tst.b d0
+	rts
 .c:
 	bsr lsclose0
 	movem.l (sp)+,d2-d4/d6/a0-a3

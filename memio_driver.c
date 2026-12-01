@@ -186,7 +186,8 @@ void io_throttle(long a_cycles)
 
 // IO_BLOCK_READ/IO_BLOCK_WRITE: move a 512 byte block between a volume file and memory.
 // The buffer must be RAM (below the video buffer's end and outside the ROM); a buffer that
-// isn't, or a block past the end of the file, is BLOCK_ERR_RANGE
+// isn't, or a block past the end of the file, is BLOCK_ERR_RANGE; a write to a file that
+// can't be opened for writing (permissions, a read-only file system) is BLOCK_ERR_WRPROT
 static void block_io(int a_write)
 {
 	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
@@ -201,7 +202,12 @@ static void block_io(int a_write)
 	}
 	FILE *l_f = fopen(l_name, a_write ? "r+b" : "rb");
 	if (l_f == NULL) {
-		l_io[IO_BLOCK_ERROR] = (errno == ENOENT) ? BLOCK_ERR_NOFILE : BLOCK_ERR_ACCESS;
+		if (errno == ENOENT)
+			l_io[IO_BLOCK_ERROR] = BLOCK_ERR_NOFILE;
+		else if (a_write && ((errno == EACCES) || (errno == EROFS) || (errno == EPERM)))
+			l_io[IO_BLOCK_ERROR] = BLOCK_ERR_WRPROT;	// a read-only volume file
+		else
+			l_io[IO_BLOCK_ERROR] = BLOCK_ERR_ACCESS;
 		return;
 	}
 	uint8_t l_err = 0;

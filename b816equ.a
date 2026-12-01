@@ -38,6 +38,8 @@ MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
 MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
 MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
 MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
+BASTOP = MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
+					; file, filer and LOAD/SAVE buffers are above it
 
 FP_INIT = IO+$40	; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
 FP_MUL = IO+$42

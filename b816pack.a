@@ -10,7 +10,7 @@
 ; memory, and not in BASIC's own block? Illegal function call if not. keeps everything
 memrange:
 	jsr pk_inblk
-	+CMPI32 RAMTOP+1,t0		; ends above RAMTOP?
+	+CMPI32 BASTOP+1,t0		; ends above BASTOP (the file buffers)?
 	bcs pk_fc
 	rts
 
@@ -547,7 +547,7 @@ unpackfrom:
 	jsr getlong
 	+MOV32 d0,d4			; their checksum
 	; a sensible length that fits (with room to spare) in this block
-	+CMPI32 LH+1+2,d3
+	+CMPI32 2,d3			; (2: an empty program, just the zero word)
 	bcc @np
 	lda d3
 	lsr

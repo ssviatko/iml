@@ -1,0 +1,152 @@
+; HELLO for the 65816: make a text file, write a line, read it back and print it.
+; Load at $021000 (bload --address 21000h hello816.bin) and run with G 021000.
+	!cpu 65816
+	!to "hello816.bin", plain
+
+ORG	= $021000		; where it's loaded
+BANK	= ORG & $ff0000		; its bank: BANK+label is a label's long address
+MLI	= $001010		; the MLI vector: JSL MLI, then the call number and the table
+CHAROUT	= $1bfc12		; console: the character,
+CHARREG	= $1bfc13		; then a write here prints it
+IOBUF	= $030000		; 1024 bytes for OPEN (any RAM not used by anyone else)
+
+	* = ORG & $ffff		; (labels are 16 bits)
+	!as			; (the monitor's G: native, 8 bit A, 16 bit X/Y)
+	!rl
+start:
+	phb			; DB = this bank, so lda/sta label reaches the tables
+	phk
+	plb
+	jsl MLI			; CREATE "HELLO" (partial: from the prefix)
+	!byte $c0
+	!24 BANK+create_p
+	bcc +
+	cmp #$47		; it's there already: fine
+	bne error
++	jsl MLI			; OPEN it
+	!byte $c8
+	!24 BANK+open_p
+	bcs error
+	lda open_ref
+	sta eof_ref
+	sta write_ref
+	jsl MLI			; SET_EOF 0: empty it (it may be there from before)
+	!byte $d0
+	!24 BANK+eof_p
+	bcs error
+	jsl MLI			; WRITE the line
+	!byte $cb
+	!24 BANK+write_p
+	bcs error
+	jsr close
+	bcs error
+	jsl MLI			; OPEN it again
+	!byte $c8
+	!24 BANK+open_p
+	bcs error
+	lda open_ref
+	sta nl_ref
+	sta read_ref
+	jsl MLI			; NEWLINE: a READ stops after a return
+	!byte $c9
+	!24 BANK+newline_p
+	bcs error
+	jsl MLI			; READ (up to 255 bytes: one line)
+	!byte $ca
+	!24 BANK+read_p
+	bcs error
+	ldx #0			; print what came back (read_got bytes)
+-	cpx read_got
+	beq +
+	lda buffer,x
+	jsr putc
+	inx
+	bra -
++	jsr close
+	bcs error
+	plb
+	rtl
+error:			; A = the ProDOS error: print "ERROR $xx"
+	pha
+	ldx #0
+-	lda errtext,x
+	beq +
+	jsr putc
+	inx
+	bra -
++	pla
+	jsr puthex
+	lda #13
+	jsr putc
+	jsl MLI			; CLOSE everything that's open
+	!byte $cc
+	!24 BANK+closeall_p
+	plb
+	rtl
+
+close:			; CLOSE open_ref (carry set and A = the error if it fails)
+	lda open_ref
+	sta close_ref
+	jsl MLI
+	!byte $cc
+	!24 BANK+close_p
+	rts
+
+putc:			; print A (8 bits)
+	sta CHAROUT
+	sta CHARREG
+	rts
+puthex:			; print A as two hex digits
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr +
+	pla
+	and #$0f
++	cmp #10
+	bcc +
+	adc #6			; (carry set: +7)
++	adc #'0'
+	jmp putc
+
+; the parameter tables (docs/mli-asm.md)
+create_p:	!byte 7			; CREATE
+		!24 BANK+path		;   pathname
+		!byte $c3		;   access: destroy, rename, write, read
+		!byte $04		;   file type: TXT
+		!16 0			;   aux type
+		!byte $01		;   storage type: a file
+		!16 0, 0		;   creation date and time: 0 = now
+open_p:		!byte 3			; OPEN
+		!24 BANK+path		;   pathname
+		!24 IOBUF		;   I/O buffer (1024 bytes)
+open_ref:	!byte 0			;   (back) the reference number
+eof_p:		!byte 2			; SET_EOF
+eof_ref:	!byte 0
+		!24 0			;   new EOF
+write_p:	!byte 4			; WRITE
+write_ref:	!byte 0
+		!24 BANK+line		;   data
+		!16 lineend-line	;   request count
+		!16 0			;   (back) transfer count
+newline_p:	!byte 3			; NEWLINE
+nl_ref:		!byte 0
+		!byte $7f		;   mask (bit 7 ignored)
+		!byte 13		;   newline character
+read_p:		!byte 4			; READ
+read_ref:	!byte 0
+		!24 BANK+buffer		;   data
+		!16 255			;   request count
+read_got:	!16 0			;   (back) transfer count
+close_p:	!byte 1			; CLOSE
+close_ref:	!byte 0
+closeall_p:	!byte 1, 0		; CLOSE 0: every file
+
+path:		!byte 5
+		!tx "HELLO"
+line:		!tx "Hello from the 65816 MLI!",13
+lineend:
+errtext:	!tx "ERROR $",0
+buffer:		!fill 256, 0

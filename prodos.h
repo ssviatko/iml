@@ -41,6 +41,7 @@
 #define E_DIRCOUNT	0x51
 #define E_NOTPRODOS	0x52
 #define E_BADPARAM	0x53
+#define E_BADBLK	0x5a		// bit map disk address impossible (a damaged volume)
 
 // storage types
 #define ST_DELETED	0x0

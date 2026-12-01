@@ -15,6 +15,7 @@
 FIDP		= $1200
 FI_LINE		= $1c00			; the command line (up to 70 characters, 0 ended)
 FI_PARM		= $1c50			; the MLI parameter table (32 bytes)
+FI_MLIPFX	= $1a00			; the MLI's own prefix (mli816c.a PREFIX, 66)
 FI_SAVEPFX	= $1c70			; the prefix, kept while CATALOG changes it (66)
 FI_FULL		= $1cb4			; the full path of the directory being catalogued (66)
 FI_ARG		= $1d00			; the command's argument, counted (66)
@@ -88,7 +89,7 @@ ficmd		= $32
 	!zone fifiler
 fifiler				; JSL here (native mode): the filer's command line, until Q
 	php
-	rep #$30
+	rep #$38		; (16 bits, binary: the caller's D flag comes back with its P)
 	phx
 	phy
 	phd
@@ -339,7 +340,7 @@ fierror				; "Error $xx: the message"
 ficatalog			; the CATALOG vector: A (16 bits) = the pathname's low 16 bits, X its
 	php			; bank (0 and 0: the prefix). Returns like the MLI (A = the error,
 	php			; carry and Z), X, Y, D, DB and the widths kept
-	rep #$30
+	rep #$38		; (16 bits, binary: the caller's D flag comes back with its P)
 	phx
 	phy
 	phd
@@ -415,8 +416,12 @@ fidocat
 	rts
 +	lda #FI_FULL
 	jsr figetpfx
-	lda #FI_SAVEPFX
-	jsr fisetpfx
+	ldx #64			; the prefix back as it was: copied straight into the
+-	lda FI_SAVEPFX,x	; MLI's (SET_PREFIX might refuse it)
+	sta FI_MLIPFX,x
+	dex
+	dex
+	bpl -
 .go	lda FI_FULL		; the path, without its final /
 	and #$00ff
 	dec
@@ -467,8 +472,14 @@ fidocat
 	sta FI_PARM+1
 	+A16
 	+MLI $ca
-	bcs .end
-	lda FI_PARM+7
+	bcc +
+	cmp #$4c		; the end; any other error is returned
+	beq .end
+	pha
+	jsr .close
+	pla
+	rts
++	lda FI_PARM+7
 	cmp #512
 	bne .end
 	lda #1
@@ -494,13 +505,7 @@ fidocat
 	bne .e
 	stz fifirst
 	bra .rd
-.end	+A8			; CLOSE
-	lda #1
-	sta FI_PARM
-	lda firef
-	sta FI_PARM+1
-	+A16
-	+MLI $cc
+.end	jsr .close
 	+A8			; the volume: "/" and the first name of the path
 	ldx #1
 -	lda FI_FULL,x
@@ -555,6 +560,14 @@ fidocat
 	stz finum+2
 	lda #5
 	jmp fiputdec
+.close	+A8			; CLOSE
+	lda #1
+	sta FI_PARM
+	lda firef
+	sta FI_PARM+1
+	+A16
+	+MLI $cc
+	rts
 
 	!zone ficatent
 ficatent			; one entry (at fient): "%c%-15s %-4s%6u  %-15s  %-15s %8u" and
@@ -985,6 +998,8 @@ fierrtab	!byte $27
 		!tx "file is open", 0
 		!byte $52
 		!tx "not a ProDOS volume", 0
+		!byte $5a
+		!tx "damaged volume", 0
 		!byte 0
 		!tx "error", 0
 fiend

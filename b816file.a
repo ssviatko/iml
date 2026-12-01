@@ -1306,21 +1306,123 @@ st_filer:
 ; ---------------------------------------------------------------- SAVE, LOAD
 
 ; SAVE path$: the program, packed as PACK makes it, as a BAS file ($FC). A file that's
-; already there with that name is replaced
+; already there with that name is replaced, safely: the program goes into a new file
+; SAVETEMP in the same directory first, and only when that's written and closed is the
+; old file deleted and SAVETEMP renamed to the name. If anything goes wrong before that,
+; SAVETEMP is deleted and the old file is left as it was. A directory (or volume) of that
+; name is File already exists
 st_save:
-	tsc				; 66 bytes: the path
+	tsc				; 132 bytes: SAVETEMP's path, then the path
 	sec
-	sbc #66
+	sbc #132
 	tcs
 	jsr fi_sa1
+	jsr sv_a1p
 	jsr getpath
-	jsr pklen			; D3 = the lines' length, D4 the pack's
+	jsr fi_sa1			; a final / is allowed
+	jsr sv_a1p
+	lda [a1]
+	and #$00ff
+	cmp #2
+	bcc +
+	tay
+	lda [a1],y
+	and #$00ff
+	cmp #'/'
+	bne +
+	+A8
+	lda [a1]
+	dec
+	sta [a1]
+	+A16
++	jsr pklen			; D3 = the lines' length, D4 the pack's
 	jsr lsroom
 	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
 	jsr packto
-	lda #1				; DESTROY the old one (not there is fine)
+	lda #$0a			; GET_FILE_INFO: not a directory
 	sta+3 FT
 	jsr fi_sa1
+	jsr sv_a1p
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq @gi
+	cmp #$46			; (not there is fine)
+	beq @tp
+	jmp ferr
+@gi:
+	lda+3 FT+8
+	and #$00ff
+	cmp #$0d
+	beq @fe
+	cmp #$0f
+	bne @tp
+@fe:
+	lda #$47			; a directory: File already exists
+	sta d0
+	stz d0+2
+	jmp ferr
+@tp:
+	jsr fi_sa1			; SAVETEMP's path: the path's directory (up to its
+	lda a1				; last /), then the name
+	clc
+	adc #66
+	sta a0
+	stz a0+2
+	lda [a0]
+	and #$00ff
+	tay
+@ld:
+	cpy #0
+	beq @ld2
+	lda [a0],y
+	and #$00ff
+	cmp #'/'
+	beq @ld2
+	dey
+	bra @ld
+@ld2:
+	sty d1
+	tya
+	clc
+	adc #8
+	cmp #65
+	bcc +
+	lda #$40			; too long: Bad file name
+	sta d0
+	stz d0+2
+	jmp ferr
++	sta d2
+	ldy #0
+@c0:
+	cpy d1
+	beq @c1
+	iny
+	+A8
+	lda [a0],y
+	sta [a1],y
+	+A16
+	bra @c0
+@c1:
+	ldx #0
+@c2:
+	cpx #8
+	beq @c3
+	iny
+	+A8
+	lda savetemp,x
+	sta [a1],y
+	+A16
+	inx
+	bra @c2
+@c3:
+	+A8
+	lda d2
+	sta [a1]
+	+A16
+	lda #1				; DESTROY one left behind (not there is fine)
+	sta+3 FT
 	ldx #1
 	jsr put24
 	lda #$c1
@@ -1337,12 +1439,60 @@ st_save:
 	jmp ferr
 +	jsr fi_sa1
 	jsr lsopen
+	bne @fail
 	+LDD32 D_STRTOP,a2
-	lda #$cb			; WRITE
+	lda #$1cb			; WRITE (and CLOSE), errors back here
 	jsr lsxfer
+	bne @fail
+	lda #1				; DESTROY the old file (not there is fine)
+	sta+3 FT
+	jsr fi_sa1
+	jsr sv_a1p
+	ldx #1
+	jsr put24
+	lda #$c1
+	jsr mli
+	beq +
+	cmp #$46
+	bne @fail
++	lda #2				; RENAME SAVETEMP to the name (if that fails, the
+	sta+3 FT			; program is in SAVETEMP)
+	jsr fi_sa1
+	ldx #1
+	jsr put24
+	jsr sv_a1p
+	ldx #4
+	jsr put24
+	lda #$c2
+	jsr mli
 	beq +
 	jmp ferr
-+	jmp fi_drop
++	tsc
+	clc
+	adc #132
+	tcs
+	rts
+@fail:
+	jsr fi_sa1			; DESTROY SAVETEMP, then the error
+	+PUSH32 d0
+	lda #1
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda #$c1
+	jsr mli
+	+POP32 d0
+	jmp ferr
+
+; A1 += 66: from SAVETEMP's path to the path (st_save's stack frame)
+sv_a1p:
+	lda a1
+	clc
+	adc #66
+	sta a1
+	rts
+savetemp:
+	!tx "SAVETEMP"
 
 ; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
 ; cleared and the files closed; a running program stops). A file of another type is a Bad
@@ -1369,7 +1519,9 @@ st_load:
 	+ERROR E_BM
 +	jsr fi_sa1
 	jsr lsopen
-	lda #2				; GET_EOF: its length -> D4
+	beq +
+	jmp ferr
++	lda #2				; GET_EOF: its length -> D4
 	sta+3 FT
 	lda d5
 	+A8
@@ -1423,8 +1575,8 @@ lsroom:
 	+ERROR E_OM
 +	rts
 
-; OPEN the counted path at A1 with the LOAD/SAVE I/O buffer -> D5 = the ref_num. ProDOS
-; errors are BASIC errors
+; OPEN the counted path at A1 with the LOAD/SAVE I/O buffer -> D5 = the ref_num, D0 = the
+; error (Z set if none)
 lsopen:
 	lda #3
 	sta+3 FT
@@ -1435,25 +1587,27 @@ lsopen:
 	jsr put24
 	lda #$c8
 	jsr mli
-	beq +
-	jmp ferr
-+	lda+3 FT+7
+	bne +
+	lda+3 FT+7
 	and #$00ff
 	sta d5
 	stz d5+2
-	rts
+	lda #0
++	rts
 
 ; READ (A = $CA) or WRITE ($CB) D4.L bytes at A2 with ref_num D5, 32K at a time, then CLOSE
 ; -> D0 = the CLOSE's error, Z set if none. Another ProDOS error (or a READ that comes up
-; short) closes the file and is a BASIC error. Keeps D4/D5/A2
+; short) closes the file and is a BASIC error, or with bit 8 of A set, comes back in D0 (Z
+; clear). Keeps D4/D5/A2
 lsxfer:
 	sta d6
 	+PUSH32 d4
 	+MOV32 a2,a3
 @l:
 	+TST32 d4
-	beq @c
-	lda d4+2
+	bne +
+	brl @c
++	lda d4+2
 	bne @big
 	lda d4
 	cmp #$8000
@@ -1501,7 +1655,13 @@ lsxfer:
 	+PUSH32 d0
 	jsr lsclose
 	+POP32 d0
+	lda d6
+	and #$0100
+	bne +
 	jmp ferr
++	+POP32 d4
+	lda d0
+	rts
 @c:
 	+POP32 d4
 	; fall into lsclose

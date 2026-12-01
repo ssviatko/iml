@@ -126,7 +126,7 @@ checkblock:
 	bcs @no
 	+CMPI32 DEF_LOMEM, a6
 	bcc @no
-	+CMPI32 RAMTOP-D_SIZE, a6
+	+CMPI32 BASTOP-D_SIZE, a6
 	bcs @no
 	lda [a6]
 	cmp #MAGIC_LO
@@ -135,6 +135,17 @@ checkblock:
 	lda [a6],y
 	cmp #MAGIC_HI
 	bne @r
+	ldy #D_HIMEM+2			; (a block must stay below the file buffers)
+	lda [a6],y
+	cmp #BASTOP >> 16
+	bcc @hok
+	bne @no
+	dey
+	dey
+	lda [a6],y
+	cmp #BASTOP & $ffff
+	bcs @no
+@hok:
 	ldy #D_LOMEM
 	lda [a6],y
 	cmp a6
@@ -209,6 +220,17 @@ checkprog:
 @r:
 	rts
 
+; no files open in the block at A6 (D_FREF ... D_FOUT)
+nofiles:
+	ldy #D_FREF
+	lda #0
+-	sta [a6],y
+	iny
+	iny
+	cpy #D_FREF+32
+	bne -
+	rts
+
 ; set up an empty block at A6 with HIMEM D0
 setup:
 	jsr cr_setbptr
@@ -234,13 +256,7 @@ setup:
 	lda #$fff			; white in every mode
 	+STD D_GRCOLOR
 	+CLRDB D_NODITHER		; gradients dithered
-	ldy #D_FREF			; no files open (D_FREF ... D_FOUT)
-	lda #0
--	sta [a6],y
-	iny
-	iny
-	cpy #D_FREF+32
-	bne -
+	jsr nofiles
 	ldy #D_VZERO
 	lda #0
 -	sta [a6],y

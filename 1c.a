@@ -2465,6 +2465,7 @@ mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $0010
 
 nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
 	php				;A = 1 (as wide as A is), carry set
+	rep #$08			;(binary arithmetic: PLP gives the caller's D flag back)
 	sep #$20
 	lda 2,s
 	clc
@@ -2482,7 +2483,7 @@ nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
 
 nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
 	php				;A = 1, carry set
-	rep #$30
+	rep #$38
 	!al
 	!rl
 	phx

@@ -61,6 +61,7 @@ USERRAM		equ	$10000
 MLIVEC		equ	$1010		; JMP to the MLI (docs/mli.md)
 MLIVEC_FILER	equ	$1018		; JMP to the ROM filer
 MLIVEC_CAT	equ	$1020		; JMP to CATALOG
+MLIINIT		equ	$11fc		; the MLI's "set up" mark (mli68.s m_init)
 
 ; RAM variables
 VARS		equ	$400
@@ -208,7 +209,8 @@ romstart:
 	moveq #9,d0
 	bsr setmode			; 80 column text mode
 	move.l #USERRAM,v_cur
-	bsr mlivec
+	clr.l MLIINIT			; power on/reset: the MLI starts over (nothing open, no
+	bsr mlivec			; prefix: its "set up" mark, see mli68.s)
 	PUTS <"68000 Monitor, ? for help",13>
 
 main:
@@ -790,6 +792,7 @@ exc_common:
 .c:
 	bsr excname
 	bsr showregs
+	bsr mlivec			; (back in the monitor: the vectors again)
 	bra main
 
 ; print the name of the exception in r_vec
@@ -949,6 +952,7 @@ t_key:
 t_exit:
 	move.w #$2700,sr
 	lea STACK,sp
+	bsr mlivec			; (back in the monitor: the vectors again, as the 65816's)
 	bra main
 
 ; ---------------------------------------------------------------- disassembler

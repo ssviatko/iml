@@ -79,6 +79,7 @@ static const char *errname(int a_err)
 	case E_ACCESS: return "access error";
 	case E_OPEN: return "file is open";
 	case E_NOTPRODOS: return "not a ProDOS volume";
+	case E_BADBLK: return "damaged volume";
 	default: return "error";
 	}
 }
@@ -152,8 +153,8 @@ static void catalog(void)
 	int err = pd_open(path, iobuf, &ref);
 	if (err)
 		fail("catalog", err);
-	int first = 1;
-	while (pd_read(ref, blk, PD_BLOCK, &n) == E_NONE && n == PD_BLOCK) {
+	int first = 1, rerr;
+	while ((rerr = pd_read(ref, blk, PD_BLOCK, &n)) == E_NONE && n == PD_BLOCK) {
 		for (int e = first ? 2 : 1; e <= PD_ENTPB; ++e) {
 			uint8_t *p = blk + 4 + (e - 1) * PD_ENTLEN;
 			if ((p[0] >> 4) == 0)
@@ -175,6 +176,8 @@ static void catalog(void)
 		first = 0;
 	}
 	pd_close(ref);
+	if (rerr && (rerr != E_EOF))
+		fail("catalog", rerr);		// (only the end of the directory ends it, as the ROMs)
 	pd_info_t vi;
 	char vp[20];
 	volname(vp + 1);
@@ -237,9 +240,9 @@ static void checkfile(const uint8_t *a_ent, uint16_t a_total, const char *a_path
 		if (eof != (uint32_t)count * PD_BLOCK)
 			problem("%s: end of file %u, but %u blocks", a_path, eof, count);
 	} else if (st == ST_SEED) {
+		// (an end of file past what the storage type can hold is fine: SET_EOF only
+		// sets it, the blocks past the first are sparse until they're written)
 		count += use(key, a_total, a_path);
-		if (eof > PD_BLOCK)
-			problem("%s: a seedling with end of file %u", a_path, eof);
 	} else if ((st == ST_SAPLING) || (st == ST_TREE)) {
 		int nidx = 1;
 		if (st == ST_TREE) {
@@ -266,8 +269,6 @@ static void checkfile(const uint8_t *a_ent, uint16_t a_total, const char *a_path
 					count += use(b, a_total, a_path);
 			}
 		}
-		if (eof > ((st == ST_TREE) ? 0xffffffu : 256u * PD_BLOCK))
-			problem("%s: end of file %u is too big for its storage type", a_path, eof);
 	} else {
 		problem("%s: unknown storage type %X", a_path, st);
 		return;
@@ -385,6 +386,17 @@ static int check(void)
 	}
 	if (cross > 10)
 		problem("... and %d more blocks in use but marked free", cross - 10);
+	// bits past the end of the volume (the rest of the last bitmap block) must say in use
+	int beyond = 0;
+	for (uint32_t b = total; b < (uint32_t)((total + 4095) / 4096) * 4096; ++b) {
+		if ((b % 4096 == 0) || (b == total))
+			if (blockio(0, bm + b / 4096, blk, 0) != E_NONE)
+				fail("check", E_IO);
+		if (blk[(b % 4096) / 8] & (0x80 >> (b % 8)))
+			++beyond;
+	}
+	if (beyond)
+		problem("%d blocks past the end of the volume are marked free", beyond);
 	if (lost)
 		problem("%d blocks are marked in use but nothing uses them", lost);
 	free(g_seen);

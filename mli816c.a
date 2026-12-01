@@ -189,7 +189,9 @@ core_mli			; +0: the MLI. Entered by JML (from the header in bank $1C) with the
 	clc
 	xce			; native; C = the caller's E
 	php			; (P with C = E, and the caller's widths)
-	+AXY16
+	rep #$38		; 16 bit A/X/Y, binary arithmetic (the caller's D flag comes
+	!al			; back with its P)
+	!rl
 	phx
 	phy
 	phd
@@ -548,7 +550,8 @@ stamp
 
 ; ---------------------------------------------------------------- block I/O
 ; io_dev, io_blk, io_buf: blkread/blkwrite return A = the ProDOS error (Z set if none);
-; rdb/wrb throw it. The soft switch errors: $E9 (no volume file) is $28, $EA is $27
+; rdb/wrb throw it. The soft switch errors: $E9 (no volume file) is $28, $EA is $27 ($27 and
+; $2B, write protected, stay)
 
 	!as
 	!zone blkset
@@ -886,6 +889,37 @@ name2rname
 ; volume (r_isvol). E_FILENF ($46): the last name isn't there but its directory is: r_dirkey,
 ; rname, and r_block/r_entno the first free slot (r_block 0 if none). Else E_PATHNF ($44) or
 ; E_VOLNF ($45). Block errors are thrown
+	!zone dirok
+dirok				; throws E_BADBLK ($5A) unless block A can be in a directory's
+	cmp #2			; chain: not a boot block, not past the end, not the bitmap
+	bcc .bad		; (vb_bm, vb_total: volinfo). keeps A
+	cmp vb_total
+	bcs .bad
+	pha
+	jsr nbitmap
+	sta t5
+	lda 1,s
+	sec
+	sbc vb_bm
+	cmp t5
+	pla			; (the carry stays)
+	bcc .bad
+	rts
+.bad	lda #$5a
+	jmp throw
+
+	!zone dirread
+dirread				; read block A of a directory's chain, which comes after block X
+	stx t4			; (0: the key block), into BLK. Throws E_BADBLK ($5A) for a
+	jsr dirok		; damaged chain: a block that can't be a directory's, or one
+	jsr rd_blk		; whose previous pointer isn't X (so a loop is caught at once)
+	lda BLK
+	cmp t4
+	bne .bad
+	rts
+.bad	lda #$5a
+	jmp throw
+
 	!zone lookup
 lookup
 	stz r_dev
@@ -903,6 +937,8 @@ lookup
 	lda #$45
 	rts
 +	sta r_dev
+	sta io_dev
+	jsr volinfo		; (vb_bm, vb_total: for the directory chains)
 	lda #2
 	sta r_dirkey
 	jsr name2rname
@@ -916,6 +952,7 @@ lookup
 	lda #0
 	rts
 .loop	jsr name2rname
+	stz w4			; the previous block
 	lda r_dirkey		; search the directory r_dirkey for name
 	sta w0			; b
 	lda #2
@@ -924,7 +961,8 @@ lookup
 	stz r_block
 .blk	lda w0
 	beq .after
-	jsr rd_blk
+	ldx w4
+	jsr dirread
 .ent	lda w1
 	cmp #14
 	bcs .nextblk
@@ -953,6 +991,8 @@ lookup
 .cont	inc w1
 	bra .ent
 .nextblk
+	lda w0
+	sta w4
 	lda BLK+2
 	sta w0
 	lda #1
@@ -1092,7 +1132,13 @@ alloc				; allocate a block of io_dev (zeroed on the disk): A = it.
 	adc t1
 	sta t2
 	cmp vb_total
-	bcs .full
+	bcs .bad		; a free bit past the end: a damaged bitmap
+	cmp #6			; (or for a boot, volume directory or bitmap block)
+	bcc .bad
+	sec
+	sbc vb_bm
+	cmp t3
+	bcc .bad
 	+A8
 	lda CBL+bitmask,x
 	eor #$ff
@@ -1110,14 +1156,28 @@ alloc				; allocate a block of io_dev (zeroed on the disk): A = it.
 	rts
 .full	lda #$48
 	jmp throw
+.bad	lda #$5a
+	jmp throw
 
 	!zone release
-release				; free block A of io_dev (0 is ignored: a sparse pointer)
-	cmp #0
-	bne +
+release				; free block A of io_dev (0 is ignored: a sparse pointer).
+	cmp #0			; E_BADBLK ($5A, a damaged volume) for a block past the end, a
+	bne +			; boot or volume directory block (0-5) or a bitmap block
 	rts
 +	sta t2
 	jsr volinfo
+	lda t2
+	cmp vb_total
+	bcs .bad
+	cmp #6
+	bcc .bad
+	jsr nbitmap
+	sta t3
+	lda t2
+	sec
+	sbc vb_bm
+	cmp t3
+	bcc .bad
 	lda t2
 	xba
 	and #$00ff
@@ -1145,6 +1205,8 @@ release				; free block A of io_dev (0 is ignored: a sparse pointer)
 	+A16
 	lda t3
 	jmp wr_blk2
+.bad	lda #$5a
+	jmp throw
 
 	!zone freecount
 freecount			; A = the number of free blocks on io_dev
@@ -1225,10 +1287,15 @@ freeslot
 	lda #$49
 	jmp throw
 +	sta w0			; its last block
+	jsr volinfo
+	stz w4			; (the previous one)
 -	lda w0
-	jsr rd_blk
+	ldx w4
+	jsr dirread
 	lda BLK+2
 	beq +
+	ldx w0
+	stx w4
 	sta w0
 	bra -
 +	jsr alloc
@@ -1251,6 +1318,12 @@ freeslot
 	lda BLK+4+$25
 	and #$00ff
 	sta w3			; pent
+	lda w2			; (where the header says its entry is: damaged if that
+	jsr dirok		; can't be)
+	lda w3
+	beq .bad
+	cmp #14
+	bcs .bad
 	lda w2
 	jsr rd_blk
 	lda #BLK
@@ -1272,6 +1345,8 @@ freeslot
 	lda #1
 	sta r_entno
 	rts
+.bad	lda #$5a
+	jmp throw
 
 ; ---------------------------------------------------------------- CREATE, DESTROY, RENAME
 
@@ -1414,19 +1489,23 @@ c_create			; $C0: +1 pathname, +4 access, +5 file_type, +6 aux_type,
 ; a tree's master index in a block of its own; here it's read again for each index block)
 	!zone freefile
 freefile
+	jsr volinfo		; (vb_total: block numbers past it are a damaged volume)
 	lda ENT+$11
 	sta w0			; key
 	lda ENT
 	and #$00f0
 	cmp #$00d0
 	bne .notdir
+	stz w2			; (the previous block)
 .dir	lda w0
 	bne +
 	rts
-+	jsr rd_blk
++	ldx w2
+	jsr dirread
 	lda BLK+2
 	sta w1
 	lda w0
+	sta w2
 	jsr release
 	lda w1
 	sta w0
@@ -1436,6 +1515,9 @@ freefile
 	lda w0
 	jmp release
 +	sta w2			; storage type << 4
+	lda w0
+	cmp vb_total
+	bcs .bad
 	stz w3			; i
 .i	lda w0
 	sta w4			; ib (a sapling: the key)
@@ -1454,6 +1536,8 @@ freefile
 	ora w4
 	sta w4
 	beq .nexti
+	cmp vb_total
+	bcs .bad
 .have	lda w4
 	jsr rd_blk
 	stz w5			; j
@@ -1482,6 +1566,8 @@ freefile
 	lda w0
 	jmp release
 .ret	rts
+.bad	lda #$5a
+	jmp throw
 
 	!zone c_destroy
 c_destroy			; $C1: +1 pathname
@@ -1610,8 +1696,48 @@ c_rename			; $C2: +1 pathname, +4 new_pathname
 	beq +
 	rts
 +	lda r_isvol
-	beq .file
-	lda #2			; the volume's name
+	bne +
+	jmp .file
++	stz v2			; the volume's name. If the prefix is on this volume, it gets
+	lda OLD			; the new name ($40 if that would make it too long): v2 = its
+	and #$00ff		; new length (0: not on it)
+	dec
+	sta v3			; on: the old name's length
+	inc
+	inc
+	sta v4
+	lda PREFIX
+	and #$00ff
+	cmp v4
+	bcc .np			; shorter than "/NAME/"
+	+AXY8
+	ldx #1
+-	lda PREFIX,x		; "/NAME"
+	cmp OLD,x
+	bne .np8
+	inx
+	cpx v4
+	bne -
+	lda PREFIX,x
+	cmp #'/'
+	bne .np8
+	+AXY16
+	lda PREFIX
+	and #$00ff
+	sec
+	sbc v3
+	sta v2
+	lda newname
+	and #$00ff
+	clc
+	adc v2
+	sta v2
+	cmp #65
+	bcc .np
+	lda #$40
+	rts
+.np8	+AXY16
+.np	lda #2
 	jsr rd_blk
 	lda #BLK
 	ldx #1
@@ -1626,7 +1752,42 @@ c_rename			; $C2: +1 pathname, +4 new_pathname
 	jsr putname
 	lda #2
 	jsr wr_blk
-	lda #0
+	lda v2
+	beq .vx
+	+AXY8			; the prefix: "/" new name, then what followed the old name
+	lda PREFIX		; (by way of BLK)
+	sec
+	sbc v3
+	dec
+	sta v4			; its length
+	ldx v3
+	ldy #0
+-	cpy v4
+	beq +
+	lda PREFIX+2,x
+	sta BLK,y
+	inx
+	iny
+	bra -
++	ldx #0
+-	cpx newname
+	beq +
+	lda DPB+newname+1,x
+	sta PREFIX+2,x
+	inx
+	bra -
++	ldy #0
+-	cpy v4
+	beq +
+	lda BLK,y
+	sta PREFIX+2,x
+	inx
+	iny
+	bra -
++	lda v2
+	sta PREFIX
+	+AXY16
+.vx	lda #0
 	rts
 .file	lda ENT+$1e
 	and #$0040
@@ -1919,7 +2080,13 @@ c_setprefix			; $C6: +1 pathname (length 0: no prefix)
 	+A16
 	rts			; (A = 0)
 +	jsr fullpath
-	jsr lookup
+	lda PATH		; with its final '/', at most 64
+	and #$00ff
+	cmp #64
+	bcc +
+	lda #$40
+	rts
++	jsr lookup
 	beq +
 	rts
 +	lda r_isvol
@@ -2284,12 +2451,19 @@ fileblock			; A = a new zeroed block for f (counted in its blocks used)
 	!zone mapblock
 mapblock
 	stz mb
+	jsr volinfo		; (vb_total: block numbers past it are a damaged volume)
+	lda f_key
+	beq .bad
+	cmp vb_total
+	bcs .bad
 	lda f_stor
 	and #$00ff
 	cmp #$0d
 	bne .nd
 	lda f_key		; a directory: follow the chain
 	sta w1
+	jsr dirok
+	stz w3			; (the previous block)
 	lda fb
 	sta w2
 -	lda w2
@@ -2298,13 +2472,20 @@ mapblock
 	beq +
 	dec w2
 	lda w1
-	jsr rd_blk
+	ldx w3
+	jsr dirread
+	lda w1
+	sta w3
 	lda BLK+2
 	sta w1
+	beq -
+	jsr dirok
 	bra -
 +	lda w1
 	sta mb
 	rts
+.bad	lda #$5a
+	jmp throw
 .nd	lda fb
 	cmp #128*256
 	bcc +
@@ -2348,8 +2529,9 @@ mapblock
 	bne .tree
 	lda fb
 	cmp #256
-	bcc .idx
-	lda alloc_f
+	bcs +
+	jmp .idx
++	lda alloc_f
 	bne +
 	rts
 +	jsr fileblock		; becomes a tree: a master index with the old index block first
@@ -2388,10 +2570,15 @@ mapblock
 	xba
 	ora w4
 	sta w4
+	cmp vb_total
+	bcs .bad3
+	lda w4
 	bne .idx
 	lda alloc_f
 	bne +
 	rts
+.bad3	lda #$5a
+	jmp throw
 +	jsr fileblock
 	sta w4
 	lda f_key
@@ -2424,6 +2611,9 @@ mapblock
 	xba
 	ora mb
 	sta mb
+	cmp vb_total
+	bcs .bad2
+	lda mb
 	bne .ret
 	lda alloc_f
 	beq .ret
@@ -2449,6 +2639,8 @@ mapblock
 	lda #$02
 	jsr dirtyor
 .ret	rts
+.bad2	lda #$5a
+	jmp throw
 
 ; loaddata: file block fb into the data buffer (alloc_f: allocated, for writing)
 	!zone loaddata

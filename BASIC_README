@@ -91,6 +91,10 @@ default $010000-$16FFFF, 1.4 MB):
   ...            free
   HIMEM          the variable table, growing down from HIMEM
 
+BASIC's memory ends below $178000, where the file, filer and LOAD/SAVE
+buffers start: a HIMEM (or a PACK, MLIST or INGEST range) at or past it is
+an Illegal function call.
+
 Because it is all in that block, the block can be saved and loaded back with
 the bsave and bload utilities (with a server running):
 
@@ -391,8 +395,8 @@ PACK address
     Write the program, packed, at address, and show how many bytes that took
     (in decimal and hex). The pack holds just the program lines, so it can be
     UNPACKed into any BASIC block later, or saved with bsave. The address can
-    be any RAM from $10000 to $17FFFF that isn't inside BASIC's own block
-    (LOMEM to HIMEM); with the default block, $170000-$17FFFF (64K) is free.
+    be any RAM from $10000 to $177FFF that isn't inside BASIC's own block
+    (LOMEM to HIMEM); with the default block, $170000-$177FFF (32K) is free.
       PACK &H170000                 Packed 1234 ($4D2) bytes at $170000
       bsave -a 170000h -l 1234 myprog.pak         (from a shell)
 POKE addr, value
@@ -458,7 +462,8 @@ UNPACK address
     Replace the program with the one packed at address (the variables are
     cleared, as with NEW). The pack is checked first (its signature, the BASIC
     version that made it, a checksum and every line), so a damaged or wrong
-    one leaves the program as it was ("?Not a packed program error").
+    one leaves the program as it was ("?Not a packed program error"). An
+    empty program packs (and SAVEs and LOADs) too: it unpacks as NEW leaves it.
       bload -a 170000h myprog.pak                 (from a shell)
       UNPACK &H170000               Unpacked 42 lines
 TRON, TROFF
@@ -584,6 +589,8 @@ Text files on the ProDOS volumes (vol0 ... volf, see docs/mli.md), numbers
 1-8. Lines end with a return (13); reading also takes a line feed, and a
 return then a line feed as one end. Paths: /VOL/DIR/NAME, or partial (from the
 prefix, at the start the lowest numbered volume); up to 64 characters.
+The 8 files are as many as the MLI can have open: with all 8 open, SAVE,
+LOAD, CATALOG and FILER give Too many files.
 
 OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
     INPUT: the file must be there. OUTPUT: made (TXT) if it isn't there,
@@ -609,7 +616,12 @@ PREFIX [path$]          set the prefix (alone: print it)
 CATALOG [path$]         list a directory, as the filer does
 FILER                   the ROM filer (O volumes, P prefix, C catalog, Q quit)
 SAVE path$              the program to disk: a BAS file ($FC) holding it as
-                        PACK packs it (a file with that name is replaced)
+                        PACK packs it. A file with that name is replaced
+                        safely: the program is written to SAVETEMP in the
+                        same directory, then the old file is deleted and
+                        SAVETEMP renamed; if that fails (Disk full...),
+                        SAVETEMP is deleted and the old file stays. A
+                        directory of that name: File already exists
 LOAD path$              replace the program with one SAVE made (as UNPACK: the
                         variables are cleared, files closed, a running program
                         stops). A file that isn't BAS: Bad file mode. Programs
@@ -801,14 +813,16 @@ Errors
    53  ?File not found
    54  ?Bad file mode                 PRINT # to an INPUT file, or the reverse
    55  ?File already open             (the number, or the file)
-   57  ?Device I/O error              (and other ProDOS errors)
+   57  ?Device I/O error              (and other ProDOS errors: a damaged
+                                      volume)
    58  ?File already exists
    61  ?Disk full
    62  ?Input past end                reading at the end of a file
    64  ?Bad file name
    67  ?Too many files                (or a full volume directory)
    68  ?Device unavailable            no such volume
-   70  ?Permission denied             a locked file, or writing a directory
+   70  ?Permission denied             a locked file, writing a directory, or
+                                      a read-only volume file
    76  ?Path not found
        ?Unprintable n error           ERROR n with a number BASIC doesn't use
 
