@@ -398,7 +398,7 @@ kwtab:
 	!tx "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	!tx "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	!tx "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0
+	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,"EDIT",0
 	!byte 0
 
 ; ---------------------------------------------------------------- LIST, DELETE
@@ -786,6 +786,10 @@ newstmt:
 	jsr st_loadtext
 	brl after_stmt
 @nk:
+	cmp #TK_EDIT
+	bne @ne
+	jmp st_edit			; (it ends at ready)
+@ne:
 	cmp #TK_EXT
 	bne @nx
 	jsr tk_get5			; a two byte token: TIMEGET, HELP... are statements
@@ -926,7 +930,11 @@ error:
 	txs
 	pha
 	jsr lsabort			; (LOADTEXT's file, if it was reading one)
+	+TSTD32 D_EDP
+	beq +
 	pla
+	jmp ederr			; EDIT taking in its text: on to the next line
++	pla
 	pha				; the error
 	+TSTD32 D_CALLFR		; inside an FN/PROC body: not trapped
 	pha

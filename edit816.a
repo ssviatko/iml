@@ -1,0 +1,2382 @@
+; edit816.a - the IML screen editor for the 65816 (docs/editor.md): the same editor as the
+; 68000's (edit68.s), routine for routine: the same keys, the same screen, the same results.
+; It fills the start of bank $1E (EDBASE); 65816.c loads it there.
+;
+; Calling it (any mode, any register widths):
+;         JSL $001028           ; the EDIT vector, set by the monitor at reset
+;         !24 table             ; a 24 bit pointer to the table (execution goes on past it)
+;   table +0  the buffer (3 bytes, little endian): all of it is used while the editor
+;             runs (the gap buffer), so it mustn't overlap $17B000-$17CFFF or $000E00
+;         +3  its size (3 bytes): the most it can hold, the final zero included
+;         +6  (returned) the length of the text (3 bytes)
+; The text is lines ending with a return ($0D), then a zero byte. A, X, Y, P, D, DB and the
+; emulation flag come back as they were. In emulation mode the stack must have room under
+; it (S at least $0180): the editor and the MLI it calls run on the caller's stack.
+;
+; Inside: native mode, A/X/Y 16 bits wide at every JSR/RTS, D = EDP (its direct page), DB =
+; this bank (constant tables are read with absolute addressing). Positions in the text are
+; 32 bit offsets from the buffer's start; the buffer is reached through long pointers. It's
+; a gap buffer while the editor runs, as the 68000's (edit68.s): the text before the gap
+; at the start, the text after it at the end; edits move the gap to where they are, reads
+; step over it, and at the end the text is joined up again with a zero after it.
+;
+; RAM: $000E00-$000EFF (the direct page), $17B000-$17CFFF (as the 68000's: the I/O buffer,
+; the saved screen, names, the status bar, the MLI table)
+
+	!to "edit816.bin", plain
+	!cpu 65816
+
+EDBASE		= $1e0000
+EDB		= $1e			; this bank
+EDP		= $0e00			; the direct page
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_CON_COLOR	= $1bfc11
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_CON_CURSOR	= $1bfc16
+IO_VIDMODE	= $1bfc20
+VID		= $180000
+COLS		= 80
+ROWS		= 33			; text rows (the status bar is row 33)
+SCRBYTES	= 80*34*2
+CHUNK		= $8000			; READ and WRITE this much at a time
+
+; RAM (bank $17)
+E_IOBUF		= $17b000		; OPEN's I/O buffer (1024)
+E_SCR		= $17b400		; the screen as it was (5440)
+E_FNAME		= $17ca00		; the file name (counted)
+E_FIND		= $17ca48		; the text to find (counted)
+E_INP		= $17ca90		; a prompt's input (counted)
+E_SBUF		= $17cae0		; the status bar being built (80)
+E_MBUF		= $17cb40		; a message being built (48)
+E_PARM		= $17cb80		; an MLI parameter table (32)
+
+; ---------------------------------------------------------------- direct page
+; 32 bit: positions and counts
+size		= $00			; the buffer's size
+len		= $04			; the text's length
+cur		= $08			; the cursor
+top		= $0c			; the start of the line at the top of the screen
+topln		= $10			; its line number (0 = the first)
+lcol		= $14			; the column at the left of the screen
+goal		= $18			; the column up and down try to keep
+bks		= $1c			; the block: its start,
+bke		= $20			; and its end (shown if blk and bks < bke)
+row		= $24			; the cursor's row on the screen (visible)
+col		= $28			; its column in the line (visible)
+tbl		= $2c			; the caller's table (long pointer)
+msg		= $30			; a message for the status bar (long pointer, 0 = none)
+ref		= $34			; a file's ref_num (0 = none open)
+n		= $38			; READ/WRITE: the bytes to move,
+got		= $3c			; and those moved so far
+wpos		= $40			; WRITE: where from
+buf		= $44			; the buffer (long pointer)
+ptr		= $48			; long pointers
+ptr2		= $4c
+t0		= $50			; scratch: any JSR can change these
+t1		= $54
+t2		= $58
+t3		= $5c
+t4		= $60
+t5		= $64
+t6		= $68
+; 16 bit
+ssave		= $6c			; S at the start (k_exit)
+ecall		= $6e			; 1: the caller was in emulation mode
+blk		= $70			; the block is shown
+showcr		= $72			; returns are shown
+ins		= $74			; insert (else overwrite)
+vert		= $76			; the last command moved up or down (keeps goal)
+pfx		= $78			; ^O or ^Q waiting for its letter ('O', 'Q'), else 0
+norm		= $7a			; the text color,
+inv		= $7c			; and inverted
+mode		= $7e			; the screen as it was: the video mode,
+color		= $80			; the color,
+cursh		= $82			; the cursor
+cursv		= $84
+cflag		= $86
+eot		= $88			; render: past the end of the text
+key		= $8a			; the key
+vx		= $8c			; render: the column; prompt: the cursor
+vrow		= $8e			; render: the row
+prmt		= $90			; prompt: its text (in this bank)
+pin		= $94			; prompt: the counted string (long pointer)
+; 32 bit: the gap (the buffer is a gap buffer: see edit68.s)
+gs		= $98			; where it is in the text,
+gl		= $9c			; its length (size - 1 - len),
+gsa		= $a0			; its address,
+gea		= $a4			; and the address of the text after it
+
+; ---------------------------------------------------------------- macros
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro CLR32 .r {			; r = 0
+	stz .r
+	stz .r+2
+}
+!macro LD32 .s, .r {			; r = s
+	lda .s
+	sta .r
+	lda .s+2
+	sta .r+2
+}
+!macro ADD32 .a, .b, .r {		; r = a + b
+	clc
+	lda .a
+	adc .b
+	sta .r
+	lda .a+2
+	adc .b+2
+	sta .r+2
+}
+!macro SUB32 .a, .b, .r {		; r = a - b (carry clear if it borrowed)
+	sec
+	lda .a
+	sbc .b
+	sta .r
+	lda .a+2
+	sbc .b+2
+	sta .r+2
+}
+!macro CMP32 .a, .b {			; a vs b, unsigned: carry set if a >= b, Z if equal
+	lda .a+2
+	cmp .b+2
+	bne +
+	lda .a
+	cmp .b
++
+}
+!macro INC32 .r {
+	inc .r
+	bne +
+	inc .r+2
++
+}
+!macro DEC32 .r {
+	lda .r
+	bne +
+	dec .r+2
++	dec .r
+}
+!macro ZERO32 .r {			; Z set if r = 0
+	lda .r
+	ora .r+2
+}
+!macro PTRAT .o, .p {			; p = buf + o
+	+ADD32 buf, .o, .p
+}
+!macro PHYS .o, .p {			; p = the address of the text's byte o (past the gap if
+	+ADD32 buf, .o, .p		; it's after it)
+	+CMP32 .o, gs
+	bcc +
+	+ADD32 .p, gl, .p
++
+}
+!macro NEXT .p {			; p on to the next byte of the text (over the gap)
+	+INC32 .p
+	+CMP32 .p, gsa
+	bne +
+	+LD32 gea, .p
++
+}
+!macro PREV .p {			; p back to the byte before (over the gap)
+	+CMP32 .p, gea
+	bne +
+	+LD32 gsa, .p
++
+	+DEC32 .p
+}
+!macro MSG .s {				; show message s (a label in this bank)
+	lda #.s
+	sta msg
+	lda #EDB
+	sta msg+2
+}
+!macro TXT .s, .p {			; long pointer p = label s in this bank
+	lda #.s
+	sta .p
+	lda #EDB
+	sta .p+2
+}
+!macro MLI .c {				; the MLI call c with the table at E_PARM -> A = the error,
+	jsl $001010			; Z set if none
+	!byte .c
+	!24 E_PARM
+	and #$00ff
+}
+!macro PUT24 .off, .s {			; the 24 bit s to E_PARM+off (A 16 bits)
+	lda .s
+	sta E_PARM+.off
+	+A8
+	lda .s+2
+	sta E_PARM+.off+2
+	+A16
+}
+!macro PUTB .off, .v {			; the byte v to E_PARM+off (A 16 bits)
+	+A8
+	lda #.v
+	sta E_PARM+.off
+	+A16
+}
+
+; ---------------------------------------------------------------- the header
+
+	* = $0000
+	!al
+	!rl
+
+	jmp editor			; +0 the editor
+	!byte 0,0,0,0,0			; +3
+	!tx "IMLEDITR"			; +8
+	!32 EDBASE			; +16 where this was assembled for
+	!word $0100			; +20 version
+
+; ---------------------------------------------------------------- start and end
+
+	!zone editor
+editor:
+	php				; the caller's P
+	clc
+	xce				; native (carry: the caller's E)
+	rep #$30
+	!al
+	!rl
+	pha
+	phx
+	phy
+	phb
+	phd
+	lda #EDP			; (C is kept)
+	tcd
+	lda #0
+	rol
+	sta ecall
+	phk
+	plb
+	; the stack: 1 D, 3 B, 4 Y, 6 X, 8 A, 10 P, 11 the return address (3)
+	lda 11,s			; the table: the 3 bytes after the JSL
+	sta t0
+	lda 13,s
+	and #$00ff
+	sta t0+2
+	ldy #1
+	lda [t0],y
+	sta tbl
+	ldy #3
+	lda [t0],y
+	and #$00ff
+	sta tbl+2
+	lda 11,s			; return past them
+	clc
+	adc #3
+	sta 11,s
+	tsc
+	sta ssave
+	ldy #0				; the buffer
+	lda [tbl],y
+	sta buf
+	ldy #2
+	lda [tbl],y
+	and #$00ff
+	sta buf+2
+	ldy #3				; its size
+	lda [tbl],y
+	sta size
+	ldy #5
+	lda [tbl],y
+	and #$00ff
+	sta size+2
+	+ZERO32 size
+	bne .go
+	ldy #6				; no room at all: a length of 0
+	lda #0
+	sta [tbl],y
+	+A8
+	ldy #8
+	sta [tbl],y
+	+A16
+	jmp edret
+.go:
+	+LD32 size, t1			; the longest text
+	+DEC32 t1
+	+CLR32 t0
+	+LD32 buf, ptr
+.z:
+	+CMP32 t0, t1
+	bcs .cut
+	lda [ptr]
+	and #$00ff
+	beq .len
+	+INC32 ptr
+	+INC32 t0
+	bra .z
+.cut:
+	+A8				; (no zero: it ends where the buffer does)
+	lda #0
+	sta [ptr]
+	+A16
+.len:
+	+LD32 t0, len
+	+LD32 len, gs			; the gap: after the text
+	+SUB32 size, len, gl
+	+DEC32 gl
+	jsr setga
+	+CLR32 cur
+	+CLR32 top
+	+CLR32 topln
+	+CLR32 lcol
+	+CLR32 goal
+	+CLR32 bks
+	+CLR32 bke
+	+CLR32 msg
+	+CLR32 ref
+	stz blk
+	lda #1
+	sta showcr
+	sta ins
+	stz pfx
+	+A8
+	lda #0
+	sta E_FNAME
+	sta E_FIND
+	; keep the screen
+	lda IO_VIDMODE
+	sta mode
+	lda IO_CON_COLOR
+	sta color
+	lda IO_CON_CURSORH
+	sta cursh
+	lda IO_CON_CURSORV
+	sta cursv
+	lda IO_CON_CURSOR
+	sta cflag
+	stz mode+1
+	stz color+1
+	stz cursh+1
+	stz cursv+1
+	stz cflag+1
+	+A16
+	ldx #0
+.sv:
+	lda VID,x
+	sta E_SCR,x
+	inx
+	inx
+	cpx #SCRBYTES
+	bcc .sv
+	lda color			; the text in the console's color (white on black if it
+	and #$000f			; has the same color for both)
+	sta t0
+	lda color
+	lsr
+	lsr
+	lsr
+	lsr
+	cmp t0
+	bne .c0
+	lda #$0f
+	bra .c
+.c0:
+	lda color
+	and #$00ff
+.c:
+	sta norm
+	asl				; the nibbles swapped
+	asl
+	asl
+	asl
+	sta t0
+	lda norm
+	lsr
+	lsr
+	lsr
+	lsr
+	ora t0
+	and #$00ff
+	sta inv
+	+A8
+	lda #9
+	sta IO_VIDMODE
+	lda #$80
+	sta IO_CON_CURSOR
+	+A16
+
+; the main loop: show the text (unless more keys are waiting), then do a key
+.main:
+	jsr visible
+	+A8
+	lda IO_KEYQ_SIZE
+	+A16
+	and #$00ff
+	bne .k
+	jsr render
+.k:
+	jsr getkey
+	+CLR32 msg
+	stz vert
+	jsr command
+	lda vert
+	bne .main
+	+LD32 cur, t0			; anything but up and down: the column to keep
+	jsr linestart
+	+SUB32 cur, t0, goal
+	bra .main
+
+; ^O X: the end. The screen as it was, the length in the table
+k_exit:
+	lda ssave
+	tcs
+	ldx #0
+.l:
+	lda E_SCR,x
+	sta VID,x
+	inx
+	inx
+	cpx #SCRBYTES
+	bcc .l
+	+A8
+	lda mode
+	sta IO_VIDMODE
+	lda color
+	sta IO_CON_COLOR
+	lda cursh
+	sta IO_CON_CURSORH
+	lda cursv
+	sta IO_CON_CURSORV
+	lda cflag
+	sta IO_CON_CURSOR
+	+A16
+	+LD32 len, t0			; the text joined up again, and a zero after it
+	jsr gapto
+	+PTRAT len, ptr
+	+A8
+	lda #0
+	sta [ptr]
+	+A16
+	ldy #6
+	lda len
+	sta [tbl],y
+	+A8
+	ldy #8
+	lda len+2
+	sta [tbl],y
+	+A16
+edret:
+	lda ecall
+	lsr				; C: back to emulation mode?
+	pld
+	plb
+	ply
+	plx
+	pla
+	xce
+	plp
+	rtl
+
+; wait for a key -> key (and A)
+getkey:
+	+A8
+-	lda IO_KEYQ_SIZE
+	beq -
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$00ff
+	sta key
+	rts
+
+; ---------------------------------------------------------------- the keys
+
+; is key in the table at X (in this bank)? carry set if so (X at its entry)
+find:
+-	lda+2 $0000,x
+	cmp #$ffff
+	beq +
+	cmp key
+	beq ++
+	inx
+	inx
+	inx
+	inx
+	bra -
++	clc
+	rts
+++	sec
+	rts
+
+; do the key
+	!zone command
+command:
+	ldx #keytab
+	jsr find
+	bcc .ch
+	jmp ($0002,x)
+.ch:
+	lda key				; other control keys do nothing
+	cmp #$20
+	bcc .r
+	jmp typechar
+.r:
+	rts
+
+keytab:
+	!word $09, k_up			; up arrow (^I)
+	!word $05, k_up			; ^E
+	!word $0a, k_down		; down arrow (^J)
+	!word $18, k_down		; ^X
+	!word $08, k_left		; left arrow (^H)
+	!word $13, k_left		; ^S
+	!word $0b, k_right		; right arrow (^K)
+	!word $04, k_right		; ^D
+	!word $01, k_wleft		; ^A
+	!word $06, k_wright		; ^F
+	!word $12, k_pgup		; ^R
+	!word $03, k_pgdn		; ^C
+	!word $17, k_scrup		; ^W
+	!word $1a, k_scrdn		; ^Z
+	!word $07, k_delc		; ^G
+	!word $7f, k_bs			; Delete
+	!word $14, k_delw		; ^T
+	!word $19, k_dell		; ^Y
+	!word $16, k_ins		; ^V
+	!word $0e, k_split		; ^N
+	!word $0d, k_enter		; Return
+	!word $0c, k_again		; ^L
+	!word $11, k_quick		; ^Q
+	!word $0f, k_block		; ^O
+	!word $ffff
+qtab:
+	!word 'S', k_home
+	!word 'D', k_end
+	!word 'R', k_top
+	!word 'C', k_bot
+	!word 'Y', k_dele
+	!word 'F', k_find
+	!word $ffff
+otab:
+	!word 'B', k_bb
+	!word 'K', k_bk
+	!word 'H', k_bh
+	!word 'C', k_bc
+	!word 'V', k_bv
+	!word 'Y', k_by
+	!word 'R', k_read
+	!word 'S', k_save
+	!word 'W', k_write
+	!word 'D', k_crs
+	!word 'X', k_exit
+	!word $ffff
+
+; ^Q, ^O: the menu in the status bar, then the letter (or its control key)
+	!zone prefix
+k_quick:
+	lda #'Q'
+	sta pfx
+	ldx #qtab
+	bra prefix
+k_block:
+	lda #'O'
+	sta pfx
+	ldx #otab
+prefix:
+	phx
+	+A8
+	lda IO_KEYQ_SIZE
+	+A16
+	and #$00ff
+	bne .k
+	jsr render
+.k:
+	jsr getkey
+	stz pfx
+	lda key
+	cmp #$20
+	bcs .u
+	adc #$40			; (carry clear)
+.u:
+	cmp #'a'
+	bcc .l
+	cmp #'z'+1
+	bcs .l
+	sec
+	sbc #$20
+.l:
+	sta key
+	plx
+	jsr find
+	bcc .r
+	jmp ($0002,x)
+.r:
+	rts
+
+; ---------------------------------------------------------------- moving
+
+	!zone k_up
+k_up:
+	lda #1
+	sta vert
+	+LD32 cur, t0
+	jsr linestart
+	+ZERO32 t0
+	beq .r				; the first line
+	+LD32 t0, t2
+	+DEC32 t0
+	jsr linestart			; the line above
+	+SUB32 t2, t0, t1
+	+DEC32 t1			; its length
+	+LD32 goal, t3
+	+CMP32 t1, t3
+	bcs .s
+	+LD32 t1, t3
+.s:
+	+ADD32 t0, t3, cur
+.r:
+	rts
+
+	!zone k_down
+k_down:
+	lda #1
+	sta vert
+	+LD32 cur, t0
+	jsr lineend
+	+CMP32 t0, len
+	bcs .r				; the last line
+	+INC32 t0
+	+LD32 t0, t2			; the next line
+	jsr lineend
+	+SUB32 t0, t2, t0		; its length
+	+LD32 goal, t3
+	+CMP32 t0, t3
+	bcs .s
+	+LD32 t0, t3
+.s:
+	+ADD32 t2, t3, cur
+.r:
+	rts
+
+	!zone k_left
+k_left:
+	+ZERO32 cur
+	beq .r
+	+DEC32 cur
+.r:
+	rts
+
+	!zone k_right
+k_right:
+	+CMP32 cur, len
+	bcs .r
+	+INC32 cur
+.r:
+	rts
+
+; ^F: the start of the next word (words end at spaces and returns)
+	!zone k_wright
+k_wright:
+	+LD32 cur, t1
+	+PHYS t1, ptr
+.a:
+	+CMP32 t1, len
+	bcs .s
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	beq .b
+	cmp #13
+	beq .b
+	+NEXT ptr
+	+INC32 t1
+	bra .a
+.b:
+	+CMP32 t1, len
+	bcs .s
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	beq .n
+	cmp #13
+	bne .s
+.n:
+	+NEXT ptr
+	+INC32 t1
+	bra .b
+.s:
+	+LD32 t1, cur
+	rts
+
+; ^A: the start of this word, or of the one before
+	!zone k_wleft
+k_wleft:
+	+LD32 cur, t1
+	+PHYS t1, ptr
+.a:
+	+ZERO32 t1
+	bne +
+	jmp .s
++
+	+PREV ptr
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	beq .n
+	cmp #13
+	bne .b0
+.n:
+	+DEC32 t1
+	bra .a
+.b0:
+	+NEXT ptr
+.b:
+	+ZERO32 t1
+	beq .s
+	+PREV ptr
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	beq .s
+	cmp #13
+	beq .s
+	+DEC32 t1
+	bra .b
+.s:
+	+LD32 t1, cur
+	rts
+
+; ^R: a screen up (the text and the cursor move together)
+	!zone k_pgup
+k_pgup:
+	lda #ROWS-1
+	sta t6
+.l:
+	+ZERO32 top
+	beq .c
+	+LD32 top, t0
+	+DEC32 t0
+	jsr linestart
+	+LD32 t0, top
+	+DEC32 topln
+.c:
+	jsr k_up
+	dec t6
+	bne .l
+	rts
+
+; ^C: a screen down
+	!zone k_pgdn
+k_pgdn:
+	lda #1
+	sta vert
+	lda #ROWS-1
+	sta t6
+.l:
+	+LD32 cur, t0
+	jsr lineend
+	+CMP32 t0, len
+	bcs .r				; on the last line
+	jsr k_down
+	+LD32 top, t0
+	jsr lineend
+	+INC32 t0
+	+LD32 t0, top
+	+INC32 topln
+	dec t6
+	bne .l
+.r:
+	rts
+
+; ^W: the text down a line (the cursor stays on the screen)
+	!zone k_scrup
+k_scrup:
+	lda #1
+	sta vert
+	+ZERO32 top
+	beq .r
+	+LD32 top, t0
+	+DEC32 t0
+	jsr linestart
+	+LD32 t0, top
+	+DEC32 topln
+	lda row
+	inc
+	cmp #ROWS
+	bcc .r
+	jmp k_up			; it was on the bottom row
+.r:
+	rts
+
+; ^Z: the text up a line
+	!zone k_scrdn
+k_scrdn:
+	lda #1
+	sta vert
+	+LD32 top, t0
+	jsr lineend
+	+CMP32 t0, len
+	bcs .r				; the top line is the last
+	+INC32 t0
+	+LD32 t0, top
+	+INC32 topln
+	lda row
+	bne .r
+	jmp k_down			; it was on the top row
+.r:
+	rts
+
+; ^Q S, ^Q D, ^Q R, ^Q C: the start or end of the line, of the text
+k_home:
+	+LD32 cur, t0
+	jsr linestart
+	+LD32 t0, cur
+	rts
+k_end:
+	+LD32 cur, t0
+	jsr lineend
+	+LD32 t0, cur
+	rts
+k_top:
+	+CLR32 cur
+	rts
+k_bot:
+	+LD32 len, cur
+	rts
+
+; ---------------------------------------------------------------- typing and deleting
+
+; a character: inserted, or (overwrite) in place of the one at the cursor (not a return)
+	!zone typechar
+typechar:
+	lda ins
+	bne tcins
+	+CMP32 cur, len
+	bcs tcins
+	+PHYS cur, ptr
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq tcins
+	lda key
+	+A8
+	sta [ptr]
+	+A16
+	+INC32 cur
+	rts
+tcins:
+	lda #1
+	sta t1
+	stz t1+2
+	jsr room
+	bcs .r
+	+LD32 cur, t0
+	jsr gap
+	+PTRAT cur, ptr
+	lda key
+	+A8
+	sta [ptr]
+	+A16
+	+INC32 cur
+.r:
+	rts
+
+; Return: a new line
+k_enter:
+	lda #13
+	sta key
+	bra tcins
+
+; ^N: a new line after the cursor
+	!zone k_split
+k_split:
+	lda #1
+	sta t1
+	stz t1+2
+	jsr room
+	bcs .r
+	+LD32 cur, t0
+	jsr gap
+	+PTRAT cur, ptr
+	+A8
+	lda #13
+	sta [ptr]
+	+A16
+.r:
+	rts
+
+; ^G: the character at the cursor goes
+	!zone k_delc
+k_delc:
+	+CMP32 cur, len
+	bcs .r
+	+LD32 cur, t0
+	lda #1
+	sta t1
+	stz t1+2
+	jmp cut
+.r:
+	rts
+
+; Delete: the character before the cursor goes
+	!zone k_bs
+k_bs:
+	+ZERO32 cur
+	beq .r
+	+DEC32 cur
+	+LD32 cur, t0
+	lda #1
+	sta t1
+	stz t1+2
+	jmp cut
+.r:
+	rts
+
+; ^T: the word at the cursor goes, and the spaces after it (at a return: the return)
+	!zone k_delw
+k_delw:
+	+LD32 cur, t0
+	+LD32 cur, t1
+	+CMP32 t1, len
+	bcc +
+	rts
++
+	+PHYS t1, ptr
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	bne .w
+	+INC32 t1
+	bra .cut
+.w:
+	+CMP32 t1, len
+	bcs .cut
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	beq .sp
+	cmp #13
+	beq .cut
+	+NEXT ptr
+	+INC32 t1
+	bra .w
+.sp:
+	+CMP32 t1, len
+	bcs .cut
+	lda [ptr]
+	and #$00ff
+	cmp #' '
+	bne .cut
+	+NEXT ptr
+	+INC32 t1
+	bra .sp
+.cut:
+	+SUB32 t1, t0, t1
+	jmp cut
+.r:
+	rts
+
+; ^Y: the line goes (with its return)
+	!zone k_dell
+k_dell:
+	+LD32 cur, t0
+	jsr lineend
+	+CMP32 t0, len
+	bcs .l
+	+INC32 t0
+.l:
+	+LD32 t0, t3
+	+LD32 cur, t0
+	jsr linestart
+	+LD32 t0, cur
+	+SUB32 t3, t0, t1
+	jmp cut
+
+; ^Q Y: the rest of the line goes
+k_dele:
+	+LD32 cur, t0
+	jsr lineend
+	+SUB32 t0, cur, t1
+	+LD32 cur, t0
+	jmp cut
+
+; ^V: insert or overwrite
+k_ins:
+	lda ins
+	eor #1
+	sta ins
+	rts
+
+; ^O D: returns shown or not
+k_crs:
+	lda showcr
+	eor #1
+	sta showcr
+	rts
+
+; ---------------------------------------------------------------- finding
+
+; ^Q F: find (from the cursor; upper and lower case are the same)
+	!zone k_find
+k_find:
+	lda #s_find
+	sta prmt
+	lda #E_FIND & $ffff
+	sta pin
+	lda #E_FIND >> 16
+	sta pin+2
+	jsr prompt
+	bcs .r
+	lda E_FIND
+	and #$00ff
+	beq .r
+	+LD32 cur, t0
+	jmp search
+.r:
+	rts
+
+; ^L: find it again (from after the cursor)
+	!zone k_again
+k_again:
+	lda E_FIND
+	and #$00ff
+	beq .r
+	+LD32 cur, t0
+	+INC32 t0
+	jmp search
+.r:
+	rts
+
+; look for E_FIND from t0 on: the cursor goes there, or "Not found"
+	!zone search
+search:
+	lda E_FIND
+	and #$00ff
+	sta t2				; its length
+	stz t2+2
+	+SUB32 len, t2, t4		; the last place it can start
+	bcc .nf
+.l:
+	+CMP32 t0, t4
+	beq .t
+	bcs .nf
+.t:
+	+PHYS t0, ptr
+	ldx #0
+.c:
+	lda [ptr]
+	and #$00ff
+	jsr fold
+	sta t5
+	lda E_FIND+1,x
+	and #$00ff
+	jsr fold
+	cmp t5
+	bne .n
+	+NEXT ptr
+	inx
+	cpx t2
+	bcc .c
+	+LD32 t0, cur
+	rts
+.n:
+	+INC32 t0
+	bra .l
+.nf:
+	+MSG m_nf
+	rts
+
+; A in upper case
+	!zone fold
+fold:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sbc #$1f			; (carry clear: - $20)
+.r:
+	rts
+
+; ---------------------------------------------------------------- blocks
+
+; ^O B, ^O K: the block starts, ends at the cursor
+k_bb:
+	+LD32 cur, bks
+	lda #1
+	sta blk
+	rts
+k_bk:
+	+LD32 cur, bke
+	lda #1
+	sta blk
+	rts
+
+; ^O H: the block shown or hidden
+k_bh:
+	lda blk
+	eor #1
+	sta blk
+	rts
+
+; is there a block (shown, its start before its end)? -> t2 = the start, t3 = the end,
+; t1 = its length, carry clear. Else "No block" and carry set
+	!zone chkblk
+chkblk:
+	lda blk
+	beq .no
+	+LD32 bks, t2
+	+LD32 bke, t3
+	+SUB32 t3, t2, t1
+	bcc .no
+	+ZERO32 t1
+	beq .no
+	clc
+	rts
+.no:
+	+MSG m_noblk
+	sec
+	rts
+
+; ^O C: a copy of the block at the cursor (the copy becomes the block)
+	!zone k_bc
+k_bc:
+	jsr chkblk
+	bcc +
+	rts
++
+	+CMP32 cur, t2
+	beq .ok
+	bcc .ok
+	+CMP32 cur, t3
+	bcs +
+	jmp inblk
++
+.ok:
+	jsr room
+	bcs .r
+	+LD32 cur, t0
+	jsr gap				; (the block moves up if it was after the cursor)
+	+PHYS bks, ptr
+	+PTRAT t0, ptr2
+	+LD32 t1, t2
+.c:
+	+A8
+	lda [ptr]
+	sta [ptr2]
+	+A16
+	+INC32 ptr
+	+INC32 ptr2
+	+DEC32 t2
+	+ZERO32 t2
+	bne .c
+	+LD32 t0, bks
+	+ADD32 t0, t1, bke
+.r:
+	rts
+inblk:
+	+MSG m_inblk
+	rts
+
+; ^O V: the block moves to the cursor
+	!zone k_bv
+k_bv:
+	jsr chkblk
+	bcc +
+	rts
++
+	+CMP32 cur, t2
+	bcc .bef
+	+CMP32 cur, t3
+	bcc inblk
+	beq inblk
+	jsr joined
+	; after it: [start, end) [end, cursor) -> [end, cursor) [start, end)
+	+LD32 t2, t4
+	+LD32 t3, t5
+	jsr reverse
+	+LD32 t3, t4
+	+LD32 cur, t5
+	jsr reverse
+	+LD32 t2, t4
+	+LD32 cur, t5
+	jsr reverse
+	+LD32 cur, bke
+	+SUB32 cur, t1, bks
+	+LD32 bks, cur
+	jmp fixtop
+.bef:
+	jsr joined
+	; before it: [cursor, start) [start, end) -> [start, end) [cursor, start)
+	+LD32 cur, t4
+	+LD32 t2, t5
+	jsr reverse
+	+LD32 t2, t4
+	+LD32 t3, t5
+	jsr reverse
+	+LD32 cur, t4
+	+LD32 t3, t5
+	jsr reverse
+	+LD32 cur, bks
+	+ADD32 cur, t1, bke
+	jmp fixtop
+.r:
+	rts
+
+; ^O Y: the block goes
+	!zone k_by
+k_by:
+	jsr chkblk
+	bcs .r
+	+CMP32 cur, t3
+	bcc .in
+	+SUB32 cur, t1, cur		; after it
+	bra .s0
+.in:
+	+CMP32 cur, t2
+	beq .s0
+	bcc .s0				; before it
+	+LD32 t2, cur			; inside it
+.s0:
+	+LD32 t2, t0
+	jsr cut
+	stz blk
+.r:
+	rts
+
+; the gap after the text, so it's all in a row (buf + its offset). Keeps t0-t5
+joined:
+	pei (t0)
+	pei (t0+2)
+	+LD32 len, t0
+	jsr gapto
+	pla
+	sta t0+2
+	pla
+	sta t0
+	rts
+
+; reverse the bytes from t4 up to t5 (the text joined). Keeps t0-t3
+	!zone reverse
+reverse:
+	+PTRAT t4, ptr
+	+PTRAT t5, ptr2
+.l:
+	+CMP32 ptr, ptr2
+	bcs .r
+	+DEC32 ptr2
+	+CMP32 ptr, ptr2
+	bcs .r
+	+A8
+	lda [ptr2]
+	pha
+	lda [ptr]
+	sta [ptr2]
+	pla
+	sta [ptr]
+	+A16
+	+INC32 ptr
+	bra .l
+.r:
+	rts
+
+; ---------------------------------------------------------------- files
+
+; ^O R: a file is read in at the cursor
+	!zone k_read
+k_read:
+	+A8
+	lda #0
+	sta E_INP
+	+A16
+	lda #s_read
+	jsr askinp
+	bcc +
+	rts
++
+	jsr fopen
+	beq +
+	jmp ferr
++	+PUTB 0, 2			; GET_EOF
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	+MLI $d1
+	beq +
+	jmp ferr
++	lda E_PARM+2
+	sta n
+	lda E_PARM+4
+	and #$00ff
+	sta n+2
+	+LD32 n, t1
+	jsr room
+	bcc +
+	jmp fclose			; (room said "Buffer full")
++	+LD32 cur, t0
+	jsr gap
+	+CLR32 got
+.rd:
+	+SUB32 n, got, t2
+	+ZERO32 t2
+	bne +
+	jmp .done
++
+	lda t2+2
+	bne .big
+	lda t2
+	cmp #CHUNK+1
+	bcc .rq
+.big:
+	lda #CHUNK
+	sta t2
+.rq:
+	+PUTB 0, 4			; READ
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	+ADD32 buf, cur, ptr
+	+ADD32 ptr, got, ptr
+	+PUT24 2, ptr
+	lda t2
+	sta E_PARM+5
+	+MLI $ca
+	beq .got
+	cmp #$4c
+	beq .done			; (the end, sooner than GET_EOF said)
+	pha
+	jsr .short
+	pla
+	jmp ferr
+.got:
+	lda E_PARM+7
+	beq .done
+	clc
+	adc got
+	sta got
+	lda got+2
+	adc #0
+	sta got+2
+	jmp .rd
+.done:
+	jsr .short
+	+PTRAT cur, ptr			; zero bytes would end the text: spaces
+	+LD32 got, t1
+.zl:
+	+ZERO32 t1
+	beq .ze
+	lda [ptr]
+	and #$00ff
+	bne .zn
+	+A8
+	lda #' '
+	sta [ptr]
+	+A16
+.zn:
+	+INC32 ptr
+	+DEC32 t1
+	bra .zl
+.ze:
+	lda E_FNAME			; the file's name for ^O S, if there isn't one yet
+	and #$00ff
+	bne +
+	jsr inpname
++	jmp fclose
+.r:
+	rts
+.short:					; the room not read into goes again
+	+ADD32 cur, got, t0
+	+SUB32 n, got, t1
+	jmp cut
+
+; ^O S: the text is saved (the name asked for, the last one offered)
+	!zone k_save
+k_save:
+	ldx #0
+-	lda E_FNAME,x
+	sta E_INP,x
+	inx
+	inx
+	cpx #66
+	bcc -
+	lda #s_save
+	jsr askinp
+	bcs .r
+	jsr inpname
+	+CLR32 t0
+	+LD32 len, t1
+	jmp savefile
+.r:
+	rts
+
+; ^O W: the block is written to a file
+	!zone k_write
+k_write:
+	jsr chkblk
+	bcs .r
+	+A8
+	lda #0
+	sta E_INP
+	+A16
+	lda #s_write
+	jsr askinp
+	bcs .r
+	jsr chkblk
+	+LD32 t2, t0
+	jmp savefile
+.r:
+	rts
+
+; ask for a file name (the prompt text A, in this bank) into E_INP -> carry set if none
+; was given
+askinp:
+	sta prmt
+	lda #E_INP & $ffff
+	sta pin
+	lda #E_INP >> 16
+	sta pin+2
+	jsr prompt
+	bcs +
+	lda E_INP
+	and #$00ff
+	bne ++
+	sec
++	rts
+++	clc
+	rts
+
+; save t1 bytes from t0 as the file E_INP (a text file, made if it isn't there)
+	!zone savefile
+savefile:
+	+LD32 t0, wpos
+	+LD32 t1, n
+	jsr joined			; (WRITE takes it from the buffer, in a row)
+	+PUTB 0, 7			; CREATE
+	+PUTB 1, <E_INP
+	+PUTB 2, >E_INP
+	+PUTB 3, ^E_INP
+	+PUTB 4, $c3
+	+PUTB 5, $04			; TXT
+	+PUTB 6, 0
+	+PUTB 7, 0
+	+PUTB 8, $01
+	+PUTB 9, 0
+	+PUTB 10, 0
+	+PUTB 11, 0
+	+PUTB 12, 0
+	+MLI $c0
+	beq .o
+	cmp #$47			; it's there already
+	beq .o
+	jmp ferr
+.o:
+	jsr fopen
+	beq +
+	jmp ferr
++	+PUTB 0, 2			; SET_EOF 0
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	+PUTB 2, 0
+	+PUTB 3, 0
+	+PUTB 4, 0
+	+MLI $d0
+	beq +
+	jmp ferr
++	+CLR32 got
+.w:
+	+SUB32 n, got, t2
+	+ZERO32 t2
+	beq .done
+	lda t2+2
+	bne .big
+	lda t2
+	cmp #CHUNK+1
+	bcc .rq
+.big:
+	lda #CHUNK
+	sta t2
+	stz t2+2
+.rq:
+	+PUTB 0, 4			; WRITE
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	+ADD32 buf, wpos, ptr
+	+ADD32 ptr, got, ptr
+	+PUT24 2, ptr
+	lda t2
+	sta E_PARM+5
+	+MLI $cb
+	beq +
+	jmp ferr
++	+ADD32 got, t2, got
+	jmp .w
+.done:
+	+MSG m_saved
+	jmp fclose
+
+; OPEN E_INP -> ref, A = the error (Z set if none)
+fopen:
+	+PUTB 0, 3
+	+PUTB 1, <E_INP
+	+PUTB 2, >E_INP
+	+PUTB 3, ^E_INP
+	+PUTB 4, <E_IOBUF
+	+PUTB 5, >E_IOBUF
+	+PUTB 6, ^E_IOBUF
+	+MLI $c8
+	bne +
+	lda E_PARM+7
+	and #$00ff
+	sta ref
+	lda #0				; (Z set)
++	rts
+
+; an MLI error (A): shown, and the file closed if one is open
+ferr:
+	jsr mlierr
+; close the file if one is open (keeps the message)
+	!zone fclose
+fclose:
+	lda ref
+	beq .r
+	+PUTB 0, 1
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	stz ref
+	+MLI $cc
+	beq .r
+	tax
+	+ZERO32 msg			; (a first error is the one shown)
+	bne .r
+	txa
+	jsr mlierr
+.r:
+	rts
+
+; the message for the MLI error A: "Error $xx" and what it means
+	!zone mlierr
+mlierr:
+	sta t6
+	ldx #0
+	ldy #0
+.e:
+	lda s_err,y
+	and #$00ff
+	beq .hx
+	jsr .put
+	iny
+	bra .e
+.hx:
+	lda t6
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr .hex
+	lda t6
+	jsr .hex
+	ldy #0
+.l:
+	lda errtab,y			; the table: the error, its text, a zero
+	and #$00ff
+	beq .x				; not in it
+	iny
+	cmp t6
+	beq .f
+.s:
+	lda errtab,y
+	iny
+	and #$00ff
+	bne .s
+	bra .l
+.f:
+	lda #':'
+	jsr .put
+	lda #' '
+	jsr .put
+.c:
+	lda errtab,y
+	and #$00ff
+	beq .x
+	jsr .put
+	iny
+	bra .c
+.x:
+	lda #0
+	jsr .put
+	lda #E_MBUF & $ffff
+	sta msg
+	lda #E_MBUF >> 16
+	sta msg+2
+	rts
+.hex:
+	and #$000f
+	ora #'0'
+	cmp #'9'+1
+	bcc .put
+	adc #6				; (carry set: + 7)
+.put:
+	+A8
+	sta E_MBUF,x
+	+A16
+	inx
+	rts
+
+errtab:
+	!byte $27
+	!tx "I/O error",0
+	!byte $28
+	!tx "No device",0
+	!byte $2b
+	!tx "Write protected",0
+	!byte $40
+	!tx "Bad path name",0
+	!byte $42
+	!tx "Too many files open",0
+	!byte $44
+	!tx "Path not found",0
+	!byte $45
+	!tx "Volume not found",0
+	!byte $46
+	!tx "File not found",0
+	!byte $47
+	!tx "Duplicate name",0
+	!byte $48
+	!tx "Disk full",0
+	!byte $49
+	!tx "Directory full",0
+	!byte $4e
+	!tx "Access denied",0
+	!byte $50
+	!tx "File is open",0
+	!byte $52
+	!tx "Not a ProDOS volume",0
+	!byte 0
+
+; E_INP becomes the file's name (E_FNAME)
+inpname:
+	ldx #0
+-	lda E_INP,x
+	sta E_FNAME,x
+	inx
+	inx
+	cpx #66
+	bcc -
+	rts
+
+; ---------------------------------------------------------------- the text
+
+; the start of the line holding t0 -> t0. Changes ptr
+	!zone linestart
+linestart:
+	+ZERO32 t0
+	beq .r
+	+PHYS t0, ptr
+.l:
+	+PREV ptr
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .r
+	+DEC32 t0
+	+ZERO32 t0
+	bne .l
+.r:
+	rts
+
+; the end of the line holding t0 (its return, or the end of the text) -> t0. Changes ptr
+	!zone lineend
+lineend:
+	+PHYS t0, ptr
+.l:
+	+CMP32 t0, len
+	bcs .r
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .r
+	+NEXT ptr
+	+INC32 t0
+	bra .l
+.r:
+	rts
+
+; is there room for t1 more bytes? carry clear if so, else "Buffer full" and carry set.
+; Changes t5 only
+	!zone room
+room:
+	+SUB32 size, len, t5
+	+DEC32 t5
+	+CMP32 t5, t1
+	bcc .no
+	clc
+	rts
+.no:
+	+MSG m_full
+	sec
+	rts
+
+; the gap to t0 (moving the text between there and where it was). Keeps t0-t5
+	!zone gapto
+gapto:
+	+CMP32 t0, gs
+	bne +
+	rts
++	bcc .dn
+	+ZERO32 gl			; later: the text after the gap comes down
+	bne +
+	jmp .s
++
+	+ADD32 buf, gs, ptr2
+	+ADD32 ptr2, gl, ptr
+	+SUB32 t0, gs, t6
+.f:
+	+A8
+	lda [ptr]
+	sta [ptr2]
+	+A16
+	+INC32 ptr
+	+INC32 ptr2
+	+DEC32 t6
+	+ZERO32 t6
+	bne .f
+	bra .s
+.dn:
+	+ZERO32 gl			; sooner: the text before the gap goes up
+	beq .s
+	+ADD32 buf, gs, ptr
+	+ADD32 ptr, gl, ptr2
+	+SUB32 gs, t0, t6
+.b:
+	+DEC32 ptr
+	+DEC32 ptr2
+	+A8
+	lda [ptr]
+	sta [ptr2]
+	+A16
+	+DEC32 t6
+	+ZERO32 t6
+	bne .b
+.s:
+	+LD32 t0, gs
+; gsa and gea from gs and gl
+setga:
+	+ADD32 buf, gs, gsa
+	+ADD32 gsa, gl, gea
+	rts
+
+; make room for t1 bytes at t0: the gap goes there and they come out of it, so they're at
+; buf + t0 on (the block moves with the text after them). Keeps t0-t5
+	!zone gap
+gap:
+	jsr gapto
+	+ADD32 gs, t1, gs
+	+SUB32 gl, t1, gl
+	+ADD32 len, t1, len
+	jsr setga
+	+CMP32 bks, t0			; a block that starts here or later moves
+	bcc .g1
+	+ADD32 bks, t1, bks
+.g1:
+	+CMP32 bke, t0			; one that ends after here grows or moves
+	beq .g2
+	bcc .g2
+	+ADD32 bke, t1, bke
+.g2:
+	rts
+
+; t1 bytes at t0 go: the gap goes there and takes them in (the block and the top of the
+; screen follow). Keeps t0, t1
+	!zone cut
+cut:
+	+ZERO32 t1
+	bne .go
+	rts
+.go:
+	jsr gapto
+	+ADD32 gl, t1, gl
+	+SUB32 len, t1, len
+	jsr setga
+	+ADD32 t0, t1, t2		; the end of what went
+	ldx #bks
+	jsr .adj
+	ldx #bke
+	jsr .adj
+	+CMP32 t0, top
+	bcs .r
+	ldx #top			; before the top of the screen
+	jsr .adj
+	pei (t0)
+	pei (t0+2)
+	pei (t1)
+	pei (t1+2)
+	jsr fixtop
+	pla
+	sta t1+2
+	pla
+	sta t1
+	pla
+	sta t0+2
+	pla
+	sta t0
+.r:
+	rts
+.adj:					; a position at X: after the end moves down, inside goes
+	lda 2,x				; to the start
+	cmp t2+2
+	bne +
+	lda 0,x
+	cmp t2
++	bcc .a1
+	sec
+	lda 0,x
+	sbc t1
+	sta 0,x
+	lda 2,x
+	sbc t1+2
+	sta 2,x
+	rts
+.a1:
+	lda 2,x
+	cmp t0+2
+	bne +
+	lda 0,x
+	cmp t0
++	beq .a2
+	bcc .a2
+	lda t0
+	sta 0,x
+	lda t0+2
+	sta 2,x
+.a2:
+	rts
+
+; the top of the screen back on the start of a line, and its line number counted
+; (after the text before it changed)
+	!zone fixtop
+fixtop:
+	+CMP32 top, len
+	beq .a
+	bcc .a
+	+LD32 len, top
+.a:
+	+LD32 top, t0
+	jsr linestart
+	+LD32 t0, top
+	+CLR32 t1
+	+CLR32 t2
+	+PHYS t2, ptr
+	+LD32 t0, t2
+.c:
+	+ZERO32 t2
+	beq .e
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	bne .n
+	+INC32 t1
+.n:
+	+NEXT ptr
+	+DEC32 t2
+	bra .c
+.e:
+	+LD32 t1, topln
+	rts
+
+; ---------------------------------------------------------------- the screen
+
+; move the top of the screen and the left column so the cursor is on the screen; work
+; out row and col
+	!zone visible
+visible:
+	+LD32 cur, t0
+	jsr linestart
+	+LD32 t0, t3			; the cursor's line
+.u:
+	+CMP32 top, t3			; above the top: the top goes up a line at a time
+	beq .d
+	bcc .d
+	+LD32 top, t0
+	+DEC32 t0
+	jsr linestart
+	+LD32 t0, top
+	+DEC32 topln
+	bra .u
+.d:
+	+CLR32 t4			; the rows from the top to the cursor's line
+	+LD32 top, t0
+.c:
+	+CMP32 t0, t3
+	bcs .s
+	jsr lineend
+	+INC32 t0
+	+INC32 t4
+	bra .c
+.s:
+	lda t4+2			; below the bottom: the top comes down
+	bne .dn
+	lda t4
+	cmp #ROWS
+	bcc .h
+.dn:
+	+LD32 top, t0
+	jsr lineend
+	+INC32 t0
+	+LD32 t0, top
+	+INC32 topln
+	+DEC32 t4
+	bra .s
+.h:
+	+LD32 t4, row
+	+SUB32 cur, t3, col
+	+CMP32 col, lcol		; the column: on the screen, or the screen moves
+	bcc .x				; (to have the cursor 60 columns in)
+	clc
+	lda lcol
+	adc #COLS
+	sta t5
+	lda lcol+2
+	adc #0
+	sta t5+2
+	+CMP32 col, t5
+	bcc .r
+.x:
+	sec
+	lda col
+	sbc #60
+	sta t5
+	lda col+2
+	sbc #0
+	sta t5+2
+	bcs .y
+	+CLR32 t5
+.y:
+	+LD32 t5, lcol
+.r:
+	rts
+
+; draw the text, the status bar and the cursor
+	!zone render
+render:
+	+PHYS top, ptr
+	+LD32 top, t1			; where the row starts in the text
+	stz eot				; past the end of the text
+	stz vrow			; the row
+	ldx #0				; where it is in the video memory
+.row:
+	lda vrow
+	cmp #ROWS
+	bcc +
+	jmp .stat
++	stz vx				; the column on the screen
+	lda eot
+	beq +
+	jmp .fill
++	+LD32 lcol, t2			; the columns left of the screen
+.sk:
+	+ZERO32 t2
+	beq .ch
+	+CMP32 t1, len
+	bcs .ch
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .ch
+	+NEXT ptr
+	+INC32 t1
+	+DEC32 t2
+	bra .sk
+.ch:
+	lda vx
+	cmp #COLS
+	bcc +
+	jmp .long
++	+CMP32 t1, len
+	bcc +
+	jmp .eot
++	lda norm			; the block inverted
+	sta t3
+	lda blk
+	beq .na
+	+CMP32 t1, bks
+	bcc .na
+	+CMP32 t1, bke
+	bcs .na
+	lda inv
+	sta t3
+.na:
+	lda [ptr]
+	and #$00ff
+	sta t4
+	+NEXT ptr
+	+INC32 t1
+	lda t4
+	cmp #13
+	beq .cr
+	jsr .put
+	bra .ch
+.cr:
+	lda showcr			; a return: its symbol (character $0D)
+	beq .fill
+	lda t4
+	jsr .put
+	bra .fill
+.eot:
+	lda #1
+	sta eot
+.fill:
+	lda norm
+	sta t3
+.f:
+	lda vx
+	cmp #COLS
+	bcs .next
+	lda #' '
+	jsr .put
+	bra .f
+.long:					; the rest of the line is right of the screen
+	+CMP32 t1, len
+	bcs .le
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .lc
+	+NEXT ptr
+	+INC32 t1
+	bra .long
+.lc:
+	+NEXT ptr
+	+INC32 t1
+	bra .next
+.le:
+	lda #1
+	sta eot
+.next:
+	inc vrow
+	jmp .row
+.put:					; the character A in the color t3, at X
+	and #$00ff
+	sta t5
+	lda t3
+	xba
+	and #$ff00
+	ora t5
+	sta VID,x
+	inx
+	inx
+	inc vx
+	rts
+.stat:
+	jsr status
+	+A8
+	lda col
+	sec
+	sbc lcol
+	sta IO_CON_CURSORH
+	lda row
+	sta IO_CON_CURSORV
+	+A16
+	rts
+
+; the status bar: a message, the ^O or ^Q menu, or where the cursor is
+	!zone status
+status:
+	ldx #0				; X: where it is in E_SBUF
+	+ZERO32 msg
+	beq .pf
+	+LD32 msg, ptr2
+	jsr sstr
+	jmp .pad
+.pf:
+	lda pfx
+	beq .n
+	+TXT omenu, ptr2
+	lda pfx
+	cmp #'O'
+	beq .m
+	+TXT qmenu, ptr2
+.m:
+	jsr sstr
+	jmp .pad
+.n:
+	+TXT st_ln, ptr2
+	jsr sstr
+	+ADD32 topln, row, t0
+	+INC32 t0
+	jsr sdec
+	+TXT st_co, ptr2
+	jsr sstr
+	+LD32 col, t0
+	+INC32 t0
+	jsr sdec
+	+TXT st_le, ptr2
+	jsr sstr
+	+LD32 len, t0
+	jsr sdec
+	+TXT st_fr, ptr2
+	jsr sstr
+	+SUB32 size, len, t0
+	+DEC32 t0
+	jsr sdec
+	+TXT st_in, ptr2
+	lda ins
+	bne .i
+	+TXT st_ov, ptr2
+.i:
+	jsr sstr
+	lda showcr
+	beq .nc
+	+TXT st_cr, ptr2
+	jsr sstr
+.nc:
+	lda #69
+	jsr spad
+	+TXT st_mn, ptr2
+	jsr sstr
+.pad:
+	lda #COLS
+	jsr spad
+; put the 80 characters of E_SBUF on the status row
+srow:
+	lda #E_SBUF & $ffff
+	sta ptr2
+	lda #E_SBUF >> 16
+	sta ptr2+2
+	lda inv
+	xba
+	and #$ff00
+	sta t6
+	ldy #0
+	ldx #ROWS*COLS*2
+-	lda [ptr2],y
+	and #$00ff
+	ora t6
+	sta VID,x
+	inx
+	inx
+	iny
+	cpy #COLS
+	bcc -
+	rts
+
+st_ln:
+	!tx "Line ",0
+st_co:
+	!tx "  Col ",0
+st_le:
+	!tx "  Len ",0
+st_fr:
+	!tx "  Free ",0
+st_in:
+	!tx "  Ins",0
+st_ov:
+	!tx "  Ovr",0
+st_cr:
+	!tx "  CR",0
+st_mn:
+	!tx "^O ^Q menus",0
+omenu:
+	!tx "^O B begin K end H hide C copy V move Y del R read S save W write D CRs X exit",0
+qmenu:
+	!tx "^Q S start of line D end of line R top C bottom Y delete to end F find",0
+s_find:
+	!tx "Find: ",0
+s_read:
+	!tx "Read file: ",0
+s_save:
+	!tx "Save as: ",0
+s_write:
+	!tx "Write the block to: ",0
+s_err:
+	!tx "Error $",0
+m_nf:
+	!tx "Not found",0
+m_noblk:
+	!tx "No block",0
+m_inblk:
+	!tx "The cursor is in the block",0
+m_full:
+	!tx "Buffer full",0
+m_saved:
+	!tx "Saved",0
+
+; the zero terminated string at ptr2 to E_SBUF at X (X moves on). Changes Y
+sstr:
+	ldy #0
+-	lda [ptr2],y
+	and #$00ff
+	beq +
+	+A8
+	sta E_SBUF,x
+	+A16
+	inx
+	iny
+	bra -
++	rts
+
+; spaces to E_SBUF up to column A (X moves on)
+spad:
+	sta t5
+-	cpx t5
+	bcs +
+	lda #' '
+	+A8
+	sta E_SBUF,x
+	+A16
+	inx
+	bra -
++	rts
+
+; t0 (unsigned) in decimal to E_SBUF at X (X moves on). Changes t0, t4, t5, Y
+	!zone sdec
+sdec:
+	stz t5				; a digit was put
+	ldy #0
+.l:
+	cpy #36
+	beq .one
+	lda #'0'
+	sta t4
+.s:
+	lda t0+2
+	cmp pow10+2,y
+	bne +
+	lda t0
+	cmp pow10,y
++	bcc .d
+	sec
+	lda t0
+	sbc pow10,y
+	sta t0
+	lda t0+2
+	sbc pow10+2,y
+	sta t0+2
+	inc t4
+	bra .s
+.d:
+	lda t4
+	cmp #'0'
+	bne .p
+	lda t5
+	beq .n
+.p:
+	inc t5
+	lda t4
+	+A8
+	sta E_SBUF,x
+	+A16
+	inx
+.n:
+	iny
+	iny
+	iny
+	iny
+	bra .l
+.one:
+	lda t0
+	clc
+	adc #'0'
+	+A8
+	sta E_SBUF,x
+	+A16
+	inx
+	rts
+pow10:
+	!32 1000000000, 100000000, 10000000, 1000000, 100000, 10000, 1000, 100, 10
+
+; ask for a line in the status bar: prmt = the prompt (in this bank), pin = the counted
+; string to edit (up to 64 characters; it starts as it is). Return takes it (carry clear),
+; Escape doesn't (carry set). Delete and the left arrow rub out
+	!zone prompt
+prompt:
+.draw:
+	ldx #0
+	lda prmt
+	sta ptr2
+	lda #EDB
+	sta ptr2+2
+	jsr sstr
+	lda [pin]
+	and #$00ff
+	sta t5
+	ldy #1
+.cl:
+	lda t5
+	beq .ce
+	lda [pin],y
+	+A8
+	sta E_SBUF,x
+	+A16
+	inx
+	iny
+	dec t5
+	bra .cl
+.ce:
+	stx vx				; the cursor
+	lda #COLS
+	jsr spad
+	jsr srow
+	+A8
+	lda vx
+	sta IO_CON_CURSORH
+	lda #ROWS
+	sta IO_CON_CURSORV
+	+A16
+	jsr getkey
+	cmp #13
+	beq .ok
+	cmp #$1b
+	beq .can
+	cmp #8
+	beq .bs
+	cmp #$7f
+	beq .bs
+	cmp #$20
+	bcc .draw
+	lda [pin]
+	and #$00ff
+	cmp #64
+	bcs .draw
+	inc
+	tay
+	+A8
+	lda key
+	sta [pin],y
+	tya
+	sta [pin]
+	+A16
+	jmp .draw
+.bs:
+	lda [pin]
+	and #$00ff
+	bne +
+	jmp .draw
++	dec
+	+A8
+	sta [pin]
+	+A16
+	jmp .draw
+.ok:
+	clc
+	rts
+.can:
+	sec
+	rts
+
+edend
+!if edend > $10000 {
+	!error "the editor doesn't fit in bank $1E"
+}

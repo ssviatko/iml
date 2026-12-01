@@ -55,6 +55,7 @@ IO_CLOCK_UPDATE	equ	IO+$b2		; write: read the clock into the above
 MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
 MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
+EDVEC		equ	$1028		; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
 MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
 MLI_LSBUF	equ	$17a400		; the I/O buffer of LOAD and SAVE
 MLI_LTBUF	equ	$17a800		; LOADTEXT: a line of the file (2048 bytes)
@@ -205,7 +206,8 @@ D_FMODE		equ	2024		; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPU
 D_FCOL		equ	2032		; 8 bytes: the column PRINT # is at in each file (stops at 255)
 D_FOUT		equ	2040		; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
 D_LSREF		equ	2041		; .b LOADTEXT's file (its ref_num) while it reads it, else 0
-					; (2042-2047 free)
+D_EDP		equ	2042		; EDIT: where it is in the edited text (0 = not taking it in)
+					; (2046-2047 free)
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
 D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
@@ -465,6 +467,7 @@ TK_SAVE		equ	$f9		; statements after the functions (newstmt checks for them)
 TK_LOAD		equ	$fa
 TK_SAVETEXT	equ	$fb
 TK_LOADTEXT	equ	$fc
+TK_EDIT		equ	$fd
 TK_LASTFN	equ	$f8
 
 ; ---------------------------------------------------------------- macros
@@ -511,6 +514,15 @@ warm:
 	bne cold
 .ok:
 	move.l a6,BPTR
+	tst.l D_EDP(a6)			; stopped while EDIT took its text in: memory as it was
+	beq .ne
+	clr.l D_EDP(a6)
+	move.l D_HIMEM(a6),d0
+	addq.l #1,d0
+	and.b #$fe,d0
+	move.l d0,D_MEMTOP(a6)
+	bsr clear_all
+.ne:
 	bsr checkprog			; the program could have been changed from outside
 	beq .same
 	PRINTS <"Program changed: variables cleared",13>
@@ -586,6 +598,7 @@ setup:
 	addq.l #1,d0
 	and.b #$fe,d0
 	move.l d0,D_MEMTOP(a6)
+	clr.l D_EDP(a6)
 	clr.b D_TRACE(a6)
 	move.w #$fff,D_GRCOLOR(a6)	; white in every mode
 	clr.b D_NODITHER(a6)		; gradients dithered
@@ -1836,7 +1849,7 @@ kwtab:
 	dc.b "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	dc.b "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	dc.b "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0
+	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,"EDIT",0
 	dc.b 0
 	even
 
@@ -2104,6 +2117,10 @@ newstmt:
 	bsr st_loadtext
 	bra after_stmt
 .nk:
+	cmp.b #TK_EDIT,d0
+	bne .ne
+	bra st_edit			; (it ends at ready)
+.ne:
 	cmp.b #TK_EXT,d0
 	bne .nx
 	move.b (a5)+,d0			; a two byte token: TIMEGET and HELP are statements
@@ -2265,6 +2282,8 @@ goline:
 error:
 	lea STACKTOP,sp
 	bsr lsabort			; (LOADTEXT's file, if it was reading one)
+	tst.l D_EDP(a6)
+	bne ederr			; EDIT taking in its text: on to the next line
 	move.l D_CALLFR(a6),d2		; inside an FN/PROC body: not trapped
 	move.l d2,-(sp)
 	bsr toplevel
@@ -11355,6 +11374,166 @@ st_loadtext:
 .ll:
 	ERROR E_LL
 
+; EDIT: the program in the screen editor (docs/editor.md), as LIST shows it; when the
+; editor ends, the text becomes the program, a line at a time as INGEST takes it (a line
+; that has an error: the error is shown, and the next line goes on). The variables are
+; cleared and the files closed; a running program stops. The text is in the free memory
+; while it's edited (the editor can use all of it), and at the top of memory while it's
+; taken in (MEMTOP is lowered below it, so the new program can't reach it)
+st_edit:
+	move.l EDVEC+2,a0		; is there an editor?
+	cmp.w #$4ef9,EDVEC
+	bne .du
+	lea 8(a0),a0
+	lea .sig(pc),a1
+	moveq #7,d0
+.c:
+	cmpm.b (a0)+,(a1)+
+	bne .du
+	dbra d0,.c
+	bsr clear_all
+	bsr mltlen			; D4 = the listing's length, with its zero
+	move.l D_STRTOP(a6),a1		; the free memory: the editor's buffer
+	move.l D_MEMTOP(a6),d5
+	sub.l a1,d5			; its size
+	cmp.l d4,d5
+	bcs .om
+	move.l a1,-(sp)
+	bsr mlistto
+	move.l (sp),a0			; line feeds become returns
+.cr:
+	move.b (a0)+,d0
+	beq .ed
+	cmp.b #10,d0
+	bne .cr
+	move.b #13,-1(a0)
+	bra .cr
+.ed:
+	move.l (sp),d0
+	lea -10(sp),sp			; the table: the buffer, its size, the length
+	move.l sp,a1
+	bsr put24
+	move.l d5,d0
+	addq.l #3,a1
+	bsr put24
+	move.l a6,-(sp)
+	lea 4(sp),a6
+	jsr EDVEC
+	move.l (sp)+,a6
+	moveq #0,d4			; the length
+	move.b 8(sp),d4
+	swap d4
+	move.b 7(sp),d4
+	lsl.w #8,d4
+	move.b 6(sp),d4
+	lea 10(sp),sp
+	move.l (sp)+,a2			; the text
+	bsr do_new
+	move.l D_MEMTOP(a6),d0		; the text (and its zero) to the top of memory
+	sub.l d4,d0
+	subq.l #1,d0
+	and.b #$fe,d0
+	move.l d0,a1
+	move.l d4,d1
+	addq.l #1,d1
+	cmpa.l a2,a1
+	bhi .up
+.dn:
+	move.b (a2)+,(a1)+
+	subq.l #1,d1
+	bne .dn
+	bra .moved
+.up:
+	adda.l d1,a2
+	adda.l d1,a1
+.u:
+	move.b -(a2),-(a1)
+	subq.l #1,d1
+	bne .u
+.moved:
+	move.l a1,D_EDP(a6)
+	move.l a1,D_MEMTOP(a6)		; (the variables and temporaries stay under it)
+	bsr clear_all
+	clr.l D_INGN(a6)
+	clr.l D_INGL(a6)
+	bra edline
+.du:
+	ERROR E_DU
+.om:
+	ERROR E_OM
+.sig:
+	dc.b "IMLEDITR"
+	even
+
+; take in the edited text's lines from D_EDP (an error comes back here, at ederr)
+edline:
+	move.l D_EDP(a6),a2
+	tst.b (a2)
+	beq .done
+	addq.l #1,D_INGL(a6)
+	bsr ingline			; -> A2 at the line's end
+	bsr edeol
+	bra edline
+.done:
+	clr.l D_EDP(a6)			; memory as it was
+	move.l D_HIMEM(a6),d0
+	addq.l #1,d0
+	and.b #$fe,d0
+	move.l d0,D_MEMTOP(a6)
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	jmp ready
+
+; past the line's end at A2 (a return, a line feed, or both) -> D_EDP
+edeol:
+	move.b (a2),d0
+	beq .s
+	addq.l #1,a2
+	cmp.b #13,d0
+	bne .s
+	cmp.b #10,(a2)
+	bne .s
+	addq.l #1,a2
+.s:
+	move.l a2,D_EDP(a6)
+	rts
+
+; an error in the line of the edited text at D_EDP (error D0): shown with the line's
+; number in the text, and on to the next line
+ederr:
+	move.w d0,d7
+	bsr toplevel
+	bsr col0
+	moveq #'?',d0
+	bsr putc
+	lea errmsgs(pc),a0
+	bra .f
+.s:
+	tst.b (a0)+
+	bne .s
+.f:
+	dbra d7,.s
+	bsr puts
+	PRINTS " error in line "
+	moveq #0,d0
+	move.l D_INGL(a6),d1
+	bsr pint
+	PRINTS " of the text"
+	bsr crlf
+	move.l D_EDP(a6),a2		; the rest of the line
+.l:
+	move.b (a2),d0
+	beq .e
+	cmp.b #13,d0
+	beq .e
+	cmp.b #10,d0
+	beq .e
+	addq.l #1,a2
+	bra .l
+.e:
+	bsr edeol
+	bra edline
+
 ; an error stopped LOADTEXT while it had its file open: close it. Keeps every register
 lsabort:
 	tst.b D_LSREF(a6)
@@ -12347,6 +12526,12 @@ helptab:
 	dc.b "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
 	dc.b "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
 	dc.b "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
+	dc.b 0
+	dc.b "EDIT",0,0
+	dc.b "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10
+	dc.b "       ^O X ends it, and the text becomes the program again (a line with",10
+	dc.b "       an error is reported and skipped). Arrows or ^E ^X ^S ^D move,",10
+	dc.b "       Delete/^G delete, ^Y deletes a line, ^O and ^Q show their menus.",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10

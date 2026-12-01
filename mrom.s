@@ -19,6 +19,7 @@
 ;   B                     BASIC, cold start (clears the BASIC program)
 ;   W                     BASIC, warm start (keeps the program and variables)
 ;   P                     the ROM filer (docs/mli.md)
+;   X addr size           the screen editor (docs/editor.md) on the text at addr
 ;   ?                     help
 ;
 ; Memory map:
@@ -26,6 +27,7 @@
 ;   $000400-$000fff  monitor variables
 ;   $001000-$001003  BASIC: where its buffer (LOMEM) is
 ;   $001010-$001025  the MLI, FILER and CATALOG vectors (JMP abs.l, set at reset)
+;   $001028-$00102d  the EDIT vector (the screen editor, docs/editor.md)
 ;   $001100-$001fff  the MLI's and the ROM filer's RAM (docs/mli.md)
 ;   $002000-$00ffff  supervisor stack (the stack pointer starts at $010000)
 ;   $010000-$17ffff  user RAM (BASIC uses $010000-$16ffff by default)
@@ -61,6 +63,7 @@ USERRAM		equ	$10000
 MLIVEC		equ	$1010		; JMP to the MLI (docs/mli.md)
 MLIVEC_FILER	equ	$1018		; JMP to the ROM filer
 MLIVEC_CAT	equ	$1020		; JMP to CATALOG
+EDVEC		equ	$1028		; JMP to the screen editor (docs/editor.md)
 MLIINIT		equ	$11fc		; the MLI's "set up" mark (mli68.s m_init)
 
 ; RAM variables
@@ -267,6 +270,8 @@ cmdtab:
 	dc.l cmd_w
 	dc.w 'P'
 	dc.l cmd_p
+	dc.w 'X'
+	dc.l cmd_x
 	dc.w '?'
 	dc.l cmd_help
 	dc.w 0
@@ -726,10 +731,67 @@ mlivec:
 	move.l a1,MLIVEC_FILER+2
 	move.w d0,MLIVEC_CAT
 	move.l a2,MLIVEC_CAT+2
+	; the EDIT vector: the editor ("IMLEDITR" at +8 on a $100 boundary), or noedit
+	lea BASIC,a0
+.el:
+	cmpa.l #ROMBASE+$40000,a0
+	bcc.s .ne
+	lea 8(a0),a1
+	lea .esig(pc),a2
+	moveq #7,d1
+.ec:
+	cmpm.b (a1)+,(a2)+
+	dbne d1,.ec
+	beq.s .ef
+	lea $100(a0),a0
+	bra.s .el
+.ne:
+	lea noedit(pc),a0
+.ef:
+	move.w #$4ef9,EDVEC		; JMP abs.l
+	move.l a0,EDVEC+2
 	rts
 .sig:
 	dc.b "IMLPRDOS"
+.esig:
+	dc.b "IMLEDITR"
 	even
+
+; no editor: a length of 0 (the table at A6)
+noedit:
+	clr.b 6(a6)
+	clr.b 7(a6)
+	clr.b 8(a6)
+	PUTS <"No editor",13>
+	rts
+
+; X addr size: the screen editor on the text at addr (a buffer of size bytes, the zero
+; that ends the text included). Then the text's length
+cmd_x:
+	bsr gethex
+	bcs err
+	move.l d0,d2
+	bsr gethex
+	bcs err
+	lea patbuf,a6			; the table: buffer, size, length
+	moveq #2,d1
+.t:
+	move.b d2,(a6)+
+	move.b d0,2(a6)
+	lsr.l #8,d2
+	lsr.l #8,d0
+	dbra d1,.t
+	lea patbuf,a6
+	jsr EDVEC
+	PUTS "Length $"
+	moveq #0,d0
+	move.b 8(a6),d0
+	swap d0
+	move.b 7(a6),d0
+	lsl.w #8,d0
+	move.b 6(a6),d0
+	bsr phex24
+	bra crlf
 
 nofiler:
 	PUTS <"No MLI",13>
@@ -754,6 +816,7 @@ cmd_help:
 	PUTS <"B          BASIC (cold start)",13>
 	PUTS <"W          BASIC (warm start)",13>
 	PUTS <"P          ROM filer",13>
+	PUTS <"X a size   screen editor (docs/editor.md)",13>
 	rts
 
 ; ---------------------------------------------------------------- exceptions

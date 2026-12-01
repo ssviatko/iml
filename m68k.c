@@ -105,6 +105,24 @@ int main(int argc, char **argv)
 					memset(l_m, 0, l_msize);
 				} else {
 					printf("read $%lx bytes of MLI at $%06X.\n", l_msize, l_mli);
+					// the screen editor (docs/editor.md) at the next $100 boundary
+					// above the MLI, where the monitor looks for it
+					uint32_t l_ed = l_mli + ((l_msize + 0xff) & ~0xff);
+					FILE *erom = fopen("edit68.bin", "r");
+					if (erom == NULL) {
+						fprintf(stderr, "m68k: no edit68.bin, so no editor.\n");
+					} else {
+						uint8_t *l_e = mem + l_ed;
+						size_t l_esize = fread(l_e, 1, M68K_ROM_BASE + M68K_ROM_SIZE - l_ed, erom);
+						fclose(erom);
+						uint32_t l_eorg = (l_e[16] << 24) | (l_e[17] << 16) | (l_e[18] << 8) | l_e[19];
+						if ((l_esize < 22) || memcmp(l_e + 8, "IMLEDITR", 8) || (l_eorg != l_ed)) {
+							fprintf(stderr, "m68k: edit68.bin isn't an editor assembled for $%06X (rebuild it with make), not loaded.\n", l_ed);
+							memset(l_e, 0, l_esize);
+						} else {
+							printf("read $%lx bytes of editor at $%06X.\n", l_esize, l_ed);
+						}
+					}
 				}
 			}
 		}

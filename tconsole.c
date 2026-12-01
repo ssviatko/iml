@@ -120,6 +120,8 @@ static int escape_key(const char *a_seq)
 		return 0x0b; // right
 	if (!strcmp(a_seq, "[D") || !strcmp(a_seq, "OD"))
 		return 0x08; // left
+	if (!strcmp(a_seq, "[3~"))
+		return 0x7f; // Delete (the screen editor's delete to the left)
 	if (!strcmp(a_seq, "[1;7F") || !strcmp(a_seq, "[4;7~") || !strcmp(a_seq, "[8;7~"))
 		return -2; // ctrl-alt-end: warm reset
 	return -1;

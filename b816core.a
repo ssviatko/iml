@@ -52,7 +52,12 @@ warm:
 	bne cold
 @ok:
 	jsr cr_setbptr
-	jsr checkprog			; the program could have been changed from outside
+	+TSTD32 D_EDP			; stopped while EDIT took its text in: memory as it was
+	beq +
+	+CLRD32 D_EDP
+	jsr edmemtop
+	jsr clear_all
++	jsr checkprog			; the program could have been changed from outside
 	beq @same
 	jsr pstr
 	!tx "Program changed: variables cleared",13,0
@@ -252,6 +257,7 @@ setup:
 	and #$fffe
 	sta d0
 	+STD32 d0, D_MEMTOP
+	+CLRD32 D_EDP
 	+CLRDB D_TRACE
 	lda #$fff			; white in every mode
 	+STD D_GRCOLOR

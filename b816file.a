@@ -1696,6 +1696,204 @@ st_loadtext:
 	tcs
 	jmp ready
 
+; EDIT: the program in the screen editor (docs/editor.md), as LIST shows it; when the
+; editor ends, the text becomes the program, a line at a time as INGEST takes it (a line
+; that has an error: the error is shown, and the next line goes on). The variables are
+; cleared and the files closed; a running program stops. The text is in the free memory
+; while it's edited (the editor can use all of it), and at the top of memory while it's
+; taken in (MEMTOP is lowered below it, so the new program can't reach it)
+st_edit:
+	lda+3 EDVEC			; is there an editor? (JML to "IMLEDITR" at +8)
+	and #$00ff
+	cmp #$5c
+	bne @du
+	lda+3 EDVEC+1
+	sta a0
+	lda+3 EDVEC+3
+	and #$00ff
+	sta a0+2
+	ldy #8
+	ldx #0
+	+A8
+-	lda [a0],y
+	cmp edsig,x
+	bne @du8
+	iny
+	inx
+	cpx #8
+	bcc -
+	+A16
+	jsr clear_all
+	jsr mltlen			; D4 = the listing's length, with its zero
+	+LDD32 D_STRTOP,a1		; the free memory: the editor's buffer
+	+LDD32 D_MEMTOP,d5
+	+SUB32 a1,d5			; its size
+	+CMP32 d4,d5
+	bcs +
+	+ERROR E_OM
+@du8:
+	+A16
+@du:
+	+ERROR E_DU
++	+PUSH32 a1
+	jsr mlistto
+	+POP32 a0
+	+PUSH32 a0
+-	lda [a0]			; line feeds become returns
+	and #$00ff
+	beq +
+	cmp #10
+	bne ++
+	+A8
+	lda #13
+	sta [a0]
+	+A16
+++	+INC32 a0
+	bra -
++	+POP32 a2			; the table (at FT): the buffer, its size, the length
+	lda a2
+	sta+3 FT
+	+A8
+	lda a2+2
+	sta+3 FT+2
+	+A16
+	lda d5
+	sta+3 FT+3
+	+A8
+	lda d5+2
+	sta+3 FT+5
+	+A16
+	+PUSH32 a2
+	jsl EDVEC
+	!24 FT
+	lda+3 FT+6			; the length
+	sta d4
+	lda+3 FT+8
+	and #$00ff
+	sta d4+2
+	+POP32 a2			; the text
+	jsr do_new
+	+LDD32 D_MEMTOP,a3		; the text (and its zero) to the top of memory
+	+SUB32 d4,a3
+	+DEC32 a3
+	lda a3
+	and #$fffe
+	sta a3
+	+MOV32 a3,a1
+	+MOV32 d4,d1
+	+INC32 d1
+	+CMP32 a2,a1
+	beq @dn
+	bcs @up
+@dn:
+	+A8
+	lda [a2]
+	sta [a1]
+	+A16
+	+INC32 a2
+	+INC32 a1
+	+DEC32 d1
+	+TST32 d1
+	bne @dn
+	bra @moved
+@up:
+	+ADD32 d1,a2
+	+ADD32 d1,a1
+-	+DEC32 a2
+	+DEC32 a1
+	+A8
+	lda [a2]
+	sta [a1]
+	+A16
+	+DEC32 d1
+	+TST32 d1
+	bne -
+@moved:
+	+STD32 a3,D_EDP
+	+STD32 a3,D_MEMTOP		; (the variables and temporaries stay under it)
+	jsr clear_all
+	+CLRD32 D_INGN
+	+CLRD32 D_INGL
+	jmp edline
+edsig:
+	!tx "IMLEDITR"
+
+; take in the edited text's lines from D_EDP (an error comes back here, at ederr)
+edline:
+	+LDD32 D_EDP,a2
+	lda [a2]
+	and #$00ff
+	beq @done
+	ldy #D_INGL
+	jsr pk_incd
+	jsr ingline			; -> A2 at the line's end
+	jsr edeol
+	bra edline
+@done:
+	+CLRD32 D_EDP			; memory as it was
+	jsr edmemtop
+	jsr pk_clr
+	jmp ready
+
+; D_MEMTOP from HIMEM again (HIMEM+1, even)
+edmemtop:
+	+LDD32 D_HIMEM,d0
+	+INC32 d0
+	lda d0
+	and #$fffe
+	sta d0
+	+STD32 d0,D_MEMTOP
+	rts
+
+; past the line's end at A2 (a return, a line feed, or both) -> D_EDP
+edeol:
+	lda [a2]
+	and #$00ff
+	beq @s
+	+INC32 a2
+	cmp #13
+	bne @s
+	lda [a2]
+	and #$00ff
+	cmp #10
+	bne @s
+	+INC32 a2
+@s:
+	+STD32 a2,D_EDP
+	rts
+
+; an error (A) in the line of the edited text at D_EDP: shown with the line's number in
+; the text, and on to the next line
+ederr:
+	sta d7
+	jsr toplevel
+	jsr col0
+	lda #'?'
+	jsr tk_putc
+	lda d7
+	ldx #errmsgs
+	jsr tk_putn
+	jsr pstr
+	!tx " error in line ",0
+	+CLR32 d0
+	+LDD32 D_INGL,d1
+	jsr pint
+	jsr pstr
+	!tx " of the text",0
+	jsr crlf
+	+LDD32 D_EDP,a2			; the rest of the line
+-	lda [a2]
+	and #$00ff
+	beq +
+	cmp #13
+	beq +
+	cmp #10
+	beq +
+	+INC32 a2
+	bra -
++	jsr edeol
+	jmp edline
+
 ; an error stopped LOADTEXT while it had its file open: close it
 lsabort:
 	+LDDB D_LSREF

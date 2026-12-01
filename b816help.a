@@ -470,6 +470,12 @@ helptab
 	!tx "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
 	!tx "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	!tx 0
+	!tx "EDIT",0,0
+	!tx "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10
+	!tx "       ^O X ends it, and the text becomes the program again (a line with",10
+	!tx "       an error is reported and skipped). Arrows or ^E ^X ^S ^D move,",10
+	!tx "       Delete/^G delete, ^Y deletes a line, ^O and ^Q show their menus.",10
+	!tx 0
 	!tx "HELP",0,0
 	!tx "HELP            the whole manual (space for more, any other key stops)",10
 	!tx "HELP keyword    help on one keyword:  HELP PRINT, HELP MID$",10

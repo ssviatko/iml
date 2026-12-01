@@ -88,6 +88,7 @@ dpla_m = $3e
 dpla_h = $3f
 
 inbuff = $170400
+EDTBL = $17cbe0			;X: the editor's table (docs/editor.md)
 
 	jmp+2 x1crominit		;$1C0000: power on (from the E4 ROM)
 	jmp+2 monreenter		;$1C0003: back to the monitor (JML here from BASIC, any mode)
@@ -727,8 +728,12 @@ moncmd
 	jmp basiccmd
 .local13
 	cmp #'P'
-	bne .local14
+	bne .local15
 	jmp filercmd
+.local15
+	cmp #'X'
+	bne .local14
+	jmp editcmd
 .local14
 	jmp moncmd
 .localfp
@@ -757,6 +762,45 @@ haltmsg
 filercmd
 	jsl $001018			;P: the ROM filer (through its vector)
 	jmp moncmd
+
+	!zone editcmd
+editcmd					;X addr size: the screen editor (docs/editor.md) on the text at
+	jsr gethex24			;addr (6 digits: any bank), in a buffer of size bytes (the zero
+	bcc .bad			;that ends the text included). Then the text's length
+	lda asmval
+	sta+3 EDTBL
+	lda asmval+1
+	sta+3 EDTBL+1
+	lda asmval+2
+	sta+3 EDTBL+2
+	jsr gethex24
+	bcc .bad
+	lda asmval
+	sta+3 EDTBL+3
+	lda asmval+1
+	sta+3 EDTBL+4
+	lda asmval+2
+	sta+3 EDTBL+5
+	jsl $001028			;(through the EDIT vector)
+	!24 EDTBL
+	ldx #.lenmsg
+	stx dpla
+	lda #$1c
+	sta dpla_h
+	jsl l_prcdpla
+	lda+3 EDTBL+8
+	jsr+2 prhex
+	lda+3 EDTBL+7
+	jsr+2 prhex
+	lda+3 EDTBL+6
+	jsr+2 prhex
+	lda #$0d
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+.bad
+	jmp moncmd
+.lenmsg
+	!tx "Length $",0
 
 	!zone asciidumpcmd
 asciidumpcmd
@@ -2400,7 +2444,8 @@ basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
 
 	!zone mliinstall
 mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $001020)
-	php				;at the MLI: its header has "IMLPRDOS" at +8, on a $100 boundary
+	php
+	jsr edinstall				;at the MLI: its header has "IMLPRDOS" at +8, on a $100 boundary
 	rep #$10			;between BASIC and the end of bank $1C; they're JML header+0, +4
 	sep #$20			;and +22. No MLI: they go to nomli/nofiler. DB = $1C, D = 0
 	!as
@@ -2462,6 +2507,87 @@ mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $0010
 	!as
 .sigtxt
 	!tx "IMLPRDOS"
+
+	!zone edinstall
+edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
+	php				;("IMLEDITR" at $1E0008), else JML noedit
+	rep #$10
+	sep #$20
+	!as
+	!rl
+	ldx #$0000
+.c
+	lda+3 $1e0008,x
+	cmp .sig,x
+	bne .no
+	inx
+	cpx #$0008
+	bne .c
+	lda #$5c
+	sta+3 $001028
+	rep #$20
+	!al
+	lda #$0000
+	sta+3 $001029
+	sep #$20
+	!as
+	lda #$1e
+	sta+3 $00102b
+	plp
+	rts
+.no
+	lda #$5c
+	sta+3 $001028
+	rep #$20
+	!al
+	lda #noedit
+	sta+3 $001029
+	sep #$20
+	!as
+	lda #$1c
+	sta+3 $00102b
+	plp
+	rts
+.sig
+	!tx "IMLEDITR"
+
+noedit					;the EDIT vector without an editor (native mode, any widths; the
+	php				;registers are kept): skip the 3 inline bytes, say so
+	rep #$30
+	!al
+	!rl
+	pha
+	phx
+	phy
+	phb
+	phd
+	lda 11,s			;(1 D, 3 B, 4 Y, 6 X, 8 A, 10 P, 11 the return address)
+	clc
+	adc #3
+	sta 11,s
+	pea $0000
+	pld
+	phk
+	plb
+	ldx #.nemsg
+	stx dpla
+	sep #$20
+	!as
+	lda #$1c
+	sta dpla_h
+	jsl l_prcdpla
+	rep #$30
+	!al
+	pld
+	plb
+	ply
+	plx
+	pla
+	plp
+	rtl
+	!as
+.nemsg
+	!tx "No editor",$0d,0
 
 nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
 	php				;A = 1 (as wide as A is), carry set
@@ -3137,6 +3263,8 @@ helpmsg
 	!tx "M <mode>  Change video mode, 8/9"
 	!byte $0d
 	!tx "P         ROM filer (volumes, catalog)"
+	!byte $0d
+	!tx "X <addr> <size>  Screen editor (docs/editor.md)"
 	!byte $0d
 	!tx "Q         Halt the processor"
 	!byte $0d

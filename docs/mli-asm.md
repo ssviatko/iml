@@ -88,10 +88,12 @@ Memory
 Leave these alone:
 
     $001000-$001003  BASIC's LOMEM pointer
-    $001010-$001027  the three vectors
+    $001010-$001027  the three vectors (and $001028-$00102D, the screen editor's
+                     vector: docs/editor.md)
     $001100-$001FFF  the MLI's and the ROM filer's working memory
     $178000-$17A7FF  BASIC's file buffers, the ROM filer's and LOAD/SAVE's I/O buffers
                      (only matters when BASIC or the filer is in use)
+    $17B000-$17CFFF  the screen editor's memory, while it runs (docs/editor.md)
 
 plus, as usual, the monitor's and (if it's running) BASIC's memory: LOMEM-HIMEM,
 $10000-$16FFFF by default. On the 65816 also $000000-$0002FF (the monitor's and

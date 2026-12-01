@@ -136,6 +136,24 @@ int main(int argc, char **argv)
 		}
 	}
 	
+	// the screen editor (docs/editor.md) at the start of bank $1E, where the monitor looks
+	// for it
+	FILE *erom = fopen("edit816.bin", "r");
+	if (erom == NULL) {
+		fprintf(stderr, "65816: no edit816.bin, so no editor.\n");
+	} else {
+		uint8_t *l_e = mem + 0x1e0000;
+		size_t l_esize = fread(l_e, 1, 0x10000, erom);
+		fclose(erom);
+		uint32_t l_eorg = l_e[16] | (l_e[17] << 8) | (l_e[18] << 16) | (l_e[19] << 24);
+		if ((l_esize < 22) || memcmp(l_e + 8, "IMLEDITR", 8) || (l_eorg != 0x1e0000)) {
+			fprintf(stderr, "65816: edit816.bin isn't an editor assembled for $1E0000 (rebuild it with make), not loaded.\n");
+			memset(l_e, 0, l_esize);
+		} else {
+			printf("65816: read $%lx bytes of editor at $1E0000.\n", l_esize);
+		}
+	}
+
 	struct timeval start_time;
 	struct timeval end_time;
 	gettimeofday(&start_time, NULL);

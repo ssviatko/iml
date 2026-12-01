@@ -31,7 +31,8 @@ tconsole - Text console for a terminal, no X11 needed. It prints the characters
 the server writes to the text console (IO_CON_REGISTER and IO_CON_CR) on stdout
 as they are written, in video modes 8 and 9. Modes 0-7 show nothing, and the
 cursor position and clear screen soft switches are ignored. Keys are sent like
-fconsole sends them (Enter = 13, Backspace = 8, arrows = 8/9/10/11); Ctrl-Alt-End
+fconsole sends them (Enter = 13, Backspace = 8, arrows = 8/9/10/11, Delete = 127, as
+the screen editor wants it); Ctrl-Alt-End
 is a warm reset and Ctrl-C quits (Ctrl-Z is passed on as a key: it's BASIC's break key).
 Input can also be piped in.
 
@@ -135,6 +136,8 @@ bits within the bank set with B, except where noted; ? lists the commands:
   B, C, M, F?, Q  bank, colors, video mode (8/9), floating point help, halt
   Z [W]     IML BASIC: Z cold starts it, ZW warm starts it (keeping the program)
   P         the ROM filer (volumes, prefix, catalog; see docs/mli.md)
+  X <addr> <size>  the screen editor (docs/editor.md) on the text at addr (24 bits),
+            in a buffer of size bytes; then the text's length
 The 65816 BASIC is the same as the 68000 one (see BASIC_README, docs/basic816.md).
 Its first part (entry points, help text, manual, font: b816data.bin) is loaded at
 the next $100 boundary above the monitor in bank $1C, and its code (b816code.bin)
@@ -166,7 +169,8 @@ out from the size of mrom.bin, and m68k checks that basic.bin was built for it. 
 the monitor, B starts BASIC (cold start) and W goes back to it keeping the program
 (warm start); MONITOR in BASIC returns to the monitor. See BASIC_README for the
 language. P runs the ROM filer; the MLI and filer (mli68.bin) are loaded at the
-next $100 boundary above BASIC. BASIC's ROM image ends with the font DRAWTEXT uses (label "font" in
+next $100 boundary above BASIC, and the screen editor (edit68.bin; X addr size in the
+monitor, EDIT in BASIC, docs/editor.md) at the next one above the MLI. BASIC's ROM image ends with the font DRAWTEXT uses (label "font" in
 basic.lst, on a $100 boundary): for each character from 32 to 126, then a box
 for any other, a width byte and 9 row bytes (bit 7 is the leftmost pixel).
 

@@ -64,9 +64,10 @@ $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 
 	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS)
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a
 
 	acme -r e4.r e4.a
+	acme -r edit816.r edit816.a
 	acme -r 1c.r 1c.a
 	python3 b816gen.py
 	acme -DBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
@@ -82,11 +83,12 @@ $(Z80_TARGET): $(Z80_OBJS)
 	z80asm zrom.z80 -o zrom.bin -l 2> zrom.lst
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DEDBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) + (($$(stat -c %s mli68.bin) + 0xff) & ~0xff) )) -L edit68.lst -o edit68.bin edit68.s
 	$(LD) $(M68K_OBJS) -o $(M68K_TARGET) $(LDFLAGS)
 
 $(RV_TARGET): $(RV_OBJS)
