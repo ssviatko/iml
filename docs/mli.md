@@ -231,7 +231,9 @@ Called from the monitor (P on both) or BASIC (FILER) through the FILER vector (6
 in native mode; 68000: JSR), it returns when the user quits. A command line like the
 monitor's: the prompt is "FILER>", the first letter of the command decides (so whole
 words work too; CO... is COPY, C or CA... the catalog), anything after the first space
-is the argument. Numbers are hex: 1234, $1234 or 1234h; a file type is 00-FF.
+is the argument. Numbers are hex: 1234, $1234 or 1234h. A file type is hex (00-FF) or
+one of the catalog's names, in any case: TXT BIN DIR ADB AWP ASP PAS CMD INT IVR BAS VAR
+REL SYS.
 
     O            the volumes online:  "N  /NAME" per device (N its hex number), or
                  "N  (error $xx)"
@@ -239,19 +241,21 @@ is the argument. Numbers are hex: 1234, $1234 or 1234h; a file type is 00-FF.
     C [path]     catalog (the prefix if no path)
     D path       delete a file or an empty directory, after "Delete path (Y/N)?"
     R old new    rename (in the same directory)
+    M path       make an empty directory
     CO from to   copy a file (not a directory): the copy gets the source's type, aux
                  type, access and dates; it mustn't exist ($47). If anything goes wrong
                  the copy is deleted again. Uses the I/O buffers $17A000 and $17A400 and
                  4096 bytes at $17A800
     S path addr len [TYPE=xx]
-                 save memory as a file: type xx (BIN, $06, if not given), aux type the
+                 save memory as a file: type xx (TYPE=BAS, TYPE=$FC, or just BAS;
+                 BIN if not given), aux type the
                  address' low 16 bits. A file of that name and type is replaced; a
                  directory or another type: $4A (file type mismatch). Past $1FFFFF: $56
     L path addr  load a file (all of it) into memory at addr: "Loaded $nnnnnn bytes at
                  $aaaaaa". Not over $1000-$1FFF (the vectors and the MLI's and filer's
                  memory), the filer's I/O buffer or past $1FFFFF: $56 (bad buffer
                  address)
-    T path type  change a file's type (also T path TYPE=xx), keeping its access, aux
+    T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS), keeping its access, aux
                  type and modification date; a directory: $4B
     Q            back to where it was called from
     ?            these commands

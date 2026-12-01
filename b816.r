@@ -780,7 +780,7 @@
 ; ******** Source: b816.a
 
 ; ******** Source: b816data.sym
-     1                          manual = $1c0000 + $54f0
+     1                          manual = $1c0000 + $5508
      2                          font = $1c0000 + $ee00
      3                          fontend = $1c0000 + $f1c0
      4                          helptab = $1c0000 + $1a16
@@ -16895,7 +16895,7 @@
     19  9cb7 c9a200             	cmp #TK_ELSE
     20  9cba d00d               	bne @topic
     21                          @manual:
-    22  9cbc a9f0548520a91c00...	+LDI32 manual, a0
+    22  9cbc a908558520a91c00...	+LDI32 manual, a0
     23  9cc6 4c6a9f             	jmp pager
     24                          @topic:
     25                          	; the topic: a keyword (a token) or a word

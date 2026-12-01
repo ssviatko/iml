@@ -3208,9 +3208,9 @@
   3206  b783 f40000             	pea $0000
   3207  b786 ab                 	plb
   3208  b787 ab                 	plb
-  3209  b788 a9fac42011c4       	+PUTS fibanner
-  3210  b78e a911c52011c4       .cmd	+PUTS fiprompt
-  3211  b794 20acc4             	jsr figetline
+  3209  b788 a9e6c520fdc4       	+PUTS fibanner
+  3210  b78e a9fdc520fdc4       .cmd	+PUTS fiprompt
+  3211  b794 2098c5             	jsr figetline
   3212  b797 e220               	+A8			; the command: its first letter, then the argument (anything
   3213  b799 a20000             	ldx #0			; after the first space)
   3214  b79c bd001c             -	lda FI_LINE,x
@@ -3267,1580 +3267,1687 @@
   3265  b7ff f08d               	beq .cmd
   3266  b801 c94f00             	cmp #'O'
   3267  b804 d006               	bne +
-  3268  b806 2088b8             	jsr fionline
+  3268  b806 2093b8             	jsr fionline
   3269  b809 4c8eb7             	jmp .cmd
   3270  b80c c95000             +	cmp #'P'
   3271  b80f d006               	bne +
-  3272  b811 2031b9             	jsr fiprefix
+  3272  b811 203cb9             	jsr fiprefix
   3273  b814 4c8eb7             	jmp .cmd
   3274  b817 c94300             +	cmp #'C'
   3275  b81a d013               	bne ++
   3276  b81c a634               	ldx ficmd2		; CO...: COPY; C, CA...: catalog
   3277  b81e e04f00             	cpx #'O'
   3278  b821 d006               	bne +
-  3279  b823 2022ba             	jsr ficopycmd
+  3279  b823 2063ba             	jsr ficopycmd
   3280  b826 4c8eb7             	jmp .cmd
-  3281  b829 209db9             +	jsr ficcmd
+  3281  b829 20a8b9             +	jsr ficcmd
   3282  b82c 4c8eb7             	jmp .cmd
   3283  b82f c94400             ++	cmp #'D'
   3284  b832 d006               	bne +
-  3285  b834 209eba             	jsr fidelete
+  3285  b834 20dfba             	jsr fidelete
   3286  b837 4c8eb7             	jmp .cmd
   3287  b83a c95200             +	cmp #'R'
   3288  b83d d006               	bne +
-  3289  b83f 20fbb9             	jsr firename
+  3289  b83f 203cba             	jsr firename
   3290  b842 4c8eb7             	jmp .cmd
   3291  b845 c95300             +	cmp #'S'
   3292  b848 d006               	bne +
-  3293  b84a 202cba             	jsr fisavecmd
+  3293  b84a 206dba             	jsr fisavecmd
   3294  b84d 4c8eb7             	jmp .cmd
   3295  b850 c94c00             +	cmp #'L'
   3296  b853 d006               	bne +
-  3297  b855 2072ba             	jsr filoadcmd
+  3297  b855 20b3ba             	jsr filoadcmd
   3298  b858 4c8eb7             	jmp .cmd
   3299  b85b c95400             +	cmp #'T'
   3300  b85e d006               	bne +
-  3301  b860 204aba             	jsr fitypecmd
+  3301  b860 208bba             	jsr fitypecmd
   3302  b863 4c8eb7             	jmp .cmd
-  3303  b866 c93f00             +	cmp #'?'
-  3304  b869 d009               	bne +
-  3305  b86b a918c52011c4       	+PUTS fihelp
-  3306  b871 4c8eb7             	jmp .cmd
-  3307  b874 c95100             +	cmp #'Q'
-  3308  b877 f009               	beq .quit
-  3309  b879 a935c72011c4       	+PUTS fiunknown
-  3310  b87f 4c8eb7             	jmp .cmd
-  3311  b882 ab                 .quit	plb
-  3312  b883 2b                 	pld
-  3313  b884 7a                 	ply
-  3314  b885 fa                 	plx
-  3315  b886 28                 	plp
-  3316  b887 6b                 	rtl
-  3317                          
-  3318                          	!zone fionline
-  3319                          fionline			; O: the volumes online
-  3320  b888 a20e01             	ldx #270		; (cleared: the list ends with a 0 byte, and a record for
-  3321  b88b a90000             	lda #0			; device 0 with an error starts with one too)
-  3322  b88e 9f00a017           -	sta FI_IOBUF,x
-  3323  b892 ca                 	dex
-  3324  b893 ca                 	dex
-  3325  b894 10f8               	bpl -
-  3326  b896 e220               	+A8
-  3327  b898 a902               	lda #2
-  3328  b89a 8d501c             	sta FI_PARM
-  3329  b89d 9c511c             	stz FI_PARM+1
-  3330  b8a0 c220               	+A16
-  3331  b8a2 a900a0             	lda #FI_IOBUF & $ffff
-  3332  b8a5 8d521c             	sta FI_PARM+2
-  3333  b8a8 a91700             	lda #FI_IOBUF >> 16
-  3334  b8ab 8d541c             	sta FI_PARM+4
-  3335  b8ae 2200a11dc5501c00   	+MLI $c5
-  3336  b8b6 9003               	bcc +
-  3337  b8b8 4cb7b9             	jmp fierror
-  3338  b8bb a20000             +	ldx #0
-  3339  b8be a91000             	lda #16
-  3340  b8c1 852a               	sta fit1
-  3341  b8c3 bf00a017           .rec	lda FI_IOBUF,x
-  3342  b8c7 29ff00             	and #$00ff
-  3343  b8ca d00a               	bne +
-  3344  b8cc bf01a017           	lda FI_IOBUF+1,x
-  3345  b8d0 29ff00             	and #$00ff
-  3346  b8d3 d001               	bne +
-  3347  b8d5 60                 	rts
-  3348  b8d6 8628               +	stx fit0
-  3349  b8d8 bf00a017           	lda FI_IOBUF,x
-  3350  b8dc 4a                 	lsr
-  3351  b8dd 4a                 	lsr
-  3352  b8de 4a                 	lsr
-  3353  b8df 4a                 	lsr
-  3354  b8e0 2032c4             	jsr fihexdig
-  3355  b8e3 a92000             	lda #' '
-  3356  b8e6 20eec3             	jsr fiputc
-  3357  b8e9 20eec3             	jsr fiputc
-  3358  b8ec a628               	ldx fit0
-  3359  b8ee bf00a017           	lda FI_IOBUF,x
-  3360  b8f2 290f00             	and #$000f
-  3361  b8f5 f016               	beq .err
-  3362  b8f7 852c               	sta fit2
-  3363  b8f9 a92f00             	lda #'/'
-  3364  b8fc 20eec3             	jsr fiputc
-  3365  b8ff e8                 -	inx
-  3366  b900 bf00a017           	lda FI_IOBUF,x
-  3367  b904 20eec3             	jsr fiputc
-  3368  b907 c62c               	dec fit2
-  3369  b909 d0f4               	bne -
-  3370  b90b 8015               	bra .nl
-  3371  b90d a95dc72011c4       .err	+PUTS fierrpar
-  3372  b913 a628               	ldx fit0
-  3373  b915 bf01a017           	lda FI_IOBUF+1,x
-  3374  b919 2029c4             	jsr fihex8
-  3375  b91c a92900             	lda #')'
-  3376  b91f 20eec3             	jsr fiputc
-  3377  b922 20fbc3             .nl	jsr ficr
-  3378  b925 a528               	lda fit0
-  3379  b927 18                 	clc
-  3380  b928 691000             	adc #16
-  3381  b92b aa                 	tax
-  3382  b92c c62a               	dec fit1
-  3383  b92e d093               	bne .rec
-  3384  b930 60                 	rts
-  3385                          
-  3386                          	!zone fiprefix
-  3387                          fiprefix			; P [path]: set the prefix, or show it
-  3388  b931 ad001d             	lda FI_ARG
-  3389  b934 29ff00             	and #$00ff
-  3390  b937 d028               	bne .set
-  3391  b939 a9b41c             	lda #FI_FULL
-  3392  b93c 206db9             	jsr figetpfx
-  3393  b93f adb41c             	lda FI_FULL
-  3394  b942 29ff00             	and #$00ff
-  3395  b945 d007               	bne +
-  3396  b947 a952c72011c4       	+PUTS finopfx
-  3397  b94d 60                 	rts
-  3398  b94e 8528               +	sta fit0
-  3399  b950 a20000             	ldx #0
-  3400  b953 bdb51c             -	lda FI_FULL+1,x
-  3401  b956 20eec3             	jsr fiputc
-  3402  b959 e8                 	inx
-  3403  b95a e428               	cpx fit0
-  3404  b95c d0f5               	bne -
-  3405  b95e 4cfbc3             	jmp ficr
-  3406  b961 a9001d             .set	lda #FI_ARG
-  3407  b964 2085b9             	jsr fisetpfx
-  3408  b967 9003               	bcc +
-  3409  b969 4cb7b9             	jmp fierror
-  3410  b96c 60                 +	rts
-  3411                          
-  3412                          figetpfx			; GET_PREFIX into the buffer at A (bank 0)
-  3413  b96d 8d511c             	sta FI_PARM+1
-  3414  b970 9c531c             	stz FI_PARM+3
-  3415  b973 e220               	+A8
-  3416  b975 a901               	lda #1
-  3417  b977 8d501c             	sta FI_PARM
-  3418  b97a c220               	+A16
-  3419  b97c 2200a11dc7501c00   	+MLI $c7
-  3420  b984 60                 	rts
-  3421                          
-  3422                          fisetpfx			; SET_PREFIX to the path at A (bank 0): carry set, A = the error
-  3423  b985 8d511c             	sta FI_PARM+1
-  3424  b988 9c531c             	stz FI_PARM+3
-  3425  b98b e220               	+A8
-  3426  b98d a901               	lda #1
-  3427  b98f 8d501c             	sta FI_PARM
-  3428  b992 c220               	+A16
-  3429  b994 2200a11dc6501c00   	+MLI $c6
-  3430  b99c 60                 	rts
-  3431                          
-  3432                          	!zone ficcmd
-  3433                          ficcmd				; C [path]: catalog
-  3434  b99d 6416               	stz ficpath
-  3435  b99f 6418               	stz ficpath+2
-  3436  b9a1 ad001d             	lda FI_ARG
-  3437  b9a4 29ff00             	and #$00ff
-  3438  b9a7 f005               	beq +
-  3439  b9a9 a9001d             	lda #FI_ARG
-  3440  b9ac 8516               	sta ficpath
-  3441  b9ae 204bc0             +	jsr fidocat
-  3442  b9b1 f003               	beq +
-  3443  b9b3 4cb7b9             	jmp fierror
-  3444  b9b6 60                 +	rts
-  3445                          
-  3446                          	!zone fierror
-  3447                          fierror				; "Error $xx: the message"
-  3448  b9b7 29ff00             	and #$00ff
-  3449  b9ba 8528               	sta fit0
-  3450  b9bc a966c72011c4       	+PUTS fierrtxt
-  3451  b9c2 a528               	lda fit0
-  3452  b9c4 2029c4             	jsr fihex8
-  3453  b9c7 a93a00             	lda #':'
-  3454  b9ca 20eec3             	jsr fiputc
-  3455  b9cd a92000             	lda #' '
-  3456  b9d0 20eec3             	jsr fiputc
-  3457  b9d3 a20000             	ldx #0
-  3458  b9d6 bf9fc81d           .l	lda+3 CBL+fierrtab,x	; (code, message, 0) ..., 0
-  3459  b9da 29ff00             	and #$00ff
-  3460  b9dd f011               	beq .found			; (the end: "error")
-  3461  b9df c528               	cmp fit0
-  3462  b9e1 f00d               	beq .found
-  3463  b9e3 e8                 -	inx
-  3464  b9e4 bf9fc81d           	lda+3 CBL+fierrtab,x
-  3465  b9e8 29ff00             	and #$00ff
-  3466  b9eb d0f6               	bne -
-  3467  b9ed e8                 	inx
-  3468  b9ee 80e6               	bra .l
-  3469  b9f0 8a                 .found	txa
-  3470  b9f1 18                 	clc
-  3471  b9f2 69a0c8             	adc #fierrtab+1
-  3472  b9f5 2011c4             	jsr fiputs
-  3473  b9f8 4cfbc3             	jmp ficr
-  3474                          
-  3475                          ; ---------------------------------------------------------------- D, R, CO, S, L, T
-  3476                          
-  3477                          firename			; R old new: rename (in the same directory)
-  3478  b9fb 20fcba             	jsr fisplit
-  3479  b9fe b043               	bcs fibad
-  3480  ba00 a90200             	lda #2
-  3481  ba03 8d501c             	sta FI_PARM
-  3482  ba06 a9001d             	lda #FI_ARG
-  3483  ba09 8d511c             	sta FI_PARM+1
-  3484  ba0c 9c531c             	stz FI_PARM+3
-  3485  ba0f a9601d             	lda #FI_ARG2
-  3486  ba12 8d541c             	sta FI_PARM+4
-  3487  ba15 9c561c             	stz FI_PARM+6
-  3488  ba18 2200a11dc2501c00   	+MLI $c2
-  3489  ba20 801b               	bra fidone
-  3490                          
-  3491                          ficopycmd			; CO from to: copy a file
-  3492  ba22 20fcba             	jsr fisplit
-  3493  ba25 b01c               	bcs fibad
-  3494  ba27 20e4bd             	jsr ficopy
-  3495  ba2a 8011               	bra fidone
-  3496                          
-  3497                          fisavecmd			; S path addr len [TYPE=xx]: save memory as a file (BIN)
-  3498  ba2c 2049bb             	jsr fipathnums
-  3499  ba2f b012               	bcs fibad
-  3500  ba31 a536               	lda finct
-  3501  ba33 c90200             	cmp #2
-  3502  ba36 d00b               	bne fibad
-  3503  ba38 208fbc             	jsr fibsave
-  3504  ba3b 8000               	bra fidone
-  3505                          
-  3506  ba3d 9003               fidone	bcc +			; carry set: print the error in A
-  3507  ba3f 4cb7b9             	jmp fierror
-  3508  ba42 60                 +	rts
-  3509                          
-  3510  ba43 a907c72011c4       fibad	+PUTS fiq		; the wrong arguments
-  3511  ba49 60                 	rts
-  3512                          
-  3513                          fitypecmd			; T path type: set a file's type (type: xx or TYPE=xx)
-  3514  ba4a 2049bb             	jsr fipathnums
-  3515  ba4d b0f4               	bcs fibad
-  3516  ba4f a542               	lda fihastype
-  3517  ba51 f006               	beq +
-  3518  ba53 a536               	lda finct		; TYPE=xx, and no number
-  3519  ba55 d0ec               	bne fibad
-  3520  ba57 8014               	bra ++
-  3521  ba59 a536               +	lda finct		; one number, $00-$FF
-  3522  ba5b c90100             	cmp #1
-  3523  ba5e d0e3               	bne fibad
-  3524  ba60 a53a               	lda fiaddr+2
-  3525  ba62 d0df               	bne fibad
-  3526  ba64 a538               	lda fiaddr
-  3527  ba66 c90001             	cmp #$0100
-  3528  ba69 b0d8               	bcs fibad
-  3529  ba6b 8540               	sta fitype
-  3530  ba6d 20c7be             ++	jsr fisettype
-  3531  ba70 80cb               	bra fidone
+  3303  b866 c94d00             +	cmp #'M'
+  3304  b869 d006               	bne +
+  3305  b86b 2006ba             	jsr fimkdir
+  3306  b86e 4c8eb7             	jmp .cmd
+  3307  b871 c93f00             +	cmp #'?'
+  3308  b874 d009               	bne +
+  3309  b876 a904c620fdc4       	+PUTS fihelp
+  3310  b87c 4c8eb7             	jmp .cmd
+  3311  b87f c95100             +	cmp #'Q'
+  3312  b882 f009               	beq .quit
+  3313  b884 a97fc820fdc4       	+PUTS fiunknown
+  3314  b88a 4c8eb7             	jmp .cmd
+  3315  b88d ab                 .quit	plb
+  3316  b88e 2b                 	pld
+  3317  b88f 7a                 	ply
+  3318  b890 fa                 	plx
+  3319  b891 28                 	plp
+  3320  b892 6b                 	rtl
+  3321                          
+  3322                          	!zone fionline
+  3323                          fionline			; O: the volumes online
+  3324  b893 a20e01             	ldx #270		; (cleared: the list ends with a 0 byte, and a record for
+  3325  b896 a90000             	lda #0			; device 0 with an error starts with one too)
+  3326  b899 9f00a017           -	sta FI_IOBUF,x
+  3327  b89d ca                 	dex
+  3328  b89e ca                 	dex
+  3329  b89f 10f8               	bpl -
+  3330  b8a1 e220               	+A8
+  3331  b8a3 a902               	lda #2
+  3332  b8a5 8d501c             	sta FI_PARM
+  3333  b8a8 9c511c             	stz FI_PARM+1
+  3334  b8ab c220               	+A16
+  3335  b8ad a900a0             	lda #FI_IOBUF & $ffff
+  3336  b8b0 8d521c             	sta FI_PARM+2
+  3337  b8b3 a91700             	lda #FI_IOBUF >> 16
+  3338  b8b6 8d541c             	sta FI_PARM+4
+  3339  b8b9 2200a11dc5501c00   	+MLI $c5
+  3340  b8c1 9003               	bcc +
+  3341  b8c3 4cc2b9             	jmp fierror
+  3342  b8c6 a20000             +	ldx #0
+  3343  b8c9 a91000             	lda #16
+  3344  b8cc 852a               	sta fit1
+  3345  b8ce bf00a017           .rec	lda FI_IOBUF,x
+  3346  b8d2 29ff00             	and #$00ff
+  3347  b8d5 d00a               	bne +
+  3348  b8d7 bf01a017           	lda FI_IOBUF+1,x
+  3349  b8db 29ff00             	and #$00ff
+  3350  b8de d001               	bne +
+  3351  b8e0 60                 	rts
+  3352  b8e1 8628               +	stx fit0
+  3353  b8e3 bf00a017           	lda FI_IOBUF,x
+  3354  b8e7 4a                 	lsr
+  3355  b8e8 4a                 	lsr
+  3356  b8e9 4a                 	lsr
+  3357  b8ea 4a                 	lsr
+  3358  b8eb 201ec5             	jsr fihexdig
+  3359  b8ee a92000             	lda #' '
+  3360  b8f1 20dac4             	jsr fiputc
+  3361  b8f4 20dac4             	jsr fiputc
+  3362  b8f7 a628               	ldx fit0
+  3363  b8f9 bf00a017           	lda FI_IOBUF,x
+  3364  b8fd 290f00             	and #$000f
+  3365  b900 f016               	beq .err
+  3366  b902 852c               	sta fit2
+  3367  b904 a92f00             	lda #'/'
+  3368  b907 20dac4             	jsr fiputc
+  3369  b90a e8                 -	inx
+  3370  b90b bf00a017           	lda FI_IOBUF,x
+  3371  b90f 20dac4             	jsr fiputc
+  3372  b912 c62c               	dec fit2
+  3373  b914 d0f4               	bne -
+  3374  b916 8015               	bra .nl
+  3375  b918 a9a7c820fdc4       .err	+PUTS fierrpar
+  3376  b91e a628               	ldx fit0
+  3377  b920 bf01a017           	lda FI_IOBUF+1,x
+  3378  b924 2015c5             	jsr fihex8
+  3379  b927 a92900             	lda #')'
+  3380  b92a 20dac4             	jsr fiputc
+  3381  b92d 20e7c4             .nl	jsr ficr
+  3382  b930 a528               	lda fit0
+  3383  b932 18                 	clc
+  3384  b933 691000             	adc #16
+  3385  b936 aa                 	tax
+  3386  b937 c62a               	dec fit1
+  3387  b939 d093               	bne .rec
+  3388  b93b 60                 	rts
+  3389                          
+  3390                          	!zone fiprefix
+  3391                          fiprefix			; P [path]: set the prefix, or show it
+  3392  b93c ad001d             	lda FI_ARG
+  3393  b93f 29ff00             	and #$00ff
+  3394  b942 d028               	bne .set
+  3395  b944 a9b41c             	lda #FI_FULL
+  3396  b947 2078b9             	jsr figetpfx
+  3397  b94a adb41c             	lda FI_FULL
+  3398  b94d 29ff00             	and #$00ff
+  3399  b950 d007               	bne +
+  3400  b952 a99cc820fdc4       	+PUTS finopfx
+  3401  b958 60                 	rts
+  3402  b959 8528               +	sta fit0
+  3403  b95b a20000             	ldx #0
+  3404  b95e bdb51c             -	lda FI_FULL+1,x
+  3405  b961 20dac4             	jsr fiputc
+  3406  b964 e8                 	inx
+  3407  b965 e428               	cpx fit0
+  3408  b967 d0f5               	bne -
+  3409  b969 4ce7c4             	jmp ficr
+  3410  b96c a9001d             .set	lda #FI_ARG
+  3411  b96f 2090b9             	jsr fisetpfx
+  3412  b972 9003               	bcc +
+  3413  b974 4cc2b9             	jmp fierror
+  3414  b977 60                 +	rts
+  3415                          
+  3416                          figetpfx			; GET_PREFIX into the buffer at A (bank 0)
+  3417  b978 8d511c             	sta FI_PARM+1
+  3418  b97b 9c531c             	stz FI_PARM+3
+  3419  b97e e220               	+A8
+  3420  b980 a901               	lda #1
+  3421  b982 8d501c             	sta FI_PARM
+  3422  b985 c220               	+A16
+  3423  b987 2200a11dc7501c00   	+MLI $c7
+  3424  b98f 60                 	rts
+  3425                          
+  3426                          fisetpfx			; SET_PREFIX to the path at A (bank 0): carry set, A = the error
+  3427  b990 8d511c             	sta FI_PARM+1
+  3428  b993 9c531c             	stz FI_PARM+3
+  3429  b996 e220               	+A8
+  3430  b998 a901               	lda #1
+  3431  b99a 8d501c             	sta FI_PARM
+  3432  b99d c220               	+A16
+  3433  b99f 2200a11dc6501c00   	+MLI $c6
+  3434  b9a7 60                 	rts
+  3435                          
+  3436                          	!zone ficcmd
+  3437                          ficcmd				; C [path]: catalog
+  3438  b9a8 6416               	stz ficpath
+  3439  b9aa 6418               	stz ficpath+2
+  3440  b9ac ad001d             	lda FI_ARG
+  3441  b9af 29ff00             	and #$00ff
+  3442  b9b2 f005               	beq +
+  3443  b9b4 a9001d             	lda #FI_ARG
+  3444  b9b7 8516               	sta ficpath
+  3445  b9b9 2037c1             +	jsr fidocat
+  3446  b9bc f003               	beq +
+  3447  b9be 4cc2b9             	jmp fierror
+  3448  b9c1 60                 +	rts
+  3449                          
+  3450                          	!zone fierror
+  3451                          fierror				; "Error $xx: the message"
+  3452  b9c2 29ff00             	and #$00ff
+  3453  b9c5 8528               	sta fit0
+  3454  b9c7 a9b0c820fdc4       	+PUTS fierrtxt
+  3455  b9cd a528               	lda fit0
+  3456  b9cf 2015c5             	jsr fihex8
+  3457  b9d2 a93a00             	lda #':'
+  3458  b9d5 20dac4             	jsr fiputc
+  3459  b9d8 a92000             	lda #' '
+  3460  b9db 20dac4             	jsr fiputc
+  3461  b9de a20000             	ldx #0
+  3462  b9e1 bfe9c91d           .l	lda+3 CBL+fierrtab,x	; (code, message, 0) ..., 0
+  3463  b9e5 29ff00             	and #$00ff
+  3464  b9e8 f011               	beq .found			; (the end: "error")
+  3465  b9ea c528               	cmp fit0
+  3466  b9ec f00d               	beq .found
+  3467  b9ee e8                 -	inx
+  3468  b9ef bfe9c91d           	lda+3 CBL+fierrtab,x
+  3469  b9f3 29ff00             	and #$00ff
+  3470  b9f6 d0f6               	bne -
+  3471  b9f8 e8                 	inx
+  3472  b9f9 80e6               	bra .l
+  3473  b9fb 8a                 .found	txa
+  3474  b9fc 18                 	clc
+  3475  b9fd 69eac9             	adc #fierrtab+1
+  3476  ba00 20fdc4             	jsr fiputs
+  3477  ba03 4ce7c4             	jmp ficr
+  3478                          
+  3479                          ; ---------------------------------------------------------------- D, R, CO, S, L, T
+  3480                          
+  3481                          fimkdir				; M path: make a directory
+  3482  ba06 ad001d             	lda FI_ARG
+  3483  ba09 29ff00             	and #$00ff
+  3484  ba0c f076               	beq fibad
+  3485  ba0e a90700             	lda #7				; CREATE
+  3486  ba11 8d501c             	sta FI_PARM
+  3487  ba14 a9001d             	lda #FI_ARG
+  3488  ba17 8d511c             	sta FI_PARM+1
+  3489  ba1a 9c531c             	stz FI_PARM+3			; (the path's bank: 0)
+  3490  ba1d a9c30f             	lda #$0fc3			; access $C3, file type $0F (DIR)
+  3491  ba20 8d541c             	sta FI_PARM+4
+  3492  ba23 9c561c             	stz FI_PARM+6			; aux type
+  3493  ba26 a90d00             	lda #$000d			; storage type $0D, then the date and time: now
+  3494  ba29 8d581c             	sta FI_PARM+8
+  3495  ba2c 9c5a1c             	stz FI_PARM+10
+  3496  ba2f 9c5b1c             	stz FI_PARM+11
+  3497  ba32 2200a11dc0501c00   	+MLI $c0
+  3498  ba3a 8042               	bra fidone
+  3499                          
+  3500                          firename			; R old new: rename (in the same directory)
+  3501  ba3c 203dbb             	jsr fisplit
+  3502  ba3f b043               	bcs fibad
+  3503  ba41 a90200             	lda #2
+  3504  ba44 8d501c             	sta FI_PARM
+  3505  ba47 a9001d             	lda #FI_ARG
+  3506  ba4a 8d511c             	sta FI_PARM+1
+  3507  ba4d 9c531c             	stz FI_PARM+3
+  3508  ba50 a9601d             	lda #FI_ARG2
+  3509  ba53 8d541c             	sta FI_PARM+4
+  3510  ba56 9c561c             	stz FI_PARM+6
+  3511  ba59 2200a11dc2501c00   	+MLI $c2
+  3512  ba61 801b               	bra fidone
+  3513                          
+  3514                          ficopycmd			; CO from to: copy a file
+  3515  ba63 203dbb             	jsr fisplit
+  3516  ba66 b01c               	bcs fibad
+  3517  ba68 20d0be             	jsr ficopy
+  3518  ba6b 8011               	bra fidone
+  3519                          
+  3520                          fisavecmd			; S path addr len [TYPE=xx]: save memory as a file (BIN)
+  3521  ba6d 2011bc             	jsr fipathnums
+  3522  ba70 b012               	bcs fibad
+  3523  ba72 a536               	lda finct
+  3524  ba74 c90200             	cmp #2
+  3525  ba77 d00b               	bne fibad
+  3526  ba79 207bbd             	jsr fibsave
+  3527  ba7c 8000               	bra fidone
+  3528                          
+  3529  ba7e 9003               fidone	bcc +			; carry set: print the error in A
+  3530  ba80 4cc2b9             	jmp fierror
+  3531  ba83 60                 +	rts
   3532                          
-  3533                          filoadcmd			; L path addr: load a file into memory
-  3534  ba72 2049bb             	jsr fipathnums
-  3535  ba75 b0cc               	bcs fibad
-  3536  ba77 a536               	lda finct
-  3537  ba79 c90100             	cmp #1
-  3538  ba7c d0c5               	bne fibad
-  3539  ba7e 2036bd             	jsr fibload
-  3540  ba81 b0ba               	bcs fidone
-  3541  ba83 a91bc72011c4       	+PUTS filoaded		; "Loaded $LLLLLL bytes at $AAAAAA"
-  3542  ba89 a23c00             	ldx #filen
-  3543  ba8c 2080bc             	jsr fihex24
-  3544  ba8f a924c72011c4       	+PUTS fibytesat
-  3545  ba95 a23800             	ldx #fiaddr
-  3546  ba98 2080bc             	jsr fihex24
-  3547  ba9b 4cfbc3             	jmp ficr
-  3548                          
-  3549                          	!zone fidelete
-  3550                          fidelete			; D path: delete a file or an empty directory, after asking
-  3551  ba9e ad001d             	lda FI_ARG
-  3552  baa1 29ff00             	and #$00ff
-  3553  baa4 d003               	bne +
-  3554  baa6 4c43ba             	jmp fibad
-  3555  baa9 852c               +	sta fit2
-  3556  baab a90ac72011c4       	+PUTS fidelq
-  3557  bab1 a20000             	ldx #0
-  3558  bab4 bd011d             -	lda FI_ARG+1,x
-  3559  bab7 20eec3             	jsr fiputc
-  3560  baba e8                 	inx
-  3561  babb e42c               	cpx fit2
-  3562  babd d0f5               	bne -
-  3563  babf a912c72011c4       	+PUTS fiynq
-  3564  bac5 20acc4             	jsr figetline
-  3565  bac8 a20000             	ldx #0
-  3566  bacb bd001c             -	lda FI_LINE,x
-  3567  bace 29ff00             	and #$00ff
-  3568  bad1 c92000             	cmp #' '
-  3569  bad4 d003               	bne +
-  3570  bad6 e8                 	inx
-  3571  bad7 80f2               	bra -
-  3572  bad9 092000             +	ora #$20		; (Y and y, and nothing else, OR $20 to y)
-  3573  badc c97900             	cmp #'y'
-  3574  badf d01a               	bne +
-  3575  bae1 a90100             	lda #1			; DESTROY
-  3576  bae4 8d501c             	sta FI_PARM
-  3577  bae7 a9001d             	lda #FI_ARG
-  3578  baea 8d511c             	sta FI_PARM+1
-  3579  baed 9c531c             	stz FI_PARM+3
-  3580  baf0 2200a11dc1501c00   	+MLI $c1
-  3581  baf8 4c3dba             	jmp fidone
-  3582  bafb 60                 +	rts
-  3583                          
-  3584                          	!zone fisplit
-  3585                          fisplit				; split FI_ARG at its first space(s): FI_ARG = what's before,
-  3586  bafc ad001d             	lda FI_ARG		; FI_ARG2 = what's after. Carry set if there aren't two parts
-  3587  baff 29ff00             	and #$00ff
-  3588  bb02 8528               	sta fit0		; the length
-  3589  bb04 a20000             	ldx #0
-  3590  bb07 e428               .s	cpx fit0
-  3591  bb09 b03c               	bcs .no			; no space: there's no second part
-  3592  bb0b bd011d             	lda FI_ARG+1,x
-  3593  bb0e 29ff00             	and #$00ff
-  3594  bb11 c92000             	cmp #' '
-  3595  bb14 f003               	beq +
-  3596  bb16 e8                 	inx
-  3597  bb17 80ee               	bra .s
-  3598  bb19 8a                 +	txa			; (the argument has no leading spaces: X isn't 0)
-  3599  bb1a e220               	+A8
-  3600  bb1c 8d001d             	sta FI_ARG
-  3601  bb1f c220               	+A16
-  3602  bb21 e8                 -	inx			; (trailing spaces are gone: something follows)
-  3603  bb22 bd011d             	lda FI_ARG+1,x
-  3604  bb25 29ff00             	and #$00ff
-  3605  bb28 c92000             	cmp #' '
-  3606  bb2b f0f4               	beq -
-  3607  bb2d a00100             	ldy #1
-  3608  bb30 e220               	+A8
-  3609  bb32 bd011d             -	lda FI_ARG+1,x
-  3610  bb35 99601d             	sta FI_ARG2,y
-  3611  bb38 c8                 	iny
-  3612  bb39 e8                 	inx
-  3613  bb3a e428               	cpx fit0
-  3614  bb3c 90f4               	bcc -
-  3615  bb3e 88                 	dey
-  3616  bb3f 98                 	tya
-  3617  bb40 8d601d             	sta FI_ARG2
-  3618  bb43 c220               	+A16
-  3619  bb45 18                 	clc
-  3620  bb46 60                 	rts
-  3621  bb47 38                 .no	sec
-  3622  bb48 60                 	rts
-  3623                          
-  3624                          	!zone fipathnums
-  3625                          fipathnums			; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h,
-  3626  bb49 ad001d             	lda FI_ARG		; up to $FFFFFF) and a TYPE=xx (00-FF, the same forms), separated
-  3627  bb4c 29ff00             	and #$00ff		; by spaces: the path -> FI_ARG2, the numbers -> fiaddr, filen,
-  3628  bb4f 8528               	sta fit0		; finct = how many; the type -> fitype ($06 if none: fihastype
-  3629  bb51 a90600             	lda #$06		; 0). Carry set if there's no path, a number isn't one, there
-  3630  bb54 8540               	sta fitype		; are more than 2, or more than one TYPE=
-  3631  bb56 6442               	stz fihastype
-  3632  bb58 a20000             	ldx #0
-  3633  bb5b e220               	+A8
-  3634  bb5d e428               -	cpx fit0
-  3635  bb5f b00d               	bcs +
-  3636  bb61 bd011d             	lda FI_ARG+1,x
-  3637  bb64 c920               	cmp #' '
-  3638  bb66 f006               	beq +
-  3639  bb68 9d611d             	sta FI_ARG2+1,x
-  3640  bb6b e8                 	inx
-  3641  bb6c 80ef               	bra -
-  3642  bb6e 8a                 +	txa
-  3643  bb6f 8d601d             	sta FI_ARG2
-  3644  bb72 c220               	+A16
-  3645  bb74 e00000             	cpx #0
-  3646  bb77 d002               	bne +
-  3647  bb79 38                 	sec			; no path
-  3648  bb7a 60                 	rts
-  3649  bb7b 6436               +	stz finct
-  3650  bb7d 8002               	bra .n
-  3651  bb7f 18                 .ok	clc
-  3652  bb80 60                 	rts
-  3653  bb81 e428               .n	cpx fit0		; spaces
-  3654  bb83 b0fa               	bcs .ok
-  3655  bb85 bd011d             	lda FI_ARG+1,x
-  3656  bb88 29ff00             	and #$00ff
-  3657  bb8b c92000             	cmp #' '
-  3658  bb8e d003               	bne .h
-  3659  bb90 e8                 	inx
-  3660  bb91 80ee               	bra .n
-  3661  bb93 642c               .h	stz fit2		; fit2: 0 a number, 1 the type
-  3662  bb95 6444               	stz fiv
-  3663  bb97 6446               	stz fiv+2
-  3664  bb99 642a               	stz fit1		; its digits
-  3665  bb9b 8a                 	txa			; TYPE= (any case)?
-  3666  bb9c 18                 	clc
-  3667  bb9d 690500             	adc #5
-  3668  bba0 c528               	cmp fit0
-  3669  bba2 f002               	beq +
-  3670  bba4 b039               	bcs .num
-  3671  bba6 862a               +	stx fit1		; (where the token starts)
-  3672  bba8 a930c7             	lda #fitypeeq
-  3673  bbab 8500               	sta fisp
-  3674  bbad a91d00             	lda #CBL >> 16
-  3675  bbb0 8502               	sta fisp+2
-  3676  bbb2 a00000             	ldy #0
-  3677  bbb5 bd011d             -	lda FI_ARG+1,x
-  3678  bbb8 29df00             	and #$00df
-  3679  bbbb 8544               	sta fiv
-  3680  bbbd b700               	lda [fisp],y
-  3681  bbbf 29df00             	and #$00df
-  3682  bbc2 c544               	cmp fiv
-  3683  bbc4 d013               	bne .notype
-  3684  bbc6 e8                 	inx
-  3685  bbc7 c8                 	iny
-  3686  bbc8 c00500             	cpy #5
-  3687  bbcb d0e8               	bne -
-  3688  bbcd 6444               	stz fiv
-  3689  bbcf 642a               	stz fit1
-  3690  bbd1 a542               	lda fihastype
-  3691  bbd3 d049               	bne .no			; a second TYPE=
-  3692  bbd5 e62c               	inc fit2
-  3693  bbd7 800d               	bra .dol
-  3694  bbd9 6444               .notype	stz fiv			; (a number: back to the token's start)
-  3695  bbdb a62a               	ldx fit1
-  3696  bbdd 642a               	stz fit1
-  3697  bbdf a536               .num	lda finct
-  3698  bbe1 c90200             	cmp #2
-  3699  bbe4 f038               	beq .no			; a third number
-  3700  bbe6 bd011d             .dol	lda FI_ARG+1,x
-  3701  bbe9 29ff00             	and #$00ff
-  3702  bbec c92400             	cmp #'$'
-  3703  bbef d001               	bne .d
-  3704  bbf1 e8                 	inx
-  3705  bbf2 e428               .d	cpx fit0
-  3706  bbf4 b05c               	bcs .de
-  3707  bbf6 bd011d             	lda FI_ARG+1,x
-  3708  bbf9 29ff00             	and #$00ff
-  3709  bbfc c92000             	cmp #' '
-  3710  bbff f051               	beq .de
-  3711  bc01 c96100             	cmp #'a'
-  3712  bc04 9003               	bcc +
-  3713  bc06 e92000             	sbc #$20
-  3714  bc09 c94800             +	cmp #'H'		; a final h
-  3715  bc0c d012               	bne .dg
-  3716  bc0e e8                 	inx
-  3717  bc0f e428               	cpx fit0
-  3718  bc11 b03f               	bcs .de
-  3719  bc13 bd011d             	lda FI_ARG+1,x
-  3720  bc16 29ff00             	and #$00ff
-  3721  bc19 c92000             	cmp #' '
-  3722  bc1c f034               	beq .de
-  3723  bc1e 38                 .no	sec
-  3724  bc1f 60                 	rts
-  3725  bc20 38                 .dg	sec
-  3726  bc21 e93000             	sbc #'0'
-  3727  bc24 90f8               	bcc .no
-  3728  bc26 c90a00             	cmp #10
-  3729  bc29 900d               	bcc .dv
-  3730  bc2b e90700             	sbc #'A'-'0'-10
-  3731  bc2e c90a00             	cmp #10
-  3732  bc31 90eb               	bcc .no
-  3733  bc33 c91000             	cmp #16
-  3734  bc36 b0e6               	bcs .no
-  3735  bc38 a00400             .dv	ldy #4
-  3736  bc3b 0644               -	asl fiv
-  3737  bc3d 2646               	rol fiv+2
-  3738  bc3f 88                 	dey
-  3739  bc40 d0f9               	bne -
-  3740  bc42 0544               	ora fiv
-  3741  bc44 8544               	sta fiv
-  3742  bc46 a546               	lda fiv+2
-  3743  bc48 c90001             	cmp #$0100
-  3744  bc4b b0d1               	bcs .no			; past $FFFFFF
-  3745  bc4d e62a               	inc fit1
-  3746  bc4f e8                 	inx
-  3747  bc50 80a0               	bra .d
-  3748  bc52 a52a               .de	lda fit1
-  3749  bc54 f0c8               	beq .no			; no digits
-  3750  bc56 a52c               	lda fit2
-  3751  bc58 f012               	beq .nm
-  3752  bc5a a546               	lda fiv+2		; the type: $00-$FF
-  3753  bc5c d0c0               	bne .no
-  3754  bc5e a544               	lda fiv
-  3755  bc60 c90001             	cmp #$0100
-  3756  bc63 b0b9               	bcs .no
-  3757  bc65 8540               	sta fitype
-  3758  bc67 e642               	inc fihastype
-  3759  bc69 4c81bb             	jmp .n
-  3760  bc6c a536               .nm	lda finct
-  3761  bc6e 0a                 	asl
-  3762  bc6f 0a                 	asl
-  3763  bc70 a8                 	tay
-  3764  bc71 a544               	lda fiv
-  3765  bc73 993812             	sta+2 FIDP+fiaddr,y
-  3766  bc76 a546               	lda fiv+2
-  3767  bc78 993a12             	sta+2 FIDP+fiaddr+2,y
-  3768  bc7b e636               	inc finct
-  3769  bc7d 4c81bb             	jmp .n
-  3770                          
-  3771                          fihex24				; the 24 bit number at the direct page address X, in hex
-  3772  bc80 b502               	lda 2,x
-  3773  bc82 2029c4             	jsr fihex8
-  3774  bc85 b501               	lda 1,x
-  3775  bc87 2029c4             	jsr fihex8
-  3776  bc8a b500               	lda 0,x
-  3777  bc8c 4c29c4             	jmp fihex8
-  3778                          
-  3779                          	!zone fibsave
-  3780                          fibsave				; S: save filen bytes at fiaddr as the file FI_ARG2, of type
-  3781  bc8f 6448               	stz fikref1		; fitype (aux type: the address' low 16 bits). A file of that
-  3782  bc91 644a               	stz fikref2		; name and type is replaced; a directory or another type: $4A.
-  3783  bc93 209abf             	jsr fiendchk		; Past $200000: $56
-  3784  bc96 a95600             	lda #$56
-  3785  bc99 9001               	bcc +
-  3786  bc9b 60                 	rts
-  3787  bc9c a2601d             +	ldx #FI_ARG2		; is it there?
-  3788  bc9f 2031bf             	jsr figetinfo
-  3789  bca2 9006               	bcc .there
-  3790  bca4 c94600             	cmp #$46
-  3791  bca7 f023               	beq .make
-  3792  bca9 60                 	rts
-  3793  bcaa adb81d             .there	lda FI_INFO+8
-  3794  bcad 29ff00             	and #$00ff
-  3795  bcb0 c90d00             	cmp #$0d
-  3796  bcb3 b00a               	bcs .e4a		; a directory or a volume
-  3797  bcb5 adb51d             	lda FI_INFO+5
-  3798  bcb8 29ff00             	and #$00ff
-  3799  bcbb c540               	cmp fitype
-  3800  bcbd f005               	beq +
-  3801  bcbf a94a00             .e4a	lda #$4a
-  3802  bcc2 38                 	sec
-  3803  bcc3 60                 	rts
-  3804  bcc4 a2601d             +	ldx #FI_ARG2		; DESTROY the old one
-  3805  bcc7 2022bf             	jsr fidestroy
-  3806  bcca b05c               	bcs .x
-  3807  bccc a90700             .make	lda #7			; CREATE it: aux type = the address, dated now
-  3808  bccf a2601d             	ldx #FI_ARG2
-  3809  bcd2 2018bf             	jsr fiparm
-  3810  bcd5 a540               	lda fitype
-  3811  bcd7 eb                 	xba
-  3812  bcd8 09c300             	ora #$00c3
-  3813  bcdb 8d541c             	sta FI_PARM+4
-  3814  bcde a538               	lda fiaddr
-  3815  bce0 8d561c             	sta FI_PARM+6
-  3816  bce3 a90100             	lda #$0001
-  3817  bce6 8d581c             	sta FI_PARM+8
-  3818  bce9 9c591c             	stz FI_PARM+9
-  3819  bcec 9c5b1c             	stz FI_PARM+11
-  3820  bcef 2200a11dc0501c00   	+MLI $c0
-  3821  bcf7 b02f               	bcs .x
-  3822  bcf9 a2601d             	ldx #FI_ARG2
-  3823  bcfc a900a0             	lda #FI_IOBUF & $ffff
-  3824  bcff 2046bf             	jsr fiopen
-  3825  bd02 b025               	bcs fiundo
-  3826  bd04 854a               	sta fikref2
-  3827  bd06 20b2bf             	jsr fistart		; WRITE it, 32K at a time
-  3828  bd09 a554               -	lda firest
-  3829  bd0b 0556               	ora firest+2
-  3830  bd0d f014               	beq +
-  3831  bd0f a64a               	ldx fikref2
-  3832  bd11 20c3bf             	jsr fipiece
-  3833  bd14 2200a11dcb501c00   	+MLI $cb
-  3834  bd1c b00b               	bcs fiundo
-  3835  bd1e 20e8bf             	jsr fiadvance
-  3836  bd21 80e6               	bra -
-  3837  bd23 2068bf             +	jsr ficlose
-  3838  bd26 b001               	bcs fiundo
-  3839  bd28 60                 .x	rts
-  3840                          
-  3841                          fiundo				; (S, CO) close what's open and delete the file FI_ARG2
-  3842  bd29 48                 	pha			; with carry set and A = the error (in A)
-  3843  bd2a 2068bf             	jsr ficlose
-  3844  bd2d a2601d             	ldx #FI_ARG2
-  3845  bd30 2022bf             	jsr fidestroy
-  3846  bd33 68                 	pla
-  3847  bd34 38                 	sec
-  3848  bd35 60                 	rts
-  3849                          
-  3850                          	!zone fibload
-  3851                          fibload				; L: load the file FI_ARG2 at fiaddr (all of it): filen = its
-  3852  bd36 6448               	stz fikref1		; length. Past $200000, or (some of it) into the MLI's and
-  3853  bd38 644a               	stz fikref2		; the filer's memory ($1000-$1FFF) or the I/O buffer: $56
-  3854  bd3a a2601d             	ldx #FI_ARG2
-  3855  bd3d 2031bf             	jsr figetinfo
-  3856  bd40 9001               	bcc +
-  3857  bd42 60                 	rts
-  3858  bd43 adb81d             +	lda FI_INFO+8
-  3859  bd46 29ff00             	and #$00ff
-  3860  bd49 c90d00             	cmp #$0d
-  3861  bd4c 9004               	bcc +
-  3862  bd4e a94b00             	lda #$4b		; a directory or a volume
-  3863  bd51 60                 	rts
-  3864  bd52 a2601d             +	ldx #FI_ARG2
-  3865  bd55 a900a0             	lda #FI_IOBUF & $ffff
-  3866  bd58 2046bf             	jsr fiopen
-  3867  bd5b 9001               	bcc +
-  3868  bd5d 60                 	rts
-  3869  bd5e 8548               +	sta fikref1
-  3870  bd60 a90200             	lda #2			; GET_EOF -> filen
-  3871  bd63 8d501c             	sta FI_PARM
-  3872  bd66 a548               	lda fikref1
-  3873  bd68 8d511c             	sta FI_PARM+1
-  3874  bd6b 2200a11dd1501c00   	+MLI $d1
-  3875  bd73 b064               	bcs .c
-  3876  bd75 ad521c             	lda FI_PARM+2
-  3877  bd78 853c               	sta filen
-  3878  bd7a ad541c             	lda FI_PARM+4
-  3879  bd7d 29ff00             	and #$00ff
-  3880  bd80 853e               	sta filen+2
-  3881  bd82 209abf             	jsr fiendchk		; where it goes: in memory,
-  3882  bd85 a95600             	lda #$56
-  3883  bd88 b04f               	bcs .c
-  3884  bd8a a53c               	lda filen
-  3885  bd8c 053e               	ora filen+2
-  3886  bd8e f029               	beq .rd
-  3887  bd90 a54c               	lda fitop		; and clear of what's in use: fitop = the last byte. As
-  3888  bd92 d002               	bne +			; all the limits are on $100 boundaries, the page numbers
-  3889  bd94 c64e               	dec fitop+2		; (fiaddr+1, fitop+1) are compared
-  3890  bd96 c64c               +	dec fitop
-  3891  bd98 a539               	lda fiaddr+1		; [$1000, $2000)
-  3892  bd9a c92000             	cmp #$0020
-  3893  bd9d b007               	bcs +
-  3894  bd9f a54d               	lda fitop+1
-  3895  bda1 c91000             	cmp #$0010
-  3896  bda4 b00e               	bcs .bad
-  3897  bda6 a539               +	lda fiaddr+1		; [$17A000, $17A400)
-  3898  bda8 c9a417             	cmp #(FI_IOBUF + 1024) >> 8
-  3899  bdab b00c               	bcs .rd
-  3900  bdad a54d               	lda fitop+1
-  3901  bdaf c9a017             	cmp #FI_IOBUF >> 8
-  3902  bdb2 9005               	bcc .rd
-  3903  bdb4 a95600             .bad	lda #$56
-  3904  bdb7 8020               	bra .c
-  3905  bdb9 20b2bf             .rd	jsr fistart		; READ it, 32K at a time
-  3906  bdbc a554               -	lda firest
-  3907  bdbe 0556               	ora firest+2
-  3908  bdc0 f01e               	beq .done
-  3909  bdc2 a648               	ldx fikref1
-  3910  bdc4 20c3bf             	jsr fipiece
-  3911  bdc7 2200a11dca501c00   	+MLI $ca
-  3912  bdcf b008               	bcs .c
-  3913  bdd1 20e8bf             	jsr fiadvance
-  3914  bdd4 d0e6               	bne -
-  3915  bdd6 a94c00             	lda #$4c		; (nothing came: it's shorter than it was)
-  3916  bdd9 48                 .c	pha			; close it, keep the error
-  3917  bdda 2068bf             	jsr ficlose
-  3918  bddd 68                 	pla
-  3919  bdde 38                 	sec
-  3920  bddf 60                 .x	rts
-  3921  bde0 2068bf             .done	jsr ficlose
-  3922  bde3 60                 	rts
-  3923                          
-  3924                          	!zone ficopy
-  3925                          ficopy				; CO: copy the file FI_ARG to FI_ARG2 (which mustn't be there:
-  3926  bde4 6448               	stz fikref1		; $47) with the same contents, types, access and dates. A
-  3927  bde6 644a               	stz fikref2		; directory can't be copied ($4B). If anything goes wrong once
-  3928  bde8 a2001d             	ldx #FI_ARG		; the copy exists, it's closed and deleted again
-  3929  bdeb 2031bf             	jsr figetinfo
-  3930  bdee 9001               	bcc +
-  3931  bdf0 60                 	rts
-  3932  bdf1 adb81d             +	lda FI_INFO+8
-  3933  bdf4 29ff00             	and #$00ff
-  3934  bdf7 c90d00             	cmp #$0d
-  3935  bdfa 9004               	bcc +
-  3936  bdfc a94b00             	lda #$4b		; a directory or a volume
-  3937  bdff 60                 	rts
-  3938  be00 a90700             +	lda #7			; CREATE the copy: unlocked, the source's types and
-  3939  be03 a2601d             	ldx #FI_ARG2		; creation date
-  3940  be06 2018bf             	jsr fiparm
-  3941  be09 adb41d             	lda FI_INFO+4
-  3942  be0c 2900ff             	and #$ff00
-  3943  be0f 09c300             	ora #$00c3
-  3944  be12 8d541c             	sta FI_PARM+4
-  3945  be15 adb61d             	lda FI_INFO+6
-  3946  be18 8d561c             	sta FI_PARM+6
-  3947  be1b a90100             	lda #$0001
-  3948  be1e 8d581c             	sta FI_PARM+8
-  3949  be21 adbf1d             	lda FI_INFO+15
-  3950  be24 8d591c             	sta FI_PARM+9
-  3951  be27 adc11d             	lda FI_INFO+17
-  3952  be2a 8d5b1c             	sta FI_PARM+11
-  3953  be2d 2200a11dc0501c00   	+MLI $c0
-  3954  be35 9001               	bcc +			; (nothing made yet: there's nothing to undo)
-  3955  be37 60                 	rts
-  3956  be38 a2001d             +	ldx #FI_ARG		; OPEN both
-  3957  be3b a900a0             	lda #FI_IOBUF & $ffff
-  3958  be3e 2046bf             	jsr fiopen
-  3959  be41 b04a               	bcs .undo
-  3960  be43 8548               	sta fikref1
-  3961  be45 a2601d             	ldx #FI_ARG2
-  3962  be48 a900a4             	lda #FI_IOBUF2 & $ffff
-  3963  be4b 2046bf             	jsr fiopen
-  3964  be4e b03d               	bcs .undo
-  3965  be50 854a               	sta fikref2
-  3966  be52 a900a8             	lda #FI_KBUF & $ffff
-  3967  be55 8550               	sta fiptr
-  3968  be57 a91700             	lda #FI_KBUF >> 16
-  3969  be5a 8552               	sta fiptr+2
-  3970  be5c 6456               	stz firest+2
-  3971  be5e a90010             .rd	lda #FIBUFSZ		; READ a piece of the source,
-  3972  be61 8554               	sta firest
-  3973  be63 a648               	ldx fikref1
-  3974  be65 20c3bf             	jsr fipiece
-  3975  be68 2200a11dca501c00   	+MLI $ca
-  3976  be70 9007               	bcc +
-  3977  be72 c94c00             	cmp #$4c
-  3978  be75 f019               	beq .done
-  3979  be77 8014               	bra .undo
-  3980  be79 ad571c             +	lda FI_PARM+7		; and WRITE what came
-  3981  be7c 8554               	sta firest
-  3982  be7e a64a               	ldx fikref2
-  3983  be80 20c3bf             	jsr fipiece
-  3984  be83 2200a11dcb501c00   	+MLI $cb
-  3985  be8b 90d1               	bcc .rd
-  3986  be8d 4c29bd             .undo	jmp fiundo
-  3987  be90 2068bf             .done	jsr ficlose
-  3988  be93 b0f8               	bcs .undo
-  3989  be95 a90700             	lda #7			; the source's access, types and modification date
-  3990  be98 a2601d             	ldx #FI_ARG2
-  3991  be9b 2018bf             	jsr fiparm
-  3992  be9e adb41d             	lda FI_INFO+4
-  3993  bea1 8d541c             	sta FI_PARM+4
-  3994  bea4 adb61d             	lda FI_INFO+6
-  3995  bea7 8d561c             	sta FI_PARM+6
-  3996  beaa 9c581c             	stz FI_PARM+8
-  3997  bead 9c591c             	stz FI_PARM+9
-  3998  beb0 adbb1d             	lda FI_INFO+11
-  3999  beb3 8d5b1c             	sta FI_PARM+11
-  4000  beb6 adbd1d             	lda FI_INFO+13
-  4001  beb9 8d5d1c             	sta FI_PARM+13
-  4002  bebc 2200a11dc3501c00   	+MLI $c3
-  4003  bec4 b0c7               	bcs .undo
-  4004  bec6 60                 .x	rts
-  4005                          
-  4006                          	!zone fisettype
-  4007                          fisettype			; T: the file FI_ARG2's type becomes fitype (its access, aux
-  4008  bec7 a2601d             	ldx #FI_ARG2		; type and modification date kept). A directory or a volume:
-  4009  beca 2031bf             	jsr figetinfo		; $4B
-  4010  becd b048               	bcs .x
-  4011  becf adb81d             	lda FI_INFO+8
-  4012  bed2 29ff00             	and #$00ff
-  4013  bed5 c90d00             	cmp #$0d
-  4014  bed8 9004               	bcc +
-  4015  beda a94b00             	lda #$4b
-  4016  bedd 60                 	rts
-  4017  bede a90700             +	lda #7
-  4018  bee1 a2601d             	ldx #FI_ARG2
-  4019  bee4 2018bf             	jsr fiparm
-  4020  bee7 adb41d             	lda FI_INFO+4		; the access, the new type
-  4021  beea 29ff00             	and #$00ff
-  4022  beed 8528               	sta fit0
-  4023  beef a540               	lda fitype
-  4024  bef1 eb                 	xba
-  4025  bef2 0528               	ora fit0
-  4026  bef4 8d541c             	sta FI_PARM+4
-  4027  bef7 adb61d             	lda FI_INFO+6
-  4028  befa 8d561c             	sta FI_PARM+6
-  4029  befd 9c581c             	stz FI_PARM+8
-  4030  bf00 9c591c             	stz FI_PARM+9
-  4031  bf03 adbb1d             	lda FI_INFO+11
-  4032  bf06 8d5b1c             	sta FI_PARM+11
-  4033  bf09 adbd1d             	lda FI_INFO+13
-  4034  bf0c 8d5d1c             	sta FI_PARM+13
-  4035  bf0f 2200a11dc3501c00   	+MLI $c3
-  4036  bf17 60                 .x	rts
-  4037                          
-  4038                          	!zone fihelpers
-  4039                          fiparm				; FI_PARM: the parameter count A, the pathname X (bank 0)
-  4040  bf18 8d501c             	sta FI_PARM		; (+4 is cleared)
-  4041  bf1b 8e511c             	stx FI_PARM+1
-  4042  bf1e 9c531c             	stz FI_PARM+3
-  4043  bf21 60                 	rts
-  4044                          
-  4045                          fidestroy			; DESTROY the path X (bank 0): carry set, A = the error
-  4046  bf22 a90100             	lda #1
-  4047  bf25 2018bf             	jsr fiparm
-  4048  bf28 2200a11dc1501c00   	+MLI $c1
-  4049  bf30 60                 	rts
-  4050                          
-  4051                          figetinfo			; GET_FILE_INFO of the path X (bank 0) into FI_INFO: carry set,
-  4052  bf31 a90a00             	lda #$0a		; A = the error
-  4053  bf34 8db01d             	sta FI_INFO
-  4054  bf37 8eb11d             	stx FI_INFO+1
-  4055  bf3a 9cb31d             	stz FI_INFO+3
-  4056  bf3d 2200a11d           	jsl CBL+core_mli
-  4057  bf41 c4                 	!byte $c4
-  4058  bf42 b01d00             	!24 FI_INFO
-  4059  bf45 60                 	rts
-  4060                          
-  4061                          fiopen				; OPEN the path X (bank 0) with the I/O buffer $17:A -> A = the
-  4062  bf46 48                 	pha			; ref_num, or carry set and A = the error
-  4063  bf47 a90300             	lda #3
-  4064  bf4a 2018bf             	jsr fiparm
-  4065  bf4d 68                 	pla
-  4066  bf4e 8d541c             	sta FI_PARM+4
-  4067  bf51 a91700             	lda #FI_IOBUF >> 16
-  4068  bf54 8d561c             	sta FI_PARM+6
-  4069  bf57 2200a11dc8501c00   	+MLI $c8
-  4070  bf5f b006               	bcs +
-  4071  bf61 ad571c             	lda FI_PARM+7
-  4072  bf64 29ff00             	and #$00ff
-  4073  bf67 60                 +	rts
-  4074                          
-  4075                          ficlose				; CLOSE the files fikref2 and fikref1 (those open): carry set and
-  4076  bf68 6458               	stz fikerr		; A = the first error
-  4077  bf6a a64a               	ldx fikref2
-  4078  bf6c 644a               	stz fikref2
-  4079  bf6e 207ebf             	jsr .one
-  4080  bf71 a648               	ldx fikref1
-  4081  bf73 6448               	stz fikref1
-  4082  bf75 207ebf             	jsr .one
-  4083  bf78 a558               	lda fikerr
-  4084  bf7a c90100             	cmp #1
-  4085  bf7d 60                 	rts
-  4086  bf7e f019               .one	beq +			; (Z: X is 0)
-  4087  bf80 a90100             	lda #1
-  4088  bf83 8d501c             	sta FI_PARM
-  4089  bf86 8e511c             	stx FI_PARM+1
-  4090  bf89 2200a11dcc501c00   	+MLI $cc
-  4091  bf91 9006               	bcc +
-  4092  bf93 a658               	ldx fikerr
-  4093  bf95 d002               	bne +
-  4094  bf97 8558               	sta fikerr
-  4095  bf99 60                 +	rts
-  4096                          
-  4097                          fiendchk			; fitop = fiaddr + filen: carry set if it's past $200000
-  4098  bf9a a538               	lda fiaddr
-  4099  bf9c 18                 	clc
-  4100  bf9d 653c               	adc filen
-  4101  bf9f 854c               	sta fitop
-  4102  bfa1 a53a               	lda fiaddr+2
-  4103  bfa3 653e               	adc filen+2
-  4104  bfa5 854e               	sta fitop+2
-  4105  bfa7 c92000             	cmp #$0020
-  4106  bfaa d005               	bne +
-  4107  bfac a54c               	lda fitop
-  4108  bfae c90100             	cmp #1
-  4109  bfb1 60                 +	rts
-  4110                          
-  4111                          fistart				; fiptr = fiaddr, firest = filen
-  4112  bfb2 a538               	lda fiaddr
-  4113  bfb4 8550               	sta fiptr
-  4114  bfb6 a53a               	lda fiaddr+2
-  4115  bfb8 8552               	sta fiptr+2
-  4116  bfba a53c               	lda filen
-  4117  bfbc 8554               	sta firest
-  4118  bfbe a53e               	lda filen+2
-  4119  bfc0 8556               	sta firest+2
-  4120  bfc2 60                 	rts
-  4121                          
-  4122                          fipiece				; FI_PARM for a READ or WRITE of the ref_num X: the next piece
-  4123  bfc3 a90400             	lda #4			; (firest, up to 32K) at fiptr
-  4124  bfc6 8d501c             	sta FI_PARM
-  4125  bfc9 8e511c             	stx FI_PARM+1
-  4126  bfcc a550               	lda fiptr
-  4127  bfce 8d521c             	sta FI_PARM+2
-  4128  bfd1 a552               	lda fiptr+2
-  4129  bfd3 8d541c             	sta FI_PARM+4
-  4130  bfd6 a556               	lda firest+2
-  4131  bfd8 d007               	bne +
-  4132  bfda a554               	lda firest
-  4133  bfdc c90180             	cmp #$8001
-  4134  bfdf 9003               	bcc ++
-  4135  bfe1 a90080             +	lda #$8000
-  4136  bfe4 8d551c             ++	sta FI_PARM+5
-  4137  bfe7 60                 	rts
-  4138                          
-  4139                          fiadvance			; past the piece moved: fiptr += the trans_count, firest -= it;
-  4140  bfe8 a550               	lda fiptr		; A = the trans_count (Z if it's 0)
-  4141  bfea 18                 	clc
-  4142  bfeb 6d571c             	adc FI_PARM+7
-  4143  bfee 8550               	sta fiptr
-  4144  bff0 a552               	lda fiptr+2
-  4145  bff2 690000             	adc #0
-  4146  bff5 8552               	sta fiptr+2
-  4147  bff7 a554               	lda firest
-  4148  bff9 38                 	sec
-  4149  bffa ed571c             	sbc FI_PARM+7
-  4150  bffd 8554               	sta firest
-  4151  bfff a556               	lda firest+2
-  4152  c001 e90000             	sbc #0
-  4153  c004 8556               	sta firest+2
-  4154  c006 ad571c             	lda FI_PARM+7
-  4155  c009 60                 	rts
-  4156                          
-  4157                          ; ---------------------------------------------------------------- CATALOG
-  4158                          
-  4159                          	!zone ficatalog
-  4160                          ficatalog			; the CATALOG vector: A (16 bits) = the pathname's low 16 bits, X its
-  4161  c00a 08                 	php			; bank (0 and 0: the prefix). Returns like the MLI (A = the error,
-  4162  c00b 08                 	php			; carry and Z), X, Y, D, DB and the widths kept
-  4163  c00c c238               	rep #$38		; (16 bits, binary: the caller's D flag comes back with its P)
-  4164  c00e da                 	phx
-  4165  c00f 5a                 	phy
-  4166  c010 0b                 	phd
-  4167  c011 8b                 	phb
-  4168  c012 a8                 	tay
-  4169  c013 a90012             	lda #FIDP
-  4170  c016 5b                 	tcd
-  4171  c017 f40000             	pea $0000
-  4172  c01a ab                 	plb
-  4173  c01b ab                 	plb
-  4174  c01c 8416               	sty ficpath
-  4175  c01e 8a                 	txa
-  4176  c01f 29ff00             	and #$00ff
-  4177  c022 8518               	sta ficpath+2
-  4178  c024 204bc0             	jsr fidocat
-  4179  c027 29ff00             	and #$00ff
-  4180  c02a 851a               	sta fierr
-  4181  c02c e220               	+A8			; 1,s DB  2,s D  4,s Y  6,s X  8,s P  9,s P
-  4182  c02e a309               	lda 9,s
-  4183  c030 297c               	and #$7c
-  4184  c032 a61a               	ldx fierr
-  4185  c034 d004               	bne +
-  4186  c036 0902               	ora #$02
-  4187  c038 8002               	bra ++
-  4188  c03a 0901               +	ora #$01
-  4189  c03c 8309               ++	sta 9,s
-  4190  c03e c220               	+A16
-  4191  c040 ab                 	plb
-  4192  c041 2b                 	pld
-  4193  c042 7a                 	ply
-  4194  c043 fa                 	plx
-  4195  c044 28                 	plp
-  4196  c045 af1a1200           	lda+3 FIDP+fierr	; (as wide as A is)
-  4197  c049 28                 	plp
-  4198  c04a 6b                 	rtl
-  4199                          
-  4200                          ; fidocat: catalog the directory ficpath (0: the prefix): A = the error (Z set if none). The
-  4201                          ; format is filer.c's catalog() (docs/mli.md); 40 column mode prints the short form
-  4202                          	!zone fidocat
-  4203                          fidocat
-  4204  c04b 6424               	stz fishort
-  4205  c04d af20fc1b           	lda FI_VIDMODE
-  4206  c051 29ff00             	and #$00ff
-  4207  c054 c90800             	cmp #$0008
-  4208  c057 d002               	bne +
-  4209  c059 e624               	inc fishort
-  4210  c05b a9701c             +	lda #FI_SAVEPFX
-  4211  c05e 206db9             	jsr figetpfx
-  4212  c061 a516               	lda ficpath
-  4213  c063 0518               	ora ficpath+2
-  4214  c065 d019               	bne .path
-  4215  c067 a24000             	ldx #64			; the prefix
-  4216  c06a bd701c             -	lda FI_SAVEPFX,x
-  4217  c06d 9db41c             	sta FI_FULL,x
-  4218  c070 ca                 	dex
-  4219  c071 ca                 	dex
-  4220  c072 10f6               	bpl -
-  4221  c074 adb41c             	lda FI_FULL
-  4222  c077 29ff00             	and #$00ff
-  4223  c07a d035               	bne .go
-  4224  c07c a94000             	lda #$40		; (no prefix)
-  4225  c07f 60                 	rts
-  4226  c080 a516               .path	lda ficpath		; the full path: set the prefix to it, read it back, and put
-  4227  c082 8d511c             	sta FI_PARM+1		; the old one back
-  4228  c085 a518               	lda ficpath+2
-  4229  c087 8d531c             	sta FI_PARM+3
-  4230  c08a e220               	+A8
-  4231  c08c a901               	lda #1
-  4232  c08e 8d501c             	sta FI_PARM
-  4233  c091 c220               	+A16
-  4234  c093 2200a11dc6501c00   	+MLI $c6
-  4235  c09b 9001               	bcc +
-  4236  c09d 60                 	rts
-  4237  c09e a9b41c             +	lda #FI_FULL
-  4238  c0a1 206db9             	jsr figetpfx
-  4239  c0a4 a24000             	ldx #64			; the prefix back as it was: copied straight into the
-  4240  c0a7 bd701c             -	lda FI_SAVEPFX,x	; MLI's (SET_PREFIX might refuse it)
-  4241  c0aa 9d001a             	sta FI_MLIPFX,x
-  4242  c0ad ca                 	dex
-  4243  c0ae ca                 	dex
-  4244  c0af 10f6               	bpl -
-  4245  c0b1 adb41c             .go	lda FI_FULL		; the path, without its final /
-  4246  c0b4 29ff00             	and #$00ff
-  4247  c0b7 3a                 	dec
-  4248  c0b8 8528               	sta fit0
-  4249  c0ba a20000             	ldx #0
-  4250  c0bd e428               -	cpx fit0
-  4251  c0bf f009               	beq +
-  4252  c0c1 bdb51c             	lda FI_FULL+1,x
-  4253  c0c4 20eec3             	jsr fiputc
-  4254  c0c7 e8                 	inx
-  4255  c0c8 80f3               	bra -
-  4256  c0ca 20fbc3             +	jsr ficr
-  4257  c0cd 20fbc3             	jsr ficr
-  4258  c0d0 a96ec7             	lda #fihdr80
-  4259  c0d3 a624               	ldx fishort
-  4260  c0d5 f003               	beq +
-  4261  c0d7 a9c0c7             	lda #fihdr40
-  4262  c0da 2011c4             +	jsr fiputs
-  4263  c0dd 20fbc3             	jsr ficr
-  4264  c0e0 a9b41c             	lda #FI_FULL		; OPEN
-  4265  c0e3 8d511c             	sta FI_PARM+1
-  4266  c0e6 9c531c             	stz FI_PARM+3
-  4267  c0e9 a900a0             	lda #FI_IOBUF & $ffff
-  4268  c0ec 8d541c             	sta FI_PARM+4
-  4269  c0ef a91700             	lda #FI_IOBUF >> 16
-  4270  c0f2 8d561c             	sta FI_PARM+6
-  4271  c0f5 e220               	+A8
-  4272  c0f7 a903               	lda #3
-  4273  c0f9 8d501c             	sta FI_PARM
-  4274  c0fc c220               	+A16
-  4275  c0fe 2200a11dc8501c00   	+MLI $c8
-  4276  c106 9001               	bcc +
-  4277  c108 60                 	rts
-  4278  c109 ad571c             +	lda FI_PARM+7
-  4279  c10c 29ff00             	and #$00ff
-  4280  c10f 8526               	sta firef
-  4281  c111 a90100             	lda #1
-  4282  c114 851c               	sta fifirst
-  4283  c116 a9001e             .rd	lda #FI_DIRBLK		; READ a block
-  4284  c119 8d521c             	sta FI_PARM+2
-  4285  c11c 9c541c             	stz FI_PARM+4
-  4286  c11f a90002             	lda #512
-  4287  c122 8d551c             	sta FI_PARM+5
-  4288  c125 e220               	+A8
-  4289  c127 a904               	lda #4
-  4290  c129 8d501c             	sta FI_PARM
-  4291  c12c a526               	lda firef
-  4292  c12e 8d511c             	sta FI_PARM+1
-  4293  c131 c220               	+A16
-  4294  c133 2200a11dca501c00   	+MLI $ca
-  4295  c13b 900b               	bcc +
-  4296  c13d c94c00             	cmp #$4c		; the end; any other error is returned
-  4297  c140 f042               	beq .end
-  4298  c142 48                 	pha
-  4299  c143 2024c2             	jsr .close
-  4300  c146 68                 	pla
-  4301  c147 60                 	rts
-  4302  c148 ad571c             +	lda FI_PARM+7
-  4303  c14b c90002             	cmp #512
-  4304  c14e d034               	bne .end
-  4305  c150 a90100             	lda #1
-  4306  c153 8520               	sta fie
-  4307  c155 a9041e             	lda #FI_DIRBLK+4
-  4308  c158 851e               	sta fient
-  4309  c15a a51c               	lda fifirst
-  4310  c15c f007               	beq .e
-  4311  c15e e620               	inc fie
-  4312  c160 a92b1e             	lda #FI_DIRBLK+4+39
-  4313  c163 851e               	sta fient
-  4314  c165 b21e               .e	lda (fient)
-  4315  c167 29f000             	and #$00f0
-  4316  c16a f003               	beq +
-  4317  c16c 203bc2             	jsr ficatent
-  4318  c16f a51e               +	lda fient
-  4319  c171 18                 	clc
-  4320  c172 692700             	adc #39
-  4321  c175 851e               	sta fient
-  4322  c177 e620               	inc fie
-  4323  c179 a520               	lda fie
-  4324  c17b c90e00             	cmp #14
-  4325  c17e d0e5               	bne .e
-  4326  c180 641c               	stz fifirst
-  4327  c182 8092               	bra .rd
-  4328  c184 2024c2             .end	jsr .close
-  4329  c187 e220               	+A8			; the volume: "/" and the first name of the path
-  4330  c189 a20100             	ldx #1
-  4331  c18c bdb41c             -	lda FI_FULL,x
-  4332  c18f 9d481d             	sta FI_VOLP,x
-  4333  c192 e8                 	inx
-  4334  c193 e01100             	cpx #17
-  4335  c196 f007               	beq +
-  4336  c198 bdb41c             	lda FI_FULL,x
-  4337  c19b c92f               	cmp #'/'
-  4338  c19d d0ed               	bne -
-  4339  c19f ca                 +	dex
-  4340  c1a0 8a                 	txa
-  4341  c1a1 8d481d             	sta FI_VOLP
-  4342  c1a4 c220               	+A16
-  4343  c1a6 a9481d             	lda #FI_VOLP		; GET_FILE_INFO
-  4344  c1a9 8d511c             	sta FI_PARM+1
-  4345  c1ac 9c531c             	stz FI_PARM+3
-  4346  c1af e220               	+A8
-  4347  c1b1 a90a               	lda #$0a
-  4348  c1b3 8d501c             	sta FI_PARM
-  4349  c1b6 c220               	+A16
-  4350  c1b8 2200a11dc4501c00   	+MLI $c4
-  4351  c1c0 9001               	bcc +
-  4352  c1c2 60                 	rts
-  4353  c1c3 20fbc3             +	jsr ficr
-  4354  c1c6 a524               	lda fishort
-  4355  c1c8 d01d               	bne .short
-  4356  c1ca a9e7c72011c4       	+PUTS fifree80
-  4357  c1d0 2009c2             	jsr .free
-  4358  c1d3 a9f4c72011c4       	+PUTS fiused80
-  4359  c1d9 2012c2             	jsr .used
-  4360  c1dc a906c82011c4       	+PUTS fitotal80
-  4361  c1e2 2017c2             	jsr .total
-  4362  c1e5 801b               	bra .done
-  4363  c1e7 a919c82011c4       .short	+PUTS fifree40
-  4364  c1ed 2009c2             	jsr .free
-  4365  c1f0 a91fc82011c4       	+PUTS fiused40
-  4366  c1f6 2012c2             	jsr .used
-  4367  c1f9 a926c82011c4       	+PUTS fitotal40
-  4368  c1ff 2017c2             	jsr .total
-  4369  c202 20fbc3             .done	jsr ficr
-  4370  c205 a90000             	lda #0
-  4371  c208 60                 	rts
-  4372  c209 ad561c             .free	lda FI_PARM+6		; total - used
-  4373  c20c 38                 	sec
-  4374  c20d ed591c             	sbc FI_PARM+9
-  4375  c210 8008               	bra .n5
-  4376  c212 ad591c             .used	lda FI_PARM+9
-  4377  c215 8003               	bra .n5
-  4378  c217 ad561c             .total	lda FI_PARM+6
-  4379  c21a 8504               .n5	sta finum
-  4380  c21c 6406               	stz finum+2
-  4381  c21e a90500             	lda #5
-  4382  c221 4c62c4             	jmp fiputdec
-  4383  c224 e220               .close	+A8			; CLOSE
-  4384  c226 a901               	lda #1
-  4385  c228 8d501c             	sta FI_PARM
-  4386  c22b a526               	lda firef
-  4387  c22d 8d511c             	sta FI_PARM+1
-  4388  c230 c220               	+A16
-  4389  c232 2200a11dcc501c00   	+MLI $cc
-  4390  c23a 60                 	rts
-  4391                          
-  4392                          	!zone ficatent
-  4393                          ficatent			; one entry (at fient): "%c%-15s %-4s%6u  %-15s  %-15s %8u" and
-  4394  c23b a01e00             	ldy #$1e		; R= / A=, or the short form "%c%-15s %-4s%6u %-9s"
-  4395  c23e b11e               	lda (fient),y
-  4396  c240 290200             	and #$0002
-  4397  c243 f003               	beq +
-  4398  c245 a9f6ff             	lda #' '-'*'
-  4399  c248 18                 +	clc
-  4400  c249 692a00             	adc #'*'
-  4401  c24c 20eec3             	jsr fiputc
-  4402  c24f b21e               	lda (fient)		; the name
-  4403  c251 290f00             	and #$000f
-  4404  c254 8528               	sta fit0
-  4405  c256 a00100             	ldy #1
-  4406  c259 b11e               -	lda (fient),y
-  4407  c25b 20eec3             	jsr fiputc
-  4408  c25e c428               	cpy fit0
-  4409  c260 c8                 	iny
-  4410  c261 90f6               	bcc -
-  4411  c263 a91000             	lda #16
-  4412  c266 38                 	sec
-  4413  c267 e528               	sbc fit0
-  4414  c269 aa                 	tax
-  4415  c26a 2000c4             	jsr fispaces
-  4416  c26d a01000             	ldy #$10		; the type
-  4417  c270 b11e               	lda (fient),y
-  4418  c272 29ff00             	and #$00ff
-  4419  c275 8522               	sta fiet
-  4420  c277 2011c3             	jsr fitypename
-  4421  c27a a92000             	lda #' '
-  4422  c27d 20eec3             	jsr fiputc
-  4423  c280 a01300             	ldy #$13		; blocks
-  4424  c283 b11e               	lda (fient),y
-  4425  c285 8504               	sta finum
-  4426  c287 6406               	stz finum+2
-  4427  c289 a90600             	lda #6
-  4428  c28c 2062c4             	jsr fiputdec
-  4429  c28f a524               	lda fishort
-  4430  c291 f00f               	beq +
-  4431  c293 a92000             	lda #' '
-  4432  c296 20eec3             	jsr fiputc
-  4433  c299 a02100             	ldy #$21
-  4434  c29c 2045c3             	jsr fidatetext
-  4435  c29f 4cfbc3             	jmp ficr
-  4436  c2a2 a20200             +	ldx #2
-  4437  c2a5 2000c4             	jsr fispaces
-  4438  c2a8 a02100             	ldy #$21		; modified
-  4439  c2ab 2045c3             	jsr fidatetext
-  4440  c2ae a20200             	ldx #2
-  4441  c2b1 2000c4             	jsr fispaces
-  4442  c2b4 a01800             	ldy #$18		; created
-  4443  c2b7 2045c3             	jsr fidatetext
-  4444  c2ba a92000             	lda #' '
-  4445  c2bd 20eec3             	jsr fiputc
-  4446  c2c0 a01500             	ldy #$15		; the end of file
-  4447  c2c3 b11e               	lda (fient),y
-  4448  c2c5 8504               	sta finum
-  4449  c2c7 c8                 	iny
-  4450  c2c8 c8                 	iny
-  4451  c2c9 b11e               	lda (fient),y
-  4452  c2cb 29ff00             	and #$00ff
-  4453  c2ce 8506               	sta finum+2
-  4454  c2d0 a90800             	lda #8
-  4455  c2d3 2062c4             	jsr fiputdec
-  4456  c2d6 a01f00             	ldy #$1f
-  4457  c2d9 b11e               	lda (fient),y
-  4458  c2db 8528               	sta fit0
-  4459  c2dd a522               	lda fiet
-  4460  c2df c90400             	cmp #$04
-  4461  c2e2 d014               	bne +
-  4462  c2e4 a92ec82011c4       	+PUTS fircol
-  4463  c2ea a528               	lda fit0
-  4464  c2ec 8504               	sta finum
-  4465  c2ee 6406               	stz finum+2
-  4466  c2f0 a90500             	lda #5
-  4467  c2f3 2062c4             	jsr fiputdec
-  4468  c2f6 8016               	bra .nl
-  4469  c2f8 c90600             +	cmp #$06
-  4470  c2fb d011               	bne .nl
-  4471  c2fd a933c82011c4       	+PUTS fiacol
-  4472  c303 a528               	lda fit0
-  4473  c305 eb                 	xba
-  4474  c306 2029c4             	jsr fihex8
-  4475  c309 a528               	lda fit0
-  4476  c30b 2029c4             	jsr fihex8
-  4477  c30e 4cfbc3             .nl	jmp ficr
-  4478                          
-  4479                          	!zone fitypename
-  4480                          fitypename			; the type fiet: its 3 letter name, or $hh
-  4481  c311 a20000             	ldx #0
-  4482  c314 bf67c81d           .l	lda+3 CBL+fitypes,x
-  4483  c318 29ff00             	and #$00ff
-  4484  c31b c522               	cmp fiet
-  4485  c31d f014               	beq .found
-  4486  c31f e8                 	inx
-  4487  c320 e8                 	inx
-  4488  c321 e8                 	inx
-  4489  c322 e8                 	inx
-  4490  c323 e03800             	cpx #14*4
-  4491  c326 d0ec               	bne .l
-  4492  c328 a92400             	lda #'$'
-  4493  c32b 20eec3             	jsr fiputc
-  4494  c32e a522               	lda fiet
-  4495  c330 4c29c4             	jmp fihex8
-  4496  c333 a90300             .found	lda #3
-  4497  c336 852a               	sta fit1
-  4498  c338 e8                 -	inx
-  4499  c339 bf67c81d           	lda+3 CBL+fitypes,x
-  4500  c33d 20eec3             	jsr fiputc
-  4501  c340 c62a               	dec fit1
-  4502  c342 d0f4               	bne -
-  4503  c344 60                 	rts
-  4504                          
-  4505                          	!zone fidatetext
-  4506                          fidatetext			; the date and time at fient+Y: "DD-MON-YY HH:MM" or "<NO DATE>"
-  4507  c345 b11e               	lda (fient),y		; padded to 15 (the short form: the date only, 9)
-  4508  c347 852e               	sta fidate
-  4509  c349 c8                 	iny
-  4510  c34a c8                 	iny
-  4511  c34b b11e               	lda (fient),y
-  4512  c34d 8530               	sta fitime
-  4513  c34f a52e               	lda fidate
-  4514  c351 d003               	bne +
-  4515  c353 4cddc3             .none0	jmp .none
-  4516  c356 4a                 +	lsr
-  4517  c357 4a                 	lsr
-  4518  c358 4a                 	lsr
-  4519  c359 4a                 	lsr
-  4520  c35a 4a                 	lsr
-  4521  c35b 290f00             	and #$000f
-  4522  c35e f0f3               	beq .none0
-  4523  c360 c90d00             	cmp #13
-  4524  c363 b0ee               	bcs .none0
-  4525  c365 852a               	sta fit1		; month
-  4526  c367 a52e               	lda fidate
-  4527  c369 291f00             	and #$001f
-  4528  c36c 2043c4             	jsr fidec2
-  4529  c36f a92d00             	lda #'-'
-  4530  c372 20eec3             	jsr fiputc
-  4531  c375 a52a               	lda fit1		; the month's name
-  4532  c377 3a                 	dec
-  4533  c378 852c               	sta fit2
-  4534  c37a 0a                 	asl
-  4535  c37b 652c               	adc fit2
-  4536  c37d aa                 	tax
-  4537  c37e a90300             	lda #3
-  4538  c381 852c               	sta fit2
-  4539  c383 bf43c81d           -	lda+3 CBL+fimonths,x
-  4540  c387 20eec3             	jsr fiputc
-  4541  c38a e8                 	inx
-  4542  c38b c62c               	dec fit2
-  4543  c38d d0f4               	bne -
-  4544  c38f a92d00             	lda #'-'
-  4545  c392 20eec3             	jsr fiputc
-  4546  c395 a52e               	lda fidate
-  4547  c397 eb                 	xba
-  4548  c398 4a                 	lsr
-  4549  c399 297f00             	and #$007f
-  4550  c39c c96400             	cmp #100
-  4551  c39f 9003               	bcc +
-  4552  c3a1 e96400             	sbc #100
-  4553  c3a4 2043c4             +	jsr fidec2
-  4554  c3a7 a524               	lda fishort
-  4555  c3a9 f001               	beq +
-  4556  c3ab 60                 	rts
-  4557  c3ac a92000             +	lda #' '
-  4558  c3af 20eec3             	jsr fiputc
-  4559  c3b2 a530               	lda fitime
-  4560  c3b4 eb                 	xba
-  4561  c3b5 29ff00             	and #$00ff
-  4562  c3b8 c91800             -	cmp #24
-  4563  c3bb 9005               	bcc +
-  4564  c3bd e91800             	sbc #24
-  4565  c3c0 80f6               	bra -
-  4566  c3c2 2043c4             +	jsr fidec2
-  4567  c3c5 a93a00             	lda #':'
-  4568  c3c8 20eec3             	jsr fiputc
-  4569  c3cb a530               	lda fitime
-  4570  c3cd 29ff00             	and #$00ff
-  4571  c3d0 c93c00             -	cmp #60
-  4572  c3d3 9005               	bcc +
-  4573  c3d5 e93c00             	sbc #60
-  4574  c3d8 80f6               	bra -
-  4575  c3da 4c43c4             +	jmp fidec2
-  4576  c3dd a939c82011c4       .none	+PUTS finodate
-  4577  c3e3 a524               	lda fishort
-  4578  c3e5 d006               	bne +
-  4579  c3e7 a20600             	ldx #6
-  4580  c3ea 4c00c4             	jmp fispaces
-  4581  c3ed 60                 +	rts
+  3533  ba84 a951c820fdc4       fibad	+PUTS fiq		; the wrong arguments
+  3534  ba8a 60                 	rts
+  3535                          
+  3536                          fitypecmd			; T path type: set a file's type (type: xx or TYPE=xx)
+  3537  ba8b 2011bc             	jsr fipathnums
+  3538  ba8e b0f4               	bcs fibad
+  3539  ba90 a542               	lda fihastype
+  3540  ba92 f006               	beq +
+  3541  ba94 a536               	lda finct		; TYPE=xx, and no number
+  3542  ba96 d0ec               	bne fibad
+  3543  ba98 8014               	bra ++
+  3544  ba9a a536               +	lda finct		; one number, $00-$FF
+  3545  ba9c c90100             	cmp #1
+  3546  ba9f d0e3               	bne fibad
+  3547  baa1 a53a               	lda fiaddr+2
+  3548  baa3 d0df               	bne fibad
+  3549  baa5 a538               	lda fiaddr
+  3550  baa7 c90001             	cmp #$0100
+  3551  baaa b0d8               	bcs fibad
+  3552  baac 8540               	sta fitype
+  3553  baae 20b3bf             ++	jsr fisettype
+  3554  bab1 80cb               	bra fidone
+  3555                          
+  3556                          filoadcmd			; L path addr: load a file into memory
+  3557  bab3 2011bc             	jsr fipathnums
+  3558  bab6 b0cc               	bcs fibad
+  3559  bab8 a536               	lda finct
+  3560  baba c90100             	cmp #1
+  3561  babd d0c5               	bne fibad
+  3562  babf 2022be             	jsr fibload
+  3563  bac2 b0ba               	bcs fidone
+  3564  bac4 a965c820fdc4       	+PUTS filoaded		; "Loaded $LLLLLL bytes at $AAAAAA"
+  3565  baca a23c00             	ldx #filen
+  3566  bacd 206cbd             	jsr fihex24
+  3567  bad0 a96ec820fdc4       	+PUTS fibytesat
+  3568  bad6 a23800             	ldx #fiaddr
+  3569  bad9 206cbd             	jsr fihex24
+  3570  badc 4ce7c4             	jmp ficr
+  3571                          
+  3572                          	!zone fidelete
+  3573                          fidelete			; D path: delete a file or an empty directory, after asking
+  3574  badf ad001d             	lda FI_ARG
+  3575  bae2 29ff00             	and #$00ff
+  3576  bae5 d003               	bne +
+  3577  bae7 4c84ba             	jmp fibad
+  3578  baea 852c               +	sta fit2
+  3579  baec a954c820fdc4       	+PUTS fidelq
+  3580  baf2 a20000             	ldx #0
+  3581  baf5 bd011d             -	lda FI_ARG+1,x
+  3582  baf8 20dac4             	jsr fiputc
+  3583  bafb e8                 	inx
+  3584  bafc e42c               	cpx fit2
+  3585  bafe d0f5               	bne -
+  3586  bb00 a95cc820fdc4       	+PUTS fiynq
+  3587  bb06 2098c5             	jsr figetline
+  3588  bb09 a20000             	ldx #0
+  3589  bb0c bd001c             -	lda FI_LINE,x
+  3590  bb0f 29ff00             	and #$00ff
+  3591  bb12 c92000             	cmp #' '
+  3592  bb15 d003               	bne +
+  3593  bb17 e8                 	inx
+  3594  bb18 80f2               	bra -
+  3595  bb1a 092000             +	ora #$20		; (Y and y, and nothing else, OR $20 to y)
+  3596  bb1d c97900             	cmp #'y'
+  3597  bb20 d01a               	bne +
+  3598  bb22 a90100             	lda #1			; DESTROY
+  3599  bb25 8d501c             	sta FI_PARM
+  3600  bb28 a9001d             	lda #FI_ARG
+  3601  bb2b 8d511c             	sta FI_PARM+1
+  3602  bb2e 9c531c             	stz FI_PARM+3
+  3603  bb31 2200a11dc1501c00   	+MLI $c1
+  3604  bb39 4c7eba             	jmp fidone
+  3605  bb3c 60                 +	rts
+  3606                          
+  3607                          	!zone fisplit
+  3608                          fisplit				; split FI_ARG at its first space(s): FI_ARG = what's before,
+  3609  bb3d ad001d             	lda FI_ARG		; FI_ARG2 = what's after. Carry set if there aren't two parts
+  3610  bb40 29ff00             	and #$00ff
+  3611  bb43 8528               	sta fit0		; the length
+  3612  bb45 a20000             	ldx #0
+  3613  bb48 e428               .s	cpx fit0
+  3614  bb4a b03c               	bcs .no			; no space: there's no second part
+  3615  bb4c bd011d             	lda FI_ARG+1,x
+  3616  bb4f 29ff00             	and #$00ff
+  3617  bb52 c92000             	cmp #' '
+  3618  bb55 f003               	beq +
+  3619  bb57 e8                 	inx
+  3620  bb58 80ee               	bra .s
+  3621  bb5a 8a                 +	txa			; (the argument has no leading spaces: X isn't 0)
+  3622  bb5b e220               	+A8
+  3623  bb5d 8d001d             	sta FI_ARG
+  3624  bb60 c220               	+A16
+  3625  bb62 e8                 -	inx			; (trailing spaces are gone: something follows)
+  3626  bb63 bd011d             	lda FI_ARG+1,x
+  3627  bb66 29ff00             	and #$00ff
+  3628  bb69 c92000             	cmp #' '
+  3629  bb6c f0f4               	beq -
+  3630  bb6e a00100             	ldy #1
+  3631  bb71 e220               	+A8
+  3632  bb73 bd011d             -	lda FI_ARG+1,x
+  3633  bb76 99601d             	sta FI_ARG2,y
+  3634  bb79 c8                 	iny
+  3635  bb7a e8                 	inx
+  3636  bb7b e428               	cpx fit0
+  3637  bb7d 90f4               	bcc -
+  3638  bb7f 88                 	dey
+  3639  bb80 98                 	tya
+  3640  bb81 8d601d             	sta FI_ARG2
+  3641  bb84 c220               	+A16
+  3642  bb86 18                 	clc
+  3643  bb87 60                 	rts
+  3644  bb88 38                 .no	sec
+  3645  bb89 60                 	rts
+  3646                          
+  3647                          	!zone finametype
+  3648                          finametype			; a file type's name at FI_ARG+1,X: TXT, BIN, BAS, SYS ... (the
+  3649  bb8a 9b                 	txy			; catalog's names, any case), a whole word -> A = the type, X
+  3650  bb8b 98                 	tya			; past it, carry clear. Carry set (X kept) if it isn't one
+  3651  bb8c 18                 	clc
+  3652  bb8d 690300             	adc #3
+  3653  bb90 c528               	cmp fit0
+  3654  bb92 f00d               	beq .w			; three characters left
+  3655  bb94 b065               	bcs .no
+  3656  bb96 b9041d             	lda FI_ARG+4,y		; a longer word?
+  3657  bb99 29ff00             	and #$00ff
+  3658  bb9c c92000             	cmp #' '
+  3659  bb9f d05a               	bne .no
+  3660  bba1 a20000             .w	ldx #0
+  3661  bba4 e03800             .e	cpx #fitypesend - fitypes
+  3662  bba7 f052               	beq .no
+  3663  bba9 bfb2c91d           	lda+3 CBL+fitypes+1,x
+  3664  bbad 29ff00             	and #$00ff
+  3665  bbb0 8544               	sta fiv
+  3666  bbb2 b9011d             	lda FI_ARG+1,y
+  3667  bbb5 2000bc             	jsr .up
+  3668  bbb8 c544               	cmp fiv
+  3669  bbba d039               	bne .nx
+  3670  bbbc bfb3c91d           	lda+3 CBL+fitypes+2,x
+  3671  bbc0 29ff00             	and #$00ff
+  3672  bbc3 8544               	sta fiv
+  3673  bbc5 b9021d             	lda FI_ARG+2,y
+  3674  bbc8 2000bc             	jsr .up
+  3675  bbcb c544               	cmp fiv
+  3676  bbcd d026               	bne .nx
+  3677  bbcf bfb4c91d           	lda+3 CBL+fitypes+3,x
+  3678  bbd3 29ff00             	and #$00ff
+  3679  bbd6 8544               	sta fiv
+  3680  bbd8 b9031d             	lda FI_ARG+3,y
+  3681  bbdb 2000bc             	jsr .up
+  3682  bbde c544               	cmp fiv
+  3683  bbe0 d013               	bne .nx
+  3684  bbe2 6444               	stz fiv			; found
+  3685  bbe4 bfb1c91d           	lda+3 CBL+fitypes,x
+  3686  bbe8 29ff00             	and #$00ff
+  3687  bbeb 48                 	pha
+  3688  bbec 98                 	tya
+  3689  bbed 18                 	clc
+  3690  bbee 690300             	adc #3
+  3691  bbf1 aa                 	tax
+  3692  bbf2 68                 	pla
+  3693  bbf3 18                 	clc
+  3694  bbf4 60                 	rts
+  3695  bbf5 e8                 .nx	inx
+  3696  bbf6 e8                 	inx
+  3697  bbf7 e8                 	inx
+  3698  bbf8 e8                 	inx
+  3699  bbf9 80a9               	bra .e
+  3700  bbfb 6444               .no	stz fiv
+  3701  bbfd bb                 	tyx
+  3702  bbfe 38                 	sec
+  3703  bbff 60                 	rts
+  3704  bc00 29ff00             .up	and #$00ff		; A upper case
+  3705  bc03 c96100             	cmp #'a'
+  3706  bc06 9008               	bcc +
+  3707  bc08 c97b00             	cmp #'z'+1
+  3708  bc0b b003               	bcs +
+  3709  bc0d e91f00             	sbc #$1f		; (carry clear: - $20)
+  3710  bc10 60                 +	rts
+  3711                          
+  3712                          	!zone fipathnums
+  3713                          fipathnums			; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h,
+  3714  bc11 ad001d             	lda FI_ARG		; up to $FFFFFF) and a TYPE=xx (00-FF, the same forms), separated
+  3715  bc14 29ff00             	and #$00ff		; by spaces: the path -> FI_ARG2, the numbers -> fiaddr, filen,
+  3716  bc17 8528               	sta fit0		; finct = how many; the type -> fitype ($06 if none: fihastype
+  3717  bc19 a90600             	lda #$06		; 0). Carry set if there's no path, a number isn't one, there
+  3718  bc1c 8540               	sta fitype		; are more than 2, or more than one TYPE=
+  3719  bc1e 6442               	stz fihastype
+  3720  bc20 a20000             	ldx #0
+  3721  bc23 e220               	+A8
+  3722  bc25 e428               -	cpx fit0
+  3723  bc27 b00d               	bcs +
+  3724  bc29 bd011d             	lda FI_ARG+1,x
+  3725  bc2c c920               	cmp #' '
+  3726  bc2e f006               	beq +
+  3727  bc30 9d611d             	sta FI_ARG2+1,x
+  3728  bc33 e8                 	inx
+  3729  bc34 80ef               	bra -
+  3730  bc36 8a                 +	txa
+  3731  bc37 8d601d             	sta FI_ARG2
+  3732  bc3a c220               	+A16
+  3733  bc3c e00000             	cpx #0
+  3734  bc3f d002               	bne +
+  3735  bc41 38                 	sec			; no path
+  3736  bc42 60                 	rts
+  3737  bc43 6436               +	stz finct
+  3738  bc45 8002               	bra .n
+  3739  bc47 18                 .ok	clc
+  3740  bc48 60                 	rts
+  3741  bc49 e428               .n	cpx fit0		; spaces
+  3742  bc4b b0fa               	bcs .ok
+  3743  bc4d bd011d             	lda FI_ARG+1,x
+  3744  bc50 29ff00             	and #$00ff
+  3745  bc53 c92000             	cmp #' '
+  3746  bc56 d003               	bne .h
+  3747  bc58 e8                 	inx
+  3748  bc59 80ee               	bra .n
+  3749  bc5b 208abb             .h	jsr finametype		; a type's name on its own: as TYPE=name
+  3750  bc5e b010               	bcs .h2
+  3751  bc60 a442               	ldy fihastype
+  3752  bc62 f002               	beq +
+  3753  bc64 38                 	sec			; a second type
+  3754  bc65 60                 	rts
+  3755  bc66 8540               +	sta fitype
+  3756  bc68 a90100             	lda #1
+  3757  bc6b 8542               	sta fihastype
+  3758  bc6d 82d9ff             	brl .n
+  3759  bc70 642c               .h2	stz fit2		; fit2: 0 a number, 1 the type
+  3760  bc72 6444               	stz fiv
+  3761  bc74 6446               	stz fiv+2
+  3762  bc76 642a               	stz fit1		; its digits
+  3763  bc78 8a                 	txa			; TYPE= (any case)?
+  3764  bc79 18                 	clc
+  3765  bc7a 690500             	adc #5
+  3766  bc7d c528               	cmp fit0
+  3767  bc7f f002               	beq +
+  3768  bc81 b048               	bcs .num
+  3769  bc83 862a               +	stx fit1		; (where the token starts)
+  3770  bc85 a97ac8             	lda #fitypeeq
+  3771  bc88 8500               	sta fisp
+  3772  bc8a a91d00             	lda #CBL >> 16
+  3773  bc8d 8502               	sta fisp+2
+  3774  bc8f a00000             	ldy #0
+  3775  bc92 bd011d             -	lda FI_ARG+1,x
+  3776  bc95 29df00             	and #$00df
+  3777  bc98 8544               	sta fiv
+  3778  bc9a b700               	lda [fisp],y
+  3779  bc9c 29df00             	and #$00df
+  3780  bc9f c544               	cmp fiv
+  3781  bca1 d022               	bne .notype
+  3782  bca3 e8                 	inx
+  3783  bca4 c8                 	iny
+  3784  bca5 c00500             	cpy #5
+  3785  bca8 d0e8               	bne -
+  3786  bcaa 6444               	stz fiv
+  3787  bcac 642a               	stz fit1
+  3788  bcae a542               	lda fihastype
+  3789  bcb0 d058               	bne .no			; a second TYPE=
+  3790  bcb2 e62c               	inc fit2
+  3791  bcb4 208abb             	jsr finametype		; TYPE=name
+  3792  bcb7 b019               	bcs .dol
+  3793  bcb9 8540               	sta fitype
+  3794  bcbb a90100             	lda #1
+  3795  bcbe 8542               	sta fihastype
+  3796  bcc0 642c               	stz fit2
+  3797  bcc2 8284ff             	brl .n
+  3798  bcc5 6444               .notype	stz fiv			; (a number: back to the token's start)
+  3799  bcc7 a62a               	ldx fit1
+  3800  bcc9 642a               	stz fit1
+  3801  bccb a536               .num	lda finct
+  3802  bccd c90200             	cmp #2
+  3803  bcd0 f038               	beq .no			; a third number
+  3804  bcd2 bd011d             .dol	lda FI_ARG+1,x
+  3805  bcd5 29ff00             	and #$00ff
+  3806  bcd8 c92400             	cmp #'$'
+  3807  bcdb d001               	bne .d
+  3808  bcdd e8                 	inx
+  3809  bcde e428               .d	cpx fit0
+  3810  bce0 b05c               	bcs .de
+  3811  bce2 bd011d             	lda FI_ARG+1,x
+  3812  bce5 29ff00             	and #$00ff
+  3813  bce8 c92000             	cmp #' '
+  3814  bceb f051               	beq .de
+  3815  bced c96100             	cmp #'a'
+  3816  bcf0 9003               	bcc +
+  3817  bcf2 e92000             	sbc #$20
+  3818  bcf5 c94800             +	cmp #'H'		; a final h
+  3819  bcf8 d012               	bne .dg
+  3820  bcfa e8                 	inx
+  3821  bcfb e428               	cpx fit0
+  3822  bcfd b03f               	bcs .de
+  3823  bcff bd011d             	lda FI_ARG+1,x
+  3824  bd02 29ff00             	and #$00ff
+  3825  bd05 c92000             	cmp #' '
+  3826  bd08 f034               	beq .de
+  3827  bd0a 38                 .no	sec
+  3828  bd0b 60                 	rts
+  3829  bd0c 38                 .dg	sec
+  3830  bd0d e93000             	sbc #'0'
+  3831  bd10 90f8               	bcc .no
+  3832  bd12 c90a00             	cmp #10
+  3833  bd15 900d               	bcc .dv
+  3834  bd17 e90700             	sbc #'A'-'0'-10
+  3835  bd1a c90a00             	cmp #10
+  3836  bd1d 90eb               	bcc .no
+  3837  bd1f c91000             	cmp #16
+  3838  bd22 b0e6               	bcs .no
+  3839  bd24 a00400             .dv	ldy #4
+  3840  bd27 0644               -	asl fiv
+  3841  bd29 2646               	rol fiv+2
+  3842  bd2b 88                 	dey
+  3843  bd2c d0f9               	bne -
+  3844  bd2e 0544               	ora fiv
+  3845  bd30 8544               	sta fiv
+  3846  bd32 a546               	lda fiv+2
+  3847  bd34 c90001             	cmp #$0100
+  3848  bd37 b0d1               	bcs .no			; past $FFFFFF
+  3849  bd39 e62a               	inc fit1
+  3850  bd3b e8                 	inx
+  3851  bd3c 80a0               	bra .d
+  3852  bd3e a52a               .de	lda fit1
+  3853  bd40 f0c8               	beq .no			; no digits
+  3854  bd42 a52c               	lda fit2
+  3855  bd44 f012               	beq .nm
+  3856  bd46 a546               	lda fiv+2		; the type: $00-$FF
+  3857  bd48 d0c0               	bne .no
+  3858  bd4a a544               	lda fiv
+  3859  bd4c c90001             	cmp #$0100
+  3860  bd4f b0b9               	bcs .no
+  3861  bd51 8540               	sta fitype
+  3862  bd53 e642               	inc fihastype
+  3863  bd55 4c49bc             	jmp .n
+  3864  bd58 a536               .nm	lda finct
+  3865  bd5a 0a                 	asl
+  3866  bd5b 0a                 	asl
+  3867  bd5c a8                 	tay
+  3868  bd5d a544               	lda fiv
+  3869  bd5f 993812             	sta+2 FIDP+fiaddr,y
+  3870  bd62 a546               	lda fiv+2
+  3871  bd64 993a12             	sta+2 FIDP+fiaddr+2,y
+  3872  bd67 e636               	inc finct
+  3873  bd69 4c49bc             	jmp .n
+  3874                          
+  3875                          fihex24				; the 24 bit number at the direct page address X, in hex
+  3876  bd6c b502               	lda 2,x
+  3877  bd6e 2015c5             	jsr fihex8
+  3878  bd71 b501               	lda 1,x
+  3879  bd73 2015c5             	jsr fihex8
+  3880  bd76 b500               	lda 0,x
+  3881  bd78 4c15c5             	jmp fihex8
+  3882                          
+  3883                          	!zone fibsave
+  3884                          fibsave				; S: save filen bytes at fiaddr as the file FI_ARG2, of type
+  3885  bd7b 6448               	stz fikref1		; fitype (aux type: the address' low 16 bits). A file of that
+  3886  bd7d 644a               	stz fikref2		; name and type is replaced; a directory or another type: $4A.
+  3887  bd7f 2086c0             	jsr fiendchk		; Past $200000: $56
+  3888  bd82 a95600             	lda #$56
+  3889  bd85 9001               	bcc +
+  3890  bd87 60                 	rts
+  3891  bd88 a2601d             +	ldx #FI_ARG2		; is it there?
+  3892  bd8b 201dc0             	jsr figetinfo
+  3893  bd8e 9006               	bcc .there
+  3894  bd90 c94600             	cmp #$46
+  3895  bd93 f023               	beq .make
+  3896  bd95 60                 	rts
+  3897  bd96 adb81d             .there	lda FI_INFO+8
+  3898  bd99 29ff00             	and #$00ff
+  3899  bd9c c90d00             	cmp #$0d
+  3900  bd9f b00a               	bcs .e4a		; a directory or a volume
+  3901  bda1 adb51d             	lda FI_INFO+5
+  3902  bda4 29ff00             	and #$00ff
+  3903  bda7 c540               	cmp fitype
+  3904  bda9 f005               	beq +
+  3905  bdab a94a00             .e4a	lda #$4a
+  3906  bdae 38                 	sec
+  3907  bdaf 60                 	rts
+  3908  bdb0 a2601d             +	ldx #FI_ARG2		; DESTROY the old one
+  3909  bdb3 200ec0             	jsr fidestroy
+  3910  bdb6 b05c               	bcs .x
+  3911  bdb8 a90700             .make	lda #7			; CREATE it: aux type = the address, dated now
+  3912  bdbb a2601d             	ldx #FI_ARG2
+  3913  bdbe 2004c0             	jsr fiparm
+  3914  bdc1 a540               	lda fitype
+  3915  bdc3 eb                 	xba
+  3916  bdc4 09c300             	ora #$00c3
+  3917  bdc7 8d541c             	sta FI_PARM+4
+  3918  bdca a538               	lda fiaddr
+  3919  bdcc 8d561c             	sta FI_PARM+6
+  3920  bdcf a90100             	lda #$0001
+  3921  bdd2 8d581c             	sta FI_PARM+8
+  3922  bdd5 9c591c             	stz FI_PARM+9
+  3923  bdd8 9c5b1c             	stz FI_PARM+11
+  3924  bddb 2200a11dc0501c00   	+MLI $c0
+  3925  bde3 b02f               	bcs .x
+  3926  bde5 a2601d             	ldx #FI_ARG2
+  3927  bde8 a900a0             	lda #FI_IOBUF & $ffff
+  3928  bdeb 2032c0             	jsr fiopen
+  3929  bdee b025               	bcs fiundo
+  3930  bdf0 854a               	sta fikref2
+  3931  bdf2 209ec0             	jsr fistart		; WRITE it, 32K at a time
+  3932  bdf5 a554               -	lda firest
+  3933  bdf7 0556               	ora firest+2
+  3934  bdf9 f014               	beq +
+  3935  bdfb a64a               	ldx fikref2
+  3936  bdfd 20afc0             	jsr fipiece
+  3937  be00 2200a11dcb501c00   	+MLI $cb
+  3938  be08 b00b               	bcs fiundo
+  3939  be0a 20d4c0             	jsr fiadvance
+  3940  be0d 80e6               	bra -
+  3941  be0f 2054c0             +	jsr ficlose
+  3942  be12 b001               	bcs fiundo
+  3943  be14 60                 .x	rts
+  3944                          
+  3945                          fiundo				; (S, CO) close what's open and delete the file FI_ARG2
+  3946  be15 48                 	pha			; with carry set and A = the error (in A)
+  3947  be16 2054c0             	jsr ficlose
+  3948  be19 a2601d             	ldx #FI_ARG2
+  3949  be1c 200ec0             	jsr fidestroy
+  3950  be1f 68                 	pla
+  3951  be20 38                 	sec
+  3952  be21 60                 	rts
+  3953                          
+  3954                          	!zone fibload
+  3955                          fibload				; L: load the file FI_ARG2 at fiaddr (all of it): filen = its
+  3956  be22 6448               	stz fikref1		; length. Past $200000, or (some of it) into the MLI's and
+  3957  be24 644a               	stz fikref2		; the filer's memory ($1000-$1FFF) or the I/O buffer: $56
+  3958  be26 a2601d             	ldx #FI_ARG2
+  3959  be29 201dc0             	jsr figetinfo
+  3960  be2c 9001               	bcc +
+  3961  be2e 60                 	rts
+  3962  be2f adb81d             +	lda FI_INFO+8
+  3963  be32 29ff00             	and #$00ff
+  3964  be35 c90d00             	cmp #$0d
+  3965  be38 9004               	bcc +
+  3966  be3a a94b00             	lda #$4b		; a directory or a volume
+  3967  be3d 60                 	rts
+  3968  be3e a2601d             +	ldx #FI_ARG2
+  3969  be41 a900a0             	lda #FI_IOBUF & $ffff
+  3970  be44 2032c0             	jsr fiopen
+  3971  be47 9001               	bcc +
+  3972  be49 60                 	rts
+  3973  be4a 8548               +	sta fikref1
+  3974  be4c a90200             	lda #2			; GET_EOF -> filen
+  3975  be4f 8d501c             	sta FI_PARM
+  3976  be52 a548               	lda fikref1
+  3977  be54 8d511c             	sta FI_PARM+1
+  3978  be57 2200a11dd1501c00   	+MLI $d1
+  3979  be5f b064               	bcs .c
+  3980  be61 ad521c             	lda FI_PARM+2
+  3981  be64 853c               	sta filen
+  3982  be66 ad541c             	lda FI_PARM+4
+  3983  be69 29ff00             	and #$00ff
+  3984  be6c 853e               	sta filen+2
+  3985  be6e 2086c0             	jsr fiendchk		; where it goes: in memory,
+  3986  be71 a95600             	lda #$56
+  3987  be74 b04f               	bcs .c
+  3988  be76 a53c               	lda filen
+  3989  be78 053e               	ora filen+2
+  3990  be7a f029               	beq .rd
+  3991  be7c a54c               	lda fitop		; and clear of what's in use: fitop = the last byte. As
+  3992  be7e d002               	bne +			; all the limits are on $100 boundaries, the page numbers
+  3993  be80 c64e               	dec fitop+2		; (fiaddr+1, fitop+1) are compared
+  3994  be82 c64c               +	dec fitop
+  3995  be84 a539               	lda fiaddr+1		; [$1000, $2000)
+  3996  be86 c92000             	cmp #$0020
+  3997  be89 b007               	bcs +
+  3998  be8b a54d               	lda fitop+1
+  3999  be8d c91000             	cmp #$0010
+  4000  be90 b00e               	bcs .bad
+  4001  be92 a539               +	lda fiaddr+1		; [$17A000, $17A400)
+  4002  be94 c9a417             	cmp #(FI_IOBUF + 1024) >> 8
+  4003  be97 b00c               	bcs .rd
+  4004  be99 a54d               	lda fitop+1
+  4005  be9b c9a017             	cmp #FI_IOBUF >> 8
+  4006  be9e 9005               	bcc .rd
+  4007  bea0 a95600             .bad	lda #$56
+  4008  bea3 8020               	bra .c
+  4009  bea5 209ec0             .rd	jsr fistart		; READ it, 32K at a time
+  4010  bea8 a554               -	lda firest
+  4011  beaa 0556               	ora firest+2
+  4012  beac f01e               	beq .done
+  4013  beae a648               	ldx fikref1
+  4014  beb0 20afc0             	jsr fipiece
+  4015  beb3 2200a11dca501c00   	+MLI $ca
+  4016  bebb b008               	bcs .c
+  4017  bebd 20d4c0             	jsr fiadvance
+  4018  bec0 d0e6               	bne -
+  4019  bec2 a94c00             	lda #$4c		; (nothing came: it's shorter than it was)
+  4020  bec5 48                 .c	pha			; close it, keep the error
+  4021  bec6 2054c0             	jsr ficlose
+  4022  bec9 68                 	pla
+  4023  beca 38                 	sec
+  4024  becb 60                 .x	rts
+  4025  becc 2054c0             .done	jsr ficlose
+  4026  becf 60                 	rts
+  4027                          
+  4028                          	!zone ficopy
+  4029                          ficopy				; CO: copy the file FI_ARG to FI_ARG2 (which mustn't be there:
+  4030  bed0 6448               	stz fikref1		; $47) with the same contents, types, access and dates. A
+  4031  bed2 644a               	stz fikref2		; directory can't be copied ($4B). If anything goes wrong once
+  4032  bed4 a2001d             	ldx #FI_ARG		; the copy exists, it's closed and deleted again
+  4033  bed7 201dc0             	jsr figetinfo
+  4034  beda 9001               	bcc +
+  4035  bedc 60                 	rts
+  4036  bedd adb81d             +	lda FI_INFO+8
+  4037  bee0 29ff00             	and #$00ff
+  4038  bee3 c90d00             	cmp #$0d
+  4039  bee6 9004               	bcc +
+  4040  bee8 a94b00             	lda #$4b		; a directory or a volume
+  4041  beeb 60                 	rts
+  4042  beec a90700             +	lda #7			; CREATE the copy: unlocked, the source's types and
+  4043  beef a2601d             	ldx #FI_ARG2		; creation date
+  4044  bef2 2004c0             	jsr fiparm
+  4045  bef5 adb41d             	lda FI_INFO+4
+  4046  bef8 2900ff             	and #$ff00
+  4047  befb 09c300             	ora #$00c3
+  4048  befe 8d541c             	sta FI_PARM+4
+  4049  bf01 adb61d             	lda FI_INFO+6
+  4050  bf04 8d561c             	sta FI_PARM+6
+  4051  bf07 a90100             	lda #$0001
+  4052  bf0a 8d581c             	sta FI_PARM+8
+  4053  bf0d adbf1d             	lda FI_INFO+15
+  4054  bf10 8d591c             	sta FI_PARM+9
+  4055  bf13 adc11d             	lda FI_INFO+17
+  4056  bf16 8d5b1c             	sta FI_PARM+11
+  4057  bf19 2200a11dc0501c00   	+MLI $c0
+  4058  bf21 9001               	bcc +			; (nothing made yet: there's nothing to undo)
+  4059  bf23 60                 	rts
+  4060  bf24 a2001d             +	ldx #FI_ARG		; OPEN both
+  4061  bf27 a900a0             	lda #FI_IOBUF & $ffff
+  4062  bf2a 2032c0             	jsr fiopen
+  4063  bf2d b04a               	bcs .undo
+  4064  bf2f 8548               	sta fikref1
+  4065  bf31 a2601d             	ldx #FI_ARG2
+  4066  bf34 a900a4             	lda #FI_IOBUF2 & $ffff
+  4067  bf37 2032c0             	jsr fiopen
+  4068  bf3a b03d               	bcs .undo
+  4069  bf3c 854a               	sta fikref2
+  4070  bf3e a900a8             	lda #FI_KBUF & $ffff
+  4071  bf41 8550               	sta fiptr
+  4072  bf43 a91700             	lda #FI_KBUF >> 16
+  4073  bf46 8552               	sta fiptr+2
+  4074  bf48 6456               	stz firest+2
+  4075  bf4a a90010             .rd	lda #FIBUFSZ		; READ a piece of the source,
+  4076  bf4d 8554               	sta firest
+  4077  bf4f a648               	ldx fikref1
+  4078  bf51 20afc0             	jsr fipiece
+  4079  bf54 2200a11dca501c00   	+MLI $ca
+  4080  bf5c 9007               	bcc +
+  4081  bf5e c94c00             	cmp #$4c
+  4082  bf61 f019               	beq .done
+  4083  bf63 8014               	bra .undo
+  4084  bf65 ad571c             +	lda FI_PARM+7		; and WRITE what came
+  4085  bf68 8554               	sta firest
+  4086  bf6a a64a               	ldx fikref2
+  4087  bf6c 20afc0             	jsr fipiece
+  4088  bf6f 2200a11dcb501c00   	+MLI $cb
+  4089  bf77 90d1               	bcc .rd
+  4090  bf79 4c15be             .undo	jmp fiundo
+  4091  bf7c 2054c0             .done	jsr ficlose
+  4092  bf7f b0f8               	bcs .undo
+  4093  bf81 a90700             	lda #7			; the source's access, types and modification date
+  4094  bf84 a2601d             	ldx #FI_ARG2
+  4095  bf87 2004c0             	jsr fiparm
+  4096  bf8a adb41d             	lda FI_INFO+4
+  4097  bf8d 8d541c             	sta FI_PARM+4
+  4098  bf90 adb61d             	lda FI_INFO+6
+  4099  bf93 8d561c             	sta FI_PARM+6
+  4100  bf96 9c581c             	stz FI_PARM+8
+  4101  bf99 9c591c             	stz FI_PARM+9
+  4102  bf9c adbb1d             	lda FI_INFO+11
+  4103  bf9f 8d5b1c             	sta FI_PARM+11
+  4104  bfa2 adbd1d             	lda FI_INFO+13
+  4105  bfa5 8d5d1c             	sta FI_PARM+13
+  4106  bfa8 2200a11dc3501c00   	+MLI $c3
+  4107  bfb0 b0c7               	bcs .undo
+  4108  bfb2 60                 .x	rts
+  4109                          
+  4110                          	!zone fisettype
+  4111                          fisettype			; T: the file FI_ARG2's type becomes fitype (its access, aux
+  4112  bfb3 a2601d             	ldx #FI_ARG2		; type and modification date kept). A directory or a volume:
+  4113  bfb6 201dc0             	jsr figetinfo		; $4B
+  4114  bfb9 b048               	bcs .x
+  4115  bfbb adb81d             	lda FI_INFO+8
+  4116  bfbe 29ff00             	and #$00ff
+  4117  bfc1 c90d00             	cmp #$0d
+  4118  bfc4 9004               	bcc +
+  4119  bfc6 a94b00             	lda #$4b
+  4120  bfc9 60                 	rts
+  4121  bfca a90700             +	lda #7
+  4122  bfcd a2601d             	ldx #FI_ARG2
+  4123  bfd0 2004c0             	jsr fiparm
+  4124  bfd3 adb41d             	lda FI_INFO+4		; the access, the new type
+  4125  bfd6 29ff00             	and #$00ff
+  4126  bfd9 8528               	sta fit0
+  4127  bfdb a540               	lda fitype
+  4128  bfdd eb                 	xba
+  4129  bfde 0528               	ora fit0
+  4130  bfe0 8d541c             	sta FI_PARM+4
+  4131  bfe3 adb61d             	lda FI_INFO+6
+  4132  bfe6 8d561c             	sta FI_PARM+6
+  4133  bfe9 9c581c             	stz FI_PARM+8
+  4134  bfec 9c591c             	stz FI_PARM+9
+  4135  bfef adbb1d             	lda FI_INFO+11
+  4136  bff2 8d5b1c             	sta FI_PARM+11
+  4137  bff5 adbd1d             	lda FI_INFO+13
+  4138  bff8 8d5d1c             	sta FI_PARM+13
+  4139  bffb 2200a11dc3501c00   	+MLI $c3
+  4140  c003 60                 .x	rts
+  4141                          
+  4142                          	!zone fihelpers
+  4143                          fiparm				; FI_PARM: the parameter count A, the pathname X (bank 0)
+  4144  c004 8d501c             	sta FI_PARM		; (+4 is cleared)
+  4145  c007 8e511c             	stx FI_PARM+1
+  4146  c00a 9c531c             	stz FI_PARM+3
+  4147  c00d 60                 	rts
+  4148                          
+  4149                          fidestroy			; DESTROY the path X (bank 0): carry set, A = the error
+  4150  c00e a90100             	lda #1
+  4151  c011 2004c0             	jsr fiparm
+  4152  c014 2200a11dc1501c00   	+MLI $c1
+  4153  c01c 60                 	rts
+  4154                          
+  4155                          figetinfo			; GET_FILE_INFO of the path X (bank 0) into FI_INFO: carry set,
+  4156  c01d a90a00             	lda #$0a		; A = the error
+  4157  c020 8db01d             	sta FI_INFO
+  4158  c023 8eb11d             	stx FI_INFO+1
+  4159  c026 9cb31d             	stz FI_INFO+3
+  4160  c029 2200a11d           	jsl CBL+core_mli
+  4161  c02d c4                 	!byte $c4
+  4162  c02e b01d00             	!24 FI_INFO
+  4163  c031 60                 	rts
+  4164                          
+  4165                          fiopen				; OPEN the path X (bank 0) with the I/O buffer $17:A -> A = the
+  4166  c032 48                 	pha			; ref_num, or carry set and A = the error
+  4167  c033 a90300             	lda #3
+  4168  c036 2004c0             	jsr fiparm
+  4169  c039 68                 	pla
+  4170  c03a 8d541c             	sta FI_PARM+4
+  4171  c03d a91700             	lda #FI_IOBUF >> 16
+  4172  c040 8d561c             	sta FI_PARM+6
+  4173  c043 2200a11dc8501c00   	+MLI $c8
+  4174  c04b b006               	bcs +
+  4175  c04d ad571c             	lda FI_PARM+7
+  4176  c050 29ff00             	and #$00ff
+  4177  c053 60                 +	rts
+  4178                          
+  4179                          ficlose				; CLOSE the files fikref2 and fikref1 (those open): carry set and
+  4180  c054 6458               	stz fikerr		; A = the first error
+  4181  c056 a64a               	ldx fikref2
+  4182  c058 644a               	stz fikref2
+  4183  c05a 206ac0             	jsr .one
+  4184  c05d a648               	ldx fikref1
+  4185  c05f 6448               	stz fikref1
+  4186  c061 206ac0             	jsr .one
+  4187  c064 a558               	lda fikerr
+  4188  c066 c90100             	cmp #1
+  4189  c069 60                 	rts
+  4190  c06a f019               .one	beq +			; (Z: X is 0)
+  4191  c06c a90100             	lda #1
+  4192  c06f 8d501c             	sta FI_PARM
+  4193  c072 8e511c             	stx FI_PARM+1
+  4194  c075 2200a11dcc501c00   	+MLI $cc
+  4195  c07d 9006               	bcc +
+  4196  c07f a658               	ldx fikerr
+  4197  c081 d002               	bne +
+  4198  c083 8558               	sta fikerr
+  4199  c085 60                 +	rts
+  4200                          
+  4201                          fiendchk			; fitop = fiaddr + filen: carry set if it's past $200000
+  4202  c086 a538               	lda fiaddr
+  4203  c088 18                 	clc
+  4204  c089 653c               	adc filen
+  4205  c08b 854c               	sta fitop
+  4206  c08d a53a               	lda fiaddr+2
+  4207  c08f 653e               	adc filen+2
+  4208  c091 854e               	sta fitop+2
+  4209  c093 c92000             	cmp #$0020
+  4210  c096 d005               	bne +
+  4211  c098 a54c               	lda fitop
+  4212  c09a c90100             	cmp #1
+  4213  c09d 60                 +	rts
+  4214                          
+  4215                          fistart				; fiptr = fiaddr, firest = filen
+  4216  c09e a538               	lda fiaddr
+  4217  c0a0 8550               	sta fiptr
+  4218  c0a2 a53a               	lda fiaddr+2
+  4219  c0a4 8552               	sta fiptr+2
+  4220  c0a6 a53c               	lda filen
+  4221  c0a8 8554               	sta firest
+  4222  c0aa a53e               	lda filen+2
+  4223  c0ac 8556               	sta firest+2
+  4224  c0ae 60                 	rts
+  4225                          
+  4226                          fipiece				; FI_PARM for a READ or WRITE of the ref_num X: the next piece
+  4227  c0af a90400             	lda #4			; (firest, up to 32K) at fiptr
+  4228  c0b2 8d501c             	sta FI_PARM
+  4229  c0b5 8e511c             	stx FI_PARM+1
+  4230  c0b8 a550               	lda fiptr
+  4231  c0ba 8d521c             	sta FI_PARM+2
+  4232  c0bd a552               	lda fiptr+2
+  4233  c0bf 8d541c             	sta FI_PARM+4
+  4234  c0c2 a556               	lda firest+2
+  4235  c0c4 d007               	bne +
+  4236  c0c6 a554               	lda firest
+  4237  c0c8 c90180             	cmp #$8001
+  4238  c0cb 9003               	bcc ++
+  4239  c0cd a90080             +	lda #$8000
+  4240  c0d0 8d551c             ++	sta FI_PARM+5
+  4241  c0d3 60                 	rts
+  4242                          
+  4243                          fiadvance			; past the piece moved: fiptr += the trans_count, firest -= it;
+  4244  c0d4 a550               	lda fiptr		; A = the trans_count (Z if it's 0)
+  4245  c0d6 18                 	clc
+  4246  c0d7 6d571c             	adc FI_PARM+7
+  4247  c0da 8550               	sta fiptr
+  4248  c0dc a552               	lda fiptr+2
+  4249  c0de 690000             	adc #0
+  4250  c0e1 8552               	sta fiptr+2
+  4251  c0e3 a554               	lda firest
+  4252  c0e5 38                 	sec
+  4253  c0e6 ed571c             	sbc FI_PARM+7
+  4254  c0e9 8554               	sta firest
+  4255  c0eb a556               	lda firest+2
+  4256  c0ed e90000             	sbc #0
+  4257  c0f0 8556               	sta firest+2
+  4258  c0f2 ad571c             	lda FI_PARM+7
+  4259  c0f5 60                 	rts
+  4260                          
+  4261                          ; ---------------------------------------------------------------- CATALOG
+  4262                          
+  4263                          	!zone ficatalog
+  4264                          ficatalog			; the CATALOG vector: A (16 bits) = the pathname's low 16 bits, X its
+  4265  c0f6 08                 	php			; bank (0 and 0: the prefix). Returns like the MLI (A = the error,
+  4266  c0f7 08                 	php			; carry and Z), X, Y, D, DB and the widths kept
+  4267  c0f8 c238               	rep #$38		; (16 bits, binary: the caller's D flag comes back with its P)
+  4268  c0fa da                 	phx
+  4269  c0fb 5a                 	phy
+  4270  c0fc 0b                 	phd
+  4271  c0fd 8b                 	phb
+  4272  c0fe a8                 	tay
+  4273  c0ff a90012             	lda #FIDP
+  4274  c102 5b                 	tcd
+  4275  c103 f40000             	pea $0000
+  4276  c106 ab                 	plb
+  4277  c107 ab                 	plb
+  4278  c108 8416               	sty ficpath
+  4279  c10a 8a                 	txa
+  4280  c10b 29ff00             	and #$00ff
+  4281  c10e 8518               	sta ficpath+2
+  4282  c110 2037c1             	jsr fidocat
+  4283  c113 29ff00             	and #$00ff
+  4284  c116 851a               	sta fierr
+  4285  c118 e220               	+A8			; 1,s DB  2,s D  4,s Y  6,s X  8,s P  9,s P
+  4286  c11a a309               	lda 9,s
+  4287  c11c 297c               	and #$7c
+  4288  c11e a61a               	ldx fierr
+  4289  c120 d004               	bne +
+  4290  c122 0902               	ora #$02
+  4291  c124 8002               	bra ++
+  4292  c126 0901               +	ora #$01
+  4293  c128 8309               ++	sta 9,s
+  4294  c12a c220               	+A16
+  4295  c12c ab                 	plb
+  4296  c12d 2b                 	pld
+  4297  c12e 7a                 	ply
+  4298  c12f fa                 	plx
+  4299  c130 28                 	plp
+  4300  c131 af1a1200           	lda+3 FIDP+fierr	; (as wide as A is)
+  4301  c135 28                 	plp
+  4302  c136 6b                 	rtl
+  4303                          
+  4304                          ; fidocat: catalog the directory ficpath (0: the prefix): A = the error (Z set if none). The
+  4305                          ; format is filer.c's catalog() (docs/mli.md); 40 column mode prints the short form
+  4306                          	!zone fidocat
+  4307                          fidocat
+  4308  c137 6424               	stz fishort
+  4309  c139 af20fc1b           	lda FI_VIDMODE
+  4310  c13d 29ff00             	and #$00ff
+  4311  c140 c90800             	cmp #$0008
+  4312  c143 d002               	bne +
+  4313  c145 e624               	inc fishort
+  4314  c147 a9701c             +	lda #FI_SAVEPFX
+  4315  c14a 2078b9             	jsr figetpfx
+  4316  c14d a516               	lda ficpath
+  4317  c14f 0518               	ora ficpath+2
+  4318  c151 d019               	bne .path
+  4319  c153 a24000             	ldx #64			; the prefix
+  4320  c156 bd701c             -	lda FI_SAVEPFX,x
+  4321  c159 9db41c             	sta FI_FULL,x
+  4322  c15c ca                 	dex
+  4323  c15d ca                 	dex
+  4324  c15e 10f6               	bpl -
+  4325  c160 adb41c             	lda FI_FULL
+  4326  c163 29ff00             	and #$00ff
+  4327  c166 d035               	bne .go
+  4328  c168 a94000             	lda #$40		; (no prefix)
+  4329  c16b 60                 	rts
+  4330  c16c a516               .path	lda ficpath		; the full path: set the prefix to it, read it back, and put
+  4331  c16e 8d511c             	sta FI_PARM+1		; the old one back
+  4332  c171 a518               	lda ficpath+2
+  4333  c173 8d531c             	sta FI_PARM+3
+  4334  c176 e220               	+A8
+  4335  c178 a901               	lda #1
+  4336  c17a 8d501c             	sta FI_PARM
+  4337  c17d c220               	+A16
+  4338  c17f 2200a11dc6501c00   	+MLI $c6
+  4339  c187 9001               	bcc +
+  4340  c189 60                 	rts
+  4341  c18a a9b41c             +	lda #FI_FULL
+  4342  c18d 2078b9             	jsr figetpfx
+  4343  c190 a24000             	ldx #64			; the prefix back as it was: copied straight into the
+  4344  c193 bd701c             -	lda FI_SAVEPFX,x	; MLI's (SET_PREFIX might refuse it)
+  4345  c196 9d001a             	sta FI_MLIPFX,x
+  4346  c199 ca                 	dex
+  4347  c19a ca                 	dex
+  4348  c19b 10f6               	bpl -
+  4349  c19d adb41c             .go	lda FI_FULL		; the path, without its final /
+  4350  c1a0 29ff00             	and #$00ff
+  4351  c1a3 3a                 	dec
+  4352  c1a4 8528               	sta fit0
+  4353  c1a6 a20000             	ldx #0
+  4354  c1a9 e428               -	cpx fit0
+  4355  c1ab f009               	beq +
+  4356  c1ad bdb51c             	lda FI_FULL+1,x
+  4357  c1b0 20dac4             	jsr fiputc
+  4358  c1b3 e8                 	inx
+  4359  c1b4 80f3               	bra -
+  4360  c1b6 20e7c4             +	jsr ficr
+  4361  c1b9 20e7c4             	jsr ficr
+  4362  c1bc a9b8c8             	lda #fihdr80
+  4363  c1bf a624               	ldx fishort
+  4364  c1c1 f003               	beq +
+  4365  c1c3 a90ac9             	lda #fihdr40
+  4366  c1c6 20fdc4             +	jsr fiputs
+  4367  c1c9 20e7c4             	jsr ficr
+  4368  c1cc a9b41c             	lda #FI_FULL		; OPEN
+  4369  c1cf 8d511c             	sta FI_PARM+1
+  4370  c1d2 9c531c             	stz FI_PARM+3
+  4371  c1d5 a900a0             	lda #FI_IOBUF & $ffff
+  4372  c1d8 8d541c             	sta FI_PARM+4
+  4373  c1db a91700             	lda #FI_IOBUF >> 16
+  4374  c1de 8d561c             	sta FI_PARM+6
+  4375  c1e1 e220               	+A8
+  4376  c1e3 a903               	lda #3
+  4377  c1e5 8d501c             	sta FI_PARM
+  4378  c1e8 c220               	+A16
+  4379  c1ea 2200a11dc8501c00   	+MLI $c8
+  4380  c1f2 9001               	bcc +
+  4381  c1f4 60                 	rts
+  4382  c1f5 ad571c             +	lda FI_PARM+7
+  4383  c1f8 29ff00             	and #$00ff
+  4384  c1fb 8526               	sta firef
+  4385  c1fd a90100             	lda #1
+  4386  c200 851c               	sta fifirst
+  4387  c202 a9001e             .rd	lda #FI_DIRBLK		; READ a block
+  4388  c205 8d521c             	sta FI_PARM+2
+  4389  c208 9c541c             	stz FI_PARM+4
+  4390  c20b a90002             	lda #512
+  4391  c20e 8d551c             	sta FI_PARM+5
+  4392  c211 e220               	+A8
+  4393  c213 a904               	lda #4
+  4394  c215 8d501c             	sta FI_PARM
+  4395  c218 a526               	lda firef
+  4396  c21a 8d511c             	sta FI_PARM+1
+  4397  c21d c220               	+A16
+  4398  c21f 2200a11dca501c00   	+MLI $ca
+  4399  c227 900b               	bcc +
+  4400  c229 c94c00             	cmp #$4c		; the end; any other error is returned
+  4401  c22c f042               	beq .end
+  4402  c22e 48                 	pha
+  4403  c22f 2010c3             	jsr .close
+  4404  c232 68                 	pla
+  4405  c233 60                 	rts
+  4406  c234 ad571c             +	lda FI_PARM+7
+  4407  c237 c90002             	cmp #512
+  4408  c23a d034               	bne .end
+  4409  c23c a90100             	lda #1
+  4410  c23f 8520               	sta fie
+  4411  c241 a9041e             	lda #FI_DIRBLK+4
+  4412  c244 851e               	sta fient
+  4413  c246 a51c               	lda fifirst
+  4414  c248 f007               	beq .e
+  4415  c24a e620               	inc fie
+  4416  c24c a92b1e             	lda #FI_DIRBLK+4+39
+  4417  c24f 851e               	sta fient
+  4418  c251 b21e               .e	lda (fient)
+  4419  c253 29f000             	and #$00f0
+  4420  c256 f003               	beq +
+  4421  c258 2027c3             	jsr ficatent
+  4422  c25b a51e               +	lda fient
+  4423  c25d 18                 	clc
+  4424  c25e 692700             	adc #39
+  4425  c261 851e               	sta fient
+  4426  c263 e620               	inc fie
+  4427  c265 a520               	lda fie
+  4428  c267 c90e00             	cmp #14
+  4429  c26a d0e5               	bne .e
+  4430  c26c 641c               	stz fifirst
+  4431  c26e 8092               	bra .rd
+  4432  c270 2010c3             .end	jsr .close
+  4433  c273 e220               	+A8			; the volume: "/" and the first name of the path
+  4434  c275 a20100             	ldx #1
+  4435  c278 bdb41c             -	lda FI_FULL,x
+  4436  c27b 9d481d             	sta FI_VOLP,x
+  4437  c27e e8                 	inx
+  4438  c27f e01100             	cpx #17
+  4439  c282 f007               	beq +
+  4440  c284 bdb41c             	lda FI_FULL,x
+  4441  c287 c92f               	cmp #'/'
+  4442  c289 d0ed               	bne -
+  4443  c28b ca                 +	dex
+  4444  c28c 8a                 	txa
+  4445  c28d 8d481d             	sta FI_VOLP
+  4446  c290 c220               	+A16
+  4447  c292 a9481d             	lda #FI_VOLP		; GET_FILE_INFO
+  4448  c295 8d511c             	sta FI_PARM+1
+  4449  c298 9c531c             	stz FI_PARM+3
+  4450  c29b e220               	+A8
+  4451  c29d a90a               	lda #$0a
+  4452  c29f 8d501c             	sta FI_PARM
+  4453  c2a2 c220               	+A16
+  4454  c2a4 2200a11dc4501c00   	+MLI $c4
+  4455  c2ac 9001               	bcc +
+  4456  c2ae 60                 	rts
+  4457  c2af 20e7c4             +	jsr ficr
+  4458  c2b2 a524               	lda fishort
+  4459  c2b4 d01d               	bne .short
+  4460  c2b6 a931c920fdc4       	+PUTS fifree80
+  4461  c2bc 20f5c2             	jsr .free
+  4462  c2bf a93ec920fdc4       	+PUTS fiused80
+  4463  c2c5 20fec2             	jsr .used
+  4464  c2c8 a950c920fdc4       	+PUTS fitotal80
+  4465  c2ce 2003c3             	jsr .total
+  4466  c2d1 801b               	bra .done
+  4467  c2d3 a963c920fdc4       .short	+PUTS fifree40
+  4468  c2d9 20f5c2             	jsr .free
+  4469  c2dc a969c920fdc4       	+PUTS fiused40
+  4470  c2e2 20fec2             	jsr .used
+  4471  c2e5 a970c920fdc4       	+PUTS fitotal40
+  4472  c2eb 2003c3             	jsr .total
+  4473  c2ee 20e7c4             .done	jsr ficr
+  4474  c2f1 a90000             	lda #0
+  4475  c2f4 60                 	rts
+  4476  c2f5 ad561c             .free	lda FI_PARM+6		; total - used
+  4477  c2f8 38                 	sec
+  4478  c2f9 ed591c             	sbc FI_PARM+9
+  4479  c2fc 8008               	bra .n5
+  4480  c2fe ad591c             .used	lda FI_PARM+9
+  4481  c301 8003               	bra .n5
+  4482  c303 ad561c             .total	lda FI_PARM+6
+  4483  c306 8504               .n5	sta finum
+  4484  c308 6406               	stz finum+2
+  4485  c30a a90500             	lda #5
+  4486  c30d 4c4ec5             	jmp fiputdec
+  4487  c310 e220               .close	+A8			; CLOSE
+  4488  c312 a901               	lda #1
+  4489  c314 8d501c             	sta FI_PARM
+  4490  c317 a526               	lda firef
+  4491  c319 8d511c             	sta FI_PARM+1
+  4492  c31c c220               	+A16
+  4493  c31e 2200a11dcc501c00   	+MLI $cc
+  4494  c326 60                 	rts
+  4495                          
+  4496                          	!zone ficatent
+  4497                          ficatent			; one entry (at fient): "%c%-15s %-4s%6u  %-15s  %-15s %8u" and
+  4498  c327 a01e00             	ldy #$1e		; R= / A=, or the short form "%c%-15s %-4s%6u %-9s"
+  4499  c32a b11e               	lda (fient),y
+  4500  c32c 290200             	and #$0002
+  4501  c32f f003               	beq +
+  4502  c331 a9f6ff             	lda #' '-'*'
+  4503  c334 18                 +	clc
+  4504  c335 692a00             	adc #'*'
+  4505  c338 20dac4             	jsr fiputc
+  4506  c33b b21e               	lda (fient)		; the name
+  4507  c33d 290f00             	and #$000f
+  4508  c340 8528               	sta fit0
+  4509  c342 a00100             	ldy #1
+  4510  c345 b11e               -	lda (fient),y
+  4511  c347 20dac4             	jsr fiputc
+  4512  c34a c428               	cpy fit0
+  4513  c34c c8                 	iny
+  4514  c34d 90f6               	bcc -
+  4515  c34f a91000             	lda #16
+  4516  c352 38                 	sec
+  4517  c353 e528               	sbc fit0
+  4518  c355 aa                 	tax
+  4519  c356 20ecc4             	jsr fispaces
+  4520  c359 a01000             	ldy #$10		; the type
+  4521  c35c b11e               	lda (fient),y
+  4522  c35e 29ff00             	and #$00ff
+  4523  c361 8522               	sta fiet
+  4524  c363 20fdc3             	jsr fitypename
+  4525  c366 a92000             	lda #' '
+  4526  c369 20dac4             	jsr fiputc
+  4527  c36c a01300             	ldy #$13		; blocks
+  4528  c36f b11e               	lda (fient),y
+  4529  c371 8504               	sta finum
+  4530  c373 6406               	stz finum+2
+  4531  c375 a90600             	lda #6
+  4532  c378 204ec5             	jsr fiputdec
+  4533  c37b a524               	lda fishort
+  4534  c37d f00f               	beq +
+  4535  c37f a92000             	lda #' '
+  4536  c382 20dac4             	jsr fiputc
+  4537  c385 a02100             	ldy #$21
+  4538  c388 2031c4             	jsr fidatetext
+  4539  c38b 4ce7c4             	jmp ficr
+  4540  c38e a20200             +	ldx #2
+  4541  c391 20ecc4             	jsr fispaces
+  4542  c394 a02100             	ldy #$21		; modified
+  4543  c397 2031c4             	jsr fidatetext
+  4544  c39a a20200             	ldx #2
+  4545  c39d 20ecc4             	jsr fispaces
+  4546  c3a0 a01800             	ldy #$18		; created
+  4547  c3a3 2031c4             	jsr fidatetext
+  4548  c3a6 a92000             	lda #' '
+  4549  c3a9 20dac4             	jsr fiputc
+  4550  c3ac a01500             	ldy #$15		; the end of file
+  4551  c3af b11e               	lda (fient),y
+  4552  c3b1 8504               	sta finum
+  4553  c3b3 c8                 	iny
+  4554  c3b4 c8                 	iny
+  4555  c3b5 b11e               	lda (fient),y
+  4556  c3b7 29ff00             	and #$00ff
+  4557  c3ba 8506               	sta finum+2
+  4558  c3bc a90800             	lda #8
+  4559  c3bf 204ec5             	jsr fiputdec
+  4560  c3c2 a01f00             	ldy #$1f
+  4561  c3c5 b11e               	lda (fient),y
+  4562  c3c7 8528               	sta fit0
+  4563  c3c9 a522               	lda fiet
+  4564  c3cb c90400             	cmp #$04
+  4565  c3ce d014               	bne +
+  4566  c3d0 a978c920fdc4       	+PUTS fircol
+  4567  c3d6 a528               	lda fit0
+  4568  c3d8 8504               	sta finum
+  4569  c3da 6406               	stz finum+2
+  4570  c3dc a90500             	lda #5
+  4571  c3df 204ec5             	jsr fiputdec
+  4572  c3e2 8016               	bra .nl
+  4573  c3e4 c90600             +	cmp #$06
+  4574  c3e7 d011               	bne .nl
+  4575  c3e9 a97dc920fdc4       	+PUTS fiacol
+  4576  c3ef a528               	lda fit0
+  4577  c3f1 eb                 	xba
+  4578  c3f2 2015c5             	jsr fihex8
+  4579  c3f5 a528               	lda fit0
+  4580  c3f7 2015c5             	jsr fihex8
+  4581  c3fa 4ce7c4             .nl	jmp ficr
   4582                          
-  4583                          ; ---------------------------------------------------------------- output
-  4584                          
-  4585                          	!zone fiputc
-  4586                          fiputc				; print A's low byte (A 8 or 16 bits)
-  4587  c3ee 08                 	php
-  4588  c3ef e220               	+A8
-  4589  c3f1 8f12fc1b           	sta FI_CHAROUT
-  4590  c3f5 8f13fc1b           	sta FI_REGISTER
-  4591  c3f9 28                 	plp
-  4592  c3fa 60                 	rts
-  4593                          	!al
-  4594                          
-  4595  c3fb a90d00             ficr	lda #$0d
-  4596  c3fe 80ee               	bra fiputc
-  4597                          
-  4598                          fispaces			; X spaces (none if X is 0 or negative)
-  4599  c400 e00000             	cpx #0
-  4600  c403 f00b               	beq +
-  4601  c405 3009               	bmi +
-  4602  c407 a92000             	lda #' '
-  4603  c40a 20eec3             	jsr fiputc
-  4604  c40d ca                 	dex
-  4605  c40e 80f0               	bra fispaces
-  4606  c410 60                 +	rts
-  4607                          
-  4608                          fiputs				; print the string at A (this bank, 0 ended)
-  4609  c411 8500               	sta fisp
-  4610  c413 a91d00             	lda #CBL >> 16
-  4611  c416 8502               	sta fisp+2
-  4612  c418 a00000             	ldy #0
-  4613  c41b b700               -	lda [fisp],y
-  4614  c41d 29ff00             	and #$00ff
-  4615  c420 f006               	beq +
-  4616  c422 20eec3             	jsr fiputc
-  4617  c425 c8                 	iny
-  4618  c426 80f3               	bra -
-  4619  c428 60                 +	rts
-  4620                          
-  4621                          fihex8				; A's low byte in hex
-  4622  c429 48                 	pha
-  4623  c42a 4a                 	lsr
-  4624  c42b 4a                 	lsr
-  4625  c42c 4a                 	lsr
-  4626  c42d 4a                 	lsr
-  4627  c42e 2032c4             	jsr fihexdig
-  4628  c431 68                 	pla
-  4629                          fihexdig			; the hex digit for A's low 4 bits
-  4630  c432 290f00             	and #$000f
-  4631  c435 c90a00             	cmp #10
-  4632  c438 9003               	bcc +
-  4633  c43a 690600             	adc #6
-  4634  c43d 693000             +	adc #'0'
-  4635  c440 4ceec3             	jmp fiputc
-  4636                          
-  4637                          fidec2				; A (0-99) as two digits
-  4638  c443 a20000             	ldx #0
-  4639  c446 c90a00             -	cmp #10
-  4640  c449 9006               	bcc +
-  4641  c44b e90a00             	sbc #10
-  4642  c44e e8                 	inx
-  4643  c44f 80f5               	bra -
-  4644  c451 48                 +	pha
-  4645  c452 8a                 	txa
-  4646  c453 18                 	clc
-  4647  c454 693000             	adc #'0'
-  4648  c457 20eec3             	jsr fiputc
-  4649  c45a 68                 	pla
-  4650  c45b 18                 	clc
-  4651  c45c 693000             	adc #'0'
-  4652  c45f 4ceec3             	jmp fiputc
-  4653                          
-  4654                          	!zone fiputdec
-  4655                          fiputdec			; finum (32 bits) in decimal, right aligned to A characters
-  4656  c462 8514               	sta fiwidth
-  4657  c464 a20000             	ldx #0
-  4658  c467 2093c4             -	jsr fidiv10
-  4659  c46a 9508               	sta fidigs,x
-  4660  c46c e8                 	inx
-  4661  c46d a504               	lda finum
-  4662  c46f 0506               	ora finum+2
-  4663  c471 d0f4               	bne -
-  4664  c473 862c               	stx fit2
-  4665  c475 a514               	lda fiwidth
-  4666  c477 38                 	sec
-  4667  c478 e52c               	sbc fit2
-  4668  c47a aa                 	tax
-  4669  c47b 2000c4             	jsr fispaces
-  4670  c47e a62c               	ldx fit2
-  4671  c480 ca                 -	dex
-  4672  c481 b508               	lda fidigs,x
-  4673  c483 29ff00             	and #$00ff
-  4674  c486 18                 	clc
-  4675  c487 693000             	adc #'0'
-  4676  c48a 20eec3             	jsr fiputc
-  4677  c48d e00000             	cpx #0
-  4678  c490 d0ee               	bne -
-  4679  c492 60                 	rts
-  4680                          
-  4681                          fidiv10				; finum /= 10, A = the remainder
-  4682  c493 a90000             	lda #0
-  4683  c496 a02000             	ldy #32
-  4684  c499 0604               -	asl finum
-  4685  c49b 2606               	rol finum+2
-  4686  c49d 2a                 	rol
-  4687  c49e c90a00             	cmp #10
-  4688  c4a1 9005               	bcc +
-  4689  c4a3 e90a00             	sbc #10
-  4690  c4a6 e604               	inc finum
-  4691  c4a8 88                 +	dey
-  4692  c4a9 d0ee               	bne -
-  4693  c4ab 60                 	rts
-  4694                          
-  4695                          ; ---------------------------------------------------------------- input
-  4696                          
-  4697                          	!zone figetline
-  4698                          figetline			; a line into FI_LINE (0 ended), echoed; Return ends it
-  4699  c4ac a20000             	ldx #0
-  4700  c4af e220               .l	+A8
-  4701  c4b1 af00fc1b           	lda FI_KEYQ_SIZE
-  4702  c4b5 f0f8               	beq .l
-  4703  c4b7 af01fc1b           	lda FI_KEYQ_WAITING
-  4704  c4bb 8f02fc1b           	sta FI_KEYQ_DEQUEUE
-  4705  c4bf c90d               	cmp #$0d
-  4706  c4c1 f02d               	beq .cr
-  4707  c4c3 c908               	cmp #$08
-  4708  c4c5 f012               	beq .bs
-  4709  c4c7 c920               	cmp #$20
-  4710  c4c9 90e4               	bcc .l
-  4711  c4cb e04600             	cpx #70
-  4712  c4ce b0df               	bcs .l
-  4713  c4d0 9d001c             	sta FI_LINE,x
-  4714  c4d3 20eec3             	jsr fiputc
-  4715  c4d6 e8                 	inx
-  4716  c4d7 80d6               	bra .l
-  4717  c4d9 e00000             .bs	cpx #0
-  4718  c4dc f0d1               	beq .l
-  4719  c4de a908               	lda #$08
-  4720  c4e0 20eec3             	jsr fiputc
-  4721  c4e3 a920               	lda #' '
-  4722  c4e5 20eec3             	jsr fiputc
-  4723  c4e8 a908               	lda #$08
-  4724  c4ea 20eec3             	jsr fiputc
-  4725  c4ed ca                 	dex
-  4726  c4ee 80bf               	bra .l
-  4727  c4f0 a900               .cr	lda #0
-  4728  c4f2 9d001c             	sta FI_LINE,x
-  4729  c4f5 c220               	+A16
-  4730  c4f7 4cfbc3             	jmp ficr
-  4731                          
-  4732                          ; ---------------------------------------------------------------- text
-  4733                          
-  4734  c4fa 494d4c2046696c65...fibanner	!tx "IML Filer, ? for help", $0d, 0
-  4735  c511 46494c45523e00     fiprompt	!tx "FILER>", 0
-  4736  c518 4f20202020202020...fihelp		!tx "O                volumes online", $0d
-  4737  c538 50205b706174685d...		!tx "P [path]         set the prefix (P alone shows it)", $0d
-  4738  c56b 43205b706174685d...		!tx "C [path]         catalog (the prefix if no path)", $0d
-  4739  c59c 4420706174682020...		!tx "D path           delete a file or an empty directory", $0d
-  4740  c5d1 52206f6c64206e65...		!tx "R old new        rename (in the same directory)", $0d
-  4741  c601 434f2066726f6d20...		!tx "CO from to       copy a file", $0d
-  4742  c61e 5320706174682061...		!tx "S path addr len [TYPE=xx]", $0d
-  4743  c638 2020202020202020...		!tx "                 save memory to a file (hex; BIN if no TYPE)", $0d
-  4744  c675 4c20706174682061...		!tx "L path addr      load a file into memory (hex)", $0d
-  4745  c6a4 5420706174682074...		!tx "T path type      change a file's type (hex)", $0d
-  4746  c6d0 5120202020202020...		!tx "Q                quit", $0d
-  4747  c6e6 3f20202020202020...		!tx "?                these commands", $0d, 0
-  4748  c707 3f0d00             fiq		!tx "?", $0d, 0
-  4749  c70a 44656c6574652000   fidelq		!tx "Delete ", 0
-  4750  c712 2028592f4e293f20...fiynq		!tx " (Y/N)? ", 0
-  4751  c71b 4c6f616465642024...filoaded	!tx "Loaded $", 0
-  4752  c724 2062797465732061...fibytesat	!tx " bytes at $", 0
-  4753  c730 545950453d         fitypeeq	!tx "TYPE="
-  4754  c735 556e6b6e6f776e20...fiunknown	!tx "Unknown command, ? for help", $0d, 0
-  4755  c752 4e6f207072656669...finopfx		!tx "No prefix", $0d, 0
-  4756  c75d 286572726f722024...fierrpar	!tx "(error $", 0
-  4757  c766 4572726f72202400   fierrtxt	!tx "Error $", 0
-  4758  c76e 204e414d45202020...fihdr80		!tx " NAME            TYPE  BLOCKS  MODIFIED         CREATED          ENDFILE SUBTYPE", $0d, 0
-  4759  c7c0 204e414d45202020...fihdr40		!tx " NAME            TYPE BLOCKS MODIFIED", $0d, 0
-  4760  c7e7 424c4f434b532046...fifree80	!tx "BLOCKS FREE:", 0
-  4761  c7f4 2020202020424c4f...fiused80	!tx "     BLOCKS USED:", 0
-  4762  c806 2020202020544f54...fitotal80	!tx "     TOTAL BLOCKS:", 0
-  4763  c819 465245453a00       fifree40	!tx "FREE:", 0
-  4764  c81f 20555345443a00     fiused40	!tx " USED:", 0
-  4765  c826 20544f54414c3a00   fitotal40	!tx " TOTAL:", 0
-  4766  c82e 2020523d00         fircol		!tx "  R=", 0
-  4767  c833 2020413d2400       fiacol		!tx "  A=$", 0
-  4768  c839 3c4e4f2044415445...finodate	!tx "<NO DATE>", 0
-  4769  c843 4a414e4645424d41...fimonths	!tx "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
-  4770  c867 04                 fitypes		!byte $04
-  4771  c868 545854             		!tx "TXT"
-  4772  c86b 06                 		!byte $06
-  4773  c86c 42494e             		!tx "BIN"
-  4774  c86f 0f                 		!byte $0f
-  4775  c870 444952             		!tx "DIR"
-  4776  c873 19                 		!byte $19
-  4777  c874 414442             		!tx "ADB"
-  4778  c877 1a                 		!byte $1a
-  4779  c878 415750             		!tx "AWP"
-  4780  c87b 1b                 		!byte $1b
-  4781  c87c 415350             		!tx "ASP"
-  4782  c87f ef                 		!byte $ef
-  4783  c880 504153             		!tx "PAS"
-  4784  c883 f0                 		!byte $f0
-  4785  c884 434d44             		!tx "CMD"
-  4786  c887 fa                 		!byte $fa
-  4787  c888 494e54             		!tx "INT"
-  4788  c88b fb                 		!byte $fb
-  4789  c88c 495652             		!tx "IVR"
-  4790  c88f fc                 		!byte $fc
-  4791  c890 424153             		!tx "BAS"
-  4792  c893 fd                 		!byte $fd
-  4793  c894 564152             		!tx "VAR"
-  4794  c897 fe                 		!byte $fe
-  4795  c898 52454c             		!tx "REL"
-  4796  c89b ff                 		!byte $ff
-  4797  c89c 535953             		!tx "SYS"
-  4798  c89f 27                 fierrtab	!byte $27
-  4799  c8a0 492f4f206572726f...		!tx "I/O error", 0
-  4800  c8aa 28                 		!byte $28
-  4801  c8ab 6e6f206465766963...		!tx "no device", 0
-  4802  c8b5 2b                 		!byte $2b
-  4803  c8b6 7772697465207072...		!tx "write protected", 0
-  4804  c8c6 40                 		!byte $40
-  4805  c8c7 696e76616c696420...		!tx "invalid pathname", 0
-  4806  c8d8 42                 		!byte $42
-  4807  c8d9 746f6f206d616e79...		!tx "too many files open", 0
-  4808  c8ed 43                 		!byte $43
-  4809  c8ee 696e76616c696420...		!tx "invalid reference number", 0
-  4810  c907 44                 		!byte $44
-  4811  c908 70617468206e6f74...		!tx "path not found", 0
-  4812  c917 45                 		!byte $45
-  4813  c918 766f6c756d65206e...		!tx "volume not found", 0
-  4814  c929 46                 		!byte $46
-  4815  c92a 66696c65206e6f74...		!tx "file not found", 0
-  4816  c939 47                 		!byte $47
-  4817  c93a 6475706c69636174...		!tx "duplicate file name", 0
-  4818  c94e 48                 		!byte $48
-  4819  c94f 6469736b2066756c...		!tx "disk full", 0
-  4820  c959 49                 		!byte $49
-  4821  c95a 766f6c756d652064...		!tx "volume directory full", 0
-  4822  c970 4a                 		!byte $4a
-  4823  c971 66696c6520747970...		!tx "file type mismatch", 0
-  4824  c984 4b                 		!byte $4b
-  4825  c985 756e737570706f72...		!tx "unsupported storage type", 0
-  4826  c99e 4c                 		!byte $4c
-  4827  c99f 656e64206f662066...		!tx "end of file", 0
-  4828  c9ab 4d                 		!byte $4d
-  4829  c9ac 706f736974696f6e...		!tx "position out of range", 0
-  4830  c9c2 4e                 		!byte $4e
-  4831  c9c3 6163636573732065...		!tx "access error", 0
-  4832  c9d0 50                 		!byte $50
-  4833  c9d1 66696c6520697320...		!tx "file is open", 0
-  4834  c9de 52                 		!byte $52
-  4835  c9df 6e6f742061205072...		!tx "not a ProDOS volume", 0
-  4836  c9f3 56                 		!byte $56
-  4837  c9f4 6261642062756666...		!tx "bad buffer address", 0
-  4838  ca07 5a                 		!byte $5a
-  4839  ca08 64616d6167656420...		!tx "damaged volume", 0
-  4840  ca17 00                 		!byte 0
-  4841  ca18 6572726f7200       		!tx "error", 0
-  4842                          
-  4843                          	!zone core_end
-  4844                          core_end
+  4583                          	!zone fitypename
+  4584                          fitypename			; the type fiet: its 3 letter name, or $hh
+  4585  c3fd a20000             	ldx #0
+  4586  c400 bfb1c91d           .l	lda+3 CBL+fitypes,x
+  4587  c404 29ff00             	and #$00ff
+  4588  c407 c522               	cmp fiet
+  4589  c409 f014               	beq .found
+  4590  c40b e8                 	inx
+  4591  c40c e8                 	inx
+  4592  c40d e8                 	inx
+  4593  c40e e8                 	inx
+  4594  c40f e03800             	cpx #14*4
+  4595  c412 d0ec               	bne .l
+  4596  c414 a92400             	lda #'$'
+  4597  c417 20dac4             	jsr fiputc
+  4598  c41a a522               	lda fiet
+  4599  c41c 4c15c5             	jmp fihex8
+  4600  c41f a90300             .found	lda #3
+  4601  c422 852a               	sta fit1
+  4602  c424 e8                 -	inx
+  4603  c425 bfb1c91d           	lda+3 CBL+fitypes,x
+  4604  c429 20dac4             	jsr fiputc
+  4605  c42c c62a               	dec fit1
+  4606  c42e d0f4               	bne -
+  4607  c430 60                 	rts
+  4608                          
+  4609                          	!zone fidatetext
+  4610                          fidatetext			; the date and time at fient+Y: "DD-MON-YY HH:MM" or "<NO DATE>"
+  4611  c431 b11e               	lda (fient),y		; padded to 15 (the short form: the date only, 9)
+  4612  c433 852e               	sta fidate
+  4613  c435 c8                 	iny
+  4614  c436 c8                 	iny
+  4615  c437 b11e               	lda (fient),y
+  4616  c439 8530               	sta fitime
+  4617  c43b a52e               	lda fidate
+  4618  c43d d003               	bne +
+  4619  c43f 4cc9c4             .none0	jmp .none
+  4620  c442 4a                 +	lsr
+  4621  c443 4a                 	lsr
+  4622  c444 4a                 	lsr
+  4623  c445 4a                 	lsr
+  4624  c446 4a                 	lsr
+  4625  c447 290f00             	and #$000f
+  4626  c44a f0f3               	beq .none0
+  4627  c44c c90d00             	cmp #13
+  4628  c44f b0ee               	bcs .none0
+  4629  c451 852a               	sta fit1		; month
+  4630  c453 a52e               	lda fidate
+  4631  c455 291f00             	and #$001f
+  4632  c458 202fc5             	jsr fidec2
+  4633  c45b a92d00             	lda #'-'
+  4634  c45e 20dac4             	jsr fiputc
+  4635  c461 a52a               	lda fit1		; the month's name
+  4636  c463 3a                 	dec
+  4637  c464 852c               	sta fit2
+  4638  c466 0a                 	asl
+  4639  c467 652c               	adc fit2
+  4640  c469 aa                 	tax
+  4641  c46a a90300             	lda #3
+  4642  c46d 852c               	sta fit2
+  4643  c46f bf8dc91d           -	lda+3 CBL+fimonths,x
+  4644  c473 20dac4             	jsr fiputc
+  4645  c476 e8                 	inx
+  4646  c477 c62c               	dec fit2
+  4647  c479 d0f4               	bne -
+  4648  c47b a92d00             	lda #'-'
+  4649  c47e 20dac4             	jsr fiputc
+  4650  c481 a52e               	lda fidate
+  4651  c483 eb                 	xba
+  4652  c484 4a                 	lsr
+  4653  c485 297f00             	and #$007f
+  4654  c488 c96400             	cmp #100
+  4655  c48b 9003               	bcc +
+  4656  c48d e96400             	sbc #100
+  4657  c490 202fc5             +	jsr fidec2
+  4658  c493 a524               	lda fishort
+  4659  c495 f001               	beq +
+  4660  c497 60                 	rts
+  4661  c498 a92000             +	lda #' '
+  4662  c49b 20dac4             	jsr fiputc
+  4663  c49e a530               	lda fitime
+  4664  c4a0 eb                 	xba
+  4665  c4a1 29ff00             	and #$00ff
+  4666  c4a4 c91800             -	cmp #24
+  4667  c4a7 9005               	bcc +
+  4668  c4a9 e91800             	sbc #24
+  4669  c4ac 80f6               	bra -
+  4670  c4ae 202fc5             +	jsr fidec2
+  4671  c4b1 a93a00             	lda #':'
+  4672  c4b4 20dac4             	jsr fiputc
+  4673  c4b7 a530               	lda fitime
+  4674  c4b9 29ff00             	and #$00ff
+  4675  c4bc c93c00             -	cmp #60
+  4676  c4bf 9005               	bcc +
+  4677  c4c1 e93c00             	sbc #60
+  4678  c4c4 80f6               	bra -
+  4679  c4c6 4c2fc5             +	jmp fidec2
+  4680  c4c9 a983c920fdc4       .none	+PUTS finodate
+  4681  c4cf a524               	lda fishort
+  4682  c4d1 d006               	bne +
+  4683  c4d3 a20600             	ldx #6
+  4684  c4d6 4cecc4             	jmp fispaces
+  4685  c4d9 60                 +	rts
+  4686                          
+  4687                          ; ---------------------------------------------------------------- output
+  4688                          
+  4689                          	!zone fiputc
+  4690                          fiputc				; print A's low byte (A 8 or 16 bits)
+  4691  c4da 08                 	php
+  4692  c4db e220               	+A8
+  4693  c4dd 8f12fc1b           	sta FI_CHAROUT
+  4694  c4e1 8f13fc1b           	sta FI_REGISTER
+  4695  c4e5 28                 	plp
+  4696  c4e6 60                 	rts
+  4697                          	!al
+  4698                          
+  4699  c4e7 a90d00             ficr	lda #$0d
+  4700  c4ea 80ee               	bra fiputc
+  4701                          
+  4702                          fispaces			; X spaces (none if X is 0 or negative)
+  4703  c4ec e00000             	cpx #0
+  4704  c4ef f00b               	beq +
+  4705  c4f1 3009               	bmi +
+  4706  c4f3 a92000             	lda #' '
+  4707  c4f6 20dac4             	jsr fiputc
+  4708  c4f9 ca                 	dex
+  4709  c4fa 80f0               	bra fispaces
+  4710  c4fc 60                 +	rts
+  4711                          
+  4712                          fiputs				; print the string at A (this bank, 0 ended)
+  4713  c4fd 8500               	sta fisp
+  4714  c4ff a91d00             	lda #CBL >> 16
+  4715  c502 8502               	sta fisp+2
+  4716  c504 a00000             	ldy #0
+  4717  c507 b700               -	lda [fisp],y
+  4718  c509 29ff00             	and #$00ff
+  4719  c50c f006               	beq +
+  4720  c50e 20dac4             	jsr fiputc
+  4721  c511 c8                 	iny
+  4722  c512 80f3               	bra -
+  4723  c514 60                 +	rts
+  4724                          
+  4725                          fihex8				; A's low byte in hex
+  4726  c515 48                 	pha
+  4727  c516 4a                 	lsr
+  4728  c517 4a                 	lsr
+  4729  c518 4a                 	lsr
+  4730  c519 4a                 	lsr
+  4731  c51a 201ec5             	jsr fihexdig
+  4732  c51d 68                 	pla
+  4733                          fihexdig			; the hex digit for A's low 4 bits
+  4734  c51e 290f00             	and #$000f
+  4735  c521 c90a00             	cmp #10
+  4736  c524 9003               	bcc +
+  4737  c526 690600             	adc #6
+  4738  c529 693000             +	adc #'0'
+  4739  c52c 4cdac4             	jmp fiputc
+  4740                          
+  4741                          fidec2				; A (0-99) as two digits
+  4742  c52f a20000             	ldx #0
+  4743  c532 c90a00             -	cmp #10
+  4744  c535 9006               	bcc +
+  4745  c537 e90a00             	sbc #10
+  4746  c53a e8                 	inx
+  4747  c53b 80f5               	bra -
+  4748  c53d 48                 +	pha
+  4749  c53e 8a                 	txa
+  4750  c53f 18                 	clc
+  4751  c540 693000             	adc #'0'
+  4752  c543 20dac4             	jsr fiputc
+  4753  c546 68                 	pla
+  4754  c547 18                 	clc
+  4755  c548 693000             	adc #'0'
+  4756  c54b 4cdac4             	jmp fiputc
+  4757                          
+  4758                          	!zone fiputdec
+  4759                          fiputdec			; finum (32 bits) in decimal, right aligned to A characters
+  4760  c54e 8514               	sta fiwidth
+  4761  c550 a20000             	ldx #0
+  4762  c553 207fc5             -	jsr fidiv10
+  4763  c556 9508               	sta fidigs,x
+  4764  c558 e8                 	inx
+  4765  c559 a504               	lda finum
+  4766  c55b 0506               	ora finum+2
+  4767  c55d d0f4               	bne -
+  4768  c55f 862c               	stx fit2
+  4769  c561 a514               	lda fiwidth
+  4770  c563 38                 	sec
+  4771  c564 e52c               	sbc fit2
+  4772  c566 aa                 	tax
+  4773  c567 20ecc4             	jsr fispaces
+  4774  c56a a62c               	ldx fit2
+  4775  c56c ca                 -	dex
+  4776  c56d b508               	lda fidigs,x
+  4777  c56f 29ff00             	and #$00ff
+  4778  c572 18                 	clc
+  4779  c573 693000             	adc #'0'
+  4780  c576 20dac4             	jsr fiputc
+  4781  c579 e00000             	cpx #0
+  4782  c57c d0ee               	bne -
+  4783  c57e 60                 	rts
+  4784                          
+  4785                          fidiv10				; finum /= 10, A = the remainder
+  4786  c57f a90000             	lda #0
+  4787  c582 a02000             	ldy #32
+  4788  c585 0604               -	asl finum
+  4789  c587 2606               	rol finum+2
+  4790  c589 2a                 	rol
+  4791  c58a c90a00             	cmp #10
+  4792  c58d 9005               	bcc +
+  4793  c58f e90a00             	sbc #10
+  4794  c592 e604               	inc finum
+  4795  c594 88                 +	dey
+  4796  c595 d0ee               	bne -
+  4797  c597 60                 	rts
+  4798                          
+  4799                          ; ---------------------------------------------------------------- input
+  4800                          
+  4801                          	!zone figetline
+  4802                          figetline			; a line into FI_LINE (0 ended), echoed; Return ends it
+  4803  c598 a20000             	ldx #0
+  4804  c59b e220               .l	+A8
+  4805  c59d af00fc1b           	lda FI_KEYQ_SIZE
+  4806  c5a1 f0f8               	beq .l
+  4807  c5a3 af01fc1b           	lda FI_KEYQ_WAITING
+  4808  c5a7 8f02fc1b           	sta FI_KEYQ_DEQUEUE
+  4809  c5ab c90d               	cmp #$0d
+  4810  c5ad f02d               	beq .cr
+  4811  c5af c908               	cmp #$08
+  4812  c5b1 f012               	beq .bs
+  4813  c5b3 c920               	cmp #$20
+  4814  c5b5 90e4               	bcc .l
+  4815  c5b7 e04600             	cpx #70
+  4816  c5ba b0df               	bcs .l
+  4817  c5bc 9d001c             	sta FI_LINE,x
+  4818  c5bf 20dac4             	jsr fiputc
+  4819  c5c2 e8                 	inx
+  4820  c5c3 80d6               	bra .l
+  4821  c5c5 e00000             .bs	cpx #0
+  4822  c5c8 f0d1               	beq .l
+  4823  c5ca a908               	lda #$08
+  4824  c5cc 20dac4             	jsr fiputc
+  4825  c5cf a920               	lda #' '
+  4826  c5d1 20dac4             	jsr fiputc
+  4827  c5d4 a908               	lda #$08
+  4828  c5d6 20dac4             	jsr fiputc
+  4829  c5d9 ca                 	dex
+  4830  c5da 80bf               	bra .l
+  4831  c5dc a900               .cr	lda #0
+  4832  c5de 9d001c             	sta FI_LINE,x
+  4833  c5e1 c220               	+A16
+  4834  c5e3 4ce7c4             	jmp ficr
+  4835                          
+  4836                          ; ---------------------------------------------------------------- text
+  4837                          
+  4838  c5e6 494d4c2046696c65...fibanner	!tx "IML Filer, ? for help", $0d, 0
+  4839  c5fd 46494c45523e00     fiprompt	!tx "FILER>", 0
+  4840  c604 4f20202020202020...fihelp		!tx "O                volumes online", $0d
+  4841  c624 50205b706174685d...		!tx "P [path]         set the prefix (P alone shows it)", $0d
+  4842  c657 43205b706174685d...		!tx "C [path]         catalog (the prefix if no path)", $0d
+  4843  c688 4420706174682020...		!tx "D path           delete a file or an empty directory", $0d
+  4844  c6bd 52206f6c64206e65...		!tx "R old new        rename (in the same directory)", $0d
+  4845  c6ed 4d20706174682020...		!tx "M path           make a directory", $0d
+  4846  c70f 434f2066726f6d20...		!tx "CO from to       copy a file", $0d
+  4847  c72c 5320706174682061...		!tx "S path addr len [TYPE=xx]", $0d
+  4848  c746 2020202020202020...		!tx "                 save memory to a file (hex; BIN if no type)", $0d
+  4849  c783 2020202020202020...		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
+  4850  c7c5 4c20706174682061...		!tx "L path addr      load a file into memory (hex)", $0d
+  4851  c7f4 5420706174682074...		!tx "T path type      change a file's type", $0d
+  4852  c81a 5120202020202020...		!tx "Q                quit", $0d
+  4853  c830 3f20202020202020...		!tx "?                these commands", $0d, 0
+  4854  c851 3f0d00             fiq		!tx "?", $0d, 0
+  4855  c854 44656c6574652000   fidelq		!tx "Delete ", 0
+  4856  c85c 2028592f4e293f20...fiynq		!tx " (Y/N)? ", 0
+  4857  c865 4c6f616465642024...filoaded	!tx "Loaded $", 0
+  4858  c86e 2062797465732061...fibytesat	!tx " bytes at $", 0
+  4859  c87a 545950453d         fitypeeq	!tx "TYPE="
+  4860  c87f 556e6b6e6f776e20...fiunknown	!tx "Unknown command, ? for help", $0d, 0
+  4861  c89c 4e6f207072656669...finopfx		!tx "No prefix", $0d, 0
+  4862  c8a7 286572726f722024...fierrpar	!tx "(error $", 0
+  4863  c8b0 4572726f72202400   fierrtxt	!tx "Error $", 0
+  4864  c8b8 204e414d45202020...fihdr80		!tx " NAME            TYPE  BLOCKS  MODIFIED         CREATED          ENDFILE SUBTYPE", $0d, 0
+  4865  c90a 204e414d45202020...fihdr40		!tx " NAME            TYPE BLOCKS MODIFIED", $0d, 0
+  4866  c931 424c4f434b532046...fifree80	!tx "BLOCKS FREE:", 0
+  4867  c93e 2020202020424c4f...fiused80	!tx "     BLOCKS USED:", 0
+  4868  c950 2020202020544f54...fitotal80	!tx "     TOTAL BLOCKS:", 0
+  4869  c963 465245453a00       fifree40	!tx "FREE:", 0
+  4870  c969 20555345443a00     fiused40	!tx " USED:", 0
+  4871  c970 20544f54414c3a00   fitotal40	!tx " TOTAL:", 0
+  4872  c978 2020523d00         fircol		!tx "  R=", 0
+  4873  c97d 2020413d2400       fiacol		!tx "  A=$", 0
+  4874  c983 3c4e4f2044415445...finodate	!tx "<NO DATE>", 0
+  4875  c98d 4a414e4645424d41...fimonths	!tx "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+  4876  c9b1 04                 fitypes		!byte $04
+  4877  c9b2 545854             		!tx "TXT"
+  4878  c9b5 06                 		!byte $06
+  4879  c9b6 42494e             		!tx "BIN"
+  4880  c9b9 0f                 		!byte $0f
+  4881  c9ba 444952             		!tx "DIR"
+  4882  c9bd 19                 		!byte $19
+  4883  c9be 414442             		!tx "ADB"
+  4884  c9c1 1a                 		!byte $1a
+  4885  c9c2 415750             		!tx "AWP"
+  4886  c9c5 1b                 		!byte $1b
+  4887  c9c6 415350             		!tx "ASP"
+  4888  c9c9 ef                 		!byte $ef
+  4889  c9ca 504153             		!tx "PAS"
+  4890  c9cd f0                 		!byte $f0
+  4891  c9ce 434d44             		!tx "CMD"
+  4892  c9d1 fa                 		!byte $fa
+  4893  c9d2 494e54             		!tx "INT"
+  4894  c9d5 fb                 		!byte $fb
+  4895  c9d6 495652             		!tx "IVR"
+  4896  c9d9 fc                 		!byte $fc
+  4897  c9da 424153             		!tx "BAS"
+  4898  c9dd fd                 		!byte $fd
+  4899  c9de 564152             		!tx "VAR"
+  4900  c9e1 fe                 		!byte $fe
+  4901  c9e2 52454c             		!tx "REL"
+  4902  c9e5 ff                 		!byte $ff
+  4903  c9e6 535953             		!tx "SYS"
+  4904                          fitypesend
+  4905  c9e9 27                 fierrtab	!byte $27
+  4906  c9ea 492f4f206572726f...		!tx "I/O error", 0
+  4907  c9f4 28                 		!byte $28
+  4908  c9f5 6e6f206465766963...		!tx "no device", 0
+  4909  c9ff 2b                 		!byte $2b
+  4910  ca00 7772697465207072...		!tx "write protected", 0
+  4911  ca10 40                 		!byte $40
+  4912  ca11 696e76616c696420...		!tx "invalid pathname", 0
+  4913  ca22 42                 		!byte $42
+  4914  ca23 746f6f206d616e79...		!tx "too many files open", 0
+  4915  ca37 43                 		!byte $43
+  4916  ca38 696e76616c696420...		!tx "invalid reference number", 0
+  4917  ca51 44                 		!byte $44
+  4918  ca52 70617468206e6f74...		!tx "path not found", 0
+  4919  ca61 45                 		!byte $45
+  4920  ca62 766f6c756d65206e...		!tx "volume not found", 0
+  4921  ca73 46                 		!byte $46
+  4922  ca74 66696c65206e6f74...		!tx "file not found", 0
+  4923  ca83 47                 		!byte $47
+  4924  ca84 6475706c69636174...		!tx "duplicate file name", 0
+  4925  ca98 48                 		!byte $48
+  4926  ca99 6469736b2066756c...		!tx "disk full", 0
+  4927  caa3 49                 		!byte $49
+  4928  caa4 766f6c756d652064...		!tx "volume directory full", 0
+  4929  caba 4a                 		!byte $4a
+  4930  cabb 66696c6520747970...		!tx "file type mismatch", 0
+  4931  cace 4b                 		!byte $4b
+  4932  cacf 756e737570706f72...		!tx "unsupported storage type", 0
+  4933  cae8 4c                 		!byte $4c
+  4934  cae9 656e64206f662066...		!tx "end of file", 0
+  4935  caf5 4d                 		!byte $4d
+  4936  caf6 706f736974696f6e...		!tx "position out of range", 0
+  4937  cb0c 4e                 		!byte $4e
+  4938  cb0d 6163636573732065...		!tx "access error", 0
+  4939  cb1a 50                 		!byte $50
+  4940  cb1b 66696c6520697320...		!tx "file is open", 0
+  4941  cb28 52                 		!byte $52
+  4942  cb29 6e6f742061205072...		!tx "not a ProDOS volume", 0
+  4943  cb3d 56                 		!byte $56
+  4944  cb3e 6261642062756666...		!tx "bad buffer address", 0
+  4945  cb51 5a                 		!byte $5a
+  4946  cb52 64616d6167656420...		!tx "damaged volume", 0
+  4947  cb61 00                 		!byte 0
+  4948  cb62 6572726f7200       		!tx "error", 0
+  4949                          
+  4950                          	!zone core_end
+  4951                          core_end

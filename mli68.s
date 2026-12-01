@@ -275,6 +275,8 @@ filer:
 	beq .ld
 	cmp.b #'T',d5
 	beq .ty
+	cmp.b #'M',d5
+	beq .md
 	cmp.b #'Q',d5
 	beq .q
 	cmp.b #'?',d5
@@ -410,11 +412,13 @@ filer:
 	PUTS <"C [path]         catalog (the prefix if no path)",13>
 	PUTS <"D path           delete a file or an empty directory",13>
 	PUTS <"R old new        rename (in the same directory)",13>
+	PUTS <"M path           make a directory",13>
 	PUTS <"CO from to       copy a file",13>
 	PUTS <"S path addr len [TYPE=xx]",13>
-	PUTS <"                 save memory to a file (hex; BIN if no TYPE)",13>
+	PUTS <"                 save memory to a file (hex; BIN if no type)",13>
+	PUTS <"                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)",13>
 	PUTS <"L path addr      load a file into memory (hex)",13>
-	PUTS <"T path type      change a file's type (hex)",13>
+	PUTS <"T path type      change a file's type",13>
 	PUTS <"Q                quit",13>
 	PUTS <"?                these commands",13>
 	bra .loop
@@ -441,6 +445,29 @@ filer:
 	cmp.w #1,d2
 	bne .bad
 	bsr bloadfile
+	beq .loop
+	bsr perr
+	bra .loop
+
+	; M path: make a directory
+.md:
+	tst.b f_arg
+	beq .bad
+	lea f_parm,a6
+	move.b #7,(a6)
+	move.l #f_arg,d0
+	bsr putptr1
+	move.b #$c3,4(a6)		; access
+	move.b #$0f,5(a6)		; DIR
+	clr.b 6(a6)			; aux type
+	clr.b 7(a6)
+	move.b #ST_DIR,8(a6)
+	clr.b 9(a6)			; dated now
+	clr.b 10(a6)
+	clr.b 11(a6)
+	clr.b 12(a6)
+	move.b #$c0,d6			; CREATE
+	bsr mli
 	beq .loop
 	bsr perr
 	bra .loop
@@ -561,14 +588,25 @@ pathnums:
 	bne .h
 	tst.b f_tset
 	bne .no				; a second one
+	bsr typename			; a name (TXT, BIN ...) or hex
+	bcc .tv
 	bsr hextok
 	bcs .no
+.tv:
 	cmp.l #$ff,d5
 	bhi .no
 	move.b d5,f_stype
 	move.b #1,f_tset
 	bra .n
 .h:
+	bsr typename			; a type's name on its own: as TYPE=name
+	bcs .hn
+	tst.b f_tset
+	bne .no
+	move.b d5,f_stype
+	move.b #1,f_tset
+	bra .n
+.hn:
 	cmp.w #2,d2
 	beq .no				; a third number
 	bsr hextok
@@ -617,6 +655,52 @@ istype:
 .w:
 	dc.b "TYPE="
 	even
+
+; a file type's name at A0 (D1.W bytes of text left): TXT, BIN, BAS, SYS ... (the
+; catalog's names, any case), a whole word -> D5 = the type; A0/D1 past it. Carry set (and
+; nothing changed) if it isn't one
+typename:
+	movem.l d0/d2-d3/a1,-(sp)
+	cmp.w #3,d1
+	bcs .no
+	beq .w				; three characters left
+	cmp.b #' ',3(a0)
+	bne .no				; a longer word
+.w:
+	moveq #0,d3			; the name in D3 (upper case)
+	move.b (a0),d0
+	bsr upcase
+	move.b d0,d3
+	lsl.l #8,d3
+	move.b 1(a0),d0
+	bsr upcase
+	move.b d0,d3
+	lsl.l #8,d3
+	move.b 2(a0),d0
+	bsr upcase
+	move.b d0,d3
+	lea types(pc),a1
+.t:
+	move.b (a1)+,d5			; the type, then its name
+	beq .no				; (the end)
+	moveq #0,d2
+	move.b (a1)+,d2
+	lsl.l #8,d2
+	move.b (a1)+,d2
+	lsl.l #8,d2
+	move.b (a1)+,d2
+	cmp.l d2,d3
+	bne .t
+	and.l #$ff,d5
+	addq.l #3,a0
+	subq.w #3,d1
+	movem.l (sp)+,d0/d2-d3/a1
+	andi.b #$fe,ccr
+	rts
+.no:
+	movem.l (sp)+,d0/d2-d3/a1
+	ori.b #1,ccr
+	rts
 
 ; a hex number at A0 (D1.W bytes of text left), up to a space or the end: $1234, 1234 or
 ; 1234h, up to $FFFFFF -> D5; A0/D1 past it. Carry set if it isn't one

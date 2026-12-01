@@ -615,8 +615,9 @@ MKDIR path$, RMDIR path$    make / delete an (empty) directory
 PREFIX [path$]          set the prefix (alone: print it)
 CATALOG [path$]         list a directory, as the filer does
 FILER                   the ROM filer: O volumes, P prefix, C catalog, D
-                        delete, R rename, CO copy, S save memory, L load into
-                        memory, T set a file's type, Q quit (? lists them)
+                        delete, R rename, M make a directory, CO copy, S save
+                        memory, L load into memory, T set a file's type, Q quit
+                        (? lists them)
 SAVE path$              the program to disk: a BAS file ($FC) holding it as
                         PACK packs it. A file with that name is replaced
                         safely: the program is written to SAVETEMP in the

@@ -12338,7 +12338,8 @@ helptab:
 	dc.b "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
 	dc.b "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
 	dc.b "FILER           the ROM filer (O volumes, P prefix, C catalog, D delete,",10
-	dc.b "                R rename, CO copy, S/L save/load memory, T type, Q quits)",10
+	dc.b "                R rename, M mkdir, CO copy, S/L save/load memory, T type,",10
+	dc.b "                Q quits)",10
 	dc.b "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
 	dc.b 0
 	dc.b "SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,0

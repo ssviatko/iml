@@ -3300,6 +3300,10 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	bne +
 	jsr fitypecmd
 	jmp .cmd
++	cmp #'M'
+	bne +
+	jsr fimkdir
+	jmp .cmd
 +	cmp #'?'
 	bne +
 	+PUTS fihelp
@@ -3474,6 +3478,25 @@ fierror				; "Error $xx: the message"
 
 ; ---------------------------------------------------------------- D, R, CO, S, L, T
 
+fimkdir				; M path: make a directory
+	lda FI_ARG
+	and #$00ff
+	beq fibad
+	lda #7				; CREATE
+	sta FI_PARM
+	lda #FI_ARG
+	sta FI_PARM+1
+	stz FI_PARM+3			; (the path's bank: 0)
+	lda #$0fc3			; access $C3, file type $0F (DIR)
+	sta FI_PARM+4
+	stz FI_PARM+6			; aux type
+	lda #$000d			; storage type $0D, then the date and time: now
+	sta FI_PARM+8
+	stz FI_PARM+10
+	stz FI_PARM+11
+	+MLI $c0
+	bra fidone
+
 firename			; R old new: rename (in the same directory)
 	jsr fisplit
 	bcs fibad
@@ -3621,6 +3644,71 @@ fisplit				; split FI_ARG at its first space(s): FI_ARG = what's before,
 .no	sec
 	rts
 
+	!zone finametype
+finametype			; a file type's name at FI_ARG+1,X: TXT, BIN, BAS, SYS ... (the
+	txy			; catalog's names, any case), a whole word -> A = the type, X
+	tya			; past it, carry clear. Carry set (X kept) if it isn't one
+	clc
+	adc #3
+	cmp fit0
+	beq .w			; three characters left
+	bcs .no
+	lda FI_ARG+4,y		; a longer word?
+	and #$00ff
+	cmp #' '
+	bne .no
+.w	ldx #0
+.e	cpx #fitypesend - fitypes
+	beq .no
+	lda+3 CBL+fitypes+1,x
+	and #$00ff
+	sta fiv
+	lda FI_ARG+1,y
+	jsr .up
+	cmp fiv
+	bne .nx
+	lda+3 CBL+fitypes+2,x
+	and #$00ff
+	sta fiv
+	lda FI_ARG+2,y
+	jsr .up
+	cmp fiv
+	bne .nx
+	lda+3 CBL+fitypes+3,x
+	and #$00ff
+	sta fiv
+	lda FI_ARG+3,y
+	jsr .up
+	cmp fiv
+	bne .nx
+	stz fiv			; found
+	lda+3 CBL+fitypes,x
+	and #$00ff
+	pha
+	tya
+	clc
+	adc #3
+	tax
+	pla
+	clc
+	rts
+.nx	inx
+	inx
+	inx
+	inx
+	bra .e
+.no	stz fiv
+	tyx
+	sec
+	rts
+.up	and #$00ff		; A upper case
+	cmp #'a'
+	bcc +
+	cmp #'z'+1
+	bcs +
+	sbc #$1f		; (carry clear: - $20)
++	rts
+
 	!zone fipathnums
 fipathnums			; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h,
 	lda FI_ARG		; up to $FFFFFF) and a TYPE=xx (00-FF, the same forms), separated
@@ -3658,7 +3746,17 @@ fipathnums			; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h,
 	bne .h
 	inx
 	bra .n
-.h	stz fit2		; fit2: 0 a number, 1 the type
+.h	jsr finametype		; a type's name on its own: as TYPE=name
+	bcs .h2
+	ldy fihastype
+	beq +
+	sec			; a second type
+	rts
++	sta fitype
+	lda #1
+	sta fihastype
+	brl .n
+.h2	stz fit2		; fit2: 0 a number, 1 the type
 	stz fiv
 	stz fiv+2
 	stz fit1		; its digits
@@ -3690,7 +3788,13 @@ fipathnums			; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h,
 	lda fihastype
 	bne .no			; a second TYPE=
 	inc fit2
-	bra .dol
+	jsr finametype		; TYPE=name
+	bcs .dol
+	sta fitype
+	lda #1
+	sta fihastype
+	stz fit2
+	brl .n
 .notype	stz fiv			; (a number: back to the token's start)
 	ldx fit1
 	stz fit1
@@ -4738,11 +4842,13 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "C [path]         catalog (the prefix if no path)", $0d
 		!tx "D path           delete a file or an empty directory", $0d
 		!tx "R old new        rename (in the same directory)", $0d
+		!tx "M path           make a directory", $0d
 		!tx "CO from to       copy a file", $0d
 		!tx "S path addr len [TYPE=xx]", $0d
-		!tx "                 save memory to a file (hex; BIN if no TYPE)", $0d
+		!tx "                 save memory to a file (hex; BIN if no type)", $0d
+		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
 		!tx "L path addr      load a file into memory (hex)", $0d
-		!tx "T path type      change a file's type (hex)", $0d
+		!tx "T path type      change a file's type", $0d
 		!tx "Q                quit", $0d
 		!tx "?                these commands", $0d, 0
 fiq		!tx "?", $0d, 0
@@ -4795,6 +4901,7 @@ fitypes		!byte $04
 		!tx "REL"
 		!byte $ff
 		!tx "SYS"
+fitypesend
 fierrtab	!byte $27
 		!tx "I/O error", 0
 		!byte $28
