@@ -139,6 +139,15 @@ f_kref2		equ	$1265		; and the copy's
 f_cmd2		equ	$1266		; the command's second letter (CO = COPY)
 f_stype		equ	$1267		; S, T: the file type given (TYPE=xx; S: $06 if none)
 f_tset		equ	$1268		; 1 if a TYPE= was given
+f_row		equ	$1269		; TYPE, HEXDUMP: rows since the last pause,
+f_col		equ	$126a		; the column (TYPE),
+f_rows		equ	$126b		; the rows on a page (33 or 16),
+f_width		equ	$126c		; the screen's width (80 or 40),
+f_lastcr	equ	$126d		; TYPE: the last byte was a return,
+f_hex		equ	$126e		; 1: HEXDUMP
+f_hn		equ	$126f		; HEXDUMP: the bytes in f_hl so far
+f_off		equ	$1270		; HEXDUMP: the offset of the line (a long)
+f_hl		equ	$1274		; HEXDUMP: the line's bytes (16)
 f_blk		equ	$1c00		; a directory block (512)
 f_line		equ	$1e00		; the command line (80)
 f_arg		equ	$1e60		; its argument, counted (80)
@@ -274,7 +283,23 @@ filer:
 	cmp.b #'L',d5
 	beq .ld
 	cmp.b #'T',d5
-	beq .ty
+	bne .nt
+	cmp.b #'Y',f_cmd2		; TY...: TYPE (show a file), T: set its type
+	bne .ty
+	moveq #0,d0
+	bra .sh
+.nt:
+	cmp.b #'H',d5
+	bne .nh
+	moveq #1,d0			; HEXDUMP
+.sh:
+	tst.b f_arg
+	beq .bad
+	bsr showfile
+	beq .loop
+	bsr perr
+	bra .loop
+.nh:
 	cmp.b #'M',d5
 	beq .md
 	cmp.b #'Q',d5
@@ -419,6 +444,8 @@ filer:
 	PUTS <"                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)",13>
 	PUTS <"L path addr      load a file into memory (hex)",13>
 	PUTS <"T path type      change a file's type",13>
+	PUTS <"TYPE path        show a file as text",13>
+	PUTS <"H path           show a file in hex (HEXDUMP)",13>
 	PUTS <"Q                quit",13>
 	PUTS <"?                these commands",13>
 	bra .loop
@@ -861,6 +888,235 @@ bsavefile:
 	movem.l (sp)+,d1-d7/a0-a6
 	and.l #$ff,d0
 	rts
+
+; TYPE (D0 = 0) or HEXDUMP (D0 = 1) the file f_arg, a screen at a time ("-- press space
+; to continue --": any other key stops). TYPE shows it as text (bit 7 ignored; a return or
+; a line feed starts a new line, a return then a line feed is one; other control
+; characters are dots); HEXDUMP as an offset, 16 bytes in hex and as text (8, no text, in
+; 40 columns). D0.B = the error, Z set if none
+showfile:
+	movem.l d1-d7/a0-a6,-(sp)
+	move.b d0,f_hex
+	clr.b f_kref1
+	clr.b f_kref2
+	clr.b f_row
+	clr.b f_col
+	clr.b f_lastcr
+	clr.b f_hn
+	clr.l f_off
+	move.b #80,f_width
+	move.b #33,f_rows
+	cmp.b #8,IO_VIDMODE
+	bne .w
+	move.b #40,f_width
+	move.b #16,f_rows
+.w:
+	lea f_arg,a0
+	move.l #f_iobuf,d1
+	bsr kopen
+	bne .x
+	move.b d1,f_kref1
+.rd:
+	lea f_parm,a6			; READ 512 bytes
+	move.b #4,(a6)
+	move.b f_kref1,1(a6)
+	move.l #f_kbuf,d0
+	bsr putptr2
+	move.w #512,d0
+	WR16 5,a6,d0
+	move.b #$ca,d6
+	bsr mli
+	beq .got
+	cmp.b #E_EOF,d0
+	bne .c
+	tst.b f_hex			; the end
+	beq .te
+	tst.b f_hn
+	beq .ok
+	bsr hexline			; the last part line
+	bcs .ok
+	bra .ok
+.te:
+	tst.b f_col
+	beq .ok
+	bsr pnl
+	bra .ok
+.got:
+	RD16 7,a6,d2
+	lea f_kbuf,a2
+	bra .be
+.b:
+	move.b (a2)+,d0
+	tst.b f_hex
+	bne .hx
+	bsr tchar
+	bcs .ok				; stopped
+	bra .be
+.hx:
+	moveq #0,d1
+	move.b f_hn,d1
+	lea f_hl,a0
+	move.b d0,(a0,d1.w)
+	addq.b #1,d1
+	move.b d1,f_hn
+	moveq #16,d0
+	cmp.b #40,f_width
+	bne .hw
+	moveq #8,d0
+.hw:
+	cmp.b d0,d1
+	bne .be
+	bsr hexline
+	bcs .ok
+.be:
+	dbra d2,.b
+	bra .rd
+.ok:
+	moveq #0,d0
+.c:
+	move.b d0,d7			; close it, keep the error
+	bsr kclose
+	tst.b d7
+	beq .x0
+	move.b d7,d0
+	bra .x
+.x0:
+	move.b d0,d7
+	move.b d7,d0
+.x:
+	movem.l (sp)+,d1-d7/a0-a6
+	and.l #$ff,d0
+	rts
+
+; TYPE: show byte D0. Carry set if the reader stopped it
+tchar:
+	and.b #$7f,d0
+	cmp.b #13,d0
+	bne .lf
+	st f_lastcr
+	bra pnl
+.lf:
+	cmp.b #10,d0
+	bne .c
+	tst.b f_lastcr
+	beq .nl
+	clr.b f_lastcr			; (a return, then a line feed)
+	andi.b #$fe,ccr
+	rts
+.nl:
+	bra pnl
+.c:
+	clr.b f_lastcr
+	cmp.b #' ',d0
+	bcs .dot
+	cmp.b #$7f,d0
+	bne .p
+.dot:
+	moveq #'.',d0
+.p:
+	bsr putc
+	addq.b #1,f_col
+	move.b f_col,d0
+	cmp.b f_width,d0
+	bcs .ok
+	clr.b f_col			; the screen wrapped the line
+	bra prow
+.ok:
+	andi.b #$fe,ccr
+	rts
+
+; a new line, counted (and a pause when the screen is full). Carry set if the reader stops
+pnl:
+	bsr crlf
+	clr.b f_col
+	; fall into prow
+
+; one more row on the screen: at a full screen, "-- press space to continue --" and a
+; key: space goes on (carry clear), anything else stops (carry set)
+prow:
+	movem.l d0/a0,-(sp)
+	addq.b #1,f_row
+	move.b f_row,d0
+	cmp.b f_rows,d0
+	bcs .ok
+	clr.b f_row
+	lea .more(pc),a0
+	bsr puts
+	bsr getc
+	move.b d0,-(sp)
+	lea .more(pc),a0		; rub the prompt out
+.rub:
+	tst.b (a0)+
+	beq .rd
+	PUTS <8," ",8>
+	bra .rub
+.rd:
+	move.b (sp)+,d0
+	cmp.b #' ',d0
+	beq .ok
+	movem.l (sp)+,d0/a0
+	ori.b #1,ccr
+	rts
+.ok:
+	movem.l (sp)+,d0/a0
+	andi.b #$fe,ccr
+	rts
+.more:
+	dc.b "-- press space to continue --",0
+	even
+
+; HEXDUMP: show the f_hn bytes in f_hl: "oooooo- hh hh ...  - text" and a new line; the
+; offset moves on. Carry set if the reader stopped it
+hexline:
+	movem.l d0-d3/a0,-(sp)
+	move.l f_off,d0
+	bsr phex24
+	PUTS "- "
+	moveq #16,d3			; the bytes on a line
+	cmp.b #40,f_width
+	bne .h
+	moveq #8,d3
+.h:
+	lea f_hl,a0
+	moveq #0,d1
+.l:
+	cmp.b f_hn,d1
+	bcc .pad
+	move.b (a0,d1.w),d0
+	bsr phex8
+	bra .sp
+.pad:
+	PUTS "  "			; (past the end of the file)
+.sp:
+	PUTS " "
+	addq.b #1,d1
+	cmp.b d3,d1
+	bne .l
+	cmp.b #8,d3			; 40 columns: no text
+	beq .e
+	PUTS " - "
+	moveq #0,d1
+.t:
+	cmp.b f_hn,d1
+	bcc .e
+	move.b (a0,d1.w),d0
+	cmp.b #' ',d0
+	bcs .dot
+	cmp.b #$7f,d0
+	bcs .tp
+.dot:
+	moveq #'.',d0
+.tp:
+	bsr putc
+	addq.b #1,d1
+	bra .t
+.e:
+	moveq #0,d0
+	move.b f_hn,d0
+	add.l d0,f_off
+	clr.b f_hn
+	movem.l (sp)+,d0-d3/a0
+	bra pnl
 
 ; T: give the file f_arg2 the type f_stype, keeping its access, aux type and modification
 ; date. A directory or a volume: $4B. D0.B = the error, Z set if none

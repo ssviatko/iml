@@ -255,7 +255,14 @@ REL SYS.
                  $aaaaaa". Not over $1000-$1FFF (the vectors and the MLI's and filer's
                  memory), the filer's I/O buffer or past $1FFFFF: $56 (bad buffer
                  address)
-    T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS), keeping its access, aux
+    T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS)
+    TYPE path    show a file (any file) as text: bit 7 ignored, a return or a line feed
+                 (or both) a new line, other control characters as dots (TY... is
+                 TYPE; T on its own is the type command above)
+    H path       (HEXDUMP) show a file in hex: "oooooo- hh hh ...  - text", 16 bytes
+                 a line (8, and no text, in 40 columns)
+                 Both stop at a full screen: "-- press space to continue --" (any other
+                 key stops), keeping its access, aux
                  type and modification date; a directory: $4B
     Q            back to where it was called from
     ?            these commands

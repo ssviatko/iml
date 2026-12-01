@@ -3121,7 +3121,8 @@ c_getbuf			; $D3: +1 ref_num, +2 io_buffer (r)
 ; with the inline call number and parameter table, FI_PARM but for GET_FILE_INFO's FI_INFO
 ; in CO, S, L and T). Their labels are named fi... RAM: $1200-$12FF (direct page),
 ; $1C00-$1FFF (below), the I/O buffer at $17A000-$17A3FF, and for CO a second one at
-; $17A400-$17A7FF (BASIC's SAVE/LOAD one) and its data at $17A800-$17B7FF.
+; $17A400-$17A7FF (BASIC's SAVE/LOAD one) and its data at $17A800-$17B7FF (TYPE and H
+; read 512 bytes at a time there).
 
 FIDP		= $1200
 FI_LINE		= $1c00			; the command line (up to 70 characters, 0 ended)
@@ -3136,9 +3137,9 @@ FI_ARG2		= $1d60			; R, CO: the second name; S, L, T: the path (counted, 70)
 FI_INFO		= $1db0			; CO, S, L, T: GET_FILE_INFO's table (19)
 FI_DIRBLK	= $1e00			; a directory block (512)
 FI_IOBUF	= $17a000		; the open directory's I/O buffer (1024); ON_LINE's buffer;
-					; the file's I/O buffer in CO (the source), S and L
+					; the file's I/O buffer in CO (the source), S, L, TYPE and H
 FI_IOBUF2	= $17a400		; CO: the copy's I/O buffer (1024; BASIC's SAVE/LOAD one)
-FI_KBUF		= $17a800		; CO: the data, FIBUFSZ bytes at a time
+FI_KBUF		= $17a800		; CO: the data, FIBUFSZ bytes at a time; TYPE, H: 512
 FIBUFSZ		= 4096
 
 FI_KEYQ_SIZE	= $1bfc00
@@ -3167,7 +3168,7 @@ fit2		= $2c
 fidate		= $2e
 fitime		= $30
 ficmd		= $32
-ficmd2		= $34			; the command's second letter (only O matters: CO = COPY)
+ficmd2		= $34			; the command's second letter AND $DF (CO = COPY, TY = TYPE)
 finct		= $36			; S, L, T: how many numbers there were
 fiaddr		= $38			; (4) S, L: the address (the first number)
 filen		= $3c			; (4) and the length (the second; L: the file's)
@@ -3180,6 +3181,17 @@ fitop		= $4c			; (4) fiaddr + filen
 fiptr		= $50			; (4) READ/WRITE: where the next piece goes (comes from)
 firest		= $54			; (4) and how much is left
 fikerr		= $58			; ficlose: the first error
+fishex		= $5a			; TYPE, HEXDUMP: 1 = HEXDUMP
+firow		= $5c			; the rows since the last pause,
+ficol		= $5e			; the column (TYPE),
+firows		= $60			; the rows on a page (33 or 16),
+fiscrw		= $62			; the screen's width (80 or 40),
+filastcr	= $64			; TYPE: the last byte was a return,
+fihn		= $66			; HEXDUMP: the bytes in fihl so far,
+fioff		= $68			; (4) the offset of the line,
+fihl		= $6c			; (16) the line's bytes
+ficnt		= $7c			; the bytes READ,
+fiidx		= $7e			; and the next one
 
 !macro MLI .call {			; an MLI call with FI_PARM: carry set and A = the error
 	jsl CBL+core_mli
@@ -3297,8 +3309,17 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	jsr filoadcmd
 	jmp .cmd
 +	cmp #'T'
+	bne ++
+	ldx ficmd2		; TY...: TYPE (show a file); T: set its type
+	cpx #'Y'
 	bne +
-	jsr fitypecmd
+	jsr fityshow
+	jmp .cmd
++	jsr fitypecmd
+	jmp .cmd
+++	cmp #'H'
+	bne +
+	jsr fihexcmd
 	jmp .cmd
 +	cmp #'M'
 	bne +
@@ -4258,6 +4279,233 @@ fiadvance			; past the piece moved: fiptr += the trans_count, firest -= it;
 	lda FI_PARM+7
 	rts
 
+; ---------------------------------------------------------------- TYPE, HEXDUMP
+
+	!zone fishow
+fityshow			; TYPE path: show a file as text
+	lda #0
+	bra +
+fihexcmd			; H path (HEXDUMP): show a file in hex
+	lda #1
++	sta fishex
+	lda FI_ARG
+	and #$00ff
+	bne +
+	jmp fibad
++	jsr fishowfile
+	jmp fidone
+
+fishowfile			; TYPE (fishex 0) or HEXDUMP (fishex 1) the file FI_ARG, a screen
+	stz fikref1		; at a time ("-- press space to continue --": any other key
+	stz fikref2		; stops). TYPE shows it as text (bit 7 ignored; a return or a
+	stz firow		; line feed starts a new line, a return then a line feed is
+	stz ficol		; one; other control characters are dots); HEXDUMP as an
+	stz filastcr		; offset, 16 bytes in hex and as text (8, no text, in 40
+	stz fihn		; columns). Carry set and A = the error
+	stz fioff
+	stz fioff+2
+	lda #80
+	sta fiscrw
+	lda #33
+	sta firows
+	lda FI_VIDMODE
+	and #$00ff
+	cmp #8
+	bne +
+	lda #40
+	sta fiscrw
+	lda #16
+	sta firows
++	ldx #FI_ARG
+	lda #FI_IOBUF & $ffff
+	jsr fiopen
+	bcc +
+	rts
++	sta fikref1
+.rd	lda #FI_KBUF & $ffff	; READ 512 bytes
+	sta fiptr
+	lda #FI_KBUF >> 16
+	sta fiptr+2
+	lda #512
+	sta firest
+	stz firest+2
+	ldx fikref1
+	jsr fipiece
+	+MLI $ca
+	bcc .got
+	cmp #$4c
+	bne .c
+	lda fishex		; the end: the last part line, or a new line
+	beq +
+	lda fihn
+	beq .ok
+	jsr fihexline
+	bra .ok
++	lda ficol
+	beq .ok
+	jsr fipnl
+	bra .ok
+.got	lda FI_PARM+7
+	sta ficnt
+	stz fiidx
+.b	lda fiidx
+	cmp ficnt
+	beq .rd
+	tax
+	lda+3 FI_KBUF,x
+	and #$00ff
+	inc fiidx
+	ldx fishex
+	bne .hx
+	jsr fitchar
+	bcs .ok			; stopped
+	bra .b
+.hx	ldx fihn
+	+A8
+	sta fihl,x
+	+A16
+	inx
+	stx fihn
+	lda #16
+	ldx fiscrw
+	cpx #40
+	bne +
+	lda #8
++	cmp fihn
+	bne .b
+	jsr fihexline
+	bcc .b
+.ok	jmp ficlose		; (its error, if any)
+.c	pha			; close it, keep the error
+	jsr ficlose
+	pla
+	sec
+	rts
+
+	!zone fitchar
+fitchar				; TYPE: show the byte A. Carry set if the reader stopped it
+	and #$007f
+	cmp #$0d
+	bne +
+	sta filastcr
+	bra fipnl
++	cmp #$0a
+	bne .c
+	lda filastcr
+	beq fipnl
+	stz filastcr		; (a return, then a line feed)
+	clc
+	rts
+.c	stz filastcr
+	cmp #' '
+	bcc .dot
+	cmp #$7f
+	bne +
+.dot	lda #'.'
++	jsr fiputc
+	inc ficol
+	lda ficol
+	cmp fiscrw
+	bcc .ok
+	stz ficol		; the screen wrapped the line
+	bra fiprow
+.ok	clc
+	rts
+
+	!zone fipnl
+fipnl				; a new line, counted (and a pause when the screen is full).
+	jsr ficr		; Carry set if the reader stops
+	stz ficol
+fiprow				; one more row on the screen: at a full screen, "-- press space
+	inc firow		; to continue --" and a key: space goes on (carry clear),
+	lda firow		; anything else stops (carry set)
+	cmp firows
+	bcc .ok
+	stz firow
+	+PUTS fimore
+	jsr figetkey
+	pha
+	ldx #0			; rub the prompt out
+-	lda+3 CBL+fimore,x
+	and #$00ff
+	beq +
+	lda #$08
+	jsr fiputc
+	lda #' '
+	jsr fiputc
+	lda #$08
+	jsr fiputc
+	inx
+	bra -
++	pla
+	cmp #' '
+	beq .ok
+	sec
+	rts
+.ok	clc
+	rts
+
+	!zone fihexline
+fihexline			; HEXDUMP: the fihn bytes in fihl: "oooooo- hh hh ...  - text"
+	ldx #fioff		; and a counted new line; the offset moves on. Carry set if
+	jsr fihex24		; the reader stopped it
+	+PUTS fidash+1
+	lda #16			; the bytes on a line
+	ldx fiscrw
+	cpx #40
+	bne +
+	lda #8
++	sta fit1
+	ldx #0
+.l	cpx fihn
+	bcs .pad
+	lda fihl,x
+	jsr fihex8
+	bra .sp
+.pad	lda #' '		; (past the end of the file)
+	jsr fiputc
+	jsr fiputc
+.sp	lda #' '
+	jsr fiputc
+	inx
+	cpx fit1
+	bne .l
+	cpx #8			; 40 columns: no text
+	beq .e
+	+PUTS fidash
+	ldx #0
+.t	cpx fihn
+	bcs .e
+	lda fihl,x
+	and #$00ff
+	cmp #' '
+	bcc .dot
+	cmp #$7f
+	bcc +
+.dot	lda #'.'
++	jsr fiputc
+	inx
+	bra .t
+.e	lda fihn
+	clc
+	adc fioff
+	sta fioff
+	lda fioff+2
+	adc #0
+	sta fioff+2
+	stz fihn
+	jmp fipnl
+
+figetkey			; wait for a key -> A
+	+A8
+-	lda FI_KEYQ_SIZE
+	beq -
+	lda FI_KEYQ_WAITING
+	sta FI_KEYQ_DEQUEUE
+	+A16
+	and #$00ff
+	rts
+
 ; ---------------------------------------------------------------- CATALOG
 
 	!zone ficatalog
@@ -4849,6 +5097,8 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
 		!tx "L path addr      load a file into memory (hex)", $0d
 		!tx "T path type      change a file's type", $0d
+		!tx "TYPE path        show a file as text", $0d
+		!tx "H path           show a file in hex (HEXDUMP)", $0d
 		!tx "Q                quit", $0d
 		!tx "?                these commands", $0d, 0
 fiq		!tx "?", $0d, 0
@@ -4857,6 +5107,8 @@ fiynq		!tx " (Y/N)? ", 0
 filoaded	!tx "Loaded $", 0
 fibytesat	!tx " bytes at $", 0
 fitypeeq	!tx "TYPE="
+fimore		!tx "-- press space to continue --", 0
+fidash		!tx " - ", 0
 fiunknown	!tx "Unknown command, ? for help", $0d, 0
 finopfx		!tx "No prefix", $0d, 0
 fierrpar	!tx "(error $", 0
