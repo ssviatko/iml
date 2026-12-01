@@ -766,11 +766,11 @@ F23:0002       	dc.b "T path type      change a file's type",13,0
                S01:001D8658:  0D
                S01:001D8659:  00
 F23:0003       	even
-F00:0447       	PUTS <"TYPE path        show a file as text",13>
+F00:0447       	PUTS <"TY path          show a file as text",13>
 F24:0001       	bsr pstr
                S01:001D8660:  61 00 13 AE
-F24:0002       	dc.b "TYPE path        show a file as text",13,0
-               S01:001D8664:  54 59 50 45 20 70 61 74 68 20 20 20 20 20 20 20
+F24:0002       	dc.b "TY path          show a file as text",13,0
+               S01:001D8664:  54 59 20 70 61 74 68 20 20 20 20 20 20 20 20 20
                S01:001D8674:  20 73 68 6F 77 20 61 20 66 69 6C 65 20 61 73 20
                S01:001D8684:  0D
                S01:001D8685:  00

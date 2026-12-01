@@ -107,7 +107,7 @@ directory (soft switches $1BFC90-$1BFC99, see memio_driver.h). Both the 68000 an
 the 65816 have a ProDOS 8 MLI in ROM (mli68.s; mli816.a/mli816c.a), a ROM filer
 (the monitors' P command, or FILER in BASIC: O lists the volumes, P sets the
 prefix, C catalogs, D deletes, R renames, M makes a directory, CO copies, S
-and L save and load memory, T sets a file's type, TYPE and H show a file as text
+and L save and load memory, T sets a file's type, TY and H show a file as text
 or in hex, Q quits), and BASIC file I/O (OPEN, PRINT #, INPUT #, CLOSE,
 CATALOG, PREFIX ...; see BASIC_README). The volumes are standard ProDOS order
 images, so Apple II emulators can mount them. docs/mli.md has the details;

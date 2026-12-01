@@ -5099,7 +5099,7 @@
   5097  cd89 2020202020202020...		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
   5098  cdcb 4c20706174682061...		!tx "L path addr      load a file into memory (hex)", $0d
   5099  cdfa 5420706174682074...		!tx "T path type      change a file's type", $0d
-  5100  ce20 5459504520706174...		!tx "TYPE path        show a file as text", $0d
+  5100  ce20 5459207061746820...		!tx "TY path          show a file as text", $0d
   5101  ce45 4820706174682020...		!tx "H path           show a file in hex (HEXDUMP)", $0d
   5102  ce73 5120202020202020...		!tx "Q                quit", $0d
   5103  ce89 3f20202020202020...		!tx "?                these commands", $0d, 0

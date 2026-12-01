@@ -256,7 +256,7 @@ REL SYS.
                  memory), the filer's I/O buffer or past $1FFFFF: $56 (bad buffer
                  address)
     T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS)
-    TYPE path    show a file (any file) as text: bit 7 ignored, a return or a line feed
+    TY path      show a file (any file) as text: bit 7 ignored, a return or a line feed
                  (or both) a new line, other control characters as dots (TY... is
                  TYPE; T on its own is the type command above)
     H path       (HEXDUMP) show a file in hex: "oooooo- hh hh ...  - text", 16 bytes

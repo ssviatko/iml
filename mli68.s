@@ -444,7 +444,7 @@ filer:
 	PUTS <"                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)",13>
 	PUTS <"L path addr      load a file into memory (hex)",13>
 	PUTS <"T path type      change a file's type",13>
-	PUTS <"TYPE path        show a file as text",13>
+	PUTS <"TY path          show a file as text",13>
 	PUTS <"H path           show a file in hex (HEXDUMP)",13>
 	PUTS <"Q                quit",13>
 	PUTS <"?                these commands",13>

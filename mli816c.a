@@ -5097,7 +5097,7 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
 		!tx "L path addr      load a file into memory (hex)", $0d
 		!tx "T path type      change a file's type", $0d
-		!tx "TYPE path        show a file as text", $0d
+		!tx "TY path          show a file as text", $0d
 		!tx "H path           show a file in hex (HEXDUMP)", $0d
 		!tx "Q                quit", $0d
 		!tx "?                these commands", $0d, 0
