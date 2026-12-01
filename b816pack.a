@@ -54,7 +54,21 @@ pk_nxt:
 st_mlist:
 	jsr evaladdr
 	+MOV32 d1,a1
-	lda #1				; the length: the zero, and every line with its line feed
+	jsr mltlen
+	jsr memrange
+	+PUSH32 d4
+	+PUSH32 a1
+	jsr mlistto
+	jsr pstr
+	!tx "Listed ",0
+	+POP32 d5
+	+POP32 d4
+	jmp pk_tail
+
+; the length of the program's listing as MLIST makes it (every line with its line feed,
+; then a zero) -> D4. Keeps A1
+mltlen:
+	lda #1
 	sta d4
 	stz d4+2
 	jsr pk_first
@@ -72,9 +86,12 @@ st_mlist:
 	jsr pk_nxt
 	bra @n
 @ne:
-	jsr memrange
+	rts
+
+; list the program at A1, as LIST shows it, each line ending with a line feed, then a
+; zero (the room was checked: mltlen). Keeps D4
+mlistto:
 	+PUSH32 d4
-	+PUSH32 a1
 	+STD32 a1,D_OUTPTR		; putc writes there now
 	jsr pk_first
 @l:
@@ -90,11 +107,8 @@ st_mlist:
 	sta [a0]
 	+A16
 	+CLRD32 D_OUTPTR		; back on the screen
-	jsr pstr
-	!tx "Listed ",0
-	+POP32 d5
 	+POP32 d4
-	; fall into pk_tail
+	rts
 
 ; print D4 as pdechex does, then " bytes at $" and D5 in 6 hex digits, a new line
 pk_tail:
@@ -160,6 +174,36 @@ st_ingest:
 	ldy #D_INGL
 	jsr pk_incd
 	+LDD32 D_INGP,a2
+	jsr ingline			; -> A2 at the line's end
+@eol:
+	lda [a2]			; past the line end: CR, LF or CR LF
+	and #$00ff
+	beq @done
+	+INC32 a2
+	cmp #13
+	bne @nx
+	lda [a2]
+	and #$00ff
+	cmp #10
+	bne @nx
+	+INC32 a2
+@nx:
+	+STD32 a2,D_INGP
+	jmp @line
+@done:
+	jsr pk_clr
+	jsr pstr
+	!tx "Ingested ",0
+	+LDD32 D_INGN,d1
+	jmp pk_lines
+
+; one line of text at A2 (ending with a zero, a CR or a LF) into the program, as if it
+; had been typed: a numbered line goes in (replacing one with that number), a number on
+; its own deletes that line, a blank line is skipped (INGEST, LOADTEXT). -> A2 at the
+; line's end. The variables are cleared (clear_all). A line without a number: a message
+; ("Line D_INGL of the text ...") and Syntax error; one too long: Line too long. Changes
+; A5 and every pseudo register but A6
+ingline:
 @sp:
 	lda [a2]			; leading spaces and tabs
 	and #$00ff
@@ -173,14 +217,14 @@ st_ingest:
 @se:
 	cmp #0
 	bne @s1
-	jmp @done
+	rts
 @s1:
 	cmp #13
 	beq @e1				; a blank line
 	cmp #10
 	bne @s2
 @e1:
-	jmp @eol
+	rts
 @s2:
 	; the line, up to its end, into a temporary copy (tabs made spaces)
 	ldy #0
@@ -258,27 +302,7 @@ st_ingest:
 	ldy #D_INGN
 	jsr pk_incd
 	+LDD32 D_INGP,a2
-@eol:
-	lda [a2]			; past the line end: CR, LF or CR LF
-	and #$00ff
-	beq @done
-	+INC32 a2
-	cmp #13
-	bne @nx
-	lda [a2]
-	and #$00ff
-	cmp #10
-	bne @nx
-	+INC32 a2
-@nx:
-	+STD32 a2,D_INGP
-	jmp @line
-@done:
-	jsr pk_clr
-	jsr pstr
-	!tx "Ingested ",0
-	+LDD32 D_INGN,d1
-	bra pk_lines
+	rts
 @nonum:
 	jsr pk_clr
 	jsr pstr

@@ -133,6 +133,12 @@ f_first		equ	$1221		; CATALOG: the first block (skip the header)
 f_short		equ	$1222		; CATALOG: the 40 column form
 f_num		equ	$1230		; a number's digits (16)
 f_date		equ	$1240		; a date as text (16)
+f_info		equ	$1250		; COPY: the source's GET_FILE_INFO table (20)
+f_kref1		equ	$1264		; COPY: the source's ref_num (0 = not open),
+f_kref2		equ	$1265		; and the copy's
+f_cmd2		equ	$1266		; the command's second letter (CO = COPY)
+f_stype		equ	$1267		; S, T: the file type given (TYPE=xx; S: $06 if none)
+f_tset		equ	$1268		; 1 if a TYPE= was given
 f_blk		equ	$1c00		; a directory block (512)
 f_line		equ	$1e00		; the command line (80)
 f_arg		equ	$1e60		; its argument, counted (80)
@@ -140,7 +146,11 @@ f_save		equ	$1eb0		; CATALOG: the prefix it found (68)
 f_cpath		equ	$1f00		; CATALOG: the directory's full path (68)
 f_vpath		equ	$1f50		; CATALOG: the volume's path (20)
 f_online	equ	$1f70		; ON_LINE's record (16)
+f_arg2		equ	$1f80		; R: the new name, counted (80)
 f_iobuf		equ	$17a000		; the I/O buffer (1024)
+f_iobuf2	equ	$17a400		; COPY: the copy's I/O buffer (1024; BASIC's LOAD/SAVE one)
+f_kbuf		equ	$17a800		; COPY: the data, 4096 bytes at a time
+KBUFSZ		equ	4096
 
 ; ---------------------------------------------------------------- macros
 
@@ -212,6 +222,9 @@ filer:
 	beq .loop
 	bsr upcase
 	move.b d0,d5
+	move.b 1(a0),d0
+	bsr upcase
+	move.b d0,f_cmd2
 	; the argument: whatever follows the first space
 .fs:
 	move.b (a0),d0
@@ -247,12 +260,71 @@ filer:
 	cmp.b #'P',d5
 	beq .p
 	cmp.b #'C',d5
-	beq .c
+	bne .nc
+	cmp.b #'O',f_cmd2		; CO...: COPY, C or CA...: catalog
+	beq .k
+	bra .c
+.nc:
+	cmp.b #'D',d5
+	beq .d
+	cmp.b #'R',d5
+	beq .r
+	cmp.b #'S',d5
+	beq .sv
+	cmp.b #'L',d5
+	beq .ld
+	cmp.b #'T',d5
+	beq .ty
 	cmp.b #'Q',d5
 	beq .q
 	cmp.b #'?',d5
 	beq .h
-	PUTS <"?",13>
+	PUTS <"Unknown command, ? for help",13>
+	bra .loop
+.bad:
+	PUTS <"?",13>			; (the arguments aren't right)
+	bra .loop
+
+	; D path: delete a file or an empty directory, after asking
+.d:
+	tst.b f_arg
+	beq .bad
+	PUTS "Delete "
+	lea f_arg,a0
+	moveq #0,d1
+	move.b (a0)+,d1
+	bsr pchars
+	PUTS " (Y/N)? "
+	bsr getline
+	bsr skipsp
+	move.b (a0),d0
+	bsr upcase
+	cmp.b #'Y',d0
+	bne .loop
+	lea f_parm,a6
+	move.b #1,(a6)
+	move.l #f_arg,d0
+	bsr putptr1
+	move.b #$c1,d6			; DESTROY
+	bsr mli
+	beq .loop
+	bsr perr
+	bra .loop
+
+	; R old new: rename (in the same directory)
+.r:
+	bsr splitarg
+	bcs .bad
+	lea f_parm,a6
+	move.b #2,(a6)
+	move.l #f_arg,d0
+	bsr putptr1
+	move.l #f_arg2,d0
+	WR24 4,a6,d0
+	move.b #$c2,d6			; RENAME
+	bsr mli
+	beq .loop
+	bsr perr
 	bra .loop
 
 	; O: the volumes online, one ON_LINE call per device
@@ -333,15 +405,665 @@ filer:
 	bra .loop
 
 .h:
-	PUTS <"O          volumes online",13>
-	PUTS <"P [path]   set the prefix (P alone shows it)",13>
-	PUTS <"C [path]   catalog (the prefix if no path)",13>
-	PUTS <"Q          quit",13>
-	PUTS <"?          help",13>
+	PUTS <"O                volumes online",13>
+	PUTS <"P [path]         set the prefix (P alone shows it)",13>
+	PUTS <"C [path]         catalog (the prefix if no path)",13>
+	PUTS <"D path           delete a file or an empty directory",13>
+	PUTS <"R old new        rename (in the same directory)",13>
+	PUTS <"CO from to       copy a file",13>
+	PUTS <"S path addr len [TYPE=xx]",13>
+	PUTS <"                 save memory to a file (hex; BIN if no TYPE)",13>
+	PUTS <"L path addr      load a file into memory (hex)",13>
+	PUTS <"T path type      change a file's type (hex)",13>
+	PUTS <"Q                quit",13>
+	PUTS <"?                these commands",13>
 	bra .loop
 
 .q:
 	movem.l (sp)+,d0-d7/a0-a6
+	rts
+
+	; S path address length: save memory as a BIN file
+.sv:
+	bsr pathnums
+	bcs .bad
+	cmp.w #2,d2
+	bne .bad
+	bsr bsavefile
+	beq .loop
+	bsr perr
+	bra .loop
+
+	; L path address: load a file into memory
+.ld:
+	bsr pathnums
+	bcs .bad
+	cmp.w #1,d2
+	bne .bad
+	bsr bloadfile
+	beq .loop
+	bsr perr
+	bra .loop
+
+	; T path type: change a file's type
+.ty:
+	bsr pathnums
+	bcs .bad
+	cmp.w #1,d2			; T path xx
+	bne .ty1
+	tst.b f_tset
+	bne .bad
+	cmp.l #$ff,d3
+	bhi .bad
+	move.b d3,f_stype
+	bra .ty2
+.ty1:
+	tst.w d2			; T path TYPE=xx
+	bne .bad
+	tst.b f_tset
+	beq .bad
+.ty2:
+	bsr settype
+	beq .loop
+	bsr perr
+	bra .loop
+
+	; COPY from to: a new file with the same contents, type, aux type, access and dates
+.k:
+	bsr splitarg
+	bcs .bad
+	bsr copyfile
+	beq .loop
+	bsr perr
+	bra .loop
+
+; split the counted argument f_arg at its first space(s): f_arg = what's before it,
+; f_arg2 = what's after it. Carry set if there aren't two parts
+splitarg:
+	movem.l d1-d2/a0-a2,-(sp)
+	lea f_arg,a0
+	moveq #0,d1
+	move.b (a0)+,d1			; its length
+	moveq #0,d2			; the first part's length
+.s:
+	cmp.w d1,d2
+	beq .no				; no space: there's no second part
+	cmp.b #' ',(a0,d2.w)
+	beq .f
+	addq.w #1,d2
+	bra .s
+.f:
+	tst.w d2
+	beq .no
+	move.b d2,f_arg
+	lea (a0,d2.w),a1		; the rest, from the space
+	sub.w d2,d1
+.k:
+	cmp.b #' ',(a1)			; (trailing spaces are gone: something follows)
+	bne .c
+	addq.l #1,a1
+	subq.w #1,d1
+	bra .k
+.c:
+	move.b d1,f_arg2
+	lea f_arg2+1,a2
+	bra .e
+.l:
+	move.b (a1)+,(a2)+
+.e:
+	dbra d1,.l
+	movem.l (sp)+,d1-d2/a0-a2
+	andi.b #$fe,ccr
+	rts
+.no:
+	movem.l (sp)+,d1-d2/a0-a2
+	ori.b #1,ccr
+	rts
+
+; the argument f_arg as a path, then hex numbers ($1234, 1234 or 1234h, up to $FFFFFF) and
+; perhaps a TYPE=xx (a hex file type, 00-FF), separated by spaces: the path -> f_arg2
+; (counted), the numbers -> D3, D4, D2.W = how many (0-2); the type -> f_stype ($06, BIN, if
+; none), f_tset = 1 if there was one. Carry set if there's no path, something isn't a number,
+; there are more than 2 numbers or 2 types
+pathnums:
+	movem.l d0-d1/d5/a0-a2,-(sp)
+	move.b #$06,f_stype
+	clr.b f_tset
+	lea f_arg,a0
+	moveq #0,d1
+	move.b (a0)+,d1			; what's left
+	lea f_arg2+1,a2			; the path: up to a space
+	moveq #0,d0
+.p:
+	tst.w d1
+	beq .pe
+	cmp.b #' ',(a0)
+	beq .pe
+	move.b (a0)+,(a2)+
+	subq.w #1,d1
+	addq.b #1,d0
+	bra .p
+.pe:
+	tst.b d0
+	beq .no
+	move.b d0,f_arg2
+	moveq #0,d2
+.n:
+	tst.w d1			; spaces
+	beq .ok
+	cmp.b #' ',(a0)
+	bne .t
+	addq.l #1,a0
+	subq.w #1,d1
+	bra .n
+.t:
+	bsr istype			; TYPE=?
+	bne .h
+	tst.b f_tset
+	bne .no				; a second one
+	bsr hextok
+	bcs .no
+	cmp.l #$ff,d5
+	bhi .no
+	move.b d5,f_stype
+	move.b #1,f_tset
+	bra .n
+.h:
+	cmp.w #2,d2
+	beq .no				; a third number
+	bsr hextok
+	bcs .no
+	tst.w d2
+	bne .n2
+	move.l d5,d3
+	bra .nn
+.n2:
+	move.l d5,d4
+.nn:
+	addq.w #1,d2
+	bra .n
+.ok:
+	movem.l (sp)+,d0-d1/d5/a0-a2
+	andi.b #$fe,ccr
+	rts
+.no:
+	movem.l (sp)+,d0-d1/d5/a0-a2
+	ori.b #1,ccr
+	rts
+
+; is the text at A0 (D1.W bytes of it) "TYPE=" (any case)? If so Z is set and A0/D1 are
+; past it
+istype:
+	movem.l d0/d2/a1,-(sp)
+	cmp.w #5,d1
+	bcs .no
+	lea .w(pc),a1
+	moveq #4,d2
+.c:
+	move.b (a0,d2.w),d0
+	bsr upcase
+	cmp.b (a1,d2.w),d0
+	bne .no
+	dbra d2,.c
+	addq.l #5,a0
+	subq.w #5,d1
+	moveq #0,d0			; (Z set)
+	bra .r
+.no:
+	moveq #1,d0			; (Z clear)
+.r:
+	movem.l (sp)+,d0/d2/a1
+	rts
+.w:
+	dc.b "TYPE="
+	even
+
+; a hex number at A0 (D1.W bytes of text left), up to a space or the end: $1234, 1234 or
+; 1234h, up to $FFFFFF -> D5; A0/D1 past it. Carry set if it isn't one
+hextok:
+	move.l d0,-(sp)
+	moveq #0,d5
+	moveq #0,d0			; (the high word counts the digits)
+	tst.w d1
+	beq .no
+	cmp.b #'$',(a0)
+	bne .d
+	addq.l #1,a0
+	subq.w #1,d1
+.d:
+	tst.w d1
+	beq .de
+	move.b (a0),d0
+	cmp.b #' ',d0
+	beq .de
+	bsr upcase
+	cmp.b #'H',d0			; a final h
+	bne .dg
+	cmp.w #1,d1
+	beq .dh
+	cmp.b #' ',1(a0)
+	bne .no
+.dh:
+	addq.l #1,a0
+	subq.w #1,d1
+	bra .de
+.dg:
+	sub.b #'0',d0
+	bcs .no
+	cmp.b #10,d0
+	bcs .dv
+	sub.b #'A'-'0'-10,d0
+	cmp.b #10,d0
+	bcs .no
+	cmp.b #16,d0
+	bcc .no
+.dv:
+	lsl.l #4,d5
+	or.b d0,d5
+	cmp.l #$ffffff,d5
+	bhi .no
+	addq.l #1,a0
+	subq.w #1,d1
+	swap d0				; count the digit
+	addq.w #1,d0
+	swap d0
+	bra .d
+.de:
+	swap d0
+	tst.w d0
+	beq .no				; no digits
+	move.l (sp)+,d0
+	andi.b #$fe,ccr
+	rts
+.no:
+	move.l (sp)+,d0
+	ori.b #1,ccr
+	rts
+
+; S: save D4 bytes at D3 as the file f_arg2, of type f_stype (aux type: the address' low 16
+; bits). A file of that name and type is replaced; a directory or another type: $4A.
+; D0.B = the error, Z set if none
+bsavefile:
+	movem.l d1-d7/a0-a6,-(sp)
+	clr.b f_kref1
+	clr.b f_kref2
+	moveq #$56,d0			; (bad buffer address)
+	move.l d3,d1
+	add.l d4,d1
+	cmp.l #$200000,d1
+	bhi .x
+	lea f_info,a6			; is it there?
+	move.b #$0a,(a6)
+	move.l #f_arg2,d0
+	WR24 1,a6,d0
+	move.b #$c4,d6
+	bsr mli
+	beq .there
+	cmp.b #E_FILENF,d0
+	beq .make
+	bra .x
+.there:
+	moveq #$4a,d0
+	cmp.b #ST_DIR,8(a6)
+	bcc .x
+	move.b f_stype,d1
+	cmp.b 5(a6),d1
+	bne .x				; another type
+	lea f_parm,a6			; DESTROY the old one
+	move.b #1,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b #$c1,d6
+	bsr mli
+	bne .x
+.make:
+	lea f_parm,a6			; CREATE it: the type, aux type = the address
+	move.b #7,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b #$c3,4(a6)
+	move.b f_stype,5(a6)
+	move.w d3,d0
+	WR16 6,a6,d0
+	move.b #ST_SEED,8(a6)
+	clr.b 9(a6)			; creation date and time: now
+	clr.b 10(a6)
+	clr.b 11(a6)
+	clr.b 12(a6)
+	move.b #$c0,d6
+	bsr mli
+	bne .x
+	lea f_arg2,a0
+	move.l #f_iobuf,d1
+	bsr kopen
+	bne .undo
+	move.b d1,f_kref2
+	move.l d3,a2			; WRITE it, 32K at a time
+	move.l d4,d5
+.w:
+	tst.l d5
+	beq .c
+	move.l #$8000,d2
+	cmp.l d5,d2
+	bls .wn
+	move.l d5,d2
+.wn:
+	lea f_parm,a6
+	move.b #4,(a6)
+	move.b f_kref2,1(a6)
+	move.l a2,d0
+	bsr putptr2
+	WR16 5,a6,d2
+	move.b #$cb,d6
+	bsr mli
+	bne .undo
+	add.l d2,a2
+	sub.l d2,d5
+	bra .w
+.c:
+	bsr kclose
+	beq .x
+.undo:
+	move.b d0,d7			; close it and delete what there is of it
+	bsr kclose
+	lea f_parm,a6
+	move.b #1,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b #$c1,d6
+	bsr mli
+	move.b d7,d0
+.x:
+	movem.l (sp)+,d1-d7/a0-a6
+	and.l #$ff,d0
+	rts
+
+; T: give the file f_arg2 the type f_stype, keeping its access, aux type and modification
+; date. A directory or a volume: $4B. D0.B = the error, Z set if none
+settype:
+	movem.l d1-d7/a0-a6,-(sp)
+	lea f_info,a6
+	move.b #$0a,(a6)
+	move.l #f_arg2,d0
+	WR24 1,a6,d0
+	move.b #$c4,d6			; GET_FILE_INFO
+	bsr mli
+	bne .x
+	moveq #E_BADSTYPE,d0
+	cmp.b #ST_DIR,8(a6)
+	bcc .x
+	lea f_parm,a6			; SET_FILE_INFO
+	move.b #7,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b f_info+4,4(a6)		; access
+	move.b f_stype,5(a6)		; the new type
+	move.b f_info+6,6(a6)		; aux type
+	move.b f_info+7,7(a6)
+	clr.b 8(a6)
+	clr.b 9(a6)
+	clr.b 10(a6)
+	move.b f_info+11,11(a6)		; the modification date and time as they were
+	move.b f_info+12,12(a6)
+	move.b f_info+13,13(a6)
+	move.b f_info+14,14(a6)
+	move.b #$c3,d6
+	bsr mli
+.x:
+	movem.l (sp)+,d1-d7/a0-a6
+	and.l #$ff,d0
+	rts
+
+; L: load the file f_arg2 at D3 (all of it), then say how much went where. Not into the
+; MLI's and the filer's memory ($1000-$1FFF) or the I/O buffer: $56. D0.B = the error, Z
+; set if none
+bloadfile:
+	movem.l d1-d7/a0-a6,-(sp)
+	clr.b f_kref1
+	clr.b f_kref2
+	lea f_info,a6
+	move.b #$0a,(a6)
+	move.l #f_arg2,d0
+	WR24 1,a6,d0
+	move.b #$c4,d6
+	bsr mli
+	bne .x
+	moveq #E_BADSTYPE,d0
+	cmp.b #ST_DIR,8(a6)
+	bcc .x
+	lea f_arg2,a0
+	move.l #f_iobuf,d1
+	bsr kopen
+	bne .x
+	move.b d1,f_kref1
+	lea f_parm,a6			; GET_EOF -> D4
+	move.b #2,(a6)
+	move.b f_kref1,1(a6)
+	move.b #$d1,d6
+	bsr mli
+	bne .c
+	RD24 2,a6,d4
+	moveq #$56,d0			; where it goes: in memory, and clear of what's in use
+	move.l d3,d1
+	add.l d4,d1			; (the end)
+	cmp.l #$200000,d1
+	bhi .c
+	tst.l d4
+	beq .rd
+	cmp.l #$2000,d3			; [D3, D1) against [$1000, $2000)
+	bcc .o2
+	cmp.l #$1000,d1
+	bhi .c
+.o2:
+	cmp.l #f_iobuf+1024,d3		; and against the I/O buffer
+	bcc .rd
+	cmp.l #f_iobuf,d1
+	bhi .c
+.rd:
+	move.l d3,a2			; READ it, 32K at a time
+	move.l d4,d5
+.r:
+	tst.l d5
+	beq .done
+	move.l #$8000,d2
+	cmp.l d5,d2
+	bls .rn
+	move.l d5,d2
+.rn:
+	lea f_parm,a6
+	move.b #4,(a6)
+	move.b f_kref1,1(a6)
+	move.l a2,d0
+	bsr putptr2
+	WR16 5,a6,d2
+	move.b #$ca,d6
+	bsr mli
+	bne .c
+	RD16 7,a6,d0
+	tst.w d0
+	beq .short
+	add.l d0,a2
+	sub.l d0,d5
+	bra .r
+.short:
+	moveq #E_EOF,d0
+	bra .c
+.done:
+	bsr kclose
+	bne .x
+	PUTS "Loaded $"
+	move.l d4,d0
+	bsr phex24
+	PUTS " bytes at $"
+	move.l d3,d0
+	bsr phex24
+	bsr crlf
+	moveq #0,d0
+	bra .x
+.c:
+	move.b d0,d7			; close it, keep the error
+	bsr kclose
+	move.b d7,d0
+.x:
+	movem.l (sp)+,d1-d7/a0-a6
+	and.l #$ff,d0
+	rts
+
+; print D0 as 6 hex digits
+phex24:
+	move.l d0,-(sp)
+	swap d0
+	bsr phex8
+	move.l (sp),d0
+	lsr.w #8,d0
+	bsr phex8
+	move.l (sp)+,d0
+	bra phex8
+
+; copy the file f_arg to f_arg2 (which mustn't be there): D0.B = the ProDOS error, Z set if
+; none. A directory can't be copied ($4B). If anything goes wrong once the copy exists, it's
+; closed and deleted again
+copyfile:
+	movem.l d1-d7/a0-a6,-(sp)
+	clr.b f_kref1
+	clr.b f_kref2
+	lea f_info,a6			; GET_FILE_INFO the source
+	move.b #$0a,(a6)
+	move.l #f_arg,d0
+	WR24 1,a6,d0
+	move.b #$c4,d6
+	bsr mli
+	bne .x
+	moveq #E_BADSTYPE,d0
+	cmp.b #ST_DIR,8(a6)
+	bcc .x				; a directory or a volume
+	lea f_parm,a6			; CREATE the copy: unlocked, dated as the source
+	move.b #7,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b #$c3,4(a6)
+	move.b f_info+5,5(a6)		; file type
+	move.b f_info+6,6(a6)		; aux type
+	move.b f_info+7,7(a6)
+	move.b #ST_SEED,8(a6)
+	move.b f_info+15,9(a6)		; creation date and time
+	move.b f_info+16,10(a6)
+	move.b f_info+17,11(a6)
+	move.b f_info+18,12(a6)
+	move.b #$c0,d6
+	bsr mli
+	bne .x				; (nothing made yet: there's nothing to undo)
+	lea f_arg,a0			; OPEN both
+	move.l #f_iobuf,d1
+	bsr kopen
+	bne .undo
+	move.b d1,f_kref1
+	lea f_arg2,a0
+	move.l #f_iobuf2,d1
+	bsr kopen
+	bne .undo
+	move.b d1,f_kref2
+.rd:
+	lea f_parm,a6			; READ a piece of the source
+	move.b #4,(a6)
+	move.b f_kref1,1(a6)
+	move.l #f_kbuf,d0
+	bsr putptr2
+	move.w #KBUFSZ,d0
+	WR16 5,a6,d0
+	move.b #$ca,d6
+	bsr mli
+	beq .wr
+	cmp.b #E_EOF,d0
+	beq .done
+	bra .undo
+.wr:
+	RD16 7,a6,d1			; and WRITE what came
+	move.b #4,(a6)
+	move.b f_kref2,1(a6)
+	WR16 5,a6,d1
+	move.b #$cb,d6
+	bsr mli
+	bne .undo
+	bra .rd
+.done:
+	bsr kclose
+	bne .undo
+	lea f_parm,a6			; the source's access, types and modification date
+	move.b #7,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b f_info+4,4(a6)
+	move.b f_info+5,5(a6)
+	move.b f_info+6,6(a6)
+	move.b f_info+7,7(a6)
+	clr.b 8(a6)
+	clr.b 9(a6)
+	clr.b 10(a6)
+	move.b f_info+11,11(a6)
+	move.b f_info+12,12(a6)
+	move.b f_info+13,13(a6)
+	move.b f_info+14,14(a6)
+	move.b #$c3,d6
+	bsr mli
+	beq .x
+.undo:
+	move.b d0,d7			; close what's open, delete the copy, return the error
+	bsr kclose
+	lea f_parm,a6
+	move.b #1,(a6)
+	move.l #f_arg2,d0
+	bsr putptr1
+	move.b #$c1,d6
+	bsr mli
+	move.b d7,d0
+.x:
+	movem.l (sp)+,d1-d7/a0-a6
+	and.l #$ff,d0
+	rts
+
+; OPEN the counted path at A0 with the I/O buffer D1 -> D1.B = the ref_num; D0.B = the
+; error, Z set if none
+kopen:
+	movem.l d6/a6,-(sp)
+	lea f_parm,a6
+	move.b #3,(a6)
+	move.l a0,d0
+	bsr putptr1
+	move.l d1,d0
+	WR24 4,a6,d0
+	move.b #$c8,d6
+	bsr mli
+	move.b 7(a6),d1
+	movem.l (sp)+,d6/a6
+	tst.b d0
+	rts
+
+; CLOSE COPY's two files (if they're open) -> D0.B = the first error, Z set if none
+kclose:
+	movem.l d1/d6/a6,-(sp)
+	moveq #0,d1
+	lea f_parm,a6
+	move.b #1,(a6)
+	move.b f_kref2,1(a6)
+	beq .s
+	clr.b f_kref2
+	move.b #$cc,d6
+	bsr mli
+	move.b d0,d1
+.s:
+	move.b f_kref1,1(a6)
+	beq .r
+	clr.b f_kref1
+	move.b #$cc,d6
+	bsr mli
+	tst.b d1
+	bne .r
+	move.b d0,d1
+.r:
+	move.b d1,d0
+	movem.l (sp)+,d1/d6/a6
+	tst.b d0
 	rts
 
 ; print "Error $xx: message" for the error in D0.B
@@ -388,6 +1110,8 @@ errtab:
 	dc.b E_OPEN,"file is open",0
 	dc.b E_NOTPRODOS,"not a ProDOS volume",0
 	dc.b E_BADBLK,"damaged volume",0
+	dc.b $4a,"file type mismatch",0
+	dc.b $56,"bad buffer address",0
 	dc.b 0,"error",0
 	even
 

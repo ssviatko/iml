@@ -614,7 +614,9 @@ NAME old$ AS new$       rename (in the same directory)
 MKDIR path$, RMDIR path$    make / delete an (empty) directory
 PREFIX [path$]          set the prefix (alone: print it)
 CATALOG [path$]         list a directory, as the filer does
-FILER                   the ROM filer (O volumes, P prefix, C catalog, Q quit)
+FILER                   the ROM filer: O volumes, P prefix, C catalog, D
+                        delete, R rename, CO copy, S save memory, L load into
+                        memory, T set a file's type, Q quit (? lists them)
 SAVE path$              the program to disk: a BAS file ($FC) holding it as
                         PACK packs it. A file with that name is replaced
                         safely: the program is written to SAVETEMP in the
@@ -626,6 +628,15 @@ LOAD path$              replace the program with one SAVE made (as UNPACK: the
                         variables are cleared, files closed, a running program
                         stops). A file that isn't BAS: Bad file mode. Programs
                         SAVEd on either machine LOAD on both
+SAVETEXT path$          the program as a text file (TXT): the listing, as LIST
+                        shows it, each line ending with a return (saved as SAVE
+                        does). Readable by any editor: filer vol0 -x -s NAME
+                        -d name.bas --text
+LOADTEXT path$          replace the program with a text file (TXT), taken in
+                        a line at a time as INGEST does: numbered lines, blank
+                        lines skipped, lines ending with returns or line feeds
+                        (up to 2047 characters). A line without a number stops
+                        it with a Syntax error; not TXT: Bad file mode
 
   10 OPEN "SCORES" FOR OUTPUT AS #1
   20 FOR I = 1 TO 3: READ N$, S: WRITE #1, N$, S: NEXT: CLOSE #1

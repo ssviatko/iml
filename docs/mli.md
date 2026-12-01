@@ -52,7 +52,9 @@ Memory (both CPUs)
     $001C00-$001FFF  ROM filer buffers
     $178000-$179FFF  BASIC: the I/O buffers of files #1-#8 (1024 bytes each)
     $17A000-$17A3FF  the ROM filer's / CATALOG's I/O buffer
-    $17A400-$17A7FF  BASIC: the I/O buffer of SAVE and LOAD
+    $17A400-$17A7FF  BASIC: the I/O buffer of SAVE, LOAD, SAVETEXT and LOADTEXT; the
+                     ROM filer's second I/O buffer (COPY)
+    $17A800-$17B7FF  the ROM filer's COPY buffer; BASIC LOADTEXT's line (2048 bytes)
 
 Each monitor fills in the three vectors at power on and reset, and again whenever control
 comes back to it (from BASIC, or a program's return to the monitor). It finds the MLI ROM by
@@ -67,11 +69,11 @@ Where the code is
 Makefile works it out; m68k.c loads it there). The filer first, then the MLI.
 
 65816: two parts.
-  mli816.a   bank $1C at the next $100 boundary above b816data.bin: the header, the
-             ROM filer and the CATALOG routine (and anything else that fits).
-  mli816c.a  bank $1D at the next $100 boundary above b816code.bin: the MLI itself
-             (its jump table at +0: +0 the MLI entry, +4 CATALOG helper entries, as the
-             author lays out; mli816.a reaches it with JML/JSL). Assembled first; its
+  mli816.a   bank $1C at the next $100 boundary above b816data.bin: just the header
+             (26 bytes), whose JMLs lead into bank $1D. Bank $1C is nearly full of
+             BASIC's help text and manual, so nothing else goes there.
+  mli816c.a  bank $1D at the next $100 boundary above b816code.bin: the MLI (its entry
+             at +0), then the ROM filer and the CATALOG routine. Assembled first; its
              labels go to mli816c.sym for mli816.a, like BASIC's b816data.sym.
 65816.c loads both.
 
@@ -228,12 +230,29 @@ The ROM filer
 Called from the monitor (P on both) or BASIC (FILER) through the FILER vector (65816: JSL
 in native mode; 68000: JSR), it returns when the user quits. A command line like the
 monitor's: the prompt is "FILER>", the first letter of the command decides (so whole
-words work too), anything after the first space is the argument:
+words work too; CO... is COPY, C or CA... the catalog), anything after the first space
+is the argument. Numbers are hex: 1234, $1234 or 1234h; a file type is 00-FF.
 
     O            the volumes online:  "N  /NAME" per device (N its hex number), or
                  "N  (error $xx)"
     P [path]     set the prefix (P alone shows it)
     C [path]     catalog (the prefix if no path)
+    D path       delete a file or an empty directory, after "Delete path (Y/N)?"
+    R old new    rename (in the same directory)
+    CO from to   copy a file (not a directory): the copy gets the source's type, aux
+                 type, access and dates; it mustn't exist ($47). If anything goes wrong
+                 the copy is deleted again. Uses the I/O buffers $17A000 and $17A400 and
+                 4096 bytes at $17A800
+    S path addr len [TYPE=xx]
+                 save memory as a file: type xx (BIN, $06, if not given), aux type the
+                 address' low 16 bits. A file of that name and type is replaced; a
+                 directory or another type: $4A (file type mismatch). Past $1FFFFF: $56
+    L path addr  load a file (all of it) into memory at addr: "Loaded $nnnnnn bytes at
+                 $aaaaaa". Not over $1000-$1FFF (the vectors and the MLI's and filer's
+                 memory), the filer's I/O buffer or past $1FFFFF: $56 (bad buffer
+                 address)
+    T path type  change a file's type (also T path TYPE=xx), keeping its access, aux
+                 type and modification date; a directory: $4B
     Q            back to where it was called from
     ?            these commands
 
@@ -265,6 +284,13 @@ also takes a line feed as a line end (and a return followed by a line feed as on
     PREFIX [path$]                 set the prefix (alone: print it)
     CATALOG [path$]                as the filer's C command
     FILER                          the ROM filer; Ready when it quits
+    SAVETEXT path$                 the program as a TXT file: the listing (as MLIST
+                                   makes it), lines ending in returns; saved like SAVE
+                                   (through SAVETEMP)
+    LOADTEXT path$                 replace the program with a TXT file, taken in a line
+                                   at a time as INGEST does (lines up to 2047
+                                   characters, ending with CR, LF or both); not TXT:
+                                   Bad file mode
     SAVE path$                     the program as a BAS file ($FC): the PACK format.
                                    An old file of that name is replaced safely:
                                    the program goes to SAVETEMP in the same

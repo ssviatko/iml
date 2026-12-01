@@ -1339,6 +1339,14 @@ st_save:
 	jsr lsroom
 	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
 	jsr packto
+	+LDI32 $fc,d7			; BAS
+	; fall into savecommon
+
+; (SAVE, SAVETEXT, in their 132 byte frame: SAVETEMP's path, then the path) write the D4
+; bytes at D_STRTOP as the file, type D7: through SAVETEMP in the same directory, which
+; is then renamed to the name (a file there before is replaced; a directory: File
+; already exists)
+savecommon:
 	lda #$0a			; GET_FILE_INFO: not a directory
 	sta+3 FT
 	jsr fi_sa1
@@ -1432,7 +1440,9 @@ st_save:
 	beq +
 	jmp ferr
 +	jsr fi_sa1
-	+LDI32 $fc,d1			; BAS
+	lda d7				; the file type
+	sta d1
+	stz d1+2
 	+LDI32 1,d2
 	jsr create
 	beq +
@@ -1493,6 +1503,209 @@ sv_a1p:
 	rts
 savetemp:
 	!tx "SAVETEMP"
+
+; SAVETEXT path$: the program as a text file (TXT): as LIST shows it, each line ending
+; with a return. Saved as SAVE does (through SAVETEMP)
+st_savetext:
+	tsc				; (the same frame as SAVE's)
+	sec
+	sbc #132
+	tcs
+	jsr fi_sa1
+	jsr sv_a1p
+	jsr getpath
+	jsr fi_sa1			; a final / is allowed
+	jsr sv_a1p
+	lda [a1]
+	and #$00ff
+	cmp #2
+	bcc +
+	tay
+	lda [a1],y
+	and #$00ff
+	cmp #'/'
+	bne +
+	+A8
+	lda [a1]
+	dec
+	sta [a1]
+	+A16
++	jsr mltlen			; D4 = the listing's length, with its zero
+	jsr lsroom
+	+LDD32 D_STRTOP,a1		; the listing goes in the free memory
+	jsr mlistto
+	+DEC32 d4			; (not the zero)
+	+LDD32 D_STRTOP,a0		; line feeds become returns
+	+MOV32 d4,t0
+-	+TST32 t0
+	beq +
+	lda [a0]
+	and #$00ff
+	cmp #10
+	bne ++
+	+A8
+	lda #13
+	sta [a0]
+	+A16
+++	+INC32 a0
+	+DEC32 t0
+	bra -
++	+LDI32 $04,d7			; TXT
+	jmp savecommon
+
+; LOADTEXT path$: replace the program with a text file (TXT; SAVETEXT's, or any): it's
+; taken in a line at a time as INGEST does (numbered lines go in, blank lines are skipped;
+; lines end with a return, a line feed or both). The variables are cleared and the files
+; closed; a running program stops. Lines can be up to LTMAX characters (else Line too
+; long). A file that isn't TXT: Bad file mode
+st_loadtext:
+	tsc				; 68 bytes: the path, then (67,s) the last line ended
+	sec				; with a return
+	sbc #68
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	lda #$0a			; GET_FILE_INFO: is it a text file?
+	sta+3 FT
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+5
+	and #$00ff
+	cmp #$04
+	bne @bm
+	lda+3 FT+8
+	and #$00ff
+	cmp #$0d
+	bcc +
+@bm:
+	+ERROR E_BM
++	jsr fi_sa1
+	jsr lsopen
+	beq +
+	jmp ferr
++	lda d5
+	+STDB D_LSREF			; (an error now closes it: lsabort)
+	lda #3				; NEWLINE: a READ stops at $08-$0F (CR, LF ... tab)
+	sta+3 FT
+	+A8
+	lda d5
+	sta+3 FT+1
+	lda #$f8
+	sta+3 FT+2
+	lda #$08
+	sta+3 FT+3
+	+A16
+	lda #$c9
+	jsr mli
+	beq +
+	jmp ferr
++	jsr do_new			; the old program goes
+	+CLRD32 D_INGN
+	+CLRD32 D_INGL
+	lda #0
+	sta 67,s
+@line:
+	stz d3				; a line into MLI_LTBUF: its length
+@rd:
+	lda #LTMAX
+	sec
+	sbc d3
+	bne +
+	+ERROR E_LL			; full, and no end yet
++	sta d2
+	lda #4				; READ (ingline changes D5: the ref is in D_LSREF)
+	sta+3 FT
+	+LDDB D_LSREF
+	+A8
+	sta+3 FT+1
+	lda #MLI_LTBUF >> 16
+	sta+3 FT+4
+	+A16
+	lda #MLI_LTBUF & $ffff
+	clc
+	adc d3
+	sta+3 FT+2
+	lda d2
+	sta+3 FT+5
+	lda #$ca
+	jsr mli
+	beq @got
+	cmp #$4c
+	beq +
+	jmp ferr
++	lda d3
+	beq @eof			; the end, after a whole line
+	bra @end			; the last line, without an end
+@got:
+	lda+3 FT+7
+	clc
+	adc d3
+	sta d3
+	tax
+	dex
+	lda+3 MLI_LTBUF,x		; what it stopped at
+	and #$00ff
+	cmp #13
+	beq @cr
+	cmp #10
+	bne @rd				; a tab or the like (or the end of the file): read on
+	dec d3				; a line feed: right after a return it ends nothing
+	lda 67,s
+	beq @end
+	lda #0
+	sta 67,s
+	lda d3
+	beq @line
+	bra @end
+@cr:
+	dec d3
+	lda #1
+	sta 67,s
+	bra @end1
+@end:
+	lda #0
+	sta 67,s
+@end1:
+	ldx d3
+	+A8
+	lda #0
+	sta+3 MLI_LTBUF,x
+	+A16
+	ldy #D_INGL
+	jsr pk_incd
+	+LDI32 MLI_LTBUF,a2
+	jsr ingline
+	brl @line
+@eof:
+	+LDDB D_LSREF
+	sta d5
+	stz d5+2
+	lda #0
+	+STDB D_LSREF
+	jsr lsclose
+	beq +
+	jmp ferr
++	jsr pk_clr
+	tsc
+	clc
+	adc #68
+	tcs
+	jmp ready
+
+; an error stopped LOADTEXT while it had its file open: close it
+lsabort:
+	+LDDB D_LSREF
+	beq +
+	sta d5
+	stz d5+2
+	lda #0
+	+STDB D_LSREF
+	jsr lsclose
++	rts
 
 ; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
 ; cleared and the files closed; a running program stops). A file of another type is a Bad

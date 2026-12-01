@@ -398,7 +398,7 @@ kwtab:
 	!tx "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	!tx "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	!tx "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0
+	!tx "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0
 	!byte 0
 
 ; ---------------------------------------------------------------- LIST, DELETE
@@ -759,8 +759,9 @@ newstmt:
 	sta [a6],y
 	lda d0
 	cmp #$80
-	bcc ns_let
-	cmp #TK_MID
+	bcs +
+	jmp ns_let
++	cmp #TK_MID
 	bne @nm
 	jsr st_midset
 	bra after_stmt
@@ -771,8 +772,18 @@ newstmt:
 	brl after_stmt
 @nl:
 	cmp #TK_LOAD
-	bne @nk
+	bne @nt
 	jsr st_load
+	brl after_stmt
+@nt:
+	cmp #TK_SAVETEXT
+	bne @nu
+	jsr st_savetext
+	brl after_stmt
+@nu:
+	cmp #TK_LOADTEXT
+	bne @nk
+	jsr st_loadtext
 	brl after_stmt
 @nk:
 	cmp #TK_EXT
@@ -913,6 +924,9 @@ goline:
 error:
 	ldx #STACKTOP
 	txs
+	pha
+	jsr lsabort			; (LOADTEXT's file, if it was reading one)
+	pla
 	pha				; the error
 	+TSTD32 D_CALLFR		; inside an FN/PROC body: not trapped
 	pha

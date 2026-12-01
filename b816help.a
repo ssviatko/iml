@@ -459,12 +459,15 @@ helptab
 	!tx "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,0
 	!tx "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
 	!tx "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
-	!tx "FILER           the ROM filer (O volumes, P prefix, C catalog, Q quits)",10
+	!tx "FILER           the ROM filer (O volumes, P prefix, C catalog, D delete,",10
+	!tx "                R rename, CO copy, S/L save/load memory, T type, Q quits)",10
 	!tx "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
 	!tx 0
-	!tx "SAVE",0,"LOAD",0,0
+	!tx "SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,0
 	!tx "SAVE path$    the program to disk: a BAS file, as PACK packs it",10
 	!tx "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
+	!tx "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
+	!tx "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	!tx 0
 	!tx "HELP",0,0
 	!tx "HELP            the whole manual (space for more, any other key stops)",10

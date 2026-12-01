@@ -57,6 +57,8 @@ MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
 MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
 MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
 MLI_LSBUF	equ	$17a400		; the I/O buffer of LOAD and SAVE
+MLI_LTBUF	equ	$17a800		; LOADTEXT: a line of the file (2048 bytes)
+LTMAX		equ	2047		; (the longest line LOADTEXT takes)
 BASTOP		equ	MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
 					; file, filer and LOAD/SAVE buffers are above it
 
@@ -202,7 +204,8 @@ D_FMODE		equ	2024		; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPU
 					; the last line ended with a CR (a LF next is skipped)
 D_FCOL		equ	2032		; 8 bytes: the column PRINT # is at in each file (stops at 255)
 D_FOUT		equ	2040		; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
-					; (2041-2047 free)
+D_LSREF		equ	2041		; .b LOADTEXT's file (its ref_num) while it reads it, else 0
+					; (2042-2047 free)
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
 D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
@@ -460,6 +463,8 @@ TK_EOF		equ	$f7
 TK_LOF		equ	$f8
 TK_SAVE		equ	$f9		; statements after the functions (newstmt checks for them)
 TK_LOAD		equ	$fa
+TK_SAVETEXT	equ	$fb
+TK_LOADTEXT	equ	$fc
 TK_LASTFN	equ	$f8
 
 ; ---------------------------------------------------------------- macros
@@ -1831,7 +1836,7 @@ kwtab:
 	dc.b "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	dc.b "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	dc.b "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0
+	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0
 	dc.b 0
 	even
 
@@ -2085,8 +2090,18 @@ newstmt:
 	bra after_stmt
 .nl:
 	cmp.b #TK_LOAD,d0
-	bne .nk
+	bne .nt
 	bsr st_load
+	bra after_stmt
+.nt:
+	cmp.b #TK_SAVETEXT,d0
+	bne .nu
+	bsr st_savetext
+	bra after_stmt
+.nu:
+	cmp.b #TK_LOADTEXT,d0
+	bne .nk
+	bsr st_loadtext
 	bra after_stmt
 .nk:
 	cmp.b #TK_EXT,d0
@@ -2249,6 +2264,7 @@ goline:
 
 error:
 	lea STACKTOP,sp
+	bsr lsabort			; (LOADTEXT's file, if it was reading one)
 	move.l D_CALLFR(a6),d2		; inside an FN/PROC body: not trapped
 	move.l d2,-(sp)
 	bsr toplevel
@@ -6987,19 +7003,42 @@ memrange:
 st_mlist:
 	bsr evaladdr
 	move.l d1,a1
-	moveq #1,d4			; the length: the zero, and every line with its line feed
+	bsr mltlen
+	bsr memrange
+	move.l a1,-(sp)
+	bsr mlistto
+	PRINTS "Listed "
+	move.l d4,d1
+	bsr pdechex
+	PRINTS " bytes at $"
+	move.l (sp)+,d1
+	moveq #0,d0
+	moveq #6,d2
+	bsr hextext
+	bsr puts
+	bra crlf
+
+; the length of the program's listing as MLIST makes it (every line with its line feed,
+; then a zero) -> D4. Keeps the rest but D0
+mltlen:
+	move.l a0,-(sp)
+	moveq #1,d4
 	lea D_SIZE(a6),a0
 .n:
 	tst.w (a0)
-	beq .ne
+	beq .e
 	bsr linelen
 	add.l d0,d4
 	addq.l #1,d4
 	adda.w (a0),a0
 	bra .n
-.ne:
-	bsr memrange
-	move.l a1,-(sp)
+.e:
+	move.l (sp)+,a0
+	rts
+
+; list the program at A1, as LIST shows it, each line ending with a line feed, then a
+; zero (the room was checked: mltlen)
+mlistto:
 	move.l a1,D_OUTPTR(a6)		; putc writes there now
 	lea D_SIZE(a6),a0
 .l:
@@ -7012,16 +7051,7 @@ st_mlist:
 	move.l D_OUTPTR(a6),a0
 	clr.b (a0)
 	clr.l D_OUTPTR(a6)		; back on the screen
-	PRINTS "Listed "
-	move.l d4,d1
-	bsr pdechex
-	PRINTS " bytes at $"
-	move.l (sp)+,d1
-	moveq #0,d0
-	moveq #6,d2
-	bsr hextext
-	bsr puts
-	bra crlf
+	rts
 
 ; INGEST address: the text at address, up to a zero byte, is merged into the program a
 ; line at a time, as if it had been typed: a numbered line goes in (replacing one with
@@ -7056,6 +7086,38 @@ st_ingest:
 .line:
 	addq.l #1,D_INGL(a6)
 	move.l D_INGP(a6),a2
+	bsr ingline			; -> A2 at the line's end
+.eol:
+	move.b (a2),d0			; past the line end: CR, LF or CR LF
+	beq .done
+	addq.l #1,a2
+	cmp.b #13,d0
+	bne .nx
+	cmp.b #10,(a2)
+	bne .nx
+	addq.l #1,a2
+.nx:
+	move.l a2,D_INGP(a6)
+	bra .line
+.done:
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	PRINTS "Ingested "
+	moveq #0,d0
+	move.l D_INGN(a6),d1
+	bsr pint
+	PRINTS <" lines",13>
+	jmp ready			; (the program has changed: anything running stops)
+.fc:
+	ERROR E_FC
+
+; one line of text at A2 (ending with a zero, a CR or a LF) into the program, as if it
+; had been typed: a numbered line goes in (replacing one with that number), a number on
+; its own deletes that line, a blank line is skipped (INGEST, LOADTEXT). -> A2 at the
+; line's end. The variables are cleared (clear_all). A line without a number: a message
+; ("Line D_INGL of the text ...") and Syntax error; one too long: Line too long. Changes
+; A5 and every register but A6
+ingline:
 .sp:
 	move.b (a2),d0			; leading spaces and tabs
 	cmp.b #' ',d0
@@ -7067,11 +7129,11 @@ st_ingest:
 	bra .sp
 .se:
 	tst.b d0
-	beq .done
+	beq .r
 	cmp.b #13,d0
-	beq .eol			; a blank line
+	beq .r				; a blank line
 	cmp.b #10,d0
-	beq .eol
+	beq .r
 	; the line, up to its end, into a temporary copy (tabs made spaces)
 	move.l a2,a0
 	moveq #0,d0
@@ -7125,27 +7187,8 @@ st_ingest:
 	bsr clear_all
 	addq.l #1,D_INGN(a6)
 	move.l D_INGP(a6),a2
-.eol:
-	move.b (a2),d0			; past the line end: CR, LF or CR LF
-	beq .done
-	addq.l #1,a2
-	cmp.b #13,d0
-	bne .nx
-	cmp.b #10,(a2)
-	bne .nx
-	addq.l #1,a2
-.nx:
-	move.l a2,D_INGP(a6)
-	bra .line
-.done:
-	bsr clear_all
-	clr.l D_CONTPTR(a6)
-	PRINTS "Ingested "
-	moveq #0,d0
-	move.l D_INGN(a6),d1
-	bsr pint
-	PRINTS <" lines",13>
-	jmp ready			; (the program has changed: anything running stops)
+.r:
+	rts
 .nonum:
 	bsr clear_all
 	clr.l D_CONTPTR(a6)
@@ -7158,8 +7201,6 @@ st_ingest:
 	bsr puts
 	bsr crlf
 	ERROR E_SN
-.fc:
-	ERROR E_FC
 .ls:
 	ERROR E_LL
 
@@ -11057,6 +11098,13 @@ st_save:
 	bsr lsroom
 	move.l D_STRTOP(a6),a1		; the pack goes in the free memory
 	bsr packto
+	move.l #$fc,d6			; BAS
+	; fall into savecommon
+
+; (SAVE, SAVETEXT, in their 160 byte frame, the path at 92) write the D4 bytes at
+; D_STRTOP as the file, type D6: through SAVETEMP in the same directory, which is then
+; renamed to the name (a file there before is replaced; a directory: File already exists)
+savecommon:
 	move.b #$0a,(sp)		; GET_FILE_INFO: not a directory
 	lea 92(sp),a1
 	move.l a1,d0
@@ -11118,7 +11166,7 @@ st_save:
 	bne ferr
 .cr:
 	lea 24(sp),a1
-	move.l #$fc,d1			; BAS
+	move.l d6,d1			; the file type
 	moveq #1,d2
 	move.l sp,a0
 	bsr create
@@ -11171,6 +11219,154 @@ st_save:
 savetemp:
 	dc.b 8,"SAVETEMP"
 	even
+
+; SAVETEXT path$: the program as a text file (TXT): as LIST shows it, each line ending
+; with a return. Saved as SAVE does (through SAVETEMP)
+st_savetext:
+	lea -160(sp),sp			; (the same frame as SAVE's)
+	lea 92(sp),a1
+	bsr getpath
+	moveq #0,d0
+	move.b 92(sp),d0
+	cmp.b #1,d0
+	bls .ns
+	cmp.b #'/',92(sp,d0.w)
+	bne .ns
+	subq.b #1,92(sp)		; (a final / is allowed)
+.ns:
+	bsr mltlen			; D4 = the listing's length, with its zero
+	bsr lsroom
+	move.l D_STRTOP(a6),a1		; the listing goes in the free memory
+	bsr mlistto
+	subq.l #1,d4			; (not the zero)
+	move.l D_STRTOP(a6),a0		; line feeds become returns
+	move.l d4,d0
+	bra .ce
+.cl:
+	cmp.b #10,(a0)+
+	bne .ce
+	move.b #13,-1(a0)
+.ce:
+	subq.l #1,d0
+	bpl .cl
+	moveq #$04,d6			; TXT
+	bra savecommon
+
+; LOADTEXT path$: replace the program with a text file (TXT; SAVETEXT's, or any): it's
+; taken in a line at a time as INGEST does (numbered lines go in, blank lines are skipped;
+; lines end with a return, a line feed or both). The variables are cleared and the files
+; closed; a running program stops. Lines can be up to LTMAX characters (else Line too
+; long). A file that isn't TXT: Bad file mode
+st_loadtext:
+	lea -92(sp),sp			; 0: the parameter tables, 20: the last line ended with a
+	lea 24(sp),a1			; return, 24: the path
+	bsr getpath
+	move.b #$0a,(sp)		; GET_FILE_INFO: is it a text file?
+	bsr lspath
+	move.l sp,a0
+	move.b #$c4,d0
+	bsr mli
+	bne ferr
+	cmp.b #$04,5(sp)
+	bne .bm
+	cmp.b #$0d,8(sp)
+	bcc .bm
+	bsr lsopen
+	move.b d5,D_LSREF(a6)		; (an error now closes it: lsabort)
+	move.b #3,(sp)			; NEWLINE: a READ stops at $08-$0F (CR, LF ... tab)
+	move.b d5,1(sp)
+	move.b #$f8,2(sp)
+	move.b #$08,3(sp)
+	move.l sp,a0
+	move.b #$c9,d0
+	bsr mli
+	bne ferr
+	bsr do_new			; the old program goes
+	clr.l D_INGN(a6)
+	clr.l D_INGL(a6)
+	clr.b 20(sp)
+.line:
+	moveq #0,d3			; a line into MLI_LTBUF: its length
+.rd:
+	move.l #LTMAX,d2
+	sub.l d3,d2
+	beq .ll				; full, and no end yet
+	move.b #4,(sp)			; READ (ingline changes D5: the ref is in D_LSREF)
+	move.b D_LSREF(a6),1(sp)
+	move.l #MLI_LTBUF,d0
+	add.l d3,d0
+	lea 2(sp),a1
+	bsr put24
+	move.b d2,5(sp)
+	lsr.w #8,d2
+	move.b d2,6(sp)
+	move.l sp,a0
+	move.b #$ca,d0
+	bsr mli
+	beq .got
+	cmp.b #$4c,d0
+	bne ferr
+	tst.l d3
+	beq .eof			; the end, after a whole line
+	bra .end			; the last line, without an end
+.got:
+	moveq #0,d0
+	move.b 8(sp),d0
+	lsl.w #8,d0
+	move.b 7(sp),d0
+	add.l d0,d3
+	lea MLI_LTBUF,a0
+	move.b -1(a0,d3.l),d0		; what it stopped at
+	cmp.b #13,d0
+	beq .cr
+	cmp.b #10,d0
+	bne .rd				; a tab or the like (or the end of the file): read on
+	subq.l #1,d3			; a line feed: right after a return it ends nothing
+	tst.b 20(sp)
+	beq .end
+	clr.b 20(sp)
+	tst.l d3
+	beq .line
+	bra .end
+.cr:
+	subq.l #1,d3
+	st 20(sp)
+	bra .end1
+.end:
+	clr.b 20(sp)
+.end1:
+	lea MLI_LTBUF,a2
+	clr.b (a2,d3.l)
+	addq.l #1,D_INGL(a6)
+	bsr ingline
+	bra .line
+.eof:
+	moveq #0,d5
+	move.b D_LSREF(a6),d5
+	clr.b D_LSREF(a6)
+	bsr lsclose
+	bne ferr
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	lea 92(sp),sp
+	jmp ready
+.bm:
+	ERROR E_BM
+.ll:
+	ERROR E_LL
+
+; an error stopped LOADTEXT while it had its file open: close it. Keeps every register
+lsabort:
+	tst.b D_LSREF(a6)
+	beq .r
+	movem.l d0/d5,-(sp)
+	moveq #0,d5
+	move.b D_LSREF(a6),d5
+	clr.b D_LSREF(a6)
+	bsr lsclose
+	movem.l (sp)+,d0/d5
+.r:
+	rts
 
 ; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
 ; cleared and the files closed; a running program stops). A file of another type is a Bad
@@ -12141,12 +12337,15 @@ helptab:
 	dc.b "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,0
 	dc.b "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
 	dc.b "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
-	dc.b "FILER           the ROM filer (O volumes, P prefix, C catalog, Q quits)",10
+	dc.b "FILER           the ROM filer (O volumes, P prefix, C catalog, D delete,",10
+	dc.b "                R rename, CO copy, S/L save/load memory, T type, Q quits)",10
 	dc.b "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
 	dc.b 0
-	dc.b "SAVE",0,"LOAD",0,0
+	dc.b "SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,0
 	dc.b "SAVE path$    the program to disk: a BAS file, as PACK packs it",10
 	dc.b "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
+	dc.b "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
+	dc.b "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10

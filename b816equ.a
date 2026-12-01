@@ -38,6 +38,8 @@ MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
 MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
 MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
 MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
+MLI_LTBUF = $17a800	; LOADTEXT: a line of the file (2048 bytes)
+LTMAX = 2047	; (the longest line LOADTEXT takes)
 BASTOP = MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
 					; file, filer and LOAD/SAVE buffers are above it
 
@@ -179,7 +181,8 @@ D_FMODE = 2024	; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPUT):
 					; the last line ended with a CR (a LF next is skipped)
 D_FCOL = 2032	; 8 bytes: the column PRINT # is at in each file (stops at 255)
 D_FOUT = 2040	; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
-					; (2041-2047 free)
+D_LSREF = 2041	; .b LOADTEXT's file (its ref_num) while it reads it, else 0
+					; (2042-2047 free)
 D_GSHIFT = 1908	; .w shift that brings the range under 65536
 D_GRNG16 = 1910	; .w the range shifted
 D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
@@ -437,5 +440,7 @@ TK_EOF = $f7
 TK_LOF = $f8
 TK_SAVE = $f9	; statements after the functions (newstmt checks for them)
 TK_LOAD = $fa
+TK_SAVETEXT = $fb
+TK_LOADTEXT = $fc
 TK_LASTFN = $f8
 
