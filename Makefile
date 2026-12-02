@@ -21,8 +21,8 @@ NC_OBJS = nearcolor.o memio_driver.o
 NC_TARGET = nearcolor
 KE_OBJS = kbdecho.o memio_driver.o
 KE_TARGET = kbdecho
-CONS_OBJS = console.o memio_driver.o
-CONS_TARGET = console
+#CONS_OBJS = console.o memio_driver.o
+#CONS_TARGET = console
 FASTCONS_OBJS = fastconsole.o memio_driver.o
 FASTCONS_TARGET = fconsole
 TCONS_OBJS = tconsole.o memio_driver.o
@@ -38,7 +38,7 @@ GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(CONS_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET)
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET)
 
 $(GCONV_TARGET): $(GCONV_OBJS)
 
@@ -103,10 +103,10 @@ $(KE_TARGET): $(KE_OBJS)
 
 	$(LD) $(KE_OBJS) -o $(KE_TARGET) $(LDFLAGS)
 
-$(CONS_TARGET): $(CONS_OBJS)
-
-	$(LD) $(CONS_OBJS) -o $(CONS_TARGET) $(CONS_LDFLAGS)
-
+#$(CONS_TARGET): $(CONS_OBJS)
+#
+#	$(LD) $(CONS_OBJS) -o $(CONS_TARGET) $(CONS_LDFLAGS)
+#
 $(MMGC_TARGET): $(MMGC_OBJS)
 
 	$(LD) $(MMGC_OBJS) -o $(MMGC_TARGET) $(CONS_LDFLAGS)
@@ -124,7 +124,7 @@ clean:
 	rm -f $(KE_TARGET)
 	rm -f $(Z80_TARGET)
 	rm -f $(M68K_TARGET)
-	rm -f $(CONS_TARGET)
+#	rm -f $(CONS_TARGET)
 	rm -f $(65816_TARGET)
 	rm -f $(MMGC_TARGET)
 	rm -f $(FASTCONS_TARGET)
