@@ -50,8 +50,8 @@ file commands that WordStar puts on ^K are on ^O here.
 | ^D or Right arrow    | right a character                                           |
 | ^A                   | left a word (to the start of this word or the one before)   |
 | ^F                   | right a word (to the start of the next word)                |
-| ^R                   | up a screen (32 lines)                                      |
-| ^C                   | down a screen                                               |
+| ^R                   | up a screen (32 lines) - Also can use PgUp                  |
+| ^C                   | down a screen - Also can use PgDn                           |
 | ^W                   | scroll: the text moves down a line, the cursor stays put    |
 | ^Z                   | scroll: the text moves up a line                            |
 | ^Q S                 | the start of the line                                       |
@@ -73,7 +73,7 @@ Words end at spaces and returns.
 | ^T                   | deletes the word at the cursor and the spaces after it (at the end of a line: the return) |
 | ^Y                   | deletes the whole line, with its return                      |
 | ^Q Y                 | deletes from the cursor to the end of the line               |
-| ^V                   | switches between insert and overwrite (Ins/Ovr in the status bar) |
+| ^V                   | switches between insert and overwrite - Also can use Ins key |
 
 The Delete key sends $7F, in both fconsole and tconsole. Backspace sends $08, which is
 the left arrow, so in the editor Backspace moves left without deleting (as ^H does in
