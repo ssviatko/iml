@@ -356,6 +356,12 @@ int main(int argc, char **argv)
                             xlat[0] = 0xb;
                         if (key_symbol == 0xff54)
                             xlat[0] = 0xa;
+                        if (key_symbol == 0xff55)
+                            xlat[0] = 0x12;
+                        if (key_symbol == 0xff56)
+                            xlat[0] = 0x3;
+                        if (key_symbol == 0xff63)
+                            xlat[0] = 0x16;
                         io_driver_post_backchannel(IO_CMD_KEYPRESS, xlat[0]);
                         break;
                 }
