@@ -3,17 +3,22 @@
 //
 // Where tconsole prints the characters the server writes to the console as a stream,
 // nconsole shows the text screen itself: 60 times a second it looks at the video memory
-// (and the video mode and the cursor) and redraws whatever changed, in an 80 x 34 area of
-// the terminal (centered in it). So everything shows, however it got there: CLS, the
-// cursor position, colors, and programs that write to the video memory directly, such as
-// the screen editor. Mode 8 (40 x 17) uses the top left of the area; the graphics modes
-// aren't shown.
+// (and the video mode and the cursor) and redraws whatever changed, in an area centered on
+// the terminal. So everything shows, however it got there: CLS, the cursor position,
+// colors, and programs that write to the video memory directly, such as the screen editor.
+// The text modes use an 80 x 34 area (mode 8, 40 x 17, its top left). The graphics modes
+// are drawn pixel for pixel with the upper half block character: its foreground color is
+// the upper pixel, its background the lower one, so a character cell is two pixels and
+// modes 0/4 (120 x 68) take 120 x 34 cells, 1/5 (240 x 136) 240 x 68, and 2/6 (480 x 272)
+// 480 x 136 (a small font). When the terminal is too small for the mode it says so, and
+// shows the screen once the window is made big enough (SIGWINCH).
 //
 // ncurses sets the terminal up (and reads the keys); the screen is drawn with ANSI 24 bit
-// color, in the 16 colors fconsole uses. A terminal without 24 bit color (COLORTERM=
+// color, in the 16 colors fconsole uses (and the 4096 of modes 4-6). A terminal without
+// 24 bit color (COLORTERM=
 // truecolor or 24bit, or the terminfo RGB/Tc flag) gets the nearest colors of the 256
 // color palette instead (its fixed part, 16-255: the 6x6x6 cube and the grays), if it has
-// 256 colors (terminfo colors >= 256). A terminal smaller than 80 x 34, or one with
+// 256 colors (terminfo colors >= 256), the 4096 color modes too. A terminal smaller than 80 x 34, or one with
 // neither, is an error: use tconsole there.
 //
 // Keys go to the server as fconsole sends them: Enter = 13, Backspace = 8, the arrows =
@@ -21,7 +26,9 @@
 // editor and BASIC use them). Ctrl-Alt-End sends a warm reset; F10 quits. When the machine
 // powers itself off (IO_POWEROFF), nconsole says so and quits.
 //
-// usage: nconsole [-e server]
+// usage: nconsole [-e server] [-8]
+//   -8 (--256): use the 256 color palette even if the terminal has 24 bit color (to test
+//   how a 256 color terminal shows things)
 
 #define _XOPEN_SOURCE_EXTENDED 1
 #include <stdio.h>
@@ -47,6 +54,7 @@
 
 struct option g_options[] = {
 	{ "exec", required_argument, NULL, 'e' },
+	{ "256", no_argument, NULL, '8' },
 	{ NULL, 0, NULL, 0 }
 };
 
@@ -73,7 +81,8 @@ static const uint32_t g_colors[16] = {
 static volatile sig_atomic_t g_run = 1;
 static int g_curses = 0;		// ncurses is set up (endwin to undo it)
 static int g_utf8 = 0;			// the terminal takes UTF-8
-static int g_x0, g_y0;			// where the 80 x 34 area starts on the terminal
+static int g_x0, g_y0;			// where the area starts on the terminal
+static int g_layout_mode = -1;		// the mode the area is laid out for (-1: text, waiting)
 
 // what's on the terminal now: a character and its color byte for each cell, and the
 // colors last set (-1: unknown)
@@ -81,10 +90,17 @@ static uint8_t g_shown_ch[NC_ROWS][NC_COLS];
 static uint8_t g_shown_at[NC_ROWS][NC_COLS];
 static int g_shown_valid = 0;		// 0: draw everything next time
 static int g_shown_mode = -1;
-static int g_last_fg = -1, g_last_bg = -1;
-static int g_too_small = 0;		// the terminal was made smaller than 80 x 34
+static int g_last_fg = -1, g_last_bg = -1;	// the colors set last (color keys, -1: unknown)
+static int g_too_small = 0;		// the terminal is too small for the mode
 static int g_truecolor = 1;		// 24 bit color, else the 256 color palette
 static int g_pal[16];			// (256 colors) the palette entry for each color
+static uint8_t g_lut[4096];		// (256 colors) the palette entry for each 12 bit color
+
+// graphics: the upper and lower pixel's color key shown in each cell
+#define GFX_COLS 480
+#define GFX_ROWS 136
+static int32_t g_gtop[GFX_ROWS][GFX_COLS];
+static int32_t g_gbot[GFX_ROWS][GFX_COLS];
 
 // the output, built up and written in one go
 static char g_out[1 << 18];
@@ -180,30 +196,51 @@ static int colors256(void)
 	return tigetnum("colors") >= 256;
 }
 
-// the 256 color palette entries 16-255 (the 6x6x6 cube, then 24 grays) nearest to the 16
-// colors
-static void palette_setup(void)
+// the 256 color palette entry (16-255: the 6x6x6 cube, then 24 grays) nearest to r, g, b
+static int nearest(int r, int g, int b)
 {
 	static const int l_level[6] = { 0, 95, 135, 175, 215, 255 };
-	for (int c = 0; c < 16; ++c) {
-		int r = (g_colors[c] >> 16) & 0xff, g = (g_colors[c] >> 8) & 0xff, b = g_colors[c] & 0xff;
-		long l_best = -1;
-		for (int i = 16; i < 256; ++i) {
-			int pr, pg, pb;
-			if (i < 232) {
-				pr = l_level[(i - 16) / 36];
-				pg = l_level[((i - 16) / 6) % 6];
-				pb = l_level[(i - 16) % 6];
-			} else {
-				pr = pg = pb = 8 + 10 * (i - 232);
-			}
-			long d = (long)(r - pr) * (r - pr) + (long)(g - pg) * (g - pg) + (long)(b - pb) * (b - pb);
-			if ((l_best < 0) || (d < l_best)) {
-				l_best = d;
-				g_pal[c] = i;
-			}
+	long l_best = -1;
+	int l_i = 16;
+	for (int i = 16; i < 256; ++i) {
+		int pr, pg, pb;
+		if (i < 232) {
+			pr = l_level[(i - 16) / 36];
+			pg = l_level[((i - 16) / 6) % 6];
+			pb = l_level[(i - 16) % 6];
+		} else {
+			pr = pg = pb = 8 + 10 * (i - 232);
+		}
+		long d = (long)(r - pr) * (r - pr) + (long)(g - pg) * (g - pg) + (long)(b - pb) * (b - pb);
+		if ((l_best < 0) || (d < l_best)) {
+			l_best = d;
+			l_i = i;
 		}
 	}
+	return l_i;
+}
+
+// the palette entries for the 16 colors and for the 4096 of modes 4-6 (each 4 bit part
+// stands for 0, 17, 34 ... 255)
+static void palette_setup(void)
+{
+	for (int c = 0; c < 16; ++c)
+		g_pal[c] = nearest((g_colors[c] >> 16) & 0xff, (g_colors[c] >> 8) & 0xff, g_colors[c] & 0xff);
+	for (int c = 0; c < 4096; ++c)
+		g_lut[c] = nearest(((c >> 8) & 15) * 17, ((c >> 4) & 15) * 17, (c & 15) * 17);
+}
+
+// color keys: what goes in the escape sequence. 24 bit: the RGB value; 256 colors: the
+// palette entry
+static int key16(int a_c)			// one of the 16 colors
+{
+	return g_truecolor ? (int)g_colors[a_c] : g_pal[a_c];
+}
+static int key4096(int a_c)			// a 12 bit color (modes 4-6)
+{
+	if (!g_truecolor)
+		return g_lut[a_c];
+	return (((a_c >> 8) & 15) * 17 << 16) | (((a_c >> 4) & 15) * 17 << 8) | ((a_c & 15) * 17);
 }
 
 // a character of the IML character set (char_rom.h) as text for the terminal
@@ -243,21 +280,36 @@ static const char *glyph(uint8_t a_c, char *a_buf)
 	}
 }
 
+// the foreground and background colors (color keys; -1 = leave it), unless they're set
+// already
+static void set_keys(int a_fg, int a_bg)
+{
+	char l_s[64];
+	int l_n = 0;
+	if ((a_fg >= 0) && (a_fg != g_last_fg)) {
+		if (g_truecolor)
+			l_n += snprintf(l_s + l_n, sizeof(l_s) - l_n, "\033[38;2;%d;%d;%dm",
+				(a_fg >> 16) & 0xff, (a_fg >> 8) & 0xff, a_fg & 0xff);
+		else
+			l_n += snprintf(l_s + l_n, sizeof(l_s) - l_n, "\033[38;5;%dm", a_fg);
+		g_last_fg = a_fg;
+	}
+	if ((a_bg >= 0) && (a_bg != g_last_bg)) {
+		if (g_truecolor)
+			l_n += snprintf(l_s + l_n, sizeof(l_s) - l_n, "\033[48;2;%d;%d;%dm",
+				(a_bg >> 16) & 0xff, (a_bg >> 8) & 0xff, a_bg & 0xff);
+		else
+			l_n += snprintf(l_s + l_n, sizeof(l_s) - l_n, "\033[48;5;%dm", a_bg);
+		g_last_bg = a_bg;
+	}
+	if (l_n)
+		out_str(l_s);
+}
+
 // the colors fg, bg (0-15), unless they're set already
 static void set_colors(int a_fg, int a_bg)
 {
-	if ((a_fg == g_last_fg) && (a_bg == g_last_bg))
-		return;
-	char l_s[64];
-	if (g_truecolor)
-		snprintf(l_s, sizeof(l_s), "\033[38;2;%d;%d;%d;48;2;%d;%d;%dm",
-			(g_colors[a_fg] >> 16) & 0xff, (g_colors[a_fg] >> 8) & 0xff, g_colors[a_fg] & 0xff,
-			(g_colors[a_bg] >> 16) & 0xff, (g_colors[a_bg] >> 8) & 0xff, g_colors[a_bg] & 0xff);
-	else
-		snprintf(l_s, sizeof(l_s), "\033[38;5;%d;48;5;%dm", g_pal[a_fg], g_pal[a_bg]);
-	out_str(l_s);
-	g_last_fg = a_fg;
-	g_last_bg = a_bg;
+	set_keys(key16(a_fg), key16(a_bg));
 }
 
 // the terminal cursor to a cell of the area
@@ -268,68 +320,66 @@ static void move_to(int a_row, int a_col)
 	out_str(l_s);
 }
 
-// the whole area blank (the terminal's own colors)
-static void clear_area(void)
+// is the mode a graphics mode? Its size in pixels -> a_w, a_h
+static int gfx_mode(int a_mode, int *a_w, int *a_h)
 {
-	out_str("\033[0m");
-	g_last_fg = g_last_bg = -1;
-	char l_blank[NC_COLS + 1];
-	memset(l_blank, ' ', NC_COLS);
-	l_blank[NC_COLS] = 0;
-	for (int r = 0; r < NC_ROWS; ++r) {
-		move_to(r, 0);
-		out_str(l_blank);
+	if ((a_mode < 0) || (a_mode == 3) || (a_mode > 6))
+		return 0;
+	*a_w = 120 << (a_mode & 3);
+	*a_h = 68 << (a_mode & 3);
+	return 1;
+}
+
+// the area the mode needs, in character cells
+static void area_size(int a_mode, int *a_w, int *a_h)
+{
+	int w, h;
+	if (gfx_mode(a_mode, &w, &h)) {
+		*a_w = w;
+		*a_h = h / 2;
+	} else {
+		*a_w = NC_COLS;
+		*a_h = NC_ROWS;
 	}
 }
 
-// where the area goes: centered on the terminal. Clears the terminal
+// the area for g_layout_mode, centered on the terminal (which is cleared). If the terminal
+// is too small for it: a message asking for a bigger one, and g_too_small
 static void place_area(void)
 {
-	int l_rows, l_cols;
+	int l_rows, l_cols, l_w, l_h;
 	getmaxyx(stdscr, l_rows, l_cols);
-	out_str("\033[0m\033[2J");
+	area_size(g_layout_mode, &l_w, &l_h);
+	out_str("\033[?2026h\033[0m\033[2J");
 	g_last_fg = g_last_bg = -1;
 	g_shown_valid = 0;
-	g_shown_mode = -1;
-	if ((l_cols < NC_COLS) || (l_rows < NC_ROWS)) {
+	if ((l_cols < l_w) || (l_rows < l_h)) {
+		char l_s[256];
 		g_too_small = 1;
-		out_str("\033[1;1HThe terminal is smaller than 80 x 34: make it bigger (F10 quits)");
+		if (g_layout_mode >= 0 && l_w != NC_COLS)
+			snprintf(l_s, sizeof(l_s), "\033[1;1HVideo mode %d needs a terminal of %d x %d characters;\r\n"
+				"this one is %d x %d. Please make the window bigger (or the\r\n"
+				"font smaller). F10 quits.", g_layout_mode, l_w, l_h, l_cols, l_rows);
+		else
+			snprintf(l_s, sizeof(l_s), "\033[1;1HThe text screen needs a terminal of %d x %d characters;\r\n"
+				"this one is %d x %d. Please make the window bigger. F10 quits.", l_w, l_h, l_cols, l_rows);
+		out_str(l_s);
+		out_str("\033[?2026l");
 		out_flush();
 		return;
 	}
 	g_too_small = 0;
-	g_x0 = (l_cols - NC_COLS) / 2;
-	g_y0 = (l_rows - NC_ROWS) / 2;
+	g_x0 = (l_cols - l_w) / 2;
+	g_y0 = (l_rows - l_h) / 2;
+	out_str("\033[?2026l");
 }
 
-// draw what changed since the last frame
-static void draw_frame(void)
+// draw the text screen's changes (mode 8 or 9)
+static void draw_text(int a_mode)
 {
-	if (g_too_small)
-		return;
 	unsigned char *mem = mem_driver_buffer();
-	int l_mode = mem[IOSTART + IO_VIDMODE];
-	int l_w, l_h;
-	if (l_mode == 9) {
-		l_w = 80;
-		l_h = 34;
-	} else if (l_mode == 8) {
-		l_w = 40;
-		l_h = 17;
-	} else {
-		l_w = l_h = 0;			// a graphics mode: nothing to show
-	}
-	if (l_mode != g_shown_mode) {
-		clear_area();			// a new mode: the area starts blank
-		g_shown_valid = 0;
-		if (l_w == 0) {
-			char l_s[64];
-			snprintf(l_s, sizeof(l_s), "[video mode %d: graphics, not shown]", l_mode);
-			move_to(NC_ROWS / 2, (NC_COLS - (int)strlen(l_s)) / 2);
-			out_str(l_s);
-		}
-		g_shown_mode = l_mode;
-	}
+	int l_w = (a_mode == 9) ? 80 : 40;
+	int l_h = (a_mode == 9) ? 34 : 17;
 	int l_cursor = (mem[IOSTART + IO_CON_CURSOR] & 0x80) != 0;
 	int l_ch = mem[IOSTART + IO_CON_CURSORH];
 	int l_cv = mem[IOSTART + IO_CON_CURSORV];
@@ -359,7 +409,85 @@ static void draw_frame(void)
 			l_atcol = c + 1;
 		}
 	}
-	g_shown_valid = (l_w != 0);
+	g_shown_valid = 1;
+}
+
+// the color key of pixel x, y of a graphics mode, w pixels wide (16 colors: two pixels a
+// byte, the left one in the high nibble; 4096 colors: a little endian word each, $0RGB)
+static inline int pixel(const unsigned char *a_mem, int a_deep, int a_w, int a_x, int a_y)
+{
+	if (a_deep) {
+		uint32_t l_a = VIDSTART + (a_y * a_w + a_x) * 2;
+		return key4096(((a_mem[l_a + 1] & 0x0f) << 8) | a_mem[l_a]);
+	}
+	uint8_t l_b = a_mem[VIDSTART + (a_y * a_w + a_x) / 2];
+	return key16((a_x & 1) ? (l_b & 0x0f) : (l_b >> 4));
+}
+
+// draw a graphics screen's changes: each cell the upper half block, its foreground the
+// upper pixel and its background the lower one (a space in the background color when the
+// two are the same; without UTF-8 always a space, in the upper pixel's color)
+static void draw_gfx(int a_mode)
+{
+	unsigned char *mem = mem_driver_buffer();
+	int l_w, l_h;
+	gfx_mode(a_mode, &l_w, &l_h);
+	int l_deep = (a_mode >= 4);
+	int l_atrow = -1, l_atcol = -1;
+	for (int r = 0; r < l_h / 2; ++r) {
+		for (int c = 0; c < l_w; ++c) {
+			int l_top = pixel(mem, l_deep, l_w, c, r * 2);
+			int l_bot = pixel(mem, l_deep, l_w, c, r * 2 + 1);
+			if (g_shown_valid && (g_gtop[r][c] == l_top) && (g_gbot[r][c] == l_bot))
+				continue;
+			if ((r != l_atrow) || (c != l_atcol))
+				move_to(r, c);
+			if (!g_utf8) {
+				set_keys(-1, l_top);
+				out_str(" ");
+			} else if (l_top == l_bot) {
+				set_keys(-1, l_bot);
+				out_str(" ");
+			} else {
+				set_keys(l_top, l_bot);
+				out_str("\u2580");
+			}
+			g_gtop[r][c] = l_top;
+			g_gbot[r][c] = l_bot;
+			l_atrow = r;
+			l_atcol = c + 1;
+		}
+	}
+	g_shown_valid = 1;
+}
+
+// draw what changed since the last frame. A new mode: the area laid out again first
+static void draw_frame(void)
+{
+	unsigned char *mem = mem_driver_buffer();
+	int l_mode = mem[IOSTART + IO_VIDMODE];
+	int l_w, l_h;
+	if (l_mode != g_shown_mode) {
+		g_layout_mode = l_mode;
+		g_shown_mode = l_mode;
+		place_area();
+		if (!g_too_small && (l_mode != 8) && (l_mode != 9) && !gfx_mode(l_mode, &l_w, &l_h)) {
+			char l_s[64];
+			snprintf(l_s, sizeof(l_s), "[video mode %d: not a mode the console shows]", l_mode);
+			move_to(NC_ROWS / 2, (NC_COLS - (int)strlen(l_s)) / 2);
+			out_str(l_s);
+		}
+	}
+	if (g_too_small) {
+		out_flush();
+		return;
+	}
+	out_str("\033[?2026h");		// (terminals that know it show the frame all at once)
+	if ((l_mode == 8) || (l_mode == 9))
+		draw_text(l_mode);
+	else if (gfx_mode(l_mode, &l_w, &l_h))
+		draw_gfx(l_mode);
+	out_str("\033[?2026l");
 	out_flush();
 }
 
@@ -383,8 +511,8 @@ static void send_key(int a_key)
 		case KEY_F(10):
 			g_run = 0;
 			return;
-		case KEY_RESIZE:
-			place_area();
+		case KEY_RESIZE:		// (SIGWINCH) the area laid out again, if it fits now
+			g_shown_mode = -1;
 			return;
 		default:
 			if ((a_key >= 0) && (a_key < 0x100))
@@ -399,14 +527,18 @@ int main(int argc, char **argv)
 {
 	int opt;
 	char *server = NULL;
+	int l_force256 = 0;
 
-	while ((opt = getopt_long(argc, argv, "e:", g_options, NULL)) != -1) {
+	while ((opt = getopt_long(argc, argv, "e:8", g_options, NULL)) != -1) {
 		switch (opt) {
 			case 'e':
 				server = optarg;
 				break;
+			case '8':
+				l_force256 = 1;
+				break;
 			default:
-				fprintf(stderr, "usage: nconsole [-e server]\n");
+				fprintf(stderr, "usage: nconsole [-e server] [-8]\n");
 				exit(-1);
 		}
 	}
@@ -432,7 +564,9 @@ int main(int argc, char **argv)
 		snprintf(l_s, sizeof(l_s), "the terminal is %d x %d: it has to be at least 80 x 34", l_cols, l_rows);
 		fail(l_s);
 	}
-	if (!truecolor()) {			// 24 bit color, or else the 256 color palette
+	if (l_force256 || !truecolor()) {	// 24 bit color, or else the 256 color palette
+		if (l_force256 && !colors256())
+			fail("-8: the terminal doesn't have 256 colors either: use tconsole");
 		if (!colors256())
 			fail("the terminal does neither 24 bit color (COLORTERM=truecolor) nor 256 colors: use tconsole");
 		g_truecolor = 0;
