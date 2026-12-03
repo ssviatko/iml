@@ -175,7 +175,9 @@ const static uint16_t IO_CMD_CONCHAR = 0xF903;
 const static uint8_t IO_CLIENT_TEXTSTREAM = 1;
 // server -> client: the machine was powered off (IO_POWEROFF). The client says so and
 // quits, without IO_CMD_CLIENTDEAD: the server removes the message queues and the shared
-// memory (half a second after this), so all the client has to do is let go of them
+// memory (half a second after this), so all the client has to do is let go of them.
+// client -> server (on the backchannel): power the machine off, as if IO_POWEROFF had been
+// written (the consoles send it for Ctrl-Alt-Q). The server answers with IO_CMD_POWEROFF.
 const static uint16_t IO_CMD_POWEROFF = 0xF904;
 
 // Z80 constants
@@ -192,6 +194,7 @@ void mem_driver_startup();
 void mem_driver_shutdown();
 void mem_driver_dispose_shared();
 int mem_driver_poweroff();	// 1 once IO_POWEROFF has been written: the server should stop
+void mem_driver_request_poweroff(); // as if IO_POWEROFF had been written (IO_CMD_POWEROFF)
 int mem_driver_shmid();
 unsigned char *mem_driver_buffer();
 uint8_t mem_driver_read(uint32_t a_address);

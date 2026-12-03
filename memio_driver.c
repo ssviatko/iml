@@ -304,6 +304,11 @@ int mem_driver_poweroff()
 	return g_poweroff;
 }
 
+void mem_driver_request_poweroff()
+{
+	g_poweroff = 1;
+}
+
 void mem_driver_write(uint32_t a_address, uint8_t a_byte)
 {
 	if ((a_address - SHADOWSTART) <= (SHADOWEND - SHADOWSTART)) // unsigned compare: 0x6000-0xe3ff

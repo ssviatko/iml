@@ -7,8 +7,11 @@
 // position and clear screen soft switches are ignored.
 //
 // Keys go to the server like fconsole sends them: Enter = 13, Backspace = 8, arrow keys =
-// 8/9/10/11 (left/up/down/right). Ctrl-Alt-End sends a warm reset. Ctrl-C quits; Ctrl-Z is
-// passed on as a key (BASIC uses it to stop a program) instead of suspending tconsole.
+// 8/9/10/11 (left/up/down/right). Ctrl-Alt-End sends a warm reset. Ctrl-Alt-Q powers the
+// machine off: the server stops and removes the shared memory and the message queues, and
+// tconsole quits, just as the monitors' PO command does. Ctrl-C quits tconsole (the server
+// stops too, when it hears the console is gone); Ctrl-Z is passed on as a key (BASIC uses
+// it to stop a program) instead of suspending tconsole.
 // When the machine powers itself off (IO_POWEROFF), tconsole says so and quits.
 
 #include <stdio.h>
@@ -34,6 +37,16 @@ static struct termios g_saved_termios;
 static int g_termios_saved = 0;
 static int g_stdin_tty = 0;
 static volatile sig_atomic_t g_run = 1;
+static time_t g_poweroff_asked = 0;	// when Ctrl-Alt-Q asked the server to power off (0: not)
+
+// Ctrl-Alt-Q: ask the server to power off. It answers with IO_CMD_POWEROFF, which ends the loop
+static void ask_poweroff(void)
+{
+	if (!g_poweroff_asked) {
+		io_driver_post_backchannel(IO_CMD_POWEROFF, 0);
+		g_poweroff_asked = time(NULL);
+	}
+}
 
 static void restore_terminal(void)
 {
@@ -141,6 +154,19 @@ static void read_keys(void)
 
 	for (ssize_t i = 0; i < n; ++i) {
 		uint8_t c = buf[i];
+		// Ctrl-Alt-Q: Escape, ^Q (the terminal writes them together, so one read has both),
+		// or ^Q with the 8th bit set as UTF-8 U+0091 (terminals that send Alt that way). A
+		// lone $91 byte isn't taken: it's also part of other UTF-8 characters
+		if ((c == 0x1b) && (i + 1 < n) && (buf[i + 1] == 0x11)) {
+			++i;
+			ask_poweroff();
+			continue;
+		}
+		if ((c == 0xc2) && (i + 1 < n) && (buf[i + 1] == 0x91)) {
+			++i;
+			ask_poweroff();
+			continue;
+		}
 		if ((c == 0x1b) && (i + 1 < n) && ((buf[i + 1] == '[') || (buf[i + 1] == 'O'))) {
 			// escape sequence: up to the final byte (a letter or ~)
 			char seq[16];
@@ -250,6 +276,10 @@ int main(int argc, char **argv)
 		if (busy)
 			fflush(stdout);
 		read_keys();
+		if (g_poweroff_asked && (time(NULL) - g_poweroff_asked >= 3)) {
+			// no answer to Ctrl-Alt-Q (a server from before it existed?): just quit
+			g_run = 0;
+		}
 		if (!busy) {
 			ts.tv_sec = 0;
 			ts.tv_nsec = 1000000; // 1ms

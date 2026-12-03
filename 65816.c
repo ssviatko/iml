@@ -173,6 +173,10 @@ int main(int argc, char **argv)
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
+			if (msg.address == IO_CMD_POWEROFF) {
+				// the console's Ctrl-Alt-Q: power off, just as IO_POWEROFF does
+				mem_driver_request_poweroff();
+			}
 			if (msg.address == IO_CMD_WARMRESET) {
 				printf("65816: warm reset request received, resetting 65816...\n");
 				engine_65816_reset();

@@ -149,6 +149,10 @@ int main(int argc, char **argv)
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
+			if (msg.address == IO_CMD_POWEROFF) {
+				// the console's Ctrl-Alt-Q: power off, just as IO_POWEROFF does
+				mem_driver_request_poweroff();
+			}
 			if (msg.address == IO_CMD_WARMRESET) {
 				printf("m68k: warm reset request received, resetting 68000...\n");
 				memcpy(mem, mem + M68K_ROM_BASE, M68K_VECTORS_SIZE);

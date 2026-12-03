@@ -23,8 +23,11 @@
 //
 // Keys go to the server as fconsole sends them: Enter = 13, Backspace = 8, the arrows =
 // 8/9/10/11 (left/up/down/right), Delete = 127. Ctrl-C and Ctrl-Z are keys too (the screen
-// editor and BASIC use them). Ctrl-Alt-End sends a warm reset; F10 quits. When the machine
-// powers itself off (IO_POWEROFF), nconsole says so and quits.
+// editor and BASIC use them). Ctrl-Alt-End sends a warm reset. Ctrl-Alt-Q powers the
+// machine off: the server stops and removes the shared memory and the message queues, and
+// nconsole quits (with no server yet, nconsole removes them itself), just as the monitors'
+// PO command does. F10 quits nconsole (the server stops too, when it hears the console is
+// gone). When the machine powers itself off (IO_POWEROFF), nconsole says so and quits.
 //
 // usage: nconsole [-e server] [-8]
 //   -8 (--256): use the 256 color palette even if the terminal has 24 bit color (to test
@@ -60,6 +63,7 @@
 #define NC_ROWS 34
 #define FRAME_NS 16666667L		// 60 frames a second
 #define KEY_NC_RESET (KEY_MAX + 1)	// our code for Ctrl-Alt-End
+#define KEY_NC_POWEROFF (KEY_MAX + 2)	// our code for Ctrl-Alt-Q
 
 struct option g_options[] = {
 	{ "exec", required_argument, NULL, 'e' },
@@ -145,6 +149,7 @@ static void quit_handler(int a_sig)
 // start the server in its own process group (so a signal to us doesn't reach it) with its
 // status messages thrown away (they'd land on the screen)
 static int g_server_pid = 0;		// the server -e started (0: none)
+static time_t g_poweroff_asked = 0;	// when Ctrl-Alt-Q asked the server to power off (0: not)
 
 static void load_server(char *path)
 {
@@ -521,6 +526,13 @@ static void send_key(int a_key)
 		case KEY_NC_RESET:
 			io_driver_post_backchannel(IO_CMD_WARMRESET, 0);
 			return;
+		case KEY_NC_POWEROFF:
+			// the server powers off and answers with IO_CMD_POWEROFF, which ends the loop
+			if (!g_poweroff_asked) {
+				io_driver_post_backchannel(IO_CMD_POWEROFF, 0);
+				g_poweroff_asked = time(NULL);
+			}
+			return;
 		case KEY_F(10):
 			g_run = 0;
 			return;
@@ -594,6 +606,9 @@ int main(int argc, char **argv)
 	define_key("\033[1;7F", KEY_NC_RESET);	// Ctrl-Alt-End, as terminals send it
 	define_key("\033[4;7~", KEY_NC_RESET);
 	define_key("\033[8;7~", KEY_NC_RESET);
+	define_key("\033\021", KEY_NC_POWEROFF);	// Ctrl-Alt-Q: Escape, ^Q (25 ms apart at most)
+	define_key("\302\221", KEY_NC_POWEROFF);	// the same, from a terminal that sends Alt as
+						// the 8th bit (UTF-8 U+0091)
 	define_key("\033[A", KEY_UP);		// the arrows in both forms (terminals send
 	define_key("\033[B", KEY_DOWN);		// these unless they're in application mode)
 	define_key("\033[C", KEY_RIGHT);
@@ -630,8 +645,8 @@ int main(int argc, char **argv)
 			continue;
 		}
 		int k = getch();
-		if (k == KEY_F(10))
-			g_run = 0;
+		if ((k == KEY_F(10)) || (k == KEY_NC_POWEROFF))
+			g_run = 0;		// (no machine to power off yet: just clean up)
 		ts.tv_sec = 0;
 		ts.tv_nsec = 20000000; // 20ms
 		nanosleep(&ts, NULL);
@@ -673,6 +688,10 @@ int main(int argc, char **argv)
 		int k;
 		while (g_run && ((k = getch()) != ERR))
 			send_key(k);
+		if (g_poweroff_asked && (time(NULL) - g_poweroff_asked >= 3)) {
+			// no answer to Ctrl-Alt-Q (a server from before it existed?): just quit
+			g_run = 0;
+		}
 		struct timespec l_now;
 		clock_gettime(CLOCK_MONOTONIC, &l_now);
 		if ((l_now.tv_sec > l_next.tv_sec) || ((l_now.tv_sec == l_next.tv_sec) && (l_now.tv_nsec >= l_next.tv_nsec))) {

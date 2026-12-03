@@ -303,6 +303,7 @@ int main(int argc, char **argv)
     int ShiftState = 0, ControlState = 0, AltState = 0;
     int runFlag = 1;
     int server_gone = 0;	// 1: the server died, 2: the machine was powered off
+    time_t poweroff_asked = 0;	// when Ctrl-Alt-Q asked the server to power off (0: not)
     while (runFlag == 1) {
 
         struct timespec l_frame_ts;
@@ -324,6 +325,10 @@ int main(int argc, char **argv)
                 server_gone = 2;
                 runFlag = 0;
             }
+        }
+        if (poweroff_asked && (time(NULL) - poweroff_asked >= 3)) {
+            // no answer to Ctrl-Alt-Q (a server from before it existed?): just quit
+            runFlag = 0;
         }
 
         while (XPending(dpy)) {
@@ -358,6 +363,16 @@ int main(int argc, char **argv)
                         if ((ShiftState == 0) && (ControlState == 1) && (AltState == 1) && (key_symbol == 0xff57)) {
                             // control-alt-end to reset
                             io_driver_post_backchannel(IO_CMD_WARMRESET, 0);
+                            break;
+                        }
+                        if ((event.xkey.state & ControlMask) && (event.xkey.state & Mod1Mask) &&
+                            ((key_symbol == XK_q) || (key_symbol == XK_Q))) {
+                            // control-alt-Q to power off: the server stops, removes the
+                            // shared memory and the queues, and answers IO_CMD_POWEROFF
+                            if (!poweroff_asked) {
+                                io_driver_post_backchannel(IO_CMD_POWEROFF, 0);
+                                poweroff_asked = time(NULL);
+                            }
                             break;
                         }
                         if (key_symbol == 0xff51)

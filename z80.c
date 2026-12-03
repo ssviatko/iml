@@ -90,6 +90,10 @@ int main(int argc, char **argv)
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
+			if (msg.address == IO_CMD_POWEROFF) {
+				// the console's Ctrl-Alt-Q: power off, just as IO_POWEROFF does
+				mem_driver_request_poweroff();
+			}
 		}
 			// start executing at PC
 		if (mem_driver_poweroff()) {
