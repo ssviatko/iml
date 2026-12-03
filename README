@@ -44,11 +44,12 @@ stream, nconsole looks at the video memory 60 times a second and redraws what
 changed, in an 80 x 34 area centered in the terminal: CLS, the cursor position,
 colors and programs that write to the video memory directly (the screen editor)
 all show. Mode 8 uses the top left 40 x 17 of the area; graphics modes aren't
-shown. Colors are fconsole's 16, drawn with 24 bit ANSI color, and the arrows,
+shown. Colors are fconsole's 16, drawn with 24 bit ANSI color (or, on a terminal
+without it, the nearest colors of the 256 color palette), and the arrows,
 the return symbol and the box drawing characters become their Unicode look-alikes
 (ASCII ones if the terminal isn't UTF-8). It needs a terminal of at least 80 x 34
-with 24 bit color (COLORTERM=truecolor or 24bit, or the terminfo RGB/Tc flag);
-otherwise it says so and quits (use tconsole there). Keys are sent as fconsole
+with 24 bit color (COLORTERM=truecolor or 24bit, or the terminfo RGB/Tc flag) or
+at least 256 colors (terminfo); otherwise it says so and quits (use tconsole there). Keys are sent as fconsole
 sends them, and Ctrl-C and Ctrl-Z are keys too (the editor's page down, BASIC's
 break). Ctrl-Alt-End is a warm reset, F10 quits. Built with ncurses
 (libncurses-dev).

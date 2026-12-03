@@ -10,9 +10,11 @@
 // aren't shown.
 //
 // ncurses sets the terminal up (and reads the keys); the screen is drawn with ANSI 24 bit
-// color, in the 16 colors fconsole uses. A terminal smaller than 80 x 34, or one without
-// 24 bit color (COLORTERM=truecolor or 24bit, or the terminfo RGB/Tc flag), is an error:
-// use tconsole there.
+// color, in the 16 colors fconsole uses. A terminal without 24 bit color (COLORTERM=
+// truecolor or 24bit, or the terminfo RGB/Tc flag) gets the nearest colors of the 256
+// color palette instead (its fixed part, 16-255: the 6x6x6 cube and the grays), if it has
+// 256 colors (terminfo colors >= 256). A terminal smaller than 80 x 34, or one with
+// neither, is an error: use tconsole there.
 //
 // Keys go to the server as fconsole sends them: Enter = 13, Backspace = 8, the arrows =
 // 8/9/10/11 (left/up/down/right), Delete = 127. Ctrl-C and Ctrl-Z are keys too (the screen
@@ -80,6 +82,8 @@ static int g_shown_valid = 0;		// 0: draw everything next time
 static int g_shown_mode = -1;
 static int g_last_fg = -1, g_last_bg = -1;
 static int g_too_small = 0;		// the terminal was made smaller than 80 x 34
+static int g_truecolor = 1;		// 24 bit color, else the 256 color palette
+static int g_pal[16];			// (256 colors) the palette entry for each color
 
 // the output, built up and written in one go
 static char g_out[1 << 18];
@@ -169,6 +173,38 @@ static int truecolor(void)
 	return 0;
 }
 
+// does the terminal have the 256 color palette?
+static int colors256(void)
+{
+	return tigetnum("colors") >= 256;
+}
+
+// the 256 color palette entries 16-255 (the 6x6x6 cube, then 24 grays) nearest to the 16
+// colors
+static void palette_setup(void)
+{
+	static const int l_level[6] = { 0, 95, 135, 175, 215, 255 };
+	for (int c = 0; c < 16; ++c) {
+		int r = (g_colors[c] >> 16) & 0xff, g = (g_colors[c] >> 8) & 0xff, b = g_colors[c] & 0xff;
+		long l_best = -1;
+		for (int i = 16; i < 256; ++i) {
+			int pr, pg, pb;
+			if (i < 232) {
+				pr = l_level[(i - 16) / 36];
+				pg = l_level[((i - 16) / 6) % 6];
+				pb = l_level[(i - 16) % 6];
+			} else {
+				pr = pg = pb = 8 + 10 * (i - 232);
+			}
+			long d = (long)(r - pr) * (r - pr) + (long)(g - pg) * (g - pg) + (long)(b - pb) * (b - pb);
+			if ((l_best < 0) || (d < l_best)) {
+				l_best = d;
+				g_pal[c] = i;
+			}
+		}
+	}
+}
+
 // a character of the IML character set (char_rom.h) as text for the terminal
 static const char *glyph(uint8_t a_c, char *a_buf)
 {
@@ -212,9 +248,12 @@ static void set_colors(int a_fg, int a_bg)
 	if ((a_fg == g_last_fg) && (a_bg == g_last_bg))
 		return;
 	char l_s[64];
-	snprintf(l_s, sizeof(l_s), "\033[38;2;%d;%d;%d;48;2;%d;%d;%dm",
-		(g_colors[a_fg] >> 16) & 0xff, (g_colors[a_fg] >> 8) & 0xff, g_colors[a_fg] & 0xff,
-		(g_colors[a_bg] >> 16) & 0xff, (g_colors[a_bg] >> 8) & 0xff, g_colors[a_bg] & 0xff);
+	if (g_truecolor)
+		snprintf(l_s, sizeof(l_s), "\033[38;2;%d;%d;%d;48;2;%d;%d;%dm",
+			(g_colors[a_fg] >> 16) & 0xff, (g_colors[a_fg] >> 8) & 0xff, g_colors[a_fg] & 0xff,
+			(g_colors[a_bg] >> 16) & 0xff, (g_colors[a_bg] >> 8) & 0xff, g_colors[a_bg] & 0xff);
+	else
+		snprintf(l_s, sizeof(l_s), "\033[38;5;%d;48;5;%dm", g_pal[a_fg], g_pal[a_bg]);
 	out_str(l_s);
 	g_last_fg = a_fg;
 	g_last_bg = a_bg;
@@ -392,8 +431,12 @@ int main(int argc, char **argv)
 		snprintf(l_s, sizeof(l_s), "the terminal is %d x %d: it has to be at least 80 x 34", l_cols, l_rows);
 		fail(l_s);
 	}
-	if (!truecolor())
-		fail("the terminal doesn't do 24 bit color (COLORTERM=truecolor): use tconsole");
+	if (!truecolor()) {			// 24 bit color, or else the 256 color palette
+		if (!colors256())
+			fail("the terminal does neither 24 bit color (COLORTERM=truecolor) nor 256 colors: use tconsole");
+		g_truecolor = 0;
+		palette_setup();
+	}
 	raw();					// Ctrl-C, Ctrl-Z, Ctrl-S, Ctrl-Q are keys
 	noecho();
 	nonl();
