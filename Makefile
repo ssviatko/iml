@@ -5,6 +5,11 @@ CC = gcc
 LD = gcc
 LDFLAGS = -flto -lm
 CONS_LDFLAGS = -flto -lX11 -lm
+# Arch Linux and distros based on it (ID or ID_LIKE "arch" in /etc/os-release) keep the
+# ncursesw headers in /usr/include, not /usr/include/ncursesw: tell nconsole.c
+ifneq ($(shell test -e /etc/arch-release && echo y || grep -qsE '^(ID|ID_LIKE)="?([^"]* )?arch( |"|$$)' /etc/os-release && echo y),)
+CFLAGS += -DARCH_LINUX
+endif
 
 65816_OBJS = 65816.o 65816_engine.o memio_driver.o speedreport.o
 65816_TARGET = 65816

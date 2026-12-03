@@ -43,8 +43,16 @@
 #include <sys/wait.h>
 #include <locale.h>
 #include <langinfo.h>
+// Arch Linux and its derivatives (Manjaro, EndeavourOS, ...) put the wide character
+// ncurses headers straight in /usr/include, with no ncursesw directory. The Makefile
+// defines ARCH_LINUX when /etc/os-release says this is one of them.
+#ifdef ARCH_LINUX
+#include <curses.h>
+#include <term.h>
+#else
 #include <ncursesw/curses.h>
 #include <ncursesw/term.h>
+#endif
 
 #include "memio_driver.h"
 
