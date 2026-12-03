@@ -1,0 +1,4676 @@
+; IRON WARREN for the 65816 (docs/warren.md). warren68.s is the same game for the 68000,
+; routine for routine: a change to one goes into the other.
+;
+; Load at $020000 and run with G 020000:
+;     ./bload -a 20000h warren/warren816.bin
+;
+; The screen is video mode 6 (480 x 272, a 16 bit word a pixel, $0RGB, low byte first),
+; and the game uses the blitter and the sprites (docs/advanced-graphics.md). The maze is
+; drawn in the video memory once; as the view follows the tank, the blitter moves what's
+; on the screen and only the strip of maze that comes into view is drawn. Everything that
+; moves (the tank, shells, drones, explosions) is a hardware sprite, so nothing has to be
+; erased. MVN copies the sprites' pictures into the sprite table and clears the game's
+; tables. The game runs at 30 frames a second, timed by the clock.
+;
+; It runs in native mode with 16 bit A, X and Y (8 bit A only for single bytes). Its
+; direct page is $00D000 and its stack $00DFFF (both in the bank 0 program area); the
+; monitor's are put back when it ends. The program and its variables are bank 2 (the data
+; bank); the sprite table is bank 3. The 68000's D0-D7 are the direct page words d0-d7
+; here, and its address registers ra0-ra3 (16 bit addresses in bank 2).
+
+	!cpu 65816
+	!to "warren816.bin", plain
+
+BANKNUM		= $02			; the program's bank
+VID		= $180000		; the video memory
+VIEWH		= 256			; the playfield's height; the status bar is below it
+SPRTAB		= $030000		; the sprite table: a count, a pad byte, the sprites
+SPRBANK		= $03
+SPRSIZE		= 14+512		; a sprite: 14 bytes, then 16 x 16 pixels
+KEYCOLOR	= $0f0f			; the see-through color in the sprite pictures
+MYDP		= $d000
+MYSTACK		= $dfff
+
+; the sprite slots
+SL_TANK		= 0
+SL_SHELL	= 1			; 1-4
+SL_DRONE	= 5			; 5-20
+SL_EFFECT	= 21			; 21-36
+NSLOTS		= 37
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_RANDBYTE	= $1bfc21
+IO_CLOCK_MS	= $1bfca8		; 2 bytes, little endian
+IO_CLOCK_SECOND	= $1bfcac
+IO_CLOCK_UPDATE	= $1bfcb2
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_SPRITE_TABLE = $1bfc80
+
+; the tiles (warrengen.py draws them in this order)
+T_FLOOR		= 0
+T_FLOOR2	= 1
+T_WALL		= 2
+T_CRATE		= 3
+T_CRATE2	= 4			; a crate that has been hit once
+T_RUBBLE	= 5			; floor: a crate or a hive was here
+T_HIVE		= 6			; 6-9: the hive's four quarters, 10-13 the same lit up
+
+; the sprites
+S_TANK		= 0			; 0-7: the tank facing up, then clockwise
+S_DRONE		= 8			; 8-11: a drone, turning
+S_EXPL		= 12			; 12-17: an explosion
+S_SHELL		= 18			; (an 8 x 8 picture of its own: gfx_shell)
+
+; the states of play
+ST_PLAY		= 0
+ST_DYING	= 1			; the tank has blown up
+ST_DONE		= 2			; every hive is gone
+ST_OVER		= 3			; no tanks left
+
+; every table entry (shells, drones, hives, effects) is 16 bytes; +0 is 0 when it's free
+R_ACT		= 0
+R_X		= 2			; (a hive: its cell's column)
+R_Y		= 4			; (a hive: its cell's row)
+SH_DX		= 6			; a shell: its step each frame
+SH_DY		= 8
+SH_LIFE		= 10			; frames left
+DR_TX		= 6			; a drone: where it is heading
+DR_TY		= 8
+DR_ACC		= 10			; quarter pixels it has saved up
+HV_HP		= 6			; a hive: the hits it can still take
+HV_TIMER	= 8			; frames until it lets the next drone out
+EF_T		= 6			; an effect: its age in frames (it shows from 0)
+EF_F0		= 8			; its first sprite
+EF_N		= 10			; its number of pictures (3 frames each)
+
+NSHELLS		= 4
+NDRONES		= 16
+NHIVES		= 10
+NEFFECTS	= 16
+CELLS		= 21			; the maze is 21 x 21 cells: 64 x 64 tiles
+HIVEHP		= 6
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+ra0 = $10
+ra1 = $12
+ra2 = $14
+ra3 = $16
+p0 = $20				; a 24 bit pointer into the video memory (+ a pad byte)
+rv = $28				; a routine's result, after it has put back its registers
+t0 = $30				; scratch, for the routine using it (see each)
+t1 = $32
+t2 = $34
+t3 = $36
+t4 = $38
+t5 = $3a
+t6 = $3c
+t7 = $3e
+
+; a byte to a soft switch
+!macro iob .addr, .val {
+	sep #$20
+	!as
+	lda #.val
+	sta .addr
+	rep #$20
+	!al
+}
+; keep (and put back) all of d0-d7 and ra0-ra3
+!macro saveall {
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	pei (d4)
+	pei (d5)
+	pei (d6)
+	pei (d7)
+	pei (ra0)
+	pei (ra1)
+	pei (ra2)
+	pei (ra3)
+}
+!macro restall {
+	pla
+	sta ra3
+	pla
+	sta ra2
+	pla
+	sta ra1
+	pla
+	sta ra0
+	pla
+	sta d7
+	pla
+	sta d6
+	pla
+	sta d5
+	pla
+	sta d4
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	sep #$20
+	!as
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	sta IO_KEYQ_CLEAR
+	rep #$20
+	!al
+	jsr initrows
+	jsr sprinit
+	jsr nowms
+	lda d0
+	sta lastms
+.title:
+	jsr title
+	lda d0
+	bne .quit
+	jsr newgame
+.level:
+	jsr newlevel
+.frame:
+	jsr waitframe
+	jsr keys
+	lda quitreq
+	bne .title
+	jsr update
+	jsr render
+	lda gonext
+	bne .next
+	lda goover
+	beq .frame
+	bra .title
+.next:
+	inc level
+	bra .level
+.quit:
+	sep #$20
+	!as
+	lda #0
+	sta IO_GR_SPRITES_ON
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	rep #$20
+	!al
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; ---- timing and random numbers -----------------------------------------------------
+
+; d0 = the time within the minute in milliseconds (0-60999)
+!zone nowms
+nowms:
+	+iob IO_CLOCK_UPDATE, 0
+	lda IO_CLOCK_SECOND
+	and #$00ff
+	asl
+	tax
+	lda secms,x
+	clc
+	adc IO_CLOCK_MS
+	sta d0
+	rts
+
+; wait for the next frame: 33 ms after the last one (if it's more than 100 ms late, the
+; game doesn't try to catch up)
+!zone waitframe
+waitframe:
+	pei (d0)
+.w:
+	jsr nowms
+	lda d0
+	sec
+	sbc lastms
+	bcs +
+	clc
+	adc #60000
++	cmp #33
+	bcc .w
+	cmp #101
+	bcs .late
+	lda lastms
+	clc
+	adc #33
+	cmp #60000
+	bcc +
+	sbc #60000
++	sta lastms
+	bra .ok
+.late:
+	lda d0
+	sta lastms
+.ok:
+	pla
+	sta d0
+	rts
+
+; d0 (and A) = a random byte
+!zone randb
+randb:
+	sep #$20
+	!as
+	sta IO_RANDBYTE
+	lda IO_RANDBYTE
+	rep #$20
+	!al
+	and #$00ff
+	sta d0
+	rts
+
+; d0 (and A) = a random number from 0 to d1-1 (d1 = 1-256)
+!zone randn
+randn:
+	pei (d2)
+	lda d1
+	dec
+	sta d2			; the mask: n-1 with every bit below its top bit set
+	lsr
+	ora d2
+	sta d2
+	lsr
+	lsr
+	ora d2
+	sta d2
+	lsr
+	lsr
+	lsr
+	lsr
+	ora d2
+	sta d2
+.r:
+	jsr randb
+	and d2
+	cmp d1
+	bcs .r
+	sta d0
+	pla
+	sta d2
+	lda d0
+	rts
+
+; ---- the title screen ---------------------------------------------------------------
+
+; d0 = 0 to play, 1 to quit
+!zone title
+title:
+	+saveall
+	lda score+2
+	cmp hiscore+2
+	bcc .nohi
+	bne .hi
+	lda score
+	cmp hiscore
+	bcc .nohi
+	beq .nohi
+.hi:
+	lda score
+	sta hiscore
+	lda score+2
+	sta hiscore+2
+.nohi:
+	+iob IO_KEYQ_CLEAR, 0
+	stz tblink
+	jsr hideall
+	jsr drawtitle
+.loop:
+	jsr titleanim
+	jsr waitframe
+	inc tblink
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	+iob IO_KEYQ_DEQUEUE, 0
+	jsr upper
+	lda d0
+	cmp #' '
+	beq .play
+	cmp #'Q'
+	beq .quit
+	cmp #$1b
+	bne .loop
+.quit:
+	lda #1
+	sta rv
+	bra .out
+.play:
+	stz rv
+.out:
+	jsr hideall
+	+restall
+	lda rv
+	sta d0
+	rts
+
+!zone drawtitle
+drawtitle:
+	+saveall
+	stz d6			; the background: 16 bands, dark blue to dark red
+	stz d1
+.band:
+	stz d0
+	lda #480
+	sta d2
+	lda #17
+	sta d3
+	lda d6
+	asl
+	tax
+	lda bands,x
+	sta d4
+	jsr fillrect
+	lda d1
+	clc
+	adc #17
+	sta d1
+	inc d6
+	lda d6
+	cmp #16
+	bcc .band
+	stz d6			; a row of wall at the top and at the bottom
+.wall:
+	lda #T_WALL
+	sta d0
+	lda d6
+	asl
+	asl
+	asl
+	asl
+	sta d1
+	stz d2
+	jsr blittile
+	lda #256
+	sta d2
+	jsr blittile
+	inc d6
+	lda d6
+	cmp #30
+	bcc .wall
+	lda #s_title		; IRON WARREN, with a shadow
+	sta ra0
+	lda #40
+	sta d1
+	stz d2
+	lda #5
+	sta d3
+	lda #4
+	sta d0
+	jsr ctextat
+	lda #36
+	sta d1
+	lda #$fb3
+	sta d2
+	stz d0
+	jsr ctextat
+	lda #2			; the instructions
+	sta d3
+	lda #$cde
+	sta d2
+	lda #s_help1
+	sta ra0
+	lda #140
+	sta d1
+	jsr ctext
+	lda #s_help2
+	sta ra0
+	lda #160
+	sta d1
+	jsr ctext
+	lda #s_help3
+	sta ra0
+	lda #180
+	sta d1
+	jsr ctext
+	lda #numbuf		; HIGH SCORE nnnnnn
+	sta ra0
+	lda hiscore
+	sta pn
+	lda hiscore+2
+	sta pn+2
+	lda #6
+	sta d1
+	jsr putnum
+	lda #s_high
+	sta ra0
+	lda #204
+	sta d1
+	lda #$fe6
+	sta d2
+	jsr ctext
+	+restall
+	rts
+
+; the title's moving parts: a tank firing at two drones from a hive (sprites; the hive
+; is tiles, glowing on and off), and PRESS SPACE TO START blinking
+!zone titleanim
+titleanim:
+	+saveall
+	lda #SL_TANK
+	sta d0
+	lda #S_TANK+2
+	sta d1
+	lda #144
+	sta d2
+	lda #100
+	sta d3
+	jsr setspr
+	lda #SL_SHELL
+	sta d0
+	lda #S_SHELL
+	sta d1
+	lda #180
+	sta d2
+	lda #104
+	sta d3
+	jsr setspr
+	lda tblink
+	lsr
+	lsr
+	and #3
+	clc
+	adc #S_DRONE
+	sta d1
+	lda #SL_DRONE
+	sta d0
+	lda #224
+	sta d2
+	lda #100
+	sta d3
+	jsr setspr
+	lda #SL_DRONE+1
+	sta d0
+	lda #256
+	sta d2
+	jsr setspr
+	lda tblink
+	and #7
+	bne .nh
+	lda #T_HIVE
+	sta d0
+	lda tblink
+	and #8
+	beq .h
+	lda #T_HIVE+4
+	sta d0
+.h:
+	lda #304
+	sta d1
+	lda #92
+	sta d2
+	jsr blittile
+	inc d0
+	lda #320
+	sta d1
+	jsr blittile
+	inc d0
+	lda #304
+	sta d1
+	lda #108
+	sta d2
+	jsr blittile
+	inc d0
+	lda #320
+	sta d1
+	jsr blittile
+.nh:
+	lda tblink
+	and #15
+	bne .x
+	stz d0			; PRESS SPACE TO START: on for 16 frames, off for 16
+	lda #221		; (the background bands behind it first)
+	sta d1
+	lda #480
+	sta d2
+	lda #17
+	sta d3
+	lda bands+13*2
+	sta d4
+	jsr fillrect
+	lda #238
+	sta d1
+	lda bands+14*2
+	sta d4
+	jsr fillrect
+	lda tblink
+	and #16
+	bne .x
+	lda #s_press
+	sta ra0
+	lda #228
+	sta d1
+	lda #$fff
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+.x:
+	+restall
+	rts
+
+; ---- a new game, a new level ----------------------------------------------------------
+
+!zone newgame
+newgame:
+	stz score
+	stz score+2
+	lda #10000
+	sta nextlife
+	stz nextlife+2
+	lda #3
+	sta lives
+	lda #1
+	sta level
+	rts
+
+; clear d0 bytes (an even number, at least 4) at the address in A, with MVN
+!zone clearmem
+clearmem:
+	tax
+	stz+2 0,x		; (the first word, as the source of the rest)
+	inc
+	inc
+	tay
+	lda d0
+	sec
+	sbc #3
+	phb
+	mvn BANKNUM, BANKNUM	; (copied a byte at a time, so the zeros run along)
+	plb
+	rts
+
+!zone newlevel
+newlevel:
+	+saveall
+	lda #tablesend-tables	; no shells, drones, hives or effects
+	sta d0
+	lda #tables
+	jsr clearmem
+	jsr genmaze
+	lda level		; hives: the level + 2, at most 10
+	clc
+	adc #2
+	cmp #NHIVES+1
+	bcc +
+	lda #NHIVES
++	sta nhives
+	lda level		; a drone every 150 - 10 x level frames, at least 45
+	asl
+	sta t0
+	asl
+	asl
+	clc
+	adc t0
+	sta t0
+	lda #150
+	sec
+	sbc t0
+	bmi +
+	cmp #45
+	bcs ++
++	lda #45
+++	sta spawnper
+	lda level		; at most level + 4 drones about, up to 16
+	clc
+	adc #4
+	cmp #NDRONES+1
+	bcc +
+	lda #NDRONES
++	sta maxdrones
+	lda level		; drones go level + 7 quarter pixels a frame, up to 12
+	clc
+	adc #7
+	cmp #13
+	bcc +
+	lda #12
++	sta dspeed
+	lda #CELLS		; the tank starts in a random cell
+	sta d1
+	jsr randn
+	sta startcx
+	jsr randn
+	sta startcy
+	jsr placehives
+	jsr respawn
+	lda #60
+	sta lvlbanner
+	lda #1
+	sta redraw
+	sta statusdirty
+	lda #$ffff
+	sta lastbanner
+	stz gonext
+	stz goover
+	stz quitreq
+	stz frame
+	jsr bfs
+	+restall
+	rts
+
+; the tank at its starting place, facing up, standing still, safe for 3 seconds; no
+; drones or shells
+!zone respawn
+respawn:
+	pei (d0)
+	lda startcx
+	sta d0
+	jsr cellhome
+	lda d0
+	sta px
+	lda startcy
+	sta d0
+	jsr cellhome
+	lda d0
+	sta py
+	stz pdir
+	stz pspeed
+	stz cooldown
+	lda #90
+	sta invuln
+	lda #ST_PLAY
+	sta state
+	lda #(NSHELLS+NDRONES)*16	; (the drones follow the shells)
+	sta d0
+	lda #shells
+	jsr clearmem
+	pla
+	sta d0
+	rts
+
+; d0 = the pixel where a sprite sits in the middle of cell d0 (a column or a row):
+; (3 x cell + 1) x 16 + 8
+!zone cellhome
+cellhome:
+	lda d0
+	asl
+	tax
+	lda mul3,x
+	inc
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #8
+	sta d0
+	rts
+
+; ---- the maze ------------------------------------------------------------------------
+
+; a random maze: every cell is 2 x 2 floor tiles with walls between them; a depth first
+; walk opens the walls of a maze with one way between any two cells, then more walls
+; are opened, half of them filled with crates, so there are loops
+!zone genmaze
+genmaze:
+	+saveall
+	lda #$0202		; all wall (MVN spreads the first word)
+	sta map
+	ldx #map
+	ldy #map+2
+	lda #64*64-3
+	phb
+	mvn BANKNUM, BANKNUM
+	plb
+	stz d5			; the cells' floors: a few of the second kind
+.fy:
+	stz d4
+.fx:
+	stz d6
+.ft:
+	jsr randb
+	and #3
+	beq .f2
+	lda #T_FLOOR
+	bra .f1
+.f2:
+	lda #T_FLOOR2
+.f1:
+	sta d2
+	lda d4			; tile (3cx + 1 + d6&1, 3cy + 1 + d6>>1)
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d0
+	lda d6
+	and #1
+	clc
+	adc d0
+	sta d0
+	lda d5
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d1
+	lda d6
+	lsr
+	clc
+	adc d1
+	sta d1
+	jsr setmap
+	inc d6
+	lda d6
+	cmp #4
+	bcc .ft
+	inc d4
+	lda d4
+	cmp #CELLS
+	bcc .fx
+	inc d5
+	lda d5
+	cmp #CELLS
+	bcc .fy
+	lda #1024		; the walk
+	sta d0
+	lda #visited
+	jsr clearmem
+	lda #CELLS
+	sta d1
+	jsr randn
+	sta d4			; d4, d5 = the cell
+	jsr randn
+	sta d5
+	jsr visit
+	stz stackp
+	jsr push
+.walk:
+	lda stackp
+	bne +
+	jmp .extra
++	dec
+	tax
+	lda stackx,x
+	and #$00ff
+	sta d4
+	lda stacky,x
+	and #$00ff
+	sta d5
+	stz d6			; d6 = how many neighbours haven't been visited
+	stz d7			; d7 = the direction
+.nb:
+	jsr neighbour
+	bmi .nn
+	jsr visitedp
+	bne .nn
+	ldx d6
+	sep #$20
+	!as
+	lda d7
+	sta nbdirs,x
+	rep #$20
+	!al
+	inc d6
+.nn:
+	inc d7
+	lda d7
+	cmp #4
+	bcc .nb
+	lda d6
+	bne .go
+	dec stackp		; a dead end: back up
+	bra .walk
+.go:
+	sta d1
+	jsr randn
+	tax
+	lda nbdirs,x
+	and #$00ff
+	sta d7
+	lda #T_FLOOR
+	sta d3
+	jsr carve
+	jsr neighbour
+	lda d0
+	sta d4
+	lda d1
+	sta d5
+	jsr visit
+	jsr push
+	jmp .walk
+.extra:
+	lda #70			; 70 tries at opening another wall
+	sta d6
+.x:
+	lda #CELLS
+	sta d1
+	jsr randn
+	sta d4
+	jsr randn
+	sta d5
+	lda #4
+	sta d1
+	jsr randn
+	sta d7
+	jsr neighbour
+	bmi .xn
+	jsr passtile		; still a wall?
+	cmp #T_WALL
+	bne .xn
+	lda #T_FLOOR
+	sta d3
+	jsr randb
+	and #1
+	beq .xc
+	lda #T_CRATE
+	sta d3
+.xc:
+	jsr carve
+.xn:
+	dec d6
+	bne .x
+	+restall
+	rts
+
+; mark cell d4, d5 visited
+!zone visit
+visit:
+	lda d5
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d4
+	tax
+	sep #$20
+	!as
+	lda #1
+	sta visited,x
+	rep #$20
+	!al
+	rts
+
+; A (and Z) = whether cell d0, d1 has been visited
+!zone visitedp
+visitedp:
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	lda visited,x
+	and #$00ff
+	rts
+
+; push cell d4, d5 on the walk's stack
+!zone push
+push:
+	ldx stackp
+	sep #$20
+	!as
+	lda d4
+	sta stackx,x
+	lda d5
+	sta stacky,x
+	rep #$20
+	!al
+	inc stackp
+	rts
+
+; d0, d1 = the cell next to cell d4, d5 in direction d7 (0 up, 1 right, 2 down, 3 left);
+; A = d0, negative if that's outside the maze
+!zone neighbour
+neighbour:
+	lda d7
+	asl
+	tax
+	lda cdx,x
+	clc
+	adc d4
+	sta d0
+	lda cdy,x
+	clc
+	adc d5
+	sta d1
+	lda d0
+	cmp #CELLS
+	bcs .out
+	lda d1
+	cmp #CELLS
+	bcs .out
+	lda d0
+	rts
+.out:
+	lda #$ffff
+	sta d0
+	rts
+
+; set the two tiles of the wall between cell d4, d5 and its neighbour in direction d7
+; to tile d3
+!zone carve
+carve:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	stz d2
+	jsr passxy
+	lda d3
+	sta d2
+	jsr setmap
+	lda #1
+	sta d2
+	jsr passxy
+	lda d3
+	sta d2
+	jsr setmap
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; d2 (and A) = the first tile of the wall between cell d4, d5 and its neighbour in
+; direction d7
+!zone passtile
+passtile:
+	pei (d0)
+	pei (d1)
+	stz d2
+	jsr passxy
+	jsr getmap
+	pla
+	sta d1
+	pla
+	sta d0
+	lda d2
+	rts
+
+; d0, d1 = the tile column and row of tile d2 (0 or 1) of the wall between cell d4, d5
+; and its neighbour in direction d7 (uses t0)
+!zone passxy
+passxy:
+	lda d7
+	asl
+	asl
+	sta t0
+	lda d2
+	asl
+	clc
+	adc t0
+	tax
+	lda d4
+	asl
+	tay
+	lda passtab,x
+	and #$00ff
+	clc
+	adc mul3,y
+	sta d0
+	lda d5
+	asl
+	tay
+	lda passtab+1,x
+	and #$00ff
+	clc
+	adc mul3,y
+	sta d1
+	rts
+
+; the map: tile d2 at column d0, row d1
+!zone setmap
+setmap:
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	sep #$20
+	!as
+	lda d2
+	sta map,x
+	rep #$20
+	!al
+	rts
+
+; d2 (and A) = the tile at column d0, row d1
+!zone getmap
+getmap:
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	lda map,x
+	and #$00ff
+	sta d2
+	rts
+
+; A = 0 (Z set) if tile d2 can be driven over (floor or rubble), 1 if not
+!zone opentile
+opentile:
+	lda d2
+	cmp #T_FLOOR2+1
+	bcc .yes
+	cmp #T_RUBBLE
+	beq .yes
+	lda #1
+	rts
+.yes:
+	lda #0
+	rts
+
+; the hives: in random cells, at least 6 cells (across plus down) from where the tank
+; starts and 3 from each other, and only in dead ends, so a hive never cuts the maze in
+; two
+!zone placehives
+placehives:
+	+saveall
+	stz d6			; d6 = how many there are
+	lda #400		; d7 = tries left
+	sta d7
+.try:
+	dec d7
+	bne +
+	jmp .end
++	lda #CELLS
+	sta d1
+	jsr randn
+	sta d4
+	jsr randn
+	sta d5
+	lda d4
+	sta d0
+	lda d5
+	sta d1
+	lda startcx
+	sta d2
+	lda startcy
+	sta d3
+	jsr cdist
+	cmp #6
+	bcc .try
+	jsr exits
+	cmp #1
+	bne .try
+	lda d6			; ph_end = the next free entry
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #hives
+	sta ph_end
+	lda #hives
+	sta ra2
+.cl:
+	lda ra2
+	cmp ph_end
+	bcs .place
+	tax
+	lda d4
+	sta d0
+	lda d5
+	sta d1
+	lda+2 R_X,x
+	sta d2
+	lda+2 R_Y,x
+	sta d3
+	jsr cdist
+	cmp #3
+	bcc .try
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	bra .cl
+.place:
+	ldx ph_end
+	lda #1
+	sta+2 R_ACT,x
+	lda d4
+	sta+2 R_X,x
+	lda d5
+	sta+2 R_Y,x
+	lda #HIVEHP
+	sta+2 HV_HP,x
+	lda d6			; the first drones come out at different times
+	asl			; (d6 x 25 + 40)
+	asl
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	adc d6
+	adc #40
+	sta+2 HV_TIMER,x
+	lda d4			; its tiles
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d0
+	lda d5
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d1
+	lda #T_HIVE
+	sta d2
+	jsr setmap
+	inc d0
+	inc d2
+	jsr setmap
+	dec d0
+	inc d1
+	inc d2
+	jsr setmap
+	inc d0
+	inc d2
+	jsr setmap
+	inc d6
+	lda d6
+	cmp nhives
+	bcs .end
+	jmp .try
+.end:
+	lda d6
+	sta nhives
+	sta hivesleft
+	+restall
+	rts
+
+; d0 (and A) = how many of cell d4, d5's walls are open (a crate counts as open)
+!zone exits
+exits:
+	pei (d1)
+	pei (d2)
+	pei (d6)
+	pei (d7)
+	stz d6
+	stz d7
+.d:
+	jsr neighbour
+	bmi .n
+	jsr passtile
+	cmp #T_WALL
+	beq .n
+	inc d6
+.n:
+	inc d7
+	lda d7
+	cmp #4
+	bcc .d
+	lda d6
+	sta rv
+	pla
+	sta d7
+	pla
+	sta d6
+	pla
+	sta d2
+	pla
+	sta d1
+	lda rv
+	sta d0
+	rts
+
+; d0 (and A) = |d0 - d2| + |d1 - d3|
+!zone cdist
+cdist:
+	lda d0
+	sec
+	sbc d2
+	bpl +
+	eor #$ffff
+	inc
++	sta d0
+	lda d1
+	sec
+	sbc d3
+	bpl +
+	eor #$ffff
+	inc
++	clc
+	adc d0
+	sta d0
+	rts
+
+; A = 1 (Z clear) if the tank (or a drone) can go from cell d4, d5 to its neighbour in
+; direction d7: it's in the maze, the wall between is open, and it isn't a hive; 0 if not.
+; d0, d1 = the neighbour (uses t1, t2)
+!zone passable
+passable:
+	pei (d2)
+	pei (d3)
+	jsr neighbour
+	bmi .no
+	lda d0
+	sta t1
+	lda d1
+	sta t2
+	stz d2
+	jsr passxy
+	jsr getmap
+	jsr opentile
+	bne .no2
+	lda #1
+	sta d2
+	jsr passxy
+	jsr getmap
+	jsr opentile
+	bne .no2
+	lda t1			; is the neighbour a hive?
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d0
+	lda t2
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d1
+	jsr getmap
+	cmp #T_HIVE
+	bcs .no2
+	lda t1
+	sta d0
+	lda t2
+	sta d1
+	lda #1
+	sta rv
+	bra .x
+.no2:
+	lda t1
+	sta d0
+	lda t2
+	sta d1
+.no:
+	stz rv
+.x:
+	pla
+	sta d3
+	pla
+	sta d2
+	lda rv
+	rts
+
+; ---- finding the way to the tank -------------------------------------------------------
+
+; d0, d1 = the cell the tank is in (pcx, pcy too)
+!zone playercell
+playercell:
+	lda px
+	clc
+	adc #8
+	lsr
+	lsr
+	lsr
+	lsr
+	tax
+	lda div3,x
+	and #$00ff
+	sta d0
+	sta pcx
+	lda py
+	clc
+	adc #8
+	lsr
+	lsr
+	lsr
+	lsr
+	tax
+	lda div3,x
+	and #$00ff
+	sta d1
+	sta pcy
+	rts
+
+; dist = how many cells each cell is from the tank's cell (255: no way there), a breadth
+; first search out from the tank
+!zone bfs
+bfs:
+	+saveall
+	lda #$ffff		; (MVN spreads the first word)
+	sta dist
+	ldx #dist
+	ldy #dist+2
+	lda #1024-3
+	phb
+	mvn BANKNUM, BANKNUM
+	plb
+	jsr playercell
+	sep #$20
+	!as
+	lda d0
+	sta queuex
+	lda d1
+	sta queuey
+	rep #$20
+	!al
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	sep #$20
+	!as
+	lda #0
+	sta dist,x
+	rep #$20
+	!al
+	stz d6			; d6 = the head of the queue
+	lda #1			; d3 = its tail
+	sta d3
+.loop:
+	lda d6
+	cmp d3
+	beq .done
+	tax
+	lda queuex,x
+	and #$00ff
+	sta d4
+	lda queuey,x
+	and #$00ff
+	sta d5
+	inc d6
+	lda d5
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d4
+	tax
+	lda dist,x		; d2 = its distance + 1
+	and #$00ff
+	inc
+	sta d2
+	stz d7
+.dir:
+	jsr passable		; d0, d1 = the neighbour
+	beq .nd
+	lda d1			; its index in dist: row x 32 + column
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	lda dist,x
+	and #$00ff
+	cmp #$ff
+	bne .nd			; (it has a distance already)
+	sep #$20
+	!as
+	lda d2
+	sta dist,x
+	ldx d3			; on the queue
+	lda d0
+	sta queuex,x
+	lda d1
+	sta queuey,x
+	rep #$20
+	!al
+	inc d3
+.nd:
+	inc d7
+	lda d7
+	cmp #4
+	bcc .dir
+	bra .loop
+.done:
+	+restall
+	rts
+
+; ---- the frame's work --------------------------------------------------------------------
+
+!zone update
+update:
+	+saveall
+	inc frame
+	jsr upd_effects
+	lda lvlbanner
+	beq .nb
+	dec lvlbanner
+.nb:
+	lda state
+	cmp #ST_PLAY
+	bne .notplay
+	jsr upd_player
+	jsr upd_shells
+	lda frame
+	and #7
+	bne .nobfs
+	jsr bfs
+.nobfs:
+	jsr upd_drones
+	jsr upd_hives
+	bra .out
+.notplay:
+	cmp #ST_DYING
+	bne .notdying
+	jsr upd_drones
+	dec timer
+	bne .out
+	dec lives
+	bne .again
+	lda #ST_OVER
+	sta state
+	lda #150
+	sta timer
+	bra .out
+.again:
+	jsr respawn
+	ldx #hives		; the hives start their count again
+.ht:
+	lda spawnper
+	sta+2 HV_TIMER,x
+	txa
+	clc
+	adc #16
+	tax
+	cpx #hives+NHIVES*16
+	bcc .ht
+	jsr bfs
+	bra .out
+.notdying:
+	cmp #ST_DONE
+	bne .over
+	dec timer
+	bne .out
+	lda #1
+	sta gonext
+	bra .out
+.over:
+	dec timer
+	bne .out
+	lda #1
+	sta goover
+.out:
+	+restall
+	rts
+
+; ---- the keys ----------------------------------------------------------------------------
+
+!zone keys
+keys:
+	+saveall
+.loop:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	bne +
+	jmp .done
++	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	+iob IO_KEYQ_DEQUEUE, 0
+	jsr upper
+	lda d0
+	cmp #'Q'
+	bne +
+	jmp .quit
++	cmp #$1b
+	bne +
+	jmp .quit
++	ldx state
+	cpx #ST_OVER
+	bne .n1
+	cmp #' '		; game over: Space goes on after a second
+	bne .loop
+	lda timer
+	cmp #121
+	bcs .loop
+	lda #1
+	sta goover
+	bra .loop
+.n1:
+	cmp #'P'
+	bne .n2
+	jsr pause
+	bra .loop
+.n2:
+	cmp #'M'
+	bne .n3
+	jsr mapview
+	bra .loop
+.n3:
+	ldx state
+	bne .loop
+	cmp #$08
+	beq .left
+	cmp #'A'
+	beq .left
+	cmp #$0b
+	beq .right
+	cmp #'D'
+	beq .right
+	cmp #$09
+	beq .faster
+	cmp #'W'
+	beq .faster
+	cmp #$0a
+	beq .slower
+	cmp #'S'
+	beq .slower
+	cmp #'X'
+	beq .stop
+	cmp #' '
+	beq .fire
+	jmp .loop
+.left:
+	lda pdir
+	dec
+	and #7
+	sta pdir
+	jmp .loop
+.right:
+	lda pdir
+	inc
+	and #7
+	sta pdir
+	jmp .loop
+.faster:
+	lda pspeed
+	cmp #3
+	bne +
+	jmp .loop
++	inc pspeed
+	jmp .loop
+.slower:
+	lda pspeed
+	bpl +
+	jmp .loop
++	dec pspeed
+	jmp .loop
+.stop:
+	stz pspeed
+	jmp .loop
+.fire:
+	jsr fire
+	jmp .loop
+.quit:
+	lda #1
+	sta quitreq
+.done:
+	+restall
+	rts
+
+; d0 in upper case
+!zone upper
+upper:
+	lda d0
+	cmp #'a'
+	bcc .x
+	cmp #'z'+1
+	bcs .x
+	sec
+	sbc #32
+	sta d0
+.x:
+	rts
+
+; P: the game stops until a key is pressed
+!zone pause
+pause:
+	+saveall
+	stz d0			; the maze without any other message
+	stz d1
+	lda #480
+	sta d2
+	lda #VIEWH
+	sta d3
+	jsr drawregion
+	lda #s_paused
+	sta ra0
+	lda #112
+	sta d1
+	lda #$ff4
+	sta d2
+	lda #3
+	sta d3
+	jsr banner
+.l:
+	jsr waitframe
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .l
+	+iob IO_KEYQ_DEQUEUE, 0
+	lda #1			; (the maze again, without PAUSED)
+	sta redraw
+	+restall
+	rts
+
+; M: the whole maze, until a key is pressed
+!zone mapview
+mapview:
+	+saveall
+	+iob IO_GR_SPRITES_ON, 0	; (no sprites over the map)
+	stz mapblink
+.l:
+	jsr drawmap
+	jsr waitframe
+	inc mapblink
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .l
+	+iob IO_KEYQ_DEQUEUE, 0
+	+iob IO_GR_SPRITES_ON, $80
+	lda #1
+	sta redraw
+	+restall
+	rts
+
+; ---- the tank ------------------------------------------------------------------------------
+
+; Space: a shell from the end of the gun, if one of the four is free and the gun has
+; cooled down
+!zone fire
+fire:
+	lda cooldown
+	bne .out
+	ldx #shells
+.f:
+	lda+2 R_ACT,x
+	beq .got
+	txa
+	clc
+	adc #16
+	tax
+	cpx #shells+NSHELLS*16
+	bcc .f
+.out:
+	rts
+.got:
+	lda #1
+	sta+2 R_ACT,x
+	lda pdir
+	asl
+	tay
+	lda dirx,y		; 8 pixels out from the middle of the tank
+	asl
+	asl
+	asl
+	clc
+	adc px
+	clc
+	adc #8
+	sta+2 R_X,x
+	lda diry,y
+	asl
+	asl
+	asl
+	clc
+	adc py
+	clc
+	adc #8
+	sta+2 R_Y,x
+	lda dirx,y		; 6 pixels a frame
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta+2 SH_DX,x
+	lda diry,y
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta+2 SH_DY,x
+	lda #40
+	sta+2 SH_LIFE,x
+	lda #6
+	sta cooldown
+	rts
+
+; the tank goes |speed| pixels along its direction (backwards for speed -1), sideways
+; and up and down separately, so it slides along a wall it meets at an angle
+!zone upd_player
+upd_player:
+	+saveall
+	lda cooldown
+	beq .c
+	dec cooldown
+.c:
+	lda invuln
+	beq .i
+	dec invuln
+.i:
+	lda pspeed
+	bne +
+	jmp .out
++	sta d6
+	lda pdir
+	asl
+	tax
+	lda dirx,x
+	sta d4
+	lda diry,x
+	sta d5
+	lda d6
+	bpl .step
+	lda d4			; backwards
+	eor #$ffff
+	inc
+	sta d4
+	lda d5
+	eor #$ffff
+	inc
+	sta d5
+	lda d6
+	eor #$ffff
+	inc
+	sta d6
+.step:
+	lda d4
+	beq .y
+	clc
+	adc px
+	sta d0
+	lda py
+	sta d1
+	jsr blocked
+	bne .xb
+	lda d0
+	sta px
+	bra .y
+.xb:
+	lda d5
+	bne .y
+	jsr assistx
+.y:
+	lda d5
+	beq .n
+	lda px
+	sta d0
+	lda py
+	clc
+	adc d5
+	sta d1
+	jsr blocked
+	bne .yb
+	lda d1
+	sta py
+	bra .n
+.yb:
+	lda d4
+	bne .n
+	jsr assisty
+.n:
+	dec d6
+	bne .step
+.out:
+	+restall
+	rts
+
+; going sideways (d4 = -1 or 1) into a wall: if there's an opening within 10 pixels up
+; or down, slip a pixel towards it, so the tank turns into side passages easily
+!zone assistx
+assistx:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	lda #1			; d2 = how far to look
+	sta d2
+.k:
+	lda px
+	clc
+	adc d4
+	sta d0
+	lda py
+	sec
+	sbc d2
+	sta d1
+	jsr blocked
+	bne .k2
+	lda #$ffff
+	sta d3
+	bra .go
+.k2:
+	lda py
+	clc
+	adc d2
+	sta d1
+	jsr blocked
+	bne .k3
+	lda #1
+	sta d3
+	bra .go
+.k3:
+	inc d2
+	lda d2
+	cmp #11
+	bcc .k
+	bra .x
+.go:
+	lda px
+	sta d0
+	lda py
+	clc
+	adc d3
+	sta d1
+	jsr blocked
+	bne .x
+	lda d1
+	sta py
+.x:
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; going up or down (d5 = -1 or 1) into a wall: the same, left or right
+!zone assisty
+assisty:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	lda #1
+	sta d2
+.k:
+	lda py
+	clc
+	adc d5
+	sta d1
+	lda px
+	sec
+	sbc d2
+	sta d0
+	jsr blocked
+	bne .k2
+	lda #$ffff
+	sta d3
+	bra .go
+.k2:
+	lda px
+	clc
+	adc d2
+	sta d0
+	jsr blocked
+	bne .k3
+	lda #1
+	sta d3
+	bra .go
+.k3:
+	inc d2
+	lda d2
+	cmp #11
+	bcc .k
+	bra .x
+.go:
+	lda px
+	clc
+	adc d3
+	sta d0
+	lda py
+	sta d1
+	jsr blocked
+	bne .x
+	lda d0
+	sta px
+.x:
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; A = 1 (Z clear) if a tank at d0, d1 (its top left corner) would be on a wall, a crate
+; or a hive: the tank is the 12 x 12 pixels in the middle of its 16 x 16 picture
+; (uses t3-t5)
+!zone blocked
+blocked:
+	lda d0
+	clc
+	adc #2
+	sta t4
+	lda d1
+	clc
+	adc #2
+	sta t5
+	jsr solidat
+	bne .x
+	lda t4
+	clc
+	adc #11
+	sta t4
+	jsr solidat
+	bne .x
+	lda t5
+	clc
+	adc #11
+	sta t5
+	jsr solidat
+	bne .x
+	lda t4
+	sec
+	sbc #11
+	sta t4
+	jsr solidat
+.x:
+	rts
+
+; A = 1 (Z clear) if pixel t4, t5 of the maze is on a tile that can't be driven over
+!zone solidat
+solidat:
+	lda t4
+	lsr
+	lsr
+	lsr
+	lsr
+	sta t3
+	lda t5
+	and #$fff0		; (row / 16 x 64)
+	asl
+	asl
+	clc
+	adc t3
+	tax
+	lda map,x
+	and #$00ff
+	cmp #T_FLOOR2+1
+	bcc .open
+	cmp #T_RUBBLE
+	beq .open
+	lda #1
+	rts
+.open:
+	lda #0
+	rts
+
+; the tank is hit: it blows up, and a new one comes in 2 seconds (if there is one)
+!zone playerdie
+playerdie:
+	pei (d0)
+	pei (d1)
+	pei (d4)
+	lda #ST_DYING
+	sta state
+	lda #60
+	sta timer
+	stz pspeed
+	lda px
+	sta d0
+	lda py
+	sta d1
+	stz d4
+	jsr boom
+	lda d0
+	sec
+	sbc #6
+	sta d0
+	lda d1
+	clc
+	adc #5
+	sta d1
+	lda #5
+	sta d4
+	jsr boom
+	lda d0
+	clc
+	adc #12
+	sta d0
+	lda d1
+	sec
+	sbc #10
+	sta d1
+	lda #10
+	sta d4
+	jsr boom
+	pla
+	sta d4
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; ---- shells ----------------------------------------------------------------------------
+
+!zone upd_shells
+upd_shells:
+	+saveall
+	lda #shells
+	sta ra2
+.s:
+	ldx ra2
+	lda+2 R_ACT,x
+	bne +
+	jmp .n
++	lda+2 SH_DX,x
+	clc
+	adc+2 R_X,x
+	sta+2 R_X,x
+	lda+2 SH_DY,x
+	clc
+	adc+2 R_Y,x
+	sta+2 R_Y,x
+	lda+2 SH_LIFE,x
+	dec
+	sta+2 SH_LIFE,x
+	bne +
+	jmp .off
++	lda+2 R_X,x
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d0
+	lda+2 R_Y,x
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d1
+	jsr getmap
+	jsr opentile
+	bne .hit
+	lda #drones		; a drone?
+	sta ra3
+.d:
+	ldy ra3
+	lda+2 R_ACT,y
+	beq .dn
+	ldx ra2
+	lda+2 R_X,y
+	clc
+	adc #8
+	sec
+	sbc+2 R_X,x
+	bpl +
+	eor #$ffff
+	inc
++	cmp #9
+	bcs .dn
+	lda+2 R_Y,y
+	clc
+	adc #8
+	sec
+	sbc+2 R_Y,x
+	bpl +
+	eor #$ffff
+	inc
++	cmp #9
+	bcs .dn
+	lda #0			; got it
+	sta+2 R_ACT,y
+	lda+2 R_X,y
+	sta d0
+	lda+2 R_Y,y
+	sta d1
+	stz d4
+	jsr boom
+	lda #50
+	jsr addscore16
+	bra .off
+.dn:
+	lda ra3
+	clc
+	adc #16
+	sta ra3
+	cmp #drones+NDRONES*16
+	bcc .d
+	bra .n
+.hit:
+	lda d2
+	cmp #T_CRATE
+	bne .h2
+	lda #T_CRATE2		; a crate cracks,
+	sta d2
+	jsr settile
+	bra .spark
+.h2:
+	cmp #T_CRATE2
+	bne .h3
+	lda #T_RUBBLE		; then goes
+	sta d2
+	jsr settile
+	lda d0
+	asl
+	asl
+	asl
+	asl
+	sta d0
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	sta d1
+	stz d4
+	jsr boom
+	lda #10
+	jsr addscore16
+	bra .off
+.h3:
+	cmp #T_HIVE
+	bcc .spark
+	jsr hithive
+.spark:
+	ldx ra2
+	lda+2 R_X,x
+	sec
+	sbc #8
+	sta d0
+	lda+2 R_Y,x
+	sec
+	sbc #8
+	sta d1
+	jsr spark
+.off:
+	ldx ra2
+	lda #0
+	sta+2 R_ACT,x
+.n:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #shells+NSHELLS*16
+	bcs +
+	jmp .s
++	+restall
+	rts
+
+; a shell hit the hive with a tile at column d0, row d1
+!zone hithive
+hithive:
+	+saveall
+	ldx d0
+	lda div3,x
+	and #$00ff
+	sta d4
+	ldx d1
+	lda div3,x
+	and #$00ff
+	sta d5
+	ldx #hives
+.h:
+	lda+2 R_ACT,x
+	beq .nj
+	lda+2 R_X,x
+	cmp d4
+	bne .nj
+	lda+2 R_Y,x
+	cmp d5
+	beq +
+.nj:
+	jmp .n
++	lda+2 HV_HP,x
+	dec
+	sta+2 HV_HP,x
+	beq +
+	jmp .x
++	lda #0			; destroyed
+	sta+2 R_ACT,x
+	lda d4
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d0
+	lda d5
+	asl
+	tax
+	lda mul3,x
+	inc
+	sta d1
+	lda #T_RUBBLE
+	sta d2
+	jsr settile
+	inc d0
+	jsr settile
+	inc d1
+	jsr settile
+	dec d0
+	jsr settile
+	dec d1
+	lda d0			; explosions all over it
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #8
+	sta d0
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #8
+	sta d1
+	stz d4
+	jsr boom
+	lda d0
+	sec
+	sbc #8
+	sta d0
+	lda d1
+	sec
+	sbc #8
+	sta d1
+	lda #4
+	sta d4
+	jsr boom
+	lda d0
+	clc
+	adc #16
+	sta d0
+	lda #8
+	sta d4
+	jsr boom
+	lda d1
+	clc
+	adc #16
+	sta d1
+	lda #12
+	sta d4
+	jsr boom
+	lda d0
+	sec
+	sbc #16
+	sta d0
+	lda #16
+	sta d4
+	jsr boom
+	lda #500
+	jsr addscore16
+	dec hivesleft
+	bne .x
+	jsr leveldone
+	bra .x
+.n:
+	txa
+	clc
+	adc #16
+	tax
+	cpx #hives+NHIVES*16
+	bcs .x
+	jmp .h
+.x:
+	+restall
+	rts
+
+; the last hive is gone: every drone blows up, and a bonus of 1000 x the level
+!zone leveldone
+leveldone:
+	+saveall
+	lda #ST_DONE
+	sta state
+	lda #90
+	sta timer
+	stz d4
+	lda #drones
+	sta ra2
+.d:
+	ldx ra2
+	lda+2 R_ACT,x
+	beq .n
+	lda #0
+	sta+2 R_ACT,x
+	lda+2 R_X,x
+	sta d0
+	lda+2 R_Y,x
+	sta d1
+	jsr boom
+	inc d4
+	inc d4
+	inc d4
+.n:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #drones+NDRONES*16
+	bcc .d
+	jsr levelbonus
+	jsr addscore
+	+restall
+	rts
+
+; pts = 1000 x the level
+!zone levelbonus
+levelbonus:
+	stz pts
+	stz pts+2
+	ldx level
+	beq .x
+.l:
+	lda pts
+	clc
+	adc #1000
+	sta pts
+	lda pts+2
+	adc #0
+	sta pts+2
+	dex
+	bne .l
+.x:
+	rts
+
+; add A to the score
+!zone addscore16
+addscore16:
+	sta pts
+	stz pts+2
+	; (on into addscore)
+
+; add pts (32 bits) to the score (up to 999999); a tank more every 10000 (up to 9)
+!zone addscore
+addscore:
+	lda score
+	clc
+	adc pts
+	sta score
+	lda score+2
+	adc pts+2
+	sta score+2
+	cmp #999999 >> 16	; (999999 = $0F423F)
+	bcc .c
+	bne .cap
+	lda score
+	cmp #999999 & $ffff
+	bcc .c
+.cap:
+	lda #999999 & $ffff
+	sta score
+	lda #999999 >> 16
+	sta score+2
+.c:
+	lda score+2
+	cmp nextlife+2
+	bcc .x
+	bne .life
+	lda score
+	cmp nextlife
+	bcc .x
+.life:
+	lda nextlife
+	clc
+	adc #10000
+	sta nextlife
+	lda nextlife+2
+	adc #0
+	sta nextlife+2
+	lda lives
+	cmp #9
+	bcs .x
+	inc lives
+.x:
+	rts
+
+; ---- drones and hives ------------------------------------------------------------------
+
+; d4, d5 = the cell of the drone at ra2
+!zone dronecell
+dronecell:
+	ldy ra2
+	lda+2 R_X,y
+	clc
+	adc #8
+	lsr
+	lsr
+	lsr
+	lsr
+	tax
+	lda div3,x
+	and #$00ff
+	sta d4
+	lda+2 R_Y,y
+	clc
+	adc #8
+	lsr
+	lsr
+	lsr
+	lsr
+	tax
+	lda div3,x
+	and #$00ff
+	sta d5
+	rts
+
+; drones go from cell to cell, always to one closer to the tank (dist); in the tank's
+; own cell they go straight for it. They go dspeed quarter pixels a frame
+!zone upd_drones
+upd_drones:
+	+saveall
+	stz ndrones
+	lda #drones
+	sta ra2
+.d:
+	ldx ra2
+	lda+2 R_ACT,x
+	bne +
+	jmp .n
++	inc ndrones
+	jsr dronecell
+	lda state
+	bne .mv
+	lda d4
+	cmp pcx
+	bne .mv
+	lda d5
+	cmp pcy
+	bne .mv
+	lda d4			; the tank's cell: straight for it (but staying in the cell)
+	sta d0
+	jsr cellhome
+	lda px
+	sta d1
+	jsr clamp8
+	ldx ra2
+	lda d1
+	sta+2 DR_TX,x
+	lda d5
+	sta d0
+	jsr cellhome
+	lda py
+	sta d1
+	jsr clamp8
+	ldx ra2
+	lda d1
+	sta+2 DR_TY,x
+.mv:
+	ldx ra2
+	lda+2 DR_ACC,x
+	clc
+	adc dspeed
+	sta d6
+	and #3
+	sta+2 DR_ACC,x
+	lda d6
+	lsr
+	lsr
+	sta d6
+	beq .col
+.st:
+	ldx ra2
+	lda+2 R_X,x
+	cmp+2 DR_TX,x
+	beq .sy
+	bcc .xp
+	dec
+	bra .sx
+.xp:
+	inc
+.sx:
+	sta+2 R_X,x
+.sy:
+	lda+2 R_Y,x
+	cmp+2 DR_TY,x
+	beq .at
+	bcc .yp
+	dec
+	bra .sy2
+.yp:
+	inc
+.sy2:
+	sta+2 R_Y,x
+.at:
+	lda+2 R_X,x
+	cmp+2 DR_TX,x
+	bne .ns
+	lda+2 R_Y,x
+	cmp+2 DR_TY,x
+	bne .ns
+	jsr choose
+.ns:
+	dec d6
+	bne .st
+.col:
+	lda state		; did it reach the tank?
+	bne .n
+	lda invuln
+	bne .n
+	ldx ra2
+	lda+2 R_X,x
+	sec
+	sbc px
+	bpl +
+	eor #$ffff
+	inc
++	cmp #12
+	bcs .n
+	lda+2 R_Y,x
+	sec
+	sbc py
+	bpl +
+	eor #$ffff
+	inc
++	cmp #12
+	bcs .n
+	lda #0
+	sta+2 R_ACT,x
+	lda+2 R_X,x
+	sta d0
+	lda+2 R_Y,x
+	sta d1
+	stz d4
+	jsr boom
+	jsr playerdie
+.n:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #drones+NDRONES*16
+	bcs +
+	jmp .d
++	+restall
+	rts
+
+; d1 kept between d0 - 8 and d0 + 8
+!zone clamp8
+clamp8:
+	lda d0
+	sec
+	sbc #8
+	cmp d1
+	bcc +
+	sta d1
++	lda d0
+	clc
+	adc #8
+	cmp d1
+	bcs +
+	sta d1
++	rts
+
+; the drone at ra2 has got where it was going: where next? To the middle of its cell,
+; then on to a neighbouring cell closer to the tank (or any way out, if there's none)
+!zone choose
+choose:
+	+saveall
+	jsr dronecell
+	lda state
+	bne .nc
+	lda d4
+	cmp pcx
+	bne .nc
+	lda d5
+	cmp pcy
+	bne .nc
+	jmp .x			; (in the tank's cell: upd_drones steers it)
+.nc:
+	lda d4
+	sta d0
+	jsr cellhome
+	lda d0
+	sta d2
+	lda d5
+	sta d0
+	jsr cellhome
+	lda d0
+	sta d3
+	ldx ra2
+	lda+2 R_X,x
+	cmp d2
+	bne .home
+	lda+2 R_Y,x
+	cmp d3
+	beq .pick
+.home:
+	lda d2
+	sta+2 DR_TX,x
+	lda d3
+	sta+2 DR_TY,x
+	jmp .x
+.pick:
+	lda d5
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d4
+	tax
+	lda dist,x		; d6 = how far this cell is
+	and #$00ff
+	sta d6
+	jsr randb
+	and #3
+	sta cstart		; (start at a random direction)
+	stz d2
+.p1:
+	lda cstart
+	clc
+	adc d2
+	and #3
+	sta d7
+	jsr passable
+	beq .p1n
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d0
+	tax
+	lda dist,x
+	and #$00ff
+	cmp d6
+	bcc .go
+.p1n:
+	inc d2
+	lda d2
+	cmp #4
+	bcc .p1
+	stz d2
+.p2:
+	lda cstart
+	clc
+	adc d2
+	and #3
+	sta d7
+	jsr passable
+	bne .go
+	inc d2
+	lda d2
+	cmp #4
+	bcc .p2
+	bra .x
+.go:
+	lda d1
+	sta d3
+	jsr cellhome
+	ldx ra2
+	lda d0
+	sta+2 DR_TX,x
+	lda d3
+	sta d0
+	jsr cellhome
+	ldx ra2
+	lda d0
+	sta+2 DR_TY,x
+.x:
+	+restall
+	rts
+
+; every spawnper frames a hive lets a drone out (while there are fewer than maxdrones)
+!zone upd_hives
+upd_hives:
+	+saveall
+	lda #hives
+	sta ra2
+.h:
+	ldx ra2
+	lda+2 R_ACT,x
+	beq .n
+	lda+2 HV_TIMER,x
+	dec
+	sta+2 HV_TIMER,x
+	bne .n
+	lda spawnper
+	sta+2 HV_TIMER,x
+	lda ndrones
+	cmp maxdrones
+	bcs .n
+	jsr spawn
+.n:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #hives+NHIVES*16
+	bcc .h
+	+restall
+	rts
+
+; a drone comes out of the hive at ra2 into a neighbouring cell it can get to
+!zone spawn
+spawn:
+	+saveall
+	ldx ra2
+	lda+2 R_X,x
+	sta d4
+	lda+2 R_Y,x
+	sta d5
+	jsr randb
+	and #3
+	sta d6
+	stz d2
+.k:
+	lda d6
+	clc
+	adc d2
+	and #3
+	sta d7
+	jsr passable
+	bne .ok
+	inc d2
+	lda d2
+	cmp #4
+	bcc .k
+	bra .x
+.ok:
+	ldy #drones
+.f:
+	lda+2 R_ACT,y
+	beq .got
+	tya
+	clc
+	adc #16
+	tay
+	cpy #drones+NDRONES*16
+	bcc .f
+	bra .x
+.got:
+	sty ra3
+	lda #1
+	sta+2 R_ACT,y
+	jsr cellhome
+	ldy ra3
+	lda d0
+	sta+2 R_X,y
+	sta+2 DR_TX,y
+	sta d2
+	lda d1
+	sta d0
+	jsr cellhome
+	ldy ra3
+	lda d0
+	sta+2 R_Y,y
+	sta+2 DR_TY,y
+	lda #0
+	sta+2 DR_ACC,y
+	inc ndrones
+	lda d0
+	sta d1
+	lda d2
+	sta d0
+	jsr spark
+.x:
+	+restall
+	rts
+
+; ---- effects ---------------------------------------------------------------------------------
+
+; a small flash at d0, d1 (the top left of its picture)
+!zone spark
+spark:
+	pei (d2)
+	pei (d3)
+	pei (d4)
+	lda #S_EXPL
+	sta d2
+	lda #2
+	sta d3
+	stz d4
+	jsr addeffect
+	pla
+	sta d4
+	pla
+	sta d3
+	pla
+	sta d2
+	rts
+
+; an explosion at d0, d1, starting in d4 frames
+!zone boom
+boom:
+	pei (d2)
+	pei (d3)
+	lda #S_EXPL
+	sta d2
+	lda #6
+	sta d3
+	jsr addeffect
+	pla
+	sta d3
+	pla
+	sta d2
+	rts
+
+; an effect at d0, d1: pictures d2 to d2 + d3 - 1, 3 frames each, after d4 frames
+!zone addeffect
+addeffect:
+	ldx #effects
+.f:
+	lda+2 R_ACT,x
+	beq .g
+	txa
+	clc
+	adc #16
+	tax
+	cpx #effects+NEFFECTS*16
+	bcc .f
+	rts
+.g:
+	lda #1
+	sta+2 R_ACT,x
+	lda d0
+	sta+2 R_X,x
+	lda d1
+	sta+2 R_Y,x
+	lda d4
+	eor #$ffff
+	inc
+	sta+2 EF_T,x
+	lda d2
+	sta+2 EF_F0,x
+	lda d3
+	sta+2 EF_N,x
+	rts
+
+!zone upd_effects
+upd_effects:
+	ldx #effects
+.e:
+	lda+2 R_ACT,x
+	beq .n
+	lda+2 EF_N,x		; t0 = how long it lasts: 3 frames a picture
+	sta t0
+	asl
+	clc
+	adc t0
+	sta t0
+	lda+2 EF_T,x
+	inc
+	sta+2 EF_T,x
+	bmi .n			; (not started yet)
+	cmp t0
+	bcc .n
+	lda #0
+	sta+2 R_ACT,x
+.n:
+	txa
+	clc
+	adc #16
+	tax
+	cpx #effects+NEFFECTS*16
+	bcc .e
+	rts
+
+; ---- drawing the frame ---------------------------------------------------------------------
+
+; the frame: the view moves with the tank (the blitter moves the maze on the screen and the
+; strips that come into view are drawn), the hives glow, the sprites move, the messages
+; and the status bar
+!zone render
+render:
+	+saveall
+	jsr bannerid
+	sta d7			; d7 = the message that should show
+	cmp lastbanner
+	beq .sb
+	lda #1			; it changed: the maze again, then the new one
+	sta redraw
+.sb:
+	jsr camera		; d0, d1 = where the view should be
+	lda redraw
+	bne .full
+	lda d0
+	sec
+	sbc camx
+	sta d2
+	lda d1
+	sec
+	sbc camy
+	sta d3
+	ora d2
+	beq .still
+	lda d7			; (a message is on the screen: it would move too)
+	bne .full
+	lda d0
+	sta camx
+	lda d1
+	sta camy
+	jsr scroll
+	bra .still
+.full:
+	lda d0
+	sta camx
+	lda d1
+	sta camy
+	stz d0
+	stz d1
+	lda #480
+	sta d2
+	lda #VIEWH
+	sta d3
+	jsr drawregion
+	stz redraw
+	lda d7
+	sta d0
+	jsr drawbanner
+	lda d7
+	sta lastbanner
+	bra .spr
+.still:
+	lda d7
+	bne .spr
+	lda frame		; the hives glow on and off
+	and #7
+	bne .spr
+	jsr pulse
+.spr:
+	jsr sprites
+	jsr drawstatus
+	+restall
+	rts
+
+; d0, d1 = where the view should be: the tank in the middle, but not past the maze's edges
+!zone camera
+camera:
+	lda px
+	sec
+	sbc #240-8
+	bpl +
+	lda #0
++	cmp #1024-480+1
+	bcc +
+	lda #1024-480
++	sta d0
+	lda py
+	sec
+	sbc #128-8
+	bpl +
+	lda #0
++	cmp #1024-VIEWH+1
+	bcc +
+	lda #1024-VIEWH
++	sta d1
+	rts
+
+; the view has moved d2 pixels right and d3 down (camx, camy are the new place): the
+; blitter moves what's on the screen the other way, then the strips that came into view
+; are drawn
+!zone scroll
+scroll:
+	+saveall
+	lda d2			; (too far: all of it)
+	bpl +
+	eor #$ffff
+	inc
++	cmp #480
+	bcs .allj
+	lda d3
+	bpl +
+	eor #$ffff
+	inc
++	cmp #VIEWH
+	bcc +
+.allj:
+	jmp .all
++
+	lda d2
+	sta scdx
+	lda d3
+	sta scdy
+	+iob IO_GR_BLIT_MODE, 1
+	lda d2			; the columns that stay on the screen, and where they go
+	bmi .xl
+	sta IO_GR_BLIT_X1
+	lda #479
+	sta IO_GR_BLIT_X2
+	lda #0
+	sta IO_GR_BLIT_DX
+	bra .y
+.xl:
+	lda #0
+	sta IO_GR_BLIT_X1
+	lda #479
+	clc
+	adc d2
+	sta IO_GR_BLIT_X2
+	lda d2
+	eor #$ffff
+	inc
+	sta IO_GR_BLIT_DX
+.y:
+	lda d3			; the rows, and where they go
+	bmi .yl
+	sta IO_GR_BLIT_Y1
+	lda #VIEWH-1
+	sta IO_GR_BLIT_Y2
+	lda #0
+	sta IO_GR_BLIT_DY
+	bra .b
+.yl:
+	lda #0
+	sta IO_GR_BLIT_Y1
+	lda #VIEWH-1
+	clc
+	adc d3
+	sta IO_GR_BLIT_Y2
+	lda d3
+	eor #$ffff
+	inc
+	sta IO_GR_BLIT_DY
+.b:
+	+iob IO_GR_BLIT, 0
+	lda scdx		; the new columns
+	beq .ny
+	bmi .left
+	sta d2
+	lda #480
+	sec
+	sbc d2
+	sta d0
+	bra .cols
+.left:
+	eor #$ffff
+	inc
+	sta d2
+	stz d0
+.cols:
+	stz d1
+	lda #VIEWH
+	sta d3
+	jsr drawregion
+.ny:
+	lda scdy		; the new rows
+	beq .x
+	bmi .up
+	sta d3
+	lda #VIEWH
+	sec
+	sbc d3
+	sta d1
+	bra .rows
+.up:
+	eor #$ffff
+	inc
+	sta d3
+	stz d1
+.rows:
+	stz d0
+	lda #480
+	sta d2
+	jsr drawregion
+	bra .x
+.all:
+	stz d0
+	stz d1
+	lda #480
+	sta d2
+	lda #VIEWH
+	sta d3
+	jsr drawregion
+.x:
+	+restall
+	rts
+
+; the maze in the d2 x d3 rectangle at d0, d1 of the view
+!zone drawregion
+drawregion:
+	+saveall
+	lda d0
+	sta clx0
+	clc
+	adc d2
+	sta clx1
+	lda d1
+	sta cly0
+	clc
+	adc d3
+	sta cly1
+	lda camy		; d4 = the first tile row, d6 = the last
+	clc
+	adc cly0
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d4
+	lda camy
+	clc
+	adc cly1
+	dec
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d6
+.ty:
+	lda d4
+	cmp d6
+	beq +
+	bcs .done
++	cmp #64
+	bcs .done
+	lda camx		; d5 = the first tile column, d7 = the last
+	clc
+	adc clx0
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d5
+	lda camx
+	clc
+	adc clx1
+	dec
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d7
+.tx:
+	lda d5
+	cmp d7
+	beq +
+	bcs .nr
++	cmp #64
+	bcs .nr
+	lda d4
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d5
+	tax
+	lda map,x
+	and #$00ff
+	sta d0
+	jsr tileimg
+	lda d5
+	asl
+	asl
+	asl
+	asl
+	sec
+	sbc camx
+	sta d1
+	lda d4
+	asl
+	asl
+	asl
+	asl
+	sec
+	sbc camy
+	sta d2
+	jsr drawtile
+	inc d5
+	bra .tx
+.nr:
+	inc d4
+	bra .ty
+.done:
+	jsr clipview
+	+restall
+	rts
+
+; the clipping rectangle: the whole view
+!zone clipview
+clipview:
+	stz clx0
+	stz cly0
+	lda #480
+	sta clx1
+	lda #VIEWH
+	sta cly1
+	rts
+
+; d0 = the picture for tile d0: a hive's glowing pictures every other 8 frames
+!zone tileimg
+tileimg:
+	lda d0
+	cmp #T_HIVE
+	bcc .x
+	lda frame
+	and #8
+	beq .x
+	lda d0
+	clc
+	adc #4
+	sta d0
+.x:
+	rts
+
+; tile picture d0 at d1, d2 of the view, cut off at the clipping rectangle
+!zone drawtile
+drawtile:
+	lda d1
+	bmi .clip
+	cmp clx0
+	bcc .clip
+	clc
+	adc #16
+	cmp clx1
+	beq +
+	bcs .clip
++	lda d2
+	bmi .clip
+	cmp cly0
+	bcc .clip
+	clc
+	adc #16
+	cmp cly1
+	beq +
+	bcs .clip
++	jmp blittile
+.clip:
+	lda d0
+	xba			; (x 512)
+	asl
+	clc
+	adc #gfx_tiles
+	sta ra0
+	jmp drawclip
+
+; tile d0, d1 of the maze again, if it's in the view
+!zone drawtile_vis
+drawtile_vis:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	jsr getmap
+	lda d0
+	asl
+	asl
+	asl
+	asl
+	sec
+	sbc camx
+	sta t6
+	lda d1
+	asl
+	asl
+	asl
+	asl
+	sec
+	sbc camy
+	sta d2
+	lda t6
+	sta d1
+	lda map,x		; (getmap left X at the tile)
+	and #$00ff
+	sta d0
+	jsr tileimg
+	jsr drawtile
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; tile d2 at column d0, row d1 of the maze, and on the screen
+!zone settile
+settile:
+	jsr setmap
+	jmp drawtile_vis
+
+; the hives' tiles again (they glow on and off)
+!zone pulse
+pulse:
+	+saveall
+	lda #hives
+	sta ra2
+.h:
+	ldx ra2
+	lda+2 R_ACT,x
+	beq .n
+	lda+2 R_X,x
+	asl
+	tay
+	lda mul3,y
+	inc
+	sta d0
+	lda+2 R_Y,x
+	asl
+	tay
+	lda mul3,y
+	inc
+	sta d1
+	jsr drawtile_vis
+	inc d0
+	jsr drawtile_vis
+	inc d1
+	jsr drawtile_vis
+	dec d0
+	jsr drawtile_vis
+.n:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #hives+NHIVES*16
+	bcc .h
+	+restall
+	rts
+
+; ---- the sprites ---------------------------------------------------------------------------
+
+; the sprite table: NSLOTS sprites one after another, all hidden; then the sprites on
+!zone sprinit
+sprinit:
+	sep #$20
+	!as
+	lda #NSLOTS
+	sta SPRTAB
+	lda #0
+	sta SPRTAB+1
+	rep #$20
+	!al
+	ldx #2			; X = the slot's address in bank 3
+	ldy #0			; Y = the slot number x 2
+.s:
+	txa
+	sta slotptr,y
+	lda #$ffff		; (no picture yet)
+	sta slotimg,y
+	lda #16			; size 16, hidden
+	sta SPRTAB,x
+	lda #1			; copied, not XORed
+	sta SPRTAB+2,x
+	lda #0			; x, y
+	sta SPRTAB+4,x
+	sta SPRTAB+6,x
+	cpy #(NSLOTS-1)*2	; the next one (0 after the last)
+	bne +
+	lda #0
+	sta SPRTAB+8,x
+	sta SPRTAB+10,x
+	bra ++
++	txa
+	clc
+	adc #SPRSIZE
+	sta SPRTAB+8,x
+	lda #SPRBANK
+	sta SPRTAB+10,x
+++	lda #KEYCOLOR
+	sta SPRTAB+12,x
+	txa
+	clc
+	adc #SPRSIZE
+	tax
+	iny
+	iny
+	cpy #NSLOTS*2
+	bcc .s
+	lda #SPRTAB & $ffff	; where the table is
+	sta IO_GR_SPRITE_TABLE
+	lda #SPRTAB >> 16
+	sta IO_GR_SPRITE_TABLE+2
+	+iob IO_GR_SPRITES_ON, $80
+	rts
+
+; sprite slot d0 shows picture d1 (S_; -1 hides it) at d2, d3 of the screen. A sprite that
+; would reach the status bar or is off the view is hidden. The picture is copied into the
+; slot (with MVN) only when it changes (uses t6)
+!zone setspr
+setspr:
+	lda d0
+	asl
+	tax
+	lda slotptr,x
+	sta t6
+	lda d1
+	bpl +
+	jmp .hide
++	lda d2			; -16 < x < 480
+	clc
+	adc #15
+	cmp #495
+	bcs .hide
+	lda d3			; -16 < y <= VIEWH - 16
+	clc
+	adc #15
+	cmp #VIEWH
+	bcs .hide
+	ldx t6
+	lda d2
+	sta SPRTAB+4,x
+	lda d3
+	sta SPRTAB+6,x
+	lda d0
+	asl
+	tay
+	lda slotimg,y
+	cmp d1
+	beq .on
+	lda d1
+	sta slotimg,y
+	cmp #S_SHELL		; a new picture
+	bne .big
+	sep #$20
+	!as
+	lda #8
+	sta SPRTAB,x
+	rep #$20
+	!al
+	lda t6
+	clc
+	adc #14
+	tay
+	ldx #gfx_shell
+	lda #128-1
+	bra .mv
+.big:
+	sep #$20
+	!as
+	lda #16
+	sta SPRTAB,x
+	rep #$20
+	!al
+	lda t6
+	clc
+	adc #14
+	tay
+	lda d1
+	xba			; (x 512)
+	asl
+	clc
+	adc #gfx_sprites
+	tax
+	lda #512-1
+.mv:
+	phb
+	mvn BANKNUM, SPRBANK
+	plb
+	ldx t6
+.on:
+	sep #$20
+	!as
+	lda #$80
+	sta SPRTAB+1,x
+	rep #$20
+	!al
+	rts
+.hide:
+	ldx t6
+	sep #$20
+	!as
+	lda #0
+	sta SPRTAB+1,x
+	rep #$20
+	!al
+	rts
+
+; every slot hidden
+!zone hideall
+hideall:
+	pei (d0)
+	pei (d1)
+	lda #$ffff
+	sta d1
+	lda #NSLOTS-1
+	sta d0
+.h:
+	jsr setspr
+	dec d0
+	bpl .h
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; the sprites for this frame: the tank, the shells, the drones, the explosions
+!zone sprites
+sprites:
+	+saveall
+	lda #SL_TANK		; the tank (blinking while it's safe), unless it has
+	sta d0			; blown up
+	lda #$ffff
+	sta d1
+	lda state
+	cmp #ST_DYING
+	beq .t
+	cmp #ST_OVER
+	beq .t
+	lda invuln
+	beq .tv
+	lda frame
+	and #2
+	beq .t
+.tv:
+	lda pdir
+	clc
+	adc #S_TANK
+	sta d1
+.t:
+	lda px
+	sec
+	sbc camx
+	sta d2
+	lda py
+	sec
+	sbc camy
+	sta d3
+	jsr setspr
+	lda #shells		; the shells (8 x 8: their middle is 4, 4)
+	sta ra2
+	lda #SL_SHELL
+	sta d0
+.s:
+	ldx ra2
+	lda #$ffff
+	sta d1
+	lda+2 R_ACT,x
+	beq .s1
+	lda #S_SHELL
+	sta d1
+.s1:
+	lda+2 R_X,x
+	sec
+	sbc #4
+	sec
+	sbc camx
+	sta d2
+	lda+2 R_Y,x
+	sec
+	sbc #4
+	sec
+	sbc camy
+	sta d3
+	jsr setspr
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	inc d0
+	lda d0
+	cmp #SL_SHELL+NSHELLS
+	bcc .s
+	lda #drones		; the drones
+	sta ra2
+	lda #SL_DRONE
+	sta d0
+	stz d7
+.d:
+	ldx ra2
+	lda #$ffff
+	sta d1
+	lda+2 R_ACT,x
+	beq .d1
+	lda frame
+	lsr
+	lsr
+	clc
+	adc d7
+	and #3
+	clc
+	adc #S_DRONE
+	sta d1
+.d1:
+	lda+2 R_X,x
+	sec
+	sbc camx
+	sta d2
+	lda+2 R_Y,x
+	sec
+	sbc camy
+	sta d3
+	jsr setspr
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	inc d0
+	inc d7
+	lda d7
+	cmp #NDRONES
+	bcc .d
+	lda #effects		; the explosions
+	sta ra2
+	lda #SL_EFFECT
+	sta d0
+.e:
+	ldx ra2
+	lda #$ffff
+	sta d1
+	lda+2 R_ACT,x
+	beq .e1
+	lda+2 EF_T,x
+	bmi .e1			; (not started yet)
+	tay
+	lda div3,y		; (EF_T / 3: EF_T is less than 18)
+	and #$00ff
+	clc
+	adc+2 EF_F0,x
+	sta d1
+.e1:
+	lda+2 R_X,x
+	sec
+	sbc camx
+	sta d2
+	lda+2 R_Y,x
+	sec
+	sbc camy
+	sta d3
+	jsr setspr
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	inc d0
+	lda d0
+	cmp #SL_EFFECT+NEFFECTS
+	bcc .e
+	+restall
+	rts
+
+; ---- messages and the status bar ------------------------------------------------------------
+
+; A = the message that should be on the screen: 0 none, 1 LEVEL nn, 2 HIVES DESTROYED,
+; 3 GAME OVER, 4 GAME OVER and PRESS SPACE
+!zone bannerid
+bannerid:
+	lda state
+	cmp #ST_PLAY
+	bne .n1
+	lda lvlbanner
+	beq .x
+	lda #1
+	rts
+.n1:
+	cmp #ST_DONE
+	bne .n2
+	lda #2
+	rts
+.n2:
+	cmp #ST_OVER
+	bne .none
+	lda timer
+	cmp #121
+	bcc +
+	lda #3
+	rts
++	lda #4
+	rts
+.none:
+	lda #0
+.x:
+	rts
+
+; message d0 (bannerid) across the middle of the view
+!zone drawbanner
+drawbanner:
+	+saveall
+	lda d0
+	cmp #1
+	bne .nl
+	lda #s_level		; LEVEL nn
+	jsr strcopy
+	lda level
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	lda #strbuf
+	sta ra0
+	lda #108
+	sta d1
+	lda #$fe6
+	sta d2
+	lda #3
+	sta d3
+	jsr banner
+	jmp .x
+.nl:
+	cmp #2
+	bne .no
+	lda #s_done
+	sta ra0
+	lda #96
+	sta d1
+	lda #$6f6
+	sta d2
+	lda #3
+	sta d3
+	jsr banner
+	lda #s_bonus
+	jsr strcopy
+	jsr levelbonus
+	lda pts
+	sta pn
+	lda pts+2
+	sta pn+2
+	lda #5
+	sta d1
+	jsr putnum
+	lda #strbuf
+	sta ra0
+	lda #136
+	sta d1
+	lda #$fe6
+	sta d2
+	lda #2
+	sta d3
+	jsr banner
+	bra .x
+.no:
+	cmp #3
+	bcc .x
+	sta d7
+	lda #s_over
+	sta ra0
+	lda #96
+	sta d1
+	lda #$f53
+	sta d2
+	lda #4
+	sta d3
+	jsr banner
+	lda d7
+	cmp #4
+	bne .x
+	lda #s_space
+	sta ra0
+	lda #146
+	sta d1
+	lda #$fff
+	sta d2
+	lda #2
+	sta d3
+	jsr banner
+.x:
+	+restall
+	rts
+
+; copy the text at A to strbuf; ra0 = the 0 at its end
+!zone strcopy
+strcopy:
+	tax
+	ldy #0
+	sep #$20
+	!as
+.c:
+	lda+2 0,x
+	sta strbuf,y
+	beq .e
+	inx
+	iny
+	bra .c
+.e:
+	rep #$20
+	!al
+	tya
+	clc
+	adc #strbuf
+	sta ra0
+	rts
+
+; text ra0 across the middle at row d1, color d2, size d3, with a black shadow
+!zone banner
+banner:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	lda #2
+	sta d0
+	inc d1
+	inc d1
+	stz d2
+	jsr ctextat
+	pla
+	sta d2
+	pha
+	stz d0
+	dec d1
+	dec d1
+	jsr ctextat
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; the status bar: score, tanks left, level, hives left (drawn when one of them changes)
+!zone drawstatus
+drawstatus:
+	+saveall
+	lda statusdirty
+	bne .draw
+	lda score
+	cmp shownscore
+	bne .draw
+	lda score+2
+	cmp shownscore+2
+	bne .draw
+	lda lives
+	cmp shownlives
+	bne .draw
+	lda level
+	cmp shownlevel
+	bne .draw
+	lda hivesleft
+	cmp shownhives
+	bne .draw
+	jmp .x
+.draw:
+	stz statusdirty
+	lda score
+	sta shownscore
+	lda score+2
+	sta shownscore+2
+	lda lives
+	sta shownlives
+	lda level
+	sta shownlevel
+	lda hivesleft
+	sta shownhives
+	stz d0
+	lda #VIEWH
+	sta d1
+	lda #480
+	sta d2
+	lda #16
+	sta d3
+	lda #$112
+	sta d4
+	jsr fillrect
+	lda #1
+	sta d3
+	lda #$346
+	sta d4
+	jsr fillrect
+	lda #VIEWH
+	sta d1
+	lda #$8ac
+	sta d2
+	lda #2
+	sta d3
+	lda #s_score
+	sta ra0
+	lda #6
+	sta d0
+	jsr drawtext
+	lda #s_lives
+	sta ra0
+	lda #6+13*12
+	sta d0
+	jsr drawtext
+	lda #s_lvl
+	sta ra0
+	lda #6+21*12
+	sta d0
+	jsr drawtext
+	lda #s_hives
+	sta ra0
+	lda #6+30*12
+	sta d0
+	jsr drawtext
+	lda #$fe6
+	sta d2
+	lda #numbuf
+	sta ra0
+	lda score
+	sta pn
+	lda score+2
+	sta pn+2
+	lda #6
+	sta d1
+	jsr putnum
+	lda #VIEWH
+	sta d1
+	lda #6+6*12
+	sta d0
+	jsr drawtext
+	lda lives
+	sta pn
+	stz pn+2
+	lda #1
+	sta d1
+	jsr putnum
+	lda #VIEWH
+	sta d1
+	lda #6+19*12
+	sta d0
+	jsr drawtext
+	lda level
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	lda #VIEWH
+	sta d1
+	lda #6+27*12
+	sta d0
+	jsr drawtext
+	lda hivesleft
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	lda #VIEWH
+	sta d1
+	lda #6+36*12
+	sta d0
+	jsr drawtext
+.x:
+	+restall
+	rts
+
+; the whole maze, 4 x 4 pixels a tile, with the drones and the tank
+!zone drawmap
+drawmap:
+	+saveall
+	stz d0
+	stz d1
+	lda #112
+	sta d2
+	lda #VIEWH
+	sta d3
+	stz d4
+	jsr fillrect
+	lda #112+256
+	sta d0
+	jsr fillrect
+	lda #4
+	sta d2
+	sta d3
+	stz d5			; d5 = the tile's index in map
+	stz d1			; d1 = y, d0 = x
+.y:
+	lda #112
+	sta d0
+.x:
+	ldx d5
+	lda map,x
+	and #$00ff
+	cmp #T_HIVE
+	bcc .t
+	lda #$f31
+	sta d4
+	lda mapblink
+	and #8
+	beq .f
+	lda #$ff4
+	sta d4
+	bra .f
+.t:
+	asl
+	tax
+	lda maptab,x
+	sta d4
+.f:
+	jsr fillrect
+	inc d5
+	lda d0
+	clc
+	adc #4
+	sta d0
+	cmp #112+256
+	bcc .x
+	lda d1
+	clc
+	adc #4
+	sta d1
+	cmp #256
+	bcc .y
+	lda #drones		; the drones
+	sta ra2
+	lda #$e4f
+	sta d4
+.d:
+	ldx ra2
+	lda+2 R_ACT,x
+	beq .dn
+	lda+2 R_X,x
+	lsr
+	lsr
+	clc
+	adc #112
+	sta d0
+	lda+2 R_Y,x
+	lsr
+	lsr
+	sta d1
+	jsr fillrect
+.dn:
+	lda ra2
+	clc
+	adc #16
+	sta ra2
+	cmp #drones+NDRONES*16
+	bcc .d
+	lda mapblink		; the tank, blinking
+	and #4
+	beq .np
+	lda px
+	lsr
+	lsr
+	clc
+	adc #112
+	sta d0
+	lda py
+	lsr
+	lsr
+	sta d1
+	lda #$ff0
+	sta d4
+	jsr fillrect
+.np:
+	lda #s_map
+	sta ra0
+	lda #32
+	sta d0
+	lda #8
+	sta d1
+	lda #$cde
+	sta d2
+	lda #2
+	sta d3
+	jsr drawtext
+	lda #s_anykey
+	sta ra0
+	lda #14
+	sta d0
+	lda #30
+	sta d1
+	lda #1
+	sta d3
+	jsr drawtext
+	+restall
+	rts
+
+; ---- drawing on the screen -------------------------------------------------------------------
+
+; vrowlo, vrowbk: where each row of the screen starts in the video memory
+!zone initrows
+initrows:
+	ldx #0
+	lda #VID & $ffff
+	sta t0
+	lda #VID >> 16
+	sta t1
+.r:
+	lda t0
+	sta vrowlo,x
+	lda t1
+	sta vrowbk,x
+	lda t0
+	clc
+	adc #960
+	sta t0
+	lda t1
+	adc #0
+	sta t1
+	inx
+	inx
+	cpx #272*2
+	bcc .r
+	rts
+
+; p0 = the address of pixel t7, row A of the screen
+!zone rowptr
+rowptr:
+	asl
+	tax
+	lda t7
+	asl
+	clc
+	adc vrowlo,x
+	sta p0
+	lda vrowbk,x
+	adc #0
+	sta p0+2
+	rts
+
+; a d2 x d3 rectangle at d0, d1, color d4 ($0RGB) (uses t4, t5, t7)
+!zone fillrect
+fillrect:
+	lda d0
+	sta t7
+	lda d1
+	sta t4
+	lda d3
+	sta t5
+.r:
+	lda t4
+	jsr rowptr
+	ldy #0
+	ldx d2
+	lda d4
+.c:
+	sta [p0],y
+	iny
+	iny
+	dex
+	bne .c
+	inc t4
+	dec t5
+	bne .r
+	rts
+
+; tile picture d0 at d1, d2, all of it on the screen (uses t3-t5, t7)
+!zone blittile
+blittile:
+	lda d1
+	sta t7
+	lda d0
+	xba			; (x 512)
+	asl
+	clc
+	adc #gfx_tiles
+	sta t3
+	lda d2
+	sta t4
+	lda #16
+	sta t5
+.r:
+	lda t4
+	jsr rowptr
+	ldx t3
+	ldy #0
+.c:
+	lda+2 0,x
+	sta [p0],y
+	inx
+	inx
+	iny
+	iny
+	cpy #32
+	bcc .c
+	stx t3
+	inc t4
+	dec t5
+	bne .r
+	rts
+
+; the 16 x 16 picture at ra0 at d1, d2, the parts outside the clipping rectangle (clx0,
+; cly0 to clx1, cly1) left out (uses t3-t5, t7)
+!zone drawclip
+drawclip:
+	lda clx0		; dc_c0 = the first column, dc_c1 = the column after the last
+	sec
+	sbc d1
+	bpl +
+	lda #0
++	sta dc_c0
+	lda clx1
+	sec
+	sbc d1
+	bpl +
+	jmp .out
++	cmp #16
+	bcc +
+	lda #16
++	sta dc_c1
+	lda cly0		; dc_r0 = the first row, dc_r1 = the row after the last
+	sec
+	sbc d2
+	bpl +
+	lda #0
++	sta dc_r0
+	lda cly1
+	sec
+	sbc d2
+	bmi .out
+	cmp #16
+	bcc +
+	lda #16
++	sta dc_r1
+	lda dc_c0
+	cmp dc_c1
+	bcs .out
+	lda dc_r0
+	cmp dc_r1
+	bcs .out
+	lda d1			; t7 = the first column on the screen
+	clc
+	adc dc_c0
+	sta t7
+.row:
+	lda dc_r0
+	cmp dc_r1
+	bcs .out
+	asl			; t3 = the row in the picture
+	asl
+	asl
+	asl
+	clc
+	adc dc_c0
+	asl
+	clc
+	adc ra0
+	sta t3
+	lda d2			; p0 = where it goes
+	clc
+	adc dc_r0
+	jsr rowptr
+	lda dc_c1
+	sec
+	sbc dc_c0
+	sta t5
+	ldx t3
+	ldy #0
+.px:
+	lda+2 0,x
+	sta [p0],y
+	inx
+	inx
+	iny
+	iny
+	dec t5
+	bne .px
+	inc dc_r0
+	bra .row
+.out:
+	rts
+
+; text ra0 (ending with 0) at d0, d1, color d2, d3 times the size of the font
+!zone drawtext
+drawtext:
+	+saveall
+	lda d0
+	sta t_x
+	lda d1
+	sta t_y
+	lda d2
+	sta t_col
+	lda d3
+	sta t_sc
+.ch:
+	ldx ra0
+	lda+2 0,x
+	and #$00ff
+	bne +
+	jmp .done
++	inc ra0
+	sec
+	sbc #32
+	bcc .adv
+	asl
+	asl
+	asl
+	clc
+	adc #gfx_font
+	sta ft_p
+	lda t_y
+	sta d1
+	lda #8
+	sta d6
+.row:
+	ldx ft_p
+	lda+2 0,x
+	and #$00ff
+	sta d7
+	inc ft_p
+	lda t_x
+	sta d0
+	lda #$20		; bit 5 first (the leftmost)
+	sta d5
+.col:
+	lda d7
+	and d5
+	beq .nop
+	lda t_sc
+	sta d2
+	sta d3
+	lda t_col
+	sta d4
+	jsr fillrect
+.nop:
+	lda d0
+	clc
+	adc t_sc
+	sta d0
+	lsr d5
+	bne .col
+	lda d1
+	clc
+	adc t_sc
+	sta d1
+	dec d6
+	bne .row
+.adv:
+	lda t_sc		; 6 x the size
+	asl
+	clc
+	adc t_sc
+	asl
+	clc
+	adc t_x
+	sta t_x
+	jmp .ch
+.done:
+	+restall
+	rts
+
+; text ra0 centered across the screen at row d1, color d2, size d3
+!zone ctext
+ctext:
+	pei (d0)
+	stz d0
+	jsr ctextat
+	pla
+	sta d0
+	rts
+
+; the same, d0 pixels right of the middle
+!zone ctextat
+ctextat:
+	pei (d0)
+	ldx ra0			; t0 = its length
+	stz t0
+.l:
+	lda+2 0,x
+	and #$00ff
+	beq .e
+	inc t0
+	inx
+	bra .l
+.e:
+	lda t0			; half its width: length x 3 x size
+	asl
+	clc
+	adc t0
+	sta t0
+	stz t1
+	ldx d3
+.m:
+	lda t1
+	clc
+	adc t0
+	sta t1
+	dex
+	bne .m
+	lda #240
+	sec
+	sbc t1
+	clc
+	adc d0
+	sta d0
+	jsr drawtext
+	pla
+	sta d0
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra0, ending with a 0
+!zone putnum
+putnum:
+	pei (ra0)
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax			; X = the power of ten, in pow10
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra0
+	sep #$20
+	!as
+	lda t0
+	sta+2 0,x
+	rep #$20
+	!al
+	inc ra0
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	ldx ra0
+	sep #$20
+	!as
+	lda #0
+	sta+2 0,x
+	rep #$20
+	!al
+	pla
+	sta ra0
+	rts
+
+; ---- tables ----------------------------------------------------------------------------------
+
+secms:		; a second's first millisecond in the minute (61: a leap second)
+	!16 0,1000,2000,3000,4000,5000,6000,7000,8000,9000
+	!16 10000,11000,12000,13000,14000,15000,16000,17000,18000,19000
+	!16 20000,21000,22000,23000,24000,25000,26000,27000,28000,29000
+	!16 30000,31000,32000,33000,34000,35000,36000,37000,38000,39000
+	!16 40000,41000,42000,43000,44000,45000,46000,47000,48000,49000
+	!16 50000,51000,52000,53000,54000,55000,56000,57000,58000,59000,60000
+pow10:		!32 100000,10000,1000,100,10,1
+dirx:		!16 0,1,1,1,0,$ffff,$ffff,$ffff		; the tank's 8 directions
+diry:		!16 $ffff,$ffff,0,1,1,1,0,$ffff
+cdx:		!16 0,1,0,$ffff				; a cell's 4 neighbours
+cdy:		!16 $ffff,0,1,0
+mul3:		!16 0,3,6,9,12,15,18,21,24,27,30,33,36,39,42,45,48,51,54,57,60,63
+maptab:		!16 $234,$234,$79b,$b72,$831,$123	; the map's colors for tiles 0-5
+bands:		!16 $002,$003,$103,$104,$204,$214,$213,$313	; the title's background
+		!16 $312,$412,$411,$401,$301,$201,$101,$001
+; the two tiles of the wall between a cell (whose top left wall tile is 3 x column,
+; 3 x row) and its neighbour above, right, below, left: column, row offsets
+passtab:	!byte 1,0,2,0, 3,1,3,2, 1,3,2,3, 0,1,0,2
+div3:		; a tile's cell: column / 3, at most 20
+	!byte 0,0,0,1,1,1,2,2,2,3,3,3,4,4,4,5,5,5,6,6,6,7,7,7,8,8,8,9,9,9
+	!byte 10,10,10,11,11,11,12,12,12,13,13,13,14,14,14,15,15,15,16,16,16
+	!byte 17,17,17,18,18,18,19,19,19,20,20,20,20,20
+
+s_title:	!tx "IRON WARREN",0
+s_help1:	!tx "LEFT/RIGHT TURN   UP/DOWN SPEED",0
+s_help2:	!tx "SPACE FIRE  M MAP  P PAUSE  Q QUIT",0
+s_help3:	!tx "BLAST EVERY HIVE IN THE WARREN",0
+s_high:		!tx "HIGH SCORE "
+numbuf:		!tx "000000",0
+s_press:	!tx "PRESS SPACE TO START",0
+s_paused:	!tx "PAUSED",0
+s_level:	!tx "LEVEL ",0
+s_done:		!tx "HIVES DESTROYED!",0
+s_bonus:	!tx "BONUS ",0
+s_over:		!tx "GAME OVER",0
+s_space:	!tx "PRESS SPACE",0
+s_score:	!tx "SCORE",0
+s_lives:	!tx "TANKS",0
+s_lvl:		!tx "LEVEL",0
+s_hives:	!tx "HIVES",0
+s_map:		!tx "MAP",0
+s_anykey:	!tx "ANY KEY",0
+	!align 1, 0
+
+	!source "warrengfx.a"
+
+; ---- variables ---------------------------------------------------------------------------------
+
+	!align 1, 0
+oldsp:		!16 0		; the monitor's stack pointer
+lastms:		!16 0		; when the last frame began (ms in the minute)
+score:		!32 0
+hiscore:	!32 0
+nextlife:	!32 0		; the score that gives a tank more
+pts:		!32 0		; (addscore) points to add
+pn:		!32 0		; (putnum) the number
+state:		!16 0		; ST_
+timer:		!16 0		; frames left in ST_DYING, ST_DONE, ST_OVER
+frame:		!16 0		; frames since the level began
+lives:		!16 0
+level:		!16 0
+px:		!16 0		; the tank: top left of its picture, in the maze
+py:		!16 0
+pdir:		!16 0		; 0-7, up then clockwise
+pspeed:		!16 0		; -1 to 3
+invuln:		!16 0		; frames it's safe for
+cooldown:	!16 0		; frames until it can fire
+pcx:		!16 0		; its cell
+pcy:		!16 0
+camx:		!16 0		; the view's top left, in the maze
+camy:		!16 0
+startcx:	!16 0		; the cell the tank starts in
+startcy:	!16 0
+nhives:		!16 0
+hivesleft:	!16 0
+spawnper:	!16 0		; frames between a hive's drones
+maxdrones:	!16 0
+dspeed:		!16 0		; a drone's speed, quarter pixels a frame
+ndrones:	!16 0
+lvlbanner:	!16 0		; frames LEVEL nn still shows
+gonext:		!16 0		; (for the main loop) on to the next level
+goover:		!16 0		; back to the title
+quitreq:	!16 0		; Q: back to the title
+tblink:		!16 0		; frames on the title screen
+mapblink:	!16 0
+cstart:		!16 0
+stackp:		!16 0
+ph_end:		!16 0		; (placehives)
+t_x:		!16 0		; (drawtext)
+t_y:		!16 0
+t_col:		!16 0
+t_sc:		!16 0
+ft_p:		!16 0
+dc_c0:		!16 0		; (drawclip)
+dc_c1:		!16 0
+dc_r0:		!16 0
+dc_r1:		!16 0
+redraw:		!16 0		; draw the whole view next frame
+lastbanner:	!16 0		; the message on the screen (bannerid)
+statusdirty:	!16 0		; draw the status bar next frame
+shownscore:	!32 0		; what the status bar shows
+shownlives:	!16 0
+shownlevel:	!16 0
+shownhives:	!16 0
+scdx:		!16 0		; (scroll)
+scdy:		!16 0
+clx0:		!16 0		; the clipping rectangle (drawclip): left, top,
+cly0:		!16 0
+clx1:		!16 480		; right and bottom (just past)
+cly1:		!16 VIEWH
+oldmode:	!byte 0
+nbdirs:		!byte 0,0,0,0
+strbuf:		!fill 32, 0
+	!align 1, 0
+slotptr:	!fill NSLOTS*2, 0	; each sprite slot's address in bank 3
+slotimg:	!fill NSLOTS*2, 0	; the picture in each slot (-1: none)
+vrowlo:		!fill 272*2, 0		; where each row of the screen starts
+vrowbk:		!fill 272*2, 0
+tables:
+shells:		!fill NSHELLS*16, 0	; (respawn clears the shells and the drones together)
+drones:		!fill NDRONES*16, 0
+hives:		!fill NHIVES*16, 0
+effects:	!fill NEFFECTS*16, 0
+tablesend:
+map:		!fill 64*64, 0		; the maze: a tile number each, row by row
+dist:		!fill 32*32, 0		; a cell's distance from the tank: row x 32 + column
+visited:	!fill 32*32, 0		; (genmaze)
+queuex:		!fill 512, 0		; (bfs)
+queuey:		!fill 512, 0
+stackx:		!fill 512, 0		; (genmaze)
+stacky:		!fill 512, 0

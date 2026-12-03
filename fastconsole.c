@@ -107,15 +107,18 @@ void draw_text(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale)
 
 void draw_gr(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale, int a_4096)
 {
+    static uint16_t l_compose[480 * 272];  // (4096 colors) the screen with the sprites over it
     unsigned char *mem = mem_driver_buffer();
     uint32_t l_framebase;
     uint32_t l_color;
     uint8_t l_pixel_l, l_pixel_h;
+    if (a_4096)
+        video_compose(mem, l_compose, a_cols, a_rows);  // the sprites (docs/advanced-graphics.md)
     for (unsigned int cur_row = 0; cur_row < a_rows; ++cur_row) {
         for (unsigned int cur_col = 0; cur_col < a_cols; ++cur_col) {
             if (a_4096) {
-                l_pixel_l = mem[VIDSTART + (cur_col * 2) + (cur_row * a_cols * 2)];
-                l_pixel_h = mem[VIDSTART + (cur_col * 2) + (cur_row * a_cols * 2) + 1];
+                l_pixel_l = l_compose[cur_row * a_cols + cur_col] & 0xff;
+                l_pixel_h = l_compose[cur_row * a_cols + cur_col] >> 8;
                 l_color = 0xff000000 | ((l_pixel_h & 0b00001111) << 20) | ((l_pixel_h & 0b00001111) << 16);
                 l_color |= ((l_pixel_l & 0b11110000) << 8) | ((l_pixel_l & 0b11110000) << 4);
                 l_color |= ((l_pixel_l & 0b00001111) << 4) | (l_pixel_l & 0b00001111);

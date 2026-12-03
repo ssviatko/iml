@@ -432,12 +432,12 @@ static void draw_text(int a_mode)
 
 // the color key of pixel x, y of a graphics mode, w pixels wide (16 colors: two pixels a
 // byte, the left one in the high nibble; 4096 colors: a little endian word each, $0RGB)
+static uint16_t g_compose[480 * 272];	// (modes 4-6) the screen with the sprites over it
+
 static inline int pixel(const unsigned char *a_mem, int a_deep, int a_w, int a_x, int a_y)
 {
-	if (a_deep) {
-		uint32_t l_a = VIDSTART + (a_y * a_w + a_x) * 2;
-		return key4096(((a_mem[l_a + 1] & 0x0f) << 8) | a_mem[l_a]);
-	}
+	if (a_deep)
+		return key4096(g_compose[a_y * a_w + a_x]);
 	uint8_t l_b = a_mem[VIDSTART + (a_y * a_w + a_x) / 2];
 	return key16((a_x & 1) ? (l_b & 0x0f) : (l_b >> 4));
 }
@@ -452,6 +452,8 @@ static void draw_gfx(int a_mode)
 	gfx_mode(a_mode, &l_w, &l_h);
 	int l_deep = (a_mode >= 4);
 	int l_atrow = -1, l_atcol = -1;
+	if (l_deep)
+		video_compose(mem, g_compose, l_w, l_h);	// the sprites (docs/advanced-graphics.md)
 	for (int r = 0; r < l_h / 2; ++r) {
 		for (int c = 0; c < l_w; ++c) {
 			int l_top = pixel(mem, l_deep, l_w, c, r * 2);

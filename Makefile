@@ -45,7 +45,20 @@ GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET)
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren
+
+# Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
+# warrengen.py draws the graphics for both
+warren: warren/warren68.bin warren/warren816.bin
+
+warren/warrengfx.i warren/warrengfx.a &: warren/warrengen.py char_rom.h
+	cd warren && python3 warrengen.py ../char_rom.h .
+
+warren/warren68.bin: warren/warren68.s warren/warrengfx.i
+	cd warren && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L warren68.lst -o warren68.bin warren68.s
+
+warren/warren816.bin: warren/warren816.a warren/warrengfx.a
+	cd warren && acme -l warren816.lbl warren816.a
 
 $(GCONV_TARGET): $(GCONV_OBJS)
 
@@ -145,4 +158,5 @@ clean:
 	rm -f $(BLOAD_TARGET)
 	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
+	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a
 

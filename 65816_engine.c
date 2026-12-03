@@ -33,6 +33,7 @@ static void opc_wdm(int amod);
 static void opc_flagop(int amod);
 static void opc_wai(int amod);
 static void opc_brlper(int amod);
+static void opc_blockmove(int amod);
 
 // declarations for opcode table
 typedef void (*ptr_to_opc)(int amod); // typedef for opcode pointers
@@ -437,7 +438,7 @@ static void initops(void)
 	}
 
 	// opcodes and corresponding functions, addressing modes, etc
-	// missing: 02,40,44,54 (BRK, COP, RTI, MVN, MVP)
+	// missing: 02,40 (COP, RTI)
 	opc[0x00] = &opc_stp;       opcamod[0x00] = IMPLIED;			// brk halts the processor
 	opc[0x01] = &opc_logic;		opcamod[0x01] = DIRECTINDEXEDINDIRECTX;		// ORA (dp,X)
 	opc[0x03] = &opc_logic;		opcamod[0x03] = STACKRELATIVE;			// ORA sr,S
@@ -690,6 +691,8 @@ static void initops(void)
 	opc[0xfd] = &opc_adcsbccmp;	opcamod[0xfd] = ABSOLUTEINDEXEDX;		// SBC $abs,X
 	opc[0xfe] = &opc_incdec;	opcamod[0xfe] = ABSOLUTEINDEXEDX;		// INC $abs,X
 	opc[0xff] = &opc_adcsbccmp;	opcamod[0xff] = ABSOLUTELONGINDEXEDX;		// SBC $abslong,X
+	opc[0x44] = &opc_blockmove;	opcamod[0x44] = IMPLIED;			// MVP srcbk,dstbk
+	opc[0x54] = &opc_blockmove;	opcamod[0x54] = IMPLIED;			// MVN srcbk,dstbk
 }
 
 static void push(unsigned char topush)
@@ -1480,6 +1483,37 @@ static void opc_bxx(int amod)
 		if ((e==1) && ((oldpc & 0xff00) != (pc.x & 0xff00)))
 			engine_65816_cycles++; // add one for a page crossing in emulation mode
 	}
+}
+
+// MVN ($54) / MVP ($44): the instruction bytes are the opcode, the destination bank, then
+// the source bank. Each execution moves one byte, from the source bank at X to the
+// destination bank at Y, and counts C (the whole 16 bit accumulator, whatever M says)
+// down; MVN then steps X and Y up, MVP down. Until C has gone past 0 ($FFFF, C+1 bytes
+// moved), PC stays on the instruction, so it runs again (as the real chip does, a byte
+// at a time, 7 cycles each). The data bank is left as the destination bank. X and Y wrap
+// within their bank, at 8 bits when the index registers are 8 bit.
+static void opc_blockmove(int amod)
+{
+	unsigned char dstbk = rmem(k, (unsigned short)(pc.x + 1));
+	unsigned char srcbk = rmem(k, (unsigned short)(pc.x + 2));
+	int delta = (opcload == 0x54) ? 1 : -1; // MVN : MVP
+
+	wmem(dstbk, y.x, rmem(srcbk, x.x));
+	b = dstbk;
+	if (idx8())
+	{
+		x.l += delta;
+		y.l += delta;
+	}
+	else
+	{
+		x.x += delta;
+		y.x += delta;
+	}
+	a.x--;
+	if (a.x == 0xffff)
+		inc_pc(3); // done: on to the next instruction
+	engine_65816_cycles += 7;
 }
 
 static void opc_nop(int amod)

@@ -144,6 +144,8 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
 	g_shm_ptr[IOSTART + IO_CON_CURSORV] = 0; // cursor at top left corner
 	clock_update(); // the clock registers hold something sensible from the start
+	g_shm_ptr[IOSTART + IO_GR_SPRITES_ON] = 0; // sprites off
+	g_shm_ptr[IOSTART + IO_GR_BLIT_MODE] = 0;
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 }
 
@@ -297,7 +299,155 @@ uint32_t mem_driver_effadr(uint32_t a_address)
 }
 
 static void mem_write_phys(uint32_t a_address, uint8_t a_byte);
-static int g_poweroff = 0;	// IO_POWEROFF was written
+static int g_poweroff = 0;
+
+// ---- graphics: the blitter and the sprites (docs/advanced-graphics.md) ----
+
+// the size of graphics mode A_MODE, and 1 for 16 bit pixels (0 for 4 bit ones); 0 if it
+// isn't a graphics mode
+static int gr_size(int a_mode, int *a_w, int *a_h, int *a_deep)
+{
+	static const int l_w[3] = { 120, 240, 480 }, l_h[3] = { 68, 136, 272 };
+	if ((a_mode < 0) || (a_mode > 6) || (a_mode == 3))
+		return 0;
+	*a_w = l_w[a_mode % 4];
+	*a_h = l_h[a_mode % 4];
+	*a_deep = (a_mode >= 4);
+	return 1;
+}
+
+static int16_t le16(const unsigned char *a_p)
+{
+	return (int16_t)(a_p[0] | (a_p[1] << 8));
+}
+
+static uint32_t le24(const unsigned char *a_p)
+{
+	return a_p[0] | (a_p[1] << 8) | (a_p[2] << 16);
+}
+
+// a pixel of the screen (a color number in modes 0-2, $0RGB in modes 4-6)
+static unsigned gr_get(int a_deep, int a_w, int a_x, int a_y)
+{
+	unsigned char *l_v = (unsigned char *)g_shm_ptr + VIDSTART;
+	if (a_deep) {
+		int l_a = (a_y * a_w + a_x) * 2;
+		return l_v[l_a] | (l_v[l_a + 1] << 8);
+	}
+	uint8_t l_b = l_v[(a_y * a_w + a_x) / 2];
+	return (a_x & 1) ? (l_b & 0x0f) : (l_b >> 4);
+}
+
+static void gr_put(int a_deep, int a_w, int a_x, int a_y, unsigned a_c)
+{
+	unsigned char *l_v = (unsigned char *)g_shm_ptr + VIDSTART;
+	if (a_deep) {
+		int l_a = (a_y * a_w + a_x) * 2;
+		l_v[l_a] = a_c & 0xff;
+		l_v[l_a + 1] = (a_c >> 8) & 0xff;
+		return;
+	}
+	unsigned char *l_b = &l_v[(a_y * a_w + a_x) / 2];
+	if (a_x & 1)
+		*l_b = (*l_b & 0xf0) | (a_c & 0x0f);
+	else
+		*l_b = (*l_b & 0x0f) | ((a_c & 0x0f) << 4);
+}
+
+// IO_GR_BLIT: copy (or XOR) the region X1,Y1-X2,Y2 to DX,DY
+static void gr_blit(void)
+{
+	static uint16_t l_tmp[480 * 272];
+	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
+	int l_w, l_h, l_deep;
+	int l_op = l_io[IO_GR_BLIT_MODE];
+	if (((l_op != 1) && (l_op != 2)) || !gr_size(l_io[IO_VIDMODE], &l_w, &l_h, &l_deep))
+		return;
+	int x1 = le16(l_io + IO_GR_BLIT_X1), y1 = le16(l_io + IO_GR_BLIT_Y1);
+	int x2 = le16(l_io + IO_GR_BLIT_X2), y2 = le16(l_io + IO_GR_BLIT_Y2);
+	int dx = le16(l_io + IO_GR_BLIT_DX), dy = le16(l_io + IO_GR_BLIT_DY);
+	// the part of the region that is on the screen (the destination moves with it)
+	if (x1 < 0) { dx -= x1; x1 = 0; }
+	if (y1 < 0) { dy -= y1; y1 = 0; }
+	if (x2 >= l_w) x2 = l_w - 1;
+	if (y2 >= l_h) y2 = l_h - 1;
+	if ((x2 < x1) || (y2 < y1))
+		return;
+	int l_cw = x2 - x1 + 1, l_ch = y2 - y1 + 1;
+	for (int y = 0; y < l_ch; ++y)
+		for (int x = 0; x < l_cw; ++x)
+			l_tmp[y * l_cw + x] = gr_get(l_deep, l_w, x1 + x, y1 + y);
+	for (int y = 0; y < l_ch; ++y) {
+		int ty = dy + y;
+		if ((ty < 0) || (ty >= l_h))
+			continue;
+		for (int x = 0; x < l_cw; ++x) {
+			int tx = dx + x;
+			if ((tx < 0) || (tx >= l_w))
+				continue;
+			unsigned c = l_tmp[y * l_cw + x];
+			if (l_op == 2)
+				c ^= gr_get(l_deep, l_w, tx, ty);
+			gr_put(l_deep, l_w, tx, ty, c);
+		}
+	}
+}
+
+int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
+{
+	if (a_mem[IOSTART + IO_GR_SPRITES_ON] != 0x80)
+		return 0;
+	uint32_t l_t = le24(a_mem + IOSTART + IO_GR_SPRITE_TABLE) & MEMTOP;
+	if (l_t + 2 > MEMTOP)
+		return 1;
+	int l_n = a_mem[l_t];
+	if (l_n > GR_SPRITES_MAX)
+		return 1;		// too many: none are shown
+	uint32_t l_s = l_t + 2;
+	for (int i = 0; i < l_n; ++i) {
+		if (l_s + 14 > MEMTOP + 1)
+			break;
+		const unsigned char *l_p = a_mem + l_s;
+		int l_size = l_p[0];
+		int l_cm = l_p[2];
+		if ((l_p[1] == 0x80) && ((l_size == 8) || (l_size == 16)) && ((l_cm == 1) || (l_cm == 2))
+		    && (l_s + 14 + l_size * l_size * 2 <= MEMTOP + 1)) {
+			int l_x = le16(l_p + 4), l_y = le16(l_p + 6);
+			unsigned l_key = (l_p[12] | (l_p[13] << 8)) & 0x0fff;
+			const unsigned char *l_d = l_p + 14;
+			for (int r = 0; r < l_size; ++r) {
+				int y = l_y + r;
+				if ((y < 0) || (y >= a_h)) {
+					l_d += l_size * 2;
+					continue;
+				}
+				for (int c = 0; c < l_size; ++c, l_d += 2) {
+					int x = l_x + c;
+					unsigned l_c = (l_d[0] | (l_d[1] << 8)) & 0x0fff;
+					if ((x < 0) || (x >= a_w) || (l_c == l_key))
+						continue;
+					if (l_cm == 1)
+						a_pix[y * a_w + x] = l_c;
+					else
+						a_pix[y * a_w + x] ^= l_c;
+				}
+			}
+		}
+		uint32_t l_next = le24(l_p + 8) & MEMTOP;
+		if (l_next == 0)
+			break;
+		l_s = l_next;
+	}
+	return 1;
+}
+
+void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
+{
+	const unsigned char *l_v = a_mem + VIDSTART;
+	for (int i = 0; i < a_w * a_h; ++i)
+		a_pix[i] = (l_v[i * 2] | (l_v[i * 2 + 1] << 8)) & 0x0fff;
+	sprites_apply(a_mem, a_pix, a_w, a_h);
+}	// IO_POWEROFF was written
 
 int mem_driver_poweroff()
 {
@@ -367,6 +517,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		block_io(1);
 	} else if (a_address == IOSTART + IO_CLOCK_UPDATE) {
 		clock_update();
+	} else if (a_address == IOSTART + IO_GR_BLIT) {
+		gr_blit();
 	} else if (a_address == IOSTART + IO_POWEROFF) {
 		g_poweroff = 1;		// the server sees it after its batch of instructions
 	} else if (a_address == IOSTART + IO_RANDBYTE) {

@@ -86,6 +86,31 @@ const static uint32_t IO_POWEROFF = 0xbd;	// (write any value) power the machine
 						// stops, tells the console (IO_CMD_POWEROFF), and
 						// removes the shared memory and the message queues
 
+// Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number is little
+// endian, also on the 68000.
+// The blitter: set the mode and the corners (inclusive, pixels of the current video mode),
+// then write any value to IO_GR_BLIT. The region is copied off screen first, so the source
+// and the destination may overlap. Whatever falls outside the screen is left out. Works in
+// modes 0, 1, 2 and 4, 5, 6.
+const static uint32_t IO_GR_BLIT = 0x70;	// (write any value) do it
+const static uint32_t IO_GR_BLIT_MODE = 0x71;	// 0 nothing, 1 copy, 2 XOR onto the destination
+const static uint32_t IO_GR_BLIT_X1 = 0x72;	// 2 bytes: the region's top left corner
+const static uint32_t IO_GR_BLIT_Y1 = 0x74;
+const static uint32_t IO_GR_BLIT_X2 = 0x76;	// 2 bytes: its bottom right corner
+const static uint32_t IO_GR_BLIT_Y2 = 0x78;
+const static uint32_t IO_GR_BLIT_DX = 0x7a;	// 2 bytes: where its top left corner goes
+const static uint32_t IO_GR_BLIT_DY = 0x7c;
+// Sprites (modes 4, 5, 6): the consoles draw them over the screen as they show it; the
+// video memory isn't changed. IO_GR_SPRITE_TABLE points at: a byte with the number of
+// sprites (1-64; more and none are shown), a pad byte, then the first sprite. A sprite:
+// +0 size (8 or 16), +1 $80 shown / $00 not, +2 1 copy / 2 XOR, +3 pad, +4 x, +6 y (16 bit
+// signed: it may be partly off the screen), +8 the address of the next sprite (24 bits in
+// 4 bytes, 0 = the last), +12 the color that is see-through (12 bits), +14 the pixels
+// (size x size words, $0RGB, row by row).
+const static uint32_t IO_GR_SPRITES_ON = 0x7e;	// $80 = sprites on, $00 = off (the default)
+const static uint32_t IO_GR_SPRITE_TABLE = 0x80; // 4 bytes: the sprite table's address
+#define GR_SPRITES_MAX 64
+
 // Block devices (see docs/filer.md): 16 devices, 0-F, each backed by a file volN (N a lower
 // case hex digit) in the server's directory, of 512 byte blocks. Set the device, the block
 // and the address of a 512 byte buffer, then write any value to IO_BLOCK_READ or
@@ -198,6 +223,12 @@ void mem_driver_request_poweroff(); // as if IO_POWEROFF had been written (IO_CM
 int mem_driver_shmid();
 unsigned char *mem_driver_buffer();
 uint8_t mem_driver_read(uint32_t a_address);
+// the consoles: lay the sprites over A_PIX, the A_W x A_H screen of a 4096 color mode as
+// 12 bit colors. Returns 0 (and does nothing) when the sprites are off
+int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h);
+// the consoles: A_PIX = the 12 bit colors of the A_W x A_H screen of a 4096 color mode,
+// with the sprites over it
+void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h);
 void mem_driver_write(uint32_t a_address, uint8_t a_byte);
 uint32_t mem_driver_effadr(uint32_t a_address); // translate an address through the shadow windows
 
