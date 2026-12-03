@@ -502,6 +502,7 @@ static void draw_frame(void)
 		out_flush();
 		return;
 	}
+	mem[IOSTART + IO_VIDBUSY] = 0x80;	// (IO_VIDBUSY: drawing a frame)
 	out_str("\033[?2026h");		// (terminals that know it show the frame all at once)
 	if ((l_mode == 8) || (l_mode == 9))
 		draw_text(l_mode);
@@ -509,6 +510,7 @@ static void draw_frame(void)
 		draw_gfx(l_mode);
 	out_str("\033[?2026l");
 	out_flush();
+	mem[IOSTART + IO_VIDBUSY] = 0x00;	// (it's on the screen)
 }
 
 // a key from ncurses to the server
@@ -722,6 +724,7 @@ int main(int argc, char **argv)
 		ts.tv_nsec = 500000000; // 500ms
 		nanosleep(&ts, NULL); // wait for the server to receive CLIENTDEAD
 	}
+	mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;	// (no console drawing now)
 	mem_driver_shutdown();
 	fprintf(stderr, "nconsole: exiting...\n");
 	return 0;

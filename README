@@ -277,6 +277,12 @@ IO_CON_CURSOR = 0x1bfc16 - (read/write) - High bit set determines if cursor is v
 IO_CON_CR = 0x1bfc17 - (write any value) - Prints a carriage return
 IO_VIDMODE = 0x1bfc20 - (read/write) - Console video mode
 IO_RANDBYTE = 0x1bfc21 - (write any value, then read) - A random byte
+IO_VIDBUSY = 0x1bfc22 - (read) - $80 while the console is drawing a frame (from when
+    it starts reading the video memory until the frame is on the screen), $00 the rest
+    of the time. fconsole and nconsole set it; with tconsole (or no console) it stays
+    $00. To change the screen without flicker, wait for it to go from $80 to $00, then
+    make the changes: they're all in before the console looks again. Wait with a time
+    limit, since a console that doesn't draw never sets it.
 IO_POWEROFF = 0x1bfcbd - (write any value) - Power the machine off: the server stops,
     tells the console (IO_CMD_POWEROFF, $F904), which says "the machine was powered off"
     and quits (tconsole, nconsole and fconsole all do), and then removes the shared

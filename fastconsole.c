@@ -315,8 +315,11 @@ int main(int argc, char **argv)
         l_frame_ts.tv_sec = 0;
         nanosleep(&l_frame_ts, NULL);
 
+        mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x80;  // (IO_VIDBUSY: drawing a frame)
         draw();
         XPutImage(dpy, win, NormalGC, ximage, 0, 0, 0, 0, g_width, g_height);
+        XFlush(dpy);
+        mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (it's on the screen)
         g_frames++;
 
         // the server: gone, or the machine powered off (IO_POWEROFF)?
@@ -437,6 +440,7 @@ int main(int argc, char **argv)
     else
         io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
     printf("fconsole: shutting down memory driver...\n");
+    mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (no console drawing now)
     mem_driver_shutdown();
     if (!server_gone) {
         ts.tv_sec = 0;

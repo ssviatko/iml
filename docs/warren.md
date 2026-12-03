@@ -222,6 +222,13 @@ bottom 16 are the status bar.
   The 65816 copies pictures with MVN.
 * **Drones find you** through a breadth-first search, every 8 frames, of how many
   cells each cell is from yours. Each drone steps to a neighbouring cell closer to you.
+* **No flicker.** Before it changes the screen each frame, the game waits for the
+  console to finish drawing one (IO_VIDBUSY goes from $80 to $00). Its changes then
+  land between two of the console's frames, so a half-scrolled screen or a status bar
+  being redrawn never shows.
+  * A console that never sets IO_VIDBUSY (tconsole): the game stops waiting after 20 ms.
+  * A console slower than the game: it waits at most 25 ms for a frame to end, so the
+    game keeps its speed.
 * **Timing.** The game runs at 30 frames a second, timed by the clock soft switches.
 * **Graphics.** warrengen.py draws all the pictures, the tiles, the sprites and the
   font (the machine's own character ROM), and writes them for both assemblers

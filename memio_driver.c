@@ -145,6 +145,7 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_CON_CURSORV] = 0; // cursor at top left corner
 	clock_update(); // the clock registers hold something sensible from the start
 	g_shm_ptr[IOSTART + IO_GR_SPRITES_ON] = 0; // sprites off
+	g_shm_ptr[IOSTART + IO_VIDBUSY] = 0; // no console drawing yet
 	g_shm_ptr[IOSTART + IO_GR_BLIT_MODE] = 0;
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 }

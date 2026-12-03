@@ -81,6 +81,12 @@ const static uint32_t IO_CON_CR = 0x17;
 // Misc environment
 const static uint32_t IO_VIDMODE = 0x20;
 const static uint32_t IO_RANDBYTE = 0x21;
+// (read) $80 while the console is drawing a frame (from when it starts reading the video
+// memory until the frame is on the screen), $00 the rest of the time. The consoles that
+// show the screen (fconsole, nconsole) set it; with tconsole it stays $00. A program that
+// changes the screen in several steps can wait for it to go from $80 to $00 and then make
+// its changes, so they're all done before the console reads the screen again
+const static uint32_t IO_VIDBUSY = 0x22;
 const static uint32_t IO_SPEED = 0xbe;	// 0 = as fast as possible, 1-255 = that many MHz
 const static uint32_t IO_POWEROFF = 0xbd;	// (write any value) power the machine off: the server
 						// stops, tells the console (IO_CMD_POWEROFF), and

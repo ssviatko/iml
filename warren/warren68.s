@@ -38,6 +38,7 @@ IO_CON_CURSORH	equ	$1bfc14
 IO_CON_CURSORV	equ	$1bfc15
 IO_VIDMODE	equ	$1bfc20
 IO_RANDBYTE	equ	$1bfc21
+IO_VIDBUSY	equ	$1bfc22		; $80 while the console draws a frame
 IO_CLOCK_MS	equ	$1bfca8		; 2 bytes, little endian
 IO_CLOCK_SECOND	equ	$1bfcac
 IO_CLOCK_UPDATE	equ	$1bfcb2
@@ -179,6 +180,39 @@ waitframe:
 	movem.l	(sp)+,d0-d1
 	rts
 
+; wait for the console to finish drawing a frame (IO_VIDBUSY $80, then $00), so the
+; screen can be changed before it looks again: no half done changes show. A console
+; that doesn't draw the screen (tconsole) never sets IO_VIDBUSY: after 20 ms without it
+; this goes on anyway. It waits at most 25 ms for a frame to end, so a console that's
+; slower than the game (nconsole sending a lot to a slow terminal) doesn't slow it down
+vsync:
+	movem.l	d0-d2,-(sp)
+	bsr	nowms
+	move.l	d0,d2			; D2 = when it started
+.p1:
+	tst.b	IO_VIDBUSY
+	bmi	.p2
+	bsr	.since
+	cmp.l	#20,d0
+	blo	.p1
+	bra	.x
+.p2:
+	tst.b	IO_VIDBUSY
+	bpl	.x
+	bsr	.since
+	cmp.l	#25,d0
+	blo	.p2
+.x:
+	movem.l	(sp)+,d0-d2
+	rts
+.since:					; D0 = milliseconds since D2
+	bsr	nowms
+	sub.l	d2,d0
+	bpl	.s
+	add.l	#60000,d0
+.s:
+	rts
+
 ; D0.W = a random byte
 randb:
 	move.b	d0,IO_RANDBYTE
@@ -220,6 +254,7 @@ title:
 .nohi:
 	move.b	#0,IO_KEYQ_CLEAR
 	clr.w	tblink
+	bsr	vsync
 	bsr	hideall
 	bsr	drawtitle
 .loop:
@@ -312,6 +347,7 @@ drawtitle:
 ; is tiles, glowing on and off), and PRESS SPACE TO START blinking
 titleanim:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr	vsync
 	moveq	#SL_TANK,d0
 	moveq	#S_TANK+2,d1
 	move.w	#144,d2
@@ -1149,6 +1185,7 @@ upper:
 ; P: the game stops until a key is pressed
 pause:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr	vsync
 	moveq	#0,d0			; the maze without any other message
 	moveq	#0,d1
 	move.w	#480,d2
@@ -1173,10 +1210,12 @@ mapview:
 	movem.l	d0-d7/a0-a6,-(sp)
 	move.b	#0,IO_GR_SPRITES_ON	; (no sprites over the map)
 	clr.w	mapblink
+	bsr	vsync
+	bsr	drawmap			; (once: then only what blinks is drawn again)
 .l:
-	bsr	drawmap
 	bsr	waitframe
 	addq.w	#1,mapblink
+	bsr	mapblinks
 	tst.b	IO_KEYQ_SIZE
 	beq	.l
 	move.b	#0,IO_KEYQ_DEQUEUE
@@ -1963,6 +2002,7 @@ upd_effects:
 ; and the status bar
 render:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr	vsync			; (the changes go in between two of the console's frames)
 	bsr	bannerid
 	move.w	d0,d7			; D7 = the message that should show
 	cmp.w	lastbanner,d7
@@ -2727,8 +2767,109 @@ drawmap:
 	addq.w	#4,d1
 	cmp.w	#256,d1
 	blo	.y
-	lea	drones,a2		; the drones
+	bsr	mapdrones
+	bsr	maptank
+	lea	s_map,a0
+	moveq	#32,d0
+	moveq	#8,d1
+	move.w	#$cde,d2
+	moveq	#2,d3
+	bsr	drawtext
+	lea	s_anykey,a0
+	moveq	#14,d0
+	moveq	#30,d1
+	moveq	#1,d3
+	bsr	drawtext
+	movem.l	(sp)+,d0-d7/a0-a6
+	rts
+
+; the map's blinking parts, every 4 frames: the hives' tiles, and the tank (on: its dot;
+; off: the map under it again, and any drone there). Each is drawn straight over what
+; was there, so nothing else on the screen changes
+mapblinks:
+	movem.l	d0-d7/a0-a2,-(sp)
+	move.w	mapblink,d0
+	and.w	#3,d0
+	bne	.x
+	bsr	vsync
+	lea	hives,a2
+	moveq	#NHIVES-1,d7
+	lea	mul3,a0
+.h:
+	tst.w	(a2)
+	beq	.hn
+	move.w	R_X(a2),d0
+	add.w	d0,d0
+	move.w	(a0,d0.w),d0
+	addq.w	#1,d0
+	move.w	R_Y(a2),d1
+	add.w	d1,d1
+	move.w	(a0,d1.w),d1
+	addq.w	#1,d1
+	bsr	maptile
+	addq.w	#1,d0
+	bsr	maptile
+	addq.w	#1,d1
+	bsr	maptile
+	subq.w	#1,d0
+	bsr	maptile
+.hn:
+	lea	16(a2),a2
+	dbra	d7,.h
+	btst	#2,mapblink+1
+	bne	.on
+	move.w	px,d0			; (its dot covers at most 2 x 2 tiles)
+	lsr.w	#4,d0
+	move.w	py,d1
+	lsr.w	#4,d1
+	bsr	maptile
+	addq.w	#1,d0
+	bsr	maptile
+	addq.w	#1,d1
+	bsr	maptile
+	subq.w	#1,d0
+	bsr	maptile
+	bsr	mapdrones
+	bra	.x
+.on:
+	bsr	maptank
+.x:
+	movem.l	(sp)+,d0-d7/a0-a2
+	rts
+
+; tile D0, D1 of the maze as its 4 x 4 block on the map (a hive blinks red and yellow)
+maptile:
+	movem.l	d0-d5/a0,-(sp)
+	bsr	getmap
+	move.w	d2,d5
+	cmp.w	#T_HIVE,d5
+	blo	.t
+	move.w	#$f31,d4
+	btst	#3,mapblink+1
+	beq	.f
+	move.w	#$ff4,d4
+	bra	.f
+.t:
+	add.w	d5,d5
+	lea	maptab,a0
+	move.w	(a0,d5.w),d4
+.f:
+	lsl.w	#2,d0
+	add.w	#112,d0
+	lsl.w	#2,d1
+	moveq	#4,d2
+	moveq	#4,d3
+	bsr	fillrect
+	movem.l	(sp)+,d0-d5/a0
+	rts
+
+; the drones on the map
+mapdrones:
+	movem.l	d0-d4/d7/a2,-(sp)
+	lea	drones,a2
 	moveq	#NDRONES-1,d7
+	moveq	#4,d2
+	moveq	#4,d3
 	move.w	#$e4f,d4
 .d:
 	tst.w	(a2)
@@ -2742,28 +2883,25 @@ drawmap:
 .dn:
 	lea	16(a2),a2
 	dbra	d7,.d
-	btst	#2,mapblink+1		; the tank, blinking
-	beq	.np
+	movem.l	(sp)+,d0-d4/d7/a2
+	rts
+
+; the tank's dot on the map, in the on half of its blink
+maptank:
+	movem.l	d0-d4,-(sp)
+	btst	#2,mapblink+1
+	beq	.x
 	move.w	px,d0
 	lsr.w	#2,d0
 	add.w	#112,d0
 	move.w	py,d1
 	lsr.w	#2,d1
+	moveq	#4,d2
+	moveq	#4,d3
 	move.w	#$ff0,d4
 	bsr	fillrect
-.np:
-	lea	s_map,a0
-	moveq	#32,d0
-	moveq	#8,d1
-	move.w	#$cde,d2
-	moveq	#2,d3
-	bsr	drawtext
-	lea	s_anykey,a0
-	moveq	#14,d0
-	moveq	#30,d1
-	moveq	#1,d3
-	bsr	drawtext
-	movem.l	(sp)+,d0-d7/a0-a6
+.x:
+	movem.l	(sp)+,d0-d4
 	rts
 
 ; ---- drawing on the screen -------------------------------------------------------------------
