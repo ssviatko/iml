@@ -21,6 +21,7 @@
 #include <unistd.h>
 #include <termios.h>
 #include <getopt.h>
+#include <sys/wait.h>
 
 #include "memio_driver.h"
 
@@ -69,9 +70,13 @@ static void quit_handler(int a_sig)
 
 // start the server in its own process group (so Ctrl-C only reaches us) with its status
 // messages thrown away (so they don't land in the middle of the console output)
+static int g_server_pid = 0;		// the server -e started (0: none)
+
 void load_server(char *path)
 {
 	int pid = fork();
+	if (pid > 0)
+		g_server_pid = pid;
 	if (pid == 0) {
 		setpgid(0, 0);
 		int fd = open("/dev/null", O_RDWR);
@@ -199,7 +204,16 @@ int main(int argc, char **argv)
 	fprintf(stderr, "tconsole: waiting for server to appear...\n");
 	while (io_driver_wait_forward(&msg) == -1) {
 		if (!g_run) {
+			// quit before any server came: the server -e started (if it hasn't got going)
+			// stops, and the shared memory and the message queues go, as nothing else will
+			// remove them
+			if (g_server_pid > 0) {
+				kill(g_server_pid, SIGKILL);
+				waitpid(g_server_pid, NULL, 0);
+			}
 			mem_driver_shutdown();
+			mem_driver_dispose_shared();
+			io_driver_shutdown();
 			return 0;
 		}
 		ts.tv_sec = 0;

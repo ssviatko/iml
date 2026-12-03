@@ -40,6 +40,7 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <getopt.h>
+#include <sys/wait.h>
 #include <locale.h>
 #include <langinfo.h>
 #include <ncursesw/curses.h>
@@ -135,9 +136,13 @@ static void quit_handler(int a_sig)
 
 // start the server in its own process group (so a signal to us doesn't reach it) with its
 // status messages thrown away (they'd land on the screen)
+static int g_server_pid = 0;		// the server -e started (0: none)
+
 static void load_server(char *path)
 {
 	int pid = fork();
+	if (pid > 0)
+		g_server_pid = pid;
 	if (pid == 0) {
 		setpgid(0, 0);
 		int fd = open("/dev/null", O_RDWR);
@@ -624,8 +629,16 @@ int main(int argc, char **argv)
 		nanosleep(&ts, NULL);
 	}
 	if (!l_alive) {
+		// quit before any server came: the server -e started (if it hasn't got going) stops,
+		// and the shared memory and the message queues go, as nothing else will remove them
 		end_curses();
+		if (g_server_pid > 0) {
+			kill(g_server_pid, SIGKILL);
+			waitpid(g_server_pid, NULL, 0);
+		}
 		mem_driver_shutdown();
+		mem_driver_dispose_shared();
+		io_driver_shutdown();
 		return 0;
 	}
 	// connect: the screen comes from the video memory, so no character stream
