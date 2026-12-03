@@ -16,6 +16,10 @@ docs/editing.md is the original proposal.
 The screen
 ----------
 
+The editor draws straight into the video memory, so it needs a console that shows the
+screen: fconsole (X11) or nconsole (a terminal with 24 bit color). tconsole only prints
+what's written through the console soft switches, so the editor doesn't show there.
+
 The editor switches to 80 column text (mode 9). Rows 0-32 show the text and row 33 is the
 status bar, in inverted colors:
 
