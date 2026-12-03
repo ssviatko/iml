@@ -15,6 +15,7 @@
 ;   W [n sect]            show/set memory window n (6,8,A,C) to 8K section sect
 ;   ! [addr]              mini-assembler (empty line to leave, addr: to move)
 ;   H                     halt the processor
+;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
 ; The soft switch bank at $1bfc00-$1bffff is shadowed into $e000-$e3ff.
@@ -37,6 +38,7 @@ IO_CON_CURSORH: equ $e014
 IO_CON_CURSORV: equ $e015
 IO_CON_CURSOR: equ $e016
 IO_VIDMODE: equ $e020
+IO_POWEROFF: equ $e0bd
 
 ; RAM: the ROM image is $0000-$1fff (write protected), data starts at $2000
 v_cur: equ $2000	; current address (dump, unassemble, enter)
@@ -153,6 +155,8 @@ cmdtab:
 	defw cmd_asm
 	defb 'H'
 	defw cmd_h
+	defb 'P'
+	defw cmd_p
 	defb '?'
 	defw cmd_help
 	defb 0
@@ -650,6 +654,19 @@ cmd_h:
 	halt
 	ret
 
+; PO: power off (IO_POWEROFF: the server stops, the console quits)
+cmd_p:
+	ld a,(hl)
+	and $df
+	cp 'O'
+	jp nz,err
+	call pstr
+	defm "Power off",13,0
+	ld a,1
+	ld (IO_POWEROFF),a
+	di
+	halt
+
 cmd_help:
 	call pstr
 	defm "D [s [e]]  dump",13
@@ -665,7 +682,8 @@ cmd_help:
 	defm "O p b      out",13
 	defm "W [n s]    window 6/8/A/C",13
 	defm "! [a]      assemble",13
-	defm "H          halt",13,0
+	defm "H          halt",13
+	defm "PO         power off",13,0
 	ret
 
 

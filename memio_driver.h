@@ -82,6 +82,9 @@ const static uint32_t IO_CON_CR = 0x17;
 const static uint32_t IO_VIDMODE = 0x20;
 const static uint32_t IO_RANDBYTE = 0x21;
 const static uint32_t IO_SPEED = 0xbe;	// 0 = as fast as possible, 1-255 = that many MHz
+const static uint32_t IO_POWEROFF = 0xbd;	// (write any value) power the machine off: the server
+						// stops, tells the console (IO_CMD_POWEROFF), and
+						// removes the shared memory and the message queues
 
 // Block devices (see docs/filer.md): 16 devices, 0-F, each backed by a file volN (N a lower
 // case hex digit) in the server's directory, of 512 byte blocks. Set the device, the block
@@ -170,6 +173,10 @@ const static uint16_t IO_CMD_WARMRESET = 0xF902;
 // and only in the text modes (8/9).
 const static uint16_t IO_CMD_CONCHAR = 0xF903;
 const static uint8_t IO_CLIENT_TEXTSTREAM = 1;
+// server -> client: the machine was powered off (IO_POWEROFF). The client says so and
+// quits, without IO_CMD_CLIENTDEAD: the server removes the message queues and the shared
+// memory (half a second after this), so all the client has to do is let go of them
+const static uint16_t IO_CMD_POWEROFF = 0xF904;
 
 // Z80 constants
 const static uint16_t Z80_ROM_END = 0x1fff;
@@ -184,6 +191,7 @@ const static uint32_t IOSHADOWSTART = 0x00e000;
 void mem_driver_startup();
 void mem_driver_shutdown();
 void mem_driver_dispose_shared();
+int mem_driver_poweroff();	// 1 once IO_POWEROFF has been written: the server should stop
 int mem_driver_shmid();
 unsigned char *mem_driver_buffer();
 uint8_t mem_driver_read(uint32_t a_address);

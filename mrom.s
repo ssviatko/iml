@@ -20,6 +20,7 @@
 ;   W                     BASIC, warm start (keeps the program and variables)
 ;   P                     the ROM filer (docs/mli.md)
 ;   X addr size           the screen editor (docs/editor.md) on the text at addr
+;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
 ; Memory map:
@@ -56,6 +57,7 @@ IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_CON_CURSOR	equ	IO+$16
 IO_VIDMODE	equ	IO+$20
+IO_POWEROFF	equ	IO+$bd
 
 ROMBASE		equ	$1c0000
 STACK		equ	$10000		; supervisor stack top
@@ -694,9 +696,21 @@ basic:
 .sig:
 	dc.b "IMLBASIC"
 
-; P: the ROM filer, through its vector
+; P: the ROM filer, through its vector. PO: power off
 cmd_p:
+	move.b (a0),d0
+	bsr upcase
+	cmp.b #'O',d0
+	beq.s poweroff
 	jmp MLIVEC_FILER
+
+; power off (IO_POWEROFF: the server stops, the console quits)
+poweroff:
+	PUTS <"Power off",13>
+	move.b #1,IO_POWEROFF
+.h:
+	stop #$2700
+	bra.s .h
 
 ; the MLI vectors: find the MLI ("IMLPRDOS" at +8 on a $100 boundary from BASIC to the end
 ; of the ROM) and point MLIVEC (+0), MLIVEC_FILER (+4) and MLIVEC_CAT (+22) at it with
@@ -816,6 +830,7 @@ cmd_help:
 	PUTS <"B          BASIC (cold start)",13>
 	PUTS <"W          BASIC (warm start)",13>
 	PUTS <"P          ROM filer",13>
+	PUTS <"PO         power off",13>
 	PUTS <"X a size   screen editor (docs/editor.md)",13>
 	rts
 

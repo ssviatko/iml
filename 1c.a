@@ -760,8 +760,23 @@ haltmsg
 	!byte $0d,$00
 	
 filercmd
+	lda [parseptr]			;PO: power off
+	cmp #'O'
+	beq poweroff
 	jsl $001018			;P: the ROM filer (through its vector)
 	jmp moncmd
+
+poweroff				;power off (IO_POWEROFF: the server stops, the console quits)
+	ldx #pomsg
+	stx dpla
+	lda #$1c
+	sta dpla_h
+	jsl l_prcdpla
+	lda #$01
+	sta+3 $1bfcbd
+	stp
+pomsg
+	!tx "Power off",$0d,0
 
 	!zone editcmd
 editcmd					;X addr size: the screen editor (docs/editor.md) on the text at
@@ -3263,6 +3278,8 @@ helpmsg
 	!tx "M <mode>  Change video mode, 8/9"
 	!byte $0d
 	!tx "P         ROM filer (volumes, catalog)"
+	!byte $0d
+	!tx "PO        Power off"
 	!byte $0d
 	!tx "X <addr> <size>  Screen editor (docs/editor.md)"
 	!byte $0d

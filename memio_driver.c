@@ -297,6 +297,12 @@ uint32_t mem_driver_effadr(uint32_t a_address)
 }
 
 static void mem_write_phys(uint32_t a_address, uint8_t a_byte);
+static int g_poweroff = 0;	// IO_POWEROFF was written
+
+int mem_driver_poweroff()
+{
+	return g_poweroff;
+}
 
 void mem_driver_write(uint32_t a_address, uint8_t a_byte)
 {
@@ -356,6 +362,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		block_io(1);
 	} else if (a_address == IOSTART + IO_CLOCK_UPDATE) {
 		clock_update();
+	} else if (a_address == IOSTART + IO_POWEROFF) {
+		g_poweroff = 1;		// the server sees it after its batch of instructions
 	} else if (a_address == IOSTART + IO_RANDBYTE) {
 		// implement the random byte feature right here
 		a_byte = rand() % 256;

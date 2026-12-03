@@ -302,6 +302,7 @@ int main(int argc, char **argv)
     XEvent event;
     int ShiftState = 0, ControlState = 0, AltState = 0;
     int runFlag = 1;
+    int server_gone = 0;	// 1: the server died, 2: the machine was powered off
     while (runFlag == 1) {
 
         struct timespec l_frame_ts;
@@ -313,6 +314,17 @@ int main(int argc, char **argv)
         draw();
         XPutImage(dpy, win, NormalGC, ximage, 0, 0, 0, 0, g_width, g_height);
         g_frames++;
+
+        // the server: gone, or the machine powered off (IO_POWEROFF)?
+        while (io_driver_wait_forward(&msg) == 0) {
+            if (msg.address == IO_CMD_SERVERDEAD) {
+                server_gone = 1;
+                runFlag = 0;
+            } else if (msg.address == IO_CMD_POWEROFF) {
+                server_gone = 2;
+                runFlag = 0;
+            }
+        }
 
         while (XPending(dpy)) {
             XNextEvent(dpy, &event);
@@ -400,12 +412,19 @@ int main(int argc, char **argv)
     printf("fconsole: Shutting down X Windows...\n");
     XFreeGC(dpy, NormalGC);
     XCloseDisplay(dpy);
-    io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
+    if (server_gone == 2)
+        printf("fconsole: the machine was powered off.\n");
+    else if (server_gone)
+        printf("fconsole: server died.\n");
+    else
+        io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
     printf("fconsole: shutting down memory driver...\n");
     mem_driver_shutdown();
-    ts.tv_sec = 0;
-    ts.tv_nsec = 500000000; // 500ms
-    nanosleep(&ts, NULL); // wait for server to receive CLIENTDEAD
+    if (!server_gone) {
+        ts.tv_sec = 0;
+        ts.tv_nsec = 500000000; // 500ms
+        nanosleep(&ts, NULL); // wait for server to receive CLIENTDEAD
+    }
 
     gettimeofday(&end_time, NULL);
     long elapsed_secs = end_time.tv_sec - start_time.tv_sec - ((end_time.tv_usec - start_time.tv_usec < 0) ? 1 : 0); // subtract 1 if there was a usec rollover

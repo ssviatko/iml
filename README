@@ -153,6 +153,7 @@ bits within the bank set with B, except where noted; ? lists the commands:
             1 = 16 bit). Both start at 8 bit; L and ! also follow REP and SEP.
   B, C, M, F?, Q  bank, colors, video mode (8/9), floating point help, halt
   Z [W]     IML BASIC: Z cold starts it, ZW warm starts it (keeping the program)
+  PO        power off (IO_POWEROFF: the server stops and the console quits)
   P         the ROM filer (volumes, prefix, catalog; see docs/mli.md)
   X <addr> <size>  the screen editor (docs/editor.md) on the text at addr (24 bits),
             in a buffer of size bytes; then the text's length
@@ -243,6 +244,11 @@ IO_CON_CURSOR = 0x1bfc16 - (read/write) - High bit set determines if cursor is v
 IO_CON_CR = 0x1bfc17 - (write any value) - Prints a carriage return
 IO_VIDMODE = 0x1bfc20 - (read/write) - Console video mode
 IO_RANDBYTE = 0x1bfc21 - (write any value, then read) - A random byte
+IO_POWEROFF = 0x1bfcbd - (write any value) - Power the machine off: the server stops,
+    tells the console (IO_CMD_POWEROFF, $F904), which says "the machine was powered off"
+    and quits (tconsole, nconsole and fconsole all do), and then removes the shared
+    memory and the message queues, so no IPC objects are left. The monitors' PO
+    command does this (all three: 68000, 65816, Z80); from BASIC, POKE &H1BFCBD, 1
 IO_SPEED = 0x1bfcbe - (read/write) - CPU speed limit: 0 (the default) = as fast as
     the host can run the emulator; 1-255 = hold the CPU to that many MHz, i.e. that
     many million of its machine cycles a second (65816 cycles, Z80 T-states, 68000

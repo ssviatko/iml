@@ -16,4 +16,5 @@ The purpose of this program is to enable color and enable use of the editor itse
 
 Special characters (the arrows and the bent arrows) should be substituted for a suitable similar unicode character that is printable in the Linux terminal.
 
+NOTE: On terminals that don't support 24 bit color, attempt to fall back to 256 color and use colors from the 256 color pallette that are congruent with the 16 standard colors. If the terminal doesn't support 256 colors, then print an error as before, explaining that the terminal supports neither 24-bit nor 256 colors.
 

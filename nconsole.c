@@ -18,7 +18,8 @@
 //
 // Keys go to the server as fconsole sends them: Enter = 13, Backspace = 8, the arrows =
 // 8/9/10/11 (left/up/down/right), Delete = 127. Ctrl-C and Ctrl-Z are keys too (the screen
-// editor and BASIC use them). Ctrl-Alt-End sends a warm reset; F10 quits.
+// editor and BASIC use them). Ctrl-Alt-End sends a warm reset; F10 quits. When the machine
+// powers itself off (IO_POWEROFF), nconsole says so and quits.
 //
 // usage: nconsole [-e server]
 
@@ -507,6 +508,11 @@ int main(int argc, char **argv)
 				g_run = 0;
 				break;
 			}
+			if (msg.address == IO_CMD_POWEROFF) {
+				server_died = 2;
+				g_run = 0;
+				break;
+			}
 			// anything else (VIDEODIRTY...): the next frame shows it
 		}
 		int k;
@@ -530,7 +536,9 @@ int main(int argc, char **argv)
 	}
 
 	end_curses();
-	if (server_died) {
+	if (server_died == 2) {
+		fprintf(stderr, "nconsole: the machine was powered off.\n");
+	} else if (server_died) {
 		fprintf(stderr, "nconsole: server died.\n");
 	} else {
 		io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);

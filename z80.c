@@ -14,8 +14,11 @@ void ctrlc(int)
 	printf("shutting down memory and io driver...\n");
 	mem_driver_shutdown();
 	mem_driver_dispose_shared();
-	// send SERVERDEAD
-	io_driver_post_forward(IO_CMD_SERVERDEAD, 0);
+	// tell the client: the machine was powered off (IO_POWEROFF), or the server is going
+	if (mem_driver_poweroff())
+		io_driver_post_forward(IO_CMD_POWEROFF, 0);
+	else
+		io_driver_post_forward(IO_CMD_SERVERDEAD, 0);
 	struct timespec ts;
 	ts.tv_sec = 0;
 	ts.tv_nsec = 500000000; // 500ms
@@ -89,6 +92,10 @@ int main(int argc, char **argv)
 			}
 		}
 			// start executing at PC
+		if (mem_driver_poweroff()) {
+			printf("z80: power off\n");
+			break;
+		}
 		if (!engine_z80_halted()) {
 			engine_z80_step();
 			io_throttle(engine_z80_cycle_count()); // IO_SPEED

@@ -84,7 +84,7 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	acme -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS)
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80
 
 	z80asm zrom.z80 -o zrom.bin -l 2> zrom.lst
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)

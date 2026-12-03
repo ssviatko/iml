@@ -9,6 +9,7 @@
 // Keys go to the server like fconsole sends them: Enter = 13, Backspace = 8, arrow keys =
 // 8/9/10/11 (left/up/down/right). Ctrl-Alt-End sends a warm reset. Ctrl-C quits; Ctrl-Z is
 // passed on as a key (BASIC uses it to stop a program) instead of suspending tconsole.
+// When the machine powers itself off (IO_POWEROFF), tconsole says so and quits.
 
 #include <stdio.h>
 #include <string.h>
@@ -225,6 +226,10 @@ int main(int argc, char **argv)
 				server_died = 1;
 				g_run = 0;
 				break;
+			} else if (msg.address == IO_CMD_POWEROFF) {
+				server_died = 2;
+				g_run = 0;
+				break;
 			}
 			// video mode changes and anything else: nothing to show
 		}
@@ -241,7 +246,9 @@ int main(int argc, char **argv)
 	restore_terminal();
 	putchar('\n');
 	fflush(stdout);
-	if (server_died) {
+	if (server_died == 2) {
+		fprintf(stderr, "tconsole: the machine was powered off.\n");
+	} else if (server_died) {
 		fprintf(stderr, "tconsole: server died.\n");
 	} else {
 		io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
