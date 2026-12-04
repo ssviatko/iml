@@ -103,7 +103,7 @@ SH_DY		= 8
 SH_LIFE		= 10			; frames left
 DR_TX		= 6			; a drone: where it is heading
 DR_TY		= 8
-DR_ACC		= 10			; quarter pixels it has saved up
+DR_ACC		= 10			; twentieths of a pixel it has saved up
 HV_HP		= 6			; a hive: the hits it can still take
 HV_TIMER	= 8			; frames until it lets the next drone out
 EF_T		= 6			; an effect: its age in frames (it shows from 0)
@@ -737,13 +737,15 @@ newlevel:
 	bcc +
 	lda #NDRONES
 +	sta maxdrones
-	lda level		; drones go level + 7 quarter pixels a frame, up to 12
-	clc
+	lda level		; drones go (level + 7) x 4 twentieths of a pixel a
+	clc			; frame, up to 48 (2.4 pixels)
 	adc #7
 	cmp #13
 	bcc +
 	lda #12
-+	sta dspeed
++	asl
+	asl
+	sta dspeed
 	lda #CELLS		; the tank starts in a random cell
 	sta d1
 	jsr randn
@@ -2740,7 +2742,7 @@ dronecell:
 	rts
 
 ; drones go from cell to cell, always to one closer to the tank (dist); in the tank's
-; own cell they go straight for it. They go dspeed quarter pixels a frame
+; own cell they go straight for it. They go dspeed twentieths of a pixel a frame
 !zone upd_drones
 upd_drones:
 	+saveall
@@ -2781,17 +2783,20 @@ upd_drones:
 	lda d1
 	sta+2 DR_TY,x
 .mv:
-	ldx ra2
-	lda+2 DR_ACC,x
+	ldx ra2			; d6 = whole pixels to go this frame (20ths saved up
+	lda+2 DR_ACC,x		; / 20); the rest is kept
 	clc
 	adc dspeed
-	sta d6
-	and #3
+	stz d6
+.dv:
+	cmp #20
+	bcc .dd
+	sbc #20			; (carry set)
+	inc d6
+	bra .dv
+.dd:
 	sta+2 DR_ACC,x
 	lda d6
-	lsr
-	lsr
-	sta d6
 	beq .col
 .st:
 	ldx ra2
@@ -4539,7 +4544,7 @@ nhives:		!16 0
 hivesleft:	!16 0
 spawnper:	!16 0		; frames between a hive's drones
 maxdrones:	!16 0
-dspeed:		!16 0		; a drone's speed, quarter pixels a frame
+dspeed:		!16 0		; a drone's speed, twentieths of a pixel a frame
 ndrones:	!16 0
 lvlbanner:	!16 0		; frames LEVEL nn still shows
 gonext:		!16 0		; (for the main loop) on to the next level

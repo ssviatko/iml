@@ -24,8 +24,9 @@ game at $20000 and run it from the monitor:
 The title screen comes up. Press Space to play, or Q (or Escape) to go back to the
 monitor. The screen is restored to text when you leave.
 
-The game expects the CPU at full speed. If IO_SPEED has slowed the CPU down, the game
-slows down too.
+The game runs at its full speed even with the CPU held to 4 MHz by IO_SPEED, because the
+machine's graphics hardware does nearly all its drawing (see How it works). Below about
+2 MHz it starts to slow down.
 
 
 The screen
@@ -115,18 +116,19 @@ game is loaded again.
 
 ### How the levels get harder
 
-| Level | Hives | A hive's drone every | Drones at once | Drone speed       |
-|-------|-------|----------------------|----------------|-------------------|
-| 1     | 3     | 4.7 s                | 5              | 2 (like speed 2)  |
-| 2     | 4     | 4.3 s                | 6              | 2.25              |
-| 3     | 5     | 4.0 s                | 7              | 2.5               |
-| 4     | 6     | 3.7 s                | 8              | 2.75              |
-| 5     | 7     | 3.3 s                | 9              | 3 (your top speed) |
-| 8     | 10    | 2.3 s                | 12             | 3                 |
-| 11 on | 10    | 1.5 s                | 15, then 16    | 3                 |
+| Level | Hives | A hive's drone every | Drones at once | Drone speed |
+|-------|-------|----------------------|----------------|-------------|
+| 1     | 3     | 4.7 s                | 5              | 1.6         |
+| 2     | 4     | 4.3 s                | 6              | 1.8         |
+| 3     | 5     | 4.0 s                | 7              | 2.0         |
+| 4     | 6     | 3.7 s                | 8              | 2.2         |
+| 5     | 7     | 3.3 s                | 9              | 2.4         |
+| 8     | 10    | 2.3 s                | 12             | 2.4         |
+| 11 on | 10    | 1.5 s                | 15, then 16    | 2.4         |
 
-From level 5 on, drones are as fast as your tank at full speed. You can't outrun them
-any more, only outshoot them.
+Drone speed is on the same scale as your tank's speeds 1 to 3. Drones never quite match
+your top speed: even from level 5 on they go 2.4 against your 3, so at full speed you
+can stay ahead of them. You can't stay ahead of the ones coming the other way, though.
 
 
 Tips and techniques
