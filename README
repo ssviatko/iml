@@ -283,6 +283,24 @@ IO_VIDBUSY = 0x1bfc22 - (read) - $80 while the console is drawing a frame (from 
     $00. To change the screen without flicker, wait for it to go from $80 to $00, then
     make the changes: they're all in before the console looks again. Wait with a time
     limit, since a console that doesn't draw never sets it.
+IO_VIDCONSOLE = 0x1bfc23 - (read) - $80 while a console that draws the screen (and so
+    sets IO_VIDBUSY) is connected: fconsole, nconsole. $00 with tconsole or none.
+IO_TICKS = 0x1bfc24-0x1bfc25 - (read) - Counts 60 a second from the server's start
+    (wraps at 65536). For timing: e.g. a frame every 2 ticks is 30 frames a second.
+
+Accelerators (docs/accelerators.md has the details): multiply and divide, DMA memory
+copies and fills, the tile layer, the blitter's copy from memory and fill, the character
+plotter, sprites that point at their pictures:
+
+IO_MATH_A = 0x1bfc26-0x1bfc29, IO_MATH_B = 0x1bfc2a-0x1bfc2b - The operands; then
+    the result in A (and the remainder in B)
+IO_MATH_OP = 0x1bfc2c - (write) 1 A x B unsigned, 2 signed (16 x 16 = 32 bits), 3 A / B
+    unsigned, 4 signed (32 / 16 bits: A = the quotient, B = the remainder)
+IO_MATH_STATUS = 0x1bfc2d - (read) $80: the last division was by zero
+IO_DMA = 0x1bfc2e - (write any value) - Copy or fill memory as the parameter block at
+    IO_DMA_TABLE says (mode, source, destination, length, fill value)
+IO_DMA_STATUS = 0x1bfc2f - (read) 0 done, $80 refused (ROM, soft switches, out of range)
+IO_DMA_TABLE = 0x1bfc9d-0x1bfc9f - The DMA parameter block's address
 IO_POWEROFF = 0x1bfcbd - (write any value) - Power the machine off: the server stops,
     tells the console (IO_CMD_POWEROFF, $F904), which says "the machine was powered off"
     and quits (tconsole, nconsole and fconsole all do), and then removes the shared
@@ -329,7 +347,22 @@ IO_GR_SPRITE_TABLE = 0x1bfc80-0x1bfc83 - The sprite table's address (24 bits use
     The consoles (fconsole, nconsole) follow the chain, up to the number of sprites,
     and lay each sprite over the screen as they show it; the video memory isn't
     changed, so moving a sprite is just changing its x and y. A sprite with a bad
-    size or mode is skipped (the chain goes on).
+    size or mode is skipped (the chain goes on). +1 = $C0 (bit 6 as well): its pixels
+    aren't at +14 but at the address there (24 bits in 4 bytes), so animating it is
+    changing that address.
+IO_GR_LAYER = 0x1bfc84-0x1bfc87 - The tile layer: the address of its parameter block
+    (0: none). A background of tiles (a map of tile numbers, a set of tile pictures)
+    that the console draws under the video memory in modes 4-6, scrolled by two numbers
+    in the block; video memory pixels of its overlay color let it show through
+IO_GR_BLIT_SRC = 0x1bfc88-0x1bfc8a - The blitter, modes 3 (copy from memory) and 4
+    (the same, leaving out pixels of IO_GR_BLIT_COLOR): the source picture's address
+IO_GR_BLIT_STRIDE = 0x1bfc8b-0x1bfc8c - Bytes from one of its rows to the next
+IO_GR_BLIT_COLOR = 0x1bfc8d-0x1bfc8e - Mode 4's see-through color, mode 5's fill color
+    (mode 5 fills the rectangle X1,Y1-X2,Y2), the character plotter's color
+IO_GR_CHAR = 0x1bfc8f - (write a character code) Draw it in the machine's font at
+    IO_GR_BLIT_DX, DY, then move DX on to the next character's place
+IO_GR_CHAR_SCALE = 0x1bfc9a - 1-8 times the font's size
+IO_GR_CHAR_BG = 0x1bfc9b-0x1bfc9c - The background color; bit 15 set: none
 
 Clock (write IO_CLOCK_UPDATE, then read the others: they all describe the same moment,
 in local time; numbers are little endian):

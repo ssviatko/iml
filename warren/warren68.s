@@ -18,8 +18,9 @@ VID		equ	$180000		; the video memory
 ROW		equ	960		; bytes a row (480 pixels)
 VIEWH		equ	256		; the playfield's height; the status bar is below it
 SPRTAB		equ	$30000		; the sprite table: a count, a pad byte, the sprites
-SPRSIZE		equ	14+512		; a sprite: 14 bytes, then 16 x 16 pixels
-KEYCOLOR	equ	$0f0f		; the see-through color in the sprite pictures
+SPRSIZE		equ	18		; a sprite: 14 bytes, then where its picture is
+KEYCOLOR	equ	$0f0f		; the see-through color in the sprite pictures, and
+					; the video memory over the tile layer
 
 ; the sprite slots
 SL_TANK		equ	0
@@ -39,12 +40,25 @@ IO_CON_CURSORV	equ	$1bfc15
 IO_VIDMODE	equ	$1bfc20
 IO_RANDBYTE	equ	$1bfc21
 IO_VIDBUSY	equ	$1bfc22		; $80 while the console draws a frame
-IO_CLOCK_MS	equ	$1bfca8		; 2 bytes, little endian
-IO_CLOCK_SECOND	equ	$1bfcac
-IO_CLOCK_UPDATE	equ	$1bfcb2
+IO_VIDCONSOLE	equ	$1bfc23		; $80: the console draws the screen (sets IO_VIDBUSY)
+IO_TICKS	equ	$1bfc24		; 2 bytes: 60 a second
+IO_DMA		equ	$1bfc2e
+IO_GR_LAYER	equ	$1bfc84		; 4 bytes: the tile layer's parameter block
+IO_GR_BLIT_SRC	equ	$1bfc88		; 3 bytes
+IO_GR_BLIT_STRIDE equ	$1bfc8b		; 2 bytes
+IO_GR_BLIT_COLOR equ	$1bfc8d		; 2 bytes
+IO_GR_CHAR	equ	$1bfc8f
+IO_GR_CHAR_SCALE equ	$1bfc9a
+IO_GR_CHAR_BG	equ	$1bfc9b		; 2 bytes
+IO_DMA_TABLE	equ	$1bfc9d		; 3 bytes
 IO_GR_BLIT	equ	$1bfc70
 IO_GR_BLIT_MODE	equ	$1bfc71
 IO_GR_BLIT_X1	equ	$1bfc72		; then Y1, X2, Y2, DX, DY: words, low byte first
+IO_GR_BLIT_Y1	equ	$1bfc74
+IO_GR_BLIT_X2	equ	$1bfc76
+IO_GR_BLIT_Y2	equ	$1bfc78
+IO_GR_BLIT_DX	equ	$1bfc7a
+IO_GR_BLIT_DY	equ	$1bfc7c
 IO_GR_SPRITES_ON equ	$1bfc7e
 IO_GR_SPRITE_TABLE equ	$1bfc80
 
@@ -92,6 +106,15 @@ NEFFECTS	equ	16
 CELLS		equ	21		; the maze is 21 x 21 cells: 64 x 64 tiles
 HIVEHP		equ	6
 
+; a word D (a data register) to a soft switch, low byte first, a byte at a time (some
+; of them are at odd addresses)
+	macro	IOW
+	move.b	\1,\2
+	ror.w	#8,\1
+	move.b	\1,\2+1
+	ror.w	#8,\1
+	endm
+
 	org	$20000
 
 start:
@@ -100,8 +123,9 @@ start:
 	move.b	#6,IO_VIDMODE
 	move.b	#0,IO_KEYQ_CLEAR
 	bsr	sprinit
-	bsr	nowms
-	move.l	d0,lastms
+	bsr	layerinit
+	bsr	ticks
+	move.w	d0,lastticks
 .title:
 	bsr	title
 	tst.w	d0
@@ -126,6 +150,9 @@ start:
 	bra	.level
 .quit:
 	move.b	#0,IO_GR_SPRITES_ON
+	clr.b	IO_GR_LAYER		; (no tile layer)
+	clr.b	IO_GR_LAYER+1
+	clr.b	IO_GR_LAYER+2
 	move.b	oldmode,IO_VIDMODE
 	move.b	#' ',IO_CON_CHAROUT
 	move.b	#0,IO_CON_CLS
@@ -137,80 +164,96 @@ start:
 
 ; ---- timing and random numbers -----------------------------------------------------
 
-; D0.L = the time within the minute in milliseconds (0-60999)
-nowms:
-	movem.l	d1/a0,-(sp)
-	move.b	#0,IO_CLOCK_UPDATE
-	moveq	#0,d0
-	move.b	IO_CLOCK_SECOND,d0
-	add.w	d0,d0
-	lea	secms,a0
-	move.w	(a0,d0.w),d0
+; D0.W = IO_TICKS (read high, low, high: if the high byte changed meanwhile, again)
+ticks:
+	move.l	d1,-(sp)
+.r:
 	moveq	#0,d1
-	move.b	IO_CLOCK_MS+1,d1
+	move.b	IO_TICKS+1,d1
+	moveq	#0,d0
+	move.b	IO_TICKS,d0
+	cmp.b	IO_TICKS+1,d1
+	bne	.r
 	lsl.w	#8,d1
-	move.b	IO_CLOCK_MS,d1
-	add.l	d1,d0
-	movem.l	(sp)+,d1/a0
+	or.w	d1,d0
+	move.l	(sp)+,d1
 	rts
 
-; wait for the next frame: 33 ms after the last one (if it's more than 100 ms late, the
-; game doesn't try to catch up)
+; wait for the next frame: 2 ticks (IO_TICKS, 60 a second) after the last one: 30 frames a
+; second. More than 6 ticks late, and the game doesn't try to catch up
 waitframe:
 	movem.l	d0-d1,-(sp)
 .w:
-	bsr	nowms
-	move.l	d0,d1
-	sub.l	lastms,d1
-	bpl	.p
-	add.l	#60000,d1
-.p:
-	cmp.l	#33,d1
+	bsr	ticks
+	move.w	d0,d1
+	sub.w	lastticks,d1		; (the counter wraps: so does this)
+	cmp.w	#2,d1
 	blo	.w
-	cmp.l	#100,d1
+	cmp.w	#6,d1
 	bhi	.late
-	add.l	#33,lastms
-	cmp.l	#60000,lastms
-	blo	.ok
-	sub.l	#60000,lastms
+	addq.w	#2,lastticks
 	bra	.ok
 .late:
-	move.l	d0,lastms
+	move.w	d0,lastticks
 .ok:
 	movem.l	(sp)+,d0-d1
 	rts
 
 ; wait for the console to finish drawing a frame (IO_VIDBUSY $80, then $00), so the
-; screen can be changed before it looks again: no half done changes show. A console
-; that doesn't draw the screen (tconsole) never sets IO_VIDBUSY: after 20 ms without it
-; this goes on anyway. It waits at most 25 ms for a frame to end, so a console that's
-; slower than the game (nconsole sending a lot to a slow terminal) doesn't slow it down
+; screen can be changed before it looks again: no half done changes show. With no console
+; that draws the screen (IO_VIDCONSOLE $00: tconsole) it doesn't wait at all. It waits at
+; most 2 ticks in all, so a console that's slower than the game (nconsole sending a lot to
+; a slow terminal) doesn't slow it down
 vsync:
 	movem.l	d0-d2,-(sp)
-	bsr	nowms
-	move.l	d0,d2			; D2 = when it started
+	tst.b	IO_VIDCONSOLE
+	bpl	.x
+	bsr	ticks
+	move.w	d0,d2			; D2 = when it started
 .p1:
 	tst.b	IO_VIDBUSY
 	bmi	.p2
-	bsr	.since
-	cmp.l	#20,d0
+	bsr	ticks
+	sub.w	d2,d0
+	cmp.w	#2,d0
 	blo	.p1
 	bra	.x
 .p2:
 	tst.b	IO_VIDBUSY
 	bpl	.x
-	bsr	.since
-	cmp.l	#25,d0
+	bsr	ticks
+	sub.w	d2,d0
+	cmp.w	#2,d0
 	blo	.p2
 .x:
 	movem.l	(sp)+,d0-d2
 	rts
-.since:					; D0 = milliseconds since D2
-	bsr	nowms
-	sub.l	d2,d0
-	bpl	.s
-	add.l	#60000,d0
-.s:
+
+; fill D0.L bytes at A0 with the byte D1 (DMA)
+dmafill:
+	movem.l	d2/a1,-(sp)
+	lea	dmat,a1
+	move.b	#2,(a1)			; (fill with a byte)
+	move.l	a0,d2
+	bsr	.le
+	move.l	d2,6(a1)
+	move.l	d0,d2
+	bsr	.le
+	move.l	d2,10(a1)
+	move.b	d1,14(a1)
+	move.l	a1,d2			; IO_DMA_TABLE = the block
+	move.b	d2,IO_DMA_TABLE
+	lsr.l	#8,d2
+	move.b	d2,IO_DMA_TABLE+1
+	lsr.l	#8,d2
+	move.b	d2,IO_DMA_TABLE+2
+	move.b	#0,IO_DMA
+	movem.l	(sp)+,d2/a1
+	rts
+.le:					; D2.L with its bytes the other way round
+	ror.w	#8,d2
+	swap	d2
+	ror.w	#8,d2
 	rts
 
 ; D0.W = a random byte
@@ -254,6 +297,7 @@ title:
 .nohi:
 	move.b	#0,IO_KEYQ_CLEAR
 	clr.w	tblink
+	clr.b	layerd			; (no tile layer on the title screen)
 	bsr	vsync
 	bsr	hideall
 	bsr	drawtitle
@@ -426,10 +470,9 @@ newgame:
 newlevel:
 	movem.l	d0-d7/a0-a6,-(sp)
 	lea	tables,a0		; no shells, drones, hives or effects
-	move.w	#(tablesend-tables)/2-1,d0
-.clr:
-	clr.w	(a0)+
-	dbra	d0,.clr
+	move.l	#tablesend-tables,d0
+	moveq	#0,d1
+	bsr	dmafill
 	bsr	genmaze
 	move.w	level,d0		; hives: the level + 2, at most 10
 	addq.w	#2,d0
@@ -467,7 +510,9 @@ newlevel:
 	bsr	randn
 	move.w	d0,startcy
 	bsr	placehives
+	bsr	cellsall
 	bsr	respawn
+	move.b	#$80,layerd		; the tile layer on: it shows the maze
 	move.w	#60,lvlbanner
 	move.w	#1,redraw
 	move.w	#-1,lastbanner
@@ -495,11 +540,11 @@ respawn:
 	clr.w	cooldown
 	move.w	#90,invuln
 	move.w	#ST_PLAY,state
+	move.w	#1,bfsdirty
 	lea	shells,a0
-	move.w	#(NSHELLS+NDRONES)*16/2-1,d0	; (the drones follow the shells)
-.c:
-	clr.w	(a0)+
-	dbra	d0,.c
+	move.l	#(NSHELLS+NDRONES)*16,d0	; (the drones follow the shells)
+	moveq	#0,d1
+	bsr	dmafill
 	movem.l	(sp)+,d0-d1/a0
 	rts
 
@@ -524,10 +569,9 @@ cellhome:
 genmaze:
 	movem.l	d0-d7/a0-a6,-(sp)
 	lea	map,a0			; all wall
-	move.w	#64*64/4-1,d0
-.w:
-	move.l	#$02020202,(a0)+
-	dbra	d0,.w
+	move.l	#64*64,d0
+	moveq	#T_WALL,d1
+	bsr	dmafill
 	moveq	#0,d5			; the cells' floors: a few of the second kind
 .fy:
 	moveq	#0,d4
@@ -568,10 +612,9 @@ genmaze:
 	cmp.w	#CELLS,d5
 	blo	.fy
 	lea	visited,a0		; the walk
-	move.w	#1024/4-1,d0
-.v:
-	clr.l	(a0)+
-	dbra	d0,.v
+	move.l	#1024,d0
+	moveq	#0,d1
+	bsr	dmafill
 	moveq	#CELLS,d1
 	bsr	randn
 	move.w	d0,d4			; D4, D5 = the cell
@@ -949,6 +992,102 @@ passable:
 	cmp.b	d2,d2			; (Z set)
 	rts
 
+; cellopen: for each cell, the walls the tank (or a drone) can go through (bit 0 up, 1
+; right, 2 down, 3 left): passable, worked out for every cell as a level starts, and for
+; the cells around a crate or a hive when it goes. bfs and the drones read it
+cellsall:
+	movem.l	d4-d5,-(sp)
+	moveq	#0,d5
+.y:
+	moveq	#0,d4
+.x:
+	bsr	cellcalc
+	addq.w	#1,d4
+	cmp.w	#CELLS,d4
+	blo	.x
+	addq.w	#1,d5
+	cmp.w	#CELLS,d5
+	blo	.y
+	movem.l	(sp)+,d4-d5
+	rts
+
+; cellopen for cell D4, D5
+cellcalc:
+	movem.l	d0-d1/d6-d7/a0,-(sp)
+	moveq	#0,d6
+	moveq	#0,d7
+.d:
+	bsr	passable
+	beq	.n
+	bset	d7,d6
+.n:
+	addq.w	#1,d7
+	cmp.w	#4,d7
+	blo	.d
+	move.w	d5,d0
+	lsl.w	#5,d0
+	add.w	d4,d0
+	lea	cellopen,a0
+	move.b	d6,(a0,d0.w)
+	movem.l	(sp)+,d0-d1/d6-d7/a0
+	rts
+
+; the tile at column D0, row D1 has changed: cellopen for the cells around it again, and
+; the distances
+cellsaround:
+	movem.l	d2-d5/a0,-(sp)
+	lea	div3,a0
+	move.b	(a0,d0.w),d2		; D2, D3 = its cell
+	ext.w	d2
+	move.b	(a0,d1.w),d3
+	ext.w	d3
+	move.w	d3,d5
+	subq.w	#1,d5
+.y:
+	cmp.w	#CELLS,d5		; (unsigned: -1 is out too)
+	bhs	.ny
+	move.w	d2,d4
+	subq.w	#1,d4
+.x:
+	cmp.w	#CELLS,d4
+	bhs	.nx
+	bsr	cellcalc
+.nx:
+	addq.w	#1,d4
+	move.w	d2,-(sp)
+	addq.w	#1,(sp)
+	cmp.w	(sp)+,d4
+	ble	.x
+.ny:
+	addq.w	#1,d5
+	move.w	d3,-(sp)
+	addq.w	#1,(sp)
+	cmp.w	(sp)+,d5
+	ble	.y
+	move.w	#1,bfsdirty
+	movem.l	(sp)+,d2-d5/a0
+	rts
+
+; Z clear if the tank (or a drone) can go from cell D4, D5 to its neighbour in direction
+; D7 (cellopen), D0, D1 = the neighbour
+canpass:
+	move.l	a0,-(sp)
+	move.w	d5,d0
+	lsl.w	#5,d0
+	add.w	d4,d0
+	lea	cellopen,a0
+	move.b	(a0,d0.w),d0
+	btst	d7,d0
+	beq	.no
+	bsr	neighbour
+	move.l	(sp)+,a0
+	andi.b	#$fb,ccr		; (Z clear)
+	rts
+.no:
+	move.l	(sp)+,a0
+	ori.b	#$04,ccr		; (Z set)
+	rts
+
 ; ---- finding the way to the tank -------------------------------------------------------
 
 ; D0, D1 = the cell the tank is in (pcx, pcy too)
@@ -971,14 +1110,14 @@ playercell:
 	rts
 
 ; dist = how many cells each cell is from the tank's cell (255: no way there), a breadth
-; first search out from the tank
+; first search out from the tank. It's done again only when the tank goes into another
+; cell, or a crate or a hive goes (bfsdirty)
 bfs:
 	movem.l	d0-d7/a0-a6,-(sp)
 	lea	dist,a0
-	move.w	#1024/4-1,d0
-.f:
-	move.l	#$ffffffff,(a0)+
-	dbra	d0,.f
+	move.l	#1024,d0
+	move.l	#$ff,d1
+	bsr	dmafill
 	bsr	playercell
 	lea	queuex,a2
 	lea	queuey,a3
@@ -1005,7 +1144,7 @@ bfs:
 	addq.b	#1,d2
 	moveq	#0,d7
 .dir:
-	bsr	passable		; D0, D1 = the neighbour
+	bsr	canpass			; D0, D1 = the neighbour
 	beq	.nd
 					; its index in dist: row x 32 + column
 	lsl.w	#5,d1
@@ -1041,9 +1180,17 @@ update:
 	bne	.notplay
 	bsr	upd_player
 	bsr	upd_shells
-	move.w	frame,d0
-	and.w	#7,d0
-	bne	.nobfs
+	bsr	playercell		; the tank in another cell (or the way changed):
+	cmp.w	lastpcx,d0		; the distances again
+	bne	.bfs
+	cmp.w	lastpcy,d1
+	bne	.bfs
+	tst.w	bfsdirty
+	beq	.nobfs
+.bfs:
+	move.w	d0,lastpcx
+	move.w	d1,lastpcy
+	clr.w	bfsdirty
 	bsr	bfs
 .nobfs:
 	bsr	upd_drones
@@ -1186,11 +1333,7 @@ upper:
 pause:
 	movem.l	d0-d7/a0-a6,-(sp)
 	bsr	vsync
-	moveq	#0,d0			; the maze without any other message
-	moveq	#0,d1
-	move.w	#480,d2
-	move.w	#VIEWH,d3
-	bsr	drawregion
+	bsr	clearplay		; the maze without any other message
 	lea	s_paused,a0
 	move.w	#112,d1
 	move.w	#$ff4,d2
@@ -1830,7 +1973,7 @@ choose:
 	move.w	cstart,d7
 	add.w	d2,d7
 	and.w	#3,d7
-	bsr	passable
+	bsr	canpass
 	beq	.p1n
 	move.w	d1,d3
 	lsl.w	#5,d3
@@ -1847,7 +1990,7 @@ choose:
 	move.w	cstart,d7
 	add.w	d2,d7
 	and.w	#3,d7
-	bsr	passable
+	bsr	canpass
 	bne	.go
 	addq.w	#1,d2
 	cmp.w	#4,d2
@@ -1897,7 +2040,7 @@ spawn:
 	move.w	d6,d7
 	add.w	d2,d7
 	and.w	#3,d7
-	bsr	passable
+	bsr	canpass
 	bne	.ok
 	addq.w	#1,d2
 	cmp.w	#4,d2
@@ -1997,54 +2140,38 @@ upd_effects:
 
 ; ---- drawing the frame ---------------------------------------------------------------------
 
-; the frame: the view moves with the tank (the blitter moves the maze on the screen and the
-; strips that come into view are drawn), the hives glow, the sprites move, the messages
-; and the status bar
+; the frame: the tile layer shows the maze where the view is (the hardware scrolls it, so
+; nothing is drawn for that), the hives glow, the sprites move, the messages and the
+; status bar
 render:
 	movem.l	d0-d7/a0-a6,-(sp)
 	bsr	vsync			; (the changes go in between two of the console's frames)
+	bsr	camera
+	move.w	d0,camx
+	move.w	d1,camy
+	lea	layerd+6,a0		; the layer's scroll position
+	bsr	stle16
+	move.w	d1,d0
+	lea	layerd+8,a0
+	bsr	stle16
 	bsr	bannerid
 	move.w	d0,d7			; D7 = the message that should show
 	cmp.w	lastbanner,d7
 	beq	.sb
-	move.w	#1,redraw		; it changed: the maze again, then the new one
+	move.w	#1,redraw		; it changed: the old one goes
 .sb:
-	bsr	camera			; D0, D1 = where the view should be
 	tst.w	redraw
-	bne	.full
-	move.w	d0,d2
-	sub.w	camx,d2
-	move.w	d1,d3
-	sub.w	camy,d3
-	move.w	d2,d4
-	or.w	d3,d4
-	beq	.still
-	tst.w	d7			; (a message is on the screen: it would move too)
-	bne	.full
-	move.w	d0,camx
-	move.w	d1,camy
-	bsr	scroll
-	bra	.still
-.full:
-	move.w	d0,camx
-	move.w	d1,camy
-	moveq	#0,d0
-	moveq	#0,d1
-	move.w	#480,d2
-	move.w	#VIEWH,d3
-	bsr	drawregion
+	beq	.nr
+	bsr	clearplay		; nothing over the maze
 	clr.w	redraw
 	move.w	d7,d0
-	bsr	drawbanner
+	bsr	drawbanner		; (then the message, if there is one)
 	move.w	d7,lastbanner
-	bra	.spr
-.still:
-	tst.w	d7
-	bne	.spr
+.nr:
 	move.w	frame,d0		; the hives glow on and off
 	and.w	#7,d0
 	bne	.spr
-	bsr	pulse
+	bsr	hiveglow
 .spr:
 	bsr	sprites
 	bsr	drawstatus
@@ -2073,239 +2200,32 @@ camera:
 .d:
 	rts
 
-; the view has moved D2 pixels right and D3 down (camx, camy are the new place): the
-; blitter moves what's on the screen the other way, then the strips that came into view
-; are drawn
-scroll:
-	movem.l	d0-d7/a0,-(sp)
-	move.w	d2,d4			; (too far: all of it)
-	bpl	.a1
-	neg.w	d4
-.a1:
-	cmp.w	#480,d4
-	bhs	.all
-	move.w	d3,d4
-	bpl	.a2
-	neg.w	d4
-.a2:
-	cmp.w	#VIEWH,d4
-	bhs	.all
-	move.w	d2,scdx
-	move.w	d3,scdy
-	moveq	#0,d4			; D4-D5 = the columns that stay on the screen, D6 = where
-	move.w	#479,d5			; they go
-	moveq	#0,d6
-	tst.w	d2
-	bmi	.xl
-	move.w	d2,d4
-	bra	.y
-.xl:
-	add.w	d2,d5
-	sub.w	d2,d6
-.y:
-	moveq	#0,d0			; D0-D1 = the rows, D7 = where they go
-	move.w	#VIEWH-1,d1
-	moveq	#0,d7
-	tst.w	d3
-	bmi	.yl
-	move.w	d3,d0
-	bra	.b
-.yl:
-	add.w	d3,d1
-	sub.w	d3,d7
-.b:
-	move.b	#1,IO_GR_BLIT_MODE
-	lea	IO_GR_BLIT_X1,a0
-	exg	d0,d4
-	bsr	ioword			; X1
-	exg	d0,d4
-	bsr	ioword			; Y1
-	move.w	d5,d0
-	bsr	ioword			; X2
-	move.w	d1,d0
-	bsr	ioword			; Y2
-	move.w	d6,d0
-	bsr	ioword			; DX
-	move.w	d7,d0
-	bsr	ioword			; DY
-	move.b	#0,IO_GR_BLIT
-	move.w	scdx,d2			; the new columns
-	beq	.ny
-	bmi	.left
-	move.w	#480,d0
-	sub.w	d2,d0
-	bra	.cols
-.left:
-	moveq	#0,d0
-	neg.w	d2
-.cols:
-	moveq	#0,d1
-	move.w	#VIEWH,d3
-	bsr	drawregion
-.ny:
-	move.w	scdy,d3			; the new rows
-	beq	.x
-	bmi	.up
-	move.w	#VIEWH,d1
-	sub.w	d3,d1
-	bra	.rows
-.up:
-	moveq	#0,d1
-	neg.w	d3
-.rows:
-	moveq	#0,d0
-	move.w	#480,d2
-	bsr	drawregion
-	bra	.x
-.all:
+; the playfield's video memory all the see-through color: the tile layer shows
+clearplay:
+	movem.l	d0-d4,-(sp)
 	moveq	#0,d0
 	moveq	#0,d1
 	move.w	#480,d2
 	move.w	#VIEWH,d3
-	bsr	drawregion
-.x:
-	movem.l	(sp)+,d0-d7/a0
+	move.w	#KEYCOLOR,d4
+	bsr	fillrect
+	movem.l	(sp)+,d0-d4
 	rts
 
-; the word D0 to the soft switch at A0 (low byte first); A0 goes past it
-ioword:
-	move.b	d0,(a0)+
-	ror.w	#8,d0
-	move.b	d0,(a0)+
-	ror.w	#8,d0
-	rts
-
-; the maze in the D2 x D3 rectangle at D0, D1 of the view
-drawregion:
-	movem.l	d0-d7/a0-a3,-(sp)
-	move.w	d0,clx0
-	move.w	d1,cly0
-	add.w	d2,d0
-	move.w	d0,clx1
-	add.w	d3,d1
-	move.w	d1,cly1
-	move.w	camy,d4			; D4 = the first tile row, D6 = the last
-	add.w	cly0,d4
-	lsr.w	#4,d4
-	move.w	camy,d6
-	add.w	cly1,d6
-	subq.w	#1,d6
-	lsr.w	#4,d6
-.ty:
-	cmp.w	d6,d4
-	bgt	.done
-	cmp.w	#64,d4
-	bhs	.done
-	move.w	camx,d5			; D5 = the first tile column, D7 = the last
-	add.w	clx0,d5
-	lsr.w	#4,d5
-	move.w	camx,d7
-	add.w	clx1,d7
-	subq.w	#1,d7
-	lsr.w	#4,d7
-	lea	map,a3
-	move.w	d4,d0
-	lsl.w	#6,d0
-	add.w	d5,d0
-	adda.w	d0,a3
-.tx:
-	cmp.w	d7,d5
-	bgt	.nr
-	cmp.w	#64,d5
-	bhs	.nr
-	moveq	#0,d0
-	move.b	(a3)+,d0
-	bsr	tileimg
-	move.w	d5,d1
-	lsl.w	#4,d1
-	sub.w	camx,d1
-	move.w	d4,d2
-	lsl.w	#4,d2
-	sub.w	camy,d2
-	bsr	drawtile
-	addq.w	#1,d5
-	bra	.tx
-.nr:
-	addq.w	#1,d4
-	bra	.ty
-.done:
-	bsr	clipview
-	movem.l	(sp)+,d0-d7/a0-a3
-	rts
-
-; the clipping rectangle: the whole view
-clipview:
-	clr.w	clx0
-	clr.w	cly0
-	move.w	#480,clx1
-	move.w	#VIEWH,cly1
-	rts
-
-; D0 = the picture for tile D0: a hive's glowing pictures every other 8 frames
-tileimg:
-	cmp.w	#T_HIVE,d0
-	blo	.x
-	btst	#3,frame+1
-	beq	.x
-	addq.w	#4,d0
-.x:
-	rts
-
-; tile picture D0 at D1, D2 of the view, cut off at the clipping rectangle
-drawtile:
-	movem.l	d0/a0,-(sp)
-	cmp.w	clx0,d1
-	blt	.clip
-	cmp.w	cly0,d2
-	blt	.clip
-	move.l	d1,-(sp)
-	add.w	#16,d1
-	cmp.w	clx1,d1
-	movem.l	(sp)+,d1		; (MOVEM keeps the flags)
-	bgt	.clip
-	move.l	d2,-(sp)
-	add.w	#16,d2
-	cmp.w	cly1,d2
-	movem.l	(sp)+,d2
-	bgt	.clip
-	bsr	blittile
-	bra	.x
-.clip:
-	lea	gfx_tiles,a0
-	ext.l	d0
-	lsl.l	#8,d0
-	add.l	d0,d0
-	adda.l	d0,a0
-	bsr	drawclip
-.x:
-	movem.l	(sp)+,d0/a0
-	rts
-
-; tile D0, D1 of the maze again, if it's in the view
-drawtile_vis:
-	movem.l	d0-d2,-(sp)
-	bsr	getmap
-	exg	d0,d2			; D0 = the tile, D2 = its column
-	move.w	d2,-(sp)
-	move.w	d1,d2			; D1, D2 = where it is in the view
-	lsl.w	#4,d2
-	sub.w	camy,d2
-	move.w	(sp)+,d1
-	lsl.w	#4,d1
-	sub.w	camx,d1
-	bsr	tileimg
-	bsr	drawtile
-	movem.l	(sp)+,d0-d2
-	rts
-
-; tile D2 at column D0, row D1 of the maze, and on the screen
+; tile D2 at column D0, row D1 of the maze (the layer shows it at once); the cells
+; around it can be got to differently now
 settile:
 	bsr	setmap
-	bra	drawtile_vis
+	bra	cellsaround
 
-; the hives' tiles again (they glow on and off)
-pulse:
-	movem.l	d0-d7/a0-a2,-(sp)
+; the hives glow: every 8 frames their tiles change between the two pictures
+hiveglow:
+	movem.l	d0-d3/d7/a0/a2,-(sp)
+	moveq	#T_HIVE,d3
+	btst	#3,frame+1
+	beq	.b
+	addq.w	#4,d3
+.b:
 	lea	hives,a2
 	moveq	#NHIVES-1,d7
 	lea	mul3,a0
@@ -2320,22 +2240,93 @@ pulse:
 	add.w	d1,d1
 	move.w	(a0,d1.w),d1
 	addq.w	#1,d1
-	bsr	drawtile_vis
+	move.w	d3,d2
+	bsr	setmap
 	addq.w	#1,d0
-	bsr	drawtile_vis
-	addq.w	#1,d1
-	bsr	drawtile_vis
+	addq.w	#1,d2
+	bsr	setmap
 	subq.w	#1,d0
-	bsr	drawtile_vis
+	addq.w	#1,d1
+	addq.w	#1,d2
+	bsr	setmap
+	addq.w	#1,d0
+	addq.w	#1,d2
+	bsr	setmap
 .n:
 	lea	16(a2),a2
 	dbra	d7,.h
-	movem.l	(sp)+,d0-d7/a0-a2
+	movem.l	(sp)+,d0-d3/d7/a0/a2
+	rts
+
+; the word D0 at A0, low byte first
+stle16:
+	move.w	d0,-(sp)
+	move.b	d0,(a0)
+	lsr.w	#8,d0
+	move.b	d0,1(a0)
+	move.w	(sp)+,d0
+	rts
+
+; the address D0.L at A0, low byte first, in 4 bytes
+stle32:
+	move.l	d0,-(sp)
+	move.b	d0,(a0)
+	lsr.l	#8,d0
+	move.b	d0,1(a0)
+	lsr.l	#8,d0
+	move.b	d0,2(a0)
+	lsr.l	#8,d0
+	move.b	d0,3(a0)
+	move.l	(sp)+,d0
+	rts
+
+; the tile layer's parameter block (off for now; newlevel turns it on): the maze (map, 64 x
+; 64 tiles of gfx_tiles, 16 x 16), across the playfield (rows 0 to VIEWH - 1), under the
+; video memory, which is KEYCOLOR where nothing is drawn over the maze
+layerinit:
+	movem.l	d0/a0,-(sp)
+	lea	layerd,a0
+	clr.b	(a0)			; off
+	move.b	#16,1(a0)		; 16 x 16 tiles
+	move.w	#64,d0			; a map of 64 x 64
+	lea	2(a0),a0
+	bsr	stle16
+	lea	2(a0),a0
+	bsr	stle16
+	moveq	#0,d0			; scrolled to 0, 0
+	lea	2(a0),a0
+	bsr	stle16
+	lea	2(a0),a0
+	bsr	stle16
+	lea	2(a0),a0		; rows 0 to VIEWH - 1
+	bsr	stle16
+	move.w	#VIEWH,d0
+	lea	2(a0),a0
+	bsr	stle16
+	move.l	#map,d0
+	lea	2(a0),a0
+	bsr	stle32
+	move.l	#gfx_tiles,d0
+	lea	4(a0),a0
+	bsr	stle32
+	move.w	#KEYCOLOR,d0
+	lea	4(a0),a0
+	bsr	stle16
+	move.l	#layerd,d0		; IO_GR_LAYER = it
+	lea	IO_GR_LAYER,a0
+	move.b	d0,(a0)
+	lsr.l	#8,d0
+	move.b	d0,1(a0)
+	lsr.l	#8,d0
+	move.b	d0,2(a0)
+	clr.b	3(a0)
+	movem.l	(sp)+,d0/a0
 	rts
 
 ; ---- the sprites ---------------------------------------------------------------------------
 
-; the sprite table: NSLOTS sprites one after another, all hidden; then the sprites on
+; the sprite table: NSLOTS sprites one after another, all hidden; each points at its
+; picture (+1 bit 6) rather than holding it; then the sprites on
 sprinit:
 	movem.l	d0-d2/a0-a3,-(sp)
 	lea	SPRTAB,a0
@@ -2364,6 +2355,7 @@ sprinit:
 	ror.w	#8,d1
 	move.l	d1,8(a1)
 	move.w	#(KEYCOLOR>>8)|((KEYCOLOR&$ff)<<8),12(a1)
+	clr.l	14(a1)			; (where the picture is)
 	adda.w	#SPRSIZE,a1
 	addq.w	#1,d0
 	cmp.w	#NSLOTS,d0
@@ -2380,10 +2372,10 @@ sprinit:
 	rts
 
 ; sprite slot D0 shows picture D1 (S_; -1 hides it) at D2, D3 of the screen. A sprite
-; that would reach the status bar or is off the view is hidden. The picture is copied
-; into the slot only when it changes
+; that would reach the status bar or is off the view is hidden. A new picture is just
+; its address (and size) in the slot: nothing is copied
 setspr:
-	movem.l	d0-d4/a0-a2,-(sp)
+	movem.l	d0-d4/a0-a1,-(sp)
 	lea	slotptr,a0
 	move.w	d0,d4
 	lsl.w	#2,d4
@@ -2410,32 +2402,30 @@ setspr:
 	cmp.w	(a1,d4.w),d1
 	beq	.on
 	move.w	d1,(a1,d4.w)
-	lea	14(a0),a2		; a new picture
-	cmp.w	#S_SHELL,d1
+	cmp.w	#S_SHELL,d1		; a new picture: where it is
 	bne	.big
 	move.b	#8,(a0)
-	lea	gfx_shell,a1
-	moveq	#128/4-1,d4
-	bra	.cp
+	move.l	#gfx_shell,d4
+	bra	.pt
 .big:
 	move.b	#16,(a0)
-	lea	gfx_sprites,a1
 	moveq	#0,d4
 	move.w	d1,d4
 	lsl.l	#8,d4
 	add.l	d4,d4
-	adda.l	d4,a1
-	move.w	#512/4-1,d4
-.cp:
-	move.l	(a1)+,(a2)+
-	dbra	d4,.cp
+	add.l	#gfx_sprites,d4
+.pt:
+	ror.w	#8,d4			; (low byte first)
+	swap	d4
+	ror.w	#8,d4
+	move.l	d4,14(a0)
 .on:
-	move.b	#$80,1(a0)
+	move.b	#$c0,1(a0)		; shown, its picture where +14 says
 	bra	.x
 .hide:
 	clr.b	1(a0)
 .x:
-	movem.l	(sp)+,d0-d4/a0-a2
+	movem.l	(sp)+,d0-d4/a0-a1
 	rts
 
 ; every slot hidden
@@ -2904,161 +2894,70 @@ maptank:
 	movem.l	(sp)+,d0-d4
 	rts
 
-; ---- drawing on the screen -------------------------------------------------------------------
+; ---- drawing on the screen (the blitter and the character plotter do it) ---------------------
 
-; a D2 x D3 rectangle at D0, D1, color D4 ($0RGB)
+; a D2 x D3 rectangle at D0, D1, color D4 ($0RGB): the blitter fills it
 fillrect:
-	movem.l	d0-d5/a0-a1,-(sp)
-	ror.w	#8,d4			; (the video memory is low byte first)
-	lea	VID,a0
-	mulu	#ROW,d1
-	adda.l	d1,a0
-	add.w	d0,d0
-	adda.w	d0,a0
-	subq.w	#1,d3
-.r:
-	move.l	a0,a1
-	move.w	d2,d5
-	subq.w	#1,d5
-.c:
-	move.w	d4,(a1)+
-	dbra	d5,.c
-	lea	ROW(a0),a0
-	dbra	d3,.r
-	movem.l	(sp)+,d0-d5/a0-a1
+	movem.l	d0-d4,-(sp)
+	move.b	#5,IO_GR_BLIT_MODE
+	IOW	d4,IO_GR_BLIT_COLOR
+	IOW	d0,IO_GR_BLIT_X1
+	IOW	d1,IO_GR_BLIT_Y1
+	add.w	d2,d0
+	subq.w	#1,d0
+	IOW	d0,IO_GR_BLIT_X2
+	add.w	d3,d1
+	subq.w	#1,d1
+	IOW	d1,IO_GR_BLIT_Y2
+	move.b	#0,IO_GR_BLIT
+	movem.l	(sp)+,d0-d4
 	rts
 
-; tile picture D0 at D1, D2, all of it on the screen
+; tile picture D0 at D1, D2: the blitter copies it from gfx_tiles (16 x 16, 32 bytes a
+; row), the part on the screen
 blittile:
-	movem.l	d0-d3/a0-a1,-(sp)
-	lea	gfx_tiles,a0
+	movem.l	d0-d3,-(sp)
+	move.b	#3,IO_GR_BLIT_MODE
 	ext.l	d0
-	moveq	#9,d3
-	lsl.l	d3,d0
-	adda.l	d0,a0
-	lea	VID,a1
-	move.w	d2,d3
-	mulu	#ROW,d3
-	adda.l	d3,a1
-	add.w	d1,d1
-	adda.w	d1,a1
+	lsl.l	#8,d0
+	add.l	d0,d0
+	add.l	#gfx_tiles,d0
+	move.b	d0,IO_GR_BLIT_SRC
+	lsr.l	#8,d0
+	move.b	d0,IO_GR_BLIT_SRC+1
+	lsr.l	#8,d0
+	move.b	d0,IO_GR_BLIT_SRC+2
+	moveq	#32,d3
+	IOW	d3,IO_GR_BLIT_STRIDE
+	moveq	#0,d3
+	IOW	d3,IO_GR_BLIT_X1
+	IOW	d3,IO_GR_BLIT_Y1
 	moveq	#15,d3
-.r:
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	move.l	(a0)+,(a1)+
-	lea	ROW-32(a1),a1
-	dbra	d3,.r
-	movem.l	(sp)+,d0-d3/a0-a1
+	IOW	d3,IO_GR_BLIT_X2
+	IOW	d3,IO_GR_BLIT_Y2
+	IOW	d1,IO_GR_BLIT_DX
+	IOW	d2,IO_GR_BLIT_DY
+	move.b	#0,IO_GR_BLIT
+	movem.l	(sp)+,d0-d3
 	rts
 
-; the 16 x 16 picture at A0 at D1, D2, the parts outside the clipping rectangle (clx0,
-; cly0 to clx1, cly1) left out
-drawclip:
-	movem.l	d0-d7/a0-a2,-(sp)
-	moveq	#0,d3			; D3 = the first column, D4 = the column after the last
-	move.w	clx0,d0
-	sub.w	d1,d0
-	ble	.1
-	move.w	d0,d3
-.1:
-	moveq	#16,d4
-	move.w	clx1,d0
-	sub.w	d1,d0
-	cmp.w	d4,d0
-	bge	.2
-	move.w	d0,d4
-.2:
-	moveq	#0,d5			; D5 = the first row, D6 = the row after the last
-	move.w	cly0,d0
-	sub.w	d2,d0
-	ble	.3
-	move.w	d0,d5
-.3:
-	moveq	#16,d6
-	move.w	cly1,d0
-	sub.w	d2,d0
-	cmp.w	d6,d0
-	bge	.4
-	move.w	d0,d6
-.4:
-	cmp.w	d4,d3
-	bge	.out
-.row:
-	cmp.w	d6,d5
-	bge	.out
-	move.w	d5,d7			; A1 = the row in the picture
-	lsl.w	#4,d7
-	add.w	d3,d7
-	add.w	d7,d7
-	lea	(a0,d7.w),a1
-	move.w	d2,d7			; A2 = where it goes
-	add.w	d5,d7
-	mulu	#ROW,d7
-	lea	VID,a2
-	adda.l	d7,a2
-	move.w	d1,d7
-	add.w	d3,d7
-	add.w	d7,d7
-	adda.w	d7,a2
-	move.w	d4,d7
-	sub.w	d3,d7
-	subq.w	#1,d7
-.px:
-	move.w	(a1)+,(a2)+
-	dbra	d7,.px
-	addq.w	#1,d5
-	bra	.row
-.out:
-	movem.l	(sp)+,d0-d7/a0-a2
-	rts
-
-; text A0 (ending with 0) at D0, D1, color D2, D3 times the size of the font
+; text A0 (ending with 0) at D0, D1, color D2, D3 times the size of the font: the
+; character plotter draws it (with no background), moving along as it goes
 drawtext:
-	movem.l	d0-d7/a0-a1,-(sp)
-	move.w	d0,t_x
-	move.w	d1,t_y
-	move.w	d2,t_col
-	move.w	d3,t_sc
+	movem.l	d0-d3/a0,-(sp)
+	IOW	d0,IO_GR_BLIT_DX
+	IOW	d1,IO_GR_BLIT_DY
+	IOW	d2,IO_GR_BLIT_COLOR
+	move.b	d3,IO_GR_CHAR_SCALE
+	move.w	#$8000,d0		; (no background)
+	IOW	d0,IO_GR_CHAR_BG
 .ch:
-	moveq	#0,d0
 	move.b	(a0)+,d0
 	beq	.done
-	sub.w	#32,d0
-	bcs	.adv
-	lsl.w	#3,d0
-	lea	gfx_font,a1
-	adda.w	d0,a1
-	move.w	t_y,d1
-	moveq	#7,d6
-.row:
-	move.b	(a1)+,d7
-	move.w	t_x,d0
-	moveq	#5,d5
-.col:
-	btst	d5,d7
-	beq	.nop
-	move.w	t_sc,d2
-	move.w	t_sc,d3
-	move.w	t_col,d4
-	bsr	fillrect
-.nop:
-	add.w	t_sc,d0
-	dbra	d5,.col
-	add.w	t_sc,d1
-	dbra	d6,.row
-.adv:
-	move.w	t_sc,d0
-	mulu	#6,d0
-	add.w	d0,t_x
+	move.b	d0,IO_GR_CHAR
 	bra	.ch
 .done:
-	movem.l	(sp)+,d0-d7/a0-a1
+	movem.l	(sp)+,d0-d3/a0
 	rts
 
 ; text A0 centered across the screen at row D1, color D2, size D3
@@ -3116,13 +3015,6 @@ putnum:
 
 ; ---- tables ----------------------------------------------------------------------------------
 
-secms:		; a second's first millisecond in the minute (61: a leap second)
-	dc.w	0,1000,2000,3000,4000,5000,6000,7000,8000,9000
-	dc.w	10000,11000,12000,13000,14000,15000,16000,17000,18000,19000
-	dc.w	20000,21000,22000,23000,24000,25000,26000,27000,28000,29000
-	dc.w	30000,31000,32000,33000,34000,35000,36000,37000,38000,39000
-	dc.w	40000,41000,42000,43000,44000,45000,46000,47000,48000,49000
-	dc.w	50000,51000,52000,53000,54000,55000,56000,57000,58000,59000,60000
 pow10:		dc.l	100000,10000,1000,100,10,1
 dirx:		dc.w	0,1,1,1,0,-1,-1,-1		; the tank's 8 directions
 diry:		dc.w	-1,-1,0,1,1,1,0,-1
@@ -3166,8 +3058,14 @@ s_anykey:	dc.b	"ANY KEY",0
 ; ---- variables ---------------------------------------------------------------------------------
 
 	even
-lastms:		dc.l	0		; when the last frame began (ms in the minute)
 score:		dc.l	0
+lastticks:	dc.w	0		; IO_TICKS when the last frame began
+lastpcx:	dc.w	0		; the tank's cell at the last bfs
+lastpcy:	dc.w	0
+bfsdirty:	dc.w	0		; a crate or a hive went: bfs again
+	even
+dmat:		ds.b	16		; (dmafill) the DMA parameter block
+layerd:		ds.b	24		; the tile layer's parameter block (layerinit)
 hiscore:	dc.l	0
 nextlife:	dc.l	0		; the score that gives a tank more
 state:		dc.w	0		; ST_
@@ -3201,10 +3099,6 @@ tblink:		dc.w	0		; frames on the title screen
 mapblink:	dc.w	0
 cstart:		dc.w	0
 stackp:		dc.w	0
-t_x:		dc.w	0		; (drawtext)
-t_y:		dc.w	0
-t_col:		dc.w	0
-t_sc:		dc.w	0
 oldmode:	dc.b	0
 nbdirs:		dc.b	0,0,0,0
 strbuf:		ds.b	32
@@ -3216,12 +3110,6 @@ shownscore:	dc.l	0		; what the status bar shows
 shownlives:	dc.w	0
 shownlevel:	dc.w	0
 shownhives:	dc.w	0
-scdx:		dc.w	0		; (scroll)
-scdy:		dc.w	0
-clx0:		dc.w	0		; the clipping rectangle (drawclip): left, top,
-cly0:		dc.w	0
-clx1:		dc.w	480		; right and bottom (just past)
-cly1:		dc.w	VIEWH
 slotptr:	ds.l	NSLOTS		; each sprite slot's address
 slotimg:	ds.w	NSLOTS		; the picture in each slot (-1: none)
 tables:
@@ -3232,6 +3120,7 @@ effects:	ds.b	NEFFECTS*16
 tablesend:
 map:		ds.b	64*64		; the maze: a tile number each, row by row
 dist:		ds.b	32*32		; a cell's distance from the tank: row x 32 + column
+cellopen:	ds.b	32*32		; the walls each cell can be left by (cellsall)
 visited:	ds.b	32*32		; (genmaze)
 queuex:		ds.b	512		; (bfs)
 queuey:		ds.b	512

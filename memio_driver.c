@@ -1,5 +1,11 @@
 #include "memio_driver.h"
 
+// the machine's font, for the character plotter (fastconsole.c has its own copy of the
+// table, so this one is renamed)
+#define g_char_rom g_memio_char_rom
+#include "char_rom.h"
+#undef g_char_rom
+
 static int g_qid_forward;
 static int g_qid_backchannel;
 
@@ -146,6 +152,10 @@ void mem_driver_startup()
 	clock_update(); // the clock registers hold something sensible from the start
 	g_shm_ptr[IOSTART + IO_GR_SPRITES_ON] = 0; // sprites off
 	g_shm_ptr[IOSTART + IO_VIDBUSY] = 0; // no console drawing yet
+	// the accelerators (docs/accelerators.md): all off, all zero
+	memset(g_shm_ptr + IOSTART + IO_VIDCONSOLE, 0, IO_DMA_STATUS - IO_VIDCONSOLE + 1);
+	memset(g_shm_ptr + IOSTART + IO_GR_LAYER, 0, IO_GR_CHAR - IO_GR_LAYER + 1);
+	memset(g_shm_ptr + IOSTART + IO_GR_CHAR_SCALE, 0, IO_DMA_TABLE + 3 - IO_GR_CHAR_SCALE);
 	g_shm_ptr[IOSTART + IO_GR_BLIT_MODE] = 0;
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 }
@@ -156,9 +166,33 @@ void mem_driver_startup()
 // the CPU is ahead. A new speed (or a reset that restarts the count) starts the timing
 // again; so does falling more than 0.1 seconds behind (no rushing to catch up). The
 // messages and the speed report are in speedreport.c
+// IO_TICKS: 60 a second since the server started (from io_throttle, after each batch of
+// instructions; the clock is looked at every 2000 cycles or so, a fraction of a
+// millisecond even at 1 MHz)
+static void ticks_update(long a_cycles)
+{
+	static long s_last = 0;
+	static struct timespec s_start;
+	static int s_started = 0;
+	if (s_started && (a_cycles >= s_last) && (a_cycles - s_last < 2000))
+		return;
+	s_last = a_cycles;
+	struct timespec l_now;
+	clock_gettime(CLOCK_MONOTONIC, &l_now);
+	if (!s_started) {
+		s_start = l_now;
+		s_started = 1;
+	}
+	long long l_ms = (long long)(l_now.tv_sec - s_start.tv_sec) * 1000 + (l_now.tv_nsec - s_start.tv_nsec) / 1000000;
+	unsigned l_t = (unsigned)(l_ms * 60 / 1000);
+	g_shm_ptr[IOSTART + IO_TICKS] = l_t & 0xff;
+	g_shm_ptr[IOSTART + IO_TICKS + 1] = (l_t >> 8) & 0xff;
+}
+
 void io_throttle(long a_cycles)
 {
 	static uint8_t s_speed = 0;
+	ticks_update(a_cycles);
 	static long s_base_cycles, s_check;
 	static struct timespec s_base;
 	uint8_t l_speed = g_shm_ptr[IOSTART + IO_SPEED];
@@ -362,11 +396,53 @@ static void gr_blit(void)
 	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
 	int l_w, l_h, l_deep;
 	int l_op = l_io[IO_GR_BLIT_MODE];
-	if (((l_op != 1) && (l_op != 2)) || !gr_size(l_io[IO_VIDMODE], &l_w, &l_h, &l_deep))
+	if ((l_op < 1) || (l_op > 5) || !gr_size(l_io[IO_VIDMODE], &l_w, &l_h, &l_deep))
 		return;
 	int x1 = le16(l_io + IO_GR_BLIT_X1), y1 = le16(l_io + IO_GR_BLIT_Y1);
 	int x2 = le16(l_io + IO_GR_BLIT_X2), y2 = le16(l_io + IO_GR_BLIT_Y2);
 	int dx = le16(l_io + IO_GR_BLIT_DX), dy = le16(l_io + IO_GR_BLIT_DY);
+	unsigned l_color = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & (l_deep ? 0x0fff : 0x0f);
+	if (l_op == 5) {
+		// fill the rectangle X1,Y1-X2,Y2 (the part on the screen) with the color
+		if (x1 < 0) x1 = 0;
+		if (y1 < 0) y1 = 0;
+		if (x2 >= l_w) x2 = l_w - 1;
+		if (y2 >= l_h) y2 = l_h - 1;
+		for (int y = y1; y <= y2; ++y)
+			for (int x = x1; x <= x2; ++x)
+				gr_put(l_deep, l_w, x, y, l_color);
+		return;
+	}
+	if (l_op >= 3) {
+		// from a picture in memory: pixel X,Y of it is at SRC + Y x STRIDE + X x 2 (or
+		// its X / 2th byte, high half first, in the 16 color modes). Its region X1,Y1-
+		// X2,Y2 goes to DX,DY; mode 4 leaves out the pixels of the color
+		uint32_t l_src = le24(l_io + IO_GR_BLIT_SRC);
+		int l_stride = (uint16_t)le16(l_io + IO_GR_BLIT_STRIDE);
+		for (int y = y1; y <= y2; ++y) {
+			int ty = dy + (y - y1);
+			if ((ty < 0) || (ty >= l_h))
+				continue;
+			for (int x = x1; x <= x2; ++x) {
+				int tx = dx + (x - x1);
+				if ((tx < 0) || (tx >= l_w))
+					continue;
+				unsigned c;
+				if (l_deep) {
+					const unsigned char *l_m = (const unsigned char *)g_shm_ptr;
+					uint32_t a = (l_src + y * l_stride + x * 2) & MEMTOP;
+					c = (l_m[a] | (l_m[(a + 1) & MEMTOP] << 8)) & 0x0fff;
+				} else {
+					uint8_t b = g_shm_ptr[(l_src + y * l_stride + x / 2) & MEMTOP];
+					c = (x & 1) ? (b & 0x0f) : (b >> 4);
+				}
+				if ((l_op == 4) && (c == l_color))
+					continue;
+				gr_put(l_deep, l_w, tx, ty, c);
+			}
+		}
+		return;
+	}
 	// the part of the region that is on the screen (the destination moves with it)
 	if (x1 < 0) { dx -= x1; x1 = 0; }
 	if (y1 < 0) { dy -= y1; y1 = 0; }
@@ -394,6 +470,131 @@ static void gr_blit(void)
 	}
 }
 
+// IO_GR_CHAR: character A_C of the machine's font at DX,DY in COLOR (background CHAR_BG
+// unless its bit 15 is set), CHAR_SCALE times the size; DX moves on past it
+static void gr_char(uint8_t a_c)
+{
+	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
+	int l_w, l_h, l_deep;
+	if (!gr_size(l_io[IO_VIDMODE], &l_w, &l_h, &l_deep))
+		return;
+	int l_x = le16(l_io + IO_GR_BLIT_DX), l_y = le16(l_io + IO_GR_BLIT_DY);
+	int l_s = l_io[IO_GR_CHAR_SCALE];
+	if (l_s < 1)
+		l_s = 1;
+	if (l_s > 8)
+		l_s = 8;
+	unsigned l_mask = l_deep ? 0x0fff : 0x0f;
+	unsigned l_fg = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & l_mask;
+	uint16_t l_bgw = (uint16_t)le16(l_io + IO_GR_CHAR_BG);
+	int l_bgon = !(l_bgw & 0x8000);
+	unsigned l_bg = l_bgw & l_mask;
+	for (int r = 0; r < 8; ++r) {
+		uint8_t l_bits = g_memio_char_rom[a_c][r];
+		for (int c = 0; c < 6; ++c) {
+			int l_on = (l_bits << (c + 2)) & 0x80;	// (bit 5 is the leftmost)
+			if (!l_on && !l_bgon)
+				continue;
+			unsigned l_col = l_on ? l_fg : l_bg;
+			for (int sy = 0; sy < l_s; ++sy) {
+				int y = l_y + r * l_s + sy;
+				if ((y < 0) || (y >= l_h))
+					continue;
+				for (int sx = 0; sx < l_s; ++sx) {
+					int x = l_x + c * l_s + sx;
+					if ((x >= 0) && (x < l_w))
+						gr_put(l_deep, l_w, x, y, l_col);
+				}
+			}
+		}
+	}
+	l_x += 6 * l_s;
+	l_io[IO_GR_BLIT_DX] = l_x & 0xff;
+	l_io[IO_GR_BLIT_DX + 1] = (l_x >> 8) & 0xff;
+}
+
+// IO_MATH_OP
+static void math_op(uint8_t a_op)
+{
+	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
+	uint32_t a = l_io[IO_MATH_A] | (l_io[IO_MATH_A + 1] << 8) | (l_io[IO_MATH_A + 2] << 16) | ((uint32_t)l_io[IO_MATH_A + 3] << 24);
+	uint16_t b = l_io[IO_MATH_B] | (l_io[IO_MATH_B + 1] << 8);
+	uint32_t l_res = a;
+	uint16_t l_rem = b;
+	l_io[IO_MATH_STATUS] = 0;
+	switch (a_op) {
+		case 1: l_res = (uint32_t)(a & 0xffff) * b; break;
+		case 2: l_res = (uint32_t)((int32_t)(int16_t)(a & 0xffff) * (int16_t)b); break;
+		case 3:
+			if (b == 0) { l_io[IO_MATH_STATUS] = 0x80; return; }
+			l_res = a / b;
+			l_rem = a % b;
+			break;
+		case 4:
+			if (b == 0) { l_io[IO_MATH_STATUS] = 0x80; return; }
+			if (((int32_t)a == INT32_MIN) && ((int16_t)b == -1)) {
+				l_res = a;		// (the one quotient that doesn't fit: left as it is)
+				l_rem = 0;
+				break;
+			}
+			l_res = (uint32_t)((int32_t)a / (int16_t)b);
+			l_rem = (uint16_t)((int32_t)a % (int16_t)b);
+			break;
+		default:
+			return;
+	}
+	for (int i = 0; i < 4; ++i)
+		l_io[IO_MATH_A + i] = (l_res >> (i * 8)) & 0xff;
+	l_io[IO_MATH_B] = l_rem & 0xff;
+	l_io[IO_MATH_B + 1] = l_rem >> 8;
+}
+
+// can DMA write the bytes A to A + N - 1? Not ROM, not the soft switches
+static int dma_writable(uint32_t a_a, uint32_t a_n)
+{
+	uint32_t l_end = a_a + a_n;		// (just past)
+	if (l_end > MEMTOP + 1)
+		return 0;
+	if ((a_a < 0x10000) && (l_end > 0xe400))
+		return 0;			// the 65816's ROM
+	if (l_end > IOSTART)
+		return 0;			// the soft switches and the ROM above them
+	return 1;
+}
+
+// IO_DMA: do the parameter block at IO_DMA_TABLE
+static void dma(void)
+{
+	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
+	unsigned char *m = (unsigned char *)g_shm_ptr;
+	uint32_t l_t = le24(l_io + IO_DMA_TABLE);
+	l_io[IO_DMA_STATUS] = 0x80;
+	if (l_t + 16 > MEMTOP + 1)
+		return;
+	int l_mode = m[l_t];
+	uint32_t l_src = le24(m + l_t + 2), l_dst = le24(m + l_t + 6), l_len = le24(m + l_t + 10);
+	uint16_t l_val = m[l_t + 14] | (m[l_t + 15] << 8);
+	if (!dma_writable(l_dst, l_len))
+		return;
+	switch (l_mode) {
+		case 1:				// copy (the two may overlap)
+			if (l_src + l_len > MEMTOP + 1)
+				return;
+			memmove(m + l_dst, m + l_src, l_len);
+			break;
+		case 2:				// fill with a byte
+			memset(m + l_dst, l_val & 0xff, l_len);
+			break;
+		case 3:				// fill with a word, low byte first
+			for (uint32_t i = 0; i < l_len; ++i)
+				m[l_dst + i] = (i & 1) ? (l_val >> 8) : (l_val & 0xff);
+			break;
+		default:
+			return;
+	}
+	l_io[IO_DMA_STATUS] = 0;
+}
+
 int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 {
 	if (a_mem[IOSTART + IO_GR_SPRITES_ON] != 0x80)
@@ -411,11 +612,14 @@ int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 		const unsigned char *l_p = a_mem + l_s;
 		int l_size = l_p[0];
 		int l_cm = l_p[2];
-		if ((l_p[1] == 0x80) && ((l_size == 8) || (l_size == 16)) && ((l_cm == 1) || (l_cm == 2))
-		    && (l_s + 14 + l_size * l_size * 2 <= MEMTOP + 1)) {
+		// +1 bit 7: shown; bit 6: the pixels are at the address in +14 (4 bytes), not
+		// right there
+		uint32_t l_data = (l_p[1] & 0x40) ? (le24(l_p + 14) & MEMTOP) : l_s + 14;
+		if ((l_p[1] & 0x80) && ((l_size == 8) || (l_size == 16)) && ((l_cm == 1) || (l_cm == 2))
+		    && (l_data + l_size * l_size * 2 <= MEMTOP + 1)) {
 			int l_x = le16(l_p + 4), l_y = le16(l_p + 6);
 			unsigned l_key = (l_p[12] | (l_p[13] << 8)) & 0x0fff;
-			const unsigned char *l_d = l_p + 14;
+			const unsigned char *l_d = a_mem + l_data;
 			for (int r = 0; r < l_size; ++r) {
 				int y = l_y + r;
 				if ((y < 0) || (y >= a_h)) {
@@ -442,11 +646,52 @@ int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 	return 1;
 }
 
+// the tile layer under the video memory (docs/accelerators.md): in its window, a video
+// memory pixel of the overlay color shows the layer instead
+static void layer_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
+{
+	uint32_t l_d = le24(a_mem + IOSTART + IO_GR_LAYER) & MEMTOP;
+	if ((l_d == 0) || (l_d + 24 > MEMTOP + 1))
+		return;
+	const unsigned char *p = a_mem + l_d;
+	int l_size = p[1];
+	if (!(p[0] & 0x80) || ((l_size != 8) && (l_size != 16)))
+		return;
+	int l_mw = (uint16_t)le16(p + 2), l_mh = (uint16_t)le16(p + 4);
+	int l_sx = le16(p + 6), l_sy = le16(p + 8);
+	int l_top = le16(p + 10), l_bot = le16(p + 12);
+	uint32_t l_map = le24(p + 14) & MEMTOP, l_set = le24(p + 18) & MEMTOP;
+	unsigned l_key = (p[22] | (p[23] << 8)) & 0x0fff;
+	int l_shift = (l_size == 16) ? 4 : 3;
+	if (l_top < 0)
+		l_top = 0;
+	if (l_bot > a_h)
+		l_bot = a_h;
+	for (int y = l_top; y < l_bot; ++y) {
+		int my = l_sy + (y - l_top);		// the row of the map's pixels
+		for (int x = 0; x < a_w; ++x) {
+			uint16_t *l_px = &a_pix[y * a_w + x];
+			if (*l_px != l_key)
+				continue;			// the video memory is on top here
+			int mx = l_sx + x;
+			if ((mx < 0) || (my < 0) || ((mx >> l_shift) >= l_mw) || ((my >> l_shift) >= l_mh)) {
+				*l_px = 0;			// (outside the map: black)
+				continue;
+			}
+			uint32_t l_ta = (l_map + (my >> l_shift) * l_mw + (mx >> l_shift)) & MEMTOP;
+			uint32_t l_pa = (l_set + (uint32_t)a_mem[l_ta] * l_size * l_size * 2
+			    + ((my & (l_size - 1)) * l_size + (mx & (l_size - 1))) * 2) & MEMTOP;
+			*l_px = (a_mem[l_pa] | (a_mem[(l_pa + 1) & MEMTOP] << 8)) & 0x0fff;
+		}
+	}
+}
+
 void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 {
 	const unsigned char *l_v = a_mem + VIDSTART;
 	for (int i = 0; i < a_w * a_h; ++i)
 		a_pix[i] = (l_v[i * 2] | (l_v[i * 2 + 1] << 8)) & 0x0fff;
+	layer_apply(a_mem, a_pix, a_w, a_h);
 	sprites_apply(a_mem, a_pix, a_w, a_h);
 }	// IO_POWEROFF was written
 
@@ -520,6 +765,12 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		clock_update();
 	} else if (a_address == IOSTART + IO_GR_BLIT) {
 		gr_blit();
+	} else if (a_address == IOSTART + IO_GR_CHAR) {
+		gr_char(a_byte);
+	} else if (a_address == IOSTART + IO_MATH_OP) {
+		math_op(a_byte);
+	} else if (a_address == IOSTART + IO_DMA) {
+		dma();
 	} else if (a_address == IOSTART + IO_POWEROFF) {
 		g_poweroff = 1;		// the server sees it after its batch of instructions
 	} else if (a_address == IOSTART + IO_RANDBYTE) {

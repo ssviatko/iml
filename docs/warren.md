@@ -198,49 +198,56 @@ Tips and techniques
 How it works
 ------------
 
-The game uses the machine's blitter and sprites (docs/advanced-graphics.md), in video
-mode 6: 480 x 272 pixels, 4096 colors. The top 256 rows are the view of the maze; the
-bottom 16 are the status bar.
+The game runs in video mode 6: 480 x 272 pixels, 4096 colors. The top 256 rows are the
+view of the maze; the bottom 16 are the status bar. It uses the machine's graphics
+hardware for nearly all its drawing: the sprites of docs/advanced-graphics.md and the
+accelerators of docs/accelerators.md. So it runs at its full 30 frames a second even
+with the CPU held to 4 MHz (IO_SPEED).
 
 * **The maze** is 64 x 64 tiles of 16 x 16 pixels, 21 x 21 cells.
   * A depth-first walk builds a maze with exactly one route between any two cells.
-  * Then about 35 more walls are opened, half of them filled with crates, so the
-    maze has loops.
-  * Hives are placed only in dead ends, at least 6 cells from your start and 3 from
-    each other, so they never cut the maze in two.
-* **Scrolling.**
-  * The maze is drawn into the video memory only once.
-  * Each frame the view moves with the tank. The blitter moves what's on the screen
-    by that amount, and only the strip of tiles that comes into view is drawn.
-  * Tiles that change, a cracked crate or a glowing hive, are redrawn on their own.
-  * A message (LEVEL, PAUSED, GAME OVER) is drawn over the maze, and the maze is
-    redrawn when it goes.
-* **Sprites.** Everything that moves is a hardware sprite: the tank, 4 shells, 16
-  drones and 16 explosions, 37 sprites in one table. The shell is an 8 x 8 sprite; the
-  rest are 16 x 16. Each frame the game only changes the sprites' positions and turns
-  them on and off. A sprite's picture is copied into the table only when it changes.
-  The 65816 copies pictures with MVN.
-* **Drones find you** through a breadth-first search, every 8 frames, of how many
-  cells each cell is from yours. Each drone steps to a neighbouring cell closer to you.
+  * Then about 35 more walls are opened, half of them filled with crates, so the maze
+    has loops.
+  * Hives are placed only in dead ends, at least 6 cells from your start and 3 from each
+    other, so they never cut the maze in two.
+* **The maze on the screen is the tile layer.** The game's map of tiles is the layer's
+  map, so the view scrolls by changing two numbers. A crate breaking is one byte
+  written to the map, and the hives glow by changing theirs every 8 frames. The
+  playfield's video memory is the layer's overlay color ($0F0F). Messages, the pause
+  screen and the map are drawn there, over the maze, and a blitter fill takes them away.
+* **Sprites.** Everything that moves is a hardware sprite: the tank, 4 shells, 16 drones
+  and 16 explosions, 37 sprites in one table. The shell is an 8 x 8 sprite; the rest are
+  16 x 16. Each sprite points at its picture in the game's graphics, so turning the tank
+  or animating a drone is one address; nothing is copied.
+* **Text and rectangles.** The character plotter draws the text, in the machine's own
+  font. The blitter fills rectangles (the status bar, the map's squares, the title's
+  background) and copies the title screen's tiles from memory.
+* **Drones find you** through a breadth-first search of how many cells each cell is from
+  yours. Each drone steps to a neighbouring cell closer to you.
+  * The search runs only when you move to another cell, or a crate or a hive goes.
+  * It reads a table of which walls of each cell can be passed. That table is worked out
+    as the level starts, and again for just the cells around a crate or a hive when it
+    goes.
+* **Timing.** The game runs at 30 frames a second, a frame every 2 ticks of IO_TICKS.
 * **No flicker.** Before it changes the screen each frame, the game waits for the
   console to finish drawing one (IO_VIDBUSY goes from $80 to $00). Its changes then
-  land between two of the console's frames, so a half-scrolled screen or a status bar
-  being redrawn never shows.
-  * A console that never sets IO_VIDBUSY (tconsole): the game stops waiting after 20 ms.
-  * A console slower than the game: it waits at most 25 ms for a frame to end, so the
-    game keeps its speed.
-* **Timing.** The game runs at 30 frames a second, timed by the clock soft switches.
-* **Graphics.** warrengen.py draws all the pictures, the tiles, the sprites and the
-  font (the machine's own character ROM), and writes them for both assemblers
-  (warrengfx.i, warrengfx.a). Both versions show exactly the same pixels. The
-  sprites' transparency color is $0F0F.
+  land between two of the console's frames.
+  * When IO_VIDCONSOLE says no console draws the screen (tconsole), it doesn't wait.
+  * It waits at most 2 ticks, so a console slower than the game doesn't slow it down.
+* **The rest.**
+  * The 65816 uses the hardware multiply for the level's numbers and for centering text,
+    and MVN to clear and fill its tables.
+  * The 68000 uses DMA for clearing and filling.
+* **Graphics.** warrengen.py draws all the pictures, the tiles, the sprites and the font,
+  and writes them for both assemblers (warrengfx.i, warrengfx.a). Both versions show
+  exactly the same pixels. The sprites' transparency color is $0F0F.
 
 Memory it uses:
 
 | CPU   | Program and variables | Sprite table    | Other                                    |
 |-------|-----------------------|-----------------|------------------------------------------|
-| 68000 | $020000-$0288FF       | $030000-$034C07 | the monitor's stack                      |
-| 65816 | $020000-$0294FF (bank 2) | $030000-$034C07 (bank 3) | direct page $00D000, stack $00DFFF |
+| 68000 | $020000-$028CFF       | $030000-$03029B | the monitor's stack                      |
+| 65816 | $020000-$0293FF (bank 2) | $030000-$03029B (bank 3) | direct page $00D000, stack $00DFFF |
 
 The two versions are kept routine for routine the same, so a change to one goes into
 the other.

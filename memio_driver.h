@@ -87,6 +87,23 @@ const static uint32_t IO_RANDBYTE = 0x21;
 // changes the screen in several steps can wait for it to go from $80 to $00 and then make
 // its changes, so they're all done before the console reads the screen again
 const static uint32_t IO_VIDBUSY = 0x22;
+// (read) $80 while a console that draws the screen (fconsole, nconsole) is connected, so
+// IO_VIDBUSY means something; $00 with tconsole or none
+const static uint32_t IO_VIDCONSOLE = 0x23;
+// (read) 2 bytes: a counter the server adds 1 to 60 times a second (it wraps at 65536)
+const static uint32_t IO_TICKS = 0x24;
+// Multiply and divide (docs/accelerators.md): put the operands in IO_MATH_A and IO_MATH_B,
+// write the operation to IO_MATH_OP, read the results back at once
+const static uint32_t IO_MATH_A = 0x26;		// 4 bytes: an operand; then the result
+const static uint32_t IO_MATH_B = 0x2a;		// 2 bytes: an operand; then the remainder
+const static uint32_t IO_MATH_OP = 0x2c;	// (write) 1 A(16) x B unsigned, 2 the same signed:
+						// A = the 32 bit product; 3 A(32) / B unsigned, 4 the
+						// same signed: A = the quotient, B = the remainder
+const static uint32_t IO_MATH_STATUS = 0x2d;	// $80: the last division was by zero
+// DMA: memory copies and fills (docs/accelerators.md). IO_DMA_TABLE points at a parameter
+// block; writing IO_DMA does it
+const static uint32_t IO_DMA = 0x2e;		// (write any value) do it
+const static uint32_t IO_DMA_STATUS = 0x2f;	// 0 done, $80 refused (see the docs)
 const static uint32_t IO_SPEED = 0xbe;	// 0 = as fast as possible, 1-255 = that many MHz
 const static uint32_t IO_POWEROFF = 0xbd;	// (write any value) power the machine off: the server
 						// stops, tells the console (IO_CMD_POWEROFF), and
@@ -116,6 +133,21 @@ const static uint32_t IO_GR_BLIT_DY = 0x7c;
 const static uint32_t IO_GR_SPRITES_ON = 0x7e;	// $80 = sprites on, $00 = off (the default)
 const static uint32_t IO_GR_SPRITE_TABLE = 0x80; // 4 bytes: the sprite table's address
 #define GR_SPRITES_MAX 64
+// The tile layer (docs/accelerators.md): the address of its parameter block, 0 = none
+const static uint32_t IO_GR_LAYER = 0x84;	// 4 bytes (24 bits used)
+// More for the blitter (IO_GR_BLIT_MODE 3, 4: copy from memory; 5: fill)
+const static uint32_t IO_GR_BLIT_SRC = 0x88;	// 3 bytes: the source picture's address
+const static uint32_t IO_GR_BLIT_STRIDE = 0x8b;	// 2 bytes: bytes from one of its rows to the next
+const static uint32_t IO_GR_BLIT_COLOR = 0x8d;	// 2 bytes: mode 4's see-through color, mode 5's
+						// fill color, IO_GR_CHAR's color
+// The character plotter: writing a character code to IO_GR_CHAR draws it (the machine's
+// font) at IO_GR_BLIT_DX, DY in IO_GR_BLIT_COLOR, IO_GR_CHAR_SCALE times the size, and
+// moves IO_GR_BLIT_DX on to where the next character goes
+const static uint32_t IO_GR_CHAR = 0x8f;
+const static uint32_t IO_GR_CHAR_SCALE = 0x9a;	// 1-8 (0 counts as 1)
+const static uint32_t IO_GR_CHAR_BG = 0x9b;	// 2 bytes: the background color; bit 15 set:
+						// none (the screen shows through)
+const static uint32_t IO_DMA_TABLE = 0x9d;	// 3 bytes: the DMA parameter block's address
 
 // Block devices (see docs/filer.md): 16 devices, 0-F, each backed by a file volN (N a lower
 // case hex digit) in the server's directory, of 512 byte blocks. Set the device, the block

@@ -286,6 +286,7 @@ int main(int argc, char **argv)
     }
     // send CLIENTALIVE
     io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
+    mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;  // (this console sets IO_VIDBUSY)
 
     XGCValues gcv;
     unsigned long gcm;
@@ -441,6 +442,7 @@ int main(int argc, char **argv)
         io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
     printf("fconsole: shutting down memory driver...\n");
     mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (no console drawing now)
+    mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x00;
     mem_driver_shutdown();
     if (!server_gone) {
         ts.tv_sec = 0;

@@ -670,6 +670,7 @@ int main(int argc, char **argv)
 	}
 	// connect: the screen comes from the video memory, so no character stream
 	io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
+	mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;	// (this console sets IO_VIDBUSY)
 	place_area();
 
 	int server_died = 0;
@@ -725,6 +726,7 @@ int main(int argc, char **argv)
 		nanosleep(&ts, NULL); // wait for the server to receive CLIENTDEAD
 	}
 	mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;	// (no console drawing now)
+	mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x00;
 	mem_driver_shutdown();
 	fprintf(stderr, "nconsole: exiting...\n");
 	return 0;
