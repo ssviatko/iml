@@ -9,6 +9,7 @@
      7                          	!to "b816code.bin", plain
      8                          	!cpu 65816
      9                          
+    10                          	!source "b816equ.a"
 
 ; ******** Source: b816equ.a
      1                          ; made by b816gen.py from basic.s: do not edit
@@ -462,6 +463,7 @@
    449                          
 
 ; ******** Source: b816.a
+    11                          	!source "b816mac.a"
 
 ; ******** Source: b816mac.a
      1                          ; IML BASIC for the 65816: direct page, macros and the conventions every module follows
@@ -779,8 +781,10 @@
    313                          	cpy #D_VB+16
    314                          	bne -
    315                          }
+   316                          
 
 ; ******** Source: b816.a
+    12                          	!source "b816data.sym"
 
 ; ******** Source: b816data.sym
      1                          manual = $1c0000 + $5730
@@ -788,9 +792,9 @@
      3                          fontend = $1c0000 + $f5c0
      4                          helptab = $1c0000 + $1b16
      5                          dataend = $1c0000 + $f5c0
+     6                          
 
 ; ******** Source: b816.a
-    13                          
     14                          	* = $0000
     15                          	!al
     16                          	!rl
@@ -799,6 +803,7 @@
     19  0004 4c9e01             	jmp warm			; $1D0004
     20  0007 ea                 	nop
     21                          
+    22                          	!source "b816rt.a"
 
 ; ******** Source: b816rt.a
      1                          ; IML BASIC for the 65816: multiply and divide (the 68000's MULU/MULS/DIVU/DIVS, and 32 bit
@@ -1043,8 +1048,10 @@
    240  0165 d0d8               	bne @l
    241  0167 18                 	clc
    242  0168 60                 	rts
+   243                          
 
 ; ******** Source: b816.a
+    23                          	!source "b816core.a"		;
 
 ; ******** Source: b816core.a
      1                          ; IML BASIC 65816: module core (see docs/basic816.md)
@@ -1078,8 +1085,26 @@
     29  0174 206901             	jsr cr_enter
     30  0177 a2ffdf             	ldx #STACKTOP
     31  017a 9a                 	txs
-    32  017b a900008538a90100...	+LDI32 DEF_LOMEM, a6
-    33  0185 a9ffff8500a91600...	+LDI32 DEF_HIMEM, d0
+    32                          	+LDI32 DEF_LOMEM, a6
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  017b a90000              lda #(.v) & $ffff
+    79  017e 8538                sta .r
+    80  0180 a90100              lda #((.v) >> 16) & $ffff
+    81  0183 853a                sta .r+2
+
+; ******** Source: b816core.a
+    33                          	+LDI32 DEF_HIMEM, d0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  0185 a9ffff              lda #(.v) & $ffff
+    79  0188 8500                sta .r
+    80  018a a91600              lda #((.v) >> 16) & $ffff
+    81  018d 8502                sta .r+2
+
+; ******** Source: b816core.a
     34  018f 207a03             	jsr setup
     35  0192 20178c             	jsr mliclose0			; (files left open before a reset)
     36  0195 20bb0c             	jsr do_new
@@ -1096,14 +1121,46 @@
     47  01af 853a               	sta a6+2
     48  01b1 207e02             	jsr checkblock
     49  01b4 f00f               	beq @ok
-    50  01b6 a900008538a90100...	+LDI32 DEF_LOMEM, a6		; or the default place (an image just loaded with bload)
+    50                          	+LDI32 DEF_LOMEM, a6		;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  01b6 a90000              lda #(.v) & $ffff
+    79  01b9 8538                sta .r
+    80  01bb a90100              lda #((.v) >> 16) & $ffff
+    81  01be 853a                sta .r+2
+
+; ******** Source: b816core.a
+    50                           or the default place (an image just loaded with bload)
     51  01c0 207e02             	jsr checkblock
     52  01c3 d0af               	bne cold
     53                          @ok:
     54  01c5 202e02             	jsr cr_setbptr
-    55  01c8 a0fa07b738c8c817...	+TSTD32 D_EDP			; stopped while EDIT took its text in: memory as it was
+    55                          	+TSTD32 D_EDP			;
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  01c8 a0fa07              ldy #.o
+   243  01cb b738                lda [a6],y
+   244  01cd c8                  iny
+   245  01ce c8                  iny
+   246  01cf 1738                ora [a6],y
+
+; ******** Source: b816core.a
+    55                           stopped while EDIT took its text in: memory as it was
     56  01d1 f012               	beq +
-    57  01d3 a0fa07a900009738...	+CLRD32 D_EDP
+    57                          	+CLRD32 D_EDP
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  01d3 a0fa07              ldy #.o
+   235  01d6 a90000              lda #0
+   236  01d9 9738                sta [a6],y
+   237  01db c8                  iny
+   238  01dc c8                  iny
+   239  01dd 9738                sta [a6],y
+
+; ******** Source: b816core.a
     58  01df 20ba9c             	jsr edmemtop
     59  01e2 20db0c             	jsr clear_all
     60  01e5 20d902             +	jsr checkprog			; the program could have been changed from outside
@@ -1112,7 +1169,29 @@
     63  01ed 50726f6772616d20...	!tx "Program changed: variables cleared",13,0
     64  0211 20db0c             	jsr clear_all
     65                          @same:
-    66  0214 a05207e220a90097...	+CLRDB D_LBLOK
+    66                          	+CLRDB D_LBLOK
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  0214 a05207              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  0217 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  0219 a900                lda #0
+   263  021b 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  021d c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
     67  021f a04000             	ldy #D_CONTPTR
     68  0222 206302             	jsr cr_sty0
     69  0225 203b02             	jsr cr_cspinit
@@ -1129,7 +1208,19 @@
     80                          
     81                          ; D_CSP = the top of the control stack
     82                          cr_cspinit:
-    83  023b 18a5386900288520...	+LEAD D_CSTTOP, a0
+    83                          	+LEAD D_CSTTOP, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  023b 18                  clc
+   268  023c a538                lda a6
+   269  023e 690028              adc #.o
+   270  0241 8520                sta .r
+   271  0243 a53a                lda a6+2
+   272  0245 690000              adc #0
+   273  0248 8522                sta .r+2
+
+; ******** Source: b816core.a
     84  024a a03000             	ldy #D_CSP
     85                          	; fall into cr_puta0
     86                          
@@ -1178,9 +1269,31 @@
    129  027e a538               	lda a6
    130  0280 4a                 	lsr
    131  0281 b052               	bcs @no
-   132  0283 a53ac90100d005a5...	+CMPI32 DEF_LOMEM, a6
+   132                          	+CMPI32 DEF_LOMEM, a6
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  0283 a53a                lda .r+2
+   174  0285 c90100              cmp #((.v) >> 16) & $ffff
+   175  0288 d005                bne +
+   176  028a a538                lda .r
+   177  028c c90000              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816core.a
    133  028f 9044               	bcc @no
-   134  0291 a53ac91700d005a5...	+CMPI32 BASTOP-D_SIZE, a6
+   134                          	+CMPI32 BASTOP-D_SIZE, a6
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  0291 a53a                lda .r+2
+   174  0293 c91700              cmp #((.v) >> 16) & $ffff
+   175  0296 d005                bne +
+   176  0298 a538                lda .r
+   177  029a c90040              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816core.a
    135  029d b036               	bcs @no
    136  029f a738               	lda [a6]
    137  02a1 c9494d             	cmp #MAGIC_LO
@@ -1217,8 +1330,28 @@
    168                          ; walk the program: Z set if it's intact and ends at D_PRGEND. Otherwise it's cut off at
    169                          ; the first bad line (or emptied), D_PRGEND is updated and Z is clear
    170                          checkprog:
-   171  02d9 18a5386900408520...	+LEAD D_SIZE, a0
-   172  02e8 640c640e           	+CLR32 d3			; the next line number must be at least this
+   171                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  02d9 18                  clc
+   268  02da a538                lda a6
+   269  02dc 690040              adc #.o
+   270  02df 8520                sta .r
+   271  02e1 a53a                lda a6+2
+   272  02e3 690000              adc #0
+   273  02e6 8522                sta .r+2
+
+; ******** Source: b816core.a
+   172                          	+CLR32 d3			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  02e8 640c                stz .r
+    75  02ea 640e                stz .r+2
+
+; ******** Source: b816core.a
+   172                           the next line number must be at least this
    173                          @l:
    174  02ec a720               	lda [a0]
    175  02ee f05f               	beq @end
@@ -1238,10 +1371,39 @@
    189  0309 2504               	and d1
    190  030b c9ffff             	cmp #$ffff			; DIRECT
    191  030e f03a               	beq @bad
-   192  0310 a506c50ed004a504...	+CMP32 d3, d1
+   192                          	+CMP32 d3, d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  0310 a506                lda .r+2
+   166  0312 c50e                cmp .s+2
+   167  0314 d004                bne +
+   168  0316 a504                lda .r
+   169  0318 c50c                cmp .s
+   170                          +
+
+; ******** Source: b816core.a
    193  031a 902e               	bcc @bad
-   194  031c a504850ca506850e   	+MOV32 d1, d3
-   195  0324 e60cd002e60e       	+INC32 d3
+   194                          	+MOV32 d1, d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  031c a504                lda .s
+    91  031e 850c                sta .r
+    92  0320 a506                lda .s+2
+    93  0322 850e                sta .r+2
+
+; ******** Source: b816core.a
+   195                          	+INC32 d3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0324 e60c                inc .r
+   133  0326 d002                bne +
+   134  0328 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
    196  032a 18                 	clc
    197  032b a520               	lda a0
    198  032d 658e               	adc cr_t
@@ -1252,7 +1414,16 @@
    203  0338 a22400             	ldx #a1
    204  033b 206d02             	jsr cr_cmpmt
    205  033e b00a               	bcs @bad
-   206  0340 a5248520a5268522   	+MOV32 a1, a0
+   206                          	+MOV32 a1, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0340 a524                lda .s
+    91  0342 8520                sta .r
+    92  0344 a526                lda .s+2
+    93  0346 8522                sta .r+2
+
+; ******** Source: b816core.a
    207  0348 80a2               	bra @l
    208                          @bad:
    209  034a a90000             	lda #0
@@ -1300,17 +1471,113 @@
    251  0392 c8                 	iny
    252  0393 a53a               	lda a6+2
    253  0395 9738               	sta [a6],y
-   254  0397 a00800a5009738c8...	+STD32 d0, D_HIMEM
-   255  03a4 e600d002e602       	+INC32 d0
+   254                          	+STD32 d0, D_HIMEM
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  0397 a00800              ldy #.o
+   226  039a a500                lda .r
+   227  039c 9738                sta [a6],y
+   228  039e c8                  iny
+   229  039f c8                  iny
+   230  03a0 a502                lda .r+2
+   231  03a2 9738                sta [a6],y
+
+; ******** Source: b816core.a
+   255                          	+INC32 d0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  03a4 e600                inc .r
+   133  03a6 d002                bne +
+   134  03a8 e602                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
    256  03aa a500               	lda d0
    257  03ac 29feff             	and #$fffe
    258  03af 8500               	sta d0
-   259  03b1 a00c00a5009738c8...	+STD32 d0, D_MEMTOP
-   260  03be a0fa07a900009738...	+CLRD32 D_EDP
-   261  03ca a05900e220a90097...	+CLRDB D_TRACE
+   259                          	+STD32 d0, D_MEMTOP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  03b1 a00c00              ldy #.o
+   226  03b4 a500                lda .r
+   227  03b6 9738                sta [a6],y
+   228  03b8 c8                  iny
+   229  03b9 c8                  iny
+   230  03ba a502                lda .r+2
+   231  03bc 9738                sta [a6],y
+
+; ******** Source: b816core.a
+   260                          	+CLRD32 D_EDP
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  03be a0fa07              ldy #.o
+   235  03c1 a90000              lda #0
+   236  03c4 9738                sta [a6],y
+   237  03c6 c8                  iny
+   238  03c7 c8                  iny
+   239  03c8 9738                sta [a6],y
+
+; ******** Source: b816core.a
+   261                          	+CLRDB D_TRACE
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  03ca a05900              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  03cd e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  03cf a900                lda #0
+   263  03d1 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  03d3 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
    262  03d5 a9ff0f             	lda #$fff			; white in every mode
-   263  03d8 a0e2019738         	+STD D_GRCOLOR
-   264  03dd a08207e220a90097...	+CLRDB D_NODITHER		; gradients dithered
+   263                          	+STD D_GRCOLOR
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  03d8 a0e201              ldy #.o
+   213  03db 9738                sta [a6],y
+
+; ******** Source: b816core.a
+   264                          	+CLRDB D_NODITHER		;
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  03dd a08207              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  03e0 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  03e2 a900                lda #0
+   263  03e4 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  03e6 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
+   264                           gradients dithered
    265  03e8 206a03             	jsr nofiles
    266  03eb a0b000             	ldy #D_VZERO
    267  03ee a90000             	lda #0
@@ -1359,7 +1626,14 @@
    310  0455 a506               	lda d1+2
    311  0457 7738               	adc [a6],y
    312  0459 8506               	sta d1+2
-   313  045b 64006402           	+CLR32 d0
+   313                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  045b 6400                stz .r
+    75  045d 6402                stz .r+2
+
+; ******** Source: b816core.a
    314  045f 60                 	rts
    315                          
    316                          ; ---------------------------------------------------------------- command loop
@@ -1381,7 +1655,16 @@
    332  0484 204d02             	jsr cr_puta0
    333  0487 20150f             	jsr inputline
    334  048a 30e8               	bmi main			; Ctrl-Z
-   335  048c a5208534a5228536   	+MOV32 a0, a5
+   335                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  048c a520                lda .s
+    91  048e 8534                sta .r
+    92  0490 a522                lda .s+2
+    93  0492 8536                sta .r+2
+
+; ******** Source: b816core.a
    336  0494 20b60f             	jsr peek
    337  0497 f0db               	beq main
    338  0499 c93000             	cmp #'0'
@@ -1389,9 +1672,33 @@
    340  049e c93a00             	cmp #'9'+1
    341  04a1 9065               	bcc @number
    342                          @direct:
-   343  04a3 18a5386906058524...	+LEAD D_DIRBUF+LH, a1
+   343                          	+LEAD D_DIRBUF+LH, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  04a3 18                  clc
+   268  04a4 a538                lda a6
+   269  04a6 690605              adc #.o
+   270  04a9 8524                sta .r
+   271  04ab a53a                lda a6+2
+   272  04ad 690000              adc #0
+   273  04b0 8526                sta .r+2
+
+; ******** Source: b816core.a
    344  04b2 201d11             	jsr crunch
-   345  04b5 18a5386900058520...	+LEAD D_DIRBUF, a0
+   345                          	+LEAD D_DIRBUF, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  04b5 18                  clc
+   268  04b6 a538                lda a6
+   269  04b8 690005              adc #.o
+   270  04bb 8520                sta .r
+   271  04bd a53a                lda a6+2
+   272  04bf 690000              adc #0
+   273  04c2 8522                sta .r+2
+
+; ******** Source: b816core.a
    346  04c4 a524               	lda a1
    347  04c6 38                 	sec
    348  04c7 e520               	sbc a0
@@ -1418,14 +1725,57 @@
    369  04f3 a522               	lda a0+2
    370  04f5 690000             	adc #0
    371  04f8 8536               	sta a5+2
-   372  04fa a05800e220a90097...	+CLRDB D_SLIF
+   372                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  04fa a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  04fd e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  04ff a900                lda #0
+   263  0501 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  0503 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
    373  0505 4c141a             	jmp newstmt
    374                          
    375                          @number:
    376  0508 208405             	jsr linenum
-   377  050b a500851ca502851e   	+MOV32 d0, d7
+   377                          	+MOV32 d0, d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  050b a500                lda .s
+    91  050d 851c                sta .r
+    92  050f a502                lda .s+2
+    93  0511 851e                sta .r+2
+
+; ******** Source: b816core.a
    378  0513 20a30f             	jsr skipsp
-   379  0516 18a5386900038524...	+LEAD D_CRUNCH, a1
+   379                          	+LEAD D_CRUNCH, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0516 18                  clc
+   268  0517 a538                lda a6
+   269  0519 690003              adc #.o
+   270  051c 8524                sta .r
+   271  051e a53a                lda a6+2
+   272  0520 690000              adc #0
+   273  0523 8526                sta .r+2
+
+; ******** Source: b816core.a
    380  0525 201d11             	jsr crunch
    381  0528 a524               	lda a1				; length with the final zero
    382  052a 38                 	sec
@@ -1445,10 +1795,54 @@
    396                          
    397                          ; back at the top level: no FN/PROC is running
    398                          toplevel:
-   399  054c a06607e220a90097...	+CLRDB D_GRAD
+   399                          	+CLRDB D_GRAD
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  054c a06607              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  054f e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  0551 a900                lda #0
+   263  0553 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  0555 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
    400  0557 a0d007             	ldy #D_OUTPTR			; output back on the screen
    401  055a 206302             	jsr cr_sty0
-   402  055d a0f807e220a90097...	+CLRDB D_FOUT
+   402                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  055d a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  0560 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  0562 a900                lda #0
+   263  0564 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  0566 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
    403  0568 a05407             	ldy #D_STMTSP
    404  056b a9ffdf             	lda #STACKTOP
    405  056e 9738               	sta [a6],y
@@ -1470,9 +1864,23 @@
    421  058a 906a               	bcc @sn
    422  058c c93a00             	cmp #'9'+1
    423  058f b065               	bcs @sn
-   424  0591 64006402           	+CLR32 d0
+   424                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0591 6400                stz .r
+    75  0593 6402                stz .r+2
+
+; ******** Source: b816core.a
    425                          @l:
-   426  0595 a73429ff00         	+GETC a5
+   426                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  0595 a734                lda [.r]
+   280  0597 29ff00              and #$00ff
+
+; ******** Source: b816core.a
    427  059a 38                 	sec
    428  059b e93000             	sbc #'0'
    429  059e 905c               	bcc @e
@@ -1480,22 +1888,104 @@
    431  05a3 b057               	bcs @e
    432  05a5 8504               	sta d1
    433  05a7 6406               	stz d1+2
-   434  05a9 e634d002e636       	+INC32 a5
-   435  05af a502c99919d005a5...	+CMPI32 429496729, d0		; *10 would overflow
+   434                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  05a9 e634                inc .r
+   133  05ab d002                bne +
+   134  05ad e636                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
+   435                          	+CMPI32 429496729, d0		;
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  05af a502                lda .r+2
+   174  05b1 c99919              cmp #((.v) >> 16) & $ffff
+   175  05b4 d005                bne +
+   176  05b6 a500                lda .r
+   177  05b8 c99999              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816core.a
+   435                           *10 would overflow
    436  05bb f002               	beq +
    437  05bd b037               	bcs @sn
-   438  05bf a5008590a5028592   +	+MOV32 d0, cr_u
-   439  05c7 06002602           	+LSL32 d0
-   440  05cb 06002602           	+LSL32 d0
-   441  05cf 18a50065908500a5...	+ADD32 cr_u, d0
-   442  05dc 06002602           	+LSL32 d0
-   443  05e0 18a50065048500a5...	+ADD32 d1, d0
+   438                          +	+MOV32 d0, cr_u
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  05bf a500                lda .s
+    91  05c1 8590                sta .r
+    92  05c3 a502                lda .s+2
+    93  05c5 8592                sta .r+2
+
+; ******** Source: b816core.a
+   439                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  05c7 0600                asl .r
+   182  05c9 2602                rol .r+2
+
+; ******** Source: b816core.a
+   440                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  05cb 0600                asl .r
+   182  05cd 2602                rol .r+2
+
+; ******** Source: b816core.a
+   441                          	+ADD32 cr_u, d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  05cf 18                  clc
+    97  05d0 a500                lda .r
+    98  05d2 6590                adc .s
+    99  05d4 8500                sta .r
+   100  05d6 a502                lda .r+2
+   101  05d8 6592                adc .s+2
+   102  05da 8502                sta .r+2
+
+; ******** Source: b816core.a
+   442                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  05dc 0600                asl .r
+   182  05de 2602                rol .r+2
+
+; ******** Source: b816core.a
+   443                          	+ADD32 d1, d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  05e0 18                  clc
+    97  05e1 a500                lda .r
+    98  05e3 6504                adc .s
+    99  05e5 8500                sta .r
+   100  05e7 a502                lda .r+2
+   101  05e9 6506                adc .s+2
+   102  05eb 8502                sta .r+2
+
+; ******** Source: b816core.a
    444  05ed b007               	bcs @sn
    445  05ef 2500               	and d0
    446  05f1 c9ffff             	cmp #$ffff			; DIRECT
    447  05f4 d09f               	bne @l
    448                          @sn:
-   449  05f6 a900004cc91c       	+ERROR E_SN
+   449                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  05f6 a90000              lda #.e
+   284  05f9 4cc91c              jmp error
+
+; ******** Source: b816core.a
    450                          @e:
    451  05fc 60                 	rts
    452                          
@@ -1505,17 +1995,73 @@
    456  0600 c92a00             	cmp #'*'
    457  0603 f003               	beq +
    458  0605 4c8405             	jmp linenum
-   459  0608 d40ad408           +	+PUSH32 d2
-   460  060c d422d420           	+PUSH32 a0
-   461  0610 d42ad428           	+PUSH32 a2
-   462  0614 e634d002e636       	+INC32 a5
-   463  061a a5348528a536852a   	+MOV32 a5, a2			; the name
+   459                          +	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0608 d40a                pei (.r+2)
+   196  060a d408                pei (.r)
+
+; ******** Source: b816core.a
+   460                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  060c d422                pei (.r+2)
+   196  060e d420                pei (.r)
+
+; ******** Source: b816core.a
+   461                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0610 d42a                pei (.r+2)
+   196  0612 d428                pei (.r)
+
+; ******** Source: b816core.a
+   462                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0614 e634                inc .r
+   133  0616 d002                bne +
+   134  0618 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
+   463                          	+MOV32 a5, a2			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  061a a534                lda .s
+    91  061c 8528                sta .r
+    92  061e a536                lda .s+2
+    93  0620 852a                sta .r+2
+
+; ******** Source: b816core.a
+   463                           the name
    464                          @n:
-   465  0622 a73429ff00         	+GETC a5
+   465                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  0622 a734                lda [.r]
+   280  0624 29ff00              and #$00ff
+
+; ******** Source: b816core.a
    466  0627 8500               	sta d0
    467  0629 201b10             	jsr cr_islab
    468  062c b008               	bcs @e
-   469  062e e634d002e636       	+INC32 a5
+   469                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  062e e634                inc .r
+   133  0630 d002                bne +
+   134  0632 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
    470  0634 80ec               	bra @n
    471                          @e:
    472  0636 a534               	lda a5
@@ -1525,7 +2071,14 @@
    476  063d 640a               	stz d2+2
    477  063f f02f               	beq @sn
    478  0641 207606             	jsr lblfind
-   479  0644 a5200522           	+TST32 a0
+   479                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0644 a520                lda .r
+   162  0646 0522                ora .r+2
+
+; ******** Source: b816core.a
    480  0648 f020               	beq @ul
    481  064a a00200             	ldy #LNUM
    482  064d b720               	lda [a0],y
@@ -1534,18 +2087,66 @@
    485  0652 c8                 	iny
    486  0653 b720               	lda [a0],y
    487  0655 8502               	sta d0+2
-   488  0657 68852868852a       	+POP32 a2
-   489  065d 688520688522       	+POP32 a0
-   490  0663 68850868850a       	+POP32 d2
+   488                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0657 68                  pla
+   200  0658 8528                sta .r
+   201  065a 68                  pla
+   202  065b 852a                sta .r+2
+
+; ******** Source: b816core.a
+   489                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  065d 68                  pla
+   200  065e 8520                sta .r
+   201  0660 68                  pla
+   202  0661 8522                sta .r+2
+
+; ******** Source: b816core.a
+   490                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0663 68                  pla
+   200  0664 8508                sta .r
+   201  0666 68                  pla
+   202  0667 850a                sta .r+2
+
+; ******** Source: b816core.a
    491  0669 60                 	rts
    492                          @ul:
-   493  066a a919004cc91c       	+ERROR E_UL
+   493                          	+ERROR E_UL
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  066a a91900              lda #.e
+   284  066d 4cc91c              jmp error
+
+; ******** Source: b816core.a
    494                          @sn:
-   495  0670 a900004cc91c       	+ERROR E_SN
-   496                          
+   495                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  0670 a90000              lda #.e
+   284  0673 4cc91c              jmp error
+
+; ******** Source: b816core.a
    497                          ; the line that label A2 (D2 characters) starts -> A0, or 0. keeps D2/A2 (and the rest)
    498                          lblfind:
-   499  0676 a05207b73829ff00   	+LDDB D_LBLOK
+   499                          	+LDDB D_LBLOK
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  0676 a05207              ldy #.o
+   250  0679 b738                lda [a6],y
+   251  067b 29ff00              and #$00ff
+
+; ******** Source: b816core.a
    500  067e d003               	bne +
    501  0680 20bb07             	jsr lblbuild
    502  0683 20dc06             +	jsr cr_hash
@@ -1560,15 +2161,42 @@
    511  0696 8522               	sta a0+2
    512  0698 60                 	rts
    513                          @nf:
-   514  0699 64206422           	+CLR32 a0
-   515  069d a05207b73829ff00   	+LDDB D_LBLOK
+   514                          	+CLR32 a0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0699 6420                stz .r
+    75  069b 6422                stz .r+2
+
+; ******** Source: b816core.a
+   515                          	+LDDB D_LBLOK
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  069d a05207              ldy #.o
+   250  06a0 b738                lda [a6],y
+   251  06a2 29ff00              and #$00ff
+
+; ******** Source: b816core.a
    516  06a5 c90200             	cmp #2
    517  06a8 f001               	beq lblscan			; the cache is full: look through the program
    518  06aa 60                 	rts
    519                          
    520                          ; look through the program for label A2 (D2 characters) -> A0 line, or 0. keeps D2/A2
    521                          lblscan:
-   522  06ab 18a5386900408520...	+LEAD D_SIZE, a0
+   522                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  06ab 18                  clc
+   268  06ac a538                lda a6
+   269  06ae 690040              adc #.o
+   270  06b1 8520                sta .r
+   271  06b3 a53a                lda a6+2
+   272  06b5 690000              adc #0
+   273  06b8 8522                sta .r+2
+
+; ******** Source: b816core.a
    523                          @l:
    524  06ba a720               	lda [a0]
    525  06bc f011               	beq @no
@@ -1581,7 +2209,14 @@
    532  06ca 20af07             	jsr cr_nextline
    533  06cd 80eb               	bra @l
    534                          @no:
-   535  06cf 64206422           	+CLR32 a0
+   535                          	+CLR32 a0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  06cf 6420                stz .r
+    75  06d1 6422                stz .r+2
+
+; ******** Source: b816core.a
    536                          @r:
    537  06d3 60                 	rts
    538                          
@@ -1618,8 +2253,27 @@
    569                          ; look for label A2 (D2 characters, hash cr_h) in the cache: carry clear and cr_p = its
    570                          ; entry if it's there, else carry set and cr_p = the entry after the last one
    571                          cr_lookup:
-   572  06fd 18a5386900288580...	+LEAD D_LBLTAB, cr_p
-   573  070c a05007b738         	+LDD D_LBLCNT
+   572                          	+LEAD D_LBLTAB, cr_p
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  06fd 18                  clc
+   268  06fe a538                lda a6
+   269  0700 690028              adc #.o
+   270  0703 8580                sta .r
+   271  0705 a53a                lda a6+2
+   272  0707 690000              adc #0
+   273  070a 8582                sta .r+2
+
+; ******** Source: b816core.a
+   573                          	+LDD D_LBLCNT
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  070c a05007              ldy #.o
+   209  070f b738                lda [a6],y
+
+; ******** Source: b816core.a
    574  0711 858a               	sta cr_c
    575                          @l:
    576  0713 a58a               	lda cr_c
@@ -1645,7 +2299,19 @@
    596  073d 18                 	clc
    597  073e 60                 	rts
    598                          @n:
-   599  073f 18a580690c008580...	+ADDI32 LB_SIZE, cr_p
+   599                          	+ADDI32 LB_SIZE, cr_p
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  073f 18                  clc
+   115  0740 a580                lda .r
+   116  0742 690c00              adc #(.v) & $ffff
+   117  0745 8580                sta .r
+   118  0747 a582                lda .r+2
+   119  0749 690000              adc #((.v) >> 16) & $ffff
+   120  074c 8582                sta .r+2
+
+; ******** Source: b816core.a
    600  074e 80c3               	bra @l
    601                          @no:
    602  0750 38                 	sec
@@ -1668,7 +2334,16 @@
    619  0764 207607             	jsr cr_lblat
    620  0767 8500               	sta d0
    621  0769 6402               	stz d0+2
-   622  076b a5848524a5868526   	+MOV32 cr_q, a1
+   622                          	+MOV32 cr_q, a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  076b a584                lda .s
+    91  076d 8524                sta .r
+    92  076f a586                lda .s+2
+    93  0771 8526                sta .r+2
+
+; ******** Source: b816core.a
    623  0773 a500               	lda d0
    624  0775 60                 	rts
    625                          
@@ -1716,15 +2391,69 @@
    667                          
    668                          ; build the label cache from the program (the first line with a label wins). keeps all
    669                          lblbuild:
-   670  07bb d422d420           	+PUSH32 a0
-   671  07bf d42ad428           	+PUSH32 a2
-   672  07c3 d40ad408           	+PUSH32 d2
+   670                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  07bb d422                pei (.r+2)
+   196  07bd d420                pei (.r)
+
+; ******** Source: b816core.a
+   671                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  07bf d42a                pei (.r+2)
+   196  07c1 d428                pei (.r)
+
+; ******** Source: b816core.a
+   672                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  07c3 d40a                pei (.r+2)
+   196  07c5 d408                pei (.r)
+
+; ******** Source: b816core.a
    673  07c7 a05007             	ldy #D_LBLCNT
    674  07ca a90000             	lda #0
    675  07cd 9738               	sta [a6],y
    676  07cf a90100             	lda #1
-   677  07d2 a05207e2209738c2...	+STDB D_LBLOK
-   678  07db 18a5386900408520...	+LEAD D_SIZE, a0
+   677                          	+STDB D_LBLOK
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  07d2 a05207              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  07d5 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  07d7 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  07d9 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
+   678                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  07db 18                  clc
+   268  07dc a538                lda a6
+   269  07de 690040              adc #.o
+   270  07e1 8520                sta .r
+   271  07e3 a53a                lda a6+2
+   272  07e5 690000              adc #0
+   273  07e8 8522                sta .r+2
+
+; ******** Source: b816core.a
    679                          @l:
    680  07ea a720               	lda [a0]
    681  07ec f066               	beq @done
@@ -1732,15 +2461,52 @@
    683  07f1 f05c               	beq @nx
    684  07f3 8508               	sta d2
    685  07f5 640a               	stz d2+2
-   686  07f7 a5848528a586852a   	+MOV32 cr_q, a2
+   686                          	+MOV32 cr_q, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  07f7 a584                lda .s
+    91  07f9 8528                sta .r
+    92  07fb a586                lda .s+2
+    93  07fd 852a                sta .r+2
+
+; ******** Source: b816core.a
    687  07ff 20dc06             	jsr cr_hash
    688  0802 20fd06             	jsr cr_lookup			; already there?
    689  0805 9048               	bcc @nx				; a duplicate: the first one counts
-   690  0807 a05007b738         	+LDD D_LBLCNT
+   690                          	+LDD D_LBLCNT
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  0807 a05007              ldy #.o
+   209  080a b738                lda [a6],y
+
+; ******** Source: b816core.a
    691  080c c90002             	cmp #LBLMAX
    692  080f 900e               	bcc @add
    693  0811 a90200             	lda #2				; full: the rest are found by looking
-   694  0814 a05207e2209738c2...	+STDB D_LBLOK
+   694                          	+STDB D_LBLOK
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  0814 a05207              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  0817 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  0819 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  081b c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
    695  081d 8030               	bra @nx
    696                          @add:
    697  081f a00000             	ldy #LB_NAME
@@ -1763,16 +2529,50 @@
    714  0840 a00a00             	ldy #LB_LEN
    715  0843 a508               	lda d2
    716  0845 9780               	sta [cr_p],y
-   717  0847 a05007b738         	+LDD D_LBLCNT
+   717                          	+LDD D_LBLCNT
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  0847 a05007              ldy #.o
+   209  084a b738                lda [a6],y
+
+; ******** Source: b816core.a
    718  084c 1a                 	inc
    719  084d 9738               	sta [a6],y
    720                          @nx:
    721  084f 20af07             	jsr cr_nextline
    722  0852 8096               	bra @l
    723                          @done:
-   724  0854 68850868850a       	+POP32 d2
-   725  085a 68852868852a       	+POP32 a2
-   726  0860 688520688522       	+POP32 a0
+   724                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0854 68                  pla
+   200  0855 8508                sta .r
+   201  0857 68                  pla
+   202  0858 850a                sta .r+2
+
+; ******** Source: b816core.a
+   725                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  085a 68                  pla
+   200  085b 8528                sta .r
+   201  085d 68                  pla
+   202  085e 852a                sta .r+2
+
+; ******** Source: b816core.a
+   726                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0860 68                  pla
+   200  0861 8520                sta .r
+   201  0863 68                  pla
+   202  0864 8522                sta .r+2
+
+; ******** Source: b816core.a
    727  0866 60                 	rts
    728                          
    729                          ; A0 = the next variable entry
@@ -1805,7 +2605,14 @@
    756                          ; elements, bytes
    757                          st_arrays:
    758                          	; count them first, then show the oldest (highest in memory) first
-   759  0888 64146416           	+CLR32 d5
+   759                          	+CLR32 d5
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0888 6414                stz .r
+    75  088a 6416                stz .r+2
+
+; ******** Source: b816core.a
    760  088c 208208             	jsr cr_vbot
    761                          @c:
    762  088f a22000             	ldx #a0
@@ -1813,35 +2620,108 @@
    764  0895 b010               	bcs @show
    765  0897 207908             	jsr cr_isarr
    766  089a f006               	beq @cn
-   767  089c e614d002e616       	+INC32 d5
+   767                          	+INC32 d5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  089c e614                inc .r
+   133  089e d002                bne +
+   134  08a0 e616                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
    768                          @cn:
    769  08a2 206708             	jsr cr_nextvar
    770  08a5 80e8               	bra @c
    771                          @show:
-   772  08a7 a5140516           	+TST32 d5
+   772                          	+TST32 d5
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  08a7 a514                lda .r
+   162  08a9 0516                ora .r+2
+
+; ******** Source: b816core.a
    773  08ab d001               	bne +
    774  08ad 60                 	rts
-   775  08ae a514d002c616c614   +	+DEC32 d5			; the one to show: number D5 from the bottom
+   775                          +	+DEC32 d5			;
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  08ae a514                lda .r
+   139  08b0 d002                bne +
+   140  08b2 c616                dec .r+2
+   141  08b4 c614               + dec .r
+
+; ******** Source: b816core.a
+   775                           the one to show: number D5 from the bottom
    776  08b6 208208             	jsr cr_vbot
-   777  08b9 a5148510a5168512   	+MOV32 d5, d4
+   777                          	+MOV32 d5, d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  08b9 a514                lda .s
+    91  08bb 8510                sta .r
+    92  08bd a516                lda .s+2
+    93  08bf 8512                sta .r+2
+
+; ******** Source: b816core.a
    778  08c1 207908             	jsr cr_isarr
    779                          @f:
    780  08c4 f00e               	beq @fn
-   781  08c6 a5100512           	+TST32 d4
+   781                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  08c6 a510                lda .r
+   162  08c8 0512                ora .r+2
+
+; ******** Source: b816core.a
    782  08ca f00d               	beq @got
-   783  08cc a510d002c612c610   	+DEC32 d4
+   783                          	+DEC32 d4
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  08cc a510                lda .r
+   139  08ce d002                bne +
+   140  08d0 c612                dec .r+2
+   141  08d2 c610               + dec .r
+
+; ******** Source: b816core.a
    784                          @fn:
    785  08d4 206708             	jsr cr_nextvar
    786  08d7 80eb               	bra @f
    787                          @got:
-   788  08d9 a520851ca522851e   	+MOV32 a0, d7			; the entry (A4 on the 68000)
+   788                          	+MOV32 a0, d7			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  08d9 a520                lda .s
+    91  08db 851c                sta .r
+    92  08dd a522                lda .s+2
+    93  08df 851e                sta .r+2
+
+; ******** Source: b816core.a
+   788                           the entry (A4 on the 68000)
    789                          	; the name and its suffix
    790  08e1 a00500             	ldy #5
    791  08e4 b720               	lda [a0],y
    792  08e6 29ff00             	and #$ff
    793  08e9 8504               	sta d1
    794  08eb 6406               	stz d1+2
-   795  08ed 18a5206906008520...	+ADDI32 6, a0
+   795                          	+ADDI32 6, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  08ed 18                  clc
+   115  08ee a520                lda .r
+   116  08f0 690600              adc #(.v) & $ffff
+   117  08f3 8520                sta .r
+   118  08f5 a522                lda .r+2
+   119  08f7 690000              adc #((.v) >> 16) & $ffff
+   120  08fa 8522                sta .r+2
+
+; ******** Source: b816core.a
    796  08fc 20930e             	jsr putn
    797  08ff 20390a             	jsr cr_kind
    798  0902 bd4b0a             	lda cr_sfx,x
@@ -1850,7 +2730,16 @@
    801  090a 20040e             	jsr cr_putca
    802  090d a92800             +	lda #'('
    803  0910 20040e             	jsr cr_putca
-   804  0913 a51c8520a51e8522   	+MOV32 d7, a0
+   804                          	+MOV32 d7, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0913 a51c                lda .s
+    91  0915 8520                sta .r
+    92  0917 a51e                lda .s+2
+    93  0919 8522                sta .r+2
+
+; ******** Source: b816core.a
    805  091b 20e336             	jsr vardata			; A1 = ndims.w, counts
    806  091e a724               	lda [a1]
    807  0920 3a                 	dec
@@ -1862,22 +2751,95 @@
    813  092b a526               	lda a1+2
    814  092d 690000             	adc #0
    815  0930 850a               	sta d2+2
-   816  0932 a901008518a90000...	+LDI32 1, d6			; elements
+   816                          	+LDI32 1, d6			;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  0932 a90100              lda #(.v) & $ffff
+    79  0935 8518                sta .r
+    80  0937 a90000              lda #((.v) >> 16) & $ffff
+    81  093a 851a                sta .r+2
+
+; ******** Source: b816core.a
+   816                           elements
    817                          @d:
    818  093c a708               	lda [d2]
    819  093e 8504               	sta d1
    820  0940 a00200             	ldy #2
    821  0943 b708               	lda [d2],y
    822  0945 8506               	sta d1+2
-   823  0947 18a5086904008508...	+ADDI32 4, d2
-   824  0956 d406d404           	+PUSH32 d1
-   825  095a a504d002c606c604   	+DEC32 d1			; the largest index
-   826  0962 64006402           	+CLR32 d0
+   823                          	+ADDI32 4, d2
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  0947 18                  clc
+   115  0948 a508                lda .r
+   116  094a 690400              adc #(.v) & $ffff
+   117  094d 8508                sta .r
+   118  094f a50a                lda .r+2
+   119  0951 690000              adc #((.v) >> 16) & $ffff
+   120  0954 850a                sta .r+2
+
+; ******** Source: b816core.a
+   824                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0956 d406                pei (.r+2)
+   196  0958 d404                pei (.r)
+
+; ******** Source: b816core.a
+   825                          	+DEC32 d1			;
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  095a a504                lda .r
+   139  095c d002                bne +
+   140  095e c606                dec .r+2
+   141  0960 c604               + dec .r
+
+; ******** Source: b816core.a
+   825                           the largest index
+   826                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0962 6400                stz .r
+    75  0964 6402                stz .r+2
+
+; ******** Source: b816core.a
    827  0966 20f20e             	jsr pint
-   828  0969 688504688506       	+POP32 d1
-   829  096f a5188500a51a8502   	+MOV32 d6, d0
+   828                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0969 68                  pla
+   200  096a 8504                sta .r
+   201  096c 68                  pla
+   202  096d 8506                sta .r+2
+
+; ******** Source: b816core.a
+   829                          	+MOV32 d6, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  096f a518                lda .s
+    91  0971 8500                sta .r
+    92  0973 a51a                lda .s+2
+    93  0975 8502                sta .r+2
+
+; ******** Source: b816core.a
    830  0977 201a76             	jsr mul32lo
-   831  097a a5008518a502851a   	+MOV32 d0, d6
+   831                          	+MOV32 d0, d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  097a a500                lda .s
+    91  097c 8518                sta .r
+    92  097e a502                lda .s+2
+    93  0980 851a                sta .r+2
+
+; ******** Source: b816core.a
    832  0982 a50c               	lda d3
    833  0984 f006               	beq +
    834  0986 a92c00             	lda #','
@@ -1891,8 +2853,24 @@
    842  099d 29ff00             	and #$ff
    843  09a0 c91800             	cmp #24
    844  09a3 90f1               	bcc -
-   845  09a5 64006402           	+CLR32 d0
-   846  09a9 a5188504a51a8506   	+MOV32 d6, d1
+   845                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  09a5 6400                stz .r
+    75  09a7 6402                stz .r+2
+
+; ******** Source: b816core.a
+   846                          	+MOV32 d6, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  09a9 a518                lda .s
+    91  09ab 8504                sta .r
+    92  09ad a51a                lda .s+2
+    93  09af 8506                sta .r+2
+
+; ******** Source: b816core.a
    847  09b1 20f20e             	jsr pint
    848  09b4 20190e             	jsr pstr
    849  09b7 20656c656d656e74...	!tx " elements, ",0
@@ -1901,12 +2879,47 @@
    852  09c9 29ff00             	and #$ff
    853  09cc 8504               	sta d1
    854  09ce 6406               	stz d1+2
-   855  09d0 a5188500a51a8502   	+MOV32 d6, d0
+   855                          	+MOV32 d6, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  09d0 a518                lda .s
+    91  09d2 8500                sta .r
+    92  09d4 a51a                lda .s+2
+    93  09d6 8502                sta .r+2
+
+; ******** Source: b816core.a
    856  09d8 201a76             	jsr mul32lo
-   857  09db d402d400           	+PUSH32 d0			; (vardata changes D0)
-   858  09df a51c8520a51e8522   	+MOV32 d7, a0
+   857                          	+PUSH32 d0			;
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  09db d402                pei (.r+2)
+   196  09dd d400                pei (.r)
+
+; ******** Source: b816core.a
+   857                           (vardata changes D0)
+   858                          	+MOV32 d7, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  09df a51c                lda .s
+    91  09e1 8520                sta .r
+    92  09e3 a51e                lda .s+2
+    93  09e5 8522                sta .r+2
+
+; ******** Source: b816core.a
    859  09e7 20e336             	jsr vardata
-   860  09ea 688500688502       	+POP32 d0
+   860                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  09ea 68                  pla
+   200  09eb 8500                sta .r
+   201  09ed 68                  pla
+   202  09ee 8502                sta .r+2
+
+; ******** Source: b816core.a
    861  09f0 a724               	lda [a1]
    862  09f2 0a                 	asl
    863  09f3 0a                 	asl
@@ -1925,8 +2938,27 @@
    876  0a0b a526               	lda a1+2
    877  0a0d e51e               	sbc d7+2
    878  0a0f 8506               	sta d1+2
-   879  0a11 18a50465008504a5...	+ADD32 d0, d1
-   880  0a1e 64006402           	+CLR32 d0
+   879                          	+ADD32 d0, d1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  0a11 18                  clc
+    97  0a12 a504                lda .r
+    98  0a14 6500                adc .s
+    99  0a16 8504                sta .r
+   100  0a18 a506                lda .r+2
+   101  0a1a 6502                adc .s+2
+   102  0a1c 8506                sta .r+2
+
+; ******** Source: b816core.a
+   880                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0a1e 6400                stz .r
+    75  0a20 6402                stz .r+2
+
+; ******** Source: b816core.a
    881  0a22 20f20e             	jsr pint
    882  0a25 20190e             	jsr pstr
    883  0a28 2062797465730d00   	!tx " bytes",13,0
@@ -1937,7 +2969,16 @@
    888                          
    889                          ; X = the kind of the variable entry at D7 (without the array bit)
    890                          cr_kind:
-   891  0a39 a51c8520a51e8522   	+MOV32 d7, a0
+   891                          	+MOV32 d7, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0a39 a51c                lda .s
+    91  0a3b 8520                sta .r
+    92  0a3d a51e                lda .s+2
+    93  0a3f 8522                sta .r+2
+
+; ******** Source: b816core.a
    892  0a41 a00400             	ldy #4
    893  0a44 b720               	lda [a0],y
    894  0a46 297f00             	and #$7f
@@ -1949,7 +2990,19 @@
    900                          
    901                          ; LABELS: list the labels and their lines
    902                          st_labels:
-   903  0a50 18a5386900408520...	+LEAD D_SIZE, a0
+   903                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0a50 18                  clc
+   268  0a51 a538                lda a6
+   269  0a53 690040              adc #.o
+   270  0a56 8520                sta .r
+   271  0a58 a53a                lda a6+2
+   272  0a5a 690000              adc #0
+   273  0a5d 8522                sta .r+2
+
+; ******** Source: b816core.a
    904                          @l:
    905  0a5f a720               	lda [a0]
    906  0a61 d001               	bne +
@@ -1960,20 +3013,72 @@
    911                          +
    912  0a6c 8508               	sta d2				; D2 = the length, D6 = the name, D7 = the line
    913  0a6e 640a               	stz d2+2
-   914  0a70 a520851ca522851e   	+MOV32 a0, d7
-   915  0a78 a5848518a586851a   	+MOV32 cr_q, d6
+   914                          	+MOV32 a0, d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0a70 a520                lda .s
+    91  0a72 851c                sta .r
+    92  0a74 a522                lda .s+2
+    93  0a76 851e                sta .r+2
+
+; ******** Source: b816core.a
+   915                          	+MOV32 cr_q, d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0a78 a584                lda .s
+    91  0a7a 8518                sta .r
+    92  0a7c a586                lda .s+2
+    93  0a7e 851a                sta .r+2
+
+; ******** Source: b816core.a
    916  0a80 a92a00             	lda #'*'
    917  0a83 20040e             	jsr cr_putca
-   918  0a86 a5188520a51a8522   	+MOV32 d6, a0
-   919  0a8e a5088504a50a8506   	+MOV32 d2, d1
+   918                          	+MOV32 d6, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0a86 a518                lda .s
+    91  0a88 8520                sta .r
+    92  0a8a a51a                lda .s+2
+    93  0a8c 8522                sta .r+2
+
+; ******** Source: b816core.a
+   919                          	+MOV32 d2, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0a8e a508                lda .s
+    91  0a90 8504                sta .r
+    92  0a92 a50a                lda .s+2
+    93  0a94 8506                sta .r+2
+
+; ******** Source: b816core.a
    920  0a96 20930e             	jsr putn
    921  0a99 20010e             -	jsr space			; the line number in column 20 (or after a space)
    922  0a9c af14fc1b           	lda IO_CON_CURSORH
    923  0aa0 29ff00             	and #$ff
    924  0aa3 c91400             	cmp #20
    925  0aa6 90f1               	bcc -
-   926  0aa8 a51c8520a51e8522   	+MOV32 d7, a0
-   927  0ab0 64006402           	+CLR32 d0
+   926                          	+MOV32 d7, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0aa8 a51c                lda .s
+    91  0aaa 8520                sta .r
+    92  0aac a51e                lda .s+2
+    93  0aae 8522                sta .r+2
+
+; ******** Source: b816core.a
+   927                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0ab0 6400                stz .r
+    75  0ab2 6402                stz .r+2
+
+; ******** Source: b816core.a
    928  0ab4 a00200             	ldy #LNUM
    929  0ab7 b720               	lda [a0],y
    930  0ab9 8504               	sta d1
@@ -1982,16 +3087,45 @@
    933  0abd b720               	lda [a0],y
    934  0abf 8506               	sta d1+2
    935  0ac1 20f20e             	jsr pint
-   936  0ac4 a5188528a51a852a   	+MOV32 d6, a2
+   936                          	+MOV32 d6, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0ac4 a518                lda .s
+    91  0ac6 8528                sta .r
+    92  0ac8 a51a                lda .s+2
+    93  0aca 852a                sta .r+2
+
+; ******** Source: b816core.a
    937  0acc 207606             	jsr lblfind			; the one a jump would go to
-   938  0acf a522c51ed004a520...	+CMP32 d7, a0
+   938                          	+CMP32 d7, a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  0acf a522                lda .r+2
+   166  0ad1 c51e                cmp .s+2
+   167  0ad3 d004                bne +
+   168  0ad5 a520                lda .r
+   169  0ad7 c51c                cmp .s
+   170                          +
+
+; ******** Source: b816core.a
    939  0ad9 f01b               	beq +
    940  0adb 20190e             	jsr pstr
    941  0ade 2020286475706c69...	!tx "  (duplicate: not used)",0
    942  0af6 20fc0d             +	jsr crlf
    943  0af9 208919             	jsr brkkey
    944  0afc d00e               	bne @r
-   945  0afe a51c8520a51e8522   	+MOV32 d7, a0
+   945                          	+MOV32 d7, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0afe a51c                lda .s
+    91  0b00 8520                sta .r
+    92  0b02 a51e                lda .s+2
+    93  0b04 8522                sta .r+2
+
+; ******** Source: b816core.a
    946                          @nx:
    947  0b06 20af07             	jsr cr_nextline
    948  0b09 8253ff             	brl @l
@@ -2003,9 +3137,28 @@
    954                          ; line D0 -> A0 = the first line with that number or above (or the end of the program).
    955                          ; D1 = 1 if it's that line exactly. keeps D0
    956                          findline:
-   957  0b0d 18a5386900408520...	+LEAD D_SIZE, a0
+   957                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0b0d 18                  clc
+   268  0b0e a538                lda a6
+   269  0b10 690040              adc #.o
+   270  0b13 8520                sta .r
+   271  0b15 a53a                lda a6+2
+   272  0b17 690000              adc #0
+   273  0b1a 8522                sta .r+2
+
+; ******** Source: b816core.a
    958                          findfrom:
-   959  0b1c 64046406           	+CLR32 d1
+   959                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0b1c 6404                stz .r
+    75  0b1e 6406                stz .r+2
+
+; ******** Source: b816core.a
    960                          @l:
    961  0b20 a720               	lda [a0]
    962  0b22 f01b               	beq @r
@@ -2027,7 +3180,16 @@
    978                          
    979                          ; replace, insert or delete line D7 with the D6 bytes at D_CRUNCH (D6 = 0: delete)
    980                          edit_line:
-   981  0b40 a51c8500a51e8502   	+MOV32 d7, d0
+   981                          	+MOV32 d7, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0b40 a51c                lda .s
+    91  0b42 8500                sta .r
+    92  0b44 a51e                lda .s+2
+    93  0b46 8502                sta .r+2
+
+; ******** Source: b816core.a
    982  0b48 200d0b             	jsr findline
    983  0b4b a504               	lda d1
    984  0b4d f049               	beq @ins
@@ -2050,8 +3212,27 @@
   1001  0b6d a526               	lda a1+2
   1002  0b6f e592               	sbc cr_u+2
   1003  0b71 8506               	sta d1+2
-  1004  0b73 a5908524a5928526   	+MOV32 cr_u, a1			; from
-  1005  0b7b a5208528a522852a   	+MOV32 a0, a2
+  1004                          	+MOV32 cr_u, a1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0b73 a590                lda .s
+    91  0b75 8524                sta .r
+    92  0b77 a592                lda .s+2
+    93  0b79 8526                sta .r+2
+
+; ******** Source: b816core.a
+  1004                           from
+  1005                          	+MOV32 a0, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0b7b a520                lda .s
+    91  0b7d 8528                sta .r
+    92  0b7f a522                lda .s+2
+    93  0b81 852a                sta .r+2
+
+; ******** Source: b816core.a
   1006  0b83 205b0c             	jsr movedown
   1007  0b86 a01000             	ldy #D_PRGEND
   1008  0b89 38                 	sec
@@ -2064,7 +3245,14 @@
   1015  0b94 e502               	sbc d0+2
   1016  0b96 9738               	sta [a6],y
   1017                          @ins:
-  1018  0b98 a518051a           	+TST32 d6
+  1018                          	+TST32 d6
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0b98 a518                lda .r
+   162  0b9a 051a                ora .r+2
+
+; ******** Source: b816core.a
   1019  0b9c d001               	bne +
   1020  0b9e 60                 	rts
   1021                          +
@@ -2082,7 +3270,19 @@
   1033  0bb6 a526               	lda a1+2
   1034  0bb8 690000             	adc #0
   1035  0bbb 8592               	sta cr_u+2
-  1036  0bbd 18a5906900048590...	+ADDI32 1024, cr_u
+  1036                          	+ADDI32 1024, cr_u
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  0bbd 18                  clc
+   115  0bbe a590                lda .r
+   116  0bc0 690004              adc #(.v) & $ffff
+   117  0bc3 8590                sta .r
+   118  0bc5 a592                lda .r+2
+   119  0bc7 690000              adc #((.v) >> 16) & $ffff
+   120  0bca 8592                sta .r+2
+
+; ******** Source: b816core.a
   1037  0bcc a29000             	ldx #cr_u
   1038  0bcf 206d02             	jsr cr_cmpmt
   1039  0bd2 b06c               	bcs @om
@@ -2114,10 +3314,40 @@
   1065  0c03 c8                 	iny
   1066  0c04 a51e               	lda d7+2
   1067  0c06 9720               	sta [a0],y
-  1068  0c08 18a5206906008520...	+ADDI32 LH, a0
-  1069  0c17 18a5386900038524...	+LEAD D_CRUNCH, a1
+  1068                          	+ADDI32 LH, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  0c08 18                  clc
+   115  0c09 a520                lda .r
+   116  0c0b 690600              adc #(.v) & $ffff
+   117  0c0e 8520                sta .r
+   118  0c10 a522                lda .r+2
+   119  0c12 690000              adc #((.v) >> 16) & $ffff
+   120  0c15 8522                sta .r+2
+
+; ******** Source: b816core.a
+  1069                          	+LEAD D_CRUNCH, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0c17 18                  clc
+   268  0c18 a538                lda a6
+   269  0c1a 690003              adc #.o
+   270  0c1d 8524                sta .r
+   271  0c1f a53a                lda a6+2
+   272  0c21 690000              adc #0
+   273  0c24 8526                sta .r+2
+
+; ******** Source: b816core.a
   1070  0c26 a00000             	ldy #0
-  1071  0c29 e220               	+A8
+  1071                          	+A8
+
+; ******** macro from b816mac.a
+    54  0c29 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1072  0c2b b724               -	lda [a1],y
   1073  0c2d 9720               	sta [a0],y
   1074  0c2f c8                 	iny
@@ -2128,12 +3358,24 @@
   1079  0c37 9004               	bcc +
   1080  0c39 a900               	lda #0
   1081  0c3b 9720               	sta [a0],y
-  1082  0c3d c220               +	+A16
+  1082                          +	+A16
+
+; ******** macro from b816mac.a
+    58  0c3d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
   1083                          @r:
   1084  0c3f 60                 	rts
   1085                          @om:
-  1086  0c40 a901004cc91c       	+ERROR E_OM
-  1087                          
+  1086                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  0c40 a90100              lda #.e
+   284  0c43 4cc91c              jmp error
+
+; ******** Source: b816core.a
   1088                          ; A1 = D_PRGEND + 2
   1089                          cr_pe2:
   1090  0c46 a01000             	ldy #D_PRGEND
@@ -2150,8 +3392,22 @@
   1101                          
   1102                          ; copy D1 bytes from A1 down to A2 (A2 < A1), word aligned. keeps D0/D5
   1103                          movedown:
-  1104  0c5b 46066604           	+LSR32 d1
-  1105  0c5f a5040506           	+TST32 d1
+  1104                          	+LSR32 d1
+
+; ******** macro from b816mac.a
+   184                          .r
+   185  0c5b 4606                lsr .r+2
+   186  0c5d 6604                ror .r
+
+; ******** Source: b816core.a
+  1105                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0c5f a504                lda .r
+   162  0c61 0506                ora .r+2
+
+; ******** Source: b816core.a
   1106  0c63 f01d               	beq @r
   1107  0c65 a00000             	ldy #0
   1108  0c68 b724               -	lda [a1],y
@@ -2161,8 +3417,24 @@
   1112  0c6e d004               	bne +
   1113  0c70 e626               	inc a1+2			; on to the next 64K
   1114  0c72 e62a               	inc a2+2
-  1115  0c74 a504d002c606c604   +	+DEC32 d1
-  1116  0c7c a5040506           	+TST32 d1
+  1115                          +	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  0c74 a504                lda .r
+   139  0c76 d002                bne +
+   140  0c78 c606                dec .r+2
+   141  0c7a c604               + dec .r
+
+; ******** Source: b816core.a
+  1116                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0c7c a504                lda .r
+   162  0c7e 0506                ora .r+2
+
+; ******** Source: b816core.a
   1117  0c80 d0e6               	bne -
   1118                          @r:
   1119  0c82 60                 	rts
@@ -2176,8 +3448,22 @@
   1127  0c8a a526               	lda a1+2
   1128  0c8c 6516               	adc d5+2
   1129  0c8e 852a               	sta a2+2
-  1130  0c90 46066604           	+LSR32 d1
-  1131  0c94 a5040506           	+TST32 d1
+  1130                          	+LSR32 d1
+
+; ******** macro from b816mac.a
+   184                          .r
+   185  0c90 4606                lsr .r+2
+   186  0c92 6604                ror .r
+
+; ******** Source: b816core.a
+  1131                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0c94 a504                lda .r
+   162  0c96 0506                ora .r+2
+
+; ******** Source: b816core.a
   1132  0c98 f020               	beq @r
   1133  0c9a a00000             	ldy #0
   1134  0c9d c00000             -	cpy #0
@@ -2188,15 +3474,43 @@
   1139  0ca7 88                 	dey
   1140  0ca8 b724               	lda [a1],y
   1141  0caa 9728               	sta [a2],y
-  1142  0cac a504d002c606c604   	+DEC32 d1
-  1143  0cb4 a5040506           	+TST32 d1
+  1142                          	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  0cac a504                lda .r
+   139  0cae d002                bne +
+   140  0cb0 c606                dec .r+2
+   141  0cb2 c604               + dec .r
+
+; ******** Source: b816core.a
+  1143                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0cb4 a504                lda .r
+   162  0cb6 0506                ora .r+2
+
+; ******** Source: b816core.a
   1144  0cb8 d0e3               	bne -
   1145                          @r:
   1146  0cba 60                 	rts
   1147                          
   1148                          ; NEW: no program, nothing else either
   1149                          do_new:
-  1150  0cbb 18a5386900408520...	+LEAD D_SIZE, a0
+  1150                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0cbb 18                  clc
+   268  0cbc a538                lda a6
+   269  0cbe 690040              adc #.o
+   270  0cc1 8520                sta .r
+   271  0cc3 a53a                lda a6+2
+   272  0cc5 690000              adc #0
+   273  0cc8 8522                sta .r+2
+
+; ******** Source: b816core.a
   1151  0cca a90000             	lda #0
   1152  0ccd 8720               	sta [a0]
   1153  0ccf a01000             	ldy #D_PRGEND
@@ -2216,7 +3530,16 @@
   1167  0cea a02000             	ldy #D_TMPPTR
   1168  0ced 204d02             	jsr cr_puta0
   1169  0cf0 20460c             	jsr cr_pe2
-  1170  0cf3 a5248520a5268522   	+MOV32 a1, a0
+  1170                          	+MOV32 a1, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0cf3 a524                lda .s
+    91  0cf5 8520                sta .r
+    92  0cf7 a526                lda .s+2
+    93  0cf9 8522                sta .r+2
+
+; ******** Source: b816core.a
   1171  0cfb a01800             	ldy #D_STRBOT
   1172  0cfe 204d02             	jsr cr_puta0
   1173  0d01 a01c00             	ldy #D_STRTOP
@@ -2228,19 +3551,87 @@
   1179  0d13 a02e07             	ldy #D_ONERRF			; and D_INERR
   1180  0d16 a90000             	lda #0
   1181  0d19 9738               	sta [a6],y
-  1182  0d1b a05207e220a90097...	+CLRDB D_LBLOK
+  1182                          	+CLRDB D_LBLOK
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  0d1b a05207              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  0d1e e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  0d20 a900                lda #0
+   263  0d22 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  0d24 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
   1183  0d26 203b02             	jsr cr_cspinit
-  1184  0d29 18a5386900408520...	+LEAD D_SIZE, a0
+  1184                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0d29 18                  clc
+   268  0d2a a538                lda a6
+   269  0d2c 690040              adc #.o
+   270  0d2f 8520                sta .r
+   271  0d31 a53a                lda a6+2
+   272  0d33 690000              adc #0
+   273  0d36 8522                sta .r+2
+
+; ******** Source: b816core.a
   1185                          	; fall into restore_at
   1186                          
   1187                          ; RESTORE to the line at A0
   1188                          restore_at:
   1189  0d38 a03400             	ldy #D_DATLIN
   1190  0d3b 204d02             	jsr cr_puta0
-  1191  0d3e 18a5206906008520...	+ADDI32 LH, a0
+  1191                          	+ADDI32 LH, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  0d3e 18                  clc
+   115  0d3f a520                lda .r
+   116  0d41 690600              adc #(.v) & $ffff
+   117  0d44 8520                sta .r
+   118  0d46 a522                lda .r+2
+   119  0d48 690000              adc #((.v) >> 16) & $ffff
+   120  0d4b 8522                sta .r+2
+
+; ******** Source: b816core.a
   1192  0d4d a03800             	ldy #D_DATPTR
   1193  0d50 204d02             	jsr cr_puta0
-  1194  0d53 a05a00e220a90097...	+CLRDB D_DATIN
+  1194                          	+CLRDB D_DATIN
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  0d53 a05a00              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  0d56 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  0d58 a900                lda #0
+   263  0d5a 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  0d5c c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816core.a
   1195  0d5e 60                 	rts
   1196                          
   1197                          ; ---------------------------------------------------------------- console
@@ -2253,53 +3644,195 @@
   1204  0d65 c8                 	iny
   1205  0d66 1738               	ora [a6],y
   1206  0d68 d067               	bne @mem
-  1207  0d6a a0f807b73829ff00   	+LDDB D_FOUT
+  1207                          	+LDDB D_FOUT
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  0d6a a0f807              ldy #.o
+   250  0d6d b738                lda [a6],y
+   251  0d6f 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1208  0d72 d00f               	bne @file
-  1209  0d74 e220               	+A8
+  1209                          	+A8
+
+; ******** macro from b816mac.a
+    54  0d74 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1210  0d76 a500               	lda d0
   1211  0d78 8f12fc1b           	sta IO_CON_CHAROUT
   1212  0d7c 8f13fc1b           	sta IO_CON_REGISTER
-  1213  0d80 c220               	+A16
+  1213                          	+A16
+
+; ******** macro from b816mac.a
+    58  0d80 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
   1214  0d82 60                 	rts
   1215                          @file:
   1216  0d83 da                 	phx
-  1217  0d84 d402d400           	+PUSH32 d0
-  1218  0d88 d40ad408           	+PUSH32 d2
-  1219  0d8c d40ed40c           	+PUSH32 d3
-  1220  0d90 d422d420           	+PUSH32 a0
+  1217                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0d84 d402                pei (.r+2)
+   196  0d86 d400                pei (.r)
+
+; ******** Source: b816core.a
+  1218                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0d88 d40a                pei (.r+2)
+   196  0d8a d408                pei (.r)
+
+; ******** Source: b816core.a
+  1219                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0d8c d40e                pei (.r+2)
+   196  0d8e d40c                pei (.r)
+
+; ******** Source: b816core.a
+  1220                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0d90 d422                pei (.r+2)
+   196  0d92 d420                pei (.r)
+
+; ******** Source: b816core.a
   1221  0d94 3a                 	dec
   1222  0d95 850c               	sta d3
   1223  0d97 640e               	stz d3+2
   1224  0d99 a500               	lda d0
-  1225  0d9b e220               	+A8
+  1225                          	+A8
+
+; ******** macro from b816mac.a
+    54  0d9b e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1226  0d9d 8fe00f00           	sta+3 FBYTE
-  1227  0da1 c220               	+A16
-  1228  0da3 a9e00f8520a90000...	+LDI32 FBYTE, a0
+  1227                          	+A16
+
+; ******** macro from b816mac.a
+    58  0da1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
+  1228                          	+LDI32 FBYTE, a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  0da3 a9e00f              lda #(.v) & $ffff
+    79  0da6 8520                sta .r
+    80  0da8 a90000              lda #((.v) >> 16) & $ffff
+    81  0dab 8522                sta .r+2
+
+; ******** Source: b816core.a
   1229  0dad a90100             	lda #1
   1230  0db0 8508               	sta d2
   1231  0db2 640a               	stz d2+2
   1232  0db4 20b18e             	jsr fwrite
-  1233  0db7 688520688522       	+POP32 a0
-  1234  0dbd 68850c68850e       	+POP32 d3
-  1235  0dc3 68850868850a       	+POP32 d2
-  1236  0dc9 688500688502       	+POP32 d0
+  1233                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0db7 68                  pla
+   200  0db8 8520                sta .r
+   201  0dba 68                  pla
+   202  0dbb 8522                sta .r+2
+
+; ******** Source: b816core.a
+  1234                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0dbd 68                  pla
+   200  0dbe 850c                sta .r
+   201  0dc0 68                  pla
+   202  0dc1 850e                sta .r+2
+
+; ******** Source: b816core.a
+  1235                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0dc3 68                  pla
+   200  0dc4 8508                sta .r
+   201  0dc6 68                  pla
+   202  0dc7 850a                sta .r+2
+
+; ******** Source: b816core.a
+  1236                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0dc9 68                  pla
+   200  0dca 8500                sta .r
+   201  0dcc 68                  pla
+   202  0dcd 8502                sta .r+2
+
+; ******** Source: b816core.a
   1237  0dcf fa                 	plx
   1238  0dd0 60                 	rts
   1239                          @mem:
-  1240  0dd1 d422d420           	+PUSH32 a0
+  1240                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0dd1 d422                pei (.r+2)
+   196  0dd3 d420                pei (.r)
+
+; ******** Source: b816core.a
   1241  0dd5 a0d007             	ldy #D_OUTPTR
   1242  0dd8 205802             	jsr cr_geta0
-  1243  0ddb e220               	+A8
+  1243                          	+A8
+
+; ******** macro from b816mac.a
+    54  0ddb e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1244  0ddd a500               	lda d0
   1245  0ddf c90d               	cmp #13
   1246  0de1 d002               	bne +
   1247  0de3 a90a               	lda #10				; lines end with a line feed in memory
   1248  0de5 8720               +	sta [a0]
-  1249  0de7 c220               	+A16
-  1250  0de9 e620d002e622       	+INC32 a0
+  1249                          	+A16
+
+; ******** macro from b816mac.a
+    58  0de7 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
+  1250                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0de9 e620                inc .r
+   133  0deb d002                bne +
+   134  0ded e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1251  0def a0d007             	ldy #D_OUTPTR
   1252  0df2 204d02             	jsr cr_puta0
-  1253  0df5 688520688522       	+POP32 a0
+  1253                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0df5 68                  pla
+   200  0df6 8520                sta .r
+   201  0df8 68                  pla
+   202  0df9 8522                sta .r+2
+
+; ******** Source: b816core.a
   1254  0dfb 60                 	rts
   1255                          
   1256                          crlf:
@@ -2343,9 +3876,27 @@
   1294                          ; is putc writing to a file (D_FOUT, and D_OUTPTR is 0)? carry set if so, A = the file
   1295                          ; index
   1296                          cr_tofile:
-  1297  0e2e a0d007b738c8c817...	+TSTD32 D_OUTPTR
+  1297                          	+TSTD32 D_OUTPTR
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  0e2e a0d007              ldy #.o
+   243  0e31 b738                lda [a6],y
+   244  0e33 c8                  iny
+   245  0e34 c8                  iny
+   246  0e35 1738                ora [a6],y
+
+; ******** Source: b816core.a
   1298  0e37 d00d               	bne @no
-  1299  0e39 a0f807b73829ff00   	+LDDB D_FOUT
+  1299                          	+LDDB D_FOUT
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  0e39 a0f807              ldy #.o
+   250  0e3c b738                lda [a6],y
+   251  0e3e 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1300  0e41 f003               	beq @no
   1301  0e43 3a                 	dec
   1302  0e44 38                 	sec
@@ -2358,9 +3909,30 @@
   1309                          puts:
   1310  0e48 202e0e             	jsr cr_tofile			; to a file: in one WRITE
   1311  0e4b 9033               	bcc @c
-  1312  0e4d d402d400           	+PUSH32 d0
-  1313  0e51 d406d404           	+PUSH32 d1
-  1314  0e55 d422d420           	+PUSH32 a0
+  1312                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0e4d d402                pei (.r+2)
+   196  0e4f d400                pei (.r)
+
+; ******** Source: b816core.a
+  1313                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0e51 d406                pei (.r+2)
+   196  0e53 d404                pei (.r)
+
+; ******** Source: b816core.a
+  1314                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0e55 d422                pei (.r+2)
+   196  0e57 d420                pei (.r)
+
+; ******** Source: b816core.a
   1315  0e59 a00000             	ldy #0
   1316  0e5c b720               -	lda [a0],y
   1317  0e5e 29ff00             	and #$ff
@@ -2370,9 +3942,36 @@
   1321  0e66 8404               +	sty d1
   1322  0e68 6406               	stz d1+2
   1323  0e6a 20930e             	jsr putn
-  1324  0e6d 688520688522       	+POP32 a0
-  1325  0e73 688504688506       	+POP32 d1
-  1326  0e79 688500688502       	+POP32 d0
+  1324                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0e6d 68                  pla
+   200  0e6e 8520                sta .r
+   201  0e70 68                  pla
+   202  0e71 8522                sta .r+2
+
+; ******** Source: b816core.a
+  1325                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0e73 68                  pla
+   200  0e74 8504                sta .r
+   201  0e76 68                  pla
+   202  0e77 8506                sta .r+2
+
+; ******** Source: b816core.a
+  1326                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0e79 68                  pla
+   200  0e7a 8500                sta .r
+   201  0e7c 68                  pla
+   202  0e7d 8502                sta .r+2
+
+; ******** Source: b816core.a
   1327  0e7f 60                 	rts
   1328                          @c:
   1329  0e80 a00000             	ldy #0
@@ -2388,29 +3987,121 @@
   1339                          
   1340                          ; print D1 bytes at A0 (-> A0 after them, D1 = 0)
   1341                          putn:
-  1342  0e93 a5040506           	+TST32 d1
+  1342                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0e93 a504                lda .r
+   162  0e95 0506                ora .r+2
+
+; ******** Source: b816core.a
   1343  0e97 f058               	beq @r
   1344  0e99 202e0e             	jsr cr_tofile			; to a file: in one WRITE
   1345  0e9c 9035               	bcc @l
-  1346  0e9e d40ad408           	+PUSH32 d2
-  1347  0ea2 d40ed40c           	+PUSH32 d3
+  1346                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0e9e d40a                pei (.r+2)
+   196  0ea0 d408                pei (.r)
+
+; ******** Source: b816core.a
+  1347                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  0ea2 d40e                pei (.r+2)
+   196  0ea4 d40c                pei (.r)
+
+; ******** Source: b816core.a
   1348  0ea6 850c               	sta d3
   1349  0ea8 640e               	stz d3+2
-  1350  0eaa a5048508a506850a   	+MOV32 d1, d2
+  1350                          	+MOV32 d1, d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  0eaa a504                lda .s
+    91  0eac 8508                sta .r
+    92  0eae a506                lda .s+2
+    93  0eb0 850a                sta .r+2
+
+; ******** Source: b816core.a
   1351  0eb2 20b18e             	jsr fwrite
-  1352  0eb5 18a52065048520a5...	+ADD32 d1, a0
+  1352                          	+ADD32 d1, a0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  0eb5 18                  clc
+    97  0eb6 a520                lda .r
+    98  0eb8 6504                adc .s
+    99  0eba 8520                sta .r
+   100  0ebc a522                lda .r+2
+   101  0ebe 6506                adc .s+2
+   102  0ec0 8522                sta .r+2
+
+; ******** Source: b816core.a
   1353  0ec2 6404               	stz d1
   1354  0ec4 6406               	stz d1+2
-  1355  0ec6 68850c68850e       	+POP32 d3
-  1356  0ecc 68850868850a       	+POP32 d2
+  1355                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0ec6 68                  pla
+   200  0ec7 850c                sta .r
+   201  0ec9 68                  pla
+   202  0eca 850e                sta .r+2
+
+; ******** Source: b816core.a
+  1356                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  0ecc 68                  pla
+   200  0ecd 8508                sta .r
+   201  0ecf 68                  pla
+   202  0ed0 850a                sta .r+2
+
+; ******** Source: b816core.a
   1357  0ed2 60                 	rts
   1358                          @l:
-  1359  0ed3 a72029ff00         -	+GETC a0
+  1359                          -	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  0ed3 a720                lda [.r]
+   280  0ed5 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1360  0ed8 8500               	sta d0
   1361  0eda 205f0d             	jsr putc
-  1362  0edd e620d002e622       	+INC32 a0
-  1363  0ee3 a504d002c606c604   	+DEC32 d1
-  1364  0eeb a5040506           	+TST32 d1
+  1362                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0edd e620                inc .r
+   133  0edf d002                bne +
+   134  0ee1 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
+  1363                          	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  0ee3 a504                lda .r
+   139  0ee5 d002                bne +
+   140  0ee7 c606                dec .r+2
+   141  0ee9 c604               + dec .r
+
+; ******** Source: b816core.a
+  1364                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  0eeb a504                lda .r
+   162  0eed 0506                ora .r+2
+
+; ******** Source: b816core.a
   1365  0eef d0e2               	bne -
   1366                          @r:
   1367  0ef1 60                 	rts
@@ -2425,10 +4116,22 @@
   1376  0ef8 af00fc1b           	lda IO_KEYQ_SIZE
   1377  0efc 29ff00             	and #$ff
   1378  0eff f0f7               	beq getkey
-  1379  0f01 e220               	+A8
+  1379                          	+A8
+
+; ******** macro from b816mac.a
+    54  0f01 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1380  0f03 af01fc1b           	lda IO_KEYQ_WAITING
   1381  0f07 8f02fc1b           	sta IO_KEYQ_DEQUEUE
-  1382  0f0b c220               	+A16
+  1382                          	+A16
+
+; ******** macro from b816mac.a
+    58  0f0b c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
   1383  0f0d 29ff00             	and #$ff
   1384  0f10 8500               	sta d0
   1385  0f12 6402               	stz d0+2
@@ -2436,8 +4139,27 @@
   1387                          
   1388                          ; read a line into D_INBUF -> A0. N set (D0 = -1) if Ctrl-Z was pressed
   1389                          inputline:
-  1390  0f15 18a5386900028520...	+LEAD D_INBUF, a0
-  1391  0f24 64046406           	+CLR32 d1
+  1390                          	+LEAD D_INBUF, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0f15 18                  clc
+   268  0f16 a538                lda a6
+   269  0f18 690002              adc #.o
+   270  0f1b 8520                sta .r
+   271  0f1d a53a                lda a6+2
+   272  0f1f 690000              adc #0
+   273  0f22 8522                sta .r+2
+
+; ******** Source: b816core.a
+  1391                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0f24 6404                stz .r
+    75  0f26 6406                stz .r+2
+
+; ******** Source: b816core.a
   1392                          @l:
   1393  0f28 20f80e             	jsr getkey
   1394  0f2b c90d00             	cmp #13
@@ -2451,11 +4173,32 @@
   1402  0f3f a504               	lda d1
   1403  0f41 c9fa00             	cmp #250
   1404  0f44 b0e2               	bcs @l
-  1405  0f46 e220               	+A8
+  1405                          	+A8
+
+; ******** macro from b816mac.a
+    54  0f46 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1406  0f48 a500               	lda d0
   1407  0f4a 8720               	sta [a0]
-  1408  0f4c c220               	+A16
-  1409  0f4e e620d002e622       	+INC32 a0
+  1408                          	+A16
+
+; ******** macro from b816mac.a
+    58  0f4c c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
+  1409                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0f4e e620                inc .r
+   133  0f50 d002                bne +
+   134  0f52 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1410  0f54 e604               	inc d1
   1411  0f56 205f0d             	jsr putc
   1412  0f59 80cd               	bra @l
@@ -2463,18 +4206,58 @@
   1414  0f5b a504               	lda d1
   1415  0f5d f0c9               	beq @l
   1416  0f5f c604               	dec d1
-  1417  0f61 a520d002c622c620   	+DEC32 a0
+  1417                          	+DEC32 a0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  0f61 a520                lda .r
+   139  0f63 d002                bne +
+   140  0f65 c622                dec .r+2
+   141  0f67 c620               + dec .r
+
+; ******** Source: b816core.a
   1418  0f69 20190e             	jsr pstr
   1419  0f6c 08200800           	!by 8,' ',8,0
   1420  0f70 80b6               	bra @l
   1421                          @cr:
-  1422  0f72 e220               	+A8
+  1422                          	+A8
+
+; ******** macro from b816mac.a
+    54  0f72 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816core.a
   1423  0f74 a900               	lda #0
   1424  0f76 8720               	sta [a0]
-  1425  0f78 c220               	+A16
+  1425                          	+A16
+
+; ******** macro from b816mac.a
+    58  0f78 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816core.a
   1426  0f7a 20fc0d             	jsr crlf
-  1427  0f7d 18a5386900028520...	+LEAD D_INBUF, a0
-  1428  0f8c 64006402           	+CLR32 d0
+  1427                          	+LEAD D_INBUF, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  0f7d 18                  clc
+   268  0f7e a538                lda a6
+   269  0f80 690002              adc #.o
+   270  0f83 8520                sta .r
+   271  0f85 a53a                lda a6+2
+   272  0f87 690000              adc #0
+   273  0f8a 8522                sta .r+2
+
+; ******** Source: b816core.a
+  1428                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  0f8c 6400                stz .r
+    75  0f8e 6402                stz .r+2
+
+; ******** Source: b816core.a
   1429  0f90 a90000             	lda #0				; Z set, N clear
   1430  0f93 60                 	rts
   1431                          @brk:
@@ -2489,10 +4272,26 @@
   1440                          
   1441                          ; skip spaces at A5 (A = the next character)
   1442                          skipsp:
-  1443  0fa3 a73429ff00         	+GETC a5
+  1443                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  0fa3 a734                lda [.r]
+   280  0fa5 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1444  0fa8 c92000             	cmp #' '
   1445  0fab d008               	bne +
-  1446  0fad e634d002e636       	+INC32 a5
+  1446                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0fad e634                inc .r
+   133  0faf d002                bne +
+   134  0fb1 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1447  0fb3 80ee               	bra skipsp
   1448  0fb5 60                 +	rts
   1449                          
@@ -2517,10 +4316,25 @@
   1468  0fce 4500               	eor d0
   1469  0fd0 29ff00             	and #$ff
   1470  0fd3 d007               	bne +
-  1471  0fd5 e634d002e636       	+INC32 a5
+  1471                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  0fd5 e634                inc .r
+   133  0fd7 d002                bne +
+   134  0fd9 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1472  0fdb 60                 	rts
-  1473  0fdc a900004cc91c       +	+ERROR E_SN
-  1474                          
+  1473                          +	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  0fdc a90000              lda #.e
+   284  0fdf 4cc91c              jmp error
+
+; ******** Source: b816core.a
   1475                          ; is D0.B a letter? carry clear if so
   1476                          isalpha:
   1477  0fe2 a500               	lda d0
@@ -2575,17 +4389,49 @@
   1526                          ; A0 at a statement: move it to the ':' or the zero that ends it (keeps D1-D7/A1-A4)
   1527                          skipstmt:
   1528                          @l:
-  1529  1027 a72029ff00         	+GETC a0
+  1529                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  1027 a720                lda [.r]
+   280  1029 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1530  102c f036               	beq @e
   1531  102e c93a00             	cmp #':'
   1532  1031 f031               	beq @e
   1533  1033 c92200             	cmp #34
   1534  1036 d01a               	bne @t
-  1535  1038 e620d002e622       	+INC32 a0
+  1535                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1038 e620                inc .r
+   133  103a d002                bne +
+   134  103c e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1536                          @q:
-  1537  103e a72029ff00         	+GETC a0
+  1537                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  103e a720                lda [.r]
+   280  1040 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1538  1043 f01f               	beq @e
-  1539  1045 e620d002e622       	+INC32 a0
+  1539                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1045 e620                inc .r
+   133  1047 d002                bne +
+   134  1049 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1540  104b c92200             	cmp #34
   1541  104e d0ee               	bne @q
   1542  1050 80d5               	bra @l
@@ -2594,7 +4440,16 @@
   1545  1055 f012               	beq skipeol
   1546  1057 c9ac00             	cmp #TK_APOS
   1547  105a f00d               	beq skipeol
-  1548  105c e620d002e622       	+INC32 a0
+  1548                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  105c e620                inc .r
+   133  105e d002                bne +
+   134  1060 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1549  1062 80c3               	bra @l
   1550                          @e:
   1551  1064 8500               	sta d0
@@ -2603,18 +4458,50 @@
   1554                          
   1555                          ; A0 to the zero at the end of the line
   1556                          skipeol:
-  1557  1069 a72029ff00         	+GETC a0
+  1557                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  1069 a720                lda [.r]
+   280  106b 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1558  106e f008               	beq +
-  1559  1070 e620d002e622       	+INC32 a0
+  1559                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1070 e620                inc .r
+   133  1072 d002                bne +
+   134  1074 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1560  1076 80f1               	bra skipeol
   1561  1078 60                 +	rts
   1562                          
   1563                          ; A0 at the ':' or zero after a statement in line A1: go to the start of the next statement
   1564                          ; (into the next line if need be). N set (D0 = -1) at the end of the program
   1565                          nextstmt:
-  1566  1079 a72029ff00         	+GETC a0
+  1566                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  1079 a720                lda [.r]
+   280  107b 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1567  107e f008               	beq @nl
-  1568  1080 e620d002e622       	+INC32 a0
+  1568                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1080 e620                inc .r
+   133  1082 d002                bne +
+   134  1084 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1569  1086 801e               	bra @ok
   1570                          @nl:
   1571  1088 a724               	lda [a1]
@@ -2633,7 +4520,14 @@
   1584  10a1 690000             	adc #0
   1585  10a4 8522               	sta a0+2
   1586                          @ok:
-  1587  10a6 64006402           	+CLR32 d0
+  1587                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  10a6 6400                stz .r
+    75  10a8 6402                stz .r+2
+
+; ******** Source: b816core.a
   1588  10aa a90000             	lda #0
   1589  10ad 60                 	rts
   1590                          @end:
@@ -2644,15 +4538,33 @@
   1595                          
   1596                          ; skip spaces at A0, D0 = the next byte (Z set if it's 0)
   1597                          peeka0:
-  1598  10b6 a72029ff00         	+GETC a0
+  1598                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  10b6 a720                lda [.r]
+   280  10b8 29ff00              and #$00ff
+
+; ******** Source: b816core.a
   1599  10bb c92000             	cmp #' '
   1600  10be d008               	bne +
-  1601  10c0 e620d002e622       	+INC32 a0
+  1601                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  10c0 e620                inc .r
+   133  10c2 d002                bne +
+   134  10c4 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816core.a
   1602  10c6 80ee               	bra peeka0
   1603  10c8 4cc10f             +	jmp cr_setd0
+  1604                          
 
 ; ******** Source: b816.a
-    23                          	; entry, command loop, program lines, console, text scanning
+    23                           entry, command loop, program lines, console, text scanning
+    24                          	!source "b816tok.a"		;
 
 ; ******** Source: b816tok.a
      1                          ; IML BASIC 65816: module tok (see docs/basic816.md)
@@ -2664,7 +4576,16 @@
      7                          ; crunch helpers (A, X, Y scratch; they keep the pseudo registers but d0)
      8                          tk_get5:				; A = d0 = the byte at A5 (taken), Z set if 0
      9  10cb a734               	lda [a5]
-    10  10cd e634d002e636       	+INC32 a5
+    10                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  10cd e634                inc .r
+   133  10cf d002                bne +
+   134  10d1 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
     11  10d3 29ff00             	and #$00ff
     12  10d6 8500               	sta d0
     13  10d8 60                 	rts
@@ -2674,14 +4595,44 @@
     17  10de 8500               	sta d0
     18  10e0 60                 	rts
     19                          tk_put:					; the byte at A1 = A, A1 + 1. keeps A
-    20  10e1 e220               	+A8
+    20                          	+A8
+
+; ******** macro from b816mac.a
+    54  10e1 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816tok.a
     21  10e3 8724               	sta [a1]
-    22  10e5 c220               	+A16
-    23  10e7 e624d002e626       	+INC32 a1
+    22                          	+A16
+
+; ******** macro from b816mac.a
+    58  10e5 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816tok.a
+    23                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  10e7 e624                inc .r
+   133  10e9 d002                bne +
+   134  10eb e626                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
     24  10ed 60                 	rts
     25                          tk_g1:					; A = the byte at A1 (taken), Z set if 0
     26  10ee a724               	lda [a1]
-    27  10f0 e624d002e626       	+INC32 a1
+    27                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  10f0 e624                inc .r
+   133  10f2 d002                bne +
+   134  10f4 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
     28  10f6 29ff00             	and #$00ff
     29  10f9 60                 	rts
     30                          tk_chk:					; Line too long unless A1 - A3 < MAXLINE
@@ -2691,7 +4642,14 @@
     34  10ff c9f401             	cmp #MAXLINE
     35  1102 b001               	bcs +
     36  1104 60                 	rts
-    37  1105 a914004cc91c       +	+ERROR E_LL
+    37                          +	+ERROR E_LL
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  1105 a91400              lda #.e
+   284  1108 4cc91c              jmp error
+
+; ******** Source: b816tok.a
     38                          tk_wput:				; D_WORD(A6) + D2 = A (a byte), D2 + 1
     39  110b 48                 	pha
     40  110c a508               	lda d2
@@ -2699,9 +4657,21 @@
     42  110f 698001             	adc #D_WORD
     43  1112 a8                 	tay
     44  1113 68                 	pla
-    45  1114 e220               	+A8
+    45                          	+A8
+
+; ******** macro from b816mac.a
+    54  1114 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816tok.a
     46  1116 9738               	sta [a6],y
-    47  1118 c220               	+A16
+    47                          	+A16
+
+; ******** macro from b816mac.a
+    58  1118 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816tok.a
     48  111a e608               	inc d2
     49  111c 60                 	rts
     50                          
@@ -2709,7 +4679,17 @@
     52                          ; separated from names (FOR I=1 TO 10, not FORI=1TO10). Letters outside strings, REM and
     53                          ; DATA are made upper case. Returns A1 after the final zero
     54                          crunch:
-    55  111d a524852ca526852e   	+MOV32 a1,a3			; start, for the length check
+    55                          	+MOV32 a1,a3			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  111d a524                lda .s
+    91  111f 852c                sta .r
+    92  1121 a526                lda .s+2
+    93  1123 852e                sta .r+2
+
+; ******** Source: b816tok.a
+    55                           start, for the length check
     56                          @l:
     57  1125 20fa10             	jsr tk_chk
     58  1128 20cb10             	jsr tk_get5
@@ -2780,7 +4760,16 @@
    123  11b2 201610             	jsr islabel
    124  11b5 9003               	bcc +
    125  11b7 826bff             	brl @l
-   126  11ba e634d002e636       +	+INC32 a5
+   126                          +	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  11ba e634                inc .r
+   133  11bc d002                bne +
+   134  11be e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    127  11c0 a500               	lda d0
    128  11c2 c96100             	cmp #'a'
    129  11c5 9008               	bcc @lu
@@ -2796,7 +4785,16 @@
    139                          @word:
    140                          	; a name or a keyword: letters and digits, then maybe $ % &
    141  11dd 6408               	stz d2				; length
-   142  11df a534d002c636c634   	+DEC32 a5
+   142                          	+DEC32 a5
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  11df a534                lda .r
+   139  11e1 d002                bne +
+   140  11e3 c636                dec .r+2
+   141  11e5 c634               + dec .r
+
+; ******** Source: b816tok.a
    143                          @wl:
    144  11e7 20d910             	jsr tk_peek5
    145  11ea 20e20f             	jsr isalpha
@@ -2809,7 +4807,16 @@
    152  11f9 9003               	bcc @wu
    153  11fb e92000             	sbc #$20
    154                          @wu:
-   155  11fe e634d002e636       	+INC32 a5
+   155                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  11fe e634                inc .r
+   133  1200 d002                bne +
+   134  1202 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    156  1204 a608               	ldx d2
    157  1206 e02800             	cpx #40
    158  1209 b0dc               	bcs @wl				; much too long to be anything; the name check catches it
@@ -2831,7 +4838,16 @@
    174  122e c96800             	cmp #'h'
    175  1231 f00b               	beq @we
    176                          @ws:
-   177  1233 e634d002e636       	+INC32 a5
+   177                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1233 e634                inc .r
+   133  1235 d002                bne +
+   134  1237 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    178  1239 a500               	lda d0
    179  123b 200b11             	jsr tk_wput
    180                          @we:
@@ -2922,12 +4938,30 @@
    265  12f1 d003               	bne @dc
    266  12f3 822ffe             	brl @l
    267                          @dc:
-   268  12f6 e634d002e636       	+INC32 a5
+   268                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  12f6 e634                inc .r
+   133  12f8 d002                bne +
+   134  12fa e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    269  12fc a500               	lda d0
    270  12fe 20e110             	jsr tk_put
    271  1301 80d1               	bra @dl
    272                          @end0:
-   273  1303 e634d002e636       	+INC32 a5
+   273                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1303 e634                inc .r
+   133  1305 d002                bne +
+   134  1307 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    274                          @end:
    275  1309 a90000             	lda #0
    276  130c 4ce110             	jmp tk_put
@@ -2959,7 +4993,13 @@
    302  1333 29ff00             	and #$00ff
    303  1336 f02a               	beq @no				; end of the table
    304  1338 a08001             	ldy #D_WORD
-   305  133b e220               	+A8
+   305                          	+A8
+
+; ******** macro from b816mac.a
+    54  133b e220                sep #$20
+    55                           !as
+
+; ******** Source: b816tok.a
    306                          @c:
    307  133d bd0000             	lda+2 0,x
    308  1340 d738               	cmp [a6],y
@@ -2968,13 +5008,25 @@
    311  1345 c8                 	iny
    312  1346 c900               	cmp #0
    313  1348 d0f3               	bne @c
-   314  134a c220               	+A16
+   314                          	+A16
+
+; ******** macro from b816mac.a
+    58  134a c220                rep #$20
+    59                           !al
+
+; ******** Source: b816tok.a
    315  134c a540               	lda t0
    316  134e 8500               	sta d0
    317  1350 6402               	stz d0+2
    318  1352 60                 	rts
    319                          @skip:
-   320  1353 c220               	+A16
+   320                          	+A16
+
+; ******** macro from b816mac.a
+    58  1353 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816tok.a
    321                          @s:
    322  1355 bd0000             	lda+2 0,x
    323  1358 e8                 	inx
@@ -3018,12 +5070,28 @@
    361                          ; print string A of table X (code bank). keeps the pseudo registers
    362                          tk_putn:
    363  138d 206a13             	jsr tk_nth
-   364  1390 d422d420           	+PUSH32 a0
+   364                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1390 d422                pei (.r+2)
+   196  1392 d420                pei (.r)
+
+; ******** Source: b816tok.a
    365  1394 8620               	stx a0
    366  1396 a91d00             	lda #CB>>16
    367  1399 8522               	sta a0+2
    368  139b 20480e             	jsr puts
-   369  139e 688520688522       	+POP32 a0
+   369                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  139e 68                  pla
+   200  139f 8520                sta .r
+   201  13a1 68                  pla
+   202  13a2 8522                sta .r+2
+
+; ******** Source: b816tok.a
    370  13a4 60                 	rts
    371                          
    372                          ; the keywords with two byte tokens ($ff, then 1, 2, ...)
@@ -3062,15 +5130,56 @@
    405                          
    406                          ; parse a line range at A5: [n][-[m]] -> D6 = from, D7 = to. D5 = 1 if anything was given
    407                          range:
-   408  1738 6418641a           	+CLR32 d6
-   409  173c a9feff851ca9ffff...	+LDI32 DIRECT-1,d7
-   410  1746 64146416           	+CLR32 d5
+   408                          	+CLR32 d6
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  1738 6418                stz .r
+    75  173a 641a                stz .r+2
+
+; ******** Source: b816tok.a
+   409                          	+LDI32 DIRECT-1,d7
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  173c a9feff              lda #(.v) & $ffff
+    79  173f 851c                sta .r
+    80  1741 a9ffff              lda #((.v) >> 16) & $ffff
+    81  1744 851e                sta .r+2
+
+; ******** Source: b816tok.a
+   410                          	+CLR32 d5
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  1746 6414                stz .r
+    75  1748 6416                stz .r+2
+
+; ******** Source: b816tok.a
    411  174a 20b60f             	jsr peek
    412  174d 20fc0f             	jsr isdigit
    413  1750 b01b               	bcs @dash
    414  1752 208405             	jsr linenum
-   415  1755 a5008518a502851a   	+MOV32 d0,d6
-   416  175d a500851ca502851e   	+MOV32 d0,d7
+   415                          	+MOV32 d0,d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  1755 a500                lda .s
+    91  1757 8518                sta .r
+    92  1759 a502                lda .s+2
+    93  175b 851a                sta .r+2
+
+; ******** Source: b816tok.a
+   416                          	+MOV32 d0,d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  175d a500                lda .s
+    91  175f 851c                sta .r
+    92  1761 a502                lda .s+2
+    93  1763 851e                sta .r+2
+
+; ******** Source: b816tok.a
    417  1765 a90100             	lda #1
    418  1768 8514               	sta d5
    419  176a 20b60f             	jsr peek
@@ -3079,15 +5188,42 @@
    422  176f 29ff00             	and #$00ff
    423  1772 c92d00             	cmp #'-'
    424  1775 d028               	bne @r
-   425  1777 e634d002e636       	+INC32 a5
+   425                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1777 e634                inc .r
+   133  1779 d002                bne +
+   134  177b e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    426  177d a90100             	lda #1
    427  1780 8514               	sta d5
-   428  1782 a9feff851ca9ffff...	+LDI32 DIRECT-1,d7
+   428                          	+LDI32 DIRECT-1,d7
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  1782 a9feff              lda #(.v) & $ffff
+    79  1785 851c                sta .r
+    80  1787 a9ffff              lda #((.v) >> 16) & $ffff
+    81  178a 851e                sta .r+2
+
+; ******** Source: b816tok.a
    429  178c 20b60f             	jsr peek
    430  178f 20fc0f             	jsr isdigit
    431  1792 b00b               	bcs @r
    432  1794 208405             	jsr linenum
-   433  1797 a500851ca502851e   	+MOV32 d0,d7
+   433                          	+MOV32 d0,d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  1797 a500                lda .s
+    91  1799 851c                sta .r
+    92  179b a502                lda .s+2
+    93  179d 851e                sta .r+2
+
+; ******** Source: b816tok.a
    434                          @r:
    435  179f 60                 	rts
    436                          
@@ -3120,14 +5256,35 @@
    463                          
    464                          st_list:
    465  17c8 203817             	jsr range
-   466  17cb a5188500a51a8502   	+MOV32 d6,d0
+   466                          	+MOV32 d6,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  17cb a518                lda .s
+    91  17cd 8500                sta .r
+    92  17cf a51a                lda .s+2
+    93  17d1 8502                sta .r+2
+
+; ******** Source: b816tok.a
    467  17d3 200d0b             	jsr findline
    468  17d6 2092a2             	jsr pgstart
    469                          @l:
    470  17d9 a720               	lda [a0]
    471  17db f054               	beq @done
    472  17dd 20a017             	jsr tk_lnum
-   473  17e0 a51ec506d004a51c...	+CMP32 d1,d7			; past the end of the range?
+   473                          	+CMP32 d1,d7			;
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  17e0 a51e                lda .r+2
+   166  17e2 c506                cmp .s+2
+   167  17e4 d004                bne +
+   168  17e6 a51c                lda .r
+   169  17e8 c504                cmp .s
+   170                          +
+
+; ******** Source: b816tok.a
+   473                           past the end of the range?
    474  17ea 9045               	bcc @done
    475  17ec 200519             	jsr listline
    476  17ef 203418             	jsr linelen			; the rows it took (a long line wraps)
@@ -3147,9 +5304,25 @@
    490  1812 80f7               	bra -
    491  1814 8600               +	stx d0
    492  1816 6402               	stz d0+2
-   493  1818 d422d420           	+PUSH32 a0
+   493                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1818 d422                pei (.r+2)
+   196  181a d420                pei (.r)
+
+; ******** Source: b816tok.a
    494  181c 2087a3             	jsr pgrows			; a full screen: wait for space
-   495  181f 688520688522       	+POP32 a0
+   495                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  181f 68                  pla
+   200  1820 8520                sta .r
+   201  1822 68                  pla
+   202  1823 8522                sta .r+2
+
+; ******** Source: b816tok.a
    496  1825 a500               	lda d0				; (-1: stop)
    497  1827 3008               	bmi @done
    498  1829 20b717             	jsr tk_nxl
@@ -3160,12 +5333,56 @@
    503                          
    504                          ; how many characters LIST prints for line A0 -> D0. keeps everything else
    505                          linelen:
-   506  1834 d406d404           	+PUSH32 d1
-   507  1838 d40ad408           	+PUSH32 d2
-   508  183c d40ed40c           	+PUSH32 d3
-   509  1840 d422d420           	+PUSH32 a0
-   510  1844 d42ad428           	+PUSH32 a2
-   511  1848 a5208528a522852a   	+MOV32 a0,a2
+   506                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1834 d406                pei (.r+2)
+   196  1836 d404                pei (.r)
+
+; ******** Source: b816tok.a
+   507                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1838 d40a                pei (.r+2)
+   196  183a d408                pei (.r)
+
+; ******** Source: b816tok.a
+   508                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  183c d40e                pei (.r+2)
+   196  183e d40c                pei (.r)
+
+; ******** Source: b816tok.a
+   509                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1840 d422                pei (.r+2)
+   196  1842 d420                pei (.r)
+
+; ******** Source: b816tok.a
+   510                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1844 d42a                pei (.r+2)
+   196  1846 d428                pei (.r)
+
+; ******** Source: b816tok.a
+   511                          	+MOV32 a0,a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  1848 a520                lda .s
+    91  184a 8528                sta .r
+    92  184c a522                lda .s+2
+    93  184e 852a                sta .r+2
+
+; ******** Source: b816tok.a
    512  1850 20a017             	jsr tk_lnum
    513  1853 207977             	jsr itoa			; the number
    514  1856 a90100             	lda #1				; and the space after it
@@ -3244,17 +5461,76 @@
    587  18e0 a50c               	lda d3
    588  18e2 8500               	sta d0
    589  18e4 6402               	stz d0+2
-   590  18e6 68852868852a       	+POP32 a2
-   591  18ec 688520688522       	+POP32 a0
-   592  18f2 68850c68850e       	+POP32 d3
-   593  18f8 68850868850a       	+POP32 d2
-   594  18fe 688504688506       	+POP32 d1
+   590                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  18e6 68                  pla
+   200  18e7 8528                sta .r
+   201  18e9 68                  pla
+   202  18ea 852a                sta .r+2
+
+; ******** Source: b816tok.a
+   591                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  18ec 68                  pla
+   200  18ed 8520                sta .r
+   201  18ef 68                  pla
+   202  18f0 8522                sta .r+2
+
+; ******** Source: b816tok.a
+   592                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  18f2 68                  pla
+   200  18f3 850c                sta .r
+   201  18f5 68                  pla
+   202  18f6 850e                sta .r+2
+
+; ******** Source: b816tok.a
+   593                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  18f8 68                  pla
+   200  18f9 8508                sta .r
+   201  18fb 68                  pla
+   202  18fc 850a                sta .r+2
+
+; ******** Source: b816tok.a
+   594                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  18fe 68                  pla
+   200  18ff 8504                sta .r
+   201  1901 68                  pla
+   202  1902 8506                sta .r+2
+
+; ******** Source: b816tok.a
    595  1904 60                 	rts
    596                          
    597                          ; print line A0 (number, a space, the text). keeps A0
    598                          listline:
-   599  1905 d422d420           	+PUSH32 a0
-   600  1909 d426d424           	+PUSH32 a1
+   599                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1905 d422                pei (.r+2)
+   196  1907 d420                pei (.r)
+
+; ******** Source: b816tok.a
+   600                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  1909 d426                pei (.r+2)
+   196  190b d424                pei (.r)
+
+; ******** Source: b816tok.a
    601  190d 18                 	clc
    602  190e a520               	lda a0
    603  1910 690600             	adc #LH
@@ -3306,8 +5582,26 @@
    649  1972 80f6               	bra @raw
    650                          @e:
    651  1974 20fc0d             	jsr crlf
-   652  1977 688524688526       	+POP32 a1
-   653  197d 688520688522       	+POP32 a0
+   652                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  1977 68                  pla
+   200  1978 8524                sta .r
+   201  197a 68                  pla
+   202  197b 8526                sta .r+2
+
+; ******** Source: b816tok.a
+   653                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  197d 68                  pla
+   200  197e 8520                sta .r
+   201  1980 68                  pla
+   202  1981 8522                sta .r+2
+
+; ******** Source: b816tok.a
    654  1983 60                 	rts
    655                          
    656                          ; print the byte in A (d0 = it)
@@ -3320,10 +5614,22 @@
    663  1989 af00fc1b           	lda IO_KEYQ_SIZE
    664  198d 29ff00             	and #$00ff
    665  1990 f015               	beq @r
-   666  1992 e220               	+A8
+   666                          	+A8
+
+; ******** macro from b816mac.a
+    54  1992 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816tok.a
    667  1994 a91a               	lda #BRKKEY
    668  1996 8f04fc1b           	sta IO_KEYQ_FIND		; anywhere in the queue
-   669  199a c220               	+A16
+   669                          	+A16
+
+; ******** macro from b816mac.a
+    58  199a c220                rep #$20
+    59                           !al
+
+; ******** Source: b816tok.a
    670  199c 6402               	stz d0+2
    671  199e af05fc1b           	lda IO_KEYQ_FOUND
    672  19a2 29ff00             	and #$00ff
@@ -3333,32 +5639,134 @@
    676                          
    677                          st_delete:
    678  19a8 203817             	jsr range
-   679  19ab a5140516           	+TST32 d5
+   679                          	+TST32 d5
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  19ab a514                lda .r
+   162  19ad 0516                ora .r+2
+
+; ******** Source: b816tok.a
    680  19af f05d               	beq @sn
    681                          @l:
-   682  19b1 a5188500a51a8502   	+MOV32 d6,d0
+   682                          	+MOV32 d6,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  19b1 a518                lda .s
+    91  19b3 8500                sta .r
+    92  19b5 a51a                lda .s+2
+    93  19b7 8502                sta .r+2
+
+; ******** Source: b816tok.a
    683  19b9 200d0b             	jsr findline
    684  19bc a720               	lda [a0]
    685  19be f03c               	beq @done
    686  19c0 20a017             	jsr tk_lnum
-   687  19c3 a51ec506d004a51c...	+CMP32 d1,d7
+   687                          	+CMP32 d1,d7
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  19c3 a51e                lda .r+2
+   166  19c5 c506                cmp .s+2
+   167  19c7 d004                bne +
+   168  19c9 a51c                lda .r
+   169  19cb c504                cmp .s
+   170                          +
+
+; ******** Source: b816tok.a
    688  19cd 902d               	bcc @done
-   689  19cf a5048518a506851a   	+MOV32 d1,d6			; delete this one
-   690  19d7 d41ad418           	+PUSH32 d6
-   691  19db d41ed41c           	+PUSH32 d7
-   692  19df a504851ca506851e   	+MOV32 d1,d7
-   693  19e7 6418641a           	+CLR32 d6
+   689                          	+MOV32 d1,d6			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  19cf a504                lda .s
+    91  19d1 8518                sta .r
+    92  19d3 a506                lda .s+2
+    93  19d5 851a                sta .r+2
+
+; ******** Source: b816tok.a
+   689                           delete this one
+   690                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  19d7 d41a                pei (.r+2)
+   196  19d9 d418                pei (.r)
+
+; ******** Source: b816tok.a
+   691                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  19db d41e                pei (.r+2)
+   196  19dd d41c                pei (.r)
+
+; ******** Source: b816tok.a
+   692                          	+MOV32 d1,d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  19df a504                lda .s
+    91  19e1 851c                sta .r
+    92  19e3 a506                lda .s+2
+    93  19e5 851e                sta .r+2
+
+; ******** Source: b816tok.a
+   693                          	+CLR32 d6
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  19e7 6418                stz .r
+    75  19e9 641a                stz .r+2
+
+; ******** Source: b816tok.a
    694  19eb 20400b             	jsr edit_line
-   695  19ee 68851c68851e       	+POP32 d7
-   696  19f4 68851868851a       	+POP32 d6
+   695                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  19ee 68                  pla
+   200  19ef 851c                sta .r
+   201  19f1 68                  pla
+   202  19f2 851e                sta .r+2
+
+; ******** Source: b816tok.a
+   696                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  19f4 68                  pla
+   200  19f5 8518                sta .r
+   201  19f7 68                  pla
+   202  19f8 851a                sta .r+2
+
+; ******** Source: b816tok.a
    697  19fa 80b5               	bra @l
    698                          @done:
    699  19fc 20db0c             	jsr clear_all
-   700  19ff a04000a900009738...	+CLRD32 D_CONTPTR
+   700                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  19ff a04000              ldy #.o
+   235  1a02 a90000              lda #0
+   236  1a05 9738                sta [a6],y
+   237  1a07 c8                  iny
+   238  1a08 c8                  iny
+   239  1a09 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    701  1a0b 4c6004             	jmp ready
    702                          @sn:
-   703  1a0e a900004cc91c       	+ERROR E_SN
-   704                          
+   703                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  1a0e a90000              lda #.e
+   284  1a11 4cc91c              jmp error
+
+; ******** Source: b816tok.a
    705                          ; ---------------------------------------------------------------- running
    706                          
    707                          ; start the statement at A5 (or the ':' or end of line before it)
@@ -3370,18 +5778,85 @@
    713  1a1d f003               	beq @nb
    714  1a1f 4c7d21             	jmp do_break
    715                          @nb:
-   716  1a22 a01400b7388500c8...	+LDD32 D_VARBOT,d0		; temporaries start again (below the caller's, in a call)
-   717  1a2f a05807b7388504c8...	+LDD32 D_TMPBASE,d1
+   716                          	+LDD32 D_VARBOT,d0		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1a22 a01400              ldy #.o
+   217  1a25 b738                lda [a6],y
+   218  1a27 8500                sta .r
+   219  1a29 c8                  iny
+   220  1a2a c8                  iny
+   221  1a2b b738                lda [a6],y
+   222  1a2d 8502                sta .r+2
+
+; ******** Source: b816tok.a
+   716                           temporaries start again (below the caller's, in a call)
+   717                          	+LDD32 D_TMPBASE,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1a2f a05807              ldy #.o
+   217  1a32 b738                lda [a6],y
+   218  1a34 8504                sta .r
+   219  1a36 c8                  iny
+   220  1a37 c8                  iny
+   221  1a38 b738                lda [a6],y
+   222  1a3a 8506                sta .r+2
+
+; ******** Source: b816tok.a
    718  1a3c 0504               	ora d1
    719  1a3e f014               	beq @tb
-   720  1a40 a506c502d004a504...	+CMP32 d0,d1
+   720                          	+CMP32 d0,d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  1a40 a506                lda .r+2
+   166  1a42 c502                cmp .s+2
+   167  1a44 d004                bne +
+   168  1a46 a504                lda .r
+   169  1a48 c500                cmp .s
+   170                          +
+
+; ******** Source: b816tok.a
    721  1a4a b008               	bcs @tb
-   722  1a4c a5048500a5068502   	+MOV32 d1,d0
+   722                          	+MOV32 d1,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  1a4c a504                lda .s
+    91  1a4e 8500                sta .r
+    92  1a50 a506                lda .s+2
+    93  1a52 8502                sta .r+2
+
+; ******** Source: b816tok.a
    723                          @tb:
-   724  1a54 a02000a5009738c8...	+STD32 d0,D_TMPPTR
+   724                          	+STD32 d0,D_TMPPTR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1a54 a02000              ldy #.o
+   226  1a57 a500                lda .r
+   227  1a59 9738                sta [a6],y
+   228  1a5b c8                  iny
+   229  1a5c c8                  iny
+   230  1a5d a502                lda .r+2
+   231  1a5f 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    725                          	; low on space and some of the heap is dead: compact it now, while no temporary
    726                          	; string can be pointing into it
-   727  1a61 a02400b738c8c817...	+TSTD32 D_GARBAGE
+   727                          	+TSTD32 D_GARBAGE
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  1a61 a02400              ldy #.o
+   243  1a64 b738                lda [a6],y
+   244  1a66 c8                  iny
+   245  1a67 c8                  iny
+   246  1a68 1738                ora [a6],y
+
+; ******** Source: b816tok.a
    728  1a6a f023               	beq @s
    729  1a6c a01c00             	ldy #D_STRTOP
    730  1a6f 38                 	sec
@@ -3393,7 +5868,18 @@
    736  1a78 a502               	lda d0+2
    737  1a7a f738               	sbc [a6],y
    738  1a7c 8502               	sta d0+2
-   739  1a7e a502c90200d005a5...	+CMPI32 $22000,d0
+   739                          	+CMPI32 $22000,d0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  1a7e a502                lda .r+2
+   174  1a80 c90200              cmp #((.v) >> 16) & $ffff
+   175  1a83 d005                bne +
+   176  1a85 a500                lda .r
+   177  1a87 c90020              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816tok.a
    740  1a8a b003               	bcs @s
    741  1a8c 207e7e             	jsr gc
    742                          @s:
@@ -3493,7 +5979,14 @@
    836                          @ns:
    837  1b51 4c141a             	jmp newstmt
    838                          ns_sn:
-   839  1b54 a900004cc91c       	+ERROR E_SN
+   839                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  1b54 a90000              lda #.e
+   284  1b57 4cc91c              jmp error
+
+; ******** Source: b816tok.a
    840                          ns_let:
    841  1b5a a500               	lda d0
    842  1b5c c92a00             	cmp #'*'			; *label: nothing to do
@@ -3502,10 +5995,28 @@
    845  1b61 20d910             	jsr tk_peek5
    846  1b64 201610             	jsr islabel
    847  1b67 b0d4               	bcs after_stmt
-   848  1b69 e634d002e636       	+INC32 a5
+   848                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  1b69 e634                inc .r
+   133  1b6b d002                bne +
+   134  1b6d e636                inc .r+2
+   135                          +
+
+; ******** Source: b816tok.a
    849  1b6f 80f0               	bra @lb
    850                          @nl:
-   851  1b71 a534d002c636c634   	+DEC32 a5
+   851                          	+DEC32 a5
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  1b71 a534                lda .r
+   139  1b73 d002                bne +
+   140  1b75 c636                dec .r+2
+   141  1b77 c634               + dec .r
+
+; ******** Source: b816tok.a
    852  1b79 20e20f             	jsr isalpha
    853  1b7c b0d6               	bcs ns_sn
    854  1b7e 204b2e             	jsr st_let
@@ -3530,7 +6041,19 @@
    873                          
    874                          ; the end of a line: go on to the next one
    875                          nextline:
-   876  1c2f a02800b7388520c8...	+LDD32 D_CURLIN,a0
+   876                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1c2f a02800              ldy #.o
+   217  1c32 b738                lda [a6],y
+   218  1c34 8520                sta .r
+   219  1c36 c8                  iny
+   220  1c37 c8                  iny
+   221  1c38 b738                lda [a6],y
+   222  1c3a 8522                sta .r+2
+
+; ******** Source: b816tok.a
    877  1c3c 20a017             	jsr tk_lnum
    878  1c3f f01f               	beq @direct
    879  1c41 20b717             	jsr tk_nxl
@@ -3538,9 +6061,27 @@
    881  1c46 20631c             	jsr enterline
    882  1c49 4c141a             	jmp newstmt
    883                          @end:
-   884  1c4c a06007b738c8c817...	+TSTD32 D_CALLFR		; the end of the program in an FN/PROC body
+   884                          	+TSTD32 D_CALLFR		;
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  1c4c a06007              ldy #.o
+   243  1c4f b738                lda [a6],y
+   244  1c51 c8                  iny
+   245  1c52 c8                  iny
+   246  1c53 1738                ora [a6],y
+
+; ******** Source: b816tok.a
+   884                           the end of the program in an FN/PROC body
    885  1c55 f006               	beq @pend
-   886  1c57 a91b004cc91c       	+ERROR E_DF
+   886                          	+ERROR E_DF
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  1c57 a91b00              lda #.e
+   284  1c5a 4cc91c              jmp error
+
+; ******** Source: b816tok.a
    887                          @pend:
    888  1c5d 20838e             	jsr closeall			; the program ended: as END
    889                          @direct:
@@ -3548,7 +6089,19 @@
    891                          
    892                          ; make A0 the current line, A5 its start
    893                          enterline:
-   894  1c63 a02800a5209738c8...	+STD32 a0,D_CURLIN
+   894                          	+STD32 a0,D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1c63 a02800              ldy #.o
+   226  1c66 a520                lda .r
+   227  1c68 9738                sta [a6],y
+   228  1c6a c8                  iny
+   229  1c6b c8                  iny
+   230  1c6c a522                lda .r+2
+   231  1c6e 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    895  1c70 18                 	clc
    896  1c71 a520               	lda a0
    897  1c73 690600             	adc #LH
@@ -3556,8 +6109,38 @@
    899  1c78 a522               	lda a0+2
    900  1c7a 690000             	adc #0
    901  1c7d 8536               	sta a5+2
-   902  1c7f a05800e220a90097...	+CLRDB D_SLIF
-   903  1c8a a05900b73829ff00   	+LDDB D_TRACE
+   902                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  1c7f a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  1c82 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  1c84 a900                lda #0
+   263  1c86 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  1c88 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816tok.a
+   903                          	+LDDB D_TRACE
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  1c8a a05900              ldy #.o
+   250  1c8d b738                lda [a6],y
+   251  1c8f 29ff00              and #$00ff
+
+; ******** Source: b816tok.a
    904  1c92 f01f               	beq @r
    905  1c94 a95b00             	lda #'['
    906  1c97 208419             	jsr tk_putc
@@ -3565,20 +6148,45 @@
    908  1c9d 20f20e             	jsr pint
    909  1ca0 a95d00             	lda #']'
    910  1ca3 208419             	jsr tk_putc
-   911  1ca6 a02800b7388520c8...	+LDD32 D_CURLIN,a0
+   911                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1ca6 a02800              ldy #.o
+   217  1ca9 b738                lda [a6],y
+   218  1cab 8520                sta .r
+   219  1cad c8                  iny
+   220  1cae c8                  iny
+   221  1caf b738                lda [a6],y
+   222  1cb1 8522                sta .r+2
+
+; ******** Source: b816tok.a
    912                          @r:
    913  1cb3 60                 	rts
    914                          
    915                          ; go to line D0
    916                          goline:
    917  1cb4 200d0b             	jsr findline
-   918  1cb7 a5040506           	+TST32 d1
+   918                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  1cb7 a504                lda .r
+   162  1cb9 0506                ora .r+2
+
+; ******** Source: b816tok.a
    919  1cbb f006               	beq @us
    920  1cbd 20631c             	jsr enterline
    921  1cc0 4c141a             	jmp newstmt
    922                          @us:
-   923  1cc3 a902004cc91c       	+ERROR E_US
-   924                          
+   923                          	+ERROR E_US
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  1cc3 a90200              lda #.e
+   284  1cc6 4cc91c              jmp error
+
+; ******** Source: b816tok.a
    925                          ; ---------------------------------------------------------------- errors and break
    926                          
    927                          ; error A (16 bits)
@@ -3587,13 +6195,34 @@
    930  1ccc 9a                 	txs
    931  1ccd 48                 	pha
    932  1cce 208e9d             	jsr lsabort			; (LOADTEXT's file, if it was reading one)
-   933  1cd1 a0fa07b738c8c817...	+TSTD32 D_EDP
+   933                          	+TSTD32 D_EDP
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  1cd1 a0fa07              ldy #.o
+   243  1cd4 b738                lda [a6],y
+   244  1cd6 c8                  iny
+   245  1cd7 c8                  iny
+   246  1cd8 1738                ora [a6],y
+
+; ******** Source: b816tok.a
    934  1cda f004               	beq +
    935  1cdc 68                 	pla
    936  1cdd 4c129d             	jmp ederr			; EDIT taking in its text: on to the next line
    937  1ce0 68                 +	pla
    938  1ce1 48                 	pha				; the error
-   939  1ce2 a06007b738c8c817...	+TSTD32 D_CALLFR		; inside an FN/PROC body: not trapped
+   939                          	+TSTD32 D_CALLFR		;
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  1ce2 a06007              ldy #.o
+   243  1ce5 b738                lda [a6],y
+   244  1ce7 c8                  iny
+   245  1ce8 c8                  iny
+   246  1ce9 1738                ora [a6],y
+
+; ******** Source: b816tok.a
+   939                           inside an FN/PROC body: not trapped
    940  1ceb 48                 	pha
    941  1cec 204c05             	jsr toplevel
    942  1cef 68                 	pla
@@ -3614,41 +6243,205 @@
    957  1d0d 9738               	sta [a6],y
    958                          @num:
    959  1d0f a500               	lda d0
-   960  1d11 a02c079738         	+STD D_ERRCODE
-   961  1d16 a02800b7388520c8...	+LDD32 D_CURLIN,a0
+   960                          	+STD D_ERRCODE
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  1d11 a02c07              ldy #.o
+   213  1d14 9738                sta [a6],y
+
+; ******** Source: b816tok.a
+   961                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1d16 a02800              ldy #.o
+   217  1d19 b738                lda [a6],y
+   218  1d1b 8520                sta .r
+   219  1d1d c8                  iny
+   220  1d1e c8                  iny
+   221  1d1f b738                lda [a6],y
+   222  1d21 8522                sta .r+2
+
+; ******** Source: b816tok.a
    962  1d23 20a017             	jsr tk_lnum
    963  1d26 08                 	php
-   964  1d27 a02807a5049738c8...	+STD32 d1,D_ERRLINE
+   964                          	+STD32 d1,D_ERRLINE
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1d27 a02807              ldy #.o
+   226  1d2a a504                lda .r
+   227  1d2c 9738                sta [a6],y
+   228  1d2e c8                  iny
+   229  1d2f c8                  iny
+   230  1d30 a506                lda .r+2
+   231  1d32 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    965  1d34 28                 	plp
    966  1d35 d00e               	bne @p
-   967  1d37 a02807a900009738...	+CLRD32 D_ERRLINE
+   967                          	+CLRD32 D_ERRLINE
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  1d37 a02807              ldy #.o
+   235  1d3a a90000              lda #0
+   236  1d3d 9738                sta [a6],y
+   237  1d3f c8                  iny
+   238  1d40 c8                  iny
+   239  1d41 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    968  1d43 806f               	bra @show			; direct commands aren't trapped
    969                          @p:
    970  1d45 a508               	lda d2
    971  1d47 d06b               	bne @show
-   972  1d49 a02e07b73829ff00   	+LDDB D_ONERRF
+   972                          	+LDDB D_ONERRF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  1d49 a02e07              ldy #.o
+   250  1d4c b738                lda [a6],y
+   251  1d4e 29ff00              and #$00ff
+
+; ******** Source: b816tok.a
    973  1d51 f061               	beq @show
-   974  1d53 a02f07b73829ff00   	+LDDB D_INERR
+   974                          	+LDDB D_INERR
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  1d53 a02f07              ldy #.o
+   250  1d56 b738                lda [a6],y
+   251  1d58 29ff00              and #$00ff
+
+; ******** Source: b816tok.a
    975  1d5b d057               	bne @show			; an error in the handler stops the program
-   976  1d5d a00c07a5209738c8...	+STD32 a0,D_ERRLIN
-   977  1d6a a02c00b7388540c8...	+LDD32 D_STMT,t0
-   978  1d77 a01007a5409738c8...	+STD32 t0,D_ERRSTMT
+   976                          	+STD32 a0,D_ERRLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1d5d a00c07              ldy #.o
+   226  1d60 a520                lda .r
+   227  1d62 9738                sta [a6],y
+   228  1d64 c8                  iny
+   229  1d65 c8                  iny
+   230  1d66 a522                lda .r+2
+   231  1d68 9738                sta [a6],y
+
+; ******** Source: b816tok.a
+   977                          	+LDD32 D_STMT,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1d6a a02c00              ldy #.o
+   217  1d6d b738                lda [a6],y
+   218  1d6f 8540                sta .r
+   219  1d71 c8                  iny
+   220  1d72 c8                  iny
+   221  1d73 b738                lda [a6],y
+   222  1d75 8542                sta .r+2
+
+; ******** Source: b816tok.a
+   978                          	+STD32 t0,D_ERRSTMT
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1d77 a01007              ldy #.o
+   226  1d7a a540                lda .r
+   227  1d7c 9738                sta [a6],y
+   228  1d7e c8                  iny
+   229  1d7f c8                  iny
+   230  1d80 a542                lda .r+2
+   231  1d82 9738                sta [a6],y
+
+; ******** Source: b816tok.a
    979  1d84 a500               	lda d0
    980  1d86 851c               	sta d7
-   981  1d88 a00807b7388500c8...	+LDD32 D_ONERR,d0
+   981                          	+LDD32 D_ONERR,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1d88 a00807              ldy #.o
+   217  1d8b b738                lda [a6],y
+   218  1d8d 8500                sta .r
+   219  1d8f c8                  iny
+   220  1d90 c8                  iny
+   221  1d91 b738                lda [a6],y
+   222  1d93 8502                sta .r+2
+
+; ******** Source: b816tok.a
    982  1d95 200d0b             	jsr findline
-   983  1d98 a5040506           	+TST32 d1
+   983                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  1d98 a504                lda .r
+   162  1d9a 0506                ora .r+2
+
+; ******** Source: b816tok.a
    984  1d9c f012               	beq @nh
    985  1d9e a9ff00             	lda #$ff
-   986  1da1 a02f07e2209738c2...	+STDB D_INERR
+   986                          	+STDB D_INERR
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  1da1 a02f07              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  1da4 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  1da6 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  1da8 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816tok.a
    987  1daa 20631c             	jsr enterline
    988  1dad 4c141a             	jmp newstmt
    989                          @nh:
    990  1db0 a51c               	lda d7
    991  1db2 8500               	sta d0
    992                          @show:
-   993  1db4 a02f07e220a90097...	+CLRDB D_INERR
-   994  1dbf a02c07b738         	+LDD D_ERRCODE			; (d0 was changed by tk_lnum)
+   993                          	+CLRDB D_INERR
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  1db4 a02f07              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  1db7 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  1db9 a900                lda #0
+   263  1dbb 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  1dbd c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816tok.a
+   994                          	+LDD D_ERRCODE			;
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  1dbf a02c07              ldy #.o
+   209  1dc2 b738                lda [a6],y
+
+; ******** Source: b816tok.a
+   994                           (d0 was changed by tk_lnum)
    995  1dc4 48                 	pha
    996  1dc5 209c42             	jsr textback
    997  1dc8 200f0e             	jsr col0
@@ -3657,11 +6450,37 @@
   1000  1dd1 68                 	pla
   1001  1dd2 a2521e             	ldx #errmsgs
   1002  1dd5 208d13             	jsr tk_putn
-  1003  1dd8 a02c07b738         	+LDD D_ERRCODE
+  1003                          	+LDD D_ERRCODE
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  1dd8 a02c07              ldy #.o
+   209  1ddb b738                lda [a6],y
+
+; ******** Source: b816tok.a
   1004  1ddd c91700             	cmp #E_UP
   1005  1de0 d017               	bne @e
-  1006  1de2 64006402           	+CLR32 d0
-  1007  1de6 a02407b7388504c8...	+LDD32 D_ERRNUM,d1
+  1006                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  1de2 6400                stz .r
+    75  1de4 6402                stz .r+2
+
+; ******** Source: b816tok.a
+  1007                          	+LDD32 D_ERRNUM,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1de6 a02407              ldy #.o
+   217  1de9 b738                lda [a6],y
+   218  1deb 8504                sta .r
+   219  1ded c8                  iny
+   220  1dee c8                  iny
+   221  1def b738                lda [a6],y
+   222  1df1 8506                sta .r+2
+
+; ******** Source: b816tok.a
   1008  1df3 20010e             	jsr space
   1009  1df6 20f20e             	jsr pint
   1010                          @e:
@@ -3671,14 +6490,61 @@
   1014                          tk_stop:
   1015  1e03 20341e             	jsr inline
   1016  1e06 20fc0d             	jsr crlf
-  1017  1e09 a04000a900009738...	+CLRD32 D_CONTPTR
-  1018  1e15 18a5386900288540...	+LEAD D_CSTTOP,t0
-  1019  1e24 a03000a5409738c8...	+STD32 t0,D_CSP
+  1017                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  1e09 a04000              ldy #.o
+   235  1e0c a90000              lda #0
+   236  1e0f 9738                sta [a6],y
+   237  1e11 c8                  iny
+   238  1e12 c8                  iny
+   239  1e13 9738                sta [a6],y
+
+; ******** Source: b816tok.a
+  1018                          	+LEAD D_CSTTOP,t0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  1e15 18                  clc
+   268  1e16 a538                lda a6
+   269  1e18 690028              adc #.o
+   270  1e1b 8540                sta .r
+   271  1e1d a53a                lda a6+2
+   272  1e1f 690000              adc #0
+   273  1e22 8542                sta .r+2
+
+; ******** Source: b816tok.a
+  1019                          	+STD32 t0,D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  1e24 a03000              ldy #.o
+   226  1e27 a540                lda .r
+   227  1e29 9738                sta [a6],y
+   228  1e2b c8                  iny
+   229  1e2c c8                  iny
+   230  1e2d a542                lda .r+2
+   231  1e2f 9738                sta [a6],y
+
+; ******** Source: b816tok.a
   1020  1e31 4c6004             	jmp ready
   1021                          
   1022                          ; print " in <line>" unless it was a direct command
   1023                          inline:
-  1024  1e34 a02800b7388520c8...	+LDD32 D_CURLIN,a0
+  1024                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  1e34 a02800              ldy #.o
+   217  1e37 b738                lda [a6],y
+   218  1e39 8520                sta .r
+   219  1e3b c8                  iny
+   220  1e3c c8                  iny
+   221  1e3d b738                lda [a6],y
+   222  1e3f 8522                sta .r+2
+
+; ******** Source: b816tok.a
   1025  1e41 20a017             	jsr tk_lnum
   1026  1e44 f00b               	beq @r
   1027  1e46 20190e             	jsr pstr
@@ -3713,18 +6579,76 @@
   1056                          do_break:
   1057  217d 209c42             	jsr textback
   1058  2180 200f0e             	jsr col0
-  1059  2183 a06007b738c8c817...	+TSTD32 D_CALLFR
+  1059                          	+TSTD32 D_CALLFR
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  2183 a06007              ldy #.o
+   243  2186 b738                lda [a6],y
+   244  2188 c8                  iny
+   245  2189 c8                  iny
+   246  218a 1738                ora [a6],y
+
+; ******** Source: b816tok.a
   1060  218c f009               	beq @top
   1061  218e 204c05             	jsr toplevel			; stopped inside an FN/PROC: no CONT
   1062  2191 20db21             	jsr tk_break
   1063  2194 4c031e             	jmp tk_stop
   1064                          @top:
-  1065  2197 a04000a5349738c8...	+STD32 a5,D_CONTPTR
-  1066  21a4 a02800b7388520c8...	+LDD32 D_CURLIN,a0
-  1067  21b1 a03c00a5209738c8...	+STD32 a0,D_CONTLIN
+  1065                          	+STD32 a5,D_CONTPTR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2197 a04000              ldy #.o
+   226  219a a534                lda .r
+   227  219c 9738                sta [a6],y
+   228  219e c8                  iny
+   229  219f c8                  iny
+   230  21a0 a536                lda .r+2
+   231  21a2 9738                sta [a6],y
+
+; ******** Source: b816tok.a
+  1066                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  21a4 a02800              ldy #.o
+   217  21a7 b738                lda [a6],y
+   218  21a9 8520                sta .r
+   219  21ab c8                  iny
+   220  21ac c8                  iny
+   221  21ad b738                lda [a6],y
+   222  21af 8522                sta .r+2
+
+; ******** Source: b816tok.a
+  1067                          	+STD32 a0,D_CONTLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  21b1 a03c00              ldy #.o
+   226  21b4 a520                lda .r
+   227  21b6 9738                sta [a6],y
+   228  21b8 c8                  iny
+   229  21b9 c8                  iny
+   230  21ba a522                lda .r+2
+   231  21bc 9738                sta [a6],y
+
+; ******** Source: b816tok.a
   1068  21be 20a017             	jsr tk_lnum
   1069  21c1 d00c               	bne @p
-  1070  21c3 a04000a900009738...	+CLRD32 D_CONTPTR		; can't continue a direct command
+  1070                          	+CLRD32 D_CONTPTR		;
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  21c3 a04000              ldy #.o
+   235  21c6 a90000              lda #0
+   236  21c9 9738                sta [a6],y
+   237  21cb c8                  iny
+   238  21cc c8                  iny
+   239  21cd 9738                sta [a6],y
+
+; ******** Source: b816tok.a
+  1070                           can't continue a direct command
   1071                          @p:
   1072  21cf 20db21             	jsr tk_break
   1073  21d2 20341e             	jsr inline
@@ -3735,9 +6659,11 @@
   1078  21db 20190e             	jsr pstr
   1079  21de 427265616b00       	!tx "Break",0
   1080  21e4 60                 	rts
+  1081                          
 
 ; ******** Source: b816.a
-    24                          	; tokenizer, LIST, DELETE, running, errors
+    24                           tokenizer, LIST, DELETE, running, errors
+    25                          	!source "b816flow.a"		;
 
 ; ******** Source: b816flow.a
      1                          ; IML BASIC 65816: module flow (see docs/basic816.md)
@@ -3759,7 +6685,16 @@
     17                          ; A = the byte at A0, A0 + 1, Z set if it's 0
     18                          fl_getb:
     19  21ee a720               	lda [a0]
-    20  21f0 e620d002e622       	+INC32 a0
+    20                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  21f0 e620                inc .r
+   133  21f2 d002                bne +
+   134  21f4 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
     21  21f6 29ff00             	and #$00ff
     22  21f9 60                 	rts
     23                          
@@ -3840,7 +6775,19 @@
     98                          
     99                          ; A = the type of the innermost multi-line FN/PROC call (FN_TYPE), 0 if none. -> A0 frame
    100                          fl_calltype:
-   101  2256 a06007b7388520c8...	+LDD32 D_CALLFR, a0
+   101                          	+LDD32 D_CALLFR, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2256 a06007              ldy #.o
+   217  2259 b738                lda [a6],y
+   218  225b 8520                sta .r
+   219  225d c8                  iny
+   220  225e c8                  iny
+   221  225f b738                lda [a6],y
+   222  2261 8522                sta .r+2
+
+; ******** Source: b816flow.a
    102  2263 0520               	ora a0
    103  2265 f005               	beq @r
    104  2267 a0d001             	ldy #FN_TYPE
@@ -3850,8 +6797,32 @@
    108                          
    109                          ; A0 = D_CSP, A1 = the top of the control stack
    110                          fl_csp:
-   111  226d a03000b7388520c8...	+LDD32 D_CSP, a0
-   112  227a 18a5386900288524...	+LEAD D_CSTTOP, a1
+   111                          	+LDD32 D_CSP, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  226d a03000              ldy #.o
+   217  2270 b738                lda [a6],y
+   218  2272 8520                sta .r
+   219  2274 c8                  iny
+   220  2275 c8                  iny
+   221  2276 b738                lda [a6],y
+   222  2278 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   112                          	+LEAD D_CSTTOP, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  227a 18                  clc
+   268  227b a538                lda a6
+   269  227d 690028              adc #.o
+   270  2280 8524                sta .r
+   271  2282 a53a                lda a6+2
+   272  2284 690000              adc #0
+   273  2287 8526                sta .r+2
+
+; ******** Source: b816flow.a
    113  2289 60                 	rts
    114                          
    115                          ; A = the type of the frame on top of the control stack (A0), 0 (Z set) if it's empty
@@ -3859,7 +6830,18 @@
    117  228a 206d22             	jsr fl_csp
    118                          ; A = the type of the frame at A0, 0 (Z set) if A0 is at the top (A1)
    119                          fl_type:
-   120  228d a522c526d004a520...	+CMP32 a1, a0
+   120                          	+CMP32 a1, a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  228d a522                lda .r+2
+   166  228f c526                cmp .s+2
+   167  2291 d004                bne +
+   168  2293 a520                lda .r
+   169  2295 c524                cmp .s
+   170                          +
+
+; ******** Source: b816flow.a
    121  2297 b003               	bcs @e
    122  2299 a720               	lda [a0]			; FR_TYPE
    123  229b 60                 	rts
@@ -3869,20 +6851,56 @@
    127                          
    128                          ; A0 to the next frame
    129                          fl_skip:
-   130  22a0 18a5206934008520...	+ADDI32 FRAME, a0
+   130                          	+ADDI32 FRAME, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  22a0 18                  clc
+   115  22a1 a520                lda .r
+   116  22a3 693400              adc #(.v) & $ffff
+   117  22a6 8520                sta .r
+   118  22a8 a522                lda .r+2
+   119  22aa 690000              adc #((.v) >> 16) & $ffff
+   120  22ad 8522                sta .r+2
+
+; ******** Source: b816flow.a
    131  22af 60                 	rts
    132                          
    133                          ; drop the frame at A0 and everything above it: D_CSP = A0 + FRAME
    134                          fl_pop:
    135  22b0 20a022             	jsr fl_skip
-   136  22b3 a03000a5209738c8...	+STD32 a0, D_CSP
+   136                          	+STD32 a0, D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  22b3 a03000              ldy #.o
+   226  22b6 a520                lda .r
+   227  22b8 9738                sta [a6],y
+   228  22ba c8                  iny
+   229  22bb c8                  iny
+   230  22bc a522                lda .r+2
+   231  22be 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    137  22c0 60                 	rts
    138                          
    139                          ; the frame at A0 -> D_CURLIN, A5, D_SLIF
    140                          fl_resume:
    141  22c1 a00800             	ldy #FR_LINE
    142  22c4 201e22             	jsr fl_ld0
-   143  22c7 a02800a5409738c8...	+STD32 t0, D_CURLIN
+   143                          	+STD32 t0, D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  22c7 a02800              ldy #.o
+   226  22ca a540                lda .r
+   227  22cc 9738                sta [a6],y
+   228  22ce c8                  iny
+   229  22cf c8                  iny
+   230  22d0 a542                lda .r+2
+   231  22d2 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    144  22d4 a00c00             	ldy #FR_TEXT
    145  22d7 b720               	lda [a0],y
    146  22d9 8534               	sta a5
@@ -3892,7 +6910,28 @@
    150  22df 8536               	sta a5+2
    151  22e1 a03000             	ldy #FR_SLIF
    152  22e4 b720               	lda [a0],y
-   153  22e6 a05800e2209738c2...	+STDB D_SLIF
+   153                          	+STDB D_SLIF
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  22e6 a05800              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  22e9 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  22eb 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  22ed c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    154  22ef 60                 	rts
    155                          
    156                          ; push a frame of type A that comes back to A5 in this line -> A0
@@ -3901,17 +6940,58 @@
    159  22f1 203226             	jsr pushframe
    160  22f4 68                 	pla
    161  22f5 8720               	sta [a0]			; FR_TYPE
-   162  22f7 a02800b7388540c8...	+LDD32 D_CURLIN, t0
+   162                          	+LDD32 D_CURLIN, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  22f7 a02800              ldy #.o
+   217  22fa b738                lda [a6],y
+   218  22fc 8540                sta .r
+   219  22fe c8                  iny
+   220  22ff c8                  iny
+   221  2300 b738                lda [a6],y
+   222  2302 8542                sta .r+2
+
+; ******** Source: b816flow.a
    163  2304 a00800             	ldy #FR_LINE
    164  2307 202922             	jsr fl_st0
-   165  230a a5348540a5368542   	+MOV32 a5, t0
+   165                          	+MOV32 a5, t0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  230a a534                lda .s
+    91  230c 8540                sta .r
+    92  230e a536                lda .s+2
+    93  2310 8542                sta .r+2
+
+; ******** Source: b816flow.a
    166  2312 a00c00             	ldy #FR_TEXT
    167  2315 202922             	jsr fl_st0
-   168  2318 a05800b73829ff00   	+LDDB D_SLIF
+   168                          	+LDDB D_SLIF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  2318 a05800              ldy #.o
+   250  231b b738                lda [a6],y
+   251  231d 29ff00              and #$00ff
+
+; ******** Source: b816flow.a
    169  2320 a03000             	ldy #FR_SLIF
-   170  2323 e220               	+A8
+   170                          	+A8
+
+; ******** macro from b816mac.a
+    54  2323 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    171  2325 9720               	sta [a0],y
-   172  2327 c220               	+A16
+   172                          	+A16
+
+; ******** macro from b816mac.a
+    58  2327 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    173  2329 60                 	rts
    174                          
    175                          ; Z set if FR_VAR of the frame at A0 is D7
@@ -3929,8 +7009,29 @@
    187                          
    188                          ; start scanning statements: A0 = A5, A1 = D_CURLIN, D5 = 0 (nesting), past this statement
    189                          fl_scan0:
-   190  233a a5348520a5368522   	+MOV32 a5, a0
-   191  2342 a02800b7388524c8...	+LDD32 D_CURLIN, a1
+   190                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  233a a534                lda .s
+    91  233c 8520                sta .r
+    92  233e a536                lda .s+2
+    93  2340 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   191                          	+LDD32 D_CURLIN, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2342 a02800              ldy #.o
+   217  2345 b738                lda [a6],y
+   218  2347 8524                sta .r
+   219  2349 c8                  iny
+   220  234a c8                  iny
+   221  234b b738                lda [a6],y
+   222  234d 8526                sta .r+2
+
+; ******** Source: b816flow.a
    192  234f 6414               	stz d5
    193  2351 6416               	stz d5+2
    194  2353 4c2710             	jmp skipstmt
@@ -3951,21 +7052,84 @@
    209                          
    210                          ; carry on at A0 + 1 in line A1 (past the keyword found): after_stmt
    211                          fl_past:
-   212  2367 e620d002e622       	+INC32 a0
+   212                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2367 e620                inc .r
+   133  2369 d002                bne +
+   134  236b e622                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    213  236d 207323             	jsr fl_go
    214  2370 4c3d1b             	jmp after_stmt
    215                          
    216                          ; A5 = A0, D_CURLIN = A1, not in a one line IF
    217                          fl_go:
-   218  2373 a5208534a5228536   	+MOV32 a0, a5
-   219  237b a02800a5249738c8...	+STD32 a1, D_CURLIN
-   220  2388 a05800e220a90097...	+CLRDB D_SLIF
+   218                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2373 a520                lda .s
+    91  2375 8534                sta .r
+    92  2377 a522                lda .s+2
+    93  2379 8536                sta .r+2
+
+; ******** Source: b816flow.a
+   219                          	+STD32 a1, D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  237b a02800              ldy #.o
+   226  237e a524                lda .r
+   227  2380 9738                sta [a6],y
+   228  2382 c8                  iny
+   229  2383 c8                  iny
+   230  2384 a526                lda .r+2
+   231  2386 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   220                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2388 a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  238b e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  238d a900                lda #0
+   263  238f 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2391 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    221  2393 60                 	rts
    222                          
    223                          ; RUN: clear everything, no CONT
    224                          fl_clr:
    225  2394 20db0c             	jsr clear_all
-   226  2397 a04000a900009738...	+CLRD32 D_CONTPTR
+   226                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  2397 a04000              ldy #.o
+   235  239a a90000              lda #0
+   236  239d 9738                sta [a6],y
+   237  239f c8                  iny
+   238  23a0 c8                  iny
+   239  23a1 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    227  23a3 60                 	rts
    228                          
    229                          ; ---------------------------------------------------------------- simple statements
@@ -3976,17 +7140,52 @@
    234  23aa f017               	beq @proc
    235  23ac c9cc00             	cmp #TK_FN
    236  23af f026               	beq @fn
-   237  23b1 a04000a900009738...	+CLRD32 D_CONTPTR
+   237                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  23b1 a04000              ldy #.o
+   235  23b4 a90000              lda #0
+   236  23b7 9738                sta [a6],y
+   237  23b9 c8                  iny
+   238  23ba c8                  iny
+   239  23bb 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    238  23bd 20838e             	jsr closeall
    239  23c0 4c6004             	jmp ready
    240                          @proc:
-   241  23c3 e634d002e636       	+INC32 a5
+   241                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  23c3 e634                inc .r
+   133  23c5 d002                bne +
+   134  23c7 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    242  23c9 205622             	jsr fl_calltype
    243  23cc c90200             	cmp #2
    244  23cf f00c               	beq endcall
-   245  23d1 a91d004cc91c       	+ERROR E_EP
+   245                          	+ERROR E_EP
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  23d1 a91d00              lda #.e
+   284  23d4 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    246                          @fn:
-   247  23d7 a91c004cc91c       	+ERROR E_EF			; an FN has to end with RETURN value
+   247                          	+ERROR E_EF			;
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  23d7 a91c00              lda #.e
+   284  23da 4cc91c              jmp error
+
+; ******** Source: b816flow.a
+   247                           an FN has to end with RETURN value
    248                          
    249                          ; the end of a multi-line FN/PROC: drop its control stack, back to ucall
    250                          endcall:
@@ -3999,7 +7198,19 @@
    257  23e9 20a022             	jsr fl_skip
    258  23ec 28                 	plp
    259  23ed d0f1               	bne @l
-   260  23ef a03000a5209738c8...	+STD32 a0, D_CSP
+   260                          	+STD32 a0, D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  23ef a03000              ldy #.o
+   226  23f2 a520                lda .r
+   227  23f4 9738                sta [a6],y
+   228  23f6 c8                  iny
+   229  23f7 c8                  iny
+   230  23f8 a522                lda .r+2
+   231  23fa 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    261                          @r:
    262  23fc a05407             	ldy #D_STMTSP
    263  23ff b738               	lda [a6],y
@@ -4017,28 +7228,139 @@
    275  240c 4cdb0c             	jmp clear_all
    276                          
    277                          st_cont:
-   278  240f a04000b7388540c8...	+LDD32 D_CONTPTR, t0
+   278                          	+LDD32 D_CONTPTR, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  240f a04000              ldy #.o
+   217  2412 b738                lda [a6],y
+   218  2414 8540                sta .r
+   219  2416 c8                  iny
+   220  2417 c8                  iny
+   221  2418 b738                lda [a6],y
+   222  241a 8542                sta .r+2
+
+; ******** Source: b816flow.a
    279  241c 0540               	ora t0
    280  241e f03c               	beq @cn
-   281  2420 a5408534a5428536   	+MOV32 t0, a5
-   282  2428 a04000a900009738...	+CLRD32 D_CONTPTR
-   283  2434 a03c00b7388540c8...	+LDD32 D_CONTLIN, t0
-   284  2441 a02800a5409738c8...	+STD32 t0, D_CURLIN
-   285  244e a05800e220a90097...	+CLRDB D_SLIF
+   281                          	+MOV32 t0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2420 a540                lda .s
+    91  2422 8534                sta .r
+    92  2424 a542                lda .s+2
+    93  2426 8536                sta .r+2
+
+; ******** Source: b816flow.a
+   282                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  2428 a04000              ldy #.o
+   235  242b a90000              lda #0
+   236  242e 9738                sta [a6],y
+   237  2430 c8                  iny
+   238  2431 c8                  iny
+   239  2432 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   283                          	+LDD32 D_CONTLIN, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2434 a03c00              ldy #.o
+   217  2437 b738                lda [a6],y
+   218  2439 8540                sta .r
+   219  243b c8                  iny
+   220  243c c8                  iny
+   221  243d b738                lda [a6],y
+   222  243f 8542                sta .r+2
+
+; ******** Source: b816flow.a
+   284                          	+STD32 t0, D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2441 a02800              ldy #.o
+   226  2444 a540                lda .r
+   227  2446 9738                sta [a6],y
+   228  2448 c8                  iny
+   229  2449 c8                  iny
+   230  244a a542                lda .r+2
+   231  244c 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   285                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  244e a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2451 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2453 a900                lda #0
+   263  2455 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2457 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    286  2459 4c141a             	jmp newstmt
    287                          @cn:
-   288  245c a90d004cc91c       	+ERROR E_CN
-   289                          
+   288                          	+ERROR E_CN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  245c a90d00              lda #.e
+   284  245f 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    290                          st_rem:
-   291  2462 a5348520a5368522   	+MOV32 a5, a0
+   291                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2462 a534                lda .s
+    91  2464 8520                sta .r
+    92  2466 a536                lda .s+2
+    93  2468 8522                sta .r+2
+
+; ******** Source: b816flow.a
    292  246a 206910             	jsr skipeol
    293  246d 800b               	bra fl_seta5
    294                          
    295                          st_data:
-   296  246f a5348520a5368522   	+MOV32 a5, a0
+   296                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  246f a534                lda .s
+    91  2471 8520                sta .r
+    92  2473 a536                lda .s+2
+    93  2475 8522                sta .r+2
+
+; ******** Source: b816flow.a
    297  2477 202710             	jsr skipstmt
    298                          fl_seta5:
-   299  247a a5208534a5228536   	+MOV32 a0, a5
+   299                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  247a a520                lda .s
+    91  247c 8534                sta .r
+    92  247e a522                lda .s+2
+    93  2480 8536                sta .r+2
+
+; ******** Source: b816flow.a
    300  2482 60                 	rts
    301                          
    302                          st_monitor:
@@ -4046,10 +7368,53 @@
    304                          
    305                          st_tron:
    306  2487 a9ff00             	lda #$ff
-   307  248a a05900e2209738c2...	+STDB D_TRACE
+   307                          	+STDB D_TRACE
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  248a a05900              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  248d e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  248f 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  2491 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    308  2493 60                 	rts
    309                          st_troff:
-   310  2494 a05900e220a90097...	+CLRDB D_TRACE
+   310                          	+CLRDB D_TRACE
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2494 a05900              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2497 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2499 a900                lda #0
+   263  249b 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  249d c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    311  249f 60                 	rts
    312                          
    313                          st_randomize:
@@ -4062,7 +7427,13 @@
    320  24ad 60                 	rts
    321                          
    322                          st_cls:
-   323  24ae e220               	+A8
+   323                          	+A8
+
+; ******** macro from b816mac.a
+    54  24ae e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    324  24b0 a920               	lda #' '
    325  24b2 8f12fc1b           	sta IO_CON_CHAROUT
    326  24b6 a500               	lda d0
@@ -4070,7 +7441,13 @@
    328  24bc a900               	lda #0
    329  24be 8f14fc1b           	sta IO_CON_CURSORH
    330  24c2 8f15fc1b           	sta IO_CON_CURSORV
-   331  24c6 c220               	+A16
+   331                          	+A16
+
+; ******** macro from b816mac.a
+    58  24c6 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    332  24c8 60                 	rts
    333                          
    334                          ; D0 = 1, D1 = 2: gargs
@@ -4093,25 +7470,93 @@
    351  24e3 60                 	rts
    352                          
    353                          fl_fc:
-   354  24e4 a906004cc91c       	+ERROR E_FC
-   355                          
+   354                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  24e4 a90600              lda #.e
+   284  24e7 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    356                          ; LOCATE(column, row) or LOCATE(row): move the text cursor (0 based)
    357                          st_locate:
    358  24ea 20c924             	jsr fl_g12
-   359  24ed a0c001b738850cc8...	+LDD32 D_GARG, d3		; column
-   360  24fa a0c401b7388508c8...	+LDD32 D_GARG+4, d2		; row
-   361  2507 a0e001b738         	+LDD D_GCNT
+   359                          	+LDD32 D_GARG, d3		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  24ed a0c001              ldy #.o
+   217  24f0 b738                lda [a6],y
+   218  24f2 850c                sta .r
+   219  24f4 c8                  iny
+   220  24f5 c8                  iny
+   221  24f6 b738                lda [a6],y
+   222  24f8 850e                sta .r+2
+
+; ******** Source: b816flow.a
+   359                           column
+   360                          	+LDD32 D_GARG+4, d2		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  24fa a0c401              ldy #.o
+   217  24fd b738                lda [a6],y
+   218  24ff 8508                sta .r
+   219  2501 c8                  iny
+   220  2502 c8                  iny
+   221  2503 b738                lda [a6],y
+   222  2505 850a                sta .r+2
+
+; ******** Source: b816flow.a
+   360                           row
+   361                          	+LDD D_GCNT
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  2507 a0e001              ldy #.o
+   209  250a b738                lda [a6],y
+
+; ******** Source: b816flow.a
    362  250c c90100             	cmp #1
    363  250f d00c               	bne @chk
-   364  2511 a50c8508a50e850a   	+MOV32 d3, d2			; just a row: column 0
-   365  2519 640c640e           	+CLR32 d3
+   364                          	+MOV32 d3, d2			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2511 a50c                lda .s
+    91  2513 8508                sta .r
+    92  2515 a50e                lda .s+2
+    93  2517 850a                sta .r+2
+
+; ******** Source: b816flow.a
+   364                           just a row: column 0
+   365                          	+CLR32 d3
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  2519 640c                stz .r
+    75  251b 640e                stz .r+2
+
+; ******** Source: b816flow.a
    366                          @chk:
    367  251d a25000             	ldx #80
    368  2520 a02200             	ldy #34
-   369  2523 e220               	+A8
+   369                          	+A8
+
+; ******** macro from b816mac.a
+    54  2523 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    370  2525 af20fc1b           	lda IO_VIDMODE
    371  2529 c909               	cmp #9
-   372  252b c220               	+A16
+   372                          	+A16
+
+; ******** macro from b816mac.a
+    58  252b c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    373  252d f006               	beq @s
    374  252f a22800             	ldx #40
    375  2532 a01100             	ldy #17
@@ -4127,29 +7572,84 @@
    385  2545 a508               	lda d2
    386  2547 c544               	cmp t1
    387  2549 b099               	bcs fl_fc
-   388  254b e220               	+A8
+   388                          	+A8
+
+; ******** macro from b816mac.a
+    54  254b e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    389  254d a50c               	lda d3
    390  254f 8f14fc1b           	sta IO_CON_CURSORH
    391  2553 a508               	lda d2
    392  2555 8f15fc1b           	sta IO_CON_CURSORV
-   393  2559 c220               	+A16
+   393                          	+A16
+
+; ******** macro from b816mac.a
+    58  2559 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    394  255b 60                 	rts
    395                          
    396                          ; COLOR(foreground [, background]): text colors, 0-15
    397                          st_color:
    398  255c 20c924             	jsr fl_g12
-   399  255f a0c001b7388504c8...	+LDD32 D_GARG, d1
+   399                          	+LDD32 D_GARG, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  255f a0c001              ldy #.o
+   217  2562 b738                lda [a6],y
+   218  2564 8504                sta .r
+   219  2566 c8                  iny
+   220  2567 c8                  iny
+   221  2568 b738                lda [a6],y
+   222  256a 8506                sta .r+2
+
+; ******** Source: b816flow.a
    400  256c 20d824             	jsr fl_lt16
-   401  256f e220               	+A8
+   401                          	+A8
+
+; ******** macro from b816mac.a
+    54  256f e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    402  2571 af11fc1b           	lda IO_CON_COLOR
-   403  2575 c220               	+A16
+   403                          	+A16
+
+; ******** macro from b816mac.a
+    58  2575 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    404  2577 29f000             	and #$f0
    405  257a 0504               	ora d1
    406  257c 8508               	sta d2
-   407  257e a0e001b738         	+LDD D_GCNT
+   407                          	+LDD D_GCNT
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  257e a0e001              ldy #.o
+   209  2581 b738                lda [a6],y
+
+; ******** Source: b816flow.a
    408  2583 c90200             	cmp #2
    409  2586 d021               	bne @set
-   410  2588 a0c401b7388504c8...	+LDD32 D_GARG+4, d1
+   410                          	+LDD32 D_GARG+4, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2588 a0c401              ldy #.o
+   217  258b b738                lda [a6],y
+   218  258d 8504                sta .r
+   219  258f c8                  iny
+   220  2590 c8                  iny
+   221  2591 b738                lda [a6],y
+   222  2593 8506                sta .r+2
+
+; ******** Source: b816flow.a
    411  2595 20d824             	jsr fl_lt16
    412  2598 a504               	lda d1
    413  259a 0a                 	asl
@@ -4162,23 +7662,71 @@
    420  25a5 0540               	ora t0
    421  25a7 8508               	sta d2
    422                          @set:
-   423  25a9 e220               	+A8
+   423                          	+A8
+
+; ******** macro from b816mac.a
+    54  25a9 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    424  25ab a508               	lda d2
    425  25ad 8f11fc1b           	sta IO_CON_COLOR
-   426  25b1 c220               	+A16
+   426                          	+A16
+
+; ******** macro from b816mac.a
+    58  25b1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    427  25b3 60                 	rts
    428                          
    429                          ; POKE address, byte
    430                          st_poke:
    431  25b4 202880             	jsr evaladdr
-   432  25b7 d406d404           	+PUSH32 d1
-   433  25bb a92c00850020c70f   	+EXPECT ','
+   432                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  25b7 d406                pei (.r+2)
+   196  25b9 d404                pei (.r)
+
+; ******** Source: b816flow.a
+   433                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  25bb a92c00              lda #.c
+   292  25be 8500                sta d0
+   293  25c0 20c70f              jsr expect
+
+; ******** Source: b816flow.a
    434  25c3 203280             	jsr evalbyte
-   435  25c6 688520688522       	+POP32 a0
-   436  25cc e220               	+A8
+   435                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  25c6 68                  pla
+   200  25c7 8520                sta .r
+   201  25c9 68                  pla
+   202  25ca 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   436                          	+A8
+
+; ******** macro from b816mac.a
+    54  25cc e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
    437  25ce a504               	lda d1
    438  25d0 8720               	sta [a0]
-   439  25d2 c220               	+A16
+   439                          	+A16
+
+; ******** macro from b816mac.a
+    58  25d2 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
    440  25d4 60                 	rts
    441                          
    442                          ; CALL address [, D0 [, D1 ...]]
@@ -4193,13 +7741,41 @@
    451  25dc 200a10             	jsr isjump
    452  25df b013               	bcs @top
    453  25e1 20fd05             	jsr jumpline
-   454  25e4 d402d400           	+PUSH32 d0
+   454                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  25e4 d402                pei (.r+2)
+   196  25e6 d400                pei (.r)
+
+; ******** Source: b816flow.a
    455  25e8 209423             	jsr fl_clr
-   456  25eb 688500688502       	+POP32 d0
+   456                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  25eb 68                  pla
+   200  25ec 8500                sta .r
+   201  25ee 68                  pla
+   202  25ef 8502                sta .r+2
+
+; ******** Source: b816flow.a
    457  25f1 4cb41c             	jmp goline
    458                          @top:
    459  25f4 209423             	jsr fl_clr
-   460  25f7 18a5386900408520...	+LEAD D_SIZE, a0
+   460                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  25f7 18                  clc
+   268  25f8 a538                lda a6
+   269  25fa 690040              adc #.o
+   270  25fd 8520                sta .r
+   271  25ff a53a                lda a6+2
+   272  2601 690000              adc #0
+   273  2604 8522                sta .r+2
+
+; ******** Source: b816flow.a
    461  2606 a720               	lda [a0]
    462  2608 f006               	beq @r
    463  260a 20631c             	jsr enterline
@@ -4213,9 +7789,25 @@
    471                          
    472                          st_gosub:
    473  2619 20fd05             	jsr jumpline
-   474  261c d402d400           	+PUSH32 d0
+   474                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  261c d402                pei (.r+2)
+   196  261e d400                pei (.r)
+
+; ******** Source: b816flow.a
    475  2620 202c26             	jsr gosubframe
-   476  2623 688500688502       	+POP32 d0
+   476                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  2623 68                  pla
+   200  2624 8500                sta .r
+   201  2626 68                  pla
+   202  2627 8502                sta .r+2
+
+; ******** Source: b816flow.a
    477  2629 4cb41c             	jmp goline
    478                          
    479                          ; push a GOSUB frame returning to A5
@@ -4225,16 +7817,81 @@
    483                          
    484                          ; make room for a frame on the control stack -> A0
    485                          pushframe:
-   486  2632 a03000b7388520c8...	+LDD32 D_CSP, a0
-   487  263f 38a520e934008520...	+SUBI32 FRAME, a0
-   488  264e 18a5386900088524...	+LEAD D_CSTBOT, a1
-   489  265d a522c526d004a520...	+CMP32 a1, a0
+   486                          	+LDD32 D_CSP, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2632 a03000              ldy #.o
+   217  2635 b738                lda [a6],y
+   218  2637 8520                sta .r
+   219  2639 c8                  iny
+   220  263a c8                  iny
+   221  263b b738                lda [a6],y
+   222  263d 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   487                          	+SUBI32 FRAME, a0
+
+; ******** macro from b816mac.a
+   122                          .v,.r
+   123  263f 38                  sec
+   124  2640 a520                lda .r
+   125  2642 e93400              sbc #(.v) & $ffff
+   126  2645 8520                sta .r
+   127  2647 a522                lda .r+2
+   128  2649 e90000              sbc #((.v) >> 16) & $ffff
+   129  264c 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   488                          	+LEAD D_CSTBOT, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  264e 18                  clc
+   268  264f a538                lda a6
+   269  2651 690008              adc #.o
+   270  2654 8524                sta .r
+   271  2656 a53a                lda a6+2
+   272  2658 690000              adc #0
+   273  265b 8526                sta .r+2
+
+; ******** Source: b816flow.a
+   489                          	+CMP32 a1, a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  265d a522                lda .r+2
+   166  265f c526                cmp .s+2
+   167  2661 d004                bne +
+   168  2663 a520                lda .r
+   169  2665 c524                cmp .s
+   170                          +
+
+; ******** Source: b816flow.a
    490  2667 900e               	bcc @om
-   491  2669 a03000a5209738c8...	+STD32 a0, D_CSP
+   491                          	+STD32 a0, D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2669 a03000              ldy #.o
+   226  266c a520                lda .r
+   227  266e 9738                sta [a6],y
+   228  2670 c8                  iny
+   229  2671 c8                  iny
+   230  2672 a522                lda .r+2
+   231  2674 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    492  2676 60                 	rts
    493                          @om:
-   494  2677 a901004cc91c       	+ERROR E_OM
-   495                          
+   494                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2677 a90100              lda #.e
+   284  267a 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    496                          st_return:
    497  267d 20e521             	jsr fl_peek			; RETURN value: the end of an FN
    498  2680 f018               	beq @g
@@ -4263,8 +7920,14 @@
    521  26b4 20b022             	jsr fl_pop
    522  26b7 4c3d1b             	jmp after_stmt
    523                          @rg:
-   524  26ba a908004cc91c       	+ERROR E_RG
-   525                          
+   524                          	+ERROR E_RG
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  26ba a90800              lda #.e
+   284  26bd 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    526                          ; ON expr GOTO/GOSUB line, line, ...
    527                          st_on:
    528  26c0 20e521             	jsr fl_peek
@@ -4273,10 +7936,35 @@
    531  26c8 4c4559             	jmp st_onerror
    532                          @ne:
    533  26cb 201380             	jsr evalint
-   534  26ce a504851ca506851e   	+MOV32 d1, d7			; the choice (only the low long matters if the high is 0)
-   535  26d6 a5000502           	+TST32 d0
+   534                          	+MOV32 d1, d7			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  26ce a504                lda .s
+    91  26d0 851c                sta .r
+    92  26d2 a506                lda .s+2
+    93  26d4 851e                sta .r+2
+
+; ******** Source: b816flow.a
+   534                           the choice (only the low long matters if the high is 0)
+   535                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  26d6 a500                lda .r
+   162  26d8 0502                ora .r+2
+
+; ******** Source: b816flow.a
    536  26da f004               	beq @k
-   537  26dc 641c641e           	+CLR32 d7			; way out of range: nothing chosen
+   537                          	+CLR32 d7			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  26dc 641c                stz .r
+    75  26de 641e                stz .r+2
+
+; ******** Source: b816flow.a
+   537                           way out of range: nothing chosen
    538                          @k:
    539  26e0 20e521             	jsr fl_peek
    540  26e3 8518               	sta d6
@@ -4284,23 +7972,81 @@
    542  26e8 f00b               	beq @ok
    543  26ea c98c00             	cmp #TK_GOSUB
    544  26ed f006               	beq @ok
-   545  26ef a900004cc91c       	+ERROR E_SN
+   545                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  26ef a90000              lda #.e
+   284  26f2 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    546                          @ok:
-   547  26f5 e634d002e636       	+INC32 a5
-   548  26fb 64146416           	+CLR32 d5			; the line chosen, if any
+   547                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  26f5 e634                inc .r
+   133  26f7 d002                bne +
+   134  26f9 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
+   548                          	+CLR32 d5			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  26fb 6414                stz .r
+    75  26fd 6416                stz .r+2
+
+; ******** Source: b816flow.a
+   548                           the line chosen, if any
    549  26ff 6410               	stz d4				; found one
    550                          @l:
    551  2701 20fd05             	jsr jumpline
-   552  2704 a51cd002c61ec61c   	+DEC32 d7
-   553  270c a51c051e           	+TST32 d7
+   552                          	+DEC32 d7
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  2704 a51c                lda .r
+   139  2706 d002                bne +
+   140  2708 c61e                dec .r+2
+   141  270a c61c               + dec .r
+
+; ******** Source: b816flow.a
+   553                          	+TST32 d7
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  270c a51c                lda .r
+   162  270e 051e                ora .r+2
+
+; ******** Source: b816flow.a
    554  2710 d00a               	bne @n
-   555  2712 a5008514a5028516   	+MOV32 d0, d5
+   555                          	+MOV32 d0, d5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2712 a500                lda .s
+    91  2714 8514                sta .r
+    92  2716 a502                lda .s+2
+    93  2718 8516                sta .r+2
+
+; ******** Source: b816flow.a
    556  271a e610               	inc d4
    557                          @n:
    558  271c 20e521             	jsr fl_peek
    559  271f c92c00             	cmp #','
    560  2722 d008               	bne @e
-   561  2724 e634d002e636       	+INC32 a5
+   561                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2724 e634                inc .r
+   133  2726 d002                bne +
+   134  2728 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    562  272a 80d5               	bra @l
    563                          @e:
    564  272c a510               	lda d4
@@ -4308,11 +8054,36 @@
    566  2730 a518               	lda d6
    567  2732 c98c00             	cmp #TK_GOSUB
    568  2735 d00d               	bne @g
-   569  2737 d416d414           	+PUSH32 d5
+   569                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  2737 d416                pei (.r+2)
+   196  2739 d414                pei (.r)
+
+; ******** Source: b816flow.a
    570  273b 202c26             	jsr gosubframe
-   571  273e 688514688516       	+POP32 d5
+   571                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  273e 68                  pla
+   200  273f 8514                sta .r
+   201  2741 68                  pla
+   202  2742 8516                sta .r+2
+
+; ******** Source: b816flow.a
    572                          @g:
-   573  2744 a5148500a5168502   	+MOV32 d5, d0
+   573                          	+MOV32 d5, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2744 a514                lda .s
+    91  2746 8500                sta .r
+    92  2748 a516                lda .s+2
+    93  274a 8502                sta .r+2
+
+; ******** Source: b816flow.a
    574  274c 4cb41c             	jmp goline
    575                          @r:
    576  274f 60                 	rts
@@ -4334,9 +8105,25 @@
    592  275f f038               	beq @goto
    593  2761 c9c100             	cmp #TK_THEN
    594  2764 f006               	beq @then
-   595  2766 a900004cc91c       	+ERROR E_SN
+   595                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2766 a90000              lda #.e
+   284  2769 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    596                          @then:
-   597  276c e634d002e636       	+INC32 a5
+   597                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  276c e634                inc .r
+   133  276e d002                bne +
+   134  2770 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    598  2772 20e521             	jsr fl_peek
    599  2775 f032               	beq @block
    600  2777 c98e00             	cmp #TK_REM
@@ -4348,10 +8135,40 @@
    606  2785 200a10             	jsr isjump
    607  2788 9019               	bcc @jl
    608  278a a9ff00             	lda #$ff			; THEN statements
-   609  278d a05800e2209738c2...	+STDB D_SLIF
+   609                          	+STDB D_SLIF
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  278d a05800              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  2790 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  2792 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  2794 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    610  2796 4c141a             	jmp newstmt
    611                          @goto:
-   612  2799 e634d002e636       	+INC32 a5
+   612                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2799 e634                inc .r
+   133  279b d002                bne +
+   134  279d e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    613  279f a51c               	lda d7
    614  27a1 f01f               	beq @false
    615                          @jl:
@@ -4360,7 +8177,17 @@
    618                          @block:
    619  27a9 a51c               	lda d7
    620  27ab f00e               	beq @bfalse
-   621  27ad a5348520a5368522   	+MOV32 a5, a0			; true: on to the next line
+   621                          	+MOV32 a5, a0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  27ad a534                lda .s
+    91  27af 8520                sta .r
+    92  27b1 a536                lda .s+2
+    93  27b3 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   621                           true: on to the next line
    622  27b5 206910             	jsr skipeol
    623  27b8 4c7a24             	jmp fl_seta5
    624                          @bfalse:
@@ -4369,7 +8196,16 @@
    627  27bf 4c1828             	jmp skipblock
    628                          @false:
    629                          	; find this IF's ELSE on the same line (IFs nested on the line have their own ELSEs)
-   630  27c2 a5348520a5368522   	+MOV32 a5, a0
+   630                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  27c2 a534                lda .s
+    91  27c4 8520                sta .r
+    92  27c6 a536                lda .s+2
+    93  27c8 8522                sta .r+2
+
+; ******** Source: b816flow.a
    631  27ca 6404               	stz d1
    632                          @fl:
    633  27cc 20fa21             	jsr fl_tok
@@ -4383,7 +8219,17 @@
    641  27dd d0ed               	bne @fl
    642  27df c604               	dec d1
    643  27e1 10e9               	bpl @fl
-   644  27e3 a5208534a5228536   	+MOV32 a0, a5			; after the ELSE
+   644                          	+MOV32 a0, a5			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  27e3 a520                lda .s
+    91  27e5 8534                sta .r
+    92  27e7 a522                lda .s+2
+    93  27e9 8536                sta .r+2
+
+; ******** Source: b816flow.a
+   644                           after the ELSE
    645  27eb 20e521             	jsr fl_peek
    646  27ee 200a10             	jsr isjump
    647  27f1 90b0               	bcc @jl
@@ -4393,9 +8239,39 @@
    651                          
    652                          ; ELSE reached by running: the end of a THEN part
    653                          st_else:
-   654  27f9 a05800b73829ff00   	+LDDB D_SLIF
+   654                          	+LDDB D_SLIF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  27f9 a05800              ldy #.o
+   250  27fc b738                lda [a6],y
+   251  27fe 29ff00              and #$00ff
+
+; ******** Source: b816flow.a
    655  2801 f00e               	beq @block
-   656  2803 a05800e220a90097...	+CLRDB D_SLIF
+   656                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2803 a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2806 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2808 a900                lda #0
+   263  280a 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  280c c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    657  280e 4c2f1c             	jmp nextline
    658                          @block:
    659  2811 a90100             	lda #1				; find ENDIF
@@ -4433,9 +8309,40 @@
    691  284b 20e521             	jsr fl_peek
    692  284e c9c100             	cmp #TK_THEN
    693  2851 d006               	bne @et
-   694  2853 e634d002e636       	+INC32 a5
+   694                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2853 e634                inc .r
+   133  2855 d002                bne +
+   134  2857 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    695                          @et:
-   696  2859 a05800e220a90097...	+CLRDB D_SLIF
+   696                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2859 a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  285c e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  285e a900                lda #0
+   263  2860 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2862 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    697  2864 a51c               	lda d7
    698  2866 f003               	beq @ef
    699  2868 4c141a             	jmp newstmt
@@ -4455,7 +8362,16 @@
    713  2880 1002               	bpl @sk1
    714  2882 800e               	bra @fd				; found: carry on after ENDIF
    715                          @sk1:
-   716  2884 e620d002e622       	+INC32 a0
+   716                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2884 e620                inc .r
+   133  2886 d002                bne +
+   134  2888 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    717  288a 80a8               	bra @sk
    718                          @else:
    719  288c a514               	lda d5
@@ -4465,16 +8381,40 @@
    723  2892 209e28             	jsr fl_past1
    724  2895 4c141a             	jmp newstmt
    725                          @if:
-   726  2898 a912004cc91c       	+ERROR E_IF
-   727                          
+   726                          	+ERROR E_IF
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2898 a91200              lda #.e
+   284  289b 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    728                          ; A5 = A0 + 1, D_CURLIN = A1, not in a one line IF
    729                          fl_past1:
-   730  289e e620d002e622       	+INC32 a0
+   730                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  289e e620                inc .r
+   133  28a0 d002                bne +
+   134  28a2 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    731  28a4 4c7323             	jmp fl_go
    732                          
    733                          ; is the IF at A0 the start of a block (nothing after its THEN)? Z set if so. keeps A0
    734                          isblockif:
-   735  28a7 a5208528a522852a   	+MOV32 a0, a2
+   735                          	+MOV32 a0, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  28a7 a520                lda .s
+    91  28a9 8528                sta .r
+    92  28ab a522                lda .s+2
+    93  28ad 852a                sta .r+2
+
+; ******** Source: b816flow.a
    736                          @l:
    737  28af 20fa21             	jsr fl_tok
    738  28b2 b019               	bcs @no
@@ -4495,7 +8435,16 @@
    753                          @yes:
    754  28d2 a20000             	ldx #0
    755                          @r:
-   756  28d5 a5288520a52a8522   	+MOV32 a2, a0
+   756                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  28d5 a528                lda .s
+    91  28d7 8520                sta .r
+    92  28d9 a52a                lda .s+2
+    93  28db 8522                sta .r+2
+
+; ******** Source: b816flow.a
    757  28dd 6402               	stz d0+2
    758  28df 8600               	stx d0
    759  28e1 8a                 	txa
@@ -4517,7 +8466,19 @@
    775  28f0 f019               	beq @r
    776  28f2 a90300             	lda #F_WHILE
    777  28f5 20f022             	jsr fl_pushf
-   778  28f8 a02c00b7388540c8...	+LDD32 D_STMT, t0
+   778                          	+LDD32 D_STMT, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  28f8 a02c00              ldy #.o
+   217  28fb b738                lda [a6],y
+   218  28fd 8540                sta .r
+   219  28ff c8                  iny
+   220  2900 c8                  iny
+   221  2901 b738                lda [a6],y
+   222  2903 8542                sta .r+2
+
+; ******** Source: b816flow.a
    779  2905 a00c00             	ldy #FR_TEXT
    780  2908 4c2922             	jmp fl_st0
    781                          @r:
@@ -4546,14 +8507,32 @@
    804  2931 202710             	jsr skipstmt
    805  2934 80e1               	bra @l
    806                          @wh:
-   807  2936 a911004cc91c       	+ERROR E_WH
-   808                          
+   807                          	+ERROR E_WH
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2936 a91100              lda #.e
+   284  2939 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    809                          ; Z set if the frame on top of the control stack (A0) is this WHILE's (FR_TEXT = D_STMT)
    810                          fl_topwh:
    811  293c 208a22             	jsr fl_toptype
    812  293f c90300             	cmp #F_WHILE
    813  2942 d01c               	bne @r
-   814  2944 a02c00b7388540c8...	+LDD32 D_STMT, t0
+   814                          	+LDD32 D_STMT, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2944 a02c00              ldy #.o
+   217  2947 b738                lda [a6],y
+   218  2949 8540                sta .r
+   219  294b c8                  iny
+   220  294c c8                  iny
+   221  294d b738                lda [a6],y
+   222  294f 8542                sta .r+2
+
+; ******** Source: b816flow.a
    815  2951 a00c00             	ldy #FR_TEXT
    816  2954 b720               	lda [a0],y
    817  2956 c540               	cmp t0
@@ -4573,8 +8552,14 @@
    831  2969 20c122             	jsr fl_resume
    832  296c 4c141a             	jmp newstmt
    833                          @ww:
-   834  296f a90f004cc91c       	+ERROR E_WW
-   835                          
+   834                          	+ERROR E_WW
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  296f a90f00              lda #.e
+   284  2972 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    836                          st_repeat:
    837  2975 a90400             	lda #F_REPEAT
    838  2978 4cf022             	jmp fl_pushf
@@ -4584,7 +8569,19 @@
    842  297e c90400             	cmp #F_REPEAT
    843  2981 d01f               	bne @ur
    844  2983 204a80             	jsr evaltruth
-   845  2986 a03000b7388520c8...	+LDD32 D_CSP, a0
+   845                          	+LDD32 D_CSP, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2986 a03000              ldy #.o
+   217  2989 b738                lda [a6],y
+   218  298b 8520                sta .r
+   219  298d c8                  iny
+   220  298e c8                  iny
+   221  298f b738                lda [a6],y
+   222  2991 8522                sta .r+2
+
+; ******** Source: b816flow.a
    846  2993 a500               	lda d0
    847  2995 0502               	ora d0+2
    848  2997 f003               	beq @again
@@ -4593,8 +8590,14 @@
    851  299c 20c122             	jsr fl_resume
    852  299f 4c141a             	jmp newstmt
    853                          @ur:
-   854  29a2 a910004cc91c       	+ERROR E_UR
-   855                          
+   854                          	+ERROR E_UR
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  29a2 a91000              lda #.e
+   284  29a5 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    856                          ; ---------------------------------------------------------------- SWITCH
    857                          
    858                          ; SWITCH expr
@@ -4606,12 +8609,30 @@
    864  29ab a28000             	ldx #D_VA
    865  29ae a0c000             	ldy #D_SWVAL
    866  29b1 204122             	jsr fl_cpv
-   867  29b4 a05000a900009738...	+CLRD32 D_SWDEFP
+   867                          	+CLRD32 D_SWDEFP
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  29b4 a05000              ldy #.o
+   235  29b7 a90000              lda #0
+   236  29ba 9738                sta [a6],y
+   237  29bc c8                  iny
+   238  29bd c8                  iny
+   239  29be 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    868  29c0 203a23             	jsr fl_scan0
    869                          @l:
    870  29c3 205623             	jsr fl_nextpk
    871  29c6 9006               	bcc @c
-   872  29c8 a913004cc91c       	+ERROR E_SW
+   872                          	+ERROR E_SW
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  29c8 a91300              lda #.e
+   284  29cb 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    873                          @c:
    874  29ce c99e00             	cmp #TK_SWITCH
    875  29d1 f018               	beq @nest
@@ -4633,31 +8654,156 @@
    891  29ef c614               	dec d5
    892  29f1 1032               	bpl @n1
    893                          	; no CASE matched
-   894  29f3 a05000b7388540c8...	+LDD32 D_SWDEFP, t0
+   894                          	+LDD32 D_SWDEFP, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  29f3 a05000              ldy #.o
+   217  29f6 b738                lda [a6],y
+   218  29f8 8540                sta .r
+   219  29fa c8                  iny
+   220  29fb c8                  iny
+   221  29fc b738                lda [a6],y
+   222  29fe 8542                sta .r+2
+
+; ******** Source: b816flow.a
    895  2a00 0540               	ora t0
    896  2a02 f01b               	beq @past
-   897  2a04 a5408520a5428522   	+MOV32 t0, a0
-   898  2a0c a05400b7388524c8...	+LDD32 D_SWDEFL, a1
+   897                          	+MOV32 t0, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2a04 a540                lda .s
+    91  2a06 8520                sta .r
+    92  2a08 a542                lda .s+2
+    93  2a0a 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   898                          	+LDD32 D_SWDEFL, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2a0c a05400              ldy #.o
+   217  2a0f b738                lda [a6],y
+   218  2a11 8524                sta .r
+   219  2a13 c8                  iny
+   220  2a14 c8                  iny
+   221  2a15 b738                lda [a6],y
+   222  2a17 8526                sta .r+2
+
+; ******** Source: b816flow.a
    899  2a19 207323             	jsr fl_go
    900  2a1c 4c141a             	jmp newstmt
    901                          @past:
    902  2a1f 209e28             	jsr fl_past1
    903  2a22 4c141a             	jmp newstmt
    904                          @n1:
-   905  2a25 e620d002e622       	+INC32 a0
+   905                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2a25 e620                inc .r
+   133  2a27 d002                bne +
+   134  2a29 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    906  2a2b 80b9               	bra @n
    907                          @def:
-   908  2a2d a05000b738c8c817...	+TSTD32 D_SWDEFP
+   908                          	+TSTD32 D_SWDEFP
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  2a2d a05000              ldy #.o
+   243  2a30 b738                lda [a6],y
+   244  2a32 c8                  iny
+   245  2a33 c8                  iny
+   246  2a34 1738                ora [a6],y
+
+; ******** Source: b816flow.a
    909  2a36 d0ed               	bne @n1
-   910  2a38 a5208540a5228542   	+MOV32 a0, t0
-   911  2a40 e640d002e642       	+INC32 t0
-   912  2a46 a05000a5409738c8...	+STD32 t0, D_SWDEFP
-   913  2a53 a05400a5249738c8...	+STD32 a1, D_SWDEFL
+   910                          	+MOV32 a0, t0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2a38 a520                lda .s
+    91  2a3a 8540                sta .r
+    92  2a3c a522                lda .s+2
+    93  2a3e 8542                sta .r+2
+
+; ******** Source: b816flow.a
+   911                          	+INC32 t0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2a40 e640                inc .r
+   133  2a42 d002                bne +
+   134  2a44 e642                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
+   912                          	+STD32 t0, D_SWDEFP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2a46 a05000              ldy #.o
+   226  2a49 a540                lda .r
+   227  2a4b 9738                sta [a6],y
+   228  2a4d c8                  iny
+   229  2a4e c8                  iny
+   230  2a4f a542                lda .r+2
+   231  2a51 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   913                          	+STD32 a1, D_SWDEFL
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2a53 a05400              ldy #.o
+   226  2a56 a524                lda .r
+   227  2a58 9738                sta [a6],y
+   228  2a5a c8                  iny
+   229  2a5b c8                  iny
+   230  2a5c a526                lda .r+2
+   231  2a5e 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    914  2a60 80c3               	bra @n1
    915                          @case:
-   916  2a62 a5208534a5228536   	+MOV32 a0, a5
-   917  2a6a e634d002e636       	+INC32 a5
-   918  2a70 a02800a5249738c8...	+STD32 a1, D_CURLIN		; for errors in the values
+   916                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2a62 a520                lda .s
+    91  2a64 8534                sta .r
+    92  2a66 a522                lda .s+2
+    93  2a68 8536                sta .r+2
+
+; ******** Source: b816flow.a
+   917                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2a6a e634                inc .r
+   133  2a6c d002                bne +
+   134  2a6e e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
+   918                          	+STD32 a1, D_CURLIN		;
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2a70 a02800              ldy #.o
+   226  2a73 a524                lda .r
+   227  2a75 9738                sta [a6],y
+   228  2a77 c8                  iny
+   229  2a78 c8                  iny
+   230  2a79 a526                lda .r+2
+   231  2a7b 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   918                           for errors in the values
    919                          @cl:
    920  2a7d 20dd3b             	jsr eval
    921  2a80 a2c000             	ldx #D_SWVAL
@@ -4667,23 +8813,103 @@
    925  2a8c 8500               	sta d0
    926  2a8e 6402               	stz d0+2
    927  2a90 20c03f             	jsr binop
-   928  2a93 a08800b738c8c817...	+TSTD32 D_VA+8
+   928                          	+TSTD32 D_VA+8
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  2a93 a08800              ldy #.o
+   243  2a96 b738                lda [a6],y
+   244  2a98 c8                  iny
+   245  2a99 c8                  iny
+   246  2a9a 1738                ora [a6],y
+
+; ******** Source: b816flow.a
    929  2a9c d02a               	bne @match
    930  2a9e 20e521             	jsr fl_peek
    931  2aa1 c92c00             	cmp #','
    932  2aa4 d008               	bne @cn
-   933  2aa6 e634d002e636       	+INC32 a5
+   933                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2aa6 e634                inc .r
+   133  2aa8 d002                bne +
+   134  2aaa e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    934  2aac 80cf               	bra @cl
    935                          @cn:
-   936  2aae a5348520a5368522   	+MOV32 a5, a0
-   937  2ab6 a02800b7388524c8...	+LDD32 D_CURLIN, a1
+   936                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2aae a534                lda .s
+    91  2ab0 8520                sta .r
+    92  2ab2 a536                lda .s+2
+    93  2ab4 8522                sta .r+2
+
+; ******** Source: b816flow.a
+   937                          	+LDD32 D_CURLIN, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2ab6 a02800              ldy #.o
+   217  2ab9 b738                lda [a6],y
+   218  2abb 8524                sta .r
+   219  2abd c8                  iny
+   220  2abe c8                  iny
+   221  2abf b738                lda [a6],y
+   222  2ac1 8526                sta .r+2
+
+; ******** Source: b816flow.a
    938  2ac3 6414               	stz d5
    939  2ac5 821eff             	brl @n
    940                          @match:
-   941  2ac8 a5348520a5368522   	+MOV32 a5, a0
+   941                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2ac8 a534                lda .s
+    91  2aca 8520                sta .r
+    92  2acc a536                lda .s+2
+    93  2ace 8522                sta .r+2
+
+; ******** Source: b816flow.a
    942  2ad0 202710             	jsr skipstmt			; past the rest of the values
-   943  2ad3 a5208534a5228536   	+MOV32 a0, a5
-   944  2adb a05800e220a90097...	+CLRDB D_SLIF
+   943                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2ad3 a520                lda .s
+    91  2ad5 8534                sta .r
+    92  2ad7 a522                lda .s+2
+    93  2ad9 8536                sta .r+2
+
+; ******** Source: b816flow.a
+   944                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2adb a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2ade e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2ae0 a900                lda #0
+   263  2ae2 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2ae4 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816flow.a
    945  2ae6 4c141a             	jmp newstmt
    946                          
    947                          ; CASE or DEFAULT reached by running: the end of a case. Go past ENDSWITCH
@@ -4706,37 +8932,119 @@
    964  2b06 202710             	jsr skipstmt
    965  2b09 80e1               	bra @l
    966                          @sw:
-   967  2b0b a913004cc91c       	+ERROR E_SW
-   968                          
+   967                          	+ERROR E_SW
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2b0b a91300              lda #.e
+   284  2b0e 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    969                          ; ---------------------------------------------------------------- FOR, NEXT
    970                          
    971                          st_for:
    972  2b11 205835             	jsr getname
-   973  2b14 a73429ff00         	+GETC a5
+   973                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  2b14 a734                lda [.r]
+   280  2b16 29ff00              and #$00ff
+
+; ******** Source: b816flow.a
    974  2b19 c92800             	cmp #'('
    975  2b1c f04e               	beq @sn
    976  2b1e a51c               	lda d7
    977  2b20 c90400             	cmp #K_STR
    978  2b23 d006               	bne @nt
-   979  2b25 a903004cc91c       	+ERROR E_TM
+   979                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2b25 a90300              lda #.e
+   284  2b28 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    980                          @nt:
    981  2b2b 200837             	jsr scalar			; -> A1
-   982  2b2e a04800a5249738c8...	+STD32 a1, D_FORVAR
+   982                          	+STD32 a1, D_FORVAR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2b2e a04800              ldy #.o
+   226  2b31 a524                lda .r
+   227  2b33 9738                sta [a6],y
+   228  2b35 c8                  iny
+   229  2b36 c8                  iny
+   230  2b37 a526                lda .r+2
+   231  2b39 9738                sta [a6],y
+
+; ******** Source: b816flow.a
    983  2b3b a51c               	lda d7
-   984  2b3d a05c009738         	+STD D_FORKIND
-   985  2b42 a93d00850020c70f   	+EXPECT '='
+   984                          	+STD D_FORKIND
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  2b3d a05c00              ldy #.o
+   213  2b40 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+   985                          	+EXPECT '='
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  2b42 a93d00              lda #.c
+   292  2b45 8500                sta d0
+   293  2b47 20c70f              jsr expect
+
+; ******** Source: b816flow.a
    986  2b4a 20f17f             	jsr evalnum
-   987  2b4d a04800b7388524c8...	+LDD32 D_FORVAR, a1
-   988  2b5a a05c00b738         	+LDD D_FORKIND
+   987                          	+LDD32 D_FORVAR, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2b4d a04800              ldy #.o
+   217  2b50 b738                lda [a6],y
+   218  2b52 8524                sta .r
+   219  2b54 c8                  iny
+   220  2b55 c8                  iny
+   221  2b56 b738                lda [a6],y
+   222  2b58 8526                sta .r+2
+
+; ******** Source: b816flow.a
+   988                          	+LDD D_FORKIND
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  2b5a a05c00              ldy #.o
+   209  2b5d b738                lda [a6],y
+
+; ******** Source: b816flow.a
    989  2b5f 851c               	sta d7
    990  2b61 20e03a             	jsr assign
    991  2b64 20e521             	jsr fl_peek
    992  2b67 c9c200             	cmp #TK_TO
    993  2b6a f006               	beq @to
    994                          @sn:
-   995  2b6c a900004cc91c       	+ERROR E_SN
+   995                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2b6c a90000              lda #.e
+   284  2b6f 4cc91c              jmp error
+
+; ******** Source: b816flow.a
    996                          @to:
-   997  2b72 e634d002e636       	+INC32 a5
+   997                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2b72 e634                inc .r
+   133  2b74 d002                bne +
+   134  2b76 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
    998  2b78 20f17f             	jsr evalnum
    999  2b7b 20322c             	jsr forconv
   1000  2b7e a28000             	ldx #D_VA
@@ -4745,16 +9053,61 @@
   1003  2b87 20e521             	jsr fl_peek
   1004  2b8a c9c300             	cmp #TK_STEP
   1005  2b8d d00b               	bne @one
-  1006  2b8f e634d002e636       	+INC32 a5
+  1006                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2b8f e634                inc .r
+   133  2b91 d002                bne +
+   134  2b93 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
   1007  2b95 20f17f             	jsr evalnum
   1008  2b98 8028               	bra @st
   1009                          @one:
   1010  2b9a a90100             	lda #T_INT
-  1011  2b9d a080009738         	+STD D_VA
-  1012  2ba2 a08400a900009738...	+CLRD32 D_VA+4
-  1013  2bae a08800a900009738...	+CLRD32 D_VA+8
+  1011                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  2b9d a08000              ldy #.o
+   213  2ba0 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+  1012                          	+CLRD32 D_VA+4
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  2ba2 a08400              ldy #.o
+   235  2ba5 a90000              lda #0
+   236  2ba8 9738                sta [a6],y
+   237  2baa c8                  iny
+   238  2bab c8                  iny
+   239  2bac 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+  1013                          	+CLRD32 D_VA+8
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  2bae a08800              ldy #.o
+   235  2bb1 a90000              lda #0
+   236  2bb4 9738                sta [a6],y
+   237  2bb6 c8                  iny
+   238  2bb7 c8                  iny
+   239  2bb8 9738                sta [a6],y
+
+; ******** Source: b816flow.a
   1014  2bba a90100             	lda #1
-  1015  2bbd a088009738         	+STD D_VA+8
+  1015                          	+STD D_VA+8
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  2bbd a08800              ldy #.o
+   213  2bc0 9738                sta [a6],y
+
+; ******** Source: b816flow.a
   1016                          @st:
   1017  2bc2 20322c             	jsr forconv
   1018  2bc5 a28000             	ldx #D_VA
@@ -4762,7 +9115,19 @@
   1020  2bcb 204122             	jsr fl_cpv
   1021                          	; a FOR for the same variable that's still on the stack goes, with everything above it
   1022  2bce 206d22             	jsr fl_csp
-  1023  2bd1 a04800b738851cc8...	+LDD32 D_FORVAR, d7
+  1023                          	+LDD32 D_FORVAR, d7
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2bd1 a04800              ldy #.o
+   217  2bd4 b738                lda [a6],y
+   218  2bd6 851c                sta .r
+   219  2bd8 c8                  iny
+   220  2bd9 c8                  iny
+   221  2bda b738                lda [a6],y
+   222  2bdc 851e                sta .r+2
+
+; ******** Source: b816flow.a
   1024                          @fl:
   1025  2bde 208d22             	jsr fl_type
   1026  2be1 f019               	beq @push
@@ -4780,10 +9145,29 @@
   1038                          @push:
   1039  2bfc a90100             	lda #F_FOR
   1040  2bff 20f022             	jsr fl_pushf
-  1041  2c02 a05c00b738         	+LDD D_FORKIND
+  1041                          	+LDD D_FORKIND
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  2c02 a05c00              ldy #.o
+   209  2c05 b738                lda [a6],y
+
+; ******** Source: b816flow.a
   1042  2c07 a00200             	ldy #FR_KIND
   1043  2c0a 9720               	sta [a0],y
-  1044  2c0c a04800b7388540c8...	+LDD32 D_FORVAR, t0
+  1044                          	+LDD32 D_FORVAR, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2c0c a04800              ldy #.o
+   217  2c0f b738                lda [a6],y
+   218  2c11 8540                sta .r
+   219  2c13 c8                  iny
+   220  2c14 c8                  iny
+   221  2c15 b738                lda [a6],y
+   222  2c17 8542                sta .r+2
+
+; ******** Source: b816flow.a
   1045  2c19 a00400             	ldy #FR_VAR
   1046  2c1c 202922             	jsr fl_st0
   1047  2c1f 38                 	sec				; limit and step (they're next to each other)
@@ -4798,8 +9182,27 @@
   1056                          
   1057                          ; the FOR limit or step in VA to the type of the loop variable
   1058                          forconv:
-  1059  2c32 18a5386980008520...	+LEAD D_VA, a0
-  1060  2c41 a05c00b738         	+LDD D_FORKIND
+  1059                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  2c32 18                  clc
+   268  2c33 a538                lda a6
+   269  2c35 698000              adc #.o
+   270  2c38 8520                sta .r
+   271  2c3a a53a                lda a6+2
+   272  2c3c 690000              adc #0
+   273  2c3f 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1060                          	+LDD D_FORKIND
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  2c41 a05c00              ldy #.o
+   209  2c44 b738                lda [a6],y
+
+; ******** Source: b816flow.a
   1061  2c46 c90300             	cmp #K_FLT
   1062  2c49 d003               	bne @i
   1063  2c4b 4c3575             	jmp toflt
@@ -4807,16 +9210,40 @@
   1065  2c4e 4cdd74             	jmp toint
   1066                          
   1067                          st_next:
-  1068  2c51 641c641e           	+CLR32 d7			; variable address, 0 = any
+  1068                          	+CLR32 d7			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  2c51 641c                stz .r
+    75  2c53 641e                stz .r+2
+
+; ******** Source: b816flow.a
+  1068                           variable address, 0 = any
   1069  2c55 20e521             	jsr fl_peek
   1070  2c58 20e20f             	jsr isalpha
   1071  2c5b b017               	bcs @find
   1072  2c5d 205835             	jsr getname
   1073  2c60 203536             	jsr findvar
-  1074  2c63 a5200522           	+TST32 a0
+  1074                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  2c63 a520                lda .r
+   162  2c65 0522                ora .r+2
+
+; ******** Source: b816flow.a
   1075  2c67 f034               	beq @nf
   1076  2c69 20e336             	jsr vardata
-  1077  2c6c a524851ca526851e   	+MOV32 a1, d7
+  1077                          	+MOV32 a1, d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2c6c a524                lda .s
+    91  2c6e 851c                sta .r
+    92  2c70 a526                lda .s+2
+    93  2c72 851e                sta .r+2
+
+; ******** Source: b816flow.a
   1078                          @find:
   1079  2c74 206d22             	jsr fl_csp
   1080                          @l:
@@ -4824,7 +9251,14 @@
   1082  2c7a f021               	beq @nf
   1083  2c7c c90100             	cmp #F_FOR
   1084  2c7f d00b               	bne @skip
-  1085  2c81 a51c051e           	+TST32 d7
+  1085                          	+TST32 d7
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  2c81 a51c                lda .r
+   162  2c83 051e                ora .r+2
+
+; ******** Source: b816flow.a
   1086  2c85 f01c               	beq @found
   1087  2c87 202a23             	jsr fl_isvar
   1088  2c8a f017               	beq @found
@@ -4837,10 +9271,39 @@
   1095  2c98 20a022             	jsr fl_skip
   1096  2c9b 80da               	bra @l
   1097                          @nf:
-  1098  2c9d a907004cc91c       	+ERROR E_NF
+  1098                          	+ERROR E_NF
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  2c9d a90700              lda #.e
+   284  2ca0 4cc91c              jmp error
+
+; ******** Source: b816flow.a
   1099                          @found:
-  1100  2ca3 a03000a5209738c8...	+STD32 a0, D_CSP
-  1101  2cb0 a5208528a522852a   	+MOV32 a0, a2			; the frame
+  1100                          	+STD32 a0, D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  2ca3 a03000              ldy #.o
+   226  2ca6 a520                lda .r
+   227  2ca8 9738                sta [a6],y
+   228  2caa c8                  iny
+   229  2cab c8                  iny
+   230  2cac a522                lda .r+2
+   231  2cae 9738                sta [a6],y
+
+; ******** Source: b816flow.a
+  1101                          	+MOV32 a0, a2			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2cb0 a520                lda .s
+    91  2cb2 8528                sta .r
+    92  2cb4 a522                lda .s+2
+    93  2cb6 852a                sta .r+2
+
+; ******** Source: b816flow.a
+  1101                           the frame
   1102  2cb8 a00400             	ldy #FR_VAR
   1103  2cbb a22400             	ldx #a1
   1104  2cbe 203422             	jsr fl_ldl
@@ -4913,30 +9376,150 @@
   1171  2d50 a02600             	ldy #FR_STEP+6			; the sign of the step
   1172  2d53 829700             	brl @test
   1173                          @flt:
-  1174  2d56 a5248520a5268522   	+MOV32 a1, a0
-  1175  2d5e a9e0fc852ca91b00...	+LDI32 FPACC, a3
+  1174                          	+MOV32 a1, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2d56 a524                lda .s
+    91  2d58 8520                sta .r
+    92  2d5a a526                lda .s+2
+    93  2d5c 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1175                          	+LDI32 FPACC, a3
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  2d5e a9e0fc              lda #(.v) & $ffff
+    79  2d61 852c                sta .r
+    80  2d63 a91b00              lda #((.v) >> 16) & $ffff
+    81  2d66 852e                sta .r+2
+
+; ******** Source: b816flow.a
   1176  2d68 200d74             	jsr fcopy
-  1177  2d6b a5288520a52a8522   	+MOV32 a2, a0
-  1178  2d73 18a5206924008520...	+ADDI32 FR_STEP+4, a0
-  1179  2d82 a9f0fc852ca91b00...	+LDI32 FPARG, a3
+  1177                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2d6b a528                lda .s
+    91  2d6d 8520                sta .r
+    92  2d6f a52a                lda .s+2
+    93  2d71 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1178                          	+ADDI32 FR_STEP+4, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  2d73 18                  clc
+   115  2d74 a520                lda .r
+   116  2d76 692400              adc #(.v) & $ffff
+   117  2d79 8520                sta .r
+   118  2d7b a522                lda .r+2
+   119  2d7d 690000              adc #((.v) >> 16) & $ffff
+   120  2d80 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1179                          	+LDI32 FPARG, a3
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  2d82 a9f0fc              lda #(.v) & $ffff
+    79  2d85 852c                sta .r
+    80  2d87 a91b00              lda #((.v) >> 16) & $ffff
+    81  2d8a 852e                sta .r+2
+
+; ******** Source: b816flow.a
   1180  2d8c 200d74             	jsr fcopy
-  1181  2d8f e220               	+A8
+  1181                          	+A8
+
+; ******** macro from b816mac.a
+    54  2d8f e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
   1182  2d91 a920               	lda #X
   1183  2d93 8f44fc1b           	sta FP_ADD
-  1184  2d97 c220               	+A16
+  1184                          	+A16
+
+; ******** macro from b816mac.a
+    58  2d97 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
   1185  2d99 207f74             	jsr fcheck
-  1186  2d9c a9e0fc8520a91b00...	+LDI32 FPACC, a0
-  1187  2da6 a524852ca526852e   	+MOV32 a1, a3
+  1186                          	+LDI32 FPACC, a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  2d9c a9e0fc              lda #(.v) & $ffff
+    79  2d9f 8520                sta .r
+    80  2da1 a91b00              lda #((.v) >> 16) & $ffff
+    81  2da4 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1187                          	+MOV32 a1, a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2da6 a524                lda .s
+    91  2da8 852c                sta .r
+    92  2daa a526                lda .s+2
+    93  2dac 852e                sta .r+2
+
+; ******** Source: b816flow.a
   1188  2dae 200d74             	jsr fcopy
-  1189  2db1 a5288520a52a8522   	+MOV32 a2, a0
-  1190  2db9 18a5206914008520...	+ADDI32 FR_LIMIT+4, a0
-  1191  2dc8 a9f0fc852ca91b00...	+LDI32 FPARG, a3
+  1189                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2db1 a528                lda .s
+    91  2db3 8520                sta .r
+    92  2db5 a52a                lda .s+2
+    93  2db7 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1190                          	+ADDI32 FR_LIMIT+4, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  2db9 18                  clc
+   115  2dba a520                lda .r
+   116  2dbc 691400              adc #(.v) & $ffff
+   117  2dbf 8520                sta .r
+   118  2dc1 a522                lda .r+2
+   119  2dc3 690000              adc #((.v) >> 16) & $ffff
+   120  2dc6 8522                sta .r+2
+
+; ******** Source: b816flow.a
+  1191                          	+LDI32 FPARG, a3
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  2dc8 a9f0fc              lda #(.v) & $ffff
+    79  2dcb 852c                sta .r
+    80  2dcd a91b00              lda #((.v) >> 16) & $ffff
+    81  2dd0 852e                sta .r+2
+
+; ******** Source: b816flow.a
   1192  2dd2 200d74             	jsr fcopy
-  1193  2dd5 e220               	+A8
+  1193                          	+A8
+
+; ******** macro from b816mac.a
+    54  2dd5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816flow.a
   1194  2dd7 a920               	lda #X
   1195  2dd9 8f4ffc1b           	sta FP_CMP
   1196  2ddd afbffc1b           	lda FPCOND
-  1197  2de1 c220               	+A16
+  1197                          	+A16
+
+; ******** macro from b816mac.a
+    58  2de1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816flow.a
   1198  2de3 29ff00             	and #$00ff
   1199  2de6 8510               	sta d4
   1200  2de8 6412               	stz d4+2
@@ -4952,7 +9535,16 @@
   1210  2dfa 290500             	and #5				; step < 0: go on while var >= limit
   1211                          @t:
   1212  2dfd aa                 	tax
-  1213  2dfe a5288520a52a8522   	+MOV32 a2, a0
+  1213                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2dfe a528                lda .s
+    91  2e00 8520                sta .r
+    92  2e02 a52a                lda .s+2
+    93  2e04 8522                sta .r+2
+
+; ******** Source: b816flow.a
   1214  2e06 8a                 	txa
   1215  2e07 f006               	beq @done
   1216  2e09 20c122             	jsr fl_resume
@@ -4962,7 +9554,16 @@
   1220  2e12 20e521             	jsr fl_peek
   1221  2e15 c92c00             	cmp #','
   1222  2e18 d009               	bne @r
-  1223  2e1a e634d002e636       	+INC32 a5
+  1223                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2e1a e634                inc .r
+   133  2e1c d002                bne +
+   134  2e1e e636                inc .r+2
+   135                          +
+
+; ******** Source: b816flow.a
   1224  2e20 4c512c             	jmp st_next
   1225                          @r:
   1226  2e23 60                 	rts
@@ -4999,9 +9600,11 @@
   1257  2e48 c8                 	iny
   1258  2e49 c8                 	iny
   1259  2e4a 60                 	rts
+  1260                          
 
 ; ******** Source: b816.a
-    25                          	; simple statements, RUN/GOTO/GOSUB/ON, IF, WHILE, SWITCH, FOR
+    25                           simple statements, RUN/GOTO/GOSUB/ON, IF, WHILE, SWITCH, FOR
+    26                          	!source "b816io.a"		;
 
 ; ******** Source: b816io.a
      1                          ; IML BASIC 65816: module io (see docs/basic816.md)
@@ -5015,13 +9618,37 @@
      9                          
     10                          st_let:
     11  2e4b 204539             	jsr target			; -> A1, D7
-    12  2e4e d426d424           	+PUSH32 a1
+    12                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  2e4e d426                pei (.r+2)
+   196  2e50 d424                pei (.r)
+
+; ******** Source: b816io.a
     13  2e52 d41c               	pei (d7)
-    14  2e54 a93d00850020c70f   	+EXPECT '='
+    14                          	+EXPECT '='
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  2e54 a93d00              lda #.c
+   292  2e57 8500                sta d0
+   293  2e59 20c70f              jsr expect
+
+; ******** Source: b816io.a
     15  2e5c 20dd3b             	jsr eval
     16  2e5f 68                 	pla
     17  2e60 851c               	sta d7
-    18  2e62 688524688526       	+POP32 a1
+    18                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  2e62 68                  pla
+   200  2e63 8524                sta .r
+   201  2e65 68                  pla
+   202  2e66 8526                sta .r+2
+
+; ******** Source: b816io.a
     19  2e68 4ce03a             	jmp assign
     20                          
     21                          ; PRINT [#n,] items: to file n if there's a #n (D_FOUT, for putc), else to the screen
@@ -5037,11 +9664,41 @@
     31  2e7d 641e               	stz d7+2
     32  2e7f 8015               	bra @l
     33                          @end:
-    34  2e81 a51c051e           	+TST32 d7
+    34                          	+TST32 d7
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  2e81 a51c                lda .r
+   162  2e83 051e                ora .r+2
+
+; ******** Source: b816io.a
     35  2e85 d003               	bne @r
     36  2e87 20fc0d             	jsr crlf
     37                          @r:
-    38  2e8a a0f807e220a90097...	+CLRDB D_FOUT			; output back on the screen
+    38                          	+CLRDB D_FOUT			;
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2e8a a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2e8d e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2e8f a900                lda #0
+   263  2e91 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2e93 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816io.a
+    38                           output back on the screen
     39  2e95 60                 	rts
     40                          @l:
     41  2e96 20d22f             	jsr io_peek
@@ -5055,13 +9712,39 @@
     49  2eaa 641e               	stz d7+2
     50  2eac c93b00             	cmp #';'
     51  2eaf d008               	bne @c
-    52  2eb1 e634d002e636       	+INC32 a5
+    52                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2eb1 e634                inc .r
+   133  2eb3 d002                bne +
+   134  2eb5 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
     53  2eb7 80dd               	bra @l
     54                          @c:
     55  2eb9 c92c00             	cmp #','
     56  2ebc d04a               	bne @t
-    57  2ebe e634d002e636       	+INC32 a5
-    58  2ec4 a0f807b73829ff00   	+LDDB D_FOUT
+    57                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2ebe e634                inc .r
+   133  2ec0 d002                bne +
+   134  2ec2 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
+    58                          	+LDDB D_FOUT
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  2ec4 a0f807              ldy #.o
+   250  2ec7 b738                lda [a6],y
+   251  2ec9 29ff00              and #$00ff
+
+; ******** Source: b816io.a
     59  2ecc d019               	bne @fz
     60                          @z:
     61  2ece 20010e             	jsr space			; to the next 14 column zone
@@ -5097,7 +9780,16 @@
     91                          @t:
     92  2f08 c9c900             	cmp #TK_TAB
     93  2f0b d017               	bne @s
-    94  2f0d e634d002e636       	+INC32 a5
+    94                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2f0d e634                inc .r
+   133  2f0f d002                bne +
+   134  2f11 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
     95  2f13 20642f             	jsr parenbytep			; TAB(0) is the first column
     96                          @tl:
     97  2f16 20148d             	jsr outcol
@@ -5109,7 +9801,16 @@
    103                          @s:
    104  2f24 c9ca00             	cmp #TK_SPC
    105  2f27 d01a               	bne @e
-   106  2f29 e634d002e636       	+INC32 a5
+   106                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2f29 e634                inc .r
+   133  2f2b d002                bne +
+   134  2f2d e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    107  2f2f 20642f             	jsr parenbytep
    108                          @sl:
    109  2f32 a504               	lda d1
@@ -5129,9 +9830,25 @@
    123                          
    124                          ; ( byte expression ) -> D1
    125                          parenbyte:
-   126  2f50 a92800850020c70f   	+EXPECT '('
+   126                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  2f50 a92800              lda #.c
+   292  2f53 8500                sta d0
+   293  2f55 20c70f              jsr expect
+
+; ******** Source: b816io.a
    127  2f58 203280             	jsr evalbyte
-   128  2f5b a92900850020c70f   	+EXPECT ')'
+   128                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  2f5b a92900              lda #.c
+   292  2f5e 8500                sta d0
+   293  2f60 20c70f              jsr expect
+
+; ******** Source: b816io.a
    129  2f63 60                 	rts
    130                          
    131                          ; parenbyte while printing to a file: as evalp
@@ -5150,26 +9867,108 @@
    144                          ; (branch here) D_FOUT = what io_fsave kept on the stack, then return
    145                          io_frest:
    146  2f72 68                 	pla
-   147  2f73 a0f807e2209738c2...	+STDB D_FOUT
+   147                          	+STDB D_FOUT
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  2f73 a0f807              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  2f76 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  2f78 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  2f7a c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816io.a
    148  2f7c 60                 	rts
    149                          
    150                          ; D_FOUT on the stack (under the return address: the caller pulls it with io_frest), then 0
    151                          io_fsave:
-   152  2f7d a0f807b73829ff00   	+LDDB D_FOUT
+   152                          	+LDDB D_FOUT
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  2f7d a0f807              ldy #.o
+   250  2f80 b738                lda [a6],y
+   251  2f82 29ff00              and #$00ff
+
+; ******** Source: b816io.a
    153  2f85 aa                 	tax
    154  2f86 68                 	pla
    155  2f87 da                 	phx
    156  2f88 48                 	pha
-   157  2f89 a0f807e220a90097...	+CLRDB D_FOUT
+   157                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  2f89 a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  2f8c e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  2f8e a900                lda #0
+   263  2f90 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  2f92 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816io.a
    158  2f94 60                 	rts
    159                          
    160                          ; print VA: strings as they are, numbers with a space (or -) in front and a space after
    161                          printva:
-   162  2f95 a08000b738         	+LDD D_VA
+   162                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  2f95 a08000              ldy #.o
+   209  2f98 b738                lda [a6],y
+
+; ******** Source: b816io.a
    163  2f9a c90300             	cmp #T_STR
    164  2f9d d01d               	bne @n
-   165  2f9f a08400b7388520c8...	+LDD32 D_VA+4, a0
-   166  2fac a08800b7388504c8...	+LDD32 D_VA+8, d1
+   165                          	+LDD32 D_VA+4, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2f9f a08400              ldy #.o
+   217  2fa2 b738                lda [a6],y
+   218  2fa4 8520                sta .r
+   219  2fa6 c8                  iny
+   220  2fa7 c8                  iny
+   221  2fa8 b738                lda [a6],y
+   222  2faa 8522                sta .r+2
+
+; ******** Source: b816io.a
+   166                          	+LDD32 D_VA+8, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  2fac a08800              ldy #.o
+   217  2faf b738                lda [a6],y
+   218  2fb1 8504                sta .r
+   219  2fb3 c8                  iny
+   220  2fb4 c8                  iny
+   221  2fb5 b738                lda [a6],y
+   222  2fb7 8506                sta .r+2
+
+; ******** Source: b816io.a
    167  2fb9 4c930e             	jmp putn
    168                          @n:
    169  2fbc 20f577             	jsr numtext			; -> A0
@@ -5191,14 +9990,32 @@
    185                          
    186                          ; peeka0 (skip spaces at A0) for the text at A3: A0 = A3 first
    187                          io_pka3:
-   188  2fdb a52c8520a52e8522   	+MOV32 a3, a0
+   188                          	+MOV32 a3, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  2fdb a52c                lda .s
+    91  2fdd 8520                sta .r
+    92  2fdf a52e                lda .s+2
+    93  2fe1 8522                sta .r+2
+
+; ******** Source: b816io.a
    189                          ; skip spaces at A0 -> A = the next byte (high byte 0), Z set if it's 0. keeps all but A0
    190                          io_pka0:
    191  2fe3 a720               	lda [a0]
    192  2fe5 29ff00             	and #$00ff
    193  2fe8 c92000             	cmp #' '
    194  2feb d008               	bne @r
-   195  2fed e620d002e622       	+INC32 a0
+   195                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  2fed e620                inc .r
+   133  2fef d002                bne +
+   134  2ff1 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    196  2ff3 80ee               	bra io_pka0
    197                          @r:
    198  2ff5 29ff00             	and #$00ff			; Z
@@ -5216,18 +10033,47 @@
    210  3007 20d22f             	jsr io_peek
    211  300a c92c00             	cmp #','
    212  300d d008               	bne @s
-   213  300f e634d002e636       	+INC32 a5
+   213                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  300f e634                inc .r
+   133  3011 d002                bne +
+   134  3013 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    214  3015 38                 	sec
    215  3016 60                 	rts
    216                          @s:
-   217  3017 a93b00850020c70f   	+EXPECT ';'
+   217                          	+EXPECT ';'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  3017 a93b00              lda #.c
+   292  301a 8500                sta d0
+   293  301c 20c70f              jsr expect
+
+; ******** Source: b816io.a
    218                          @n:
    219  301f 18                 	clc
    220  3020 60                 	rts
    221                          
    222                          ; Ctrl-Z in INPUT / LINE INPUT
    223                          io_brk:
-   224  3021 a02c00b7388534c8...	+LDD32 D_STMT, a5
+   224                          	+LDD32 D_STMT, a5
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  3021 a02c00              ldy #.o
+   217  3024 b738                lda [a6],y
+   218  3026 8534                sta .r
+   219  3028 c8                  iny
+   220  3029 c8                  iny
+   221  302a b738                lda [a6],y
+   222  302c 8536                sta .r+2
+
+; ******** Source: b816io.a
    225  302e 4c7d21             	jmp do_break
    226                          
    227                          st_input:
@@ -5236,34 +10082,122 @@
    230  3037 d003               	bne @nf
    231  3039 4c6193             	jmp st_finput
    232                          @nf:
-   233  303c a04c00a5349738c8...	+STD32 a5, D_INSAVE
+   233                          	+STD32 a5, D_INSAVE
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  303c a04c00              ldy #.o
+   226  303f a534                lda .r
+   227  3041 9738                sta [a6],y
+   228  3043 c8                  iny
+   229  3044 c8                  iny
+   230  3045 a536                lda .r+2
+   231  3047 9738                sta [a6],y
+
+; ******** Source: b816io.a
    234                          @again:
    235  3049 20f92f             	jsr io_prompt
    236  304c b006               	bcs @read
    237  304e 20190e             	jsr pstr
    238  3051 3f2000             	!tx "? ",0
    239                          @read:
-   240  3054 d436d434           	+PUSH32 a5
+   240                          	+PUSH32 a5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3054 d436                pei (.r+2)
+   196  3056 d434                pei (.r)
+
+; ******** Source: b816io.a
    241  3058 20150f             	jsr inputline
    242  305b a500               	lda d0
    243  305d 30c2               	bmi io_brk
-   244  305f 688534688536       	+POP32 a5
-   245  3065 a520852ca522852e   	+MOV32 a0, a3			; the typed line
+   244                          	+POP32 a5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  305f 68                  pla
+   200  3060 8534                sta .r
+   201  3062 68                  pla
+   202  3063 8536                sta .r+2
+
+; ******** Source: b816io.a
+   245                          	+MOV32 a0, a3			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3065 a520                lda .s
+    91  3067 852c                sta .r
+    92  3069 a522                lda .s+2
+    93  306b 852e                sta .r+2
+
+; ******** Source: b816io.a
+   245                           the typed line
    246                          @var:
-   247  306d d42ed42c           	+PUSH32 a3
+   247                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  306d d42e                pei (.r+2)
+   196  306f d42c                pei (.r)
+
+; ******** Source: b816io.a
    248  3071 204539             	jsr target			; -> A1, D7
-   249  3074 68852c68852e       	+POP32 a3
-   250  307a a52c8520a52e8522   	+MOV32 a3, a0
+   249                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3074 68                  pla
+   200  3075 852c                sta .r
+   201  3077 68                  pla
+   202  3078 852e                sta .r+2
+
+; ******** Source: b816io.a
+   250                          	+MOV32 a3, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  307a a52c                lda .s
+    91  307c 8520                sta .r
+    92  307e a52e                lda .s+2
+    93  3080 8522                sta .r+2
+
+; ******** Source: b816io.a
    251  3082 203f31             	jsr field			; -> A0 = text, D1 = length, A3 after the field (keeps A1, D7)
    252  3085 20ea30             	jsr io_val
    253  3088 d03b               	bne @redo
-   254  308a d42ed42c           	+PUSH32 a3
+   254                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  308a d42e                pei (.r+2)
+   196  308c d42c                pei (.r)
+
+; ******** Source: b816io.a
    255  308e 20e03a             	jsr assign
-   256  3091 68852c68852e       	+POP32 a3
+   256                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3091 68                  pla
+   200  3092 852c                sta .r
+   201  3094 68                  pla
+   202  3095 852e                sta .r+2
+
+; ******** Source: b816io.a
    257  3097 20d22f             	jsr io_peek
    258  309a c92c00             	cmp #','
    259  309d d00d               	bne @done
-   260  309f e634d002e636       	+INC32 a5
+   260                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  309f e634                inc .r
+   133  30a1 d002                bne +
+   134  30a3 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    261  30a5 20db2f             	jsr io_pka3
    262  30a8 f01b               	beq @redo			; not enough typed
    263  30aa 80c1               	bra @var
@@ -5277,7 +10211,19 @@
    271                          @redo:
    272  30c5 20190e             	jsr pstr
    273  30c8 3f5265646f206672...	!tx "?Redo from start",13,0
-   274  30da a04c00b7388534c8...	+LDD32 D_INSAVE, a5
+   274                          	+LDD32 D_INSAVE, a5
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  30da a04c00              ldy #.o
+   217  30dd b738                lda [a6],y
+   218  30df 8534                sta .r
+   219  30e1 c8                  iny
+   220  30e2 c8                  iny
+   221  30e3 b738                lda [a6],y
+   222  30e5 8536                sta .r+2
+
+; ******** Source: b816io.a
    275  30e7 825fff             	brl @again
    276                          
    277                          ; the text at A0 (length D1) into VA for a variable of kind D7: a string as it is, or a
@@ -5286,16 +10232,64 @@
    280  30ea a51c               	lda d7
    281  30ec c90400             	cmp #K_STR
    282  30ef f029               	beq io_vstr
-   283  30f1 a5048500a5068502   	+MOV32 d1, d0
-   284  30f9 d426d424           	+PUSH32 a1
-   285  30fd d42ed42c           	+PUSH32 a3
+   283                          	+MOV32 d1, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  30f1 a504                lda .s
+    91  30f3 8500                sta .r
+    92  30f5 a506                lda .s+2
+    93  30f7 8502                sta .r+2
+
+; ******** Source: b816io.a
+   284                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  30f9 d426                pei (.r+2)
+   196  30fb d424                pei (.r)
+
+; ******** Source: b816io.a
+   285                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  30fd d42e                pei (.r+2)
+   196  30ff d42c                pei (.r)
+
+; ******** Source: b816io.a
    286  3101 d41c               	pei (d7)
    287  3103 209d7a             	jsr strnum
    288  3106 68                 	pla
    289  3107 851c               	sta d7
-   290  3109 68852c68852e       	+POP32 a3
-   291  310f 688524688526       	+POP32 a1
-   292  3115 a5000502           	+TST32 d0
+   290                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3109 68                  pla
+   200  310a 852c                sta .r
+   201  310c 68                  pla
+   202  310d 852e                sta .r+2
+
+; ******** Source: b816io.a
+   291                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  310f 68                  pla
+   200  3110 8524                sta .r
+   201  3112 68                  pla
+   202  3113 8526                sta .r+2
+
+; ******** Source: b816io.a
+   292                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  3115 a500                lda .r
+   162  3117 0502                ora .r+2
+
+; ******** Source: b816io.a
    293  3119 60                 	rts
    294                          ; VA = the string at A0, length D1. Z set
    295                          io_vstr:
@@ -5315,7 +10309,14 @@
    309  312f a506               	lda d1+2
    310  3131 9738               	sta [a6],y
    311  3133 a90300             	lda #T_STR
-   312  3136 a080009738         	+STD D_VA
+   312                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  3136 a08000              ldy #.o
+   213  3139 9738                sta [a6],y
+
+; ******** Source: b816io.a
    313  313b a90000             	lda #0
    314  313e 60                 	rts
    315                          
@@ -5325,7 +10326,16 @@
    319  313f 20e32f             	jsr io_pka0
    320  3142 c92200             	cmp #'"'
    321  3145 d00e               	bne @u
-   322  3147 e620d002e622       	+INC32 a0
+   322                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3147 e620                inc .r
+   133  3149 d002                bne +
+   134  314b e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    323  314d 207c31             	jsr io_scanq
    324  3150 20e32f             	jsr io_pka0
    325  3153 8006               	bra @comma
@@ -5337,16 +10347,52 @@
    331  315d 29ff00             	and #$00ff
    332  3160 c92c00             	cmp #','
    333  3163 d006               	bne @r
-   334  3165 e620d002e622       	+INC32 a0
+   334                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3165 e620                inc .r
+   133  3167 d002                bne +
+   134  3169 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    335                          @r:
-   336  316b a520852ca522852e   	+MOV32 a0, a3
-   337  3173 a5288520a52a8522   	+MOV32 a2, a0
+   336                          	+MOV32 a0, a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  316b a520                lda .s
+    91  316d 852c                sta .r
+    92  316f a522                lda .s+2
+    93  3171 852e                sta .r+2
+
+; ******** Source: b816io.a
+   337                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3173 a528                lda .s
+    91  3175 8520                sta .r
+    92  3177 a52a                lda .s+2
+    93  3179 8522                sta .r+2
+
+; ******** Source: b816io.a
    338  317b 60                 	rts
    339                          
    340                          ; A0 just after an opening quote: A2 = A0, D1 = the length up to the closing quote (or the
    341                          ; end of the line), A0 after the closing quote (or at the zero)
    342                          io_scanq:
-   343  317c a5208528a522852a   	+MOV32 a0, a2
+   343                          	+MOV32 a0, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  317c a520                lda .s
+    91  317e 8528                sta .r
+    92  3180 a522                lda .s+2
+    93  3182 852a                sta .r+2
+
+; ******** Source: b816io.a
    344  3184 a00000             	ldy #0
    345                          @l:
    346  3187 b728               	lda [a2],y
@@ -5378,7 +10424,16 @@
    372                          ; length without the spaces at the end
    373                          io_scanu:
    374  31ab 8580               	sta io_stop
-   375  31ad a5208528a522852a   	+MOV32 a0, a2
+   375                          	+MOV32 a0, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  31ad a520                lda .s
+    91  31af 8528                sta .r
+    92  31b1 a522                lda .s+2
+    93  31b3 852a                sta .r+2
+
+; ******** Source: b816io.a
    376  31b5 a00000             	ldy #0
    377                          @l:
    378  31b8 b728               	lda [a2],y
@@ -5413,7 +10468,16 @@
    407  31e8 f003               	beq @i
    408  31ea 4ce246             	jmp st_gline
    409                          @i:
-   410  31ed e634d002e636       	+INC32 a5
+   410                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  31ed e634                inc .r
+   133  31ef d002                bne +
+   134  31f1 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    411  31f3 20d22f             	jsr io_peek
    412  31f6 c92300             	cmp #'#'
    413  31f9 d003               	bne @nf
@@ -5424,15 +10488,47 @@
    418  3204 a51c               	lda d7
    419  3206 c90400             	cmp #K_STR
    420  3209 d03c               	bne @tm
-   421  320b d426d424           	+PUSH32 a1
-   422  320f d436d434           	+PUSH32 a5
+   421                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  320b d426                pei (.r+2)
+   196  320d d424                pei (.r)
+
+; ******** Source: b816io.a
+   422                          	+PUSH32 a5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  320f d436                pei (.r+2)
+   196  3211 d434                pei (.r)
+
+; ******** Source: b816io.a
    423  3213 20150f             	jsr inputline
    424  3216 a500               	lda d0
    425  3218 1003               	bpl @ok
    426  321a 4c2130             	jmp io_brk
    427                          @ok:
-   428  321d 688534688536       	+POP32 a5
-   429  3223 688524688526       	+POP32 a1
+   428                          	+POP32 a5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  321d 68                  pla
+   200  321e 8534                sta .r
+   201  3220 68                  pla
+   202  3221 8536                sta .r+2
+
+; ******** Source: b816io.a
+   429                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3223 68                  pla
+   200  3224 8524                sta .r
+   201  3226 68                  pla
+   202  3227 8526                sta .r+2
+
+; ******** Source: b816io.a
    430  3229 a00000             	ldy #0
    431                          @len:
    432  322c b720               	lda [a0],y
@@ -5449,46 +10545,149 @@
    443  3242 641e               	stz d7+2
    444  3244 4ce03a             	jmp assign
    445                          @tm:
-   446  3247 a903004cc91c       	+ERROR E_TM
-   447                          
+   446                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3247 a90300              lda #.e
+   284  324a 4cc91c              jmp error
+
+; ******** Source: b816io.a
    448                          ; ---------------------------------------------------------------- READ, DATA, RESTORE
    449                          
    450                          st_read:
    451                          @l:
    452  324d 204539             	jsr target			; -> A1, D7
-   453  3250 d426d424           	+PUSH32 a1
+   453                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3250 d426                pei (.r+2)
+   196  3252 d424                pei (.r)
+
+; ******** Source: b816io.a
    454  3254 d41c               	pei (d7)
    455  3256 209b32             	jsr dataitem			; -> A0, D1
    456  3259 68                 	pla
    457  325a 851c               	sta d7
-   458  325c 688524688526       	+POP32 a1
+   458                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  325c 68                  pla
+   200  325d 8524                sta .r
+   201  325f 68                  pla
+   202  3260 8526                sta .r+2
+
+; ******** Source: b816io.a
    459  3262 20ea30             	jsr io_val
    460  3265 d014               	bne @sn
    461  3267 20e03a             	jsr assign
    462  326a 20d22f             	jsr io_peek
    463  326d c92c00             	cmp #','
    464  3270 d008               	bne @r
-   465  3272 e634d002e636       	+INC32 a5
+   465                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3272 e634                inc .r
+   133  3274 d002                bne +
+   134  3276 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    466  3278 80d3               	bra @l
    467                          @r:
    468  327a 60                 	rts
    469                          @sn:
-   470  327b a03400b7388540c8...	+LDD32 D_DATLIN, t0		; the error is in the DATA line
-   471  3288 a02800a5409738c8...	+STD32 t0, D_CURLIN
-   472  3295 a900004cc91c       	+ERROR E_SN
-   473                          
+   470                          	+LDD32 D_DATLIN, t0		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  327b a03400              ldy #.o
+   217  327e b738                lda [a6],y
+   218  3280 8540                sta .r
+   219  3282 c8                  iny
+   220  3283 c8                  iny
+   221  3284 b738                lda [a6],y
+   222  3286 8542                sta .r+2
+
+; ******** Source: b816io.a
+   470                           the error is in the DATA line
+   471                          	+STD32 t0, D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  3288 a02800              ldy #.o
+   226  328b a540                lda .r
+   227  328d 9738                sta [a6],y
+   228  328f c8                  iny
+   229  3290 c8                  iny
+   230  3291 a542                lda .r+2
+   231  3293 9738                sta [a6],y
+
+; ******** Source: b816io.a
+   472                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3295 a90000              lda #.e
+   284  3298 4cc91c              jmp error
+
+; ******** Source: b816io.a
    474                          ; the next DATA item -> A0 = text, D1 = length
    475                          dataitem:
-   476  329b a03800b7388520c8...	+LDD32 D_DATPTR, a0
-   477  32a8 a03400b7388524c8...	+LDD32 D_DATLIN, a1
-   478  32b5 a05a00b73829ff00   	+LDDB D_DATIN
+   476                          	+LDD32 D_DATPTR, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  329b a03800              ldy #.o
+   217  329e b738                lda [a6],y
+   218  32a0 8520                sta .r
+   219  32a2 c8                  iny
+   220  32a3 c8                  iny
+   221  32a4 b738                lda [a6],y
+   222  32a6 8522                sta .r+2
+
+; ******** Source: b816io.a
+   477                          	+LDD32 D_DATLIN, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  32a8 a03400              ldy #.o
+   217  32ab b738                lda [a6],y
+   218  32ad 8524                sta .r
+   219  32af c8                  iny
+   220  32b0 c8                  iny
+   221  32b1 b738                lda [a6],y
+   222  32b3 8526                sta .r+2
+
+; ******** Source: b816io.a
+   478                          	+LDDB D_DATIN
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  32b5 a05a00              ldy #.o
+   250  32b8 b738                lda [a6],y
+   251  32ba 29ff00              and #$00ff
+
+; ******** Source: b816io.a
    479  32bd f015               	beq @search
    480  32bf c90100             	cmp #1
    481  32c2 f035               	beq @item
    482  32c4 20e32f             	jsr io_pka0			; after an item: a comma, or the end of the statement
    483  32c7 c92c00             	cmp #','
    484  32ca d008               	bne @search
-   485  32cc e620d002e622       	+INC32 a0
+   485                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  32cc e620                inc .r
+   133  32ce d002                bne +
+   134  32d0 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    486  32d2 8025               	bra @item
    487                          @search:
    488  32d4 a724               	lda [a1]			; no program at all
@@ -5507,27 +10706,105 @@
    501  32ef 3050               	bmi @od
    502  32f1 80e5               	bra @sl
    503                          @found:
-   504  32f3 e620d002e622       	+INC32 a0
+   504                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  32f3 e620                inc .r
+   133  32f5 d002                bne +
+   134  32f7 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    505                          @item:
    506  32f9 20e32f             	jsr io_pka0
    507  32fc c92200             	cmp #'"'
    508  32ff d00b               	bne @u
-   509  3301 e620d002e622       	+INC32 a0
+   509                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3301 e620                inc .r
+   133  3303 d002                bne +
+   134  3305 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    510  3307 207c31             	jsr io_scanq
    511  330a 8006               	bra @save
    512                          @u:
    513  330c a93a00             	lda #':'
    514  330f 20ab31             	jsr io_scanu
    515                          @save:
-   516  3312 a03800a5209738c8...	+STD32 a0, D_DATPTR
-   517  331f a03400a5249738c8...	+STD32 a1, D_DATLIN
+   516                          	+STD32 a0, D_DATPTR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  3312 a03800              ldy #.o
+   226  3315 a520                lda .r
+   227  3317 9738                sta [a6],y
+   228  3319 c8                  iny
+   229  331a c8                  iny
+   230  331b a522                lda .r+2
+   231  331d 9738                sta [a6],y
+
+; ******** Source: b816io.a
+   517                          	+STD32 a1, D_DATLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  331f a03400              ldy #.o
+   226  3322 a524                lda .r
+   227  3324 9738                sta [a6],y
+   228  3326 c8                  iny
+   229  3327 c8                  iny
+   230  3328 a526                lda .r+2
+   231  332a 9738                sta [a6],y
+
+; ******** Source: b816io.a
    518  332c a90200             	lda #2
-   519  332f a05a00e2209738c2...	+STDB D_DATIN
-   520  3338 a5288520a52a8522   	+MOV32 a2, a0
+   519                          	+STDB D_DATIN
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  332f a05a00              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  3332 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  3334 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  3336 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816io.a
+   520                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3338 a528                lda .s
+    91  333a 8520                sta .r
+    92  333c a52a                lda .s+2
+    93  333e 8522                sta .r+2
+
+; ******** Source: b816io.a
    521  3340 60                 	rts
    522                          @od:
-   523  3341 a909004cc91c       	+ERROR E_OD
-   524                          
+   523                          	+ERROR E_OD
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3341 a90900              lda #.e
+   284  3344 4cc91c              jmp error
+
+; ******** Source: b816io.a
    525                          ; RESTORE [line]
    526                          st_restore:
    527  3347 20b60f             	jsr peek
@@ -5535,15 +10812,40 @@
    529  334d b00f               	bcs @top
    530  334f 20fd05             	jsr jumpline
    531  3352 200d0b             	jsr findline
-   532  3355 a5040506           	+TST32 d1
+   532                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  3355 a504                lda .r
+   162  3357 0506                ora .r+2
+
+; ******** Source: b816io.a
    533  3359 f015               	beq @us
    534  335b 4c380d             	jmp restore_at
    535                          @top:
-   536  335e 18a5386900408520...	+LEAD D_SIZE, a0
+   536                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  335e 18                  clc
+   268  335f a538                lda a6
+   269  3361 690040              adc #.o
+   270  3364 8520                sta .r
+   271  3366 a53a                lda a6+2
+   272  3368 690000              adc #0
+   273  336b 8522                sta .r+2
+
+; ******** Source: b816io.a
    537  336d 4c380d             	jmp restore_at
    538                          @us:
-   539  3370 a902004cc91c       	+ERROR E_US
-   540                          
+   539                          	+ERROR E_US
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3370 a90200              lda #.e
+   284  3373 4cc91c              jmp error
+
+; ******** Source: b816io.a
    541                          ; ---------------------------------------------------------------- DIM
    542                          
    543                          ; the SUBBLK bytes on the stack (as the caller sees them at S+1) are at A2 (bank 0)
@@ -5579,7 +10881,14 @@
    573  33ac 098000             	ora #$80
    574  33af 851c               	sta d7
    575  33b1 203536             	jsr findvar
-   576  33b4 a5200522           	+TST32 a0
+   576                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  33b4 a520                lda .r
+   162  33b6 0522                ora .r+2
+
+; ******** Source: b816io.a
    577  33b8 d023               	bne @dd
    578  33ba 20e333             	jsr io_sub
    579  33bd 20213a             	jsr makearray
@@ -5590,15 +10899,37 @@
    584  33c6 20d22f             	jsr io_peek
    585  33c9 c92c00             	cmp #','
    586  33cc d008               	bne @r
-   587  33ce e634d002e636       	+INC32 a5
+   587                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  33ce e634                inc .r
+   133  33d0 d002                bne +
+   134  33d2 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    588  33d4 80a0               	bra st_dim
    589                          @r:
    590  33d6 60                 	rts
    591                          @sn:
-   592  33d7 a900004cc91c       	+ERROR E_SN
+   592                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  33d7 a90000              lda #.e
+   284  33da 4cc91c              jmp error
+
+; ******** Source: b816io.a
    593                          @dd:
-   594  33dd a90b004cc91c       	+ERROR E_DD
-   595                          
+   594                          	+ERROR E_DD
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  33dd a90b00              lda #.e
+   284  33e0 4cc91c              jmp error
+
+; ******** Source: b816io.a
    596                          ; A2 = the caller's S+1 (S+3 here)
    597                          io_sub:
    598  33e3 3b                 	tsc
@@ -5614,35 +10945,166 @@
    608                          ; HIMEM address: the last byte the variables can use. Clears the variables
    609                          st_himem:
    610  33ec 202880             	jsr evaladdr
-   611  33ef a5048500a5068502   	+MOV32 d1, d0
-   612  33f7 a502c91700d005a5...	+CMPI32 BASTOP, d0		; (below the file buffers)
+   611                          	+MOV32 d1, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  33ef a504                lda .s
+    91  33f1 8500                sta .r
+    92  33f3 a506                lda .s+2
+    93  33f5 8502                sta .r+2
+
+; ******** Source: b816io.a
+   612                          	+CMPI32 BASTOP, d0		;
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  33f7 a502                lda .r+2
+   174  33f9 c91700              cmp #((.v) >> 16) & $ffff
+   175  33fc d005                bne +
+   176  33fe a500                lda .r
+   177  3400 c90080              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816io.a
+   612                           (below the file buffers)
    613  3403 b052               	bcs io_fc
-   614  3405 a01000b7388508c8...	+LDD32 D_PRGEND, d2
-   615  3412 18a5086900048508...	+ADDI32 1024, d2
-   616  3421 a502c50ad004a500...	+CMP32 d2, d0
+   614                          	+LDD32 D_PRGEND, d2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  3405 a01000              ldy #.o
+   217  3408 b738                lda [a6],y
+   218  340a 8508                sta .r
+   219  340c c8                  iny
+   220  340d c8                  iny
+   221  340e b738                lda [a6],y
+   222  3410 850a                sta .r+2
+
+; ******** Source: b816io.a
+   615                          	+ADDI32 1024, d2
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  3412 18                  clc
+   115  3413 a508                lda .r
+   116  3415 690004              adc #(.v) & $ffff
+   117  3418 8508                sta .r
+   118  341a a50a                lda .r+2
+   119  341c 690000              adc #((.v) >> 16) & $ffff
+   120  341f 850a                sta .r+2
+
+; ******** Source: b816io.a
+   616                          	+CMP32 d2, d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  3421 a502                lda .r+2
+   166  3423 c50a                cmp .s+2
+   167  3425 d004                bne +
+   168  3427 a500                lda .r
+   169  3429 c508                cmp .s
+   170                          +
+
+; ******** Source: b816io.a
    617  342b 902a               	bcc io_fc
-   618  342d a00800a5009738c8...	+STD32 d0, D_HIMEM
-   619  343a e600d002e602       	+INC32 d0
+   618                          	+STD32 d0, D_HIMEM
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  342d a00800              ldy #.o
+   226  3430 a500                lda .r
+   227  3432 9738                sta [a6],y
+   228  3434 c8                  iny
+   229  3435 c8                  iny
+   230  3436 a502                lda .r+2
+   231  3438 9738                sta [a6],y
+
+; ******** Source: b816io.a
+   619                          	+INC32 d0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  343a e600                inc .r
+   133  343c d002                bne +
+   134  343e e602                inc .r+2
+   135                          +
+
+; ******** Source: b816io.a
    620  3440 a500               	lda d0
    621  3442 29feff             	and #$fffe
    622  3445 8500               	sta d0
-   623  3447 a00c00a5009738c8...	+STD32 d0, D_MEMTOP
+   623                          	+STD32 d0, D_MEMTOP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  3447 a00c00              ldy #.o
+   226  344a a500                lda .r
+   227  344c 9738                sta [a6],y
+   228  344e c8                  iny
+   229  344f c8                  iny
+   230  3450 a502                lda .r+2
+   231  3452 9738                sta [a6],y
+
+; ******** Source: b816io.a
    624  3454 4cdb0c             	jmp clear_all
    625                          io_fc:
-   626  3457 a906004cc91c       	+ERROR E_FC
-   627                          
+   626                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3457 a90600              lda #.e
+   284  345a 4cc91c              jmp error
+
+; ******** Source: b816io.a
    628                          ; LOMEM address: use the BASIC buffer there, or start a new empty one there
    629                          st_lomem:
    630  345d 202880             	jsr evaladdr
-   631  3460 a5048500a5068502   	+MOV32 d1, d0
+   631                          	+MOV32 d1, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3460 a504                lda .s
+    91  3462 8500                sta .r
+    92  3464 a506                lda .s+2
+    93  3466 8502                sta .r+2
+
+; ******** Source: b816io.a
    632  3468 a500               	lda d0
    633  346a 4a                 	lsr
    634  346b b0ea               	bcs io_fc
-   635  346d a502c90100d005a5...	+CMPI32 DEF_LOMEM, d0
+   635                          	+CMPI32 DEF_LOMEM, d0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  346d a502                lda .r+2
+   174  346f c90100              cmp #((.v) >> 16) & $ffff
+   175  3472 d005                bne +
+   176  3474 a500                lda .r
+   177  3476 c90000              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816io.a
    636  3479 90dc               	bcc io_fc
    637  347b 20838e             	jsr closeall			; (the files belong to this block)
-   638  347e d43ad438           	+PUSH32 a6
-   639  3482 a5008538a502853a   	+MOV32 d0, a6
+   638                          	+PUSH32 a6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  347e d43a                pei (.r+2)
+   196  3480 d438                pei (.r)
+
+; ******** Source: b816io.a
+   639                          	+MOV32 d0, a6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3482 a500                lda .s
+    91  3484 8538                sta .r
+    92  3486 a502                lda .s+2
+    93  3488 853a                sta .r+2
+
+; ******** Source: b816io.a
    640  348a 207e02             	jsr checkblock
    641  348d f07a               	beq @use
    642                          	; nothing there: a new buffer, up to the same HIMEM (or the default HIMEM if the
@@ -5658,18 +11120,99 @@
    652  349f c8                 	iny
    653  34a0 b720               	lda [a0],y
    654  34a2 8502               	sta d0+2
-   655  34a4 a502c91700d005a5...	+CMPI32 BASTOP, d0
+   655                          	+CMPI32 BASTOP, d0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  34a4 a502                lda .r+2
+   174  34a6 c91700              cmp #((.v) >> 16) & $ffff
+   175  34a9 d005                bne +
+   176  34ab a500                lda .r
+   177  34ad c90080              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816io.a
    656  34b0 900a               	bcc @hb
-   657  34b2 a9ffff8500a91600...	+LDI32 DEF_HIMEM, d0
+   657                          	+LDI32 DEF_HIMEM, d0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  34b2 a9ffff              lda #(.v) & $ffff
+    79  34b5 8500                sta .r
+    80  34b7 a91600              lda #((.v) >> 16) & $ffff
+    81  34ba 8502                sta .r+2
+
+; ******** Source: b816io.a
    658                          @hb:
-   659  34bc a5388504a53a8506   	+MOV32 a6, d1
-   660  34c4 18a5046900448504...	+ADDI32 D_SIZE+1024, d1
-   661  34d3 a502c506d004a500...	+CMP32 d1, d0
+   659                          	+MOV32 a6, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  34bc a538                lda .s
+    91  34be 8504                sta .r
+    92  34c0 a53a                lda .s+2
+    93  34c2 8506                sta .r+2
+
+; ******** Source: b816io.a
+   660                          	+ADDI32 D_SIZE+1024, d1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  34c4 18                  clc
+   115  34c5 a504                lda .r
+   116  34c7 690044              adc #(.v) & $ffff
+   117  34ca 8504                sta .r
+   118  34cc a506                lda .r+2
+   119  34ce 690000              adc #((.v) >> 16) & $ffff
+   120  34d1 8506                sta .r+2
+
+; ******** Source: b816io.a
+   661                          	+CMP32 d1, d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  34d3 a502                lda .r+2
+   166  34d5 c506                cmp .s+2
+   167  34d7 d004                bne +
+   168  34d9 a500                lda .r
+   169  34db c504                cmp .s
+   170                          +
+
+; ******** Source: b816io.a
    662  34dd b01f               	bcs @hm
-   663  34df a9ffff8500a91600...	+LDI32 DEF_HIMEM, d0
-   664  34e9 a502c506d004a500...	+CMP32 d1, d0
+   663                          	+LDI32 DEF_HIMEM, d0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  34df a9ffff              lda #(.v) & $ffff
+    79  34e2 8500                sta .r
+    80  34e4 a91600              lda #((.v) >> 16) & $ffff
+    81  34e7 8502                sta .r+2
+
+; ******** Source: b816io.a
+   664                          	+CMP32 d1, d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  34e9 a502                lda .r+2
+   166  34eb c506                cmp .s+2
+   167  34ed d004                bne +
+   168  34ef a500                lda .r
+   169  34f1 c504                cmp .s
+   170                          +
+
+; ******** Source: b816io.a
    665  34f3 b009               	bcs @hm
-   666  34f5 68853868853a       	+POP32 a6
+   666                          	+POP32 a6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  34f5 68                  pla
+   200  34f6 8538                sta .r
+   201  34f8 68                  pla
+   202  34f9 853a                sta .r+2
+
+; ******** Source: b816io.a
    667  34fb 8259ff             	brl io_fc
    668                          @hm:
    669  34fe 207a03             	jsr setup
@@ -5685,19 +11228,77 @@
    679  3511 a53a               	lda a6+2
    680  3513 8f021000           	sta+3 BPTR+2
    681  3517 206a03             	jsr nofiles			; (closed with the old block: none of its files are open)
-   682  351a a05207e220a90097...	+CLRDB D_LBLOK
+   682                          	+CLRDB D_LBLOK
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  351a a05207              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  351d e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  351f a900                lda #0
+   263  3521 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  3523 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816io.a
    683  3525 20d902             	jsr checkprog
    684  3528 f003               	beq @ok
    685  352a 20db0c             	jsr clear_all
    686                          @ok:
-   687  352d a04000a900009738...	+CLRD32 D_CONTPTR
-   688  3539 18a5386900288520...	+LEAD D_CSTTOP, a0
-   689  3548 a03000a5209738c8...	+STD32 a0, D_CSP
+   687                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  352d a04000              ldy #.o
+   235  3530 a90000              lda #0
+   236  3533 9738                sta [a6],y
+   237  3535 c8                  iny
+   238  3536 c8                  iny
+   239  3537 9738                sta [a6],y
+
+; ******** Source: b816io.a
+   688                          	+LEAD D_CSTTOP, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3539 18                  clc
+   268  353a a538                lda a6
+   269  353c 690028              adc #.o
+   270  353f 8520                sta .r
+   271  3541 a53a                lda a6+2
+   272  3543 690000              adc #0
+   273  3546 8522                sta .r+2
+
+; ******** Source: b816io.a
+   689                          	+STD32 a0, D_CSP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  3548 a03000              ldy #.o
+   226  354b a520                lda .r
+   227  354d 9738                sta [a6],y
+   228  354f c8                  iny
+   229  3550 c8                  iny
+   230  3551 a522                lda .r+2
+   231  3553 9738                sta [a6],y
+
+; ******** Source: b816io.a
    690  3555 4c6004             	jmp ready
    691                          
 
 ; ******** Source: b816.a
-    26                          	; LET, PRINT, INPUT, READ/DATA, DIM, LOMEM/HIMEM
+    26                           LET, PRINT, INPUT, READ/DATA, DIM, LOMEM/HIMEM
+    27                          	!source "b816expr.a"		;
 
 ; ******** Source: b816expr.a
      1                          ; IML BASIC 65816: module expr (see docs/basic816.md)
@@ -5730,12 +11331,33 @@
     28  357a 9003               	bcc @u
     29  357c e92000             	sbc #$20
     30                          @u:
-    31  357f e634d002e636       	+INC32 a5
+    31                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  357f e634                inc .r
+   133  3581 d002                bne +
+   134  3583 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
     32  3585 c08000             	cpy #D_NAME+32
     33  3588 b04c               	bcs @sn
-    34  358a e220               	+A8
+    34                          	+A8
+
+; ******** macro from b816mac.a
+    54  358a e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
     35  358c 9738               	sta [a6],y
-    36  358e c220               	+A16
+    36                          	+A16
+
+; ******** macro from b816mac.a
+    58  358e c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
     37  3590 c8                 	iny
     38  3591 80d5               	bra @l
     39                          @sfx:
@@ -5743,7 +11365,14 @@
     41  3594 98                 	tya
     42  3595 38                 	sec
     43  3596 e96000             	sbc #D_NAME
-    44  3599 a05e009738         	+STD D_NAMELEN
+    44                          	+STD D_NAMELEN
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  3599 a05e00              ldy #.o
+   213  359c 9738                sta [a6],y
+
+; ******** Source: b816expr.a
     45  359e 8a                 	txa
     46  359f a20300             	ldx #K_FLT
     47  35a2 c92400             	cmp #'$'
@@ -5765,14 +11394,29 @@
     63  35c6 f009               	beq @r
     64  35c8 a20200             	ldx #K_LONG
     65                          @t:
-    66  35cb e634d002e636       	+INC32 a5
+    66                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  35cb e634                inc .r
+   133  35cd d002                bne +
+   134  35cf e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
     67                          @r:
     68  35d1 861c               	stx d7
     69  35d3 641e               	stz d7+2
     70  35d5 60                 	rts
     71                          @sn:
-    72  35d6 a900004cc91c       	+ERROR E_SN
-    73                          
+    72                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  35d6 a90000              lda #.e
+   284  35d9 4cc91c              jmp error
+
+; ******** Source: b816expr.a
     74                          ; A = a character (high byte 0): carry clear if it's a letter. keeps A, X and Y
     75                          xp_alpha:
     76  35dc 48                 	pha
@@ -5795,7 +11439,14 @@
     93                          ; xp_key = D7.b | D_NAMELEN.b << 8, t0 = A6+D_NAME-6 (so [t0],y lines up with [entry],y)
     94                          ; -> X = the name length
     95                          xp_mkkey:
-    96  35f3 a05e00b738         	+LDD D_NAMELEN
+    96                          	+LDD D_NAMELEN
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  35f3 a05e00              ldy #.o
+   209  35f6 b738                lda [a6],y
+
+; ******** Source: b816expr.a
     97  35f8 aa                 	tax
     98  35f9 eb                 	xba
     99  35fa 8580               	sta xp_key
@@ -5803,7 +11454,19 @@
    101  35fe 29ff00             	and #$00ff
    102  3601 0580               	ora xp_key
    103  3603 8580               	sta xp_key
-   104  3605 18a538695a008540...	+LEAD D_NAME-6, t0
+   104                          	+LEAD D_NAME-6, t0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3605 18                  clc
+   268  3606 a538                lda a6
+   269  3608 695a00              adc #.o
+   270  360b 8540                sta .r
+   271  360d a53a                lda a6+2
+   272  360f 690000              adc #0
+   273  3612 8542                sta .r+2
+
+; ******** Source: b816expr.a
    105  3614 60                 	rts
    106                          
    107                          ; the entry at A0: Z set if it's D7/D_NAME (xp_mkkey made the key)
@@ -5816,7 +11479,13 @@
    114  361f 29ff00             	and #$00ff
    115  3622 aa                 	tax
    116  3623 a00600             	ldy #6
-   117  3626 e220               	+A8
+   117                          	+A8
+
+; ******** macro from b816mac.a
+    54  3626 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
    118                          @c:
    119  3628 b720               	lda [a0],y
    120  362a d740               	cmp [t0],y
@@ -5825,7 +11494,13 @@
    123  362f ca                 	dex
    124  3630 d0f6               	bne @c
    125                          @x:
-   126  3632 c220               	+A16
+   126                          	+A16
+
+; ******** macro from b816mac.a
+    58  3632 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
    127                          @r:
    128  3634 60                 	rts
    129                          
@@ -5833,13 +11508,35 @@
    131                          ; keeps D7
    132                          findvar:
    133  3635 20f335             	jsr xp_mkkey
-   134  3638 a01407b738c8c817...	+TSTD32 D_FNFRAME
+   134                          	+TSTD32 D_FNFRAME
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  3638 a01407              ldy #.o
+   243  363b b738                lda [a6],y
+   244  363d c8                  iny
+   245  363e c8                  iny
+   246  363f 1738                ora [a6],y
+
+; ******** Source: b816expr.a
    135  3641 f059               	beq @vars
    136  3643 a51c               	lda d7
    137  3645 29ff00             	and #$00ff
    138  3648 c94000             	cmp #$40
    139  364b b04f               	bcs @vars
-   140  364d a01407b7388528c8...	+LDD32 D_FNFRAME, a2
+   140                          	+LDD32 D_FNFRAME, a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  364d a01407              ldy #.o
+   217  3650 b738                lda [a6],y
+   218  3652 8528                sta .r
+   219  3654 c8                  iny
+   220  3655 c8                  iny
+   221  3656 b738                lda [a6],y
+   222  3658 852a                sta .r+2
+
+; ******** Source: b816expr.a
    141                          @fr:
    142  365a a00400             	ldy #FN_CNT
    143  365d b728               	lda [a2],y
@@ -5857,7 +11554,19 @@
    155  3674 c682               	dec xp_cnt
    156  3676 201536             	jsr xp_match
    157  3679 f063               	beq @ok				; a parameter: A0 is laid out like a variable
-   158  367b 18a5206938008520...	+ADDI32 FN_ESIZE, a0
+   158                          	+ADDI32 FN_ESIZE, a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  367b 18                  clc
+   115  367c a520                lda .r
+   116  367e 693800              adc #(.v) & $ffff
+   117  3681 8520                sta .r
+   118  3683 a522                lda .r+2
+   119  3685 690000              adc #((.v) >> 16) & $ffff
+   120  3688 8522                sta .r+2
+
+; ******** Source: b816expr.a
    159  368a 80e4               	bra @fl
    160                          @fn:
    161  368c a00200             	ldy #FN_PREV+2			; the next call out
@@ -5869,10 +11578,45 @@
    167  3698 052a               	ora a2+2
    168  369a d0be               	bne @fr
    169                          @vars:
-   170  369c a01400b7388520c8...	+LDD32 D_VARBOT, a0
-   171  36a9 a00c00b7388528c8...	+LDD32 D_MEMTOP, a2
+   170                          	+LDD32 D_VARBOT, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  369c a01400              ldy #.o
+   217  369f b738                lda [a6],y
+   218  36a1 8520                sta .r
+   219  36a3 c8                  iny
+   220  36a4 c8                  iny
+   221  36a5 b738                lda [a6],y
+   222  36a7 8522                sta .r+2
+
+; ******** Source: b816expr.a
+   171                          	+LDD32 D_MEMTOP, a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  36a9 a00c00              ldy #.o
+   217  36ac b738                lda [a6],y
+   218  36ae 8528                sta .r
+   219  36b0 c8                  iny
+   220  36b1 c8                  iny
+   221  36b2 b738                lda [a6],y
+   222  36b4 852a                sta .r+2
+
+; ******** Source: b816expr.a
    172                          @l:
-   173  36b6 a522c52ad004a520...	+CMP32 a2, a0
+   173                          	+CMP32 a2, a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  36b6 a522                lda .r+2
+   166  36b8 c52a                cmp .s+2
+   167  36ba d004                bne +
+   168  36bc a520                lda .r
+   169  36be c528                cmp .s
+   170                          +
+
+; ******** Source: b816expr.a
    174  36c0 b018               	bcs @nf
    175  36c2 201536             	jsr xp_match
    176  36c5 f017               	beq @ok
@@ -5887,9 +11631,23 @@
    185  36d6 8620               	stx a0
    186  36d8 80dc               	bra @l
    187                          @nf:
-   188  36da 64206422           	+CLR32 a0
+   188                          	+CLR32 a0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  36da 6420                stz .r
+    75  36dc 6422                stz .r+2
+
+; ******** Source: b816expr.a
    189                          @ok:
-   190  36de a5200522           	+TST32 a0
+   190                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  36de a520                lda .r
+   162  36e0 0522                ora .r+2
+
+; ******** Source: b816expr.a
    191  36e2 60                 	rts
    192                          
    193                          ; A0 = a variable entry -> A1 = its data (D0 = the name length rounded up to even)
@@ -5932,39 +11690,196 @@
    230                          ; make a variable D_NAME of kind D7 with D6 bytes of data (even) -> A0 entry, A1 data
    231                          ; (zeroed). Only done when no temporary strings are in use. keeps D7
    232                          newvar:
-   233  3720 a05e00b738         	+LDD D_NAMELEN
+   233                          	+LDD D_NAMELEN
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3720 a05e00              ldy #.o
+   209  3723 b738                lda [a6],y
+
+; ******** Source: b816expr.a
    234  3725 1a                 	inc
    235  3726 29feff             	and #$fffe
    236  3729 18                 	clc
    237  372a 690600             	adc #6
    238  372d 8500               	sta d0
    239  372f 6402               	stz d0+2
-   240  3731 18a50065188500a5...	+ADD32 d6, d0			; entry size
+   240                          	+ADD32 d6, d0			;
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  3731 18                  clc
+    97  3732 a500                lda .r
+    98  3734 6518                adc .s
+    99  3736 8500                sta .r
+   100  3738 a502                lda .r+2
+   101  373a 651a                adc .s+2
+   102  373c 8502                sta .r+2
+
+; ******** Source: b816expr.a
+   240                           entry size
    241  373e 202238             	jsr @room
    242  3741 9037               	bcc @ok
-   243  3743 a02400b738c8c817...	+TSTD32 D_GARBAGE
+   243                          	+TSTD32 D_GARBAGE
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  3743 a02400              ldy #.o
+   243  3746 b738                lda [a6],y
+   244  3748 c8                  iny
+   245  3749 c8                  iny
+   246  374a 1738                ora [a6],y
+
+; ******** Source: b816expr.a
    244  374c f026               	beq @om
-   245  374e d402d400           	+PUSH32 d0
-   246  3752 d41ad418           	+PUSH32 d6
-   247  3756 d41ed41c           	+PUSH32 d7
+   245                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  374e d402                pei (.r+2)
+   196  3750 d400                pei (.r)
+
+; ******** Source: b816expr.a
+   246                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3752 d41a                pei (.r+2)
+   196  3754 d418                pei (.r)
+
+; ******** Source: b816expr.a
+   247                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3756 d41e                pei (.r+2)
+   196  3758 d41c                pei (.r)
+
+; ******** Source: b816expr.a
    248  375a 207e7e             	jsr gc
-   249  375d 68851c68851e       	+POP32 d7
-   250  3763 68851868851a       	+POP32 d6
-   251  3769 688500688502       	+POP32 d0
+   249                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  375d 68                  pla
+   200  375e 851c                sta .r
+   201  3760 68                  pla
+   202  3761 851e                sta .r+2
+
+; ******** Source: b816expr.a
+   250                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3763 68                  pla
+   200  3764 8518                sta .r
+   201  3766 68                  pla
+   202  3767 851a                sta .r+2
+
+; ******** Source: b816expr.a
+   251                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3769 68                  pla
+   200  376a 8500                sta .r
+   201  376c 68                  pla
+   202  376d 8502                sta .r+2
+
+; ******** Source: b816expr.a
    252  376f 202238             	jsr @room
    253  3772 9006               	bcc @ok
    254                          @om:
-   255  3774 a901004cc91c       	+ERROR E_OM
+   255                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3774 a90100              lda #.e
+   284  3777 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    256                          @ok:
    257                          	; the new entry goes below any temporary strings still in use (an FN body making a
    258                          	; variable while the caller is half way through an expression); its size then covers
    259                          	; them too, so the table can still be walked
-   260  377a a02000b7388520c8...	+LDD32 D_TMPPTR, a0
-   261  3787 38a520e5008520a5...	+SUB32 d0, a0
-   262  3794 a01400b7388504c8...	+LDD32 D_VARBOT, d1
-   263  37a1 38a504e5208504a5...	+SUB32 a0, d1
-   264  37ae a01400a5209738c8...	+STD32 a0, D_VARBOT
-   265  37bb a02000a5209738c8...	+STD32 a0, D_TMPPTR
+   260                          	+LDD32 D_TMPPTR, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  377a a02000              ldy #.o
+   217  377d b738                lda [a6],y
+   218  377f 8520                sta .r
+   219  3781 c8                  iny
+   220  3782 c8                  iny
+   221  3783 b738                lda [a6],y
+   222  3785 8522                sta .r+2
+
+; ******** Source: b816expr.a
+   261                          	+SUB32 d0, a0
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  3787 38                  sec
+   106  3788 a520                lda .r
+   107  378a e500                sbc .s
+   108  378c 8520                sta .r
+   109  378e a522                lda .r+2
+   110  3790 e502                sbc .s+2
+   111  3792 8522                sta .r+2
+
+; ******** Source: b816expr.a
+   262                          	+LDD32 D_VARBOT, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  3794 a01400              ldy #.o
+   217  3797 b738                lda [a6],y
+   218  3799 8504                sta .r
+   219  379b c8                  iny
+   220  379c c8                  iny
+   221  379d b738                lda [a6],y
+   222  379f 8506                sta .r+2
+
+; ******** Source: b816expr.a
+   263                          	+SUB32 a0, d1
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  37a1 38                  sec
+   106  37a2 a504                lda .r
+   107  37a4 e520                sbc .s
+   108  37a6 8504                sta .r
+   109  37a8 a506                lda .r+2
+   110  37aa e522                sbc .s+2
+   111  37ac 8506                sta .r+2
+
+; ******** Source: b816expr.a
+   264                          	+STD32 a0, D_VARBOT
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  37ae a01400              ldy #.o
+   226  37b1 a520                lda .r
+   227  37b3 9738                sta [a6],y
+   228  37b5 c8                  iny
+   229  37b6 c8                  iny
+   230  37b7 a522                lda .r+2
+   231  37b9 9738                sta [a6],y
+
+; ******** Source: b816expr.a
+   265                          	+STD32 a0, D_TMPPTR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  37bb a02000              ldy #.o
+   226  37be a520                lda .r
+   227  37c0 9738                sta [a6],y
+   228  37c2 c8                  iny
+   229  37c3 c8                  iny
+   230  37c4 a522                lda .r+2
+   231  37c6 9738                sta [a6],y
+
+; ******** Source: b816expr.a
    266  37c8 a504               	lda d1
    267  37ca 8720               	sta [a0]
    268  37cc a00200             	ldy #2
@@ -5975,17 +11890,48 @@
    273  37d9 a580               	lda xp_key
    274  37db 9720               	sta [a0],y			; kind, name length
    275  37dd a00600             	ldy #6
-   276  37e0 e220               	+A8
+   276                          	+A8
+
+; ******** macro from b816mac.a
+    54  37e0 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
    277                          @n:
    278  37e2 b740               	lda [t0],y
    279  37e4 9720               	sta [a0],y
    280  37e6 c8                 	iny
    281  37e7 ca                 	dex
    282  37e8 d0f8               	bne @n
-   283  37ea c220               	+A16
+   283                          	+A16
+
+; ******** macro from b816mac.a
+    58  37ea c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
    284  37ec 20e336             	jsr vardata
-   285  37ef a5248540a5268542   	+MOV32 a1, t0
-   286  37f7 a5188544a51a8546   	+MOV32 d6, t1			; bytes to clear
+   285                          	+MOV32 a1, t0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  37ef a524                lda .s
+    91  37f1 8540                sta .r
+    92  37f3 a526                lda .s+2
+    93  37f5 8542                sta .r+2
+
+; ******** Source: b816expr.a
+   286                          	+MOV32 d6, t1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  37f7 a518                lda .s
+    91  37f9 8544                sta .r
+    92  37fb a51a                lda .s+2
+    93  37fd 8546                sta .r+2
+
+; ******** Source: b816expr.a
+   286                           bytes to clear
    287  37ff a00000             	ldy #0
    288                          @z:
    289  3802 a90000             	lda #0
@@ -6012,7 +11958,19 @@
    310                          @r:
    311  3821 60                 	rts
    312                          @room:					; carry set if D0 bytes don't fit below the variables
-   313  3822 a02000b7388504c8...	+LDD32 D_TMPPTR, d1
+   313                          	+LDD32 D_TMPPTR, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  3822 a02000              ldy #.o
+   217  3825 b738                lda [a6],y
+   218  3827 8504                sta .r
+   219  3829 c8                  iny
+   220  382a c8                  iny
+   221  382b b738                lda [a6],y
+   222  382d 8506                sta .r+2
+
+; ******** Source: b816expr.a
    314  382f a01c00             	ldy #D_STRTOP
    315  3832 38                 	sec
    316  3833 a504               	lda d1
@@ -6023,9 +11981,32 @@
    321  383b a506               	lda d1+2
    322  383d f738               	sbc [a6],y
    323  383f 8506               	sta d1+2
-   324  3841 38a504e900018504...	+SUBI32 256, d1
+   324                          	+SUBI32 256, d1
+
+; ******** macro from b816mac.a
+   122                          .v,.r
+   123  3841 38                  sec
+   124  3842 a504                lda .r
+   125  3844 e90001              sbc #(.v) & $ffff
+   126  3847 8504                sta .r
+   127  3849 a506                lda .r+2
+   128  384b e90000              sbc #((.v) >> 16) & $ffff
+   129  384e 8506                sta .r+2
+
+; ******** Source: b816expr.a
    325  3850 900e               	bcc @no
-   326  3852 a506c502d004a504...	+CMP32 d0, d1
+   326                          	+CMP32 d0, d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  3852 a506                lda .r+2
+   166  3854 c502                cmp .s+2
+   167  3856 d004                bne +
+   168  3858 a504                lda .r
+   169  385a c500                cmp .s
+   170                          +
+
+; ******** Source: b816expr.a
    327  385c 9002               	bcc @no
    328  385e 18                 	clc
    329  385f 60                 	rts
@@ -6039,7 +12020,14 @@
    337                          ; variables). Block: +0 the values, +32 name length, +34 kind, +36 name, +68 count
    338                          SUBBLK		= 72
    339                          subscripts:
-   340  3862 a05e00b738         	+LDD D_NAMELEN
+   340                          	+LDD D_NAMELEN
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3862 a05e00              ldy #.o
+   209  3865 b738                lda [a6],y
+
+; ******** Source: b816expr.a
    341  3867 8323               	sta 3+32,s
    342  3869 a51c               	lda d7
    343  386b 8325               	sta 3+34,s
@@ -6054,12 +12042,41 @@
    352  387c d0f5               	bne @sv
    353  387e a90000             	lda #0
    354  3881 8347               	sta 3+68,s
-   355  3883 e634d002e636       	+INC32 a5			; the (
+   355                          	+INC32 a5			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3883 e634                inc .r
+   133  3885 d002                bne +
+   134  3887 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
+   355                           the (
    356                          @l:
    357  3889 20dd3b             	jsr eval
-   358  388c 18a5386980008520...	+LEAD D_VA, a0
+   358                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  388c 18                  clc
+   268  388d a538                lda a6
+   269  388f 698000              adc #.o
+   270  3892 8520                sta .r
+   271  3894 a53a                lda a6+2
+   272  3896 690000              adc #0
+   273  3899 8522                sta .r+2
+
+; ******** Source: b816expr.a
    359  389b 20dd74             	jsr toint
-   360  389e a5000502           	+TST32 d0
+   360                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  389e a500                lda .r
+   162  38a0 0502                ora .r+2
+
+; ******** Source: b816expr.a
    361  38a2 d00e               	bne @bs
    362  38a4 a506               	lda d1+2
    363  38a6 c90001             	cmp #$0100
@@ -6068,7 +12085,14 @@
    366  38ad c90800             	cmp #8
    367  38b0 9006               	bcc @k
    368                          @bs:
-   369  38b2 a90a004cc91c       	+ERROR E_BS
+   369                          	+ERROR E_BS
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  38b2 a90a00              lda #.e
+   284  38b5 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    370                          @k:
    371  38b8 201039             	jsr xp_blk
    372  38bb a347               	lda 3+68,s
@@ -6085,7 +12109,16 @@
    383  38cc 1a                 	inc
    384  38cd 8347               	sta 3+68,s
    385  38cf 20b60f             	jsr peek
-   386  38d2 e634d002e636       	+INC32 a5
+   386                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  38d2 e634                inc .r
+   133  38d4 d002                bne +
+   134  38d6 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    387  38d8 a500               	lda d0
    388  38da 29ff00             	and #$00ff
    389  38dd c92c00             	cmp #','
@@ -6093,7 +12126,14 @@
    391  38e2 c92900             	cmp #')'
    392  38e5 d023               	bne @sn
    393  38e7 a323               	lda 3+32,s
-   394  38e9 a05e009738         	+STD D_NAMELEN
+   394                          	+STD D_NAMELEN
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  38e9 a05e00              ldy #.o
+   213  38ec 9738                sta [a6],y
+
+; ******** Source: b816expr.a
    395  38ee a325               	lda 3+34,s
    396  38f0 851c               	sta d7
    397  38f2 201039             	jsr xp_blk
@@ -6110,8 +12150,14 @@
    408  3907 641a               	stz d6+2
    409  3909 60                 	rts
    410                          @sn:
-   411  390a a900004cc91c       	+ERROR E_SN
-   412                          
+   411                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  390a a90000              lda #.e
+   284  390d 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    413                          ; (called by subscripts only) t0 = subscripts' block on the stack, t1 = A6+D_NAME-36
    414                          xp_blk:
    415  3910 3b                 	tsc
@@ -6119,15 +12165,54 @@
    417  3912 690500             	adc #5
    418  3915 8540               	sta t0
    419  3917 6442               	stz t0+2
-   420  3919 18a538693c008544...	+LEAD D_NAME-36, t1
+   420                          	+LEAD D_NAME-36, t1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3919 18                  clc
+   268  391a a538                lda a6
+   269  391c 693c00              adc #.o
+   270  391f 8544                sta .r
+   271  3921 a53a                lda a6+2
+   272  3923 690000              adc #0
+   273  3926 8546                sta .r+2
+
+; ******** Source: b816expr.a
    421  3928 60                 	rts
    422                          
    423                          ; D0 = D0 * D1 (the low 32 bits). keeps the other registers
    424                          xp_mullo:
-   425  3929 a5008560a5028562   	+MOV32 d0, rt_x
-   426  3931 a5048564a5068566   	+MOV32 d1, rt_y
+   425                          	+MOV32 d0, rt_x
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3929 a500                lda .s
+    91  392b 8560                sta .r
+    92  392d a502                lda .s+2
+    93  392f 8562                sta .r+2
+
+; ******** Source: b816expr.a
+   426                          	+MOV32 d1, rt_y
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3931 a504                lda .s
+    91  3933 8564                sta .r
+    92  3935 a506                lda .s+2
+    93  3937 8566                sta .r+2
+
+; ******** Source: b816expr.a
    427  3939 20f600             	jsr rt_mulu32
-   428  393c a5688500a56a8502   	+MOV32 rt_r, d0
+   428                          	+MOV32 rt_r, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  393c a568                lda .s
+    91  393e 8500                sta .r
+    92  3940 a56a                lda .s+2
+    93  3942 8502                sta .r+2
+
+; ******** Source: b816expr.a
    429  3944 60                 	rts
    430                          
    431                          ; an assignment target at A5 (variable or array element) -> A1 data, D7 kind
@@ -6162,18 +12247,52 @@
    460  3971 851c               	sta d7
    461  3973 203536             	jsr findvar
    462  3976 d006               	bne @have
-   463  3978 a91a004cc91c       	+ERROR E_AN			; no DIM for it
+   463                          	+ERROR E_AN			;
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3978 a91a00              lda #.e
+   284  397b 4cc91c              jmp error
+
+; ******** Source: b816expr.a
+   463                           no DIM for it
    464                          @have:
    465  397e 20e336             	jsr vardata			; A1 = ndims.w, counts
    466  3981 a724               	lda [a1]
    467  3983 c518               	cmp d6
    468  3985 f006               	beq @nd
    469                          @bs:
-   470  3987 a90a004cc91c       	+ERROR E_BS
+   470                          	+ERROR E_BS
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3987 a90a00              lda #.e
+   284  398a 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    471                          @nd:
-   472  398d 18a5246902008524...	+ADDI32 2, a1
+   472                          	+ADDI32 2, a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  398d 18                  clc
+   115  398e a524                lda .r
+   116  3990 690200              adc #(.v) & $ffff
+   117  3993 8524                sta .r
+   118  3995 a526                lda .r+2
+   119  3997 690000              adc #((.v) >> 16) & $ffff
+   120  399a 8526                sta .r+2
+
+; ******** Source: b816expr.a
    473                          	; offset = ((i0 * c1 + i1) * c2 + i2) ...
-   474  399c 64006402           	+CLR32 d0
+   474                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  399c 6400                stz .r
+    75  399e 6402                stz .r+2
+
+; ******** Source: b816expr.a
    475  39a0 3b                 	tsc
    476  39a1 1a                 	inc
    477  39a2 8548               	sta t2				; the indexes
@@ -6185,7 +12304,19 @@
    483  39ac a00200             	ldy #2
    484  39af b724               	lda [a1],y
    485  39b1 8506               	sta d1+2
-   486  39b3 18a5246904008524...	+ADDI32 4, a1
+   486                          	+ADDI32 4, a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  39b3 18                  clc
+   115  39b4 a524                lda .r
+   116  39b6 690400              adc #(.v) & $ffff
+   117  39b9 8524                sta .r
+   118  39bb a526                lda .r+2
+   119  39bd 690000              adc #((.v) >> 16) & $ffff
+   120  39c0 8526                sta .r+2
+
+; ******** Source: b816expr.a
    487  39c2 a44c               	ldy t3				; index
    488  39c4 b748               	lda [t2],y
    489  39c6 8508               	sta d2
@@ -6193,10 +12324,33 @@
    491  39c9 c8                 	iny
    492  39ca b748               	lda [t2],y
    493  39cc 850a               	sta d2+2
-   494  39ce a50ac506d004a508...	+CMP32 d1, d2
+   494                          	+CMP32 d1, d2
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  39ce a50a                lda .r+2
+   166  39d0 c506                cmp .s+2
+   167  39d2 d004                bne +
+   168  39d4 a508                lda .r
+   169  39d6 c504                cmp .s
+   170                          +
+
+; ******** Source: b816expr.a
    495  39d8 b0ad               	bcs @bs
    496  39da 202939             	jsr xp_mullo
-   497  39dd 18a50065088500a5...	+ADD32 d2, d0
+   497                          	+ADD32 d2, d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  39dd 18                  clc
+    97  39de a500                lda .r
+    98  39e0 6508                adc .s
+    99  39e2 8500                sta .r
+   100  39e4 a502                lda .r+2
+   101  39e6 650a                adc .s+2
+   102  39e8 8502                sta .r+2
+
+; ******** Source: b816expr.a
    498  39ea a54c               	lda t3
    499  39ec 18                 	clc
    500  39ed 690400             	adc #4
@@ -6214,7 +12368,19 @@
    512  3a06 8504               	sta d1
    513  3a08 6406               	stz d1+2
    514  3a0a 202939             	jsr xp_mullo
-   515  3a0d 18a52465008524a5...	+ADD32 d0, a1
+   515                          	+ADD32 d0, a1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  3a0d 18                  clc
+    97  3a0e a524                lda .r
+    98  3a10 6500                adc .s
+    99  3a12 8524                sta .r
+   100  3a14 a526                lda .r+2
+   101  3a16 6502                adc .s+2
+   102  3a18 8526                sta .r+2
+
+; ******** Source: b816expr.a
    516  3a1a 3b                 	tsc
    517  3a1b 18                 	clc
    518  3a1c 694a00             	adc #SUBBLK+2
@@ -6240,7 +12406,16 @@
    538  3a3b 8566               	sta rt_y+2
    539  3a3d 0564               	ora rt_y
    540  3a3f f018               	beq @fc
-   541  3a41 a5108560a5128562   	+MOV32 d4, rt_x
+   541                          	+MOV32 d4, rt_x
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3a41 a510                lda .s
+    91  3a43 8560                sta .r
+    92  3a45 a512                lda .s+2
+    93  3a47 8562                sta .r+2
+
+; ******** Source: b816expr.a
    542  3a49 20f600             	jsr rt_mulu32
    543  3a4c a56c               	lda rt_r+4
    544  3a4e 056e               	ora rt_r+6
@@ -6249,9 +12424,25 @@
    547  3a54 c90001             	cmp #$0100
    548  3a57 9006               	bcc @k
    549                          @fc:
-   550  3a59 a906004cc91c       	+ERROR E_FC
+   550                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3a59 a90600              lda #.e
+   284  3a5c 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    551                          @k:
-   552  3a5f a5688510a56a8512   	+MOV32 rt_r, d4
+   552                          	+MOV32 rt_r, d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3a5f a568                lda .s
+    91  3a61 8510                sta .r
+    92  3a63 a56a                lda .s+2
+    93  3a65 8512                sta .r+2
+
+; ******** Source: b816expr.a
    553  3a67 a54c               	lda t3
    554  3a69 18                 	clc
    555  3a6a 690400             	adc #4
@@ -6267,10 +12458,33 @@
    565  3a7e 29ff00             	and #$00ff
    566  3a81 8504               	sta d1
    567  3a83 6406               	stz d1+2
-   568  3a85 a5108500a5128502   	+MOV32 d4, d0
+   568                          	+MOV32 d4, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3a85 a510                lda .s
+    91  3a87 8500                sta .r
+    92  3a89 a512                lda .s+2
+    93  3a8b 8502                sta .r+2
+
+; ******** Source: b816expr.a
    569  3a8d 202939             	jsr xp_mullo			; bytes of elements
-   570  3a90 d41ad418           	+PUSH32 d6
-   571  3a94 d42ad428           	+PUSH32 a2
+   570                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3a90 d41a                pei (.r+2)
+   196  3a92 d418                pei (.r)
+
+; ******** Source: b816expr.a
+   571                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3a94 d42a                pei (.r+2)
+   196  3a96 d428                pei (.r)
+
+; ******** Source: b816expr.a
    572  3a98 a518               	lda d6
    573  3a9a 0a                 	asl
    574  3a9b 0a                 	asl
@@ -6283,11 +12497,41 @@
    581  3aa5 690000             	adc #0
    582  3aa8 851a               	sta d6+2
    583  3aaa 202037             	jsr newvar
-   584  3aad 68852868852a       	+POP32 a2
-   585  3ab3 68851868851a       	+POP32 d6
+   584                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3aad 68                  pla
+   200  3aae 8528                sta .r
+   201  3ab0 68                  pla
+   202  3ab1 852a                sta .r+2
+
+; ******** Source: b816expr.a
+   585                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3ab3 68                  pla
+   200  3ab4 8518                sta .r
+   201  3ab6 68                  pla
+   202  3ab7 851a                sta .r+2
+
+; ******** Source: b816expr.a
    586  3ab9 a518               	lda d6
    587  3abb 8724               	sta [a1]
-   588  3abd 18a5246902008524...	+ADDI32 2, a1
+   588                          	+ADDI32 2, a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  3abd 18                  clc
+   115  3abe a524                lda .r
+   116  3ac0 690200              adc #(.v) & $ffff
+   117  3ac3 8524                sta .r
+   118  3ac5 a526                lda .r+2
+   119  3ac7 690000              adc #((.v) >> 16) & $ffff
+   120  3aca 8526                sta .r+2
+
+; ******** Source: b816expr.a
    589  3acc a518               	lda d6
    590  3ace 0a                 	asl
    591  3acf 0a                 	asl
@@ -6307,18 +12551,69 @@
    605  3ae0 a51c               	lda d7
    606  3ae2 c90400             	cmp #K_STR
    607  3ae5 f079               	beq @str
-   608  3ae7 a08000b738         	+LDD D_VA
+   608                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3ae7 a08000              ldy #.o
+   209  3aea b738                lda [a6],y
+
+; ******** Source: b816expr.a
    609  3aec c90300             	cmp #T_STR
    610  3aef f07c               	beq @tm
-   611  3af1 18a5386980008520...	+LEAD D_VA, a0
+   611                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3af1 18                  clc
+   268  3af2 a538                lda a6
+   269  3af4 698000              adc #.o
+   270  3af7 8520                sta .r
+   271  3af9 a53a                lda a6+2
+   272  3afb 690000              adc #0
+   273  3afe 8522                sta .r+2
+
+; ******** Source: b816expr.a
    612  3b00 a51c               	lda d7
    613  3b02 c90300             	cmp #K_FLT
    614  3b05 f03a               	beq @flt
-   615  3b07 d426d424           	+PUSH32 a1
-   616  3b0b d41ed41c           	+PUSH32 d7
+   615                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3b07 d426                pei (.r+2)
+   196  3b09 d424                pei (.r)
+
+; ******** Source: b816expr.a
+   616                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3b0b d41e                pei (.r+2)
+   196  3b0d d41c                pei (.r)
+
+; ******** Source: b816expr.a
    617  3b0f 20dd74             	jsr toint
-   618  3b12 68851c68851e       	+POP32 d7
-   619  3b18 688524688526       	+POP32 a1
+   618                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3b12 68                  pla
+   200  3b13 851c                sta .r
+   201  3b15 68                  pla
+   202  3b16 851e                sta .r+2
+
+; ******** Source: b816expr.a
+   619                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3b18 68                  pla
+   200  3b19 8524                sta .r
+   201  3b1b 68                  pla
+   202  3b1c 8526                sta .r+2
+
+; ******** Source: b816expr.a
    620  3b1e a00000             	ldy #0
    621  3b21 a51c               	lda d7
    622  3b23 c90100             	cmp #K_INT
@@ -6338,22 +12633,75 @@
    636  3b3e 9724               	sta [a1],y
    637  3b40 60                 	rts
    638                          @flt:
-   639  3b41 d426d424           	+PUSH32 a1
+   639                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  3b41 d426                pei (.r+2)
+   196  3b43 d424                pei (.r)
+
+; ******** Source: b816expr.a
    640  3b45 203575             	jsr toflt
-   641  3b48 68852c68852e       	+POP32 a3
-   642  3b4e 18a5386984008520...	+LEAD D_VA+4, a0
+   641                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  3b48 68                  pla
+   200  3b49 852c                sta .r
+   201  3b4b 68                  pla
+   202  3b4c 852e                sta .r+2
+
+; ******** Source: b816expr.a
+   642                          	+LEAD D_VA+4, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3b4e 18                  clc
+   268  3b4f a538                lda a6
+   269  3b51 698400              adc #.o
+   270  3b54 8520                sta .r
+   271  3b56 a53a                lda a6+2
+   272  3b58 690000              adc #0
+   273  3b5b 8522                sta .r+2
+
+; ******** Source: b816expr.a
    643  3b5d 4c0d74             	jmp fcopy
    644                          @str:
-   645  3b60 a08000b738         	+LDD D_VA
+   645                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3b60 a08000              ldy #.o
+   209  3b63 b738                lda [a6],y
+
+; ******** Source: b816expr.a
    646  3b65 c90300             	cmp #T_STR
    647  3b68 d003               	bne @tm
    648  3b6a 4cdc7c             	jmp strassign
    649                          @tm:
-   650  3b6d a903004cc91c       	+ERROR E_TM
-   651                          
+   650                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3b6d a90300              lda #.e
+   284  3b70 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    652                          ; load the variable at A1 of kind D7 into VA
    653                          loadvar:
-   654  3b73 18a5386980008520...	+LEAD D_VA, a0
+   654                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3b73 18                  clc
+   268  3b74 a538                lda a6
+   269  3b76 698000              adc #.o
+   270  3b79 8520                sta .r
+   271  3b7b a53a                lda a6+2
+   272  3b7d 690000              adc #0
+   273  3b80 8522                sta .r+2
+
+; ******** Source: b816expr.a
    655  3b82 a51c               	lda d7
    656  3b84 c90100             	cmp #K_INT
    657  3b87 f039               	beq @i32
@@ -6370,7 +12718,19 @@
    668                          @cp:
    669  3ba2 98                 	tya
    670  3ba3 8720               	sta [a0]			; the type
-   671  3ba5 18a5386984008540...	+LEAD D_VA+4, t0
+   671                          	+LEAD D_VA+4, t0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3ba5 18                  clc
+   268  3ba6 a538                lda a6
+   269  3ba8 698400              adc #.o
+   270  3bab 8540                sta .r
+   271  3bad a53a                lda a6+2
+   272  3baf 690000              adc #0
+   273  3bb2 8542                sta .r+2
+
+; ******** Source: b816expr.a
    672  3bb4 a00000             	ldy #0
    673                          @l:
    674  3bb7 b724               	lda [a1],y
@@ -6403,8 +12763,14 @@
    701  3bdd 3b                 	tsc
    702  3bde c90020             	cmp #STKLIMIT
    703  3be1 b006               	bcs ex_xor
-   704  3be3 a90e004cc91c       	+ERROR E_ST
-   705                          
+   704                          	+ERROR E_ST
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3be3 a90e00              lda #.e
+   284  3be6 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    706                          ex_xor:
    707  3be9 a20000             	ldx #xp_dxor-xp_d
    708  3bec 8021               	bra xp_level
@@ -6457,12 +12823,43 @@
    755                          @o:
    756  3c3c 29ff00             	and #$00ff
    757  3c3f 48                 	pha				; the operator
-   758  3c40 e634d002e636       	+INC32 a5
-   759  3c46 a08e00b738488888...	+PUSHVA
+   758                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3c40 e634                inc .r
+   133  3c42 d002                bne +
+   134  3c44 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
+   759                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  3c46 a08e00              ldy #D_VA+14
+   300  3c49 b738               - lda [a6],y
+   301  3c4b 48                  pha
+   302  3c4c 88                  dey
+   303  3c4d 88                  dey
+   304  3c4e c07e00              cpy #D_VA-2
+   305  3c51 d0f6                bne -
+
+; ******** Source: b816expr.a
    760  3c53 a313               	lda 16+2+1,s			; the level (under VA and the operator)
    761  3c55 aa                 	tax
    762  3c56 fc743c             	jsr (xp_d+2,x)
-   763  3c59 a09000689738c8c8...	+POPVB
+   763                          	+POPVB
+
+; ******** macro from b816mac.a
+   308  3c59 a09000              ldy #D_VB
+   309  3c5c 68                 - pla
+   310  3c5d 9738                sta [a6],y
+   311  3c5f c8                  iny
+   312  3c60 c8                  iny
+   313  3c61 c0a000              cpy #D_VB+16
+   314  3c64 d0f6                bne -
+
+; ******** Source: b816expr.a
    764  3c66 68                 	pla
    765  3c67 8500               	sta d0
    766  3c69 6402               	stz d0+2
@@ -6506,12 +12903,55 @@
    804  3cb7 29ff00             	and #$00ff
    805  3cba c9c700             	cmp #TK_NOT
    806  3cbd d03a               	bne ex_rel
-   807  3cbf e634d002e636       	+INC32 a5
+   807                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3cbf e634                inc .r
+   133  3cc1 d002                bne +
+   134  3cc3 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    808  3cc5 20b23c             	jsr ex_not
-   809  3cc8 18a5386980008520...	+LEAD D_VA, a0
+   809                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3cc8 18                  clc
+   268  3cc9 a538                lda a6
+   269  3ccb 698000              adc #.o
+   270  3cce 8520                sta .r
+   271  3cd0 a53a                lda a6+2
+   272  3cd2 690000              adc #0
+   273  3cd5 8522                sta .r+2
+
+; ******** Source: b816expr.a
    810  3cd7 20dd74             	jsr toint
-   811  3cda a50049ffff8500a5...	+NOT32 d0
-   812  3ce8 a50449ffff8504a5...	+NOT32 d1
+   811                          	+NOT32 d0
+
+; ******** macro from b816mac.a
+   152                          .r
+   153  3cda a500                lda .r
+   154  3cdc 49ffff              eor #$ffff
+   155  3cdf 8500                sta .r
+   156  3ce1 a502                lda .r+2
+   157  3ce3 49ffff              eor #$ffff
+   158  3ce6 8502                sta .r+2
+
+; ******** Source: b816expr.a
+   812                          	+NOT32 d1
+
+; ******** macro from b816mac.a
+   152                          .r
+   153  3ce8 a504                lda .r
+   154  3cea 49ffff              eor #$ffff
+   155  3ced 8504                sta .r
+   156  3cef a506                lda .r+2
+   157  3cf1 49ffff              eor #$ffff
+   158  3cf4 8506                sta .r+2
+
+; ******** Source: b816expr.a
    813  3cf6 4caa80             	jmp setint
    814                          
    815                          ex_rel:
@@ -6540,7 +12980,16 @@
    838  3d23 090400             	ora #4
    839                          @n:
    840  3d26 aa                 	tax
-   841  3d27 e634d002e636       	+INC32 a5
+   841                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3d27 e634                inc .r
+   133  3d29 d002                bne +
+   134  3d2b e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    842  3d2d a734               	lda [a5]
    843  3d2f 80d3               	bra @o
    844                          @e:
@@ -6549,9 +12998,31 @@
    847  3d34 c90700             	cmp #7				; <=> isn't an operator
    848  3d37 f02d               	beq @sn
    849  3d39 48                 	pha
-   850  3d3a a08e00b738488888...	+PUSHVA
+   850                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  3d3a a08e00              ldy #D_VA+14
+   300  3d3d b738               - lda [a6],y
+   301  3d3f 48                  pha
+   302  3d40 88                  dey
+   303  3d41 88                  dey
+   304  3d42 c07e00              cpy #D_VA-2
+   305  3d45 d0f6                bne -
+
+; ******** Source: b816expr.a
    851  3d47 20f83b             	jsr ex_add
-   852  3d4a a09000689738c8c8...	+POPVB
+   852                          	+POPVB
+
+; ******** macro from b816mac.a
+   308  3d4a a09000              ldy #D_VB
+   309  3d4d 68                 - pla
+   310  3d4e 9738                sta [a6],y
+   311  3d50 c8                  iny
+   312  3d51 c8                  iny
+   313  3d52 c0a000              cpy #D_VB+16
+   314  3d55 d0f6                bne -
+
+; ******** Source: b816expr.a
    853  3d57 68                 	pla
    854  3d58 18                 	clc
    855  3d59 691000             	adc #OP_REL
@@ -6562,8 +13033,14 @@
    860                          @r:
    861  3d65 60                 	rts
    862                          @sn:
-   863  3d66 a900004cc91c       	+ERROR E_SN
-   864                          
+   863                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3d66 a90000              lda #.e
+   284  3d69 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    865                          ; unary minus binds less tightly than ^ (-2^2 is -4)
    866                          ex_neg:
    867  3d6c a20c3c             	ldx #ex_pow
@@ -6582,14 +13059,32 @@
    880  3d7b 29ff00             	and #$00ff
    881  3d7e c92b00             	cmp #'+'
    882  3d81 d008               	bne @m
-   883  3d83 e634d002e636       	+INC32 a5
+   883                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3d83 e634                inc .r
+   133  3d85 d002                bne +
+   134  3d87 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    884  3d89 80eb               	bra @l
    885                          @m:
    886  3d8b c92d00             	cmp #'-'
    887  3d8e f001               	beq @n
    888  3d90 60                 	rts				; to the routine
    889                          @n:
-   890  3d91 e634d002e636       	+INC32 a5
+   890                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3d91 e634                inc .r
+   133  3d93 d002                bne +
+   134  3d95 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    891  3d97 a301               	lda 1,s
    892  3d99 aa                 	tax
    893  3d9a e8                 	inx
@@ -6599,10 +13094,29 @@
    897                          
    898                          ; VA = -VA
    899                          negva:
-   900  3d9f a08000b738         	+LDD D_VA
+   900                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3d9f a08000              ldy #.o
+   209  3da2 b738                lda [a6],y
+
+; ******** Source: b816expr.a
    901  3da4 c90100             	cmp #T_INT
    902  3da7 d032               	bne @f
-   903  3da9 18a5386980008520...	+LEAD D_VA, a0
+   903                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3da9 18                  clc
+   268  3daa a538                lda a6
+   269  3dac 698000              adc #.o
+   270  3daf 8520                sta .r
+   271  3db1 a53a                lda a6+2
+   272  3db3 690000              adc #0
+   273  3db6 8522                sta .r+2
+
+; ******** Source: b816expr.a
    904  3db8 20dd74             	jsr toint
    905  3dbb 38                 	sec
    906  3dbc a90000             	lda #0
@@ -6622,15 +13136,33 @@
    920  3ddb c90200             	cmp #T_FLT
    921  3dde d00e               	bne @tm
    922  3de0 a08d00             	ldy #D_VA+13			; the sign is the top bit of the last byte
-   923  3de3 e220               	+A8
+   923                          	+A8
+
+; ******** macro from b816mac.a
+    54  3de3 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
    924  3de5 b738               	lda [a6],y
    925  3de7 4980               	eor #$80
    926  3de9 9738               	sta [a6],y
-   927  3deb c220               	+A16
+   927                          	+A16
+
+; ******** macro from b816mac.a
+    58  3deb c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
    928  3ded 60                 	rts
    929                          @tm:
-   930  3dee a903004cc91c       	+ERROR E_TM
-   931                          
+   930                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3dee a90300              lda #.e
+   284  3df1 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    932                          primary:
    933  3df4 3b                 	tsc
    934  3df5 c90020             	cmp #STKLIMIT
@@ -6652,19 +13184,70 @@
    950  3e1e 9073               	bcc @var
    951  3e20 4cc73e             	jmp xp_ptok
    952                          @st:
-   953  3e23 a90e004cc91c       	+ERROR E_ST
+   953                          	+ERROR E_ST
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3e23 a90e00              lda #.e
+   284  3e26 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    954                          @sn:
-   955  3e29 a900004cc91c       	+ERROR E_SN
+   955                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3e29 a90000              lda #.e
+   284  3e2c 4cc91c              jmp error
+
+; ******** Source: b816expr.a
    956                          @num:
-   957  3e2f a5348520a5368522   	+MOV32 a5, a0
+   957                          	+MOV32 a5, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3e2f a534                lda .s
+    91  3e31 8520                sta .r
+    92  3e33 a536                lda .s+2
+    93  3e35 8522                sta .r+2
+
+; ******** Source: b816expr.a
    958  3e37 20e078             	jsr parsenum
    959  3e3a a500               	lda d0
    960  3e3c 30eb               	bmi @sn				; D0 = -1: not a number
-   961  3e3e a5208534a5228536   	+MOV32 a0, a5
+   961                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3e3e a520                lda .s
+    91  3e40 8534                sta .r
+    92  3e42 a522                lda .s+2
+    93  3e44 8536                sta .r+2
+
+; ******** Source: b816expr.a
    962  3e46 60                 	rts
    963                          @str:
-   964  3e47 e634d002e636       	+INC32 a5
-   965  3e4d a5348500a5368502   	+MOV32 a5, d0			; the pointer
+   964                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3e47 e634                inc .r
+   133  3e49 d002                bne +
+   134  3e4b e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
+   965                          	+MOV32 a5, d0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  3e4d a534                lda .s
+    91  3e4f 8500                sta .r
+    92  3e51 a536                lda .s+2
+    93  3e53 8502                sta .r+2
+
+; ******** Source: b816expr.a
+   965                           the pointer
    966  3e55 a00000             	ldy #0
    967                          @sl:
    968  3e58 b734               	lda [a5],y
@@ -6691,7 +13274,16 @@
    989  3e7c a90300             	lda #T_STR
    990  3e7f 4c3b3f             	jmp xp_setv
    991                          @par:
-   992  3e82 e634d002e636       	+INC32 a5
+   992                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3e82 e634                inc .r
+   133  3e84 d002                bne +
+   134  3e86 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
    993  3e88 20dd3b             	jsr eval
    994  3e8b a92900             	lda #')'
    995  3e8e 8500               	sta d0
@@ -6712,7 +13304,20 @@
   1010  3eaf 20e336             	jsr vardata
   1011  3eb2 4c733b             	jmp loadvar
   1012                          @zero:
-  1013  3eb5 18a53869b0008524...	+LEAD D_VZERO, a1		; a variable that doesn't exist yet reads as 0 or ""
+  1013                          	+LEAD D_VZERO, a1		;
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  3eb5 18                  clc
+   268  3eb6 a538                lda a6
+   269  3eb8 69b000              adc #.o
+   270  3ebb 8524                sta .r
+   271  3ebd a53a                lda a6+2
+   272  3ebf 690000              adc #0
+   273  3ec2 8526                sta .r+2
+
+; ******** Source: b816expr.a
+  1013                           a variable that doesn't exist yet reads as 0 or ""
   1014  3ec4 4c733b             	jmp loadvar
   1015                          
   1016                          ; primary: a token (a function, CALL, LOMEM, HIMEM, FN, a two byte token)
@@ -6721,13 +13326,31 @@
   1019  3eca 9013               	bcc @kw
   1020  3ecc c9f900             	cmp #TK_LASTFN+1
   1021  3ecf b03a               	bcs @ext
-  1022  3ed1 e634d002e636       	+INC32 a5
+  1022                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3ed1 e634                inc .r
+   133  3ed3 d002                bne +
+   134  3ed5 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
   1023  3ed7 e9cc00             	sbc #TK_FIRSTFN-1		; carry is clear
   1024  3eda 0a                 	asl
   1025  3edb aa                 	tax
   1026  3edc 7c683f             	jmp (fntab,x)
   1027                          @kw:
-  1028  3edf e634d002e636       	+INC32 a5
+  1028                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3edf e634                inc .r
+   133  3ee1 d002                bne +
+   134  3ee3 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
   1029  3ee5 c9a400             	cmp #TK_CALL
   1030  3ee8 d003               	bne @k1
   1031  3eea 4c3286             	jmp fn_call
@@ -6744,15 +13367,40 @@
   1042  3f00 d003               	bne @sn
   1043  3f02 4cd352             	jmp fn_user
   1044                          @sn:
-  1045  3f05 a900004cc91c       	+ERROR E_SN
+  1045                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  3f05 a90000              lda #.e
+   284  3f08 4cc91c              jmp error
+
+; ******** Source: b816expr.a
   1046                          ; a two byte token in an expression
   1047                          @ext:
   1048  3f0b c9ff00             	cmp #TK_EXT
   1049  3f0e d0f5               	bne @sn
-  1050  3f10 e634d002e636       	+INC32 a5
+  1050                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3f10 e634                inc .r
+   133  3f12 d002                bne +
+   134  3f14 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
   1051  3f16 a734               	lda [a5]
   1052  3f18 29ff00             	and #$00ff
-  1053  3f1b e634d002e636       	+INC32 a5
+  1053                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  3f1b e634                inc .r
+   133  3f1d d002                bne +
+   134  3f1f e636                inc .r+2
+   135                          +
+
+; ******** Source: b816expr.a
   1054  3f21 c91300             	cmp #TX_TEXTWIDTH
   1055  3f24 d003               	bne @x1
   1056  3f26 4cad73             	jmp fn_textwidth
@@ -6766,7 +13414,6 @@
   1064  3f37 aa                 	tax
   1065  3f38 7c543f             	jmp (fntab2,x)
   1066                          
-  1067                          
   1068                          ; VA = type A, data D0:D1 (8 bytes)
   1069                          xp_setv:
   1070  3f3b a08000             	ldy #D_VA
@@ -6810,9 +13457,23 @@
   1108  3fcb 60                 	rts
   1109                          
   1110                          xp_bop:
-  1111  3fcc a08000b738         	+LDD D_VA
+  1111                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3fcc a08000              ldy #.o
+   209  3fcf b738                lda [a6],y
+
+; ******** Source: b816expr.a
   1112  3fd1 aa                 	tax
-  1113  3fd2 a09000b738         	+LDD D_VB
+  1113                          	+LDD D_VB
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  3fd2 a09000              ldy #.o
+   209  3fd5 b738                lda [a6],y
+
+; ******** Source: b816expr.a
   1114  3fd7 c90300             	cmp #T_STR
   1115  3fda d003               	bne @ns
   1116  3fdc 4c1641             	jmp @str
@@ -6841,16 +13502,90 @@
   1139  4009 c90100             	cmp #T_INT
   1140  400c d05d               	bne @float
   1141                          @int:
-  1142  400e 18a5386990008520...	+LEAD D_VB, a0
+  1142                          	+LEAD D_VB, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  400e 18                  clc
+   268  400f a538                lda a6
+   269  4011 699000              adc #.o
+   270  4014 8520                sta .r
+   271  4016 a53a                lda a6+2
+   272  4018 690000              adc #0
+   273  401b 8522                sta .r+2
+
+; ******** Source: b816expr.a
   1143  401d 20dd74             	jsr toint
-  1144  4020 d402d400           	+PUSH32 d0
-  1145  4024 d406d404           	+PUSH32 d1
-  1146  4028 18a5386980008520...	+LEAD D_VA, a0
+  1144                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4020 d402                pei (.r+2)
+   196  4022 d400                pei (.r)
+
+; ******** Source: b816expr.a
+  1145                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4024 d406                pei (.r+2)
+   196  4026 d404                pei (.r)
+
+; ******** Source: b816expr.a
+  1146                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  4028 18                  clc
+   268  4029 a538                lda a6
+   269  402b 698000              adc #.o
+   270  402e 8520                sta .r
+   271  4030 a53a                lda a6+2
+   272  4032 690000              adc #0
+   273  4035 8522                sta .r+2
+
+; ******** Source: b816expr.a
   1147  4037 20dd74             	jsr toint
-  1148  403a a5008508a502850a   	+MOV32 d0, d2
-  1149  4042 a504850ca506850e   	+MOV32 d1, d3
-  1150  404a 688504688506       	+POP32 d1
-  1151  4050 688500688502       	+POP32 d0
+  1148                          	+MOV32 d0, d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  403a a500                lda .s
+    91  403c 8508                sta .r
+    92  403e a502                lda .s+2
+    93  4040 850a                sta .r+2
+
+; ******** Source: b816expr.a
+  1149                          	+MOV32 d1, d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4042 a504                lda .s
+    91  4044 850c                sta .r
+    92  4046 a506                lda .s+2
+    93  4048 850e                sta .r+2
+
+; ******** Source: b816expr.a
+  1150                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  404a 68                  pla
+   200  404b 8504                sta .r
+   201  404d 68                  pla
+   202  404e 8506                sta .r+2
+
+; ******** Source: b816expr.a
+  1151                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  4050 68                  pla
+   200  4051 8500                sta .r
+   201  4053 68                  pla
+   202  4054 8502                sta .r+2
+
+; ******** Source: b816expr.a
   1152                          	; D0:D1 = left, D2:D3 = right
   1153  4056 a303               	lda 3,s
   1154  4058 c91000             	cmp #OP_REL
@@ -6863,9 +13598,33 @@
   1161  4065 207875             	jsr cmp64
   1162  4068 829300             	brl @relres
   1163                          @float:
-  1164  406b 18a5386990008520...	+LEAD D_VB, a0
+  1164                          	+LEAD D_VB, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  406b 18                  clc
+   268  406c a538                lda a6
+   269  406e 699000              adc #.o
+   270  4071 8520                sta .r
+   271  4073 a53a                lda a6+2
+   272  4075 690000              adc #0
+   273  4078 8522                sta .r+2
+
+; ******** Source: b816expr.a
   1165  407a 203575             	jsr toflt
-  1166  407d 18a5386980008520...	+LEAD D_VA, a0
+  1166                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  407d 18                  clc
+   268  407e a538                lda a6
+   269  4080 698000              adc #.o
+   270  4083 8520                sta .r
+   271  4085 a53a                lda a6+2
+   272  4087 690000              adc #0
+   273  408a 8522                sta .r+2
+
+; ******** Source: b816expr.a
   1167  408c 203575             	jsr toflt
   1168  408f a09400             	ldy #D_VB+4
   1169  4092 a20000             	ldx #0
@@ -6880,10 +13639,22 @@
   1178  40a9 bd5941             	lda xp_ft-1,x
   1179  40ac 29ff00             	and #$00ff
   1180  40af aa                 	tax
-  1181  40b0 e220               	+A8
+  1181                          	+A8
+
+; ******** macro from b816mac.a
+    54  40b0 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
   1182  40b2 a920               	lda #X
   1183  40b4 9f00fc1b           	sta IO,x
-  1184  40b8 c220               	+A16
+  1184                          	+A16
+
+; ******** macro from b816mac.a
+    58  40b8 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
   1185  40ba a303               	lda 3,s
   1186  40bc c90400             	cmp #OP_DIV
   1187  40bf d009               	bne @fk
@@ -6904,13 +13675,32 @@
   1202  40dd e00a00             	cpx #10
   1203  40e0 d0f1               	bne @fc
   1204  40e2 a90200             	lda #T_FLT
-  1205  40e5 a080009738         	+STD D_VA
+  1205                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  40e5 a08000              ldy #.o
+   213  40e8 9738                sta [a6],y
+
+; ******** Source: b816expr.a
   1206  40ea 60                 	rts
   1207                          @fcmp:
-  1208  40eb e220               	+A8
+  1208                          	+A8
+
+; ******** macro from b816mac.a
+    54  40eb e220                sep #$20
+    55                           !as
+
+; ******** Source: b816expr.a
   1209  40ed a920               	lda #X
   1210  40ef 8f4ffc1b           	sta FP_CMP
-  1211  40f3 c220               	+A16
+  1211                          	+A16
+
+; ******** macro from b816mac.a
+    58  40f3 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816expr.a
   1212  40f5 afbffc1b           	lda FPCOND
   1213  40f9 29ff00             	and #$00ff
   1214  40fc 8510               	sta d4
@@ -6941,10 +13731,23 @@
   1239  412a 20ae75             	jsr strcmp
   1240  412d 82ceff             	brl @relres
   1241                          @dz:
-  1242  4130 a905004cc91c       	+ERROR E_DZ
+  1242                          	+ERROR E_DZ
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  4130 a90500              lda #.e
+   284  4133 4cc91c              jmp error
+
+; ******** Source: b816expr.a
   1243                          @tm:
-  1244  4136 a903004cc91c       	+ERROR E_TM
-  1245                          
+  1244                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  4136 a90300              lda #.e
+   284  4139 4cc91c              jmp error
+
+; ******** Source: b816expr.a
   1246                          ; 10 bytes from D_xx(A6) (Y) to FPACC+X (X = 0 or 16 for FPARG)
   1247                          xp_tofp:
   1248  413c b738               	lda [a6],y
@@ -7003,8 +13806,26 @@
   1301  41a8 60                 	rts
   1302                          xp_imod:
   1303  41a9 20d176             	jsr divs64
-  1304  41ac a5088500a50a8502   	+MOV32 d2, d0
-  1305  41b4 a50c8504a50e8506   	+MOV32 d3, d1
+  1304                          	+MOV32 d2, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  41ac a508                lda .s
+    91  41ae 8500                sta .r
+    92  41b0 a50a                lda .s+2
+    93  41b2 8502                sta .r+2
+
+; ******** Source: b816expr.a
+  1305                          	+MOV32 d3, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  41b4 a50c                lda .s
+    91  41b6 8504                sta .r
+    92  41b8 a50e                lda .s+2
+    93  41ba 8506                sta .r+2
+
+; ******** Source: b816expr.a
   1306  41bc 60                 	rts
   1307                          xp_iand:
   1308  41bd a20600             	ldx #6
@@ -7036,9 +13857,11 @@
   1334  41e3 ca                 	dex
   1335  41e4 10f6               	bpl @l
   1336  41e6 60                 	rts
+  1337                          
 
 ; ******** Source: b816.a
-    27                          	; variables, expressions, operators
+    27                           variables, expressions, operators
+    28                          	!source "b816gfx.a"		;
 
 ; ******** Source: b816gfx.a
      1                          ; IML BASIC 65816: module gfx (see docs/basic816.md)
@@ -7134,7 +13957,15 @@
     91  421b d0df               	bne @l
     92  421d 68                 	pla
     93  421e f008               	beq @c
-    94  4220 a92900850020c70f   	+EXPECT ')'
+    94                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  4220 a92900              lda #.c
+   292  4223 8500                sta d0
+   293  4225 20c70f              jsr expect
+
+; ******** Source: b816gfx.a
     95                          @c:
     96  4228 a0e001             	ldy #D_GCNT
     97  422b b738               	lda [a6],y
@@ -7144,8 +13975,14 @@
    101  4231 9001               	bcc @sn
    102  4233 60                 	rts
    103                          @sn:
-   104  4234 a900004cc91c       	+ERROR E_SN
-   105                          
+   104                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  4234 a90000              lda #.e
+   284  4237 4cc91c              jmp error
+
+; ******** Source: b816gfx.a
    106                          ; A = a character: if it's next (after spaces), take it and return A = 1 (Z clear),
    107                          ; otherwise A = 0 (Z set)
    108                          gf_skip:
@@ -7155,7 +13992,16 @@
    112  423f 4500               	eor d0
    113  4241 29ff00             	and #$00ff
    114  4244 d00a               	bne @n
-   115  4246 e634d002e636       	+INC32 a5
+   115                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  4246 e634                inc .r
+   133  4248 d002                bne +
+   134  424a e636                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
    116  424c a90100             	lda #1
    117  424f 60                 	rts
    118                          @n:
@@ -7200,14 +14046,38 @@
    157  427e a90100             	lda #1
    158  4281 aa                 	tax
    159  4282 207742             	jsr gf_ga
-   160  4285 a0c001b7388500c8...	+LDD32 D_GARG,d0
+   160                          	+LDD32 D_GARG,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  4285 a0c001              ldy #.o
+   217  4288 b738                lda [a6],y
+   218  428a 8500                sta .r
+   219  428c c8                  iny
+   220  428d c8                  iny
+   221  428e b738                lda [a6],y
+   222  4290 8502                sta .r+2
+
+; ******** Source: b816gfx.a
    161  4292 60                 	rts
    162                          
    163                          ; the video mode = A
    164                          gf_setmode:
-   165  4293 e220               	+A8
+   165                          	+A8
+
+; ******** macro from b816mac.a
+    54  4293 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816gfx.a
    166  4295 8f20fc1b           	sta IO_VIDMODE
-   167  4299 c220               	+A16
+   167                          	+A16
+
+; ******** macro from b816mac.a
+    58  4299 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816gfx.a
    168  429b 60                 	rts
    169                          
    170                          ; after an error or Ctrl-Z in a graphics mode, go back to text so the message shows
@@ -7278,9 +14148,21 @@
    235  430f c8                 	iny
    236  4310 80f0               	bra @l
    237                          @b:
-   238  4312 e220               	+A8
+   238                          	+A8
+
+; ******** macro from b816mac.a
+    54  4312 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816gfx.a
    239  4314 9738               	sta [a6],y
-   240  4316 c220               	+A16
+   240                          	+A16
+
+; ******** macro from b816mac.a
+    58  4316 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816gfx.a
    241  4318 60                 	rts
    242                          @fc:
    243  4319 4c2d81             	jmp fcerr
@@ -7298,9 +14180,35 @@
    255  4361 b738               	lda [a6],y
    256  4363 8564               	sta rt_y
    257  4365 200800             	jsr rt_mulu16
-   258  4368 a5688540a56a8542   	+MOV32 rt_r,t0
-   259  4370 46426640           	+LSR32 t0			; words
-   260  4374 a900008520a91800...	+LDI32 VIDSTART,a0
+   258                          	+MOV32 rt_r,t0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4368 a568                lda .s
+    91  436a 8540                sta .r
+    92  436c a56a                lda .s+2
+    93  436e 8542                sta .r+2
+
+; ******** Source: b816gfx.a
+   259                          	+LSR32 t0			;
+
+; ******** macro from b816mac.a
+   184                          .r
+   185  4370 4642                lsr .r+2
+   186  4372 6640                ror .r
+
+; ******** Source: b816gfx.a
+   259                           words
+   260                          	+LDI32 VIDSTART,a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  4374 a90000              lda #(.v) & $ffff
+    79  4377 8520                sta .r
+    80  4379 a91800              lda #((.v) >> 16) & $ffff
+    81  437c 8522                sta .r+2
+
+; ******** Source: b816gfx.a
    261  437e a00000             	ldy #0
    262                          @c:
    263  4381 a90000             	lda #0
@@ -7310,8 +14218,24 @@
    267  4388 d002               	bne @n
    268  438a e622               	inc a0+2
    269                          @n:
-   270  438c a540d002c642c640   	+DEC32 t0
-   271  4394 a5400542           	+TST32 t0
+   270                          	+DEC32 t0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  438c a540                lda .r
+   139  438e d002                bne +
+   140  4390 c642                dec .r+2
+   141  4392 c640               + dec .r
+
+; ******** Source: b816gfx.a
+   271                          	+TST32 t0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  4394 a540                lda .r
+   162  4396 0542                ora .r+2
+
+; ******** Source: b816gfx.a
    272  4398 d0e7               	bne @c
    273  439a 60                 	rts
    274                          
@@ -7346,7 +14270,15 @@
    303  43c2 b738               	lda [a6],y
    304  43c4 851e               	sta d7+2
    305  43c6 d036               	bne @fc
-   306  43c8 a0ea01b73829ff00   	+LDDB D_GDEEP
+   306                          	+LDDB D_GDEEP
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  43c8 a0ea01              ldy #.o
+   250  43cb b738                lda [a6],y
+   251  43cd 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
    307  43d0 d02b               	bne @r
    308  43d2 a51c               	lda d7
    309  43d4 c91000             	cmp #16
@@ -7357,7 +14289,15 @@
    314  43dd a0e201             	ldy #D_GRCOLOR
    315  43e0 b738               	lda [a6],y
    316  43e2 851c               	sta d7
-   317  43e4 a0ea01b73829ff00   	+LDDB D_GDEEP
+   317                          	+LDDB D_GDEEP
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  43e4 a0ea01              ldy #.o
+   250  43e7 b738                lda [a6],y
+   251  43e9 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
    318  43ec d00f               	bne @r
    319  43ee a51c               	lda d7
    320  43f0 290f00             	and #15
@@ -7424,9 +14364,25 @@
    381  444e 18                 	clc
    382  444f 691800             	adc #VIDSTART >> 16
    383  4452 8522               	sta a0+2
-   384  4454 a0ea01b73829ff00   	+LDDB D_GDEEP
+   384                          	+LDDB D_GDEEP
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  4454 a0ea01              ldy #.o
+   250  4457 b738                lda [a6],y
+   251  4459 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
    385  445c f01c               	beq @n
-   386  445e a06607b73829ff00   	+LDDB D_GRAD
+   386                          	+LDDB D_GRAD
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  445e a06607              ldy #.o
+   250  4461 b738                lda [a6],y
+   251  4463 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
    387  4466 f007               	beq @p
    388  4468 20aa4e             	jsr gradpix			; -> D0, the pixel
    389  446b a500               	lda d0
@@ -7446,7 +14402,13 @@
    403  447a a508               	lda d2
    404  447c 4a                 	lsr
    405  447d a8                 	tay				; carry: the odd pixel
-   406  447e e220               	+A8
+   406                          	+A8
+
+; ******** macro from b816mac.a
+    54  447e e220                sep #$20
+    55                           !as
+
+; ******** Source: b816gfx.a
    407  4480 a9f0               	lda #$f0			; the even pixel is the high nibble
    408  4482 9002               	bcc @e
    409  4484 a90f               	lda #$0f
@@ -7457,7 +14419,13 @@
    414  448c 2582               	and gf_m
    415  448e 5720               	eor [a0],y
    416  4490 9720               	sta [a0],y
-   417  4492 c220               	+A16
+   417                          	+A16
+
+; ******** macro from b816mac.a
+    58  4492 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816gfx.a
    418  4494 60                 	rts
    419                          
    420                          ; the long at X (d2 or d3) at least 0 and the one at X+8 (d4 or d5) at most the word at
@@ -7492,20 +14460,73 @@
    449  44be a50c               	lda d3
    450  44c0 d738               	cmp [a6],y
    451  44c2 b037               	bcs @r
-   452  44c4 d40ad408           	+PUSH32 d2
-   453  44c8 d412d410           	+PUSH32 d4
+   452                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  44c4 d40a                pei (.r+2)
+   196  44c6 d408                pei (.r)
+
+; ******** Source: b816gfx.a
+   453                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  44c8 d412                pei (.r+2)
+   196  44ca d410                pei (.r)
+
+; ******** Source: b816gfx.a
    454  44cc a20800             	ldx #d2
    455  44cf a0e401             	ldy #D_GW
    456  44d2 209544             	jsr gf_clip
    457                          @b:
-   458  44d5 a510c508a512e50a...	+gf_slt d4,d2
+   458                          	+gf_slt d4,d2
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  44d5 a510                lda .r
+    52  44d7 c508                cmp .s
+    53  44d9 a512                lda .r+2
+    54  44db e50a                sbc .s+2
+    55  44dd 5003                bvc +
+    56  44df 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    459  44e2 300b               	bmi @e
    460  44e4 202244             	jsr pset
-   461  44e7 e608d002e60a       	+INC32 d2
+   461                          	+INC32 d2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  44e7 e608                inc .r
+   133  44e9 d002                bne +
+   134  44eb e60a                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
    462  44ed 80e6               	bra @b
    463                          @e:
-   464  44ef 688510688512       	+POP32 d4
-   465  44f5 68850868850a       	+POP32 d2
+   464                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  44ef 68                  pla
+   200  44f0 8510                sta .r
+   201  44f2 68                  pla
+   202  44f3 8512                sta .r+2
+
+; ******** Source: b816gfx.a
+   465                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  44f5 68                  pla
+   200  44f6 8508                sta .r
+   201  44f8 68                  pla
+   202  44f9 850a                sta .r+2
+
+; ******** Source: b816gfx.a
    466                          @r:
    467  44fb 60                 	rts
    468                          
@@ -7563,7 +14584,19 @@
    520  4546 9002               	bcc @n
    521  4548 e642               	inc t0+2
    522                          @n:
-   523  454a 18a50065408500a5...	+ADD32 t0,d0
+   523                          	+ADD32 t0,d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  454a 18                  clc
+    97  454b a500                lda .r
+    98  454d 6540                adc .s
+    99  454f 8500                sta .r
+   100  4551 a502                lda .r+2
+   101  4553 6542                adc .s+2
+   102  4555 8502                sta .r+2
+
+; ******** Source: b816gfx.a
    524  4557 60                 	rts
    525                          
    526                          ; Z set if the longs at X and X+8 are equal
@@ -7608,21 +14641,105 @@
    565  4596 4c0646             	jmp dline_raw
    566                          @split:
    567                          	; in two at the middle (worked out without overflowing)
-   568  4599 d416d414           	+PUSH32 d5
-   569  459d d412d410           	+PUSH32 d4
+   568                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4599 d416                pei (.r+2)
+   196  459b d414                pei (.r)
+
+; ******** Source: b816gfx.a
+   569                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  459d d412                pei (.r+2)
+   196  459f d410                pei (.r)
+
+; ******** Source: b816gfx.a
    570  45a1 a20c00             	ldx #d3
    571  45a4 202045             	jsr gf_mid
-   572  45a7 a5008514a5028516   	+MOV32 d0,d5			; the middle y
-   573  45af d402d400           	+PUSH32 d0
+   572                          	+MOV32 d0,d5			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  45a7 a500                lda .s
+    91  45a9 8514                sta .r
+    92  45ab a502                lda .s+2
+    93  45ad 8516                sta .r+2
+
+; ******** Source: b816gfx.a
+   572                           the middle y
+   573                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  45af d402                pei (.r+2)
+   196  45b1 d400                pei (.r)
+
+; ******** Source: b816gfx.a
    574  45b3 a20800             	ldx #d2
    575  45b6 202045             	jsr gf_mid
-   576  45b9 a5008510a5028512   	+MOV32 d0,d4			; the middle x
-   577  45c1 d402d400           	+PUSH32 d0
+   576                          	+MOV32 d0,d4			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  45b9 a500                lda .s
+    91  45bb 8510                sta .r
+    92  45bd a502                lda .s+2
+    93  45bf 8512                sta .r+2
+
+; ******** Source: b816gfx.a
+   576                           the middle x
+   577                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  45c1 d402                pei (.r+2)
+   196  45c3 d400                pei (.r)
+
+; ******** Source: b816gfx.a
    578  45c5 206345             	jsr dline			; (x0, y0) to the middle
-   579  45c8 68850868850a       	+POP32 d2
-   580  45ce 68850c68850e       	+POP32 d3
-   581  45d4 688510688512       	+POP32 d4
-   582  45da 688514688516       	+POP32 d5
+   579                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  45c8 68                  pla
+   200  45c9 8508                sta .r
+   201  45cb 68                  pla
+   202  45cc 850a                sta .r+2
+
+; ******** Source: b816gfx.a
+   580                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  45ce 68                  pla
+   200  45cf 850c                sta .r
+   201  45d1 68                  pla
+   202  45d2 850e                sta .r+2
+
+; ******** Source: b816gfx.a
+   581                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  45d4 68                  pla
+   200  45d5 8510                sta .r
+   201  45d7 68                  pla
+   202  45d8 8512                sta .r+2
+
+; ******** Source: b816gfx.a
+   582                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  45da 68                  pla
+   200  45db 8514                sta .r
+   201  45dd 68                  pla
+   202  45de 8516                sta .r+2
+
+; ******** Source: b816gfx.a
    583  45e0 4c6345             	jmp dline			; the middle to (x1, y1)
    584                          @r:
    585  45e3 60                 	rts
@@ -7667,9 +14784,44 @@
    624  4624 852a               	sta a2+2
    625  4626 a22800             	ldx #a2
    626  4629 20e445             	jsr gf_abss			; a4 = sy
-   627  462c 38a90000e5288528...	+NEG32 a2			; -dy
-   628  463b a5248518a526851a   	+MOV32 a1,d6
-   629  4643 18a51865288518a5...	+ADD32 a2,d6			; err
+   627                          	+NEG32 a2			;
+
+; ******** macro from b816mac.a
+   143                          .r
+   144  462c 38                  sec
+   145  462d a90000              lda #0
+   146  4630 e528                sbc .r
+   147  4632 8528                sta .r
+   148  4634 a90000              lda #0
+   149  4637 e52a                sbc .r+2
+   150  4639 852a                sta .r+2
+
+; ******** Source: b816gfx.a
+   627                           -dy
+   628                          	+MOV32 a1,d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  463b a524                lda .s
+    91  463d 8518                sta .r
+    92  463f a526                lda .s+2
+    93  4641 851a                sta .r+2
+
+; ******** Source: b816gfx.a
+   629                          	+ADD32 a2,d6			;
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  4643 18                  clc
+    97  4644 a518                lda .r
+    98  4646 6528                adc .s
+    99  4648 8518                sta .r
+   100  464a a51a                lda .r+2
+   101  464c 652a                adc .s+2
+   102  464e 851a                sta .r+2
+
+; ******** Source: b816gfx.a
+   629                           err
    630                          @l:
    631  4650 202244             	jsr pset
    632  4653 a20800             	ldx #d2
@@ -7685,15 +14837,87 @@
    642  4668 a51a               	lda d6+2
    643  466a 2a                 	rol
    644  466b 8502               	sta d0+2			; e2
-   645  466d a500c528a502e52a...	+gf_slt d0,a2
+   645                          	+gf_slt d0,a2
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  466d a500                lda .r
+    52  466f c528                cmp .s
+    53  4671 a502                lda .r+2
+    54  4673 e52a                sbc .s+2
+    55  4675 5003                bvc +
+    56  4677 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    646  467a 301a               	bmi @n1
-   647  467c 18a51865288518a5...	+ADD32 a2,d6
-   648  4689 18a508652c8508a5...	+ADD32 a3,d2
+   647                          	+ADD32 a2,d6
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  467c 18                  clc
+    97  467d a518                lda .r
+    98  467f 6528                adc .s
+    99  4681 8518                sta .r
+   100  4683 a51a                lda .r+2
+   101  4685 652a                adc .s+2
+   102  4687 851a                sta .r+2
+
+; ******** Source: b816gfx.a
+   648                          	+ADD32 a3,d2
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  4689 18                  clc
+    97  468a a508                lda .r
+    98  468c 652c                adc .s
+    99  468e 8508                sta .r
+   100  4690 a50a                lda .r+2
+   101  4692 652e                adc .s+2
+   102  4694 850a                sta .r+2
+
+; ******** Source: b816gfx.a
    649                          @n1:
-   650  4696 a524c500a526e502...	+gf_slt a1,d0
+   650                          	+gf_slt a1,d0
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  4696 a524                lda .r
+    52  4698 c500                cmp .s
+    53  469a a526                lda .r+2
+    54  469c e502                sbc .s+2
+    55  469e 5003                bvc +
+    56  46a0 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    651  46a3 30ab               	bmi @l
-   652  46a5 18a51865248518a5...	+ADD32 a1,d6
-   653  46b2 18a50c6530850ca5...	+ADD32 a4,d3
+   652                          	+ADD32 a1,d6
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  46a5 18                  clc
+    97  46a6 a518                lda .r
+    98  46a8 6524                adc .s
+    99  46aa 8518                sta .r
+   100  46ac a51a                lda .r+2
+   101  46ae 6526                adc .s+2
+   102  46b0 851a                sta .r+2
+
+; ******** Source: b816gfx.a
+   653                          	+ADD32 a4,d3
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  46b2 18                  clc
+    97  46b3 a50c                lda .r
+    98  46b5 6530                adc .s
+    99  46b7 850c                sta .r
+   100  46b9 a50e                lda .r+2
+   101  46bb 6532                adc .s+2
+   102  46bd 850e                sta .r+2
+
+; ******** Source: b816gfx.a
    654  46bf 808f               	bra @l
    655                          @r:
    656  46c1 60                 	rts
@@ -7777,17 +15001,99 @@
    734  4737 20b744             	jsr hline			; bottom
    735  473a a20c00             	ldx #d3
    736  473d 201747             	jsr gf_swap
-   737  4740 d416d414           	+PUSH32 d5
-   738  4744 d412d410           	+PUSH32 d4
-   739  4748 d40ed40c           	+PUSH32 d3
-   740  474c d40ad408           	+PUSH32 d2
-   741  4750 a5088510a50a8512   	+MOV32 d2,d4
+   737                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4740 d416                pei (.r+2)
+   196  4742 d414                pei (.r)
+
+; ******** Source: b816gfx.a
+   738                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4744 d412                pei (.r+2)
+   196  4746 d410                pei (.r)
+
+; ******** Source: b816gfx.a
+   739                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  4748 d40e                pei (.r+2)
+   196  474a d40c                pei (.r)
+
+; ******** Source: b816gfx.a
+   740                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  474c d40a                pei (.r+2)
+   196  474e d408                pei (.r)
+
+; ******** Source: b816gfx.a
+   741                          	+MOV32 d2,d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4750 a508                lda .s
+    91  4752 8510                sta .r
+    92  4754 a50a                lda .s+2
+    93  4756 8512                sta .r+2
+
+; ******** Source: b816gfx.a
    742  4758 206345             	jsr dline			; left
-   743  475b 68850868850a       	+POP32 d2
-   744  4761 68850c68850e       	+POP32 d3
-   745  4767 688510688512       	+POP32 d4
-   746  476d 688514688516       	+POP32 d5
-   747  4773 a5108508a512850a   	+MOV32 d4,d2
+   743                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  475b 68                  pla
+   200  475c 8508                sta .r
+   201  475e 68                  pla
+   202  475f 850a                sta .r+2
+
+; ******** Source: b816gfx.a
+   744                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  4761 68                  pla
+   200  4762 850c                sta .r
+   201  4764 68                  pla
+   202  4765 850e                sta .r+2
+
+; ******** Source: b816gfx.a
+   745                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  4767 68                  pla
+   200  4768 8510                sta .r
+   201  476a 68                  pla
+   202  476b 8512                sta .r+2
+
+; ******** Source: b816gfx.a
+   746                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  476d 68                  pla
+   200  476e 8514                sta .r
+   201  4770 68                  pla
+   202  4771 8516                sta .r+2
+
+; ******** Source: b816gfx.a
+   747                          	+MOV32 d4,d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4773 a510                lda .s
+    91  4775 8508                sta .r
+    92  4777 a512                lda .s+2
+    93  4779 850a                sta .r+2
+
+; ******** Source: b816gfx.a
    748  477b 4c6345             	jmp dline			; right
    749                          
    750                          ; FILLRECTANGLE(x1, y1, x2, y2 [, color])
@@ -7799,10 +15105,31 @@
    756  4787 a0e601             	ldy #D_GH
    757  478a 209544             	jsr gf_clip
    758                          @l:
-   759  478d a514c50ca516e50e...	+gf_slt d5,d3
+   759                          	+gf_slt d5,d3
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  478d a514                lda .r
+    52  478f c50c                cmp .s
+    53  4791 a516                lda .r+2
+    54  4793 e50e                sbc .s+2
+    55  4795 5003                bvc +
+    56  4797 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    760  479a 300b               	bmi @r
    761  479c 20b744             	jsr hline
-   762  479f e60cd002e60e       	+INC32 d3
+   762                          	+INC32 d3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  479f e60c                inc .r
+   133  47a1 d002                bne +
+   134  47a3 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
    763  47a5 80e6               	bra @l
    764                          @r:
    765  47a7 60                 	rts
@@ -7821,9 +15148,25 @@
    778                          ; Alois Zingl's ellipse in a rectangle. D6 = 1 to fill. The rectangle can be at most 512
    779                          ; pixels wide and high (to keep the arithmetic in 32 bits)
    780                          ellipse:
-   781  47b5 d41ad418           	+PUSH32 d6
+   781                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  47b5 d41a                pei (.r+2)
+   196  47b7 d418                pei (.r)
+
+; ******** Source: b816gfx.a
    782  47b9 20e846             	jsr gfour
-   783  47bc 68851868851a       	+POP32 d6
+   783                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  47bc 68                  pla
+   200  47bd 8518                sta .r
+   201  47bf 68                  pla
+   202  47c0 851a                sta .r+2
+
+; ******** Source: b816gfx.a
    784                          ellipse_core:
    785  47c2 20fe46             	jsr gorder
    786  47c5 a518               	lda d6
@@ -7861,8 +15204,26 @@
    818  4801 8560               	sta rt_x
    819  4803 8564               	sta rt_y
    820  4805 200800             	jsr rt_mulu16			; b*b
-   821  4808 a56885c8a56a85ca   	+MOV32 rt_r,gf_eb1
-   822  4810 a5688560a56a8562   	+MOV32 rt_r,rt_x
+   821                          	+MOV32 rt_r,gf_eb1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4808 a568                lda .s
+    91  480a 85c8                sta .r
+    92  480c a56a                lda .s+2
+    93  480e 85ca                sta .r+2
+
+; ******** Source: b816gfx.a
+   822                          	+MOV32 rt_r,rt_x
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4810 a568                lda .s
+    91  4812 8560                sta .r
+    92  4814 a56a                lda .s+2
+    93  4816 8562                sta .r+2
+
+; ******** Source: b816gfx.a
    823  4818 a5c0               	lda gf_ea
    824  481a 38                 	sec
    825  481b e90100             	sbc #1
@@ -7871,29 +15232,136 @@
    828  4823 e90000             	sbc #0
    829  4826 8566               	sta rt_y+2			; a-1
    830  4828 20f600             	jsr rt_mulu32			; (the low 32 bits)
-   831  482b a56885cca56a85ce   	+MOV32 rt_r,gf_edx
-   832  4833 06cc26ce           	+LSL32 gf_edx
-   833  4837 06cc26ce           	+LSL32 gf_edx
-   834  483b 38a90000e5cc85cc...	+NEG32 gf_edx
+   831                          	+MOV32 rt_r,gf_edx
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  482b a568                lda .s
+    91  482d 85cc                sta .r
+    92  482f a56a                lda .s+2
+    93  4831 85ce                sta .r+2
+
+; ******** Source: b816gfx.a
+   832                          	+LSL32 gf_edx
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  4833 06cc                asl .r
+   182  4835 26ce                rol .r+2
+
+; ******** Source: b816gfx.a
+   833                          	+LSL32 gf_edx
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  4837 06cc                asl .r
+   182  4839 26ce                rol .r+2
+
+; ******** Source: b816gfx.a
+   834                          	+NEG32 gf_edx
+
+; ******** macro from b816mac.a
+   143                          .r
+   144  483b 38                  sec
+   145  483c a90000              lda #0
+   146  483f e5cc                sbc .r
+   147  4841 85cc                sta .r
+   148  4843 a90000              lda #0
+   149  4846 e5ce                sbc .r+2
+   150  4848 85ce                sta .r+2
+
+; ******** Source: b816gfx.a
    835                          	; dy = 4*(b1+1)*a*a
    836  484a a5c0               	lda gf_ea
    837  484c 8560               	sta rt_x
    838  484e 8564               	sta rt_y
    839  4850 200800             	jsr rt_mulu16			; a*a
-   840  4853 a56885dca56a85de   	+MOV32 rt_r,gf_eaa
-   841  485b a56885d0a56a85d2   	+MOV32 rt_r,gf_edy
-   842  4863 06d026d2           	+LSL32 gf_edy
-   843  4867 06d026d2           	+LSL32 gf_edy
+   840                          	+MOV32 rt_r,gf_eaa
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4853 a568                lda .s
+    91  4855 85dc                sta .r
+    92  4857 a56a                lda .s+2
+    93  4859 85de                sta .r+2
+
+; ******** Source: b816gfx.a
+   841                          	+MOV32 rt_r,gf_edy
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  485b a568                lda .s
+    91  485d 85d0                sta .r
+    92  485f a56a                lda .s+2
+    93  4861 85d2                sta .r+2
+
+; ******** Source: b816gfx.a
+   842                          	+LSL32 gf_edy
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  4863 06d0                asl .r
+   182  4865 26d2                rol .r+2
+
+; ******** Source: b816gfx.a
+   843                          	+LSL32 gf_edy
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  4867 06d0                asl .r
+   182  4869 26d2                rol .r+2
+
+; ******** Source: b816gfx.a
    844  486b a518               	lda d6
    845  486d f004               	beq @d1
-   846  486f 06d026d2           	+LSL32 gf_edy
+   846                          	+LSL32 gf_edy
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  486f 06d0                asl .r
+   182  4871 26d2                rol .r+2
+
+; ******** Source: b816gfx.a
    847                          @d1:
    848                          	; err = dx + dy + b1*a*a
-   849  4873 a5cc85d4a5ce85d6   	+MOV32 gf_edx,gf_eerr
-   850  487b 18a5d465d085d4a5...	+ADD32 gf_edy,gf_eerr
+   849                          	+MOV32 gf_edx,gf_eerr
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4873 a5cc                lda .s
+    91  4875 85d4                sta .r
+    92  4877 a5ce                lda .s+2
+    93  4879 85d6                sta .r+2
+
+; ******** Source: b816gfx.a
+   850                          	+ADD32 gf_edy,gf_eerr
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  487b 18                  clc
+    97  487c a5d4                lda .r
+    98  487e 65d0                adc .s
+    99  4880 85d4                sta .r
+   100  4882 a5d6                lda .r+2
+   101  4884 65d2                adc .s+2
+   102  4886 85d6                sta .r+2
+
+; ******** Source: b816gfx.a
    851  4888 a518               	lda d6
    852  488a f00d               	beq @e1
-   853  488c 18a5d465dc85d4a5...	+ADD32 gf_eaa,gf_eerr
+   853                          	+ADD32 gf_eaa,gf_eerr
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  488c 18                  clc
+    97  488d a5d4                lda .r
+    98  488f 65dc                adc .s
+    99  4891 85d4                sta .r
+   100  4893 a5d6                lda .r+2
+   101  4895 65de                adc .s+2
+   102  4897 85d6                sta .r+2
+
+; ******** Source: b816gfx.a
    854                          @e1:
    855                          	; y0 += (b+1)/2, y1 = y0 - b1
    856  4899 a5c4               	lda gf_eb
@@ -7913,11 +15381,34 @@
    870  48b2 e90000             	sbc #0
    871  48b5 8516               	sta d5+2
    872                          	; a = 8*a*a, b1 = 8*b*b
-   873  48b7 a5dc85c0a5de85c2   	+MOV32 gf_eaa,gf_ea
+   873                          	+MOV32 gf_eaa,gf_ea
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  48b7 a5dc                lda .s
+    91  48b9 85c0                sta .r
+    92  48bb a5de                lda .s+2
+    93  48bd 85c2                sta .r+2
+
+; ******** Source: b816gfx.a
    874  48bf a20300             	ldx #3
    875                          @sh:
-   876  48c2 06c026c2           	+LSL32 gf_ea
-   877  48c6 06c826ca           	+LSL32 gf_eb1
+   876                          	+LSL32 gf_ea
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  48c2 06c0                asl .r
+   182  48c4 26c2                rol .r+2
+
+; ******** Source: b816gfx.a
+   877                          	+LSL32 gf_eb1
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  48c6 06c8                asl .r
+   182  48c8 26ca                rol .r+2
+
+; ******** Source: b816gfx.a
    878  48ca ca                 	dex
    879  48cb d0f5               	bne @sh
    880  48cd a20e00             	ldx #14
@@ -7930,7 +15421,16 @@
    887                          @loop:
    888  48d8 20d849             	jsr gf_eld			; d2 = x0, d3 = y0, d4 = x1
    889  48db 20e449             	jsr gf_row
-   890  48de a5bc850ca5be850e   	+MOV32 gf_ey1,d3
+   890                          	+MOV32 gf_ey1,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  48de a5bc                lda .s
+    91  48e0 850c                sta .r
+    92  48e2 a5be                lda .s+2
+    93  48e4 850e                sta .r+2
+
+; ******** Source: b816gfx.a
    891  48e6 20e449             	jsr gf_row
    892  48e9 a5d4               	lda gf_eerr
    893  48eb 0a                 	asl
@@ -7938,14 +15438,81 @@
    895  48ee a5d6               	lda gf_eerr+2
    896  48f0 2a                 	rol
    897  48f1 8502               	sta d0+2			; e2
-   898  48f3 a5d0c500a5d2e502...	+gf_slt gf_edy,d0
+   898                          	+gf_slt gf_edy,d0
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  48f3 a5d0                lda .r
+    52  48f5 c500                cmp .s
+    53  48f7 a5d2                lda .r+2
+    54  48f9 e502                sbc .s+2
+    55  48fb 5003                bvc +
+    56  48fd 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    899  4900 3028               	bmi @nx
-   900  4902 e6b4d002e6b6       	+INC32 gf_ey0			; y step
-   901  4908 a5bcd002c6bec6bc   	+DEC32 gf_ey1
-   902  4910 18a5d065c085d0a5...	+ADD32 gf_ea,gf_edy
-   903  491d 18a5d465d085d4a5...	+ADD32 gf_edy,gf_eerr
+   900                          	+INC32 gf_ey0			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  4902 e6b4                inc .r
+   133  4904 d002                bne +
+   134  4906 e6b6                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
+   900                           y step
+   901                          	+DEC32 gf_ey1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  4908 a5bc                lda .r
+   139  490a d002                bne +
+   140  490c c6be                dec .r+2
+   141  490e c6bc               + dec .r
+
+; ******** Source: b816gfx.a
+   902                          	+ADD32 gf_ea,gf_edy
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  4910 18                  clc
+    97  4911 a5d0                lda .r
+    98  4913 65c0                adc .s
+    99  4915 85d0                sta .r
+   100  4917 a5d2                lda .r+2
+   101  4919 65c2                adc .s+2
+   102  491b 85d2                sta .r+2
+
+; ******** Source: b816gfx.a
+   903                          	+ADD32 gf_edy,gf_eerr
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  491d 18                  clc
+    97  491e a5d4                lda .r
+    98  4920 65d0                adc .s
+    99  4922 85d4                sta .r
+   100  4924 a5d6                lda .r+2
+   101  4926 65d2                adc .s+2
+   102  4928 85d6                sta .r+2
+
+; ******** Source: b816gfx.a
    904                          @nx:
-   905  492a a500c5cca502e5ce...	+gf_slt d0,gf_edx
+   905                          	+gf_slt d0,gf_edx
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  492a a500                lda .r
+    52  492c c5cc                cmp .s
+    53  492e a502                lda .r+2
+    54  4930 e5ce                sbc .s+2
+    55  4932 5003                bvc +
+    56  4934 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    906  4937 1019               	bpl @xs
    907  4939 a5d4               	lda gf_eerr
    908  493b 0a                 	asl
@@ -7953,15 +15520,82 @@
    910  493e a5d6               	lda gf_eerr+2
    911  4940 2a                 	rol
    912  4941 8506               	sta d1+2
-   913  4943 a5d0c504a5d2e506...	+gf_slt gf_edy,d1
+   913                          	+gf_slt gf_edy,d1
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  4943 a5d0                lda .r
+    52  4945 c504                cmp .s
+    53  4947 a5d2                lda .r+2
+    54  4949 e506                sbc .s+2
+    55  494b 5003                bvc +
+    56  494d 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    914  4950 1028               	bpl @ny
    915                          @xs:
-   916  4952 e6b0d002e6b2       	+INC32 gf_ex0			; x step
-   917  4958 a5b8d002c6bac6b8   	+DEC32 gf_ex1
-   918  4960 18a5cc65c885cca5...	+ADD32 gf_eb1,gf_edx
-   919  496d 18a5d465cc85d4a5...	+ADD32 gf_edx,gf_eerr
+   916                          	+INC32 gf_ex0			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  4952 e6b0                inc .r
+   133  4954 d002                bne +
+   134  4956 e6b2                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
+   916                           x step
+   917                          	+DEC32 gf_ex1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  4958 a5b8                lda .r
+   139  495a d002                bne +
+   140  495c c6ba                dec .r+2
+   141  495e c6b8               + dec .r
+
+; ******** Source: b816gfx.a
+   918                          	+ADD32 gf_eb1,gf_edx
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  4960 18                  clc
+    97  4961 a5cc                lda .r
+    98  4963 65c8                adc .s
+    99  4965 85cc                sta .r
+   100  4967 a5ce                lda .r+2
+   101  4969 65ca                adc .s+2
+   102  496b 85ce                sta .r+2
+
+; ******** Source: b816gfx.a
+   919                          	+ADD32 gf_edx,gf_eerr
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  496d 18                  clc
+    97  496e a5d4                lda .r
+    98  4970 65cc                adc .s
+    99  4972 85d4                sta .r
+   100  4974 a5d6                lda .r+2
+   101  4976 65ce                adc .s+2
+   102  4978 85d6                sta .r+2
+
+; ******** Source: b816gfx.a
    920                          @ny:
-   921  497a a5b8c5b0a5bae5b2...	+gf_slt gf_ex1,gf_ex0
+   921                          	+gf_slt gf_ex1,gf_ex0
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  497a a5b8                lda .r
+    52  497c c5b0                cmp .s
+    53  497e a5ba                lda .r+2
+    54  4980 e5b2                sbc .s+2
+    55  4982 5003                bvc +
+    56  4984 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    922  4987 3003               	bmi @tip
    923  4989 4cd848             	jmp @loop
    924                          	; flat ellipses: finish the tips
@@ -7973,16 +15607,73 @@
    930  4993 a5b6               	lda gf_ey0+2
    931  4995 e5be               	sbc gf_ey1+2
    932  4997 8502               	sta d0+2
-   933  4999 a500c5c4a502e5c6...	+gf_slt d0,gf_eb
+   933                          	+gf_slt d0,gf_eb
+
+; ******** macro from b816gfx.a
+    50                          .r,.s
+    51  4999 a500                lda .r
+    52  499b c5c4                cmp .s
+    53  499d a502                lda .r+2
+    54  499f e5c6                sbc .s+2
+    55  49a1 5003                bvc +
+    56  49a3 490080              eor #$8000
+    57                          +
+
+; ******** Source: b816gfx.a
    934  49a6 102f               	bpl @done
    935  49a8 20d849             	jsr gf_eld
-   936  49ab a508d002c60ac608   	+DEC32 d2
-   937  49b3 e610d002e612       	+INC32 d4
+   936                          	+DEC32 d2
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  49ab a508                lda .r
+   139  49ad d002                bne +
+   140  49af c60a                dec .r+2
+   141  49b1 c608               + dec .r
+
+; ******** Source: b816gfx.a
+   937                          	+INC32 d4
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  49b3 e610                inc .r
+   133  49b5 d002                bne +
+   134  49b7 e612                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
    938  49b9 20e449             	jsr gf_row
-   939  49bc e6b4d002e6b6       	+INC32 gf_ey0
-   940  49c2 a5bc850ca5be850e   	+MOV32 gf_ey1,d3
+   939                          	+INC32 gf_ey0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  49bc e6b4                inc .r
+   133  49be d002                bne +
+   134  49c0 e6b6                inc .r+2
+   135                          +
+
+; ******** Source: b816gfx.a
+   940                          	+MOV32 gf_ey1,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  49c2 a5bc                lda .s
+    91  49c4 850c                sta .r
+    92  49c6 a5be                lda .s+2
+    93  49c8 850e                sta .r+2
+
+; ******** Source: b816gfx.a
    941  49ca 20e449             	jsr gf_row
-   942  49cd a5bcd002c6bec6bc   	+DEC32 gf_ey1
+   942                          	+DEC32 gf_ey1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  49cd a5bc                lda .r
+   139  49cf d002                bne +
+   140  49d1 c6be                dec .r+2
+   141  49d3 c6bc               + dec .r
+
+; ******** Source: b816gfx.a
    943  49d5 80b5               	bra @tip
    944                          @done:
    945  49d7 60                 	rts
@@ -8040,9 +15731,21 @@
    997                          gf_fx:
    998  4a2a a92000             	lda #X
    999                          gf_fa:
-  1000  4a2d e220               	+A8
+  1000                          	+A8
+
+; ******** macro from b816mac.a
+    54  4a2d e220                sep #$20
+    55                           !as
+
+; ******** Source: b816gfx.a
   1001  4a2f 9f00fc1b           	sta IO,x
-  1002  4a33 c220               	+A16
+  1002                          	+A16
+
+; ******** macro from b816mac.a
+    58  4a33 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816gfx.a
   1003  4a35 60                 	rts
   1004                          
   1005                          ; FARG (A = xx) = the float at D_xx(A6)
@@ -8122,7 +15825,28 @@
   1079  4a9e c90200             	cmp #2
   1080  4aa1 b00b               	bcs @fc
   1081  4aa3 3a                 	dec				; 0: $ff, no dither
-  1082  4aa4 a08207e2209738c2...	+STDB D_NODITHER
+  1082                          	+STDB D_NODITHER
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  4aa4 a08207              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  4aa7 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  4aa9 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  4aab c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816gfx.a
   1083  4aad 60                 	rts
   1084                          @fc:
   1085  4aae 4c2d81             	jmp fcerr
@@ -8168,7 +15892,15 @@
   1125  4ae5 69c001             	adc #D_GARG
   1126  4ae8 a8                 	tay
   1127  4ae9 206c42             	jsr gf_std1
-  1128  4aec a92c00850020c70f   	+EXPECT ','
+  1128                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  4aec a92c00              lda #.c
+   292  4aef 8500                sta d0
+   293  4af1 20c70f              jsr expect
+
+; ******** Source: b816gfx.a
   1129  4af4 68                 	pla
   1130  4af5 1a                 	inc
   1131  4af6 48                 	pha
@@ -8177,7 +15909,19 @@
   1134  4afc 68                 	pla
   1135                          	; the angle: 0-360
   1136  4afd 20f17f             	jsr evalnum
-  1137  4b00 18a5386980008520...	+LEAD D_VA,a0
+  1137                          	+LEAD D_VA,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  4b00 18                  clc
+   268  4b01 a538                lda a6
+   269  4b03 698000              adc #.o
+   270  4b06 8520                sta .r
+   271  4b08 a53a                lda a6+2
+   272  4b0a 690000              adc #0
+   273  4b0d 8522                sta .r+2
+
+; ******** Source: b816gfx.a
   1138  4b0f 203575             	jsr toflt
   1139  4b12 a98400             	lda #D_VA+4
   1140  4b15 203e4a             	jsr gf_accD
@@ -8192,13 +15936,29 @@
   1149  4b30 d01e               	bne @fc				; over 360
   1150  4b32 68                 	pla
   1151  4b33 f008               	beq @np
-  1152  4b35 a92900850020c70f   	+EXPECT ')'
+  1152                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  4b35 a92900              lda #.c
+   292  4b38 8500                sta d0
+   293  4b3a 20c70f              jsr expect
+
+; ******** Source: b816gfx.a
   1153                          @np:
   1154  4b3d 20ea42             	jsr gsetup			; (not a graphics mode: Illegal function call)
   1155  4b40 68                 	pla
   1156  4b41 8518               	sta d6
   1157  4b43 641a               	stz d6+2
-  1158  4b45 a0ea01b73829ff00   	+LDDB D_GDEEP
+  1158                          	+LDDB D_GDEEP
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  4b45 a0ea01              ldy #.o
+   250  4b48 b738                lda [a6],y
+   251  4b4a 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
   1159  4b4d d004               	bne @go
   1160  4b4f 60                 	rts				; modes 0-2: nothing to do
   1161                          @fc:
@@ -8253,9 +16013,21 @@
   1210  4bbe 697807             	adc #D_GC1
   1211  4bc1 a8                 	tay
   1212  4bc2 a580               	lda gf_k
-  1213  4bc4 e220               	+A8
+  1213                          	+A8
+
+; ******** macro from b816mac.a
+    54  4bc4 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816gfx.a
   1214  4bc6 9738               	sta [a6],y
-  1215  4bc8 c220               	+A16
+  1215                          	+A16
+
+; ******** macro from b816mac.a
+    58  4bc8 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816gfx.a
   1216  4bca a594               	lda gf_c1
   1217  4bcc 20644d             	jsr @n17
   1218  4bcf 38                 	sec
@@ -8395,7 +16167,28 @@
   1352  4d13 a07607             	ldy #D_GRNG16
   1353  4d16 9738               	sta [a6],y
   1354  4d18 a9ff00             	lda #$ff
-  1355  4d1b a06607e2209738c2...	+STDB D_GRAD
+  1355                          	+STDB D_GRAD
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  4d1b a06607              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  4d1e e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  4d20 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  4d22 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816gfx.a
   1356  4d24 a518               	lda d6
   1357  4d26 d005               	bne @c
   1358  4d28 208147             	jsr fillrect_core
@@ -8403,7 +16196,29 @@
   1360                          @c:
   1361  4d2d 20c247             	jsr ellipse_core		; (D6 = 1: filled)
   1362                          @done:
-  1363  4d30 a06607e220a90097...	+CLRDB D_GRAD
+  1363                          	+CLRDB D_GRAD
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  4d30 a06607              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  4d33 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  4d35 a900                lda #0
+   263  4d37 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  4d39 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816gfx.a
   1364  4d3b 60                 	rts
   1365                          ; FACC * 4096, rounded -> D1
   1366                          @fix:
@@ -8470,7 +16285,19 @@
   1427  4db7 b502               	lda 2,x
   1428  4db9 8562               	sta rt_x+2
   1429  4dbb 1011               	bpl @a
-  1430  4dbd 38a90000e5608560...	+NEG32 rt_x
+  1430                          	+NEG32 rt_x
+
+; ******** macro from b816mac.a
+   143                          .r
+   144  4dbd 38                  sec
+   145  4dbe a90000              lda #0
+   146  4dc1 e560                sbc .r
+   147  4dc3 8560                sta .r
+   148  4dc5 a90000              lda #0
+   149  4dc8 e562                sbc .r+2
+   150  4dca 8562                sta .r+2
+
+; ******** Source: b816gfx.a
   1431  4dcc e684               	inc gf_sg
   1432                          @a:
   1433  4dce 6466               	stz rt_y+2
@@ -8629,14 +16456,36 @@
   1586  4eb1 b738               	lda [a6],y
   1587  4eb3 8564               	sta rt_y
   1588  4eb5 203100             	jsr rt_muls16
-  1589  4eb8 a56885a0a56a85a2   	+MOV32 rt_r,gf_q
+  1589                          	+MOV32 rt_r,gf_q
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  4eb8 a568                lda .s
+    91  4eba 85a0                sta .r
+    92  4ebc a56a                lda .s+2
+    93  4ebe 85a2                sta .r+2
+
+; ******** Source: b816gfx.a
   1590  4ec0 a50c               	lda d3
   1591  4ec2 8560               	sta rt_x
   1592  4ec4 a06a07             	ldy #D_GDY
   1593  4ec7 b738               	lda [a6],y
   1594  4ec9 8564               	sta rt_y
   1595  4ecb 203100             	jsr rt_muls16
-  1596  4ece 18a5a0656885a0a5...	+ADD32 rt_r,gf_q		; the value here (64 bits)
+  1596                          	+ADD32 rt_r,gf_q		;
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  4ece 18                  clc
+    97  4ecf a5a0                lda .r
+    98  4ed1 6568                adc .s
+    99  4ed3 85a0                sta .r
+   100  4ed5 a5a2                lda .r+2
+   101  4ed7 656a                adc .s+2
+   102  4ed9 85a2                sta .r+2
+
+; ******** Source: b816gfx.a
+  1596                           the value here (64 bits)
   1597  4edb a5a2               	lda gf_q+2
   1598  4edd c90080             	cmp #$8000
   1599  4ee0 a90000             	lda #0
@@ -8729,7 +16578,15 @@
   1686  4f79 aa                 	tax
   1687  4f7a a90800             	lda #8				; no dither: round to the nearest level
   1688  4f7d 8588               	sta gf_dt
-  1689  4f7f a08207b73829ff00   	+LDDB D_NODITHER
+  1689                          	+LDDB D_NODITHER
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  4f7f a08207              ldy #.o
+   250  4f82 b738                lda [a6],y
+   251  4f84 29ff00              and #$00ff
+
+; ******** Source: b816gfx.a
   1690  4f87 d008               	bne @nd
   1691  4f89 bde04f             	lda gf_bayer,x
   1692  4f8c 29ff00             	and #$00ff
@@ -8785,9 +16642,11 @@
   1742  4fdf 60                 	rts
   1743                          gf_bayer:
   1744  4fe0 0008020a0c040e06...	!byte 0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5
+  1745                          
 
 ; ******** Source: b816.a
-    28                          	; graphics, gradients
+    28                           graphics, gradients
+    29                          	!source "b816fn.a"		;
 
 ; ******** Source: b816fn.a
      1                          ; IML BASIC 65816: module fn (see docs/basic816.md)
@@ -8826,7 +16685,19 @@
     34                          ; DEF FNname[(param, ...)] ... RETURN value ... END FN
     35                          ; DEF PROCname[(param, ...)] ... END PROC
     36                          st_def:
-    37  4ff0 a02800b7388520c8...	+LDD32 D_CURLIN,a0
+    37                          	+LDD32 D_CURLIN,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  4ff0 a02800              ldy #.o
+   217  4ff3 b738                lda [a6],y
+   218  4ff5 8520                sta .r
+   219  4ff7 c8                  iny
+   220  4ff8 c8                  iny
+   221  4ff9 b738                lda [a6],y
+   222  4ffb 8522                sta .r+2
+
+; ******** Source: b816fn.a
     38  4ffd a00200             	ldy #LNUM
     39  5000 b720               	lda [a0],y
     40  5002 c8                 	iny
@@ -8834,7 +16705,14 @@
     42  5004 3720               	and [a0],y
     43  5006 1a                 	inc				; DIRECT ($ffffffff)?
     44  5007 d006               	bne +
-    45  5009 a918004cc91c       	+ERROR E_ID
+    45                          	+ERROR E_ID
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5009 a91800              lda #.e
+   284  500c 4cc91c              jmp error
+
+; ******** Source: b816fn.a
     46  500f 20fe56             +	jsr df_peek
     47  5012 a2cc00             	ldx #TK_FN
     48  5015 c9cc00             	cmp #TK_FN
@@ -8843,11 +16721,27 @@
     51  501d c9c000             	cmp #TK_PROC
     52  5020 f006               	beq @ok
     53                          @sn:
-    54  5022 a900004cc91c       	+ERROR E_SN
+    54                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5022 a90000              lda #.e
+   284  5025 4cc91c              jmp error
+
+; ******** Source: b816fn.a
     55                          @ok:
     56  5028 8618               	stx d6
     57  502a 641a               	stz d6+2
-    58  502c e634d002e636       	+INC32 a5
+    58                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  502c e634                inc .r
+   133  502e d002                bne +
+   134  5030 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
     59  5032 d418               	pei (d6)
     60  5034 205835             	jsr getname
     61  5037 68                 	pla
@@ -8864,12 +16758,28 @@
     72  504d 851c               	sta d7
     73  504f d418               	pei (d6)
     74  5051 203536             	jsr findvar
-    75  5054 a5200522           	+TST32 a0
+    75                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  5054 a520                lda .r
+   162  5056 0522                ora .r+2
+
+; ******** Source: b816fn.a
     76  5058 f005               	beq @new
     77  505a 20e336             	jsr vardata
     78  505d 800d               	bra @set
     79                          @new:
-    80  505f a908008518a90000...	+LDI32 8,d6
+    80                          	+LDI32 8,d6
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  505f a90800              lda #(.v) & $ffff
+    79  5062 8518                sta .r
+    80  5064 a90000              lda #((.v) >> 16) & $ffff
+    81  5067 851a                sta .r+2
+
+; ******** Source: b816fn.a
     81  5069 202037             	jsr newvar
     82                          @set:
     83  506c 68                 	pla
@@ -8897,9 +16807,25 @@
    105  5093 c92800             	cmp #'('
    106  5096 d014               	bne @np
    107                          @pp:
-   108  5098 a73429ff00         	+GETC a5
+   108                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  5098 a734                lda [.r]
+   280  509a 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
    109  509d aa                 	tax
-   110  509e e634d002e636       	+INC32 a5
+   110                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  509e e634                inc .r
+   133  50a0 d002                bne +
+   134  50a2 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    111  50a4 8a                 	txa
    112  50a5 f028               	beq @sn1
    113  50a7 c92900             	cmp #')'
@@ -8911,17 +16837,72 @@
    119  50b4 a518               	lda d6
    120  50b6 c9c000             	cmp #TK_PROC
    121  50b9 f014               	beq @sn1
-   122  50bb a5348520a5368522   	+MOV32 a5,a0			; one line: nothing to run here
+   122                          	+MOV32 a5,a0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  50bb a534                lda .s
+    91  50bd 8520                sta .r
+    92  50bf a536                lda .s+2
+    93  50c1 8522                sta .r+2
+
+; ******** Source: b816fn.a
+   122                           one line: nothing to run here
    123  50c3 202710             	jsr skipstmt
-   124  50c6 a5208534a5228536   	+MOV32 a0,a5
+   124                          	+MOV32 a0,a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  50c6 a520                lda .s
+    91  50c8 8534                sta .r
+    92  50ca a522                lda .s+2
+    93  50cc 8536                sta .r+2
+
+; ******** Source: b816fn.a
    125  50ce 60                 	rts
    126                          @sn1:
-   127  50cf a900004cc91c       	+ERROR E_SN
+   127                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  50cf a90000              lda #.e
+   284  50d2 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    128                          @multi:
    129                          	; running into a multi-line definition: go past its END FN / END PROC
-   130  50d5 a5348520a5368522   	+MOV32 a5,a0
-   131  50dd a02800b7388524c8...	+LDD32 D_CURLIN,a1
-   132  50ea 64146416           	+CLR32 d5			; block IF depth
+   130                          	+MOV32 a5,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  50d5 a534                lda .s
+    91  50d7 8520                sta .r
+    92  50d9 a536                lda .s+2
+    93  50db 8522                sta .r+2
+
+; ******** Source: b816fn.a
+   131                          	+LDD32 D_CURLIN,a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  50dd a02800              ldy #.o
+   217  50e0 b738                lda [a6],y
+   218  50e2 8524                sta .r
+   219  50e4 c8                  iny
+   220  50e5 c8                  iny
+   221  50e6 b738                lda [a6],y
+   222  50e8 8526                sta .r+2
+
+; ******** Source: b816fn.a
+   132                          	+CLR32 d5			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  50ea 6414                stz .r
+    75  50ec 6416                stz .r+2
+
+; ******** Source: b816fn.a
+   132                           block IF depth
    133  50ee 202710             	jsr skipstmt
    134                          @l:
    135  50f1 207910             	jsr nextstmt
@@ -8934,7 +16915,14 @@
    142  5103 f057               	beq @endif
    143  5105 c98000             	cmp #TK_END
    144  5108 d060               	bne @n
-   145  510a a5140516           	+TST32 d5
+   145                          	+TST32 d5
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  510a a514                lda .r
+   162  510c 0516                ora .r+2
+
+; ******** Source: b816fn.a
    146  510e d05a               	bne @n
    147  5110 a00100             	ldy #1
    148                          @e:
@@ -8952,36 +16940,122 @@
    160  5128 a522               	lda a0+2
    161  512a 690000             	adc #0
    162  512d 8536               	sta a5+2
-   163  512f a02800a5249738c8...	+STD32 a1,D_CURLIN
-   164  513c a05800e220a90097...	+CLRDB D_SLIF
+   163                          	+STD32 a1,D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  512f a02800              ldy #.o
+   226  5132 a524                lda .r
+   227  5134 9738                sta [a6],y
+   228  5136 c8                  iny
+   229  5137 c8                  iny
+   230  5138 a526                lda .r+2
+   231  513a 9738                sta [a6],y
+
+; ******** Source: b816fn.a
+   164                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  513c a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  513f e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5141 a900                lda #0
+   263  5143 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5145 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
    165  5147 4c3d1b             	jmp after_stmt
    166                          @if:
    167  514a 20a728             	jsr isblockif
    168  514d a500               	lda d0
    169  514f d006               	bne @ie
-   170  5151 e614d002e616       	+INC32 d5
+   170                          	+INC32 d5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5151 e614                inc .r
+   133  5153 d002                bne +
+   134  5155 e616                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    171                          @ie:
    172  5157 206910             	jsr skipeol
    173  515a 8095               	bra @l
    174                          @endif:
-   175  515c a5140516           	+TST32 d5
+   175                          	+TST32 d5
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  515c a514                lda .r
+   162  515e 0516                ora .r+2
+
+; ******** Source: b816fn.a
    176  5160 f008               	beq @n
-   177  5162 a514d002c616c614   	+DEC32 d5
+   177                          	+DEC32 d5
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  5162 a514                lda .r
+   139  5164 d002                bne +
+   140  5166 c616                dec .r+2
+   141  5168 c614               + dec .r
+
+; ******** Source: b816fn.a
    178                          @n:
    179  516a 202710             	jsr skipstmt
    180  516d 8082               	bra @l
    181                          @df:
-   182  516f a91b004cc91c       	+ERROR E_DF
-   183                          
+   182                          	+ERROR E_DF
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  516f a91b00              lda #.e
+   284  5172 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    184                          ; the definition of FN/PROC D_NAME of kind D7 ($40 set) -> A1 = its data (pointer to the
    185                          ; parameters, line). If it hasn't been DEFined yet, it's looked for in the program
    186                          udef:
    187  5175 203536             	jsr findvar
-   188  5178 a5200522           	+TST32 a0
+   188                          	+TST32 a0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  5178 a520                lda .r
+   162  517a 0522                ora .r+2
+
+; ******** Source: b816fn.a
    189  517c f003               	beq +
    190  517e 4ce336             	jmp vardata
-   191  5181 d41ad418           +	+PUSH32 d6
-   192  5185 d41ed41c           	+PUSH32 d7
+   191                          +	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  5181 d41a                pei (.r+2)
+   196  5183 d418                pei (.r)
+
+; ******** Source: b816fn.a
+   192                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  5185 d41e                pei (.r+2)
+   196  5187 d41c                pei (.r)
+
+; ******** Source: b816fn.a
    193  5189 a9cc00             	lda #TK_FN
    194  518c a61c               	ldx d7
    195  518e e04500             	cpx #$40+K_PROC
@@ -8989,13 +17063,50 @@
    197  5193 a9c000             	lda #TK_PROC
    198  5196 8518               +	sta d6
    199  5198 641a               	stz d6+2
-   200  519a 18a5386900408524...	+LEAD D_SIZE,a1
+   200                          	+LEAD D_SIZE,a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  519a 18                  clc
+   268  519b a538                lda a6
+   269  519d 690040              adc #.o
+   270  51a0 8524                sta .r
+   271  51a2 a53a                lda a6+2
+   272  51a4 690000              adc #0
+   273  51a7 8526                sta .r+2
+
+; ******** Source: b816fn.a
    201                          @l:
    202  51a9 a724               	lda [a1]
    203  51ab d012               	bne +
-   204  51ad 68851c68851e       	+POP32 d7
-   205  51b3 68851868851a       	+POP32 d6
-   206  51b9 a915004cc91c       	+ERROR E_UF
+   204                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  51ad 68                  pla
+   200  51ae 851c                sta .r
+   201  51b0 68                  pla
+   202  51b1 851e                sta .r+2
+
+; ******** Source: b816fn.a
+   205                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  51b3 68                  pla
+   200  51b4 8518                sta .r
+   201  51b6 68                  pla
+   202  51b7 851a                sta .r+2
+
+; ******** Source: b816fn.a
+   206                          	+ERROR E_UF
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  51b9 a91500              lda #.e
+   284  51bc 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    207  51bf 18                 +	clc
    208  51c0 a524               	lda a1
    209  51c2 690600             	adc #LH
@@ -9006,11 +17117,29 @@
    214  51ce 200757             	jsr df_pk0
    215  51d1 c9b800             	cmp #TK_DEF
    216  51d4 d018               	bne @nx
-   217  51d6 e620d002e622       	+INC32 a0
+   217                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  51d6 e620                inc .r
+   133  51d8 d002                bne +
+   134  51da e622                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    218  51dc 200757             	jsr df_pk0
    219  51df c518               	cmp d6
    220  51e1 d00b               	bne @nx
-   221  51e3 e620d002e622       	+INC32 a0
+   221                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  51e3 e620                inc .r
+   133  51e5 d002                bne +
+   134  51e7 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    222  51e9 200757             	jsr df_pk0
    223  51ec 800e               	bra @nm
    224                          @nx:
@@ -9030,7 +17159,14 @@
    238  5204 a522               	lda a0+2
    239  5206 e90000             	sbc #0
    240  5209 852e               	sta a3+2
-   241  520b a05e00b738         	+LDD D_NAMELEN
+   241                          	+LDD D_NAMELEN
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  520b a05e00              ldy #.o
+   209  520e b738                lda [a6],y
+
+; ******** Source: b816fn.a
    242  5210 18                 	clc
    243  5211 696000             	adc #D_NAME
    244  5214 858e               	sta df_t
@@ -9050,16 +17186,38 @@
    258  522d a52e               	lda a3+2
    259  522f 690000             	adc #0
    260  5232 8522               	sta a0+2
-   261  5234 a72029ff00         	+GETC a0			; the name has to end here
+   261                          	+GETC a0			;
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  5234 a720                lda [.r]
+   280  5236 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
+   261                           the name has to end here
    262  5239 8500               	sta d0
    263  523b 20e20f             	jsr isalpha
    264  523e 90ae               	bcc @nx
-   265  5240 a72029ff00         	+GETC a0
+   265                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  5240 a720                lda [.r]
+   280  5242 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
    266  5245 8500               	sta d0
    267  5247 20fc0f             	jsr isdigit
    268  524a 90a2               	bcc @nx
    269                          	; and have the same type
-   270  524c a72029ff00         	+GETC a0
+   270                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  524c a720                lda [.r]
+   280  524e 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
    271  5251 a20400             	ldx #K_STR
    272  5254 c92400             	cmp #'$'
    273  5257 f015               	beq @s3
@@ -9072,7 +17230,17 @@
    280  5269 a20300             	ldx #K_FLT
    281  526c 8006               	bra @s4
    282                          @s3:
-   283  526e e620d002e622       	+INC32 a0			; past the suffix
+   283                          	+INC32 a0			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  526e e620                inc .r
+   133  5270 d002                bne +
+   134  5272 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
+   283                           past the suffix
    284                          @s4:
    285  5274 a518               	lda d6
    286  5276 c9c000             	cmp #TK_PROC
@@ -9088,12 +17256,53 @@
    296                          @nx2:
    297  528b 4cee51             	jmp @nx
    298                          +	; found: remember it
-   299  528e d422d420           	+PUSH32 a0
-   300  5292 d426d424           	+PUSH32 a1
-   301  5296 a908008518a90000...	+LDI32 8,d6
+   299                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  528e d422                pei (.r+2)
+   196  5290 d420                pei (.r)
+
+; ******** Source: b816fn.a
+   300                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  5292 d426                pei (.r+2)
+   196  5294 d424                pei (.r)
+
+; ******** Source: b816fn.a
+   301                          	+LDI32 8,d6
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  5296 a90800              lda #(.v) & $ffff
+    79  5299 8518                sta .r
+    80  529b a90000              lda #((.v) >> 16) & $ffff
+    81  529e 851a                sta .r+2
+
+; ******** Source: b816fn.a
    302  52a0 202037             	jsr newvar
-   303  52a3 68852868852a       	+POP32 a2
-   304  52a9 688520688522       	+POP32 a0
+   303                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  52a3 68                  pla
+   200  52a4 8528                sta .r
+   201  52a6 68                  pla
+   202  52a7 852a                sta .r+2
+
+; ******** Source: b816fn.a
+   304                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  52a9 68                  pla
+   200  52aa 8520                sta .r
+   201  52ac 68                  pla
+   202  52ad 8522                sta .r+2
+
+; ******** Source: b816fn.a
    305  52af a520               	lda a0
    306  52b1 8724               	sta [a1]
    307  52b3 a00200             	ldy #2
@@ -9107,8 +17316,26 @@
    315  52c1 c8                 	iny
    316  52c2 a52a               	lda a2+2
    317  52c4 9724               	sta [a1],y
-   318  52c6 68851c68851e       	+POP32 d7
-   319  52cc 68851868851a       	+POP32 d6
+   318                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  52c6 68                  pla
+   200  52c7 851c                sta .r
+   201  52c9 68                  pla
+   202  52ca 851e                sta .r+2
+
+; ******** Source: b816fn.a
+   319                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  52cc 68                  pla
+   200  52cd 8518                sta .r
+   201  52cf 68                  pla
+   202  52d0 851a                sta .r+2
+
+; ******** Source: b816fn.a
    320  52d2 60                 	rts
    321                          
    322                          ; FNname[(arg, ...)]: a user function
@@ -9126,7 +17353,14 @@
    334  52e5 a51c               	lda d7
    335  52e7 c90300             	cmp #K_FLT			; no suffix
    336  52ea f006               	beq +
-   337  52ec a900004cc91c       	+ERROR E_SN
+   337                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  52ec a90000              lda #.e
+   284  52ef 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    338  52f2 a94500             +	lda #$40+K_PROC
    339  52f5 851c               	sta d7
    340  52f7 641e               	stz d7+2
@@ -9179,7 +17413,16 @@
    387  5354 20fe56             	jsr df_peek
    388  5357 c92800             	cmp #'('
    389  535a d064               	bne @np
-   390  535c e634d002e636       	+INC32 a5
+   390                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  535c e634                inc .r
+   133  535e d002                bne +
+   134  5360 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    391                          @pl:
    392  5362 204356             	jsr df_cnt
    393  5365 c90800             	cmp #FN_MAX
@@ -9188,12 +17431,27 @@
    396  536d 203556             	jsr df_setfp
    397  5370 204356             	jsr df_cnt
    398  5373 204956             	jsr df_ent			; A0 = the entry
-   399  5376 a05e00b738         	+LDD D_NAMELEN
+   399                          	+LDD D_NAMELEN
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5376 a05e00              ldy #.o
+   209  5379 b738                lda [a6],y
+
+; ******** Source: b816fn.a
    400  537b eb                 	xba				; kind.b, namelen.b
    401  537c 051c               	ora d7
    402  537e a00400             	ldy #4
    403  5381 9720               	sta [a0],y
-   404  5383 a05e00b738         	+LDD D_NAMELEN			; the name (padded to even: the pad is before the data)
+   404                          	+LDD D_NAMELEN			;
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5383 a05e00              ldy #.o
+   209  5386 b738                lda [a6],y
+
+; ******** Source: b816fn.a
+   404                           the name (padded to even: the pad is before the data)
    405  5388 18                 	clc
    406  5389 696000             	adc #D_NAME
    407  538c 858e               	sta df_t
@@ -9214,7 +17472,16 @@
    422  53a9 9780               	sta [df_fp],y
    423  53ab 20fe56             	jsr df_peek
    424  53ae aa                 	tax
-   425  53af e634d002e636       	+INC32 a5
+   425                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  53af e634                inc .r
+   133  53b1 d002                bne +
+   134  53b3 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    426  53b5 8a                 	txa
    427  53b6 c92c00             	cmp #','
    428  53b9 f0a7               	beq @pl
@@ -9231,12 +17498,35 @@
    439  53d3 b780               	lda [df_fp],y
    440  53d5 c90200             	cmp #2
    441  53d8 f008               	beq @sn
-   442  53da e634d002e636       	+INC32 a5
+   442                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  53da e634                inc .r
+   133  53dc d002                bne +
+   134  53de e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    443  53e0 8014               	bra @ex
    444                          @sn:
-   445  53e2 a900004cc91c       	+ERROR E_SN
+   445                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  53e2 a90000              lda #.e
+   284  53e5 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    446                          @tm:
-   447  53e8 a903004cc91c       	+ERROR E_TM
+   447                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  53e8 a90300              lda #.e
+   284  53eb 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    448                          @mul:
    449  53ee a90100             	lda #1				; the body starts after the DEF statement
    450  53f1 a0d201             	ldy #FN_MULTI
@@ -9252,7 +17542,15 @@
    460  5408 204356             	jsr df_cnt
    461  540b d003               	bne +
    462  540d 4c9554             	jmp @go
-   463  5410 a92800850020c70f   +	+EXPECT '('
+   463                          +	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  5410 a92800              lda #.c
+   292  5413 8500                sta d0
+   293  5415 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    464  5418 a90000             	lda #0
    465                          @al:
    466  541b 48                 	pha				; the argument's number
@@ -9275,7 +17573,14 @@
    483  5442 a51c               	lda d7
    484  5444 c90400             	cmp #K_STR
    485  5447 d029               	bne @an
-   486  5449 a08000b738         	+LDD D_VA
+   486                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5449 a08000              ldy #.o
+   209  544c b738                lda [a6],y
+
+; ******** Source: b816fn.a
    487  544e c90300             	cmp #T_STR
    488  5451 d095               	bne @tm
    489  5453 38                 	sec				; strings are passed as they are
@@ -9303,18 +17608,58 @@
    511  547d d780               	cmp [df_fp],y
    512  547f f00c               	beq @ae
    513  5481 48                 	pha
-   514  5482 a92c00850020c70f   	+EXPECT ','
+   514                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  5482 a92c00              lda #.c
+   292  5485 8500                sta d0
+   293  5487 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    515  548a 68                 	pla
    516  548b 808e               	bra @al
    517                          @ae:
-   518  548d a92900850020c70f   	+EXPECT ')'
+   518                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  548d a92900              lda #.c
+   292  5490 8500                sta d0
+   293  5492 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    519                          @go:
    520  5495 203556             	jsr df_setfp
-   521  5498 a01407b7388540c8...	+LDD32 D_FNFRAME,t0
+   521                          	+LDD32 D_FNFRAME,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5498 a01407              ldy #.o
+   217  549b b738                lda [a6],y
+   218  549d 8540                sta .r
+   219  549f c8                  iny
+   220  54a0 c8                  iny
+   221  54a1 b738                lda [a6],y
+   222  54a3 8542                sta .r+2
+
+; ******** Source: b816fn.a
    522  54a5 a24000             	ldx #t0
    523  54a8 a00000             	ldy #FN_PREV
    524  54ab 205f56             	jsr df_putl
-   525  54ae a01407a5809738c8...	+STD32 df_fp,D_FNFRAME
+   525                          	+STD32 df_fp,D_FNFRAME
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  54ae a01407              ldy #.o
+   226  54b1 a580                lda .r
+   227  54b3 9738                sta [a6],y
+   228  54b5 c8                  iny
+   229  54b6 c8                  iny
+   230  54b7 a582                lda .r+2
+   231  54b9 9738                sta [a6],y
+
+; ******** Source: b816fn.a
    526  54bb a23400             	ldx #a5
    527  54be a00800             	ldy #FN_CALLER
    528  54c1 205f56             	jsr df_putl
@@ -9341,7 +17686,19 @@
    549  54f3 a00000             	ldy #FR_TYPE
    550  54f6 9720               	sta [a0],y
    551  54f8 203556             	jsr df_setfp
-   552  54fb a06007a5809738c8...	+STD32 df_fp,D_CALLFR
+   552                          	+STD32 df_fp,D_CALLFR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  54fb a06007              ldy #.o
+   226  54fe a580                lda .r
+   227  5500 9738                sta [a6],y
+   228  5502 c8                  iny
+   229  5503 c8                  iny
+   230  5504 a582                lda .r+2
+   231  5506 9738                sta [a6],y
+
+; ******** Source: b816fn.a
    553  5508 a22000             	ldx #D_TMPPTR			; the caller's temporaries stay put
    554  550b a05807             	ldy #D_TMPBASE
    555  550e 207556             	jsr df_dd
@@ -9351,11 +17708,45 @@
    559  551a a24000             	ldx #t0
    560  551d a0d401             	ldy #FN_LINE
    561  5520 206a56             	jsr df_getl
-   562  5523 a02800a5409738c8...	+STD32 t0,D_CURLIN
+   562                          	+STD32 t0,D_CURLIN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  5523 a02800              ldy #.o
+   226  5526 a540                lda .r
+   227  5528 9738                sta [a6],y
+   228  552a c8                  iny
+   229  552b c8                  iny
+   230  552c a542                lda .r+2
+   231  552e 9738                sta [a6],y
+
+; ******** Source: b816fn.a
    563  5530 a23400             	ldx #a5
    564  5533 a00c00             	ldy #FN_EXPR
    565  5536 206a56             	jsr df_getl
-   566  5539 a05800e220a90097...	+CLRDB D_SLIF
+   566                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5539 a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  553c e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  553e a900                lda #0
+   263  5540 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5542 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
    567  5544 202056             	jsr @run			; comes back at RETURN value / END PROC
    568  5547 203556             	jsr df_setfp
    569  554a a90100             	lda #1
@@ -9397,7 +17788,19 @@
    605  5591 a24000             	ldx #t0
    606  5594 a00000             	ldy #FN_PREV
    607  5597 206a56             	jsr df_getl
-   608  559a a01407a5409738c8...	+STD32 t0,D_FNFRAME
+   608                          	+STD32 t0,D_FNFRAME
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  559a a01407              ldy #.o
+   226  559d a540                lda .r
+   227  559f 9738                sta [a6],y
+   228  55a1 c8                  iny
+   229  55a2 c8                  iny
+   230  55a3 a542                lda .r+2
+   231  55a5 9738                sta [a6],y
+
+; ******** Source: b816fn.a
    609  55a7 a23400             	ldx #a5
    610  55aa a00800             	ldy #FN_CALLER
    611  55ad 206a56             	jsr df_getl
@@ -9417,7 +17820,14 @@
    625  55ca c90200             	cmp #2
    626  55cd f04a               	beq @rts			; a PROC gives nothing back
    627                          	; the result as the function's type
-   628  55cf a08000b738         	+LDD D_VA
+   628                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  55cf a08000              ldy #.o
+   209  55d2 b738                lda [a6],y
+
+; ******** Source: b816fn.a
    629  55d4 a61c               	ldx d7
    630  55d6 e00400             	cpx #K_STR
    631  55d9 d006               	bne @rn
@@ -9427,7 +17837,19 @@
    635                          @rn:
    636  55e1 c90300             	cmp #T_STR
    637  55e4 f034               	beq @tm2
-   638  55e6 18a5386980008520...	+LEAD D_VA,a0
+   638                          	+LEAD D_VA,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  55e6 18                  clc
+   268  55e7 a538                lda a6
+   269  55e9 698000              adc #.o
+   270  55ec 8520                sta .r
+   271  55ee a53a                lda a6+2
+   272  55f0 690000              adc #0
+   273  55f3 8522                sta .r+2
+
+; ******** Source: b816fn.a
    639  55f5 a51c               	lda d7
    640  55f7 c90300             	cmp #K_FLT
    641  55fa d003               	bne +
@@ -9447,7 +17869,14 @@
    655                          @rts:
    656  5619 60                 	rts
    657                          @tm2:
-   658  561a a903004cc91c       	+ERROR E_TM
+   658                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  561a a90300              lda #.e
+   284  561d 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    659                          @run:
    660  5620 3b                 	tsc				; each statement in the body starts from here
    661  5621 a05407             	ldy #D_STMTSP
@@ -9573,13 +18002,25 @@
    781  56df 8486               	sty df_src+2
    782                          @c:
    783  56e1 bc8f56             	ldy df_xtab+4,x
-   784  56e4 e220               	+A8
+   784                          	+A8
+
+; ******** macro from b816mac.a
+    54  56e4 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816fn.a
    785  56e6 88                 -	dey
    786  56e7 b784               	lda [df_src],y
    787  56e9 9788               	sta [df_dst],y
    788  56eb c00000             	cpy #0
    789  56ee d0f6               	bne -
-   790  56f0 c220               	+A16
+   790                          	+A16
+
+; ******** macro from b816mac.a
+    58  56f0 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816fn.a
    791  56f2 8a                 	txa
    792  56f3 18                 	clc
    793  56f4 690600             	adc #6
@@ -9607,13 +18048,37 @@
    815                          ; SWAP var, var (the same type)
    816                          st_swap:
    817  5710 204539             	jsr target
-   818  5713 d426d424           	+PUSH32 a1
+   818                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  5713 d426                pei (.r+2)
+   196  5715 d424                pei (.r)
+
+; ******** Source: b816fn.a
    819  5717 d41c               	pei (d7)
-   820  5719 a92c00850020c70f   	+EXPECT ','
+   820                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  5719 a92c00              lda #.c
+   292  571c 8500                sta d0
+   293  571e 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    821  5721 204539             	jsr target
    822  5724 68                 	pla
    823  5725 8518               	sta d6
-   824  5727 68852868852a       	+POP32 a2
+   824                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  5727 68                  pla
+   200  5728 8528                sta .r
+   201  572a 68                  pla
+   202  572b 852a                sta .r+2
+
+; ******** Source: b816fn.a
    825  572d a518               	lda d6
    826  572f c51c               	cmp d7
    827  5731 d07c               	bne @tm
@@ -9638,11 +18103,47 @@
    846  5751 c90400             	cmp #K_STR
    847  5754 d058               	bne @r
    848                          	; the heap blocks know who owns them
-   849  5756 a5248520a5268522   	+MOV32 a1,a0
-   850  575e a528852ca52a852e   	+MOV32 a2,a3
+   849                          	+MOV32 a1,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5756 a524                lda .s
+    91  5758 8520                sta .r
+    92  575a a526                lda .s+2
+    93  575c 8522                sta .r+2
+
+; ******** Source: b816fn.a
+   850                          	+MOV32 a2,a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  575e a528                lda .s
+    91  5760 852c                sta .r
+    92  5762 a52a                lda .s+2
+    93  5764 852e                sta .r+2
+
+; ******** Source: b816fn.a
    851  5766 207957             	jsr @own
-   852  5769 a5288520a52a8522   	+MOV32 a2,a0
-   853  5771 a524852ca526852e   	+MOV32 a1,a3
+   852                          	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5769 a528                lda .s
+    91  576b 8520                sta .r
+    92  576d a52a                lda .s+2
+    93  576f 8522                sta .r+2
+
+; ******** Source: b816fn.a
+   853                          	+MOV32 a1,a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5771 a524                lda .s
+    91  5773 852c                sta .r
+    92  5775 a526                lda .s+2
+    93  5777 852e                sta .r+2
+
+; ******** Source: b816fn.a
    854                          @own:					; A0 now holds what A3 had
    855  5779 a720               	lda [a0]
    856  577b 8530               	sta a4
@@ -9651,7 +18152,19 @@
    859  5782 8532               	sta a4+2
    860  5784 0530               	ora a4
    861  5786 f026               	beq @r
-   862  5788 38a530e908008530...	+SUBI32 8,a4
+   862                          	+SUBI32 8,a4
+
+; ******** macro from b816mac.a
+   122                          .v,.r
+   123  5788 38                  sec
+   124  5789 a530                lda .r
+   125  578b e90800              sbc #(.v) & $ffff
+   126  578e 8530                sta .r
+   127  5790 a532                lda .r+2
+   128  5792 e90000              sbc #((.v) >> 16) & $ffff
+   129  5795 8532                sta .r+2
+
+; ******** Source: b816fn.a
    863  5797 a730               	lda [a4]
    864  5799 c52c               	cmp a3
    865  579b d011               	bne @r
@@ -9666,45 +18179,179 @@
    874                          @r:
    875  57ae 60                 	rts
    876                          @tm:
-   877  57af a903004cc91c       	+ERROR E_TM
-   878                          
+   877                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  57af a90300              lda #.e
+   284  57b2 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    879                          ; evalint, which has to fit in 32 bits (D0 = 0) -> D1
    880                          df_eint:
    881  57b5 201380             	jsr evalint
-   882  57b8 a5000502           	+TST32 d0
+   882                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  57b8 a500                lda .r
+   162  57ba 0502                ora .r+2
+
+; ******** Source: b816fn.a
    883  57bc d001               	bne df_fc
    884  57be 60                 	rts
    885                          df_fc:
-   886  57bf a906004cc91c       	+ERROR E_FC
-   887                          
+   886                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  57bf a90600              lda #.e
+   284  57c2 4cc91c              jmp error
+
+; ******** Source: b816fn.a
    888                          ; MID$(var$, start [, n]) = string: replace characters (the length doesn't change)
    889                          st_midset:
-   890  57c5 a92800850020c70f   	+EXPECT '('
+   890                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  57c5 a92800              lda #.c
+   292  57c8 8500                sta d0
+   293  57ca 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    891  57cd 204539             	jsr target
    892  57d0 a51c               	lda d7
    893  57d2 c90400             	cmp #K_STR
    894  57d5 f006               	beq +
-   895  57d7 a903004cc91c       	+ERROR E_TM
-   896  57dd d426d424           +	+PUSH32 a1
-   897  57e1 a92c00850020c70f   	+EXPECT ','
+   895                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  57d7 a90300              lda #.e
+   284  57da 4cc91c              jmp error
+
+; ******** Source: b816fn.a
+   896                          +	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  57dd d426                pei (.r+2)
+   196  57df d424                pei (.r)
+
+; ******** Source: b816fn.a
+   897                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  57e1 a92c00              lda #.c
+   292  57e4 8500                sta d0
+   293  57e6 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    898  57e9 20b557             	jsr df_eint
-   899  57ec a5040506           	+TST32 d1
+   899                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  57ec a504                lda .r
+   162  57ee 0506                ora .r+2
+
+; ******** Source: b816fn.a
    900  57f0 f0cd               	beq df_fc
-   901  57f2 d406d404           	+PUSH32 d1
-   902  57f6 a9ffff8504a90000...	+LDI32 65535,d1
+   901                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  57f2 d406                pei (.r+2)
+   196  57f4 d404                pei (.r)
+
+; ******** Source: b816fn.a
+   902                          	+LDI32 65535,d1
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  57f6 a9ffff              lda #(.v) & $ffff
+    79  57f9 8504                sta .r
+    80  57fb a90000              lda #((.v) >> 16) & $ffff
+    81  57fe 8506                sta .r+2
+
+; ******** Source: b816fn.a
    903  5800 20fe56             	jsr df_peek
    904  5803 c92c00             	cmp #','
    905  5806 d009               	bne @nn
-   906  5808 e634d002e636       	+INC32 a5
+   906                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5808 e634                inc .r
+   133  580a d002                bne +
+   134  580c e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
    907  580e 20b557             	jsr df_eint
    908                          @nn:
-   909  5811 d406d404           	+PUSH32 d1
-   910  5815 a92900850020c70f   	+EXPECT ')'
-   911  581d a93d00850020c70f   	+EXPECT '='
+   909                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  5811 d406                pei (.r+2)
+   196  5813 d404                pei (.r)
+
+; ******** Source: b816fn.a
+   910                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  5815 a92900              lda #.c
+   292  5818 8500                sta d0
+   293  581a 20c70f              jsr expect
+
+; ******** Source: b816fn.a
+   911                          	+EXPECT '='
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  581d a93d00              lda #.c
+   292  5820 8500                sta d0
+   293  5822 20c70f              jsr expect
+
+; ******** Source: b816fn.a
    912  5825 200280             	jsr evalstr
-   913  5828 68850868850a       	+POP32 d2			; n
-   914  582e 688504688506       	+POP32 d1			; start
-   915  5834 688524688526       	+POP32 a1			; the variable
+   913                          	+POP32 d2			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  5828 68                  pla
+   200  5829 8508                sta .r
+   201  582b 68                  pla
+   202  582c 850a                sta .r+2
+
+; ******** Source: b816fn.a
+   913                           n
+   914                          	+POP32 d1			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  582e 68                  pla
+   200  582f 8504                sta .r
+   201  5831 68                  pla
+   202  5832 8506                sta .r+2
+
+; ******** Source: b816fn.a
+   914                           start
+   915                          	+POP32 a1			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  5834 68                  pla
+   200  5835 8524                sta .r
+   201  5837 68                  pla
+   202  5838 8526                sta .r+2
+
+; ******** Source: b816fn.a
+   915                           the variable
    916  583a a00400             	ldy #4				; its length
    917  583d b724               	lda [a1],y
    918  583f 850c               	sta d3
@@ -9712,18 +18359,103 @@
    920  5842 c8                 	iny
    921  5843 b724               	lda [a1],y
    922  5845 850e               	sta d3+2
-   923  5847 a50ec506d004a50c...	+CMP32 d1,d3
+   923                          	+CMP32 d1,d3
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  5847 a50e                lda .r+2
+   166  5849 c506                cmp .s+2
+   167  584b d004                bne +
+   168  584d a50c                lda .r
+   169  584f c504                cmp .s
+   170                          +
+
+; ******** Source: b816fn.a
    924  5851 b003               	bcs +
    925  5853 4cbf57             	jmp df_fc
-   926  5856 38a50ce504850ca5...+	+SUB32 d1,d3
-   927  5863 e60cd002e60e       	+INC32 d3			; room from start to the end
-   928  5869 a08800b7388500c8...	+LDD32 D_VA+8,d0
-   929  5876 a502c50ad004a500...	+CMP32 d2,d0
+   926                          +	+SUB32 d1,d3
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  5856 38                  sec
+   106  5857 a50c                lda .r
+   107  5859 e504                sbc .s
+   108  585b 850c                sta .r
+   109  585d a50e                lda .r+2
+   110  585f e506                sbc .s+2
+   111  5861 850e                sta .r+2
+
+; ******** Source: b816fn.a
+   927                          	+INC32 d3			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5863 e60c                inc .r
+   133  5865 d002                bne +
+   134  5867 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
+   927                           room from start to the end
+   928                          	+LDD32 D_VA+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5869 a08800              ldy #.o
+   217  586c b738                lda [a6],y
+   218  586e 8500                sta .r
+   219  5870 c8                  iny
+   220  5871 c8                  iny
+   221  5872 b738                lda [a6],y
+   222  5874 8502                sta .r+2
+
+; ******** Source: b816fn.a
+   929                          	+CMP32 d2,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  5876 a502                lda .r+2
+   166  5878 c50a                cmp .s+2
+   167  587a d004                bne +
+   168  587c a500                lda .r
+   169  587e c508                cmp .s
+   170                          +
+
+; ******** Source: b816fn.a
    930  5880 9008               	bcc +
-   931  5882 a5088500a50a8502   	+MOV32 d2,d0
-   932  588a a502c50ed004a500...+	+CMP32 d3,d0
+   931                          	+MOV32 d2,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5882 a508                lda .s
+    91  5884 8500                sta .r
+    92  5886 a50a                lda .s+2
+    93  5888 8502                sta .r+2
+
+; ******** Source: b816fn.a
+   932                          +	+CMP32 d3,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  588a a502                lda .r+2
+   166  588c c50e                cmp .s+2
+   167  588e d004                bne +
+   168  5890 a500                lda .r
+   169  5892 c50c                cmp .s
+   170                          +
+
+; ******** Source: b816fn.a
    933  5894 9008               	bcc +
-   934  5896 a50c8500a50e8502   	+MOV32 d3,d0
+   934                          	+MOV32 d3,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5896 a50c                lda .s
+    91  5898 8500                sta .r
+    92  589a a50e                lda .s+2
+    93  589c 8502                sta .r+2
+
+; ******** Source: b816fn.a
    935  589e a724               +	lda [a1]
    936  58a0 18                 	clc
    937  58a1 6504               	adc d1
@@ -9733,20 +18465,83 @@
    941  58a9 6506               	adc d1+2
    942  58ab 8526               	sta a1+2
    943  58ad 8624               	stx a1
-   944  58af a524d002c626c624   	+DEC32 a1
-   945  58b7 a08400b7388520c8...	+LDD32 D_VA+4,a0
+   944                          	+DEC32 a1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  58af a524                lda .r
+   139  58b1 d002                bne +
+   140  58b3 c626                dec .r+2
+   141  58b5 c624               + dec .r
+
+; ******** Source: b816fn.a
+   945                          	+LDD32 D_VA+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  58b7 a08400              ldy #.o
+   217  58ba b738                lda [a6],y
+   218  58bc 8520                sta .r
+   219  58be c8                  iny
+   220  58bf c8                  iny
+   221  58c0 b738                lda [a6],y
+   222  58c2 8522                sta .r+2
+
+; ******** Source: b816fn.a
    946  58c4 4cc758             	jmp movebytes
    947                          
    948                          ; copy D0 bytes from A0 to A1, the right way round if they overlap
    949                          movebytes:
-   950  58c7 a5000502           	+TST32 d0
+   950                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  58c7 a500                lda .r
+   162  58c9 0502                ora .r+2
+
+; ******** Source: b816fn.a
    951  58cb f06d               	beq @r
-   952  58cd a526c522d004a524...	+CMP32 a0,a1
+   952                          	+CMP32 a0,a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  58cd a526                lda .r+2
+   166  58cf c522                cmp .s+2
+   167  58d1 d004                bne +
+   168  58d3 a524                lda .r
+   169  58d5 c520                cmp .s
+   170                          +
+
+; ******** Source: b816fn.a
    953  58d7 b003               	bcs +
    954  58d9 4c9f7b             	jmp copyb
    955  58dc f05c               +	beq @r
-   956  58de 18a52065008520a5...	+ADD32 d0,a0
-   957  58eb 18a52465008524a5...	+ADD32 d0,a1
+   956                          	+ADD32 d0,a0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  58de 18                  clc
+    97  58df a520                lda .r
+    98  58e1 6500                adc .s
+    99  58e3 8520                sta .r
+   100  58e5 a522                lda .r+2
+   101  58e7 6502                adc .s+2
+   102  58e9 8522                sta .r+2
+
+; ******** Source: b816fn.a
+   957                          	+ADD32 d0,a1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  58eb 18                  clc
+    97  58ec a524                lda .r
+    98  58ee 6500                adc .s
+    99  58f0 8524                sta .r
+   100  58f2 a526                lda .r+2
+   101  58f4 6502                adc .s+2
+   102  58f6 8526                sta .r+2
+
+; ******** Source: b816fn.a
    958                          @c:					; backwards, up to 32K at a time
    959  58f8 a500               	lda d0
    960  58fa a602               	ldx d0+2
@@ -9772,14 +18567,33 @@
    980  5920 b002               	bcs +
    981  5922 c602               	dec d0+2
    982  5924 a490               +	ldy df_n
-   983  5926 e220               	+A8
+   983                          	+A8
+
+; ******** macro from b816mac.a
+    54  5926 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816fn.a
    984  5928 88                 -	dey
    985  5929 b720               	lda [a0],y
    986  592b 9724               	sta [a1],y
    987  592d c00000             	cpy #0
    988  5930 d0f6               	bne -
-   989  5932 c220               	+A16
-   990  5934 a5000502           	+TST32 d0
+   989                          	+A16
+
+; ******** macro from b816mac.a
+    58  5932 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816fn.a
+   990                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  5934 a500                lda .r
+   162  5936 0502                ora .r+2
+
+; ******** Source: b816fn.a
    991  5938 d0be               	bne @c
    992                          @r:
    993  593a 60                 	rts
@@ -9795,43 +18609,186 @@
   1003                          
   1004                          ; ON ERROR GOTO line (0 = off)
   1005                          st_onerror:
-  1006  5945 e634d002e636       	+INC32 a5
+  1006                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5945 e634                inc .r
+   133  5947 d002                bne +
+   134  5949 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
   1007  594b 20fe56             	jsr df_peek
   1008  594e c98800             	cmp #TK_GOTO
   1009  5951 d04a               	bne @sn
-  1010  5953 e634d002e636       	+INC32 a5
+  1010                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5953 e634                inc .r
+   133  5955 d002                bne +
+   134  5957 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816fn.a
   1011  5959 20fd05             	jsr jumpline
-  1012  595c a5000502           	+TST32 d0
+  1012                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  595c a500                lda .r
+   162  595e 0502                ora .r+2
+
+; ******** Source: b816fn.a
   1013  5960 f01a               	beq @off
-  1014  5962 a00807a5009738c8...	+STD32 d0,D_ONERR
+  1014                          	+STD32 d0,D_ONERR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  5962 a00807              ldy #.o
+   226  5965 a500                lda .r
+   227  5967 9738                sta [a6],y
+   228  5969 c8                  iny
+   229  596a c8                  iny
+   230  596b a502                lda .r+2
+   231  596d 9738                sta [a6],y
+
+; ******** Source: b816fn.a
   1015  596f a9ff00             	lda #$ff
-  1016  5972 a02e07e2209738c2...	+STDB D_ONERRF
+  1016                          	+STDB D_ONERRF
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  5972 a02e07              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  5975 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  5977 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  5979 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
   1017  597b 60                 	rts
   1018                          @off:
-  1019  597c a02e07e220a90097...	+CLRDB D_ONERRF
-  1020  5987 a02f07b73829ff00   	+LDDB D_INERR
+  1019                          	+CLRDB D_ONERRF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  597c a02e07              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  597f e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5981 a900                lda #0
+   263  5983 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5985 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
+  1020                          	+LDDB D_INERR
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5987 a02f07              ldy #.o
+   250  598a b738                lda [a6],y
+   251  598c 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
   1021  598f f00b               	beq @r
   1022                          	; inside the handler: stop with the error after all
   1023  5991 20a359             	jsr df_rsm
-  1024  5994 a02c07b738         	+LDD D_ERRCODE
+  1024                          	+LDD D_ERRCODE
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5994 a02c07              ldy #.o
+   209  5997 b738                lda [a6],y
+
+; ******** Source: b816fn.a
   1025  5999 4cc91c             	jmp error
   1026                          @r:
   1027  599c 60                 	rts
   1028                          @sn:
-  1029  599d a900004cc91c       	+ERROR E_SN
-  1030                          
+  1029                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  599d a90000              lda #.e
+   284  59a0 4cc91c              jmp error
+
+; ******** Source: b816fn.a
   1031                          ; leave the handler: back in the line of the error -> A0 = its statement
   1032                          df_rsm:
-  1033  59a3 a02f07e220a90097...	+CLRDB D_INERR
+  1033                          	+CLRDB D_INERR
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  59a3 a02f07              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  59a6 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  59a8 a900                lda #0
+   263  59aa 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  59ac c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
   1034  59ae a20c07             	ldx #D_ERRLIN
   1035  59b1 a02800             	ldy #D_CURLIN
   1036  59b4 207556             	jsr df_dd
-  1037  59b7 a01007b7388520c8...	+LDD32 D_ERRSTMT,a0
+  1037                          	+LDD32 D_ERRSTMT,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  59b7 a01007              ldy #.o
+   217  59ba b738                lda [a6],y
+   218  59bc 8520                sta .r
+   219  59be c8                  iny
+   220  59bf c8                  iny
+   221  59c0 b738                lda [a6],y
+   222  59c2 8522                sta .r+2
+
+; ******** Source: b816fn.a
   1038  59c4 60                 	rts
   1039                          
   1040                          ; RESUME [0 | NEXT | line]
   1041                          st_resume:
-  1042  59c5 a02f07b73829ff00   	+LDDB D_INERR
+  1042                          	+LDDB D_INERR
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  59c5 a02f07              ldy #.o
+   250  59c8 b738                lda [a6],y
+   251  59ca 29ff00              and #$00ff
+
+; ******** Source: b816fn.a
   1043  59cd f04c               	beq @rw
   1044  59cf 20fe56             	jsr df_peek
   1045  59d2 f026               	beq @same
@@ -9842,9 +18799,38 @@
   1050  59de c98200             	cmp #TK_NEXT
   1051  59e1 f01c               	beq @next
   1052  59e3 20fd05             	jsr jumpline
-  1053  59e6 a5000502           	+TST32 d0
+  1053                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  59e6 a500                lda .r
+   162  59e8 0502                ora .r+2
+
+; ******** Source: b816fn.a
   1054  59ea f00e               	beq @same
-  1055  59ec a02f07e220a90097...	+CLRDB D_INERR
+  1055                          	+CLRDB D_INERR
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  59ec a02f07              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  59ef e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  59f1 a900                lda #0
+   263  59f3 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  59f5 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
   1056  59f7 4cb41c             	jmp goline
   1057                          @same:
   1058  59fa 20a359             	jsr df_rsm
@@ -9853,12 +18839,49 @@
   1061  59ff 20a359             	jsr df_rsm
   1062  5a02 202710             	jsr skipstmt
   1063                          @go:
-  1064  5a05 a5208534a5228536   	+MOV32 a0,a5
-  1065  5a0d a05800e220a90097...	+CLRDB D_SLIF
+  1064                          	+MOV32 a0,a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5a05 a520                lda .s
+    91  5a07 8534                sta .r
+    92  5a09 a522                lda .s+2
+    93  5a0b 8536                sta .r+2
+
+; ******** Source: b816fn.a
+  1065                          	+CLRDB D_SLIF
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5a0d a05800              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5a10 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5a12 a900                lda #0
+   263  5a14 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5a16 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816fn.a
   1066  5a18 4c141a             	jmp newstmt
   1067                          @rw:
-  1068  5a1b a916004cc91c       	+ERROR E_RW
-  1069                          
+  1068                          	+ERROR E_RW
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5a1b a91600              lda #.e
+   284  5a1e 4cc91c              jmp error
+
+; ******** Source: b816fn.a
   1070                          ; ERROR n: cause error n (1-255)
   1071                          st_error:
   1072  5a21 20b557             	jsr df_eint
@@ -9877,7 +18900,19 @@
   1085  5a3e e8                 	inx
   1086  5a3f e02d00             	cpx #E_LAST+1
   1087  5a42 90f0               	bcc @l
-  1088  5a44 a02407a5049738c8...	+STD32 d1,D_ERRNUM
+  1088                          	+STD32 d1,D_ERRNUM
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  5a44 a02407              ldy #.o
+   226  5a47 a504                lda .r
+   227  5a49 9738                sta [a6],y
+   228  5a4b c8                  iny
+   229  5a4c c8                  iny
+   230  5a4d a506                lda .r+2
+   231  5a4f 9738                sta [a6],y
+
+; ******** Source: b816fn.a
   1089  5a51 a21700             	ldx #E_UP
   1090                          @e:
   1091  5a54 8a                 	txa
@@ -9896,11 +18931,20 @@
   1104  5a68 c8                 	iny
   1105  5a69 b738               	lda [a6],y
   1106  5a6b 8506               	sta d1+2
-  1107  5a6d 64006402           	+CLR32 d0
+  1107                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  5a6d 6400                stz .r
+    75  5a6f 6402                stz .r+2
+
+; ******** Source: b816fn.a
   1108  5a71 4caa80             	jmp setint
+  1109                          
 
 ; ******** Source: b816.a
-    29                          	; DEF FN/PROC, SWAP, MID$ =, ON ERROR, RESUME, ERROR
+    29                           DEF FN/PROC, SWAP, MID$ =, ON ERROR, RESUME, ERROR
+    30                          	!source "b816using.a"		;
 
 ; ******** Source: b816using.a
      1                          ; IML BASIC 65816: module using (see docs/basic816.md)
@@ -9926,30 +18970,202 @@
     21                          
     22                          ; PRINT USING format$; item [, or ; item ...]
     23                          st_using:
-    24  5a74 e634d002e636       	+INC32 a5
-    25  5a7a a0f807b73829ff00   	+LDDB D_FOUT			; (as evalp)
+    24                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5a74 e634                inc .r
+   133  5a76 d002                bne +
+   134  5a78 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
+    25                          	+LDDB D_FOUT			;
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5a7a a0f807              ldy #.o
+   250  5a7d b738                lda [a6],y
+   251  5a7f 29ff00              and #$00ff
+
+; ******** Source: b816using.a
+    25                           (as evalp)
     26  5a82 48                 	pha
-    27  5a83 a0f807e220a90097...	+CLRDB D_FOUT
+    27                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5a83 a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5a86 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5a88 a900                lda #0
+   263  5a8a 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5a8c c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
     28  5a8e 200280             	jsr evalstr
     29  5a91 68                 	pla
-    30  5a92 a0f807e2209738c2...	+STDB D_FOUT
-    31  5a9b a08400b7388540c8...	+LDD32 D_VA+4, t0
-    32  5aa8 a01807a5409738c8...	+STD32 t0, D_UFMT
-    33  5ab5 a08800b7388540c8...	+LDD32 D_VA+8, t0
-    34  5ac2 a01c07a5409738c8...	+STD32 t0, D_UFLEN
-    35  5acf a5400542           	+TST32 t0
+    30                          	+STDB D_FOUT
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  5a92 a0f807              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  5a95 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  5a97 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  5a99 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
+    31                          	+LDD32 D_VA+4, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5a9b a08400              ldy #.o
+   217  5a9e b738                lda [a6],y
+   218  5aa0 8540                sta .r
+   219  5aa2 c8                  iny
+   220  5aa3 c8                  iny
+   221  5aa4 b738                lda [a6],y
+   222  5aa6 8542                sta .r+2
+
+; ******** Source: b816using.a
+    32                          	+STD32 t0, D_UFMT
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  5aa8 a01807              ldy #.o
+   226  5aab a540                lda .r
+   227  5aad 9738                sta [a6],y
+   228  5aaf c8                  iny
+   229  5ab0 c8                  iny
+   230  5ab1 a542                lda .r+2
+   231  5ab3 9738                sta [a6],y
+
+; ******** Source: b816using.a
+    33                          	+LDD32 D_VA+8, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5ab5 a08800              ldy #.o
+   217  5ab8 b738                lda [a6],y
+   218  5aba 8540                sta .r
+   219  5abc c8                  iny
+   220  5abd c8                  iny
+   221  5abe b738                lda [a6],y
+   222  5ac0 8542                sta .r+2
+
+; ******** Source: b816using.a
+    34                          	+STD32 t0, D_UFLEN
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  5ac2 a01c07              ldy #.o
+   226  5ac5 a540                lda .r
+   227  5ac7 9738                sta [a6],y
+   228  5ac9 c8                  iny
+   229  5aca c8                  iny
+   230  5acb a542                lda .r+2
+   231  5acd 9738                sta [a6],y
+
+; ******** Source: b816using.a
+    35                          	+TST32 t0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  5acf a540                lda .r
+   162  5ad1 0542                ora .r+2
+
+; ******** Source: b816using.a
     36  5ad3 d006               	bne +
-    37  5ad5 a906004cc91c       	+ERROR E_FC
-    38  5adb a02007a900009738...+	+CLRD32 D_UPOS
-    39  5ae7 a03007e220a90097...	+CLRDB D_UNL
+    37                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5ad5 a90600              lda #.e
+   284  5ad8 4cc91c              jmp error
+
+; ******** Source: b816using.a
+    38                          +	+CLRD32 D_UPOS
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  5adb a02007              ldy #.o
+   235  5ade a90000              lda #0
+   236  5ae1 9738                sta [a6],y
+   237  5ae3 c8                  iny
+   238  5ae4 c8                  iny
+   239  5ae5 9738                sta [a6],y
+
+; ******** Source: b816using.a
+    39                          	+CLRDB D_UNL
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5ae7 a03007              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5aea e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5aec a900                lda #0
+   263  5aee 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5af0 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
     40  5af2 20935b             	jsr us_peek
     41  5af5 c93b00             	cmp #';'
     42  5af8 f00b               	beq @s
     43  5afa c92c00             	cmp #','
     44  5afd f006               	beq @s
-    45  5aff a900004cc91c       	+ERROR E_SN
+    45                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5aff a90000              lda #.e
+   284  5b02 4cc91c              jmp error
+
+; ******** Source: b816using.a
     46                          @s:
-    47  5b05 e634d002e636       	+INC32 a5
+    47                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5b05 e634                inc .r
+   133  5b07 d002                bne +
+   134  5b09 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
     48                          @item:
     49  5b0b 20935b             	jsr us_peek
     50  5b0e f06a               	beq @fin
@@ -9961,42 +19177,130 @@
     56  5b1d 8500               	sta d0
     57  5b1f 20a55b             	jsr ufield
     58  5b22 206c2f             	jsr evalp
-    59  5b25 a03107b73829ff00   	+LDDB D_UTYPE
+    59                          	+LDDB D_UTYPE
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5b25 a03107              ldy #.o
+   250  5b28 b738                lda [a6],y
+   251  5b2a 29ff00              and #$00ff
+
+; ******** Source: b816using.a
     60  5b2d c90100             	cmp #1
     61  5b30 f00f               	beq @num
-    62  5b32 a08000b738         	+LDD D_VA
+    62                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5b32 a08000              ldy #.o
+   209  5b35 b738                lda [a6],y
+
+; ******** Source: b816using.a
     63  5b37 c90300             	cmp #T_STR
     64  5b3a d051               	bne @tm
     65  5b3c 20085e             	jsr ustr
     66  5b3f 800d               	bra @sep
     67                          @num:
-    68  5b41 a08000b738         	+LDD D_VA
+    68                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5b41 a08000              ldy #.o
+   209  5b44 b738                lda [a6],y
+
+; ******** Source: b816using.a
     69  5b46 c90300             	cmp #T_STR
     70  5b49 f042               	beq @tm
     71  5b4b 20865e             	jsr unum
     72                          @sep:
-    73  5b4e a03007e220a90097...	+CLRDB D_UNL
+    73                          	+CLRDB D_UNL
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5b4e a03007              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5b51 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5b53 a900                lda #0
+   263  5b55 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5b57 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
     74  5b59 20935b             	jsr us_peek
     75  5b5c c93b00             	cmp #';'
     76  5b5f f005               	beq @more
     77  5b61 c92c00             	cmp #','
     78  5b64 d014               	bne @fin
     79                          @more:
-    80  5b66 e634d002e636       	+INC32 a5
+    80                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5b66 e634                inc .r
+   133  5b68 d002                bne +
+   134  5b6a e636                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
     81  5b6c a9ff00             	lda #$ff
-    82  5b6f a03007e2209738c2...	+STDB D_UNL
+    82                          	+STDB D_UNL
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  5b6f a03007              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  5b72 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  5b74 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  5b76 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
     83  5b78 8091               	bra @item
     84                          @fin:
     85  5b7a 6400               	stz d0				; the text after the last field
     86  5b7c 20a55b             	jsr ufield
-    87  5b7f a03007b73829ff00   	+LDDB D_UNL
+    87                          	+LDDB D_UNL
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5b7f a03007              ldy #.o
+   250  5b82 b738                lda [a6],y
+   251  5b84 29ff00              and #$00ff
+
+; ******** Source: b816using.a
     88  5b87 d003               	bne @r
     89  5b89 20fc0d             	jsr crlf
     90                          @r:
     91  5b8c 60                 	rts
     92                          @tm:
-    93  5b8d a903004cc91c       	+ERROR E_TM
-    94                          
+    93                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5b8d a90300              lda #.e
+   284  5b90 4cc91c              jmp error
+
+; ******** Source: b816using.a
     95                          ; peek, then A = the character (high byte 0), Z set at the end of the line
     96                          us_peek:
     97  5b93 20b60f             	jsr peek
@@ -10019,9 +19323,28 @@
    114  5ba5 a500               	lda d0
    115  5ba7 8510               	sta d4
    116  5ba9 6414               	stz d5				; went round already
-   117  5bab a01807b7388528c8...	+LDD32 D_UFMT, a2
+   117                          	+LDD32 D_UFMT, a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5bab a01807              ldy #.o
+   217  5bae b738                lda [a6],y
+   218  5bb0 8528                sta .r
+   219  5bb2 c8                  iny
+   220  5bb3 c8                  iny
+   221  5bb4 b738                lda [a6],y
+   222  5bb6 852a                sta .r+2
+
+; ******** Source: b816using.a
    118                          @l:
-   119  5bb8 a02007b738         	+LDD D_UPOS
+   119                          	+LDD D_UPOS
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5bb8 a02007              ldy #.o
+   209  5bbb b738                lda [a6],y
+
+; ******** Source: b816using.a
    120  5bbd 850c               	sta d3
    121  5bbf a01c07             	ldy #D_UFLEN
    122  5bc2 d738               	cmp [a6],y
@@ -10031,7 +19354,18 @@
    126  5bca a514               	lda d5
    127  5bcc d05a               	bne @fc
    128  5bce e614               	inc d5
-   129  5bd0 a02007a900009738...	+CLRD32 D_UPOS
+   129                          	+CLRD32 D_UPOS
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  5bd0 a02007              ldy #.o
+   235  5bd3 a90000              lda #0
+   236  5bd6 9738                sta [a6],y
+   237  5bd8 c8                  iny
+   238  5bd9 c8                  iny
+   239  5bda 9738                sta [a6],y
+
+; ******** Source: b816using.a
    130  5bdc 80da               	bra @l
    131                          @c:
    132  5bde 18                 	clc				; A0 = the format + D_UPOS
@@ -10042,9 +19376,24 @@
    137  5be7 690000             	adc #0
    138  5bea 8522               	sta a0+2
    139  5bec 20445c             	jsr ustart			; a field here?
-   140  5bef a03107b73829ff00   	+LDDB D_UTYPE
+   140                          	+LDDB D_UTYPE
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5bef a03107              ldy #.o
+   250  5bf2 b738                lda [a6],y
+   251  5bf4 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    141  5bf7 d02e               	bne @r
-   142  5bf9 a72029ff00         	+GETC a0
+   142                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  5bf9 a720                lda [.r]
+   280  5bfb 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    143  5bfe c95f00             	cmp #'_'			; _ prints the next character as it is
    144  5c01 d00f               	bne @p
    145  5c03 209c5b             	jsr us_incpos
@@ -10059,16 +19408,65 @@
    154  5c17 209c5b             	jsr us_incpos
    155  5c1a 809c               	bra @l
    156                          @none:
-   157  5c1c a03107e220a90097...	+CLRDB D_UTYPE
+   157                          	+CLRDB D_UTYPE
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5c1c a03107              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5c1f e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5c21 a900                lda #0
+   263  5c23 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5c25 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
    158                          @r:
    159  5c27 60                 	rts
    160                          @fc:
-   161  5c28 a906004cc91c       	+ERROR E_FC
-   162                          
+   161                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  5c28 a90600              lda #.e
+   284  5c2b 4cc91c              jmp error
+
+; ******** Source: b816using.a
    163                          ; D_UTYPE = A, D_UPOS = D_UPOS + Y
    164                          us_settype:
    165  5c2e 8482               	sty us_tmp
-   166  5c30 a03107e2209738c2...	+STDB D_UTYPE
+   166                          	+STDB D_UTYPE
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  5c30 a03107              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  5c33 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  5c35 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  5c37 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
    167  5c39 a02007             	ldy #D_UPOS
    168  5c3c b738               	lda [a6],y
    169  5c3e 18                 	clc
@@ -10079,14 +19477,43 @@
    174                          ; is there a field at A0 (position D_UPOS)? sets D_UTYPE (0 = no) and moves D_UPOS past it
    175                          ; (Y below is the 68000's A3 - A0, us_rem is A1 - A0)
    176                          ustart:
-   177  5c44 a03107e220a90097...	+CLRDB D_UTYPE
+   177                          	+CLRDB D_UTYPE
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  5c44 a03107              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  5c47 e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  5c49 a900                lda #0
+   263  5c4b 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  5c4d c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816using.a
    178  5c4f a01c07             	ldy #D_UFLEN
    179  5c52 b738               	lda [a6],y
    180  5c54 a02007             	ldy #D_UPOS
    181  5c57 38                 	sec
    182  5c58 f738               	sbc [a6],y
    183  5c5a 8580               	sta us_rem
-   184  5c5c a72029ff00         	+GETC a0
+   184                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  5c5c a720                lda [.r]
+   280  5c5e 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    185  5c61 c92100             	cmp #'!'
    186  5c64 d005               	bne @bs
    187  5c66 a90200             	lda #2
@@ -10114,7 +19541,14 @@
    209  5c90 d00d               	bne @no
    210  5c92 c8                 	iny
    211  5c93 98                 	tya
-   212  5c94 a040079738         	+STD D_UWID
+   212                          	+STD D_UWID
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  5c94 a04007              ldy #.o
+   213  5c97 9738                sta [a6],y
+
+; ******** Source: b816using.a
    213  5c99 a8                 	tay
    214  5c9a a90300             	lda #3
    215  5c9d 808f               	bra us_settype
@@ -10275,9 +19709,21 @@
    370                          us_setff:
    371  5db5 a9ff00             	lda #$ff
    372                          us_setb:
-   373  5db8 e220               	+A8
+   373                          	+A8
+
+; ******** macro from b816mac.a
+    54  5db8 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    374  5dba 9500               	sta 0,x
-   375  5dbc c220               	+A16
+   375                          	+A16
+
+; ******** macro from b816mac.a
+    58  5dbc c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
    376  5dbe 60                 	rts
    377                          
    378                          ; does a number field start at A0+Y? (# or .# or $$ or **) carry clear if so. keeps Y
@@ -10330,25 +19776,98 @@
    425                          
    426                          ; print the string VA in the field just read
    427                          ustr:
-   428  5e08 a08400b7388520c8...	+LDD32 D_VA+4, a0
-   429  5e15 a08800b7388504c8...	+LDD32 D_VA+8, d1
-   430  5e22 a03107b73829ff00   	+LDDB D_UTYPE
+   428                          	+LDD32 D_VA+4, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5e08 a08400              ldy #.o
+   217  5e0b b738                lda [a6],y
+   218  5e0d 8520                sta .r
+   219  5e0f c8                  iny
+   220  5e10 c8                  iny
+   221  5e11 b738                lda [a6],y
+   222  5e13 8522                sta .r+2
+
+; ******** Source: b816using.a
+   429                          	+LDD32 D_VA+8, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  5e15 a08800              ldy #.o
+   217  5e18 b738                lda [a6],y
+   218  5e1a 8504                sta .r
+   219  5e1c c8                  iny
+   220  5e1d c8                  iny
+   221  5e1e b738                lda [a6],y
+   222  5e20 8506                sta .r+2
+
+; ******** Source: b816using.a
+   430                          	+LDDB D_UTYPE
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5e22 a03107              ldy #.o
+   250  5e25 b738                lda [a6],y
+   251  5e27 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    431  5e2a c90400             	cmp #4
    432  5e2d d003               	bne +
    433  5e2f 4c930e             	jmp putn			; & all of it
    434  5e32 a20100             +	ldx #1				; ! one character
    435  5e35 c90200             	cmp #2
    436  5e38 f006               	beq @w
-   437  5e3a a04007b738         	+LDD D_UWID
+   437                          	+LDD D_UWID
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5e3a a04007              ldy #.o
+   209  5e3d b738                lda [a6],y
+
+; ******** Source: b816using.a
    438  5e3f aa                 	tax
    439                          @w:
    440  5e40 8608               	stx d2
    441  5e42 640a               	stz d2+2
-   442  5e44 a50ac506d004a508...	+CMP32 d1, d2			; D1 <= D2: all of it
+   442                          	+CMP32 d1, d2			;
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  5e44 a50a                lda .r+2
+   166  5e46 c506                cmp .s+2
+   167  5e48 d004                bne +
+   168  5e4a a508                lda .r
+   169  5e4c c504                cmp .s
+   170                          +
+
+; ******** Source: b816using.a
+   442                           D1 <= D2: all of it
    443  5e4e b008               	bcs @p
-   444  5e50 a5088504a50a8506   	+MOV32 d2, d1
+   444                          	+MOV32 d2, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  5e50 a508                lda .s
+    91  5e52 8504                sta .r
+    92  5e54 a50a                lda .s+2
+    93  5e56 8506                sta .r+2
+
+; ******** Source: b816using.a
    445                          @p:
-   446  5e58 38a508e5048508a5...	+SUB32 d1, d2			; padding
+   446                          	+SUB32 d1, d2			;
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  5e58 38                  sec
+   106  5e59 a508                lda .r
+   107  5e5b e504                sbc .s
+   108  5e5d 8508                sta .r
+   109  5e5f a50a                lda .r+2
+   110  5e61 e506                sbc .s+2
+   111  5e63 850a                sta .r+2
+
+; ******** Source: b816using.a
+   446                           padding
    447  5e65 d408               	pei (d2)
    448  5e67 20930e             	jsr putn
    449  5e6a 68                 	pla
@@ -10364,15 +19883,48 @@
    459                          
    460                          ; A (low byte) to (A1)+, for unum. keeps X and Y
    461                          us_out:
-   462  5e79 e220               	+A8
+   462                          	+A8
+
+; ******** macro from b816mac.a
+    54  5e79 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    463  5e7b 8724               	sta [a1]
-   464  5e7d c220               	+A16
-   465  5e7f e624d002e626       	+INC32 a1
+   464                          	+A16
+
+; ******** macro from b816mac.a
+    58  5e7d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
+   465                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  5e7f e624                inc .r
+   133  5e81 d002                bne +
+   134  5e83 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    466  5e85 60                 	rts
    467                          
    468                          ; print the number VA in the field just read
    469                          unum:
-   470  5e86 18a5386980008520...	+LEAD D_VA, a0
+   470                          	+LEAD D_VA, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  5e86 18                  clc
+   268  5e87 a538                lda a6
+   269  5e89 698000              adc #.o
+   270  5e8c 8520                sta .r
+   271  5e8e a53a                lda a6+2
+   272  5e90 690000              adc #0
+   273  5e93 8522                sta .r+2
+
+; ******** Source: b816using.a
    471  5e95 203575             	jsr toflt
    472  5e98 a20000             	ldx #0				; the float to FPACC (both little endian)
    473  5e9b a08400             	ldy #D_VA+4
@@ -10384,26 +19936,71 @@
    479  5ea7 e8                 	inx
    480  5ea8 e00a00             	cpx #10
    481  5eab d0f1               	bne -
-   482  5ead e220               	+A8
+   482                          	+A8
+
+; ******** macro from b816mac.a
+    54  5ead e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    483  5eaf a920               	lda #X
    484  5eb1 8f53fc1b           	sta FP_CLASS
-   485  5eb5 c220               	+A16
+   485                          	+A16
+
+; ******** macro from b816mac.a
+    58  5eb5 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
    486  5eb7 afbffc1b           	lda FPCOND
    487  5ebb 290200             	and #2
    488  5ebe 851c               	sta d7				; D7 = negative
    489  5ec0 641e               	stz d7+2
-   490  5ec2 e220               	+A8
+   490                          	+A8
+
+; ******** macro from b816mac.a
+    54  5ec2 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    491  5ec4 a922               	lda #X+2			; |x|
    492  5ec6 8f52fc1b           	sta FP_FUNC
-   493  5eca c220               	+A16
-   494  5ecc a03e07b73829ff00   	+LDDB D_UEXP
+   493                          	+A16
+
+; ******** macro from b816mac.a
+    58  5eca c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
+   494                          	+LDDB D_UEXP
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5ecc a03e07              ldy #.o
+   250  5ecf b738                lda [a6],y
+   251  5ed1 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    495  5ed4 aa                 	tax
-   496  5ed5 a03607b738         	+LDD D_UDEC
+   496                          	+LDD D_UDEC
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5ed5 a03607              ldy #.o
+   209  5ed8 b738                lda [a6],y
+
+; ******** Source: b816using.a
    497  5eda c91400             	cmp #20
    498  5edd 9003               	bcc +
    499  5edf a91300             	lda #19
    500  5ee2 092000             +	ora #X
-   501  5ee5 e220               	+A8
+   501                          	+A8
+
+; ******** macro from b816mac.a
+    54  5ee5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    502  5ee7 e00000             	cpx #0
    503  5eea d006               	bne @e
    504  5eec 8f55fc1b           	sta FP_TOAF
@@ -10412,14 +20009,26 @@
    507  5ef2 8f56fc1b           	sta FP_TOAE
    508                          @t:
    509  5ef6 afbffc1b           	lda FPCOND
-   510  5efa c220               	+A16
+   510                          	+A16
+
+; ******** macro from b816mac.a
+    58  5efa c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
    511  5efc 292000             	and #$20
    512  5eff f003               	beq +
    513  5f01 824f01             	brl @over
    514                          +	; the digits before the point (or the mantissa's one digit), then the rest
    515  5f04 a20000             	ldx #0				; integer digits
    516  5f07 a04001             	ldy #D_SCRATCH
-   517  5f0a e220               	+A8
+   517                          	+A8
+
+; ******** macro from b816mac.a
+    54  5f0a e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    518                          @i:
    519  5f0c bfc0fc1b           	lda FPASCII,x
    520  5f10 f00e               	beq @ie
@@ -10432,7 +20041,13 @@
    527  5f1d c8                 	iny
    528  5f1e 80ec               	bra @i
    529                          @ie:
-   530  5f20 c220               	+A16
+   530                          	+A16
+
+; ******** macro from b816mac.a
+    58  5f20 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
    531  5f22 860c               	stx d3
    532  5f24 8a                 	txa				; A4 = the rest: .digits and/or E+nn
    533  5f25 18                 	clc
@@ -10443,16 +20058,51 @@
    538                          	; "0" with no # before the point prints nothing there
    539  5f30 e00100             	cpx #1
    540  5f33 d016               	bne @bl
-   541  5f35 a04001b73829ff00   	+LDDB D_SCRATCH
+   541                          	+LDDB D_SCRATCH
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5f35 a04001              ldy #.o
+   250  5f38 b738                lda [a6],y
+   251  5f3a 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    542  5f3d c93000             	cmp #'0'
    543  5f40 d009               	bne @bl
-   544  5f42 a03407b738         	+LDD D_UDIG
+   544                          	+LDD D_UDIG
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5f42 a03407              ldy #.o
+   209  5f45 b738                lda [a6],y
+
+; ******** Source: b816using.a
    545  5f47 d002               	bne @bl
    546  5f49 640c               	stz d3
    547                          @bl:
    548                          	; build the left part at D_NUMBUF: sign, $, digits with commas
-   549  5f4b 18a5386900018524...	+LEAD D_NUMBUF, a1
-   550  5f5a a03a07b73829ff00   	+LDDB D_UPLUS
+   549                          	+LEAD D_NUMBUF, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  5f4b 18                  clc
+   268  5f4c a538                lda a6
+   269  5f4e 690001              adc #.o
+   270  5f51 8524                sta .r
+   271  5f53 a53a                lda a6+2
+   272  5f55 690000              adc #0
+   273  5f58 8526                sta .r+2
+
+; ******** Source: b816using.a
+   550                          	+LDDB D_UPLUS
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5f5a a03a07              ldy #.o
+   250  5f5d b738                lda [a6],y
+   251  5f5f 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    551  5f62 f00f               	beq @ns
    552  5f64 a92b00             	lda #'+'
    553  5f67 a61c               	ldx d7
@@ -10462,19 +20112,43 @@
    557  5f6e 20795e             	jsr us_out
    558  5f71 8014               	bra @dol
    559                          @ns:
-   560  5f73 a03b07b73829ff00   	+LDDB D_UTRAIL
+   560                          	+LDDB D_UTRAIL
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5f73 a03b07              ldy #.o
+   250  5f76 b738                lda [a6],y
+   251  5f78 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    561  5f7b d00a               	bne @dol
    562  5f7d a51c               	lda d7
    563  5f7f f006               	beq @dol
    564  5f81 a92d00             	lda #'-'
    565  5f84 20795e             	jsr us_out
    566                          @dol:
-   567  5f87 a03d07b73829ff00   	+LDDB D_UDOLLAR
+   567                          	+LDDB D_UDOLLAR
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5f87 a03d07              ldy #.o
+   250  5f8a b738                lda [a6],y
+   251  5f8c 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    568  5f8f f006               	beq @dg
    569  5f91 a92400             	lda #'$'
    570  5f94 20795e             	jsr us_out
    571                          @dg:
-   572  5f97 a03907b73829ff00   	+LDDB D_UCOMMA
+   572                          	+LDDB D_UCOMMA
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5f97 a03907              ldy #.o
+   250  5f9a b738                lda [a6],y
+   251  5f9c 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    573  5f9f 8544               	sta t1
    574  5fa1 a50c               	lda d3
    575  5fa3 8510               	sta d4				; digits left
@@ -10508,7 +20182,14 @@
    603  5fd7 8540               	sta t0				; length
    604  5fd9 a90000             	lda #0
    605  5fdc 20795e             	jsr us_out
-   606  5fdf a03207b738         	+LDD D_UBEF
+   606                          	+LDD D_UBEF
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  5fdf a03207              ldy #.o
+   209  5fe2 b738                lda [a6],y
+
+; ******** Source: b816using.a
    607  5fe4 38                 	sec
    608  5fe5 e540               	sbc t0
    609  5fe7 b00b               	bcs @pad
@@ -10519,7 +20200,15 @@
    614                          @pad:
    615  5ff4 8508               	sta d2
    616  5ff6 a22000             	ldx #' '
-   617  5ff9 a03c07b73829ff00   	+LDDB D_USTAR
+   617                          	+LDDB D_USTAR
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  5ff9 a03c07              ldy #.o
+   250  5ffc b738                lda [a6],y
+   251  5ffe 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    618  6001 f003               	beq +
    619  6003 a22a00             	ldx #'*'
    620  6006 8600               +	stx d0
@@ -10530,13 +20219,42 @@
    625  600f c608               	dec d2
    626  6011 80f5               	bra @pl
    627                          @pp:
-   628  6013 18a5386900018520...	+LEAD D_NUMBUF, a0
+   628                          	+LEAD D_NUMBUF, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  6013 18                  clc
+   268  6014 a538                lda a6
+   269  6016 690001              adc #.o
+   270  6019 8520                sta .r
+   271  601b a53a                lda a6+2
+   272  601d 690000              adc #0
+   273  6020 8522                sta .r+2
+
+; ******** Source: b816using.a
    629  6022 20480e             	jsr puts
    630                          	; the point, the decimals and the exponent
-   631  6025 a5308520a5328522   	+MOV32 a4, a0
+   631                          	+MOV32 a4, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6025 a530                lda .s
+    91  6027 8520                sta .r
+    92  6029 a532                lda .s+2
+    93  602b 8522                sta .r+2
+
+; ******** Source: b816using.a
    632  602d 20480e             	jsr puts
    633                          	; a trailing sign
-   634  6030 a03b07b73829ff00   	+LDDB D_UTRAIL
+   634                          	+LDDB D_UTRAIL
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  6030 a03b07              ldy #.o
+   250  6033 b738                lda [a6],y
+   251  6035 29ff00              and #$00ff
+
+; ******** Source: b816using.a
    635  6038 f018               	beq @r
    636  603a aa                 	tax
    637  603b a92d00             	lda #'-'
@@ -10580,23 +20298,63 @@
    675  6080 8508               	sta d2
    676  6082 20cc61             	jsr us_optnum
    677  6085 d02d               	bne @go
-   678  6087 e634d002e636       	+INC32 a5
+   678                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6087 e634                inc .r
+   133  6089 d002                bne +
+   134  608b e636                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    679  608d a94807             	lda #D_RFROM
    680  6090 8508               	sta d2
    681  6092 20cc61             	jsr us_optnum
    682  6095 d01d               	bne @go
-   683  6097 e634d002e636       	+INC32 a5
+   683                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6097 e634                inc .r
+   133  6099 d002                bne +
+   134  609b e636                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    684  609d 208405             	jsr linenum
-   685  60a0 a5000502           	+TST32 d0
+   685                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  60a0 a500                lda .r
+   162  60a2 0502                ora .r+2
+
+; ******** Source: b816using.a
    686  60a4 d006               	bne +
-   687  60a6 a906004cc91c       	+ERROR E_FC
+   687                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  60a6 a90600              lda #.e
+   284  60a9 4cc91c              jmp error
+
+; ******** Source: b816using.a
    688  60ac a94c07             +	lda #D_RSTEP
    689  60af 8508               	sta d2
    690  60b1 20e661             	jsr us_stnum
    691                          @go:
    692                          	; the line before "from" has to stay below the new numbers, and the last new number
    693                          	; has to fit
-   694  60b4 64106412           	+CLR32 d4			; lines being renumbered
+   694                          	+CLR32 d4			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  60b4 6410                stz .r
+    75  60b6 6412                stz .r+2
+
+; ******** Source: b816using.a
+   694                           lines being renumbered
    695  60b8 a9ffff             	lda #$ffff			; the line before "from" (none)
    696  60bb 8514               	sta d5
    697  60bd 8516               	sta d5+2
@@ -10613,30 +20371,130 @@
    708  60d5 8516               	sta d5+2
    709  60d7 8006               	bra @cn
    710                          @in:
-   711  60d9 e610d002e612       	+INC32 d4
+   711                          	+INC32 d4
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  60d9 e610                inc .r
+   133  60db d002                bne +
+   134  60dd e612                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    712                          @cn:
    713  60df 200462             	jsr us_next
    714  60e2 80de               	bra @c
    715                          @ce:
-   716  60e4 a5100512           	+TST32 d4
+   716                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  60e4 a510                lda .r
+   162  60e6 0512                ora .r+2
+
+; ******** Source: b816using.a
    717  60e8 d003               	bne +
    718  60ea 82cd00             	brl @done
    719  60ed a514               +	lda d5
    720  60ef 2516               	and d5+2
    721  60f1 c9ffff             	cmp #$ffff
    722  60f4 f019               	beq @lo
-   723  60f6 a04407b7388540c8...	+LDD32 D_RNEW, t0
-   724  6103 a516c542d004a514...	+CMP32 t0, d5
+   723                          	+LDD32 D_RNEW, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  60f6 a04407              ldy #.o
+   217  60f9 b738                lda [a6],y
+   218  60fb 8540                sta .r
+   219  60fd c8                  iny
+   220  60fe c8                  iny
+   221  60ff b738                lda [a6],y
+   222  6101 8542                sta .r+2
+
+; ******** Source: b816using.a
+   724                          	+CMP32 t0, d5
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6103 a516                lda .r+2
+   166  6105 c542                cmp .s+2
+   167  6107 d004                bne +
+   168  6109 a514                lda .r
+   169  610b c540                cmp .s
+   170                          +
+
+; ******** Source: b816using.a
    725  610d b062               	bcs @fc
    726                          @lo:
-   727  610f a5108500a5128502   	+MOV32 d4, d0
-   728  6117 a500d002c602c600   	+DEC32 d0
-   729  611f a04c07b7388504c8...	+LDD32 D_RSTEP, d1
+   727                          	+MOV32 d4, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  610f a510                lda .s
+    91  6111 8500                sta .r
+    92  6113 a512                lda .s+2
+    93  6115 8502                sta .r+2
+
+; ******** Source: b816using.a
+   728                          	+DEC32 d0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  6117 a500                lda .r
+   139  6119 d002                bne +
+   140  611b c602                dec .r+2
+   141  611d c600               + dec .r
+
+; ******** Source: b816using.a
+   729                          	+LDD32 D_RSTEP, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  611f a04c07              ldy #.o
+   217  6122 b738                lda [a6],y
+   218  6124 8504                sta .r
+   219  6126 c8                  iny
+   220  6127 c8                  iny
+   221  6128 b738                lda [a6],y
+   222  612a 8506                sta .r+2
+
+; ******** Source: b816using.a
    730  612c 202676             	jsr umul32
-   731  612f a5000502           	+TST32 d0
+   731                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  612f a500                lda .r
+   162  6131 0502                ora .r+2
+
+; ******** Source: b816using.a
    732  6133 d03c               	bne @fc
-   733  6135 a04407b7388540c8...	+LDD32 D_RNEW, t0
-   734  6142 18a50465408504a5...	+ADD32 t0, d1
+   733                          	+LDD32 D_RNEW, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6135 a04407              ldy #.o
+   217  6138 b738                lda [a6],y
+   218  613a 8540                sta .r
+   219  613c c8                  iny
+   220  613d c8                  iny
+   221  613e b738                lda [a6],y
+   222  6140 8542                sta .r+2
+
+; ******** Source: b816using.a
+   734                          	+ADD32 t0, d1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6142 18                  clc
+    97  6143 a504                lda .r
+    98  6145 6540                adc .s
+    99  6147 8504                sta .r
+   100  6149 a506                lda .r+2
+   101  614b 6542                adc .s+2
+   102  614d 8506                sta .r+2
+
+; ******** Source: b816using.a
    735  614f b020               	bcs @fc
    736  6151 a504               	lda d1
    737  6153 2506               	and d1+2
@@ -10646,16 +20504,51 @@
    741  615a 20f361             	jsr us_first
    742                          @p1:
    743  615d f018               	beq @p2
-   744  615f d422d420           	+PUSH32 a0
+   744                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  615f d422                pei (.r+2)
+   196  6161 d420                pei (.r)
+
+; ******** Source: b816using.a
    745  6163 20c662             	jsr rnline
-   746  6166 688520688522       	+POP32 a0
+   746                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6166 68                  pla
+   200  6167 8520                sta .r
+   201  6169 68                  pla
+   202  616a 8522                sta .r+2
+
+; ******** Source: b816using.a
    747  616c 200462             	jsr us_next
    748  616f 80ec               	bra @p1
    749                          @fc:
-   750  6171 a906004cc91c       	+ERROR E_FC
+   750                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6171 a90600              lda #.e
+   284  6174 4cc91c              jmp error
+
+; ******** Source: b816using.a
    751                          @p2:
    752                          	; pass 2: the line numbers
-   753  6177 a04407b7388504c8...	+LDD32 D_RNEW, d1
+   753                          	+LDD32 D_RNEW, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6177 a04407              ldy #.o
+   217  617a b738                lda [a6],y
+   218  617c 8504                sta .r
+   219  617e c8                  iny
+   220  617f c8                  iny
+   221  6180 b738                lda [a6],y
+   222  6182 8506                sta .r+2
+
+; ******** Source: b816using.a
    754  6184 20f361             	jsr us_first
    755                          @q:
    756  6187 f031               	beq @done
@@ -10668,14 +20561,49 @@
    763  6196 c8                 	iny
    764  6197 a506               	lda d1+2
    765  6199 9720               	sta [a0],y
-   766  619b a04c07b7388540c8...	+LDD32 D_RSTEP, t0
-   767  61a8 18a50465408504a5...	+ADD32 t0, d1
+   766                          	+LDD32 D_RSTEP, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  619b a04c07              ldy #.o
+   217  619e b738                lda [a6],y
+   218  61a0 8540                sta .r
+   219  61a2 c8                  iny
+   220  61a3 c8                  iny
+   221  61a4 b738                lda [a6],y
+   222  61a6 8542                sta .r+2
+
+; ******** Source: b816using.a
+   767                          	+ADD32 t0, d1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  61a8 18                  clc
+    97  61a9 a504                lda .r
+    98  61ab 6540                adc .s
+    99  61ad 8504                sta .r
+   100  61af a506                lda .r+2
+   101  61b1 6542                adc .s+2
+   102  61b3 8506                sta .r+2
+
+; ******** Source: b816using.a
    768                          @qn:
    769  61b5 200462             	jsr us_next
    770  61b8 80cd               	bra @q
    771                          @done:
    772  61ba 20db0c             	jsr clear_all
-   773  61bd a04000a900009738...	+CLRD32 D_CONTPTR
+   773                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  61bd a04000              ldy #.o
+   235  61c0 a90000              lda #0
+   236  61c3 9738                sta [a6],y
+   237  61c5 c8                  iny
+   238  61c6 c8                  iny
+   239  61c7 9738                sta [a6],y
+
+; ******** Source: b816using.a
    774  61c9 4c6004             	jmp ready
    775                          
    776                          ; an optional line number at A5 to the long at D2(A6), then Z set if a comma follows
@@ -10704,7 +20632,19 @@
    799                          
    800                          ; A0 = the first program line, then as us_next
    801                          us_first:
-   802  61f3 18a5386900408520...	+LEAD D_SIZE, a0
+   802                          	+LEAD D_SIZE, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  61f3 18                  clc
+   268  61f4 a538                lda a6
+   269  61f6 690040              adc #.o
+   270  61f9 8520                sta .r
+   271  61fb a53a                lda a6+2
+   272  61fd 690000              adc #0
+   273  6200 8522                sta .r+2
+
+; ******** Source: b816using.a
    803  6202 800b               	bra +
    804                          ; A0 = the next line; A = its length word, Z set at the end of the program
    805                          us_next:
@@ -10732,9 +20672,31 @@
    827                          
    828                          ; the new number for old line D0 -> D1, carry set if there's no such line
    829                          rnmap:
-   830  6229 d40ad408           	+PUSH32 d2
-   831  622d d422d420           	+PUSH32 a0
-   832  6231 6408640a           	+CLR32 d2			; index among the renumbered lines
+   830                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6229 d40a                pei (.r+2)
+   196  622b d408                pei (.r)
+
+; ******** Source: b816using.a
+   831                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  622d d422                pei (.r+2)
+   196  622f d420                pei (.r)
+
+; ******** Source: b816using.a
+   832                          	+CLR32 d2			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6231 6408                stz .r
+    75  6233 640a                stz .r+2
+
+; ******** Source: b816using.a
+   832                           index among the renumbered lines
    833  6235 20f361             	jsr us_first
    834                          @l:
    835  6238 f064               	beq @no
@@ -10746,48 +20708,171 @@
    841  6246 b720               	lda [a0],y
    842  6248 c502               	cmp d0+2
    843  624a d042               	bne @n
-   844  624c a5008504a5028506   	+MOV32 d0, d1			; found; it keeps its number if it's before "from"
+   844                          	+MOV32 d0, d1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  624c a500                lda .s
+    91  624e 8504                sta .r
+    92  6250 a502                lda .s+2
+    93  6252 8506                sta .r+2
+
+; ******** Source: b816using.a
+   844                           found; it keeps its number if it's before "from"
    845  6254 201262             	jsr us_cmpfrom
    846  6257 9032               	bcc @yes
-   847  6259 a5088500a50a8502   	+MOV32 d2, d0
-   848  6261 a04c07b7388504c8...	+LDD32 D_RSTEP, d1
+   847                          	+MOV32 d2, d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6259 a508                lda .s
+    91  625b 8500                sta .r
+    92  625d a50a                lda .s+2
+    93  625f 8502                sta .r+2
+
+; ******** Source: b816using.a
+   848                          	+LDD32 D_RSTEP, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6261 a04c07              ldy #.o
+   217  6264 b738                lda [a6],y
+   218  6266 8504                sta .r
+   219  6268 c8                  iny
+   220  6269 c8                  iny
+   221  626a b738                lda [a6],y
+   222  626c 8506                sta .r+2
+
+; ******** Source: b816using.a
    849  626e 201a76             	jsr mul32lo
-   850  6271 a04407b7388504c8...	+LDD32 D_RNEW, d1
-   851  627e 18a50465008504a5...	+ADD32 d0, d1
+   850                          	+LDD32 D_RNEW, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6271 a04407              ldy #.o
+   217  6274 b738                lda [a6],y
+   218  6276 8504                sta .r
+   219  6278 c8                  iny
+   220  6279 c8                  iny
+   221  627a b738                lda [a6],y
+   222  627c 8506                sta .r+2
+
+; ******** Source: b816using.a
+   851                          	+ADD32 d0, d1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  627e 18                  clc
+    97  627f a504                lda .r
+    98  6281 6500                adc .s
+    99  6283 8504                sta .r
+   100  6285 a506                lda .r+2
+   101  6287 6502                adc .s+2
+   102  6289 8506                sta .r+2
+
+; ******** Source: b816using.a
    852                          @yes:
    853  628b 18                 	clc
    854  628c 8011               	bra +
    855                          @n:
    856  628e 201262             	jsr us_cmpfrom
    857  6291 9006               	bcc @nx
-   858  6293 e608d002e60a       	+INC32 d2
+   858                          	+INC32 d2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6293 e608                inc .r
+   133  6295 d002                bne +
+   134  6297 e60a                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    859                          @nx:
    860  6299 200462             	jsr us_next
    861  629c 809a               	bra @l
    862                          @no:
    863  629e 38                 	sec
-   864  629f 688520688522       +	+POP32 a0			; (POP32 keeps the carry)
-   865  62a5 68850868850a       	+POP32 d2
+   864                          +	+POP32 a0			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  629f 68                  pla
+   200  62a0 8520                sta .r
+   201  62a2 68                  pla
+   202  62a3 8522                sta .r+2
+
+; ******** Source: b816using.a
+   864                           (POP32 keeps the carry)
+   865                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  62a5 68                  pla
+   200  62a6 8508                sta .r
+   201  62a8 68                  pla
+   202  62a9 850a                sta .r+2
+
+; ******** Source: b816using.a
    866  62ab 60                 	rts
    867                          
    868                          ; (A2)+ -> (A3)+ and A, Z set if it's 0
    869                          us_mv:
    870  62ac a728               	lda [a2]
    871  62ae 29ff00             	and #$00ff
-   872  62b1 e628d002e62a       	+INC32 a2
+   872                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  62b1 e628                inc .r
+   133  62b3 d002                bne +
+   134  62b5 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    873                          ; A (low byte) -> (A3)+. keeps A and gives Z for it
    874                          us_st3:
    875  62b7 aa                 	tax
-   876  62b8 e220               	+A8
+   876                          	+A8
+
+; ******** macro from b816mac.a
+    54  62b8 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
    877  62ba 872c               	sta [a3]
-   878  62bc c220               	+A16
-   879  62be e62cd002e62e       	+INC32 a3
+   878                          	+A16
+
+; ******** macro from b816mac.a
+    58  62bc c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
+   879                          	+INC32 a3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  62be e62c                inc .r
+   133  62c0 d002                bne +
+   134  62c2 e62e                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
    880  62c4 8a                 	txa
    881  62c5 60                 	rts
    882                          
    883                          ; rewrite the references in line A0 (into D_CRUNCH, then back into the line)
    884                          rnline:
-   885  62c6 a5208530a5228532   	+MOV32 a0, a4			; the line
+   885                          	+MOV32 a0, a4			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  62c6 a520                lda .s
+    91  62c8 8530                sta .r
+    92  62ca a522                lda .s+2
+    93  62cc 8532                sta .r+2
+
+; ******** Source: b816using.a
+   885                           the line
    886  62ce 18                 	clc				; from
    887  62cf a520               	lda a0
    888  62d1 690600             	adc #LH
@@ -10795,7 +20880,20 @@
    890  62d6 a522               	lda a0+2
    891  62d8 690000             	adc #0
    892  62db 852a               	sta a2+2
-   893  62dd 18a538690003852c...	+LEAD D_CRUNCH, a3		; to
+   893                          	+LEAD D_CRUNCH, a3		;
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  62dd 18                  clc
+   268  62de a538                lda a6
+   269  62e0 690003              adc #.o
+   270  62e3 852c                sta .r
+   271  62e5 a53a                lda a6+2
+   272  62e7 690000              adc #0
+   273  62ea 852e                sta .r+2
+
+; ******** Source: b816using.a
+   893                           to
    894                          @l:
    895  62ec 20ac62             	jsr us_mv
    896  62ef d003               	bne +
@@ -10890,8 +20988,24 @@
    985  63a6 9001               	bcc +
    986  63a8 60                 	rts				; carry set: no number
    987                          +	; read it (an overflowing number is left alone)
-   988  63a9 a5288524a52a8526   	+MOV32 a2, a1
-   989  63b1 64006402           	+CLR32 d0
+   988                          	+MOV32 a2, a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  63a9 a528                lda .s
+    91  63ab 8524                sta .r
+    92  63ad a52a                lda .s+2
+    93  63af 8526                sta .r+2
+
+; ******** Source: b816using.a
+   989                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  63b1 6400                stz .r
+    75  63b3 6402                stz .r+2
+
+; ******** Source: b816using.a
    990                          @nr:
    991  63b5 a728               	lda [a2]
    992  63b7 29ff00             	and #$00ff
@@ -10901,14 +21015,77 @@
    996  63c0 c90a00             	cmp #10
    997  63c3 b050               	bcs @ne
    998  63c5 8504               	sta d1
-   999  63c7 e628d002e62a       	+INC32 a2
-  1000  63cd a502c99919d005a5...	+CMPI32 429496730, d0
+   999                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  63c7 e628                inc .r
+   133  63c9 d002                bne +
+   134  63cb e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
+  1000                          	+CMPI32 429496730, d0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  63cd a502                lda .r+2
+   174  63cf c99919              cmp #((.v) >> 16) & $ffff
+   175  63d2 d005                bne +
+   176  63d4 a500                lda .r
+   177  63d6 c99a99              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816using.a
   1001  63d9 b031               	bcs @nbig
-  1002  63db a5008540a5028542   	+MOV32 d0, t0			; D0 = D0 * 10 + the digit
-  1003  63e3 06002602           	+LSL32 d0
-  1004  63e7 06002602           	+LSL32 d0
-  1005  63eb 18a50065408500a5...	+ADD32 t0, d0
-  1006  63f8 06002602           	+LSL32 d0
+  1002                          	+MOV32 d0, t0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  63db a500                lda .s
+    91  63dd 8540                sta .r
+    92  63df a502                lda .s+2
+    93  63e1 8542                sta .r+2
+
+; ******** Source: b816using.a
+  1002                           D0 = D0 * 10 + the digit
+  1003                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  63e3 0600                asl .r
+   182  63e5 2602                rol .r+2
+
+; ******** Source: b816using.a
+  1004                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  63e7 0600                asl .r
+   182  63e9 2602                rol .r+2
+
+; ******** Source: b816using.a
+  1005                          	+ADD32 t0, d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  63eb 18                  clc
+    97  63ec a500                lda .r
+    98  63ee 6540                adc .s
+    99  63f0 8500                sta .r
+   100  63f2 a502                lda .r+2
+   101  63f4 6542                adc .s+2
+   102  63f6 8502                sta .r+2
+
+; ******** Source: b816using.a
+  1006                          	+LSL32 d0
+
+; ******** macro from b816mac.a
+   180                          .r
+   181  63f8 0600                asl .r
+   182  63fa 2602                rol .r+2
+
+; ******** Source: b816using.a
   1007  63fc 18                 	clc
   1008  63fd a500               	lda d0
   1009  63ff 6504               	adc d1
@@ -10923,37 +21100,161 @@
   1018  6411 8502               	sta d0+2
   1019  6413 80a0               	bra @nr
   1020                          @ne:
-  1021  6415 a5008514a5028516   	+MOV32 d0, d5
+  1021                          	+MOV32 d0, d5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6415 a500                lda .s
+    91  6417 8514                sta .r
+    92  6419 a502                lda .s+2
+    93  641b 8516                sta .r+2
+
+; ******** Source: b816using.a
   1022  641d 202962             	jsr rnmap
   1023  6420 b039               	bcs @nf
   1024                          	; write the new number
-  1025  6422 64006402           	+CLR32 d0
-  1026  6426 d42ad428           	+PUSH32 a2
-  1027  642a d42ed42c           	+PUSH32 a3
-  1028  642e d432d430           	+PUSH32 a4
+  1025                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6422 6400                stz .r
+    75  6424 6402                stz .r+2
+
+; ******** Source: b816using.a
+  1026                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6426 d42a                pei (.r+2)
+   196  6428 d428                pei (.r)
+
+; ******** Source: b816using.a
+  1027                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  642a d42e                pei (.r+2)
+   196  642c d42c                pei (.r)
+
+; ******** Source: b816using.a
+  1028                          	+PUSH32 a4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  642e d432                pei (.r+2)
+   196  6430 d430                pei (.r)
+
+; ******** Source: b816using.a
   1029  6432 207977             	jsr itoa
-  1030  6435 688530688532       	+POP32 a4
-  1031  643b 68852c68852e       	+POP32 a3
-  1032  6441 68852868852a       	+POP32 a2
+  1030                          	+POP32 a4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6435 68                  pla
+   200  6436 8530                sta .r
+   201  6438 68                  pla
+   202  6439 8532                sta .r+2
+
+; ******** Source: b816using.a
+  1031                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  643b 68                  pla
+   200  643c 852c                sta .r
+   201  643e 68                  pla
+   202  643f 852e                sta .r+2
+
+; ******** Source: b816using.a
+  1032                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6441 68                  pla
+   200  6442 8528                sta .r
+   201  6444 68                  pla
+   202  6445 852a                sta .r+2
+
+; ******** Source: b816using.a
   1033                          @nw:
-  1034  6447 a72029ff00         	+GETC a0
+  1034                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  6447 a720                lda [.r]
+   280  6449 29ff00              and #$00ff
+
+; ******** Source: b816using.a
   1035  644c f00b               	beq @nok
   1036  644e 20b762             	jsr us_st3
-  1037  6451 e620d002e622       	+INC32 a0
+  1037                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6451 e620                inc .r
+   133  6453 d002                bne +
+   134  6455 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
   1038  6457 80ee               	bra @nw
   1039                          @nok:
   1040  6459 18                 	clc
   1041  645a 60                 	rts
   1042                          @nf:
   1043                          	; no such line: leave it, and say so
-  1044  645b d426d424           	+PUSH32 a1
-  1045  645f d42ad428           	+PUSH32 a2
-  1046  6463 d42ed42c           	+PUSH32 a3
-  1047  6467 d432d430           	+PUSH32 a4
+  1044                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  645b d426                pei (.r+2)
+   196  645d d424                pei (.r)
+
+; ******** Source: b816using.a
+  1045                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  645f d42a                pei (.r+2)
+   196  6461 d428                pei (.r)
+
+; ******** Source: b816using.a
+  1046                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6463 d42e                pei (.r+2)
+   196  6465 d42c                pei (.r)
+
+; ******** Source: b816using.a
+  1047                          	+PUSH32 a4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6467 d432                pei (.r+2)
+   196  6469 d430                pei (.r)
+
+; ******** Source: b816using.a
   1048  646b 20190e             	jsr pstr
   1049  646e 556e646566696e65...	!tx "Undefined line ",0
-  1050  647e 64006402           	+CLR32 d0
-  1051  6482 a5148504a5168506   	+MOV32 d5, d1
+  1050                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  647e 6400                stz .r
+    75  6480 6402                stz .r+2
+
+; ******** Source: b816using.a
+  1051                          	+MOV32 d5, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6482 a514                lda .s
+    91  6484 8504                sta .r
+    92  6486 a516                lda .s+2
+    93  6488 8506                sta .r+2
+
+; ******** Source: b816using.a
   1052  648a 20f20e             	jsr pint
   1053  648d 20190e             	jsr pstr
   1054  6490 20696e2000         	!tx " in ",0
@@ -10961,7 +21262,14 @@
   1056  6497 8530               	sta a4
   1057  6499 a303               	lda 3,s
   1058  649b 8532               	sta a4+2
-  1059  649d 64006402           	+CLR32 d0
+  1059                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  649d 6400                stz .r
+    75  649f 6402                stz .r+2
+
+; ******** Source: b816using.a
   1060  64a1 a00200             	ldy #LNUM
   1061  64a4 b730               	lda [a4],y
   1062  64a6 8504               	sta d1
@@ -10970,16 +21278,79 @@
   1065  64ad 8506               	sta d1+2
   1066  64af 20f20e             	jsr pint
   1067  64b2 20fc0d             	jsr crlf
-  1068  64b5 688530688532       	+POP32 a4
-  1069  64bb 68852c68852e       	+POP32 a3
-  1070  64c1 68852868852a       	+POP32 a2
-  1071  64c7 688524688526       	+POP32 a1
+  1068                          	+POP32 a4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  64b5 68                  pla
+   200  64b6 8530                sta .r
+   201  64b8 68                  pla
+   202  64b9 8532                sta .r+2
+
+; ******** Source: b816using.a
+  1069                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  64bb 68                  pla
+   200  64bc 852c                sta .r
+   201  64be 68                  pla
+   202  64bf 852e                sta .r+2
+
+; ******** Source: b816using.a
+  1070                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  64c1 68                  pla
+   200  64c2 8528                sta .r
+   201  64c4 68                  pla
+   202  64c5 852a                sta .r+2
+
+; ******** Source: b816using.a
+  1071                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  64c7 68                  pla
+   200  64c8 8524                sta .r
+   201  64ca 68                  pla
+   202  64cb 8526                sta .r+2
+
+; ******** Source: b816using.a
   1072                          @nc:
-  1073  64cd a526c52ad004a524...	+CMP32 a2, a1
+  1073                          	+CMP32 a2, a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  64cd a526                lda .r+2
+   166  64cf c52a                cmp .s+2
+   167  64d1 d004                bne +
+   168  64d3 a524                lda .r
+   169  64d5 c528                cmp .s
+   170                          +
+
+; ******** Source: b816using.a
   1074  64d7 b010               	bcs @nok2
-  1075  64d9 a72429ff00         	+GETC a1
+  1075                          	+GETC a1
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  64d9 a724                lda [.r]
+   280  64db 29ff00              and #$00ff
+
+; ******** Source: b816using.a
   1076  64de 20b762             	jsr us_st3
-  1077  64e1 e624d002e626       	+INC32 a1
+  1077                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  64e1 e624                inc .r
+   133  64e3 d002                bne +
+   134  64e5 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816using.a
   1078  64e7 80e4               	bra @nc
   1079                          @nok2:
   1080  64e9 18                 	clc
@@ -10995,7 +21366,14 @@
   1090  64f6 641a               	stz d6+2
   1091  64f8 c9f501             	cmp #MAXLINE+1
   1092  64fb 9006               	bcc +
-  1093  64fd a914004cc91c       	+ERROR E_LL
+  1093                          	+ERROR E_LL
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  64fd a91400              lda #.e
+   284  6500 4cc91c              jmp error
+
+; ******** Source: b816using.a
   1094  6503 18                 +	clc
   1095  6504 690700             	adc #LH+1
   1096  6507 29feff             	and #$fffe
@@ -11014,56 +21392,396 @@
   1109  6523 a504               	lda d1
   1110  6525 d003               	bne +
   1111  6527 824701             	brl @copy
-  1112  652a d406d404           +	+PUSH32 d1
-  1113  652e d416d414           	+PUSH32 d5
-  1114  6532 d41ad418           	+PUSH32 d6
-  1115  6536 d432d430           	+PUSH32 a4
+  1112                          +	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  652a d406                pei (.r+2)
+   196  652c d404                pei (.r)
+
+; ******** Source: b816using.a
+  1113                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  652e d416                pei (.r+2)
+   196  6530 d414                pei (.r)
+
+; ******** Source: b816using.a
+  1114                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6532 d41a                pei (.r+2)
+   196  6534 d418                pei (.r)
+
+; ******** Source: b816using.a
+  1115                          	+PUSH32 a4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6536 d432                pei (.r+2)
+   196  6538 d430                pei (.r)
+
+; ******** Source: b816using.a
   1116  653a a506               	lda d1+2
   1117  653c 1003               	bpl +
   1118  653e 829b00             	brl @shrink
-  1119  6541 a01000b7388524c8...+	+LDD32 D_PRGEND, a1
-  1120  654e 18a52465048524a5...	+ADD32 d1, a1
-  1121  655b 18a5246902048524...	+ADDI32 2+1024, a1
-  1122  656a a00c00b7388540c8...	+LDD32 D_MEMTOP, t0
-  1123  6577 a526c542d004a524...	+CMP32 t0, a1
+  1119                          +	+LDD32 D_PRGEND, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6541 a01000              ldy #.o
+   217  6544 b738                lda [a6],y
+   218  6546 8524                sta .r
+   219  6548 c8                  iny
+   220  6549 c8                  iny
+   221  654a b738                lda [a6],y
+   222  654c 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1120                          	+ADD32 d1, a1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  654e 18                  clc
+    97  654f a524                lda .r
+    98  6551 6504                adc .s
+    99  6553 8524                sta .r
+   100  6555 a526                lda .r+2
+   101  6557 6506                adc .s+2
+   102  6559 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1121                          	+ADDI32 2+1024, a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  655b 18                  clc
+   115  655c a524                lda .r
+   116  655e 690204              adc #(.v) & $ffff
+   117  6561 8524                sta .r
+   118  6563 a526                lda .r+2
+   119  6565 690000              adc #((.v) >> 16) & $ffff
+   120  6568 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1122                          	+LDD32 D_MEMTOP, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  656a a00c00              ldy #.o
+   217  656d b738                lda [a6],y
+   218  656f 8540                sta .r
+   219  6571 c8                  iny
+   220  6572 c8                  iny
+   221  6573 b738                lda [a6],y
+   222  6575 8542                sta .r+2
+
+; ******** Source: b816using.a
+  1123                          	+CMP32 t0, a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6577 a526                lda .r+2
+   166  6579 c542                cmp .s+2
+   167  657b d004                bne +
+   168  657d a524                lda .r
+   169  657f c540                cmp .s
+   170                          +
+
+; ******** Source: b816using.a
   1124  6581 9006               	bcc +
-  1125  6583 a901004cc91c       	+ERROR E_OM
-  1126  6589 a5308520a5328522   +	+MOV32 a4, a0			; the rest of the program moves up
-  1127  6591 18a52065108520a5...	+ADD32 d4, a0
-  1128  659e a01000b7388524c8...	+LDD32 D_PRGEND, a1
-  1129  65ab 18a5246902008524...	+ADDI32 2, a1
-  1130  65ba a5048514a5068516   	+MOV32 d1, d5
-  1131  65c2 a5248504a5268506   	+MOV32 a1, d1
-  1132  65ca 38a504e5208504a5...	+SUB32 a0, d1
+  1125                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6583 a90100              lda #.e
+   284  6586 4cc91c              jmp error
+
+; ******** Source: b816using.a
+  1126                          +	+MOV32 a4, a0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6589 a530                lda .s
+    91  658b 8520                sta .r
+    92  658d a532                lda .s+2
+    93  658f 8522                sta .r+2
+
+; ******** Source: b816using.a
+  1126                           the rest of the program moves up
+  1127                          	+ADD32 d4, a0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6591 18                  clc
+    97  6592 a520                lda .r
+    98  6594 6510                adc .s
+    99  6596 8520                sta .r
+   100  6598 a522                lda .r+2
+   101  659a 6512                adc .s+2
+   102  659c 8522                sta .r+2
+
+; ******** Source: b816using.a
+  1128                          	+LDD32 D_PRGEND, a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  659e a01000              ldy #.o
+   217  65a1 b738                lda [a6],y
+   218  65a3 8524                sta .r
+   219  65a5 c8                  iny
+   220  65a6 c8                  iny
+   221  65a7 b738                lda [a6],y
+   222  65a9 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1129                          	+ADDI32 2, a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  65ab 18                  clc
+   115  65ac a524                lda .r
+   116  65ae 690200              adc #(.v) & $ffff
+   117  65b1 8524                sta .r
+   118  65b3 a526                lda .r+2
+   119  65b5 690000              adc #((.v) >> 16) & $ffff
+   120  65b8 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1130                          	+MOV32 d1, d5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  65ba a504                lda .s
+    91  65bc 8514                sta .r
+    92  65be a506                lda .s+2
+    93  65c0 8516                sta .r+2
+
+; ******** Source: b816using.a
+  1131                          	+MOV32 a1, d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  65c2 a524                lda .s
+    91  65c4 8504                sta .r
+    92  65c6 a526                lda .s+2
+    93  65c8 8506                sta .r+2
+
+; ******** Source: b816using.a
+  1132                          	+SUB32 a0, d1
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  65ca 38                  sec
+   106  65cb a504                lda .r
+   107  65cd e520                sbc .s
+   108  65cf 8504                sta .r
+   109  65d1 a506                lda .r+2
+   110  65d3 e522                sbc .s+2
+   111  65d5 8506                sta .r+2
+
+; ******** Source: b816using.a
   1133  65d7 20830c             	jsr moveup
   1134  65da 8056               	bra @moved
   1135                          @shrink:
-  1136  65dc a5308524a5328526   	+MOV32 a4, a1			; the rest of the program moves down
-  1137  65e4 18a52465108524a5...	+ADD32 d4, a1
-  1138  65f1 a5308528a532852a   	+MOV32 a4, a2
-  1139  65f9 18a52865148528a5...	+ADD32 d5, a2
-  1140  6606 a01000b7388504c8...	+LDD32 D_PRGEND, d1
-  1141  6613 18a5046902008504...	+ADDI32 2, d1
-  1142  6622 38a504e5248504a5...	+SUB32 a1, d1
+  1136                          	+MOV32 a4, a1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  65dc a530                lda .s
+    91  65de 8524                sta .r
+    92  65e0 a532                lda .s+2
+    93  65e2 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1136                           the rest of the program moves down
+  1137                          	+ADD32 d4, a1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  65e4 18                  clc
+    97  65e5 a524                lda .r
+    98  65e7 6510                adc .s
+    99  65e9 8524                sta .r
+   100  65eb a526                lda .r+2
+   101  65ed 6512                adc .s+2
+   102  65ef 8526                sta .r+2
+
+; ******** Source: b816using.a
+  1138                          	+MOV32 a4, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  65f1 a530                lda .s
+    91  65f3 8528                sta .r
+    92  65f5 a532                lda .s+2
+    93  65f7 852a                sta .r+2
+
+; ******** Source: b816using.a
+  1139                          	+ADD32 d5, a2
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  65f9 18                  clc
+    97  65fa a528                lda .r
+    98  65fc 6514                adc .s
+    99  65fe 8528                sta .r
+   100  6600 a52a                lda .r+2
+   101  6602 6516                adc .s+2
+   102  6604 852a                sta .r+2
+
+; ******** Source: b816using.a
+  1140                          	+LDD32 D_PRGEND, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6606 a01000              ldy #.o
+   217  6609 b738                lda [a6],y
+   218  660b 8504                sta .r
+   219  660d c8                  iny
+   220  660e c8                  iny
+   221  660f b738                lda [a6],y
+   222  6611 8506                sta .r+2
+
+; ******** Source: b816using.a
+  1141                          	+ADDI32 2, d1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6613 18                  clc
+   115  6614 a504                lda .r
+   116  6616 690200              adc #(.v) & $ffff
+   117  6619 8504                sta .r
+   118  661b a506                lda .r+2
+   119  661d 690000              adc #((.v) >> 16) & $ffff
+   120  6620 8506                sta .r+2
+
+; ******** Source: b816using.a
+  1142                          	+SUB32 a1, d1
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  6622 38                  sec
+   106  6623 a504                lda .r
+   107  6625 e524                sbc .s
+   108  6627 8504                sta .r
+   109  6629 a506                lda .r+2
+   110  662b e526                sbc .s+2
+   111  662d 8506                sta .r+2
+
+; ******** Source: b816using.a
   1143  662f 205b0c             	jsr movedown
   1144                          @moved:
-  1145  6632 688530688532       	+POP32 a4
-  1146  6638 68851868851a       	+POP32 d6
-  1147  663e 688514688516       	+POP32 d5
-  1148  6644 688504688506       	+POP32 d1
-  1149  664a a01000b7388540c8...	+LDD32 D_PRGEND, t0
-  1150  6657 18a54065048540a5...	+ADD32 d1, t0
-  1151  6664 a01000a5409738c8...	+STD32 t0, D_PRGEND
+  1145                          	+POP32 a4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6632 68                  pla
+   200  6633 8530                sta .r
+   201  6635 68                  pla
+   202  6636 8532                sta .r+2
+
+; ******** Source: b816using.a
+  1146                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6638 68                  pla
+   200  6639 8518                sta .r
+   201  663b 68                  pla
+   202  663c 851a                sta .r+2
+
+; ******** Source: b816using.a
+  1147                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  663e 68                  pla
+   200  663f 8514                sta .r
+   201  6641 68                  pla
+   202  6642 8516                sta .r+2
+
+; ******** Source: b816using.a
+  1148                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6644 68                  pla
+   200  6645 8504                sta .r
+   201  6647 68                  pla
+   202  6648 8506                sta .r+2
+
+; ******** Source: b816using.a
+  1149                          	+LDD32 D_PRGEND, t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  664a a01000              ldy #.o
+   217  664d b738                lda [a6],y
+   218  664f 8540                sta .r
+   219  6651 c8                  iny
+   220  6652 c8                  iny
+   221  6653 b738                lda [a6],y
+   222  6655 8542                sta .r+2
+
+; ******** Source: b816using.a
+  1150                          	+ADD32 d1, t0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6657 18                  clc
+    97  6658 a540                lda .r
+    98  665a 6504                adc .s
+    99  665c 8540                sta .r
+   100  665e a542                lda .r+2
+   101  6660 6506                adc .s+2
+   102  6662 8542                sta .r+2
+
+; ******** Source: b816using.a
+  1151                          	+STD32 t0, D_PRGEND
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  6664 a01000              ldy #.o
+   226  6667 a540                lda .r
+   227  6669 9738                sta [a6],y
+   228  666b c8                  iny
+   229  666c c8                  iny
+   230  666d a542                lda .r+2
+   231  666f 9738                sta [a6],y
+
+; ******** Source: b816using.a
   1152                          @copy:
   1153  6671 a514               	lda d5
   1154  6673 8730               	sta [a4]
-  1155  6675 18a53869fa028540...	+LEAD D_CRUNCH-LH, t0		; D_CRUNCH to LH(A4), D6 bytes
+  1155                          	+LEAD D_CRUNCH-LH, t0		;
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  6675 18                  clc
+   268  6676 a538                lda a6
+   269  6678 69fa02              adc #.o
+   270  667b 8540                sta .r
+   271  667d a53a                lda a6+2
+   272  667f 690000              adc #0
+   273  6682 8542                sta .r+2
+
+; ******** Source: b816using.a
+  1155                           D_CRUNCH to LH(A4), D6 bytes
   1156  6684 a518               	lda d6
   1157  6686 18                 	clc
   1158  6687 690600             	adc #LH
   1159  668a 8544               	sta t1
   1160  668c a00600             	ldy #LH
-  1161  668f e220               	+A8
+  1161                          	+A8
+
+; ******** macro from b816mac.a
+    54  668f e220                sep #$20
+    55                           !as
+
+; ******** Source: b816using.a
   1162  6691 b740               -	lda [t0],y
   1163  6693 9730               	sta [a4],y
   1164  6695 c8                 	iny
@@ -11074,11 +21792,19 @@
   1169  669d 9004               	bcc +
   1170  669f a900               	lda #0
   1171  66a1 9730               	sta [a4],y
-  1172  66a3 c220               +	+A16
+  1172                          +	+A16
+
+; ******** macro from b816mac.a
+    58  66a3 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816using.a
   1173  66a5 60                 	rts
+  1174                          
 
 ; ******** Source: b816.a
-    30                          	; PRINT USING, RENUM
+    30                           PRINT USING, RENUM
+    31                          	!source "b816pack.a"		;
 
 ; ******** Source: b816pack.a
      1                          ; IML BASIC 65816: module pack (see docs/basic816.md)
@@ -11093,14 +21819,37 @@
     10                          ; memory, and not in BASIC's own block? Illegal function call if not. keeps everything
     11                          memrange:
     12  66a6 20b866             	jsr pk_inblk
-    13  66a9 a542c91700d005a5...	+CMPI32 BASTOP+1,t0		; ends above BASTOP (the file buffers)?
+    13                          	+CMPI32 BASTOP+1,t0		;
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  66a9 a542                lda .r+2
+   174  66ab c91700              cmp #((.v) >> 16) & $ffff
+   175  66ae d005                bne +
+   176  66b0 a540                lda .r
+   177  66b2 c90180              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
+    13                           ends above BASTOP (the file buffers)?
     14  66b5 b04a               	bcs pk_fc
     15  66b7 60                 	rts
     16                          
     17                          ; [A1, A1+D4) at or above DEF_LOMEM and not in the block (else Illegal function call).
     18                          ; t0 = A1+D4 afterwards. keeps everything else
     19                          pk_inblk:
-    20  66b8 a526c90100d005a5...	+CMPI32 DEF_LOMEM,a1
+    20                          	+CMPI32 DEF_LOMEM,a1
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  66b8 a526                lda .r+2
+   174  66ba c90100              cmp #((.v) >> 16) & $ffff
+   175  66bd d005                bne +
+   176  66bf a524                lda .r
+   177  66c1 c90000              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
     21  66c4 903b               	bcc pk_fc
     22  66c6 18                 	clc
     23  66c7 a524               	lda a1
@@ -11109,18 +21858,68 @@
     26  66cd a526               	lda a1+2
     27  66cf 6512               	adc d4+2
     28  66d1 8542               	sta t0+2
-    29  66d3 a00800b7388544c8...	+LDD32 D_HIMEM,t1
-    30  66e0 e644d002e646       	+INC32 t1			; the block is [LOMEM, HIMEM+1)
-    31  66e6 a526c546d004a524...	+CMP32 t1,a1
+    29                          	+LDD32 D_HIMEM,t1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  66d3 a00800              ldy #.o
+   217  66d6 b738                lda [a6],y
+   218  66d8 8544                sta .r
+   219  66da c8                  iny
+   220  66db c8                  iny
+   221  66dc b738                lda [a6],y
+   222  66de 8546                sta .r+2
+
+; ******** Source: b816pack.a
+    30                          	+INC32 t1			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  66e0 e644                inc .r
+   133  66e2 d002                bne +
+   134  66e4 e646                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
+    30                           the block is [LOMEM, HIMEM+1)
+    31                          	+CMP32 t1,a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  66e6 a526                lda .r+2
+   166  66e8 c546                cmp .s+2
+   167  66ea d004                bne +
+   168  66ec a524                lda .r
+   169  66ee c544                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
     32  66f0 b00e               	bcs @ok				; starts above it
-    33  66f2 a542c53ad004a540...	+CMP32 a6,t0
+    33                          	+CMP32 a6,t0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  66f2 a542                lda .r+2
+   166  66f4 c53a                cmp .s+2
+   167  66f6 d004                bne +
+   168  66f8 a540                lda .r
+   169  66fa c538                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
     34  66fc f002               	beq @ok
     35  66fe b001               	bcs pk_fc			; ends inside or above its start
     36                          @ok:
     37  6700 60                 	rts
     38                          pk_fc:
-    39  6701 a906004cc91c       	+ERROR E_FC
-    40                          
+    39                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6701 a90600              lda #.e
+   284  6704 4cc91c              jmp error
+
+; ******** Source: b816pack.a
     41                          ; A0 = A0 + the word at (A0): the next line
     42                          pk_nxt:
     43  6707 a720               	lda [a0]
@@ -11136,16 +21935,57 @@
     53                          ; feed) at address, then a zero byte. Says how long that is, the zero included
     54                          st_mlist:
     55  6713 202880             	jsr evaladdr
-    56  6716 a5048524a5068526   	+MOV32 d1,a1
+    56                          	+MOV32 d1,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6716 a504                lda .s
+    91  6718 8524                sta .r
+    92  671a a506                lda .s+2
+    93  671c 8526                sta .r+2
+
+; ******** Source: b816pack.a
     57  671e 204967             	jsr mltlen
     58  6721 20a666             	jsr memrange
-    59  6724 d412d410           	+PUSH32 d4
-    60  6728 d426d424           	+PUSH32 a1
+    59                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6724 d412                pei (.r+2)
+   196  6726 d410                pei (.r)
+
+; ******** Source: b816pack.a
+    60                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6728 d426                pei (.r+2)
+   196  672a d424                pei (.r)
+
+; ******** Source: b816pack.a
     61  672c 206d67             	jsr mlistto
     62  672f 20190e             	jsr pstr
     63  6732 4c69737465642000   	!tx "Listed ",0
-    64  673a 688514688516       	+POP32 d5
-    65  6740 688510688512       	+POP32 d4
+    64                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  673a 68                  pla
+   200  673b 8514                sta .r
+   201  673d 68                  pla
+   202  673e 8516                sta .r+2
+
+; ******** Source: b816pack.a
+    65                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6740 68                  pla
+   200  6741 8510                sta .r
+   201  6743 68                  pla
+   202  6744 8512                sta .r+2
+
+; ******** Source: b816pack.a
     66  6746 4cb567             	jmp pk_tail
     67                          
     68                          ; the length of the program's listing as MLIST makes it (every line with its line feed,
@@ -11174,8 +22014,28 @@
     91                          ; list the program at A1, as LIST shows it, each line ending with a line feed, then a
     92                          ; zero (the room was checked: mltlen). Keeps D4
     93                          mlistto:
-    94  676d d412d410           	+PUSH32 d4
-    95  6771 a0d007a5249738c8...	+STD32 a1,D_OUTPTR		; putc writes there now
+    94                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  676d d412                pei (.r+2)
+   196  676f d410                pei (.r)
+
+; ******** Source: b816pack.a
+    95                          	+STD32 a1,D_OUTPTR		;
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  6771 a0d007              ldy #.o
+   226  6774 a524                lda .r
+   227  6776 9738                sta [a6],y
+   228  6778 c8                  iny
+   229  6779 c8                  iny
+   230  677a a526                lda .r+2
+   231  677c 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+    95                           putc writes there now
     96  677e 20f067             	jsr pk_first
     97                          @l:
     98  6781 a720               	lda [a0]
@@ -11184,23 +22044,93 @@
    101  6788 200767             	jsr pk_nxt
    102  678b 80f4               	bra @l
    103                          @e:
-   104  678d a0d007b7388520c8...	+LDD32 D_OUTPTR,a0
-   105  679a e220               	+A8
+   104                          	+LDD32 D_OUTPTR,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  678d a0d007              ldy #.o
+   217  6790 b738                lda [a6],y
+   218  6792 8520                sta .r
+   219  6794 c8                  iny
+   220  6795 c8                  iny
+   221  6796 b738                lda [a6],y
+   222  6798 8522                sta .r+2
+
+; ******** Source: b816pack.a
+   105                          	+A8
+
+; ******** macro from b816mac.a
+    54  679a e220                sep #$20
+    55                           !as
+
+; ******** Source: b816pack.a
    106  679c a900               	lda #0
    107  679e 8720               	sta [a0]
-   108  67a0 c220               	+A16
-   109  67a2 a0d007a900009738...	+CLRD32 D_OUTPTR		; back on the screen
-   110  67ae 688510688512       	+POP32 d4
+   108                          	+A16
+
+; ******** macro from b816mac.a
+    58  67a0 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816pack.a
+   109                          	+CLRD32 D_OUTPTR		;
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  67a2 a0d007              ldy #.o
+   235  67a5 a90000              lda #0
+   236  67a8 9738                sta [a6],y
+   237  67aa c8                  iny
+   238  67ab c8                  iny
+   239  67ac 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+   109                           back on the screen
+   110                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  67ae 68                  pla
+   200  67af 8510                sta .r
+   201  67b1 68                  pla
+   202  67b2 8512                sta .r+2
+
+; ******** Source: b816pack.a
    111  67b4 60                 	rts
    112                          
    113                          ; print D4 as pdechex does, then " bytes at $" and D5 in 6 hex digits, a new line
    114                          pk_tail:
-   115  67b5 d416d414           	+PUSH32 d5
-   116  67b9 a5108504a5128506   	+MOV32 d4,d1
+   115                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  67b5 d416                pei (.r+2)
+   196  67b7 d414                pei (.r)
+
+; ******** Source: b816pack.a
+   116                          	+MOV32 d4,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  67b9 a510                lda .s
+    91  67bb 8504                sta .r
+    92  67bd a512                lda .s+2
+    93  67bf 8506                sta .r+2
+
+; ******** Source: b816pack.a
    117  67c1 20f06a             	jsr pdechex
    118  67c4 20190e             	jsr pstr
    119  67c7 2062797465732061...	!tx " bytes at $",0
-   120  67d3 688504688506       	+POP32 d1
+   120                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  67d3 68                  pla
+   200  67d4 8504                sta .r
+   201  67d6 68                  pla
+   202  67d7 8506                sta .r+2
+
+; ******** Source: b816pack.a
    121  67d9 a90600             	lda #6
    122  67dc 20e267             	jsr pk_hex
    123  67df 4cfc0d             	jmp crlf
@@ -11209,7 +22139,14 @@
    126                          pk_hex:
    127  67e2 8508               	sta d2
    128  67e4 640a               	stz d2+2
-   129  67e6 64006402           	+CLR32 d0
+   129                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  67e6 6400                stz .r
+    75  67e8 6402                stz .r+2
+
+; ******** Source: b816pack.a
    130  67ea 207888             	jsr hextext
    131  67ed 4c480e             	jmp puts
    132                          
@@ -11235,49 +22172,207 @@
    152                          ; end with a line feed, a carriage return, or both. The variables are cleared afterwards
    153                          st_ingest:
    154  6803 202880             	jsr evaladdr
-   155  6806 a5048528a506852a   	+MOV32 d1,a2
-   156  680e a5048520a5068522   	+MOV32 d1,a0			; find the end
+   155                          	+MOV32 d1,a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6806 a504                lda .s
+    91  6808 8528                sta .r
+    92  680a a506                lda .s+2
+    93  680c 852a                sta .r+2
+
+; ******** Source: b816pack.a
+   156                          	+MOV32 d1,a0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  680e a504                lda .s
+    91  6810 8520                sta .r
+    92  6812 a506                lda .s+2
+    93  6814 8522                sta .r+2
+
+; ******** Source: b816pack.a
+   156                           find the end
    157                          @z:
-   158  6816 a522c92000d005a5...	+CMPI32 X1CEND,a0
+   158                          	+CMPI32 X1CEND,a0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  6816 a522                lda .r+2
+   174  6818 c92000              cmp #((.v) >> 16) & $ffff
+   175  681b d005                bne +
+   176  681d a520                lda .r
+   177  681f c90000              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
    159  6822 9003               	bcc @z1
    160  6824 4c0167             	jmp pk_fc			; no zero before the end of memory
    161                          @z1:
    162  6827 a720               	lda [a0]
-   163  6829 e620d002e622       	+INC32 a0
+   163                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6829 e620                inc .r
+   133  682b d002                bne +
+   134  682d e622                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    164  682f 29ff00             	and #$00ff
    165  6832 d0e2               	bne @z
-   166  6834 a5208510a5228512   	+MOV32 a0,d4
-   167  683c 38a510e5288510a5...	+SUB32 a2,d4			; its length (with the zero)
-   168  6849 a5288524a52a8526   	+MOV32 a2,a1
+   166                          	+MOV32 a0,d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6834 a520                lda .s
+    91  6836 8510                sta .r
+    92  6838 a522                lda .s+2
+    93  683a 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   167                          	+SUB32 a2,d4			;
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  683c 38                  sec
+   106  683d a510                lda .r
+   107  683f e528                sbc .s
+   108  6841 8510                sta .r
+   109  6843 a512                lda .r+2
+   110  6845 e52a                sbc .s+2
+   111  6847 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   167                           its length (with the zero)
+   168                          	+MOV32 a2,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6849 a528                lda .s
+    91  684b 8524                sta .r
+    92  684d a52a                lda .s+2
+    93  684f 8526                sta .r+2
+
+; ******** Source: b816pack.a
    169  6851 20b866             	jsr pk_inblk			; it mustn't be where the program goes (or in low memory)
-   170  6854 a0d407a5289738c8...	+STD32 a2,D_INGP
-   171  6861 a0d807a900009738...	+CLRD32 D_INGN
-   172  686d a0dc07a900009738...	+CLRD32 D_INGL
+   170                          	+STD32 a2,D_INGP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  6854 a0d407              ldy #.o
+   226  6857 a528                lda .r
+   227  6859 9738                sta [a6],y
+   228  685b c8                  iny
+   229  685c c8                  iny
+   230  685d a52a                lda .r+2
+   231  685f 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+   171                          	+CLRD32 D_INGN
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  6861 a0d807              ldy #.o
+   235  6864 a90000              lda #0
+   236  6867 9738                sta [a6],y
+   237  6869 c8                  iny
+   238  686a c8                  iny
+   239  686b 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+   172                          	+CLRD32 D_INGL
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  686d a0dc07              ldy #.o
+   235  6870 a90000              lda #0
+   236  6873 9738                sta [a6],y
+   237  6875 c8                  iny
+   238  6876 c8                  iny
+   239  6877 9738                sta [a6],y
+
+; ******** Source: b816pack.a
    173                          @line:
    174  6879 a0dc07             	ldy #D_INGL
    175  687c 20576a             	jsr pk_incd
-   176  687f a0d407b7388528c8...	+LDD32 D_INGP,a2
+   176                          	+LDD32 D_INGP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  687f a0d407              ldy #.o
+   217  6882 b738                lda [a6],y
+   218  6884 8528                sta .r
+   219  6886 c8                  iny
+   220  6887 c8                  iny
+   221  6888 b738                lda [a6],y
+   222  688a 852a                sta .r+2
+
+; ******** Source: b816pack.a
    177  688c 20e168             	jsr ingline			; -> A2 at the line's end
    178                          @eol:
    179  688f a728               	lda [a2]			; past the line end: CR, LF or CR LF
    180  6891 29ff00             	and #$00ff
    181  6894 f02b               	beq @done
-   182  6896 e628d002e62a       	+INC32 a2
+   182                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6896 e628                inc .r
+   133  6898 d002                bne +
+   134  689a e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    183  689c c90d00             	cmp #13
    184  689f d010               	bne @nx
    185  68a1 a728               	lda [a2]
    186  68a3 29ff00             	and #$00ff
    187  68a6 c90a00             	cmp #10
    188  68a9 d006               	bne @nx
-   189  68ab e628d002e62a       	+INC32 a2
+   189                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  68ab e628                inc .r
+   133  68ad d002                bne +
+   134  68af e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    190                          @nx:
-   191  68b1 a0d407a5289738c8...	+STD32 a2,D_INGP
+   191                          	+STD32 a2,D_INGP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  68b1 a0d407              ldy #.o
+   226  68b4 a528                lda .r
+   227  68b6 9738                sta [a6],y
+   228  68b8 c8                  iny
+   229  68b9 c8                  iny
+   230  68ba a52a                lda .r+2
+   231  68bc 9738                sta [a6],y
+
+; ******** Source: b816pack.a
    192  68be 4c7968             	jmp @line
    193                          @done:
    194  68c1 20666a             	jsr pk_clr
    195  68c4 20190e             	jsr pstr
    196  68c7 496e676573746564...	!tx "Ingested ",0
-   197  68d1 a0d807b7388504c8...	+LDD32 D_INGN,d1
+   197                          	+LDD32 D_INGN,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  68d1 a0d807              ldy #.o
+   217  68d4 b738                lda [a6],y
+   218  68d6 8504                sta .r
+   219  68d8 c8                  iny
+   220  68d9 c8                  iny
+   221  68da b738                lda [a6],y
+   222  68dc 8506                sta .r+2
+
+; ******** Source: b816pack.a
    198  68de 4c766a             	jmp pk_lines
    199                          
    200                          ; one line of text at A2 (ending with a zero, a CR or a LF) into the program, as if it
@@ -11295,7 +22390,16 @@
    212  68eb c90900             	cmp #9
    213  68ee d008               	bne @se
    214                          @sk:
-   215  68f0 e628d002e62a       	+INC32 a2
+   215                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  68f0 e628                inc .r
+   133  68f2 d002                bne +
+   134  68f4 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    216  68f6 80e9               	bra @sp
    217                          @se:
    218  68f8 c90000             	cmp #0
@@ -11322,7 +22426,14 @@
    239  691d c8                 	iny
    240  691e d0ec               	bne @ll				; (65536 or more: too long)
    241                          @ls:
-   242  6920 a914004cc91c       	+ERROR E_LL
+   242                          	+ERROR E_LL
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6920 a91400              lda #.e
+   284  6923 4cc91c              jmp error
+
+; ******** Source: b816pack.a
    243                          @le:
    244  6926 c0ffff             	cpy #$ffff
    245  6929 f0f5               	beq @ls				; (with the zero, more than 65535)
@@ -11331,14 +22442,61 @@
    248  692f c8                 	iny
    249  6930 8400               	sty d0
    250  6932 6402               	stz d0+2
-   251  6934 d42ad428           	+PUSH32 a2
-   252  6938 d40ed40c           	+PUSH32 d3
+   251                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6934 d42a                pei (.r+2)
+   196  6936 d428                pei (.r)
+
+; ******** Source: b816pack.a
+   252                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6938 d40e                pei (.r+2)
+   196  693a d40c                pei (.r)
+
+; ******** Source: b816pack.a
    253  693c 205f7b             	jsr talloc			; -> A0
-   254  693f 68850c68850e       	+POP32 d3
-   255  6945 68852868852a       	+POP32 a2
-   256  694b a5208534a5228536   	+MOV32 a0,a5
+   254                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  693f 68                  pla
+   200  6940 850c                sta .r
+   201  6942 68                  pla
+   202  6943 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   255                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6945 68                  pla
+   200  6946 8528                sta .r
+   201  6948 68                  pla
+   202  6949 852a                sta .r+2
+
+; ******** Source: b816pack.a
+   256                          	+MOV32 a0,a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  694b a520                lda .s
+    91  694d 8534                sta .r
+    92  694f a522                lda .s+2
+    93  6951 8536                sta .r+2
+
+; ******** Source: b816pack.a
    257  6953 a00000             	ldy #0
-   258  6956 e220               	+A8
+   258                          	+A8
+
+; ******** macro from b816mac.a
+    54  6956 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816pack.a
    259                          @cl:
    260  6958 c40c               	cpy d3
    261  695a f00d               	beq @ce
@@ -11353,10 +22511,48 @@
    270                          @ce:
    271  6969 a900               	lda #0
    272  696b 9720               	sta [a0],y
-   273  696d c220               	+A16
-   274  696f 18a528650c8528a5...	+ADD32 d3,a2
-   275  697c a0d407a5289738c8...	+STD32 a2,D_INGP		; (at the end of this line)
-   276  6989 a73429ff00         	+GETC a5
+   273                          	+A16
+
+; ******** macro from b816mac.a
+    58  696d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816pack.a
+   274                          	+ADD32 d3,a2
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  696f 18                  clc
+    97  6970 a528                lda .r
+    98  6972 650c                adc .s
+    99  6974 8528                sta .r
+   100  6976 a52a                lda .r+2
+   101  6978 650e                adc .s+2
+   102  697a 852a                sta .r+2
+
+; ******** Source: b816pack.a
+   275                          	+STD32 a2,D_INGP		;
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  697c a0d407              ldy #.o
+   226  697f a528                lda .r
+   227  6981 9738                sta [a6],y
+   228  6983 c8                  iny
+   229  6984 c8                  iny
+   230  6985 a52a                lda .r+2
+   231  6987 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+   275                           (at the end of this line)
+   276                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  6989 a734                lda [.r]
+   280  698b 29ff00              and #$00ff
+
+; ******** Source: b816pack.a
    277  698e 8500               	sta d0
    278  6990 6402               	stz d0+2
    279  6992 20fc0f             	jsr isdigit
@@ -11365,41 +22561,136 @@
    282                          @dg:
    283                          	; the same as a line typed in
    284  699a 208405             	jsr linenum
-   285  699d a500851ca502851e   	+MOV32 d0,d7
+   285                          	+MOV32 d0,d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  699d a500                lda .s
+    91  699f 851c                sta .r
+    92  69a1 a502                lda .s+2
+    93  69a3 851e                sta .r+2
+
+; ******** Source: b816pack.a
    286  69a5 20a30f             	jsr skipsp
    287  69a8 a90003             	lda #D_CRUNCH
    288  69ab a22400             	ldx #a1
    289  69ae 20f667             	jsr pk_lea
    290  69b1 201d11             	jsr crunch
-   291  69b4 a5248518a526851a   	+MOV32 a1,d6
+   291                          	+MOV32 a1,d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  69b4 a524                lda .s
+    91  69b6 8518                sta .r
+    92  69b8 a526                lda .s+2
+    93  69ba 851a                sta .r+2
+
+; ******** Source: b816pack.a
    292  69bc a90003             	lda #D_CRUNCH
    293  69bf a22000             	ldx #a0
    294  69c2 20f667             	jsr pk_lea
-   295  69c5 38a518e5208518a5...	+SUB32 a0,d6
-   296  69d2 a51ac90000d005a5...	+CMPI32 1,d6
+   295                          	+SUB32 a0,d6
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  69c5 38                  sec
+   106  69c6 a518                lda .r
+   107  69c8 e520                sbc .s
+   108  69ca 8518                sta .r
+   109  69cc a51a                lda .r+2
+   110  69ce e522                sbc .s+2
+   111  69d0 851a                sta .r+2
+
+; ******** Source: b816pack.a
+   296                          	+CMPI32 1,d6
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  69d2 a51a                lda .r+2
+   174  69d4 c90000              cmp #((.v) >> 16) & $ffff
+   175  69d7 d005                bne +
+   176  69d9 a518                lda .r
+   177  69db c90100              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
    297  69de d004               	bne @ins
-   298  69e0 6418641a           	+CLR32 d6			; just a number: delete that line
+   298                          	+CLR32 d6			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  69e0 6418                stz .r
+    75  69e2 641a                stz .r+2
+
+; ******** Source: b816pack.a
+   298                           just a number: delete that line
    299                          @ins:
    300  69e4 20400b             	jsr edit_line
    301  69e7 20db0c             	jsr clear_all
    302  69ea a0d807             	ldy #D_INGN
    303  69ed 20576a             	jsr pk_incd
-   304  69f0 a0d407b7388528c8...	+LDD32 D_INGP,a2
+   304                          	+LDD32 D_INGP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  69f0 a0d407              ldy #.o
+   217  69f3 b738                lda [a6],y
+   218  69f5 8528                sta .r
+   219  69f7 c8                  iny
+   220  69f8 c8                  iny
+   221  69f9 b738                lda [a6],y
+   222  69fb 852a                sta .r+2
+
+; ******** Source: b816pack.a
    305  69fd 60                 	rts
    306                          @nonum:
    307  69fe 20666a             	jsr pk_clr
    308  6a01 20190e             	jsr pstr
    309  6a04 4c696e652000       	!tx "Line ",0
-   310  6a0a 64006402           	+CLR32 d0
-   311  6a0e a0dc07b7388504c8...	+LDD32 D_INGL,d1
+   310                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6a0a 6400                stz .r
+    75  6a0c 6402                stz .r+2
+
+; ******** Source: b816pack.a
+   311                          	+LDD32 D_INGL,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6a0e a0dc07              ldy #.o
+   217  6a11 b738                lda [a6],y
+   218  6a13 8504                sta .r
+   219  6a15 c8                  iny
+   220  6a16 c8                  iny
+   221  6a17 b738                lda [a6],y
+   222  6a19 8506                sta .r+2
+
+; ******** Source: b816pack.a
    312  6a1b 20f20e             	jsr pint
    313  6a1e 20190e             	jsr pstr
    314  6a21 206f662074686520...	!tx " of the text has no line number: ",0
-   315  6a43 a5348520a5368522   	+MOV32 a5,a0
+   315                          	+MOV32 a5,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6a43 a534                lda .s
+    91  6a45 8520                sta .r
+    92  6a47 a536                lda .s+2
+    93  6a49 8522                sta .r+2
+
+; ******** Source: b816pack.a
    316  6a4b 20480e             	jsr puts
    317  6a4e 20fc0d             	jsr crlf
-   318  6a51 a900004cc91c       	+ERROR E_SN
-   319                          
+   318                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6a51 a90000              lda #.e
+   284  6a54 4cc91c              jmp error
+
+; ******** Source: b816pack.a
    320                          ; the long at D_x(A6) (Y = x) plus one
    321                          pk_incd:
    322  6a57 b738               	lda [a6],y
@@ -11417,12 +22708,30 @@
    334                          ; the program has changed: clear the variables, can't CONTinue
    335                          pk_clr:
    336  6a66 20db0c             	jsr clear_all
-   337  6a69 a04000a900009738...	+CLRD32 D_CONTPTR
+   337                          	+CLRD32 D_CONTPTR
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  6a69 a04000              ldy #.o
+   235  6a6c a90000              lda #0
+   236  6a6f 9738                sta [a6],y
+   237  6a71 c8                  iny
+   238  6a72 c8                  iny
+   239  6a73 9738                sta [a6],y
+
+; ******** Source: b816pack.a
    338  6a75 60                 	rts
    339                          
    340                          ; print D1 (unsigned), then " lines", a new line, and back to Ready
    341                          pk_lines:
-   342  6a76 64006402           	+CLR32 d0
+   342                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6a76 6400                stz .r
+    75  6a78 6402                stz .r+2
+
+; ******** Source: b816pack.a
    343  6a7a 20f20e             	jsr pint
    344  6a7d 20190e             	jsr pstr
    345  6a80 206c696e65730d00   	!tx " lines",13,0
@@ -11439,7 +22748,19 @@
    356  6a93 a720               	lda [a0]
    357  6a95 eb                 	xba
    358  6a96 8502               	sta d0+2
-   359  6a98 18a5206904008520...	+ADDI32 4,a0
+   359                          	+ADDI32 4,a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6a98 18                  clc
+   115  6a99 a520                lda .r
+   116  6a9b 690400              adc #(.v) & $ffff
+   117  6a9e 8520                sta .r
+   118  6aa0 a522                lda .r+2
+   119  6aa2 690000              adc #((.v) >> 16) & $ffff
+   120  6aa5 8522                sta .r+2
+
+; ******** Source: b816pack.a
    360  6aa7 60                 	rts
    361                          ; D0 as a big endian long at A1 (any address), A1 after it. keeps D0
    362                          putlong:
@@ -11450,16 +22771,42 @@
    367  6ab0 a500               	lda d0
    368  6ab2 eb                 	xba
    369  6ab3 9724               	sta [a1],y
-   370  6ab5 18a5246904008524...	+ADDI32 4,a1
+   370                          	+ADDI32 4,a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6ab5 18                  clc
+   115  6ab6 a524                lda .r
+   116  6ab8 690400              adc #(.v) & $ffff
+   117  6abb 8524                sta .r
+   118  6abd a526                lda .r+2
+   119  6abf 690000              adc #((.v) >> 16) & $ffff
+   120  6ac2 8526                sta .r+2
+
+; ******** Source: b816pack.a
    371  6ac4 60                 	rts
    372                          
    373                          ; the sum of D1 bytes at A0 -> D0 (a byte sum: the same whichever way round the words
    374                          ; and longs are). changes A0, D1
    375                          cksum:
-   376  6ac5 64006402           	+CLR32 d0
+   376                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6ac5 6400                stz .r
+    75  6ac7 6402                stz .r+2
+
+; ******** Source: b816pack.a
    377  6ac9 a00000             	ldy #0
    378                          @l:
-   379  6acc a5040506           	+TST32 d1
+   379                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  6acc a504                lda .r
+   162  6ace 0506                ora .r+2
+
+; ******** Source: b816pack.a
    380  6ad0 f01d               	beq @r
    381  6ad2 b720               	lda [a0],y
    382  6ad4 29ff00             	and #$00ff
@@ -11473,19 +22820,51 @@
    390  6ae1 d002               	bne @d
    391  6ae3 e622               	inc a0+2			; on to the next 64K
    392                          @d:
-   393  6ae5 a504d002c606c604   	+DEC32 d1
+   393                          	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  6ae5 a504                lda .r
+   139  6ae7 d002                bne +
+   140  6ae9 c606                dec .r+2
+   141  6aeb c604               + dec .r
+
+; ******** Source: b816pack.a
    394  6aed 80dd               	bra @l
    395                          @r:
    396  6aef 60                 	rts
    397                          
    398                          ; print D1 as decimal, then " ($hex)"
    399                          pdechex:
-   400  6af0 d406d404           	+PUSH32 d1
-   401  6af4 64006402           	+CLR32 d0
+   400                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6af0 d406                pei (.r+2)
+   196  6af2 d404                pei (.r)
+
+; ******** Source: b816pack.a
+   401                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6af4 6400                stz .r
+    75  6af6 6402                stz .r+2
+
+; ******** Source: b816pack.a
    402  6af8 20f20e             	jsr pint
    403  6afb 20190e             	jsr pstr
    404  6afe 20282400           	!tx " ($",0
-   405  6b02 688504688506       	+POP32 d1
+   405                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6b02 68                  pla
+   200  6b03 8504                sta .r
+   201  6b05 68                  pla
+   202  6b06 8506                sta .r+2
+
+; ******** Source: b816pack.a
    406  6b08 a90100             	lda #1
    407  6b0b 20e267             	jsr pk_hex
    408  6b0e a92900             	lda #')'
@@ -11549,13 +22928,39 @@
    466                          ; PACK address: the program, packed (see PACKVER) at address
    467                          st_pack:
    468  6b5a 202880             	jsr evaladdr
-   469  6b5d a5048524a5068526   	+MOV32 d1,a1			; where
+   469                          	+MOV32 d1,a1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6b5d a504                lda .s
+    91  6b5f 8524                sta .r
+    92  6b61 a506                lda .s+2
+    93  6b63 8526                sta .r+2
+
+; ******** Source: b816pack.a
+   469                           where
    470  6b65 208e6b             	jsr pklen
    471                          	; it has to be in RAM, not in the stack's low memory, not in BASIC's own block
    472  6b68 20a666             	jsr memrange
-   473  6b6b d426d424           	+PUSH32 a1
+   473                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6b6b d426                pei (.r+2)
+   196  6b6d d424                pei (.r)
+
+; ******** Source: b816pack.a
    474  6b6f 20cf6b             	jsr packto
-   475  6b72 688514688516       	+POP32 d5
+   475                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6b72 68                  pla
+   200  6b73 8514                sta .r
+   201  6b75 68                  pla
+   202  6b76 8516                sta .r+2
+
+; ******** Source: b816pack.a
    476  6b78 20190e             	jsr pstr
    477  6b7b 5061636b65642000   	!tx "Packed ",0
    478  6b83 4cb567             	jmp pk_tail
@@ -11565,17 +22970,81 @@
    482                          ; D3.L = the program's lines' length (with the zero word), D4.L = the length of a pack of
    483                          ; them. Keeps the rest
    484                          pklen:
-   485  6b8e a01000b738850cc8...	+LDD32 D_PRGEND,d3
-   486  6b9b 18a50c6902c0850c...	+ADDI32 2-D_SIZE,d3
-   487  6baa 38a50ce538850ca5...	+SUB32 a6,d3
-   488  6bb7 a50c8510a50e8512   	+MOV32 d3,d4
-   489  6bbf 18a5106914008510...	+ADDI32 PK_HDR,d4
+   485                          	+LDD32 D_PRGEND,d3
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6b8e a01000              ldy #.o
+   217  6b91 b738                lda [a6],y
+   218  6b93 850c                sta .r
+   219  6b95 c8                  iny
+   220  6b96 c8                  iny
+   221  6b97 b738                lda [a6],y
+   222  6b99 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   486                          	+ADDI32 2-D_SIZE,d3
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6b9b 18                  clc
+   115  6b9c a50c                lda .r
+   116  6b9e 6902c0              adc #(.v) & $ffff
+   117  6ba1 850c                sta .r
+   118  6ba3 a50e                lda .r+2
+   119  6ba5 69ffff              adc #((.v) >> 16) & $ffff
+   120  6ba8 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   487                          	+SUB32 a6,d3
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  6baa 38                  sec
+   106  6bab a50c                lda .r
+   107  6bad e538                sbc .s
+   108  6baf 850c                sta .r
+   109  6bb1 a50e                lda .r+2
+   110  6bb3 e53a                sbc .s+2
+   111  6bb5 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   488                          	+MOV32 d3,d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6bb7 a50c                lda .s
+    91  6bb9 8510                sta .r
+    92  6bbb a50e                lda .s+2
+    93  6bbd 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   489                          	+ADDI32 PK_HDR,d4
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6bbf 18                  clc
+   115  6bc0 a510                lda .r
+   116  6bc2 691400              adc #(.v) & $ffff
+   117  6bc5 8510                sta .r
+   118  6bc7 a512                lda .r+2
+   119  6bc9 690000              adc #((.v) >> 16) & $ffff
+   120  6bcc 8512                sta .r+2
+
+; ******** Source: b816pack.a
    490  6bce 60                 	rts
    491                          
    492                          ; pack the program (D3 from pklen) at A1: the header, then the lines, their headers big
    493                          ; endian as the 68000 has them. Keeps D3-D7/A2-A6
    494                          packto:
-   495  6bcf d426d424           	+PUSH32 a1
+   495                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6bcf d426                pei (.r+2)
+   196  6bd1 d424                pei (.r)
+
+; ******** Source: b816pack.a
    496  6bd3 a00600             	ldy #6
    497                          @s:
    498  6bd6 b9866b             	lda pk_sig,y
@@ -11583,24 +23052,84 @@
    500  6bdb 88                 	dey
    501  6bdc 88                 	dey
    502  6bdd 10f7               	bpl @s
-   503  6bdf 18a5246908008524...	+ADDI32 8,a1
-   504  6bee a901008500a90000...	+LDI32 PACKVER,d0
+   503                          	+ADDI32 8,a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6bdf 18                  clc
+   115  6be0 a524                lda .r
+   116  6be2 690800              adc #(.v) & $ffff
+   117  6be5 8524                sta .r
+   118  6be7 a526                lda .r+2
+   119  6be9 690000              adc #((.v) >> 16) & $ffff
+   120  6bec 8526                sta .r+2
+
+; ******** Source: b816pack.a
+   504                          	+LDI32 PACKVER,d0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  6bee a90100              lda #(.v) & $ffff
+    79  6bf1 8500                sta .r
+    80  6bf3 a90000              lda #((.v) >> 16) & $ffff
+    81  6bf6 8502                sta .r+2
+
+; ******** Source: b816pack.a
    505  6bf8 20a86a             	jsr putlong
-   506  6bfb a50c8500a50e8502   	+MOV32 d3,d0
+   506                          	+MOV32 d3,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6bfb a50c                lda .s
+    91  6bfd 8500                sta .r
+    92  6bff a50e                lda .s+2
+    93  6c01 8502                sta .r+2
+
+; ******** Source: b816pack.a
    507  6c03 20a86a             	jsr putlong
    508  6c06 20f067             	jsr pk_first
-   509  6c09 a50c8504a50e8506   	+MOV32 d3,d1
+   509                          	+MOV32 d3,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6c09 a50c                lda .s
+    91  6c0b 8504                sta .r
+    92  6c0d a50e                lda .s+2
+    93  6c0f 8506                sta .r+2
+
+; ******** Source: b816pack.a
    510  6c11 20c56a             	jsr cksum
    511  6c14 20a86a             	jsr putlong
    512  6c17 20f067             	jsr pk_first			; the lines
-   513  6c1a a50c8500a50e8502   	+MOV32 d3,d0
+   513                          	+MOV32 d3,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6c1a a50c                lda .s
+    91  6c1c 8500                sta .r
+    92  6c1e a50e                lda .s+2
+    93  6c20 8502                sta .r+2
+
+; ******** Source: b816pack.a
    514  6c22 209f7b             	jsr copyb
    515                          	; their headers big endian, as the 68000 has them
    516  6c25 a301               	lda 1,s
    517  6c27 8524               	sta a1
    518  6c29 a303               	lda 3,s
    519  6c2b 8526               	sta a1+2
-   520  6c2d 18a5246914008524...	+ADDI32 PK_HDR,a1
+   520                          	+ADDI32 PK_HDR,a1
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6c2d 18                  clc
+   115  6c2e a524                lda .r
+   116  6c30 691400              adc #(.v) & $ffff
+   117  6c33 8524                sta .r
+   118  6c35 a526                lda .r+2
+   119  6c37 690000              adc #((.v) >> 16) & $ffff
+   120  6c3a 8526                sta .r+2
+
+; ******** Source: b816pack.a
    521  6c3c 20f067             	jsr pk_first
    522  6c3f 38                 	sec
    523  6c40 20356b             	jsr pk_conv
@@ -11612,21 +23141,82 @@
    529                          ; are cleared). Everything is checked before the program is touched
    530                          st_unpack:
    531  6c46 202880             	jsr evaladdr
-   532  6c49 a5048528a506852a   	+MOV32 d1,a2			; the pack
-   533  6c51 a90000851ca92000...	+LDI32 X1CEND,d7		; (it can be anywhere in memory)
+   532                          	+MOV32 d1,a2			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6c49 a504                lda .s
+    91  6c4b 8528                sta .r
+    92  6c4d a506                lda .s+2
+    93  6c4f 852a                sta .r+2
+
+; ******** Source: b816pack.a
+   532                           the pack
+   533                          	+LDI32 X1CEND,d7		;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  6c51 a90000              lda #(.v) & $ffff
+    79  6c54 851c                sta .r
+    80  6c56 a92000              lda #((.v) >> 16) & $ffff
+    81  6c59 851e                sta .r+2
+
+; ******** Source: b816pack.a
+   533                           (it can be anywhere in memory)
    534  6c5b 20766c             	jsr unpackfrom
    535  6c5e 20190e             	jsr pstr
    536  6c61 556e7061636b6564...	!tx "Unpacked ",0
-   537  6c6b a5148504a5168506   	+MOV32 d5,d1
+   537                          	+MOV32 d5,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6c6b a514                lda .s
+    91  6c6d 8504                sta .r
+    92  6c6f a516                lda .s+2
+    93  6c71 8506                sta .r+2
+
+; ******** Source: b816pack.a
    538  6c73 4c766a             	jmp pk_lines
    539                          
    540                          ; replace the program with the pack at A2, which can't go past D7 (the variables are
    541                          ; cleared, the files closed) -> D5.L = the lines. Everything is checked before the program
    542                          ; is touched: Not a packed program, Packed by another BASIC version, Out of memory
    543                          unpackfrom:
-   544  6c76 a5288500a52a8502   	+MOV32 a2,d0
-   545  6c7e 18a5006914008500...	+ADDI32 PK_HDR,d0
-   546  6c8d a502c51ed004a500...	+CMP32 d7,d0
+   544                          	+MOV32 a2,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6c76 a528                lda .s
+    91  6c78 8500                sta .r
+    92  6c7a a52a                lda .s+2
+    93  6c7c 8502                sta .r+2
+
+; ******** Source: b816pack.a
+   545                          	+ADDI32 PK_HDR,d0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6c7e 18                  clc
+   115  6c7f a500                lda .r
+   116  6c81 691400              adc #(.v) & $ffff
+   117  6c84 8500                sta .r
+   118  6c86 a502                lda .r+2
+   119  6c88 690000              adc #((.v) >> 16) & $ffff
+   120  6c8b 8502                sta .r+2
+
+; ******** Source: b816pack.a
+   546                          	+CMP32 d7,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6c8d a502                lda .r+2
+   166  6c8f c51e                cmp .s+2
+   167  6c91 d004                bne +
+   168  6c93 a500                lda .r
+   169  6c95 c51c                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    547  6c97 f002               	beq +
    548  6c99 b03c               	bcs @np
    549                          +
@@ -11638,58 +23228,292 @@
    555  6ca5 88                 	dey
    556  6ca6 88                 	dey
    557  6ca7 10f5               	bpl @s
-   558  6ca9 a5288520a52a8522   	+MOV32 a2,a0
-   559  6cb1 18a5206908008520...	+ADDI32 8,a0
+   558                          	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6ca9 a528                lda .s
+    91  6cab 8520                sta .r
+    92  6cad a52a                lda .s+2
+    93  6caf 8522                sta .r+2
+
+; ******** Source: b816pack.a
+   559                          	+ADDI32 8,a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6cb1 18                  clc
+   115  6cb2 a520                lda .r
+   116  6cb4 690800              adc #(.v) & $ffff
+   117  6cb7 8520                sta .r
+   118  6cb9 a522                lda .r+2
+   119  6cbb 690000              adc #((.v) >> 16) & $ffff
+   120  6cbe 8522                sta .r+2
+
+; ******** Source: b816pack.a
    560  6cc0 208b6a             	jsr getlong
-   561  6cc3 a502c90000d005a5...	+CMPI32 PACKVER,d0
+   561                          	+CMPI32 PACKVER,d0
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  6cc3 a502                lda .r+2
+   174  6cc5 c90000              cmp #((.v) >> 16) & $ffff
+   175  6cc8 d005                bne +
+   176  6cca a500                lda .r
+   177  6ccc c90100              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
    562  6ccf f012               	beq @v
-   563  6cd1 a91f004cc91c       	+ERROR E_PV
+   563                          	+ERROR E_PV
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6cd1 a91f00              lda #.e
+   284  6cd4 4cc91c              jmp error
+
+; ******** Source: b816pack.a
    564                          @np:
-   565  6cd7 a91e004cc91c       	+ERROR E_NP
+   565                          	+ERROR E_NP
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6cd7 a91e00              lda #.e
+   284  6cda 4cc91c              jmp error
+
+; ******** Source: b816pack.a
    566                          @om:
-   567  6cdd a901004cc91c       	+ERROR E_OM
+   567                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  6cdd a90100              lda #.e
+   284  6ce0 4cc91c              jmp error
+
+; ******** Source: b816pack.a
    568                          @v:
    569  6ce3 208b6a             	jsr getlong
-   570  6ce6 a500850ca502850e   	+MOV32 d0,d3			; the lines' length
+   570                          	+MOV32 d0,d3			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6ce6 a500                lda .s
+    91  6ce8 850c                sta .r
+    92  6cea a502                lda .s+2
+    93  6cec 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   570                           the lines' length
    571  6cee 208b6a             	jsr getlong
-   572  6cf1 a5008510a5028512   	+MOV32 d0,d4			; their checksum
+   572                          	+MOV32 d0,d4			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6cf1 a500                lda .s
+    91  6cf3 8510                sta .r
+    92  6cf5 a502                lda .s+2
+    93  6cf7 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   572                           their checksum
    573                          	; a sensible length that fits (with room to spare) in this block
-   574  6cf9 a50ec90000d005a5...	+CMPI32 2,d3			; (2: an empty program, just the zero word)
+   574                          	+CMPI32 2,d3			;
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  6cf9 a50e                lda .r+2
+   174  6cfb c90000              cmp #((.v) >> 16) & $ffff
+   175  6cfe d005                bne +
+   176  6d00 a50c                lda .r
+   177  6d02 c90200              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
+   574                           (2: an empty program, just the zero word)
    575  6d05 90d0               	bcc @np
    576  6d07 a50c               	lda d3
    577  6d09 4a                 	lsr
    578  6d0a b0cb               	bcs @np
-   579  6d0c a5288500a52a8502   	+MOV32 a2,d0
-   580  6d14 18a5006914008500...	+ADDI32 PK_HDR,d0
-   581  6d23 18a500650c8500a5...	+ADD32 d3,d0
-   582  6d30 a502c51ed004a500...	+CMP32 d7,d0
+   579                          	+MOV32 a2,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6d0c a528                lda .s
+    91  6d0e 8500                sta .r
+    92  6d10 a52a                lda .s+2
+    93  6d12 8502                sta .r+2
+
+; ******** Source: b816pack.a
+   580                          	+ADDI32 PK_HDR,d0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6d14 18                  clc
+   115  6d15 a500                lda .r
+   116  6d17 691400              adc #(.v) & $ffff
+   117  6d1a 8500                sta .r
+   118  6d1c a502                lda .r+2
+   119  6d1e 690000              adc #((.v) >> 16) & $ffff
+   120  6d21 8502                sta .r+2
+
+; ******** Source: b816pack.a
+   581                          	+ADD32 d3,d0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6d23 18                  clc
+    97  6d24 a500                lda .r
+    98  6d26 650c                adc .s
+    99  6d28 8500                sta .r
+   100  6d2a a502                lda .r+2
+   101  6d2c 650e                adc .s+2
+   102  6d2e 8502                sta .r+2
+
+; ******** Source: b816pack.a
+   582                          	+CMP32 d7,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6d30 a502                lda .r+2
+   166  6d32 c51e                cmp .s+2
+   167  6d34 d004                bne +
+   168  6d36 a500                lda .r
+   169  6d38 c51c                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    583  6d3a f002               	beq +
    584  6d3c b099               	bcs @np
    585                          +
    586  6d3e a90044             	lda #D_SIZE+1024
    587  6d41 a22000             	ldx #a0
    588  6d44 20f667             	jsr pk_lea
-   589  6d47 18a520650c8520a5...	+ADD32 d3,a0
-   590  6d54 a00c00b7388540c8...	+LDD32 D_MEMTOP,t0
-   591  6d61 a522c542d004a520...	+CMP32 t0,a0
+   589                          	+ADD32 d3,a0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6d47 18                  clc
+    97  6d48 a520                lda .r
+    98  6d4a 650c                adc .s
+    99  6d4c 8520                sta .r
+   100  6d4e a522                lda .r+2
+   101  6d50 650e                adc .s+2
+   102  6d52 8522                sta .r+2
+
+; ******** Source: b816pack.a
+   590                          	+LDD32 D_MEMTOP,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  6d54 a00c00              ldy #.o
+   217  6d57 b738                lda [a6],y
+   218  6d59 8540                sta .r
+   219  6d5b c8                  iny
+   220  6d5c c8                  iny
+   221  6d5d b738                lda [a6],y
+   222  6d5f 8542                sta .r+2
+
+; ******** Source: b816pack.a
+   591                          	+CMP32 t0,a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6d61 a522                lda .r+2
+   166  6d63 c542                cmp .s+2
+   167  6d65 d004                bne +
+   168  6d67 a520                lda .r
+   169  6d69 c540                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    592  6d6b 9003               	bcc @o1
    593  6d6d 4cdd6c             	jmp @om
    594                          @o1:
    595  6d70 20a06e             	jsr pk_pkl			; A0 = the pack's lines
-   596  6d73 a50c8504a50e8506   	+MOV32 d3,d1
+   596                          	+MOV32 d3,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6d73 a50c                lda .s
+    91  6d75 8504                sta .r
+    92  6d77 a50e                lda .s+2
+    93  6d79 8506                sta .r+2
+
+; ******** Source: b816pack.a
    597  6d7b 20c56a             	jsr cksum
-   598  6d7e a502c512d004a500...	+CMP32 d4,d0
+   598                          	+CMP32 d4,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6d7e a502                lda .r+2
+   166  6d80 c512                cmp .s+2
+   167  6d82 d004                bne +
+   168  6d84 a500                lda .r
+   169  6d86 c510                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    599  6d88 f003               	beq @c1
    600  6d8a 4cd76c             	jmp @np
    601                          @c1:
    602                          	; the lines: each one's length is even and big enough, the numbers go up, the
    603                          	; text ends with a zero, and the zero word comes right at the end
    604  6d8d 20a06e             	jsr pk_pkl			; this line
-   605  6d90 a520852ca522852e   	+MOV32 a0,a3
-   606  6d98 18a52c650c852ca5...	+ADD32 d3,a3
-   607  6da5 38a52ce90200852c...	+SUBI32 2,a3			; where the zero word has to be
-   608  6db4 64146416           	+CLR32 d5			; lines
-   609  6db8 6418641a           	+CLR32 d6			; the next number has to be at least this
+   605                          	+MOV32 a0,a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6d90 a520                lda .s
+    91  6d92 852c                sta .r
+    92  6d94 a522                lda .s+2
+    93  6d96 852e                sta .r+2
+
+; ******** Source: b816pack.a
+   606                          	+ADD32 d3,a3
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6d98 18                  clc
+    97  6d99 a52c                lda .r
+    98  6d9b 650c                adc .s
+    99  6d9d 852c                sta .r
+   100  6d9f a52e                lda .r+2
+   101  6da1 650e                adc .s+2
+   102  6da3 852e                sta .r+2
+
+; ******** Source: b816pack.a
+   607                          	+SUBI32 2,a3			;
+
+; ******** macro from b816mac.a
+   122                          .v,.r
+   123  6da5 38                  sec
+   124  6da6 a52c                lda .r
+   125  6da8 e90200              sbc #(.v) & $ffff
+   126  6dab 852c                sta .r
+   127  6dad a52e                lda .r+2
+   128  6daf e90000              sbc #((.v) >> 16) & $ffff
+   129  6db2 852e                sta .r+2
+
+; ******** Source: b816pack.a
+   607                           where the zero word has to be
+   608                          	+CLR32 d5			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6db4 6414                stz .r
+    75  6db6 6416                stz .r+2
+
+; ******** Source: b816pack.a
+   608                           lines
+   609                          	+CLR32 d6			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6db8 6418                stz .r
+    75  6dba 641a                stz .r+2
+
+; ******** Source: b816pack.a
+   609                           the next number has to be at least this
    610                          @ln:
    611  6dbc a720               	lda [a0]			; the length (big endian)
    612  6dbe eb                 	xba
@@ -11704,9 +23528,42 @@
    621  6dcd a500               	lda d0
    622  6dcf c90700             	cmp #LH+1
    623  6dd2 906b               	bcc @np2
-   624  6dd4 a5208524a5228526   	+MOV32 a0,a1
-   625  6ddc 18a52465008524a5...	+ADD32 d0,a1			; the next line
-   626  6de9 a526c52ed004a524...	+CMP32 a3,a1
+   624                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6dd4 a520                lda .s
+    91  6dd6 8524                sta .r
+    92  6dd8 a522                lda .s+2
+    93  6dda 8526                sta .r+2
+
+; ******** Source: b816pack.a
+   625                          	+ADD32 d0,a1			;
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  6ddc 18                  clc
+    97  6ddd a524                lda .r
+    98  6ddf 6500                adc .s
+    99  6de1 8524                sta .r
+   100  6de3 a526                lda .r+2
+   101  6de5 6502                adc .s+2
+   102  6de7 8526                sta .r+2
+
+; ******** Source: b816pack.a
+   625                           the next line
+   626                          	+CMP32 a3,a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6de9 a526                lda .r+2
+   166  6deb c52e                cmp .s+2
+   167  6ded d004                bne +
+   168  6def a524                lda .r
+   169  6df1 c52c                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    627  6df3 f002               	beq @in
    628  6df5 b048               	bcs @np2
    629                          @in:
@@ -11718,12 +23575,52 @@
    635  6e02 b720               	lda [a0],y
    636  6e04 eb                 	xba
    637  6e05 8504               	sta d1
-   638  6e07 a506c9ffffd005a5...	+CMPI32 DIRECT,d1
+   638                          	+CMPI32 DIRECT,d1
+
+; ******** macro from b816mac.a
+   172                          .v,.r
+   173  6e07 a506                lda .r+2
+   174  6e09 c9ffff              cmp #((.v) >> 16) & $ffff
+   175  6e0c d005                bne +
+   176  6e0e a504                lda .r
+   177  6e10 c9ffff              cmp #(.v) & $ffff
+   178                          +
+
+; ******** Source: b816pack.a
    639  6e13 b02a               	bcs @np2
-   640  6e15 a506c51ad004a504...	+CMP32 d6,d1
+   640                          	+CMP32 d6,d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6e15 a506                lda .r+2
+   166  6e17 c51a                cmp .s+2
+   167  6e19 d004                bne +
+   168  6e1b a504                lda .r
+   169  6e1d c518                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    641  6e1f 901e               	bcc @np2
-   642  6e21 a5048518a506851a   	+MOV32 d1,d6
-   643  6e29 e618d002e61a       	+INC32 d6
+   642                          	+MOV32 d1,d6
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6e21 a504                lda .s
+    91  6e23 8518                sta .r
+    92  6e25 a506                lda .s+2
+    93  6e27 851a                sta .r+2
+
+; ******** Source: b816pack.a
+   643                          	+INC32 d6
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6e29 e618                inc .r
+   133  6e2b d002                bne +
+   134  6e2d e61a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    644  6e2f a400               	ldy d0				; the text's zero (or the padding after it)
    645  6e31 88                 	dey
    646  6e32 88                 	dey
@@ -11735,33 +23632,130 @@
    652                          @np2:
    653  6e3f 4cd76c             	jmp @np
    654                          @zok:
-   655  6e42 e614d002e616       	+INC32 d5
-   656  6e48 a5248520a5268522   	+MOV32 a1,a0
+   655                          	+INC32 d5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6e42 e614                inc .r
+   133  6e44 d002                bne +
+   134  6e46 e616                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
+   656                          	+MOV32 a1,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6e48 a524                lda .s
+    91  6e4a 8520                sta .r
+    92  6e4c a526                lda .s+2
+    93  6e4e 8522                sta .r+2
+
+; ******** Source: b816pack.a
    657  6e50 4cbc6d             	jmp @ln
    658                          @end:
-   659  6e53 a522c52ed004a520...	+CMP32 a3,a0
+   659                          	+CMP32 a3,a0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6e53 a522                lda .r+2
+   166  6e55 c52e                cmp .s+2
+   167  6e57 d004                bne +
+   168  6e59 a520                lda .r
+   169  6e5b c52c                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    660  6e5d d0e0               	bne @np2
    661                          	; all good: in it goes
-   662  6e5f d416d414           	+PUSH32 d5
+   662                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6e5f d416                pei (.r+2)
+   196  6e61 d414                pei (.r)
+
+; ******** Source: b816pack.a
    663  6e63 20a06e             	jsr pk_pkl
    664  6e66 a90040             	lda #D_SIZE
    665  6e69 a22400             	ldx #a1
    666  6e6c 20f667             	jsr pk_lea
-   667  6e6f a50c8500a50e8502   	+MOV32 d3,d0
+   667                          	+MOV32 d3,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6e6f a50c                lda .s
+    91  6e71 8500                sta .r
+    92  6e73 a50e                lda .s+2
+    93  6e75 8502                sta .r+2
+
+; ******** Source: b816pack.a
    668  6e77 20c758             	jsr movebytes
    669  6e7a 20f067             	jsr pk_first			; the headers little endian
-   670  6e7d a5208524a5228526   	+MOV32 a0,a1
+   670                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6e7d a520                lda .s
+    91  6e7f 8524                sta .r
+    92  6e81 a522                lda .s+2
+    93  6e83 8526                sta .r+2
+
+; ******** Source: b816pack.a
    671  6e85 18                 	clc
    672  6e86 20356b             	jsr pk_conv
-   673  6e89 a01000a5209738c8...	+STD32 a0,D_PRGEND		; (the zero word)
+   673                          	+STD32 a0,D_PRGEND		;
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  6e89 a01000              ldy #.o
+   226  6e8c a520                lda .r
+   227  6e8e 9738                sta [a6],y
+   228  6e90 c8                  iny
+   229  6e91 c8                  iny
+   230  6e92 a522                lda .r+2
+   231  6e94 9738                sta [a6],y
+
+; ******** Source: b816pack.a
+   673                           (the zero word)
    674  6e96 20666a             	jsr pk_clr
-   675  6e99 688514688516       	+POP32 d5
+   675                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  6e99 68                  pla
+   200  6e9a 8514                sta .r
+   201  6e9c 68                  pla
+   202  6e9d 8516                sta .r+2
+
+; ******** Source: b816pack.a
    676  6e9f 60                 	rts
    677                          
    678                          ; A0 = the pack's lines (A2 + PK_HDR)
    679                          pk_pkl:
-   680  6ea0 a5288520a52a8522   	+MOV32 a2,a0
-   681  6ea8 18a5206914008520...	+ADDI32 PK_HDR,a0
+   680                          	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6ea0 a528                lda .s
+    91  6ea2 8520                sta .r
+    92  6ea4 a52a                lda .s+2
+    93  6ea6 8522                sta .r+2
+
+; ******** Source: b816pack.a
+   681                          	+ADDI32 PK_HDR,a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  6ea8 18                  clc
+   115  6ea9 a520                lda .r
+   116  6eab 691400              adc #(.v) & $ffff
+   117  6eae 8520                sta .r
+   118  6eb0 a522                lda .r+2
+   119  6eb2 690000              adc #((.v) >> 16) & $ffff
+   120  6eb5 8522                sta .r+2
+
+; ******** Source: b816pack.a
    682  6eb7 60                 	rts
    683                          
    684                          ; ---------------------------------------------------------------- big ellipses
@@ -11843,20 +23837,84 @@
    760                          ; row (and, for the outline, a column) at a time on the screen, with floats. D6 = fill
    761                          ; (stack, after the pushes: D2 at 1,s, D3 5, D4 9, D5 13, D6 17, D7 21)
    762                          bigellipse:
-   763  6f2b a50ac512d004a508...	+CMP32 d4,d2
+   763                          	+CMP32 d4,d2
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6f2b a50a                lda .r+2
+   166  6f2d c512                cmp .s+2
+   167  6f2f d004                bne +
+   168  6f31 a508                lda .r
+   169  6f33 c510                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    764  6f35 d003               	bne @w
    765  6f37 4c6345             	jmp dline			; no width: a line (D4 = D2 already)
    766                          @w:
-   767  6f3a a50ec516d004a50c...	+CMP32 d5,d3
+   767                          	+CMP32 d5,d3
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  6f3a a50e                lda .r+2
+   166  6f3c c516                cmp .s+2
+   167  6f3e d004                bne +
+   168  6f40 a50c                lda .r
+   169  6f42 c514                cmp .s
+   170                          +
+
+; ******** Source: b816pack.a
    768  6f44 d003               	bne @h
    769  6f46 4cb744             	jmp hline			; no height
    770                          @h:
-   771  6f49 d41ed41c           	+PUSH32 d7
-   772  6f4d d41ad418           	+PUSH32 d6
-   773  6f51 d416d414           	+PUSH32 d5
-   774  6f55 d412d410           	+PUSH32 d4
-   775  6f59 d40ed40c           	+PUSH32 d3
-   776  6f5d d40ad408           	+PUSH32 d2
+   771                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f49 d41e                pei (.r+2)
+   196  6f4b d41c                pei (.r)
+
+; ******** Source: b816pack.a
+   772                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f4d d41a                pei (.r+2)
+   196  6f4f d418                pei (.r)
+
+; ******** Source: b816pack.a
+   773                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f51 d416                pei (.r+2)
+   196  6f53 d414                pei (.r)
+
+; ******** Source: b816pack.a
+   774                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f55 d412                pei (.r+2)
+   196  6f57 d410                pei (.r)
+
+; ******** Source: b816pack.a
+   775                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f59 d40e                pei (.r+2)
+   196  6f5b d40c                pei (.r)
+
+; ******** Source: b816pack.a
+   776                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  6f5d d40a                pei (.r+2)
+   196  6f5f d408                pei (.r)
+
+; ******** Source: b816pack.a
    777                          	; the middle and the half sizes
    778  6f61 a20800             	ldx #d2
    779  6f64 a01000             	ldy #d4
@@ -11884,17 +23942,40 @@
    801  6f99 a307               	lda 7,s
    802  6f9b 850e               	sta d3+2
    803  6f9d 1004               	bpl @rl
-   804  6f9f 640c640e           	+CLR32 d3
+   804                          	+CLR32 d3
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  6f9f 640c                stz .r
+    75  6fa1 640e                stz .r+2
+
+; ******** Source: b816pack.a
    805                          @rl:
    806  6fa3 a30d               	lda 13,s
    807  6fa5 8500               	sta d0
    808  6fa7 a30f               	lda 15,s
    809  6fa9 8502               	sta d0+2
-   810  6fab a0e601b738         	+LDD D_GH
+   810                          	+LDD D_GH
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  6fab a0e601              ldy #.o
+   209  6fae b738                lda [a6],y
+
+; ******** Source: b816pack.a
    811  6fb0 a20c00             	ldx #d3
    812  6fb3 200d6f             	jsr pk_lim
    813  6fb6 b044               	bcs @rd
-   814  6fb8 a50c8504a50e8506   	+MOV32 d3,d1
+   814                          	+MOV32 d3,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  6fb8 a50c                lda .s
+    91  6fba 8504                sta .r
+    92  6fbc a50e                lda .s+2
+    93  6fbe 8506                sta .r+2
+
+; ******** Source: b816pack.a
    815  6fc0 a00000             	ldy #0
    816  6fc3 20e86e             	jsr pk_ld4
    817  6fc6 209570             	jsr bf_span			; -> D2, D4 (or N set: no span)
@@ -11920,7 +24001,16 @@
    837                          @rf:
    838  6ff1 20b744             	jsr hline
    839                          @rn:
-   840  6ff4 e60cd002e60e       	+INC32 d3
+   840                          	+INC32 d3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  6ff4 e60c                inc .r
+   133  6ff6 d002                bne +
+   134  6ff8 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    841  6ffa 80a7               	bra @rl
    842                          @rd:
    843  6ffc a311               	lda 17,s
@@ -11932,23 +24022,62 @@
    849  7006 a303               	lda 3,s
    850  7008 850a               	sta d2+2
    851  700a 1004               	bpl @cl
-   852  700c 6408640a           	+CLR32 d2
+   852                          	+CLR32 d2
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  700c 6408                stz .r
+    75  700e 640a                stz .r+2
+
+; ******** Source: b816pack.a
    853                          @cl:
    854  7010 a309               	lda 9,s
    855  7012 8500               	sta d0
    856  7014 a30b               	lda 11,s
    857  7016 8502               	sta d0+2
-   858  7018 a0e401b738         	+LDD D_GW
+   858                          	+LDD D_GW
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  7018 a0e401              ldy #.o
+   209  701b b738                lda [a6],y
+
+; ******** Source: b816pack.a
    859  701d a20800             	ldx #d2
    860  7020 200d6f             	jsr pk_lim
    861  7023 b04b               	bcs @done
-   862  7025 a5088504a50a8506   	+MOV32 d2,d1
-   863  702d d40ad408           	+PUSH32 d2
+   862                          	+MOV32 d2,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7025 a508                lda .s
+    91  7027 8504                sta .r
+    92  7029 a50a                lda .s+2
+    93  702b 8506                sta .r+2
+
+; ******** Source: b816pack.a
+   863                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  702d d40a                pei (.r+2)
+   196  702f d408                pei (.r)
+
+; ******** Source: b816pack.a
    864  7031 a00800             	ldy #8
    865  7034 20e86e             	jsr pk_ld4
    866  7037 209570             	jsr bf_span			; -> D2, D4: the top and bottom
    867  703a 3026               	bmi @cn
-   868  703c a508850ca50a850e   	+MOV32 d2,d3
+   868                          	+MOV32 d2,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  703c a508                lda .s
+    91  703e 850c                sta .r
+    92  7040 a50a                lda .s+2
+    93  7042 850e                sta .r+2
+
+; ******** Source: b816pack.a
    869  7044 a301               	lda 1,s
    870  7046 8508               	sta d2
    871  7048 a303               	lda 3,s
@@ -11958,19 +24087,100 @@
    875  7050 a31b               	lda 27,s
    876  7052 851e               	sta d7+2
    877  7054 202244             	jsr pset
-   878  7057 a510850ca512850e   	+MOV32 d4,d3
+   878                          	+MOV32 d4,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7057 a510                lda .s
+    91  7059 850c                sta .r
+    92  705b a512                lda .s+2
+    93  705d 850e                sta .r+2
+
+; ******** Source: b816pack.a
    879  705f 202244             	jsr pset
    880                          @cn:
-   881  7062 68850868850a       	+POP32 d2
-   882  7068 e608d002e60a       	+INC32 d2
+   881                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7062 68                  pla
+   200  7063 8508                sta .r
+   201  7065 68                  pla
+   202  7066 850a                sta .r+2
+
+; ******** Source: b816pack.a
+   882                          	+INC32 d2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7068 e608                inc .r
+   133  706a d002                bne +
+   134  706c e60a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
    883  706e 80a0               	bra @cl
    884                          @done:
-   885  7070 68850868850a       	+POP32 d2
-   886  7076 68850c68850e       	+POP32 d3
-   887  707c 688510688512       	+POP32 d4
-   888  7082 688514688516       	+POP32 d5
-   889  7088 68851868851a       	+POP32 d6
-   890  708e 68851c68851e       	+POP32 d7
+   885                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7070 68                  pla
+   200  7071 8508                sta .r
+   201  7073 68                  pla
+   202  7074 850a                sta .r+2
+
+; ******** Source: b816pack.a
+   886                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7076 68                  pla
+   200  7077 850c                sta .r
+   201  7079 68                  pla
+   202  707a 850e                sta .r+2
+
+; ******** Source: b816pack.a
+   887                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  707c 68                  pla
+   200  707d 8510                sta .r
+   201  707f 68                  pla
+   202  7080 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   888                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7082 68                  pla
+   200  7083 8514                sta .r
+   201  7085 68                  pla
+   202  7086 8516                sta .r+2
+
+; ******** Source: b816pack.a
+   889                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7088 68                  pla
+   200  7089 8518                sta .r
+   201  708b 68                  pla
+   202  708c 851a                sta .r+2
+
+; ******** Source: b816pack.a
+   890                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  708e 68                  pla
+   200  708f 851c                sta .r
+   201  7091 68                  pla
+   202  7092 851e                sta .r+2
+
+; ******** Source: b816pack.a
    891  7094 60                 	rts
    892                          
    893                          ; for row (or column) D1 of an ellipse with middle (A1) and half size (A2) that way,
@@ -11978,17 +24188,52 @@
    895                          ; -> D2, D4 (clamped to -1..32767). N set (D0 = -1) if it doesn't reach that row. keeps
    896                          ; D3, D5-D7, A1-A4
    897                          bf_span:
-   898  7095 d42ed42c           	+PUSH32 a3			; the other middle
+   898                          	+PUSH32 a3			;
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7095 d42e                pei (.r+2)
+   196  7097 d42c                pei (.r)
+
+; ******** Source: b816pack.a
+   898                           the other middle
    899  7099 20ca71             	jsr bf_ldi			; ((D1 - middle) / half) ^ 2
-   900  709c a5248520a5268522   	+MOV32 a1,a0
+   900                          	+MOV32 a1,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  709c a524                lda .s
+    91  709e 8520                sta .r
+    92  70a0 a526                lda .s+2
+    93  70a2 8522                sta .r+2
+
+; ******** Source: b816pack.a
    901  70a4 20e371             	jsr bf_arg
    902  70a7 a20500             	ldx #FP_SUB-FP_INIT
    903  70aa 201f72             	jsr pk_fx
-   904  70ad a5288520a52a8522   	+MOV32 a2,a0
+   904                          	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  70ad a528                lda .s
+    91  70af 8520                sta .r
+    92  70b1 a52a                lda .s+2
+    93  70b3 8522                sta .r+2
+
+; ******** Source: b816pack.a
    905  70b5 20e371             	jsr bf_arg
    906  70b8 a20300             	ldx #FP_DIV-FP_INIT
    907  70bb 201f72             	jsr pk_fx
-   908  70be a9e0fc8520a91b00...	+LDI32 FPACC,a0
+   908                          	+LDI32 FPACC,a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  70be a9e0fc              lda #(.v) & $ffff
+    79  70c1 8520                sta .r
+    80  70c3 a91b00              lda #((.v) >> 16) & $ffff
+    81  70c6 8522                sta .r+2
+
+; ******** Source: b816pack.a
    909  70c8 20e371             	jsr bf_arg
    910  70cb a20200             	ldx #FP_MUL-FP_INIT
    911  70ce 201f72             	jsr pk_fx
@@ -12001,32 +24246,105 @@
    918  70e3 201f72             	jsr pk_fx
    919  70e6 a21300             	ldx #FP_CLASS-FP_INIT
    920  70e9 201f72             	jsr pk_fx
-   921  70ec e220               	+A8
+   921                          	+A8
+
+; ******** macro from b816mac.a
+    54  70ec e220                sep #$20
+    55                           !as
+
+; ******** Source: b816pack.a
    922  70ee afbffc1b           	lda FPCOND
-   923  70f2 c220               	+A16
+   923                          	+A16
+
+; ******** macro from b816mac.a
+    58  70f2 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816pack.a
    924  70f4 290200             	and #2
    925  70f7 d047               	bne @none			; negative: the ellipse doesn't reach this far
    926  70f9 a92100             	lda #X+1			; sqrt * the other half: how far either side
    927  70fc a21200             	ldx #FP_FUNC-FP_INIT
    928  70ff 202272             	jsr pk_fv
-   929  7102 a5308520a5328522   	+MOV32 a4,a0
+   929                          	+MOV32 a4,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7102 a530                lda .s
+    91  7104 8520                sta .r
+    92  7106 a532                lda .s+2
+    93  7108 8522                sta .r+2
+
+; ******** Source: b816pack.a
    930  710a 20e371             	jsr bf_arg
    931  710d a20200             	ldx #FP_MUL-FP_INIT
    932  7110 201f72             	jsr pk_fx
    933  7113 20ab71             	jsr pk_stet
    934  7116 a20500             	ldx #FP_SUB-FP_INIT		; other middle - that
    935  7119 205471             	jsr pk_end
-   936  711c a5048508a506850a   	+MOV32 d1,d2
+   936                          	+MOV32 d1,d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  711c a504                lda .s
+    91  711e 8508                sta .r
+    92  7120 a506                lda .s+2
+    93  7122 850a                sta .r+2
+
+; ******** Source: b816pack.a
    937  7124 a20400             	ldx #FP_ADD-FP_INIT		; other middle + that
    938  7127 205471             	jsr pk_end
-   939  712a a5048510a5068512   	+MOV32 d1,d4
-   940  7132 68852c68852e       	+POP32 a3
-   941  7138 64006402           	+CLR32 d0
+   939                          	+MOV32 d1,d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  712a a504                lda .s
+    91  712c 8510                sta .r
+    92  712e a506                lda .s+2
+    93  7130 8512                sta .r+2
+
+; ******** Source: b816pack.a
+   940                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7132 68                  pla
+   200  7133 852c                sta .r
+   201  7135 68                  pla
+   202  7136 852e                sta .r+2
+
+; ******** Source: b816pack.a
+   941                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  7138 6400                stz .r
+    75  713a 6402                stz .r+2
+
+; ******** Source: b816pack.a
    942  713c a90000             	lda #0
    943  713f 60                 	rts
    944                          @none:
-   945  7140 68852c68852e       	+POP32 a3
-   946  7146 a9ffff8500a9ffff...	+LDI32 -1,d0
+   945                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7140 68                  pla
+   200  7141 852c                sta .r
+   201  7143 68                  pla
+   202  7144 852e                sta .r+2
+
+; ******** Source: b816pack.a
+   946                          	+LDI32 -1,d0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  7146 a9ffff              lda #(.v) & $ffff
+    79  7149 8500                sta .r
+    80  714b a9ffff              lda #((.v) >> 16) & $ffff
+    81  714e 8502                sta .r+2
+
+; ******** Source: b816pack.a
    947  7150 a9ffff             	lda #$ffff
    948  7153 60                 	rts
    949                          
@@ -12037,7 +24355,16 @@
    954  7157 8520               	sta a0
    955  7159 a307               	lda 7,s
    956  715b 8522               	sta a0+2
-   957  715d a9e0fc852ca91b00...	+LDI32 FPACC,a3
+   957                          	+LDI32 FPACC,a3
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  715d a9e0fc              lda #(.v) & $ffff
+    79  7160 852c                sta .r
+    80  7162 a91b00              lda #((.v) >> 16) & $ffff
+    81  7165 852e                sta .r+2
+
+; ******** Source: b816pack.a
    958  7167 200d74             	jsr fcopy
    959  716a 20b671             	jsr pk_aret
    960  716d fa                 	plx
@@ -12062,10 +24389,28 @@
    979  7192 b00c               	bcs @big
    980  7194 60                 	rts
    981                          @neg:
-   982  7195 a9ffff8504a9ffff...	+LDI32 -1,d1
+   982                          	+LDI32 -1,d1
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  7195 a9ffff              lda #(.v) & $ffff
+    79  7198 8504                sta .r
+    80  719a a9ffff              lda #((.v) >> 16) & $ffff
+    81  719d 8506                sta .r+2
+
+; ******** Source: b816pack.a
    983  719f 60                 	rts
    984                          @big:
-   985  71a0 a9ff7f8504a90000...	+LDI32 32767,d1
+   985                          	+LDI32 32767,d1
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  71a0 a9ff7f              lda #(.v) & $ffff
+    79  71a3 8504                sta .r
+    80  71a5 a90000              lda #((.v) >> 16) & $ffff
+    81  71a8 8506                sta .r+2
+
+; ******** Source: b816pack.a
    986  71aa 60                 	rts
    987                          
    988                          ; D_ET(A6) = FACC; FARG = D_ET(A6)
@@ -12106,17 +24451,67 @@
   1023  71e1 803f               	bra pk_fv
   1024                          ; FARG = the float at A0
   1025                          bf_arg:
-  1026  71e3 d42ed42c           	+PUSH32 a3
-  1027  71e7 a9f0fc852ca91b00...	+LDI32 FPARG,a3
+  1026                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  71e3 d42e                pei (.r+2)
+   196  71e5 d42c                pei (.r)
+
+; ******** Source: b816pack.a
+  1027                          	+LDI32 FPARG,a3
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  71e7 a9f0fc              lda #(.v) & $ffff
+    79  71ea 852c                sta .r
+    80  71ec a91b00              lda #((.v) >> 16) & $ffff
+    81  71ef 852e                sta .r+2
+
+; ******** Source: b816pack.a
   1028  71f1 200d74             	jsr fcopy
-  1029  71f4 68852c68852e       	+POP32 a3
+  1029                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  71f4 68                  pla
+   200  71f5 852c                sta .r
+   201  71f7 68                  pla
+   202  71f8 852e                sta .r+2
+
+; ******** Source: b816pack.a
   1030  71fa 60                 	rts
   1031                          ; the float at A3 = FACC
   1032                          bf_st:
-  1033  71fb d422d420           	+PUSH32 a0
-  1034  71ff a9e0fc8520a91b00...	+LDI32 FPACC,a0
+  1033                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  71fb d422                pei (.r+2)
+   196  71fd d420                pei (.r)
+
+; ******** Source: b816pack.a
+  1034                          	+LDI32 FPACC,a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  71ff a9e0fc              lda #(.v) & $ffff
+    79  7202 8520                sta .r
+    80  7204 a91b00              lda #((.v) >> 16) & $ffff
+    81  7207 8522                sta .r+2
+
+; ******** Source: b816pack.a
   1035  7209 200d74             	jsr fcopy
-  1036  720c 688520688522       	+POP32 a0
+  1036                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  720c 68                  pla
+   200  720d 8520                sta .r
+   201  720f 68                  pla
+   202  7210 8522                sta .r+2
+
+; ******** Source: b816pack.a
   1037  7212 60                 	rts
   1038                          ; FACC = FACC / 2
   1039                          bf_half:
@@ -12130,12 +24525,23 @@
   1047                          pk_fx:
   1048  721f a92000             	lda #X
   1049                          pk_fv:
-  1050  7222 e220               	+A8
+  1050                          	+A8
+
+; ******** macro from b816mac.a
+    54  7222 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816pack.a
   1051  7224 9f40fc1b           	sta FP_INIT,x
-  1052  7228 c220               	+A16
+  1052                          	+A16
+
+; ******** macro from b816mac.a
+    58  7228 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816pack.a
   1053  722a 60                 	rts
   1054                          
-  1055                          
   1056                          ; ---------------------------------------------------------------- DRAWTEXT, TEXTWIDTH
   1057                          
   1058                          ; A1 = the glyph in "font" of character A (not in the font: the box)
@@ -12196,16 +24602,41 @@
   1113  7279 206d72             	jsr pk_peek
   1114  727c c92800             	cmp #'('
   1115  727f d00b               	bne @a
-  1116  7281 e634d002e636       	+INC32 a5
+  1116                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7281 e634                inc .r
+   133  7283 d002                bne +
+   134  7285 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1117  7287 a90100             	lda #1
   1118  728a 8301               	sta 1,s
   1119                          @a:
   1120  728c a9c001             	lda #D_GARG
   1121  728f 204f72             	jsr pk_crd
-  1122  7292 a92c00850020c70f   	+EXPECT ','
+  1122                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  7292 a92c00              lda #.c
+   292  7295 8500                sta d0
+   293  7297 20c70f              jsr expect
+
+; ******** Source: b816pack.a
   1123  729a a9c401             	lda #D_GARG+4
   1124  729d 204f72             	jsr pk_crd
-  1125  72a0 a92c00850020c70f   	+EXPECT ','
+  1125                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  72a0 a92c00              lda #.c
+   292  72a3 8500                sta d0
+   293  72a5 20c70f              jsr expect
+
+; ******** Source: b816pack.a
   1126  72a8 200280             	jsr evalstr
   1127  72ab a08600             	ldy #D_VA+6			; the text: pointer, then length (on top)
   1128  72ae b738               	lda [a6],y
@@ -12220,53 +24651,191 @@
   1137  72c0 b738               	lda [a6],y
   1138  72c2 48                 	pha
   1139  72c3 a90200             	lda #2
-  1140  72c6 a0e0019738         	+STD D_GCNT
+  1140                          	+STD D_GCNT
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  72c6 a0e001              ldy #.o
+   213  72c9 9738                sta [a6],y
+
+; ******** Source: b816pack.a
   1141  72cb 206d72             	jsr pk_peek
   1142  72ce c92c00             	cmp #','
   1143  72d1 d014               	bne @nc
-  1144  72d3 e634d002e636       	+INC32 a5
+  1144                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  72d3 e634                inc .r
+   133  72d5 d002                bne +
+   134  72d7 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1145  72d9 a9c801             	lda #D_GARG+8
   1146  72dc 204f72             	jsr pk_crd
   1147  72df a90300             	lda #3
-  1148  72e2 a0e0019738         	+STD D_GCNT
+  1148                          	+STD D_GCNT
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  72e2 a0e001              ldy #.o
+   213  72e5 9738                sta [a6],y
+
+; ******** Source: b816pack.a
   1149                          @nc:
   1150  72e7 a309               	lda 9,s
   1151  72e9 f008               	beq @np
-  1152  72eb a92900850020c70f   	+EXPECT ')'
+  1152                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  72eb a92900              lda #.c
+   292  72ee 8500                sta d0
+   293  72f0 20c70f              jsr expect
+
+; ******** Source: b816pack.a
   1153                          @np:
   1154  72f3 20ea42             	jsr gsetup			; (not a graphics mode: Illegal function call)
   1155  72f6 a90200             	lda #2
   1156  72f9 8500               	sta d0
   1157  72fb 6402               	stz d0+2
   1158  72fd 20ad43             	jsr gcolor			; -> D7
-  1159  7300 688510688512       	+POP32 d4			; characters
-  1160  7306 68852868852a       	+POP32 a2
+  1159                          	+POP32 d4			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7300 68                  pla
+   200  7301 8510                sta .r
+   201  7303 68                  pla
+   202  7304 8512                sta .r+2
+
+; ******** Source: b816pack.a
+  1159                           characters
+  1160                          	+POP32 a2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7306 68                  pla
+   200  7307 8528                sta .r
+   201  7309 68                  pla
+   202  730a 852a                sta .r+2
+
+; ******** Source: b816pack.a
   1161  730c 68                 	pla
-  1162  730d a0c001b7388514c8...	+LDD32 D_GARG,d5		; x
-  1163  731a a0c401b7388518c8...	+LDD32 D_GARG+4,d6		; y
+  1162                          	+LDD32 D_GARG,d5		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  730d a0c001              ldy #.o
+   217  7310 b738                lda [a6],y
+   218  7312 8514                sta .r
+   219  7314 c8                  iny
+   220  7315 c8                  iny
+   221  7316 b738                lda [a6],y
+   222  7318 8516                sta .r+2
+
+; ******** Source: b816pack.a
+  1162                           x
+  1163                          	+LDD32 D_GARG+4,d6		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  731a a0c401              ldy #.o
+   217  731d b738                lda [a6],y
+   218  731f 8518                sta .r
+   219  7321 c8                  iny
+   220  7322 c8                  iny
+   221  7323 b738                lda [a6],y
+   222  7325 851a                sta .r+2
+
+; ******** Source: b816pack.a
+  1163                           y
   1164                          @ch:
-  1165  7327 a5100512           	+TST32 d4
+  1165                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  7327 a510                lda .r
+   162  7329 0512                ora .r+2
+
+; ******** Source: b816pack.a
   1166  732b f07f               	beq @r
-  1167  732d a510d002c612c610   	+DEC32 d4
+  1167                          	+DEC32 d4
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  732d a510                lda .r
+   139  732f d002                bne +
+   140  7331 c612                dec .r+2
+   141  7333 c610               + dec .r
+
+; ******** Source: b816pack.a
   1168  7335 a728               	lda [a2]
   1169  7337 29ff00             	and #$00ff
-  1170  733a e628d002e62a       	+INC32 a2
+  1170                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  733a e628                inc .r
+   133  733c d002                bne +
+   134  733e e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1171  7340 202b72             	jsr pk_glyph
   1172  7343 a724               	lda [a1]			; its width
   1173  7345 29ff00             	and #$00ff
   1174  7348 48                 	pha
-  1175  7349 e624d002e626       	+INC32 a1
-  1176  734f a518850ca51a850e   	+MOV32 d6,d3			; row by row
+  1175                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7349 e624                inc .r
+   133  734b d002                bne +
+   134  734d e626                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
+  1176                          	+MOV32 d6,d3			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  734f a518                lda .s
+    91  7351 850c                sta .r
+    92  7353 a51a                lda .s+2
+    93  7355 850e                sta .r+2
+
+; ******** Source: b816pack.a
+  1176                           row by row
   1177  7357 a90800             	lda #8
   1178  735a 8530               	sta a4
   1179                          @row:
   1180  735c a724               	lda [a1]
   1181  735e 29ff00             	and #$00ff
   1182  7361 852c               	sta a3
-  1183  7363 e624d002e626       	+INC32 a1
+  1183                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7363 e624                inc .r
+   133  7365 d002                bne +
+   134  7367 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1184  7369 a52c               	lda a3
   1185  736b f025               	beq @rn				; nothing on this row
-  1186  736d a5148508a516850a   	+MOV32 d5,d2
+  1186                          	+MOV32 d5,d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  736d a514                lda .s
+    91  736f 8508                sta .r
+    92  7371 a516                lda .s+2
+    93  7373 850a                sta .r+2
+
+; ******** Source: b816pack.a
   1187                          @col:
   1188  7375 a508               	lda d2
   1189  7377 38                 	sec
@@ -12279,10 +24848,28 @@
   1196  7385 f003               	beq @cn
   1197  7387 202244             	jsr pset
   1198                          @cn:
-  1199  738a e608d002e60a       	+INC32 d2
+  1199                          	+INC32 d2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  738a e608                inc .r
+   133  738c d002                bne +
+   134  738e e60a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1200  7390 80e3               	bra @col
   1201                          @rn:
-  1202  7392 e60cd002e60e       	+INC32 d3
+  1202                          	+INC32 d3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7392 e60c                inc .r
+   133  7394 d002                bne +
+   134  7396 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1203  7398 c630               	dec a4
   1204  739a 10c0               	bpl @row
   1205  739c 68                 	pla
@@ -12300,15 +24887,63 @@
   1217                          ; gaps between them; 0 for "")
   1218                          fn_textwidth:
   1219  73ad 209680             	jsr pstrarg
-  1220  73b0 a08400b7388528c8...	+LDD32 D_VA+4,a2
-  1221  73bd a08800b7388510c8...	+LDD32 D_VA+8,d4
-  1222  73ca 64046406           	+CLR32 d1			; the width
-  1223  73ce a5100512           	+TST32 d4
+  1220                          	+LDD32 D_VA+4,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  73b0 a08400              ldy #.o
+   217  73b3 b738                lda [a6],y
+   218  73b5 8528                sta .r
+   219  73b7 c8                  iny
+   220  73b8 c8                  iny
+   221  73b9 b738                lda [a6],y
+   222  73bb 852a                sta .r+2
+
+; ******** Source: b816pack.a
+  1221                          	+LDD32 D_VA+8,d4
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  73bd a08800              ldy #.o
+   217  73c0 b738                lda [a6],y
+   218  73c2 8510                sta .r
+   219  73c4 c8                  iny
+   220  73c5 c8                  iny
+   221  73c6 b738                lda [a6],y
+   222  73c8 8512                sta .r+2
+
+; ******** Source: b816pack.a
+  1222                          	+CLR32 d1			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  73ca 6404                stz .r
+    75  73cc 6406                stz .r+2
+
+; ******** Source: b816pack.a
+  1222                           the width
+  1223                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  73ce a510                lda .r
+   162  73d0 0512                ora .r+2
+
+; ******** Source: b816pack.a
   1224  73d2 f032               	beq @r
   1225                          @l:
   1226  73d4 a728               	lda [a2]
   1227  73d6 29ff00             	and #$00ff
-  1228  73d9 e628d002e62a       	+INC32 a2
+  1228                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  73d9 e628                inc .r
+   133  73db d002                bne +
+   134  73dd e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816pack.a
   1229  73df 202b72             	jsr pk_glyph
   1230  73e2 a724               	lda [a1]
   1231  73e4 29ff00             	and #$00ff
@@ -12318,16 +24953,51 @@
   1235  73ec 9002               	bcc @n
   1236  73ee e606               	inc d1+2
   1237                          @n:
-  1238  73f0 a510d002c612c610   	+DEC32 d4
-  1239  73f8 a5100512           	+TST32 d4
+  1238                          	+DEC32 d4
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  73f0 a510                lda .r
+   139  73f2 d002                bne +
+   140  73f4 c612                dec .r+2
+   141  73f6 c610               + dec .r
+
+; ******** Source: b816pack.a
+  1239                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  73f8 a510                lda .r
+   162  73fa 0512                ora .r+2
+
+; ******** Source: b816pack.a
   1240  73fc d0d6               	bne @l
-  1241  73fe a504d002c606c604   	+DEC32 d1			; (no gap after the last one)
+  1241                          	+DEC32 d1			;
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  73fe a504                lda .r
+   139  7400 d002                bne +
+   140  7402 c606                dec .r+2
+   141  7404 c604               + dec .r
+
+; ******** Source: b816pack.a
+  1241                           (no gap after the last one)
   1242                          @r:
-  1243  7406 64006402           	+CLR32 d0
+  1243                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  7406 6400                stz .r
+    75  7408 6402                stz .r+2
+
+; ******** Source: b816pack.a
   1244  740a 4caa80             	jmp setint
+  1245                          
 
 ; ******** Source: b816.a
-    31                          	; MLIST, INGEST, PACK, UNPACK
+    31                           MLIST, INGEST, PACK, UNPACK
+    32                          	!source "b816num.a"		;
 
 ; ******** Source: b816num.a
      1                          ; IML BASIC 65816: module num (see docs/basic816.md)
@@ -12398,7 +25068,19 @@
     66  744a d0f2               	bne -
     67  744c 60                 	rts
     68                          nm_pva:
-    69  744d 18a5386984008580...	+LEAD D_VA+4,nm_p
+    69                          	+LEAD D_VA+4,nm_p
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  744d 18                  clc
+   268  744e a538                lda a6
+   269  7450 698400              adc #.o
+   270  7453 8580                sta .r
+   271  7455 a53a                lda a6+2
+   272  7457 690000              adc #0
+   273  745a 8582                sta .r+2
+
+; ******** Source: b816num.a
     70  745c 60                 	rts
     71                          nm_pa0:
     72  745d 18                 	clc
@@ -12412,11 +25094,23 @@
     80                          
     81                          ; FP_CLASS on FACC -> A = FPCOND
     82                          nm_class:
-    83  746d e220               	+A8
+    83                          	+A8
+
+; ******** macro from b816mac.a
+    54  746d e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
     84  746f a920               	lda #X
     85  7471 8f53fc1b           	sta FP_CLASS
     86  7475 afbffc1b           	lda FPCOND
-    87  7479 c220               	+A16
+    87                          	+A16
+
+; ******** macro from b816mac.a
+    58  7479 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
     88  747b 29ff00             	and #$00ff
     89  747e 60                 	rts
     90                          
@@ -12454,16 +25148,50 @@
    122  74be 60                 	rts
    123                          
    124                          nm_ov:
-   125  74bf a904004cc91c       	+ERROR E_OV
+   125                          	+ERROR E_OV
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  74bf a90400              lda #.e
+   284  74c2 4cc91c              jmp error
+
+; ******** Source: b816num.a
    126                          nm_fc:
-   127  74c5 a906004cc91c       	+ERROR E_FC
+   127                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  74c5 a90600              lda #.e
+   284  74c8 4cc91c              jmp error
+
+; ******** Source: b816num.a
    128                          nm_tm:
-   129  74cb a903004cc91c       	+ERROR E_TM
+   129                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  74cb a90300              lda #.e
+   284  74ce 4cc91c              jmp error
+
+; ******** Source: b816num.a
    130                          nm_om:
-   131  74d1 a901004cc91c       	+ERROR E_OM
+   131                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  74d1 a90100              lda #.e
+   284  74d4 4cc91c              jmp error
+
+; ******** Source: b816num.a
    132                          nm_ls:
-   133  74d7 a90c004cc91c       	+ERROR E_LS
-   134                          
+   133                          	+ERROR E_LS
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  74d7 a90c00              lda #.e
+   284  74da 4cc91c              jmp error
+
+; ******** Source: b816num.a
    135                          ; the value at A0 to an integer (floats are rounded), in place -> D0:D1. keeps A0-A2
    136                          toint:
    137  74dd a720               	lda [a0]
@@ -12484,13 +25212,25 @@
    152  74f8 c90200             	cmp #T_FLT
    153  74fb d0ce               	bne nm_tm
    154  74fd 202e74             	jsr nm_a0in
-   155  7500 e220               	+A8
+   155                          	+A8
+
+; ******** macro from b816mac.a
+    54  7500 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    156  7502 a927               	lda #X+7			; round
    157  7504 8f52fc1b           	sta FP_FUNC
    158  7508 a920               	lda #X
    159  750a 8f54fc1b           	sta FP_ISAVEC
    160  750e afbffc1b           	lda FPCOND
-   161  7512 c220               	+A16
+   161                          	+A16
+
+; ******** macro from b816mac.a
+    58  7512 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    162  7514 292000             	and #$20
    163  7517 d0a6               	bne nm_ov
    164  7519 20a674             	jsr rdfpint
@@ -12527,10 +25267,22 @@
    195  755c a00600             	ldy #6
    196  755f b720               	lda [a0],y
    197  7561 8fdefc1b           	sta FPINT+6
-   198  7565 e220               	+A8
+   198                          	+A8
+
+; ******** macro from b816mac.a
+    54  7565 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    199  7567 a920               	lda #X
    200  7569 8f47fc1b           	sta FP_ILOAD
-   201  756d c220               	+A16
+   201                          	+A16
+
+; ******** macro from b816mac.a
+    58  756d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    202  756f a90200             	lda #T_FLT
    203  7572 8720               	sta [a0]
    204  7574 203874             	jsr nm_a0out
@@ -12572,11 +25324,71 @@
    240                          
    241                          ; compare the strings VB and VA -> D4 = 1 equal, 2 less, 4 greater
    242                          strcmp:
-   243  75ae a09400b7388520c8...	+LDD32 D_VB+4,a0
-   244  75bb a09800b7388500c8...	+LDD32 D_VB+8,d0
-   245  75c8 a08400b7388524c8...	+LDD32 D_VA+4,a1
-   246  75d5 a08800b7388504c8...	+LDD32 D_VA+8,d1
-   247  75e2 a502c506d004a500...	+CMP32 d1,d0			; the shorter length (strings are at most 65535 long)
+   243                          	+LDD32 D_VB+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  75ae a09400              ldy #.o
+   217  75b1 b738                lda [a6],y
+   218  75b3 8520                sta .r
+   219  75b5 c8                  iny
+   220  75b6 c8                  iny
+   221  75b7 b738                lda [a6],y
+   222  75b9 8522                sta .r+2
+
+; ******** Source: b816num.a
+   244                          	+LDD32 D_VB+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  75bb a09800              ldy #.o
+   217  75be b738                lda [a6],y
+   218  75c0 8500                sta .r
+   219  75c2 c8                  iny
+   220  75c3 c8                  iny
+   221  75c4 b738                lda [a6],y
+   222  75c6 8502                sta .r+2
+
+; ******** Source: b816num.a
+   245                          	+LDD32 D_VA+4,a1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  75c8 a08400              ldy #.o
+   217  75cb b738                lda [a6],y
+   218  75cd 8524                sta .r
+   219  75cf c8                  iny
+   220  75d0 c8                  iny
+   221  75d1 b738                lda [a6],y
+   222  75d3 8526                sta .r+2
+
+; ******** Source: b816num.a
+   246                          	+LDD32 D_VA+8,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  75d5 a08800              ldy #.o
+   217  75d8 b738                lda [a6],y
+   218  75da 8504                sta .r
+   219  75dc c8                  iny
+   220  75dd c8                  iny
+   221  75de b738                lda [a6],y
+   222  75e0 8506                sta .r+2
+
+; ******** Source: b816num.a
+   247                          	+CMP32 d1,d0			;
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  75e2 a502                lda .r+2
+   166  75e4 c506                cmp .s+2
+   167  75e6 d004                bne +
+   168  75e8 a500                lda .r
+   169  75ea c504                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
+   247                           the shorter length (strings are at most 65535 long)
    248  75ec a600               	ldx d0
    249  75ee 9002               	bcc @m
    250  75f0 a604               	ldx d1
@@ -12585,17 +25397,40 @@
    253  75f5 e00000             	cpx #0
    254  75f8 f010               	beq @len
    255                          @l:
-   256  75fa e220               	+A8
+   256                          	+A8
+
+; ******** macro from b816mac.a
+    54  75fa e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    257  75fc b720               	lda [a0],y
    258  75fe d724               	cmp [a1],y
-   259  7600 c220               	+A16
+   259                          	+A16
+
+; ******** macro from b816mac.a
+    58  7600 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    260  7602 909d               	bcc nm_lt
    261  7604 d096               	bne nm_gt
    262  7606 c8                 	iny
    263  7607 ca                 	dex
    264  7608 d0f0               	bne @l
    265                          @len:
-   266  760a a502c506d004a500...	+CMP32 d1,d0
+   266                          	+CMP32 d1,d0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  760a a502                lda .r+2
+   166  760c c506                cmp .s+2
+   167  760e d004                bne +
+   168  7610 a500                lda .r
+   169  7612 c504                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
    267  7614 908b               	bcc nm_lt
    268  7616 d084               	bne nm_gt
    269  7618 808c               	bra nm_eq
@@ -12603,25 +25438,89 @@
    271                          ; D0 = D0 * D1, the low 32 bits. keeps D1-D7
    272                          mul32lo:
    273  761a 203a76             	jsr nm_mu
-   274  761d a5688500a56a8502   	+MOV32 rt_r,d0
+   274                          	+MOV32 rt_r,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  761d a568                lda .s
+    91  761f 8500                sta .r
+    92  7621 a56a                lda .s+2
+    93  7623 8502                sta .r+2
+
+; ******** Source: b816num.a
    275  7625 60                 	rts
    276                          
    277                          ; D0:D1 = D0 * D1 (unsigned 32 x 32 -> 64). keeps D2-D7
    278                          umul32:
    279  7626 203a76             	jsr nm_mu
-   280  7629 a5688504a56a8506   	+MOV32 rt_r,d1
-   281  7631 a56c8500a56e8502   	+MOV32 rt_r+4,d0
+   280                          	+MOV32 rt_r,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7629 a568                lda .s
+    91  762b 8504                sta .r
+    92  762d a56a                lda .s+2
+    93  762f 8506                sta .r+2
+
+; ******** Source: b816num.a
+   281                          	+MOV32 rt_r+4,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7631 a56c                lda .s
+    91  7633 8500                sta .r
+    92  7635 a56e                lda .s+2
+    93  7637 8502                sta .r+2
+
+; ******** Source: b816num.a
    282  7639 60                 	rts
    283                          
    284                          nm_mu:
-   285  763a a5008560a5028562   	+MOV32 d0,rt_x
-   286  7642 a5048564a5068566   	+MOV32 d1,rt_y
+   285                          	+MOV32 d0,rt_x
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  763a a500                lda .s
+    91  763c 8560                sta .r
+    92  763e a502                lda .s+2
+    93  7640 8562                sta .r+2
+
+; ******** Source: b816num.a
+   286                          	+MOV32 d1,rt_y
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7642 a504                lda .s
+    91  7644 8564                sta .r
+    92  7646 a506                lda .s+2
+    93  7648 8566                sta .r+2
+
+; ******** Source: b816num.a
    287  764a 4cf600             	jmp rt_mulu32
    288                          
    289                          ; D0:D1 = D0:D1 * D2:D3 (the low 64 bits). keeps D2-D7
    290                          mul64:
-   291  764d a5048560a5068562   	+MOV32 d1,rt_x			; alo*blo, 64 bits
-   292  7655 a50c8564a50e8566   	+MOV32 d3,rt_y
+   291                          	+MOV32 d1,rt_x			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  764d a504                lda .s
+    91  764f 8560                sta .r
+    92  7651 a506                lda .s+2
+    93  7653 8562                sta .r+2
+
+; ******** Source: b816num.a
+   291                           alo*blo, 64 bits
+   292                          	+MOV32 d3,rt_y
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7655 a50c                lda .s
+    91  7657 8564                sta .r
+    92  7659 a50e                lda .s+2
+    93  765b 8566                sta .r+2
+
+; ******** Source: b816num.a
    293  765d 20f600             	jsr rt_mulu32
    294  7660 a20600             	ldx #6
    295  7663 b568               -	lda rt_r,x
@@ -12629,14 +25528,70 @@
    297  7667 ca                 	dex
    298  7668 ca                 	dex
    299  7669 10f8               	bpl -
-   300  766b a5008560a5028562   	+MOV32 d0,rt_x			; + ahi*blo << 32
-   301  7673 a50c8564a50e8566   	+MOV32 d3,rt_y
+   300                          	+MOV32 d0,rt_x			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  766b a500                lda .s
+    91  766d 8560                sta .r
+    92  766f a502                lda .s+2
+    93  7671 8562                sta .r+2
+
+; ******** Source: b816num.a
+   300                           + ahi*blo << 32
+   301                          	+MOV32 d3,rt_y
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7673 a50c                lda .s
+    91  7675 8564                sta .r
+    92  7677 a50e                lda .s+2
+    93  7679 8566                sta .r+2
+
+; ******** Source: b816num.a
    302  767b 20a276             	jsr nm_mad
-   303  767e a5048560a5068562   	+MOV32 d1,rt_x			; + alo*bhi << 32
-   304  7686 a5088564a50a8566   	+MOV32 d2,rt_y
+   303                          	+MOV32 d1,rt_x			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  767e a504                lda .s
+    91  7680 8560                sta .r
+    92  7682 a506                lda .s+2
+    93  7684 8562                sta .r+2
+
+; ******** Source: b816num.a
+   303                           + alo*bhi << 32
+   304                          	+MOV32 d2,rt_y
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7686 a508                lda .s
+    91  7688 8564                sta .r
+    92  768a a50a                lda .s+2
+    93  768c 8566                sta .r+2
+
+; ******** Source: b816num.a
    305  768e 20a276             	jsr nm_mad
-   306  7691 a5888504a58a8506   	+MOV32 nm_w,d1
-   307  7699 a58c8500a58e8502   	+MOV32 nm_w+4,d0
+   306                          	+MOV32 nm_w,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7691 a588                lda .s
+    91  7693 8504                sta .r
+    92  7695 a58a                lda .s+2
+    93  7697 8506                sta .r+2
+
+; ******** Source: b816num.a
+   307                          	+MOV32 nm_w+4,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7699 a58c                lda .s
+    91  769b 8500                sta .r
+    92  769d a58e                lda .s+2
+    93  769f 8502                sta .r+2
+
+; ******** Source: b816num.a
    308  76a1 60                 	rts
    309                          
    310                          nm_mad:
@@ -12675,7 +25630,14 @@
    343  76d5 050c               	ora d3
    344  76d7 050e               	ora d3+2
    345  76d9 d006               	bne @go
-   346  76db a905004cc91c       	+ERROR E_DZ
+   346                          	+ERROR E_DZ
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  76db a90500              lda #.e
+   284  76de 4cc91c              jmp error
+
+; ******** Source: b816num.a
    347                          @go:
    348  76e1 6498               	stz nm_s
    349  76e3 a502               	lda d0+2
@@ -12737,8 +25699,26 @@
    405                          @nx:
    406  7751 ca                 	dex
    407  7752 d0ba               	bne @l
-   408  7754 a588850ca58a850e   	+MOV32 nm_w,d3
-   409  775c a58c8508a58e850a   	+MOV32 nm_w+4,d2
+   408                          	+MOV32 nm_w,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7754 a588                lda .s
+    91  7756 850c                sta .r
+    92  7758 a58a                lda .s+2
+    93  775a 850e                sta .r+2
+
+; ******** Source: b816num.a
+   409                          	+MOV32 nm_w+4,d2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  775c a58c                lda .s
+    91  775e 8508                sta .r
+    92  7760 a58e                lda .s+2
+    93  7762 850a                sta .r+2
+
+; ******** Source: b816num.a
    410  7764 4698               	lsr nm_s
    411  7766 9006               	bcc @q
    412  7768 a20000             	ldx #d0
@@ -12753,8 +25733,27 @@
    421                          
    422                          ; D0:D1 as signed decimal text -> A0 (zero terminated, in D_NUMBUF). keeps D0-D7/A1-A6
    423                          itoa:
-   424  7779 a5008588a502858a   	+MOV32 d0,nm_w			; nm_w = |D0:D1| (high long first)
-   425  7781 a504858ca506858e   	+MOV32 d1,nm_w+4
+   424                          	+MOV32 d0,nm_w			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7779 a500                lda .s
+    91  777b 8588                sta .r
+    92  777d a502                lda .s+2
+    93  777f 858a                sta .r+2
+
+; ******** Source: b816num.a
+   424                           nm_w = |D0:D1| (high long first)
+   425                          	+MOV32 d1,nm_w+4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7781 a504                lda .s
+    91  7783 858c                sta .r
+    92  7785 a506                lda .s+2
+    93  7787 858e                sta .r+2
+
+; ******** Source: b816num.a
    426  7789 6498               	stz nm_s
    427  778b a502               	lda d0+2
    428  778d 1008               	bpl @p
@@ -12765,9 +25764,21 @@
    433  7797 a02801             	ldy #D_NUMBUF+40
    434  779a a90000             	lda #0
    435                          @l:
-   436  779d e220               	+A8
+   436                          	+A8
+
+; ******** macro from b816mac.a
+    54  779d e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    437  779f 9738               	sta [a6],y
-   438  77a1 c220               	+A16
+   438                          	+A16
+
+; ******** macro from b816mac.a
+    58  77a1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    439  77a3 a90000             	lda #0				; nm_w = nm_w / 10, A = the remainder
    440  77a6 a24000             	ldx #64
    441                          @d:
@@ -12793,16 +25804,40 @@
    461  77cd d0ce               	bne @l
    462  77cf a68e               	ldx nm_w+6
    463  77d1 d0ca               	bne @l
-   464  77d3 e220               	+A8
+   464                          	+A8
+
+; ******** macro from b816mac.a
+    54  77d3 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    465  77d5 9738               	sta [a6],y
-   466  77d7 c220               	+A16
+   466                          	+A16
+
+; ******** macro from b816mac.a
+    58  77d7 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    467  77d9 a598               	lda nm_s
    468  77db f00a               	beq nm_a0y
    469  77dd 88                 	dey
    470  77de a92d00             	lda #'-'
-   471  77e1 e220               	+A8
+   471                          	+A8
+
+; ******** macro from b816mac.a
+    54  77e1 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    472  77e3 9738               	sta [a6],y
-   473  77e5 c220               	+A16
+   473                          	+A16
+
+; ******** macro from b816mac.a
+    58  77e5 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    474                          ; A0 = A6 + Y
    475                          nm_a0y:
    476  77e7 98                 	tya
@@ -12816,15 +25851,52 @@
    484                          
    485                          ; VA (a number) as text -> A0 (zero terminated), no spaces added
    486                          numtext:
-   487  77f5 a08000b738         	+LDD D_VA
+   487                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  77f5 a08000              ldy #.o
+   209  77f8 b738                lda [a6],y
+
+; ******** Source: b816num.a
    488  77fa c90100             	cmp #T_INT
    489  77fd d01d               	bne @f
-   490  77ff a08400b7388500c8...	+LDD32 D_VA+4,d0
-   491  780c a08800b7388504c8...	+LDD32 D_VA+8,d1
+   490                          	+LDD32 D_VA+4,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  77ff a08400              ldy #.o
+   217  7802 b738                lda [a6],y
+   218  7804 8500                sta .r
+   219  7806 c8                  iny
+   220  7807 c8                  iny
+   221  7808 b738                lda [a6],y
+   222  780a 8502                sta .r+2
+
+; ******** Source: b816num.a
+   491                          	+LDD32 D_VA+8,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  780c a08800              ldy #.o
+   217  780f b738                lda [a6],y
+   218  7811 8504                sta .r
+   219  7813 c8                  iny
+   220  7814 c8                  iny
+   221  7815 b738                lda [a6],y
+   222  7817 8506                sta .r+2
+
+; ******** Source: b816num.a
    492  7819 4c7977             	jmp itoa
    493                          @f:
    494  781c 201974             	jsr nm_vain
-   495  781f e220               	+A8
+   495                          	+A8
+
+; ******** macro from b816mac.a
+    54  781f e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    496  7821 a932               	lda #X+18			; 18 significant digits
    497  7823 8f51fc1b           	sta FP_TOA
    498  7827 a20000             	ldx #0
@@ -12839,7 +25911,13 @@
    507  783c a900               	lda #0
    508  783e 9738               	sta [a6],y
    509                          @z:
-   510  7840 c220               	+A16
+   510                          	+A16
+
+; ******** macro from b816mac.a
+    58  7840 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    511  7842 a00001             	ldy #D_NUMBUF
    512  7845 20e777             	jsr nm_a0y
    513  7848 a720               	lda [a0]			; -0 is 0
@@ -12849,7 +25927,16 @@
    517  7852 b720               	lda [a0],y
    518  7854 29ff00             	and #$00ff
    519  7857 d006               	bne @r
-   520  7859 e620d002e622       	+INC32 a0
+   520                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7859 e620                inc .r
+   133  785b d002                bne +
+   134  785d e622                inc .r+2
+   135                          +
+
+; ******** Source: b816num.a
    521                          @r:
    522  785f 60                 	rts
    523                          
@@ -12907,16 +25994,46 @@
    575                          
    576                          ; hex digits at A0 -> D0:D1, D2 = how many. Overflow if more than 16
    577                          hexnum:
-   578  78a5 64006402           	+CLR32 d0
-   579  78a9 64046406           	+CLR32 d1
-   580  78ad 6408640a           	+CLR32 d2
+   578                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  78a5 6400                stz .r
+    75  78a7 6402                stz .r+2
+
+; ******** Source: b816num.a
+   579                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  78a9 6404                stz .r
+    75  78ab 6406                stz .r+2
+
+; ******** Source: b816num.a
+   580                          	+CLR32 d2
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  78ad 6408                stz .r
+    75  78af 640a                stz .r+2
+
+; ******** Source: b816num.a
    581                          @l:
    582  78b1 a720               	lda [a0]
    583  78b3 206078             	jsr nm_hexa
    584  78b6 b024               	bcs @e
    585  78b8 850c               	sta d3
    586  78ba 640e               	stz d3+2
-   587  78bc e620d002e622       	+INC32 a0
+   587                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  78bc e620                inc .r
+   133  78be d002                bne +
+   134  78c0 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816num.a
    588  78c2 e608               	inc d2
    589  78c4 a508               	lda d2
    590  78c6 c91100             	cmp #17
@@ -12949,7 +26066,19 @@
    617  78f7 c96800             	cmp #'h'
    618  78fa d016               	bne @fl
    619                          @amp:
-   620  78fc 18a5206902008520...	+ADDI32 2,a0
+   620                          	+ADDI32 2,a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  78fc 18                  clc
+   115  78fd a520                lda .r
+   116  78ff 690200              adc #(.v) & $ffff
+   117  7902 8520                sta .r
+   118  7904 a522                lda .r+2
+   119  7906 690000              adc #((.v) >> 16) & $ffff
+   120  7909 8522                sta .r+2
+
+; ******** Source: b816num.a
    621  790b 20a578             	jsr hexnum
    622  790e a508               	lda d2
    623  7910 d02d               	bne @int
@@ -12974,7 +26103,17 @@
    642  7934 d014               	bne @dec
    643                          @hx:
    644  7936 20a578             	jsr hexnum
-   645  7939 e620d002e622       	+INC32 a0			; the h
+   645                          	+INC32 a0			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7939 e620                inc .r
+   133  793b d002                bne +
+   134  793d e622                inc .r+2
+   135                          +
+
+; ******** Source: b816num.a
+   645                           the h
    646                          @int:
    647  793f 20aa80             	jsr setint
    648  7942 a90000             	lda #0
@@ -13044,7 +26183,16 @@
    712  79b4 90f5               	bcc @e5
    713                          @chk:
    714  79b6 849e               	sty nm_len			; nm_st = the start, A0 after the number
-   715  79b8 a52085a0a52285a2   	+MOV32 a0,nm_st
+   715                          	+MOV32 a0,nm_st
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  79b8 a520                lda .s
+    91  79ba 85a0                sta .r
+    92  79bc a522                lda .s+2
+    93  79be 85a2                sta .r+2
+
+; ******** Source: b816num.a
    716  79c0 98                 	tya
    717  79c1 18                 	clc
    718  79c2 6520               	adc a0
@@ -13062,15 +26210,47 @@
    730  79da c91400             	cmp #20
    731  79dd b06e               	bcs @flt
    732                          	; an integer of up to 19 digits (too big for 64 bits signed: a float)
-   733  79df 64006402           	+CLR32 d0
-   734  79e3 64046406           	+CLR32 d1
+   733                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  79df 6400                stz .r
+    75  79e1 6402                stz .r+2
+
+; ******** Source: b816num.a
+   734                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  79e3 6404                stz .r
+    75  79e5 6406                stz .r+2
+
+; ******** Source: b816num.a
    735  79e7 a00000             	ldy #0
    736                          @il:
    737  79ea c49e               	cpy nm_len
    738  79ec f058               	beq @ichk
    739  79ee 209c78             	jsr nm_x2			; *2
-   740  79f1 a5008590a5028592   	+MOV32 d0,nm_t
-   741  79f9 a5048594a5068596   	+MOV32 d1,nm_t+4
+   740                          	+MOV32 d0,nm_t
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  79f1 a500                lda .s
+    91  79f3 8590                sta .r
+    92  79f5 a502                lda .s+2
+    93  79f7 8592                sta .r+2
+
+; ******** Source: b816num.a
+   741                          	+MOV32 d1,nm_t+4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  79f9 a504                lda .s
+    91  79fb 8594                sta .r
+    92  79fd a506                lda .s+2
+    93  79ff 8596                sta .r+2
+
+; ******** Source: b816num.a
    742  7a01 209c78             	jsr nm_x2			; *8
    743  7a04 209c78             	jsr nm_x2
    744  7a07 b7a0               	lda [nm_st],y			; + the digit
@@ -13114,7 +26294,13 @@
    782  7a4f c92000             	cmp #32
    783  7a52 b041               	bcs @fail
    784  7a54 a00000             	ldy #0
-   785  7a57 e220               	+A8
+   785                          	+A8
+
+; ******** macro from b816mac.a
+    54  7a57 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    786  7a59 c49e               -	cpy nm_len
    787  7a5b f00a               	beq +
    788  7a5d b7a0               	lda [nm_st],y
@@ -13128,13 +26314,26 @@
    796  7a6e a920               	lda #X
    797  7a70 8f50fc1b           	sta FP_FROMA
    798  7a74 afbffc1b           	lda FPCOND
-   799  7a78 c220               	+A16
+   799                          	+A16
+
+; ******** macro from b816mac.a
+    58  7a78 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    800  7a7a 294000             	and #$40
    801  7a7d d016               	bne @fail
    802  7a7f 207f74             	jsr fcheck
    803  7a82 203374             	jsr nm_vaout
    804  7a85 a90200             	lda #T_FLT
-   805  7a88 a080009738         	+STD D_VA
+   805                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  7a88 a08000              ldy #.o
+   213  7a8b 9738                sta [a6],y
+
+; ******** Source: b816num.a
    806  7a8d a90000             	lda #0
    807  7a90 8500               	sta d0
    808  7a92 8502               	sta d0+2
@@ -13157,9 +26356,27 @@
    825  7aa8 a93f00             	lda #63
    826                          @c:
    827  7aab aa                 	tax
-   828  7aac 18a5386940018524...	+LEAD D_SCRATCH,a1
+   828                          	+LEAD D_SCRATCH,a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  7aac 18                  clc
+   268  7aad a538                lda a6
+   269  7aaf 694001              adc #.o
+   270  7ab2 8524                sta .r
+   271  7ab4 a53a                lda a6+2
+   272  7ab6 690000              adc #0
+   273  7ab9 8526                sta .r+2
+
+; ******** Source: b816num.a
    829  7abb a00000             	ldy #0
-   830  7abe e220               	+A8
+   830                          	+A8
+
+; ******** macro from b816mac.a
+    54  7abe e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    831  7ac0 e00000             	cpx #0
    832  7ac3 f008               	beq @z
    833  7ac5 b720               -	lda [a0],y
@@ -13170,10 +26387,33 @@
    838                          @z:
    839  7acd a900               	lda #0
    840  7acf 9724               	sta [a1],y
-   841  7ad1 c220               	+A16
-   842  7ad3 a5248520a5268522   	+MOV32 a1,a0
+   841                          	+A16
+
+; ******** macro from b816mac.a
+    58  7ad1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
+   842                          	+MOV32 a1,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7ad3 a524                lda .s
+    91  7ad5 8520                sta .r
+    92  7ad7 a526                lda .s+2
+    93  7ad9 8522                sta .r+2
+
+; ******** Source: b816num.a
    843  7adb 20b610             	jsr peeka0
-   844  7ade 641c641e           	+CLR32 d7			; negative
+   844                          	+CLR32 d7			;
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  7ade 641c                stz .r
+    75  7ae0 641e                stz .r+2
+
+; ******** Source: b816num.a
+   844                           negative
    845  7ae2 a500               	lda d0
    846  7ae4 29ff00             	and #$00ff
    847  7ae7 c92d00             	cmp #'-'
@@ -13184,7 +26424,16 @@
    852  7af0 c92b00             	cmp #'+'
    853  7af3 d006               	bne @n
    854                          @sg:
-   855  7af5 e620d002e622       	+INC32 a0
+   855                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  7af5 e620                inc .r
+   133  7af7 d002                bne +
+   134  7af9 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816num.a
    856                          @n:
    857  7afb a720               	lda [a0]
    858  7afd 29ff00             	and #$00ff
@@ -13200,9 +26449,25 @@
    868  7b14 3023               	bmi @none
    869  7b16 a51c               	lda d7
    870  7b18 f00d               	beq @e
-   871  7b1a d422d420           	+PUSH32 a0
+   871                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7b1a d422                pei (.r+2)
+   196  7b1c d420                pei (.r)
+
+; ******** Source: b816num.a
    872  7b1e 209f3d             	jsr negva
-   873  7b21 688520688522       	+POP32 a0
+   873                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7b21 68                  pla
+   200  7b22 8520                sta .r
+   201  7b24 68                  pla
+   202  7b25 8522                sta .r+2
+
+; ******** Source: b816num.a
    874                          @e:
    875  7b27 20b610             	jsr peeka0
    876  7b2a a500               	lda d0
@@ -13214,8 +26479,22 @@
    882  7b36 8500               	sta d0
    883  7b38 60                 	rts
    884                          @none:
-   885  7b39 64006402           	+CLR32 d0
-   886  7b3d 64046406           	+CLR32 d1
+   885                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  7b39 6400                stz .r
+    75  7b3b 6402                stz .r+2
+
+; ******** Source: b816num.a
+   886                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  7b3d 6404                stz .r
+    75  7b3f 6406                stz .r+2
+
+; ******** Source: b816num.a
    887  7b41 20aa80             	jsr setint
    888  7b44 a9ffff             	lda #$ffff
    889  7b47 8500               	sta d0
@@ -13239,8 +26518,32 @@
    907                          ; room for D0 bytes of temporary string -> A0. keeps D0
    908                          talloc:
    909  7b5f 204c7b             	jsr nm_even
-   910  7b62 a02000b7388520c8...	+LDD32 D_TMPPTR,a0
-   911  7b6f 38a520e5048520a5...	+SUB32 d1,a0
+   910                          	+LDD32 D_TMPPTR,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7b62 a02000              ldy #.o
+   217  7b65 b738                lda [a6],y
+   218  7b67 8520                sta .r
+   219  7b69 c8                  iny
+   220  7b6a c8                  iny
+   221  7b6b b738                lda [a6],y
+   222  7b6d 8522                sta .r+2
+
+; ******** Source: b816num.a
+   911                          	+SUB32 d1,a0
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  7b6f 38                  sec
+   106  7b70 a520                lda .r
+   107  7b72 e504                sbc .s
+   108  7b74 8520                sta .r
+   109  7b76 a522                lda .r+2
+   110  7b78 e506                sbc .s+2
+   111  7b7a 8522                sta .r+2
+
+; ******** Source: b816num.a
    912  7b7c a01e00             	ldy #D_STRTOP+2
    913  7b7f a522               	lda a0+2
    914  7b81 d738               	cmp [a6],y
@@ -13252,7 +26555,19 @@
    920  7b8c b003               	bcs @ok
    921  7b8e 4cd174             	jmp nm_om
    922                          @ok:
-   923  7b91 a02000a5209738c8...	+STD32 a0,D_TMPPTR
+   923                          	+STD32 a0,D_TMPPTR
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7b91 a02000              ldy #.o
+   226  7b94 a520                lda .r
+   227  7b96 9738                sta [a6],y
+   228  7b98 c8                  iny
+   229  7b99 c8                  iny
+   230  7b9a a522                lda .r+2
+   231  7b9c 9738                sta [a6],y
+
+; ******** Source: b816num.a
    924  7b9e 60                 	rts
    925                          
    926                          ; copy D0 bytes from A0 to A1 (A0 and A1 end after them, D0 = 0)
@@ -13265,10 +26580,22 @@
    933  7baa d002               	bne @l
    934  7bac c602               	dec d0+2
    935                          @l:
-   936  7bae e220               	+A8
+   936                          	+A8
+
+; ******** macro from b816mac.a
+    54  7bae e220                sep #$20
+    55                           !as
+
+; ******** Source: b816num.a
    937  7bb0 b720               	lda [a0],y
    938  7bb2 9724               	sta [a1],y
-   939  7bb4 c220               	+A16
+   939                          	+A16
+
+; ******** macro from b816mac.a
+    58  7bb4 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816num.a
    940  7bb6 c8                 	iny
    941  7bb7 d004               	bne @n
    942  7bb9 e622               	inc a0+2
@@ -13306,16 +26633,59 @@
    974  7be9 205f7b             	jsr talloc
    975                          nm_setstr:
    976  7bec a90300             	lda #T_STR
-   977  7bef a080009738         	+STD D_VA
-   978  7bf4 a08400a5209738c8...	+STD32 a0,D_VA+4
-   979  7c01 a08800a5009738c8...	+STD32 d0,D_VA+8
+   977                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  7bef a08000              ldy #.o
+   213  7bf2 9738                sta [a6],y
+
+; ******** Source: b816num.a
+   978                          	+STD32 a0,D_VA+4
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7bf4 a08400              ldy #.o
+   226  7bf7 a520                lda .r
+   227  7bf9 9738                sta [a6],y
+   228  7bfb c8                  iny
+   229  7bfc c8                  iny
+   230  7bfd a522                lda .r+2
+   231  7bff 9738                sta [a6],y
+
+; ******** Source: b816num.a
+   979                          	+STD32 d0,D_VA+8
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7c01 a08800              ldy #.o
+   226  7c04 a500                lda .r
+   227  7c06 9738                sta [a6],y
+   228  7c08 c8                  iny
+   229  7c09 c8                  iny
+   230  7c0a a502                lda .r+2
+   231  7c0c 9738                sta [a6],y
+
+; ******** Source: b816num.a
    980  7c0e 60                 	rts
    981                          nm_lsj:
    982  7c0f 4cd774             	jmp nm_ls
    983                          
    984                          ; VA = VB + VA (strings)
    985                          concat:
-   986  7c12 a09800b7388500c8...	+LDD32 D_VB+8,d0
+   986                          	+LDD32 D_VB+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7c12 a09800              ldy #.o
+   217  7c15 b738                lda [a6],y
+   218  7c17 8500                sta .r
+   219  7c19 c8                  iny
+   220  7c1a c8                  iny
+   221  7c1b b738                lda [a6],y
+   222  7c1d 8502                sta .r+2
+
+; ******** Source: b816num.a
    987  7c1f a08800             	ldy #D_VA+8
    988  7c22 18                 	clc
    989  7c23 a500               	lda d0
@@ -13328,17 +26698,106 @@
    996  7c2f 8502               	sta d0+2
    997  7c31 d0dc               	bne nm_lsj
    998  7c33 205f7b             	jsr talloc
-   999  7c36 a5208524a5228526   	+MOV32 a0,a1
-  1000  7c3e d422d420           	+PUSH32 a0
-  1001  7c42 d402d400           	+PUSH32 d0
-  1002  7c46 a09400b7388520c8...	+LDD32 D_VB+4,a0
-  1003  7c53 a09800b7388500c8...	+LDD32 D_VB+8,d0
+   999                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7c36 a520                lda .s
+    91  7c38 8524                sta .r
+    92  7c3a a522                lda .s+2
+    93  7c3c 8526                sta .r+2
+
+; ******** Source: b816num.a
+  1000                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7c3e d422                pei (.r+2)
+   196  7c40 d420                pei (.r)
+
+; ******** Source: b816num.a
+  1001                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7c42 d402                pei (.r+2)
+   196  7c44 d400                pei (.r)
+
+; ******** Source: b816num.a
+  1002                          	+LDD32 D_VB+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7c46 a09400              ldy #.o
+   217  7c49 b738                lda [a6],y
+   218  7c4b 8520                sta .r
+   219  7c4d c8                  iny
+   220  7c4e c8                  iny
+   221  7c4f b738                lda [a6],y
+   222  7c51 8522                sta .r+2
+
+; ******** Source: b816num.a
+  1003                          	+LDD32 D_VB+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7c53 a09800              ldy #.o
+   217  7c56 b738                lda [a6],y
+   218  7c58 8500                sta .r
+   219  7c5a c8                  iny
+   220  7c5b c8                  iny
+   221  7c5c b738                lda [a6],y
+   222  7c5e 8502                sta .r+2
+
+; ******** Source: b816num.a
   1004  7c60 209f7b             	jsr copyb
-  1005  7c63 a08400b7388520c8...	+LDD32 D_VA+4,a0
-  1006  7c70 a08800b7388500c8...	+LDD32 D_VA+8,d0
+  1005                          	+LDD32 D_VA+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7c63 a08400              ldy #.o
+   217  7c66 b738                lda [a6],y
+   218  7c68 8520                sta .r
+   219  7c6a c8                  iny
+   220  7c6b c8                  iny
+   221  7c6c b738                lda [a6],y
+   222  7c6e 8522                sta .r+2
+
+; ******** Source: b816num.a
+  1006                          	+LDD32 D_VA+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7c70 a08800              ldy #.o
+   217  7c73 b738                lda [a6],y
+   218  7c75 8500                sta .r
+   219  7c77 c8                  iny
+   220  7c78 c8                  iny
+   221  7c79 b738                lda [a6],y
+   222  7c7b 8502                sta .r+2
+
+; ******** Source: b816num.a
   1007  7c7d 209f7b             	jsr copyb
-  1008  7c80 688500688502       	+POP32 d0
-  1009  7c86 688520688522       	+POP32 a0
+  1008                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7c80 68                  pla
+   200  7c81 8500                sta .r
+   201  7c83 68                  pla
+   202  7c84 8502                sta .r+2
+
+; ******** Source: b816num.a
+  1009                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7c86 68                  pla
+   200  7c87 8520                sta .r
+   201  7c89 68                  pla
+   202  7c8a 8522                sta .r+2
+
+; ******** Source: b816num.a
   1010  7c8c 825dff             	brl nm_setstr
   1011                          
   1012                          ; nm_sz = the size of a heap block holding as many characters as the long at direct
@@ -13358,12 +26817,33 @@
   1026                          nm_blksz:
   1027  7ca2 a20000             	ldx #d0
   1028  7ca5 208f7c             	jsr nm_bsz
-  1029  7ca8 a5ac8504a5ae8506   	+MOV32 nm_sz,d1
+  1029                          	+MOV32 nm_sz,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7ca8 a5ac                lda .s
+    91  7caa 8504                sta .r
+    92  7cac a5ae                lda .s+2
+    93  7cae 8506                sta .r+2
+
+; ******** Source: b816num.a
   1030  7cb0 60                 	rts
   1031                          
   1032                          ; A0 = STRTOP, A2 = A0 + D1: carry set if A2 <= TMPPTR (it fits)
   1033                          nm_fit:
-  1034  7cb1 a01c00b7388520c8...	+LDD32 D_STRTOP,a0
+  1034                          	+LDD32 D_STRTOP,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7cb1 a01c00              ldy #.o
+   217  7cb4 b738                lda [a6],y
+   218  7cb6 8520                sta .r
+   219  7cb8 c8                  iny
+   220  7cb9 c8                  iny
+   221  7cba b738                lda [a6],y
+   222  7cbc 8522                sta .r+2
+
+; ******** Source: b816num.a
   1035  7cbe 18                 	clc
   1036  7cbf a520               	lda a0
   1037  7cc1 6504               	adc d1
@@ -13383,7 +26863,19 @@
   1051                          
   1052                          ; store the string VA in the descriptor at A1 (a string variable)
   1053                          strassign:
-  1054  7cdc a08800b7388500c8...	+LDD32 D_VA+8,d0
+  1054                          	+LDD32 D_VA+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7cdc a08800              ldy #.o
+   217  7cdf b738                lda [a6],y
+   218  7ce1 8500                sta .r
+   219  7ce3 c8                  iny
+   220  7ce4 c8                  iny
+   221  7ce5 b738                lda [a6],y
+   222  7ce7 8502                sta .r+2
+
+; ******** Source: b816num.a
   1055  7ce9 a500               	lda d0
   1056  7ceb 0502               	ora d0+2
   1057  7ced d018               	bne @ne
@@ -13401,20 +26893,105 @@
   1069  7d07 20a27c             	jsr nm_blksz
   1070  7d0a 20b17c             	jsr nm_fit
   1071  7d0d b045               	bcs @ok
-  1072  7d0f d402d400           	+PUSH32 d0
-  1073  7d13 d406d404           	+PUSH32 d1
-  1074  7d17 d426d424           	+PUSH32 a1
-  1075  7d1b 18a5386984008540...	+LEAD D_VA+4,t0			; the source can move too
-  1076  7d2a a04400a5409738c8...	+STD32 t0,D_GCROOT
+  1072                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d0f d402                pei (.r+2)
+   196  7d11 d400                pei (.r)
+
+; ******** Source: b816num.a
+  1073                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d13 d406                pei (.r+2)
+   196  7d15 d404                pei (.r)
+
+; ******** Source: b816num.a
+  1074                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d17 d426                pei (.r+2)
+   196  7d19 d424                pei (.r)
+
+; ******** Source: b816num.a
+  1075                          	+LEAD D_VA+4,t0			;
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  7d1b 18                  clc
+   268  7d1c a538                lda a6
+   269  7d1e 698400              adc #.o
+   270  7d21 8540                sta .r
+   271  7d23 a53a                lda a6+2
+   272  7d25 690000              adc #0
+   273  7d28 8542                sta .r+2
+
+; ******** Source: b816num.a
+  1075                           the source can move too
+  1076                          	+STD32 t0,D_GCROOT
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7d2a a04400              ldy #.o
+   226  7d2d a540                lda .r
+   227  7d2f 9738                sta [a6],y
+   228  7d31 c8                  iny
+   229  7d32 c8                  iny
+   230  7d33 a542                lda .r+2
+   231  7d35 9738                sta [a6],y
+
+; ******** Source: b816num.a
   1077  7d37 207e7e             	jsr gc
-  1078  7d3a 688524688526       	+POP32 a1
-  1079  7d40 688504688506       	+POP32 d1
-  1080  7d46 688500688502       	+POP32 d0
+  1078                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7d3a 68                  pla
+   200  7d3b 8524                sta .r
+   201  7d3d 68                  pla
+   202  7d3e 8526                sta .r+2
+
+; ******** Source: b816num.a
+  1079                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7d40 68                  pla
+   200  7d41 8504                sta .r
+   201  7d43 68                  pla
+   202  7d44 8506                sta .r+2
+
+; ******** Source: b816num.a
+  1080                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7d46 68                  pla
+   200  7d47 8500                sta .r
+   201  7d49 68                  pla
+   202  7d4a 8502                sta .r+2
+
+; ******** Source: b816num.a
   1081  7d4c 20b17c             	jsr nm_fit
   1082  7d4f b003               	bcs @ok
   1083  7d51 4cd174             	jmp nm_om
   1084                          @ok:
-  1085  7d54 a01c00a5289738c8...	+STD32 a2,D_STRTOP
+  1085                          	+STD32 a2,D_STRTOP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7d54 a01c00              ldy #.o
+   226  7d57 a528                lda .r
+   227  7d59 9738                sta [a6],y
+   228  7d5b c8                  iny
+   229  7d5c c8                  iny
+   230  7d5d a52a                lda .r+2
+   231  7d5f 9738                sta [a6],y
+
+; ******** Source: b816num.a
   1086  7d61 a524               	lda a1				; owner
   1087  7d63 8720               	sta [a0]
   1088  7d65 a00200             	ldy #2
@@ -13426,17 +27003,108 @@
   1094  7d73 a00600             	ldy #6
   1095  7d76 a502               	lda d0+2
   1096  7d78 9720               	sta [a0],y
-  1097  7d7a 18a5206908008520...	+ADDI32 8,a0
-  1098  7d89 a520852ca522852e   	+MOV32 a0,a3			; the characters
-  1099  7d91 d402d400           	+PUSH32 d0
-  1100  7d95 d426d424           	+PUSH32 a1
-  1101  7d99 d42ed42c           	+PUSH32 a3
-  1102  7d9d a5208524a5228526   	+MOV32 a0,a1
-  1103  7da5 a08400b7388520c8...	+LDD32 D_VA+4,a0
+  1097                          	+ADDI32 8,a0
+
+; ******** macro from b816mac.a
+   113                          .v,.r
+   114  7d7a 18                  clc
+   115  7d7b a520                lda .r
+   116  7d7d 690800              adc #(.v) & $ffff
+   117  7d80 8520                sta .r
+   118  7d82 a522                lda .r+2
+   119  7d84 690000              adc #((.v) >> 16) & $ffff
+   120  7d87 8522                sta .r+2
+
+; ******** Source: b816num.a
+  1098                          	+MOV32 a0,a3			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7d89 a520                lda .s
+    91  7d8b 852c                sta .r
+    92  7d8d a522                lda .s+2
+    93  7d8f 852e                sta .r+2
+
+; ******** Source: b816num.a
+  1098                           the characters
+  1099                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d91 d402                pei (.r+2)
+   196  7d93 d400                pei (.r)
+
+; ******** Source: b816num.a
+  1100                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d95 d426                pei (.r+2)
+   196  7d97 d424                pei (.r)
+
+; ******** Source: b816num.a
+  1101                          	+PUSH32 a3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  7d99 d42e                pei (.r+2)
+   196  7d9b d42c                pei (.r)
+
+; ******** Source: b816num.a
+  1102                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7d9d a520                lda .s
+    91  7d9f 8524                sta .r
+    92  7da1 a522                lda .s+2
+    93  7da3 8526                sta .r+2
+
+; ******** Source: b816num.a
+  1103                          	+LDD32 D_VA+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7da5 a08400              ldy #.o
+   217  7da8 b738                lda [a6],y
+   218  7daa 8520                sta .r
+   219  7dac c8                  iny
+   220  7dad c8                  iny
+   221  7dae b738                lda [a6],y
+   222  7db0 8522                sta .r+2
+
+; ******** Source: b816num.a
   1104  7db2 209f7b             	jsr copyb
-  1105  7db5 68852c68852e       	+POP32 a3
-  1106  7dbb 688524688526       	+POP32 a1
-  1107  7dc1 688500688502       	+POP32 d0
+  1105                          	+POP32 a3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7db5 68                  pla
+   200  7db6 852c                sta .r
+   201  7db8 68                  pla
+   202  7db9 852e                sta .r+2
+
+; ******** Source: b816num.a
+  1106                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7dbb 68                  pla
+   200  7dbc 8524                sta .r
+   201  7dbe 68                  pla
+   202  7dbf 8526                sta .r+2
+
+; ******** Source: b816num.a
+  1107                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  7dc1 68                  pla
+   200  7dc2 8500                sta .r
+   201  7dc4 68                  pla
+   202  7dc5 8502                sta .r+2
+
+; ******** Source: b816num.a
   1108  7dc7 20e47d             	jsr freestr
   1109  7dca a52c               	lda a3
   1110  7dcc 8724               	sta [a1]
@@ -13464,11 +27132,57 @@
   1132  7df3 a508               	lda d2				; only a heap block can be let go of (a parameter can
   1133  7df5 4a                 	lsr				; point at program text or a temporary string)
   1134  7df6 b0eb               	bcs nm_rts
-  1135  7df8 a01800b7388540c8...	+LDD32 D_STRBOT,t0
-  1136  7e05 a50ac542d004a508...	+CMP32 t0,d2
+  1135                          	+LDD32 D_STRBOT,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7df8 a01800              ldy #.o
+   217  7dfb b738                lda [a6],y
+   218  7dfd 8540                sta .r
+   219  7dff c8                  iny
+   220  7e00 c8                  iny
+   221  7e01 b738                lda [a6],y
+   222  7e03 8542                sta .r+2
+
+; ******** Source: b816num.a
+  1136                          	+CMP32 t0,d2
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7e05 a50a                lda .r+2
+   166  7e07 c542                cmp .s+2
+   167  7e09 d004                bne +
+   168  7e0b a508                lda .r
+   169  7e0d c540                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1137  7e0f 906c               	bcc @r
-  1138  7e11 a01c00b7388540c8...	+LDD32 D_STRTOP,t0
-  1139  7e1e a50ac542d004a508...	+CMP32 t0,d2
+  1138                          	+LDD32 D_STRTOP,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7e11 a01c00              ldy #.o
+   217  7e14 b738                lda [a6],y
+   218  7e16 8540                sta .r
+   219  7e18 c8                  iny
+   220  7e19 c8                  iny
+   221  7e1a b738                lda [a6],y
+   222  7e1c 8542                sta .r+2
+
+; ******** Source: b816num.a
+  1139                          	+CMP32 t0,d2
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7e1e a50a                lda .r+2
+   166  7e20 c542                cmp .s+2
+   167  7e22 d004                bne +
+   168  7e24 a508                lda .r
+   169  7e26 c540                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1140  7e28 b053               	bcs @r
   1141  7e2a 38                 	sec
   1142  7e2b a508               	lda d2
@@ -13495,7 +27209,16 @@
   1163  7e5b 8542               	sta t0+2
   1164  7e5d a24000             	ldx #t0
   1165  7e60 208f7c             	jsr nm_bsz
-  1166  7e63 a5ac8504a5ae8506   	+MOV32 nm_sz,d1
+  1166                          	+MOV32 nm_sz,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7e63 a5ac                lda .s
+    91  7e65 8504                sta .r
+    92  7e67 a5ae                lda .s+2
+    93  7e69 8506                sta .r+2
+
+; ******** Source: b816num.a
   1167  7e6b a02400             	ldy #D_GARBAGE
   1168  7e6e 18                 	clc
   1169  7e6f b738               	lda [a6],y
@@ -13513,25 +27236,160 @@
   1181                          ; block's owner still points at it. D_GCROOT, if set, is one more string pointer to update.
   1182                          ; keeps all the pseudo registers
   1183                          gc:
-  1184  7e7e a05c07b7388580c8...	+LDD32 D_GCFLOOR,nm_p		; in an FN/PROC call: only what the call made
-  1185  7e8b a5800582           	+TST32 nm_p
+  1184                          	+LDD32 D_GCFLOOR,nm_p		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7e7e a05c07              ldy #.o
+   217  7e81 b738                lda [a6],y
+   218  7e83 8580                sta .r
+   219  7e85 c8                  iny
+   220  7e86 c8                  iny
+   221  7e87 b738                lda [a6],y
+   222  7e89 8582                sta .r+2
+
+; ******** Source: b816num.a
+  1184                           in an FN/PROC call: only what the call made
+  1185                          	+TST32 nm_p
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  7e8b a580                lda .r
+   162  7e8d 0582                ora .r+2
+
+; ******** Source: b816num.a
   1186  7e8f d00d               	bne @fl
-  1187  7e91 a01800b7388580c8...	+LDD32 D_STRBOT,nm_p
+  1187                          	+LDD32 D_STRBOT,nm_p
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7e91 a01800              ldy #.o
+   217  7e94 b738                lda [a6],y
+   218  7e96 8580                sta .r
+   219  7e98 c8                  iny
+   220  7e99 c8                  iny
+   221  7e9a b738                lda [a6],y
+   222  7e9c 8582                sta .r+2
+
+; ******** Source: b816num.a
   1188                          @fl:
-  1189  7e9e a5808584a5828586   	+MOV32 nm_p,nm_q		; nm_p: from, nm_q: to
-  1190  7ea6 a01c00b73885a4c8...	+LDD32 D_STRTOP,nm_top
-  1191  7eb3 a04400b73885b4c8...	+LDD32 D_GCROOT,nm_root
+  1189                          	+MOV32 nm_p,nm_q		;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  7e9e a580                lda .s
+    91  7ea0 8584                sta .r
+    92  7ea2 a582                lda .s+2
+    93  7ea4 8586                sta .r+2
+
+; ******** Source: b816num.a
+  1189                           nm_p: from, nm_q: to
+  1190                          	+LDD32 D_STRTOP,nm_top
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7ea6 a01c00              ldy #.o
+   217  7ea9 b738                lda [a6],y
+   218  7eab 85a4                sta .r
+   219  7ead c8                  iny
+   220  7eae c8                  iny
+   221  7eaf b738                lda [a6],y
+   222  7eb1 85a6                sta .r+2
+
+; ******** Source: b816num.a
+  1191                          	+LDD32 D_GCROOT,nm_root
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  7eb3 a04400              ldy #.o
+   217  7eb6 b738                lda [a6],y
+   218  7eb8 85b4                sta .r
+   219  7eba c8                  iny
+   220  7ebb c8                  iny
+   221  7ebc b738                lda [a6],y
+   222  7ebe 85b6                sta .r+2
+
+; ******** Source: b816num.a
   1192                          @l:
-  1193  7ec0 a582c5a6d004a580...	+CMP32 nm_top,nm_p
+  1193                          	+CMP32 nm_top,nm_p
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7ec0 a582                lda .r+2
+   166  7ec2 c5a6                cmp .s+2
+   167  7ec4 d004                bne +
+   168  7ec6 a580                lda .r
+   169  7ec8 c5a4                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1194  7eca 9042               	bcc @go
-  1195  7ecc a01c00a5849738c8...	+STD32 nm_q,D_STRTOP
-  1196  7ed9 a02400a900009738...	+CLRD32 D_GARBAGE
-  1197  7ee5 a04400a900009738...	+CLRD32 D_GCROOT
+  1195                          	+STD32 nm_q,D_STRTOP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  7ecc a01c00              ldy #.o
+   226  7ecf a584                lda .r
+   227  7ed1 9738                sta [a6],y
+   228  7ed3 c8                  iny
+   229  7ed4 c8                  iny
+   230  7ed5 a586                lda .r+2
+   231  7ed7 9738                sta [a6],y
+
+; ******** Source: b816num.a
+  1196                          	+CLRD32 D_GARBAGE
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  7ed9 a02400              ldy #.o
+   235  7edc a90000              lda #0
+   236  7edf 9738                sta [a6],y
+   237  7ee1 c8                  iny
+   238  7ee2 c8                  iny
+   239  7ee3 9738                sta [a6],y
+
+; ******** Source: b816num.a
+  1197                          	+CLRD32 D_GCROOT
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  7ee5 a04400              ldy #.o
+   235  7ee8 a90000              lda #0
+   236  7eeb 9738                sta [a6],y
+   237  7eed c8                  iny
+   238  7eee c8                  iny
+   239  7eef 9738                sta [a6],y
+
+; ******** Source: b816num.a
   1198  7ef1 60                 	rts
   1199                          @same:
-  1200  7ef2 18a58465ac8584a5...	+ADD32 nm_sz,nm_q
+  1200                          	+ADD32 nm_sz,nm_q
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  7ef2 18                  clc
+    97  7ef3 a584                lda .r
+    98  7ef5 65ac                adc .s
+    99  7ef7 8584                sta .r
+   100  7ef9 a586                lda .r+2
+   101  7efb 65ae                adc .s+2
+   102  7efd 8586                sta .r+2
+
+; ******** Source: b816num.a
   1201                          @dead:
-  1202  7eff 18a58065ac8580a5...	+ADD32 nm_sz,nm_p
+  1202                          	+ADD32 nm_sz,nm_p
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  7eff 18                  clc
+    97  7f00 a580                lda .r
+    98  7f02 65ac                adc .s
+    99  7f04 8580                sta .r
+   100  7f06 a582                lda .r+2
+   101  7f08 65ae                adc .s+2
+   102  7f0a 8582                sta .r+2
+
+; ******** Source: b816num.a
   1203  7f0c 80b2               	bra @l
   1204                          @go:
   1205  7f0e a00400             	ldy #4				; the length
@@ -13577,10 +27435,44 @@
   1245  7f62 85b8               	sta nm_r
   1246  7f64 b7b4               	lda [nm_root],y
   1247  7f66 85ba               	sta nm_r+2
-  1248  7f68 a5bac5bed004a5b8...	+CMP32 nm_e,nm_r
+  1248                          	+CMP32 nm_e,nm_r
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7f68 a5ba                lda .r+2
+   166  7f6a c5be                cmp .s+2
+   167  7f6c d004                bne +
+   168  7f6e a5b8                lda .r
+   169  7f70 c5bc                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1249  7f72 9038               	bcc @mv
-  1250  7f74 18a5bc65a885bca5...	+ADD32 nm_bl,nm_e
-  1251  7f81 a5bac5bed004a5b8...	+CMP32 nm_e,nm_r
+  1250                          	+ADD32 nm_bl,nm_e
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  7f74 18                  clc
+    97  7f75 a5bc                lda .r
+    98  7f77 65a8                adc .s
+    99  7f79 85bc                sta .r
+   100  7f7b a5be                lda .r+2
+   101  7f7d 65aa                adc .s+2
+   102  7f7f 85be                sta .r+2
+
+; ******** Source: b816num.a
+  1251                          	+CMP32 nm_e,nm_r
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7f81 a5ba                lda .r+2
+   166  7f83 c5be                cmp .s+2
+   167  7f85 d004                bne +
+   168  7f87 a5b8                lda .r
+   169  7f89 c5bc                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1252  7f8b f002               	beq @rt
   1253  7f8d b01d               	bcs @mv
   1254                          @rt:
@@ -13600,7 +27492,18 @@
   1268  7fa8 e582               	sbc nm_p+2
   1269  7faa 97b4               	sta [nm_root],y
   1270                          @mv:
-  1271  7fac a586c582d004a584...	+CMP32 nm_p,nm_q
+  1271                          	+CMP32 nm_p,nm_q
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  7fac a586                lda .r+2
+   166  7fae c582                cmp .s+2
+   167  7fb0 d004                bne +
+   168  7fb2 a584                lda .r
+   169  7fb4 c580                cmp .s
+   170                          +
+
+; ******** Source: b816num.a
   1272  7fb6 d003               	bne @cp
   1273  7fb8 4cf27e             	jmp @same
   1274                          @cp:
@@ -13641,7 +27544,14 @@
   1309                          
   1310                          evalnum:
   1311  7ff1 20dd3b             	jsr eval
-  1312  7ff4 a08000b738         	+LDD D_VA
+  1312                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  7ff4 a08000              ldy #.o
+   209  7ff7 b738                lda [a6],y
+
+; ******** Source: b816num.a
   1313  7ff9 c90300             	cmp #T_STR
   1314  7ffc f001               	beq @tm
   1315  7ffe 60                 	rts
@@ -13650,7 +27560,14 @@
   1318                          
   1319                          evalstr:
   1320  8002 20dd3b             	jsr eval
-  1321  8005 a08000b738         	+LDD D_VA
+  1321                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  8005 a08000              ldy #.o
+   209  8008 b738                lda [a6],y
+
+; ******** Source: b816num.a
   1322  800a c90300             	cmp #T_STR
   1323  800d d001               	bne @tm
   1324  800f 60                 	rts
@@ -13660,7 +27577,19 @@
   1328                          ; -> D0:D1
   1329                          evalint:
   1330  8013 20f17f             	jsr evalnum
-  1331  8016 18a5386980008520...	+LEAD D_VA,a0
+  1331                          	+LEAD D_VA,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  8016 18                  clc
+   268  8017 a538                lda a6
+   269  8019 698000              adc #.o
+   270  801c 8520                sta .r
+   271  801e a53a                lda a6+2
+   272  8020 690000              adc #0
+   273  8023 8522                sta .r+2
+
+; ******** Source: b816num.a
   1332  8025 4cdd74             	jmp toint
   1333                          
   1334                          ; a 24 bit address -> D1
@@ -13689,10 +27618,29 @@
   1357                          ; a condition -> D0 = 0 if false (Z set if so)
   1358                          evaltruth:
   1359  804a 20f17f             	jsr evalnum
-  1360  804d a08000b738         	+LDD D_VA
+  1360                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  804d a08000              ldy #.o
+   209  8050 b738                lda [a6],y
+
+; ******** Source: b816num.a
   1361  8052 c90100             	cmp #T_INT
   1362  8055 d021               	bne @f
-  1363  8057 a08400b7388500c8...	+LDD32 D_VA+4,d0
+  1363                          	+LDD32 D_VA+4,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8057 a08400              ldy #.o
+   217  805a b738                lda [a6],y
+   218  805c 8500                sta .r
+   219  805e c8                  iny
+   220  805f c8                  iny
+   221  8060 b738                lda [a6],y
+   222  8062 8502                sta .r+2
+
+; ******** Source: b816num.a
   1364  8064 a08800             	ldy #D_VA+8
   1365  8067 b738               	lda [a6],y
   1366  8069 0500               	ora d0
@@ -13715,22 +27663,53 @@
   1383                          
   1384                          ; ( number ) -> VA
   1385                          pnum:
-  1386  8089 a92800850020c70f   	+EXPECT '('
+  1386                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8089 a92800              lda #.c
+   292  808c 8500                sta d0
+   293  808e 20c70f              jsr expect
+
+; ******** Source: b816num.a
   1387  8091 20f17f             	jsr evalnum
   1388  8094 800b               	bra nm_close
   1389                          
   1390                          ; ( string ) -> VA
   1391                          pstrarg:
-  1392  8096 a92800850020c70f   	+EXPECT '('
+  1392                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8096 a92800              lda #.c
+   292  8099 8500                sta d0
+   293  809b 20c70f              jsr expect
+
+; ******** Source: b816num.a
   1393  809e 200280             	jsr evalstr
   1394                          nm_close:
-  1395  80a1 a92900850020c70f   	+EXPECT ')'
+  1395                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  80a1 a92900              lda #.c
+   292  80a4 8500                sta d0
+   293  80a6 20c70f              jsr expect
+
+; ******** Source: b816num.a
   1396  80a9 60                 	rts
   1397                          
   1398                          ; VA = the integer D0:D1
   1399                          setint:
   1400  80aa a90100             	lda #T_INT
-  1401  80ad a080009738         	+STD D_VA
+  1401                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  80ad a08000              ldy #.o
+   213  80b0 9738                sta [a6],y
+
+; ******** Source: b816num.a
   1402  80b2 a08400             	ldy #D_VA+4
   1403  80b5 a20000             	ldx #0
   1404  80b8 b500               -	lda d0,x
@@ -13742,9 +27721,11 @@
   1410  80c0 e00800             	cpx #8
   1411  80c3 d0f3               	bne -
   1412  80c5 60                 	rts
+  1413                          
 
 ; ******** Source: b816.a
-    32                          	; numbers, strings, evaluation helpers
+    32                           numbers, strings, evaluation helpers
+    33                          	!source "b816func.a"		;
 
 ; ******** Source: b816func.a
      1                          ; IML BASIC 65816: module func (see docs/basic816.md)
@@ -13802,9 +27783,21 @@
     53  80fe a92000             	lda #X
     54  8101 a25300             	ldx #FP_CLASS-IO
     55                          fu_fp:
-    56  8104 e220               	+A8
+    56                          	+A8
+
+; ******** macro from b816mac.a
+    54  8104 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
     57  8106 9f00fc1b           	sta IO,x
-    58  810a c220               	+A16
+    58                          	+A16
+
+; ******** macro from b816mac.a
+    58  810a c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
     59  810c afbffc1b           	lda FPCOND
     60  8110 29ff00             	and #$00ff
     61  8113 60                 	rts
@@ -13828,20 +27821,74 @@
     79  812c 60                 	rts
     80                          
     81                          fcerr:
-    82  812d a906004cc91c       	+ERROR E_FC
-    83                          
+    82                          	+ERROR E_FC
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  812d a90600              lda #.e
+   284  8130 4cc91c              jmp error
+
+; ******** Source: b816func.a
     84                          ; VA to a float / an integer (-> D0:D1), in place
     85                          fu_vaflt:
-    86  8133 18a5386980008520...	+LEAD D_VA,a0
+    86                          	+LEAD D_VA,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  8133 18                  clc
+   268  8134 a538                lda a6
+   269  8136 698000              adc #.o
+   270  8139 8520                sta .r
+   271  813b a53a                lda a6+2
+   272  813d 690000              adc #0
+   273  8140 8522                sta .r+2
+
+; ******** Source: b816func.a
     87  8142 4c3575             	jmp toflt
     88                          fu_vaint:
-    89  8145 18a5386980008520...	+LEAD D_VA,a0
+    89                          	+LEAD D_VA,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  8145 18                  clc
+   268  8146 a538                lda a6
+   269  8148 698000              adc #.o
+   270  814b 8520                sta .r
+   271  814d a53a                lda a6+2
+   272  814f 690000              adc #0
+   273  8152 8522                sta .r+2
+
+; ******** Source: b816func.a
     90  8154 4cdd74             	jmp toint
     91                          
     92                          ; VA (a string) -> A0 = its text, D0 = its length
     93                          fu_vastr:
-    94  8157 a08400b7388520c8...	+LDD32 D_VA+4,a0
-    95  8164 a08800b7388500c8...	+LDD32 D_VA+8,d0
+    94                          	+LDD32 D_VA+4,a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8157 a08400              ldy #.o
+   217  815a b738                lda [a6],y
+   218  815c 8520                sta .r
+   219  815e c8                  iny
+   220  815f c8                  iny
+   221  8160 b738                lda [a6],y
+   222  8162 8522                sta .r+2
+
+; ******** Source: b816func.a
+    95                          	+LDD32 D_VA+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8164 a08800              ldy #.o
+   217  8167 b738                lda [a6],y
+   218  8169 8500                sta .r
+   219  816b c8                  iny
+   220  816c c8                  iny
+   221  816d b738                lda [a6],y
+   222  816f 8502                sta .r+2
+
+; ******** Source: b816func.a
     96  8171 60                 	rts
     97                          
     98                          ; Z set if the next character at A5 (after spaces) is A. fu_take also takes it
@@ -13855,7 +27902,16 @@
    106                          fu_take:
    107  817d 207281             	jsr fu_isnext
    108  8180 d009               	bne +
-   109  8182 e634d002e636       	+INC32 a5
+   109                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  8182 e634                inc .r
+   133  8184 d002                bne +
+   134  8186 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
    110  8188 a90000             	lda #0
    111  818b 60                 +	rts
    112                          
@@ -13893,7 +27949,14 @@
    144                          
    145                          fn_sgn:
    146  81ba 208980             	jsr pnum
-   147  81bd a08000b738         	+LDD D_VA
+   147                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  81bd a08000              ldy #.o
+   209  81c0 b738                lda [a6],y
+
+; ******** Source: b816func.a
    148  81c2 c90100             	cmp #T_INT
    149  81c5 d01a               	bne @f
    150  81c7 a08600             	ldy #D_VA+6
@@ -13932,17 +27995,38 @@
    183                          fn_round:
    184  8202 48                 	pha
    185  8203 20f485             	jsr pnum0
-   186  8206 a08000b738         	+LDD D_VA
+   186                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  8206 a08000              ldy #.o
+   209  8209 b738                lda [a6],y
+
+; ******** Source: b816func.a
    187  820b c90300             	cmp #T_STR
    188  820e d00f               	bne @n
    189  8210 205781             	jsr fu_vastr
    190  8213 209d7a             	jsr strnum
-   191  8216 a5000502           	+TST32 d0
+   191                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  8216 a500                lda .r
+   162  8218 0502                ora .r+2
+
+; ******** Source: b816func.a
    192  821a f003               	beq @n
    193  821c 68                 	pla
    194  821d 8085               	bra fu_zero
    195                          @n:
-   196  821f a08000b738         	+LDD D_VA
+   196                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  821f a08000              ldy #.o
+   209  8222 b738                lda [a6],y
+
+; ******** Source: b816func.a
    197  8224 c90100             	cmp #T_INT
    198  8227 f021               	beq @r
    199  8229 a08400             	ldy #D_VA+4
@@ -13961,8 +28045,14 @@
    212  824a 68                 	pla
    213  824b 60                 	rts
    214                          @ov:
-   215  824c a904004cc91c       	+ERROR E_OV
-   216                          
+   215                          	+ERROR E_OV
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  824c a90400              lda #.e
+   284  824f 4cc91c              jmp error
+
+; ******** Source: b816func.a
    217                          fn_fix:
    218  8252 a92600             	lda #X+6			; toward zero
    219  8255 80ab               	bra fn_round
@@ -13972,7 +28062,14 @@
    223                          
    224                          fn_abs:
    225  825c 208980             	jsr pnum
-   226  825f a08000b738         	+LDD D_VA
+   226                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  825f a08000              ldy #.o
+   209  8262 b738                lda [a6],y
+
+; ******** Source: b816func.a
    227  8264 c90100             	cmp #T_INT
    228  8267 d00a               	bne @f
    229  8269 a08600             	ldy #D_VA+6
@@ -13998,14 +28095,24 @@
    249                          
    250                          fn_log:
    251  8291 20c680             	jsr pflt
-   252  8294 201481             	+POSITIVE
+   252                          	+POSITIVE
+
+; ******** macro from b816func.a
+    11  8294 201481              jsr fu_positive
+
+; ******** Source: b816func.a
    253  8297 a92000             	lda #X
    254  829a a24600             	ldx #FP_LN-IO
    255  829d 8054               	bra fu_fpres
    256                          
    257                          fn_log10:
    258  829f 20c680             	jsr pflt
-   259  82a2 201481             	+POSITIVE
+   259                          	+POSITIVE
+
+; ******** macro from b816func.a
+    11  82a2 201481              jsr fu_positive
+
+; ******** Source: b816func.a
    260  82a5 a92000             	lda #X+0
    261  82a8 8046               	bra fu_fpfunc
    262                          
@@ -14061,19 +28168,38 @@
    312  82f9 a08400             	ldy #D_VA+4
    313  82fc 20eb80             	jsr fu_accy
    314  82ff a90200             	lda #T_FLT
-   315  8302 a080009738         	+STD D_VA
+   315                          	+STD D_VA
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  8302 a08000              ldy #.o
+   213  8305 9738                sta [a6],y
+
+; ******** Source: b816func.a
    316  8307 60                 	rts
    317                          
    318                          ; D0:D1 = 8 random bytes
    319                          fu_rnd8:
    320  8308 a20700             	ldx #7
-   321  830b e220               	+A8
+   321                          	+A8
+
+; ******** macro from b816mac.a
+    54  830b e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    322  830d 8f21fc1b           -	sta IO_RANDBYTE			; makes a new random byte
    323  8311 af21fc1b           	lda IO_RANDBYTE
    324  8315 9500               	sta d0,x
    325  8317 ca                 	dex
    326  8318 10f3               	bpl -
-   327  831a c220               	+A16
+   327                          	+A16
+
+; ******** macro from b816mac.a
+    58  831a c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    328  831c 60                 	rts
    329                          
    330                          ; RND or RND(x): a random number from 0 up to (not including) 1
@@ -14091,8 +28217,25 @@
    342  8335 a92000             	lda #X
    343  8338 a24700             	ldx #FP_ILOAD-IO
    344  833b 200481             	jsr fu_fp
-   345  833e a900008500a90040...	+LDI32 $40000000,d0		; 2^62
-   346  8348 64046406           	+CLR32 d1
+   345                          	+LDI32 $40000000,d0		;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  833e a90000              lda #(.v) & $ffff
+    79  8341 8500                sta .r
+    80  8343 a90040              lda #((.v) >> 16) & $ffff
+    81  8346 8502                sta .r+2
+
+; ******** Source: b816func.a
+   345                           2^62
+   346                          	+CLR32 d1
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  8348 6404                stz .r
+    75  834a 6406                stz .r+2
+
+; ******** Source: b816func.a
    347  834c 208d74             	jsr wrfpint
    348  834f a96000             	lda #XA
    349  8352 a24700             	ldx #FP_ILOAD-IO
@@ -14105,9 +28248,21 @@
    356                          
    357                          ; TIMEGET: read the clock. TIME$ and the TIME... variables all describe that moment
    358                          st_timeget:
-   359  8360 e220               	+A8
+   359                          	+A8
+
+; ******** macro from b816mac.a
+    54  8360 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    360  8362 8fb2fc1b           	sta IO_CLOCK_UPDATE
-   361  8366 c220               	+A16
+   361                          	+A16
+
+; ******** macro from b816mac.a
+    58  8366 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    362  8368 60                 	rts
    363                          
    364                          ; a clock byte at A0 -> VA
@@ -14192,15 +28347,48 @@
    443                          
    444                          ; the byte A at A1, A1 + 1
    445                          fu_put1:
-   446  83f6 e220               	+A8
+   446                          	+A8
+
+; ******** macro from b816mac.a
+    54  83f6 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    447  83f8 8724               	sta [a1]
-   448  83fa c220               	+A16
-   449  83fc e624d002e626       	+INC32 a1
+   448                          	+A16
+
+; ******** macro from b816mac.a
+    58  83fa c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
+   449                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  83fc e624                inc .r
+   133  83fe d002                bne +
+   134  8400 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
    450  8402 60                 	rts
    451                          
    452                          ; TIME$: the time in ISO 8601 form, YYYY-MM-DDTHH:MM:SS.mmm (local time)
    453                          fn_time:
-   454  8403 18a5386900018524...	+LEAD D_NUMBUF,a1
+   454                          	+LEAD D_NUMBUF,a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  8403 18                  clc
+   268  8404 a538                lda a6
+   269  8406 690001              adc #.o
+   270  8409 8524                sta .r
+   271  840b a53a                lda a6+2
+   272  840d 690000              adc #0
+   273  8410 8526                sta .r+2
+
+; ******** Source: b816func.a
    455  8412 a20000             	ldx #0
    456                          @l:
    457  8415 da                 	phx
@@ -14234,7 +28422,19 @@
    485  8452 e8                 	inx
    486  8453 80c0               	bra @l
    487                          @e:
-   488  8455 18a5386900018520...	+LEAD D_NUMBUF,a0
+   488                          	+LEAD D_NUMBUF,a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  8455 18                  clc
+   268  8456 a538                lda a6
+   269  8458 690001              adc #.o
+   270  845b 8520                sta .r
+   271  845d a53a                lda a6+2
+   272  845f 690000              adc #0
+   273  8462 8522                sta .r+2
+
+; ******** Source: b816func.a
    489  8464 38                 	sec
    490  8465 a524               	lda a1
    491  8467 e520               	sbc a0
@@ -14256,12 +28456,32 @@
    507  848c a92800             	lda #'('
    508  848f 207d81             	jsr fu_take
    509  8492 d008               	bne @g
-   510  8494 a92900850020c70f   	+EXPECT ')'
+   510                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8494 a92900              lda #.c
+   292  8497 8500                sta d0
+   293  8499 20c70f              jsr expect
+
+; ******** Source: b816func.a
    511                          @g:
-   512  849c e220               	+A8
+   512                          	+A8
+
+; ******** macro from b816mac.a
+    54  849c e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    513  849e 8f21fc1b           	sta IO_RANDBYTE
    514  84a2 af21fc1b           	lda IO_RANDBYTE
-   515  84a6 c220               	+A16
+   515                          	+A16
+
+; ******** macro from b816mac.a
+    58  84a6 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    516  84a8 4ca981             	jmp fu_setb
    517                          
    518                          ; IRND(limit): a random integer from 0 to limit-1 (limit 1 or more, up to 64 bits)
@@ -14274,29 +28494,113 @@
    525  84b7 0504               	ora d1
    526  84b9 0506               	ora d1+2
    527  84bb f030               	beq @fc
-   528  84bd a5008508a502850a   	+MOV32 d0,d2			; the limit
-   529  84c5 a504850ca506850e   	+MOV32 d1,d3
+   528                          	+MOV32 d0,d2			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  84bd a500                lda .s
+    91  84bf 8508                sta .r
+    92  84c1 a502                lda .s+2
+    93  84c3 850a                sta .r+2
+
+; ******** Source: b816func.a
+   528                           the limit
+   529                          	+MOV32 d1,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  84c5 a504                lda .s
+    91  84c7 850c                sta .r
+    92  84c9 a506                lda .s+2
+    93  84cb 850e                sta .r+2
+
+; ******** Source: b816func.a
    530  84cd 200883             	jsr fu_rnd8			; 64 random bits, top bit cleared (so it's positive)
    531  84d0 a502               	lda d0+2
    532  84d2 29ff7f             	and #$7fff
    533  84d5 8502               	sta d0+2
    534  84d7 20d176             	jsr divs64			; the remainder
-   535  84da a5088500a50a8502   	+MOV32 d2,d0
-   536  84e2 a50c8504a50e8506   	+MOV32 d3,d1
+   535                          	+MOV32 d2,d0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  84da a508                lda .s
+    91  84dc 8500                sta .r
+    92  84de a50a                lda .s+2
+    93  84e0 8502                sta .r+2
+
+; ******** Source: b816func.a
+   536                          	+MOV32 d3,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  84e2 a50c                lda .s
+    91  84e4 8504                sta .r
+    92  84e6 a50e                lda .s+2
+    93  84e8 8506                sta .r+2
+
+; ******** Source: b816func.a
    537  84ea 4caa80             	jmp setint
    538                          @fc:
    539  84ed 4c2d81             	jmp fcerr
    540                          
    541                          ; ROOT(x, n): the nth root of x (an odd root of a negative number is negative)
    542                          fn_root:
-   543  84f0 a92800850020c70f   	+EXPECT '('
+   543                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  84f0 a92800              lda #.c
+   292  84f3 8500                sta d0
+   293  84f5 20c70f              jsr expect
+
+; ******** Source: b816func.a
    544  84f8 20f17f             	jsr evalnum
    545  84fb 203381             	jsr fu_vaflt
-   546  84fe a08e00b738488888...	+PUSHVA
-   547  850b a92c00850020c70f   	+EXPECT ','
+   546                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  84fe a08e00              ldy #D_VA+14
+   300  8501 b738               - lda [a6],y
+   301  8503 48                  pha
+   302  8504 88                  dey
+   303  8505 88                  dey
+   304  8506 c07e00              cpy #D_VA-2
+   305  8509 d0f6                bne -
+
+; ******** Source: b816func.a
+   547                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  850b a92c00              lda #.c
+   292  850e 8500                sta d0
+   293  8510 20c70f              jsr expect
+
+; ******** Source: b816func.a
    548  8513 20f17f             	jsr evalnum
-   549  8516 a92900850020c70f   	+EXPECT ')'
-   550  851e a09000689738c8c8...	+POPVB				; VB = x, VA = n
+   549                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8516 a92900              lda #.c
+   292  8519 8500                sta d0
+   293  851b 20c70f              jsr expect
+
+; ******** Source: b816func.a
+   550                          	+POPVB				;
+
+; ******** macro from b816mac.a
+   308  851e a09000              ldy #D_VB
+   309  8521 68                 - pla
+   310  8522 9738                sta [a6],y
+   311  8524 c8                  iny
+   312  8525 c8                  iny
+   313  8526 c0a000              cpy #D_VB+16
+   314  8529 d0f6                bne -
+
+; ******** Source: b816func.a
+   550                           VB = x, VA = n
    551  852b 203381             	jsr fu_vaflt
    552                          	; VC = 1/n
    553  852e a08400             	ldy #D_VA+4
@@ -14366,9 +28670,25 @@
    617  85d0 4c2d81             	jmp fcerr
    618                          
    619                          fn_peek:
-   620  85d3 a92800850020c70f   	+EXPECT '('
+   620                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  85d3 a92800              lda #.c
+   292  85d6 8500                sta d0
+   293  85d8 20c70f              jsr expect
+
+; ******** Source: b816func.a
    621  85db 202880             	jsr evaladdr
-   622  85de a92900850020c70f   	+EXPECT ')'
+   622                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  85de a92900              lda #.c
+   292  85e1 8500                sta d0
+   293  85e3 20c70f              jsr expect
+
+; ******** Source: b816func.a
    623  85e6 a704               	lda [d1]
    624  85e8 4ca981             	jmp fu_setb
    625                          
@@ -14379,9 +28699,25 @@
    630                          
    631                          ; ( anything ), ignored
    632                          pnum0:
-   633  85f4 a92800850020c70f   	+EXPECT '('
+   633                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  85f4 a92800              lda #.c
+   292  85f7 8500                sta d0
+   293  85f9 20c70f              jsr expect
+
+; ******** Source: b816func.a
    634  85fc 20dd3b             	jsr eval
-   635  85ff a92900850020c70f   	+EXPECT ')'
+   635                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  85ff a92900              lda #.c
+   292  8602 8500                sta d0
+   293  8604 20c70f              jsr expect
+
+; ******** Source: b816func.a
    636  8607 60                 	rts
    637                          
    638                          fn_pos:
@@ -14390,10 +28726,31 @@
    641  860f 4ca981             	jmp fu_setb
    642                          
    643                          fn_lomem:
-   644  8612 a5388504a53a8506   	+MOV32 a6,d1
+   644                          	+MOV32 a6,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8612 a538                lda .s
+    91  8614 8504                sta .r
+    92  8616 a53a                lda .s+2
+    93  8618 8506                sta .r+2
+
+; ******** Source: b816func.a
    645  861a 4cb081             	jmp fu_setd1
    646                          fn_himem:
-   647  861d a00800b7388504c8...	+LDD32 D_HIMEM,d1
+   647                          	+LDD32 D_HIMEM,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  861d a00800              ldy #.o
+   217  8620 b738                lda [a6],y
+   218  8622 8504                sta .r
+   219  8624 c8                  iny
+   220  8625 c8                  iny
+   221  8626 b738                lda [a6],y
+   222  8628 8506                sta .r+2
+
+; ******** Source: b816func.a
    648  862a 4cb081             	jmp fu_setd1
    649                          
    650                          ; ---------------------------------------------------------------- CALL
@@ -14405,12 +28762,28 @@
    656  862d a90000             	lda #0
    657  8630 800b               	bra callcore
    658                          fn_call:
-   659  8632 a92800850020c70f   	+EXPECT '('
+   659                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8632 a92800              lda #.c
+   292  8635 8500                sta d0
+   293  8637 20c70f              jsr expect
+
+; ******** Source: b816func.a
    660  863a a90100             	lda #1
    661                          callcore:
    662  863d 48                 	pha				; the form
    663  863e 202880             	jsr evaladdr
-   664  8641 d406d404           	+PUSH32 d1			; the address
+   664                          	+PUSH32 d1			;
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8641 d406                pei (.r+2)
+   196  8643 d404                pei (.r)
+
+; ******** Source: b816func.a
+   664                           the address
    665  8645 f40000             	pea 0				; the count (in bytes)
    666  8648 f40000             	pea 0				; Y
    667  864b f40000             	pea 0				; X
@@ -14438,24 +28811,71 @@
    689                          @e:
    690  8679 a30d               	lda 13,s
    691  867b f008               	beq @go
-   692  867d a92900850020c70f   	+EXPECT ')'
+   692                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  867d a92900              lda #.c
+   292  8680 8500                sta d0
+   293  8682 20c70f              jsr expect
+
+; ******** Source: b816func.a
    693                          @go:
-   694  8685 d436d434           	+PUSH32 a5			; (the frame is now at S+9)
-   695  8689 d43ad438           	+PUSH32 a6
+   694                          	+PUSH32 a5			;
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8685 d436                pei (.r+2)
+   196  8687 d434                pei (.r)
+
+; ******** Source: b816func.a
+   694                           (the frame is now at S+9)
+   695                          	+PUSH32 a6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8689 d43a                pei (.r+2)
+   196  868b d438                pei (.r)
+
+; ******** Source: b816func.a
    696  868d 4b                 	phk				; the return address (S+12)
    697  868e f4b086             	pea @ret-1
-   698  8691 e220               	+A8
+   698                          	+A8
+
+; ******** macro from b816mac.a
+    54  8691 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    699  8693 a316               	lda 22,s			; the bank of the routine, for the RTL (S+13)
    700  8695 48                 	pha
-   701  8696 c220               	+A16
+   701                          	+A16
+
+; ******** macro from b816mac.a
+    58  8696 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    702  8698 a315               	lda 21,s			; the address - 1 (S+15)
    703  869a 3a                 	dec
    704  869b 48                 	pha
-   705  869c e220               	+A8
+   705                          	+A8
+
+; ******** macro from b816mac.a
+    54  869c e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    706  869e a319               	lda 25,s			; DB = the routine's bank
    707  86a0 48                 	pha
    708  86a1 ab                 	plb
-   709  86a2 c220               	+A16
+   709                          	+A16
+
+; ******** macro from b816mac.a
+    58  86a2 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    710  86a4 a90000             	lda #0
    711  86a7 5b                 	tcd
    712  86a8 a313               	lda 19,s			; Y
@@ -14474,8 +28894,26 @@
    725  86ba 68                 	pla
    726  86bb 8504               	sta d1
    727  86bd 8606               	stx d1+2
-   728  86bf 68853868853a       	+POP32 a6
-   729  86c5 688534688536       	+POP32 a5
+   728                          	+POP32 a6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  86bf 68                  pla
+   200  86c0 8538                sta .r
+   201  86c2 68                  pla
+   202  86c3 853a                sta .r+2
+
+; ******** Source: b816func.a
+   729                          	+POP32 a5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  86c5 68                  pla
+   200  86c6 8534                sta .r
+   201  86c8 68                  pla
+   202  86c9 8536                sta .r+2
+
+; ******** Source: b816func.a
    730  86cb 3b                 	tsc
    731  86cc 18                 	clc
    732  86cd 690e00             	adc #14
@@ -14486,12 +28924,34 @@
    737                          
    738                          fn_len:
    739  86d4 209680             	jsr pstrarg
-   740  86d7 a08800b7388504c8...	+LDD32 D_VA+8,d1
+   740                          	+LDD32 D_VA+8,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  86d7 a08800              ldy #.o
+   217  86da b738                lda [a6],y
+   218  86dc 8504                sta .r
+   219  86de c8                  iny
+   220  86df c8                  iny
+   221  86e0 b738                lda [a6],y
+   222  86e2 8506                sta .r+2
+
+; ******** Source: b816func.a
    741  86e4 4cb081             	jmp fu_setd1
    742                          
    743                          fn_asc:
    744  86e7 209680             	jsr pstrarg
-   745  86ea a08800b738c8c817...	+TSTD32 D_VA+8
+   745                          	+TSTD32 D_VA+8
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  86ea a08800              ldy #.o
+   243  86ed b738                lda [a6],y
+   244  86ef c8                  iny
+   245  86f0 c8                  iny
+   246  86f1 1738                ora [a6],y
+
+; ******** Source: b816func.a
    746  86f3 d003               	bne +
    747  86f5 4c2d81             	jmp fcerr
    748  86f8 205781             +	jsr fu_vastr
@@ -14533,27 +28993,98 @@
    784  873f 6508               	adc d2
    785  8741 8500               	sta d0
    786  8743 6402               	stz d0+2
-   787  8745 a5208528a522852a   	+MOV32 a0,a2
+   787                          	+MOV32 a0,a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8745 a520                lda .s
+    91  8747 8528                sta .r
+    92  8749 a522                lda .s+2
+    93  874b 852a                sta .r+2
+
+; ******** Source: b816func.a
    788  874d 20e57b             	jsr mkstr
-   789  8750 a5208524a5228526   	+MOV32 a0,a1
+   789                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8750 a520                lda .s
+    91  8752 8524                sta .r
+    92  8754 a522                lda .s+2
+    93  8756 8526                sta .r+2
+
+; ******** Source: b816func.a
    790  8758 a508               	lda d2
    791  875a f00e               	beq +
    792  875c a92000             	lda #' '
    793  875f 20f683             	jsr fu_put1
-   794  8762 a500d002c602c600   	+DEC32 d0
-   795  876a a5288520a52a8522   +	+MOV32 a2,a0
+   794                          	+DEC32 d0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  8762 a500                lda .r
+   139  8764 d002                bne +
+   140  8766 c602                dec .r+2
+   141  8768 c600               + dec .r
+
+; ******** Source: b816func.a
+   795                          +	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  876a a528                lda .s
+    91  876c 8520                sta .r
+    92  876e a52a                lda .s+2
+    93  8770 8522                sta .r+2
+
+; ******** Source: b816func.a
    796  8772 4c9f7b             	jmp copyb
    797                          
    798                          ; ( string , n ) -> VA = the string, D1 = n (0-65535)
    799                          strn:
-   800  8775 a92800850020c70f   	+EXPECT '('
+   800                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8775 a92800              lda #.c
+   292  8778 8500                sta d0
+   293  877a 20c70f              jsr expect
+
+; ******** Source: b816func.a
    801  877d 200280             	jsr evalstr
-   802  8780 a08e00b738488888...	+PUSHVA
-   803  878d a92c00850020c70f   	+EXPECT ','
+   802                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  8780 a08e00              ldy #D_VA+14
+   300  8783 b738               - lda [a6],y
+   301  8785 48                  pha
+   302  8786 88                  dey
+   303  8787 88                  dey
+   304  8788 c07e00              cpy #D_VA-2
+   305  878b d0f6                bne -
+
+; ******** Source: b816func.a
+   803                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  878d a92c00              lda #.c
+   292  8790 8500                sta d0
+   293  8792 20c70f              jsr expect
+
+; ******** Source: b816func.a
    804  8795 201380             	jsr evalint
    805  8798 202481             	jsr fu_u16
    806  879b d404               	pei (d1)
-   807  879d a92900850020c70f   	+EXPECT ')'
+   807                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  879d a92900              lda #.c
+   292  87a0 8500                sta d0
+   293  87a2 20c70f              jsr expect
+
+; ******** Source: b816func.a
    808  87a5 fa                 	plx
    809  87a6 a08000             	ldy #D_VA			; the string back into VA (the 68000 also leaves it in VB)
    810  87a9 68                 -	pla
@@ -14606,10 +29137,37 @@
    857                          
    858                          ; MID$(string, start [, length])
    859                          fn_mid:
-   860  87f3 a92800850020c70f   	+EXPECT '('
+   860                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  87f3 a92800              lda #.c
+   292  87f6 8500                sta d0
+   293  87f8 20c70f              jsr expect
+
+; ******** Source: b816func.a
    861  87fb 200280             	jsr evalstr
-   862  87fe a08e00b738488888...	+PUSHVA
-   863  880b a92c00850020c70f   	+EXPECT ','
+   862                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  87fe a08e00              ldy #D_VA+14
+   300  8801 b738               - lda [a6],y
+   301  8803 48                  pha
+   302  8804 88                  dey
+   303  8805 88                  dey
+   304  8806 c07e00              cpy #D_VA-2
+   305  8809 d0f6                bne -
+
+; ******** Source: b816func.a
+   863                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  880b a92c00              lda #.c
+   292  880e 8500                sta d0
+   293  8810 20c70f              jsr expect
+
+; ******** Source: b816func.a
    864  8813 201380             	jsr evalint
    865  8816 202481             	jsr fu_u16
    866  8819 a504               	lda d1
@@ -14625,7 +29183,15 @@
    876  8832 202481             	jsr fu_u16
    877                          @nl:
    878  8835 d404               	pei (d1)
-   879  8837 a92900850020c70f   	+EXPECT ')'
+   879                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8837 a92900              lda #.c
+   292  883a 8500                sta d0
+   293  883c 20c70f              jsr expect
+
+; ******** Source: b816func.a
    880  883f 68                 	pla
    881  8840 8514               	sta d5				; length
    882  8842 68                 	pla
@@ -14662,9 +29228,21 @@
    913                          hextext:
    914  8878 a02801             	ldy #D_NUMBUF+40
    915  887b a90000             	lda #0
-   916  887e e220               	+A8
+   916                          	+A8
+
+; ******** macro from b816mac.a
+    54  887e e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    917  8880 9738               	sta [a6],y
-   918  8882 c220               	+A16
+   918                          	+A16
+
+; ******** macro from b816mac.a
+    58  8882 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    919  8884 640c               	stz d3				; digits
    920                          @l:
    921  8886 88                 	dey
@@ -14672,9 +29250,21 @@
    923  8889 290f00             	and #15
    924  888c aa                 	tax
    925  888d bdca88             	lda fu_hexdig,x
-   926  8890 e220               	+A8
+   926                          	+A8
+
+; ******** macro from b816mac.a
+    54  8890 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    927  8892 9738               	sta [a6],y
-   928  8894 c220               	+A16
+   928                          	+A16
+
+; ******** macro from b816mac.a
+    58  8894 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
    929  8896 e60c               	inc d3
    930  8898 a20400             	ldx #4
    931  889b 4602               -	lsr d0+2
@@ -14707,10 +29297,37 @@
    958                          
    959                          ; VA = a temporary copy of D0 bytes at A0
    960                          copystr:
-   961  88da a5208528a522852a   	+MOV32 a0,a2
+   961                          	+MOV32 a0,a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  88da a520                lda .s
+    91  88dc 8528                sta .r
+    92  88de a522                lda .s+2
+    93  88e0 852a                sta .r+2
+
+; ******** Source: b816func.a
    962  88e2 20e57b             	jsr mkstr
-   963  88e5 a5208524a5228526   	+MOV32 a0,a1
-   964  88ed a5288520a52a8522   	+MOV32 a2,a0
+   963                          	+MOV32 a0,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  88e5 a520                lda .s
+    91  88e7 8524                sta .r
+    92  88e9 a522                lda .s+2
+    93  88eb 8526                sta .r+2
+
+; ******** Source: b816func.a
+   964                          	+MOV32 a2,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  88ed a528                lda .s
+    91  88ef 8520                sta .r
+    92  88f1 a52a                lda .s+2
+    93  88f3 8522                sta .r+2
+
+; ******** Source: b816func.a
    965  88f5 4c9f7b             	jmp copyb
    966                          
    967                          ; HEX$(n): hex digits without leading zeros. A negative number is shown as its 64 bit
@@ -14733,9 +29350,27 @@
    984  8913 9003               	bcc +
    985  8915 a93f00             	lda #63
    986  8918 8540               +	sta t0
-   987  891a 18a5386940018524...	+LEAD D_SCRATCH,a1
+   987                          	+LEAD D_SCRATCH,a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  891a 18                  clc
+   268  891b a538                lda a6
+   269  891d 694001              adc #.o
+   270  8920 8524                sta .r
+   271  8922 a53a                lda a6+2
+   272  8924 690000              adc #0
+   273  8927 8526                sta .r+2
+
+; ******** Source: b816func.a
    988  8929 a00000             	ldy #0
-   989  892c e220               	+A8
+   989                          	+A8
+
+; ******** macro from b816mac.a
+    54  892c e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
    990  892e c440               -	cpy t0
    991  8930 f007               	beq +
    992  8932 b720               	lda [a0],y
@@ -14744,8 +29379,23 @@
    995  8937 80f5               	bra -
    996  8939 a900               +	lda #0
    997  893b 9724               	sta [a1],y
-   998  893d c220               	+A16
-   999  893f a5248520a5268522   	+MOV32 a1,a0
+   998                          	+A16
+
+; ******** macro from b816mac.a
+    58  893d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
+   999                          	+MOV32 a1,a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  893f a524                lda .s
+    91  8941 8520                sta .r
+    92  8943 a526                lda .s+2
+    93  8945 8522                sta .r+2
+
+; ******** Source: b816func.a
   1000  8947 20b610             	jsr peeka0
   1001  894a a500               	lda d0
   1002  894c 29ff00             	and #$00ff
@@ -14768,9 +29418,27 @@
   1019  8975 c96800             	cmp #'h'
   1020  8978 d049               	bne @zero
   1021                          @p2:
-  1022  897a e620d002e622       	+INC32 a0
+  1022                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  897a e620                inc .r
+   133  897c d002                bne +
+   134  897e e622                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
   1023                          @p1:
-  1024  8980 e620d002e622       	+INC32 a0
+  1024                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  8980 e620                inc .r
+   133  8982 d002                bne +
+   134  8984 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
   1025                          @num:
   1026  8986 20a578             	jsr hexnum
   1027  8989 a508               	lda d2
@@ -14782,13 +29450,54 @@
   1033  8997 c94800             	cmp #'H'
   1034  899a d006               	bne @e
   1035                          @h:
-  1036  899c e620d002e622       	+INC32 a0
+  1036                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  899c e620                inc .r
+   133  899e d002                bne +
+   134  89a0 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
   1037                          @e:
-  1038  89a2 d402d400           	+PUSH32 d0
-  1039  89a6 d406d404           	+PUSH32 d1
+  1038                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  89a2 d402                pei (.r+2)
+   196  89a4 d400                pei (.r)
+
+; ******** Source: b816func.a
+  1039                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  89a6 d406                pei (.r+2)
+   196  89a8 d404                pei (.r)
+
+; ******** Source: b816func.a
   1040  89aa 20b610             	jsr peeka0
-  1041  89ad 688504688506       	+POP32 d1
-  1042  89b3 688500688502       	+POP32 d0
+  1041                          	+POP32 d1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  89ad 68                  pla
+   200  89ae 8504                sta .r
+   201  89b0 68                  pla
+   202  89b1 8506                sta .r+2
+
+; ******** Source: b816func.a
+  1042                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  89b3 68                  pla
+   200  89b4 8500                sta .r
+   201  89b6 68                  pla
+   202  89b7 8502                sta .r+2
+
+; ******** Source: b816func.a
   1043  89b9 a720               	lda [a0]
   1044  89bb 29ff00             	and #$00ff
   1045  89be d003               	bne @zero
@@ -14804,11 +29513,26 @@
   1055                          
   1056                          ; INSTR([start,] string, find): where find is in string (1 = the first character), or 0
   1057                          fn_instr:
-  1058  89cf a92800850020c70f   	+EXPECT '('
+  1058                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  89cf a92800              lda #.c
+   292  89d2 8500                sta d0
+   293  89d4 20c70f              jsr expect
+
+; ******** Source: b816func.a
   1059  89d7 f40000             	pea 0
   1060  89da f40100             	pea 1				; start
   1061  89dd 20dd3b             	jsr eval
-  1062  89e0 a08000b738         	+LDD D_VA
+  1062                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  89e0 a08000              ldy #.o
+   209  89e3 b738                lda [a6],y
+
+; ******** Source: b816func.a
   1063  89e5 c90300             	cmp #T_STR
   1064  89e8 f026               	beq @s
   1065  89ea 204581             	jsr fu_vaint
@@ -14824,20 +29548,133 @@
   1075                          +
   1076  89ff 68                 	pla
   1077  8a00 68                 	pla
-  1078  8a01 d406d404           	+PUSH32 d1
-  1079  8a05 a92c00850020c70f   	+EXPECT ','
+  1078                          	+PUSH32 d1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8a01 d406                pei (.r+2)
+   196  8a03 d404                pei (.r)
+
+; ******** Source: b816func.a
+  1079                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8a05 a92c00              lda #.c
+   292  8a08 8500                sta d0
+   293  8a0a 20c70f              jsr expect
+
+; ******** Source: b816func.a
   1080  8a0d 200280             	jsr evalstr
   1081                          @s:
-  1082  8a10 a08e00b738488888...	+PUSHVA
-  1083  8a1d a92c00850020c70f   	+EXPECT ','
+  1082                          	+PUSHVA
+
+; ******** macro from b816mac.a
+   299  8a10 a08e00              ldy #D_VA+14
+   300  8a13 b738               - lda [a6],y
+   301  8a15 48                  pha
+   302  8a16 88                  dey
+   303  8a17 88                  dey
+   304  8a18 c07e00              cpy #D_VA-2
+   305  8a1b d0f6                bne -
+
+; ******** Source: b816func.a
+  1083                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8a1d a92c00              lda #.c
+   292  8a20 8500                sta d0
+   293  8a22 20c70f              jsr expect
+
+; ******** Source: b816func.a
   1084  8a25 200280             	jsr evalstr
-  1085  8a28 a92900850020c70f   	+EXPECT ')'
-  1086  8a30 a09000689738c8c8...	+POPVB
-  1087  8a3d 688514688516       	+POP32 d5			; start
-  1088  8a43 a09400b7388520c8...	+LDD32 D_VB+4,a0		; string
-  1089  8a50 a09800b7388500c8...	+LDD32 D_VB+8,d0
-  1090  8a5d a08400b7388524c8...	+LDD32 D_VA+4,a1		; find
-  1091  8a6a a08800b7388504c8...	+LDD32 D_VA+8,d1
+  1085                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8a28 a92900              lda #.c
+   292  8a2b 8500                sta d0
+   293  8a2d 20c70f              jsr expect
+
+; ******** Source: b816func.a
+  1086                          	+POPVB
+
+; ******** macro from b816mac.a
+   308  8a30 a09000              ldy #D_VB
+   309  8a33 68                 - pla
+   310  8a34 9738                sta [a6],y
+   311  8a36 c8                  iny
+   312  8a37 c8                  iny
+   313  8a38 c0a000              cpy #D_VB+16
+   314  8a3b d0f6                bne -
+
+; ******** Source: b816func.a
+  1087                          	+POP32 d5			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8a3d 68                  pla
+   200  8a3e 8514                sta .r
+   201  8a40 68                  pla
+   202  8a41 8516                sta .r+2
+
+; ******** Source: b816func.a
+  1087                           start
+  1088                          	+LDD32 D_VB+4,a0		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8a43 a09400              ldy #.o
+   217  8a46 b738                lda [a6],y
+   218  8a48 8520                sta .r
+   219  8a4a c8                  iny
+   220  8a4b c8                  iny
+   221  8a4c b738                lda [a6],y
+   222  8a4e 8522                sta .r+2
+
+; ******** Source: b816func.a
+  1088                           string
+  1089                          	+LDD32 D_VB+8,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8a50 a09800              ldy #.o
+   217  8a53 b738                lda [a6],y
+   218  8a55 8500                sta .r
+   219  8a57 c8                  iny
+   220  8a58 c8                  iny
+   221  8a59 b738                lda [a6],y
+   222  8a5b 8502                sta .r+2
+
+; ******** Source: b816func.a
+  1090                          	+LDD32 D_VA+4,a1		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8a5d a08400              ldy #.o
+   217  8a60 b738                lda [a6],y
+   218  8a62 8524                sta .r
+   219  8a64 c8                  iny
+   220  8a65 c8                  iny
+   221  8a66 b738                lda [a6],y
+   222  8a68 8526                sta .r+2
+
+; ******** Source: b816func.a
+  1090                           find
+  1091                          	+LDD32 D_VA+8,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8a6a a08800              ldy #.o
+   217  8a6d b738                lda [a6],y
+   218  8a6f 8504                sta .r
+   219  8a71 c8                  iny
+   220  8a72 c8                  iny
+   221  8a73 b738                lda [a6],y
+   222  8a75 8506                sta .r+2
+
+; ******** Source: b816func.a
   1092  8a77 38                 	sec				; last place it could start (0 based)
   1093  8a78 a500               	lda d0
   1094  8a7a e504               	sbc d1
@@ -14846,10 +29683,40 @@
   1097  8a80 e506               	sbc d1+2
   1098  8a82 850a               	sta d2+2
   1099  8a84 9056               	bcc @no
-  1100  8a86 a514850ca516850e   	+MOV32 d5,d3
-  1101  8a8e a50cd002c60ec60c   	+DEC32 d3			; place (0 based)
+  1100                          	+MOV32 d5,d3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8a86 a514                lda .s
+    91  8a88 850c                sta .r
+    92  8a8a a516                lda .s+2
+    93  8a8c 850e                sta .r+2
+
+; ******** Source: b816func.a
+  1101                          	+DEC32 d3			;
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  8a8e a50c                lda .r
+   139  8a90 d002                bne +
+   140  8a92 c60e                dec .r+2
+   141  8a94 c60c               + dec .r
+
+; ******** Source: b816func.a
+  1101                           place (0 based)
   1102                          @l:
-  1103  8a96 a50ac50ed004a508...	+CMP32 d3,d2
+  1103                          	+CMP32 d3,d2
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  8a96 a50a                lda .r+2
+   166  8a98 c50e                cmp .s+2
+   167  8a9a d004                bne +
+   168  8a9c a508                lda .r
+   169  8a9e c50c                cmp .s
+   170                          +
+
+; ******** Source: b816func.a
   1104  8aa0 903a               	bcc @no
   1105  8aa2 18                 	clc
   1106  8aa3 a520               	lda a0
@@ -14862,19 +29729,58 @@
   1113                          @c:
   1114  8ab2 c404               	cpy d1
   1115  8ab4 f00d               	beq @yes
-  1116  8ab6 e220               	+A8
+  1116                          	+A8
+
+; ******** macro from b816mac.a
+    54  8ab6 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
   1117  8ab8 b728               	lda [a2],y
   1118  8aba d724               	cmp [a1],y
-  1119  8abc c220               	+A16
+  1119                          	+A16
+
+; ******** macro from b816mac.a
+    58  8abc c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
   1120  8abe d014               	bne @n
   1121  8ac0 c8                 	iny
   1122  8ac1 80ef               	bra @c
   1123                          @yes:
-  1124  8ac3 a50c8504a50e8506   	+MOV32 d3,d1
-  1125  8acb e604d002e606       	+INC32 d1
+  1124                          	+MOV32 d3,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8ac3 a50c                lda .s
+    91  8ac5 8504                sta .r
+    92  8ac7 a50e                lda .s+2
+    93  8ac9 8506                sta .r+2
+
+; ******** Source: b816func.a
+  1125                          	+INC32 d1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  8acb e604                inc .r
+   133  8acd d002                bne +
+   134  8acf e606                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
   1126  8ad1 4cb081             	jmp fu_setd1
   1127                          @n:
-  1128  8ad4 e60cd002e60e       	+INC32 d3
+  1128                          	+INC32 d3
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  8ad4 e60c                inc .r
+   133  8ad6 d002                bne +
+   134  8ad8 e60e                inc .r+2
+   135                          +
+
+; ******** Source: b816func.a
   1129  8ada 80ba               	bra @l
   1130                          @no:
   1131  8adc 4ca481             	jmp fu_zero
@@ -14883,17 +29789,58 @@
   1134                          
   1135                          ; STRING$(n, character code or string)
   1136                          fn_string:
-  1137  8ae2 a92800850020c70f   	+EXPECT '('
+  1137                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8ae2 a92800              lda #.c
+   292  8ae5 8500                sta d0
+   293  8ae7 20c70f              jsr expect
+
+; ******** Source: b816func.a
   1138  8aea 201380             	jsr evalint
   1139  8aed 202481             	jsr fu_u16
   1140  8af0 d404               	pei (d1)
-  1141  8af2 a92c00850020c70f   	+EXPECT ','
+  1141                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8af2 a92c00              lda #.c
+   292  8af5 8500                sta d0
+   293  8af7 20c70f              jsr expect
+
+; ******** Source: b816func.a
   1142  8afa 20dd3b             	jsr eval
-  1143  8afd a92900850020c70f   	+EXPECT ')'
-  1144  8b05 a08000b738         	+LDD D_VA
+  1143                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8afd a92900              lda #.c
+   292  8b00 8500                sta d0
+   293  8b02 20c70f              jsr expect
+
+; ******** Source: b816func.a
+  1144                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  8b05 a08000              ldy #.o
+   209  8b08 b738                lda [a6],y
+
+; ******** Source: b816func.a
   1145  8b0a c90300             	cmp #T_STR
   1146  8b0d d01a               	bne @n
-  1147  8b0f a08800b738c8c817...	+TSTD32 D_VA+8
+  1147                          	+TSTD32 D_VA+8
+
+; ******** macro from b816mac.a
+   241                          .o
+   242  8b0f a08800              ldy #.o
+   243  8b12 b738                lda [a6],y
+   244  8b14 c8                  iny
+   245  8b15 c8                  iny
+   246  8b16 1738                ora [a6],y
+
+; ******** Source: b816func.a
   1148  8b18 d003               	bne +
   1149  8b1a 4c2d81             	jmp fcerr
   1150  8b1d 205781             +	jsr fu_vastr
@@ -14915,16 +29862,35 @@
   1166                          ; VA = D0 copies of the byte D2
   1167                          fillstr:
   1168  8b38 20e57b             	jsr mkstr
-  1169  8b3b a5000502           	+TST32 d0
+  1169                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  8b3b a500                lda .r
+   162  8b3d 0502                ora .r+2
+
+; ******** Source: b816func.a
   1170  8b3f f010               	beq @r
   1171  8b41 a00000             	ldy #0
   1172  8b44 a508               	lda d2
-  1173  8b46 e220               	+A8
+  1173                          	+A8
+
+; ******** macro from b816mac.a
+    54  8b46 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
   1174  8b48 9720               -	sta [a0],y
   1175  8b4a c8                 	iny
   1176  8b4b c400               	cpy d0
   1177  8b4d d0f9               	bne -
-  1178  8b4f c220               	+A16
+  1178                          	+A16
+
+; ******** macro from b816mac.a
+    58  8b4f c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
   1179                          @r:
   1180  8b51 60                 	rts
   1181                          
@@ -14949,9 +29915,25 @@
   1200  8b70 68                 	pla
   1201  8b71 8514               	sta d5
   1202  8b73 205781             	jsr fu_vastr
-  1203  8b76 a5208528a522852a   	+MOV32 a0,a2
+  1203                          	+MOV32 a0,a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8b76 a520                lda .s
+    91  8b78 8528                sta .r
+    92  8b7a a522                lda .s+2
+    93  8b7c 852a                sta .r+2
+
+; ******** Source: b816func.a
   1204  8b7e 20e57b             	jsr mkstr
-  1205  8b81 a5000502           	+TST32 d0
+  1205                          	+TST32 d0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  8b81 a500                lda .r
+   162  8b83 0502                ora .r+2
+
+; ******** Source: b816func.a
   1206  8b85 f020               	beq @r
   1207  8b87 a00000             	ldy #0
   1208                          @l:
@@ -14964,9 +29946,21 @@
   1215  8b96 8a                 	txa
   1216  8b97 b003               	bcs +
   1217  8b99 492000             	eor #$20
-  1218  8b9c e220               +	+A8
+  1218                          +	+A8
+
+; ******** macro from b816mac.a
+    54  8b9c e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
   1219  8b9e 9720               	sta [a0],y
-  1220  8ba0 c220               	+A16
+  1220                          	+A16
+
+; ******** macro from b816mac.a
+    58  8ba0 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
   1221  8ba2 c8                 	iny
   1222  8ba3 c400               	cpy d0
   1223  8ba5 d0e3               	bne @l
@@ -14975,24 +29969,57 @@
   1226                          
   1227                          ; INKEY$: the key waiting, or "" if there's none
   1228                          fn_inkey:
-  1229  8ba8 64006402           	+CLR32 d0
-  1230  8bac e220               	+A8
+  1229                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  8ba8 6400                stz .r
+    75  8baa 6402                stz .r+2
+
+; ******** Source: b816func.a
+  1230                          	+A8
+
+; ******** macro from b816mac.a
+    54  8bac e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
   1231  8bae af00fc1b           	lda IO_KEYQ_SIZE
-  1232  8bb2 c220               	+A16
+  1232                          	+A16
+
+; ******** macro from b816mac.a
+    58  8bb2 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
   1233  8bb4 29ff00             	and #$00ff
   1234  8bb7 d003               	bne +
   1235  8bb9 4ce57b             	jmp mkstr
   1236  8bbc af01fc1b           +	lda IO_KEYQ_WAITING
   1237  8bc0 29ff00             	and #$00ff
   1238  8bc3 8508               	sta d2
-  1239  8bc5 e220               	+A8
+  1239                          	+A8
+
+; ******** macro from b816mac.a
+    54  8bc5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816func.a
   1240  8bc7 8f02fc1b           	sta IO_KEYQ_DEQUEUE
-  1241  8bcb c220               	+A16
+  1241                          	+A16
+
+; ******** macro from b816mac.a
+    58  8bcb c220                rep #$20
+    59                           !al
+
+; ******** Source: b816func.a
   1242  8bcd a90100             	lda #1
   1243  8bd0 4c348b             	jmp fu_fill
+  1244                          
 
 ; ******** Source: b816.a
-    33                          	; numeric functions, time, CALL, string functions
+    33                           numeric functions, time, CALL, string functions
+    34                          	!source "b816file.a"		;
 
 ; ******** Source: b816file.a
      1                          ; IML BASIC 65816: module file (see docs/basic816.md)
@@ -15024,9 +30051,21 @@
     27                          ; call the MLI: A = the call number, the table at FT -> D0 = the ProDOS error, Z set if
     28                          ; none (A = it too). Keeps the other pseudo registers
     29                          mli:
-    30  8be7 e220               	+A8
+    30                          	+A8
+
+; ******** macro from b816mac.a
+    54  8be7 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
     31  8be9 8ff40f00           	sta+3 FTRAMP+4
-    32  8bed c220               	+A16
+    32                          	+A16
+
+; ******** macro from b816mac.a
+    58  8bed c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
     33  8bef a92210             	lda #$1022			; JSL $001010
     34  8bf2 8ff00f00           	sta+3 FTRAMP
     35  8bf6 a91000             	lda #(MLI_ENTRY >> 8) & $ffff
@@ -15075,7 +30114,15 @@
     78  8c46 29ff00             	and #$00ff
     79  8c49 4cc91c             	jmp error
     80                          @io:
-    81  8c4c a924004cc91c       	+ERROR E_IO			; $27, $52 and anything else
+    81                          	+ERROR E_IO			;
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  8c4c a92400              lda #.e
+   284  8c4f 4cc91c              jmp error
+
+; ******** Source: b816file.a
+    81                           $27, $52 and anything else
     82                          fi_etab:
     83  8c52 4320462150234725...	!byte $43,E_BN,$46,E_FNF,$50,E_AO,$47,E_FE,$48,E_DK,$4c,E_IE,$40,E_NM,$4b,E_NM
     84  8c62 42294929282a452a...	!byte $42,E_TF,$49,E_TF,$28,E_DU,$45,E_DU,$2b,E_PD,$4e,E_PD,$44,E_PN,$4d,E_FC
@@ -15092,9 +30139,21 @@
     95                          
     96                          ; the byte at D_x+D3 (fi_at's Y) = A
     97                          fi_st:
-    98  8c7d e220               	+A8
+    98                          	+A8
+
+; ******** macro from b816mac.a
+    54  8c7d e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
     99  8c7f 9738               	sta [a6],y
-   100  8c81 c220               	+A16
+   100                          	+A16
+
+; ******** macro from b816mac.a
+    58  8c81 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
    101  8c83 60                 	rts
    102                          
    103                          ; A = the ref_num of file index D3 in the high byte, A in the low (+0 pcount, +1 ref_num)
@@ -15122,14 +30181,29 @@
    125  8ca2 640e               	stz d3+2
    126  8ca4 60                 	rts
    127                          fi_bn:
-   128  8ca5 a920004cc91c       	+ERROR E_BN
-   129                          
+   128                          	+ERROR E_BN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  8ca5 a92000              lda #.e
+   284  8ca8 4cc91c              jmp error
+
+; ******** Source: b816file.a
    130                          ; [#]n at A5 -> D3 = the index of file n (not checked for being open)
    131                          fi_hashn:
    132  8cab 20b60f             	jsr peek
    133  8cae c92300             	cmp #'#'
    134  8cb1 d006               	bne @n
-   135  8cb3 e634d002e636       	+INC32 a5
+   135                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  8cb3 e634                inc .r
+   133  8cb5 d002                bne +
+   134  8cb7 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    136                          @n:
    137  8cb9 201380             	jsr evalint
    138  8cbc 80d2               	bra fnum
@@ -15156,7 +30230,29 @@
    159                          ; the "#n," of PRINT # and WRITE # at A5: D_FOUT = n (a file open for output, else Bad file
    160                          ; number / Bad file mode). No # there: D_FOUT = 0 (the screen)
    161                          pfile:
-   162  8cd7 a0f807e220a90097...	+CLRDB D_FOUT
+   162                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  8cd7 a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  8cda e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  8cdc a900                lda #0
+   263  8cde 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  8ce0 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
    163  8ce2 20b60f             	jsr peek
    164  8ce5 c92300             	cmp #'#'
    165  8ce8 d023               	bne @r
@@ -15166,18 +30262,61 @@
    169  8cf2 d01a               	bne fi_bm
    170  8cf4 a50c               	lda d3
    171  8cf6 1a                 	inc
-   172  8cf7 a0f807e2209738c2...	+STDB D_FOUT
+   172                          	+STDB D_FOUT
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  8cf7 a0f807              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  8cfa e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  8cfc 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  8cfe c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
    173  8d00 20df8d             	jsr stmtend			; a comma, or nothing (PRINT #1: a new line)
    174  8d03 f008               	beq @r
-   175  8d05 a92c00850020c70f   	+EXPECT ','
+   175                          	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  8d05 a92c00              lda #.c
+   292  8d08 8500                sta d0
+   293  8d0a 20c70f              jsr expect
+
+; ******** Source: b816file.a
    176                          @r:
    177  8d0d 60                 	rts
    178                          fi_bm:
-   179  8d0e a922004cc91c       	+ERROR E_BM
-   180                          
+   179                          	+ERROR E_BM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  8d0e a92200              lda #.e
+   284  8d11 4cc91c              jmp error
+
+; ******** Source: b816file.a
    181                          ; the column the output is at (D_FOUT's file, or the screen's cursor) -> D0.L. Keeps the rest
    182                          outcol:
-   183  8d14 a0f807b73829ff00   	+LDDB D_FOUT
+   183                          	+LDDB D_FOUT
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  8d14 a0f807              ldy #.o
+   250  8d17 b738                lda [a6],y
+   251  8d19 29ff00              and #$00ff
+
+; ******** Source: b816file.a
    184  8d1c f009               	beq @s
    185  8d1e 18                 	clc
    186  8d1f 69ef07             	adc #D_FCOL-1
@@ -15245,19 +30384,65 @@
    248                          ; a string expression at A5 -> a counted path (up to 64 characters, else Bad file name) at
    249                          ; A1 (65 bytes). Keeps A1
    250                          getpath:
-   251  8d8e d426d424           	+PUSH32 a1
+   251                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8d8e d426                pei (.r+2)
+   196  8d90 d424                pei (.r)
+
+; ******** Source: b816file.a
    252  8d92 200280             	jsr evalstr
-   253  8d95 688524688526       	+POP32 a1
-   254  8d9b a08800b7388500c8...	+LDD32 D_VA+8, d0
+   253                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8d95 68                  pla
+   200  8d96 8524                sta .r
+   201  8d98 68                  pla
+   202  8d99 8526                sta .r+2
+
+; ******** Source: b816file.a
+   254                          	+LDD32 D_VA+8, d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8d9b a08800              ldy #.o
+   217  8d9e b738                lda [a6],y
+   218  8da0 8500                sta .r
+   219  8da2 c8                  iny
+   220  8da3 c8                  iny
+   221  8da4 b738                lda [a6],y
+   222  8da6 8502                sta .r+2
+
+; ******** Source: b816file.a
    255  8da8 a502               	lda d0+2
    256  8daa d02d               	bne @nm
    257  8dac a500               	lda d0
    258  8dae c94100             	cmp #65
    259  8db1 b026               	bcs @nm
-   260  8db3 a08400b7388520c8...	+LDD32 D_VA+4, a0
+   260                          	+LDD32 D_VA+4, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  8db3 a08400              ldy #.o
+   217  8db6 b738                lda [a6],y
+   218  8db8 8520                sta .r
+   219  8dba c8                  iny
+   220  8dbb c8                  iny
+   221  8dbc b738                lda [a6],y
+   222  8dbe 8522                sta .r+2
+
+; ******** Source: b816file.a
    261  8dc0 a600               	ldx d0
    262  8dc2 a00000             	ldy #0
-   263  8dc5 e220               	+A8
+   263                          	+A8
+
+; ******** macro from b816mac.a
+    54  8dc5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
    264  8dc7 a500               	lda d0
    265  8dc9 8724               	sta [a1]
    266  8dcb 8a                 	txa
@@ -15269,11 +30454,23 @@
    272  8dd3 ca                 	dex
    273  8dd4 d0f8               	bne @l
    274                          @r:
-   275  8dd6 c220               	+A16
+   275                          	+A16
+
+; ******** macro from b816mac.a
+    58  8dd6 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
    276  8dd8 60                 	rts
    277                          @nm:
-   278  8dd9 a928004cc91c       	+ERROR E_NM
-   279                          
+   278                          	+ERROR E_NM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  8dd9 a92800              lda #.e
+   284  8ddc 4cc91c              jmp error
+
+; ******** Source: b816file.a
    280                          ; at the end of a statement (nothing, : or ELSE)? Z set if so. D0 = A = the next character
    281                          stmtend:
    282  8ddf 20b60f             	jsr peek
@@ -15357,9 +30554,45 @@
    360                          ; close every file (RUN, NEW, CLEAR, END, LOMEM, editing the program); errors are ignored.
    361                          ; Keeps all registers
    362                          closeall:
-   363  8e83 d402d400           	+PUSH32 d0
-   364  8e87 d40ed40c           	+PUSH32 d3
-   365  8e8b a0f807e220a90097...	+CLRDB D_FOUT
+   363                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8e83 d402                pei (.r+2)
+   196  8e85 d400                pei (.r)
+
+; ******** Source: b816file.a
+   364                          	+PUSH32 d3
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8e87 d40e                pei (.r+2)
+   196  8e89 d40c                pei (.r)
+
+; ******** Source: b816file.a
+   365                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  8e8b a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  8e8e e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  8e90 a900                lda #0
+   263  8e92 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  8e94 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
    366  8e96 a90700             	lda #7
    367  8e99 850c               	sta d3
    368  8e9b 640e               	stz d3+2
@@ -15367,16 +30600,55 @@
    370  8e9d 20528e             	jsr closef
    371  8ea0 c60c               	dec d3
    372  8ea2 10f9               	bpl @l
-   373  8ea4 68850c68850e       	+POP32 d3
-   374  8eaa 688500688502       	+POP32 d0
+   373                          	+POP32 d3
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8ea4 68                  pla
+   200  8ea5 850c                sta .r
+   201  8ea7 68                  pla
+   202  8ea8 850e                sta .r+2
+
+; ******** Source: b816file.a
+   374                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8eaa 68                  pla
+   200  8eab 8500                sta .r
+   201  8ead 68                  pla
+   202  8eae 8502                sta .r+2
+
+; ******** Source: b816file.a
    375  8eb0 60                 	rts
    376                          
    377                          ; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
    378                          ; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
    379                          fwrite:
-   380  8eb1 d40ad408           	+PUSH32 d2
-   381  8eb5 d412d410           	+PUSH32 d4
-   382  8eb9 d422d420           	+PUSH32 a0
+   380                          	+PUSH32 d2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8eb1 d40a                pei (.r+2)
+   196  8eb3 d408                pei (.r)
+
+; ******** Source: b816file.a
+   381                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8eb5 d412                pei (.r+2)
+   196  8eb7 d410                pei (.r)
+
+; ******** Source: b816file.a
+   382                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8eb9 d422                pei (.r+2)
+   196  8ebb d420                pei (.r)
+
+; ******** Source: b816file.a
    383                          @l:
    384  8ebd a508               	lda d2
    385  8ebf 050a               	ora d2+2
@@ -15441,16 +30713,50 @@
    444  8f3a c60a               	dec d2+2
    445  8f3c 827eff             	brl @l
    446                          @x:
-   447  8f3f 688520688522       	+POP32 a0
-   448  8f45 688510688512       	+POP32 d4
-   449  8f4b 68850868850a       	+POP32 d2
+   447                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8f3f 68                  pla
+   200  8f40 8520                sta .r
+   201  8f42 68                  pla
+   202  8f43 8522                sta .r+2
+
+; ******** Source: b816file.a
+   448                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8f45 68                  pla
+   200  8f46 8510                sta .r
+   201  8f48 68                  pla
+   202  8f49 8512                sta .r+2
+
+; ******** Source: b816file.a
+   449                          	+POP32 d2
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  8f4b 68                  pla
+   200  8f4c 8508                sta .r
+   201  8f4e 68                  pla
+   202  8f4f 850a                sta .r+2
+
+; ******** Source: b816file.a
    450  8f51 60                 	rts
    451                          
    452                          ; go back D0.L bytes in file index D3 (INPUT # read further than it used), and forget the
    453                          ; CR at the end of the last line (D_FMODE bit 7) -> D0.B = the ProDOS error, Z set if none.
    454                          ; Keeps all but D0-D1
    455                          fback:
-   456  8f52 d402d400           	+PUSH32 d0
+   456                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f52 d402                pei (.r+2)
+   196  8f54 d400                pei (.r)
+
+; ******** Source: b816file.a
    457  8f56 a9cf00             	lda #$cf			; GET_MARK
    458  8f59 20ed8d             	jsr fcall2
    459  8f5c d018               	bne @r
@@ -15486,12 +30792,54 @@
    489                          ; can be up to 65535 characters (else String too long). Keeps D3-D7/A1-A4
    490                          ;   D4 the bytes in the buffer, D5 its size, D6 the bytes read, D7 the request, A4 the buffer
    491                          frdline:
-   492  8f87 d412d410           	+PUSH32 d4
-   493  8f8b d416d414           	+PUSH32 d5
-   494  8f8f d41ad418           	+PUSH32 d6
-   495  8f93 d41ed41c           	+PUSH32 d7
-   496  8f97 d426d424           	+PUSH32 a1
-   497  8f9b d432d430           	+PUSH32 a4
+   492                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f87 d412                pei (.r+2)
+   196  8f89 d410                pei (.r)
+
+; ******** Source: b816file.a
+   493                          	+PUSH32 d5
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f8b d416                pei (.r+2)
+   196  8f8d d414                pei (.r)
+
+; ******** Source: b816file.a
+   494                          	+PUSH32 d6
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f8f d41a                pei (.r+2)
+   196  8f91 d418                pei (.r)
+
+; ******** Source: b816file.a
+   495                          	+PUSH32 d7
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f93 d41e                pei (.r+2)
+   196  8f95 d41c                pei (.r)
+
+; ******** Source: b816file.a
+   496                          	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f97 d426                pei (.r+2)
+   196  8f99 d424                pei (.r)
+
+; ******** Source: b816file.a
+   497                          	+PUSH32 a4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  8f9b d432                pei (.r+2)
+   196  8f9d d430                pei (.r)
+
+; ******** Source: b816file.a
    498  8f9f a90001             	lda #256
    499  8fa2 8514               	sta d5
    500  8fa4 6416               	stz d5+2
@@ -15499,7 +30847,16 @@
    502  8fa7 8500               	sta d0
    503  8fa9 6402               	stz d0+2
    504  8fab 205f7b             	jsr talloc
-   505  8fae a5208530a5228532   	+MOV32 a0, a4
+   505                          	+MOV32 a0, a4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  8fae a520                lda .s
+    91  8fb0 8530                sta .r
+    92  8fb2 a522                lda .s+2
+    93  8fb4 8532                sta .r+2
+
+; ******** Source: b816file.a
    506  8fb6 6410               	stz d4
    507  8fb8 6412               	stz d4+2
    508  8fba 641a               	stz d6+2
@@ -15514,9 +30871,21 @@
    517  8fcd 8f020f00           	sta+3 FT+2
    518  8fd1 a532               	lda a4+2
    519  8fd3 690000             	adc #0
-   520  8fd6 e220               	+A8
+   520                          	+A8
+
+; ******** macro from b816mac.a
+    54  8fd6 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
    521  8fd8 8f040f00           	sta+3 FT+4
-   522  8fdc c220               	+A16
+   522                          	+A16
+
+; ******** macro from b816mac.a
+    58  8fdc c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
    523  8fde 38                 	sec
    524  8fdf a514               	lda d5
    525  8fe1 e510               	sbc d4
@@ -15553,9 +30922,36 @@
    556  9029 d02a               	bne @nsk
    557  902b c618               	dec d6
    558  902d c61c               	dec d7
-   559  902f a5308524a5328526   	+MOV32 a4, a1
-   560  9037 a5308520a5328522   	+MOV32 a4, a0
-   561  903f e620d002e622       	+INC32 a0
+   559                          	+MOV32 a4, a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  902f a530                lda .s
+    91  9031 8524                sta .r
+    92  9033 a532                lda .s+2
+    93  9035 8526                sta .r+2
+
+; ******** Source: b816file.a
+   560                          	+MOV32 a4, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9037 a530                lda .s
+    91  9039 8520                sta .r
+    92  903b a532                lda .s+2
+    93  903d 8522                sta .r+2
+
+; ******** Source: b816file.a
+   561                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  903f e620                inc .r
+   133  9041 d002                bne +
+   134  9043 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    562  9045 a518               	lda d6
    563  9047 8500               	sta d0
    564  9049 6402               	stz d0+2
@@ -15636,11 +31032,47 @@
    639  90d9 8514               +	sta d5
    640  90db 8500               	sta d0
    641  90dd 6402               	stz d0+2
-   642  90df e600d002e602       	+INC32 d0
+   642                          	+INC32 d0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  90df e600                inc .r
+   133  90e1 d002                bne +
+   134  90e3 e602                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    643  90e5 205f7b             	jsr talloc
-   644  90e8 a5208524a5228526   	+MOV32 a0, a1
-   645  90f0 a5308520a5328522   	+MOV32 a4, a0
-   646  90f8 a5248530a5268532   	+MOV32 a1, a4
+   644                          	+MOV32 a0, a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  90e8 a520                lda .s
+    91  90ea 8524                sta .r
+    92  90ec a522                lda .s+2
+    93  90ee 8526                sta .r+2
+
+; ******** Source: b816file.a
+   645                          	+MOV32 a4, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  90f0 a530                lda .s
+    91  90f2 8520                sta .r
+    92  90f4 a532                lda .s+2
+    93  90f6 8522                sta .r+2
+
+; ******** Source: b816file.a
+   646                          	+MOV32 a1, a4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  90f8 a524                lda .s
+    91  90fa 8530                sta .r
+    92  90fc a526                lda .s+2
+    93  90fe 8532                sta .r+2
+
+; ******** Source: b816file.a
    647  9100 a510               	lda d4
    648  9102 8500               	sta d0
    649  9104 6402               	stz d0+2
@@ -15652,10 +31084,31 @@
    655                          @fin:
    656  9110 a410               	ldy d4
    657  9112 a90000             	lda #0
-   658  9115 e220               	+A8
+   658                          	+A8
+
+; ******** macro from b816mac.a
+    54  9115 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
    659  9117 9730               	sta [a4],y
-   660  9119 c220               	+A16
-   661  911b a5308520a5328522   	+MOV32 a4, a0
+   660                          	+A16
+
+; ******** macro from b816mac.a
+    58  9119 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+   661                          	+MOV32 a4, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  911b a530                lda .s
+    91  911d 8520                sta .r
+    92  911f a532                lda .s+2
+    93  9121 8522                sta .r+2
+
+; ******** Source: b816file.a
    662  9123 a510               	lda d4
    663  9125 8504               	sta d1
    664  9127 6406               	stz d1+2
@@ -15663,17 +31116,77 @@
    666  912c 18                 	clc
    667  912d 60                 	rts
    668                          @ls:
-   669  912e a90c004cc91c       	+ERROR E_LS
-   670                          
+   669                          	+ERROR E_LS
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  912e a90c00              lda #.e
+   284  9131 4cc91c              jmp error
+
+; ******** Source: b816file.a
    671                          ; frdline's end: pull what it kept (the return address is under them)
    672                          fi_pop:
    673  9134 fa                 	plx				; (this routine's return address)
-   674  9135 688530688532       	+POP32 a4
-   675  913b 688524688526       	+POP32 a1
-   676  9141 68851c68851e       	+POP32 d7
-   677  9147 68851868851a       	+POP32 d6
-   678  914d 688514688516       	+POP32 d5
-   679  9153 688510688512       	+POP32 d4
+   674                          	+POP32 a4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9135 68                  pla
+   200  9136 8530                sta .r
+   201  9138 68                  pla
+   202  9139 8532                sta .r+2
+
+; ******** Source: b816file.a
+   675                          	+POP32 a1
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  913b 68                  pla
+   200  913c 8524                sta .r
+   201  913e 68                  pla
+   202  913f 8526                sta .r+2
+
+; ******** Source: b816file.a
+   676                          	+POP32 d7
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9141 68                  pla
+   200  9142 851c                sta .r
+   201  9144 68                  pla
+   202  9145 851e                sta .r+2
+
+; ******** Source: b816file.a
+   677                          	+POP32 d6
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9147 68                  pla
+   200  9148 8518                sta .r
+   201  914a 68                  pla
+   202  914b 851a                sta .r+2
+
+; ******** Source: b816file.a
+   678                          	+POP32 d5
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  914d 68                  pla
+   200  914e 8514                sta .r
+   201  9150 68                  pla
+   202  9151 8516                sta .r+2
+
+; ******** Source: b816file.a
+   679                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9153 68                  pla
+   200  9154 8510                sta .r
+   201  9156 68                  pla
+   202  9157 8512                sta .r+2
+
+; ******** Source: b816file.a
    680  9159 da                 	phx
    681  915a 60                 	rts
    682                          
@@ -15688,10 +31201,23 @@
    691  9163 60                 	rts
    692                          
    693                          fi_sn:
-   694  9164 a900004cc91c       	+ERROR E_SN
+   694                          	+ERROR E_SN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9164 a90000              lda #.e
+   284  9167 4cc91c              jmp error
+
+; ******** Source: b816file.a
    695                          fi_ao:
-   696  916a a923004cc91c       	+ERROR E_AO
-   697                          
+   696                          	+ERROR E_AO
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  916a a92300              lda #.e
+   284  916d 4cc91c              jmp error
+
+; ******** Source: b816file.a
    698                          ; OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
    699                          ;   INPUT: the file must be there. OUTPUT: made if it isn't (TXT), emptied if it is.
    700                          ;   APPEND: made if it isn't, written at its end
@@ -15702,14 +31228,31 @@
    705  9175 1b                 	tcs
    706  9176 205b91             	jsr fi_sa1
    707  9179 208e8d             	jsr getpath
-   708  917c a98100850020c70f   	+EXPECT TK_FOR
+   708                          	+EXPECT TK_FOR
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  917c a98100              lda #.c
+   292  917f 8500                sta d0
+   293  9181 20c70f              jsr expect
+
+; ******** Source: b816file.a
    709  9184 a90100             	lda #1				; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
    710  9187 8510               	sta d4
    711  9189 6412               	stz d4+2
    712  918b 20b60f             	jsr peek
    713  918e c98400             	cmp #TK_INPUT
    714  9191 d008               	bne @o
-   715  9193 e634d002e636       	+INC32 a5
+   715                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9193 e634                inc .r
+   133  9195 d002                bne +
+   134  9197 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    716  9199 8014               	bra @as
    717                          @o:
    718  919b e610               	inc d4
@@ -15828,7 +31371,16 @@
    831  92a3 20b60f             +	jsr peek
    832  92a6 c92c00             	cmp #','
    833  92a9 d029               	bne @r
-   834  92ab e634d002e636       	+INC32 a5
+   834                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  92ab e634                inc .r
+   133  92ad d002                bne +
+   134  92af e636                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    835  92b1 80e5               	bra @l
    836                          @all:
    837  92b3 6410               	stz d4				; the first error
@@ -15859,13 +31411,44 @@
    862  92d8 20df8d             	jsr stmtend
    863  92db f059               	beq @end
    864  92dd 206c2f             	jsr evalp
-   865  92e0 a08000b738         	+LDD D_VA
+   865                          	+LDD D_VA
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  92e0 a08000              ldy #.o
+   209  92e3 b738                lda [a6],y
+
+; ******** Source: b816file.a
    866  92e5 c90300             	cmp #T_STR
    867  92e8 d02b               	bne @num
    868  92ea a92200             	lda #'"'
    869  92ed 20040e             	jsr cr_putca
-   870  92f0 a08400b7388520c8...	+LDD32 D_VA+4, a0
-   871  92fd a08800b7388504c8...	+LDD32 D_VA+8, d1
+   870                          	+LDD32 D_VA+4, a0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  92f0 a08400              ldy #.o
+   217  92f3 b738                lda [a6],y
+   218  92f5 8520                sta .r
+   219  92f7 c8                  iny
+   220  92f8 c8                  iny
+   221  92f9 b738                lda [a6],y
+   222  92fb 8522                sta .r+2
+
+; ******** Source: b816file.a
+   871                          	+LDD32 D_VA+8, d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  92fd a08800              ldy #.o
+   217  9300 b738                lda [a6],y
+   218  9302 8504                sta .r
+   219  9304 c8                  iny
+   220  9305 c8                  iny
+   221  9306 b738                lda [a6],y
+   222  9308 8506                sta .r+2
+
+; ******** Source: b816file.a
    872  930a 20930e             	jsr putn
    873  930d a92200             	lda #'"'
    874  9310 20040e             	jsr cr_putca
@@ -15880,13 +31463,44 @@
    883  9323 c93b00             	cmp #';'
    884  9326 d00e               	bne @end
    885                          @c:
-   886  9328 e634d002e636       	+INC32 a5
+   886                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9328 e634                inc .r
+   133  932a d002                bne +
+   134  932c e636                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    887  932e a92c00             	lda #','
    888  9331 20040e             	jsr cr_putca
    889  9334 80a2               	bra @l
    890                          @end:
    891  9336 20fc0d             	jsr crlf
-   892  9339 a0f807e220a90097...	+CLRDB D_FOUT
+   892                          	+CLRDB D_FOUT
+
+; ******** macro from b816mac.a
+   259                          .o
+   260  9339 a0f807              ldy #.o
+   261                           +A8
+
+; ******** macro from b816mac.a
+    54  933c e220                sep #$20
+    55                           !as
+
+; ******** back
+   262  933e a900                lda #0
+   263  9340 9738                sta [a6],y
+   264                           +A16
+
+; ******** macro from b816mac.a
+    58  9342 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
    893  9344 60                 	rts
    894                          
    895                          ; [#]n of INPUT #/LINE INPUT # -> D3: a file open for INPUT (else Bad file mode), then the
@@ -15897,12 +31511,26 @@
    900  934a c90100             	cmp #1
    901  934d f003               	beq +
    902  934f 4c0e8d             	jmp fi_bm
-   903  9352 a92c00850020c70f   +	+EXPECT ','
+   903                          +	+EXPECT ','
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  9352 a92c00              lda #.c
+   292  9355 8500                sta d0
+   293  9357 20c70f              jsr expect
+
+; ******** Source: b816file.a
    904  935a 60                 	rts
    905                          
    906                          fi_ie:
-   907  935b a927004cc91c       	+ERROR E_IE
-   908                          
+   907                          	+ERROR E_IE
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  935b a92700              lda #.e
+   284  935e 4cc91c              jmp error
+
+; ******** Source: b816file.a
    909                          ; INPUT #n, var [, var ...]: fields as INPUT reads them (a quoted string, or text up to a
    910                          ; comma), from as many lines as it takes: a field that ends a line without a comma after
    911                          ; it makes the next one start on a new line, and empty lines are skipped there. An empty
@@ -15927,8 +31555,24 @@
    930  937d 20b610             	jsr peeka0
    931  9380 d04b               	bne @fld
    932  9382 204b94             	jsr fi_posa0			; the end of the line: after a comma, an empty field
-   933  9385 a520d002c622c620   	+DEC32 a0
-   934  938d a72029ff00         	+GETC a0
+   933                          	+DEC32 a0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9385 a520                lda .r
+   139  9387 d002                bne +
+   140  9389 c622                dec .r+2
+   141  938b c620               + dec .r
+
+; ******** Source: b816file.a
+   934                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  938d a720                lda [.r]
+   280  938f 29ff00              and #$00ff
+
+; ******** Source: b816file.a
    935  9392 c92c00             	cmp #','
    936  9395 f036               	beq @fld
    937                          @rl:
@@ -15942,7 +31586,19 @@
    945  93a6 8301               	sta 1,s
    946  93a8 a522               	lda a0+2
    947  93aa 8303               	sta 3,s
-   948  93ac 18a52065048520a5...	+ADD32 d1, a0
+   948                          	+ADD32 d1, a0
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  93ac 18                  clc
+    97  93ad a520                lda .r
+    98  93af 6504                adc .s
+    99  93b1 8520                sta .r
+   100  93b3 a522                lda .r+2
+   101  93b5 6506                adc .s+2
+   102  93b7 8522                sta .r+2
+
+; ******** Source: b816file.a
    949  93b9 a520               	lda a0
    950  93bb 8305               	sta 5,s
    951  93bd a522               	lda a0+2
@@ -15977,7 +31633,16 @@
    980  93f9 20b60f             	jsr peek
    981  93fc c92c00             	cmp #','
    982  93ff d009               	bne @done
-   983  9401 e634d002e636       	+INC32 a5
+   983                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9401 e634                inc .r
+   133  9403 d002                bne +
+   134  9405 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
    984  9407 8267ff             	brl @var
    985                          @done:
    986  940a a301               	lda 1,s				; anything left on the line? the file goes back to it
@@ -16012,8 +31677,14 @@
   1015  9443 1b                 	tcs
   1016  9444 60                 	rts
   1017                          @tm:
-  1018  9445 a903004cc91c       	+ERROR E_TM
-  1019                          
+  1018                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9445 a90300              lda #.e
+   284  9448 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1020                          ; A0 = st_finput's position in the line (3,s after this call's return address)
   1021                          fi_posa0:
   1022  944b a303               	lda 3,s
@@ -16040,13 +31711,35 @@
   1043  9470 201a31             	jsr io_vstr
   1044  9473 4ce03a             	jmp assign
   1045                          @tm:
-  1046  9476 a903004cc91c       	+ERROR E_TM
-  1047                          
+  1046                          	+ERROR E_TM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9476 a90300              lda #.e
+   284  9479 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1048                          ; ( [#]n ) -> D3 = the index of open file n, D2 = its mode
   1049                          fparen:
-  1050  947c a92800850020c70f   	+EXPECT '('
+  1050                          	+EXPECT '('
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  947c a92800              lda #.c
+   292  947f 8500                sta d0
+   293  9481 20c70f              jsr expect
+
+; ******** Source: b816file.a
   1051  9484 20be8c             	jsr fileno
-  1052  9487 a92900850020c70f   	+EXPECT ')'
+  1052                          	+EXPECT ')'
+
+; ******** macro from b816mac.a
+   290                          .c
+   291  9487 a92900              lda #.c
+   292  948a 8500                sta d0
+   293  948c 20c70f              jsr expect
+
+; ******** Source: b816file.a
   1053  948f 60                 	rts
   1054                          
   1055                          fi_ferr:
@@ -16058,19 +31751,68 @@
   1061  9496 a9d100             	lda #$d1			; GET_EOF
   1062  9499 20ed8d             	jsr fcall2
   1063  949c d0f2               	bne fi_ferr
-  1064  949e a5048510a5068512   	+MOV32 d1, d4
+  1064                          	+MOV32 d1, d4
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  949e a504                lda .s
+    91  94a0 8510                sta .r
+    92  94a2 a506                lda .s+2
+    93  94a4 8512                sta .r+2
+
+; ******** Source: b816file.a
   1065  94a6 a9cf00             	lda #$cf			; GET_MARK
   1066  94a9 20ed8d             	jsr fcall2
   1067  94ac d0e2               	bne fi_ferr
-  1068  94ae a506c512d004a504...	+CMP32 d4, d1
+  1068                          	+CMP32 d4, d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  94ae a506                lda .r+2
+   166  94b0 c512                cmp .s+2
+   167  94b2 d004                bne +
+   168  94b4 a504                lda .r
+   169  94b6 c510                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1069  94b8 b075               	bcs @yes
   1070  94ba a9e807             	lda #D_FMODE			; one byte left after a line that ended with a CR: the
   1071  94bd 20738c             	jsr fi_at			; end, if it's the LF of a CR LF
   1072  94c0 298000             	and #$80
   1073  94c3 f065               	beq @no
-  1074  94c5 a5048514a5068516   	+MOV32 d1, d5
-  1075  94cd e604d002e606       	+INC32 d1
-  1076  94d3 a506c512d004a504...	+CMP32 d4, d1
+  1074                          	+MOV32 d1, d5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  94c5 a504                lda .s
+    91  94c7 8514                sta .r
+    92  94c9 a506                lda .s+2
+    93  94cb 8516                sta .r+2
+
+; ******** Source: b816file.a
+  1075                          	+INC32 d1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  94cd e604                inc .r
+   133  94cf d002                bne +
+   134  94d1 e606                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
+  1076                          	+CMP32 d4, d1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  94d3 a506                lda .r+2
+   166  94d5 c512                cmp .s+2
+   167  94d7 d004                bne +
+   168  94d9 a504                lda .r
+   169  94db c510                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1077  94dd d04b               	bne @no
   1078  94df a90400             	lda #4				; READ it (into FBYTE)
   1079  94e2 20848c             	jsr fi_pref
@@ -16091,7 +31833,17 @@
   1094  9512 207b8f             	jsr fi_nocr
   1095  9515 8018               	bra @yes
   1096                          @back:
-  1097  9517 a5148504a5168506   	+MOV32 d5, d1			; not a LF: back to it
+  1097                          	+MOV32 d5, d1			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9517 a514                lda .s
+    91  9519 8504                sta .r
+    92  951b a516                lda .s+2
+    93  951d 8506                sta .r+2
+
+; ******** Source: b816file.a
+  1097                           not a LF: back to it
   1098  951f a9ce00             	lda #$ce
   1099  9522 20ed8d             	jsr fcall2
   1100  9525 f003               	beq +
@@ -16162,9 +31914,21 @@
   1165  9585 1b                 	tcs
   1166  9586 205b91             	jsr fi_sa1
   1167  9589 a90000             	lda #0
-  1168  958c e220               	+A8
+  1168                          	+A8
+
+; ******** macro from b816mac.a
+    54  958c e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1169  958e 8724               	sta [a1]
-  1170  9590 c220               	+A16
+  1170                          	+A16
+
+; ******** macro from b816mac.a
+    58  9590 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1171  9592 a9c700             	lda #$c7			; GET_PREFIX
   1172  9595 8510               	sta d4
   1173  9597 20ba95             	jsr fi_call1x
@@ -16172,8 +31936,26 @@
   1175  959c 29ff00             	and #$00ff
   1176  959f 8504               	sta d1
   1177  95a1 6406               	stz d1+2
-  1178  95a3 a5248520a5268522   	+MOV32 a1, a0
-  1179  95ab e620d002e622       	+INC32 a0
+  1178                          	+MOV32 a1, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  95a3 a524                lda .s
+    91  95a5 8520                sta .r
+    92  95a7 a526                lda .s+2
+    93  95a9 8522                sta .r+2
+
+; ******** Source: b816file.a
+  1179                          	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  95ab e620                inc .r
+   133  95ad d002                bne +
+   134  95af e622                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1180  95b1 20930e             	jsr putn
   1181  95b4 20fc0d             	jsr crlf
   1182  95b7 4c6695             	jmp fi_drop
@@ -16268,8 +32050,14 @@
   1271  9675 20ba95             	jsr fi_call1x
   1272  9678 4c6695             	jmp fi_drop
   1273                          @pn:
-  1274  967b a92c004cc91c       	+ERROR E_PN
-  1275                          
+  1274                          	+ERROR E_PN
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  967b a92c00              lda #.e
+   284  967e 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1276                          ; CATALOG [path$]: as the filer's C command (the prefix's directory if no path)
   1277                          st_catalog:
   1278  9681 3b                 	tsc				; 66 bytes: the path
@@ -16327,16 +32115,51 @@
   1330  96da 29ff00             	and #$00ff
   1331  96dd c92f00             	cmp #'/'
   1332  96e0 d009               	bne +
-  1333  96e2 e220               	+A8
+  1333                          	+A8
+
+; ******** macro from b816mac.a
+    54  96e2 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1334  96e4 a724               	lda [a1]
   1335  96e6 3a                 	dec
   1336  96e7 8724               	sta [a1]
-  1337  96e9 c220               	+A16
+  1337                          	+A16
+
+; ******** macro from b816mac.a
+    58  96e9 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1338  96eb 208e6b             +	jsr pklen			; D3 = the lines' length, D4 the pack's
   1339  96ee 20aa9e             	jsr lsroom
-  1340  96f1 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
+  1340                          	+LDD32 D_STRTOP,a1		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  96f1 a01c00              ldy #.o
+   217  96f4 b738                lda [a6],y
+   218  96f6 8524                sta .r
+   219  96f8 c8                  iny
+   220  96f9 c8                  iny
+   221  96fa b738                lda [a6],y
+   222  96fc 8526                sta .r+2
+
+; ******** Source: b816file.a
+  1340                           the pack goes in the free memory
   1341  96fe 20cf6b             	jsr packto
-  1342  9701 a9fc00851ca90000...	+LDI32 $fc,d7			; BAS
+  1342                          	+LDI32 $fc,d7			;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  9701 a9fc00              lda #(.v) & $ffff
+    79  9704 851c                sta .r
+    80  9706 a90000              lda #((.v) >> 16) & $ffff
+    81  9709 851e                sta .r+2
+
+; ******** Source: b816file.a
+  1342                           BAS
   1343                          	; fall into savecommon
   1344                          
   1345                          ; (SAVE, SAVETEXT, in their 132 byte frame: SAVETEMP's path, then the path) write the D4
@@ -16404,10 +32227,22 @@
   1407  9789 c404               	cpy d1
   1408  978b f00b               	beq @c1
   1409  978d c8                 	iny
-  1410  978e e220               	+A8
+  1410                          	+A8
+
+; ******** macro from b816mac.a
+    54  978e e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1411  9790 b720               	lda [a0],y
   1412  9792 9724               	sta [a1],y
-  1413  9794 c220               	+A16
+  1413                          	+A16
+
+; ******** macro from b816mac.a
+    58  9794 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1414  9796 80f1               	bra @c0
   1415                          @c1:
   1416  9798 a20000             	ldx #0
@@ -16415,17 +32250,41 @@
   1418  979b e00800             	cpx #8
   1419  979e f00d               	beq @c3
   1420  97a0 c8                 	iny
-  1421  97a1 e220               	+A8
+  1421                          	+A8
+
+; ******** macro from b816mac.a
+    54  97a1 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1422  97a3 bd8198             	lda savetemp,x
   1423  97a6 9724               	sta [a1],y
-  1424  97a8 c220               	+A16
+  1424                          	+A16
+
+; ******** macro from b816mac.a
+    58  97a8 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1425  97aa e8                 	inx
   1426  97ab 80ee               	bra @c2
   1427                          @c3:
-  1428  97ad e220               	+A8
+  1428                          	+A8
+
+; ******** macro from b816mac.a
+    54  97ad e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1429  97af a508               	lda d2
   1430  97b1 8724               	sta [a1]
-  1431  97b3 c220               	+A16
+  1431                          	+A16
+
+; ******** macro from b816mac.a
+    58  97b3 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1432  97b5 a90100             	lda #1				; DESTROY one left behind (not there is fine)
   1433  97b8 8f000f00           	sta+3 FT
   1434  97bc a20100             	ldx #1
@@ -16440,14 +32299,35 @@
   1443  97d5 a51c               	lda d7				; the file type
   1444  97d7 8504               	sta d1
   1445  97d9 6406               	stz d1+2
-  1446  97db a901008508a90000...	+LDI32 1,d2
+  1446                          	+LDI32 1,d2
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  97db a90100              lda #(.v) & $ffff
+    79  97de 8508                sta .r
+    80  97e0 a90000              lda #((.v) >> 16) & $ffff
+    81  97e3 850a                sta .r+2
+
+; ******** Source: b816file.a
   1447  97e5 201a8e             	jsr create
   1448  97e8 f003               	beq +
   1449  97ea 4c308c             	jmp ferr
   1450  97ed 205b91             +	jsr fi_sa1
   1451  97f0 20e49e             	jsr lsopen
   1452  97f3 d060               	bne @fail
-  1453  97f5 a01c00b7388528c8...	+LDD32 D_STRTOP,a2
+  1453                          	+LDD32 D_STRTOP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  97f5 a01c00              ldy #.o
+   217  97f8 b738                lda [a6],y
+   218  97fa 8528                sta .r
+   219  97fc c8                  iny
+   220  97fd c8                  iny
+   221  97fe b738                lda [a6],y
+   222  9800 852a                sta .r+2
+
+; ******** Source: b816file.a
   1454  9802 a9cb01             	lda #$1cb			; WRITE (and CLOSE), errors back here
   1455  9805 20189f             	jsr lsxfer
   1456  9808 d04b               	bne @fail
@@ -16481,14 +32361,30 @@
   1484  9854 60                 	rts
   1485                          @fail:
   1486  9855 205b91             	jsr fi_sa1			; DESTROY SAVETEMP, then the error
-  1487  9858 d402d400           	+PUSH32 d0
+  1487                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9858 d402                pei (.r+2)
+   196  985a d400                pei (.r)
+
+; ******** Source: b816file.a
   1488  985c a90100             	lda #1
   1489  985f 8f000f00           	sta+3 FT
   1490  9863 a20100             	ldx #1
   1491  9866 20238c             	jsr put24
   1492  9869 a9c100             	lda #$c1
   1493  986c 20e78b             	jsr mli
-  1494  986f 688500688502       	+POP32 d0
+  1494                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  986f 68                  pla
+   200  9870 8500                sta .r
+   201  9872 68                  pla
+   202  9873 8502                sta .r+2
+
+; ******** Source: b816file.a
   1495  9875 4c308c             	jmp ferr
   1496                          
   1497                          ; A1 += 66: from SAVETEMP's path to the path (st_save's stack frame)
@@ -16522,32 +32418,136 @@
   1525  98ab 29ff00             	and #$00ff
   1526  98ae c92f00             	cmp #'/'
   1527  98b1 d009               	bne +
-  1528  98b3 e220               	+A8
+  1528                          	+A8
+
+; ******** macro from b816mac.a
+    54  98b3 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1529  98b5 a724               	lda [a1]
   1530  98b7 3a                 	dec
   1531  98b8 8724               	sta [a1]
-  1532  98ba c220               	+A16
+  1532                          	+A16
+
+; ******** macro from b816mac.a
+    58  98ba c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1533  98bc 204967             +	jsr mltlen			; D4 = the listing's length, with its zero
   1534  98bf 20aa9e             	jsr lsroom
-  1535  98c2 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the listing goes in the free memory
+  1535                          	+LDD32 D_STRTOP,a1		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  98c2 a01c00              ldy #.o
+   217  98c5 b738                lda [a6],y
+   218  98c7 8524                sta .r
+   219  98c9 c8                  iny
+   220  98ca c8                  iny
+   221  98cb b738                lda [a6],y
+   222  98cd 8526                sta .r+2
+
+; ******** Source: b816file.a
+  1535                           the listing goes in the free memory
   1536  98cf 206d67             	jsr mlistto
-  1537  98d2 a510d002c612c610   	+DEC32 d4			; (not the zero)
-  1538  98da a01c00b7388520c8...	+LDD32 D_STRTOP,a0		; line feeds become returns
-  1539  98e7 a5108540a5128542   	+MOV32 d4,t0
-  1540  98ef a5400542           -	+TST32 t0
+  1537                          	+DEC32 d4			;
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  98d2 a510                lda .r
+   139  98d4 d002                bne +
+   140  98d6 c612                dec .r+2
+   141  98d8 c610               + dec .r
+
+; ******** Source: b816file.a
+  1537                           (not the zero)
+  1538                          	+LDD32 D_STRTOP,a0		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  98da a01c00              ldy #.o
+   217  98dd b738                lda [a6],y
+   218  98df 8520                sta .r
+   219  98e1 c8                  iny
+   220  98e2 c8                  iny
+   221  98e3 b738                lda [a6],y
+   222  98e5 8522                sta .r+2
+
+; ******** Source: b816file.a
+  1538                           line feeds become returns
+  1539                          	+MOV32 d4,t0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  98e7 a510                lda .s
+    91  98e9 8540                sta .r
+    92  98eb a512                lda .s+2
+    93  98ed 8542                sta .r+2
+
+; ******** Source: b816file.a
+  1540                          -	+TST32 t0
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  98ef a540                lda .r
+   162  98f1 0542                ora .r+2
+
+; ******** Source: b816file.a
   1541  98f3 f022               	beq +
   1542  98f5 a720               	lda [a0]
   1543  98f7 29ff00             	and #$00ff
   1544  98fa c90a00             	cmp #10
   1545  98fd d008               	bne ++
-  1546  98ff e220               	+A8
+  1546                          	+A8
+
+; ******** macro from b816mac.a
+    54  98ff e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1547  9901 a90d               	lda #13
   1548  9903 8720               	sta [a0]
-  1549  9905 c220               	+A16
-  1550  9907 e620d002e622       ++	+INC32 a0
-  1551  990d a540d002c642c640   	+DEC32 t0
+  1549                          	+A16
+
+; ******** macro from b816mac.a
+    58  9905 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  1550                          ++	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9907 e620                inc .r
+   133  9909 d002                bne +
+   134  990b e622                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
+  1551                          	+DEC32 t0
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  990d a540                lda .r
+   139  990f d002                bne +
+   140  9911 c642                dec .r+2
+   141  9913 c640               + dec .r
+
+; ******** Source: b816file.a
   1552  9915 80d8               	bra -
-  1553  9917 a90400851ca90000...+	+LDI32 $04,d7			; TXT
+  1553                          +	+LDI32 $04,d7			;
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  9917 a90400              lda #(.v) & $ffff
+    79  991a 851c                sta .r
+    80  991c a90000              lda #((.v) >> 16) & $ffff
+    81  991f 851e                sta .r+2
+
+; ******** Source: b816file.a
+  1553                           TXT
   1554  9921 4c0b97             	jmp savecommon
   1555                          
   1556                          ; LOADTEXT path$: replace the program with a text file (TXT; SAVETEXT's, or any): it's
@@ -16579,30 +32579,93 @@
   1582  995b c90d00             	cmp #$0d
   1583  995e 9006               	bcc +
   1584                          @bm:
-  1585  9960 a922004cc91c       	+ERROR E_BM
+  1585                          	+ERROR E_BM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9960 a92200              lda #.e
+   284  9963 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1586  9966 205b91             +	jsr fi_sa1
   1587  9969 20e49e             	jsr lsopen
   1588  996c f003               	beq +
   1589  996e 4c308c             	jmp ferr
   1590  9971 a514               +	lda d5
-  1591  9973 a0f907e2209738c2...	+STDB D_LSREF			; (an error now closes it: lsabort)
+  1591                          	+STDB D_LSREF			;
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  9973 a0f907              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  9976 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  9978 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  997a c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
+  1591                           (an error now closes it: lsabort)
   1592  997c a90300             	lda #3				; NEWLINE: a READ stops at $08-$0F (CR, LF ... tab)
   1593  997f 8f000f00           	sta+3 FT
-  1594  9983 e220               	+A8
+  1594                          	+A8
+
+; ******** macro from b816mac.a
+    54  9983 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1595  9985 a514               	lda d5
   1596  9987 8f010f00           	sta+3 FT+1
   1597  998b a9f8               	lda #$f8
   1598  998d 8f020f00           	sta+3 FT+2
   1599  9991 a908               	lda #$08
   1600  9993 8f030f00           	sta+3 FT+3
-  1601  9997 c220               	+A16
+  1601                          	+A16
+
+; ******** macro from b816mac.a
+    58  9997 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1602  9999 a9c900             	lda #$c9
   1603  999c 20e78b             	jsr mli
   1604  999f f003               	beq +
   1605  99a1 4c308c             	jmp ferr
   1606  99a4 20bb0c             +	jsr do_new			; the old program goes
-  1607  99a7 a0d807a900009738...	+CLRD32 D_INGN
-  1608  99b3 a0dc07a900009738...	+CLRD32 D_INGL
+  1607                          	+CLRD32 D_INGN
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  99a7 a0d807              ldy #.o
+   235  99aa a90000              lda #0
+   236  99ad 9738                sta [a6],y
+   237  99af c8                  iny
+   238  99b0 c8                  iny
+   239  99b1 9738                sta [a6],y
+
+; ******** Source: b816file.a
+  1608                          	+CLRD32 D_INGL
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  99b3 a0dc07              ldy #.o
+   235  99b6 a90000              lda #0
+   236  99b9 9738                sta [a6],y
+   237  99bb c8                  iny
+   238  99bc c8                  iny
+   239  99bd 9738                sta [a6],y
+
+; ******** Source: b816file.a
   1609  99bf a90000             	lda #0
   1610  99c2 8343               	sta 67,s
   1611                          @line:
@@ -16612,16 +32675,44 @@
   1615  99c9 38                 	sec
   1616  99ca e50c               	sbc d3
   1617  99cc d006               	bne +
-  1618  99ce a914004cc91c       	+ERROR E_LL			; full, and no end yet
+  1618                          	+ERROR E_LL			;
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  99ce a91400              lda #.e
+   284  99d1 4cc91c              jmp error
+
+; ******** Source: b816file.a
+  1618                           full, and no end yet
   1619  99d4 8508               +	sta d2
   1620  99d6 a90400             	lda #4				; READ (ingline changes D5: the ref is in D_LSREF)
   1621  99d9 8f000f00           	sta+3 FT
-  1622  99dd a0f907b73829ff00   	+LDDB D_LSREF
-  1623  99e5 e220               	+A8
+  1622                          	+LDDB D_LSREF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  99dd a0f907              ldy #.o
+   250  99e0 b738                lda [a6],y
+   251  99e2 29ff00              and #$00ff
+
+; ******** Source: b816file.a
+  1623                          	+A8
+
+; ******** macro from b816mac.a
+    54  99e5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1624  99e7 8f010f00           	sta+3 FT+1
   1625  99eb a917               	lda #MLI_LTBUF >> 16
   1626  99ed 8f040f00           	sta+3 FT+4
-  1627  99f1 c220               	+A16
+  1627                          	+A16
+
+; ******** macro from b816mac.a
+    58  99f1 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1628  99f3 a900a8             	lda #MLI_LTBUF & $ffff
   1629  99f6 18                 	clc
   1630  99f7 650c               	adc d3
@@ -16668,21 +32759,71 @@
   1671  9a52 8343               	sta 67,s
   1672                          @end1:
   1673  9a54 a60c               	ldx d3
-  1674  9a56 e220               	+A8
+  1674                          	+A8
+
+; ******** macro from b816mac.a
+    54  9a56 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1675  9a58 a900               	lda #0
   1676  9a5a 9f00a817           	sta+3 MLI_LTBUF,x
-  1677  9a5e c220               	+A16
+  1677                          	+A16
+
+; ******** macro from b816mac.a
+    58  9a5e c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1678  9a60 a0dc07             	ldy #D_INGL
   1679  9a63 20576a             	jsr pk_incd
-  1680  9a66 a900a88528a91700...	+LDI32 MLI_LTBUF,a2
+  1680                          	+LDI32 MLI_LTBUF,a2
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  9a66 a900a8              lda #(.v) & $ffff
+    79  9a69 8528                sta .r
+    80  9a6b a91700              lda #((.v) >> 16) & $ffff
+    81  9a6e 852a                sta .r+2
+
+; ******** Source: b816file.a
   1681  9a70 20e168             	jsr ingline
   1682  9a73 824eff             	brl @line
   1683                          @eof:
-  1684  9a76 a0f907b73829ff00   	+LDDB D_LSREF
+  1684                          	+LDDB D_LSREF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  9a76 a0f907              ldy #.o
+   250  9a79 b738                lda [a6],y
+   251  9a7b 29ff00              and #$00ff
+
+; ******** Source: b816file.a
   1685  9a7e 8514               	sta d5
   1686  9a80 6416               	stz d5+2
   1687  9a82 a90000             	lda #0
-  1688  9a85 a0f907e2209738c2...	+STDB D_LSREF
+  1688                          	+STDB D_LSREF
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  9a85 a0f907              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  9a88 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  9a8a 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  9a8c c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
   1689  9a8e 20bc9f             	jsr lsclose
   1690  9a91 f003               	beq +
   1691  9a93 4c308c             	jmp ferr
@@ -16711,7 +32852,13 @@
   1714  9abb 8522               	sta a0+2
   1715  9abd a00800             	ldy #8
   1716  9ac0 a20000             	ldx #0
-  1717  9ac3 e220               	+A8
+  1717                          	+A8
+
+; ******** macro from b816mac.a
+    54  9ac3 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1718  9ac5 b720               -	lda [a0],y
   1719  9ac7 dd7b9c             	cmp edsig,x
   1720  9aca d048               	bne @du8
@@ -16719,48 +32866,208 @@
   1722  9acd e8                 	inx
   1723  9ace e00800             	cpx #8
   1724  9ad1 90f2               	bcc -
-  1725  9ad3 c220               	+A16
+  1725                          	+A16
+
+; ******** macro from b816mac.a
+    58  9ad3 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1726  9ad5 20db0c             	jsr clear_all
   1727  9ad8 204967             	jsr mltlen			; D4 = the listing's length, with its zero
-  1728  9adb a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the free memory: the editor's buffer
-  1729  9ae8 a00c00b7388514c8...	+LDD32 D_MEMTOP,d5
-  1730  9af5 38a514e5248514a5...	+SUB32 a1,d5			; its size
-  1731  9b02 a516c512d004a514...	+CMP32 d4,d5
+  1728                          	+LDD32 D_STRTOP,a1		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9adb a01c00              ldy #.o
+   217  9ade b738                lda [a6],y
+   218  9ae0 8524                sta .r
+   219  9ae2 c8                  iny
+   220  9ae3 c8                  iny
+   221  9ae4 b738                lda [a6],y
+   222  9ae6 8526                sta .r+2
+
+; ******** Source: b816file.a
+  1728                           the free memory: the editor's buffer
+  1729                          	+LDD32 D_MEMTOP,d5
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9ae8 a00c00              ldy #.o
+   217  9aeb b738                lda [a6],y
+   218  9aed 8514                sta .r
+   219  9aef c8                  iny
+   220  9af0 c8                  iny
+   221  9af1 b738                lda [a6],y
+   222  9af3 8516                sta .r+2
+
+; ******** Source: b816file.a
+  1730                          	+SUB32 a1,d5			;
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  9af5 38                  sec
+   106  9af6 a514                lda .r
+   107  9af8 e524                sbc .s
+   108  9afa 8514                sta .r
+   109  9afc a516                lda .r+2
+   110  9afe e526                sbc .s+2
+   111  9b00 8516                sta .r+2
+
+; ******** Source: b816file.a
+  1730                           its size
+  1731                          	+CMP32 d4,d5
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  9b02 a516                lda .r+2
+   166  9b04 c512                cmp .s+2
+   167  9b06 d004                bne +
+   168  9b08 a514                lda .r
+   169  9b0a c510                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1732  9b0c b00e               	bcs +
-  1733  9b0e a901004cc91c       	+ERROR E_OM
+  1733                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9b0e a90100              lda #.e
+   284  9b11 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1734                          @du8:
-  1735  9b14 c220               	+A16
+  1735                          	+A16
+
+; ******** macro from b816mac.a
+    58  9b14 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1736                          @du:
-  1737  9b16 a92a004cc91c       	+ERROR E_DU
-  1738  9b1c d426d424           +	+PUSH32 a1
+  1737                          	+ERROR E_DU
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9b16 a92a00              lda #.e
+   284  9b19 4cc91c              jmp error
+
+; ******** Source: b816file.a
+  1738                          +	+PUSH32 a1
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9b1c d426                pei (.r+2)
+   196  9b1e d424                pei (.r)
+
+; ******** Source: b816file.a
   1739  9b20 206d67             	jsr mlistto
-  1740  9b23 688520688522       	+POP32 a0
-  1741  9b29 d422d420           	+PUSH32 a0
+  1740                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9b23 68                  pla
+   200  9b24 8520                sta .r
+   201  9b26 68                  pla
+   202  9b27 8522                sta .r+2
+
+; ******** Source: b816file.a
+  1741                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9b29 d422                pei (.r+2)
+   196  9b2b d420                pei (.r)
+
+; ******** Source: b816file.a
   1742  9b2d a720               -	lda [a0]			; line feeds become returns
   1743  9b2f 29ff00             	and #$00ff
   1744  9b32 f015               	beq +
   1745  9b34 c90a00             	cmp #10
   1746  9b37 d008               	bne ++
-  1747  9b39 e220               	+A8
+  1747                          	+A8
+
+; ******** macro from b816mac.a
+    54  9b39 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1748  9b3b a90d               	lda #13
   1749  9b3d 8720               	sta [a0]
-  1750  9b3f c220               	+A16
-  1751  9b41 e620d002e622       ++	+INC32 a0
+  1750                          	+A16
+
+; ******** macro from b816mac.a
+    58  9b3f c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  1751                          ++	+INC32 a0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9b41 e620                inc .r
+   133  9b43 d002                bne +
+   134  9b45 e622                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1752  9b47 80e4               	bra -
-  1753  9b49 68852868852a       +	+POP32 a2			; the table (at FT): the buffer, its size, the length
+  1753                          +	+POP32 a2			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9b49 68                  pla
+   200  9b4a 8528                sta .r
+   201  9b4c 68                  pla
+   202  9b4d 852a                sta .r+2
+
+; ******** Source: b816file.a
+  1753                           the table (at FT): the buffer, its size, the length
   1754  9b4f a528               	lda a2
   1755  9b51 8f000f00           	sta+3 FT
-  1756  9b55 e220               	+A8
+  1756                          	+A8
+
+; ******** macro from b816mac.a
+    54  9b55 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1757  9b57 a52a               	lda a2+2
   1758  9b59 8f020f00           	sta+3 FT+2
-  1759  9b5d c220               	+A16
+  1759                          	+A16
+
+; ******** macro from b816mac.a
+    58  9b5d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1760  9b5f a514               	lda d5
   1761  9b61 8f030f00           	sta+3 FT+3
-  1762  9b65 e220               	+A8
+  1762                          	+A8
+
+; ******** macro from b816mac.a
+    54  9b65 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1763  9b67 a516               	lda d5+2
   1764  9b69 8f050f00           	sta+3 FT+5
-  1765  9b6d c220               	+A16
-  1766  9b6f d42ad428           	+PUSH32 a2
+  1765                          	+A16
+
+; ******** macro from b816mac.a
+    58  9b6d c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  1766                          	+PUSH32 a2
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9b6f d42a                pei (.r+2)
+   196  9b71 d428                pei (.r)
+
+; ******** Source: b816file.a
   1767  9b73 22281000           	jsl EDVEC
   1768  9b77 000f00             	!24 FT
   1769  9b7a af060f00           	lda+3 FT+6			; the length
@@ -16768,56 +33075,313 @@
   1771  9b80 af080f00           	lda+3 FT+8
   1772  9b84 29ff00             	and #$00ff
   1773  9b87 8512               	sta d4+2
-  1774  9b89 68852868852a       	+POP32 a2			; the text
+  1774                          	+POP32 a2			;
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9b89 68                  pla
+   200  9b8a 8528                sta .r
+   201  9b8c 68                  pla
+   202  9b8d 852a                sta .r+2
+
+; ******** Source: b816file.a
+  1774                           the text
   1775  9b8f 20bb0c             	jsr do_new
-  1776  9b92 a00c00b738852cc8...	+LDD32 D_MEMTOP,a3		; the text (and its zero) to the top of memory
-  1777  9b9f 38a52ce510852ca5...	+SUB32 d4,a3
-  1778  9bac a52cd002c62ec62c   	+DEC32 a3
+  1776                          	+LDD32 D_MEMTOP,a3		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9b92 a00c00              ldy #.o
+   217  9b95 b738                lda [a6],y
+   218  9b97 852c                sta .r
+   219  9b99 c8                  iny
+   220  9b9a c8                  iny
+   221  9b9b b738                lda [a6],y
+   222  9b9d 852e                sta .r+2
+
+; ******** Source: b816file.a
+  1776                           the text (and its zero) to the top of memory
+  1777                          	+SUB32 d4,a3
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  9b9f 38                  sec
+   106  9ba0 a52c                lda .r
+   107  9ba2 e510                sbc .s
+   108  9ba4 852c                sta .r
+   109  9ba6 a52e                lda .r+2
+   110  9ba8 e512                sbc .s+2
+   111  9baa 852e                sta .r+2
+
+; ******** Source: b816file.a
+  1778                          	+DEC32 a3
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9bac a52c                lda .r
+   139  9bae d002                bne +
+   140  9bb0 c62e                dec .r+2
+   141  9bb2 c62c               + dec .r
+
+; ******** Source: b816file.a
   1779  9bb4 a52c               	lda a3
   1780  9bb6 29feff             	and #$fffe
   1781  9bb9 852c               	sta a3
-  1782  9bbb a52c8524a52e8526   	+MOV32 a3,a1
-  1783  9bc3 a5108504a5128506   	+MOV32 d4,d1
-  1784  9bcb e604d002e606       	+INC32 d1
-  1785  9bd1 a526c52ad004a524...	+CMP32 a2,a1
+  1782                          	+MOV32 a3,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9bbb a52c                lda .s
+    91  9bbd 8524                sta .r
+    92  9bbf a52e                lda .s+2
+    93  9bc1 8526                sta .r+2
+
+; ******** Source: b816file.a
+  1783                          	+MOV32 d4,d1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9bc3 a510                lda .s
+    91  9bc5 8504                sta .r
+    92  9bc7 a512                lda .s+2
+    93  9bc9 8506                sta .r+2
+
+; ******** Source: b816file.a
+  1784                          	+INC32 d1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9bcb e604                inc .r
+   133  9bcd d002                bne +
+   134  9bcf e606                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
+  1785                          	+CMP32 a2,a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  9bd1 a526                lda .r+2
+   166  9bd3 c52a                cmp .s+2
+   167  9bd5 d004                bne +
+   168  9bd7 a524                lda .r
+   169  9bd9 c528                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1786  9bdb f002               	beq @dn
   1787  9bdd b024               	bcs @up
   1788                          @dn:
-  1789  9bdf e220               	+A8
+  1789                          	+A8
+
+; ******** macro from b816mac.a
+    54  9bdf e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1790  9be1 a728               	lda [a2]
   1791  9be3 8724               	sta [a1]
-  1792  9be5 c220               	+A16
-  1793  9be7 e628d002e62a       	+INC32 a2
-  1794  9bed e624d002e626       	+INC32 a1
-  1795  9bf3 a504d002c606c604   	+DEC32 d1
-  1796  9bfb a5040506           	+TST32 d1
+  1792                          	+A16
+
+; ******** macro from b816mac.a
+    58  9be5 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  1793                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9be7 e628                inc .r
+   133  9be9 d002                bne +
+   134  9beb e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
+  1794                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9bed e624                inc .r
+   133  9bef d002                bne +
+   134  9bf1 e626                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
+  1795                          	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9bf3 a504                lda .r
+   139  9bf5 d002                bne +
+   140  9bf7 c606                dec .r+2
+   141  9bf9 c604               + dec .r
+
+; ******** Source: b816file.a
+  1796                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  9bfb a504                lda .r
+   162  9bfd 0506                ora .r+2
+
+; ******** Source: b816file.a
   1797  9bff d0de               	bne @dn
   1798  9c01 8040               	bra @moved
   1799                          @up:
-  1800  9c03 18a52865048528a5...	+ADD32 d1,a2
-  1801  9c10 18a52465048524a5...	+ADD32 d1,a1
-  1802  9c1d a528d002c62ac628   -	+DEC32 a2
-  1803  9c25 a524d002c626c624   	+DEC32 a1
-  1804  9c2d e220               	+A8
+  1800                          	+ADD32 d1,a2
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  9c03 18                  clc
+    97  9c04 a528                lda .r
+    98  9c06 6504                adc .s
+    99  9c08 8528                sta .r
+   100  9c0a a52a                lda .r+2
+   101  9c0c 6506                adc .s+2
+   102  9c0e 852a                sta .r+2
+
+; ******** Source: b816file.a
+  1801                          	+ADD32 d1,a1
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  9c10 18                  clc
+    97  9c11 a524                lda .r
+    98  9c13 6504                adc .s
+    99  9c15 8524                sta .r
+   100  9c17 a526                lda .r+2
+   101  9c19 6506                adc .s+2
+   102  9c1b 8526                sta .r+2
+
+; ******** Source: b816file.a
+  1802                          -	+DEC32 a2
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9c1d a528                lda .r
+   139  9c1f d002                bne +
+   140  9c21 c62a                dec .r+2
+   141  9c23 c628               + dec .r
+
+; ******** Source: b816file.a
+  1803                          	+DEC32 a1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9c25 a524                lda .r
+   139  9c27 d002                bne +
+   140  9c29 c626                dec .r+2
+   141  9c2b c624               + dec .r
+
+; ******** Source: b816file.a
+  1804                          	+A8
+
+; ******** macro from b816mac.a
+    54  9c2d e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1805  9c2f a728               	lda [a2]
   1806  9c31 8724               	sta [a1]
-  1807  9c33 c220               	+A16
-  1808  9c35 a504d002c606c604   	+DEC32 d1
-  1809  9c3d a5040506           	+TST32 d1
+  1807                          	+A16
+
+; ******** macro from b816mac.a
+    58  9c33 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  1808                          	+DEC32 d1
+
+; ******** macro from b816mac.a
+   137                          .r
+   138  9c35 a504                lda .r
+   139  9c37 d002                bne +
+   140  9c39 c606                dec .r+2
+   141  9c3b c604               + dec .r
+
+; ******** Source: b816file.a
+  1809                          	+TST32 d1
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  9c3d a504                lda .r
+   162  9c3f 0506                ora .r+2
+
+; ******** Source: b816file.a
   1810  9c41 d0da               	bne -
   1811                          @moved:
-  1812  9c43 a0fa07a52c9738c8...	+STD32 a3,D_EDP
-  1813  9c50 a00c00a52c9738c8...	+STD32 a3,D_MEMTOP		; (the variables and temporaries stay under it)
+  1812                          	+STD32 a3,D_EDP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  9c43 a0fa07              ldy #.o
+   226  9c46 a52c                lda .r
+   227  9c48 9738                sta [a6],y
+   228  9c4a c8                  iny
+   229  9c4b c8                  iny
+   230  9c4c a52e                lda .r+2
+   231  9c4e 9738                sta [a6],y
+
+; ******** Source: b816file.a
+  1813                          	+STD32 a3,D_MEMTOP		;
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  9c50 a00c00              ldy #.o
+   226  9c53 a52c                lda .r
+   227  9c55 9738                sta [a6],y
+   228  9c57 c8                  iny
+   229  9c58 c8                  iny
+   230  9c59 a52e                lda .r+2
+   231  9c5b 9738                sta [a6],y
+
+; ******** Source: b816file.a
+  1813                           (the variables and temporaries stay under it)
   1814  9c5d 20db0c             	jsr clear_all
-  1815  9c60 a0d807a900009738...	+CLRD32 D_INGN
-  1816  9c6c a0dc07a900009738...	+CLRD32 D_INGL
+  1815                          	+CLRD32 D_INGN
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  9c60 a0d807              ldy #.o
+   235  9c63 a90000              lda #0
+   236  9c66 9738                sta [a6],y
+   237  9c68 c8                  iny
+   238  9c69 c8                  iny
+   239  9c6a 9738                sta [a6],y
+
+; ******** Source: b816file.a
+  1816                          	+CLRD32 D_INGL
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  9c6c a0dc07              ldy #.o
+   235  9c6f a90000              lda #0
+   236  9c72 9738                sta [a6],y
+   237  9c74 c8                  iny
+   238  9c75 c8                  iny
+   239  9c76 9738                sta [a6],y
+
+; ******** Source: b816file.a
   1817  9c78 4c839c             	jmp edline
   1818                          edsig:
   1819  9c7b 494d4c4544495452   	!tx "IMLEDITR"
   1820                          
   1821                          ; take in the edited text's lines from D_EDP (an error comes back here, at ederr)
   1822                          edline:
-  1823  9c83 a0fa07b7388528c8...	+LDD32 D_EDP,a2
+  1823                          	+LDD32 D_EDP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9c83 a0fa07              ldy #.o
+   217  9c86 b738                lda [a6],y
+   218  9c88 8528                sta .r
+   219  9c8a c8                  iny
+   220  9c8b c8                  iny
+   221  9c8c b738                lda [a6],y
+   222  9c8e 852a                sta .r+2
+
+; ******** Source: b816file.a
   1824  9c90 a728               	lda [a2]
   1825  9c92 29ff00             	and #$00ff
   1826  9c95 f00e               	beq @done
@@ -16827,19 +33391,64 @@
   1830  9ca0 20e29c             	jsr edeol
   1831  9ca3 80de               	bra edline
   1832                          @done:
-  1833  9ca5 a0fa07a900009738...	+CLRD32 D_EDP			; memory as it was
+  1833                          	+CLRD32 D_EDP			;
+
+; ******** macro from b816mac.a
+   233                          .o
+   234  9ca5 a0fa07              ldy #.o
+   235  9ca8 a90000              lda #0
+   236  9cab 9738                sta [a6],y
+   237  9cad c8                  iny
+   238  9cae c8                  iny
+   239  9caf 9738                sta [a6],y
+
+; ******** Source: b816file.a
+  1833                           memory as it was
   1834  9cb1 20ba9c             	jsr edmemtop
   1835  9cb4 20666a             	jsr pk_clr
   1836  9cb7 4c6004             	jmp ready
   1837                          
   1838                          ; D_MEMTOP from HIMEM again (HIMEM+1, even)
   1839                          edmemtop:
-  1840  9cba a00800b7388500c8...	+LDD32 D_HIMEM,d0
-  1841  9cc7 e600d002e602       	+INC32 d0
+  1840                          	+LDD32 D_HIMEM,d0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9cba a00800              ldy #.o
+   217  9cbd b738                lda [a6],y
+   218  9cbf 8500                sta .r
+   219  9cc1 c8                  iny
+   220  9cc2 c8                  iny
+   221  9cc3 b738                lda [a6],y
+   222  9cc5 8502                sta .r+2
+
+; ******** Source: b816file.a
+  1841                          	+INC32 d0
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9cc7 e600                inc .r
+   133  9cc9 d002                bne +
+   134  9ccb e602                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1842  9ccd a500               	lda d0
   1843  9ccf 29feff             	and #$fffe
   1844  9cd2 8500               	sta d0
-  1845  9cd4 a00c00a5009738c8...	+STD32 d0,D_MEMTOP
+  1845                          	+STD32 d0,D_MEMTOP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  9cd4 a00c00              ldy #.o
+   226  9cd7 a500                lda .r
+   227  9cd9 9738                sta [a6],y
+   228  9cdb c8                  iny
+   229  9cdc c8                  iny
+   230  9cdd a502                lda .r+2
+   231  9cdf 9738                sta [a6],y
+
+; ******** Source: b816file.a
   1846  9ce1 60                 	rts
   1847                          
   1848                          ; past the line's end at A2 (a return, a line feed, or both) -> D_EDP
@@ -16847,16 +33456,46 @@
   1850  9ce2 a728               	lda [a2]
   1851  9ce4 29ff00             	and #$00ff
   1852  9ce7 f01b               	beq @s
-  1853  9ce9 e628d002e62a       	+INC32 a2
+  1853                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9ce9 e628                inc .r
+   133  9ceb d002                bne +
+   134  9ced e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1854  9cef c90d00             	cmp #13
   1855  9cf2 d010               	bne @s
   1856  9cf4 a728               	lda [a2]
   1857  9cf6 29ff00             	and #$00ff
   1858  9cf9 c90a00             	cmp #10
   1859  9cfc d006               	bne @s
-  1860  9cfe e628d002e62a       	+INC32 a2
+  1860                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9cfe e628                inc .r
+   133  9d00 d002                bne +
+   134  9d02 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1861                          @s:
-  1862  9d04 a0fa07a5289738c8...	+STD32 a2,D_EDP
+  1862                          	+STD32 a2,D_EDP
+
+; ******** macro from b816mac.a
+   224                          .r,.o
+   225  9d04 a0fa07              ldy #.o
+   226  9d07 a528                lda .r
+   227  9d09 9738                sta [a6],y
+   228  9d0b c8                  iny
+   229  9d0c c8                  iny
+   230  9d0d a52a                lda .r+2
+   231  9d0f 9738                sta [a6],y
+
+; ******** Source: b816file.a
   1863  9d11 60                 	rts
   1864                          
   1865                          ; an error (A) in the line of the edited text at D_EDP: shown with the line's number in
@@ -16872,13 +33511,45 @@
   1875  9d25 208d13             	jsr tk_putn
   1876  9d28 20190e             	jsr pstr
   1877  9d2b 206572726f722069...	!tx " error in line ",0
-  1878  9d3b 64006402           	+CLR32 d0
-  1879  9d3f a0dc07b7388504c8...	+LDD32 D_INGL,d1
+  1878                          	+CLR32 d0
+
+; ******** macro from b816mac.a
+    73                          .r
+    74  9d3b 6400                stz .r
+    75  9d3d 6402                stz .r+2
+
+; ******** Source: b816file.a
+  1879                          	+LDD32 D_INGL,d1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9d3f a0dc07              ldy #.o
+   217  9d42 b738                lda [a6],y
+   218  9d44 8504                sta .r
+   219  9d46 c8                  iny
+   220  9d47 c8                  iny
+   221  9d48 b738                lda [a6],y
+   222  9d4a 8506                sta .r+2
+
+; ******** Source: b816file.a
   1880  9d4c 20f20e             	jsr pint
   1881  9d4f 20190e             	jsr pstr
   1882  9d52 206f662074686520...	!tx " of the text",0
   1883  9d5f 20fc0d             	jsr crlf
-  1884  9d62 a0fa07b7388528c8...	+LDD32 D_EDP,a2			; the rest of the line
+  1884                          	+LDD32 D_EDP,a2			;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9d62 a0fa07              ldy #.o
+   217  9d65 b738                lda [a6],y
+   218  9d67 8528                sta .r
+   219  9d69 c8                  iny
+   220  9d6a c8                  iny
+   221  9d6b b738                lda [a6],y
+   222  9d6d 852a                sta .r+2
+
+; ******** Source: b816file.a
+  1884                           the rest of the line
   1885  9d6f a728               -	lda [a2]
   1886  9d71 29ff00             	and #$00ff
   1887  9d74 f012               	beq +
@@ -16886,19 +33557,57 @@
   1889  9d79 f00d               	beq +
   1890  9d7b c90a00             	cmp #10
   1891  9d7e f008               	beq +
-  1892  9d80 e628d002e62a       	+INC32 a2
+  1892                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  9d80 e628                inc .r
+   133  9d82 d002                bne +
+   134  9d84 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816file.a
   1893  9d86 80e7               	bra -
   1894  9d88 20e29c             +	jsr edeol
   1895  9d8b 4c839c             	jmp edline
   1896                          
   1897                          ; an error stopped LOADTEXT while it had its file open: close it
   1898                          lsabort:
-  1899  9d8e a0f907b73829ff00   	+LDDB D_LSREF
+  1899                          	+LDDB D_LSREF
+
+; ******** macro from b816mac.a
+   248                          .o
+   249  9d8e a0f907              ldy #.o
+   250  9d91 b738                lda [a6],y
+   251  9d93 29ff00              and #$00ff
+
+; ******** Source: b816file.a
   1900  9d96 f013               	beq +
   1901  9d98 8514               	sta d5
   1902  9d9a 6416               	stz d5+2
   1903  9d9c a90000             	lda #0
-  1904  9d9f a0f907e2209738c2...	+STDB D_LSREF
+  1904                          	+STDB D_LSREF
+
+; ******** macro from b816mac.a
+   253                          .o
+   254  9d9f a0f907              ldy #.o
+   255                           +A8
+
+; ******** macro from b816mac.a
+    54  9da2 e220                sep #$20
+    55                           !as
+
+; ******** back
+   256  9da4 9738                sta [a6],y
+   257                           +A16
+
+; ******** macro from b816mac.a
+    58  9da6 c220                rep #$20
+    59                           !al
+
+; ******** back
+
+; ******** Source: b816file.a
   1905  9da8 20bc9f             	jsr lsclose
   1906  9dab 60                 +	rts
   1907                          
@@ -16924,7 +33633,14 @@
   1927  9dd4 29ff00             	and #$00ff
   1928  9dd7 c9fc00             	cmp #$fc
   1929  9dda f006               	beq +
-  1930  9ddc a922004cc91c       	+ERROR E_BM
+  1930                          	+ERROR E_BM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9ddc a92200              lda #.e
+   284  9ddf 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1931  9de2 205b91             +	jsr fi_sa1
   1932  9de5 20e49e             	jsr lsopen
   1933  9de8 f003               	beq +
@@ -16932,9 +33648,21 @@
   1935  9ded a90200             +	lda #2				; GET_EOF: its length -> D4
   1936  9df0 8f000f00           	sta+3 FT
   1937  9df4 a514               	lda d5
-  1938  9df6 e220               	+A8
+  1938                          	+A8
+
+; ******** macro from b816mac.a
+    54  9df6 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   1939  9df8 8f010f00           	sta+3 FT+1
-  1940  9dfc c220               	+A16
+  1940                          	+A16
+
+; ******** macro from b816mac.a
+    58  9dfc c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   1941  9dfe a9d100             	lda #$d1
   1942  9e01 20e78b             	jsr mli
   1943  9e04 f003               	beq +
@@ -16944,19 +33672,113 @@
   1947  9e0f af040f00           	lda+3 FT+4
   1948  9e13 29ff00             	and #$00ff
   1949  9e16 8512               	sta d4+2
-  1950  9e18 a02000b7388540c8...	+LDD32 D_TMPPTR,t0		; room for it in the free memory?
-  1951  9e25 a01c00b7388544c8...	+LDD32 D_STRTOP,t1
-  1952  9e32 38a540e5448540a5...	+SUB32 t1,t0
-  1953  9e3f a542c512d004a540...	+CMP32 d4,t0
+  1950                          	+LDD32 D_TMPPTR,t0		;
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9e18 a02000              ldy #.o
+   217  9e1b b738                lda [a6],y
+   218  9e1d 8540                sta .r
+   219  9e1f c8                  iny
+   220  9e20 c8                  iny
+   221  9e21 b738                lda [a6],y
+   222  9e23 8542                sta .r+2
+
+; ******** Source: b816file.a
+  1950                           room for it in the free memory?
+  1951                          	+LDD32 D_STRTOP,t1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9e25 a01c00              ldy #.o
+   217  9e28 b738                lda [a6],y
+   218  9e2a 8544                sta .r
+   219  9e2c c8                  iny
+   220  9e2d c8                  iny
+   221  9e2e b738                lda [a6],y
+   222  9e30 8546                sta .r+2
+
+; ******** Source: b816file.a
+  1952                          	+SUB32 t1,t0
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  9e32 38                  sec
+   106  9e33 a540                lda .r
+   107  9e35 e544                sbc .s
+   108  9e37 8540                sta .r
+   109  9e39 a542                lda .r+2
+   110  9e3b e546                sbc .s+2
+   111  9e3d 8542                sta .r+2
+
+; ******** Source: b816file.a
+  1953                          	+CMP32 d4,t0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  9e3f a542                lda .r+2
+   166  9e41 c512                cmp .s+2
+   167  9e43 d004                bne +
+   168  9e45 a540                lda .r
+   169  9e47 c510                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1954  9e49 9056               	bcc @om
-  1955  9e4b a01c00b7388528c8...	+LDD32 D_STRTOP,a2
+  1955                          	+LDD32 D_STRTOP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9e4b a01c00              ldy #.o
+   217  9e4e b738                lda [a6],y
+   218  9e50 8528                sta .r
+   219  9e52 c8                  iny
+   220  9e53 c8                  iny
+   221  9e54 b738                lda [a6],y
+   222  9e56 852a                sta .r+2
+
+; ******** Source: b816file.a
   1956  9e58 a9ca00             	lda #$ca			; READ
   1957  9e5b 20189f             	jsr lsxfer
   1958  9e5e f003               	beq +
   1959  9e60 4c308c             	jmp ferr
-  1960  9e63 a01c00b7388528c8...+	+LDD32 D_STRTOP,a2
-  1961  9e70 a528851ca52a851e   	+MOV32 a2,d7
-  1962  9e78 18a51c6510851ca5...	+ADD32 d4,d7			; (the pack can't go past what was read)
+  1960                          +	+LDD32 D_STRTOP,a2
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9e63 a01c00              ldy #.o
+   217  9e66 b738                lda [a6],y
+   218  9e68 8528                sta .r
+   219  9e6a c8                  iny
+   220  9e6b c8                  iny
+   221  9e6c b738                lda [a6],y
+   222  9e6e 852a                sta .r+2
+
+; ******** Source: b816file.a
+  1961                          	+MOV32 a2,d7
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9e70 a528                lda .s
+    91  9e72 851c                sta .r
+    92  9e74 a52a                lda .s+2
+    93  9e76 851e                sta .r+2
+
+; ******** Source: b816file.a
+  1962                          	+ADD32 d4,d7			;
+
+; ******** macro from b816mac.a
+    95                          .s,.r
+    96  9e78 18                  clc
+    97  9e79 a51c                lda .r
+    98  9e7b 6510                adc .s
+    99  9e7d 851c                sta .r
+   100  9e7f a51e                lda .r+2
+   101  9e81 6512                adc .s+2
+   102  9e83 851e                sta .r+2
+
+; ******** Source: b816file.a
+  1962                           (the pack can't go past what was read)
   1963  9e85 3b                 	tsc
   1964  9e86 18                 	clc
   1965  9e87 694200             	adc #66
@@ -16964,23 +33786,100 @@
   1967  9e8b 20766c             	jsr unpackfrom
   1968  9e8e 4c6004             	jmp ready
   1969                          @ce:
-  1970  9e91 d402d400           	+PUSH32 d0			; an error with the file open: close it first
+  1970                          	+PUSH32 d0			;
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9e91 d402                pei (.r+2)
+   196  9e93 d400                pei (.r)
+
+; ******** Source: b816file.a
+  1970                           an error with the file open: close it first
   1971  9e95 20bc9f             	jsr lsclose
-  1972  9e98 688500688502       	+POP32 d0
+  1972                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9e98 68                  pla
+   200  9e99 8500                sta .r
+   201  9e9b 68                  pla
+   202  9e9c 8502                sta .r+2
+
+; ******** Source: b816file.a
   1973  9e9e 4c308c             	jmp ferr
   1974                          @om:
   1975  9ea1 20bc9f             	jsr lsclose
-  1976  9ea4 a901004cc91c       	+ERROR E_OM
-  1977                          
+  1976                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9ea4 a90100              lda #.e
+   284  9ea7 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1978                          ; is there room for D4.L bytes in the free memory (from D_STRTOP up to the temporary
   1979                          ; strings)? Out of memory if not
   1980                          lsroom:
-  1981  9eaa a02000b7388540c8...	+LDD32 D_TMPPTR,t0
-  1982  9eb7 a01c00b7388544c8...	+LDD32 D_STRTOP,t1
-  1983  9ec4 38a540e5448540a5...	+SUB32 t1,t0
-  1984  9ed1 a542c512d004a540...	+CMP32 d4,t0
+  1981                          	+LDD32 D_TMPPTR,t0
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9eaa a02000              ldy #.o
+   217  9ead b738                lda [a6],y
+   218  9eaf 8540                sta .r
+   219  9eb1 c8                  iny
+   220  9eb2 c8                  iny
+   221  9eb3 b738                lda [a6],y
+   222  9eb5 8542                sta .r+2
+
+; ******** Source: b816file.a
+  1982                          	+LDD32 D_STRTOP,t1
+
+; ******** macro from b816mac.a
+   215                          .o,.r
+   216  9eb7 a01c00              ldy #.o
+   217  9eba b738                lda [a6],y
+   218  9ebc 8544                sta .r
+   219  9ebe c8                  iny
+   220  9ebf c8                  iny
+   221  9ec0 b738                lda [a6],y
+   222  9ec2 8546                sta .r+2
+
+; ******** Source: b816file.a
+  1983                          	+SUB32 t1,t0
+
+; ******** macro from b816mac.a
+   104                          .s,.r
+   105  9ec4 38                  sec
+   106  9ec5 a540                lda .r
+   107  9ec7 e544                sbc .s
+   108  9ec9 8540                sta .r
+   109  9ecb a542                lda .r+2
+   110  9ecd e546                sbc .s+2
+   111  9ecf 8542                sta .r+2
+
+; ******** Source: b816file.a
+  1984                          	+CMP32 d4,t0
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  9ed1 a542                lda .r+2
+   166  9ed3 c512                cmp .s+2
+   167  9ed5 d004                bne +
+   168  9ed7 a540                lda .r
+   169  9ed9 c510                cmp .s
+   170                          +
+
+; ******** Source: b816file.a
   1985  9edb b006               	bcs +
-  1986  9edd a901004cc91c       	+ERROR E_OM
+  1986                          	+ERROR E_OM
+
+; ******** macro from b816mac.a
+   282                          .e
+   283  9edd a90100              lda #.e
+   284  9ee0 4cc91c              jmp error
+
+; ******** Source: b816file.a
   1987  9ee3 60                 +	rts
   1988                          
   1989                          ; OPEN the counted path at A1 with the LOAD/SAVE I/O buffer -> D5 = the ref_num, D0 = the
@@ -16990,7 +33889,16 @@
   1993  9ee7 8f000f00           	sta+3 FT
   1994  9eeb a20100             	ldx #1
   1995  9eee 20238c             	jsr put24
-  1996  9ef1 a900a48524a91700...	+LDI32 MLI_LSBUF,a1
+  1996                          	+LDI32 MLI_LSBUF,a1
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  9ef1 a900a4              lda #(.v) & $ffff
+    79  9ef4 8524                sta .r
+    80  9ef6 a91700              lda #((.v) >> 16) & $ffff
+    81  9ef9 8526                sta .r+2
+
+; ******** Source: b816file.a
   1997  9efb a20400             	ldx #4
   1998  9efe 20238c             	jsr put24
   1999  9f01 a9c800             	lda #$c8
@@ -17009,10 +33917,33 @@
   2012                          ; clear). Keeps D4/D5/A2
   2013                          lsxfer:
   2014  9f18 8518               	sta d6
-  2015  9f1a d412d410           	+PUSH32 d4
-  2016  9f1e a528852ca52a852e   	+MOV32 a2,a3
+  2015                          	+PUSH32 d4
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9f1a d412                pei (.r+2)
+   196  9f1c d410                pei (.r)
+
+; ******** Source: b816file.a
+  2016                          	+MOV32 a2,a3
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9f1e a528                lda .s
+    91  9f20 852c                sta .r
+    92  9f22 a52a                lda .s+2
+    93  9f24 852e                sta .r+2
+
+; ******** Source: b816file.a
   2017                          @l:
-  2018  9f26 a5100512           	+TST32 d4
+  2018                          	+TST32 d4
+
+; ******** macro from b816mac.a
+   160                          .r
+   161  9f26 a510                lda .r
+   162  9f28 0512                ora .r+2
+
+; ******** Source: b816file.a
   2019  9f2a d003               	bne +
   2020  9f2c 828700             	brl @c
   2021  9f2f a512               +	lda d4+2
@@ -17027,10 +33958,31 @@
   2030  9f3f a90400             	lda #4
   2031  9f42 8f000f00           	sta+3 FT
   2032  9f46 a514               	lda d5
-  2033  9f48 e220               	+A8
+  2033                          	+A8
+
+; ******** macro from b816mac.a
+    54  9f48 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   2034  9f4a 8f010f00           	sta+3 FT+1
-  2035  9f4e c220               	+A16
-  2036  9f50 a52c8524a52e8526   	+MOV32 a3,a1
+  2035                          	+A16
+
+; ******** macro from b816mac.a
+    58  9f4e c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
+  2036                          	+MOV32 a3,a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  9f50 a52c                lda .s
+    91  9f52 8524                sta .r
+    92  9f54 a52e                lda .s+2
+    93  9f56 8526                sta .r+2
+
+; ******** Source: b816file.a
   2037  9f58 a20200             	ldx #2
   2038  9f5b 20238c             	jsr put24
   2039  9f5e a508               	lda d2
@@ -17060,18 +34012,52 @@
   2063  9f92 8500               	sta d0
   2064  9f94 6402               	stz d0+2
   2065                          @e:
-  2066  9f96 d402d400           	+PUSH32 d0
+  2066                          	+PUSH32 d0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  9f96 d402                pei (.r+2)
+   196  9f98 d400                pei (.r)
+
+; ******** Source: b816file.a
   2067  9f9a 20bc9f             	jsr lsclose
-  2068  9f9d 688500688502       	+POP32 d0
+  2068                          	+POP32 d0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9f9d 68                  pla
+   200  9f9e 8500                sta .r
+   201  9fa0 68                  pla
+   202  9fa1 8502                sta .r+2
+
+; ******** Source: b816file.a
   2069  9fa3 a518               	lda d6
   2070  9fa5 290001             	and #$0100
   2071  9fa8 d003               	bne +
   2072  9faa 4c308c             	jmp ferr
-  2073  9fad 688510688512       +	+POP32 d4
+  2073                          +	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9fad 68                  pla
+   200  9fae 8510                sta .r
+   201  9fb0 68                  pla
+   202  9fb1 8512                sta .r+2
+
+; ******** Source: b816file.a
   2074  9fb3 a500               	lda d0
   2075  9fb5 60                 	rts
   2076                          @c:
-  2077  9fb6 688510688512       	+POP32 d4
+  2077                          	+POP32 d4
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  9fb6 68                  pla
+   200  9fb7 8510                sta .r
+   201  9fb9 68                  pla
+   202  9fba 8512                sta .r+2
+
+; ******** Source: b816file.a
   2078                          	; fall into lsclose
   2079                          
   2080                          ; CLOSE ref_num D5 -> D0 = the error, Z set if none
@@ -17079,14 +34065,28 @@
   2082  9fbc a90100             	lda #1
   2083  9fbf 8f000f00           	sta+3 FT
   2084  9fc3 a514               	lda d5
-  2085  9fc5 e220               	+A8
+  2085                          	+A8
+
+; ******** macro from b816mac.a
+    54  9fc5 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816file.a
   2086  9fc7 8f010f00           	sta+3 FT+1
-  2087  9fcb c220               	+A16
+  2087                          	+A16
+
+; ******** macro from b816mac.a
+    58  9fcb c220                rep #$20
+    59                           !al
+
+; ******** Source: b816file.a
   2088  9fcd a9cc00             	lda #$cc
   2089  9fd0 4ce78b             	jmp mli
+  2090                          
 
 ; ******** Source: b816.a
-    34                          	; files
+    34                           files
+    35                          	!source "b816hlp.a"		;
 
 ; ******** Source: b816hlp.a
      1                          ; IML BASIC 65816: module hlp (see docs/basic816.md)
@@ -17110,28 +34110,80 @@
     19  9fe8 c9a200             	cmp #TK_ELSE
     20  9feb d00d               	bne @topic
     21                          @manual:
-    22  9fed a930578520a91c00...	+LDI32 manual, a0
+    22                          	+LDI32 manual, a0
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  9fed a93057              lda #(.v) & $ffff
+    79  9ff0 8520                sta .r
+    80  9ff2 a91c00              lda #((.v) >> 16) & $ffff
+    81  9ff5 8522                sta .r+2
+
+; ******** Source: b816hlp.a
     23  9ff7 4c9ba2             	jmp pager
     24                          @topic:
     25                          	; the topic: a keyword (a token) or a word
-    26  9ffa 18a5386980018524...	+LEAD D_WORD, a1
+    26                          	+LEAD D_WORD, a1
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  9ffa 18                  clc
+   268  9ffb a538                lda a6
+   269  9ffd 698001              adc #.o
+   270  a000 8524                sta .r
+   271  a002 a53a                lda a6+2
+   272  a004 690000              adc #0
+   273  a007 8526                sta .r+2
+
+; ******** Source: b816hlp.a
     27  a009 a500               	lda d0
     28  a00b 29ff00             	and #$00ff
     29  a00e c98000             	cmp #$80
     30  a011 9032               	bcc @word
-    31  a013 e634d002e636       	+INC32 a5
+    31                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a013 e634                inc .r
+   133  a015 d002                bne +
+   134  a017 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
     32  a019 c9ff00             	cmp #TK_EXT
     33  a01c d012               	bne @tk
-    34  a01e a73429ff00         	+GETC a5
+    34                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  a01e a734                lda [.r]
+   280  a020 29ff00              and #$00ff
+
+; ******** Source: b816hlp.a
     35  a023 8500               	sta d0
-    36  a025 e634d002e636       	+INC32 a5
+    36                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a025 e634                inc .r
+   133  a027 d002                bne +
+   134  a029 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
     37  a02b 2072a2             	jsr kwname2
     38  a02e 8003               	bra @cp
     39                          @tk:
     40  a030 2067a2             	jsr kwname
     41                          @cp:
     42  a033 a00000             	ldy #0
-    43  a036 e220               	+A8
+    43                          	+A8
+
+; ******** macro from b816mac.a
+    54  a036 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816hlp.a
     44                          @cpl:
     45  a038 b720               	lda [a0],y
     46  a03a 9724               	sta [a1],y
@@ -17139,10 +34191,23 @@
     48  a03e c8                 	iny
     49  a03f 80f7               	bra @cpl
     50                          @cpe:
-    51  a041 c220               	+A16
+    51                          	+A16
+
+; ******** macro from b816mac.a
+    58  a041 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816hlp.a
     52  a043 8062               	bra @find
     53                          @word:
-    54  a045 a73429ff00         	+GETC a5
+    54                          	+GETC a5
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  a045 a734                lda [.r]
+   280  a047 29ff00              and #$00ff
+
+; ******** Source: b816hlp.a
     55  a04a 8500               	sta d0
     56  a04c c92400             	cmp #'$'
     57  a04f f014               	beq @wc
@@ -17161,33 +34226,154 @@
     70  a06d b003               	bcs @wu
     71  a06f e91f00             	sbc #$20-1			; (carry clear)
     72                          @wu:
-    73  a072 e220               	+A8
+    73                          	+A8
+
+; ******** macro from b816mac.a
+    54  a072 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816hlp.a
     74  a074 8724               	sta [a1]
-    75  a076 c220               	+A16
-    76  a078 e624d002e626       	+INC32 a1
-    77  a07e e634d002e636       	+INC32 a5
-    78  a084 18a53869a8018520...	+LEAD D_WORD+40, a0
-    79  a093 a526c522d004a524...	+CMP32 a0, a1
+    75                          	+A16
+
+; ******** macro from b816mac.a
+    58  a076 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816hlp.a
+    76                          	+INC32 a1
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a078 e624                inc .r
+   133  a07a d002                bne +
+   134  a07c e626                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
+    77                          	+INC32 a5
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a07e e634                inc .r
+   133  a080 d002                bne +
+   134  a082 e636                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
+    78                          	+LEAD D_WORD+40, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  a084 18                  clc
+   268  a085 a538                lda a6
+   269  a087 69a801              adc #.o
+   270  a08a 8520                sta .r
+   271  a08c a53a                lda a6+2
+   272  a08e 690000              adc #0
+   273  a091 8522                sta .r+2
+
+; ******** Source: b816hlp.a
+    79                          	+CMP32 a0, a1
+
+; ******** macro from b816mac.a
+   164                          .s,.r
+   165  a093 a526                lda .r+2
+   166  a095 c522                cmp .s+2
+   167  a097 d004                bne +
+   168  a099 a524                lda .r
+   169  a09b c520                cmp .s
+   170                          +
+
+; ******** Source: b816hlp.a
     80  a09d 90a6               	bcc @word
     81                          @we:
-    82  a09f e220               	+A8
+    82                          	+A8
+
+; ******** macro from b816mac.a
+    54  a09f e220                sep #$20
+    55                           !as
+
+; ******** Source: b816hlp.a
     83  a0a1 a900               	lda #0
     84  a0a3 8724               	sta [a1]
-    85  a0a5 c220               	+A16
+    85                          	+A16
+
+; ******** macro from b816mac.a
+    58  a0a5 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816hlp.a
     86                          @find:
-    87  a0a7 a5348520a5368522   	+MOV32 a5, a0			; whatever else is on the statement (HELP FNX: FN)
+    87                          	+MOV32 a5, a0			;
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a0a7 a534                lda .s
+    91  a0a9 8520                sta .r
+    92  a0ab a536                lda .s+2
+    93  a0ad 8522                sta .r+2
+
+; ******** Source: b816hlp.a
+    87                           whatever else is on the statement (HELP FNX: FN)
     88  a0af 202710             	jsr skipstmt
-    89  a0b2 a5208534a5228536   	+MOV32 a0, a5
-    90  a0ba 18a5386980018520...	+LEAD D_WORD, a0
-    91  a0c9 a72029ff00         	+GETC a0
+    89                          	+MOV32 a0, a5
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a0b2 a520                lda .s
+    91  a0b4 8534                sta .r
+    92  a0b6 a522                lda .s+2
+    93  a0b8 8536                sta .r+2
+
+; ******** Source: b816hlp.a
+    90                          	+LEAD D_WORD, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  a0ba 18                  clc
+   268  a0bb a538                lda a6
+   269  a0bd 698001              adc #.o
+   270  a0c0 8520                sta .r
+   271  a0c2 a53a                lda a6+2
+   272  a0c4 690000              adc #0
+   273  a0c7 8522                sta .r+2
+
+; ******** Source: b816hlp.a
+    91                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  a0c9 a720                lda [.r]
+   280  a0cb 29ff00              and #$00ff
+
+; ******** Source: b816hlp.a
     92  a0ce f068               	beq @none
-    93  a0d0 a92ca28524a91d00...	+LEAC hp_kws, a1
+    93                          	+LEAC hp_kws, a1
+
+; ******** macro from b816mac.a
+    83                          .l,.r
+    84  a0d0 a92ca2              lda #.l
+    85  a0d3 8524                sta .r
+    86  a0d5 a91d00              lda #CB >> 16
+    87  a0d8 8526                sta .r+2
+
+; ******** Source: b816hlp.a
     94  a0da 2054a2             	jsr strsame
     95  a0dd d003               	bne +
     96  a0df 82b300             	brl @list
     97                          +
     98                          	; the help table: names, an empty name, the text
-    99  a0e2 a9161b8528a91c00...	+LDI32 helptab, a2
+    99                          	+LDI32 helptab, a2
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  a0e2 a9161b              lda #(.v) & $ffff
+    79  a0e5 8528                sta .r
+    80  a0e7 a91c00              lda #((.v) >> 16) & $ffff
+    81  a0ea 852a                sta .r+2
+
+; ******** Source: b816hlp.a
    100                          @l:
    101  a0ec 2035a2             	jsr hp_a2b
    102  a0ef f047               	beq @none			; the end of the table
@@ -17195,8 +34381,29 @@
    104                          @n:
    105  a0f3 2035a2             	jsr hp_a2b
    106  a0f6 f026               	beq @ne
-   107  a0f8 18a5386980018520...	+LEAD D_WORD, a0
-   108  a107 a5288524a52a8526   	+MOV32 a2, a1
+   107                          	+LEAD D_WORD, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  a0f8 18                  clc
+   268  a0f9 a538                lda a6
+   269  a0fb 698001              adc #.o
+   270  a0fe 8520                sta .r
+   271  a100 a53a                lda a6+2
+   272  a102 690000              adc #0
+   273  a105 8522                sta .r+2
+
+; ******** Source: b816hlp.a
+   108                          	+MOV32 a2, a1
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a107 a528                lda .s
+    91  a109 8524                sta .r
+    92  a10b a52a                lda .s+2
+    93  a10d 8526                sta .r+2
+
+; ******** Source: b816hlp.a
    109  a10f 2054a2             	jsr strsame
    110  a112 d005               	bne @ns
    111  a114 a90100             	lda #1
@@ -17205,18 +34412,49 @@
    114  a119 203ba2             	jsr hp_skip
    115  a11c 80d5               	bra @n
    116                          @ne:
-   117  a11e e628d002e62a       	+INC32 a2			; the text
+   117                          	+INC32 a2			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a11e e628                inc .r
+   133  a120 d002                bne +
+   134  a122 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
+   117                           the text
    118  a124 a50c               	lda d3
    119  a126 d005               	bne @show
    120  a128 203ba2             	jsr hp_skip
    121  a12b 80bf               	bra @l
    122                          @show:
-   123  a12d a5288520a52a8522   	+MOV32 a2, a0
+   123                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a12d a528                lda .s
+    91  a12f 8520                sta .r
+    92  a131 a52a                lda .s+2
+    93  a133 8522                sta .r+2
+
+; ******** Source: b816hlp.a
    124  a135 4c9ba2             	jmp pager
    125                          @none:
    126  a138 20190e             	jsr pstr
    127  a13b 4e6f2068656c7020...	!tx "No help for ",0
-   128  a148 18a5386980018520...	+LEAD D_WORD, a0
+   128                          	+LEAD D_WORD, a0
+
+; ******** macro from b816mac.a
+   266                          .o,.r
+   267  a148 18                  clc
+   268  a149 a538                lda a6
+   269  a14b 698001              adc #.o
+   270  a14e 8520                sta .r
+   271  a150 a53a                lda a6+2
+   272  a152 690000              adc #0
+   273  a155 8522                sta .r+2
+
+; ******** Source: b816hlp.a
    129  a157 20480e             	jsr puts
    130  a15a 20190e             	jsr pstr
    131  a15d 2e2048454c50204b...	!tx ". HELP KEYWORDS lists what there is, HELP the manual.",13,0
@@ -17225,7 +34463,16 @@
    134                          	; HELP KEYWORDS: every name in the help table, in columns
    135  a195 20190e             	jsr pstr
    136  a198 48454c5020697320...	!tx "HELP is there for these (HELP name):",13,0
-   137  a1be a9161b8528a91c00...	+LDI32 helptab, a2
+   137                          	+LDI32 helptab, a2
+
+; ******** macro from b816mac.a
+    77                          .v,.r
+    78  a1be a9161b              lda #(.v) & $ffff
+    79  a1c1 8528                sta .r
+    80  a1c3 a91c00              lda #((.v) >> 16) & $ffff
+    81  a1c6 852a                sta .r+2
+
+; ******** Source: b816hlp.a
    138  a1c8 6410               	stz d4				; column
    139  a1ca a24200             	ldx #66				; the last column a name can start in
    140  a1cd 2049a2             	jsr hp_vm9
@@ -17238,7 +34485,16 @@
    147                          @ln:
    148  a1dc 2035a2             	jsr hp_a2b
    149  a1df f03d               	beq @lt
-   150  a1e1 a5288520a52a8522   	+MOV32 a2, a0
+   150                          	+MOV32 a2, a0
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a1e1 a528                lda .s
+    91  a1e3 8520                sta .r
+    92  a1e5 a52a                lda .s+2
+    93  a1e7 8522                sta .r+2
+
+; ******** Source: b816hlp.a
    151  a1e9 a51c               	lda d7				; a new row?
    152  a1eb c510               	cmp d4
    153  a1ed b005               	bcs @lp
@@ -17250,7 +34506,16 @@
    159  a1f7 e610               	inc d4
    160  a1f9 2035a2             	jsr hp_a2b
    161  a1fc 08                 	php
-   162  a1fd e628d002e62a       	+INC32 a2
+   162                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a1fd e628                inc .r
+   133  a1ff d002                bne +
+   134  a201 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    163  a203 28                 	plp
    164  a204 d0f1               	bne @lsk
    165                          @lpad:
@@ -17267,7 +34532,17 @@
    176  a21a e610               	inc d4
    177  a21c 80e8               	bra @lpad
    178                          @lt:
-   179  a21e e628d002e62a       	+INC32 a2			; skip the text
+   179                          	+INC32 a2			;
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a21e e628                inc .r
+   133  a220 d002                bne +
+   134  a222 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
+   179                           skip the text
    180  a224 203ba2             	jsr hp_skip
    181  a227 80ae               	bra @ll
    182                          @le:
@@ -17285,24 +34560,51 @@
    194                          ; move A2 past the zero that ends the string at A2
    195                          hp_skip:
    196  a23b a728               	lda [a2]
-   197  a23d e628d002e62a       	+INC32 a2
+   197                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a23d e628                inc .r
+   133  a23f d002                bne +
+   134  a241 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    198  a243 29ff00             	and #$00ff
    199  a246 d0f3               	bne hp_skip
    200  a248 60                 	rts
    201                          
    202                          ; Z set if IO_VIDMODE is 9 (80 columns)
    203                          hp_vm9:
-   204  a249 e220               	+A8
+   204                          	+A8
+
+; ******** macro from b816mac.a
+    54  a249 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816hlp.a
    205  a24b af20fc1b           	lda IO_VIDMODE
    206  a24f c909               	cmp #9
-   207  a251 c220               	+A16
+   207                          	+A16
+
+; ******** macro from b816mac.a
+    58  a251 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816hlp.a
    208  a253 60                 	rts
    209                          
    210                          ; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
    211                          ; (A0 and A1 are kept too)
    212                          strsame:
    213  a254 a00000             	ldy #0
-   214  a257 e220               	+A8
+   214                          	+A8
+
+; ******** macro from b816mac.a
+    54  a257 e220                sep #$20
+    55                           !as
+
+; ******** Source: b816hlp.a
    215                          @l:
    216  a259 b720               	lda [a0],y
    217  a25b d724               	cmp [a1],y
@@ -17311,7 +34613,13 @@
    220  a260 c900               	cmp #0
    221  a262 d0f5               	bne @l
    222                          @r:
-   223  a264 c220               	+A16
+   223                          	+A16
+
+; ******** macro from b816mac.a
+    58  a264 c220                rep #$20
+    59                           !al
+
+; ******** Source: b816hlp.a
    224  a266 60                 	rts
    225                          
    226                          ; the name of token D0 -> A0
@@ -17347,14 +34655,30 @@
    256                          ; the pager: start counting rows (D_PGROW) for a new piece of text
    257                          pgstart:
    258  a292 a90000             	lda #0
-   259  a295 a064079738         	+STD D_PGROW
+   259                          	+STD D_PGROW
+
+; ******** macro from b816mac.a
+   211                          .o
+   212  a295 a06407              ldy #.o
+   213  a298 9738                sta [a6],y
+
+; ******** Source: b816hlp.a
    260  a29a 60                 	rts
    261                          
    262                          ; print the text at A0 (lines end with 10, the text with 0), word wrapped to the screen
    263                          ; width (a long line's next lines keep its indent), stopping every screenful for a key:
    264                          ; space goes on, anything else stops
    265                          pager:
-   266  a29b a5208528a522852a   	+MOV32 a0, a2
+   266                          	+MOV32 a0, a2
+
+; ******** macro from b816mac.a
+    89                          .s,.r
+    90  a29b a520                lda .s
+    91  a29d 8528                sta .r
+    92  a29f a522                lda .s+2
+    93  a2a1 852a                sta .r+2
+
+; ******** Source: b816hlp.a
    267  a2a3 a24f00             	ldx #79				; the width we fill (one less than the screen's)
    268  a2a6 2049a2             	jsr hp_vm9
    269  a2a9 f003               	beq +
@@ -17371,7 +34695,16 @@
    280  a2b8 2035a2             	jsr hp_a2b
    281  a2bb c92000             	cmp #' '
    282  a2be d00a               	bne @ie
-   283  a2c0 e628d002e62a       	+INC32 a2
+   283                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a2c0 e628                inc .r
+   133  a2c2 d002                bne +
+   134  a2c4 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    284  a2c6 e610               	inc d4
    285  a2c8 80ee               	bra @in
    286                          @ie:
@@ -17391,7 +34724,16 @@
    300  a2dc 2035a2             	jsr hp_a2b
    301  a2df c92000             	cmp #' '
    302  a2e2 d00a               	bne @wl
-   303  a2e4 e628d002e62a       	+INC32 a2
+   303                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a2e4 e628                inc .r
+   133  a2e6 d002                bne +
+   134  a2e8 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    304  a2ea e604               	inc d1
    305  a2ec 80ee               	bra @sp
    306                          @wl:
@@ -17445,7 +34787,16 @@
    354                          @fc:
    355  a342 2035a2             	jsr hp_a2b
    356  a345 8500               	sta d0
-   357  a347 e628d002e62a       	+INC32 a2
+   357                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a347 e628                inc .r
+   133  a349 d002                bne +
+   134  a34b e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    358  a34d 205f0d             	jsr putc
    359  a350 c608               	dec d2
    360  a352 d0ee               	bne @fc
@@ -17454,7 +34805,16 @@
    363  a356 2035a2             	jsr hp_a2b
    364  a359 c90a00             	cmp #10
    365  a35c d006               	bne @el
-   366  a35e e628d002e62a       	+INC32 a2
+   366                          	+INC32 a2
+
+; ******** macro from b816mac.a
+   131                          .r
+   132  a35e e628                inc .r
+   133  a360 d002                bne +
+   134  a362 e62a                inc .r+2
+   135                          +
+
+; ******** Source: b816hlp.a
    367                          @el:
    368  a364 207da3             	jsr @nl
    369  a367 3003               	bmi @stop
@@ -17484,7 +34844,14 @@
    393                          ; D0 more rows have been printed: pause if that fills the screen. N set (D0 = -1) if
    394                          ; the reader wants to stop. keeps D1-D7/A0-A6
    395                          pgrows:
-   396  a387 a06407b738         	+LDD D_PGROW
+   396                          	+LDD D_PGROW
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  a387 a06407              ldy #.o
+   209  a38a b738                lda [a6],y
+
+; ******** Source: b816hlp.a
    397  a38c 18                 	clc
    398  a38d 6500               	adc d0
    399  a38f 9738               	sta [a6],y
@@ -17492,7 +34859,15 @@
    401  a394 2049a2             	jsr hp_vm9
    402  a397 f003               	beq +
    403  a399 a21000             	ldx #16
-   404  a39c a06407b738         +	+LDD D_PGROW			; (doesn't change X)
+   404                          +	+LDD D_PGROW			;
+
+; ******** macro from b816mac.a
+   207                          .o
+   208  a39c a06407              ldy #.o
+   209  a39f b738                lda [a6],y
+
+; ******** Source: b816hlp.a
+   404                           (doesn't change X)
    405  a3a1 8600               	stx d0
    406  a3a3 c500               	cmp d0
    407  a3a5 9047               	bcc pg_ok
@@ -17500,14 +34875,47 @@
    409  a3aa 9738               	sta [a6],y
    410                          ; "-- press space for more --": N set (D0 = -1) if a key other than space was pressed
    411                          pgpause:
-   412  a3ac d422d420           	+PUSH32 a0
-   413  a3b0 a9fea38520a91d00...	+LEAC pg_more, a0
+   412                          	+PUSH32 a0
+
+; ******** macro from b816mac.a
+   194                          .r
+   195  a3ac d422                pei (.r+2)
+   196  a3ae d420                pei (.r)
+
+; ******** Source: b816hlp.a
+   413                          	+LEAC pg_more, a0
+
+; ******** macro from b816mac.a
+    83                          .l,.r
+    84  a3b0 a9fea3              lda #.l
+    85  a3b3 8520                sta .r
+    86  a3b5 a91d00              lda #CB >> 16
+    87  a3b8 8522                sta .r+2
+
+; ******** Source: b816hlp.a
    414  a3ba 20480e             	jsr puts
    415  a3bd 20f80e             	jsr getkey
    416  a3c0 d400               	pei (d0)
-   417  a3c2 a9fea38520a91d00...	+LEAC pg_more, a0		; rub the prompt out
+   417                          	+LEAC pg_more, a0		;
+
+; ******** macro from b816mac.a
+    83                          .l,.r
+    84  a3c2 a9fea3              lda #.l
+    85  a3c5 8520                sta .r
+    86  a3c7 a91d00              lda #CB >> 16
+    87  a3ca 8522                sta .r+2
+
+; ******** Source: b816hlp.a
+   417                           rub the prompt out
    418                          @rub:
-   419  a3cc a72029ff00         	+GETC a0
+   419                          	+GETC a0
+
+; ******** macro from b816mac.a
+   278                          .r
+   279  a3cc a720                lda [.r]
+   280  a3ce 29ff00              and #$00ff
+
+; ******** Source: b816hlp.a
    420  a3d1 f00b               	beq @rd
    421  a3d3 20190e             	jsr pstr
    422  a3d6 08200800           	!tx 8," ",8,0
@@ -17515,7 +34923,16 @@
    424  a3dc 80ee               	bra @rub
    425                          @rd:
    426  a3de fa                 	plx
-   427  a3df 688520688522       	+POP32 a0
+   427                          	+POP32 a0
+
+; ******** macro from b816mac.a
+   198                          .r
+   199  a3df 68                  pla
+   200  a3e0 8520                sta .r
+   201  a3e2 68                  pla
+   202  a3e3 8522                sta .r+2
+
+; ******** Source: b816hlp.a
    428  a3e5 8a                 	txa
    429  a3e6 29ff00             	and #$00ff
    430  a3e9 c92000             	cmp #' '
@@ -17532,11 +34949,15 @@
    441  a3fd 60                 	rts
    442                          pg_more:
    443  a3fe 2d2d207072657373...	!tx "-- press space for more --",0
+   444                          
 
 ; ******** Source: b816.a
-    35                          	; HELP
+    35                           HELP
     36                          
     37                          codeend
     38                          !if codeend > $10000 {
     39                          	!error "the code doesn't fit in bank $1D"
     40                          }
+    41                          
+
+; ******** done
