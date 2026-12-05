@@ -130,6 +130,24 @@ int main(int argc, char **argv)
 			}
 		}
 	}
+	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $1F0000, where
+	// the monitor looks for it
+	FILE *srom = fopen("sys68.bin", "r");
+	if (srom == NULL) {
+		fprintf(stderr, "m68k: no sys68.bin, so no mouse or interrupt support.\n");
+	} else {
+		uint8_t *l_s = mem + 0x1f0000;
+		size_t l_ssize = fread(l_s, 1, 0x10000, srom);
+		fclose(srom);
+		uint32_t l_sorg = (l_s[16] << 24) | (l_s[17] << 16) | (l_s[18] << 8) | l_s[19];
+		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0x1f0000)) {
+			fprintf(stderr, "m68k: sys68.bin isn't a system ROM assembled for $1F0000 (rebuild it with make), not loaded.\n");
+			memset(l_s, 0, l_ssize);
+		} else {
+			printf("m68k: read $%lx bytes of system ROM at $1F0000.\n", l_ssize);
+		}
+	}
+
 	// the 68000 takes its reset vectors from address 0: copy the ROM's vector table there
 	memcpy(mem, mem + M68K_ROM_BASE, M68K_VECTORS_SIZE);
 	
@@ -140,12 +158,16 @@ int main(int argc, char **argv)
 	
 	speed_report_name("m68k");
 	while (1) {
-		if (io_driver_wait_backchannel(&msg) == 0) {
+		// everything the console sent since the last look (a mouse event is 3 messages)
+		int l_dead = 0;
+		while (io_driver_wait_backchannel(&msg) == 0) {
 			if (msg.address == IO_CMD_CLIENTDEAD) {
 				// client died, so break out of our loop
-//				printf("client died!\n");
+				l_dead = 1;
 				break;
 			}
+			if (mouse_message(msg.address, msg.byte))
+				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
@@ -159,6 +181,8 @@ int main(int argc, char **argv)
 				engine_m68k_reset();
 			}
 		}
+		if (l_dead)
+			break;
 			// start executing at PC
 		if (mem_driver_poweroff()) {
 			printf("m68k: power off\n");

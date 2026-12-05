@@ -1,0 +1,867 @@
+; sys816.a - the 65816 system ROM: interrupts, fatal errors and the mouse (docs/mouse.md).
+; The same as the 68000's (sys68.s), routine for routine. It's loaded at $1F0000 (65816.c).
+;
+; The monitor checks for "IMLSYSTM" at +8 at power on and reset. If it's there it points
+; the SYS vector ($001030) at +0, the IRQ vector ($001038) at +20 and the emulation mode
+; IRQ vector ($001040) at +36 (JML), and calls +28 (JSL). The E4 ROM's IRQ vectors ($FFEE
+; native, $FFFE emulation) point at $001038 and $001040.
+;
+; Calling it: native mode, A, X and Y 16 bits wide. A = the function number, then
+; JSL $001030. Numbers in X and Y; a pointer in X (bits 0-15) and Y (the bank). It returns
+; carry clear, A = 0 when it worked; carry set, A = an error number when it didn't
+; (MOUSE_STATE and MOUSE_LASTPRESS return the buttons in A). Results in X, Y and A. D, DB,
+; and X and Y when they aren't results, are kept; P comes back as it was, except carry
+; (and the interrupt flag after MOUSE_ON).
+;
+; Inside: A/X/Y 16 bits wide at every JSR/RTS, D = SYSDP ($001000, so the system's RAM is
+; on the direct page), DB = 0, interrupts disabled while a call runs.
+
+	!to "sys816.bin", plain
+	!cpu 65816
+
+SYSBASE		= $1f0000
+SYSB		= $1f			; this bank
+SYSDP		= $1000			; the direct page while it runs
+
+IO_MOUSEQ_INT	= $1bfc07
+IO_MOUSE_EVENT_X = $1bfc08
+IO_MOUSE_EVENT_Y = $1bfc0a
+IO_MOUSE_BUTTON	= $1bfc0c
+IO_MOUSE_STROBE	= $1bfc0d
+IO_MOUSEQ_CLEAR	= $1bfc0f
+IO_CON_CLS	= $1bfc10
+IO_CON_COLOR	= $1bfc11
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_REGISTER	= $1bfc13
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_CON_CURSOR	= $1bfc16
+IO_VIDMODE	= $1bfc20
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_SPRITE_TABLE = $1bfc80
+IO_GR_LAYER	= $1bfc84
+
+; the system's RAM, $001048-$0010ff (the vectors are at $001030-$001047). DB = 0 inside, so
+; these are absolute addresses
+HANDLERS	= $1050			; 8 IRQ handlers: address (2 bytes), bank, 0; 0 = free
+NHANDLERS	= 8
+M_ON		= $1070			; nonzero: MOUSE_ON
+M_SHOWN		= $1071			; nonzero: the cursor is shown
+M_X		= $1072			; (2 bytes) where the mouse is
+M_Y		= $1074
+M_BTNS		= $1076			; buttons held: bit n-1 for button n
+M_LBTN		= $1077			; the last button pressed (0: none yet)
+M_LX		= $1078			; (2 bytes) where it was pressed
+M_LY		= $107a
+M_CB		= $107c			; (4 bytes) the callback, 0 = none
+M_CUR		= $1080			; (4 bytes) the cursor: a 516 byte cursor record
+M_OWN		= $1088			; nonzero: the sprite table is ours (MOUSE_ON set it up)
+SPRTAB		= $1090			; our sprite table: count, pad, then the cursor's sprite
+SPR		= SPRTAB+2		; the cursor's sprite (18 bytes, little endian)
+; on the direct page (D = SYSDP)
+ptr		= $a8			; long pointers
+ptr2		= $ac
+t0		= $b0			; scratch (4 bytes each)
+t1		= $b4
+t2		= $b8
+t3		= $bc
+t4		= $c0
+t5		= $c4
+
+VERSION		= $0100
+NFUNCS		= 27
+NCURSORS	= 6
+
+E_FUNC		= 1			; no such function
+E_ARG		= 2			; a bad number or pointer
+E_FULL		= 3			; no free IRQ handler slot
+E_NOTFOUND	= 4			; no such IRQ handler
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+
+; ---------------------------------------------------------------- the header
+
+	* = $0000
+	!al
+	!rl
+
+	jmp sys_call			; +0
+	!byte 0,0,0,0,0
+	!tx "IMLSYSTM"			; +8
+	!32 SYSBASE			; +16 where this was assembled for
+	jmp sys_irq			; +20
+	!byte 0,0,0,0,0
+	jmp sys_reset			; +28
+	!byte 0,0,0,0,0
+	jmp sys_irqemu			; +36
+	!byte 0
+	!fill $100-*,0			; (the code starts at +$100: no 8 bit addresses)
+
+; ---------------------------------------------------------------- calls
+
+functab
+	!word f_version-1		; 0 SYS_VERSION: X = the version ($0100)
+	!word f_irqadd-1		; 1 IRQ_ADD: X/Y = a handler
+	!word f_irqremove-1		; 2 IRQ_REMOVE: X/Y = the handler
+	!word f_fatal-1			; 3 FATAL: X/Y = the message
+	!word f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1	; 4-15
+	!word f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1
+	!word f_mouseon-1		; 16 MOUSE_ON
+	!word f_mouseoff-1		; 17 MOUSE_OFF
+	!word f_show-1			; 18 MOUSE_SHOW
+	!word f_hide-1			; 19 MOUSE_HIDE
+	!word f_shape-1			; 20 MOUSE_SHAPE: X = a ROM cursor 0-5
+	!word f_custom-1		; 21 MOUSE_CUSTOM: X/Y = a cursor record
+	!word f_state-1			; 22 MOUSE_STATE: X = x, Y = y, A = buttons held
+	!word f_lastpress-1		; 23 MOUSE_LASTPRESS: X = x, Y = y, A = the button
+	!word f_callback-1		; 24 MOUSE_CALLBACK: X/Y = the callback, 0 = none
+	!word f_sprite-1		; 25 MOUSE_SPRITE: X/Y = the cursor's sprite
+	!word f_cursors-1		; 26 MOUSE_CURSORS: X/Y = the ROM cursor table
+
+	!zone sys_call
+sys_call
+	php
+	sei
+	phb
+	phd
+	pea $0000
+	plb
+	plb
+	pea SYSDP
+	pld
+	cld
+	cmp #NFUNCS
+	bcs .bad
+	jsr .go
+.exit
+	pld				; (D, DB: N and Z change, carry is kept)
+	plb
+	bcs .e
+	plp
+	clc
+	rtl
+.e
+	plp
+	sec
+	rtl
+.bad
+	lda #E_FUNC
+	sec
+	bra .exit
+.go
+	asl
+	phx
+	tax
+	lda+3 SYSBASE+functab,x
+	plx
+	pha
+	rts				; (to the function)
+
+ok
+	lda #0
+	clc
+	rts
+err_arg
+	lda #E_ARG
+	sec
+	rts
+f_bad
+	lda #E_FUNC
+	sec
+	rts
+
+f_version
+	ldx #VERSION
+	bra ok
+
+; ---------------------------------------------------------------- interrupts
+
+	!zone f_irqadd
+; IRQ_ADD: X/Y = a handler to add to the chain (already there: nothing changes)
+f_irqadd
+	phx
+	phy
+	stx t0
+	sty t0+2
+	jsr irqfind
+	bcc .done			; already there
+	lda t0
+	sta t1
+	lda t0+2
+	sta t2
+	stz t0
+	stz t0+2
+	jsr irqfind			; a free slot
+	bcs .full
+	lda t1
+	sta HANDLERS,x
+	lda t2
+	sta HANDLERS+2,x
+.done
+	ply
+	plx
+	bra ok
+.full
+	ply
+	plx
+	lda #E_FULL
+	sec
+	rts
+
+	!zone f_irqremove
+; IRQ_REMOVE: X/Y = the handler to take out of the chain
+f_irqremove
+	phx
+	phy
+	stx t0
+	sty t0+2
+	jsr irqfind
+	bcs .no
+	stz HANDLERS,x
+	stz HANDLERS+2,x
+	ply
+	plx
+	bra ok
+.no
+	ply
+	plx
+	lda #E_NOTFOUND
+	sec
+	rts
+
+	!zone irqfind
+; the slot holding t0 (4 bytes; 0: a free slot): X = its offset, carry clear; carry set: none
+irqfind
+	ldx #0
+.l
+	lda HANDLERS,x
+	cmp t0
+	bne .n
+	lda HANDLERS+2,x
+	cmp t0+2
+	beq .r
+.n
+	inx
+	inx
+	inx
+	inx
+	cpx #NHANDLERS*4
+	bcc .l
+	rts				; (carry set)
+.r
+	clc
+	rts
+
+	!zone sys_irq
+; the IRQ vector (native mode): offer the interrupt to each handler in turn until one
+; takes it. A handler is called (JSL) in native mode, A/X/Y 16 bits wide, with D and DB as
+; the interrupted program had them. It may change any register, and returns (RTL) with
+; carry clear if it dealt with the interrupt, carry set if it wasn't its device. Nobody
+; claiming it is a fatal error
+sys_irq
+	rep #$30
+	pha
+	phx
+	phy
+	phb
+	phd
+	jsr dispatch
+	rep #$30
+	pld
+	plb
+	ply
+	plx
+	pla
+	rti
+
+; the same in emulation mode ($FFFE): native for the handlers, then back
+sys_irqemu
+	clc
+	xce
+	rep #$30
+	pha
+	phx
+	phy
+	phb
+	phd
+	jsr dispatch
+	rep #$30
+	pld
+	plb
+	ply
+	plx
+	pla
+	sec
+	xce
+	rti
+
+	!zone dispatch
+dispatch
+	cld
+	ldx #0
+.l
+	lda+3 HANDLERS,x		; (long: DB is the interrupted program's)
+	ora+3 HANDLERS+2,x
+	beq .n
+	phx
+	phk				; JSL [the handler]: the return address,
+	pea .ret-1
+	+A8
+	lda+3 HANDLERS+2,x		; then the handler's, and RTL to it
+	pha
+	+A16
+	lda+3 HANDLERS,x
+	dec
+	pha
+	rtl
+.ret
+	rep #$30
+	plx				; (carry is kept)
+	bcc .done
+.n
+	inx
+	inx
+	inx
+	inx
+	cpx #NHANDLERS*4
+	bcc .l
+	ldx #unclaimed
+	ldy #SYSB
+	jmp fatal
+.done
+	rts
+
+unclaimed
+	!tx "UNCLAIMED INTERRUPT",0
+
+; ---------------------------------------------------------------- fatal errors
+
+	!zone fatal
+; FATAL: X/Y = the message (0 terminated, up to 40 characters shown). Interrupts off, the
+; mouse, the sprites and the tile layer off, then the 40 column text screen in red with
+; the message in the middle. It never returns: Ctrl-Alt-End resets the machine
+f_fatal
+fatal
+	sei
+	rep #$30
+	pea SYSDP
+	pld
+	stx ptr
+	sty ptr+2
+	+A8
+	lda #0
+	sta IO_MOUSEQ_INT
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	lda #8
+	sta IO_VIDMODE
+	lda #0
+	sta IO_CON_CURSOR
+	lda #$01			; red on black
+	sta IO_CON_COLOR
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	+A16
+	lda #.title
+	sta ptr2
+	lda #SYSB
+	sta ptr2+2
+	lda #6
+	jsr center
+	lda ptr
+	sta ptr2
+	lda ptr+2
+	sta ptr2+2
+	lda #8
+	jsr center
+	lda #.reset
+	sta ptr2
+	lda #SYSB
+	sta ptr2+2
+	lda #10
+	jsr center
+.hang
+	bra .hang
+.title
+	!tx "*** FATAL ERROR ***",0
+.reset
+	!tx "PRESS CTRL-ALT-END TO RESET",0
+
+	!zone center
+; print the string at [ptr2] in the middle of row A of the 40 column screen
+center
+	+A8
+	sta IO_CON_CURSORV
+	+A16
+	ldy #0
+.len
+	+A8
+	lda [ptr2],y
+	+A16
+	and #$00ff
+	beq .got
+	iny
+	cpy #40
+	bcc .len
+.got
+	sty t0
+	lda #40
+	sec
+	sbc t0
+	lsr
+	+A8
+	sta IO_CON_CURSORH
+	ldy #0
+.p
+	cpy t0
+	beq .r
+	lda [ptr2],y
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	iny
+	bra .p
+.r
+	+A16
+	rts
+
+; ---------------------------------------------------------------- the mouse
+
+	!zone sys_reset
+; power on and reset: no handlers, the mouse off, the arrow cursor
+sys_reset
+	php
+	rep #$30
+	phb
+	phd
+	pea $0000
+	plb
+	plb
+	pea SYSDP
+	pld
+	+A8
+	lda #0
+	sta IO_MOUSEQ_INT
+	sta IO_MOUSEQ_CLEAR
+	+A16
+	ldx #0
+.c
+	stz HANDLERS,x
+	inx
+	inx
+	cpx #NHANDLERS*4
+	bcc .c
+	+A8
+	stz M_ON
+	lda #1
+	sta M_SHOWN
+	stz M_BTNS
+	stz M_LBTN
+	stz M_OWN
+	+A16
+	stz M_X
+	stz M_Y
+	stz M_LX
+	stz M_LY
+	stz M_CB
+	stz M_CB+2
+	ldx #0				; our sprite table: 1 sprite, the cursor (hidden)
+.z
+	stz SPRTAB,x
+	inx
+	inx
+	cpx #20
+	bcc .z
+	+A8
+	lda #1
+	sta SPRTAB
+	lda #16				; +0 16 x 16
+	sta SPR
+	lda #$40			; +1 hidden, the pixels are at the pointer
+	sta SPR+1
+	lda #1				; +2 copy
+	sta SPR+2
+	+A16
+	ldx #cur_arrow
+	ldy #SYSB
+	jsr setcur
+	pld
+	plb
+	plp
+	rtl
+
+	!zone f_mouseon
+; MOUSE_ON: clear the queue, start tracking the mouse with interrupts and show the
+; cursor. If no sprites are on, the cursor gets a sprite table of its own; if they are,
+; the program links the cursor's sprite (MOUSE_SPRITE) into its table. Interrupts are
+; enabled when it returns
+f_mouseon
+	+A8
+	lda 6,s				; the caller's P (under our return address, D and DB):
+	and #$fb			; I clear when it's restored
+	sta 6,s
+	+A16
+	phx
+	phy
+	lda M_ON
+	and #$00ff
+	bne .done
+	+A8
+	sta IO_MOUSEQ_CLEAR
+	stz M_BTNS
+	+A16
+	ldx #m_irq
+	ldy #SYSB
+	jsr+2 f_irqadd
+	bcs .full
+	+A8
+	lda IO_GR_SPRITES_ON
+	cmp #$80
+	beq .theirs
+	+A16
+	lda #SPRTAB			; the sprite table: ours
+	sta IO_GR_SPRITE_TABLE
+	lda #0
+	sta IO_GR_SPRITE_TABLE+2
+	+A8
+	lda #$80
+	sta IO_GR_SPRITES_ON
+	lda #1
+	sta M_OWN
+.theirs
+	lda #1
+	sta M_ON
+	sta M_SHOWN
+	+A16
+	jsr m_vis
+	jsr m_place
+	+A8
+	lda #$80
+	sta IO_MOUSEQ_INT
+	+A16
+.done
+	ply
+	plx
+	jmp ok
+.full
+	ply
+	plx
+	lda #E_FULL
+	sec
+	rts
+
+	!zone f_mouseoff
+; MOUSE_OFF: no more mouse interrupts, the cursor hidden (and our sprite table off)
+f_mouseoff
+	phx
+	phy
+	+A8
+	lda #0
+	sta IO_MOUSEQ_INT
+	sta IO_MOUSEQ_CLEAR
+	+A16
+	ldx #m_irq
+	ldy #SYSB
+	jsr+2 f_irqremove
+	+A8
+	stz M_ON
+	stz M_BTNS
+	lda #$40
+	sta SPR+1
+	lda M_OWN
+	beq .r
+	lda #0
+	sta IO_GR_SPRITES_ON
+	stz M_OWN
+.r
+	+A16
+	ply
+	plx
+	jmp ok
+
+f_show
+	+A8
+	lda #1
+	sta M_SHOWN
+	+A16
+	jsr m_vis
+	jmp ok
+
+f_hide
+	+A8
+	stz M_SHOWN
+	+A16
+	jsr m_vis
+	jmp ok
+
+	!zone m_vis
+; the cursor's sprite shown while the mouse is on and the cursor isn't hidden
+m_vis
+	+A8
+	lda #$40
+	sta SPR+1
+	lda M_ON
+	beq .r
+	lda M_SHOWN
+	beq .r
+	lda #$c0
+	sta SPR+1
+.r
+	+A16
+	rts
+
+	!zone f_shape
+; MOUSE_SHAPE: X = the ROM cursor 0-5
+f_shape
+	cpx #NCURSORS
+	bcc +
+	jmp err_arg
++
+	phx
+	phy
+	txa				; x 516
+	asl
+	asl
+	sta t0				; 4n
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl				; 512n
+	clc
+	adc t0
+	adc #cur_arrow
+	tax
+	ldy #SYSB
+	jsr setcur
+	ply
+	plx
+	jmp ok
+
+	!zone f_custom
+; MOUSE_CUSTOM: X/Y = a cursor record (hot spot x, y, key, 16 x 16 pixels)
+f_custom
+	stx t0
+	tya
+	and #$00ff
+	ora t0
+	bne +
+	jmp err_arg
++
+	phx
+	phy
+	jsr setcur
+	ply
+	plx
+	jmp ok
+
+	!zone setcur
+; the cursor: X/Y = its record. Changes A, Y
+setcur
+	stx M_CUR
+	sty M_CUR+2
+	stx ptr
+	sty ptr+2
+	ldy #2				; the see-through color
+	lda [ptr],y
+	sta SPR+12
+	txa				; the pixels
+	clc
+	adc #4
+	sta SPR+14
+	lda ptr+2
+	adc #0
+	sta SPR+16
+	jsr m_place
+	rts
+
+	!zone m_place
+; put the cursor's sprite where the mouse is, less the hot spot. Changes A, Y
+m_place
+	lda M_CUR
+	sta ptr2
+	lda M_CUR+2
+	sta ptr2+2
+	lda [ptr2]
+	and #$00ff
+	sta t0
+	lda M_X
+	sec
+	sbc t0
+	sta SPR+4
+	ldy #1
+	lda [ptr2],y
+	and #$00ff
+	sta t0
+	lda M_Y
+	sec
+	sbc t0
+	sta SPR+6
+	rts
+
+f_state
+	ldx M_X
+	ldy M_Y
+	lda M_BTNS
+	and #$00ff
+	clc
+	rts
+
+f_lastpress
+	ldx M_LX
+	ldy M_LY
+	lda M_LBTN
+	and #$00ff
+	clc
+	rts
+
+f_callback
+	stx M_CB
+	sty M_CB+2
+	jmp ok
+
+f_sprite
+	ldx #SPR
+	ldy #0
+	jmp ok
+
+f_cursors
+	ldx #cursortab
+	ldy #SYSB
+	jmp ok
+
+	!zone m_irq
+; the mouse's IRQ handler: take every event in the queue. For each: where the mouse is,
+; the buttons, the cursor's sprite, then the callback (if there is one) with A = the event
+; (1 press, 2 release, 3 move) + 256 x the button, X = x, Y = y, D and DB as the
+; interrupted program had them. Carry clear if there was an event (the interrupt was the
+; mouse's), set if not
+m_irq
+	phb				; (the interrupted program's, for the callback)
+	phd
+	pea $0000
+	plb
+	plb
+	pea SYSDP
+	pld
+	stz t2				; no event yet
+.l
+	+A8
+	lda IO_MOUSE_STROBE
+	+A16
+	and #$00ff
+	bne +
+	jmp .end
++
+	sta t3				; the event
+	lda #1
+	sta t2
+	lda IO_MOUSE_EVENT_X
+	sta M_X
+	lda IO_MOUSE_EVENT_Y
+	sta M_Y
+	lda IO_MOUSE_BUTTON
+	and #$00ff
+	sta t4				; the button
+	+A8
+	sta IO_MOUSE_STROBE		; the next event
+	+A16
+	lda t3
+	cmp #3
+	bcs .moved
+	lda t4				; a button: its bit (buttons 1-8)
+	dec
+	cmp #8
+	bcs .moved
+	tax
+	+A8
+	lda+3 SYSBASE+bits,x
+	ldx t3
+	cpx #1
+	bne .up
+	ora M_BTNS
+	sta M_BTNS
+	lda t4
+	sta M_LBTN
+	+A16
+	lda M_X
+	sta M_LX
+	lda M_Y
+	sta M_LY
+	bra .moved
+.up
+	!as
+	eor #$ff
+	and M_BTNS
+	sta M_BTNS
+	+A16
+.moved
+	jsr m_place
+	lda M_CB
+	ora M_CB+2
+	bne +
+	jmp .l
++
+	lda t4				; A = the event + 256 x the button
+	xba
+	ora t3
+	sta t5
+	phk				; JSL [M_CB]
+	pea .ret-1
+	+A8
+	lda M_CB+2
+	pha
+	+A16
+	lda M_CB
+	dec
+	pha
+	ldx M_X
+	ldy M_Y
+	lda t5
+	pha
+	+A8				; the interrupted program's DB and D (under the 2 bytes
+	lda 11,s			; of A, the callback's address and the return address)
+	pha
+	plb
+	+A16
+	lda 9,s
+	tcd
+	pla
+	rtl
+.ret
+	rep #$30
+	pea $0000
+	plb
+	plb
+	pea SYSDP
+	pld
+	jmp .l
+.end
+	pld
+	plb
+	lda+3 SYSDP+t2			; (long: DB is back)
+	beq .no
+	clc				; it was ours
+	rtl
+.no
+	sec
+	rtl
+
+bits
+	!byte $01,$02,$04,$08,$10,$20,$40,$80
+
+; ---------------------------------------------------------------- the ROM cursors
+
+	!source "syscur.a"

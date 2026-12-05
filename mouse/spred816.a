@@ -1,0 +1,2941 @@
+; spred816.a - the sprite editor (docs/sprite-editor.md) for the 65816: the same as the
+; 68000's (spred68.s), routine for routine.
+;
+; Load it at $20000 and run it: ./bload -a 20000h mouse/spred816.bin, then G 020000.
+; Video mode 6, driven by the mouse (docs/mouse.md). It edits a table of up to 64 sprites,
+; 8 x 8 or 16 x 16: a zoomed grid to paint in, a palette of all 4096 colors, paint tools,
+; and loading and saving sprites and whole sprite tables on a ProDOS volume, from the ROM's
+; mouse cursors and from any sprite table in memory.
+;
+; The mouse: the system ROM's mouse handler calls this program's callback for every event,
+; at interrupt time. The callback puts the event in a ring; the main loop takes them out
+; in order and acts on them.
+;
+; Memory (as the 68000's):
+;   $020000-  the program
+;   $030000-  the sprite table the screen shows: the preview, then the mouse cursor
+;   $040000-  the sprites being edited: 64 slots of 516 bytes (SLOTS)
+;   $048200-  the undo copy of a slot; $04A000- the MLI's I/O buffer; $04A400- the fill
+;             stack
+;   $050000-  files are read and written here (FBUF)
+;   $00D000-  the direct page; the stack below $00E000
+;
+; A slot: +0 the size (8 or 16), +1 0, +2 the see-through color, +4 the pixels (size x
+; size words, $0RGB, row by row: a sprite's +14 on)
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP. Routines take their
+; arguments in d0-d7 (and ra0: a string in this bank); long pointers pa, pb, pc reach the
+; slots and the buffers.
+
+	!cpu 65816
+	!to "spred816.bin", plain
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000
+MYSTACK		= $dfff
+
+SYSVEC		= $001030		; the system ROM's calls (docs/mouse.md)
+MLI		= $001010		; the MLI (docs/mli-asm.md)
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_SHAPE	= 20
+MOUSE_CALLBACK	= 24
+MOUSE_SPRITE	= 25
+MOUSE_CURSORS	= 26
+SHAPE_ARROW	= 0
+SHAPE_CROSS	= 2
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_MATH_A	= $1bfc26
+IO_MATH_B	= $1bfc2a
+IO_MATH_OP	= $1bfc2c
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_SPRITE_TABLE = $1bfc80
+IO_GR_LAYER	= $1bfc84
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR	= $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG	= $1bfc9b
+
+SPRTAB		= $030000		; the screen's sprite table
+SLOTS		= $040000		; the sprites being edited
+SLOTSIZE	= 516
+NSLOTS		= 64
+UNDOBUF		= $048200
+IOBUF		= $04a000
+FILLSTK		= $04a400		; the flood fill's stack: 2 bytes a cell
+FBUF		= $050000
+FBUFSIZE	= $ffff
+DEFKEY		= $0f0f			; a new sprite's see-through color
+
+; the screen
+GX		= 8			; the grid: 240 x 240
+GY		= 8
+GW		= 240
+PX		= 264			; the palette: 64 x 64 squares of 2 x 2
+PY		= 8
+SWX		= 404			; the color and see-through color swatches
+PVX		= 436			; the middle of the preview
+PVY		= 116
+BTNX		= 264			; the buttons: 4 a row, 52 apart
+BTNY		= 142			; rows 16 apart
+BTNW		= 50
+BTNH		= 14
+INFOY		= 242			; the slot line
+MSGY		= 258			; the message line
+
+C_BG		= $123
+C_GRID		= $000
+C_T1		= $333			; see-through pixels: a checkerboard
+C_T2		= $555
+C_BTN		= $346
+C_BTNON		= $c83
+C_TEXT		= $fff
+C_DIM		= $9ab
+C_MSG		= $fd6
+C_FRAME		= $789
+
+T_PEN		= 0
+T_LINE		= 1
+T_RECT		= 2
+T_BOX		= 3
+T_FILL		= 4
+T_PICK		= 5
+
+RINGN		= 64			; the event ring: 64 events of 8 bytes
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+ra0 = $10				; a string in this bank
+pn = $14				; putnum's number (32 bits)
+pa = $18				; long pointers (4 bytes each)
+pb = $1c
+pc = $20
+t0 = $30				; scratch
+t1 = $32
+t2 = $34
+t3 = $36
+t4 = $38
+e2 = $3a
+st0 = $3c				; (slotaddr0's)
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+; an MLI call: the call number, the parameter table (in this bank)
+!macro mlicall .call, .table {
+	jsl MLI
+	!byte .call
+	!24 (BANKNUM << 16) + .table
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	stz cur
+	lda #1
+	sta nslots
+	lda #$fff
+	sta color
+	stz tool
+	lda #$ffff
+	sta undoslot
+	sta shape
+	stz stroke
+	stz quitreq
+	lda #16
+	sta d1
+	lda #0
+	jsr initslot
+	; the sprite table: the preview, then the mouse cursor's sprite (MOUSE_SPRITE). The
+	; sprites are on before MOUSE_ON, so it leaves the table to us
+	ldx #0
+	lda #0
+.z:
+	sta SPRTAB,x
+	inx
+	inx
+	cpx #16
+	bcc .z
+	+A8
+	lda #2
+	sta SPRTAB
+	lda #1				; copy
+	sta SPRTAB+2+2
+	lda #$c0			; shown, the pixels at the pointer
+	sta SPRTAB+2+1
+	+A16
+	lda #MOUSE_SPRITE
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++
+	txa
+	sta SPRTAB+2+8
+	tya
+	and #$00ff
+	sta SPRTAB+2+10
+	lda #SPRTAB & $ffff
+	sta IO_GR_SPRITE_TABLE
+	lda #SPRTAB >> 16
+	sta IO_GR_SPRITE_TABLE+2
+	+iob IO_GR_SPRITES_ON, $80
+	jsr loadslot
+	jsr setpreview
+	jsr drawall
+	lda #s_hello
+	jsr message
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc .loop
+	jmp nomouse
+.loop:
+	lda quitreq
+	bne .quit
+	jsr getevent
+	bcs .key
+	jsr mouseevent
+	bra .loop
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	jsr keycmd
+	bra .loop
+.quit:
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #SHAPE_ARROW
+	jsl SYSVEC
+exit:
+	+A8
+	lda #0
+	sta IO_GR_SPRITES_ON
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; no system ROM: say so, wait for a key
+!zone nomouse
+nomouse:
+	jsr clearscreen
+	lda #s_nomouse
+	jsr message
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	bra exit
+
+; ---- the mouse --------------------------------------------------------------------------
+
+; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y; D and DB
+; are this program's. Into the ring, unless it's full
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+
+; the next event from the ring: d0 = the event, d1 = x, d2 = y, d3 = the button, carry
+; clear; carry set if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	lda ring+6,x
+	sta d2
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+; empty the ring (after a prompt: what the mouse did meanwhile is forgotten)
+flushevents:
+	lda rhead
+	sta rtail
+	stz stroke
+	rts
+
+; an event: d0 = the kind (1 press, 2 release, 3 move), d1 = x, d2 = y, d3 = the button
+!zone mouseevent
+mouseevent:
+	lda d1
+	sta mx
+	lda d2
+	sta my
+	lda d3
+	sta mbtn
+	jsr ingrid			; the cursor: a cross over the grid, else an arrow
+	ldx #SHAPE_ARROW
+	bcs .a
+	ldx #SHAPE_CROSS
+.a:
+	cpx shape
+	beq .k
+	stx shape
+	lda #MOUSE_SHAPE
+	jsl SYSVEC
+.k:
+	lda d0
+	cmp #1
+	bne +
+	jmp press
++	cmp #2
+	bne +
+	jmp release
++	; a move: a pen stroke goes on
+	lda stroke
+	beq .r
+	lda tool
+	cmp #T_PEN
+	bne .r
+	jsr ingrid
+	bcs .r
+	lda lastc			; from the last cell to this one
+	sta d0
+	lda lastr
+	sta d1
+	lda d4
+	sta d2
+	sta lastc
+	lda d5
+	sta d3
+	sta lastr
+	lda strokec
+	sta d4
+	jsr cellline
+.r:
+	rts
+
+; is the mouse (mx, my) over the grid? carry clear: d4 = the column, d5 = the row; carry
+; set: no
+!zone ingrid
+ingrid:
+	lda mx
+	sec
+	sbc #GX
+	bmi .no
+	cmp #GW
+	bcs .no
+	ldx zoom
+	jsr div
+	sta d4
+	lda my
+	sec
+	sbc #GY
+	bmi .no
+	cmp #GW
+	bcs .no
+	ldx zoom
+	jsr div
+	sta d5
+	clc
+	rts
+.no:
+	sec
+	rts
+
+; a button pressed
+!zone press
+press:
+	lda mbtn
+	cmp #4
+	bcc +
+	rts				; (the wheel)
++	jsr ingrid
+	bcs +
+	jmp gridpress
++	; the palette: the left button picks the color
+	lda mx
+	sec
+	sbc #PX
+	bmi .btn
+	cmp #128
+	bcs .btn
+	lsr
+	sta d0
+	lda my
+	sec
+	sbc #PY
+	bmi .btn
+	cmp #128
+	bcs .btn
+	lsr
+	sta d1
+	jsr palcolor
+	lda d2
+	sta color
+	jmp drawswatches
+.btn:
+	; a button
+	ldx #0
+	stz d6
+.b:
+	lda buttons,x
+	bmi .r
+	lda mx
+	sec
+	sbc buttons,x
+	bmi .n
+	cmp #BTNW
+	bcs .n
+	lda my
+	sec
+	sbc buttons+2,x
+	bmi .n
+	cmp #BTNH
+	bcs .n
+	lda d6
+	jmp command
+.n:
+	txa
+	clc
+	adc #6
+	tax
+	inc d6
+	bra .b
+.r:
+	rts
+
+; the palette square d0, d1 (0-63): d2 = its color. The palette is 4 x 4 blocks of 16 x
+; 16: the block is red, the row in it green, the column blue
+!zone palcolor
+palcolor:
+	lda d1				; red: block row x 4 + block column
+	lsr
+	lsr
+	lsr
+	lsr
+	asl
+	asl
+	sta t0
+	lda d0
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc t0
+	asl
+	asl
+	asl
+	asl
+	sta t0
+	lda d1				; green
+	and #15
+	clc
+	adc t0
+	asl
+	asl
+	asl
+	asl
+	sta t0
+	lda d0				; blue
+	and #15
+	clc
+	adc t0
+	sta d2
+	rts
+
+; a press on the grid at d4, d5
+!zone gridpress
+gridpress:
+	lda color			; left: the color; right: see-through; middle: pick
+	ldx mbtn
+	cpx #3
+	bne .c
+	lda slotkey
+.c:
+	sta d6
+	sta strokec
+	lda mbtn
+	cmp #2
+	beq .pick
+	lda tool
+	cmp #T_PICK
+	beq .pick
+	jsr saveundo
+	lda d4
+	sta lastc
+	sta anchc
+	lda d5
+	sta lastr
+	sta anchr
+	lda #1
+	sta stroke
+	lda tool
+	cmp #T_PEN
+	bne .f
+	lda d4
+	sta d0
+	lda d5
+	sta d1
+	lda d6
+	sta d2
+	jsr plot
+	jmp drawpreviewx
+.f:
+	cmp #T_FILL
+	bne .r
+	stz stroke
+	lda d4
+	sta d0
+	lda d5
+	sta d1
+	lda d6
+	sta d2
+	jsr floodfill
+	jmp drawgrid
+.pick:
+	lda d4
+	sta d0
+	lda d5
+	sta d1
+	jsr getpix
+	sta color
+	jmp drawswatches
+.r:
+	rts
+
+; a button released: the end of a stroke; a line or a rectangle is drawn now
+!zone release
+release:
+	lda stroke
+	beq .r
+	stz stroke
+	lda tool
+	cmp #T_PEN
+	beq .r
+	jsr ingrid
+	bcc .in
+	lda lastc			; (released off the grid: where it last was)
+	sta d4
+	lda lastr
+	sta d5
+.in:
+	lda anchc
+	sta d0
+	lda anchr
+	sta d1
+	lda d4
+	sta d2
+	lda d5
+	sta d3
+	lda strokec
+	sta d4
+	lda tool
+	cmp #T_LINE
+	bne .rect
+	jsr cellline
+	jmp drawgrid
+.rect:
+	jsr cellrect
+	jmp drawgrid
+.r:
+	rts
+
+; ---- the commands ------------------------------------------------------------------------
+
+; key A (upper case): its command
+!zone keycmd
+keycmd:
+	sta t0
+	ldx #0
+.l:
+	lda keys,x
+	and #$00ff
+	beq .r
+	cmp t0
+	beq .go
+	inx
+	bra .l
+.go:
+	txa
+	jmp command
+.r:
+	lda t0				; Escape: quit too
+	cmp #27
+	bne .n
+	lda #23
+	jmp command
+.n:
+	rts
+
+; command A (a button's number)
+!zone command
+command:
+	cmp #6
+	bcs .c
+	sta tool			; 0-5: a tool
+	jmp drawbuttons
+.c:
+	sec
+	sbc #6
+	asl
+	tax
+	jmp (cmdtab,x)
+
+cmdtab:
+	!word c_setkey,c_clear,c_fliph,c_flipv,c_size,c_undo
+	!word c_prev,c_next,c_add,c_del
+	!word c_loadtbl,c_savetbl,c_loadspr,c_savespr
+	!word c_rom,c_frommem,c_tomem,c_quit
+
+; the current color becomes the see-through color: the see-through pixels change with it
+!zone c_setkey
+c_setkey:
+	jsr saveundo
+	jsr slotaddr
+	lda slotkey
+	sta d3
+	lda color
+	sta d4
+	ldy #2
+	sta [pa],y
+	lda slotsize
+	tax
+	jsr mul
+	asl
+	clc
+	adc #4
+	sta t0				; the end
+	ldy #4
+.l:
+	lda [pa],y
+	cmp d3
+	bne .n
+	lda d4
+	sta [pa],y
+.n:
+	iny
+	iny
+	cpy t0
+	bcc .l
+	jsr loadslot
+	jsr setpreview
+	jsr drawswatches
+	jmp drawgrid
+
+!zone c_clear
+c_clear:
+	jsr saveundo
+	jsr slotaddr
+	lda slotkey
+	jsr fillslot
+	jmp drawgrid
+
+; mirror left to right
+!zone c_fliph
+c_fliph:
+	jsr saveundo
+	jsr slotaddr
+	lda slotsize
+	asl
+	sta t2				; bytes a row
+	lda #4
+	sta t0				; this row's start
+	ldx slotsize			; rows
+.row:
+	phx
+	lda t0				; t1 = the row's last pixel
+	clc
+	adc t2
+	dec
+	dec
+	sta t1
+	ldy t0
+.sw:
+	cpy t1
+	bcs .nx
+	lda [pa],y
+	sta t3
+	phy
+	ldy t1
+	lda [pa],y
+	ply
+	sta [pa],y
+	lda t3
+	phy
+	ldy t1
+	sta [pa],y
+	ply
+	iny
+	iny
+	dec t1
+	dec t1
+	bra .sw
+.nx:
+	lda t0
+	clc
+	adc t2
+	sta t0
+	plx
+	dex
+	bne .row
+	jmp drawgrid
+
+; mirror top to bottom
+!zone c_flipv
+c_flipv:
+	jsr saveundo
+	jsr slotaddr
+	lda slotsize
+	asl
+	sta t2				; bytes a row
+	lda slotsize
+	dec
+	ldx t2
+	jsr mul
+	clc
+	adc #4
+	sta t1				; the last row
+	lda #4
+	sta t0				; the first
+.row:
+	lda t0
+	cmp t1
+	bcs .done
+	ldx slotsize
+	ldy #0
+.sw:
+	phx
+	tya
+	clc
+	adc t0
+	sta t3
+	tya
+	clc
+	adc t1
+	sta t4
+	phy
+	ldy t3
+	lda [pa],y
+	pha
+	ldy t4
+	lda [pa],y
+	ldy t3
+	sta [pa],y
+	pla
+	ldy t4
+	sta [pa],y
+	ply
+	iny
+	iny
+	plx
+	dex
+	bne .sw
+	lda t0
+	clc
+	adc t2
+	sta t0
+	lda t1
+	sec
+	sbc t2
+	sta t1
+	bra .row
+.done:
+	jmp drawgrid
+
+; 16 x 16 to 8 x 8 (the top left quarter is kept) or 8 x 8 to 16 x 16 (see-through
+; around it), from the undo copy
+!zone c_size
+c_size:
+	jsr saveundo
+	jsr slotaddr
+	lda #24
+	sec
+	sbc slotsize
+	sta d1				; the new size: 8 <-> 16
+	+A8
+	sta [pa]
+	+A16
+	lda slotkey
+	jsr fillslot
+	lda #UNDOBUF & $ffff		; pb = the undo copy
+	sta pb
+	lda #UNDOBUF >> 16
+	sta pb+2
+	lda [pb]
+	and #$00ff
+	asl
+	sta t2				; the old row's bytes
+	lda d1
+	asl
+	sta t3				; the new row's
+	lda #4
+	sta t0				; the old row
+	sta t1				; the new row
+	lda #8
+	sta t4				; 8 rows of 8
+.row:
+	ldx #0
+.c:
+	txa
+	clc
+	adc t0
+	tay
+	lda [pb],y
+	pha
+	txa
+	clc
+	adc t1
+	tay
+	pla
+	sta [pa],y
+	inx
+	inx
+	cpx #16
+	bcc .c
+	lda t0
+	clc
+	adc t2
+	sta t0
+	lda t1
+	clc
+	adc t3
+	sta t1
+	dec t4
+	bne .row
+	jsr loadslot
+	jsr setpreview
+	jsr drawinfo
+	jmp drawgrid
+
+; the slot and its undo copy change places
+!zone c_undo
+c_undo:
+	lda undoslot
+	cmp cur
+	beq +
+	jmp nothing
++	jsr slotaddr
+	lda #UNDOBUF & $ffff
+	sta pb
+	lda #UNDOBUF >> 16
+	sta pb+2
+	ldy #0
+.l:
+	lda [pa],y
+	tax
+	lda [pb],y
+	sta [pa],y
+	txa
+	sta [pb],y
+	iny
+	iny
+	cpy #SLOTSIZE
+	bcc .l
+	jsr loadslot
+	jsr setpreview
+	jsr drawswatches
+	jsr drawinfo
+	jmp drawgrid
+
+!zone c_prev
+c_prev:
+	lda cur
+	bne +
+	jmp nothing
++	dec
+	bra goslot
+c_next:
+	lda cur
+	inc
+	cmp nslots
+	bcc goslot
+	jmp nothing
+goslot:
+	sta cur
+	jmp newslot
+
+; a new sprite after this one, the same size
+!zone c_add
+c_add:
+	lda nslots
+	cmp #NSLOTS
+	bcc +
+	jmp full
++	lda nslots			; move the slots after this one up one
+	dec
+	sta t0
+.mv:
+	lda t0
+	cmp cur
+	beq .mvd
+	jsr slotaddr0
+	lda pa				; pb = the next slot
+	clc
+	adc #SLOTSIZE
+	sta pb
+	lda pa+2
+	adc #0
+	sta pb+2
+	jsr copyslot
+	dec t0
+	bra .mv
+.mvd:
+	inc nslots
+	lda slotsize
+	sta d1
+	inc cur
+	lda cur
+	jsr initslot
+	jmp newslot
+
+; this sprite goes (unless it's the only one)
+!zone c_del
+c_del:
+	lda nslots
+	cmp #2
+	bcs +
+	jmp nothing
++	lda cur
+	sta t0
+.mv:
+	inc t0
+	lda t0
+	cmp nslots
+	bcs .mvd
+	jsr slotaddr0
+	lda pa				; pb = the slot before
+	sec
+	sbc #SLOTSIZE
+	sta pb
+	lda pa+2
+	sbc #0
+	sta pb+2
+	jsr copyslot
+	bra .mv
+.mvd:
+	dec nslots
+	lda cur
+	cmp nslots
+	bcc .ok
+	dec cur
+.ok:
+	jmp newslot
+
+; the slot at pa to pb
+copyslot:
+	ldy #0
+-	lda [pa],y
+	sta [pb],y
+	iny
+	iny
+	cpy #SLOTSIZE
+	bcc -
+	rts
+
+; the whole table from a file
+!zone c_loadtbl
+c_loadtbl:
+	jsr askname
+	bcc +
+	jmp nothing
++	jsr readfile
+	bcc +
+	jmp mlierror
++	lda #FBUF & $ffff
+	sta pa
+	lda #FBUF >> 16
+	sta pa+2
+	sta d7+2			; (d7, d7+2: the next fields are offsets from FBUF)
+	lda #FBUF & $ffff
+	sta d7
+	stz d6				; from slot 0
+	lda #NSLOTS
+	sta d5
+	stz d4				; no pointers to pixels
+	jsr parsetab
+	bcc +
+	jmp badtable
++	sta nslots
+	stz cur
+	lda #s_loaded
+	jsr message
+	jmp newslot
+
+; the whole table to a file
+!zone c_savetbl
+c_savetbl:
+	jsr askname
+	bcc +
+	jmp nothing
++	lda #FBUF & $ffff
+	sta pa
+	lda #FBUF >> 16
+	sta pa+2
+	stz d7				; the next fields: offsets
+	stz d7+2
+	stz d6
+	lda nslots
+	sta d5
+	jsr buildtab
+	jsr writefile
+	bcc +
+	jmp mlierror
++	lda #s_saved
+	jmp message
+
+; a file's first sprite into this slot
+!zone c_loadspr
+c_loadspr:
+	jsr askname
+	bcc +
+	jmp nothing
++	jsr readfile
+	bcc +
+	jmp mlierror
++	jsr saveundo
+	lda #FBUF & $ffff
+	sta pa
+	sta d7
+	lda #FBUF >> 16
+	sta pa+2
+	sta d7+2
+	lda cur
+	sta d6
+	lda #1
+	sta d5
+	stz d4
+	jsr parsetab
+	bcc +
+	jmp badtable
++	lda #s_loaded
+	jsr message
+	jmp newslot
+
+; this sprite to a file (a table of 1)
+!zone c_savespr
+c_savespr:
+	jsr askname
+	bcc +
+	jmp nothing
++	lda #FBUF & $ffff
+	sta pa
+	lda #FBUF >> 16
+	sta pa+2
+	stz d7
+	stz d7+2
+	lda cur
+	sta d6
+	lda #1
+	sta d5
+	jsr buildtab
+	jsr writefile
+	bcc +
+	jmp mlierror
++	lda #s_saved
+	jmp message
+
+; the ROM's mouse cursors (MOUSE_CURSORS): a table of cursor records
+!zone c_rom
+c_rom:
+	lda #MOUSE_CURSORS
+	jsl SYSVEC
+	bcc +
+	jmp nothing
++	stx pb
+	sty pb+2
+	lda [pb]			; how many
+	and #$00ff
+	cmp #NSLOTS+1
+	bcc .n
+	lda #NSLOTS
+.n:
+	sta d5
+	sta nslots
+	lda pb				; the first record
+	clc
+	adc #2
+	sta pb
+	lda pb+2
+	adc #0
+	sta pb+2
+	stz t0
+.l:
+	lda t0
+	jsr slotaddr0
+	lda #16
+	sta [pa]			; (+1 = 0 too)
+	ldy #2				; the key and the pixels
+-	lda [pb],y
+	sta [pa],y
+	iny
+	iny
+	cpy #SLOTSIZE
+	bcc -
+	lda pb
+	clc
+	adc #SLOTSIZE
+	sta pb
+	lda pb+2
+	adc #0
+	sta pb+2
+	inc t0
+	lda t0
+	cmp d5
+	bcc .l
+	stz cur
+	lda #s_rom
+	jsr message
+	jmp newslot
+
+; a sprite table in memory (as the hardware reads it): its address
+!zone c_frommem
+c_frommem:
+	jsr askaddr
+	bcc +
+	jmp nothing
++	stz d7				; the next fields are addresses
+	stz d7+2
+	stz d6
+	lda #NSLOTS
+	sta d5
+	lda #1				; pointers to pixels are allowed
+	sta d4
+	jsr parsetab
+	bcc +
+	jmp badtable
++	sta nslots
+	stz cur
+	lda #s_loaded
+	jsr message
+	jmp newslot
+
+; the table into memory, ready for the hardware (IO_GR_SPRITE_TABLE)
+!zone c_tomem
+c_tomem:
+	jsr askaddr			; (pa = the address)
+	bcc +
+	jmp nothing
++	lda pa				; (the biggest table fits: RAM below the video memory,
+	sta d7				; not over the editor at $20000-$5FFFF)
+	lda pa+2
+	sta d7+2
+	lda #($180000-NSLOTS*526-2) & $ffff
+	sta t0
+	lda #($180000-NSLOTS*526-2) >> 16
+	sta t1
+	jsr above
+	bcc +
+	jmp inuse
++	lda #$ffff
+	sta t0
+	lda #$0005
+	sta t1
+	jsr above
+	bcs .ok
+	lda #($20000-NSLOTS*526-2) & $ffff
+	sta t0
+	lda #($20000-NSLOTS*526-2) >> 16
+	sta t1
+	jsr above
+	bcc .ok
+	jmp inuse
+.ok:
+	stz d6
+	lda nslots
+	sta d5
+	jsr buildtab
+	lda #s_put
+	jmp message
+
+; carry set if d7 (32 bits) is above t0 + 65536 x t1
+above:
+	lda t1
+	cmp d7+2
+	bcc .y
+	bne .n
+	lda t0
+	cmp d7
+	bcc .y
+.n:
+	clc
+	rts
+.y:
+	sec
+	rts
+
+!zone c_quit
+c_quit:
+	lda #s_quit
+	jsr message
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'Y'
+	bne .no
+	lda #1
+	sta quitreq
+	rts
+.no:
+	jsr flushevents
+	lda #s_empty
+	jmp message
+
+nothing:
+	rts
+full:
+	lda #s_full
+	jmp message
+inuse:
+	lda #s_inuse
+	jmp message
+badtable:
+	lda #s_bad
+	jmp message
+
+; an MLI error A: "MLI ERROR $xx"
+!zone mlierror
+mlierror:
+	and #$00ff
+	pha
+	lda #strbuf
+	sta ra0
+	ldx #s_mlierr
+	jsr strcpy
+	pla
+	ldx #2
+	jsr puthex
+	lda #strbuf
+	jmp message
+
+; ---- the slots -------------------------------------------------------------------------
+
+; slot A: pa = its address. Keeps X and Y
+!zone slotaddr0
+slotaddr0:
+	sta pa				; x 516: x 512 + x 4
+	asl
+	asl
+	sta st0
+	lda pa
+	xba
+	and #$ff00
+	asl
+	clc
+	adc st0
+	clc
+	adc #SLOTS & $ffff
+	sta pa
+	lda #SLOTS >> 16
+	adc #0
+	sta pa+2
+	lda pa
+	rts
+
+; this slot: pa
+slotaddr:
+	lda cur
+	jmp slotaddr0
+
+; slot A: a new sprite of size d1, all see-through
+!zone initslot
+initslot:
+	jsr slotaddr0
+	lda d1
+	sta [pa]			; (+1 = 0)
+	lda #DEFKEY
+	ldy #2
+	sta [pa],y
+	jmp fillslot
+
+; the slot at pa: all its 256 pixels A
+!zone fillslot
+fillslot:
+	ldy #4
+-	sta [pa],y
+	iny
+	iny
+	cpy #SLOTSIZE
+	bcc -
+	rts
+
+; this slot's size and see-through color: slotsize, slotkey, zoom (the grid's squares)
+!zone loadslot
+loadslot:
+	jsr slotaddr
+	lda [pa]
+	and #$00ff
+	sta slotsize
+	ldy #2
+	lda [pa],y
+	sta slotkey
+	lda #GW
+	ldx slotsize
+	jsr div
+	sta zoom
+	rts
+
+; another slot is the current one: everything that shows it
+newslot:
+	lda #$ffff
+	sta undoslot
+	jsr loadslot
+	jsr setpreview
+	jsr drawswatches
+	jsr drawinfo
+	jmp drawgrid
+
+; the undo copy: this slot as it is
+!zone saveundo
+saveundo:
+	jsr slotaddr
+	lda #UNDOBUF & $ffff
+	sta pb
+	lda #UNDOBUF >> 16
+	sta pb+2
+	jsr copyslot
+	lda cur
+	sta undoslot
+	rts
+
+; the pixel at d0, d1 of this slot: A
+!zone getpix
+getpix:
+	jsr pixaddr
+	lda [pa],y
+	rts
+
+; pa = this slot, Y = the offset of pixel d0, d1
+pixaddr:
+	jsr slotaddr
+	lda d1
+	ldx slotsize
+	jsr mul
+	clc
+	adc d0
+	asl
+	clc
+	adc #4
+	tay
+	rts
+
+; pixel d0, d1 of this slot = d2, and on the grid
+!zone plot
+plot:
+	jsr pixaddr
+	lda d2
+	sta [pa],y
+	jmp drawcell
+
+; a line of cells from d0, d1 to d2, d3 in color d4 (Bresenham). Changes d0-d3, d5-d7
+!zone cellline
+cellline:
+	lda d2
+	sec
+	sbc d0
+	sta d5				; dx
+	ldx #1
+	stx t0				; sx
+	bpl .x
+	eor #$ffff
+	inc
+	sta d5
+	ldx #$ffff
+	stx t0
+.x:
+	lda d3
+	sec
+	sbc d1
+	sta d7				; dy
+	ldx #1
+	stx t1				; sy
+	bpl .y
+	eor #$ffff
+	inc
+	sta d7
+	ldx #$ffff
+	stx t1
+.y:
+	lda d7				; -dy
+	eor #$ffff
+	inc
+	sta d7
+	clc				; err = dx - dy
+	adc d5
+	sta d6
+.l:
+	pei (d2)
+	lda d4
+	sta d2
+	jsr plot
+	pla
+	sta d2
+	lda d0
+	cmp d2
+	bne .go
+	lda d1
+	cmp d3
+	beq .done
+.go:
+	lda d6
+	asl
+	sta e2
+	sec				; e2 > -dy (signed): a step across
+	sbc d7
+	bvc +
+	eor #$8000
++	bmi .ny
+	beq .ny
+	lda d6
+	clc
+	adc d7
+	sta d6
+	lda d0
+	clc
+	adc t0
+	sta d0
+.ny:
+	lda e2				; e2 < dx (signed): a step down
+	sec
+	sbc d5
+	bvc +
+	eor #$8000
++	bpl .nx
+	lda d6
+	clc
+	adc d5
+	sta d6
+	lda d1
+	clc
+	adc t1
+	sta d1
+.nx:
+	bra .l
+.done:
+	rts
+
+; a rectangle of cells, corners d0, d1 and d2, d3, color d4: filled (T_BOX) or its
+; outline (T_RECT)
+!zone cellrect
+cellrect:
+	lda d2				; d0 <= d2, d1 <= d3
+	cmp d0
+	bpl .a
+	ldx d0
+	sta d0
+	stx d2
+.a:
+	lda d3
+	cmp d1
+	bpl .b
+	ldx d1
+	sta d1
+	stx d3
+.b:
+	pei (d0)
+	pei (d1)
+	lda d1
+	sta d6				; the row
+.r:
+	lda 3,s				; the first column
+	sta d5
+.c:
+	lda tool
+	cmp #T_BOX
+	beq .p
+	lda d6				; the outline: the first and last rows and columns
+	cmp 1,s
+	beq .p
+	cmp d3
+	beq .p
+	lda d5
+	cmp 3,s
+	beq .p
+	cmp d2
+	bne .n
+.p:
+	lda d5
+	sta d0
+	lda d6
+	sta d1
+	jsr pixaddr
+	lda d4
+	sta [pa],y
+.n:
+	inc d5
+	lda d2
+	cmp d5
+	bpl .c
+	inc d6
+	lda d3
+	cmp d6
+	bpl .r
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; flood fill from d0, d1 with color d2: every cell joined to it (across and down) that
+; has its color gets d2. A stack of cells (column + 256 x row) to visit, at pc
+!zone floodfill
+floodfill:
+	lda d2
+	sta t2				; the new color
+	jsr getpix
+	sta t3				; the old one
+	cmp t2
+	bne +
+	rts
++	lda #FILLSTK & $ffff
+	sta pc
+	lda #FILLSTK >> 16
+	sta pc+2
+	stz t4				; the stack's depth (bytes)
+	jsr .push
+.next:
+	lda t4
+	bne +
+	rts
++	dec t4
+	dec t4
+	ldy t4
+	lda [pc],y
+	and #$00ff
+	sta d1				; the row
+	lda [pc],y
+	xba
+	and #$00ff
+	sta d0				; the column
+	jsr getpix
+	cmp t3
+	bne .next
+	lda t2
+	sta [pa],y
+	lda d0
+	beq .r
+	dec d0
+	jsr .push
+	inc d0
+.r:
+	lda d0
+	inc
+	cmp slotsize
+	bcs .u
+	inc d0
+	jsr .push
+	dec d0
+.u:
+	lda d1
+	beq .d
+	dec d1
+	jsr .push
+	inc d1
+.d:
+	lda d1
+	inc
+	cmp slotsize
+	bcs .next
+	inc d1
+	jsr .push
+	bra .next
+.push:					; d0, d1 onto the stack, if there's room
+	lda t4
+	cmp #2048
+	bcs .pr
+	lda d0
+	xba
+	ora d1
+	ldy t4
+	sta [pc],y
+	inc t4
+	inc t4
+.pr:
+	rts
+
+; ---- tables in memory and in files ---------------------------------------------------------
+
+; a sprite table at pa (a count, a pad, then the sprites) into the slots from d6, at most
+; d5 sprites. A sprite's next field is an address (d7 = 0) or an offset from d7 (32
+; bits). d4 = nonzero: a sprite may have its pixels at a pointer (+1 bit 6). A = how many
+; were taken (slot d6 on), carry clear; carry set: it isn't a table of 8 x 8 and 16 x 16
+; sprites (nothing changed)
+!zone parsetab
+parsetab:
+	lda [pa]
+	and #$00ff
+	bne +
+	jmp .bad
++	cmp #65
+	bcc +
+	jmp .bad
++	cmp d5
+	bcs +
+	sta d5				; how many to take
++	; check them all first
+	jsr .first
+	stz t0
+.chk:
+	lda [pb]
+	and #$00ff
+	cmp #8
+	beq .s
+	cmp #16
+	beq .s
+	jmp .bad
+.s:
+	ldy #1
+	lda [pb],y
+	and #$0040
+	beq .inl
+	lda d4
+	bne .inl
+	jmp .bad
+.inl:
+	inc t0
+	lda t0
+	cmp d5
+	bcs .ok
+	jsr .next
+	bne .chk
+	lda t0				; (fewer sprites than it says)
+	sta d5
+.ok:
+	; then take them
+	jsr .first
+	stz t0
+.take:
+	lda d6
+	clc
+	adc t0
+	jsr slotaddr0
+	lda [pb]			; the size
+	and #$00ff
+	sta [pa]
+	sta t1
+	ldy #12				; the see-through color
+	lda [pb],y
+	ldy #2
+	sta [pa],y
+	lda pb				; the pixels: here, or at the pointer: pc
+	clc
+	adc #14
+	sta pc
+	lda pb+2
+	adc #0
+	sta pc+2
+	ldy #1
+	lda [pb],y
+	and #$0040
+	beq .cp
+	ldy #14
+	lda [pb],y
+	sta pc
+	ldy #16
+	lda [pb],y
+	and #$00ff
+	sta pc+2
+.cp:
+	lda t1				; size x size x 2 bytes
+	tax
+	jsr mul
+	asl
+	sta t2
+	lda pa				; pa = the slot's pixels
+	clc
+	adc #4
+	sta pa
+	ldy #0
+-	lda [pc],y
+	sta [pa],y
+	iny
+	iny
+	cpy t2
+	bcc -
+	inc t0
+	lda t0
+	cmp d5
+	bcs .done
+	jsr .next
+	bra .take
+.done:
+	lda d5
+	clc
+	rts
+.bad:
+	sec
+	rts
+.first:					; pb = the first sprite
+	lda pa
+	clc
+	adc #2
+	sta pb
+	lda pa+2
+	adc #0
+	sta pb+2
+	rts
+.next:					; pb = the next sprite (Z set: there's none)
+	ldy #8
+	lda [pb],y
+	sta t3
+	ldy #10
+	lda [pb],y
+	and #$00ff
+	sta t4
+	ora t3
+	beq .nr
+	lda t3
+	clc
+	adc d7
+	sta pb
+	lda t4
+	adc d7+2
+	sta pb+2
+	lda #1				; (Z clear)
+.nr:
+	rts
+
+; the slots from d6, d5 of them, as a sprite table at pa (the pixels in each sprite,
+; shown, copied, at 0, 0). Each next field is d7 + the next sprite's offset from the
+; start (0 for the last). A = the table's length
+!zone buildtab
+buildtab:
+	lda d5
+	sta [pa]			; (+1 = 0)
+	lda #2
+	sta t2				; the offset of this sprite
+	stz t0
+.s:
+	lda pa				; pb = this sprite
+	clc
+	adc t2
+	sta pb
+	lda pa+2
+	adc #0
+	sta pb+2
+	lda d6
+	clc
+	adc t0
+	pei (pa)
+	pei (pa+2)
+	jsr slotaddr0			; pc = the slot
+	lda pa
+	sta pc
+	lda pa+2
+	sta pc+2
+	pla
+	sta pa+2
+	pla
+	sta pa
+	lda [pc]			; +0 the size, +1 shown
+	and #$00ff
+	sta t1
+	ora #$8000
+	sta [pb]
+	lda #1				; +2 copy
+	ldy #2
+	sta [pb],y
+	lda #0
+	ldy #4				; +4 x, +6 y, +8 next (below)
+	sta [pb],y
+	ldy #6
+	sta [pb],y
+	ldy #8
+	sta [pb],y
+	ldy #10
+	sta [pb],y
+	ldy #2				; +12 the see-through color
+	lda [pc],y
+	ldy #12
+	sta [pb],y
+	lda t1				; +14 the pixels
+	tax
+	jsr mul
+	asl
+	sta t3
+	lda pc
+	clc
+	adc #4
+	sta pc
+	lda pb
+	clc
+	adc #14
+	sta pb
+	ldy #0
+-	lda [pc],y
+	sta [pb],y
+	iny
+	iny
+	cpy t3
+	bcc -
+	lda t2				; the next sprite's offset
+	clc
+	adc #14
+	adc t3
+	sta t4
+	inc t0
+	lda t0
+	cmp d5
+	bcs .done
+	lda pa				; pb = this sprite again: its next field = d7 + t4
+	clc
+	adc t2
+	sta pb
+	lda pa+2
+	adc #0
+	sta pb+2
+	lda t4
+	clc
+	adc d7
+	ldy #8
+	sta [pb],y
+	lda d7+2
+	adc #0
+	ldy #10
+	sta [pb],y
+	lda t4
+	sta t2
+	jmp .s
+.done:
+	lda t4
+	rts
+
+; ---- files -----------------------------------------------------------------------------
+
+; read the file named in path into FBUF: carry set, A = the MLI error if it failed
+!zone readfile
+readfile:
+	lda #path
+	sta p_open+1
+	+iob p_open+3, BANKNUM
+	+mlicall $c8, p_open		; OPEN
+	bcs .err
+	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	lda #FBUF & $ffff
+	sta p_rw+2
+	+iob p_rw+4, FBUF >> 16
+	lda #FBUFSIZE
+	sta p_rw+5
+	+mlicall $ca, p_rw		; READ
+	php
+	pha
+	+mlicall $cc, p_close		; CLOSE
+	pla
+	plp
+.err:
+	rts
+
+; write A bytes from FBUF to the file named in path (a BIN file, made anew): carry set,
+; A = the MLI error if it failed
+!zone writefile
+writefile:
+	sta t0
+	lda #path
+	sta p_destroy+1
+	sta p_create+1
+	sta p_open+1
+	+A8
+	lda #BANKNUM
+	sta p_destroy+3
+	sta p_create+3
+	sta p_open+3
+	+A16
+	+mlicall $c1, p_destroy		; DESTROY (an error: there was none)
+	+mlicall $c0, p_create		; CREATE
+	bcs .err
+	+mlicall $c8, p_open		; OPEN
+	bcs .err
+	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	lda #FBUF & $ffff
+	sta p_rw+2
+	+iob p_rw+4, FBUF >> 16
+	lda t0
+	sta p_rw+5
+	+mlicall $cb, p_rw		; WRITE
+	php
+	pha
+	+mlicall $cc, p_close		; CLOSE
+	pla
+	plp
+.err:
+	rts
+
+; ---- prompts ---------------------------------------------------------------------------
+
+; ask for a file name (into path, counted). Carry set: cancelled, or empty
+!zone askname
+askname:
+	lda #s_askname
+	sta d0
+	lda #name
+	sta d1
+	lda #40
+	sta d2
+	stz d3
+	jsr prompt
+	bcs .r
+	ldx #0
+.l:
+	lda name,x
+	and #$00ff
+	beq .e
+	+A8
+	sta path+1,x
+	+A16
+	inx
+	bra .l
+.e:
+	txa
+	+A8
+	sta path
+	+A16
+	cmp #1				; (carry clear if empty)
+	bcs .ok
+	sec
+.r:
+	rts
+.ok:
+	clc
+	rts
+
+; ask for an address: pa = it (and d7 too), carry clear; carry set: cancelled
+!zone askaddr
+askaddr:
+	lda #s_askaddr
+	sta d0
+	lda #addrtxt
+	sta d1
+	lda #6
+	sta d2
+	lda #1
+	sta d3
+	jsr prompt
+	bcs .r
+	stz pa
+	stz pa+2
+	ldx #0
+	lda addrtxt
+	and #$00ff
+	beq .no
+.l:
+	lda addrtxt,x
+	and #$00ff
+	beq .ok
+	sec
+	sbc #'0'
+	cmp #10
+	bcc .d
+	sbc #7
+.d:
+	ldy #4
+-	asl pa
+	rol pa+2
+	dey
+	bne -
+	ora pa
+	sta pa
+	inx
+	bra .l
+.ok:
+	lda pa
+	sta d7
+	lda pa+2
+	sta d7+2
+	clc
+.r:
+	rts
+.no:
+	sec
+	rts
+
+; prompt d0 on the message line; the answer (ending with 0, at most d2 characters, upper
+; case; d3 nonzero: hex digits only) edited at d1, which holds the last one. Return:
+; carry clear; Escape: carry set
+!zone prompt
+prompt:
+.draw:
+	lda #strbuf
+	sta ra0
+	ldx d0
+	jsr strcpy
+	ldx d1
+	jsr strcpy
+	ldx #s_cursor
+	jsr strcpy
+	lda #strbuf
+	jsr message
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .key
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #13
+	beq .done
+	cmp #27
+	bne +
+	jmp .cancel
++	sta t0
+	ldy d1				; its length: t1
+	ldx #0
+.len:
+	lda 0,y
+	and #$00ff
+	beq .lg
+	iny
+	inx
+	bra .len
+.lg:
+	stx t1
+	lda t0
+	cmp #8
+	beq .del
+	cmp #127
+	beq .del
+	cpx d2
+	bcs .key
+	ldx d3
+	beq .any
+	cmp #'0'
+	bcc .key
+	cmp #'9'+1
+	bcc .put
+	cmp #'A'
+	bcc .key
+	cmp #'F'+1
+	bcs .key
+	bra .put
+.any:
+	cmp #32
+	bcc .key
+	cmp #127
+	bcs .key
+.put:
+	ldy d1				; (Y = the end: the character and a 0)
+	tya
+	clc
+	adc t1
+	tay
+	lda t0
+	and #$00ff
+	sta 0,y
+	jmp .draw
+.del:
+	lda t1
+	bne +
+	jmp .key
++	lda d1
+	clc
+	adc t1
+	tay
+	dey
+	+A8
+	lda #0
+	sta 0,y
+	+A16
+	jmp .draw
+.done:
+	jsr flushevents
+	lda #s_empty
+	jsr message
+	clc
+	rts
+.cancel:
+	jsr flushevents
+	lda #s_empty
+	jsr message
+	sec
+	rts
+
+; ---- the screen ------------------------------------------------------------------------
+
+!zone clearscreen
+clearscreen:
+	stz d0
+	stz d1
+	lda #480
+	sta d2
+	lda #272
+	sta d3
+	lda #C_BG
+	sta d4
+	jmp fillrect
+
+drawall:
+	jsr clearscreen
+	jsr loadslot
+	jsr drawpalette
+	jsr drawswatches
+	jsr drawbuttons
+	jsr drawinfo
+	jmp drawgrid
+
+; the grid: every cell of this slot
+!zone drawgrid
+drawgrid:
+	lda #GX
+	sta d0
+	lda #GY
+	sta d1
+	lda #GW
+	sta d2
+	sta d3
+	lda #C_GRID
+	sta d4
+	jsr fillrect
+	stz d1
+.r:
+	stz d0
+.c:
+	jsr drawcell
+	inc d0
+	lda d0
+	cmp slotsize
+	bcc .c
+	inc d1
+	lda d1
+	cmp slotsize
+	bcc .r
+	rts
+
+; cell d0, d1 of the grid: its color, or the checkerboard if it's see-through. Keeps
+; d0-d4
+!zone drawcell
+drawcell:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	pei (d4)
+	jsr getpix
+	cmp slotkey
+	bne .c
+	lda d0
+	clc
+	adc d1
+	lsr
+	lda #C_T1
+	bcc .c
+	lda #C_T2
+.c:
+	sta d4
+	lda d0
+	ldx zoom
+	jsr mul
+	clc
+	adc #GX
+	sta d0
+	lda d1
+	ldx zoom
+	jsr mul
+	clc
+	adc #GY
+	sta d1
+	lda zoom
+	dec
+	sta d2
+	sta d3
+	jsr fillrect
+	pla
+	sta d4
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; the palette: 64 x 64 squares
+!zone drawpalette
+drawpalette:
+	stz d6				; the row
+.r:
+	stz d5				; the column
+.c:
+	lda d5
+	sta d0
+	lda d6
+	sta d1
+	jsr palcolor
+	lda d2
+	sta d4
+	lda d5
+	asl
+	clc
+	adc #PX
+	sta d0
+	lda d6
+	asl
+	clc
+	adc #PY
+	sta d1
+	lda #2
+	sta d2
+	sta d3
+	jsr fillrect
+	inc d5
+	lda d5
+	cmp #64
+	bcc .c
+	inc d6
+	lda d6
+	cmp #64
+	bcc .r
+	rts
+
+; the color and the see-through color, with their numbers, and the preview's frame
+!zone drawswatches
+drawswatches:
+	lda #SWX-4			; (clear the column)
+	sta d0
+	lda #PY
+	sta d1
+	lda #72
+	sta d2
+	lda #130
+	sta d3
+	lda #C_BG
+	sta d4
+	jsr fillrect
+	lda #SWX
+	sta d0
+	lda #PY
+	sta d1
+	lda #C_DIM
+	sta d2
+	lda #s_color
+	jsr text
+	lda #PY+10
+	sta d1
+	lda #64
+	sta d2
+	lda #22
+	sta d3
+	lda color
+	sta d4
+	jsr fillrect
+	lda color
+	ldx #SWX
+	ldy #PY+35
+	jsr hexcolor
+	lda #PY+48
+	sta d1
+	lda #C_DIM
+	sta d2
+	lda #s_key
+	jsr text
+	lda #PY+58
+	sta d1
+	lda #64
+	sta d2
+	lda #14
+	sta d3
+	lda slotkey
+	sta d4
+	jsr fillrect
+	lda slotkey
+	ldx #SWX
+	ldy #PY+75
+	jsr hexcolor
+	lda #PVX-20			; the preview's frame
+	sta d0
+	lda #PVY-20
+	sta d1
+	lda #40
+	sta d2
+	sta d3
+	lda #C_FRAME
+	sta d4
+	jsr fillrect
+	lda #PVX-19
+	sta d0
+	lda #PVY-19
+	sta d1
+	lda #38
+	sta d2
+	sta d3
+	stz d4
+	jmp fillrect
+
+; color A as "$0RGB" at X, Y. Keeps d0-d2
+!zone hexcolor
+hexcolor:
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	stx d0
+	sty d1
+	pha
+	lda #strbuf
+	sta ra0
+	ldx #s_dollar
+	jsr strcpy
+	pla
+	ldx #4
+	jsr puthex
+	lda #C_TEXT
+	sta d2
+	lda #strbuf
+	jsr text
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	rts
+
+; every button, the current tool lit
+!zone drawbuttons
+drawbuttons:
+	ldx #0
+	stz d6
+.b:
+	lda buttons,x
+	bpl +
+	rts
++	sta d0
+	lda buttons+2,x
+	sta d1
+	lda #BTNW
+	sta d2
+	lda #BTNH
+	sta d3
+	lda #C_BTN
+	sta d4
+	lda d6
+	cmp tool
+	bne .f
+	lda #C_BTNON
+	sta d4
+.f:
+	phx
+	jsr fillrect
+	plx
+	lda buttons+4,x			; the label in the middle
+	sta ra0
+	phx
+	tax
+	stz t0
+.l:
+	lda+2 0,x
+	and #$00ff
+	beq .e
+	inc t0
+	inx
+	bra .l
+.e:
+	lda t0				; x 3
+	asl
+	clc
+	adc t0
+	sta t0
+	lda #BTNW/2
+	sec
+	sbc t0
+	clc
+	adc d0
+	sta d0
+	inc d1
+	inc d1
+	inc d1
+	lda #C_TEXT
+	sta d2
+	lda ra0
+	jsr text
+	plx
+	txa
+	clc
+	adc #6
+	tax
+	inc d6
+	jmp .b
+
+; "SPRITE nn OF nn  16 X 16"
+!zone drawinfo
+drawinfo:
+	lda #BTNX
+	sta d0
+	lda #INFOY
+	sta d1
+	lda #208
+	sta d2
+	lda #10
+	sta d3
+	lda #C_BG
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra0
+	ldx #s_sprite
+	jsr strcpy
+	lda cur
+	inc
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	ldx #s_of
+	jsr strcpy
+	lda nslots
+	sta pn
+	jsr putnum
+	ldx #s_8x8
+	lda slotsize
+	cmp #8
+	beq .s
+	ldx #s_16x16
+.s:
+	jsr strcpy
+	lda #INFOY
+	sta d1
+	lda #C_DIM
+	sta d2
+	lda #strbuf
+	jmp text
+
+; the message line: text A
+!zone message
+message:
+	pha
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	pei (d4)
+	stz d0
+	lda #MSGY-2
+	sta d1
+	lda #480
+	sta d2
+	lda #12
+	sta d3
+	lda #C_BG
+	sta d4
+	jsr fillrect
+	lda #GX
+	sta d0
+	lda #MSGY
+	sta d1
+	lda #C_MSG
+	sta d2
+	lda 11,s
+	jsr text
+	pla
+	sta d4
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	pla
+	rts
+
+; the preview sprite: this slot's pixels, size and see-through color, in the middle of
+; its frame
+!zone setpreview
+setpreview:
+	lda slotsize
+	+A8
+	sta SPRTAB+2
+	+A16
+	lsr
+	sta t0
+	lda #PVX
+	sec
+	sbc t0
+	sta SPRTAB+2+4
+	lda #PVY
+	sec
+	sbc t0
+	sta SPRTAB+2+6
+	lda slotkey
+	sta SPRTAB+2+12
+	jsr slotaddr
+	lda pa
+	clc
+	adc #4
+	sta SPRTAB+2+14
+	lda pa+2
+	adc #0
+	sta SPRTAB+2+16
+	rts
+
+; (the preview shows the slot itself: nothing to do)
+drawpreviewx:
+	rts
+
+; fill d2 x d3 pixels at d0, d1 with color d4 (the blitter)
+!zone fillrect
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text A (ending with 0) at d0, d1 in color d2 (the character plotter, no background)
+!zone text
+text:
+	tax
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+iob IO_GR_CHAR_SCALE, 1
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	+A8
+.ch:
+	lda+2 0,x
+	beq .done
+	sta IO_GR_CHAR
+	inx
+	bra .ch
+.done:
+	+A16
+	rts
+
+; ---- small things -----------------------------------------------------------------------
+
+; copy the string at X to ra0 (with a 0 after it); ra0 moves past it
+!zone strcpy
+strcpy:
+	ldy ra0
+	+A8
+.l:
+	lda+2 0,x
+	sta+2 0,y
+	beq .r
+	inx
+	iny
+	bra .l
+.r:
+	+A16
+	sty ra0
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra0 (then a 0); ra0 moves past the digits
+!zone putnum
+putnum:
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra0
+	+A8
+	lda t0
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	rts
+
+; A as X hex digits at ra0 (then a 0); ra0 moves past the digits
+!zone puthex
+puthex:
+	sta t0
+	stx t1
+	txa				; the top digit to the top of the word
+	asl
+	asl
+	eor #$ffff
+	sec
+	adc #16
+	tax
+	lda t0
+	cpx #0
+	beq .t
+-	asl
+	dex
+	bne -
+.t:
+	sta t0
+.l:
+	lda t0				; rotate the top 4 bits to the bottom
+	ldx #4
+-	asl
+	adc #0
+	dex
+	bne -
+	sta t0
+	and #15
+	tax
+	lda hexdig,x
+	ldx ra0
+	+A8
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	dec t1
+	bne .l
+	rts
+hexdig:	!tx "0123456789ABCDEF"
+
+; A in upper case
+!zone upper
+upper:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+.r:
+	rts
+
+; A x X (unsigned, the hardware multiplier): A = the low 16 bits
+mul:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	rts
+
+; A / X (unsigned, the hardware divider): A
+div:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	rts
+
+; ---- tables ----------------------------------------------------------------------------
+
+; the buttons: x, y, then the label. The order is the commands' (command): 0-5 the tools
+!macro btn .c, .r, .label {
+	!word BTNX+(.c)*52, BTNY+(.r)*16, .label
+}
+buttons:
+	+btn 0,0,b_pen
+	+btn 1,0,b_line
+	+btn 2,0,b_rect
+	+btn 3,0,b_box
+	+btn 0,1,b_fill
+	+btn 1,1,b_pick
+	+btn 2,1,b_setkey
+	+btn 3,1,b_clear
+	+btn 0,2,b_fliph
+	+btn 1,2,b_flipv
+	+btn 2,2,b_size
+	+btn 3,2,b_undo
+	+btn 0,3,b_prev
+	+btn 1,3,b_next
+	+btn 2,3,b_add
+	+btn 3,3,b_del
+	+btn 0,4,b_loadtbl
+	+btn 1,4,b_savetbl
+	+btn 2,4,b_loadspr
+	+btn 3,4,b_savespr
+	+btn 0,5,b_rom
+	+btn 1,5,b_frommem
+	+btn 2,5,b_tomem
+	+btn 3,5,b_quit
+	!word $ffff
+
+; the keys, in the same order
+keys:	!tx "123456KCHVZU<>ADLWISRMPQ",0
+
+b_pen:		!tx "PEN",0
+b_line:		!tx "LINE",0
+b_rect:		!tx "RECT",0
+b_box:		!tx "BOX",0
+b_fill:		!tx "FILL",0
+b_pick:		!tx "PICK",0
+b_setkey:	!tx "SET KEY",0
+b_clear:	!tx "CLEAR",0
+b_fliph:	!tx "FLIP H",0
+b_flipv:	!tx "FLIP V",0
+b_size:		!tx "8/16",0
+b_undo:		!tx "UNDO",0
+b_prev:		!tx "< PREV",0
+b_next:		!tx "NEXT >",0
+b_add:		!tx "ADD",0
+b_del:		!tx "DELETE",0
+b_loadtbl:	!tx "LOAD TBL",0
+b_savetbl:	!tx "SAVE TBL",0
+b_loadspr:	!tx "LOAD SPR",0
+b_savespr:	!tx "SAVE SPR",0
+b_rom:		!tx "ROM CURS",0
+b_frommem:	!tx "FROM MEM",0
+b_tomem:	!tx "TO MEM",0
+b_quit:		!tx "QUIT",0
+
+s_hello:	!tx "IML SPRITE EDITOR. LEFT PAINTS, RIGHT ERASES, MIDDLE PICKS",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
+s_color:	!tx "COLOR",0
+s_key:		!tx "SEE-THROUGH",0
+s_sprite:	!tx "SPRITE ",0
+s_of:		!tx " OF ",0
+s_8x8:		!tx "   8 X 8",0
+s_16x16:	!tx "   16 X 16",0
+s_askname:	!tx "FILE NAME: ",0
+s_askaddr:	!tx "ADDRESS (HEX): $",0
+s_loaded:	!tx "LOADED",0
+s_saved:	!tx "SAVED",0
+s_rom:		!tx "THE ROM'S MOUSE CURSORS",0
+s_put:		!tx "THE TABLE IS IN MEMORY",0
+s_quit:		!tx "QUIT THE SPRITE EDITOR? (Y/N)",0
+s_full:		!tx "THE TABLE IS FULL: 64 SPRITES",0
+s_inuse:	!tx "NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM",0
+s_bad:		!tx "THAT ISN'T A TABLE OF 8 X 8 OR 16 X 16 SPRITES",0
+s_mlierr:	!tx "MLI ERROR $",0
+s_dollar:	!tx "$",0
+s_cursor:	!tx "_",0
+s_empty:	!byte 0
+pow10:		!32 100000,10000,1000,100,10,1
+
+; ---- MLI parameter tables
+p_open:		!byte 3,0,0,0
+		!24 IOBUF
+		!byte 0
+p_rw:		!byte 4,0,0,0,0,0,0,0,0
+p_close:	!byte 1,0
+p_destroy:	!byte 1,0,0,0
+p_create:	!byte 7,0,0,0,$c3,$06,0,0,$01,0,0,0,0
+
+; ---- variables
+rhead:		!16 0			; the event ring: where the callback puts the next,
+rtail:		!16 0			; where the main loop takes the next
+ring:		!fill RINGN*8, 0
+cbev:		!16 0			; (the callback's)
+cbx:		!16 0
+cby:		!16 0
+cbnext:		!16 0
+cur:		!16 0			; the slot being edited
+nslots:		!16 0			; the sprites in the table
+slotsize:	!16 0			; this slot's size,
+slotkey:	!16 0			; its see-through color,
+zoom:		!16 0			; and the grid's squares (pixels apart)
+color:		!16 0			; the color painting with
+tool:		!16 0			; T_
+undoslot:	!16 0			; the slot UNDOBUF is a copy of (-1: none)
+stroke:		!16 0			; nonzero: a button is down on the grid
+strokec:	!16 0			; the stroke's color
+anchc:		!16 0			; where it began
+anchr:		!16 0
+lastc:		!16 0			; where it was last
+lastr:		!16 0
+mx:		!16 0			; the mouse at the last event
+my:		!16 0
+mbtn:		!16 0
+shape:		!16 0			; the cursor shape set
+quitreq:	!16 0
+oldmode:	!16 0
+oldsp:		!16 0
+path:		!fill 66, 0		; a counted pathname
+name:		!fill 42, 0		; the file name (as typed)
+addrtxt:	!fill 8, 0		; the address (as typed)
+strbuf:		!fill 96, 0

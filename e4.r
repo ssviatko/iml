@@ -65,10 +65,20 @@
     63  e4a7 0d                 	!byte 0x0d
     64  e4a8 00                 	!byte 0
     65                          
-    66  e4a9 0000000000000000...	!align $ffff,$fffc,$00
+    66  e4a9 0000000000000000...	!align $ffff,$ffe4,$00
     67                          
-    68  fffc 00e4               reset	!word romstart
-    69  fffe 00e4               irq	!word romstart
-    70                           
-
-; ******** done
+    68  ffe4 00e4               	!word romstart			;$FFE4 COP (native)
+    69  ffe6 00e4               	!word romstart			;$FFE6 BRK
+    70  ffe8 00e4               	!word romstart			;$FFE8 ABORT
+    71  ffea 00e4               	!word romstart			;$FFEA NMI
+    72  ffec 00e4               	!word romstart			;$FFEC
+    73  ffee 3810               	!word $1038			;$FFEE IRQ: the IRQ vector in RAM (docs/mouse.md)
+    74  fff0 00e4               	!word romstart			;$FFF0
+    75  fff2 00e4               	!word romstart			;$FFF2
+    76  fff4 00e4               	!word romstart			;$FFF4 COP (emulation)
+    77  fff6 00e4               	!word romstart			;$FFF6
+    78  fff8 00e4               	!word romstart			;$FFF8 ABORT
+    79  fffa 00e4               	!word romstart			;$FFFA NMI
+    80  fffc 00e4               reset	!word romstart			;$FFFC RESET
+    81  fffe 4010               irq	!word $1040			;$FFFE IRQ (emulation): the emulation IRQ vector in RAM
+    82                           

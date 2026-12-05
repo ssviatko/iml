@@ -158,6 +158,8 @@ void mem_driver_startup()
 	memset(g_shm_ptr + IOSTART + IO_GR_CHAR_SCALE, 0, IO_DMA_TABLE + 3 - IO_GR_CHAR_SCALE);
 	g_shm_ptr[IOSTART + IO_GR_BLIT_MODE] = 0;
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
+	g_shm_ptr[IOSTART + IO_MOUSEQ_INT] = 0; // no mouse interrupts, an empty mouse queue
+	mouse_clear();
 }
 
 // IO_SPEED: when it's 1-255, hold the CPU to that many million cycles a second. The
@@ -705,6 +707,9 @@ void mem_driver_request_poweroff()
 	g_poweroff = 1;
 }
 
+static void mouse_irq_update(void);
+static void mouse_dequeue(void);
+
 void mem_driver_write(uint32_t a_address, uint8_t a_byte)
 {
 	if ((a_address - SHADOWSTART) <= (SHADOWEND - SHADOWSTART)) // unsigned compare: 0x6000-0xe3ff
@@ -730,6 +735,19 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 	if ((a_address >= 0xe400) && (a_address <= 0xffff))
 		return; // no write to ROM
 		
+	// the mouse: $07-$0f. The event registers can't be written
+	if ((a_address >= IOSTART + IO_MOUSEQ_INT) && (a_address <= IOSTART + IO_MOUSEQ_CLEAR)) {
+		if (a_address == IOSTART + IO_MOUSEQ_INT) {
+			g_shm_ptr[a_address] = (a_byte & 0x80) ? 0x80 : 0x00;
+			mouse_irq_update();
+		} else if (a_address == IOSTART + IO_MOUSE_STROBE) {
+			mouse_dequeue();
+		} else if (a_address == IOSTART + IO_MOUSEQ_CLEAR) {
+			mouse_clear();
+		}
+		return;
+	}
+
 	// soft switch functions
 	if (a_address == IOSTART + IO_KEYQ_DEQUEUE) {
 		kbd_dequeue();
@@ -844,6 +862,75 @@ uint8_t mem_driver_read(uint32_t a_address)
 	if ((a_address - SHADOWSTART) <= (SHADOWEND - SHADOWSTART)) // unsigned compare: 0x6000-0xe3ff
 		a_address = mem_driver_effadr(a_address);
 	return g_shm_ptr[a_address];
+}
+
+// the mouse queue: a ring of MOUSEQ_MAX events; the first one is shown in the soft switches
+typedef struct {
+	uint8_t kind, button;
+	uint16_t x, y;
+} mouse_event_t;
+static mouse_event_t g_mouse_q[MOUSEQ_MAX];
+static int g_mouse_head = 0, g_mouse_n = 0;
+static uint16_t g_mouse_x = 0, g_mouse_y = 0;	// from IO_CMD_MOUSE_X/Y, for the next event
+volatile int g_mem_irq_line = 0;
+
+static void mouse_irq_update(void)
+{
+	g_mem_irq_line = (g_mouse_n > 0) && (g_shm_ptr[IOSTART + IO_MOUSEQ_INT] & 0x80);
+}
+
+// put the first event (or nothing) in the soft switches
+static void mouse_show(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	mouse_event_t l_e = { 0, 0, 0, 0 };
+	if (g_mouse_n > 0)
+		l_e = g_mouse_q[g_mouse_head];
+	l_io[IO_MOUSE_EVENT_X] = l_e.x & 0xff;
+	l_io[IO_MOUSE_EVENT_X + 1] = l_e.x >> 8;
+	l_io[IO_MOUSE_EVENT_Y] = l_e.y & 0xff;
+	l_io[IO_MOUSE_EVENT_Y + 1] = l_e.y >> 8;
+	l_io[IO_MOUSE_BUTTON] = l_e.button;
+	l_io[IO_MOUSE_STROBE] = l_e.kind;
+	l_io[IO_MOUSEQ_SIZE] = (g_mouse_n > 255) ? 255 : g_mouse_n;
+	mouse_irq_update();
+}
+
+static void mouse_dequeue(void)
+{
+	if (g_mouse_n > 0) {
+		g_mouse_head = (g_mouse_head + 1) % MOUSEQ_MAX;
+		--g_mouse_n;
+	}
+	mouse_show();
+}
+
+void mouse_clear(void)
+{
+	g_mouse_head = g_mouse_n = 0;
+	mouse_show();
+}
+
+int mouse_message(uint16_t a_address, uint8_t a_byte)
+{
+	if ((a_address & 0xfff0) == IO_CMD_MOUSE_X) {
+		g_mouse_x = ((a_address & 0x0f) << 8) | a_byte;
+	} else if ((a_address & 0xfff0) == IO_CMD_MOUSE_Y) {
+		g_mouse_y = ((a_address & 0x0f) << 8) | a_byte;
+	} else if ((a_address >= IO_CMD_MOUSE_EVENT + MOUSE_PRESS) && (a_address <= IO_CMD_MOUSE_EVENT + MOUSE_MOVE)) {
+		if (g_mouse_n < MOUSEQ_MAX) {	// (full: dropped)
+			mouse_event_t *l_e = &g_mouse_q[(g_mouse_head + g_mouse_n) % MOUSEQ_MAX];
+			l_e->kind = a_address - IO_CMD_MOUSE_EVENT;
+			l_e->button = (l_e->kind == MOUSE_MOVE) ? 0 : a_byte;
+			l_e->x = g_mouse_x;
+			l_e->y = g_mouse_y;
+			++g_mouse_n;
+			mouse_show();
+		}
+	} else {
+		return 0;
+	}
+	return 1;
 }
 
 // keyboard queue

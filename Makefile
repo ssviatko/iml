@@ -45,7 +45,7 @@ GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both
@@ -59,6 +59,22 @@ warren/warren68.bin: warren/warren68.s warren/warrengfx.i
 
 warren/warren816.bin: warren/warren816.a warren/warrengfx.a
 	cd warren && acme -l warren816.lbl warren816.a
+
+# the mouse demonstration and the sprite editor (docs/mouse.md, docs/sprite-editor.md),
+# for the 68000 and the 65816, loaded at $20000
+mouse: mouse/mousedemo68.bin mouse/mousedemo816.bin mouse/spred68.bin mouse/spred816.bin
+
+mouse/mousedemo68.bin: mouse/mousedemo68.s
+	cd mouse && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L mousedemo68.lst -o mousedemo68.bin mousedemo68.s
+
+mouse/mousedemo816.bin: mouse/mousedemo816.a
+	cd mouse && acme -l mousedemo816.lbl mousedemo816.a
+
+mouse/spred68.bin: mouse/spred68.s
+	cd mouse && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L spred68.lst -o spred68.bin spred68.s
+
+mouse/spred816.bin: mouse/spred816.a
+	cd mouse && acme -l spred816.lbl spred816.a
 
 $(GCONV_TARGET): $(GCONV_OBJS)
 
@@ -88,7 +104,18 @@ $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 
 	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS)
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a
+# the system ROMs (docs/mouse.md): interrupts, fatal errors and the mouse, at $1F0000.
+# cursorgen.py draws the ROM mouse cursors for both
+syscur.i syscur.a &: cursorgen.py
+	python3 cursorgen.py .
+
+sys816.bin: sys816.a syscur.a
+	acme sys816.a
+
+sys68.bin: sys68.s syscur.i
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -L sys68.lst -o sys68.bin sys68.s
+
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a sys816.bin
 
 	acme -r e4.r e4.a
 	acme -r edit816.r edit816.a
@@ -107,7 +134,7 @@ $(Z80_TARGET): $(Z80_OBJS) zrom.z80
 	z80asm zrom.z80 -o zrom.bin -l 2> zrom.lst
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
@@ -158,5 +185,7 @@ clean:
 	rm -f $(BLOAD_TARGET)
 	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
+	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
+	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a
 

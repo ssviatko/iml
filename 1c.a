@@ -104,6 +104,7 @@ x1crominit
 	sta+3 $0011fe			;(its "set up" mark, see mli816c.a)
 	sta+3 $0011ff
 	jsr mliinstall
+	jsr sysinstall			;the system ROM: interrupts and the mouse (docs/mouse.md)
 	ldx #initbanner
 	stx dpla
 	lda #$1c
@@ -2565,6 +2566,83 @@ edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
 	rts
 .sig
 	!tx "IMLEDITR"
+
+	!zone sysinstall
+sysinstall				;the SYS, IRQ and emulation IRQ vectors ($001030, $001038,
+	php				;$001040): JML $1F0000, $1F0014, $1F0024 if the system ROM is
+	rep #$10			;there ("IMLSYSTM" at $1F0008), and JSL $1F001C (its reset);
+	sep #$20			;else JML nosys, noirq
+	!as
+	!rl
+	ldx #$0000
+.c
+	lda+3 $1f0008,x
+	cmp .sig,x
+	bne .no
+	inx
+	cpx #$0008
+	bne .c
+	lda #$5c
+	sta+3 $001030
+	sta+3 $001038
+	sta+3 $001040
+	lda #$1f
+	sta+3 $001033
+	sta+3 $00103b
+	sta+3 $001043
+	rep #$20
+	!al
+	lda #$0000
+	sta+3 $001031
+	lda #$0014
+	sta+3 $001039
+	lda #$0024
+	sta+3 $001041
+	sep #$20
+	!as
+	jsl $1f001c
+	plp
+	rts
+.no
+	lda #$5c
+	sta+3 $001030
+	sta+3 $001038
+	sta+3 $001040
+	lda #$1c
+	sta+3 $001033
+	sta+3 $00103b
+	sta+3 $001043
+	rep #$20
+	!al
+	lda #nosys
+	sta+3 $001031
+	lda #noirq
+	sta+3 $001039
+	lda #noirqemu
+	sta+3 $001041
+	plp
+	rts
+.sig
+	!tx "IMLSYSTM"
+
+nosys					;the SYS vector without a system ROM: carry set, A = 1
+	lda #$0001
+	sec
+	rtl
+noirq					;the IRQ vectors without one: mouse interrupts off
+	sep #$20
+	!as
+	pha
+	lda #$00
+	sta+3 $1bfc07
+	pla
+	rti
+noirqemu
+	pha
+	lda #$00
+	sta+3 $1bfc07
+	pla
+	rti
 
 noedit					;the EDIT vector without an editor (native mode, any widths; the
 	php				;registers are kept): skip the 3 inline bytes, say so

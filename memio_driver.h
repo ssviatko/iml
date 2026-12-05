@@ -68,6 +68,27 @@ const static uint32_t IO_KEYQ_CLEAR = 0x03;
 const static uint32_t IO_KEYQ_FIND = 0x04;  // (write a key) remove it from anywhere in the queue,
 const static uint32_t IO_KEYQ_FOUND = 0x05; // (read) and this is 1 if it was there
 
+// Mouse (docs/mouse.md). The console (fconsole) reports the mouse: button presses and
+// releases and moves, in the current video mode's coordinates (pixels; in the text modes
+// the column and row of the character cell). The server keeps them in a queue of up to
+// MOUSEQ_MAX events (when it's full, new ones are dropped until it's read or cleared);
+// the first event in the queue is in IO_MOUSE_EVENT_X ... IO_MOUSE_STROBE.
+const static uint32_t IO_MOUSEQ_INT = 0x07;	// $80: an IRQ while the queue isn't empty,
+						// $00: none (the default). Write $80 or $00
+const static uint32_t IO_MOUSE_EVENT_X = 0x08;	// 2 bytes: where the event happened
+const static uint32_t IO_MOUSE_EVENT_Y = 0x0a;	// 2 bytes
+const static uint32_t IO_MOUSE_BUTTON = 0x0c;	// the X Window button number (1 left, 2
+						// middle, 3 right, 4/5 the wheel), 0 for a move
+const static uint32_t IO_MOUSE_STROBE = 0x0d;	// (read) the event: 0 none, 1 a button
+						// pressed, 2 released, 3 the mouse moved.
+						// (write any value) next event
+const static uint32_t IO_MOUSEQ_SIZE = 0x0e;	// (read) events in the queue (255 = 255 or more)
+const static uint32_t IO_MOUSEQ_CLEAR = 0x0f;	// (write any value) empty the queue
+#define MOUSEQ_MAX 1024
+#define MOUSE_PRESS 1
+#define MOUSE_RELEASE 2
+#define MOUSE_MOVE 3
+
 // Console
 const static uint32_t IO_CON_CLS = 0x10;
 const static uint32_t IO_CON_COLOR = 0x11;
@@ -242,6 +263,14 @@ const static uint8_t IO_CLIENT_TEXTSTREAM = 1;
 // client -> server (on the backchannel): power the machine off, as if IO_POWEROFF had been
 // written (the consoles send it for Ctrl-Alt-Q). The server answers with IO_CMD_POWEROFF.
 const static uint16_t IO_CMD_POWEROFF = 0xF904;
+// client -> server: a mouse event, in three messages, in this order:
+//   IO_CMD_MOUSE_X + bits 8-11 of x, byte = bits 0-7 of x
+//   IO_CMD_MOUSE_Y + bits 8-11 of y, byte = bits 0-7 of y
+//   IO_CMD_MOUSE_EVENT + the kind (MOUSE_PRESS, MOUSE_RELEASE, MOUSE_MOVE), byte = the button
+// The server queues the event when the third arrives (mouse_message())
+const static uint16_t IO_CMD_MOUSE_X = 0xFA00;		// FA00-FA0F
+const static uint16_t IO_CMD_MOUSE_Y = 0xFA10;		// FA10-FA1F
+const static uint16_t IO_CMD_MOUSE_EVENT = 0xFA20;	// FA21-FA23
 
 // Z80 constants
 const static uint16_t Z80_ROM_END = 0x1fff;
@@ -285,6 +314,14 @@ void kbd_enqueue(uint8_t a_char);
 uint8_t kbd_dequeue();
 uint8_t kbd_remove(uint8_t a_char);
 void kbd_clear();
+// the mouse queue, used by the server: a client message that's part of a mouse event
+// (IO_CMD_MOUSE_*) goes here; it returns 0 for any other message
+int mouse_message(uint16_t a_address, uint8_t a_byte);
+void mouse_clear();
+// the interrupt line, for the CPU cores: nonzero while a device asks for an IRQ (now: mouse
+// interrupts are on and there's an event in the queue). It stays up until the program
+// deals with the cause (the CPU sees a level, not an edge)
+extern volatile int g_mem_irq_line;
 void con_cls();
 void con_register();
 void con_cr();

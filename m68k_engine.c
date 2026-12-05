@@ -1558,12 +1558,17 @@ void engine_m68k_step()
 		return; // an address error (or double fault) cut the instruction short
 	}
 
-	// interrupts: level 7 is non-maskable
-	if (irq_level && (irq_level == 7 || irq_level > ((sr >> 8) & 7)))
+	// interrupts: level 7 is non-maskable. The machine's IRQ line (g_mem_irq_line: the
+	// mouse) is level 1, autovector 25; it stays up until the program deals with it
+	int pending = irq_level;
+	if (g_mem_irq_line && (pending < M68K_IRQ_LEVEL))
+		pending = M68K_IRQ_LEVEL;
+	if (pending && (pending == 7 || pending > ((sr >> 8) & 7)))
 	{
-		int level = irq_level;
+		int level = pending;
 
-		irq_level = 0;
+		if (level == irq_level)
+			irq_level = 0;
 		stopped = 0;
 		ppc = pc;
 		exception(V_AUTO + level);
@@ -1597,5 +1602,8 @@ long engine_m68k_cycle_count()
 
 int engine_m68k_halted()
 {
+	// STOP waits for an interrupt: one that would be taken wakes the CPU
+	if (stopped && !halted && g_mem_irq_line && (M68K_IRQ_LEVEL > ((sr >> 8) & 7)))
+		return 0;
 	return stopped || halted;
 }

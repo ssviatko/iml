@@ -81,12 +81,16 @@ int main(int argc, char **argv)
 	
 	speed_report_name("z80");
 	while (1) {
-		if (io_driver_wait_backchannel(&msg) == 0) {
+		// everything the console sent since the last look (a mouse event is 3 messages)
+		int l_dead = 0;
+		while (io_driver_wait_backchannel(&msg) == 0) {
 			if (msg.address == IO_CMD_CLIENTDEAD) {
 				// client died, so break out of our loop
-//				printf("client died!\n");
+				l_dead = 1;
 				break;
 			}
+			if (mouse_message(msg.address, msg.byte))
+				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
@@ -95,6 +99,8 @@ int main(int argc, char **argv)
 				mem_driver_request_poweroff();
 			}
 		}
+		if (l_dead)
+			break;
 			// start executing at PC
 		if (mem_driver_poweroff()) {
 			printf("z80: power off\n");

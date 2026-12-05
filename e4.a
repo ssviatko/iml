@@ -63,8 +63,20 @@ initstring
 	!byte 0x0d
 	!byte 0
 
-	!align $ffff,$fffc,$00
+	!align $ffff,$ffe4,$00
 
-reset	!word romstart
-irq	!word romstart
+	!word romstart			;$FFE4 COP (native)
+	!word romstart			;$FFE6 BRK
+	!word romstart			;$FFE8 ABORT
+	!word romstart			;$FFEA NMI
+	!word romstart			;$FFEC
+	!word $1038			;$FFEE IRQ: the IRQ vector in RAM (docs/mouse.md)
+	!word romstart			;$FFF0
+	!word romstart			;$FFF2
+	!word romstart			;$FFF4 COP (emulation)
+	!word romstart			;$FFF6
+	!word romstart			;$FFF8 ABORT
+	!word romstart			;$FFFA NMI
+reset	!word romstart			;$FFFC RESET
+irq	!word $1040			;$FFFE IRQ (emulation): the emulation IRQ vector in RAM
  

@@ -27,6 +27,13 @@ window.
 
 example: ./console -s3 -e./randvideo
 
+fconsole reports the mouse: button presses and releases and moves in its window, in
+the current video mode's coordinates (pixels; the character cell in the text modes).
+Programs read them from the mouse soft switches or through the system ROM's mouse API
+(docs/mouse.md). While mouse interrupts are on (IO_MOUSEQ_INT = $80, as MOUSE_ON
+sets it), X's pointer is hidden over the window: the program shows its own cursor.
+tconsole and nconsole have no mouse.
+
 Keys in all three consoles (fconsole, tconsole, nconsole): Ctrl-Alt-End is a warm
 reset, and Ctrl-Alt-Q powers the machine off, as the monitors' PO command does: the
 server stops, removes the shared memory and the message queues, and the console
@@ -161,6 +168,23 @@ start it from the monitor:
 It needs fconsole or nconsole (nconsole: a terminal of at least 480 x 136). See
 docs/warren.md for how to play.
 
+--- The mouse ---
+
+The machine has a mouse (fconsole), interrupts (68000 and 65816) and a system ROM at
+$1F0000 with an IRQ handler chain, a fatal error screen and a mouse API: interrupt
+driven tracking, a sprite cursor in six ROM shapes or your own, and a callback for
+each event. docs/mouse.md has it all. Two programs use it, each for the 68000 and the
+65816 (make builds them: make mouse), loaded at $20000:
+
+    the demonstration (where the mouse is, the buttons, drawing):
+    68000:  ./bload -a 20000h mouse/mousedemo68.bin    then  G 20000
+    65816:  ./bload -a 20000h mouse/mousedemo816.bin   then  G 020000
+
+    the sprite editor (docs/sprite-editor.md): 8 x 8 and 16 x 16 sprites, 4096 colors,
+    paint tools; sprites and sprite tables to and from ProDOS files and memory:
+    68000:  ./bload -a 20000h mouse/spred68.bin        then  G 20000
+    65816:  ./bload -a 20000h mouse/spred816.bin       then  G 020000
+
 --- Server programs ---
 
 65816 - This is my 65816 emulator. It loads up a ROM file called "e4.o" at
@@ -188,8 +212,12 @@ bits within the bank set with B, except where noted; ? lists the commands:
   X <addr> <size>  the screen editor (docs/editor.md) on the text at addr (24 bits),
             in a buffer of size bytes; then the text's length
 The 65816 emulator has the block moves MVN and MVP (a byte each time the instruction
-runs, 7 cycles, until C counts past 0, as the real chip does). COP and RTI aren't
-there yet.
+runs, 7 cycles, until C counts past 0, as the real chip does), the IRQ (the vectors at
+$FFEE native and $FFFE emulation mode point at the IRQ vectors in RAM, $001038 and
+$001040), RTI, and WAI, which waits for the IRQ (docs/mouse.md). COP isn't there yet,
+and BRK halts the processor.
+The system ROM (sys816.bin, docs/mouse.md) is loaded at $1F0000; the monitor sets up
+its vectors at reset.
 The 65816 BASIC is the same as the 68000 one (see BASIC_README, docs/basic816.md).
 Its first part (entry points, help text, manual, font: b816data.bin) is loaded at
 the next $100 boundary above the monitor in bank $1C, and its code (b816code.bin)
@@ -235,7 +263,12 @@ for any other, a width byte and 9 row bytes (bit 7 is the leftmost pixel).
 01/0000-17/FFFF - User RAM (BASIC uses 01/0000-16/FFFF by default)
 18/0000-1B/FBFF - Video buffer
 1B/FC00-1B/FFFF - Soft switches
-1C/0000-1F/FFFF - ROM: vector table, the monitor at 1C/0400, then BASIC
+1C/0000-1F/FFFF - ROM: vector table, the monitor at 1C/0400, then BASIC, the MLI and
+                  the editor; the system ROM (sys68.bin, docs/mouse.md) at 1F/0000
+
+00/1010-00/102D are the MLI's and the editor's vectors, 00/1030-00/10FF the system ROM's
+vectors and RAM (docs/mouse.md). Interrupt levels 1-6 go to the IRQ vector at 00/1038;
+the mouse interrupts at level 1. STOP waits for an interrupt.
 
 Programs started with G run in supervisor mode and can return with RTS. Any
 exception prints its name and the registers (R shows them again) and returns
@@ -267,6 +300,17 @@ IO_KEYQ_DEQUEUE = 0x1bfc02 - (write any value) - Remove longest keypress, reveal
 IO_KEYQ_CLEAR = 0x1bfc03 - (write any value) - Clear keyboard queue
 IO_KEYQ_FIND = 0x1bfc04 - (write a key code) - Remove the first of that key from anywhere in the queue (other keys stay in order)
 IO_KEYQ_FOUND = 0x1bfc05 - (read) - 1 if IO_KEYQ_FIND found the key, 0 if not
+Mouse (docs/mouse.md; fconsole reports it): a queue of up to 1024 events, the first one
+in IO_MOUSE_EVENT_X ... IO_MOUSE_STROBE:
+IO_MOUSEQ_INT = 0x1bfc07 - (read/write) - $80: an IRQ while the mouse queue isn't empty, $00 none
+IO_MOUSE_EVENT_X = 0x1bfc08-0x1bfc09 - (read) - Where the event happened (pixels of the
+    video mode; the column in the text modes)
+IO_MOUSE_EVENT_Y = 0x1bfc0a-0x1bfc0b - (read) - The same, down (the row in the text modes)
+IO_MOUSE_BUTTON = 0x1bfc0c - (read) - The button (1 left, 2 middle, 3 right, 4/5 the wheel), 0 for a move
+IO_MOUSE_STROBE = 0x1bfc0d - (read) - The event: 0 none, 1 press, 2 release, 3 move;
+    (write any value) - Next event
+IO_MOUSEQ_SIZE = 0x1bfc0e - (read) - Events in the queue (255 = 255 or more)
+IO_MOUSEQ_CLEAR = 0x1bfc0f - (write any value) - Empty the mouse queue
 IO_CON_CLS = 0x1bfc10 - (write any value) - Clear the text screen (video modes 8/9) to CHAROUT using COLOR
 IO_CON_COLOR = 0x1bfc11 - (read/write) - Set color byte to be used on next CLS or REGISTER operation
 IO_CON_CHAROUT = 0x1bfc12 - (read/write) - Character to use for next CLS or REGISTER operation

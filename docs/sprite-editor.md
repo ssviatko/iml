@@ -1,0 +1,229 @@
+The sprite editor
+=================
+
+A mouse-driven editor for the hardware sprites (docs/advanced-graphics.md). It works on
+a table of up to 64 sprites, each 8 × 8 or 16 × 16 pixels. It can load and save single
+sprites and whole tables on a ProDOS volume, take the ROM's mouse cursors, and take or
+put a sprite table anywhere in memory.
+
+There are two versions that work the same: mouse/spred68.s for the 68000 and
+mouse/spred816.a for the 65816. make (or make mouse) builds both.
+
+
+Contents
+--------
+
+* Starting it
+* The screen
+* Painting
+* The buttons and keys
+* Files
+* Memory
+* Tips
+
+
+Starting it
+-----------
+
+It needs fconsole (the mouse, docs/mouse.md) and the system ROM. Load it at $20000 and
+run it:
+
+    68000:   ./bload -a 20000h mouse/spred68.bin     then  G 20000
+    65816:   ./bload -a 20000h mouse/spred816.bin    then  G 020000
+
+It starts with one empty 16 × 16 sprite. Q (or Escape, or the QUIT button) asks before
+it leaves; Y leaves, any other key stays.
+
+
+The screen
+----------
+
+The screen is video mode 6.
+
+**Left: the grid.** The sprite, zoomed: 15 pixels a square for 16 × 16, 30 for 8 × 8.
+See-through pixels show as a gray checkerboard. Over the grid the cursor is a cross;
+elsewhere it's an arrow.
+
+**Top right: the palette.** All 4096 colors, as 4 × 4 blocks of 16 × 16 squares:
+
+* the block gives the red: 0-3 along the top row of blocks, 12-15 along the bottom;
+* the row within a block gives the green;
+* the column within a block gives the blue.
+
+Click a square to paint with that color.
+
+**Right of the palette:**
+
+* **COLOR:** the color you paint with, and its number, $0RGB.
+* **SEE-THROUGH:** the sprite's see-through color (the hardware's +12), and its number.
+* **The preview:** the sprite at its real size, as the hardware draws it.
+
+**Under the palette:**
+
+* the buttons;
+* a line with the sprite's number, how many there are and its size;
+* at the bottom, a line for messages and questions.
+
+
+Painting
+--------
+
+**Mouse buttons on the grid:**
+
+| Button | Does |
+|--------|------|
+| left   | paints with the color |
+| right  | paints with the see-through color (an eraser) |
+| middle | picks the color under it, with any tool |
+
+**The tools:**
+
+| Tool | Key | Does |
+|------|-----|------|
+| PEN  | 1 | paints each square the mouse crosses while a button is held |
+| LINE | 2 | a straight line from where you press to where you let go |
+| RECT | 3 | a rectangle's outline, corner to corner |
+| BOX  | 4 | a filled rectangle, corner to corner |
+| FILL | 5 | fills the area of the color you click, joined across and down (not diagonally) |
+| PICK | 6 | the color you click becomes the color |
+
+The lit button is the tool in use.
+
+
+The buttons and keys
+--------------------
+
+Each button has a key; the keys work in upper or lower case.
+
+**Changing the sprite:**
+
+| Button   | Key | Does |
+|----------|-----|------|
+| SET KEY  | K | makes the color the see-through color. The pixels that were see-through stay see-through. |
+| CLEAR    | C | makes every pixel see-through |
+| FLIP H   | H | mirrors the sprite left to right |
+| FLIP V   | V | mirrors it top to bottom |
+| 8/16     | Z | 16 × 16 to 8 × 8 keeps the top left quarter; 8 × 8 to 16 × 16 puts the sprite in the top left corner, with see-through round it |
+| UNDO     | U | undoes the last change to this sprite. Press it again to redo. |
+
+**Moving through the table:**
+
+| Button   | Key | Does |
+|----------|-----|------|
+| < PREV   | < | the sprite before |
+| NEXT >   | > | the sprite after |
+| ADD      | A | a new empty sprite after this one, the same size |
+| DELETE   | D | deletes this sprite (not the last one left) |
+
+**Files and memory:**
+
+| Button   | Key | Does |
+|----------|-----|------|
+| LOAD TBL | L | loads a table from a file (replaces them all) |
+| SAVE TBL | W | saves the whole table to a file |
+| LOAD SPR | I | loads a file's first sprite into this sprite |
+| SAVE SPR | S | saves this sprite to a file |
+| ROM CURS | R | the ROM's six mouse cursors (replaces them all) |
+| FROM MEM | M | loads a sprite table from memory (replaces them all) |
+| TO MEM   | P | puts the table into memory |
+| QUIT     | Q | leaves (it asks first) |
+
+**Undo** keeps one step, for the sprite you're on. Moving to another sprite forgets it.
+
+**Questions on the message line** (a file name, an address):
+
+* The answer starts as your last one.
+* Backspace deletes, Return accepts and Escape cancels.
+* What the mouse does meanwhile is ignored.
+
+
+Files
+-----
+
+Files are on the ProDOS volumes (vol0 ... volf; docs/mli.md):
+
+* A name without a "/" is in the prefix, which starts as the first volume.
+* A full path is "/VOLUME/DIR/NAME".
+* Errors show as "MLI ERROR $xx" (docs/mli-asm.md lists them). For example, $46 means
+  the file isn't there.
+* Saving replaces a file of the same name.
+
+A sprite file is a sprite table, laid out as the hardware reads it, and its file type is
+BIN. A single sprite is a table of one.
+
+| Offset | Size | What |
+|--------|------|------|
+| +0     | 1    | the number of sprites, 1-64 |
+| +1     | 1    | 0 |
+| +2     |      | the sprites, one after the other |
+
+A sprite in the file:
+
+| Offset | Size | What |
+|--------|------|------|
+| +0     | 1    | the size, 8 or 16 |
+| +1     | 1    | $80 (shown) |
+| +2     | 1    | 1 (copy) |
+| +3     | 1    | 0 |
+| +4     | 4    | x, y: 0 |
+| +8     | 4    | where the next sprite starts, as an offset from the file's start; 0 for the last |
+| +12    | 2    | the see-through color |
+| +14    |      | the pixels: size × size words, $0RGB |
+
+Every number is little endian, on both CPUs.
+
+To use a file in a program, load it anywhere and add the load address to each nonzero
++8 field. Then point IO_GR_SPRITE_TABLE at it.
+
+The editor only reads tables like this. A file with sprites of other sizes, or whose
+pixels are at pointers, is "THAT ISN'T A TABLE OF 8 X 8 OR 16 X 16 SPRITES".
+
+
+Memory
+------
+
+**TO MEM** asks for an address in hex and puts the whole table there, ready for the
+hardware:
+
+* The +8 fields are real addresses.
+* Point IO_GR_SPRITE_TABLE at it and turn the sprites on (IO_GR_SPRITES_ON = $80).
+* The sprites are at 0, 0; a program sets their places (+4, +6).
+* The address must leave room for the biggest table (64 × 16 × 16, 33,666 bytes) below
+  the video memory ($180000), and not overlap the editor at $20000-$5FFFF.
+
+**FROM MEM** asks for an address and loads the sprite table there:
+
+* It follows the +8 fields as addresses.
+* It takes up to 64 sprites, 8 × 8 or 16 × 16.
+* Sprites whose pixels are at a pointer (+1 bit 6) are fine. For example, address 1090
+  is the mouse cursor's own sprite (docs/mouse.md).
+
+**The editor's memory:**
+
+| Address    | What |
+|------------|------|
+| $020000-   | the program |
+| $030000-   | the sprite table on the screen: the preview, then the mouse cursor |
+| $040000-   | the sprites: 64 slots of 516 bytes |
+| $048200-   | the undo copy |
+| $04A000-   | the MLI's I/O buffer |
+| $04A400-   | the fill's stack |
+| $050000-$05FFFF | where files are read and written |
+
+On the 65816, it also uses the direct page at $00D000 and a stack below $00E000.
+
+
+Tips
+----
+
+* **Pick the see-through color first.** Use one the sprite doesn't need. The ROM's
+  cursors and Iron Warren use $0F0F, a magenta nobody paints with. Every pixel of that
+  color is see-through.
+* **Erasing.** The right button erases with any tool, so RECT with the right button
+  clears a frame and FILL with the right button clears a region.
+* **A mouse cursor of your own:** load the ROM's cursors (R), change one, and SAVE SPR
+  it. A program loads it and uses the pixels (+14 on) with MOUSE_CUSTOM: build a cursor
+  record with the hot spot, the see-through color and the pixels (docs/mouse.md).
+* **Undo while you work.** It covers one step, so a slip with FILL is one U away.
+* **8 × 8 sprites** are good for shots and small effects. The 30 pixel squares make
+  them easy to paint.

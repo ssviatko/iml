@@ -32,6 +32,7 @@ static void opc_trbtsb(int amod);
 static void opc_wdm(int amod);
 static void opc_flagop(int amod);
 static void opc_wai(int amod);
+static void opc_rti(int amod);
 static void opc_brlper(int amod);
 static void opc_blockmove(int amod);
 
@@ -82,6 +83,7 @@ static unsigned char opcload; // currently executing instruction
 static unsigned char *mem = 0;
 static long engine_65816_cycles; // clock cycle counter
 static int engine_65816_halt; // halts execution when = 1; STP instruction sets this
+static int engine_65816_waiting; // WAI: waiting for an interrupt
 
 
 static unsigned char rmem(unsigned char bank, unsigned short address)
@@ -639,6 +641,7 @@ static void initops(void)
 	opc[0xc9] = &opc_adcsbccmp;	opcamod[0xc9] = IMMEDIATE;			// CMP #imm
 	opc[0xca] = &opc_inxydexy;	opcamod[0xca] = IMPLIED;			// DEX
 	opc[0xcb] = &opc_wai;		opcamod[0xcb] = IMPLIED;			// WAI
+	opc[0x40] = &opc_rti;		opcamod[0x40] = IMPLIED;			// RTI
 	opc[0xcc] = &opc_adcsbccmp;	opcamod[0xcc] = ABSOLUTE;			// CPY $abs
 	opc[0xcd] = &opc_adcsbccmp;	opcamod[0xcd] = ABSOLUTE;			// CMP $abs
 	opc[0xce] = &opc_incdec;	opcamod[0xce] = ABSOLUTE;			// DEC $abs
@@ -765,6 +768,28 @@ static void disass(void)
 void engine_65816_reset()
 {
 	cpu_reset();
+	engine_65816_waiting = 0;
+}
+
+// the IRQ line (g_mem_irq_line) is up and interrupts aren't disabled: push the return
+// address and P, and go to the IRQ vector ($FFEE native, $FFFE emulation)
+static void cpu_irq(void)
+{
+	if (e == 0) {
+		push(k);
+		push16(pc.x);
+		push(p);
+		pc.x = mem[0xffee] | (mem[0xffef] << 8);
+		engine_65816_cycles += 8;
+	} else {
+		push16(pc.x);
+		push(p & ~0x10);	// the B flag is clear: an IRQ, not a BRK
+		pc.x = mem[0xfffe] | (mem[0xffff] << 8);
+		engine_65816_cycles += 7;
+	}
+	p |= 0x04;	// I
+	p &= ~0x08;	// D
+	k = 0;
 }
 
 int engine_65816_init(unsigned char *a_memory, int a_traceflag)
@@ -786,6 +811,17 @@ void engine_65816_step()
 {
 	if (engine_65816_halt)
 		return; // STP/BRK halted the processor
+	if (engine_65816_waiting) {
+		if (!g_mem_irq_line) {
+			engine_65816_cycles += 3;
+			return; // WAI: still waiting
+		}
+		engine_65816_waiting = 0; // (with interrupts disabled it just goes on)
+	}
+	if (g_mem_irq_line && !(p & 0x04)) {
+		cpu_irq();
+		return;
+	}
 	if (traceflag) disass();
 	opcload = rmem(k,pc.x);
 	opc[opcload](opcamod[opcload]);
@@ -799,6 +835,8 @@ long engine_65816_cycle_count()
 
 int engine_65816_halted()
 {
+	if (engine_65816_waiting && !g_mem_irq_line)
+		return 1; // WAI: nothing to do until an interrupt
 	return engine_65816_halt;
 }
 
@@ -1317,9 +1355,29 @@ static void inval_op(int amod)
 
 static void opc_wai(int amod)
 {
-	// interrupts currently unimplemented - add 3 cycs and continue.
+	// wait for the IRQ line: the CPU stops until it's up, then takes the interrupt (or,
+	// with I set, goes on with the next instruction)
 	inc_pc(1);
 	engine_65816_cycles += 3;
+	if (!g_mem_irq_line)
+		engine_65816_waiting = 1;
+}
+
+static void opc_rti(int amod)
+{
+	p = pop();
+	if (e == 1)
+		p |= 0x30;
+	else if ((p & FLAG_X) != 0) {
+		x.h = 0;
+		y.h = 0;
+	}
+	pc.x = pop16();
+	engine_65816_cycles += 6;
+	if (e == 0) {
+		k = pop();
+		engine_65816_cycles += 1;
+	}
 }
 
 static void opc_jmpjsr(int amod)

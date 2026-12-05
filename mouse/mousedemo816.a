@@ -1,0 +1,794 @@
+; mousedemo816.a - the mouse demonstration (docs/mouse.md) for the 65816: the same as the
+; 68000's (mousedemo68.s), routine for routine.
+;
+; Load it at $20000 and run it: ./bload -a 20000h mouse/mousedemo816.bin, then G 020000.
+; Video mode 6. The mouse cursor follows the mouse; the top of the screen shows where the
+; mouse is, the buttons held, the number of mouse events and the last button press.
+; Dragging with a button held draws (left yellow, middle magenta, right cyan). 1-6 pick
+; the ROM cursors, H hides and shows the cursor, C clears the drawing, Q quits.
+;
+; The mouse is tracked with interrupts: the system ROM's mouse handler takes each event
+; and calls this program's callback, which only counts it and sets a flag. The main loop
+; redraws the numbers (and draws) when the flag is set.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP (d0-d7, ra0: the
+; arguments, as in Iron Warren), its own stack. The callback runs with the same D and DB.
+
+	!cpu 65816
+	!to "mousedemo816.bin", plain
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000
+MYSTACK		= $dfff
+
+SYSVEC		= $001030		; the system ROM's calls (docs/mouse.md)
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_HIDE	= 19
+MOUSE_SHAPE	= 20
+MOUSE_STATE	= 22
+MOUSE_LASTPRESS	= 23
+MOUSE_CALLBACK	= 24
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_LAYER	= $1bfc84
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR	= $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG	= $1bfc9b
+
+TOPH		= 62			; the information at the top; the drawing below
+C_TOP		= $124			; colors
+C_LINE		= $48c
+C_PAPER		= $001
+C_TITLE		= $fd0
+C_TEXT		= $fff
+C_INFO		= $8cf
+C_HELP		= $999
+C_ON		= $4f4
+C_OFF		= $444
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+ra0 = $10				; a string (in this bank)
+pn = $14				; putnum's number (32 bits)
+t0 = $30				; scratch
+t1 = $32
+e2 = $34
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; a byte to a soft switch
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON		; (MOUSE_ON gives the cursor a sprite table)
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz events
+	stz events+2
+	stz drawing
+	jsr drawscreen
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++
+	lda #1
+	sta dirty
+.loop:
+	lda dirty
+	beq .key
+	stz dirty
+	jsr update
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'Q'
+	beq .quit
+	cmp #27
+	beq .quit
+	cmp #'C'
+	bne .h
+	jsr clearpaper
+	bra .loop
+.h:
+	cmp #'H'
+	bne .n
+	lda hidden
+	eor #1
+	sta hidden
+	lda #MOUSE_SHOW
+	ldx hidden
+	beq .sh
+	lda #MOUSE_HIDE
+.sh:
+	jsl SYSVEC
+	bra .loop
+.n:
+	sec
+	sbc #'1'
+	cmp #6
+	bcs .loop
+	tax
+	lda #MOUSE_SHAPE
+	jsl SYSVEC
+	bra .loop
+.quit:
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW			; (the next program finds the cursor shown, an arrow)
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+exit:
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; no system ROM, or no room for the mouse's handler: say so, wait for a key
+!zone nomouse
+nomouse:
+	lda #s_nomouse
+	sta ra0
+	lda #100
+	sta d1
+	lda #$f44
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	bra exit
+
+; the mouse callback, called by the system ROM's mouse handler at interrupt time for
+; each event (A = the event + 256 x the button, X = x, Y = y; D and DB are this
+; program's). Count it, tell the main loop
+!zone callback
+callback:
+	inc events
+	bne +
+	inc events+2
++
+	lda #1
+	sta dirty
+	rtl
+
+; the screen: the title and help at the top, the paper below
+!zone drawscreen
+drawscreen:
+	stz d0
+	stz d1
+	lda #480
+	sta d2
+	lda #TOPH-2
+	sta d3
+	lda #C_TOP
+	sta d4
+	jsr fillrect
+	lda #TOPH-2
+	sta d1
+	lda #2
+	sta d3
+	lda #C_LINE
+	sta d4
+	jsr fillrect
+	lda #s_title
+	sta ra0
+	lda #3
+	sta d1
+	lda #C_TITLE
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	lda #s_help
+	sta ra0
+	lda #48
+	sta d1
+	lda #C_HELP
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	jmp clearpaper
+
+!zone clearpaper
+clearpaper:
+	stz d0
+	lda #TOPH
+	sta d1
+	lda #480
+	sta d2
+	lda #272-TOPH
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jmp fillrect
+
+; the mouse moved or a button changed: draw (a button held, on the paper), then the
+; numbers again
+!zone update
+update:
+	lda #MOUSE_STATE
+	jsl SYSVEC
+	stx curx
+	sty cury
+	sta buttons
+	; drawing: from where the last event was to here, while a button is held
+	stz d4
+	lsr
+	bcc .b2
+	ldx #$fe2			; left: yellow
+	stx d4
+.b2:
+	lsr
+	bcc .b3
+	ldx #$f4e			; middle: magenta
+	stx d4
+.b3:
+	lsr
+	bcc .b4
+	ldx #$2ef			; right: cyan
+	stx d4
+.b4:
+	lda d4
+	beq .nodraw
+	lda drawing
+	beq .first
+	lda lastx
+	sta d0
+	lda lasty
+	sta d1
+	lda curx
+	sta d2
+	lda cury
+	sta d3
+	jsr line
+	bra .drew
+.first:
+	lda curx
+	sta d0
+	lda cury
+	sta d1
+	jsr dot
+.drew:
+	lda #1
+	sta drawing
+	bra .info
+.nodraw:
+	stz drawing
+.info:
+	lda curx
+	sta lastx
+	lda cury
+	sta lasty
+	; the numbers
+	stz d0
+	lda #20
+	sta d1
+	lda #480
+	sta d2
+	lda #24
+	sta d3
+	lda #C_TOP
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra0
+	ldx #s_x
+	jsr strcpy
+	lda curx
+	sta pn
+	stz pn+2
+	lda #3
+	sta d1
+	jsr putnum
+	ldx #s_y
+	jsr strcpy
+	lda cury
+	sta pn
+	jsr putnum
+	ldx #s_events
+	jsr strcpy
+	lda events
+	sta pn
+	lda events+2
+	sta pn+2
+	lda #6
+	sta d1
+	jsr putnum
+	ldx #s_buttons
+	jsr strcpy
+	lda #strbuf
+	sta ra0
+	lda #24
+	sta d0
+	lda #22
+	sta d1
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+	; the buttons, lit when held: L M R after the text
+	lda #24+6*37
+	sta d0
+	stz d5
+.lmr:
+	lda #C_OFF
+	sta d2
+	lda buttons
+	ldx d5
+	beq +
+-	lsr
+	dex
+	bne -
++	lsr
+	bcc .off
+	lda #C_ON
+	sta d2
+.off:
+	ldx d5
+	lda s_lmr,x
+	and #$00ff
+	sta ch
+	lda #ch
+	sta ra0
+	jsr drawtext
+	lda d0
+	clc
+	adc #12
+	sta d0
+	inc d5
+	lda d5
+	cmp #3
+	bcc .lmr
+	; the last press
+	lda #MOUSE_LASTPRESS
+	jsl SYSVEC
+	sta d6
+	stx d5
+	sty d7
+	lda #strbuf
+	sta ra0
+	lda d6
+	bne .got
+	ldx #s_nopress
+	jsr strcpy
+	bra .show
+.got:
+	ldx #s_last
+	jsr strcpy
+	lda d6
+	sta pn
+	stz pn+2
+	lda #1
+	sta d1
+	jsr putnum
+	ldx #s_at
+	jsr strcpy
+	lda d5
+	sta pn
+	lda #3
+	sta d1
+	jsr putnum
+	+A8
+	lda #','
+	sta (ra0)
+	+A16
+	inc ra0
+	lda d7
+	sta pn
+	jsr putnum
+.show:
+	lda #strbuf
+	sta ra0
+	lda #24
+	sta d0
+	lda #34
+	sta d1
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jmp drawtext
+
+; a line from d0, d1 to d2, d3 in color d4 (Bresenham), with 3 x 3 dots. Changes d0-d3
+; and d5-d7
+!zone line
+line:
+	lda d2
+	sec
+	sbc d0
+	sta d5				; dx
+	ldx #1
+	stx t0				; sx
+	bpl .x
+	eor #$ffff
+	inc
+	sta d5
+	ldx #$ffff
+	stx t0
+.x:
+	lda d3
+	sec
+	sbc d1
+	sta d7				; dy
+	ldx #1
+	stx t1				; sy
+	bpl .y
+	eor #$ffff
+	inc
+	sta d7
+	ldx #$ffff
+	stx t1
+.y:
+	lda d7				; -dy
+	eor #$ffff
+	inc
+	sta d7
+	clc				; err = dx - dy
+	adc d5
+	sta d6
+.l:
+	jsr dot
+	lda d0
+	cmp d2
+	bne .go
+	lda d1
+	cmp d3
+	beq .done
+.go:
+	lda d6
+	asl
+	sta e2
+	sec				; e2 > -dy (signed): step x
+	sbc d7
+	bvc +
+	eor #$8000
++	bmi .ny
+	beq .ny
+	lda d6
+	clc
+	adc d7
+	sta d6
+	lda d0
+	clc
+	adc t0
+	sta d0
+.ny:
+	lda e2				; e2 < dx (signed): step y
+	sec
+	sbc d5
+	bvc +
+	eor #$8000
++	bpl .nx
+	lda d6
+	clc
+	adc d5
+	sta d6
+	lda d1
+	clc
+	adc t1
+	sta d1
+.nx:
+	bra .l
+.done:
+	rts
+
+; a 3 x 3 dot at d0, d1 in color d4, on the paper only
+!zone dot
+dot:
+	lda d1
+	sec
+	sbc #TOPH+1
+	bvc +
+	eor #$8000
++	bmi .r
+	pei (d0)
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	dec d0
+	dec d1
+	lda #3
+	sta d2
+	sta d3
+	jsr fillrect
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+.r:
+	rts
+
+; fill d2 x d3 pixels at d0, d1 with color d4 (the blitter)
+!zone fillrect
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text ra0 (ending with 0) at d0, d1, color d2, d3 times the size of the font (the
+; character plotter, no background)
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+A8
+	lda d3
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldx ra0
+	+A8
+.ch:
+	lda+2 0,x
+	beq .done
+	sta IO_GR_CHAR
+	inx
+	bra .ch
+.done:
+	+A16
+	rts
+
+; text ra0 centered across the screen at row d1, color d2, size d3
+!zone ctext
+ctext:
+	ldx ra0
+	stz t0
+.l:
+	lda+2 0,x
+	and #$00ff
+	beq .e
+	inc t0
+	inx
+	bra .l
+.e:
+	lda t0				; half its width: length x 3 x size
+	asl
+	clc
+	adc t0
+	sta t0
+	stz t1
+	ldx d3
+-	lda t1
+	clc
+	adc t0
+	sta t1
+	dex
+	bne -
+	lda #240
+	sec
+	sbc t1
+	sta d0
+	jmp drawtext
+
+; copy the string at X to ra0 (without its 0); ra0 moves past it
+!zone strcpy
+strcpy:
+	ldy ra0
+	+A8
+.l:
+	lda+2 0,x
+	sta+2 0,y
+	beq .r
+	inx
+	iny
+	bra .l
+.r:
+	+A16
+	sty ra0
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra0 (then a 0); ra0 moves past the digits
+!zone putnum
+putnum:
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax				; X = the power of ten, in pow10
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra0
+	+A8
+	lda t0
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	rts
+
+; A in upper case
+!zone upper
+upper:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+.r:
+	rts
+
+pow10:		!32 100000,10000,1000,100,10,1
+s_title:	!tx "IML MOUSE DEMO",0
+s_help:		!tx "DRAG TO DRAW  1-6 CURSOR  H HIDE  C CLEAR  Q QUIT",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM",0
+s_x:		!tx "X ",0
+s_y:		!tx "  Y ",0
+s_events:	!tx "  EVENTS ",0
+s_buttons:	!tx "  BUTTONS",0
+s_lmr:		!tx "LMR"
+s_nopress:	!tx "NO BUTTON PRESSED YET",0
+s_last:		!tx "LAST PRESS: BUTTON ",0
+s_at:		!tx " AT ",0
+
+; ---- variables
+events:		!32 0			; mouse events so far (the callback counts them)
+dirty:		!16 0			; nonzero: an event since the numbers were drawn
+hidden:		!16 0			; nonzero: H hid the cursor
+oldmode:	!16 0
+oldsp:		!16 0
+curx:		!16 0			; where the mouse is
+cury:		!16 0
+buttons:	!16 0			; the buttons held
+lastx:		!16 0			; where it was at the last update
+lasty:		!16 0
+drawing:	!16 0			; nonzero: a button was held at the last update
+ch:		!16 0			; one character to draw
+strbuf:		!fill 64, 0

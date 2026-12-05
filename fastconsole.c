@@ -137,6 +137,37 @@ void draw_gr(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale, int
     }
 }
 
+// a mouse event at window pixel A_WX, A_WY: in the current video mode's coordinates (its
+// pixels; the character cell in the text modes), as 3 messages to the server
+// (IO_CMD_MOUSE_X, _Y, _EVENT). A move to where the last event was isn't sent
+void mouse_post(int a_kind, int a_button, int a_wx, int a_wy)
+{
+    static int s_lx = -1, s_ly = -1;
+    unsigned char *mem = mem_driver_buffer();
+    int l_w, l_h, l_cw, l_ch;   // the mode's size, and the window pixels per unit
+    switch (mem[IOSTART + IO_VIDMODE]) {
+        case 0: case 4: l_w = 120; l_h = 68; break;
+        case 1: case 5: l_w = 240; l_h = 136; break;
+        case 8: l_w = 40; l_h = 17; break;
+        case 9: l_w = 80; l_h = 34; break;
+        default: l_w = 480; l_h = 272; break;
+    }
+    l_cw = g_width / l_w;
+    l_ch = g_height / l_h;
+    int x = a_wx / l_cw, y = a_wy / l_ch;
+    if (a_wx < 0) x = 0;
+    if (a_wy < 0) y = 0;
+    if (x >= l_w) x = l_w - 1;
+    if (y >= l_h) y = l_h - 1;
+    if ((a_kind == MOUSE_MOVE) && (x == s_lx) && (y == s_ly))
+        return;
+    s_lx = x;
+    s_ly = y;
+    io_driver_post_backchannel(IO_CMD_MOUSE_X | ((x >> 8) & 0x0f), x & 0xff);
+    io_driver_post_backchannel(IO_CMD_MOUSE_Y | ((y >> 8) & 0x0f), y & 0xff);
+    io_driver_post_backchannel(IO_CMD_MOUSE_EVENT + a_kind, (a_kind == MOUSE_MOVE) ? 0 : a_button);
+}
+
 void draw()
 {
     unsigned char *mem = mem_driver_buffer();
@@ -298,6 +329,16 @@ int main(int argc, char **argv)
 
     XMapWindow(dpy, win);
 
+    // an invisible cursor: while the machine's mouse is on (IO_MOUSEQ_INT = $80, as the
+    // system ROM's MOUSE_ON sets it) the program draws its own, so X's is hidden over the
+    // window
+    char l_blank_bits[1] = { 0 };
+    Pixmap l_blank = XCreateBitmapFromData(dpy, win, l_blank_bits, 1, 1);
+    XColor l_black = { 0 };
+    Cursor l_nocursor = XCreatePixmapCursor(dpy, l_blank, l_blank, &l_black, &l_black, 0, 0);
+    XFreePixmap(dpy, l_blank);
+    int l_cursor_hidden = 0;
+
     // keep track of our FPS in case we're on a slow machine
     struct timeval start_time;
     struct timeval end_time;
@@ -322,6 +363,16 @@ int main(int argc, char **argv)
         XFlush(dpy);
         mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (it's on the screen)
         g_frames++;
+
+        // X's cursor: hidden over the window while the machine's mouse is on
+        int l_mouse_on = (mem_driver_buffer()[IOSTART + IO_MOUSEQ_INT] & 0x80) != 0;
+        if (l_mouse_on != l_cursor_hidden) {
+            if (l_mouse_on)
+                XDefineCursor(dpy, win, l_nocursor);
+            else
+                XUndefineCursor(dpy, win);
+            l_cursor_hidden = l_mouse_on;
+        }
 
         // the server: gone, or the machine powered off (IO_POWEROFF)?
         while (io_driver_wait_forward(&msg) == 0) {
@@ -417,7 +468,21 @@ int main(int argc, char **argv)
                 }
                 break;
             case ButtonPress:
-                printf("console: Button %d at: X%d, Y%d\n",event.xbutton.button,event.xbutton.x,event.xbutton.y);
+                mouse_post(MOUSE_PRESS, event.xbutton.button, event.xbutton.x, event.xbutton.y);
+                break;
+            case ButtonRelease:
+                mouse_post(MOUSE_RELEASE, event.xbutton.button, event.xbutton.x, event.xbutton.y);
+                break;
+            case MotionNotify:
+                // (only the last of a run of moves: the ones right behind this one)
+                while (XPending(dpy)) {
+                    XEvent l_next;
+                    XPeekEvent(dpy, &l_next);
+                    if (l_next.type != MotionNotify)
+                        break;
+                    XNextEvent(dpy, &event);
+                }
+                mouse_post(MOUSE_MOVE, 0, event.xmotion.x, event.xmotion.y);
                 break;
             case ClientMessage:
                 char *str = XGetAtomName(dpy, event.xclient.message_type);
@@ -432,6 +497,7 @@ int main(int argc, char **argv)
     }
 
     printf("fconsole: Shutting down X Windows...\n");
+    XFreeCursor(dpy, l_nocursor);
     XFreeGC(dpy, NormalGC);
     XCloseDisplay(dpy);
     if (server_gone == 2)

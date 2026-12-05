@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # build.sh - build the whole IML suite from scratch: make clean, then every program,
-# ROM image and the Iron Warren game, with one make job per available processor.
+# ROM image, the Iron Warren game and the mouse programs (the demonstration and the sprite
+# editor), with one make job per available processor.
 #
 # usage: ./build.sh
 
@@ -25,7 +26,7 @@ make clean
 echo "build.sh: making the IML suite"
 make -j"$jobs" all
 
-echo "build.sh: making the game"
-make -j"$jobs" warren
+echo "build.sh: making the game and the mouse programs"
+make -j"$jobs" warren mouse
 
 echo "build.sh: done"

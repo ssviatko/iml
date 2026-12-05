@@ -29,6 +29,7 @@
 ;   $001000-$001003  BASIC: where its buffer (LOMEM) is
 ;   $001010-$001025  the MLI, FILER and CATALOG vectors (JMP abs.l, set at reset)
 ;   $001028-$00102d  the EDIT vector (the screen editor, docs/editor.md)
+;   $001030-$0010ff  the SYS and IRQ vectors and the system ROM's RAM (docs/mouse.md)
 ;   $001100-$001fff  the MLI's and the ROM filer's RAM (docs/mli.md)
 ;   $002000-$00ffff  supervisor stack (the stack pointer starts at $010000)
 ;   $010000-$17ffff  user RAM (BASIC uses $010000-$16ffff by default)
@@ -66,6 +67,9 @@ MLIVEC		equ	$1010		; JMP to the MLI (docs/mli.md)
 MLIVEC_FILER	equ	$1018		; JMP to the ROM filer
 MLIVEC_CAT	equ	$1020		; JMP to CATALOG
 EDVEC		equ	$1028		; JMP to the screen editor (docs/editor.md)
+SYSVEC		equ	$1030		; JMP to the system ROM's calls (docs/mouse.md)
+IRQVEC		equ	$1038		; JMP to the system ROM's interrupt handler
+SYSROM		equ	$1f0000		; the system ROM (sys68.s)
 MLIINIT		equ	$11fc		; the MLI's "set up" mark (mli68.s m_init)
 
 ; RAM variables
@@ -195,7 +199,11 @@ n	set 2
 	if n=47
 	dc.l trap15
 	else
+	if (n>=25)&(n<=30)
+	dc.l IRQVEC			; interrupt levels 1-6: the IRQ vector (docs/mouse.md)
+	else
 	dc.l stubs+(n-2)*4
+	endif
 	endif
 n	set n+1
 	endr
@@ -216,6 +224,7 @@ romstart:
 	move.l #USERRAM,v_cur
 	clr.l MLIINIT			; power on/reset: the MLI starts over (nothing open, no
 	bsr mlivec			; prefix: its "set up" mark, see mli68.s)
+	bsr sysinstall			; the system ROM: interrupts and the mouse (docs/mouse.md)
 	PUTS <"68000 Monitor, ? for help",13>
 
 main:
@@ -770,6 +779,42 @@ mlivec:
 .esig:
 	dc.b "IMLEDITR"
 	even
+
+; the SYS and IRQ vectors: JMP abs.l to the system ROM's +0 and +20 if it's there
+; ("IMLSYSTM" at SYSROM+8), and a call to its reset (+28); else nosys and noirq
+sysinstall:
+	lea SYSROM+8,a1
+	lea .sig(pc),a2
+	moveq #7,d1
+.c:
+	cmpm.b (a1)+,(a2)+
+	dbne d1,.c
+	bne.s .no
+	lea SYSROM,a0
+	lea SYSROM+20,a1
+	bsr.s .s
+	jmp SYSROM+28			; (its RTS returns from here)
+.no:
+	lea nosys(pc),a0
+	lea noirq(pc),a1
+.s:
+	move.w #$4ef9,SYSVEC		; JMP abs.l
+	move.l a0,SYSVEC+2
+	move.w #$4ef9,IRQVEC
+	move.l a1,IRQVEC+2
+	rts
+.sig:
+	dc.b "IMLSYSTM"
+	even
+
+; no system ROM: every call is error 1, and an interrupt turns mouse interrupts off
+nosys:
+	moveq #1,d0
+	ori #1,ccr
+	rts
+noirq:
+	clr.b IO+$07
+	rte
 
 ; no editor: a length of 0 (the table at A6)
 noedit:

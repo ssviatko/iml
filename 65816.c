@@ -157,6 +157,24 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $1F0000, where
+	// the monitor looks for it
+	FILE *srom = fopen("sys816.bin", "r");
+	if (srom == NULL) {
+		fprintf(stderr, "65816: no sys816.bin, so no mouse or interrupt support.\n");
+	} else {
+		uint8_t *l_s = mem + 0x1f0000;
+		size_t l_ssize = fread(l_s, 1, 0xe400, srom);
+		fclose(srom);
+		uint32_t l_sorg = l_s[16] | (l_s[17] << 8) | (l_s[18] << 16) | (l_s[19] << 24);
+		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0x1f0000)) {
+			fprintf(stderr, "65816: sys816.bin isn't a system ROM assembled for $1F0000 (rebuild it with make), not loaded.\n");
+			memset(l_s, 0, l_ssize);
+		} else {
+			printf("65816: read $%lx bytes of system ROM at $1F0000.\n", l_ssize);
+		}
+	}
+
 	struct timeval start_time;
 	struct timeval end_time;
 	gettimeofday(&start_time, NULL);
@@ -164,12 +182,16 @@ int main(int argc, char **argv)
 	
 	speed_report_name("65816");
 	while (1) {
-		if (io_driver_wait_backchannel(&msg) == 0) {
+		// everything the console sent since the last look (a mouse event is 3 messages)
+		int l_dead = 0;
+		while (io_driver_wait_backchannel(&msg) == 0) {
 			if (msg.address == IO_CMD_CLIENTDEAD) {
 				// client died, so break out of our loop
-//				printf("client died!\n");
+				l_dead = 1;
 				break;
 			}
+			if (mouse_message(msg.address, msg.byte))
+				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
 			}
@@ -182,6 +204,8 @@ int main(int argc, char **argv)
 				engine_65816_reset();
 			}
 		}
+		if (l_dead)
+			break;
 			// start executing at PC
 		if (mem_driver_poweroff()) {
 			printf("65816: power off\n");
