@@ -168,6 +168,18 @@ start it from the monitor:
 It needs fconsole or nconsole (nconsole: a terminal of at least 480 x 136). See
 docs/warren.md for how to play.
 
+Foundry Fall (foundry/): Clinkers, little foundry workers, drop out of a chute and walk
+on regardless: over lava pits, off ledges, into walls. Give them jobs with the mouse
+(climb, float, bomb, block, build, bash, mine, dig) to get enough of them to the exit.
+10 levels; the same game for the 68000 and the 65816, using the tile layer, the
+blitter, sprites, DMA, the multiplier and the interrupt driven mouse; make builds both
+(make foundry). Load it at $20000 and start it from the monitor:
+
+    68000:  ./bload -a 20000h foundry/foundry68.bin    then  G 20000
+    65816:  ./bload -a 20000h foundry/foundry816.bin   then  G 020000
+
+It needs fconsole (the mouse). See docs/foundry.md for how to play.
+
 --- The mouse ---
 
 The machine has a mouse (fconsole), interrupts (68000 and 65816) and a system ROM at

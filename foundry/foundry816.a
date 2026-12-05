@@ -1,0 +1,3858 @@
+; foundry816.a - Foundry Fall (docs/foundry.md) for the 65816: the same game as the
+; 68000's (foundry68.s), routine for routine.
+;
+; Load it at $20000 and run it: ./bload -a 20000h foundry/foundry816.bin, then G 020000.
+; It needs fconsole (the mouse) and the system ROM (docs/mouse.md).
+;
+; The hardware does the drawing, as on the 68000 (see foundry68.s): the tile layer, the
+; blitter, the character plotter, sprites, DMA, the multiplier and divider, the mouse.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP, its own stack.
+; Routines take their arguments in d0-d7 (the 68000's D0-D7); long pointers pa, pb, pc
+; and sp0/sp1 (strings) take the place of its address registers. The Clinker being
+; worked on is at clinks + cx (the 68000's A5). Where the 68000's routines return Z,
+; these return the carry (set = yes).
+;
+; Memory (as the 68000's):
+;   $020000-  the program and its variables (bank 2)
+;   $030000-  the graphics and the levels (foundrygen.py: foundrygfx.a)
+;   $04C000-  the sprite table
+;   $04D000-  the tile layer's map
+;   $050000-  the terrain mask, 480 x 224
+;   $00D000-  the direct page; the stack below $00E000
+
+	!cpu 65816
+	!to "foundry816c.bin", plain		; (make adds foundrygfx.bin at $10000: foundry816.bin)
+
+BANKNUM		= $02
+FBASE		= $020000		; where it's loaded: FBASE + a label = its address
+MYDP		= $d000
+MYSTACK		= $dfff
+
+SYSVEC		= $001030
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHAPE	= 20
+MOUSE_CUSTOM	= 21
+MOUSE_CALLBACK	= 24
+MOUSE_SPRITE	= 25
+SHAPE_ARROW	= 0
+SHAPE_CROSS	= 2
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_VIDBUSY	= $1bfc22
+IO_VIDCONSOLE	= $1bfc23
+IO_TICKS	= $1bfc24
+IO_MATH_A	= $1bfc26
+IO_MATH_B	= $1bfc2a
+IO_MATH_OP	= $1bfc2c
+IO_DMA		= $1bfc2e
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_SPRITE_TABLE = $1bfc80
+IO_GR_LAYER	= $1bfc84
+IO_GR_BLIT_SRC	= $1bfc88
+IO_GR_BLIT_STRIDE = $1bfc8b
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR	= $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG	= $1bfc9b
+IO_DMA_TABLE	= $1bfc9d
+
+SPRTAB		= $04c000
+MAPBUF		= $04d000
+MASK		= $050000
+PW		= 480
+PH		= 224
+PANELY		= 236
+STATY		= 226
+KEY		= $0f0f
+SPRSIZE		= 18
+
+M_AIR		= 0
+M_ROCK		= 1
+M_STEEL		= 2
+M_BRICK		= 4
+M_LAVA		= 8
+
+SL_TORCH	= 0
+SL_CLINK	= 2
+SL_DIGIT	= 42
+NSLOTS		= 62
+NCLINK		= 40
+NDIGITS		= 20
+
+C_ST		= 0
+C_X		= 2
+C_Y		= 4
+C_DIR		= 6
+C_ANIM		= 8
+C_T		= 10
+C_FALL		= 12
+C_FL		= 14
+C_BOMB		= 16
+C_N		= 18
+CSIZE		= 32
+FL_CLIMB	= 1
+FL_FLOAT	= 2
+
+ST_NONE		= 0
+ST_WALK		= 1
+ST_FALL		= 2
+ST_CLIMB	= 3
+ST_FLOAT	= 4
+ST_BLOCK	= 5
+ST_BUILD	= 6
+ST_SHRUG	= 7
+ST_BASH		= 8
+ST_MINE		= 9
+ST_DIG		= 10
+ST_SPLAT	= 11
+ST_BURN		= 12
+ST_EXIT		= 13
+ST_BOOM		= 14
+
+SK_CLIMB	= 0
+SK_FLOAT	= 1
+SK_BOMB		= 2
+SK_BLOCK	= 3
+SK_BUILD	= 4
+SK_BASH		= 5
+SK_MINE		= 6
+SK_DIG		= 7
+
+LV_NAME		= 0
+LV_TOTAL	= 24
+LV_NEED		= 26
+LV_RATE		= 28
+LV_MIN		= 30
+LV_HX		= 32
+LV_HY		= 34
+LV_EX		= 36
+LV_EY		= 38
+LV_SKILLS	= 40
+LV_MAP		= 48
+LV_PIECES	= 468
+
+FALLDEATH	= 64
+BOMBTIME	= 150
+RINGN		= 64
+BRICK1		= $fb7
+BRICK2		= $c74
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+pa = $10				; long pointers (4 bytes)
+pb = $14
+pc = $18
+sp0 = $1c				; a string (long)
+sp1 = $20				; strcpy's source (long)
+t0 = $24				; scratch
+t1 = $26
+t2 = $28
+t3 = $2a
+t4 = $2c
+t5 = $2e
+t6 = $30
+t7 = $32
+cx = $34				; the Clinker: its offset in clinks
+pic = $38				; setspr's picture (long; 0 hides)
+ra = $3c				; strcpy's and putnum's destination (this bank)
+pn = $40				; putnum's number (32 bits)
+mp = $44				; a row of the mask (long)
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+; sp0 = a string in this bank
+!macro str .s {
+	lda #.s
+	sta sp0
+	lda #BANKNUM
+	sta sp0+2
+}
+; sp1 = a string in this bank
+!macro str1 .s {
+	lda #.s
+	sta sp1
+	lda #BANKNUM
+	sta sp1+2
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	jsr rowtabinit
+	jsr sprinit
+	lda #MOUSE_SPRITE		; the cursor's sprite after ours
+	jsl SYSVEC
+	bcc +
+	jmp+2 nomouse
++	txa
+	ldx lastslot
+	sta SPRTAB+8,x
+	tya
+	and #$00ff
+	sta SPRTAB+10,x
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp+2 nomouse
++	lda #$ffff
+	sta cursorshape
+	jsr ticks
+	sta lastticks
+	stz level
+.title:
+	jsr title
+	lda d0
+	bne .quit
+.play:
+	jsr playlevel
+	lda d0
+	cmp #2
+	beq .title
+	cmp #0
+	beq .play
+	inc level
+	lda level
+	cmp #NLEVELS
+	bcc .play
+	jsr victory
+	stz level
+	bra .title
+.quit:
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #SHAPE_ARROW
+	jsl SYSVEC
+exit:
+	+iob IO_GR_SPRITES_ON, 0
+	jsr layeroff
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+!zone nomouse
+nomouse:
+	+str s_nomouse
+	lda #100
+	sta d1
+	lda #$f44
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	jmp exit
+
+; ---- timing ---------------------------------------------------------------------------
+
+; A = IO_TICKS
+!zone ticks
+ticks:
+	lda IO_TICKS+1
+	and #$00ff
+	sta t7
+	lda IO_TICKS
+	and #$00ff
+	sta t6
+	lda IO_TICKS+1
+	and #$00ff
+	cmp t7
+	bne ticks
+	xba
+	ora t6
+	rts
+
+; the next frame: 2 ticks after the last (30 a second); then wait for the console to
+; finish showing one (IO_VIDBUSY)
+!zone waitframe
+waitframe:
+.w:
+	jsr ticks
+	sta t5
+	sec
+	sbc lastticks
+	cmp #2
+	bcc .w
+	cmp #7
+	bcs .late
+	lda lastticks
+	clc
+	adc #2
+	sta lastticks
+	bra .v
+.late:
+	lda t5
+	sta lastticks
+.v:
+	lda IO_VIDCONSOLE
+	and #$0080
+	beq .x
+	jsr ticks
+	sta t4
+.p1:
+	lda IO_VIDBUSY
+	and #$0080
+	bne .p2
+	jsr ticks
+	sec
+	sbc t4
+	cmp #2
+	bcc .p1
+	rts
+.p2:
+	lda IO_VIDBUSY
+	and #$0080
+	beq .x
+	jsr ticks
+	sec
+	sbc t4
+	cmp #2
+	bcc .p2
+.x:
+	rts
+
+; ---- the accelerators -------------------------------------------------------------------
+
+; A = A x X: the low 16 bits; t1 = the high 16 (the multiplier)
+!zone mul
+mul:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A+2
+	sta t1
+	lda IO_MATH_A
+	rts
+
+; A = A / X, X = the remainder, unsigned (the divider)
+!zone div
+div:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+
+; fill t2/t3 (32 bits) bytes at pa with the byte A (DMA)
+!zone dmafill
+dmafill:
+	+A8
+	sta dmat+14
+	lda #2
+	sta dmat
+	+A16
+	lda pa
+	sta dmat+6
+	lda pa+2
+	and #$00ff
+	sta dmat+8
+	lda t2
+	sta dmat+10
+	lda t3
+	sta dmat+12
+	lda #dmat
+	sta IO_DMA_TABLE
+	+iob IO_DMA_TABLE+2, BANKNUM
+	+iob IO_DMA, 0
+	rts
+
+; fill d2 x d3 pixels at d0, d1 with color d4 (the blitter)
+!zone fillrect
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; copy a picture from memory: pa = it, d2 = its width, d3 = its height, to d0, d1; d4 =
+; 0: all of it, 1: not the see-through pixels (the blitter)
+!zone blitpic
+blitpic:
+	lda d4
+	clc
+	adc #3
+	+A8
+	sta IO_GR_BLIT_MODE
+	+A16
+	lda #KEY
+	sta IO_GR_BLIT_COLOR
+	lda pa
+	sta IO_GR_BLIT_SRC
+	+A8
+	lda pa+2
+	sta IO_GR_BLIT_SRC+2
+	+A16
+	lda d2
+	asl
+	sta IO_GR_BLIT_STRIDE
+	lda #0
+	sta IO_GR_BLIT_X1
+	sta IO_GR_BLIT_Y1
+	lda d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d3
+	dec
+	sta IO_GR_BLIT_Y2
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text sp0 (ending with 0) at d0, d1, color d2, d3 times the font's size (the character
+; plotter, no background)
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+A8
+	lda d3
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldy #0
+	+A8
+.ch:
+	lda [sp0],y
+	beq .done
+	sta IO_GR_CHAR
+	iny
+	bra .ch
+.done:
+	+A16
+	rts
+
+; text sp0 centered across the screen at row d1, color d2, size d3
+!zone ctext
+ctext:
+	ldy #0
+.l:
+	lda [sp0],y
+	and #$00ff
+	beq .e
+	iny
+	bra .l
+.e:
+	tya				; half its width: length x 3 x size
+	sta t0
+	asl
+	clc
+	adc t0
+	ldx d3
+	jsr mul
+	sta t0
+	lda #240
+	sec
+	sbc t0
+	sta d0
+	jmp drawtext
+
+; ---- the layer ------------------------------------------------------------------------
+
+!zone layeron
+layeron:
+	+A8
+	lda #$80
+	sta layerd
+	lda #16
+	sta layerd+1
+	+A16
+	lda #30
+	sta layerd+2
+	lda #14
+	sta layerd+4
+	stz layerd+6
+	stz layerd+8
+	stz layerd+10
+	lda #PH
+	sta layerd+12
+	lda #MAPBUF & $ffff
+	sta layerd+14
+	lda #MAPBUF >> 16
+	sta layerd+16
+	lda #(FBASE + gfx_tiles) & $ffff
+	sta layerd+18
+	lda #(FBASE + gfx_tiles) >> 16
+	sta layerd+20
+	lda #KEY
+	sta layerd+22
+	lda #layerd
+	sta IO_GR_LAYER
+	lda #BANKNUM
+	sta IO_GR_LAYER+2
+	rts
+
+layeroff:
+	lda #0
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+2
+	rts
+
+; the lava's (and the fans') tiles move on a frame
+!zone lavaanim
+lavaanim:
+	ldx #0
+	+A8
+.l:
+	lda MAPBUF,x
+	cmp #T_LAVATOP
+	bcc .n
+	sta t0
+	inc
+	and #3
+	sta t1
+	lda t0
+	and #$fc
+	ora t1
+	sta MAPBUF,x
+.n:
+	inx
+	cpx #30*14
+	bcc .l
+	+A16
+	rts
+
+; ---- the sprites ----------------------------------------------------------------------
+
+!zone sprinit
+sprinit:
+	+A8
+	lda #NSLOTS+1
+	sta SPRTAB
+	lda #0
+	sta SPRTAB+1
+	+A16
+	ldx #2				; the slot's offset in SPRTAB
+	stz t0
+.s:
+	lda #16				; 16 x 16, hidden
+	sta SPRTAB,x
+	lda #1				; copied
+	sta SPRTAB+2,x
+	lda #0
+	sta SPRTAB+4,x
+	sta SPRTAB+6,x
+	txa				; the next one
+	clc
+	adc #(SPRTAB & $ffff) + SPRSIZE
+	sta SPRTAB+8,x
+	lda #SPRTAB >> 16
+	sta SPRTAB+10,x
+	lda #KEY
+	sta SPRTAB+12,x
+	lda #0
+	sta SPRTAB+14,x
+	sta SPRTAB+16,x
+	stx lastslot
+	txa
+	clc
+	adc #SPRSIZE
+	tax
+	inc t0
+	lda t0
+	cmp #NSLOTS
+	bcc .s
+	lda #SPRTAB & $ffff
+	sta IO_GR_SPRITE_TABLE
+	lda #SPRTAB >> 16
+	sta IO_GR_SPRITE_TABLE+2
+	+iob IO_GR_SPRITES_ON, $80
+	rts
+
+; sprite slot A: picture pic (16 x 16; d3 = 8: 8 x 8) at d1, d2; pic = 0 hides it
+!zone setspr
+setspr:
+	ldx #SPRSIZE
+	jsr mul
+	clc
+	adc #2
+	tax
+	lda pic
+	ora pic+2
+	beq .hide
+	+A8
+	lda d3
+	sta SPRTAB,x
+	lda #$c0
+	sta SPRTAB+1,x
+	+A16
+	lda d1
+	sta SPRTAB+4,x
+	lda d2
+	sta SPRTAB+6,x
+	lda pic
+	sta SPRTAB+14,x
+	lda pic+2
+	sta SPRTAB+16,x
+	rts
+.hide:
+	+A8
+	lda #0
+	sta SPRTAB+1,x
+	+A16
+	rts
+
+!zone hideall
+hideall:
+	stz pic
+	stz pic+2
+	lda #NSLOTS-1
+	sta t2
+.h:
+	lda t2
+	jsr setspr
+	dec t2
+	bpl .h
+	rts
+
+; the torches each side of the exit (A = 0: hidden)
+!zone torches
+torches:
+	cmp #0
+	beq .off
+	lda frame
+	lsr
+	lsr
+	and #3
+	xba
+	asl
+	clc
+	adc #(FBASE + gfx_torch) & $ffff
+	sta pic
+	lda #(FBASE + gfx_torch) >> 16
+	adc #0
+	sta pic+2
+	lda #16
+	sta d3
+	lda exitx
+	sec
+	sbc torchgap
+	sec
+	sbc #16
+	sta d1
+	lda exity
+	sec
+	sbc #30
+	sta d2
+	lda #SL_TORCH
+	jsr setspr
+	lda d1
+	clc
+	adc torchgap
+	clc
+	adc torchgap
+	clc
+	adc #16
+	sta d1
+	lda pic				; (the other one a frame on)
+	clc
+	adc #512
+	sta pic
+	lda pic+2
+	adc #0
+	sta pic+2
+	lda pic
+	cmp #(FBASE + gfx_torch + 4*512) & $ffff
+	bne .t
+	lda #(FBASE + gfx_torch) & $ffff
+	sta pic
+	lda #(FBASE + gfx_torch) >> 16
+	sta pic+2
+.t:
+	lda #SL_TORCH+1
+	jmp setspr
+.off:
+	stz pic
+	stz pic+2
+	lda #SL_TORCH
+	jsr setspr
+	lda #SL_TORCH+1
+	jmp setspr
+
+; ---- the mouse ------------------------------------------------------------------------
+
+; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y; D and
+; DB are this program's. Into the ring (unless it's full)
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+
+; the next event: d0 = the kind, d1 = x, d2 = y, d3 = the button; carry set: none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	sta mx
+	lda ring+6,x
+	sta d2
+	sta my
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+flushevents:
+	lda rhead
+	sta rtail
+	rts
+
+; wait for a click or a key: A (and d0) = the key (0: a click)
+!zone waitclick
+waitclick:
+	jsr flushevents
+	+iob IO_KEYQ_CLEAR, 0
+.w:
+	jsr waitframe
+	inc frame
+	lda #1
+	jsr torches
+	lda frame
+	and #7
+	bne .e
+	jsr lavaanim
+	lda indoors
+	beq .e
+	jsr drawdoors
+.e:
+	jsr getevent
+	bcs .k
+	lda d0
+	cmp #1
+	bne .e
+	stz d0
+	lda #0
+	rts
+.k:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #0
+	bne .r
+	lda #' '
+.r:
+	sta d0
+	rts
+
+; the cursor: A = 0 the arrow, 1 the cross, 2 the selection box (only when it changes)
+!zone setcursor
+setcursor:
+	cmp cursorshape
+	beq .r
+	sta cursorshape
+	cmp #2
+	beq .box
+	ldx #SHAPE_ARROW
+	cmp #0
+	beq .s
+	ldx #SHAPE_CROSS
+.s:
+	lda #MOUSE_SHAPE
+	jsl SYSVEC
+	rts
+.box:
+	lda #MOUSE_CUSTOM
+	ldx #(FBASE + cur_select) & $ffff
+	ldy #(FBASE + cur_select) >> 16
+	jsl SYSVEC
+.r:
+	rts
+
+; ---- the terrain ------------------------------------------------------------------------
+
+; rowtab: the mask's address of each row (MASK + y x 480: the multiplier)
+!zone rowtabinit
+rowtabinit:
+	stz t2
+	ldy #0
+.l:
+	lda t2
+	ldx #PW
+	jsr mul
+	clc
+	adc #MASK & $ffff
+	sta rowtab,y
+	lda t1
+	adc #MASK >> 16
+	sta rowtab+2,y
+	iny
+	iny
+	iny
+	iny
+	inc t2
+	lda t2
+	cmp #PH
+	bcc .l
+	rts
+
+; mp = row d2 of the mask (d2 within 0 .. PH - 1). Keeps X and Y
+!zone rowptr
+rowptr:
+	lda d2
+	asl
+	asl
+	phx
+	tax
+	lda rowtab,x
+	sta mp
+	lda rowtab+2,x
+	sta mp+2
+	plx
+	rts
+
+; A = the mask at d1, d2 (off the sides: steel; above or below: air)
+!zone pix
+pix:
+	lda d1
+	cmp #PW
+	bcs .side
+	lda d2
+	cmp #PH
+	bcs .air
+	jsr rowptr
+	phy
+	ldy d1
+	lda [mp],y
+	ply
+	and #$00ff
+	rts
+.side:
+	lda #M_STEEL
+	rts
+.air:
+	lda #M_AIR
+	rts
+
+; carry set if d1, d2 is solid (slag, steel, brick)
+solid:
+	jsr pix
+	and #7
+	cmp #1
+	rts
+
+; carry set if d1, d2 is lava
+islava:
+	jsr pix
+	and #M_LAVA
+	cmp #1
+	rts
+
+; mask row d1 from x d0, d2 bytes = d3 (DMA)
+!zone maskrow
+maskrow:
+	lda d2
+	beq .r
+	bmi .r
+	pei (d2)
+	lda d1
+	sta d2
+	jsr rowptr
+	pla
+	sta d2
+	lda mp
+	clc
+	adc d0
+	sta pa
+	lda mp+2
+	adc #0
+	sta pa+2
+	lda d2
+	sta t2
+	stz t3
+	lda d3
+	jsr dmafill
+.r:
+	rts
+
+; the level's pieces into the mask (pb = the first piece)
+!zone pieces
+pieces:
+.p:
+	lda [pb]
+	and #$00ff
+	bne +
+	rts
++	sta d7				; the kind
+	ldy #1
+	lda [pb],y
+	and #$00ff
+	sta d3				; the material
+	ldy #2
+	lda [pb],y
+	sta d4				; x
+	ldy #4
+	lda [pb],y
+	sta d5				; y
+	ldy #6
+	lda [pb],y
+	sta d6				; w
+	ldy #8
+	lda [pb],y
+	sta t4				; h
+	stz t5				; the row in it
+.row:
+	lda t5
+	cmp t4
+	bcs .next
+	lda d4
+	sta d0
+	lda d6
+	sta d2
+	lda d7
+	cmp #1
+	beq .go
+	; a ramp: this row's width = w x (row + 1) / h
+	lda t5
+	inc
+	ldx d6
+	jsr mul
+	ldx t4
+	jsr div
+	sta d2
+	lda d7
+	cmp #2
+	bne .go				; 3: rises to the left, from x
+	lda d4				; 2: rises to the right, to x + w
+	clc
+	adc d6
+	sec
+	sbc d2
+	sta d0
+.go:
+	lda d5
+	clc
+	adc t5
+	cmp #PH
+	bcs .skip
+	sta d1
+	jsr maskrow
+.skip:
+	inc t5
+	bra .row
+.next:
+	lda pb
+	clc
+	adc #10
+	sta pb
+	lda pb+2
+	adc #0
+	sta pb+2
+	jmp .p
+
+; draw rows d0 to d1 - 1 of the playfield from the mask: runs of each material, its
+; texture copied from memory (the blitter); air and lava are the overlay color
+!zone render
+render:
+	lda d0
+	sta d7				; the row
+	lda d1
+	sta d6				; the end
+.row:
+	lda d7
+	cmp d6
+	bcc +
+	rts
++	sta d2
+	jsr rowptr
+	stz d5				; x
+.run:
+	lda d5
+	cmp #PW
+	bcs .nrow
+	tay
+	lda [mp],y
+	and #$00ff
+	sta d4				; this run's material
+	+A8
+.len:
+	iny
+	cpy #PW
+	bcs .got
+	lda [mp],y
+	cmp d4
+	beq .len
+.got:
+	+A16
+	sty d3
+	jsr drawrun			; d5 to d3 - 1 of row d7, material d4
+	lda d3
+	sta d5
+	bra .run
+.nrow:
+	inc d7
+	bra .row
+
+; a run of row d7 from d5 to d3 - 1, material d4
+!zone drawrun
+drawrun:
+	pei (d3)
+	pei (d5)
+	lda d4
+	and #7
+	bne .tex
+	lda d5				; air or lava: the overlay color
+	sta d0
+	lda d7
+	sta d1
+	lda d3
+	sec
+	sbc d5
+	sta d2
+	lda #1
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	jmp .x
+.tex:
+	tax				; the texture: slag 0, steel 1, brick 2
+	lda textab,x
+	and #$00ff
+	xba				; x 8192
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta t0
+	lda d7				; its row: y mod 64, x 128
+	and #63
+	xba
+	lsr
+	clc
+	adc t0
+	clc
+	adc #(FBASE + gfx_tex) & $ffff
+	sta IO_GR_BLIT_SRC
+	lda #(FBASE + gfx_tex) >> 16
+	adc #0
+	+A8
+	sta IO_GR_BLIT_SRC+2
+	lda #3
+	sta IO_GR_BLIT_MODE
+	+A16
+	lda #128
+	sta IO_GR_BLIT_STRIDE
+	lda #0
+	sta IO_GR_BLIT_Y1
+	sta IO_GR_BLIT_Y2
+	lda d7
+	sta IO_GR_BLIT_DY
+.seg:
+	lda d5
+	cmp d3
+	bcs .x
+	and #63
+	sta t0				; X1
+	lda d5
+	ora #63
+	inc				; the edge
+	cmp d3
+	bcc .e
+	beq .e
+	lda d3
+.e:
+	sta t1
+	lda t0
+	sta IO_GR_BLIT_X1
+	lda t1
+	sec
+	sbc d5				; the length
+	clc
+	adc t0
+	dec
+	sta IO_GR_BLIT_X2
+	lda d5
+	sta IO_GR_BLIT_DX
+	+iob IO_GR_BLIT, 0
+	lda t1
+	sta d5
+	bra .seg
+.x:
+	pla
+	sta d5
+	pla
+	sta d3
+	rts
+
+; dig out the rectangle d0, d1 to d2, d3 (corners included, clipped): slag and brick
+; become air, on the screen too (the overlay color). Steel in it: carry set, nothing dug.
+; Else carry clear, d4 = how many pixels went
+!zone dig
+dig:
+	lda d0
+	bpl +
+	stz d0
++	lda d1
+	bpl +
+	stz d1
++	lda d2
+	cmp #PW
+	bmi +
+	lda #PW-1
+	sta d2
++	lda d3
+	cmp #PH
+	bmi +
+	lda #PH-1
+	sta d3
++	stz d4
+	lda d2
+	cmp d0
+	bpl +
+	jmp .ok
++	lda d3
+	cmp d1
+	bpl +
+	jmp .ok
++	lda d2				; t5 = the right edge, t2 = the top row
+	sta t5
+	lda d1
+	sta t2
+	sta d2				; steel?
+.s1:
+	jsr rowptr
+	ldy d0
+	+A8
+.s2:
+	lda [mp],y
+	cmp #M_STEEL
+	beq .steel
+	iny
+	cpy t5
+	bcc .s2
+	beq .s2
+	+A16
+	inc d2
+	lda d2
+	cmp d3
+	bcc .s1
+	beq .s1
+	lda t2				; dig
+	sta d2
+.d1:
+	jsr rowptr
+	ldy d0
+	+A8
+.d2:
+	lda [mp],y
+	and #7
+	beq .d3
+	lda #0
+	sta [mp],y
+	+A16
+	inc d4
+	+A8
+.d3:
+	iny
+	cpy t5
+	bcc .d2
+	beq .d2
+	+A16
+	inc d2
+	lda d2
+	cmp d3
+	bcc .d1
+	beq .d1
+	lda t5
+	sta d2
+	lda d4
+	beq .ok
+	pei (d0)			; the screen: the overlay color
+	pei (d1)
+	pei (d2)
+	pei (d3)
+	pei (d4)
+	lda d2
+	sec
+	sbc d0
+	inc
+	sta d2
+	lda d3
+	sec
+	sbc d1
+	inc
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	pla
+	sta d4
+	pla
+	sta d3
+	pla
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+.ok:
+	clc
+	rts
+.steel:
+	+A16
+	lda t5
+	sta d2
+	stz d4
+	sec
+	rts
+
+; a bomb at d0, d1: a circle of radius 10 blown away (not steel, not lava)
+!zone blast
+blast:
+	lda d0
+	sta t6				; the middle
+	lda d1
+	sta t7
+	lda #-10
+	sta t3				; the row, from the middle
+.row:
+	lda t7
+	clc
+	adc t3
+	bmi .nrow
+	cmp #PH
+	bcs .nrow
+	sta d2
+	sta d1
+	jsr rowptr
+	lda t3
+	clc
+	adc #10
+	tax
+	lda circle,x
+	and #$00ff
+	sta t0				; the half width
+	lda t6
+	sec
+	sbc t0
+	sta t4				; from
+	lda t6
+	clc
+	adc t0
+	sta t5				; to
+	lda #$ffff
+	sta d4				; the run being cleared starts (-1: none)
+.px:
+	lda t4
+	cmp t5
+	beq +
+	bpl .end
++	lda t4
+	bmi .skip
+	cmp #PW
+	bcs .end
+	tay
+	lda [mp],y
+	and #$00ff
+	cmp #M_ROCK
+	beq .clr
+	cmp #M_BRICK
+	beq .clr
+	jsr .flush
+	bra .skip
+.clr:
+	+A8
+	lda #0
+	sta [mp],y
+	+A16
+	lda d4
+	bpl .skip
+	lda t4
+	sta d4
+.skip:
+	inc t4
+	bra .px
+.end:
+	jsr .flush
+.nrow:
+	inc t3
+	lda t3
+	cmp #11
+	bmi .row
+	rts
+.flush:					; the run d4 to t4 - 1 of row d1: the overlay color
+	lda d4
+	bmi .fr
+	sta d0
+	lda t4
+	sec
+	sbc d4
+	sta d2
+	lda #1
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	lda #$ffff
+	sta d4
+.fr:
+	rts
+
+; a brick: 8 x 2 at d0 (its left), d1 (its top), where it's air
+!zone brick
+brick:
+	lda d1
+	sta t3
+	lda d0
+	sta t4
+	lda #2
+	sta t5				; 2 rows
+.r:
+	lda t3
+	cmp #PH
+	bcs .n
+	sta d2
+	jsr rowptr
+	ldy t4
+	lda #8
+	sta t6
+.c:
+	cpy #PW
+	bcs .cn
+	lda [mp],y
+	and #$00ff
+	bne .cn
+	+A8
+	lda #M_BRICK
+	sta [mp],y
+	+A16
+	sty d0
+	lda t3
+	sta d1
+	lda #1
+	sta d2
+	sta d3
+	lda #BRICK1
+	ldx t5
+	cpx #2
+	beq .top
+	lda #BRICK2
+.top:
+	sta d4
+	phy
+	jsr fillrect
+	ply
+.cn:
+	iny
+	dec t6
+	bne .c
+.n:
+	inc t3
+	dec t5
+	bne .r
+	rts
+
+; ---- a level ----------------------------------------------------------------------------
+
+; d0: 0 failed, 1 done, 2 given up (Escape)
+!zone playlevel
+playlevel:
+	jsr loadlevel
+	jsr intro
+	lda d0
+	cmp #27
+	bne .frame
+	jmp .giveup
+.frame:
+	jsr waitframe
+	inc frame
+	jsr input
+	lda giveup
+	beq +
+	jmp .giveup
++	lda paused
+	bne .nt
+	jsr tick
+	lda fast
+	beq .nt
+	jsr tick
+	jsr tick
+.nt:
+	jsr show
+	lda ended
+	beq .frame
+	lda #30				; a pause before the result, the sprites still going
+	sta pauset
+.w:
+	jsr waitframe
+	inc frame
+	jsr show
+	dec pauset
+	bne .w
+	jmp result
+.giveup:
+	jsr hideall
+	lda #2
+	sta d0
+	rts
+
+; set up level `level`: the terrain, the screen, the Clinkers, the panel
+!zone loadlevel
+loadlevel:
+	jsr hideall
+	lda #0
+	jsr setcursor
+	lda level
+	asl
+	asl
+	tax
+	lda levels,x
+	sta lvptr
+	sta pb
+	lda levels+2,x
+	sta lvptr+2
+	sta pb+2
+	lda #16
+	sta torchgap
+	lda #1
+	sta indoors
+	ldy #LV_TOTAL
+	lda [pb],y
+	sta total
+	ldy #LV_NEED
+	lda [pb],y
+	sta need
+	ldy #LV_RATE
+	lda [pb],y
+	sta rate
+	sta minrate
+	ldy #LV_MIN
+	lda [pb],y
+	ldx #60*30
+	jsr mul
+	sta timeleft
+	ldy #LV_HX
+	lda [pb],y
+	sta hatchx
+	ldy #LV_HY
+	lda [pb],y
+	sta hatchy
+	ldy #LV_EX
+	lda [pb],y
+	sta exitx
+	ldy #LV_EY
+	lda [pb],y
+	sta exity
+	ldy #LV_SKILLS			; the skills
+	ldx #0
+.sk:
+	lda [pb],y
+	and #$00ff
+	sta skills,x
+	iny
+	inx
+	inx
+	cpx #16
+	bcc .sk
+	stz released
+	stz out
+	stz saved
+	stz paused
+	stz fast
+	stz nuke
+	stz nukeclick
+	stz ended
+	stz giveup
+	stz selskill
+	stz holdbtn
+	lda #20
+	sta relwait
+	ldx #0				; no Clinkers
+.cl:
+	stz clinks,x
+	inx
+	inx
+	cpx #NCLINK*CSIZE
+	bcc .cl
+	; the mask: all air (DMA), then the pieces
+	lda #MASK & $ffff
+	sta pa
+	lda #MASK >> 16
+	sta pa+2
+	lda #(PW*PH) & $ffff
+	sta t2
+	lda #(PW*PH) >> 16
+	sta t3
+	lda #M_AIR
+	jsr dmafill
+	lda lvptr
+	clc
+	adc #LV_PIECES
+	sta pb
+	lda lvptr+2
+	adc #0
+	sta pb+2
+	jsr pieces
+	; the layer's map (MVN: a block move from the level to MAPBUF)
+	lda lvptr
+	clc
+	adc #LV_MAP
+	tax
+	ldy #MAPBUF & $ffff
+	lda lvptr+2			; (the level is in bank 3 or 4)
+	cmp #3
+	bne .b4
+	lda #30*14-1
+	mvn 3, MAPBUF >> 16
+	bra .bd
+.b4:
+	lda #30*14-1
+	mvn 4, MAPBUF >> 16
+.bd:
+	phk
+	plb
+	jsr layeron
+	; the screen: the playfield from the mask, the chute, the door, the panel
+	stz d0
+	lda #PH
+	sta d1
+	jsr render
+	jsr drawdoors
+	jmp drawpanel
+
+; the chute and the exit, over the terrain (transparent copies); they move with `frame`
+!zone drawdoors
+drawdoors:
+	lda frame			; the chute's lamps blink
+	and #16
+	beq +
+	lda #32*24*2
++	clc
+	adc #(FBASE + gfx_chute) & $ffff
+	sta pa
+	lda #(FBASE + gfx_chute) >> 16
+	adc #0
+	sta pa+2
+	lda hatchx
+	sec
+	sbc #16
+	sta d0
+	lda hatchy
+	sta d1
+	lda #32
+	sta d2
+	lda #24
+	sta d3
+	lda #1
+	sta d4
+	jsr blitpic
+	lda frame			; the door's glow flickers
+	lsr
+	lsr
+	lsr
+	and #3
+	xba
+	asl
+	asl
+	asl				; x 2048
+	clc
+	adc #(FBASE + gfx_door) & $ffff
+	sta pa
+	lda #(FBASE + gfx_door) >> 16
+	adc #0
+	sta pa+2
+	lda exitx
+	sec
+	sbc #16
+	sta d0
+	lda exity
+	sec
+	sbc #31
+	sta d1
+	lda #32
+	sta d2
+	sta d3
+	jmp blitpic
+
+; the level's name and numbers in a box, until a click or a key: d0 = the key (0: click)
+!zone intro
+intro:
+	jsr box
+	lda #strbuf
+	sta ra
+	+str1 s_level
+	jsr strcpy
+	lda level
+	inc
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	+str strbuf
+	lda #64
+	sta d1
+	lda #$fc6
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	lda lvptr			; the name
+	sta sp0
+	lda lvptr+2
+	sta sp0+2
+	lda #78
+	sta d1
+	lda #$fff
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	lda #strbuf
+	sta ra
+	+str1 s_clinkers
+	jsr strcpy
+	lda total
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	+str1 s_rescue
+	jsr strcpy
+	lda need
+	sta pn
+	lda #3
+	sta d1
+	jsr putnum
+	jsr pct
+	+str strbuf
+	lda #104
+	sta d1
+	lda #$cde
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	lda #strbuf
+	sta ra
+	+str1 s_rate
+	jsr strcpy
+	lda rate
+	sta pn
+	lda #2
+	sta d1
+	jsr putnum
+	+str1 s_time
+	jsr strcpy
+	lda lvptr
+	sta pb
+	lda lvptr+2
+	sta pb+2
+	ldy #LV_MIN
+	lda [pb],y
+	and #$00ff
+	sta pn
+	lda #1
+	sta d1
+	jsr putnum
+	+str1 s_min
+	jsr strcpy
+	+str strbuf
+	lda #116
+	sta d1
+	jsr ctext
+	+str s_click
+	lda #136
+	sta d1
+	lda #$9ab
+	sta d2
+	jsr ctext
+	jsr waitclick
+	pha
+	lda #50				; the box goes: the playfield again
+	sta d0
+	lda #150
+	sta d1
+	jsr render
+	jsr drawdoors
+	pla
+	sta d0
+	rts
+
+; a "%" at ra
+pct:
+	ldx ra
+	lda #'%'
+	sta+2 0,x
+	inc ra
+	rts
+
+; a dark box in the middle of the playfield (rows 50-149)
+!zone box
+box:
+	lda #60
+	sta d0
+	lda #50
+	sta d1
+	lda #360
+	sta d2
+	lda #100
+	sta d3
+	lda #$a84
+	sta d4
+	jsr fillrect
+	lda #62
+	sta d0
+	lda #52
+	sta d1
+	lda #356
+	sta d2
+	lda #96
+	sta d3
+	lda #$112
+	sta d4
+	jmp fillrect
+
+; the level is over: how it went, until a click. d0 = 1: enough were rescued (2: Escape)
+!zone result
+result:
+	jsr box
+	jsr percent
+	sta t6				; the percentage
+	stz t7				; enough?
+	cmp need
+	bcc .no
+	inc t7
+.no:
+	+str s_done
+	lda t7
+	bne .t
+	+str s_short
+.t:
+	lda #66
+	sta d1
+	lda #$fc6
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	lda #strbuf
+	sta ra
+	+str1 s_rescued
+	jsr strcpy
+	lda t6
+	sta pn
+	stz pn+2
+	lda #3
+	sta d1
+	jsr putnum
+	+str1 s_needed
+	jsr strcpy
+	lda need
+	sta pn
+	jsr putnum
+	jsr pct
+	+str strbuf
+	lda #96
+	sta d1
+	lda #$fff
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+str s_next
+	lda t7
+	bne .c
+	+str s_again
+.c:
+	lda #130
+	sta d1
+	lda #$9ab
+	sta d2
+	jsr ctext
+	jsr hideall
+	jsr waitclick
+	ldx #2
+	cmp #27
+	beq .r
+	ldx t7
+.r:
+	stx d0
+	rts
+
+; A = saved x 100 / total (the multiplier and the divider)
+!zone percent
+percent:
+	lda saved
+	ldx #100
+	jsr mul
+	ldx total
+	jmp div
+
+; ---- the title and the end ---------------------------------------------------------------
+
+; d0 = 0: play (from level `level`), 1: quit
+!zone title
+title:
+	jsr hideall
+	stz indoors
+	lda #0
+	jsr setcursor
+	ldx #(FBASE + level0 + LV_MAP) & $ffff	; the plant behind: the first level's (MVN)
+	ldy #MAPBUF & $ffff
+	lda #30*14-1
+	mvn (FBASE + level0 + LV_MAP) >> 16, MAPBUF >> 16
+	phk
+	plb
+	jsr layeron
+	stz d0
+	stz d1
+	lda #PW
+	sta d2
+	lda #PH
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	lda #PH
+	sta d1
+	lda #48
+	sta d3
+	lda #$112
+	sta d4
+	jsr fillrect
+	lda #240			; (the torches each side of the title)
+	sta exitx
+	lda #78
+	sta exity
+	lda #200
+	sta torchgap
+	lda #60
+	sta d0
+	lda #40
+	sta d1
+	lda #360
+	sta d2
+	lda #56
+	sta d3
+	lda #$201
+	sta d4
+	jsr fillrect
+	+str s_title
+	lda #44
+	sta d1
+	lda #$fa3
+	sta d2
+	lda #4
+	sta d3
+	jsr ctext
+	+str s_sub
+	lda #84
+	sta d1
+	lda #$fd8
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+str s_help1
+	lda #150
+	sta d1
+	lda #$cde
+	sta d2
+	jsr ctext
+	+str s_help2
+	lda #162
+	sta d1
+	jsr ctext
+	+str s_help3
+	lda #174
+	sta d1
+	jsr ctext
+	+str s_start
+	lda #240
+	sta d1
+	lda #$fff
+	sta d2
+	jsr ctext
+	+str s_keys
+	lda #254
+	sta d1
+	lda #$9ab
+	sta d2
+	jsr ctext
+.again:
+	jsr showlevelpick
+	jsr waitclick
+	cmp #0
+	beq .play
+	cmp #' '
+	beq .play
+	cmp #13
+	beq .play
+	cmp #'Q'
+	beq .quit
+	cmp #27
+	beq .quit
+	cmp #8
+	beq .down
+	cmp #'-'
+	beq .down
+	cmp #21
+	beq .up
+	cmp #'+'
+	beq .up
+	cmp #'='
+	beq .up
+	bra .again
+.down:
+	lda level
+	beq .again
+	dec level
+	bra .again
+.up:
+	lda level
+	cmp #NLEVELS-1
+	bcs .again
+	inc level
+	bra .again
+.play:
+	stz d0
+	rts
+.quit:
+	lda #1
+	sta d0
+	rts
+
+; "LEVEL nn: NAME" on the title screen
+!zone showlevelpick
+showlevelpick:
+	stz d0
+	lda #200
+	sta d1
+	lda #PW
+	sta d2
+	lda #20
+	sta d3
+	lda #$201
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra
+	+str1 s_startat
+	jsr strcpy
+	lda level
+	inc
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	ldx ra
+	lda #$203a			; ": "
+	sta+2 0,x
+	inc ra
+	inc ra
+	lda level
+	asl
+	asl
+	tax
+	lda levels,x
+	sta sp1
+	lda levels+2,x
+	sta sp1+2
+	jsr strcpy
+	+str strbuf
+	lda #204
+	sta d1
+	lda #$fc6
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+str s_arrows
+	lda #214
+	sta d1
+	lda #$9ab
+	sta d2
+	jmp ctext
+
+!zone victory
+victory:
+	jsr box
+	+str s_win1
+	lda #70
+	sta d1
+	lda #$fc6
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	+str s_win2
+	lda #100
+	sta d1
+	lda #$fff
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+str s_click
+	lda #130
+	sta d1
+	lda #$9ab
+	sta d2
+	jsr ctext
+	jmp waitclick
+
+; ---- the panel ---------------------------------------------------------------------------
+
+!zone drawpanel
+drawpanel:
+	stz d0
+	lda #PH
+	sta d1
+	lda #PW
+	sta d2
+	lda #272-PH
+	sta d3
+	lda #$112
+	sta d4
+	jsr fillrect
+	stz t5
+.b:
+	lda t5
+	jsr drawbutton
+	inc t5
+	lda t5
+	cmp #12
+	bcc .b
+	lda #$ffff
+	sta shownout
+	rts
+
+; button A (0-11): its frame (lit: the skill chosen), its icon, its number
+!zone drawbutton
+drawbutton:
+	sta t4
+	ldx #40
+	jsr mul
+	sta d0
+	lda #PANELY
+	sta d1
+	lda #40
+	sta d2
+	lda #36
+	sta d3
+	lda #$223
+	sta d4
+	lda t4
+	sec
+	sbc #2
+	cmp selskill
+	bne .f
+	lda #$ec3
+	sta d4
+.f:
+	lda t4
+	cmp #10
+	bne .f2
+	lda paused
+	beq .f2
+	lda #$ec3
+	sta d4
+.f2:
+	jsr fillrect
+	inc d0
+	inc d0
+	inc d1
+	inc d1
+	lda #36
+	sta d2
+	lda #32
+	sta d3
+	lda #$334
+	sta d4
+	jsr fillrect
+	lda d0				; the icon
+	clc
+	adc #10
+	sta d0
+	inc d1
+	lda #16
+	sta d2
+	sta d3
+	lda #1
+	sta d4
+	lda t4
+	xba
+	asl
+	clc
+	adc #(FBASE + gfx_icons) & $ffff
+	sta pa
+	lda #(FBASE + gfx_icons) >> 16
+	adc #0
+	sta pa+2
+	jsr blitpic
+	lda t4				; the number: the rates on - and +, the counts
+	cmp #10
+	bcs .x
+	lda minrate
+	ldx t4
+	beq .n
+	lda rate
+	cpx #1
+	beq .n
+	txa
+	sec
+	sbc #2
+	asl
+	tax
+	lda skills,x
+.n:
+	sta pn
+	stz pn+2
+	lda #strbuf
+	sta ra
+	lda #2
+	sta d1
+	jsr putnum
+	+str strbuf
+	lda t4
+	ldx #40
+	jsr mul
+	clc
+	adc #14
+	sta d0
+	lda #PANELY+22
+	sta d1
+	lda #$fff
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+.x:
+	rts
+
+; the status line: OUT, IN %, TIME, and the job of the Clinker under the mouse
+!zone status
+status:
+	lda out
+	cmp shownout
+	bne .go
+	jsr percent
+	cmp shownpct
+	bne .go
+	lda timeleft
+	ldx #30
+	jsr div
+	cmp showntime
+	bne .go
+	lda hoverst
+	cmp shownhover
+	bne .go
+	rts
+.go:
+	lda out
+	sta shownout
+	jsr percent
+	sta shownpct
+	lda timeleft
+	ldx #30
+	jsr div
+	sta showntime
+	lda hoverst
+	sta shownhover
+	stz d0
+	lda #PH
+	sta d1
+	lda #PW
+	sta d2
+	lda #12
+	sta d3
+	lda #$112
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra
+	+str1 s_out
+	jsr strcpy
+	lda out
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	+str1 s_in
+	jsr strcpy
+	lda shownpct
+	sta pn
+	lda #3
+	sta d1
+	jsr putnum
+	jsr pct
+	+str1 s_tleft
+	jsr strcpy
+	lda showntime			; seconds: minutes and seconds
+	ldx #60
+	jsr div
+	stx t5
+	sta pn
+	lda #1
+	sta d1
+	jsr putnum
+	ldx ra
+	lda #':'
+	sta+2 0,x
+	inc ra
+	lda t5
+	sta pn
+	lda #2
+	sta d1
+	jsr putnum
+	+str strbuf
+	lda #6
+	sta d0
+	lda #STATY
+	sta d1
+	lda #$9cf
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+	lda hoverst
+	bmi .x
+	asl
+	tax
+	lda stnames,x
+	sta sp0
+	lda #330
+	sta d0
+	lda #$fc6
+	sta d2
+	jsr drawtext
+.x:
+	rts
+
+; ---- input ------------------------------------------------------------------------------
+
+!zone input
+input:
+.ev:
+	jsr getevent
+	bcs .keys
+	lda d0
+	cmp #1
+	beq .press
+	cmp #2
+	bne .ev
+	stz holdbtn			; a release: - and + stop
+	bra .ev
+.press:
+	lda d3				; (the left button only)
+	cmp #1
+	bne .ev
+	lda d2
+	cmp #PH
+	bcs .panel
+	jsr assign
+	bra .ev
+.panel:
+	cmp #PANELY
+	bcc .ev
+	lda d1
+	ldx #40
+	jsr div
+	cmp #12
+	bcs .ev
+	jsr button
+	bra .ev
+.keys:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .hold
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'1'
+	bcc .k2
+	cmp #'8'+1
+	bcs .k2
+	sec
+	sbc #'1'-2
+	jsr button
+	bra .keys
+.k2:
+	sta t0
+	ldx #0
+.kl:
+	lda keytab,x
+	and #$00ff
+	beq .keys
+	cmp t0
+	beq .kf
+	inx
+	bra .kl
+.kf:
+	txa
+	asl
+	tax
+	jsr (keyacts,x)
+	bra .keys
+.hold:
+	lda holdbtn			; - or + held: again every 3 frames
+	beq .x
+	dec holdwait
+	bne .x
+	lda #3
+	sta holdwait
+	lda holdbtn
+	dec
+	jsr ratestep
+.x:
+	rts
+
+k_minus:
+	lda #0
+	jmp ratestep
+k_plus:
+	lda #1
+	jmp ratestep
+k_pause:
+	lda #10
+	jmp button
+k_nuke:
+	lda #11
+	jmp button
+k_fast:
+	lda fast
+	eor #1
+	sta fast
+	rts
+k_esc:
+	lda #1
+	sta giveup
+	rts
+
+; a panel button A (0-11) pressed
+!zone button
+button:
+	cmp #2
+	bcs .sk
+	sta t0				; - or +: a step now, and again while it's held
+	inc
+	sta holdbtn
+	lda #10
+	sta holdwait
+	lda t0
+	jmp ratestep
+.sk:
+	cmp #10
+	bcs .pn
+	ldx selskill			; a skill
+	sec
+	sbc #2
+	sta selskill
+	txa
+	clc
+	adc #2
+	jsr drawbutton
+	lda selskill
+	clc
+	adc #2
+	jmp drawbutton
+.pn:
+	bne .nk
+	lda paused			; pause
+	eor #1
+	sta paused
+	lda #10
+	jmp drawbutton
+.nk:
+	lda frame			; nuke: two presses within a second
+	sec
+	sbc nukeclick
+	cmp #30
+	bcs .first
+	lda #1
+	sta nuke
+	rts
+.first:
+	lda frame
+	sta nukeclick
+	rts
+
+; the release rate: A = 0 slower, 1 faster (not below the level's own rate)
+!zone ratestep
+ratestep:
+	cmp #0
+	bne .up
+	lda rate
+	cmp minrate
+	beq .x
+	bcc .x
+	dec rate
+	bra .d
+.up:
+	lda rate
+	cmp #99
+	bcs .x
+	inc rate
+.d:
+	lda #1
+	jmp drawbutton
+.x:
+	rts
+
+; ---- the Clinkers -----------------------------------------------------------------------
+
+; cx = the Clinker under the mouse (mx, my), the nearest one across; carry set: none
+!zone hover
+hover:
+	lda #$ffff
+	sta t3				; the best so far
+	lda #99
+	sta t2				; its distance
+	ldx #0
+.l:
+	lda clinks+C_ST,x
+	beq .n
+	cmp #ST_SPLAT
+	bcs .n
+	lda mx
+	sec
+	sbc clinks+C_X,x
+	bpl .p
+	eor #$ffff
+	inc
+.p:
+	cmp #7
+	bcs .n
+	sta t0
+	lda my
+	sec
+	sbc clinks+C_Y,x
+	cmp #3
+	bpl .n
+	cmp #-14
+	bmi .n
+	lda t0
+	cmp t2
+	bcs .n
+	sta t2
+	stx t3
+.n:
+	txa
+	clc
+	adc #CSIZE
+	tax
+	cpx #NCLINK*CSIZE
+	bcc .l
+	lda t3
+	bmi .none
+	sta cx
+	clc
+	rts
+.none:
+	sec
+	rts
+
+; a click on the playfield: the skill chosen to the Clinker under the mouse
+!zone assign
+assign:
+	jsr hover
+	bcc +
+	rts
++	lda selskill
+	asl
+	tax
+	lda skills,x
+	bne +
+	rts				; none left
++	ldx cx
+	lda selskill
+	cmp #SK_CLIMB
+	bne .fl
+	lda clinks+C_FL,x
+	and #FL_CLIMB
+	bne .r
+	lda clinks+C_FL,x
+	ora #FL_CLIMB
+	sta clinks+C_FL,x
+	bra .used
+.fl:
+	cmp #SK_FLOAT
+	bne .bo
+	lda clinks+C_FL,x
+	and #FL_FLOAT
+	bne .r
+	lda clinks+C_FL,x
+	ora #FL_FLOAT
+	sta clinks+C_FL,x
+	bra .used
+.bo:
+	cmp #SK_BOMB
+	bne .work
+	lda clinks+C_BOMB,x
+	bne .r
+	lda #BOMBTIME
+	sta clinks+C_BOMB,x
+	bra .used
+.work:
+	; the jobs: only on the ground (walking, blocking, or at another job: a blocker given
+	; a job stops blocking)
+	lda clinks+C_ST,x
+	cmp #ST_WALK
+	beq .ok
+	cmp #ST_BLOCK
+	bcc .r
+	cmp #ST_DIG+1
+	bcs .r
+.ok:
+	ldy selskill
+	lda skillstate,y
+	and #$00ff
+	cmp clinks+C_ST,x
+	beq .r				; (already at it)
+	sta clinks+C_ST,x
+	stz clinks+C_ANIM,x
+	stz clinks+C_T,x
+	lda #12
+	sta clinks+C_N,x
+.used:
+	lda selskill
+	asl
+	tax
+	dec skills,x
+	lda selskill
+	clc
+	adc #2
+	jmp drawbutton
+.r:
+	rts
+
+; one tick of the game: the clock, the chute, every Clinker
+!zone tick
+tick:
+	lda timeleft
+	beq .over
+	dec timeleft
+	bne .rel
+.over:
+	lda #1				; time's up
+	sta ended
+	rts
+.rel:
+	lda nuke
+	bne .nk
+	lda released
+	cmp total
+	bcs .upd
+	dec relwait
+	bne .upd
+	jsr spawn
+	lda #100			; the next one: (100 - rate) / 2 + 6 ticks
+	sec
+	sbc rate
+	lsr
+	clc
+	adc #6
+	sta relwait
+	bra .upd
+.nk:
+	jsr nuketick
+.upd:
+	stz cx
+.l:
+	ldx cx
+	lda clinks+C_ST,x
+	beq .n
+	inc clinks+C_ANIM,x
+	jsr bombtick
+	ldx cx
+	lda clinks+C_ST,x
+	beq .n
+	asl
+	tax
+	jsr (sttab,x)
+.n:
+	lda cx
+	clc
+	adc #CSIZE
+	sta cx
+	cmp #NCLINK*CSIZE
+	bcc .l
+	; over when they're all out and gone
+	lda out
+	bne .x
+	lda nuke
+	bne .end
+	lda released
+	cmp total
+	bcc .x
+.end:
+	lda #1
+	sta ended
+.x:
+	rts
+
+; the nuke: a bomb to one more Clinker each tick; nobody else comes out
+!zone nuketick
+nuketick:
+	ldx #0
+.l:
+	lda clinks+C_ST,x
+	beq .n
+	cmp #ST_SPLAT
+	bcs .n
+	lda clinks+C_BOMB,x
+	bne .n
+	lda #BOMBTIME
+	sta clinks+C_BOMB,x
+	rts
+.n:
+	txa
+	clc
+	adc #CSIZE
+	tax
+	cpx #NCLINK*CSIZE
+	bcc .l
+	rts
+
+; a new Clinker out of the chute, falling
+!zone spawn
+spawn:
+	ldx #0
+.l:
+	lda clinks+C_ST,x
+	beq .got
+	txa
+	clc
+	adc #CSIZE
+	tax
+	cpx #NCLINK*CSIZE
+	bcc .l
+	rts
+.got:
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	lda hatchx
+	sta clinks+C_X,x
+	lda hatchy
+	clc
+	adc #24
+	sta clinks+C_Y,x
+	lda #1
+	sta clinks+C_DIR,x
+	stz clinks+C_ANIM,x
+	stz clinks+C_T,x
+	stz clinks+C_FALL,x
+	stz clinks+C_FL,x
+	stz clinks+C_BOMB,x
+	inc released
+	inc out
+	rts
+
+; a bomb ticking: at 0 the Clinker goes off
+!zone bombtick
+bombtick:
+	ldx cx
+	lda clinks+C_BOMB,x
+	beq .r
+	dec clinks+C_BOMB,x
+	bne .r
+	lda clinks+C_ST,x
+	cmp #ST_SPLAT			; (dying anyway: no bang)
+	bcs .r
+	lda #ST_BOOM
+	sta clinks+C_ST,x
+	stz clinks+C_ANIM,x
+	lda clinks+C_X,x
+	sta d0
+	lda clinks+C_Y,x
+	sec
+	sbc #5
+	sta d1
+	jsr blast
+.r:
+	rts
+
+; a Clinker is gone: A = 1 saved, 0 lost
+!zone gone
+gone:
+	ldx cx
+	stz clinks+C_ST,x
+	stz clinks+C_BOMB,x
+	dec out
+	cmp #0
+	beq .r
+	inc saved
+.r:
+	rts
+
+; dying: A = the state (ST_SPLAT, ST_BURN)
+die:
+	ldx cx
+	sta clinks+C_ST,x
+	stz clinks+C_ANIM,x
+	stz clinks+C_BOMB,x
+	rts
+
+; is anyone (but cx) blocking at d1, d2? carry set: yes
+!zone blocked
+blocked:
+	ldx #0
+.l:
+	lda clinks+C_ST,x
+	cmp #ST_BLOCK
+	bne .n
+	cpx cx
+	beq .n
+	lda clinks+C_X,x
+	sec
+	sbc d1
+	bpl .p
+	eor #$ffff
+	inc
+.p:
+	cmp #5
+	bcs .n
+	lda clinks+C_Y,x
+	sec
+	sbc d2
+	bpl .q
+	eor #$ffff
+	inc
+.q:
+	cmp #11
+	bcs .n
+	sec
+	rts
+.n:
+	txa
+	clc
+	adc #CSIZE
+	tax
+	cpx #NCLINK*CSIZE
+	bcc .l
+	clc
+	rts
+
+; the doorstep and the lava, after a move: carry set if the Clinker's state changed
+!zone hazards
+hazards:
+	ldx cx
+	lda clinks+C_X,x
+	sec
+	sbc exitx
+	bpl .a
+	eor #$ffff
+	inc
+.a:
+	cmp #4
+	bcs .lava
+	lda clinks+C_Y,x
+	sec
+	sbc exity
+	bmi .lava
+	cmp #5
+	bcs .lava
+	lda #ST_EXIT
+	sta clinks+C_ST,x
+	stz clinks+C_ANIM,x
+	stz clinks+C_BOMB,x
+	sec
+	rts
+.lava:
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	sta d2
+	jsr islava
+	bcs .burn
+	inc d2
+	jsr islava
+	bcs .burn
+	clc
+	rts
+.burn:
+	lda #ST_BURN
+	jsr die
+	sec
+	rts
+
+; ---- what each state does, each tick (cx = the Clinker) -------------------------------------
+
+sttab:
+	!word nothing,s_walk,s_fall,s_climb,s_float,s_block,s_build,s_shrug
+	!word s_bash,s_mine,s_dig,s_splat,s_burn,s_exit,s_boom
+
+nothing:
+	rts
+
+; walking: a pixel a tick; up steps of up to 6, down steps of up to 3; a higher wall
+; turns it round (or it climbs); no ground: it falls
+!zone s_walk
+s_walk:
+	ldx cx
+	lda clinks+C_X,x
+	clc
+	adc clinks+C_DIR,x
+	sta d1				; the next pixel across
+	lda clinks+C_Y,x
+	sta d2
+	jsr blocked
+	bcs .turn
+	jsr solid
+	bcc .flat
+	lda #1				; up a step?
+	sta d3
+.up:
+	dec d2
+	jsr solid
+	bcc .step
+	inc d3
+	lda d3
+	cmp #7
+	bcc .up
+	ldx cx				; a wall
+	lda clinks+C_FL,x
+	and #FL_CLIMB
+	beq .turn
+	lda #ST_CLIMB
+	sta clinks+C_ST,x
+	stz clinks+C_T,x
+	rts
+.turn:
+	ldx cx
+	lda #0
+	sec
+	sbc clinks+C_DIR,x
+	sta clinks+C_DIR,x
+	rts
+.step:
+	ldx cx
+	lda d1
+	sta clinks+C_X,x
+	lda d2
+	sta clinks+C_Y,x
+	jmp hazards
+.flat:
+	ldx cx
+	lda d1
+	sta clinks+C_X,x
+	inc d2				; the ground under it?
+	jsr solid
+	bcs .ok
+	lda #3				; down a step (up to 3)?
+	sta d3
+.dn:
+	inc d2
+	jsr solid
+	bcs .down
+	dec d3
+	bne .dn
+	ldx cx				; no: it falls
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	stz clinks+C_FALL,x
+	jmp hazards
+.down:
+	dec d2
+	ldx cx
+	lda d2
+	sta clinks+C_Y,x
+.ok:
+	jmp hazards
+
+; falling: 3 pixels a tick; a floater opens its canopy; landing after too far a fall
+; is fatal; out of the bottom, gone
+!zone s_fall
+s_fall:
+	lda #3
+	sta d3
+.l:
+	ldx cx
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	inc
+	sta d2
+	jsr solid
+	bcs .land
+	ldx cx
+	lda d2
+	sta clinks+C_Y,x
+	inc clinks+C_FALL,x
+	cmp #PH-1
+	bcs .out
+	jsr hazards
+	bcs .r
+	dec d3
+	bne .l
+	ldx cx
+	lda clinks+C_FL,x
+	and #FL_FLOAT
+	beq .r
+	lda clinks+C_FALL,x
+	cmp #16
+	bcc .r
+	lda #ST_FLOAT
+	sta clinks+C_ST,x
+.r:
+	rts
+.land:
+	ldx cx
+	lda clinks+C_FALL,x
+	cmp #FALLDEATH+1
+	bcs .splat
+	lda #ST_WALK
+	sta clinks+C_ST,x
+	rts
+.splat:
+	lda #ST_SPLAT
+	jmp die
+.out:
+	lda #0
+	jmp gone
+
+; floating down a pixel a tick
+!zone s_float
+s_float:
+	ldx cx
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	inc
+	sta d2
+	jsr solid
+	bcs .land
+	ldx cx
+	lda d2
+	sta clinks+C_Y,x
+	cmp #PH-1
+	bcs .out
+	jmp hazards
+.land:
+	ldx cx
+	lda #ST_WALK
+	sta clinks+C_ST,x
+	rts
+.out:
+	lda #0
+	jmp gone
+
+; climbing the wall ahead: a pixel every other tick; at the top it steps over; a ceiling
+; drops it off, facing the other way
+!zone s_climb
+s_climb:
+	ldx cx
+	lda clinks+C_ANIM,x
+	and #1
+	bne .r
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	sec
+	sbc #12				; a ceiling over its head?
+	sta d2
+	jsr solid
+	bcs .off
+	ldx cx
+	lda clinks+C_Y,x
+	dec
+	sta clinks+C_Y,x
+	sta d2
+	lda d1
+	clc
+	adc clinks+C_DIR,x		; still a wall at its feet?
+	sta d1
+	jsr solid
+	bcs .r
+	ldx cx				; the top: over it
+	lda d1
+	sta clinks+C_X,x
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+.off:
+	ldx cx
+	lda #0
+	sec
+	sbc clinks+C_DIR,x
+	sta clinks+C_DIR,x
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	stz clinks+C_FALL,x
+	rts
+
+; blocking: nothing to do unless the ground goes
+!zone s_block
+s_block:
+	ldx cx
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	inc
+	sta d2
+	jsr solid
+	bcs .r
+	ldx cx
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	stz clinks+C_FALL,x
+.r:
+	rts
+
+; building: a brick every 16 ticks, then up and along; 12 bricks, then a shrug
+!zone s_build
+s_build:
+	ldx cx
+	inc clinks+C_T,x
+	lda clinks+C_T,x
+	cmp #16
+	bcc .r
+	stz clinks+C_T,x
+	lda clinks+C_DIR,x		; something in the way at head height?
+	asl
+	asl
+	clc
+	adc clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	sec
+	sbc #6
+	sta d2
+	jsr solid
+	bcs .stop
+	ldx cx				; the brick: 8 wide at its feet, ahead
+	lda clinks+C_X,x
+	ldy clinks+C_DIR,x
+	bmi .l
+	inc
+	bra .b
+.l:
+	sec
+	sbc #8
+.b:
+	sta d0
+	lda clinks+C_Y,x
+	dec
+	sta d1
+	jsr brick
+	ldx cx				; up onto it
+	lda clinks+C_DIR,x
+	asl
+	asl
+	clc
+	adc clinks+C_X,x
+	sta clinks+C_X,x
+	dec clinks+C_Y,x
+	dec clinks+C_Y,x
+	dec clinks+C_N,x
+	bne .r
+	lda #ST_SHRUG
+	sta clinks+C_ST,x
+	stz clinks+C_T,x
+	rts
+.stop:
+	ldx cx
+	lda #0
+	sec
+	sbc clinks+C_DIR,x
+	sta clinks+C_DIR,x
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+
+!zone s_shrug
+s_shrug:
+	ldx cx
+	inc clinks+C_T,x
+	lda clinks+C_T,x
+	cmp #16
+	bcc .r
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+
+; bashing: a slice 6 wide and 10 high ahead every 4 ticks, then 2 along; it stops when
+; there's nothing more to bash (or steel)
+!zone s_bash
+s_bash:
+	jsr ground
+	bcs .r
+	ldx cx
+	inc clinks+C_T,x
+	lda clinks+C_T,x
+	cmp #4
+	bcc .r
+	stz clinks+C_T,x
+	lda clinks+C_X,x		; the slice: x + dir .. x + 6 dir
+	sta d2
+	clc
+	adc clinks+C_DIR,x
+	sta d0
+	lda clinks+C_DIR,x
+	ldy #6
+	jsr times
+	clc
+	adc d2
+	sta d2
+	jsr order
+	ldx cx
+	lda clinks+C_Y,x
+	sta d3
+	sec
+	sbc #9
+	sta d1
+	jsr dig
+	bcs .stop
+	ldx cx
+	lda clinks+C_DIR,x
+	asl
+	clc
+	adc clinks+C_X,x
+	sta clinks+C_X,x
+	; more ahead? (x + dir .. x + 14 dir)
+	lda #1
+	sta d3
+.m:
+	ldx cx
+	lda clinks+C_DIR,x
+	ldy d3
+	jsr times
+	clc
+	adc clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	sec
+	sbc #4
+	sta d2
+	jsr solid
+	bcs .r
+	inc d3
+	lda d3
+	cmp #15
+	bcc .m
+.stop:
+	ldx cx
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+
+; A = A x Y, A being 1 or -1
+times:
+	cmp #0
+	bmi +
+	tya
+	rts
++	tya
+	eor #$ffff
+	inc
+	rts
+
+; d0 <= d2 (swapped if not)
+order:
+	lda d2
+	cmp d0
+	bpl +
+	ldx d0
+	sta d0
+	stx d2
++	rts
+
+; carry set if there's no ground under the Clinker: then it falls
+!zone ground
+ground:
+	ldx cx
+	lda clinks+C_X,x
+	sta d1
+	lda clinks+C_Y,x
+	inc
+	sta d2
+	jsr solid
+	bcc .fall
+	clc
+	rts
+.fall:
+	ldx cx
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	stz clinks+C_FALL,x
+	sec
+	rts
+
+; mining: down and along at a slant, a cut every 8 ticks
+!zone s_mine
+s_mine:
+	jsr ground
+	bcs .r
+	ldx cx
+	inc clinks+C_T,x
+	lda clinks+C_T,x
+	cmp #8
+	bcc .r
+	stz clinks+C_T,x
+	lda clinks+C_X,x		; x - dir .. x + 6 dir, rows y - 9 .. y + 2
+	sta d2
+	sec
+	sbc clinks+C_DIR,x
+	sta d0
+	lda clinks+C_DIR,x
+	ldy #6
+	jsr times
+	clc
+	adc d2
+	sta d2
+	jsr order
+	ldx cx
+	lda clinks+C_Y,x
+	sec
+	sbc #9
+	sta d1
+	clc
+	adc #11
+	sta d3
+	jsr dig
+	bcs .stop
+	ldx cx
+	lda clinks+C_DIR,x
+	asl
+	clc
+	adc clinks+C_X,x
+	sta clinks+C_X,x
+	inc clinks+C_Y,x
+	inc clinks+C_Y,x
+	lda clinks+C_Y,x
+	cmp #PH-1
+	bcs .out
+	rts
+.stop:
+	ldx cx
+	lda #0
+	sec
+	sbc clinks+C_DIR,x
+	sta clinks+C_DIR,x
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+.out:
+	lda #0
+	jmp gone
+
+; digging: 2 rows 9 wide under it every 6 ticks; nothing to dig: it falls
+!zone s_dig
+s_dig:
+	ldx cx
+	inc clinks+C_T,x
+	lda clinks+C_T,x
+	cmp #6
+	bcc .r
+	stz clinks+C_T,x
+	lda clinks+C_X,x
+	sec
+	sbc #4
+	sta d0
+	clc
+	adc #8
+	sta d2
+	lda clinks+C_Y,x
+	inc
+	sta d1
+	inc
+	sta d3
+	jsr dig
+	bcs .stop
+	lda d4
+	beq .fall
+	ldx cx
+	inc clinks+C_Y,x
+	inc clinks+C_Y,x
+	lda clinks+C_Y,x
+	cmp #PH-1
+	bcs .out
+	jmp hazards
+.stop:
+	ldx cx
+	lda #ST_WALK
+	sta clinks+C_ST,x
+.r:
+	rts
+.fall:
+	ldx cx
+	lda #ST_FALL
+	sta clinks+C_ST,x
+	stz clinks+C_FALL,x
+	rts
+.out:
+	lda #0
+	jmp gone
+
+; dying and leaving: a few frames, then gone
+!zone s_splat
+s_splat:
+s_burn:
+s_boom:
+	ldx cx
+	lda clinks+C_ANIM,x
+	cmp #16
+	bcc .r
+	lda #0
+	jmp gone
+.r:
+	rts
+!zone s_exit
+s_exit:
+	ldx cx
+	lda clinks+C_ANIM,x
+	cmp #16
+	bcc .r
+	lda #1
+	jmp gone
+.r:
+	rts
+
+; ---- showing it --------------------------------------------------------------------------
+
+; the frame: every Clinker's sprite and countdown, the torches, the lava, the doors, the
+; cursor and the status line
+!zone show
+show:
+	lda #1
+	jsr torches
+	lda frame
+	and #7
+	bne .c
+	jsr lavaanim
+	jsr drawdoors
+.c:
+	stz cx
+	lda #SL_CLINK
+	sta d6
+	lda #SL_DIGIT			; the next countdown slot
+	sta d7
+.l:
+	stz pic
+	stz pic+2
+	ldx cx
+	lda clinks+C_ST,x
+	beq .set
+	jsr picture			; pic = its picture
+	ldx cx
+	lda clinks+C_X,x
+	sec
+	sbc #8
+	sta d1
+	lda clinks+C_Y,x
+	sec
+	sbc #15
+	sta d2
+	lda #16
+	sta d3
+.set:
+	lda d6
+	jsr setspr
+	ldx cx				; a countdown over its head
+	lda clinks+C_BOMB,x
+	beq .n
+	lda d7
+	cmp #SL_DIGIT+NDIGITS
+	bcs .n
+	lda clinks+C_BOMB,x
+	ldx #30
+	jsr div
+	cmp #5
+	bcc .dg
+	lda #4
+.dg:
+	xba
+	lsr
+	clc
+	adc #(FBASE + gfx_digits) & $ffff
+	sta pic
+	lda #(FBASE + gfx_digits) >> 16
+	adc #0
+	sta pic+2
+	ldx cx
+	lda clinks+C_X,x
+	sec
+	sbc #4
+	sta d1
+	lda clinks+C_Y,x
+	sec
+	sbc #22
+	sta d2
+	lda #8
+	sta d3
+	lda d7
+	jsr setspr
+	inc d7
+.n:
+	lda cx
+	clc
+	adc #CSIZE
+	sta cx
+	inc d6
+	lda d6
+	cmp #SL_CLINK+NCLINK
+	bcs +
+	jmp .l
++	stz pic
+	stz pic+2
+.hd:
+	lda d7				; the countdown slots not used: hidden
+	cmp #SL_DIGIT+NDIGITS
+	bcs .cur
+	jsr setspr
+	inc d7
+	bra .hd
+.cur:
+	; the cursor: the box over a Clinker, the cross over the playfield, else the arrow
+	lda #$ffff
+	sta hoverst
+	lda my
+	cmp #PH
+	lda #0
+	bcs .cs
+	jsr hover
+	lda #1
+	bcs .cs
+	ldx cx
+	lda clinks+C_ST,x
+	sta hoverst
+	lda #2
+.cs:
+	jsr setcursor
+	jmp status
+
+; pic = the picture of the Clinker at cx: its state's pictures, one every 4 ticks
+!zone picture
+picture:
+	ldx cx
+	lda clinks+C_ST,x
+	asl
+	asl
+	tay
+	lda pictab,y
+	sta t0				; the first picture
+	lda pictab+2,y
+	sta t1				; how many (bit 15: the same both ways)
+	bmi .nd
+	lda clinks+C_DIR,x
+	bpl .f
+	lda t0
+	clc
+	adc #NDIRFRAMES
+	sta t0
+	bra .f
+.nd:
+	and #$7fff
+	sta t1
+.f:
+	lda clinks+C_ANIM,x
+	lsr
+	lsr
+	sta t2
+	lda clinks+C_ST,x
+	cmp #ST_SPLAT			; (the dying ones stop on their last picture)
+	bcc .loop
+	lda t2
+	cmp t1
+	bcc .ok
+	lda t1
+	dec
+	bra .ok
+.loop:
+	lda t1
+	dec
+	and t2
+.ok:
+	clc
+	adc t0
+	xba				; x 512
+	asl
+	sta t0
+	lda #0
+	rol
+	sta t1
+	lda t0
+	clc
+	adc #(FBASE + gfx_spr) & $ffff
+	sta pic
+	lda t1
+	adc #(FBASE + gfx_spr) >> 16
+	sta pic+2
+	rts
+
+pictab:
+	!word 0,1
+	!word F_WALK,4
+	!word F_FALL,2
+	!word F_CLIMB,4
+	!word F_FLOAT,2
+	!word F_BLOCK,2+$8000
+	!word F_BUILD,4
+	!word F_SHRUG,2
+	!word F_BASH,4
+	!word F_MINE,4
+	!word F_DIG,2+$8000
+	!word F_SPLAT,4+$8000
+	!word F_BURN,4+$8000
+	!word F_EXIT,4+$8000
+	!word F_BOOM,4+$8000
+
+; ---- small things --------------------------------------------------------------------------
+
+; copy the string at sp1 to ra (with a 0 after it); ra moves past it
+!zone strcpy
+strcpy:
+	ldy #0
+	ldx ra
+	+A8
+.l:
+	lda [sp1],y
+	sta+2 0,x
+	beq .r
+	iny
+	inx
+	bra .l
+.r:
+	+A16
+	stx ra
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra (then a 0); ra moves past the digits
+!zone putnum
+putnum:
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra
+	+A8
+	lda t0
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	rts
+
+; A in upper case
+!zone upper
+upper:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+.r:
+	rts
+
+; ---- tables -----------------------------------------------------------------------------
+
+pow10:		!32 100000,10000,1000,100,10,1
+circle:		!byte 0,4,6,7,8,8,9,9,10,10,10,10,10,9,9,8,8,7,6,4,0
+textab:		!byte 0,0,1,0,2,0,0,0
+skillstate:	!byte 0,0,0,ST_BLOCK,ST_BUILD,ST_BASH,ST_MINE,ST_DIG
+keytab:		!tx "-+=PNF",27,0
+keyacts:	!word k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc
+stnames:	!word s_none,s_walker,s_faller,s_climber,s_floater,s_blocker,s_builder
+		!word s_builder,s_basher,s_miner,s_digger,s_none,s_none,s_none,s_bomber
+
+s_none:		!byte 0
+s_walker:	!tx "WALKER",0
+s_faller:	!tx "FALLER",0
+s_climber:	!tx "CLIMBER",0
+s_floater:	!tx "FLOATER",0
+s_blocker:	!tx "BLOCKER",0
+s_builder:	!tx "BUILDER",0
+s_basher:	!tx "BASHER",0
+s_miner:	!tx "MINER",0
+s_digger:	!tx "DIGGER",0
+s_bomber:	!tx "BOMBER",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM",0
+s_title:	!tx "FOUNDRY FALL",0
+s_sub:		!tx "GET THE CLINKERS OUT OF THE FOUNDRY",0
+s_help1:	!tx "CHOOSE A JOB ON THE PANEL, THEN CLICK A CLINKER",0
+s_help2:	!tx "KEYS: 1-8 JOBS  - + RELEASE RATE  P PAUSE",0
+s_help3:	!tx "F FAST  N N NUKE  ESC GIVE UP",0
+s_start:	!tx "CLICK OR PRESS SPACE TO START",0
+s_keys:		!tx "Q TO QUIT",0
+s_startat:	!tx "LEVEL ",0
+s_arrows:	!tx "LEFT AND RIGHT ARROWS: ANOTHER LEVEL",0
+s_level:	!tx "LEVEL ",0
+s_clinkers:	!tx "CLINKERS ",0
+s_rescue:	!tx "   RESCUE ",0
+s_rate:		!tx "RELEASE RATE ",0
+s_time:		!tx "   TIME ",0
+s_min:		!tx " MINUTES",0
+s_click:	!tx "CLICK TO GO ON",0
+s_done:		!tx "WELL DONE!",0
+s_short:	!tx "NOT ENOUGH...",0
+s_rescued:	!tx "RESCUED ",0
+s_needed:	!tx "%   NEEDED ",0
+s_next:		!tx "CLICK FOR THE NEXT LEVEL",0
+s_again:	!tx "CLICK TO TRY AGAIN",0
+s_win1:		!tx "THE FOUNDRY IS SAFE!",0
+s_win2:		!tx "EVERY LEVEL DONE. WHAT A CREW.",0
+s_out:		!tx "OUT ",0
+s_in:		!tx "   IN ",0
+s_tleft:	!tx "   TIME ",0
+
+; ---- variables
+oldsp:		!16 0
+lvptr:		!32 0
+lastslot:	!16 0			; our last sprite's offset in SPRTAB (its +8: the cursor)
+rowtab:		!fill PH*4, 0
+clinks:		!fill NCLINK*CSIZE, 0
+ring:		!fill RINGN*8, 0
+dmat:		!fill 16, 0
+layerd:		!fill 24, 0
+skills:		!fill 16, 0
+cbev:		!16 0
+cbx:		!16 0
+cby:		!16 0
+cbnext:		!16 0
+rhead:		!16 0
+rtail:		!16 0
+mx:		!16 0
+my:		!16 0
+lastticks:	!16 0
+frame:		!16 0
+level:		!16 0
+total:		!16 0
+need:		!16 0
+rate:		!16 0
+minrate:	!16 0
+timeleft:	!16 0
+hatchx:		!16 0
+hatchy:		!16 0
+exitx:		!16 0
+exity:		!16 0
+released:	!16 0
+out:		!16 0
+saved:		!16 0
+relwait:	!16 0
+paused:		!16 0
+fast:		!16 0
+nuke:		!16 0
+nukeclick:	!16 0
+ended:		!16 0
+giveup:		!16 0
+selskill:	!16 0
+holdbtn:	!16 0
+holdwait:	!16 0
+cursorshape:	!16 0
+torchgap:	!16 0
+indoors:	!16 0
+hoverst:	!16 0
+shownout:	!16 0
+shownpct:	!16 0
+showntime:	!16 0
+shownhover:	!16 0
+pauset:		!16 0
+oldmode:	!16 0
+strbuf:		!fill 80, 0
+
+; ---- the graphics and the levels: foundrygfx.bin, appended at $30000 by make (ACME makes
+; at most 64K): here, only where things are in it
+	!source "foundrygfx.a"

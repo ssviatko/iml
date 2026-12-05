@@ -45,7 +45,7 @@ GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse foundry
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both
@@ -59,6 +59,22 @@ warren/warren68.bin: warren/warren68.s warren/warrengfx.i
 
 warren/warren816.bin: warren/warren816.a warren/warrengfx.a
 	cd warren && acme -l warren816.lbl warren816.a
+
+# Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
+# $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
+# (at $30000) and where things are in it. ACME makes at most 64K, so the 65816's code
+# (foundry816c.bin) is padded to 64K and foundrygfx.bin added after it
+foundry: foundry/foundry68.bin foundry/foundry816.bin
+
+foundry/foundrygfx.bin foundry/foundrygfx.i foundry/foundrygfx.a &: foundry/foundrygen.py
+	cd foundry && python3 foundrygen.py .
+
+foundry/foundry68.bin: foundry/foundry68.s foundry/foundrygfx.bin foundry/foundrygfx.i
+	cd foundry && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L foundry68.lst -o foundry68.bin foundry68.s
+
+foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foundrygfx.a
+	cd foundry && acme -l foundry816.lbl foundry816.a
+	cd foundry && cp foundry816c.bin foundry816.bin && truncate -s 65536 foundry816.bin && cat foundrygfx.bin >> foundry816.bin
 
 # the mouse demonstration and the sprite editor (docs/mouse.md, docs/sprite-editor.md),
 # for the 68000 and the 65816, loaded at $20000
@@ -187,5 +203,6 @@ clean:
 	rm -f $(GCONV_TARGET)
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
+	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a
 
