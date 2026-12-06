@@ -24,7 +24,11 @@
 ;   $030000-  the graphics and the levels (foundrygen.py: foundrygfx.i)
 ;   $04C000-  the sprite table
 ;   $04D000-  the tile layer's map
-;   $050000-  the terrain mask, 480 x 224
+;   $050000-  the terrain mask, the level's width x 224
+;
+; A level is up to 960 pixels wide: the screen is a window on it, at camx. Panning slides
+; the screen (a blitter copy) and draws the strip that comes into view from the mask; the
+; tile layer scrolls with it
 
 SYSVEC		equ	$1030		; the system ROM's calls (docs/mouse.md)
 MOUSE_ON	equ	16
@@ -91,10 +95,11 @@ M_LAVA		equ	8		; (solid: M_ROCK, M_STEEL, M_BRICK: the mask AND 7)
 ; the sprite slots
 SL_TORCH	equ	0		; 0-1
 SL_CLINK	equ	2		; 2-41: a Clinker each
-SL_DIGIT	equ	42		; 42-61: countdowns
+SL_DIGIT	equ	42		; 42-59: countdowns
+SL_ARROW	equ	60		; 60-61: the "more this way" arrows
 NSLOTS		equ	62
 NCLINK		equ	40		; the most Clinkers in a level
-NDIGITS		equ	20
+NDIGITS		equ	18
 
 ; a Clinker: 32 bytes
 C_ST		equ	0		; the state (ST_), 0 = none
@@ -147,8 +152,9 @@ LV_HY		equ	34
 LV_EX		equ	36
 LV_EY		equ	38
 LV_SKILLS	equ	40
-LV_MAP		equ	48
-LV_PIECES	equ	468
+LV_WIDTH	equ	48		; 480-960: wider than the screen, it scrolls
+LV_PIECESAT	equ	50		; where the pieces are (from the level's start)
+LV_MAP		equ	52		; the layer's map: width / 16 x 14
 
 FALLDEATH	equ	64		; a fall further than this is fatal
 BOMBTIME	equ	150		; 5 seconds
@@ -172,7 +178,8 @@ start:
 	move.b	d0,IO_KEYQ_CLEAR
 	clr.w	rhead
 	clr.w	rtail
-	bsr	rowtabinit
+	move.w	#PW,lvw
+	bsr	setwidth
 	bsr	sprinit
 	moveq	#MOUSE_SPRITE,d0	; the cursor's sprite after ours
 	jsr	SYSVEC
@@ -459,18 +466,20 @@ layeron:
 	lea	layerd,a0
 	move.b	#$80,(a0)
 	move.b	#16,1(a0)
-	move.w	#30,d0
+	move.w	lvw,d0			; the map: the level's width / 16 x 14
+	lsr.w	#4,d0
 	lea	2(a0),a0
 	bsr	stle16
 	move.w	#14,d0
 	lea	2(a0),a0
 	bsr	stle16
+	move.w	camx,d0			; scrolled to camx, 0
+	lea	2(a0),a0
+	bsr	stle16
 	moveq	#0,d0
 	lea	2(a0),a0
 	bsr	stle16
-	lea	2(a0),a0
-	bsr	stle16
-	lea	2(a0),a0
+	lea	2(a0),a0		; rows 0 to PH - 1
 	bsr	stle16
 	move.w	#PH,d0
 	lea	2(a0),a0
@@ -490,6 +499,15 @@ layeron:
 	movem.l	(sp)+,d0/a0
 	rts
 
+; the layer scrolled to camx
+layerscroll:
+	movem.l	d0/a0,-(sp)
+	move.w	camx,d0
+	lea	layerd+6,a0
+	bsr	stle16
+	movem.l	(sp)+,d0/a0
+	rts
+
 layeroff:
 	clr.b	IO_GR_LAYER
 	clr.b	IO_GR_LAYER+1
@@ -501,7 +519,8 @@ layeroff:
 lavaanim:
 	movem.l	d0-d2/a0,-(sp)
 	lea	MAPBUF,a0
-	move.w	#30*14-1,d2
+	move.w	mapn,d2
+	subq.w	#1,d2
 .l:
 	move.b	(a0),d0
 	cmp.b	#T_LAVATOP,d0
@@ -604,6 +623,7 @@ torches:
 	adda.w	d0,a0
 	moveq	#16,d3
 	move.w	exitx,d1
+	sub.w	camx,d1
 	sub.w	torchgap,d1
 	sub.w	#16,d1
 	move.w	exity,d2
@@ -656,6 +676,7 @@ callback:
 ; the next event: D0 = the kind (1 press, 2 release, 3 move), D1 = x, D2 = y, D3 = the
 ; button; carry set: none. mx, my follow the mouse
 getevent:
+	movem.l	d4-d5/a0,-(sp)
 	move.w	rtail,d4
 	cmp.w	rhead,d4
 	beq.s	.none
@@ -672,9 +693,11 @@ getevent:
 	move.w	d4,rtail
 	move.w	d1,mx
 	move.w	d2,my
+	movem.l	(sp)+,d4-d5/a0		; (MOVEM keeps the flags)
 	andi	#$fe,ccr
 	rts
 .none:
+	movem.l	(sp)+,d4-d5/a0
 	ori	#1,ccr
 	rts
 
@@ -745,14 +768,14 @@ setcursor:
 
 ; ---- the terrain ------------------------------------------------------------------------
 
-; rowtab: the mask's address of each row (MASK + y x 480: the multiplier)
+; rowtab: the mask's address of each row (MASK + y x the level's width: the multiplier)
 rowtabinit:
 	movem.l	d0-d2/a0,-(sp)
 	lea	rowtab,a0
 	moveq	#0,d2
 .l:
 	move.w	d2,d0
-	move.w	#PW,d1
+	move.w	lvw,d1
 	bsr	mul
 	add.l	#MASK,d0
 	move.l	d0,(a0)+
@@ -764,7 +787,7 @@ rowtabinit:
 
 ; D0 = the mask at D1, D2 (off the sides: steel; above or below: air). Keeps the rest
 pix:
-	cmp.w	#PW,d1
+	cmp.w	lvw,d1
 	bhs.s	.side
 	cmp.w	#PH,d2
 	bhs.s	.air
@@ -875,8 +898,9 @@ pieces:
 	movem.l	(sp)+,d0-d7/a0
 	rts
 
-; draw rows D0 to D1 - 1 of the playfield from the mask: runs of each material, its
-; texture copied from memory (the blitter); air and lava are the overlay color
+; draw rows D0 to D1 - 1 of the playfield from the mask, screen columns rendx0 to
+; rendx1 - 1 (the level from camx): runs of each material, its texture copied from memory
+; (the blitter); air and lava are the overlay color
 render:
 	movem.l	d0-d7/a0-a2,-(sp)
 	move.w	d0,d7			; the row
@@ -888,15 +912,18 @@ render:
 	lsl.w	#2,d0
 	lea	rowtab,a0
 	move.l	(a0,d0.w),a0
-	moveq	#0,d5			; x
+	move.w	camx,d5			; x: the window's left (in the level)
+	add.w	rendx0,d5
+	move.w	camx,d2			; its right
+	add.w	rendx1,d2
 .run:
-	cmp.w	#PW,d5
+	cmp.w	d2,d5
 	bhs.s	.nrow
 	move.b	(a0,d5.w),d4		; this run's material
 	move.w	d5,d3
 .len:
 	addq.w	#1,d3
-	cmp.w	#PW,d3
+	cmp.w	d2,d3
 	bhs.s	.got
 	cmp.b	(a0,d3.w),d4
 	beq.s	.len
@@ -911,13 +938,14 @@ render:
 	movem.l	(sp)+,d0-d7/a0-a2
 	rts
 
-; a run of row D7 from D5 to D3 - 1, material D4.B
+; a run of row D7 from D5 to D3 - 1 (in the level), material D4.B
 drawrun:
 	movem.l	d0-d6/a0,-(sp)
 	move.b	d4,d0
 	and.b	#7,d0
 	bne.s	.tex
 	move.w	d5,d0			; air or lava: the overlay color
+	sub.w	camx,d0
 	move.w	d7,d1
 	move.w	d3,d2
 	sub.w	d5,d2
@@ -965,7 +993,9 @@ drawrun:
 	add.w	d2,d0
 	subq.w	#1,d0
 	IOW	d0,IO_GR_BLIT_X2
-	IOW	d5,IO_GR_BLIT_DX
+	move.w	d5,d0			; (on the screen: less camx)
+	sub.w	camx,d0
+	IOW	d0,IO_GR_BLIT_DX
 	move.b	#0,IO_GR_BLIT
 	move.w	d1,d5
 	bra.s	.seg
@@ -986,9 +1016,11 @@ dig:
 	bpl.s	.c2
 	moveq	#0,d1
 .c2:
-	cmp.w	#PW-1,d2
+	move.w	lvw,d4
+	subq.w	#1,d4
+	cmp.w	d4,d2
 	ble.s	.c3
-	move.w	#PW-1,d2
+	move.w	d4,d2
 .c3:
 	cmp.w	#PH-1,d3
 	ble.s	.c4
@@ -1042,6 +1074,7 @@ dig:
 	movem.l	d0-d4,-(sp)		; the screen: the overlay color
 	sub.w	d0,d2
 	addq.w	#1,d2
+	sub.w	camx,d0
 	sub.w	d1,d3
 	addq.w	#1,d3
 	move.w	#KEY,d4
@@ -1087,7 +1120,7 @@ blast:
 	bgt.s	.end
 	tst.w	d3
 	bmi.s	.skip
-	cmp.w	#PW,d3
+	cmp.w	lvw,d3
 	bhs.s	.end
 	move.b	(a0,d3.w),d0
 	cmp.b	#M_ROCK,d0
@@ -1119,6 +1152,7 @@ blast:
 	move.w	d3,d2
 	sub.w	d4,d2
 	move.w	d4,d0
+	sub.w	camx,d0
 	moveq	#1,d3
 	move.w	#KEY,d4
 	bsr	fillrect
@@ -1141,13 +1175,14 @@ brick:
 	moveq	#7,d3
 	move.w	d0,d2
 .c:
-	cmp.w	#PW,d2
+	cmp.w	lvw,d2
 	bhs.s	.cn
 	tst.b	(a0,d2.w)
 	bne.s	.cn
 	move.b	#M_BRICK,(a0,d2.w)
 	movem.l	d0-d4,-(sp)
 	move.w	d2,d0
+	sub.w	camx,d0
 	moveq	#1,d2
 	moveq	#1,d3
 	move.w	#BRICK1,d4
@@ -1180,6 +1215,7 @@ playlevel:
 	bsr	waitframe
 	addq.w	#1,frame
 	bsr	input
+	bsr	edgepan
 	tst.w	giveup
 	bne	.giveup
 	tst.w	paused
@@ -1250,6 +1286,13 @@ loadlevel:
 	move.b	(a0)+,d0
 	move.w	d0,(a1)+
 	dbra	d1,.sk
+	bsr	ldle			; the width: the mask's rows, the camera
+	move.w	d0,lvw
+	bsr	setwidth
+	move.w	hatchx,d0		; the camera: the chute in the middle (if it can be)
+	sub.w	#PW/2,d0
+	bsr	clampcam
+	move.w	d0,camx
 	clr.w	released
 	clr.w	out
 	clr.w	saved
@@ -1269,15 +1312,20 @@ loadlevel:
 	dbra	d0,.cl
 	; the mask: all air (DMA), then the pieces
 	lea	MASK,a0
-	move.l	#PW*PH,d0
+	move.w	lvw,d0
+	move.w	#PH,d1
+	bsr	mul
 	moveq	#M_AIR,d1
 	bsr	dmafill
-	lea	LV_PIECES(a2),a0
+	lea	LV_PIECESAT(a2),a0
+	bsr	ldle
+	lea	(a2,d0.w),a0
 	bsr	pieces
 	; the layer's map
 	lea	LV_MAP(a2),a0
 	lea	MAPBUF,a1
-	move.w	#30*14-1,d0
+	move.w	mapn,d0
+	subq.w	#1,d0
 .mp:
 	move.b	(a0)+,(a1)+
 	dbra	d0,.mp
@@ -1301,6 +1349,7 @@ drawdoors:
 	adda.w	d0,a0
 	move.w	hatchx,d0
 	sub.w	#16,d0
+	sub.w	camx,d0
 	move.w	hatchy,d1
 	moveq	#32,d2
 	moveq	#24,d3
@@ -1314,6 +1363,7 @@ drawdoors:
 	adda.l	d0,a0
 	move.w	exitx,d0
 	sub.w	#16,d0
+	sub.w	camx,d0
 	move.w	exity,d1
 	sub.w	#31,d1
 	moveq	#32,d2
@@ -1420,13 +1470,13 @@ result:
 	bsr	box
 	bsr	percent			; D0 = the percentage saved
 	move.w	d0,d4
-	moveq	#0,d5			; enough?
-	cmp.w	need,d4
+	clr.w	rgood			; enough? (kept in memory: waiting for the click
+	cmp.w	need,d4			; changes registers)
 	blo.s	.no
-	moveq	#1,d5
+	move.w	#1,rgood
 .no:
 	lea	s_done(pc),a0
-	tst.w	d5
+	tst.w	rgood
 	bne.s	.t
 	lea	s_short(pc),a0
 .t:
@@ -1453,7 +1503,7 @@ result:
 	moveq	#1,d3
 	bsr	ctext
 	lea	s_next(pc),a0
-	tst.w	d5
+	tst.w	rgood
 	bne.s	.c
 	lea	s_again(pc),a0
 .c:
@@ -1465,7 +1515,7 @@ result:
 	moveq	#2,d1
 	cmp.b	#27,d0			; Escape: back to the title
 	beq.s	.r
-	move.w	d5,d1
+	move.w	rgood,d1
 .r:
 	move.w	d1,d0
 	movem.l	(sp)+,d1-d4/a0-a1
@@ -1491,6 +1541,9 @@ title:
 	clr.w	indoors
 	moveq	#0,d0
 	bsr	setcursor
+	move.w	#PW,lvw		; one screen wide, the camera at 0
+	bsr	setwidth
+	clr.w	camx
 	lea	level0+LV_MAP,a0	; the plant behind: the first level's
 	lea	MAPBUF,a1
 	move.w	#30*14-1,d0
@@ -1549,39 +1602,64 @@ title:
 	bsr	showlevelpick
 	bsr	waitclick
 	tst.b	d0
-	beq.s	.play
+	beq	.play
 	cmp.b	#' ',d0
-	beq.s	.play
+	beq	.play
 	cmp.b	#13,d0
-	beq.s	.play
+	beq	.play
 	cmp.b	#'Q',d0
-	beq.s	.quit
+	beq	.quit
 	cmp.b	#27,d0
-	beq.s	.quit
+	beq	.quit
 	cmp.b	#8,d0			; left arrow: the level before
-	beq.s	.down
+	beq	.down
 	cmp.b	#'-',d0
-	beq.s	.down
-	cmp.b	#21,d0			; right arrow
-	beq.s	.up
+	beq	.down
+	cmp.b	#11,d0			; right arrow
+	beq	.up
 	cmp.b	#'+',d0
-	beq.s	.up
+	beq	.up
 	cmp.b	#'=',d0
-	beq.s	.up
-	bra.s	.again
+	beq	.up
+	; a digit: the level's number (two digits within 2 seconds make one number)
+	cmp.b	#'0',d0
+	blo	.again
+	cmp.b	#'9',d0
+	bhi	.again
+	sub.b	#'0',d0
+	and.w	#$ff,d0
+	move.w	frame,d1
+	sub.w	digtime,d1
+	move.w	frame,digtime
+	cmp.w	#60,d1
+	bhs	.new
+	move.w	typed,d1		; the second digit
+	mulu	#10,d1
+	add.w	d0,d1
+	cmp.w	#NLEVELS,d1
+	bhi	.new
+	move.w	d1,d0
+.new:
+	move.w	d0,typed
+	beq	.again
+	cmp.w	#NLEVELS,d0
+	bhi	.again
+	subq.w	#1,d0
+	move.w	d0,level
+	bra	.again
 .down:
 	tst.w	level
-	beq.s	.again
+	beq	.again
 	subq.w	#1,level
-	bra.s	.again
+	bra	.again
 .up:
 	cmp.w	#NLEVELS-1,level
-	bhs.s	.again
+	bhs	.again
 	addq.w	#1,level
-	bra.s	.again
+	bra	.again
 .play:
 	moveq	#0,d0
-	bra.s	.x
+	bra	.x
 .quit:
 	moveq	#1,d0
 .x:
@@ -1816,12 +1894,13 @@ status:
 
 ; ---- input ------------------------------------------------------------------------------
 
-; the mouse's events and the keys
+; the keys, then the mouse's events (a job key pressed just before a click counts for it)
 input:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bra	.keys
 .ev:
 	bsr	getevent
-	bcs.s	.keys
+	bcs	.hold
 	cmp.w	#1,d0
 	beq.s	.press
 	cmp.w	#2,d0
@@ -1848,7 +1927,7 @@ input:
 	bra.s	.ev
 .keys:
 	tst.b	IO_KEYQ_SIZE
-	beq	.hold
+	beq	.ev
 	moveq	#0,d0
 	move.b	IO_KEYQ_WAITING,d0
 	move.b	d0,IO_KEYQ_DEQUEUE
@@ -1905,6 +1984,113 @@ k_fast:
 	rts
 k_esc:
 	move.w	#1,giveup
+	rts
+k_left:
+	move.w	#-16,d0
+	bra	pan
+k_right:
+	moveq	#16,d0
+	bra	pan
+
+; ---- scrolling ----------------------------------------------------------------------------
+
+; the level's width is lvw: the mask's rows, the layer's map size
+setwidth:
+	move.l	d0,-(sp)
+	bsr	rowtabinit
+	move.w	lvw,d0
+	lsr.w	#4,d0
+	mulu	#14,d0
+	move.w	d0,mapn
+	clr.w	rendx0
+	move.w	#PW,rendx1
+	move.l	(sp)+,d0
+	rts
+
+; D0 = D0 within 0 .. lvw - 480 (where the camera can be)
+clampcam:
+	move.l	d1,-(sp)
+	tst.w	d0
+	bpl.s	.a
+	moveq	#0,d0
+.a:
+	move.w	lvw,d1
+	sub.w	#PW,d1
+	cmp.w	d1,d0
+	ble.s	.b
+	move.w	d1,d0
+.b:
+	move.l	(sp)+,d1
+	rts
+
+; pan by D0 pixels (negative: left). The screen slides (a blitter copy), the strip that
+; comes into view is drawn from the mask, the layer scrolls, the doors are drawn again
+pan:
+	movem.l	d0-d4,-(sp)
+	add.w	camx,d0
+	bsr	clampcam
+	move.w	d0,d4
+	sub.w	camx,d4			; how far it really goes
+	beq	.x
+	move.w	d0,camx
+	bsr	layerscroll
+	move.b	#1,IO_GR_BLIT_MODE	; the part still on the screen, along
+	moveq	#0,d0
+	IOW	d0,IO_GR_BLIT_Y1
+	IOW	d0,IO_GR_BLIT_DY
+	move.w	#PH-1,d0
+	IOW	d0,IO_GR_BLIT_Y2
+	tst.w	d4
+	bmi.s	.left
+	move.w	d4,d0			; right: D4 .. 479 to 0
+	IOW	d0,IO_GR_BLIT_X1
+	move.w	#PW-1,d0
+	IOW	d0,IO_GR_BLIT_X2
+	moveq	#0,d0
+	IOW	d0,IO_GR_BLIT_DX
+	move.b	#0,IO_GR_BLIT
+	move.w	#PW,d0			; the new strip: 480 - D4 .. 479
+	sub.w	d4,d0
+	move.w	d0,rendx0
+	move.w	#PW,rendx1
+	bra.s	.draw
+.left:
+	neg.w	d4			; left: 0 .. 479 - D4 to D4
+	moveq	#0,d0
+	IOW	d0,IO_GR_BLIT_X1
+	move.w	#PW-1,d0
+	sub.w	d4,d0
+	IOW	d0,IO_GR_BLIT_X2
+	IOW	d4,IO_GR_BLIT_DX
+	move.b	#0,IO_GR_BLIT
+	clr.w	rendx0			; the new strip: 0 .. D4 - 1
+	move.w	d4,rendx1
+.draw:
+	moveq	#0,d0
+	move.w	#PH,d1
+	bsr	render
+	clr.w	rendx0
+	move.w	#PW,rendx1
+	bsr	drawdoors
+.x:
+	movem.l	(sp)+,d0-d4
+	rts
+
+; the mouse at the playfield's left or right edge pans (4 pixels a frame)
+edgepan:
+	move.l	d0,-(sp)
+	cmp.w	#PH,my
+	bhs.s	.x
+	moveq	#-4,d0
+	cmp.w	#4,mx
+	blo.s	.p
+	moveq	#4,d0
+	cmp.w	#PW-5,mx
+	bls.s	.x
+.p:
+	bsr	pan
+.x:
+	move.l	(sp)+,d0
 	rts
 
 ; a panel button D0 (0-11) pressed
@@ -1987,6 +2173,7 @@ hover:
 	cmp.w	#ST_SPLAT,d0
 	bhs.s	.n
 	move.w	mx,d0
+	add.w	camx,d0
 	sub.w	C_X(a0),d0
 	bpl.s	.p
 	neg.w	d0
@@ -2313,6 +2500,8 @@ s_walk:
 	addq.w	#1,d3
 	cmp.w	#6,d3
 	bls.s	.up
+	cmp.w	lvw,d1			; (the level's edges can't be climbed)
+	bhs.s	.turn
 	btst	#0,C_FL+1(a5)		; a wall
 	beq.s	.turn
 	move.w	#ST_CLIMB,C_ST(a5)
@@ -2666,6 +2855,7 @@ show:
 	bsr	picture			; A0 = its picture
 	move.w	C_X(a5),d1
 	subq.w	#8,d1
+	sub.w	camx,d1
 	move.w	C_Y(a5),d2
 	sub.w	#15,d2
 	moveq	#16,d3
@@ -2688,6 +2878,7 @@ show:
 	move.w	d7,d0
 	move.w	C_X(a5),d1
 	subq.w	#4,d1
+	sub.w	camx,d1
 	move.w	C_Y(a5),d2
 	sub.w	#22,d2
 	moveq	#8,d3
@@ -2706,6 +2897,32 @@ show:
 	bsr	setspr
 	addq.w	#1,d7
 	bra.s	.hd
+	; the arrows: more of the level to the left, to the right (blinking)
+	move.w	frame,d4
+	and.w	#8,d4
+	lsl.w	#7,d4			; (bright or dim: 1024 bytes on)
+	sub.l	a0,a0
+	tst.w	camx
+	beq.s	.al
+	lea	gfx_arrows,a0
+	adda.w	d4,a0
+.al:
+	moveq	#SL_ARROW,d0
+	moveq	#2,d1
+	move.w	#PH/2-8,d2
+	moveq	#16,d3
+	bsr	setspr
+	sub.l	a0,a0
+	move.w	lvw,d0
+	sub.w	#PW,d0
+	cmp.w	camx,d0
+	beq.s	.ar
+	lea	gfx_arrows+512,a0
+	adda.w	d4,a0
+.ar:
+	moveq	#SL_ARROW+1,d0
+	move.w	#PW-18,d1
+	bsr	setspr
 .cur:
 	; the cursor: the box over a Clinker, the cross over the playfield, else the arrow
 	move.w	#-1,hoverst
@@ -2865,9 +3082,9 @@ textab:		dc.b	0,0,1,0,2,0,0,0
 ; the state each job puts a Clinker in
 skillstate:	dc.b	0,0,0,ST_BLOCK,ST_BUILD,ST_BASH,ST_MINE,ST_DIG
 ; the keys: - + P N F Escape
-keytab:		dc.b	"-+=PNF",27,0
+keytab:		dc.b	"-+=PNF",27,8,11,0
 	even
-keyacts:	dc.l	k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc
+keyacts:	dc.l	k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc,k_left,k_right
 stnames:	dc.l	s_none,s_walker,s_faller,s_climber,s_floater,s_blocker,s_builder
 		dc.l	s_builder,s_basher,s_miner,s_digger,s_none,s_none,s_none,s_bomber
 
@@ -2887,11 +3104,11 @@ s_title:	dc.b	"FOUNDRY FALL",0
 s_sub:		dc.b	"GET THE CLINKERS OUT OF THE FOUNDRY",0
 s_help1:	dc.b	"CHOOSE A JOB ON THE PANEL, THEN CLICK A CLINKER",0
 s_help2:	dc.b	"KEYS: 1-8 JOBS  - + RELEASE RATE  P PAUSE",0
-s_help3:	dc.b	"F FAST  N N NUKE  ESC GIVE UP",0
+s_help3:	dc.b	"F FAST  N N NUKE  ARROWS PAN  ESC GIVE UP",0
 s_start:	dc.b	"CLICK OR PRESS SPACE TO START",0
 s_keys:		dc.b	"Q TO QUIT",0
 s_startat:	dc.b	"LEVEL ",0
-s_arrows:	dc.b	"LEFT AND RIGHT ARROWS: ANOTHER LEVEL",0
+s_arrows:	dc.b	"TYPE ITS NUMBER, OR LEFT AND RIGHT ARROWS",0
 s_level:	dc.b	"LEVEL ",0
 s_clinkers:	dc.b	"CLINKERS ",0
 s_rescue:	dc.b	"   RESCUE ",0
@@ -2952,7 +3169,15 @@ selskill:	dc.w	0
 holdbtn:	dc.w	0		; 1: - held, 2: + held
 holdwait:	dc.w	0
 cursorshape:	dc.w	0
+lvw:		dc.w	0		; the level's width
+camx:		dc.w	0		; the screen's left edge, in the level
+mapn:		dc.w	0		; the layer's map: its size (tiles)
+rendx0:		dc.w	0		; render: the screen columns it draws
+rendx1:		dc.w	0
+rgood:		dc.w	0		; result: nonzero if enough were rescued
 torchgap:	dc.w	0
+typed:		dc.w	0		; the title: the level number being typed,
+digtime:	dc.w	0		; and when its last digit was
 indoors:	dc.w	0		; nonzero: in a level (the doors are drawn)		; the torches: this far each side of exitx
 hoverst:	dc.w	0		; the state of the Clinker under the mouse (-1: none)
 shownout:	dc.w	0		; what the status line shows

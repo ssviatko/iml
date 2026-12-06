@@ -7,7 +7,8 @@ off a girder too high to survive, back and forth between two walls. Give them jo
 that enough of them reach the exit door, the one with a torch burning on each side.
 
 There are two versions that play exactly the same: foundry/foundry68.s for the 68000 and
-foundry/foundry816.a for the 65816. There are 10 levels. It's played with the mouse.
+foundry/foundry816.a for the 65816. There are 30 levels, some of them wider than the
+screen. It's played with the mouse.
 
 
 Contents
@@ -35,7 +36,9 @@ fconsole, then load the game at $20000 and run it from the monitor:
 
 **The title screen:**
 
-* Left and right arrows (or - and +) choose the level to start at.
+* Type a level's number to go straight to it (2 then 5 for level 25; two digits within
+  2 seconds make one number), or step through them with the left and right arrows (or -
+  and +).
 * A click, Space or Return starts it.
 * Q (or Escape) goes back to the monitor.
 
@@ -47,6 +50,15 @@ The screen
 ----------
 
 The playfield is the top 224 rows: the plant, its terrain, the chute and the exit.
+
+**Wider levels.** Some levels are up to twice the screen's width; the view starts with the
+chute in it. To see the rest:
+
+* the left and right arrow keys pan 16 pixels a press (hold them down to keep going);
+* the mouse at the playfield's left or right edge pans while it stays there.
+
+A blinking arrow at the playfield's left or right edge means there's more of the level
+that way.
 
 | What you see | What it is |
 |--------------|------------|
@@ -155,31 +167,55 @@ The buttons, left to right:
 | pause (lit while paused) | P | pause; you can still choose jobs and give them |
 | nuke | N N | press twice within a second: every Clinker gets a bomb, and no more come out |
 | | F | fast forward (3 times as fast); again for normal speed |
+| | ← → | pan a wider level (the mouse at the playfield's edge pans too) |
 | | Escape | give up this level (back to the title screen) |
 
 Holding − or + down keeps changing the rate.
 
 **The level ends** when every Clinker is out and none are left in the plant, or when
 the time runs out. If you rescued enough, the next level comes; if not, you try again.
-Escape on the result goes back to the title. After the tenth level you've saved the
-foundry.
+Escape on the result goes back to the title. After the thirtieth level you've saved
+the foundry.
 
 
 The levels
 ----------
 
-| No. | Name | Clinkers | Rescue | Jobs |
-|-----|------|----------|--------|------|
-| 1  | FIRST SHIFT      | 10 | 50% | 2 dig, 2 build, 2 block |
-| 2  | DIG DEEP         | 10 | 70% | 5 dig |
-| 3  | LAVA RUN         | 12 | 60% | 4 build, 2 block |
-| 4  | THE WALL         | 12 | 70% | 3 bash, 3 climb |
-| 5  | HIGH FURNACE     | 10 | 80% | 10 float |
-| 6  | STEEL FLOOR      | 12 | 70% | 5 mine |
-| 7  | HOLD THE LINE    | 15 | 50% | 2 block, 4 build |
-| 8  | BLAST FURNACE    | 10 | 80% | 2 bomb, 1 block |
-| 9  | CLIMB THE STACKS | 12 | 70% | 12 climb, 12 float |
-| 10 | FOUNDRY FLOOR    | 20 | 60% | 3 build, 2 block, 2 float, 2 dig |
+docs/foundry-levels.md is a guide to every level: its layout, a solution that has been
+played through, and tips. It has spoilers.
+
+| No. | Name | Width | Clinkers | Rescue | Jobs |
+|-----|------|-------|----------|--------|------|
+| 1  | FIRST SHIFT      | 480 | 10 | 50% | 2 dig, 2 build, 2 block |
+| 2  | DIG DEEP         | 480 | 10 | 70% | 5 dig |
+| 3  | LAVA RUN         | 480 | 12 | 60% | 4 build, 2 block |
+| 4  | THE WALL         | 480 | 12 | 70% | 3 bash, 3 climb |
+| 5  | HIGH FURNACE     | 480 | 10 | 80% | 10 float |
+| 6  | STEEL FLOOR      | 480 | 12 | 70% | 5 mine |
+| 7  | HOLD THE LINE    | 480 | 15 | 50% | 2 block, 4 build |
+| 8  | BLAST FURNACE    | 480 | 10 | 80% | 2 bomb, 1 block |
+| 9  | CLIMB THE STACKS | 480 | 12 | 70% | 12 climb, 12 float |
+| 10 | FOUNDRY FLOOR    | 480 | 20 | 60% | 3 build, 2 block, 2 float, 2 dig |
+| 11 | NIGHT SHIFT      | 640 | 12 | 80% | 4 dig |
+| 12 | BRIDGE WORKS     | 480 | 15 | 60% | 4 build, 1 block |
+| 13 | THREE STACKS     | 720 | 12 | 90% | 12 climb |
+| 14 | DEEP MINE        | 480 | 12 | 80% | 3 mine |
+| 15 | THE GAUNTLET     | 720 | 12 | 90% | 4 bash |
+| 16 | FLOAT DOWN       | 480 | 10 | 70% | 10 float, 2 build, 1 block |
+| 17 | BOMB SQUAD       | 480 | 10 | 70% | 3 bomb |
+| 18 | STAIRWAY         | 480 | 12 | 80% | 3 build |
+| 19 | LAVA LAKE        | 480 | 15 | 50% | 5 build, 1 block |
+| 20 | DIG AND BASH     | 720 | 12 | 75% | 2 dig, 3 bash |
+| 21 | CHIMNEY          | 480 | 10 | 80% | 10 climb |
+| 22 | SLAG HEAP        | 480 | 12 | 70% | 2 build, 1 block |
+| 23 | MINER'S LUCK     | 480 | 12 | 80% | 2 mine |
+| 24 | PRESSURE VALVE   | 480 | 20 | 90% | 2 bomb, 1 block |
+| 25 | OVER THE TOP     | 480 | 12 | 75% | 12 climb, 2 dig |
+| 26 | RIVETS           | 480 | 15 | 85% | 3 bash |
+| 27 | FIREWALK         | 800 | 12 | 60% | 5 build, 1 block |
+| 28 | THE DROP         | 480 | 15 | 80% | 15 float, 1 block |
+| 29 | SMELTER          | 480 | 15 | 50% | 1 dig, 15 float, 4 build, 1 block |
+| 30 | FINAL POUR       | 960 | 20 | 70% | 3 bash, 3 build, 2 block, 20 climb |
 
 
 Tips
@@ -197,6 +233,8 @@ Tips
 * **Bombs make holes, not friends.** The hole is round, 20 pixels across, centered a
   little above the bomber's feet. Stand it right against a thin wall.
 * **The nuke** ends a level that can't be won any more without waiting out the clock.
+* **Look before you leap.** On a wide level, pan along it first (pause if you like) to
+  see what's between the chute and the exit.
 * **Faster release** gets a crowd moving at once. Slower gives each worker time to finish
   before the next one arrives.
 
@@ -212,6 +250,9 @@ The game uses the machine's hardware for nearly everything it draws:
 * **The video memory** holds the terrain, over the layer. Air is the layer's overlay
   color, so the plant shows through it, and a hole dug is just a blitter fill with that
   color.
+* **Scrolling.** The screen is a 480 pixel window on a level up to 960 wide. Panning is
+  one blitter copy that slides the screen along, then the strip that comes into view is
+  drawn from the terrain mask; the tile layer scrolls by changing its scroll x.
 * **The terrain mask**, a byte a pixel at $050000, is what the Clinkers walk on: air,
   slag, steel, brick or lava.
   * A level is a list of rectangles and ramps. DMA fills the mask with them a row at a
@@ -225,6 +266,7 @@ The game uses the machine's hardware for nearly everything it draws:
   * the Clinkers, 16 × 16, up to 40;
   * their countdowns, 8 × 8;
   * the two torches;
+  * the "more this way" arrows at the playfield's edges;
   * the mouse cursor, which is linked in after them (MOUSE_SPRITE).
 
   A sprite's picture is a pointer into the graphics, so animating it changes one
@@ -249,10 +291,10 @@ Memory:
 | Address | What |
 |---------|------|
 | $020000-$02FFFF | the program and its variables (on the 65816: bank 2, with the direct page at $00D000 and a stack below $00E000) |
-| $030000-$047FFF | the graphics and the levels |
+| $030000-$04BFFF | the graphics and the levels |
 | $04C000- | the sprite table |
 | $04D000- | the tile layer's map |
-| $050000-$06A3FF | the terrain mask |
+| $050000-$0847FF | the terrain mask: the level's width × 224 |
 
 The two versions are kept routine for routine the same, so a change to one goes into
 the other.

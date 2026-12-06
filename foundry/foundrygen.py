@@ -494,6 +494,29 @@ def icons(sprs, names):
     out.append(p)
     return out
 
+def arrows():
+    # the "more this way" arrows at the playfield's edges: left, right; bright and dim
+    out = []
+    for bright in (1, 0):
+        p = Pic(16, 16)
+        fill, edge = (0xFD4, 0x420) if bright else (0xA82, 0x210)
+        for y in range(16):
+            for x in range(16):
+                dx, dy = x - 3, abs(y - 7.5)
+                if dx >= 0 and dy <= 7 - dx * 0.9 and x < 12:
+                    p.set(x, y, fill)
+        for y in range(16):
+            for x in range(16):
+                if p.get(x, y) == KEY:
+                    for ox, oy in ((-1, 0), (1, 0), (0, -1), (0, 1)):
+                        xx, yy = x + ox, y + oy
+                        if 0 <= xx < 16 and 0 <= yy < 16 and p.get(xx, yy) == fill:
+                            p.set(x, y, edge)
+                            break
+        out.append(p.mirror())              # pointing left
+        out.append(p)                       # pointing right
+    return out
+
 def selcursor():
     # a selection box with a dot in the middle: a cursor record (hot spot 7, 8)
     p = Pic(16, 16)
@@ -523,9 +546,11 @@ def selcursor():
 ROCK, STEEL, LAVA, BRICKM = 1, 2, 8, 4
 SKILLS = ['climb', 'float', 'bomb', 'block', 'build', 'bash', 'mine', 'dig']
 
-def L(name, total, need, rate, minutes, hatch, exit_, skills, pieces, style=0):
+def L(name, total, need, rate, minutes, hatch, exit_, skills, pieces, style=0, width=480):
+    # width: 480 (one screen) up to 960, a multiple of 16; wider levels scroll
+    assert width % 16 == 0 and 480 <= width <= 960
     return dict(name=name, total=total, need=need, rate=rate, minutes=minutes, hatch=hatch,
-                exit=exit_, skills=skills, pieces=pieces, style=style)
+                exit=exit_, skills=skills, pieces=pieces, style=style, width=width)
 
 def R(x, y, w, h, m):
     return ('R', x, y, w, h, m)
@@ -559,12 +584,68 @@ LEVELS = [
       [R(0, 200, 480, 24, ROCK), R(240, 40, 32, 160, STEEL)], 1),
     L("FOUNDRY FLOOR", 20, 60, 50, 8, (50, 40), (440, 169), sk(build=3, block=2, float=2, dig=2),
       [R(0, 90, 200, 20, ROCK), R(150, 150, 90, 10, ROCK), R(0, 200, 192, 24, STEEL),
-       R(192, 192, 96, 32, LAVA), R(288, 170, 192, 54, ROCK), RAMP(288, 150, 40, 20, BRICKM, 1)], 2),
+       R(192, 208, 96, 16, LAVA), R(288, 170, 192, 54, ROCK), RAMP(278, 150, 50, 20, BRICKM, 1)], 2),
+    # ---- 11-30
+    L("NIGHT SHIFT", 12, 80, 50, 5, (60, 40), (600, 199), sk(dig=4),
+      [R(0, 100, 640, 12, ROCK), R(0, 150, 640, 12, BRICKM), R(0, 200, 640, 24, ROCK)], 1, 640),
+    L("BRIDGE WORKS", 15, 60, 50, 6, (40, 110), (440, 179), sk(build=4, block=1),
+      [R(0, 180, 192, 44, ROCK), R(192, 192, 96, 32, LAVA), R(288, 180, 192, 44, ROCK)], 2),
+    L("THREE STACKS", 12, 90, 50, 6, (60, 130), (680, 199), sk(climb=12),
+      [R(0, 200, 720, 24, ROCK), R(160, 144, 24, 56, STEEL), R(330, 144, 24, 56, STEEL),
+       R(500, 144, 24, 56, STEEL)], 0, 720),
+    L("DEEP MINE", 12, 80, 50, 5, (60, 50), (420, 183), sk(mine=3),
+      [R(0, 100, 480, 40, ROCK), R(0, 100, 160, 40, STEEL), R(0, 184, 480, 40, ROCK)], 1),
+    L("THE GAUNTLET", 12, 90, 50, 6, (60, 130), (680, 199), sk(bash=4),
+      [R(0, 200, 720, 24, ROCK), R(180, 100, 24, 100, BRICKM), R(360, 100, 24, 100, BRICKM),
+       R(540, 100, 24, 100, BRICKM), R(180, 92, 24, 8, STEEL), R(360, 92, 24, 8, STEEL),
+       R(540, 92, 24, 8, STEEL)], 2, 720),
+    L("FLOAT DOWN", 10, 70, 50, 5, (40, 10), (430, 199), sk(float=10, build=2, block=1),
+      [R(0, 60, 240, 12, STEEL), R(0, 200, 240, 24, ROCK), R(240, 208, 48, 16, LAVA),
+       R(288, 200, 192, 24, ROCK)]),
+    L("BOMB SQUAD", 10, 70, 50, 6, (60, 130), (450, 199), sk(bomb=3),
+      [R(0, 200, 480, 24, ROCK), R(240, 120, 8, 80, BRICKM), R(400, 120, 8, 80, BRICKM),
+       R(232, 112, 24, 8, STEEL), R(392, 112, 24, 8, STEEL)], 1),
+    L("STAIRWAY", 12, 80, 50, 5, (60, 130), (440, 151), sk(build=3),
+      [R(0, 200, 480, 24, ROCK), R(300, 152, 180, 48, BRICKM)], 2),
+    L("LAVA LAKE", 15, 50, 40, 7, (40, 110), (440, 139), sk(build=5, block=1),
+      [R(0, 180, 160, 44, ROCK), R(160, 192, 112, 32, LAVA), R(272, 140, 208, 84, ROCK)]),
+    L("DIG AND BASH", 12, 75, 50, 6, (60, 60), (680, 169), sk(dig=2, bash=3),
+      [R(0, 110, 720, 16, ROCK), R(0, 170, 720, 54, ROCK), R(300, 126, 20, 44, BRICKM),
+       R(520, 126, 20, 44, BRICKM)], 1, 720),
+    L("CHIMNEY", 10, 80, 50, 5, (60, 130), (420, 80), sk(climb=10),
+      [R(0, 200, 480, 24, ROCK), R(360, 89, 120, 111, STEEL), R(360, 81, 120, 8, BRICKM)], 2),
+    L("SLAG HEAP", 12, 50, 50, 5, (60, 130), (440, 199), sk(build=2, block=1),
+      [R(0, 200, 336, 24, ROCK), RAMP(140, 120, 80, 80, ROCK, 0), RAMP(220, 120, 80, 80, ROCK, 1),
+       R(336, 208, 48, 16, LAVA), R(384, 200, 96, 24, ROCK)]),
+    L("MINER'S LUCK", 12, 80, 50, 5, (60, 50), (440, 191), sk(mine=2),
+      [R(0, 100, 480, 48, ROCK), R(0, 192, 192, 32, LAVA), R(192, 192, 288, 32, ROCK)], 1),
+    L("PRESSURE VALVE", 20, 90, 90, 6, (100, 130), (440, 199), sk(bomb=2, block=1),
+      [R(48, 200, 432, 24, ROCK), R(0, 208, 48, 16, LAVA), R(300, 120, 10, 80, BRICKM),
+       R(292, 112, 26, 8, STEEL)], 2),
+    L("OVER THE TOP", 12, 75, 50, 5, (60, 130), (400, 199), sk(climb=12, dig=2),
+      [R(0, 200, 480, 24, ROCK), R(240, 90, 16, 110, STEEL), R(256, 140, 224, 16, ROCK),
+       R(464, 156, 16, 44, STEEL)]),
+    L("RIVETS", 15, 85, 50, 5, (60, 140), (440, 199), sk(bash=3),
+      [R(0, 200, 480, 24, STEEL), R(0, 130, 480, 10, STEEL), R(200, 140, 16, 60, BRICKM),
+       R(330, 140, 16, 60, BRICKM)], 1),
+    L("FIREWALK", 12, 60, 50, 7, (40, 110), (760, 179), sk(build=5, block=1),
+      [R(0, 180, 192, 44, ROCK), R(192, 192, 32, 32, LAVA), R(224, 180, 64, 44, ROCK),
+       R(288, 192, 32, 32, LAVA), R(320, 180, 160, 44, ROCK), R(480, 192, 32, 32, LAVA),
+       R(512, 180, 288, 44, ROCK)], 2, 800),
+    L("THE DROP", 15, 70, 50, 6, (240, 10), (440, 199), sk(float=15, block=1),
+      [R(160, 40, 160, 12, ROCK), R(0, 200, 160, 24, ROCK), R(160, 208, 160, 16, LAVA),
+       R(320, 200, 160, 24, ROCK)]),
+    L("SMELTER", 15, 50, 40, 8, (60, 30), (440, 169), sk(float=15, build=4, block=1),
+      [R(0, 90, 150, 14, ROCK), R(0, 200, 176, 24, ROCK), R(176, 208, 128, 16, LAVA),
+       R(304, 170, 176, 54, ROCK)], 1),
+    L("FINAL POUR", 20, 70, 50, 9, (60, 130), (920, 199), sk(bash=3, build=3, block=2, climb=20),
+      [R(0, 200, 960, 24, ROCK), R(150, 100, 20, 100, BRICKM), R(288, 208, 48, 16, LAVA),
+       R(400, 150, 16, 50, STEEL), R(700, 110, 20, 90, BRICKM), R(696, 102, 28, 8, STEEL)], 2, 960),
 ]
 
 def layermap(lv, idx):
     # the plant behind: a pattern of panels, girders and pipes, and the lava where it is
-    W, H = 30, 14
+    W, H = lv['width'] // 16, 14
     rnd = random.Random(500 + idx)
     m = [[T_WALL] * W for _ in range(H)]
     girders = [3, 9] if lv['style'] == 0 else ([2, 7, 11] if lv['style'] == 1 else [5])
@@ -605,8 +686,10 @@ def leveldata():
         b += w(lv['total']) + w(lv['need']) + w(lv['rate']) + w(lv['minutes'])   # +24
         b += w(hx) + w(hy) + w(ex) + w(ey)                       # +32
         b += [s for s in lv['skills']]                           # +40: 8 skill counts
-        b += layermap(lv, i)                                     # +48: 420 bytes
-        for pc in lv['pieces']:                                  # +468: the pieces
+        m = layermap(lv, i)
+        b += w(lv['width']) + w(52 + len(m))                     # +48 width, +50 pieces at
+        b += m                                                   # +52: the layer's map
+        for pc in lv['pieces']:                                  # the pieces
             if pc[0] == 'R':
                 _, x, y, ww, h, m = pc
                 b += [1, m] + w(x) + w(y) + w(ww) + w(h)
@@ -634,6 +717,7 @@ def main():
     blocks.append(('gfx_tex', texture('rock').words() + texture('steel').words() + texture('brick').words()))
     blocks.append(('gfx_tiles', sum((p.words() for p in tiles()), [])))
     blocks.append(('cur_select', selcursor()))
+    blocks.append(('gfx_arrows', sum((p.words() for p in arrows()), [])))
     lvls = leveldata()
     for i, b in enumerate(lvls):
         blocks.append(('level%d' % i, b))
