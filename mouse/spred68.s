@@ -866,6 +866,11 @@ c_rom:
 c_frommem:
 	bsr	askaddr
 	bcs	nothing
+	cmp.l	#$20000,d0		; not in the editor's own memory ($20000-$5FFFF): the
+	blo.s	.ok			; table would be overwritten
+	cmp.l	#$5ffff,d0
+	bls	inuse
+.ok:
 	move.l	d0,a0
 	moveq	#0,d7			; the next fields are addresses
 	moveq	#0,d6

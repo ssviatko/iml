@@ -1259,10 +1259,22 @@ c_rom:
 ; a sprite table in memory (as the hardware reads it): its address
 !zone c_frommem
 c_frommem:
-	jsr askaddr
+	jsr askaddr			; (d7 = the address too)
 	bcc +
 	jmp nothing
-+	stz d7				; the next fields are addresses
++	lda #$ffff			; not in the editor's own memory ($20000-$5FFFF): the
+	sta t0				; table would be overwritten
+	lda #$0001
+	sta t1
+	jsr above
+	bcc .ok
+	lda #$0005
+	sta t1
+	jsr above
+	bcs .ok
+	jmp inuse
+.ok:
+	stz d7				; the next fields are addresses
 	stz d7+2
 	stz d6
 	lda #NSLOTS

@@ -196,6 +196,8 @@ hardware:
 * It follows the +8 fields as addresses. A +8 field below the table's own address is
   taken as an offset from its start instead, so a table file loaded into memory works
   too: `./bload -a 100000h warren/warren.spr`, then FROM MEM, address 100000.
+* The table can't be in the editor's own memory, $20000-$5FFFF: the editor overwrites
+  it ("NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM"). $60000-$17FFFF is free for it.
 * It takes up to 64 sprites, 8 × 8 or 16 × 16.
 * Sprites whose pixels are at a pointer (+1 bit 6) are fine. For example, address 1090
   is the mouse cursor's own sprite (docs/mouse.md).
