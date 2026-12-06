@@ -286,6 +286,13 @@ same pixels and levels. It also writes where each thing is in it, for each assem
 (foundrygfx.i, foundrygfx.a). ACME can only make 64K, so make pads the 65816's code
 to 64K and adds foundrygfx.bin after it.
 
+foundrygen.py also writes the sprites as a sprite table file, foundry/foundry.spr, to
+look at in the sprite editor (docs/sprite-editor.md): copy it onto a volume (`./filer
+vol0 -e -s foundry/foundry.spr -d FOUNDRY.SPR`) and LOAD TBL it. The editor takes 64
+sprites, so it has the right-facing Clinker frames (the left-facing ones are their
+mirror images), the frames that face neither way, the countdown digits (8 × 8), the
+torches and the arrows: 59 in all.
+
 Memory:
 
 | Address | What |

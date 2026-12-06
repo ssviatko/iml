@@ -269,6 +269,23 @@ def font(path):
     return out
 
 
+def sprtable(pics, key):
+    # a sprite table file for the sprite editor's LOAD TBL (docs/sprite-editor.md): a count,
+    # a pad byte, then each sprite (size, shown, copy, 0, x, y, the next one's offset from
+    # the start (0 for the last), the see-through color, the pixels), little endian.
+    # pics: (size, pixel bytes) pairs, at most 64
+    assert len(pics) <= 64
+    out = [len(pics), 0]
+    for i, (size, data) in enumerate(pics):
+        assert len(data) == size * size * 2
+        start = len(out)
+        nxt = 0 if i == len(pics) - 1 else start + 14 + len(data)
+        out += [size, 0x80, 1, 0, 0, 0, 0, 0]
+        out += [nxt & 0xff, (nxt >> 8) & 0xff, (nxt >> 16) & 0xff, 0]
+        out += [key & 0xff, key >> 8] + list(data)
+    return bytes(out)
+
+
 def main():
     rom, outdir = sys.argv[1], sys.argv[2]
     tiles = [tile_floor(1, 0), tile_floor(2, 3), tile_wall(), tile_crate(False),
@@ -280,6 +297,10 @@ def main():
               ("gfx_sprites", sum((words(s) for s in sprites), []), "the 16 x 16 sprites (see the S_ numbers), 512 bytes each"),
               ("gfx_shell", words(shell()), "the shell, an 8 x 8 sprite (128 bytes)"),
               ("gfx_font", font(rom), "characters 32-127, 8 rows each, bit 5 leftmost")]
+    # the sprites as a sprite table file, to look at in the sprite editor (LOAD TBL):
+    # the tank (8 ways), the drone (4 frames), the explosion (6), then the shell (8 x 8)
+    with open(outdir + "/warren.spr", "wb") as f:
+        f.write(sprtable([(16, words(s)) for s in sprites] + [(8, words(shell()))], 0x0F0F))
     head = "; made by warrengen.py: don't edit (make warren builds it again)\n"
     with open(outdir + "/warrengfx.i", "w") as f68, open(outdir + "/warrengfx.a", "w") as f816:
         f68.write(head)

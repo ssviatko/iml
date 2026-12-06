@@ -704,6 +704,23 @@ def leveldata():
 
 # ---- writing it out -----------------------------------------------------------------------
 
+def sprtable(pics, key):
+    # a sprite table file for the sprite editor's LOAD TBL (docs/sprite-editor.md): a count,
+    # a pad byte, then each sprite (size, shown, copy, 0, x, y, the next one's offset from
+    # the start (0 for the last), the see-through color, the pixels), little endian.
+    # pics: (size, pixel bytes) pairs, at most 64
+    assert len(pics) <= 64
+    out = [len(pics), 0]
+    for i, (size, data) in enumerate(pics):
+        assert len(data) == size * size * 2
+        start = len(out)
+        nxt = 0 if i == len(pics) - 1 else start + 14 + len(data)
+        out += [size, 0x80, 1, 0, 0, 0, 0, 0]
+        out += [nxt & 0xff, (nxt >> 8) & 0xff, (nxt >> 16) & 0xff, 0]
+        out += [key & 0xff, key >> 8] + list(data)
+    return bytes(out)
+
+
 def main():
     outdir = sys.argv[1] if len(sys.argv) > 1 else '.'
     sprs, names, ndir = sprites()
@@ -718,6 +735,14 @@ def main():
     blocks.append(('gfx_tiles', sum((p.words() for p in tiles()), [])))
     blocks.append(('cur_select', selcursor()))
     blocks.append(('gfx_arrows', sum((p.words() for p in arrows()), [])))
+    # the sprites as a sprite table file, to look at in the sprite editor (LOAD TBL). The
+    # editor takes 64, so the left-facing frames (mirror images) are left out: the right-facing
+    # ones, the ones that face neither way, the countdown digits, the torches and the arrows
+    pics = [(16, p.words()) for p in sprs[:ndir]] + [(16, p.words()) for p in sprs[2 * ndir:]]
+    pics += [(8, p.words()) for p in digits()] + [(16, p.words()) for p in torches()]
+    pics += [(16, p.words()) for p in arrows()]
+    with open(os.path.join(outdir, 'foundry.spr'), 'wb') as f:
+        f.write(sprtable(pics, KEY))
     lvls = leveldata()
     for i, b in enumerate(lvls):
         blocks.append(('level%d' % i, b))

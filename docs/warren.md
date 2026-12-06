@@ -243,6 +243,11 @@ with the CPU held to 4 MHz (IO_SPEED).
 * **Graphics.** warrengen.py draws all the pictures, the tiles, the sprites and the font,
   and writes them for both assemblers (warrengfx.i, warrengfx.a). Both versions show
   exactly the same pixels. The sprites' transparency color is $0F0F.
+* **The sprites in the sprite editor.** warrengen.py also writes them as a sprite table
+  file, warren/warren.spr: the tank's 8 directions, the drone's 4 frames, the
+  explosion's 6, then the 8 × 8 shell. Copy it onto a volume (`./filer vol0 -e -s
+  warren/warren.spr -d WARREN.SPR`) and load it with the sprite editor's LOAD TBL
+  (docs/sprite-editor.md).
 
 Memory it uses:
 

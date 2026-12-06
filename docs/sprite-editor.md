@@ -227,3 +227,11 @@ Tips
 * **Undo while you work.** It covers one step, so a slip with FILL is one U away.
 * **8 × 8 sprites** are good for shots and small effects. The 30 pixel squares make
   them easy to paint.
+* **The games' sprites.** make writes each game's sprites as a table file:
+  `warren/warren.spr` (Iron Warren's 19) and `foundry/foundry.spr` (59 of Foundry
+  Fall's). Copy one onto a volume and LOAD TBL it:
+
+      ./filer vol0 -e -s warren/warren.spr -d WARREN.SPR
+
+  Edits there don't go back into the games by themselves: the games' pictures are
+  drawn by warrengen.py and foundrygen.py.

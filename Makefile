@@ -49,9 +49,9 @@ all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both
-warren: warren/warren68.bin warren/warren816.bin
+warren: warren/warren68.bin warren/warren816.bin warren/warren.spr
 
-warren/warrengfx.i warren/warrengfx.a &: warren/warrengen.py char_rom.h
+warren/warrengfx.i warren/warrengfx.a warren/warren.spr &: warren/warrengen.py char_rom.h
 	cd warren && python3 warrengen.py ../char_rom.h .
 
 warren/warren68.bin: warren/warren68.s warren/warrengfx.i
@@ -64,9 +64,9 @@ warren/warren816.bin: warren/warren816.a warren/warrengfx.a
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
 # (at $30000) and where things are in it. ACME makes at most 64K, so the 65816's code
 # (foundry816c.bin) is padded to 64K and foundrygfx.bin added after it
-foundry: foundry/foundry68.bin foundry/foundry816.bin
+foundry: foundry/foundry68.bin foundry/foundry816.bin foundry/foundry.spr
 
-foundry/foundrygfx.bin foundry/foundrygfx.i foundry/foundrygfx.a &: foundry/foundrygen.py
+foundry/foundrygfx.bin foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr &: foundry/foundrygen.py
 	cd foundry && python3 foundrygen.py .
 
 foundry/foundry68.bin: foundry/foundry68.s foundry/foundrygfx.bin foundry/foundrygfx.i
@@ -203,6 +203,6 @@ clean:
 	rm -f $(GCONV_TARGET)
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
-	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a
-	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a
+	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr
+	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr
 
