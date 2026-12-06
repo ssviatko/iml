@@ -193,7 +193,9 @@ hardware:
 
 **FROM MEM** asks for an address and loads the sprite table there:
 
-* It follows the +8 fields as addresses.
+* It follows the +8 fields as addresses. A +8 field below the table's own address is
+  taken as an offset from its start instead, so a table file loaded into memory works
+  too: `./bload -a 100000h warren/warren.spr`, then FROM MEM, address 100000.
 * It takes up to 64 sprites, 8 × 8 or 16 × 16.
 * Sprites whose pixels are at a pointer (+1 bit 6) are fine. For example, address 1090
   is the mouse cursor's own sprite (docs/mouse.md).

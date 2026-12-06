@@ -1733,12 +1733,17 @@ floodfill:
 ; ---- tables in memory and in files ---------------------------------------------------------
 
 ; a sprite table at pa (a count, a pad, then the sprites) into the slots from d6, at most
-; d5 sprites. A sprite's next field is an address (d7 = 0) or an offset from d7 (32
+; d5 sprites. A sprite's next field is an address (d7 = 0; but one below the table's
+; start is an offset from it, as in a table file loaded into memory) or an offset from d7 (32
 ; bits). d4 = nonzero: a sprite may have its pixels at a pointer (+1 bit 6). A = how many
 ; were taken (slot d6 on), carry clear; carry set: it isn't a table of 8 x 8 and 16 x 16
 ; sprites (nothing changed)
 !zone parsetab
 parsetab:
+	lda pa
+	sta tbase
+	lda pa+2
+	sta tbase+2
 	lda [pa]
 	and #$00ff
 	bne +
@@ -1868,6 +1873,25 @@ parsetab:
 	lda t4
 	adc d7+2
 	sta pb+2
+	lda d7				; a table in memory: a next field below the table's start
+	ora d7+2			; is an offset (a table file loaded into memory), not an
+	bne .ad				; address
+	lda pb+2
+	cmp tbase+2
+	bcc .rel
+	bne .ad
+	lda pb
+	cmp tbase
+	bcs .ad
+.rel:
+	lda pb
+	clc
+	adc tbase
+	sta pb
+	lda pb+2
+	adc tbase+2
+	sta pb+2
+.ad:
 	lda #1				; (Z clear)
 .nr:
 	rts
@@ -2954,6 +2978,7 @@ cbev:		!16 0			; (the callback's)
 cbx:		!16 0
 cby:		!16 0
 cbnext:		!16 0
+tbase:		!32 0			; parsetab: the table's start
 cur:		!16 0			; the slot being edited
 nslots:		!16 0			; the sprites in the table
 slotsize:	!16 0			; this slot's size,
