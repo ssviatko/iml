@@ -654,9 +654,30 @@ torches:
 ; ---- the mouse ------------------------------------------------------------------------
 
 ; the callback (interrupt time): D0 = the event, D1 = x, D2 = y, D3 = the button: into the
-; ring (unless it's full)
+; ring. A move right behind a move replaces it, and a press or release replaces the
+; newest move if the ring is full (none is lost)
 callback:
 	move.w	rhead,d4
+	cmp.w	rtail,d4
+	beq.s	.add			; (empty)
+	move.w	d4,d5			; the newest event: D5 = its offset
+	subq.w	#1,d5
+	and.w	#RINGN-1,d5
+	lsl.w	#3,d5
+	lea	ring,a0
+	cmp.w	#3,(a0,d5.w)
+	bne.s	.add			; not a move
+	cmp.w	#3,d0			; a move after a move: it takes its place (only the
+	beq.s	.over			; latest place matters)
+	move.w	d4,d6			; a button after a move: if there's no room, it takes
+	addq.w	#1,d6			; the move's place (a press or a release is never lost)
+	and.w	#RINGN-1,d6
+	cmp.w	rtail,d6
+	bne.s	.add
+.over:
+	adda.w	d5,a0
+	bra.s	.store
+.add:
 	move.w	d4,d5
 	addq.w	#1,d5
 	and.w	#RINGN-1,d5
@@ -665,12 +686,15 @@ callback:
 	lea	ring,a0
 	lsl.w	#3,d4
 	adda.w	d4,a0
+	bsr.s	.store
+	move.w	d5,rhead
+.full:
+	rts
+.store:
 	move.w	d0,(a0)+
 	move.w	d3,(a0)+
 	move.w	d1,(a0)+
 	move.w	d2,(a0)
-	move.w	d5,rhead
-.full:
 	rts
 
 ; the next event: D0 = the kind (1 press, 2 release, 3 move), D1 = x, D2 = y, D3 = the

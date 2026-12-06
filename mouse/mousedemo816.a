@@ -502,6 +502,7 @@ line:
 	sta d5				; dx
 	ldx #1
 	stx t0				; sx
+	lda d5				; (its sign: LDX changed the flags)
 	bpl .x
 	eor #$ffff
 	inc
@@ -515,6 +516,7 @@ line:
 	sta d7				; dy
 	ldx #1
 	stx t1				; sy
+	lda d7
 	bpl .y
 	eor #$ffff
 	inc

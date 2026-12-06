@@ -807,12 +807,35 @@ torches:
 ; ---- the mouse ------------------------------------------------------------------------
 
 ; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y; D and
-; DB are this program's. Into the ring (unless it's full)
+; DB are this program's. Into the ring: a move right behind a move replaces it, and a
+; press or release replaces the newest move if the ring is full (none is lost)
 !zone callback
 callback:
 	sta cbev
 	stx cbx
 	sty cby
+	lda rhead
+	cmp rtail
+	beq .add			; (empty)
+	dec				; the newest event: X = its offset
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add			; not a move
+	lda cbev			; a move after a move: it takes its place (only the
+	and #$00ff			; latest place matters)
+	cmp #3
+	beq .put
+	lda rhead			; a button after a move: if there's no room, it takes
+	inc				; the move's place (a press or a release is never lost)
+	and #RINGN-1
+	cmp rtail
+	beq .put
+.add:
 	lda rhead
 	inc
 	and #RINGN-1
@@ -824,6 +847,15 @@ callback:
 	asl
 	asl
 	tax
+	jsr .store
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+.put:
+	jsr .store
+	rtl
+.store:
 	lda cbev
 	and #$00ff
 	sta ring,x
@@ -835,10 +867,7 @@ callback:
 	sta ring+4,x
 	lda cby
 	sta ring+6,x
-	lda cbnext
-	sta rhead
-.full:
-	rtl
+	rts
 
 ; the next event: d0 = the kind, d1 = x, d2 = y, d3 = the button; carry set: none
 !zone getevent
