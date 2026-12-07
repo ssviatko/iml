@@ -24,8 +24,44 @@ struct option g_options[] = {
     { "no-sound", no_argument, NULL, 'n' },		// no sound device: sounds play in silence
     { "sound-dump", required_argument, NULL, 'w' },	// also write the sound to a raw file
     { "list-sound-devices", no_argument, NULL, 'L' },	// list the ALSA devices, then quit
+    { "help", no_argument, NULL, 'h' },			// the usage (also -?)
     { NULL, 0, NULL, 0 }
 };
+
+static void usage(FILE *a_f)
+{
+    fprintf(a_f,
+        "usage: fconsole -e SERVER [options]\n"
+        "\n"
+        "  -e, --exec SERVER          the server to start and show (./m68k, ./65816, ./z80 ...)\n"
+        "  -s, --scale N              the window's size: N times 480 x 272, N = 2-8 (default 2)\n"
+        "  -d, --sound-device NAME    the ALSA device for the sound (default \"default\";\n"
+        "                             pipewire or pulse for the desktop's output, Bluetooth too)\n"
+        "  -n, --no-sound             no sound device: the sounds play in silence\n"
+        "  -w, --sound-dump FILE      also write the sound to FILE (raw: 48 kHz, 16 bit, stereo)\n"
+        "  -L, --list-sound-devices   list the ALSA output devices, then quit\n"
+        "  -?, --help                 this\n");
+}
+
+// is A_PATH a program execvp can run? (a name without a '/' is looked for on the PATH)
+static int runnable(const char *a_path)
+{
+    if (strchr(a_path, '/'))
+        return access(a_path, X_OK) == 0;
+    const char *l_path = getenv("PATH");
+    if (!l_path)
+        return 0;
+    char l_buf[4096];
+    while (*l_path) {
+        const char *l_end = strchr(l_path, ':');
+        size_t l_n = l_end ? (size_t)(l_end - l_path) : strlen(l_path);
+        snprintf(l_buf, sizeof(l_buf), "%.*s/%s", (int)l_n, l_n ? l_path : ".", a_path);
+        if (access(l_buf, X_OK) == 0)
+            return 1;
+        l_path += l_n + (l_end ? 1 : 0);
+    }
+    return 0;
+}
 
 unsigned int g_width = DEFAULTX;
 unsigned int g_height = DEFAULTY;
@@ -214,8 +250,25 @@ int main(int argc, char **argv)
     int opt;
     const char *l_snd_device = NULL, *l_snd_dump = NULL;
     int l_snd_none = 0;
-    while ((opt = getopt_long(argc, argv, "s:e:d:nw:L", g_options, NULL)) != -1) {
+    const char *l_server = NULL;
+    opterr = 0;				// (the errors are ours, below)
+    while ((opt = getopt_long(argc, argv, "s:e:d:nw:Lh?", g_options, NULL)) != -1) {
         switch (opt) {
+            case 'h':
+                usage(stdout);
+                exit(0);
+            case '?':
+                if (optopt == '?' || !strcmp(argv[optind - 1], "-?")) {	// -?
+                    usage(stdout);
+                    exit(0);
+                }
+                if (optopt)
+                    fprintf(stderr, "fconsole: -%c %s\n\n", optopt,
+                        strchr("sedw", optopt) ? "needs a value" : "isn't an option");
+                else
+                    fprintf(stderr, "fconsole: %s isn't an option, or needs a value\n\n", argv[optind - 1]);
+                usage(stderr);
+                exit(1);
             case 'd':
                 l_snd_device = optarg;
                 break;
@@ -232,16 +285,45 @@ int main(int argc, char **argv)
                 g_scale = atoi(optarg);
                 break;
             case 'e':
-                load_server(optarg);
+                l_server = optarg;
                 break;
         }
+    }
+    if (optind < argc) {
+        fprintf(stderr, "fconsole: what is \"%s\"?\n\n", argv[optind]);
+        usage(stderr);
+        exit(1);
+    }
+
+    // the server: it must be given, and be there
+    if (l_server == NULL) {
+        fprintf(stderr, "fconsole: no server: start one with -e (for example: ./fconsole -e ./m68k)\n\n");
+        usage(stderr);
+        exit(1);
+    }
+    if (!runnable(l_server)) {
+        if (strchr(l_server, '/') && access(l_server, F_OK) == 0)
+            fprintf(stderr, "fconsole: the server %s isn't a program that can be run\n", l_server);
+        else
+            fprintf(stderr, "fconsole: there's no server %s%s\n", l_server,
+                strchr(l_server, '/') ? "" : " (a server in this directory needs ./ before it)");
+        exit(1);
     }
 
     // sanity check the scale
     if ((g_scale <2) || (g_scale > 8)) {
-        fprintf(stderr, "fconsole: scale value must be between 1-8.\n");
-        exit(-1);
+        fprintf(stderr, "fconsole: the scale must be 2-8\n");
+        exit(1);
     }
+    {			// the display first: without one, no server is left behind waiting
+        Display *l_probe = XOpenDisplay(NULL);
+        if (l_probe == NULL) {
+            fprintf(stderr, "fconsole: can't open the X display (is DISPLAY set?)\n");
+            exit(1);
+        }
+        XCloseDisplay(l_probe);
+    }
+    load_server((char *)l_server);
 
     // set height/g_width
     g_width = DEFAULTX * g_scale;

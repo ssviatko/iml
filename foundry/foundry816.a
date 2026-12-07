@@ -243,6 +243,7 @@ start:
 	sta IO_VIDMODE
 	sta IO_KEYQ_CLEAR
 	+A16
+	jsr snd_init
 	stz rhead
 	stz rtail
 	lda #PW
@@ -301,6 +302,7 @@ start:
 	ldx #SHAPE_ARROW
 	jsl SYSVEC
 exit:
+	jsr snd_quit
 	+iob IO_GR_SPRITES_ON, 0
 	jsr layeroff
 	+A8
@@ -403,6 +405,7 @@ waitframe:
 	cmp #2
 	bcc .p2
 .x:
+	jsr mus_tick			; (the music goes on in every loop that waits)
 	rts
 
 ; ---- the accelerators -------------------------------------------------------------------
@@ -1304,7 +1307,18 @@ drawrun:
 ; Else carry clear, d4 = how many pixels went
 !zone dig
 dig:
+	lda frame			; a sound (no more often than every 6 frames)
+	sec
+	sbc digsnd
+	cmp #6
+	bcc +
+	lda frame
+	sta digsnd
 	lda d0
+	sta sfxx
+	lda #SFX_DIG
+	jsr sfxat
++	lda d0
 	bpl +
 	stz d0
 +	lda d1
@@ -1587,8 +1601,16 @@ playlevel:
 	jsr intro
 	lda d0
 	cmp #27
-	bne .frame
+	bne +
 	jmp .giveup
++	lda level			; the levels' three songs in turn
+-	cmp #3
+	bcc +
+	sbc #3
+	bra -
++	clc
+	adc #MUS_LVLA
+	jsr mus_start
 .frame:
 	jsr waitframe
 	inc frame
@@ -1974,6 +1996,11 @@ result:
 	bcc .no
 	inc rgood
 .no:
+	lda #MUS_FAIL
+	ldx rgood
+	beq +
+	lda #MUS_WIN
++	jsr mus_start
 	+str s_done
 	lda rgood
 	bne .t
@@ -2044,6 +2071,8 @@ percent:
 ; d0 = 0: play (from level `level`), 1: quit
 !zone title
 title:
+	lda #MUS_TITLE
+	jsr mus_start
 	jsr hideall
 	stz indoors
 	lda #0
@@ -2143,6 +2172,11 @@ title:
 	beq .play0
 	cmp #13
 	beq .play0
+	cmp #'T'			; T: the sound (all, effects only, none)
+	bne .nt
+	jsr snd_cycle
+	jmp .again
+.nt:
 	cmp #'Q'
 	beq .quit0
 	cmp #27
@@ -2271,6 +2305,8 @@ showlevelpick:
 
 !zone victory
 victory:
+	lda #MUS_VICTORY
+	jsr mus_start
 	jsr box
 	+str s_win1
 	lda #70
@@ -2756,6 +2792,10 @@ edgepan:
 ; a panel button A (0-11) pressed
 !zone button
 button:
+	pha
+	lda #SFX_CLICK
+	jsr sfxmid
+	pla
 	cmp #2
 	bcs .sk
 	sta t0				; - or +: a step now, and again while it's held
@@ -2785,7 +2825,9 @@ button:
 	lda paused			; pause
 	eor #1
 	sta paused
-	lda #10
+	beq +
+	jsr mus_hush
++	lda #10
 	jmp drawbutton
 .nk:
 	lda frame			; nuke: two presses within a second
@@ -2793,9 +2835,13 @@ button:
 	sbc nukeclick
 	cmp #30
 	bcs .first
+	lda nuke
+	bne +
 	lda #1
 	sta nuke
-	rts
+	lda #SFX_NUKE
+	jsr sfxmid
++	rts
 .first:
 	lda frame
 	sta nukeclick
@@ -2896,7 +2942,9 @@ assign:
 	bne .fl
 	lda clinks+C_FL,x
 	and #FL_CLIMB
-	bne .r
+	beq +
+	jmp .r
++
 	lda clinks+C_FL,x
 	ora #FL_CLIMB
 	sta clinks+C_FL,x
@@ -2941,6 +2989,11 @@ assign:
 	lda #12
 	sta clinks+C_N,x
 .used:
+	ldx cx
+	lda clinks+C_X,x
+	sta sfxx
+	lda #SFX_JOB
+	jsr sfxat
 	lda selskill
 	asl
 	tax
@@ -3072,7 +3125,10 @@ spawn:
 	stz clinks+C_BOMB,x
 	inc released
 	inc out
-	rts
+	lda hatchx
+	sta sfxx
+	lda #SFX_DROP
+	jmp sfxat
 
 ; a bomb ticking: at 0 the Clinker goes off
 !zone bombtick
@@ -3088,6 +3144,10 @@ bombtick:
 	lda #ST_BOOM
 	sta clinks+C_ST,x
 	stz clinks+C_ANIM,x
+	lda clinks+C_X,x
+	sta sfxx
+	lda #SFX_BOOM
+	jsr sfxat
 	lda clinks+C_X,x
 	sta d0
 	lda clinks+C_Y,x
@@ -3117,7 +3177,17 @@ die:
 	sta clinks+C_ST,x
 	stz clinks+C_ANIM,x
 	stz clinks+C_BOMB,x
-	rts
+	pha
+	lda clinks+C_X,x
+	sta sfxx
+	pla
+	cmp #ST_BURN			; (a splat, or lava)
+	beq .burn
+	lda #SFX_SPLAT
+	jmp sfxat
+.burn:
+	lda #SFX_SIZZLE
+	jmp sfxat
 
 ; is anyone (but cx) blocking at d1, d2? carry set: yes
 !zone blocked
@@ -3182,6 +3252,10 @@ hazards:
 	sta clinks+C_ST,x
 	stz clinks+C_ANIM,x
 	stz clinks+C_BOMB,x
+	lda clinks+C_X,x
+	sta sfxx
+	lda #SFX_SAVED
+	jsr sfxat
 	sec
 	rts
 .lava:
@@ -3436,7 +3510,9 @@ s_build:
 	inc clinks+C_T,x
 	lda clinks+C_T,x
 	cmp #16
-	bcc .r
+	bcs +
+	jmp .r
++
 	stz clinks+C_T,x
 	lda clinks+C_DIR,x		; something in the way at head height?
 	asl
@@ -3466,6 +3542,10 @@ s_build:
 	sta d1
 	jsr brick
 	ldx cx				; up onto it
+	lda clinks+C_X,x
+	sta sfxx
+	lda #SFX_BRICK
+	jsr sfxat
 	lda clinks+C_DIR,x
 	asl
 	asl
@@ -3479,7 +3559,10 @@ s_build:
 	lda #ST_SHRUG
 	sta clinks+C_ST,x
 	stz clinks+C_T,x
-	rts
+	lda clinks+C_X,x
+	sta sfxx
+	lda #SFX_SHRUG
+	jmp sfxat
 .stop:
 	ldx cx
 	lda #0
@@ -3741,6 +3824,52 @@ s_exit:
 	jmp gone
 .r:
 	rts
+
+; ---- sound -------------------------------------------------------------------------------
+
+; effect A from x = sfxx in the level: panned to where it is on the screen (keeps A, X, Y)
+!zone sfxat
+sfxat:
+	pha
+	phx
+	lda sfxx
+	sec
+	sbc camx
+	sec
+	sbc #PW/2			; -240 (the left edge) .. 240 (the right)
+	bmi .neg
+	cmp #256
+	bcc .ok
+	lda #255
+	bra .ok
+.neg:
+	cmp #$ff01
+	bcs .ok
+	lda #$ff01
+.ok:
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda 3,s				; (the effect)
+	jsr sfx_play
+	plx
+	pla
+	rts
+
+; effect A in the middle (keeps A, X, Y)
+sfxmid:
+	phx
+	ldx #0
+	jsr sfx_play
+	plx
+	rts
+
+	!source "../audio/snddrv816.a"
 
 ; ---- showing it --------------------------------------------------------------------------
 
@@ -4068,8 +4197,8 @@ pow10:		!32 100000,10000,1000,100,10,1
 circle:		!byte 0,4,6,7,8,8,9,9,10,10,10,10,10,9,9,8,8,7,6,4,0
 textab:		!byte 0,0,1,0,2,0,0,0
 skillstate:	!byte 0,0,0,ST_BLOCK,ST_BUILD,ST_BASH,ST_MINE,ST_DIG
-keytab:		!tx "-+=PNF",27,8,11,0
-keyacts:	!word k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc,k_left,k_right
+keytab:		!tx "-+=PNF",27,8,11,"T",0
+keyacts:	!word k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc,k_left,k_right,snd_cycle
 stnames:	!word s_none,s_walker,s_faller,s_climber,s_floater,s_blocker,s_builder
 		!word s_builder,s_basher,s_miner,s_digger,s_none,s_none,s_none,s_bomber
 
@@ -4089,7 +4218,7 @@ s_title:	!tx "FOUNDRY FALL",0
 s_sub:		!tx "GET THE CLINKERS OUT OF THE FOUNDRY",0
 s_help1:	!tx "CHOOSE A JOB ON THE PANEL, THEN CLICK A CLINKER",0
 s_help2:	!tx "KEYS: 1-8 JOBS  - + RELEASE RATE  P PAUSE",0
-s_help3:	!tx "F FAST  N N NUKE  ARROWS PAN  ESC GIVE UP",0
+s_help3:	!tx "F FAST  N N NUKE  ARROWS PAN  T SOUND  ESC GIVE UP",0
 s_start:	!tx "CLICK OR PRESS SPACE TO START",0
 s_keys:		!tx "Q TO QUIT",0
 s_startat:	!tx "LEVEL ",0
@@ -4180,3 +4309,6 @@ strbuf:		!fill 80, 0
 ; ---- the graphics and the levels: foundrygfx.bin, appended at $30000 by make (ACME makes
 ; at most 64K): here, only where things are in it
 	!source "foundrygfx.a"
+	!source "foundrysnd.a"
+digsnd:		!16 0			; the frame of the last digging sound
+sfxx:		!16 0			; (sfxat) where the sound is

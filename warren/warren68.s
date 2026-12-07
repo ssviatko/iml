@@ -124,6 +124,7 @@ start:
 	move.b	#0,IO_KEYQ_CLEAR
 	bsr	sprinit
 	bsr	layerinit
+	bsr	snd_init
 	bsr	ticks
 	move.w	d0,lastticks
 .title:
@@ -135,6 +136,7 @@ start:
 	bsr	newlevel
 .frame:
 	bsr	waitframe
+	bsr	mus_tick
 	bsr	keys
 	tst.w	quitreq
 	bne	.title
@@ -149,6 +151,7 @@ start:
 	addq.w	#1,level
 	bra	.level
 .quit:
+	bsr	snd_quit
 	move.b	#0,IO_GR_SPRITES_ON
 	clr.b	IO_GR_LAYER		; (no tile layer)
 	clr.b	IO_GR_LAYER+1
@@ -301,9 +304,12 @@ title:
 	bsr	vsync
 	bsr	hideall
 	bsr	drawtitle
+	moveq	#MUS_TITLE,d0
+	bsr	mus_start
 .loop:
 	bsr	titleanim
 	bsr	waitframe
+	bsr	mus_tick
 	addq.w	#1,tblink
 	tst.b	IO_KEYQ_SIZE
 	beq	.loop
@@ -313,6 +319,11 @@ title:
 	bsr	upper
 	cmp.b	#' ',d0
 	beq	.play
+	cmp.b	#'T',d0
+	bne	.nt
+	bsr	snd_cycle		; T: the sound (all, effects only, none)
+	bra	.loop
+.nt:
 	cmp.b	#'Q',d0
 	beq	.quit
 	cmp.b	#$1b,d0
@@ -523,6 +534,8 @@ newlevel:
 	clr.w	quitreq
 	clr.w	frame
 	bsr	bfs
+	moveq	#MUS_PLAY,d0
+	bsr	mus_start
 	movem.l	(sp)+,d0-d7/a0-a6
 	rts
 
@@ -1207,6 +1220,8 @@ update:
 	bne	.again
 	move.w	#ST_OVER,state
 	move.w	#150,timer
+	moveq	#MUS_OVER,d0
+	bsr	mus_start
 	bra	.out
 .again:
 	bsr	respawn
@@ -1263,8 +1278,13 @@ keys:
 	bra	.loop
 .n2:
 	cmp.b	#'M',d0
-	bne	.n3
+	bne	.n2t
 	bsr	mapview
+	bra	.loop
+.n2t:
+	cmp.b	#'T',d0
+	bne	.n3
+	bsr	snd_cycle		; T: the sound (all, effects only, none)
 	bra	.loop
 .n3:
 	cmp.w	#ST_PLAY,state
@@ -1333,6 +1353,7 @@ upper:
 ; P: the game stops until a key is pressed
 pause:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr	mus_hush
 	bsr	vsync
 	bsr	clearplay		; the maze without any other message
 	lea	s_paused,a0
@@ -1352,6 +1373,7 @@ pause:
 ; M: the whole maze, until a key is pressed
 mapview:
 	movem.l	d0-d7/a0-a6,-(sp)
+	bsr	mus_hush
 	move.b	#0,IO_GR_SPRITES_ON	; (no sprites over the map)
 	clr.w	mapblink
 	bsr	vsync
@@ -1408,6 +1430,9 @@ fire:
 	move.w	d3,SH_DY(a0)
 	move.w	#40,SH_LIFE(a0)
 	move.w	#6,cooldown
+	move.w	R_X(a0),d2
+	moveq	#SFX_FIRE,d0
+	bsr	sfxat
 .out:
 	movem.l	(sp)+,d0-d3/a0-a1
 	rts
@@ -1582,6 +1607,10 @@ playerdie:
 	move.w	#ST_DYING,state
 	move.w	#60,timer
 	clr.w	pspeed
+	move.w	px,d2
+	addq.w	#8,d2
+	moveq	#SFX_DIE,d0
+	bsr	sfxat
 	move.w	px,d0
 	move.w	py,d1
 	moveq	#0,d4
@@ -1641,6 +1670,9 @@ upd_shells:
 	cmp.w	#9,d0
 	bhs	.dn
 	clr.w	(a3)			; got it
+	move.w	R_X(a3),d2
+	moveq	#SFX_POP,d0
+	bsr	sfxat
 	move.w	R_X(a3),d0
 	move.w	R_Y(a3),d1
 	moveq	#0,d4
@@ -1657,6 +1689,11 @@ upd_shells:
 	bne	.h2
 	moveq	#T_CRATE2,d2		; a crate cracks,
 	bsr	settile
+	movem.l	d0/d2,-(sp)
+	move.w	R_X(a2),d2
+	moveq	#SFX_CRACK,d0
+	bsr	sfxat
+	movem.l	(sp)+,d0/d2
 	bra	.spark
 .h2:
 	cmp.b	#T_CRATE2,d2
@@ -1665,6 +1702,12 @@ upd_shells:
 	bsr	settile
 	lsl.w	#4,d0
 	lsl.w	#4,d1
+	movem.l	d0/d2,-(sp)
+	move.w	d0,d2
+	addq.w	#8,d2
+	moveq	#SFX_CRASH,d0
+	bsr	sfxat
+	movem.l	(sp)+,d0/d2
 	moveq	#0,d4
 	bsr	boom
 	moveq	#10,d0
@@ -1672,7 +1715,12 @@ upd_shells:
 	bra	.off
 .h3:
 	cmp.b	#T_HIVE,d2
-	blo	.spark
+	bhs	.hv
+	move.w	R_X(a2),d2		; a wall
+	moveq	#SFX_CLANK,d0
+	bsr	sfxat
+	bra	.spark
+.hv:
 	bsr	hithive
 .spark:
 	move.w	R_X(a2),d0
@@ -1705,6 +1753,15 @@ hithive:
 	bne	.n
 	cmp.w	R_Y(a2),d5
 	bne	.n
+	move.w	d4,d2			; (its middle: 3 tiles of 16 a cell, + 24)
+	mulu	#48,d2
+	add.w	#24,d2
+	moveq	#SFX_HIVEHIT,d0
+	cmp.w	#1,HV_HP(a2)
+	bne	.snd
+	moveq	#SFX_BIGBOOM,d0
+.snd:
+	bsr	sfxat
 	subq.w	#1,HV_HP(a2)
 	bne	.x
 	clr.w	(a2)			; destroyed
@@ -1763,6 +1820,8 @@ leveldone:
 	movem.l	d0-d7/a0-a6,-(sp)
 	move.w	#ST_DONE,state
 	move.w	#90,timer
+	moveq	#MUS_DONE,d0
+	bsr	mus_start
 	lea	drones,a2
 	moveq	#NDRONES-1,d7
 	moveq	#0,d4
@@ -1799,6 +1858,11 @@ addscore:
 	cmp.w	#9,lives
 	bhs	.x
 	addq.w	#1,lives
+	movem.l	d1,-(sp)
+	moveq	#SFX_EXTRA,d0
+	moveq	#0,d1
+	bsr	sfx_play
+	movem.l	(sp)+,d1
 .x:
 	move.l	(sp)+,d0
 	rts
@@ -2077,6 +2141,12 @@ spawn:
 	move.w	d0,d1
 	move.w	d2,d0
 	bsr	spark
+	movem.l	d0/d2,-(sp)
+	move.w	d0,d2
+	addq.w	#8,d2
+	moveq	#SFX_SPAWN,d0
+	bsr	sfxat
+	movem.l	(sp)+,d0/d2
 .x:
 	movem.l	(sp)+,d0-d7/a0-a6
 	rts
@@ -2144,6 +2214,29 @@ upd_effects:
 	movem.l	(sp)+,d0-d1/a0
 	rts
 
+
+; ---- sound -----------------------------------------------------------------------------------
+
+; effect D0 from x = D2 in the maze: panned to where it is on the screen (keeps D0-D7)
+sfxat:
+	movem.l	d1-d2,-(sp)
+	sub.w	camx,d2
+	sub.w	#240,d2			; -240 (the left edge) .. 240 (the right)
+	cmp.w	#-255,d2
+	bge	.l
+	move.w	#-255,d2
+.l:
+	cmp.w	#255,d2
+	ble	.r
+	move.w	#255,d2
+.r:
+	asl.w	#7,d2
+	move.w	d2,d1
+	bsr	sfx_play
+	movem.l	(sp)+,d1-d2
+	rts
+
+	include	"../audio/snddrv68.i"
 
 ; ---- drawing the frame ---------------------------------------------------------------------
 
@@ -3061,6 +3154,7 @@ s_anykey:	dc.b	"ANY KEY",0
 	even
 
 	include	"warrengfx.i"
+	include	"warrensnd.i"
 
 ; ---- variables ---------------------------------------------------------------------------------
 
@@ -3133,3 +3227,6 @@ queuex:		ds.b	512		; (bfs)
 queuey:		ds.b	512
 stackx:		ds.b	512		; (genmaze)
 stacky:		ds.b	512
+
+	org	$34000			; the sounds (warrensnd.py)
+	incbin	"warrensnd.bin"

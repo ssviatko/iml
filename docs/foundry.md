@@ -167,6 +167,7 @@ The buttons, left to right:
 | pause (lit while paused) | P | pause; you can still choose jobs and give them |
 | nuke | N N | press twice within a second: every Clinker gets a bomb, and no more come out |
 | | F | fast forward (3 times as fast); again for normal speed |
+| | T | the sound: all on, effects only, silent (also on the title screen) |
 | | ← → | pan a wider level (the mouse at the playfield's edge pans too) |
 | | Escape | give up this level (back to the title screen) |
 
@@ -302,6 +303,17 @@ Memory:
 | $04C000- | the sprite table |
 | $04D000- | the tile layer's map |
 | $050000-$0847FF | the terrain mask: the level's width × 224 |
+| $088000-$0A032D | the sounds (foundrysnd.py) |
 
 The two versions are kept routine for routine the same, so a change to one goes into
 the other.
+
+
+Sound
+-----
+
+With fconsole the game has music and sound effects: a title theme, three tunes the
+levels take in turn, a jingle for the result and a fanfare for the end, and an effect
+for each Clinker out of the chute, each job, rescue, splat, burn, bomb, brick and dig,
+the buttons and the nuke, panned to where it happens. T switches between all on,
+effects only and silent. docs/game-sound.md has how it's made.

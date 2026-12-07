@@ -1,0 +1,543 @@
+; snddrv816.a - the games' sound driver for the 65816 (docs/game-sound.md): the same as
+; the 68000's (snddrv68.i), routine for routine. A game includes it (and its tables, made
+; by sndlib.py: snd_fxtab, snd_intab, snd_songs) and calls, in native mode with A, X and
+; Y 16 bits wide and DB = the game's bank (the driver's variables are there):
+;
+;   snd_init     the sound on, everything quiet (at the start)
+;   snd_quit     everything off (before going back to the monitor)
+;   sfx_play     effect A (SFX_...), pan X (-32768 left .. 32767 right)
+;   mus_start    song A (MUS_...), from its start
+;   mus_stop     no music
+;   mus_hush     the music's notes quiet for a pause (mus_tick goes on where it was)
+;   mus_tick     once a frame (or more often): the music, by the clock (IO_TICKS)
+;   snd_cycle    the sound mode: all on, effects only (no music), silent, all on ...
+;
+; Every routine keeps A, X, Y and the flags' widths, and uses no direct page. The music
+; plays on voices 0-3, a channel each; the effects take voices 4-11 in turn.
+
+SND_REG_WRITE	= $1bfd01
+SND_REG		= $1bfd02
+SND_REG_SELECT	= $1bfd06
+SND_TRIGGER	= $1bfd07
+SND_RELEASE	= $1bfd08
+SND_OFF		= $1bfd09
+SND_ON		= $1bfd11
+SND_ALLOFF	= $1bfd12
+SND_MASTER	= $1bfd13
+SND_MUTE	= $1bfd20
+SND_SOLO	= $1bfd24
+SND_TICKS	= $1bfc24
+
+SND_FXFIRST	= 4			; the effects' voices: 4-11
+SND_FXN		= 8
+
+!zone snd_init
+snd_init:
+	php
+	rep #$30
+	!al
+	!rl
+	pha
+	phx
+	sep #$20
+	!as
+	lda #$80			; (the voice registers cleared)
+	sta SND_ON
+	lda #$ff
+	sta SND_MASTER
+	sta SND_MASTER+1
+	lda #0
+	sta SND_MUTE
+	sta SND_MUTE+1
+	sta SND_MUTE+2
+	sta SND_MUTE+3
+	sta SND_SOLO
+	sta SND_SOLO+1
+	sta SND_SOLO+2
+	sta SND_SOLO+3
+	lda SND_TICKS
+	sta snd_last
+	rep #$20
+	!al
+	ldx #6
+.c:
+	stz snd_cact,x
+	stz snd_cptr,x
+	dex
+	dex
+	bpl .c
+	stz snd_nextfx
+	plx
+	pla
+	plp
+	rts
+
+!zone snd_quit
+snd_quit:
+	php
+	sep #$20
+	!as
+	pha
+	lda #0
+	sta SND_ALLOFF
+	sta SND_ON
+	pla
+	plp
+	!al
+	rts
+
+; all on -> effects only -> silent -> all on
+!zone snd_cycle
+snd_cycle:
+	php
+	rep #$30
+	!al
+	pha
+	lda snd_mode
+	inc
+	cmp #3
+	bcc .s
+	lda #0
+.s:
+	sta snd_mode
+	beq .r
+	sep #$20			; music off: its voices quiet (the song waits where it is)
+	!as
+	lda #3
+.o:
+	sta SND_OFF
+	dec
+	bpl .o
+	rep #$20
+	!al
+	lda snd_mode
+	cmp #2
+	bne .r
+	sep #$20			; silent: the effects too
+	!as
+	lda #0
+	sta SND_ALLOFF
+	rep #$20
+	!al
+.r:
+	sep #$20
+	!as
+	lda SND_TICKS
+	sta snd_last
+	rep #$20
+	!al
+	pla
+	plp
+	rts
+
+; effect A, pan X
+!zone sfx_play
+sfx_play:
+	php
+	rep #$30
+	!al
+	pha
+	phx
+	phy
+	sta snd_t0
+	stx snd_pan
+	lda snd_mode
+	cmp #2
+	beq .r
+	lda snd_nextfx			; the voice: the next in turn
+	inc snd_nextfx
+	and #SND_FXN-1
+	clc
+	adc #SND_FXFIRST
+	sta snd_vo
+	jsr snd_fxregs
+.r:
+	ply
+	plx
+	pla
+	plp
+	rts
+
+; effect snd_t0 on voice snd_vo, pan snd_pan: its registers, then it starts
+snd_fxregs:
+	lda snd_t0			; X: the effect's offset in snd_fxtab (12 bytes each)
+	asl
+	asl
+	sta snd_t1
+	asl
+	clc
+	adc snd_t1
+	tax
+	sep #$20
+	!as
+	lda snd_vo
+	sta SND_OFF
+	rep #$20
+	!al
+	stz snd_r			; start, end
+	lda snd_fxtab,x
+	sta snd_v
+	lda snd_fxtab+2,x
+	sta snd_v+2
+	jsr snd_setreg
+	inc snd_r
+	lda snd_fxtab+4,x
+	sta snd_v
+	lda snd_fxtab+6,x
+	sta snd_v+2
+	jsr snd_setreg
+	stz snd_v			; no loop
+	stz snd_v+2
+	inc snd_r
+	jsr snd_setreg
+	inc snd_r
+	jsr snd_setreg
+	inc snd_r			; the rate, the volume, the pan
+	lda snd_fxtab+8,x
+	sta snd_v
+	jsr snd_setreg
+	inc snd_r
+	lda snd_fxtab+10,x
+	sta snd_v
+	jsr snd_setreg
+	inc snd_r
+	lda snd_pan
+	sta snd_v
+	jsr snd_setreg
+	sep #$20
+	!as
+	lda snd_vo
+	sta SND_TRIGGER
+	rep #$20
+	!al
+	rts
+
+; song A from its start
+!zone mus_start
+mus_start:
+	php
+	rep #$30
+	!al
+	pha
+	phx
+	phy
+	jsr mus_stop
+	asl				; (4 channels, a word each)
+	asl
+	asl
+	tax
+	ldy #0
+.c:
+	lda snd_songs,x
+	sta snd_cptr,y
+	sta snd_cstart,y
+	beq +
+	lda #1
++	sta snd_cact,y
+	lda #1
+	sta snd_cwait,y
+	lda #0
+	sta snd_cinst,y
+	sta snd_cpan,y
+	inx
+	inx
+	iny
+	iny
+	cpy #8
+	bcc .c
+	sep #$20
+	!as
+	lda SND_TICKS
+	sta snd_last
+	rep #$20
+	!al
+	ply
+	plx
+	pla
+	plp
+	rts
+
+!zone mus_stop
+mus_stop:
+	php
+	rep #$30
+	!al
+	pha
+	phx
+	ldx #6
+.c:
+	stz snd_cact,x
+	txa
+	lsr
+	sep #$20
+	!as
+	sta SND_OFF
+	rep #$20
+	!al
+	dex
+	dex
+	bpl .c
+	plx
+	pla
+	plp
+	rts
+
+!zone mus_hush
+mus_hush:
+	php
+	sep #$20
+	!as
+	pha
+	lda #3
+.o:
+	sta SND_OFF
+	dec
+	bpl .o
+	pla
+	plp
+	!al
+	rts
+
+; the music: a tick for each tick of the clock since the last call (up to 8 at once)
+!zone mus_tick
+mus_tick:
+	php
+	rep #$30
+	!al
+	pha
+	phx
+	phy
+	sep #$20
+	!as
+	lda SND_TICKS
+	pha
+	sec
+	sbc snd_last			; the ticks since
+	sta snd_dt
+	pla
+	sta snd_last
+	rep #$20
+	!al
+	lda snd_mode
+	bne .r				; (no music: it waits where it is)
+	lda snd_dt
+	and #$00ff
+	beq .r
+	cmp #9
+	bcc +
+	lda #8
++	sta snd_dt
+.t:
+	ldy #0				; Y: the channel x 2
+.c:
+	lda snd_cact,y
+	beq .nc
+	lda snd_cwait,y
+	dec
+	sta snd_cwait,y
+	bne .nc
+	jsr snd_events
+.nc:
+	iny
+	iny
+	cpy #8
+	bcc .c
+	dec snd_dt
+	bne .t
+.r:
+	ply
+	plx
+	pla
+	plp
+	rts
+
+; channel Y (x 2): its events, up to the next that takes time
+!zone snd_events
+snd_events:
+	ldx snd_cptr,y
+.e:
+	lda+2 0,x
+	and #$00ff
+	inx
+	cmp #$80
+	bcs .ev
+	sta snd_n			; a note: for the next byte's ticks
+	lda+2 0,x
+	and #$00ff
+	inx
+	sta snd_cwait,y
+	txa
+	sta snd_cptr,y
+	jmp snd_note
+.ev:
+	cmp #$80
+	bne .e1
+	lda+2 0,x			; a rest: the note released
+	and #$00ff
+	inx
+	sta snd_cwait,y
+	jsr .rel
+	brl .out
+.e1:
+	cmp #$81
+	bne .e3
+	lda+2 0,x			; the instrument (x 24: its offset in snd_intab)
+	and #$00ff
+	inx
+	asl
+	asl
+	asl
+	sta snd_t1
+	asl
+	clc
+	adc snd_t1
+	sta snd_cinst,y
+	brl .e
+.e3:
+	cmp #$83
+	bne .e4
+	lda+2 0,x			; a drum: an effect on this voice
+	and #$00ff
+	inx
+	sta snd_t0
+	lda+2 0,x
+	and #$00ff
+	inx
+	sta snd_cwait,y
+	txa
+	sta snd_cptr,y
+	tya
+	lsr
+	sta snd_vo
+	lda snd_cpan,y
+	sta snd_pan
+	jmp snd_fxregs
+.e4:
+	cmp #$84
+	bne .e5
+	lda+2 0,x			; the pan
+	and #$00ff
+	inx
+	xba
+	sta snd_cpan,y
+	brl .e
+.e5:
+	cmp #$85
+	bne .e6
+	lda+2 0,x			; a longer note or rest: wait on
+	and #$00ff
+	inx
+	sta snd_cwait,y
+	brl .out
+.e6:
+	cmp #$fe
+	bne .e7
+	lda #0				; the end: the last note let go
+	sta snd_cact,y
+	jsr .rel
+	brl .out
+.e7:
+	ldx snd_cstart,y		; ($ff) the loop: from the start
+	brl .e
+.out:
+	txa
+	sta snd_cptr,y
+	rts
+.rel:
+	tya
+	lsr
+	sep #$20
+	!as
+	sta SND_RELEASE
+	rep #$20
+	!al
+	rts
+
+; note snd_n on channel Y (x 2)
+!zone snd_note
+snd_note:
+	tya
+	lsr
+	sta snd_vo
+	sep #$20
+	!as
+	sta SND_OFF
+	rep #$20
+	!al
+	ldx snd_cinst,y
+	stz snd_r			; start, end, loop start, loop end
+.r:
+	lda snd_intab,x
+	sta snd_v
+	lda snd_intab+2,x
+	sta snd_v+2
+	jsr snd_setreg
+	inx
+	inx
+	inx
+	inx
+	inc snd_r
+	lda snd_r
+	cmp #4
+	bcc .r
+	lda snd_intab+4,x		; (the volume)
+	sta snd_t1
+	lda snd_n			; the rate: from the instrument's table
+	asl
+	clc
+	adc snd_intab,x
+	tax
+	lda+2 0,x
+	sta snd_v
+	stz snd_v+2
+	jsr snd_setreg
+	inc snd_r			; the volume, the pan
+	lda snd_t1
+	sta snd_v
+	jsr snd_setreg
+	inc snd_r
+	lda snd_cpan,y
+	sta snd_v
+	jsr snd_setreg
+	sep #$20
+	!as
+	lda snd_vo
+	sta SND_TRIGGER
+	rep #$20
+	!al
+	rts
+
+; register snd_r of voice snd_vo = snd_v (24 bits; keeps X and Y)
+snd_setreg:
+	lda snd_v
+	sta SND_REG
+	lda snd_v+2
+	and #$00ff
+	sta SND_REG+2
+	sep #$20
+	!as
+	lda snd_r
+	sta SND_REG_SELECT
+	lda snd_vo
+	sta SND_REG_WRITE
+	rep #$20
+	!al
+	rts
+
+snd_cptr:	!16 0,0,0,0		; the music's channels: the next event,
+snd_cstart:	!16 0,0,0,0		; the stream's start (where a loop goes),
+snd_cwait:	!16 0,0,0,0		; ticks until the next event,
+snd_cinst:	!16 0,0,0,0		; the instrument (its offset in snd_intab),
+snd_cpan:	!16 0,0,0,0		; the pan,
+snd_cact:	!16 0,0,0,0		; nonzero while it plays
+snd_nextfx:	!16 0			; the effects' next voice
+snd_mode:	!16 0			; 0 all on, 1 effects only, 2 silent
+snd_last:	!16 0			; IO_TICKS (its low byte) at the last mus_tick
+snd_dt:		!16 0
+snd_t0:		!16 0
+snd_t1:		!16 0
+snd_pan:	!16 0
+snd_vo:		!16 0			; the voice being set
+snd_r:		!16 0			; the register being set
+snd_v:		!32 0			; its value
+snd_n:		!16 0			; the note

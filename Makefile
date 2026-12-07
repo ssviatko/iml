@@ -54,33 +54,43 @@ MMGC_TARGET = mmgc_test
 all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse foundry audio
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
-# warrengen.py draws the graphics for both
+# warrengen.py draws the graphics for both, warrensnd.py makes the sounds (at $34000; the
+# 65816's program, warren816c.bin, is padded to $14000 and warrensnd.bin added after it)
 warren: warren/warren68.bin warren/warren816.bin warren/warren.spr
 
 warren/warrengfx.i warren/warrengfx.a warren/warren.spr &: warren/warrengen.py char_rom.h
 	cd warren && python3 warrengen.py ../char_rom.h .
 
-warren/warren68.bin: warren/warren68.s warren/warrengfx.i
+warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a &: warren/warrensnd.py audio/sndlib.py
+	cd warren && python3 warrensnd.py .
+
+warren/warren68.bin: warren/warren68.s warren/warrengfx.i warren/warrensnd.bin warren/warrensnd.i audio/snddrv68.i
 	cd warren && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L warren68.lst -o warren68.bin warren68.s
 
-warren/warren816.bin: warren/warren816.a warren/warrengfx.a
+warren/warren816.bin: warren/warren816.a warren/warrengfx.a warren/warrensnd.bin warren/warrensnd.a audio/snddrv816.a
 	cd warren && acme -l warren816.lbl warren816.a
+	cd warren && cp warren816c.bin warren816.bin && truncate -s 81920 warren816.bin && cat warrensnd.bin >> warren816.bin
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
 # (at $30000) and where things are in it. ACME makes at most 64K, so the 65816's code
-# (foundry816c.bin) is padded to 64K and foundrygfx.bin added after it
+# (foundry816c.bin) is padded to 64K and foundrygfx.bin added after it; foundrysnd.py makes
+# the sounds, at $88000 (the file padded to $68000, then foundrysnd.bin)
 foundry: foundry/foundry68.bin foundry/foundry816.bin foundry/foundry.spr
 
 foundry/foundrygfx.bin foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr &: foundry/foundrygen.py
 	cd foundry && python3 foundrygen.py .
 
-foundry/foundry68.bin: foundry/foundry68.s foundry/foundrygfx.bin foundry/foundrygfx.i
+foundry/foundrysnd.bin foundry/foundrysnd.i foundry/foundrysnd.a &: foundry/foundrysnd.py audio/sndlib.py
+	cd foundry && python3 foundrysnd.py .
+
+foundry/foundry68.bin: foundry/foundry68.s foundry/foundrygfx.bin foundry/foundrygfx.i foundry/foundrysnd.bin foundry/foundrysnd.i audio/snddrv68.i
 	cd foundry && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L foundry68.lst -o foundry68.bin foundry68.s
 
-foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foundrygfx.a
+foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foundrygfx.a foundry/foundrysnd.bin foundry/foundrysnd.a audio/snddrv816.a
 	cd foundry && acme -l foundry816.lbl foundry816.a
 	cd foundry && cp foundry816c.bin foundry816.bin && truncate -s 65536 foundry816.bin && cat foundrygfx.bin >> foundry816.bin
+	cd foundry && truncate -s 425984 foundry816.bin && cat foundrysnd.bin >> foundry816.bin
 
 # the sound test (docs/audio.md): the same program for the 68000 and the 65816, loaded at
 # $20000, with audiogen.py's sounds at $30000. The 65816's program (audiotest816c.bin) is
@@ -228,6 +238,6 @@ clean:
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
-	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr
-	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr
+	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr foundry/foundrysnd.bin foundry/foundrysnd.i foundry/foundrysnd.a
+	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 

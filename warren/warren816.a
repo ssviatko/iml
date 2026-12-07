@@ -19,7 +19,7 @@
 ; here, and its address registers ra0-ra3 (16 bit addresses in bank 2).
 
 	!cpu 65816
-	!to "warren816.bin", plain
+	!to "warren816c.bin", plain		; (make adds warrensnd.bin at $14000: warren816.bin)
 
 BANKNUM		= $02			; the program's bank
 VID		= $180000		; the video memory
@@ -221,6 +221,7 @@ start:
 	!al
 	jsr sprinit
 	jsr layerinit
+	jsr snd_init
 	jsr+2 ticks
 	sta lastticks
 .title:
@@ -232,6 +233,7 @@ start:
 	jsr newlevel
 .frame:
 	jsr+2 waitframe
+	jsr mus_tick
 	jsr keys
 	lda quitreq
 	bne .title
@@ -246,6 +248,7 @@ start:
 	inc level
 	bra .level
 .quit:
+	jsr snd_quit
 	sep #$20
 	!as
 	lda #0
@@ -434,9 +437,12 @@ title:
 	jsr vsync
 	jsr hideall
 	jsr drawtitle
+	lda #MUS_TITLE
+	jsr mus_start
 .loop:
 	jsr titleanim
 	jsr+2 waitframe
+	jsr mus_tick
 	inc tblink
 	lda IO_KEYQ_SIZE
 	and #$00ff
@@ -449,6 +455,11 @@ title:
 	lda d0
 	cmp #' '
 	beq .play
+	cmp #'T'
+	bne .nt
+	jsr snd_cycle		; T: the sound (all, effects only, none)
+	bra .loop
+.nt:
 	cmp #'Q'
 	beq .quit
 	cmp #$1b
@@ -773,6 +784,8 @@ newlevel:
 	stz quitreq
 	stz frame
 	jsr bfs
+	lda #MUS_PLAY
+	jsr mus_start
 	+restall
 	rts
 
@@ -1768,6 +1781,8 @@ update:
 	sta state
 	lda #150
 	sta timer
+	lda #MUS_OVER
+	jsr mus_start
 	bra .out
 .again:
 	jsr respawn
@@ -1840,8 +1855,13 @@ keys:
 	bra .loop
 .n2:
 	cmp #'M'
-	bne .n3
+	bne .n2t
 	jsr mapview
+	bra .loop
+.n2t:
+	cmp #'T'
+	bne .n3
+	jsr snd_cycle		; T: the sound (all, effects only, none)
 	bra .loop
 .n3:
 	ldx state
@@ -1923,6 +1943,7 @@ upper:
 !zone pause
 pause:
 	+saveall
+	jsr mus_hush
 	jsr vsync
 	jsr clearplay		; the maze without any other message
 	lda #s_paused
@@ -1949,6 +1970,7 @@ pause:
 !zone mapview
 mapview:
 	+saveall
+	jsr mus_hush
 	+iob IO_GR_SPRITES_ON, 0	; (no sprites over the map)
 	stz mapblink
 	jsr vsync
@@ -2029,6 +2051,10 @@ fire:
 	sta+2 SH_LIFE,x
 	lda #6
 	sta cooldown
+	lda+2 R_X,x
+	sta sfxx
+	lda #SFX_FIRE
+	jsr sfxat
 	rts
 
 ; the tank goes |speed| pixels along its direction (backwards for speed -1), sideways
@@ -2309,6 +2335,12 @@ playerdie:
 	sta timer
 	stz pspeed
 	lda px
+	clc
+	adc #8
+	sta sfxx
+	lda #SFX_DIE
+	jsr sfxat
+	lda px
 	sta d0
 	lda py
 	sta d1
@@ -2414,6 +2446,10 @@ upd_shells:
 	lda #0			; got it
 	sta+2 R_ACT,y
 	lda+2 R_X,y
+	sta sfxx
+	lda #SFX_POP
+	jsr sfxat
+	lda+2 R_X,y
 	sta d0
 	lda+2 R_Y,y
 	sta d1
@@ -2421,15 +2457,16 @@ upd_shells:
 	jsr boom
 	lda #50
 	jsr addscore16
-	bra .off
+	brl .off
 .dn:
 	lda ra3
 	clc
 	adc #16
 	sta ra3
 	cmp #drones+NDRONES*16
-	bcc .d
-	bra .n
+	bcs +
+	jmp .d
++	brl .n
 .hit:
 	lda d2
 	cmp #T_CRATE
@@ -2437,6 +2474,11 @@ upd_shells:
 	lda #T_CRATE2		; a crate cracks,
 	sta d2
 	jsr settile
+	ldx ra2
+	lda+2 R_X,x
+	sta sfxx
+	lda #SFX_CRACK
+	jsr sfxat
 	bra .spark
 .h2:
 	cmp #T_CRATE2
@@ -2456,6 +2498,12 @@ upd_shells:
 	asl
 	asl
 	sta d1
+	lda d0
+	clc
+	adc #8
+	sta sfxx
+	lda #SFX_CRASH
+	jsr sfxat
 	stz d4
 	jsr boom
 	lda #10
@@ -2463,7 +2511,14 @@ upd_shells:
 	bra .off
 .h3:
 	cmp #T_HIVE
-	bcc .spark
+	bcs .hv
+	ldx ra2			; a wall
+	lda+2 R_X,x
+	sta sfxx
+	lda #SFX_CLANK
+	jsr sfxat
+	bra .spark
+.hv:
 	jsr hithive
 .spark:
 	ldx ra2
@@ -2515,7 +2570,27 @@ hithive:
 	beq +
 .nj:
 	jmp .n
-+	lda+2 HV_HP,x
++	lda d4			; (its middle: 3 tiles of 16 a cell, + 24)
+	asl
+	asl
+	asl
+	asl
+	sta sfxx
+	asl
+	clc
+	adc sfxx
+	adc #24
+	sta sfxx
+	lda+2 HV_HP,x
+	cmp #1
+	beq .big
+	lda #SFX_HIVEHIT
+	bra .snd
+.big:
+	lda #SFX_BIGBOOM
+.snd:
+	jsr sfxat
+	lda+2 HV_HP,x
 	dec
 	sta+2 HV_HP,x
 	beq +
@@ -2620,6 +2695,8 @@ leveldone:
 	sta state
 	lda #90
 	sta timer
+	lda #MUS_DONE
+	jsr mus_start
 	stz d4
 	lda #drones
 	sta ra2
@@ -2708,6 +2785,11 @@ addscore:
 	cmp #9
 	bcs .x
 	inc lives
+	phx
+	ldx #0
+	lda #SFX_EXTRA
+	jsr sfx_play
+	plx
 .x:
 	rts
 
@@ -3097,9 +3179,53 @@ spawn:
 	lda d2
 	sta d0
 	jsr spark
+	lda d0
+	clc
+	adc #8
+	sta sfxx
+	lda #SFX_SPAWN
+	jsr sfxat
 .x:
 	+restall
 	rts
+
+; ---- sound -----------------------------------------------------------------------------------
+
+; effect A from x = sfxx in the maze: panned to where it is on the screen (keeps A, X, Y)
+!zone sfxat
+sfxat:
+	pha
+	phx
+	lda sfxx
+	sec
+	sbc camx
+	sec
+	sbc #240		; -240 (the left edge) .. 240 (the right)
+	bmi .neg
+	cmp #256
+	bcc .ok
+	lda #255
+	bra .ok
+.neg:
+	cmp #$ff01
+	bcs .ok
+	lda #$ff01
+.ok:
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda 3,s			; (the effect)
+	jsr sfx_play
+	plx
+	pla
+	rts
+
+	!source "../audio/snddrv816.a"
 
 ; ---- effects ---------------------------------------------------------------------------------
 
@@ -4508,6 +4634,7 @@ s_anykey:	!tx "ANY KEY",0
 	!align 1, 0
 
 	!source "warrengfx.a"
+	!source "warrensnd.a"
 
 ; ---- variables ---------------------------------------------------------------------------------
 
@@ -4582,3 +4709,4 @@ queuex:		!fill 512, 0		; (bfs)
 queuey:		!fill 512, 0
 stackx:		!fill 512, 0		; (genmaze)
 stacky:		!fill 512, 0
+sfxx:		!16 0			; (sfxat) where the sound is

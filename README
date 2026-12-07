@@ -21,11 +21,15 @@ command switches for console:
 -s (size scale): embiggens the console window by a factor of size scale.
 Default is 2.
 
--e (server): automatically loads up and fork/execs any of the programs listed
-below. This is a timesaver so you don't have to open the server in a different
-window.
+-e (server): loads up and fork/execs the server, any of the programs listed
+below. fconsole needs it: without -e, or when the file isn't there or can't be
+run, it says so and stops. It also stops, before starting the server, if it can't
+open the X display.
 
-example: ./console -s3 -e./randvideo
+-? (or --help): fconsole lists its switches, the sound ones too (--sound-device,
+--no-sound, --sound-dump, --list-sound-devices).
+
+example: ./fconsole -s3 -e ./randvideo
 
 fconsole reports the mouse: button presses and releases and moves in its window, in
 the current video mode's coordinates (pixels; the character cell in the text modes).
@@ -172,8 +176,8 @@ start it from the monitor:
     68000:  ./bload -a 20000h warren/warren68.bin    then  G 20000
     65816:  ./bload -a 20000h warren/warren816.bin   then  G 020000
 
-It needs fconsole or nconsole (nconsole: a terminal of at least 480 x 136). See
-docs/warren.md for how to play.
+It needs fconsole or nconsole (nconsole: a terminal of at least 480 x 136; fconsole
+plays its music and sound effects, T switches them). See docs/warren.md for how to play.
 
 Foundry Fall (foundry/): Clinkers, little foundry workers, drop out of a chute and walk
 on regardless: over lava pits, off ledges, into walls. Give them jobs with the mouse
@@ -186,7 +190,8 @@ DMA, the multiplier and the interrupt driven mouse; make builds both
     68000:  ./bload -a 20000h foundry/foundry68.bin    then  G 20000
     65816:  ./bload -a 20000h foundry/foundry816.bin   then  G 020000
 
-It needs fconsole (the mouse). See docs/foundry.md for how to play.
+It needs fconsole (the mouse). It has music and sound effects (T switches them). See
+docs/foundry.md for how to play. docs/game-sound.md describes the games' sound system.
 
 --- The mouse ---
 

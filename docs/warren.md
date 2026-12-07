@@ -66,6 +66,7 @@ Keys
 | Space                   | fire                                                    |
 | M                       | the map of the whole maze (any key goes back)           |
 | P                       | pause (any key goes on)                                 |
+| T                       | the sound: all on, effects only, silent (also on the title) |
 | Q or Escape             | give up this game and go back to the title screen       |
 
 The tank faces one of 8 directions: up, down, left, right, and the four diagonals. **Its
@@ -253,8 +254,18 @@ Memory it uses:
 
 | CPU   | Program and variables | Sprite table    | Other                                    |
 |-------|-----------------------|-----------------|------------------------------------------|
-| 68000 | $020000-$028CFF       | $030000-$03029B | the monitor's stack                      |
-| 65816 | $020000-$0293FF (bank 2) | $030000-$03029B (bank 3) | direct page $00D000, stack $00DFFF |
+| 68000 | $020000-$029BFF       | $030000-$03029B | the sounds $034000-$048335; the monitor's stack |
+| 65816 | $020000-$02A2FF (bank 2) | $030000-$03029B (bank 3) | the sounds $034000-$048335; direct page $00D000, stack $00DFFF |
 
 The two versions are kept routine for routine the same, so a change to one goes into
 the other.
+
+
+Sound
+-----
+
+With fconsole the game has music and sound effects: a title theme, the maze's music,
+a fanfare when the hives are gone and a tune for the game over, and an effect for
+firing, each hit, each explosion, drones coming out and extra tanks, panned to where it
+happens. T switches between all on, effects only and silent. docs/game-sound.md has
+how it's made.

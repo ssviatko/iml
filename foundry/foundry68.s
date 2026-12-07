@@ -176,6 +176,7 @@ start:
 	move.b	IO_VIDMODE,oldmode
 	move.b	#6,IO_VIDMODE
 	move.b	d0,IO_KEYQ_CLEAR
+	bsr	snd_init
 	clr.w	rhead
 	clr.w	rtail
 	move.w	#PW,lvw
@@ -224,6 +225,7 @@ start:
 	moveq	#SHAPE_ARROW,d1
 	jsr	SYSVEC
 exit:
+	bsr	snd_quit
 	clr.b	IO_GR_SPRITES_ON
 	bsr	layeroff
 	move.b	oldmode,IO_VIDMODE
@@ -301,6 +303,7 @@ waitframe:
 	cmp.w	#2,d0
 	blo.s	.p2
 .x:
+	bsr	mus_tick		; (the music goes on in every loop that waits)
 	movem.l	(sp)+,d0-d2
 	rts
 
@@ -1032,6 +1035,17 @@ drawrun:
 ; set, nothing dug. Else carry clear, D4 = how many pixels went
 dig:
 	movem.l	d0-d3/d5-d7/a0,-(sp)
+	move.w	frame,d5
+	sub.w	digsnd,d5
+	cmp.w	#6,d5
+	blo.s	.q
+	move.w	frame,digsnd
+	move.w	d0,d2
+	moveq	#SFX_DIG,d0
+	bsr	sfxat
+	move.l	(sp),d0			; (D0 and D2 again, as they were saved)
+	move.l	8(sp),d2
+.q:
 	tst.w	d0
 	bpl.s	.c1
 	moveq	#0,d0
@@ -1235,6 +1249,12 @@ playlevel:
 	bsr	intro
 	cmp.b	#27,d0
 	beq	.giveup
+	moveq	#0,d0			; the levels' three songs in turn
+	move.w	level,d0
+	divu	#3,d0
+	swap	d0
+	add.w	#MUS_LVLA,d0
+	bsr	mus_start
 .frame:
 	bsr	waitframe
 	addq.w	#1,frame
@@ -1499,6 +1519,12 @@ result:
 	blo.s	.no
 	move.w	#1,rgood
 .no:
+	moveq	#MUS_FAIL,d0
+	tst.w	rgood
+	beq.s	.m
+	moveq	#MUS_WIN,d0
+.m:
+	bsr	mus_start
 	lea	s_done(pc),a0
 	tst.w	rgood
 	bne.s	.t
@@ -1561,6 +1587,8 @@ percent:
 ; D0 = 0: play (from level `level`), 1: quit
 title:
 	movem.l	d1-d4/a0-a1,-(sp)
+	moveq	#MUS_TITLE,d0
+	bsr	mus_start
 	bsr	hideall
 	clr.w	indoors
 	moveq	#0,d0
@@ -1635,6 +1663,11 @@ title:
 	beq	.quit
 	cmp.b	#27,d0
 	beq	.quit
+	cmp.b	#'T',d0			; T: the sound (all, effects only, none)
+	bne	.nt
+	bsr	snd_cycle
+	bra	.again
+.nt:
 	cmp.b	#8,d0			; left arrow: the level before
 	beq	.down
 	cmp.b	#'-',d0
@@ -1728,6 +1761,8 @@ showlevelpick:
 
 victory:
 	movem.l	d0-d4/a0,-(sp)
+	moveq	#MUS_VICTORY,d0
+	bsr	mus_start
 	bsr	box
 	lea	s_win1(pc),a0
 	moveq	#70,d1
@@ -2120,6 +2155,10 @@ edgepan:
 ; a panel button D0 (0-11) pressed
 button:
 	movem.l	d0-d1,-(sp)
+	move.w	d0,d1
+	moveq	#SFX_CLICK,d0
+	bsr	sfxmid
+	move.w	d1,d0
 	cmp.w	#2,d0
 	bhs.s	.sk
 	move.w	d0,d1			; - or +: a step now, and again while it's held
@@ -2144,6 +2183,9 @@ button:
 .pn:
 	bne.s	.nk
 	eor.w	#1,paused		; pause
+	beq.s	.pp
+	bsr	mus_hush
+.pp:
 	bsr	drawbutton
 	bra.s	.x
 .nk:
@@ -2154,6 +2196,8 @@ button:
 	tst.w	nuke
 	bne.s	.x
 	move.w	#1,nuke
+	moveq	#SFX_NUKE,d0
+	bsr	sfxmid
 	bra.s	.x
 .first:
 	move.w	frame,nukeclick
@@ -2277,6 +2321,9 @@ assign:
 	clr.w	C_T(a5)
 	move.w	#12,C_N(a5)
 .used:
+	moveq	#SFX_JOB,d0
+	move.w	C_X(a5),d2
+	bsr	sfxat
 	lea	skills,a0
 	move.w	selskill,d1
 	add.w	d1,d1
@@ -2389,7 +2436,9 @@ spawn:
 	clr.w	C_BOMB(a0)
 	addq.w	#1,released
 	addq.w	#1,out
-	rts
+	moveq	#SFX_DROP,d0
+	move.w	hatchx,d2
+	bra	sfxat
 
 ; a bomb ticking: at 0 the Clinker goes off
 bombtick:
@@ -2402,6 +2451,9 @@ bombtick:
 	bhs.s	.r
 	move.w	#ST_BOOM,C_ST(a5)
 	clr.w	C_ANIM(a5)
+	moveq	#SFX_BOOM,d0
+	move.w	C_X(a5),d2
+	bsr	sfxat
 	move.w	C_X(a5),d0
 	move.w	C_Y(a5),d1
 	subq.w	#5,d1
@@ -2425,7 +2477,12 @@ die:
 	move.w	d0,C_ST(a5)
 	clr.w	C_ANIM(a5)
 	clr.w	C_BOMB(a5)
-	rts
+	cmp.w	#ST_BURN,d0
+	seq	d0
+	and.w	#SFX_SIZZLE-SFX_SPLAT,d0
+	add.w	#SFX_SPLAT,d0		; (a splat, or lava)
+	move.w	C_X(a5),d2
+	bra	sfxat
 
 ; is anyone blocking at D1, D2 (A5 doesn't count)? Z clear: yes
 blocked:
@@ -2479,6 +2536,9 @@ hazards:
 	move.w	#ST_EXIT,C_ST(a5)
 	clr.w	C_ANIM(a5)
 	clr.w	C_BOMB(a5)
+	moveq	#SFX_SAVED,d0
+	move.w	C_X(a5),d2
+	bsr	sfxat
 	ori	#1,ccr
 	rts
 .lava:
@@ -2676,6 +2736,9 @@ s_build:
 	move.w	C_Y(a5),d1
 	subq.w	#1,d1
 	bsr	brick
+	moveq	#SFX_BRICK,d0
+	move.w	C_X(a5),d2
+	bsr	sfxat
 	move.w	C_DIR(a5),d0		; up onto it
 	lsl.w	#2,d0
 	add.w	d0,C_X(a5)
@@ -2684,7 +2747,9 @@ s_build:
 	bne.s	.r
 	move.w	#ST_SHRUG,C_ST(a5)
 	clr.w	C_T(a5)
-	rts
+	moveq	#SFX_SHRUG,d0
+	move.w	C_X(a5),d2
+	bra	sfxat
 .stop:
 	neg.w	C_DIR(a5)
 	move.w	#ST_WALK,C_ST(a5)
@@ -2853,6 +2918,37 @@ s_exit:
 	bra	gone
 .r:
 	rts
+
+; ---- sound -------------------------------------------------------------------------------
+
+; effect D0 from x = D2 in the level: panned to where it is on the screen (keeps D0-D7)
+sfxat:
+	movem.l	d1-d2,-(sp)
+	sub.w	camx,d2
+	sub.w	#PW/2,d2		; -240 (the left edge) .. 240 (the right)
+	cmp.w	#-255,d2
+	bge.s	.l
+	move.w	#-255,d2
+.l:
+	cmp.w	#255,d2
+	ble.s	.r
+	move.w	#255,d2
+.r:
+	asl.w	#7,d2
+	move.w	d2,d1
+	bsr	sfx_play
+	movem.l	(sp)+,d1-d2
+	rts
+
+; effect D0 in the middle (keeps D0-D7)
+sfxmid:
+	move.l	d1,-(sp)
+	moveq	#0,d1
+	bsr	sfx_play
+	move.l	(sp)+,d1
+	rts
+
+	include	"../audio/snddrv68.i"
 
 ; ---- showing it --------------------------------------------------------------------------
 
@@ -3106,9 +3202,9 @@ textab:		dc.b	0,0,1,0,2,0,0,0
 ; the state each job puts a Clinker in
 skillstate:	dc.b	0,0,0,ST_BLOCK,ST_BUILD,ST_BASH,ST_MINE,ST_DIG
 ; the keys: - + P N F Escape
-keytab:		dc.b	"-+=PNF",27,8,11,0
+keytab:		dc.b	"-+=PNF",27,8,11,"T",0
 	even
-keyacts:	dc.l	k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc,k_left,k_right
+keyacts:	dc.l	k_minus,k_plus,k_plus,k_pause,k_nuke,k_fast,k_esc,k_left,k_right,snd_cycle
 stnames:	dc.l	s_none,s_walker,s_faller,s_climber,s_floater,s_blocker,s_builder
 		dc.l	s_builder,s_basher,s_miner,s_digger,s_none,s_none,s_none,s_bomber
 
@@ -3128,7 +3224,7 @@ s_title:	dc.b	"FOUNDRY FALL",0
 s_sub:		dc.b	"GET THE CLINKERS OUT OF THE FOUNDRY",0
 s_help1:	dc.b	"CHOOSE A JOB ON THE PANEL, THEN CLICK A CLINKER",0
 s_help2:	dc.b	"KEYS: 1-8 JOBS  - + RELEASE RATE  P PAUSE",0
-s_help3:	dc.b	"F FAST  N N NUKE  ARROWS PAN  ESC GIVE UP",0
+s_help3:	dc.b	"F FAST  N N NUKE  ARROWS PAN  T SOUND  ESC GIVE UP",0
 s_start:	dc.b	"CLICK OR PRESS SPACE TO START",0
 s_keys:		dc.b	"Q TO QUIT",0
 s_startat:	dc.b	"LEVEL ",0
@@ -3214,5 +3310,11 @@ strbuf:		ds.b	80
 
 ; ---- the graphics and the levels: foundrygfx.bin, at $30000 ----------------------------------
 	include	"foundrygfx.i"		; (where things are in it)
+	include	"foundrysnd.i"
+	even
+digsnd:		dc.w	0		; the frame of the last digging sound
 	org	$30000
 	incbin	"foundrygfx.bin"
+
+	org	$88000			; the sounds (foundrysnd.py)
+	incbin	"foundrysnd.bin"
