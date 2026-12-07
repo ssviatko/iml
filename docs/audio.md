@@ -216,6 +216,13 @@ The top row has:
 
 Keys: 1-8 play the sounds, space stops them all and Q quits.
 
+The sound editor
+----------------
+
+audio/sndedit68.s and audio/sndedit816.a edit sampled sounds and load and save Apple
+SND files (file type $D8, AIFF). sconvert turns WAV files into SND files.
+docs/sound-editor.md describes both.
+
 BEEP
 ----
 

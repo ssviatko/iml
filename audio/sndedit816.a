@@ -1,0 +1,3509 @@
+; sndedit816.a - the sound editor (docs/sound-editor.md) for the 65816: the same as the
+; 68000's (sndedit68.s), routine for routine.
+;
+; Load it at $20000 and run it in fconsole: ./bload -a 20000h audio/sndedit816.bin, then
+; G 020000. It edits up to 4 sounds at once, 8 bit mono, up to 256K samples each, and
+; loads and saves them as Apple SND files: file type $D8, aux type $0000, Audio IFF.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP, its own stack. The
+; sound being edited is copied into cs (its fields: base, len, rate ...) while it's the
+; current one; the others wait in slots. Positions are 32 bits (r0-r3); the samples are
+; reached through long pointers (pa, pb); the multiplier and divider do the arithmetic.
+
+	!cpu 65816
+	!to "sndedit816.bin", plain
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000
+MYSTACK		= $dfff
+
+SYSVEC		= $001030		; the system ROM (docs/mouse.md)
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_SHAPE	= 20
+MOUSE_CALLBACK	= 24
+MLI		= $001010		; the MLI (docs/mli-asm.md)
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_RANDBYTE	= $1bfc21
+IO_TICKS	= $1bfc24
+IO_MATH_A	= $1bfc26
+IO_MATH_B	= $1bfc2a
+IO_MATH_OP	= $1bfc2c
+IO_DMA		= $1bfc2e
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_LAYER	= $1bfc84
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR	= $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG	= $1bfc9b
+IO_DMA_TABLE	= $1bfc9d
+IO_SND_REG_READ	= $1bfd00
+IO_SND_REG_WRITE = $1bfd01
+IO_SND_REG	= $1bfd02
+IO_SND_REG_SELECT = $1bfd06
+IO_SND_TRIGGER	= $1bfd07
+IO_SND_OFF	= $1bfd09
+IO_SND_ON	= $1bfd11
+IO_SND_MASTER_VOL = $1bfd13
+IO_SND_PLAYING	= $1bfd15
+IO_SND_MIX	= $1bfd28
+
+; memory
+IOBUF		= $030000		; the MLI's I/O buffer (1K)
+HDR		= $030400		; a file's header, as it's written
+SLOTMEM		= $040000		; the sounds: 4 of SLOTSIZE
+SLOTSIZE	= $040000
+MAXLEN		= $040000		; samples in a sound, at most (and bytes in a file)
+CLIP		= $140000		; the clipboard
+CLIPMAX		= $038000
+
+; the screen
+TABY		= 0
+VIEWY		= 16
+VIEWH		= 128
+MIDY		= VIEWY+64
+MARKY		= 146
+OVY		= 152
+INFOY		= 164
+BTNY		= 178
+MSGY		= 244
+HELPY		= 260
+
+C_BG		= $000
+C_TAB		= $123
+C_TABON		= $258
+C_VIEW		= $012
+C_END		= $000
+C_SEL		= $236
+C_CENTER	= $234
+C_WAVE		= $4f4
+C_CURSOR	= $ff4
+C_OV		= $111
+C_OVVIEW	= $345
+C_OVSEL		= $c84
+C_BTN		= $346
+C_BTNON		= $2a4
+C_TEXT		= $fff
+C_INFO		= $8cf
+C_HELP		= $999
+C_MSG		= $fd6
+
+; a sound (slots: 4 of these; cs: the current one's copy)
+SL_BASE		= 0			; (4) its memory
+SL_LEN		= 4			; (4) samples
+SL_RATE		= 8			; (2) samples a second
+SL_DIRTY	= 10			; (2) changed since loaded or saved
+SL_A		= 12			; (4) the selection: from the anchor
+SL_B		= 16			; (4) to the point (positions: 0 .. the length)
+SL_VIEW		= 20			; (4) the first sample in view
+SL_ZOOM		= 24			; (2) 2^zoom samples a column
+SL_NAME		= 26			; its name: 16 characters, then 0
+SLSZ		= 44
+
+NBUTTONS	= 24
+RINGN		= 64
+
+; the direct page
+r0 = $00				; 32 bit pseudo registers
+r1 = $04
+r2 = $08
+r3 = $0c
+ra0 = $10				; a string to draw (in this bank)
+ra1 = $12				; where strcpy, putdec ... write (in this bank)
+pa = $14				; long pointers (4 bytes each)
+pb = $18
+t0 = $20				; scratch
+t1 = $22
+t2 = $24
+t3 = $26
+t4 = $28
+t5 = $2a
+fx = $30				; fillrect's and drawtext's arguments
+fy = $32
+fw = $34
+fh = $36
+fc = $38
+pn = $3c				; (4) putdec's and putnum's number
+
+; the current sound's fields
+base		= cs+SL_BASE
+len		= cs+SL_LEN
+rate		= cs+SL_RATE
+dirty		= cs+SL_DIRTY
+sa		= cs+SL_A
+sb		= cs+SL_B
+view		= cs+SL_VIEW
+zoom		= cs+SL_ZOOM
+sname		= cs+SL_NAME
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+; an MLI call: the call number, the parameter table (in this bank)
+!macro mlicall .call, .table {
+	jsl MLI
+	!byte .call
+	!24 (BANKNUM << 16) + .table
+}
+; 32 bit moves and sums (absolute or direct page)
+!macro MOV32 .s, .d {
+	lda .s
+	sta .d
+	lda .s+2
+	sta .d+2
+}
+!macro ADD32 .a, .b, .d {		; d = a + b
+	lda .a
+	clc
+	adc .b
+	sta .d
+	lda .a+2
+	adc .b+2
+	sta .d+2
+}
+!macro SUB32 .a, .b, .d {		; d = a - b (carry clear: it went below 0)
+	lda .a
+	sec
+	sbc .b
+	sta .d
+	lda .a+2
+	sbc .b+2
+	sta .d+2
+}
+!macro CMP32 .a, .b {			; carry set: a >= b (unsigned); Z set: a = b
+	lda .a+2
+	cmp .b+2
+	bne +
+	lda .a
+	cmp .b
++
+}
+!macro LDI32 .v, .d {			; d = the constant v
+	lda #(.v) & $ffff
+	sta .d
+	lda #((.v) >> 16) & $ffff
+	sta .d+2
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_KEYQ_CLEAR
+	+A16
+	ldx #0				; the 4 sounds: empty
+	lda #SLOTMEM >> 16
+	sta t0
+.sl:
+	stz slots+SL_BASE,x
+	lda t0
+	sta slots+SL_BASE+2,x
+	clc
+	adc #SLOTSIZE >> 16
+	sta t0
+	stz slots+SL_LEN,x
+	stz slots+SL_LEN+2,x
+	lda #22050
+	sta slots+SL_RATE,x
+	stz slots+SL_DIRTY,x
+	stz slots+SL_A,x
+	stz slots+SL_A+2,x
+	stz slots+SL_B,x
+	stz slots+SL_B+2,x
+	stz slots+SL_VIEW,x
+	stz slots+SL_VIEW+2,x
+	stz slots+SL_ZOOM,x
+	stz slots+SL_NAME,x
+	txa
+	clc
+	adc #SLSZ
+	tax
+	cpx #4*SLSZ
+	bcc .sl
+	stz cur
+	jsr getslot
+	stz wave
+	lda #440
+	sta pitch
+	lda #80
+	sta volume
+	stz cliplen
+	stz cliplen+2
+	stz rhead
+	stz rtail
+	stz dragging
+	stz playing
+	stz quitreq
+	lda #1
+	sta cachedirty
+	+A8
+	lda #$80			; the sound: on, one voice at its full level
+	sta IO_SND_ON
+	lda #0
+	sta IO_SND_MIX
+	lda #$ff
+	sta IO_SND_MASTER_VOL
+	sta IO_SND_MASTER_VOL+1
+	+A16
+	jsr drawall
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++	lda #s_hello
+	jsr message
+.loop:
+	jsr getevent
+	bcs .tick
+	jsr mouseevent
+	bra .loop
+.tick:
+	+A8				; 60 times a second: the playing position
+	lda IO_TICKS
+	cmp lasttick
+	beq .k8
+	sta lasttick
+	+A16
+	jsr playtick
+	bra .key
+.k8:
+	+A16
+.key:
+	lda quitreq
+	bne .quit
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr keycmd
+	bra .loop
+.quit:
+	+iob IO_SND_ON, 0
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+exit:
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+!zone nomouse
+nomouse:
+	+iob IO_SND_ON, 0
+	lda #s_nomouse
+	jsr message
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	jmp exit
+
+; ---- the mouse ---------------------------------------------------------------------------
+
+; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y. Into the
+; ring: a move behind a move replaces it; a press or release replaces the newest move if
+; the ring is full
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	cmp rtail
+	beq .add
+	dec
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add
+	lda cbev
+	and #$00ff
+	cmp #3
+	beq .put
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .put
+.add:
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	jsr .store
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+.put:
+	jsr .store
+	rtl
+.store:
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	rts
+
+; the next event: ev, ex, ey, eb (the button), carry clear; carry set if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta ev
+	lda ring+2,x
+	sta eb
+	lda ring+4,x
+	sta ex
+	lda ring+6,x
+	sta ey
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+flushevents:
+	lda rhead
+	sta rtail
+	stz dragging
+	rts
+
+; an event: ev = 1 press, 2 release, 3 move; ex, ey; eb = the button
+!zone mouseevent
+mouseevent:
+	lda ev
+	cmp #2
+	bne .notrel
+	stz dragging
+	rts
+.notrel:
+	cmp #3
+	bne .press
+	lda dragging			; a move: the drag goes on
+	bne +
+	jmp .r
++
+	jsr xpos
+	+CMP32 r0, sb
+	bne +
+	jmp .r
++
+	+MOV32 r0, sb
+	jmp showsel
+.press:
+	lda ey
+	cmp #VIEWY
+	bcc .tabs
+	cmp #VIEWY+VIEWH
+	bcs .ov
+	jsr xpos			; the waveform: left selects, right extends
+	lda eb
+	cmp #1
+	bne .ext
+	+MOV32 r0, sa
+	lda #1
+	sta dragging
+.ext:
+	+MOV32 r0, sb
+	jmp showsel
+.ov:
+	cmp #OVY-2
+	bcc .r
+	cmp #OVY+10
+	bcs .btn
+	jmp overclick
+.tabs:
+	lda ex				; a tab: x / 120
+	ldx #120
+	jsr div16
+	cmp #4
+	bcs .r
+	jmp switchslot
+.btn:
+	lda ey				; a button: the row (21 apart), the column (60 apart)
+	sec
+	sbc #BTNY
+	bcc .r
+	ldx #21
+	jsr div16
+	cmp #3
+	bcs .r
+	cpx #18				; (between the rows)
+	bcs .r
+	asl
+	asl
+	asl
+	sta t0
+	lda ex
+	ldx #60
+	jsr div16
+	cmp #8
+	bcs .r
+	clc
+	adc t0
+	jmp command
+.r:
+	rts
+
+; r0 = the position at x = ex in the view (0 .. the length)
+!zone xpos
+xpos:
+	lda ex
+	cmp #480
+	bcc +
+	lda #479
++	sta r0
+	stz r0+2
+	jsr lslz
+	+ADD32 r0, view, r0
+	+CMP32 len, r0
+	bcs +
+	+MOV32 len, r0
++	rts
+
+; a click on the overview at x = ex: the view centered there
+!zone overclick
+overclick:
+	lda len
+	ora len+2
+	beq .r
+	jsr ovscale			; A: samples a column
+	ldx ex
+	jsr mul16			; r0 = x x that
+	lda #240
+	sta r1
+	stz r1+2
+	jsr lslz1
+	+SUB32 r0, r1, r0
+	bcs +
+	stz r0
+	stz r0+2
++	+MOV32 r0, view
+	jsr clampview
+	lda #1
+	sta cachedirty
+	jmp showall
+.r:
+	rts
+
+; ---- commands ----------------------------------------------------------------------------
+
+; a key A
+!zone keycmd
+keycmd:
+	jsr upper
+	cmp #'1'
+	bcc .n
+	cmp #'4'+1
+	bcs .n
+	sec
+	sbc #'1'
+	jmp switchslot
+.n:
+	cmp #8				; the arrows: scroll
+	bne .r1
+	lda #$ffff
+	jmp scroll
+.r1:
+	cmp #11
+	bne .r2
+	lda #1
+	jmp scroll
+.r2:
+	cmp #127			; Delete
+	bne .r3
+	lda #5
+	jmp command
+.r3:
+	cmp #'='			; (+ without shift)
+	bne .r4
+	lda #'+'
+.r4:
+	sta t0
+	ldx #0				; a button's key
+.k:
+	lda keys,x
+	and #$00ff
+	beq .x
+	cmp t0
+	beq .got
+	inx
+	bra .k
+.got:
+	txa
+	jmp command
+.x:
+	rts
+
+; button A
+!zone command
+command:
+	cmp #NBUTTONS
+	bcs .x
+	sta cmdid
+	asl
+	tax
+	jmp (cmdtab,x)
+.x:
+	rts
+
+cmdtab:
+	!word c_play,c_stop,c_cut,c_copy,c_paste,c_delete,c_all,c_fit
+	!word c_new,c_load,c_save,c_rate,c_zoomin,c_zoomout,c_silence,c_quit
+	!word c_wave,c_wave,c_wave,c_wave,c_wave,c_pitch,c_volume,c_generate
+
+; the current sound: cs from its slot, or back to its slot
+!zone getslot
+getslot:
+	jsr slotx
+	ldy #0
+-	lda slots,x
+	sta cs,y
+	inx
+	inx
+	iny
+	iny
+	cpy #SLSZ
+	bcc -
+	rts
+putslot:
+	jsr slotx
+	ldy #0
+-	lda cs,y
+	sta slots,x
+	inx
+	inx
+	iny
+	iny
+	cpy #SLSZ
+	bcc -
+	rts
+; X = the current slot's offset: cur x 44 (32 + 8 + 4)
+slotx:
+	lda cur
+	asl
+	asl
+	sta sxt
+	asl
+	clc
+	adc sxt
+	sta sxt+2
+	lda cur
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc sxt+2
+	tax
+	rts
+
+; r0 = the selection's start, r1 = its end (equal: none, a cursor)
+!zone selrange
+selrange:
+	+CMP32 sb, sa
+	bcs +
+	+MOV32 sb, r0
+	+MOV32 sa, r1
+	rts
++	+MOV32 sa, r0
+	+MOV32 sb, r1
+	rts
+
+; sound A
+!zone switchslot
+switchslot:
+	cmp cur
+	beq .r
+	pha
+	jsr stopplay
+	jsr putslot
+	pla
+	sta cur
+	jsr getslot
+	lda #1
+	sta cachedirty
+	jsr drawtabs
+	jsr showall
+	jmp clearmsg
+.r:
+	rts
+
+; scroll A (-1, 1) a quarter of the view
+!zone scroll
+scroll:
+	sta t0
+	lda #120
+	sta r1
+	stz r1+2
+	jsr lslz1
+	lda t0
+	bmi .b
+	+ADD32 view, r1, view
+	bra .c
+.b:
+	+SUB32 view, r1, view
+	bcs .c
+	stz view
+	stz view+2
+.c:
+	jsr clampview
+	lda #1
+	sta cachedirty
+	jmp showall
+
+; the view within the sound: no further than its last screenful
+!zone clampview
+clampview:
+	lda #480
+	sta r1
+	stz r1+2
+	jsr lslz1
+	+SUB32 len, r1, r1		; the last view
+	bcs +
+	stz r1
+	stz r1+2
++	+CMP32 r1, view
+	bcs +
+	+MOV32 r1, view
++	rts
+
+!zone c_play
+c_play:
+	lda playing			; (Space: play, or stop)
+	beq +
+	jmp c_stop
++	lda len
+	ora len+2
+	bne +
+	jmp nothing
++	jsr selrange			; the selection, or all of it
+	+CMP32 r0, r1
+	bne .p
+	stz r0
+	stz r0+2
+	+MOV32 len, r1
+.p:
+	+ADD32 r0, base, r2		; start, end
+	ldx #0
+	jsr setreg
+	+ADD32 r1, base, r2
+	lda r2
+	bne +
+	dec r2+2
++	dec r2
+	ldx #1
+	jsr setreg
+	stz r2				; no loop, the middle, no filter
+	stz r2+2
+	ldx #2
+	jsr setreg
+	ldx #3
+	jsr setreg
+	ldx #6
+	jsr setreg
+	ldx #7
+	jsr setreg
+	lda rate			; the rate (up to 28000), full volume
+	cmp #28000+1
+	bcc +
+	lda #28000
++	sta r2
+	ldx #4
+	jsr setreg
+	lda #$ffff
+	sta r2
+	ldx #5
+	jsr setreg
+	+iob IO_SND_TRIGGER, 0
+	lda #1
+	sta playing
+	rts
+
+c_stop:
+	jsr stopplay
+	rts
+
+stopplay:
+	+iob IO_SND_OFF, 0
+	stz playing
+	jmp clearmark
+
+!zone c_copy
+c_copy:
+	jsr selrange
+	+SUB32 r1, r0, r2		; r2: its size
+	lda r2
+	ora r2+2
+	bne +
+	jmp nosel
++	+LDI32 CLIPMAX, r3
+	+CMP32 r3, r2
+	bcs +
+	jmp clipfull
++	+ADD32 base, r0, dsrc
+	+LDI32 CLIP, ddst
+	+MOV32 r2, dlen
+	+MOV32 r2, cliplen
+	lda rate
+	sta cliprate
+	jsr dmacopy
+	+MOV32 cliplen, pn
+	lda #s_copied
+	jmp msgnum
+
+!zone c_cut
+c_cut:
+	jsr selrange
+	+SUB32 r1, r0, r2
+	lda r2
+	ora r2+2
+	bne +
+	jmp nosel
++	+LDI32 CLIPMAX, r3
+	+CMP32 r3, r2
+	bcs +
+	jmp clipfull
++	jsr c_copy
+	jsr cutsel
+	jmp edited
+
+!zone c_delete
+c_delete:
+	jsr selrange
+	+CMP32 r0, r1
+	bne +
+	jmp nosel
++	jsr cutsel
+	jmp edited
+
+; take the selection out of the sound
+!zone cutsel
+cutsel:
+	jsr selrange
+	+SUB32 r1, r0, r2		; r2: its size
+	+MOV32 r0, sa			; (the cursor where it was)
+	+MOV32 r0, sb
+	+ADD32 base, r1, dsrc		; the rest: from its end
+	+ADD32 base, r0, ddst		; to its start
+	+SUB32 len, r1, dlen
+	jsr dmacopy
+	+SUB32 len, r2, len
+	rts
+
+!zone c_paste
+c_paste:
+	lda cliplen
+	ora cliplen+2
+	bne +
+	jmp clipempty
++	jsr selrange			; the new length: no more than the most
+	+SUB32 len, r1, r2
+	+ADD32 r2, r0, r2
+	+ADD32 r2, cliplen, r2
+	+LDI32 MAXLEN, r3
+	+CMP32 r3, r2
+	bcs +
+	jmp toolong
++	lda len				; (an empty sound takes the clipboard's rate)
+	ora len+2
+	bne +
+	lda cliprate
+	sta rate
++	+CMP32 r0, r1
+	beq .ins
+	jsr cutsel			; the selection goes
+.ins:
+	+ADD32 base, sa, dsrc		; the rest up, to make room
+	+ADD32 dsrc, cliplen, ddst
+	+SUB32 len, sa, dlen
+	jsr dmacopy
+	+LDI32 CLIP, dsrc		; the clipboard in
+	+ADD32 base, sa, ddst
+	+MOV32 cliplen, dlen
+	jsr dmacopy
+	+ADD32 len, cliplen, len
+	+ADD32 sa, cliplen, sb		; the pasted part selected
+	jmp edited
+
+!zone c_all
+c_all:
+	lda len
+	ora len+2
+	bne +
+	jmp nothing
++	stz sa
+	stz sa+2
+	+MOV32 len, sb
+	jmp showsel
+
+; the zoom that shows all of it
+!zone c_fit
+c_fit:
+	stz t0
+	lda #480
+	sta r1
+	stz r1+2
+.z:
+	+CMP32 r1, len
+	bcs .ok
+	inc t0
+	asl r1
+	rol r1+2
+	lda t0
+	cmp #12
+	bcc .z
+.ok:
+	lda t0
+	sta zoom
+	stz view
+	stz view+2
+	lda #1
+	sta cachedirty
+	jmp showall
+
+c_zoomin:
+	lda #$ffff
+	bra zoomby
+c_zoomout:
+	lda #1
+!zone zoomby
+zoomby:
+	clc				; (the middle stays where it is)
+	adc zoom
+	bmi .r
+	cmp #13
+	bcs .r
+	sta t1
+	lda #240			; the middle
+	sta r1
+	stz r1+2
+	jsr lslz1
+	+ADD32 r1, view, r2
+	lda t1
+	sta zoom
+	lda #240
+	sta r1
+	stz r1+2
+	jsr lslz1
+	+SUB32 r2, r1, view
+	bcs +
+	stz view
+	stz view+2
++	jsr clampview
+	lda #1
+	sta cachedirty
+	jmp showall
+.r:
+	rts
+
+!zone c_silence
+c_silence:
+	jsr selrange
+	+SUB32 r1, r0, dlen
+	lda dlen
+	ora dlen+2
+	bne +
+	jmp nosel
++	+ADD32 base, r0, ddst
+	lda #0
+	jsr dmafill
+	jmp edited
+
+!zone c_new
+c_new:
+	jsr asklose
+	bcc +
+	jmp cancelled
++	lda #1000			; the length, in ms
+	sta r0
+	stz r0+2
+	lda #s_asklen
+	jsr asknum
+	bcc +
+	jmp cancelled
++	lda r0+2
+	beq +
+	jmp badnum
++	lda r0				; samples: ms / 1000 x rate + (ms mod 1000) x rate / 1000
+	ldx #1000
+	jsr div16
+	stx t2				; (the remainder)
+	tax
+	lda rate
+	jsr mul16
+	+MOV32 r0, r1
+	ldx t2
+	lda rate
+	jsr mul16
+	lda #1000
+	jsr div32
+	+ADD32 r1, r0, r1
+	+LDI32 MAXLEN, r2
+	+CMP32 r2, r1
+	bcs +
+	+MOV32 r2, r1
++	jsr stopplay
+	+MOV32 r1, len
+	+MOV32 base, ddst
+	+MOV32 len, dlen
+	lda #0
+	jsr dmafill
+	stz sa
+	stz sa+2
+	stz sb
+	stz sb+2
+	stz dirty
+	lda #sname
+	sta ra1
+	ldx #s_untitled
+	jsr strcpy
+	jsr c_fit
+	jsr drawtabs
+	lda #s_new
+	jmp message
+
+!zone c_load
+c_load:
+	jsr asklose
+	bcc +
+	jmp cancelled
++	jsr askname
+	bcc +
+	jmp cancelled
++	jsr stopplay
+	lda #s_loading
+	jsr message
+	jsr readfile			; r0: its size
+	bcs .mli
+	lda toobig
+	bne .big
+	jsr parsesnd			; the samples, at the start of the sound's memory
+	bcs .bad
+	+MOV32 r0, len
+	stz sa
+	stz sa+2
+	stz sb
+	stz sb+2
+	stz dirty
+	jsr setname
+	jsr c_fit
+	jsr drawtabs
+	+MOV32 len, pn
+	lda rawfile
+	bne +
+	lda #s_loaded
+	jmp msgnum
++	lda #s_raw
+	jmp msgnum
+.mli:
+	pha
+	jsr .empty
+	pla
+	jmp mlierror
+.big:
+	jsr .empty
+	jmp bigfile
+.bad:
+	jsr .empty
+	jmp badfile
+; (a failed load: what was there is gone, the sound is empty)
+.empty:
+	stz len
+	stz len+2
+	stz sa
+	stz sa+2
+	stz sb
+	stz sb+2
+	stz view
+	stz view+2
+	stz dirty
+	stz sname
+	lda #1
+	sta cachedirty
+	jsr drawtabs
+	jmp showall
+
+!zone c_save
+c_save:
+	lda len
+	ora len+2
+	bne +
+	jmp nothing
++	jsr askname
+	bcc +
+	jmp cancelled
++	jsr stopplay
+	lda #s_saving
+	jsr message
+	jsr writefile
+	bcc +
+	jmp mlierror
++	stz dirty
+	jsr setname
+	jsr drawtabs
+	lda #s_saved
+	jmp message
+
+!zone c_rate
+c_rate:
+	lda rate
+	sta r0
+	stz r0+2
+	lda #s_askrate
+	jsr asknum
+	bcc +
+	jmp cancelled
++	lda r0+2
+	bne .bad
+	lda r0
+	cmp #1000
+	bcc .bad
+	cmp #28000+1
+	bcs .bad
+	sta rate
+	lda #1
+	sta dirty
+	jsr drawtabs
+	jsr drawinfo
+	jmp clearmsg
+.bad:
+	jmp badnum
+
+!zone c_quit
+c_quit:
+	jsr putslot			; anything not saved?
+	ldy #s_quit
+	ldx #0
+.d:
+	lda slots+SL_DIRTY,x
+	beq +
+	ldy #s_quitlose
++	txa
+	clc
+	adc #SLSZ
+	tax
+	cpx #4*SLSZ
+	bcc .d
+	tya
+	jsr askyn
+	bcc +
+	jmp cancelled
++	lda #1
+	sta quitreq
+	rts
+
+c_wave:
+	lda cmdid
+	sec
+	sbc #16
+	sta wave
+	jmp drawbuttons
+
+!zone c_pitch
+c_pitch:
+	lda pitch
+	sta r0
+	stz r0+2
+	lda #s_askpitch
+	jsr asknum
+	bcc +
+	jmp cancelled
++	lda r0+2
+	bne .bad
+	lda r0
+	beq .bad
+	cmp #14000+1
+	bcs .bad
+	sta pitch
+	jsr drawbuttons
+	jmp clearmsg
+.bad:
+	jmp badnum
+
+!zone c_volume
+c_volume:
+	lda volume
+	sta r0
+	stz r0+2
+	lda #s_askvol
+	jsr asknum
+	bcc +
+	jmp cancelled
++	lda r0+2
+	bne .bad
+	lda r0
+	cmp #100+1
+	bcs .bad
+	sta volume
+	jsr drawbuttons
+	jmp clearmsg
+.bad:
+	jmp badnum
+
+; the selection becomes the wave, at the pitch and volume
+!zone c_generate
+c_generate:
+	jsr selrange
+	+SUB32 r1, r0, r2		; r2: samples
+	lda r2
+	ora r2+2
+	bne +
+	jmp nosel
++	lda pitch			; the pitch must be under half the rate
+	asl
+	cmp rate
+	bcc +
+	jmp highpitch
++	jsr voltable			; voltab: each sample value x the volume
+	+ADD32 base, r0, pa		; pa: where
+	lda #0				; the step: pitch x 65536 / rate (16 bit phase)
+	sta IO_MATH_A
+	lda pitch
+	sta IO_MATH_A+2
+	lda rate
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta t2
+	stz t3				; t3: the phase
+.l:
+	lda wave			; the wave at this phase: X = its value + 128
+	bne .sq
+	lda t3				; sine
+	xba
+	and #$00ff
+	tax
+	lda sine,x
+	eor #$0080
+	and #$00ff
+	tax
+	bra .v
+.sq:
+	cmp #1
+	bne .sw
+	ldx #127+128			; square
+	lda t3
+	bpl +
+	ldx #-127+128
++	bra .v
+.sw:
+	cmp #2
+	bne .tr
+	lda t3				; saw: rising
+	xba
+	and #$00ff
+	tax
+	bra .v
+.tr:
+	cmp #3
+	bne .no
+	lda t3				; triangle: up, then down
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	cmp #256
+	bcc +
+	eor #$01ff			; (511 - it)
++	tax
+	bra .v
+.no:
+	lda IO_RANDBYTE			; noise
+	and #$00ff
+	tax
+.v:
+	+A8				; times the volume
+	lda voltab,x
+	sta [pa]
+	+A16
+	inc pa
+	bne +
+	inc pa+2
++	lda t3
+	clc
+	adc t2
+	sta t3
+	lda r2
+	bne +
+	dec r2+2
++	dec r2
+	lda r2
+	ora r2+2
+	bne .l
+	jmp edited
+
+; voltab: the value for each sample (-128 .. 127 at 0 .. 255) times volume / 100
+!zone voltable
+voltable:
+	ldx #0
+.l:
+	txa
+	sec
+	sbc #128
+	sta IO_MATH_A
+	lda volume
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 2		; (signed)
+	lda #100
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 4
+	+A8
+	lda IO_MATH_A
+	sta voltab,x
+	+A16
+	inx
+	cpx #256
+	bcc .l
+	rts
+
+; a change made: the sound is dirty, everything drawn again
+edited:
+	lda #1
+	sta dirty
+	jsr clampview
+	lda #1
+	sta cachedirty
+	jsr drawtabs
+	jsr showall
+	jmp clearmsg
+
+nothing:
+	lda #s_nothing
+	jmp message
+nosel:
+	lda #s_nosel
+	jmp message
+clipempty:
+	lda #s_clipempty
+	jmp message
+clipfull:
+	lda #s_clipfull
+	jmp message
+toolong:
+	lda #s_toolong
+	jmp message
+badnum:
+	lda #s_badnum
+	jmp message
+highpitch:
+	lda #s_high
+	jmp message
+cancelled:
+	jmp clearmsg
+bigfile:
+	lda #s_big
+	jmp message
+badfile:
+	lda #s_badfile
+	jmp message
+
+; the MLI error A: "MLI ERROR $xx"
+mlierror:
+	and #$00ff
+	sta pn
+	stz pn+2
+	lda #strbuf
+	sta ra1
+	ldx #s_mlierr
+	jsr strcpy
+	lda #2
+	jsr puthex
+	lda #strbuf
+	jmp message
+
+; ---- files -------------------------------------------------------------------------------
+
+; the sound's name from the file name (what follows the last "/", 16 characters at most)
+!zone setname
+setname:
+	ldx #name
+	stx t0
+.l:
+	lda+2 0,x
+	and #$00ff
+	beq .e
+	inx
+	cmp #'/'
+	bne .l
+	stx t0
+	bra .l
+.e:
+	ldx t0
+	ldy #0
+.c:
+	lda+2 0,x
+	and #$00ff
+	+A8
+	sta sname,y
+	+A16
+	beq .r
+	inx
+	iny
+	cpy #16
+	bcc .c
+	+A8
+	lda #0
+	sta sname,y
+	+A16
+.r:
+	rts
+
+; read the file named in path into the sound's memory: r0 = its size, carry clear
+; (toobig set: it didn't all fit); carry set, A = the MLI error
+!zone readfile
+readfile:
+	stz toobig
+	lda #path
+	sta p_open+1
+	+iob p_open+3, BANKNUM
+	+mlicall $c8, p_open		; OPEN
+	bcc +
+	rts
++	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	stz r0				; r0: read so far
+	stz r0+2
+.r:
+	+LDI32 MAXLEN, r1		; READ up to 32K at a time, never past the sound's memory
+	+SUB32 r1, r0, r1
+	lda r1
+	ora r1+2
+	beq .full
+	lda r1+2
+	bne .big32
+	lda r1
+	cmp #$8001
+	bcc +
+.big32:
+	lda #$8000
++	sta t0
+	+ADD32 base, r0, r2
+	jsr .read
+	bcs .cerr
+	beq .eof
+	clc
+	adc r0
+	sta r0
+	bcc .r
+	inc r0+2
+	bra .r
+.full:
+	lda #zero2			; full: is there more? (then it's too big)
+	sta r2
+	lda #BANKNUM
+	sta r2+2
+	lda #1
+	sta t0
+	jsr .read
+	bcs .cerr
+	beq .eof
+	lda #1
+	sta toobig
+.eof:
+	+mlicall $cc, p_close		; CLOSE
+	clc
+	rts
+.cerr:
+	pha
+	+mlicall $cc, p_close
+	pla
+	sec
+	rts
+; READ t0 bytes to r2: A = how many it read, carry clear (Z set: none, the end of the
+; file); carry set, A = the MLI error
+.read:
+	lda r2
+	sta p_rw+2
+	+A8
+	lda r2+2
+	sta p_rw+4
+	+A16
+	lda t0
+	sta p_rw+5
+	+mlicall $ca, p_rw
+	bcc +
+	and #$00ff
+	cmp #$4c			; (the end of the file)
+	beq .none
+	sec
+	rts
++	lda p_rw+7
+	clc
+	rts
+.none:
+	lda #0
+	clc
+	rts
+
+; the sound file read (r0 bytes at the sound's start) as 8 bit samples there: r0 = how
+; many, carry clear; carry set: not a sound file this can read. An AIFF file (FORM AIFF,
+; a COMM and an SSND chunk; 8 or 16 bit, mono or stereo) gives its own rate; anything
+; else is taken as raw 8 bit unsigned samples (rawfile set; the rate stays)
+!zone parsesnd
+parsesnd:
+	stz rawfile
+	+MOV32 r0, fsize
+	+MOV32 base, pb
+	+LDI32 12, r1
+	+CMP32 fsize, r1
+	bcs +
+	jmp .raw
++	ldy #0				; "FORM"?
+	lda [pb],y
+	cmp #$4f46
+	bne .rawj
+	ldy #2
+	lda [pb],y
+	cmp #$4d52
+	bne .rawj
+	ldy #8				; "AIFF"?
+	lda [pb],y
+	cmp #$4941
+	bne .badj
+	ldy #10
+	lda [pb],y
+	cmp #$4646
+	beq +
+.badj:
+	jmp .bad
+.rawj:
+	jmp .raw
++	stz comm			; the chunks: COMM's data, SSND's data (0: not found)
+	stz comm+2
+	stz ssnd
+	stz ssnd+2
+	+LDI32 12, r1			; r1: the chunk's offset
+.ch:
+	+LDI32 8, r2
+	+ADD32 r1, r2, r2
+	+CMP32 fsize, r2
+	bcc .chend
+	+ADD32 base, r1, pb
+	ldy #4				; its size
+	jsr rdbe32			; -> r3
+	ldy #0
+	lda [pb],y
+	cmp #$4f43			; "COMM"
+	bne .c2
+	ldy #2
+	lda [pb],y
+	cmp #$4d4d
+	bne .c2
+	+MOV32 r2, comm
+.c2:
+	ldy #0
+	lda [pb],y
+	cmp #$5353			; "SSND"
+	bne .c3
+	ldy #2
+	lda [pb],y
+	cmp #$444e
+	bne .c3
+	+MOV32 r2, ssnd
+.c3:
+	lda r3				; the next chunk (sizes are padded to even)
+	clc
+	adc #1
+	sta r3
+	bcc +
+	inc r3+2
++	lda r3
+	and #$fffe
+	sta r3
+	+ADD32 r2, r3, r1
+	brl .ch
+.bad2:
+	jmp .bad
+.chend:
+	lda comm
+	ora comm+2
+	beq .bad2
+	lda ssnd
+	ora ssnd+2
+	beq .bad2
+	+ADD32 base, comm, pb
+	ldy #0				; the channels: 1 or 2
+	jsr rdbe16
+	beq .bad2
+	cmp #3
+	bcs .bad2
+	sta t0
+	ldy #2				; the frames
+	jsr rdbe32
+	+MOV32 r3, frames
+	ldy #6				; the bits: up to 16
+	jsr rdbe16
+	beq .bad2
+	cmp #17
+	bcs .bad2
+	stz fshift			; log2 of a frame's bytes (0-2)
+	cmp #9
+	bcc +
+	inc fshift
++	lda t0
+	cmp #2
+	bne +
+	inc fshift
++	jsr getext			; the rate
+	cmp #1000			; (1000 at least)
+	bcs +
+	lda #1000
++	sta rate
+	+ADD32 base, ssnd, pb		; the samples: + 8 + the offset
+	ldy #0
+	jsr rdbe32
+	+ADD32 ssnd, r3, r1
+	+LDI32 8, r2
+	+ADD32 r1, r2, r1		; r1: their offset
+	+SUB32 fsize, r1, r2		; the frames there are, at most
+	bcs +
+	jmp .bad
++	ldx fshift
+	beq +
+-	lsr r2+2
+	ror r2
+	dex
+	bne -
++	+CMP32 r2, frames
+	bcs +
+	+MOV32 r2, frames
++	+ADD32 base, r1, pa		; each frame's first byte (its first channel's high byte)
+	+MOV32 base, pb
+	lda #1				; t1: bytes a frame
+	ldx fshift
+	beq +
+-	asl
+	dex
+	bne -
++	sta t1
+	+MOV32 frames, r2
+.cp:
+	lda r2
+	ora r2+2
+	beq .done
+	+A8
+	lda [pa]
+	sta [pb]
+	+A16
+	lda pa
+	clc
+	adc t1
+	sta pa
+	bcc +
+	inc pa+2
++	inc pb
+	bne +
+	inc pb+2
++	lda r2
+	bne +
+	dec r2+2
++	dec r2
+	bra .cp
+.done:
+	+MOV32 frames, r0
+	clc
+	rts
+.raw:
+	lda #1				; raw: unsigned, 128 the middle
+	sta rawfile
+	+MOV32 base, pa
+	+MOV32 fsize, r2
+.rl:
+	lda r2
+	ora r2+2
+	beq .rd
+	+A8
+	lda [pa]
+	eor #$80
+	sta [pa]
+	+A16
+	inc pa
+	bne +
+	inc pa+2
++	lda r2
+	bne +
+	dec r2+2
++	dec r2
+	bra .rl
+.rd:
+	+MOV32 fsize, r0
+	clc
+	rts
+.bad:
+	sec
+	rts
+
+; A = the big endian 16 bit number at pb + Y (Z set if 0)
+rdbe16:
+	lda [pb],y
+	xba
+	rts
+; r3 = the big endian 32 bit number at pb + Y
+rdbe32:
+	lda [pb],y
+	xba
+	sta r3+2
+	iny
+	iny
+	lda [pb],y
+	xba
+	sta r3
+	rts
+
+; A = the 80 bit IEEE extended number at pb + 8 (COMM's rate) as an integer (0-65535;
+; out of range: 22050)
+!zone getext
+getext:
+	ldy #8
+	jsr rdbe16
+	and #$7fff
+	sec
+	sbc #16383			; the exponent
+	bmi .bad
+	cmp #16
+	bcs .bad
+	sta t2
+	ldy #10				; the mantissa's top 16 bits
+	jsr rdbe16
+	pha
+	lda #15
+	sec
+	sbc t2
+	tax
+	pla
+	cpx #0
+	beq .r
+-	lsr
+	dex
+	bne -
+.r:
+	rts
+.bad:
+	lda #22050
+	rts
+
+; write the sound to the file named in path, as AIFF (file type $D8, aux type $0000):
+; carry set, A = the MLI error if it failed
+!zone writefile
+writefile:
+	ldx #0				; the header: FORM AIFF, COMM, then SSND's start
+	lda #$4f46			; "FORM"
+	jsr hw16le
+	lda #$4d52
+	jsr hw16le
+	+MOV32 len, r1			; 46 + the samples (padded to even)
+	lda r1
+	clc
+	adc #47
+	and #$fffe
+	sta r1
+	lda r1+2
+	adc #0
+	sta r1+2
+	jsr hw32
+	lda #$4941			; "AIFF"
+	jsr hw16le
+	lda #$4646
+	jsr hw16le
+	lda #$4f43			; "COMM"
+	jsr hw16le
+	lda #$4d4d
+	jsr hw16le
+	stz r1				; 18
+	stz r1+2
+	lda #18
+	sta r1
+	jsr hw32
+	lda #1				; 1 channel
+	jsr hw16
+	+MOV32 len, r1			; the frames
+	jsr hw32
+	lda #8				; 8 bits
+	jsr hw16
+	jsr putext			; the rate, 80 bit extended
+	lda #$5353			; "SSND"
+	jsr hw16le
+	lda #$444e
+	jsr hw16le
+	+MOV32 len, r1
+	lda r1
+	clc
+	adc #8
+	sta r1
+	bcc +
+	inc r1+2
++	jsr hw32
+	stz r1				; offset, block size
+	stz r1+2
+	jsr hw32
+	jsr hw32
+	lda #path
+	sta p_destroy+1
+	sta p_create+1
+	sta p_open+1
+	+A8
+	lda #BANKNUM
+	sta p_destroy+3
+	sta p_create+3
+	sta p_open+3
+	+A16
+	+mlicall $c1, p_destroy		; DESTROY (an error: there was none)
+	+mlicall $c0, p_create		; CREATE: $D8, $0000
+	bcc +
+	jmp .err
++
+	+mlicall $c8, p_open		; OPEN
+	bcc +
+	jmp .err
++
+	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	+LDI32 HDR, r2			; the header
+	lda #54
+	sta t0
+	jsr .write
+	bcs .cerr
+	+MOV32 base, r2			; the samples, 32K at a time
+	+MOV32 len, r3
+.w:
+	lda r3
+	ora r3+2
+	beq .pad
+	lda r3+2
+	bne .big32
+	lda r3
+	cmp #$8001
+	bcc +
+.big32:
+	lda #$8000
++	sta t0
+	jsr .write
+	bcs .cerr
+	lda r2
+	clc
+	adc t0
+	sta r2
+	bcc +
+	inc r2+2
++	lda r3
+	sec
+	sbc t0
+	sta r3
+	bcs .w
+	dec r3+2
+	bra .w
+.pad:
+	lda len				; an odd length: a pad byte
+	and #1
+	beq .cl
+	lda #zero
+	sta r2
+	lda #BANKNUM
+	sta r2+2
+	lda #1
+	sta t0
+	jsr .write
+	bcs .cerr
+.cl:
+	+mlicall $cc, p_close		; CLOSE
+	bcs .err
+	clc
+.err:
+	rts
+.cerr:
+	pha
+	+mlicall $cc, p_close
+	pla
+	sec
+	rts
+; WRITE t0 bytes from r2 (carry set: an error, in A)
+.write:
+	lda r2
+	sta p_rw+2
+	+A8
+	lda r2+2
+	sta p_rw+4
+	+A16
+	lda t0
+	sta p_rw+5
+	+mlicall $cb, p_rw
+	rts
+; the header, at HDR + X (X moves past): a word, big endian (hw16) or as its bytes are
+; (hw16le: two characters); a 32 bit number in r1, big endian (hw32)
+hw16:
+	xba
+hw16le:
+	sta HDR,x
+	inx
+	inx
+	rts
+hw32:
+	lda r1+2
+	jsr hw16
+	lda r1
+	jmp hw16
+
+; the rate at HDR + X as an 80 bit IEEE extended number; X moves past it
+!zone putext
+putext:
+	lda rate
+	sta t0
+	ldy #15				; the top bit
+.b:
+	asl
+	bcs .f
+	dey
+	bpl .b
+	lda #0				; (0)
+	jsr hw16
+	jsr hw16
+	jsr hw16
+	jsr hw16
+	jmp hw16
+.f:
+	tya
+	clc
+	adc #16383
+	jsr hw16		; the exponent
+	lda #15				; the mantissa: the rate up to its top bit
+	sty t1
+	sec
+	sbc t1
+	tay
+	lda t0
+	cpy #0
+	beq +
+-	asl
+	dey
+	bne -
++	jsr hw16
+	lda #0
+	jsr hw16
+	jsr hw16
+	jmp hw16
+
+; ---- prompts -----------------------------------------------------------------------------
+
+; the sound isn't saved: ask first. Carry set: no
+asklose:
+	lda dirty
+	beq +
+	lda #s_lose
+	jmp askyn
++	clc
+	rts
+
+; question A, Y or N: carry clear for Y
+!zone askyn
+askyn:
+	jsr message
+	jsr flushevents
+.k:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .k
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'Y'
+	bne .no
+	jsr clearmsg
+	clc
+	rts
+.no:
+	jsr clearmsg
+	sec
+	rts
+
+; ask for a file name (into name, and path counted), starting as the sound's name.
+; Carry set: cancelled, or empty
+!zone askname
+askname:
+	lda sname			; (the name it has, unless it's none or UNTITLED)
+	and #$00ff
+	beq .k
+	ldx #0
+.u:
+	lda sname,x
+	and #$00ff
+	sta t0
+	lda s_untitled,x
+	and #$00ff
+	cmp t0
+	bne .cp
+	inx
+	cmp #0
+	bne .u
+	bra .k
+.cp:
+	lda #name
+	sta ra1
+	ldx #sname
+	jsr strcpy
+.k:
+	lda #s_askname
+	sta t4
+	lda #name
+	sta t5
+	lda #40
+	ldx #0
+	jsr prompt
+	bcs .r
+	ldx #0				; counted, in path
+.l:
+	lda name,x
+	and #$00ff
+	beq .e
+	+A8
+	sta path+1,x
+	+A16
+	inx
+	bra .l
+.e:
+	txa
+	+A8
+	sta path
+	+A16
+	cpx #0
+	bne .ok
+	sec
+.r:
+	rts
+.ok:
+	clc
+	rts
+
+; ask A for a number, starting as r0: r0 = the answer, carry clear; carry set: cancelled
+!zone asknum
+asknum:
+	sta t4
+	+MOV32 r0, pn			; the starting value, as text
+	lda #numtxt
+	sta ra1
+	jsr putdec
+	lda #numtxt
+	sta t5
+	lda #7
+	ldx #1
+	jsr prompt
+	bcs .r
+	lda numtxt
+	and #$00ff
+	beq .no
+	stz r0
+	stz r0+2
+	ldx #0
+.l:
+	lda numtxt,x
+	and #$00ff
+	beq .ok
+	sec
+	sbc #'0'
+	sta t0
+	+MOV32 r0, r1			; x 10 + the digit
+	asl r0
+	rol r0+2
+	asl r0
+	rol r0+2
+	+ADD32 r0, r1, r0
+	asl r0
+	rol r0+2
+	lda r0
+	clc
+	adc t0
+	sta r0
+	bcc +
+	inc r0+2
++	inx
+	bra .l
+.ok:
+	clc
+	rts
+.no:
+	sec
+.r:
+	rts
+
+; prompt t4 on the message line; the answer (ending with 0, at most A characters, upper
+; case; X nonzero: digits only) edited at t5, which holds what it starts as. Return:
+; carry clear; Escape: carry set
+!zone prompt
+prompt:
+	sta t2
+	stx t3
+	jsr flushevents
+.draw:
+	lda #strbuf
+	sta ra1
+	ldx t4
+	jsr strcpy
+	ldx t5
+	jsr strcpy
+	ldx #s_cursor
+	jsr strcpy
+	lda #strbuf
+	jsr message
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .key
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #13
+	bne +
+	jmp .done
++	cmp #27
+	bne +
+	jmp .cancel
++	sta t0
+	ldy t5				; its length: t1
+	ldx #0
+.len:
+	lda 0,y
+	and #$00ff
+	beq .lg
+	iny
+	inx
+	bra .len
+.lg:
+	stx t1
+	lda t0
+	cmp #8
+	beq .del
+	cmp #127
+	beq .del
+	cpx t2
+	bcs .key
+	ldx t3
+	beq .any
+	cmp #'0'
+	bcc .key
+	cmp #'9'+1
+	bcs .key
+	bra .put
+.any:
+	cmp #32
+	bcc .key
+	cmp #127
+	bcs .key
+.put:
+	lda t5				; (the character and a 0)
+	clc
+	adc t1
+	tay
+	lda t0
+	and #$00ff
+	sta 0,y
+	jmp .draw
+.del:
+	lda t1
+	bne +
+	jmp .key
++	lda t5
+	clc
+	adc t1
+	tay
+	dey
+	+A8
+	lda #0
+	sta 0,y
+	+A16
+	jmp .draw
+.done:
+	jsr flushevents
+	clc
+	rts
+.cancel:
+	jsr flushevents
+	sec
+	rts
+
+; ---- playing -----------------------------------------------------------------------------
+
+; 60 times a second: while it plays, its position on the screen; when it ends, none
+!zone playtick
+playtick:
+	lda playing
+	bne +
+	jmp .r
++
+	lda IO_SND_PLAYING
+	and #$0001
+	beq .end
+	+A8
+	lda #8				; register 8: where voice 0 is
+	sta IO_SND_REG_SELECT
+	lda #0
+	sta IO_SND_REG_READ
+	+A16
+	lda IO_SND_REG
+	sta r0
+	lda IO_SND_REG+2
+	and #$00ff
+	sta r0+2
+	+SUB32 r0, base, r0
+	+SUB32 r0, view, r0
+	bcc .off
+	jsr lsrz
+	lda r0+2
+	bne .off
+	lda r0
+	cmp #480
+	bcs .off
+	cmp markx
+	beq .r
+	pha
+	jsr clearmark
+	pla
+	sta markx
+	sta fx
+	lda #MARKY
+	sta fy
+	lda #2
+	sta fw
+	lda #5
+	sta fh
+	lda #C_CURSOR
+	sta fc
+	jmp fillrect
+.off:
+	jmp clearmark
+.end:
+	stz playing
+	jmp clearmark
+.r:
+	rts
+
+clearmark:
+	lda #$ffff
+	sta markx
+	stz fx
+	lda #MARKY
+	sta fy
+	lda #480
+	sta fw
+	lda #5
+	sta fh
+	lda #C_BG
+	sta fc
+	jmp fillrect
+
+; register X of voice 0 = r2 (24 bits)
+setreg:
+	lda r2
+	sta IO_SND_REG
+	lda r2+2
+	and #$00ff
+	sta IO_SND_REG+2
+	+A8
+	txa
+	sta IO_SND_REG_SELECT
+	lda #0
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; ---- arithmetic --------------------------------------------------------------------------
+
+; A / X (unsigned): A = the quotient, X = the remainder (the divider)
+div16:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+; r0 = r0 / A (32 bits by 16; A nonzero)
+div32:
+	sta IO_MATH_B
+	lda r0
+	sta IO_MATH_A
+	lda r0+2
+	sta IO_MATH_A+2
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta r0
+	lda IO_MATH_A+2
+	sta r0+2
+	rts
+; r0 = A x X (unsigned, 32 bits: the multiplier)
+mul16:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	sta r0
+	lda IO_MATH_A+2
+	sta r0+2
+	rts
+; r0 <<= zoom, r1 <<= zoom, r0 >>= zoom
+!zone shifts
+lslz:
+	ldx zoom
+	beq +
+-	asl r0
+	rol r0+2
+	dex
+	bne -
++	rts
+lslz1:
+	ldx zoom
+	beq +
+-	asl r1
+	rol r1+2
+	dex
+	bne -
++	rts
+lsrz:
+	ldx zoom
+	beq +
+-	lsr r0+2
+	ror r0
+	dex
+	bne -
++	rts
+
+; ---- memory (DMA) ------------------------------------------------------------------------
+
+; copy dlen bytes from dsrc to ddst (they may overlap)
+!zone dmacopy
+dmacopy:
+	lda dlen
+	ora dlen+2
+	beq .r
+	+A8
+	lda #1
+	sta dmat
+	+A16
+	+MOV32 dsrc, dmat+2
+	+MOV32 ddst, dmat+6
+	+MOV32 dlen, dmat+10
+	jmp dmago
+.r:
+	rts
+
+; fill dlen bytes at ddst with the byte A
+!zone dmafill
+dmafill:
+	sta dmat+14
+	lda dlen
+	ora dlen+2
+	beq .r
+	+A8
+	lda #2
+	sta dmat
+	+A16
+	+MOV32 ddst, dmat+6
+	+MOV32 dlen, dmat+10
+	jmp dmago
+.r:
+	rts
+
+dmago:
+	lda #dmat
+	sta IO_DMA_TABLE
+	+A8
+	lda #BANKNUM
+	sta IO_DMA_TABLE+2
+	lda #0
+	sta IO_DMA
+	+A16
+	rts
+
+; ---- drawing -----------------------------------------------------------------------------
+
+drawall:
+	stz fx
+	stz fy
+	lda #480
+	sta fw
+	lda #272
+	sta fh
+	lda #C_BG
+	sta fc
+	jsr fillrect
+	jsr drawtabs
+	jsr showall
+	jsr drawbuttons
+	lda #s_help
+	sta ra0
+	stz fx
+	lda #HELPY
+	sta fy
+	lda #C_HELP
+	sta fc
+	jmp drawtext
+
+; the waveform (the cache first if it's out of date), the overview, the line about it
+showall:
+	lda cachedirty
+	beq showsel
+	jsr buildcache
+	stz cachedirty
+showsel:
+	jsr drawview
+	jsr drawover
+	jmp drawinfo
+
+; the 4 tabs: "n NAME*" (* not saved), the current one lit
+!zone drawtabs
+drawtabs:
+	jsr putslot
+	stz t3				; t3: the tab, t4: its slot's offset
+	stz t4
+.t:
+	lda t3
+	ldx #120
+	jsr mul16
+	lda r0
+	sta fx
+	lda #TABY
+	sta fy
+	lda #118
+	sta fw
+	lda #14
+	sta fh
+	lda #C_TAB
+	ldx t3
+	cpx cur
+	bne +
+	lda #C_TABON
++	sta fc
+	jsr fillrect
+	lda #strbuf
+	sta ra1
+	lda t3
+	clc
+	adc #'1'
+	ora #$2000			; (and a space)
+	sta strbuf
+	stz strbuf+2
+	lda #strbuf+2
+	sta ra1
+	lda t4
+	clc
+	adc #slots+SL_NAME
+	tax
+	lda+2 0,x
+	and #$00ff
+	bne +
+	ldx #s_empty
++	jsr strcpy
+	ldx t4
+	lda slots+SL_DIRTY,x
+	beq +
+	ldx #s_star
+	jsr strcpy
++	lda #strbuf
+	sta ra0
+	lda fx
+	clc
+	adc #4
+	sta fx
+	lda #TABY+3
+	sta fy
+	lda #C_TEXT
+	sta fc
+	jsr drawtext
+	lda t4
+	clc
+	adc #SLSZ
+	sta t4
+	inc t3
+	lda t3
+	cmp #4
+	bcs +
+	jmp .t
++	rts
+
+; each column's lowest and highest sample (colmin, colmax, + 128; lowest > highest: no
+; sound there). A column with more than 64 samples looks at 64 of them, evenly spread
+!zone buildcache
+buildcache:
+	lda #1				; t0: samples a column, t1: the step between those looked at
+	ldx zoom
+	beq +
+-	asl
+	dex
+	bne -
++	sta t0
+	lda #1
+	ldx zoom
+	cpx #7
+	bcc +
+-	asl
+	dex
+	cpx #6
+	bne -
++	sta t1
+	+MOV32 view, r1			; r1: the column's first sample
+	stz t2				; t2: the column
+.col:
+	+SUB32 len, r1, r2		; the samples in this column: up to t0, up to the end
+	bcc .none
+	lda r2
+	ora r2+2
+	beq .none
+	lda r2+2
+	bne .full
+	lda r2
+	cmp t0
+	bcc +
+.full:
+	lda t0
++	sta t3				; t3: samples left to look at
+	+ADD32 base, r1, pa
+	lda #$ff			; t4: the lowest, t5: the highest (+ 128)
+	sta t4
+	stz t5
+.sm:
+	lda [pa]
+	eor #$0080
+	and #$00ff
+	cmp t4
+	bcs +
+	sta t4
++	cmp t5
+	bcc +
+	sta t5
++	lda pa
+	clc
+	adc t1
+	sta pa
+	bcc +
+	inc pa+2
++	lda t3
+	sec
+	sbc t1
+	sta t3
+	beq +
+	bcs .sm
++	ldx t2
+	+A8
+	lda t4
+	sta colmin,x
+	lda t5
+	sta colmax,x
+	+A16
+	bra .nx
+.none:
+	ldx t2
+	+A8
+	lda #1
+	sta colmin,x
+	lda #0
+	sta colmax,x
+	+A16
+.nx:
+	lda r1
+	clc
+	adc t0
+	sta r1
+	bcc +
+	inc r1+2
++	inc t2
+	lda t2
+	cmp #480
+	bcs +
+	jmp .col
++	rts
+
+; the waveform: the background (the selection lit; past the end dark), the middle line,
+; each column's line from its lowest sample to its highest
+!zone drawview
+drawview:
+	stz fx
+	lda #VIEWY
+	sta fy
+	lda #480
+	sta fw
+	lda #VIEWH
+	sta fh
+	lda #C_VIEW
+	sta fc
+	jsr fillrect
+	+SUB32 len, view, r0		; past the end: from the column after the last sample
+	lda #1
+	ldx zoom
+	beq +
+-	asl
+	dex
+	bne -
++	dec
+	clc
+	adc r0
+	sta r0
+	bcc +
+	inc r0+2
++	jsr lsrz
+	lda r0+2
+	bne .sel
+	lda r0
+	cmp #480
+	bcs .sel
+	sta fx
+	lda #480
+	sec
+	sbc r0
+	sta fw
+	lda #C_END
+	sta fc
+	jsr fillrect
+.sel:
+	jsr selrange			; the selection: its columns
+	+CMP32 r0, r1
+	bne +
+	jmp .cursor
++
+	+SUB32 r0, view, r0
+	bcs +
+	stz r0
+	stz r0+2
++	+SUB32 r1, view, r1
+	bcc .midj			; (all before the view)
+	lda r1
+	ora r1+2
+	beq .midj
+	lda r1				; (its last sample)
+	bne +
+	dec r1+2
++	dec r1
+	jsr lsrz
+	+MOV32 r0, r2
+	+MOV32 r1, r0
+	jsr lsrz
+	+MOV32 r0, r1			; r1: the last column, r2: the first
+	+MOV32 r2, r0
+	lda r0+2
+	bne .midj
+	lda r0
+	cmp #480
+	bcs .midj
+	lda r1+2
+	bne .clip
+	lda r1
+	cmp #480
+	bcc +
+.clip:
+	lda #479
+	sta r1
++	lda r0
+	sta fx
+	lda r1
+	sec
+	sbc r0
+	inc
+	sta fw
+	lda #C_SEL
+	sta fc
+	jsr fillrect
+.midj:
+	bra .mid
+.cursor:
+	+SUB32 r0, view, r0		; no selection: a line where the cursor is
+	bcc .mid
+	jsr lsrz
+	lda r0+2
+	bne .mid
+	lda r0
+	cmp #480
+	bcs .mid
+	sta fx
+	lda #1
+	sta fw
+	lda #C_CURSOR
+	sta fc
+	jsr fillrect
+.mid:
+	stz fx				; the middle line
+	lda #MIDY
+	sta fy
+	lda #480
+	sta fw
+	lda #1
+	sta fh
+	lda #C_CENTER
+	sta fc
+	jsr fillrect
+	lda #1
+	sta fw
+	lda #C_WAVE
+	sta fc
+	ldx #0				; the columns
+.c:
+	stx t2
+	lda colmin,x
+	and #$00ff
+	sta t0
+	lda colmax,x
+	and #$00ff
+	cmp t0
+	bcc .nc
+	lsr				; y = VIEWY + 128 - (value + 128) / 2
+	sta t1
+	lda #VIEWY+128
+	sec
+	sbc t1
+	sta fy
+	lda t0
+	lsr
+	sta t1
+	lda #VIEWY+128
+	sec
+	sbc t1
+	cmp #VIEWY+VIEWH
+	bcc +
+	lda #VIEWY+VIEWH-1
++	sec
+	sbc fy
+	inc
+	sta fh
+	stx fx
+	jsr fillrect
+.nc:
+	ldx t2
+	inx
+	cpx #480
+	bcc .c
+	rts
+
+; A = the samples an overview column stands for: the length / 480, rounded up (at
+; least 1)
+!zone ovscale
+ovscale:
+	+MOV32 len, r3
+	lda r3
+	clc
+	adc #479
+	sta IO_MATH_A
+	lda r3+2
+	adc #0
+	sta IO_MATH_A+2
+	lda #480
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	bne +
+	lda #1
++	rts
+
+; r0 = r0 / ovs
+ovdiv:
+	lda ovs
+	jmp div32
+
+; the overview: the whole sound, the part in view and the selection
+!zone drawover
+drawover:
+	stz fx
+	lda #OVY
+	sta fy
+	lda #480
+	sta fw
+	lda #8
+	sta fh
+	lda #C_OV
+	sta fc
+	jsr fillrect
+	lda len
+	ora len+2
+	bne +
+	rts
++	jsr ovscale
+	sta ovs
+	+MOV32 view, r0			; the view
+	jsr ovdiv
+	lda r0
+	sta t2
+	lda #480
+	sta r1
+	stz r1+2
+	jsr lslz1
+	+ADD32 r1, view, r0
+	+CMP32 len, r0
+	bcs +
+	+MOV32 len, r0
++	jsr ovdiv
+	lda r0
+	sec
+	sbc t2
+	inc
+	sta fw
+	lda t2
+	sta fx
+	lda #C_OVVIEW
+	sta fc
+	jsr fillrect
+	jsr selrange			; the selection (or the cursor: 1 column)
+	+CMP32 r0, r1
+	beq .one
+	+MOV32 r1, r2
+	jsr ovdiv
+	lda r0
+	sta t2				; t2: the first column
+	+MOV32 r2, r0
+	lda r0
+	bne +
+	dec r0+2
++	dec r0
+	jsr ovdiv
+	lda r0
+	sec
+	sbc t2
+	inc
+	bra .d
+.one:
+	jsr ovdiv
+	lda r0
+	sta t2
+	lda #1
+.d:
+	sta fw
+	lda t2
+	sta fx
+	lda #OVY+2
+	sta fy
+	lda #4
+	sta fh
+	lda #C_OVSEL
+	sta fc
+	jmp fillrect
+
+; the line about the sound: its length, rate and time, the selection, the zoom
+!zone drawinfo
+drawinfo:
+	stz fx
+	lda #INFOY
+	sta fy
+	lda #480
+	sta fw
+	lda #10
+	sta fh
+	lda #C_BG
+	sta fc
+	jsr fillrect
+	lda #strbuf
+	sta ra1
+	lda len
+	ora len+2
+	bne .l
+	ldx #s_noinfo
+	jsr strcpy
+	jmp .show
+.l:
+	ldx #s_len
+	jsr strcpy
+	+MOV32 len, pn
+	jsr putdec
+	ldx #s_rate
+	jsr strcpy
+	lda rate
+	sta pn
+	stz pn+2
+	jsr putdec
+	ldx #s_hz
+	jsr strcpy
+	lda len				; the time: seconds, then ms
+	sta IO_MATH_A
+	lda len+2
+	sta IO_MATH_A+2
+	lda rate
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta pn
+	lda IO_MATH_A+2
+	sta pn+2
+	lda IO_MATH_B
+	sta t4				; (putdec uses t0, t1)
+	jsr putdec
+	ldx #s_dot
+	jsr strcpy
+	lda t4
+	ldx #1000
+	jsr mul16
+	lda rate
+	jsr div32
+	+MOV32 r0, pn
+	lda #3
+	jsr putnum
+	ldx #s_sec
+	jsr strcpy
+	jsr selrange
+	+CMP32 r0, r1
+	bne .sel
+	ldx #s_at			; a cursor
+	jsr strcpy
+	+MOV32 r0, pn
+	jsr putdec
+	bra .z
+.sel:
+	ldx #s_sel
+	jsr strcpy
+	+MOV32 r0, pn
+	jsr putdec
+	ldx #s_dash
+	jsr strcpy
+	+MOV32 r1, pn
+	jsr putdec
+	ldx #s_open
+	jsr strcpy
+	+SUB32 r1, r0, pn
+	jsr putdec
+	ldx #s_close
+	jsr strcpy
+.z:
+	ldx #s_zoom
+	jsr strcpy
+	lda #1
+	ldx zoom
+	beq +
+-	asl
+	dex
+	bne -
++	sta pn
+	stz pn+2
+	jsr putdec
+.show:
+	lda #strbuf
+	sta ra0
+	stz fx
+	lda #INFOY
+	sta fy
+	lda #C_INFO
+	sta fc
+	jmp drawtext
+
+; the 24 buttons: 3 rows of 8, 58 x 18, 60 and 21 apart. The wave chosen is lit; PITCH
+; and VOL show their values
+!zone drawbuttons
+drawbuttons:
+	lda #b_pitch			; their labels
+	sta ra1
+	lda pitch
+	sta pn
+	stz pn+2
+	jsr putdec
+	ldx #s_hzb
+	jsr strcpy
+	lda #b_vol
+	sta ra1
+	ldx #s_volb
+	jsr strcpy
+	lda volume
+	sta pn
+	stz pn+2
+	jsr putdec
+	ldx #s_pct
+	jsr strcpy
+	stz t3				; t3: the button
+.b:
+	lda t3				; where
+	and #7
+	ldx #60
+	jsr mul16
+	lda r0
+	inc
+	sta fx
+	lda t3
+	lsr
+	lsr
+	lsr
+	ldx #21
+	jsr mul16
+	lda r0
+	clc
+	adc #BTNY
+	sta fy
+	lda #58
+	sta fw
+	lda #18
+	sta fh
+	lda wave			; the wave chosen is lit
+	clc
+	adc #16
+	ldx #C_BTN
+	cmp t3
+	bne +
+	ldx #C_BTNON
++	stx fc
+	jsr fillrect
+	lda t3				; the label, centered
+	asl
+	tax
+	lda labels,x
+	sta ra0
+	ldy #0
+	ldx ra0
+-	lda+2 0,x
+	and #$00ff
+	beq +
+	iny
+	inx
+	bra -
++	tya
+	asl
+	sta t0
+	asl
+	clc
+	adc t0				; (6 x the length)
+	sta t0
+	lda #58
+	sec
+	sbc t0
+	lsr
+	clc
+	adc fx
+	sta fx
+	lda fy
+	clc
+	adc #5
+	sta fy
+	lda #C_TEXT
+	sta fc
+	jsr drawtext
+	inc t3
+	lda t3
+	cmp #NBUTTONS
+	bcs +
+	jmp .b
++	rts
+
+; A on the message line
+message:
+	sta ra0
+	stz fx
+	lda #MSGY
+	sta fy
+	lda #480
+	sta fw
+	lda #10
+	sta fh
+	lda #C_BG
+	sta fc
+	jsr fillrect
+	lda #C_MSG
+	sta fc
+	jmp drawtext
+
+clearmsg:
+	lda #s_empty0
+	jmp message
+
+; message A followed by the number pn
+msgnum:
+	tax
+	lda #strbuf
+	sta ra1
+	jsr strcpy
+	jsr putdec
+	lda #strbuf
+	jmp message
+
+; fill fw x fh pixels at fx, fy with color fc (the blitter)
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda fc
+	sta IO_GR_BLIT_COLOR
+	lda fx
+	sta IO_GR_BLIT_X1
+	clc
+	adc fw
+	dec
+	sta IO_GR_BLIT_X2
+	lda fy
+	sta IO_GR_BLIT_Y1
+	clc
+	adc fh
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text ra0 at fx, fy, color fc (the character plotter, no background)
+!zone drawtext
+drawtext:
+	lda fx
+	sta IO_GR_BLIT_DX
+	lda fy
+	sta IO_GR_BLIT_DY
+	lda fc
+	sta IO_GR_BLIT_COLOR
+	+iob IO_GR_CHAR_SCALE, 1
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldx ra0
+	+A8
+.ch:
+	lda+2 0,x
+	beq .done
+	sta IO_GR_CHAR
+	inx
+	bra .ch
+.done:
+	+A16
+	rts
+
+; ---- little helpers ----------------------------------------------------------------------
+
+; copy the string at X to ra1 (with its 0; ra1 is left at the 0)
+!zone strcpy
+strcpy:
+	ldy ra1
+	+A8
+.l:
+	lda+2 0,x
+	sta+2 0,y
+	beq .r
+	inx
+	iny
+	bra .l
+.r:
+	+A16
+	sty ra1
+	rts
+
+; pn (32 bits) as decimal at ra1, no leading zeros (then a 0; ra1 at the 0)
+!zone putdec
+putdec:
+	ldx #0
+	stz t0				; a digit put yet
+.d:
+	lda pow10,x
+	ora pow10+2,x
+	beq .e
+	lda #'0'
+	sta t1
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t1
+	bra .s
+.w:
+	cpx #6*4			; (the last digit always)
+	beq .p
+	lda t0
+	bne .p
+	lda t1
+	cmp #'0'
+	beq .n
+.p:
+	jsr .put
+	lda #1
+	sta t0
+.n:
+	inx
+	inx
+	inx
+	inx
+	bra .d
+.e:
+	rts
+.put:
+	ldy ra1
+	lda t1
+	and #$00ff
+	sta 0,y
+	inc ra1
+	rts
+
+; pn as A decimal digits at ra1, leading zeros (then a 0; ra1 at the 0)
+!zone putnum
+putnum:
+	asl
+	asl
+	sta t2
+	lda #7*4
+	sec
+	sbc t2
+	tax
+.d:
+	lda #'0'
+	sta t1
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t1
+	bra .s
+.w:
+	ldy ra1
+	lda t1
+	and #$00ff
+	sta 0,y
+	inc ra1
+	inx
+	inx
+	inx
+	inx
+	cpx #7*4
+	bcc .d
+	rts
+
+; pn as A hex digits at ra1 (then a 0)
+!zone puthex
+puthex:
+	sta t2
+.d:
+	dec t2
+	bmi .e
+	lda t2
+	asl
+	asl
+	tax
+	lda pn
+-	cpx #0
+	beq +
+	lsr
+	dex
+	bra -
++	and #15
+	tax
+	lda hexdig,x
+	and #$00ff
+	ldy ra1
+	sta 0,y
+	inc ra1
+	bra .d
+.e:
+	rts
+hexdig:		!tx "0123456789ABCDEF"
+
+; A in upper case
+upper:
+	cmp #'a'
+	bcc +
+	cmp #'z'+1
+	bcs +
+	sec
+	sbc #32
++	rts
+
+; ---- tables ------------------------------------------------------------------------------
+
+pow10:		!32 1000000,100000,10000,1000,100,10,1,0
+
+; the buttons: their keys (in order) and labels
+keys:		!tx " .XCVDAF"
+		!tx "NLSR+-0Q"
+		!tx "56789HOG",0
+labels:		!word b_play,b_stop,b_cut,b_copy,b_paste,b_delete,b_all,b_fit
+		!word b_new,b_load,b_save,b_rate,b_zoomin,b_zoomout,b_silence,b_quit
+		!word b_sine,b_square,b_saw,b_tri,b_noise,b_pitch,b_vol,b_generate
+b_play:		!tx "PLAY",0
+b_stop:		!tx "STOP",0
+b_cut:		!tx "CUT",0
+b_copy:		!tx "COPY",0
+b_paste:	!tx "PASTE",0
+b_delete:	!tx "DELETE",0
+b_all:		!tx "ALL",0
+b_fit:		!tx "FIT",0
+b_new:		!tx "NEW",0
+b_load:		!tx "LOAD",0
+b_save:		!tx "SAVE",0
+b_rate:		!tx "RATE",0
+b_zoomin:	!tx "ZOOM +",0
+b_zoomout:	!tx "ZOOM -",0
+b_silence:	!tx "SILENCE",0
+b_quit:		!tx "QUIT",0
+b_sine:		!tx "SINE",0
+b_square:	!tx "SQUARE",0
+b_saw:		!tx "SAW",0
+b_tri:		!tx "TRIANGLE",0
+b_noise:	!tx "NOISE",0
+b_generate:	!tx "GENERATE",0
+
+s_hello:	!tx "IML SOUND EDITOR: NEW OR LOAD A SOUND; DRAG TO SELECT, RIGHT BUTTON EXTENDS",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
+s_help:		!tx "1-4 SOUND  SPACE PLAY/STOP  ARROWS SCROLL  +/- ZOOM  DEL DELETE  KEYS: SEE DOCS",0
+s_empty:	!tx "(EMPTY)",0
+s_empty0:	!byte 0
+s_star:		!tx "*",0
+s_cursor:	!tx "_",0
+s_untitled:	!tx "UNTITLED",0
+s_noinfo:	!tx "NO SOUND: NEW MAKES SILENCE TO WORK ON, LOAD READS AN SND FILE",0
+s_len:		!tx "LENGTH ",0
+s_rate:		!tx "  RATE ",0
+s_hz:		!tx " HZ  ",0
+s_dot:		!tx ".",0
+s_sec:		!tx " S  ",0
+s_sel:		!tx "SEL ",0
+s_dash:		!tx "-",0
+s_open:		!tx " (",0
+s_close:	!tx ")",0
+s_at:		!tx "AT ",0
+s_zoom:		!tx "  ZOOM 1:",0
+s_hzb:		!tx " HZ",0
+s_volb:		!tx "VOL ",0
+s_pct:		!tx "%",0
+s_copied:	!tx "COPIED, SAMPLES: ",0
+s_loaded:	!tx "LOADED, SAMPLES: ",0
+s_raw:		!tx "NOT AIFF: TAKEN AS RAW 8 BIT (SET ITS RATE), SAMPLES: ",0
+s_saved:	!tx "SAVED (SND $D8/$0000, AIFF)",0
+s_loading:	!tx "LOADING...",0
+s_saving:	!tx "SAVING...",0
+s_new:		!tx "A NEW SOUND OF SILENCE: SELECT A PART AND GENERATE, OR PASTE",0
+s_nothing:	!tx "NO SOUND HERE: NEW OR LOAD ONE FIRST",0
+s_nosel:	!tx "SELECT A PART FIRST (DRAG ACROSS THE WAVEFORM)",0
+s_clipempty:	!tx "THE CLIPBOARD IS EMPTY",0
+s_clipfull:	!tx "TOO MUCH FOR THE CLIPBOARD (229376 SAMPLES AT MOST)",0
+s_toolong:	!tx "THAT WOULD MAKE IT TOO LONG (262144 SAMPLES AT MOST)",0
+s_badnum:	!tx "OUT OF RANGE",0
+s_high:		!tx "THE PITCH MUST BE UNDER HALF THE RATE",0
+s_big:		!tx "THAT FILE IS TOO BIG (256K AT MOST)",0
+s_badfile:	!tx "NOT AN SND FILE THIS CAN READ (AIFF: 8 OR 16 BIT)",0
+s_mlierr:	!tx "MLI ERROR $",0
+s_lose:		!tx "THIS SOUND ISN'T SAVED. LOSE IT? (Y/N)",0
+s_quit:		!tx "QUIT THE SOUND EDITOR? (Y/N)",0
+s_quitlose:	!tx "SOME SOUNDS AREN'T SAVED. QUIT ANYWAY? (Y/N)",0
+s_askname:	!tx "FILE NAME: ",0
+s_asklen:	!tx "LENGTH IN MS: ",0
+s_askrate:	!tx "RATE (1000-28000): ",0
+s_askpitch:	!tx "PITCH IN HZ: ",0
+s_askvol:	!tx "VOLUME (0-100%): ",0
+zero:		!byte 0
+zero2:		!byte 0
+
+; one cycle of a sine wave, 256 samples
+sine:
+	!byte 0,3,6,9,12,16,19,22,25,28,31,34,37,40,43,46
+	!byte 49,51,54,57,60,63,65,68,71,73,76,78,81,83,85,88
+	!byte 90,92,94,96,98,100,102,104,106,107,109,111,112,113,115,116
+	!byte 117,118,120,121,122,122,123,124,125,125,126,126,126,127,127,127
+	!byte 127,127,127,127,126,126,126,125,125,124,123,122,122,121,120,118
+	!byte 117,116,115,113,112,111,109,107,106,104,102,100,98,96,94,92
+	!byte 90,88,85,83,81,78,76,73,71,68,65,63,60,57,54,51
+	!byte 49,46,43,40,37,34,31,28,25,22,19,16,12,9,6,3
+	!byte 0,253,250,247,244,240,237,234,231,228,225,222,219,216,213,210
+	!byte 207,205,202,199,196,193,191,188,185,183,180,178,175,173,171,168
+	!byte 166,164,162,160,158,156,154,152,150,149,147,145,144,143,141,140
+	!byte 139,138,136,135,134,134,133,132,131,131,130,130,130,129,129,129
+	!byte 129,129,129,129,130,130,130,131,131,132,133,134,134,135,136,138
+	!byte 139,140,141,143,144,145,147,149,150,152,154,156,158,160,162,164
+	!byte 166,168,171,173,175,178,180,183,185,188,191,193,196,199,202,205
+	!byte 207,210,213,216,219,222,225,228,231,234,237,240,244,247,250,253
+
+; ---- MLI parameter tables
+p_open:		!byte 3,0,0,0
+		!byte IOBUF & $ff, (IOBUF >> 8) & $ff, IOBUF >> 16
+		!byte 0
+p_rw:		!byte 4,0,0,0,0,0,0,0,0
+p_close:	!byte 1,0
+p_destroy:	!byte 1,0,0,0
+p_create:	!byte 7,0,0,0,$c3,$d8,0,0,$01,0,0,0,0
+
+; ---- variables
+oldsp:		!16 0
+cliplen:	!32 0			; samples on the clipboard
+cliprate:	!16 0			; and their rate
+cur:		!16 0			; the sound being edited (0-3)
+cmdid:		!16 0			; the command running (its button)
+wave:		!16 0			; 0 sine, 1 square, 2 saw, 3 triangle, 4 noise
+pitch:		!16 0			; Hz
+volume:		!16 0			; %
+dragging:	!16 0			; nonzero: the left button is down in the waveform
+playing:	!16 0
+markx:		!16 0			; the playing position's column (-1: none shown)
+cachedirty:	!16 0			; nonzero: colmin, colmax are out of date
+rawfile:	!16 0			; (parsesnd) the file wasn't AIFF
+toobig:		!16 0			; (readfile) it didn't all fit
+ovs:		!16 0			; (drawover) samples an overview column
+fshift:		!16 0			; (parsesnd) log2 of a frame's bytes
+fsize:		!32 0			; (parsesnd) the file's size
+comm:		!32 0			; (parsesnd) COMM's and SSND's data
+ssnd:		!32 0
+frames:		!32 0
+dsrc:		!32 0			; dmacopy's and dmafill's arguments
+ddst:		!32 0
+dlen:		!32 0
+rhead:		!16 0			; the event ring
+rtail:		!16 0
+cbev:		!16 0			; (the callback's)
+cbx:		!16 0
+cby:		!16 0
+cbnext:		!16 0
+ev:		!16 0			; the event getevent took
+ex:		!16 0
+ey:		!16 0
+eb:		!16 0
+lasttick:	!16 0
+quitreq:	!16 0
+oldmode:	!16 0
+sxt:		!32 0			; (slotx)
+cs:		!fill SLSZ, 0		; the current sound
+slots:		!fill 4*SLSZ, 0		; the 4 sounds
+dmat:		!fill 16, 0		; the DMA's parameter block
+path:		!fill 66, 0		; a counted pathname
+name:		!fill 42, 0		; the file name (as typed)
+numtxt:		!fill 10, 0		; a number (as typed)
+b_pitch:	!fill 12, 0		; the PITCH and VOL buttons' labels
+b_vol:		!fill 12, 0
+strbuf:		!fill 100, 0
+colmin:		!fill 480, 0		; each column's lowest sample (+ 128)
+colmax:		!fill 480, 0		; and highest
+voltab:		!fill 256, 0		; (c_generate) each value times the volume
+ring:		!fill RINGN*8, 0

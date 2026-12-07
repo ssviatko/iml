@@ -221,6 +221,20 @@ mouse; for the 68000 and the 65816 (make audio). It needs fconsole:
 
 BASIC has BEEP frequency, ms.
 
+The sound editor (docs/sound-editor.md): up to 4 sounds at once; cut, copy, paste,
+delete, select; sine, square, saw, triangle and noise made at a pitch and volume; the
+rate set and shown; Apple SND files ($D8, AIFF) loaded and saved. For the 68000 and the
+65816 (make audio), with fconsole:
+
+    68000:  ./bload -a 20000h audio/sndedit68.bin      then  G 20000
+    65816:  ./bload -a 20000h audio/sndedit816.bin     then  G 020000
+
+sconvert (docs/sound-editor.md) turns WAV files into SND files: stereo is mixed down to
+mono and the rate changed (default 11025):
+
+    ./sconvert -i input.wav -o output.snd [-r rate] [-n] [-v volume]
+    ./filer vol0 -e -s output.snd -d NAME -t D8
+
 --- Server programs ---
 
 65816 - This is my 65816 emulator. It loads up a ROM file called "e4.o" at

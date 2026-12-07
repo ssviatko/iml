@@ -48,10 +48,12 @@ FILER_OBJS = filer.o prodos.o
 FILER_TARGET = filer
 GCONV_OBJS = gconvert.o
 GCONV_TARGET = gconvert
+SCONV_OBJS = sconvert.o
+SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse foundry audio
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry audio
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both, warrensnd.py makes the sounds (at $34000; the
@@ -92,10 +94,18 @@ foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foun
 	cd foundry && cp foundry816c.bin foundry816.bin && truncate -s 65536 foundry816.bin && cat foundrygfx.bin >> foundry816.bin
 	cd foundry && truncate -s 425984 foundry816.bin && cat foundrysnd.bin >> foundry816.bin
 
-# the sound test (docs/audio.md): the same program for the 68000 and the 65816, loaded at
-# $20000, with audiogen.py's sounds at $30000. The 65816's program (audiotest816c.bin) is
-# padded to 64K and audiosnd.bin added after it
-audio: audio/audiotest68.bin audio/audiotest816.bin
+# the sound test (docs/audio.md) and the sound editor (docs/sound-editor.md), each the
+# same program for the 68000 and the 65816, loaded at $20000. The sound test has
+# audiogen.py's sounds at $30000: the 65816's program (audiotest816c.bin) is padded to 64K
+# and audiosnd.bin added after it
+audio: audio/audiotest68.bin audio/audiotest816.bin audio/sndedit68.bin audio/sndedit816.bin
+
+# the sound editor (docs/sound-editor.md), loaded at $20000
+audio/sndedit68.bin: audio/sndedit68.s
+	cd audio && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L sndedit68.lst -o sndedit68.bin sndedit68.s
+
+audio/sndedit816.bin: audio/sndedit816.a
+	cd audio && acme -l sndedit816.lbl sndedit816.a
 
 audio/audiosnd.bin audio/audiosnd.i audio/audiosnd.a &: audio/audiogen.py
 	cd audio && python3 audiogen.py .
@@ -124,6 +134,10 @@ mouse/spred816.bin: mouse/spred816.a
 	cd mouse && acme -l spred816.lbl spred816.a
 
 $(GCONV_TARGET): $(GCONV_OBJS)
+
+# sconvert (docs/sound-editor.md): WAV files to Apple SND (AIFF) files
+$(SCONV_TARGET): $(SCONV_OBJS)
+	$(LD) $(SCONV_OBJS) -o $(SCONV_TARGET) $(LDFLAGS)
 
 	$(LD) $(GCONV_OBJS) -o $(GCONV_TARGET) $(LDFLAGS) -lz
 
@@ -235,6 +249,7 @@ clean:
 	rm -f $(BLOAD_TARGET)
 	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
+	rm -f $(SCONV_TARGET)
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
