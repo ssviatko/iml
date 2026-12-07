@@ -7,10 +7,15 @@
 // start to the loop end until it's released, then plays on to the end. Each voice has a
 // volume, a pan and a 24 dB/octave low pass filter (0: off).
 //
-// The voices are mixed as the average of those that can be heard: two sounds are
-// (sound1 + sound2) / 2. Muted voices, and with any voice soloed the ones that aren't, are
-// silent and don't count. The result, times the master volume, goes to ALSA a period of
-// 256 frames at a time; with nothing playing it's silence, but the stream never stops.
+// The voices that can be heard are added up and divided by a fixed 2^n (IO_SND_MIX: 0-5,
+// / 1 to / 32, / 4 at power on), so a voice is as loud alone as with others playing: no
+// pumping. Muted voices, and with any voice soloed the ones that aren't, are silent. The
+// sum, times the master volume, goes through a soft clipper (straight up to 70% of full
+// scale, then bending smoothly towards it) and to ALSA a period of 256 frames at a time;
+// with nothing playing it's silence, but the stream never stops.
+//
+// The pan is a balance: in the middle a voice is at its full level on both sides; towards
+// one side the other side fades out.
 
 #include "sound.h"
 #include "memio_driver.h"
@@ -44,6 +49,7 @@ static voice_t g_voice[SND_VOICES];
 static int g_on = 0;			// IO_SND_ON
 static uint32_t g_master = 0xffff;	// IO_SND_MASTER_VOL
 static uint32_t g_mute = 0, g_solo = 0;	// IO_SND_MUTE, IO_SND_SOLO
+static int g_mixshift = 2;		// IO_SND_MIX: the sum / 2^this
 static uint32_t g_value = 0;		// IO_CMD_SND_VALUE: the value being sent
 static unsigned char *g_mem = NULL;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -115,6 +121,8 @@ void sound_message(uint16_t a_address, uint8_t a_byte)
 			}
 	} else if (a_address == IO_CMD_SND_MASTER) {
 		g_master = g_value & 0xffff;
+	} else if (a_address == IO_CMD_SND_MIX) {
+		g_mixshift = (a_byte <= 5) ? a_byte : 5;
 	} else if ((a_address >= IO_CMD_SND_MUTE) && (a_address < IO_CMD_SND_MUTE + 4)) {
 		int k = a_address - IO_CMD_SND_MUTE;
 		g_mute = (g_mute & ~(0xffu << (8 * k))) | ((uint32_t)a_byte << (8 * k));
@@ -125,6 +133,20 @@ void sound_message(uint16_t a_address, uint8_t a_byte)
 	pthread_mutex_unlock(&g_lock);
 }
 
+// the soft clipper: straight up to 70% of full scale, then bending smoothly (tanh) so the
+// loudest sum never goes past full scale
+#define CLIP_KNEE (0.7f * 32767.0f)
+static int16_t softclip(float a_x)
+{
+	float l_a = fabsf(a_x);
+	if (l_a > CLIP_KNEE) {
+		float l_room = 32767.0f - CLIP_KNEE;
+		l_a = CLIP_KNEE + l_room * tanhf((l_a - CLIP_KNEE) / l_room);
+		a_x = (a_x < 0.0f) ? -l_a : l_a;
+	}
+	return (int16_t)lrintf(a_x);
+}
+
 // mix a period into A_OUT (left, right, PERIOD times)
 static void mix(int16_t *a_out)
 {
@@ -132,7 +154,6 @@ static void mix(int16_t *a_out)
 	pthread_mutex_lock(&g_lock);
 	for (int f = 0; f < PERIOD; ++f) {
 		float l_left = 0.0f, l_right = 0.0f;
-		int l_n = 0;
 		for (int v = 0; v < SND_VOICES; ++v) {
 			voice_t *p = &g_voice[v];
 			if (!p->playing)
@@ -149,9 +170,10 @@ static void mix(int16_t *a_out)
 			if (l_heard) {
 				float l_vol = (float)p->reg[5] / 65535.0f;
 				float l_pan = (float)(int16_t)p->reg[6];	// -32768 left .. 32767 right
-				l_left += x * l_vol * (32767.0f - l_pan) / 65535.0f;
-				l_right += x * l_vol * (l_pan + 32768.0f) / 65535.0f;
-				++l_n;
+				float l_gl = (l_pan > 0.0f) ? 1.0f - l_pan / 32767.0f : 1.0f;	// (a balance)
+				float l_gr = (l_pan < 0.0f) ? 1.0f + l_pan / 32768.0f : 1.0f;
+				l_left += x * l_vol * l_gl;
+				l_right += x * l_vol * l_gr;
 			}
 			// on: frequency / 48000 samples a frame
 			uint32_t l_freq = p->reg[4] > 28000 ? 28000 : p->reg[4];
@@ -167,12 +189,11 @@ static void mix(int16_t *a_out)
 				l_ended |= 1u << v;
 			}
 		}
-		// the average of the voices heard, times the master volume, to 16 bits
-		float l_m = (float)g_master / 65535.0f * 256.0f;
-		float l_l = l_n ? l_left / l_n * l_m : 0.0f;
-		float l_r = l_n ? l_right / l_n * l_m : 0.0f;
-		a_out[2 * f] = (int16_t)(l_l > 32767.0f ? 32767.0f : (l_l < -32768.0f ? -32768.0f : l_l));
-		a_out[2 * f + 1] = (int16_t)(l_r > 32767.0f ? 32767.0f : (l_r < -32768.0f ? -32768.0f : l_r));
+		// the sum of the voices heard / 2^n, times the master volume, to 16 bits (a
+		// sample of 127 at full volume is full scale), softly clipped
+		float l_m = (float)g_master / 65535.0f * 258.0f / (float)(1 << g_mixshift);
+		a_out[2 * f] = softclip(l_left * l_m);
+		a_out[2 * f + 1] = softclip(l_right * l_m);
 	}
 	uint32_t l_playing = 0;
 	uint32_t l_pos[SND_VOICES];

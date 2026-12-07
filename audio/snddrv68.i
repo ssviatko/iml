@@ -2,7 +2,7 @@
 ; the same for the 65816, routine for routine. A game includes it (and its tables, made
 ; by sndlib.py: snd_fxtab, snd_intab, snd_songs) and calls:
 ;
-;   snd_init     the sound on, everything quiet (at the start)
+;   snd_init     the sound on, the mix / 2, everything quiet (at the start)
 ;   snd_quit     everything off (before going back to the monitor)
 ;   sfx_play     effect D0 (SFX_...), pan D1.W (-32768 left .. 32767 right)
 ;   mus_start    song D0 (MUS_...), from its start
@@ -25,6 +25,8 @@ SND_ALLOFF	equ	$1bfd12
 SND_MASTER	equ	$1bfd13
 SND_MUTE	equ	$1bfd20
 SND_SOLO	equ	$1bfd24
+SND_MIX		equ	$1bfd28
+SND_GAMEMIX	equ	1		; the games' mix: the sum / 2 (docs/audio.md)
 SND_TICKS	equ	$1bfc24
 
 SND_FXFIRST	equ	4		; the effects' voices: 4-11
@@ -44,6 +46,7 @@ snd_init:
 	move.b	#$80,SND_ON		; (the voice registers cleared)
 	move.b	#$ff,SND_MASTER
 	move.b	#$ff,SND_MASTER+1
+	move.b	#SND_GAMEMIX,SND_MIX
 	moveq	#0,d0
 	move.b	d0,SND_MUTE
 	move.b	d0,SND_MUTE+1

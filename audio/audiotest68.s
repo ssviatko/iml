@@ -18,8 +18,9 @@
 ;   POS         where it's playing (register 8, read back with IO_SND_REG_READ)
 ;
 ; Drag a slider with the left button; the right button puts it back where it started. At
-; the top: the master volume, ALL OFF (IO_SND_ALLNOTESOFF), SOUND ON/OFF (IO_SND_ON) and
-; the end of sound interrupts: how many, and the last voice. The keys 1-8 play the sounds,
+; the top: the master volume, ALL OFF (IO_SND_ALLNOTESOFF), SOUND ON/OFF (IO_SND_ON), the
+; end of sound interrupts (how many, and the last voice) and MIX (IO_SND_MIX: the voices'
+; sum / 1, 2, 4 ... 32, in turn). The keys 1-8 play the sounds,
 ; space stops them all, and Q quits.
 ;
 ; The mouse is tracked with interrupts; the system ROM's handler calls this program's
@@ -78,6 +79,7 @@ IO_SND_INT_SOURCE equ	$1bfd1b
 IO_SND_INT_MASK	equ	$1bfd1c
 IO_SND_MUTE	equ	$1bfd20
 IO_SND_SOLO	equ	$1bfd24
+IO_SND_MIX	equ	$1bfd28
 
 RINGN		equ	64		; the event ring: 64 events of 8 bytes
 
@@ -94,6 +96,7 @@ X_MASTER	equ	60		; the top row's controls
 X_ALLOFF	equ	140
 X_SNDON		equ	196
 X_ENDS		equ	270
+X_MIX		equ	400
 
 ; the controls (their numbers, in the control tables)
 W_PLAY		equ	0
@@ -108,6 +111,7 @@ W_LPF		equ	8
 W_MASTER	equ	9
 W_ALLOFF	equ	10
 W_SNDON		equ	11
+W_MIX		equ	12
 
 C_TOP		equ	$124		; colors
 C_LINE		equ	$48c
@@ -159,6 +163,8 @@ start:
 	move.l	#$3f20303f,(a0)+	; volume full, pan middle, rate 22050, no filter
 	dbra	d0,.sl
 	move.b	#63,master
+	move.b	#2,mixsel		; the mix: / 4 (as at power on)
+	move.b	#2,IO_SND_MIX
 	clr.b	mute
 	clr.b	solo
 	; the sound: on, every voice set up, interrupts when sounds 0-7 end
@@ -453,9 +459,19 @@ click:
 	bra	drawrow
 .alloff:
 	cmp.w	#W_ALLOFF,d0
-	bne.s	.sndon
+	bne.s	.mix
 	move.b	d0,IO_SND_ALLNOTESOFF
 	rts
+.mix:
+	cmp.w	#W_MIX,d0		; MIX: / 1, 2, 4 ... 32, in turn
+	bne.s	.sndon
+	addq.b	#1,mixsel
+	cmp.b	#6,mixsel
+	blo.s	.m
+	clr.b	mixsel
+.m:
+	move.b	mixsel,IO_SND_MIX
+	bra	drawtop
 .sndon:
 	tst.b	IO_SND_ON		; SOUND ON/OFF
 	bpl.s	.on
@@ -706,6 +722,15 @@ drawtop:
 	move.w	#C_MUTE,d4
 	lea	s_sndoff(pc),a0
 .on:
+	bsr	button
+	move.w	#X_MIX,d0		; MIX
+	moveq	#76,d2
+	move.w	#C_BTN,d4
+	lea	mixnames(pc),a0
+	moveq	#0,d1
+	move.b	mixsel,d1
+	lsl.w	#3,d1
+	adda.w	d1,a0
 	bsr	button
 	move.l	#-1,shownends		; (the count again)
 	movem.l	(sp)+,d0-d5/a0
@@ -972,7 +997,7 @@ refresh:
 	move.l	d0,shownends
 	move.w	#X_ENDS,d0
 	move.w	#MASTY+2,d1
-	move.w	#480-X_ENDS,d2
+	move.w	#X_MIX-X_ENDS-4,d2
 	moveq	#18,d3
 	move.w	#C_TOP,d4
 	bsr	fillrect
@@ -1144,7 +1169,7 @@ rowctl:		dc.w	54,28,W_PLAY, 85,22,W_REL, 110,28,W_STOP
 		dc.w	141,12,W_MUTE, 156,12,W_SOLO
 		dc.w	172,64,W_VOL, 240,64,W_PAN, 308,64,W_RATE, 376,64,W_LPF, -1
 ; across the top row
-topctl:		dc.w	X_MASTER,64,W_MASTER, X_ALLOFF,48,W_ALLOFF, X_SNDON,54,W_SNDON, -1
+topctl:		dc.w	X_MASTER,64,W_MASTER, X_ALLOFF,48,W_ALLOFF, X_SNDON,54,W_SNDON, X_MIX,76,W_MIX, -1
 ; the sliders (volume, pan, rate, filter, master): their x, color and starting place
 slx:		dc.w	172,240,308,376,X_MASTER
 slcolor:	dc.w	$48f,$fff,$f84,$c6f,$ff4
@@ -1185,6 +1210,8 @@ s_master:	dc.b	"MASTER",0
 s_alloff:	dc.b	"ALL OFF",0
 s_sndon:	dc.b	"SOUND ON",0
 s_sndoff:	dc.b	"SOUND OFF",0
+mixnames:	dc.b	"MIX /1",0,0,"MIX /2",0,0,"MIX /4",0,0,"MIX /8",0,0	; (8 bytes each)
+		dc.b	"MIX /16",0,"MIX /32",0
 s_ends:		dc.b	"ENDS ",0
 s_last:		dc.b	"  LAST ",0
 s_help:		dc.b	"1-8 PLAY  SPACE ALL OFF  RIGHT BUTTON: A SLIDER BACK  Q QUIT",0
@@ -1201,6 +1228,7 @@ ends:		dc.l	0		; end of sound interrupts so far (sndirq counts them)
 shownends:	dc.l	0		; the count on the screen
 lastend:	dc.b	0		; the voice of the last one
 master:		dc.b	0		; the master volume's place
+mixsel:		dc.b	0		; IO_SND_MIX
 mute:		dc.b	0		; the sounds muted (bit n: sound n)
 solo:		dc.b	0		; and soloed
 showplay:	dc.b	0		; the lights on the screen (bit n: sound n)

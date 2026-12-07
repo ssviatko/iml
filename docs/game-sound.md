@@ -48,6 +48,11 @@ every 6 frames, however many Clinkers dig.
 The driver
 ----------
 
+**Levels.** The games mix at /2: a game has only a few voices sounding at once. The
+music's instruments are at about half the effects' volume, so the effects stand out.
+Peaks reach 60-85% of full scale. The soft clipper (docs/audio.md) rounds off the
+rare moments louder than that, such as bombs in Foundry Fall.
+
 The music plays on voices 0-3, one channel each. Effects take voices 4-11 in turn, so
 up to 8 overlap; a ninth cuts off the oldest. Voices 12-31 are free. BEEP in BASIC uses
 voice 31.
@@ -56,7 +61,7 @@ voice 31.
 
 | Routine | Does |
 |---------|------|
-| snd_init | the sound on, the master volume full, no mute or solo; no music |
+| snd_init | the sound on, the master volume full, the mix /2 (IO_SND_MIX), no mute or solo; no music |
 | snd_quit | every voice off, the sound off |
 | sfx_play | effect D0 (an SFX_ number), pan D1.W (-32768 left .. 32767 right) |
 | mus_start | song D0 (an MUS_ number), from its start |

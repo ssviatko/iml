@@ -426,12 +426,14 @@ st_beep:
 	bra @m
 @g:
 	sta t3
-	lda IO_SND_ON			; the sound on, if it isn't
-	and #$0080
+	lda IO_SND_ON			; the sound on, if it isn't (and then the mix / 1:
+	and #$0080			; BEEP alone at its full level)
 	bne +
 	+A8
 	lda #$80
 	sta IO_SND_ON
+	lda #0
+	sta IO_SND_MIX
 	+A16
 +	lda #(CB >> 16)			; start, end, loop start, loop end: the cycle
 	sta d1+2
@@ -462,11 +464,11 @@ st_beep:
 	sta d1
 	ldx #4
 	jsr beepreg
-	lda #$ffff			; full volume, the middle, no filter
+	lda #$b000			; the volume (just under the soft clipper), the middle,
 	sta d1
 	ldx #5
 	jsr beepreg
-	stz d1
+	stz d1				; no filter
 	ldx #6
 	jsr beepreg
 	ldx #7

@@ -3,7 +3,7 @@
 ; by sndlib.py: snd_fxtab, snd_intab, snd_songs) and calls, in native mode with A, X and
 ; Y 16 bits wide and DB = the game's bank (the driver's variables are there):
 ;
-;   snd_init     the sound on, everything quiet (at the start)
+;   snd_init     the sound on, the mix / 2, everything quiet (at the start)
 ;   snd_quit     everything off (before going back to the monitor)
 ;   sfx_play     effect A (SFX_...), pan X (-32768 left .. 32767 right)
 ;   mus_start    song A (MUS_...), from its start
@@ -26,6 +26,8 @@ SND_ALLOFF	= $1bfd12
 SND_MASTER	= $1bfd13
 SND_MUTE	= $1bfd20
 SND_SOLO	= $1bfd24
+SND_MIX		= $1bfd28
+SND_GAMEMIX	= 1			; the games' mix: the sum / 2 (docs/audio.md)
 SND_TICKS	= $1bfc24
 
 SND_FXFIRST	= 4			; the effects' voices: 4-11
@@ -46,6 +48,8 @@ snd_init:
 	lda #$ff
 	sta SND_MASTER
 	sta SND_MASTER+1
+	lda #SND_GAMEMIX
+	sta SND_MIX
 	lda #0
 	sta SND_MUTE
 	sta SND_MUTE+1

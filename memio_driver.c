@@ -752,8 +752,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		return;
 	}
 
-	// sound: $100-$127 (docs/audio.md); the play positions ($180-$1DF) are read only
-	if ((a_address >= IOSTART + IO_SND_REG_READ) && (a_address < IOSTART + IO_SND_SOLO + 4)) {
+	// sound: $100-$128 (docs/audio.md); the play positions ($180-$1DF) are read only
+	if ((a_address >= IOSTART + IO_SND_REG_READ) && (a_address <= IOSTART + IO_SND_MIX)) {
 		snd_write(a_address - IOSTART, a_byte);
 		return;
 	}
@@ -996,6 +996,9 @@ static void snd_write(uint32_t a_off, uint8_t a_byte)
 	} else if ((a_off >= IO_SND_MUTE) && (a_off < IO_SND_MUTE + 4)) {
 		l_io[a_off] = a_byte;
 		io_driver_post_forward(IO_CMD_SND_MUTE + (a_off - IO_SND_MUTE), a_byte);
+	} else if (a_off == IO_SND_MIX) {
+		l_io[a_off] = (a_byte <= 5) ? a_byte : 5;
+		io_driver_post_forward(IO_CMD_SND_MIX, l_io[a_off]);
 	} else if ((a_off >= IO_SND_SOLO) && (a_off < IO_SND_SOLO + 4)) {
 		l_io[a_off] = a_byte;
 		io_driver_post_forward(IO_CMD_SND_SOLO + (a_off - IO_SND_SOLO), a_byte);
@@ -1017,12 +1020,13 @@ int snd_message(uint16_t a_address, uint8_t a_byte)
 	return 1;
 }
 
-// power on: sound off, everything 0, master volume full, no interrupt showing
+// power on: sound off, everything 0, master volume full, the mix / 4, no interrupt showing
 static void snd_reset(void)
 {
 	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
-	memset(l_io + IO_SND_REG_READ, 0, IO_SND_SOLO + 4 - IO_SND_REG_READ);
+	memset(l_io + IO_SND_REG_READ, 0, IO_SND_MIX + 1 - IO_SND_REG_READ);
 	memset(l_io + IO_SND_POSITION, 0, 3 * SND_VOICES);
+	l_io[IO_SND_MIX] = 2;		// the sum / 4
 	l_io[IO_SND_MASTER_VOL] = 0xff;
 	l_io[IO_SND_MASTER_VOL + 1] = 0xff;
 	l_io[IO_SND_INT_SOURCE] = 0xff;

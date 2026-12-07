@@ -34,11 +34,11 @@ b.effect('kick', sweep(R, 0.22, 160, 40, w_sine(), curve=0.4, decay=4, vol=1.0))
 b.effect('snare', mix(noise(R, 0.18, 6500, 7, vol=0.8), sweep(R, 0.1, 190, 160, w_tri(), decay=8, vol=0.5)))
 b.effect('hat', noise(R, 0.05, 9000, 12, vol=0.6), vol=0xa000)
 
-# ---- the instruments (the music sits a little under the effects)
-b.instrument('bass', w_saw(), n=128, attack=1, decay=6, sustain=0.7, loop=2, release=4, vol=0xd000, bright=1)
-b.instrument('lead', w_square(0.25), n=32, attack=1, decay=10, sustain=0.6, loop=4, release=10, vol=0x9000)
-b.instrument('pad', w_harm(1, 0.5, 0.3, 0.15), n=64, attack=20, decay=0, sustain=1.0, loop=4, release=30, vol=0x7000)
-b.instrument('arp', w_square(0.5), n=16, attack=1, decay=8, sustain=0.4, loop=4, release=6, vol=0x7000, bright=1)
+# ---- the instruments (the music sits under the effects: half their level)
+b.instrument('bass', w_saw(), n=128, attack=1, decay=6, sustain=0.7, loop=2, release=4, vol=0x6800, bright=1)
+b.instrument('lead', w_square(0.25), n=32, attack=1, decay=10, sustain=0.6, loop=4, release=10, vol=0x4800)
+b.instrument('pad', w_harm(1, 0.5, 0.3, 0.15), n=64, attack=20, decay=0, sustain=1.0, loop=4, release=30, vol=0x3800)
+b.instrument('arp', w_square(0.5), n=16, attack=1, decay=8, sustain=0.4, loop=4, release=6, vol=0x3800, bright=1)
 
 # ---- the songs: the title, the maze, a level won, the game over
 

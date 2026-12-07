@@ -36,12 +36,12 @@ b.effect('snare', mix(noise(R, 0.16, 6000, 7, vol=0.8), sweep(R, 0.08, 200, 170,
 b.effect('hat', noise(R, 0.04, 9000, 12, vol=0.6), vol=0x9000)
 b.effect('clank', tone(R, 0.25, [(1180, 0.6, 14), (1730, 0.5, 18), (2390, 0.3, 24)], vol=0.6), vol=0xa000)
 
-# ---- the instruments
-b.instrument('bass', w_tri(), n=128, attack=1, decay=4, sustain=0.8, loop=2, release=4, vol=0xe000)
-b.instrument('lead', w_square(0.5), n=32, attack=1, decay=8, sustain=0.6, loop=4, release=8, vol=0x9000, bright=1)
-b.instrument('bell', w_harm(1, 0, 0.4, 0, 0.2), n=16, attack=1, decay=30, sustain=0.15, loop=8, release=20, vol=0x9000)
-b.instrument('organ', w_harm(1, 0.6, 0.4, 0.3), n=32, attack=4, decay=0, sustain=1.0, loop=4, release=16, vol=0x6000)
-b.instrument('pluck', w_saw(), n=32, attack=1, decay=12, sustain=0.2, loop=4, release=6, vol=0x8000, bright=2)
+# ---- the instruments (the music sits under the effects: half their level)
+b.instrument('bass', w_tri(), n=128, attack=1, decay=4, sustain=0.8, loop=2, release=4, vol=0x7000)
+b.instrument('lead', w_square(0.5), n=32, attack=1, decay=8, sustain=0.6, loop=4, release=8, vol=0x4800, bright=1)
+b.instrument('bell', w_harm(1, 0, 0.4, 0, 0.2), n=16, attack=1, decay=30, sustain=0.15, loop=8, release=20, vol=0x4800)
+b.instrument('organ', w_harm(1, 0.6, 0.4, 0.3), n=32, attack=4, decay=0, sustain=1.0, loop=4, release=16, vol=0x3000)
+b.instrument('pluck', w_saw(), n=32, attack=1, decay=12, sustain=0.2, loop=4, release=6, vol=0x4000, bright=2)
 
 # ---- the songs: the title, three for the levels (in turn), well done, not enough, the
 # foundry saved

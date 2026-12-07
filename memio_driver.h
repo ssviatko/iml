@@ -109,6 +109,7 @@ const static uint32_t IO_SND_INT_SOURCE = 0x11b;	// the voice that ended ($FF: n
 const static uint32_t IO_SND_INT_MASK = 0x11c;	// 4 bytes: bit n, voice n interrupts when it ends
 const static uint32_t IO_SND_MUTE = 0x120;	// 4 bytes: bit n, voice n muted
 const static uint32_t IO_SND_SOLO = 0x124;	// 4 bytes: bit n, voice n soloed (any bit: solo on)
+const static uint32_t IO_SND_MIX = 0x128;	// the mix: the voices' sum / 2^n, n = 0-5 (default 2: / 4)
 const static uint32_t IO_SND_POSITION = 0x180;	// 96 bytes (read): voice n's play position, 3 bytes
 						// at +3n (the console writes them; register 8)
 #define SND_VOICES 32
@@ -310,6 +311,7 @@ const static uint16_t IO_CMD_SND_OFF = 0xFB22;
 const static uint16_t IO_CMD_SND_ALLOFF = 0xFB23;
 const static uint16_t IO_CMD_SND_ON = 0xFB24;		// byte = $80 on, $00 off
 const static uint16_t IO_CMD_SND_MASTER = 0xFB25;	// after IO_CMD_SND_VALUE + 0, 1
+const static uint16_t IO_CMD_SND_MIX = 0xFB26;		// byte: IO_SND_MIX (0-5)
 const static uint16_t IO_CMD_SND_MUTE = 0xFB28;		// FB28-FB2B: byte n of IO_SND_MUTE
 const static uint16_t IO_CMD_SND_SOLO = 0xFB2C;		// FB2C-FB2F: byte n of IO_SND_SOLO
 // console -> server: voice (byte) ended by itself

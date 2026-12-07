@@ -42,6 +42,7 @@ $11B - IO_SND_INT_SOURCE - Set to $00-$1F to indicate which voice generated the 
 $11C - IO_SND_INT_MASK - 4 byte softswitch, little endian, bit positions correlate to voices, bits are 1 if interrupts for a specified voice are enabled
 $120 - IO_SND_MUTE - 4 bytes, bits are 1 to indicate voice is mutes
 $124 - IO_SND_SOLO - 4 bytes, bits are 1 to indicate voice is soloed (like the "solo" button on a mixing console). Any 1 bits here enable solo.
+$128 - IO_SND_MIX - The mix: the voices are summed and divided by 2^n, n = 0-5 (/1, /2, /4, /8, /16, /32). $02 (/4) at power on.
 
 Implementation details:
 
@@ -80,6 +81,7 @@ The messages are in memio_driver.h:
 | $FB23 | all notes off |
 | $FB24 | IO_SND_ON |
 | $FB25 | the master volume |
+| $FB26 | IO_SND_MIX |
 | $FB28-$FB2B | IO_SND_MUTE |
 | $FB2C-$FB2F | IO_SND_SOLO |
 | $FB40 | back to the server: a voice ended by itself |
@@ -113,15 +115,30 @@ How the open points were settled
 * **The rate.** The frequency is samples a second. Values over 28000 play at 28000.
   Each 48 kHz output frame takes the nearest sample, held; there is no
   interpolation.
-* **Volume and pan** are linear. Pan $8000 is all left and $7FFF all right. In the
-  middle (0), each side gets half.
+* **Volume and pan** are linear. The pan is a balance: in the middle (0) the voice is
+  at its full level on both sides. Towards the left, the right side fades out, until
+  $8000 is the left side alone; $7FFF is the right side alone.
 * **The filter.** 0 means no filter. Any other value is a cutoff in Hz: four one-pole
   stages, 24 dB/octave. A trigger empties the filter.
-* **Mixing** is the average of the voices that can be heard: (sound1 + sound2) / 2,
-  and so on. Muted voices aren't counted. With any solo bit set, the voices that
-  aren't soloed aren't counted either. The average, times the master volume, is the
-  output. A full scale sample at full volume, alone and in the middle, comes out at
-  half scale on each side.
+* **Mixing** adds up the voices that can be heard, then divides by 2^n
+  (IO_SND_MIX).
+    * Muted voices are left out. With any solo bit set, the voices that aren't
+      soloed are left out too.
+    * The divisor is fixed, so a voice is just as loud alone as with others playing.
+      Voices starting and stopping don't "pump" the rest up and down, as they did
+      when the mix was an average.
+    * At full volume, a full scale sample alone in the middle comes out at full
+      scale / 2^n on each side. At the default /4, four such voices together reach
+      full scale.
+    * Choose the divisor for the number of voices sounding at once:
+        * /1 or /2 for one or two voices, at full level;
+        * /4 (the default) for a few;
+        * /16 or /32 for many.
+    * The sum, times the master volume, goes through a **soft clipper**. Up to 70% of
+      full scale it is untouched. Above that it bends smoothly (a tanh curve) towards
+      full scale, so a rare pile-up of loud voices is rounded off instead of
+      wrapping or clicking.
+    * The 5503 also summed its voices; the average was this machine's first rule.
 * **Interrupts** happen only when a voice reaches its end by itself, and only if its
   IO_SND_INT_MASK bit is set. OFF, ALLNOTESOFF and IO_SND_ON never interrupt.
     * If several voices end together, their interrupts wait in turn.
@@ -187,9 +204,15 @@ Each sound has a row and plays on its own voice:
 
 Drag a slider with the left button; the right button puts it back where it started.
 
-The top row has the master volume, ALL OFF and SOUND ON/OFF. It also counts the end
-of sound interrupts and shows the last voice that ended. The program takes them with
-a handler in the IRQ chain.
+The top row has:
+
+* the master volume;
+* ALL OFF;
+* SOUND ON/OFF;
+* MIX, which goes through /1, /2 ... /32 (IO_SND_MIX) with each click; the program
+  starts at /4;
+* the end of sound interrupts: how many, and the last voice that ended. The program
+  takes them with a handler in the IRQ chain.
 
 Keys: 1-8 play the sounds, space stops them all and Q quits.
 
@@ -203,6 +226,11 @@ and waits; Ctrl-Z stops it. Each table holds one cycle, at 64, 32, 16, 8 or 4
 samples. BEEP uses the longest one whose rate (frequency × samples) is at most 28000,
 so sounds over 875 Hz are rougher.
 
+When BEEP is what turns the sound on, it also sets the mix to /1, so a beep alone is
+at its full level. It plays at volume $B000, just under the soft clipper, so the sine
+stays clean. When the sound is already on, BEEP leaves the mix alone: the program set
+it.
+
 Suggestions
 -----------
 
@@ -210,10 +238,6 @@ These were left as they are, but may be worth deciding:
 
 * **An interrupt for a loop's turn.** This would let a program change samples in
   time, as the 5503's swap mode does.
-* **Mixing.** With the average, one sound alone plays at half scale on each side,
-  and the overall loudness changes as voices start and stop. A sum with clipping, or
-  the average over a fixed number of voices, would keep each voice's loudness the
-  same.
 * **The trigger.** It restarts a voice that's already playing. A "start only if
   idle" isn't there.
 * **The filter.** It has no resonance setting.

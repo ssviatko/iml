@@ -51,423 +51,424 @@
     38                          IO_SND_TRIGGER = IO+$107	; write a voice: it starts
     39                          IO_SND_OFF = IO+$109	; write a voice: it stops
     40                          IO_SND_ON = IO+$111	; $80: sound on
-    41                          BEEPVOICE = 31	; BEEP's voice
-    42                          
-    43                          MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
-    44                          MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
-    45                          MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
-    46                          EDVEC = $1028	; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
-    47                          MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
-    48                          MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
-    49                          MLI_LTBUF = $17a800	; LOADTEXT: a line of the file (2048 bytes)
-    50                          LTMAX = 2047	; (the longest line LOADTEXT takes)
-    51                          BASTOP = MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
-    52                          					; file, filer and LOAD/SAVE buffers are above it
-    53                          
-    54                          FP_INIT = IO+$40	; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
-    55                          FP_MUL = IO+$42
-    56                          FP_DIV = IO+$43
-    57                          FP_ADD = IO+$44
-    58                          FP_SUB = IO+$45
-    59                          FP_LN = IO+$46
-    60                          FP_ILOAD = IO+$47
-    61                          FP_EXP = IO+$49
-    62                          FP_SIN = IO+$4a
-    63                          FP_COS = IO+$4b
-    64                          FP_TAN = IO+$4c
-    65                          FP_ATN = IO+$4d
-    66                          FP_POW = IO+$4e
-    67                          FP_CMP = IO+$4f
-    68                          FP_FROMA = IO+$50
-    69                          FP_TOA = IO+$51
-    70                          FP_FUNC = IO+$52	; low bits: 0 log10 1 sqrt 2 abs 3 neg 4 floor 5 ceil 6 trunc 7 round 8 asin 9 acos
-    71                          FP_CLASS = IO+$53	; FPCOND: 1 zero, 2 negative, $10 NaN, $20 infinite
-    72                          FP_ISAVEC = IO+$54	; to FPINT, FPCOND $20 if out of range
-    73                          FP_TOAF = IO+$55	; fixed point text, low bits = decimals
-    74                          FP_TOAE = IO+$56	; exponent text
-    75                          FPCOND = $1bfcbf
-    76                          FPASCII = $1bfcc0
-    77                          FPINT = $1bfcd8
-    78                          FPACC = $1bfce0
-    79                          FPARG = $1bfcf0
-    80                          X = $20	; extended (80 bit) operation on FACC
-    81                          XA = $60	; extended operation on FARG
-    82                          
-    83                          BRKKEY = 26	; Ctrl-Z stops a program (Ctrl-C belongs to tconsole)
-    84                          DEF_LOMEM = $10000
-    85                          DEF_HIMEM = $16ffff
-    86                          RAMTOP = $180000	; video memory starts here
-    87                          X1CEND = $200000	; the end of memory (UNPACK can read the ROM too)
-    88                          
-    89                          ; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
-    90                          
-    91                          D_MAGIC = 0
-    92                          D_LOMEM = 4	; where this block was set up (checked by the warm start)
-    93                          D_HIMEM = 8	; HIMEM as given (last usable byte)
-    94                          D_MEMTOP = 12	; HIMEM+1, even: the variable table grows down from here
-    95                          D_PRGEND = 16	; the zero word that ends the program
-    96                          D_VARBOT = 20	; bottom of the variable table
-    97                          D_STRBOT = 24	; string heap: start
-    98                          D_STRTOP = 28	; string heap: next free byte
-    99                          D_TMPPTR = 32	; temporary strings: grow down from VARBOT, reset every statement
-   100                          D_GARBAGE = 36	; bytes of dead strings in the heap
-   101                          D_CURLIN = 40	; line being run (D_DIRBUF for a direct command)
-   102                          D_STMT = 44	; start of the statement being run
-   103                          D_CSP = 48	; control stack pointer (grows down)
-   104                          D_DATLIN = 52	; READ position: line,
-   105                          D_DATPTR = 56	; and text pointer
-   106                          D_CONTLIN = 60	; CONT: line,
-   107                          D_CONTPTR = 64	; and text pointer (0 = can't continue)
-   108                          D_GCROOT = 68	; garbage collection: one more string pointer to update
-   109                          D_FORVAR = 72	; FOR: variable address
-   110                          D_INSAVE = 76	; INPUT: start of the statement, to redo it
-   111                          D_SWDEFP = 80	; SWITCH: DEFAULT text pointer (0 = none),
-   112                          D_SWDEFL = 84	; and line
-   113                          D_SLIF = 88	; .b running the THEN part of a one line IF
-   114                          D_TRACE = 89	; .b TRON
-   115                          D_DATIN = 90	; .b READ: 0 = find a DATA statement, 1 = at its first item, 2 = after an item
-   116                          D_FORKIND = 92	; .w FOR: variable kind
-   117                          D_NAMELEN = 94	; .w name just parsed
-   118                          D_NAME = 96	; 32 bytes
-   119                          D_VA = 128	; value accumulator (16 bytes)
-   120                          D_VB = 144	; left operand
-   121                          D_VC = 160	; scratch value
-   122                          D_VZERO = 176	; 16 zero bytes: the value of a missing array element
-   123                          D_SWVAL = 192	; SWITCH value
-   124                          D_FORLIM = 208	; FOR limit
-   125                          D_FORSTEP = 224	; FOR step
-   126                          D_WORK = 240	; 8 bytes
-   127                          D_NUMBUF = 256	; 64 bytes: number to text
-   128                          D_SCRATCH = 320	; 64 bytes: text to number
-   129                          D_WORD = 384	; 64 bytes: keyword being crunched
-   130                          D_GARG = 448	; 8 longs: graphics statement arguments
-   131                          D_GCNT = 480	; .w how many
-   132                          D_GRCOLOR = 482	; .w GRCOLOR
-   133                          D_GW = 484	; .w screen width in pixels
-   134                          D_GH = 486	; .w height
-   135                          D_GROW = 488	; .w bytes per row
-   136                          D_GDEEP = 490	; .b 1 = 4096 colors (2 bytes per pixel)
-   137                          D_INBUF = 512	; 256 bytes: input line
-   138                          D_ONERR = 1800	; ON ERROR GOTO line
-   139                          D_ERRLIN = 1804	; the line (pointer) of the last trapped error
-   140                          D_ERRSTMT = 1808	; and its statement
-   141                          D_FNFRAME = 1812	; the innermost FN call's parameters (0 = none)
-   142                          D_UFMT = 1816	; PRINT USING: the format,
-   143                          D_UFLEN = 1820	; its length,
-   144                          D_UPOS = 1824	; where we are in it
-   145                          D_ERRNUM = 1828	; ERR
-   146                          D_ERRLINE = 1832	; ERL
-   147                          D_ERRCODE = 1836	; .w the error (our number)
-   148                          D_ONERRF = 1838	; .b ON ERROR is set
-   149                          D_INERR = 1839	; .b running an error handler
-   150                          D_UNL = 1840	; .b PRINT USING: no new line at the end
-   151                          D_UTYPE = 1841	; .b field: 1 number, 2 !, 3 \ \, 4 &
-   152                          D_UBEF = 1842	; .w positions before the point
-   153                          D_UDIG = 1844	; .w # positions before the point
-   154                          D_UDEC = 1846	; .w digits after the point
-   155                          D_UPT = 1848	; .b there is a point
-   156                          D_UCOMMA = 1849	; .b commas
-   157                          D_UPLUS = 1850	; .b leading +
-   158                          D_UTRAIL = 1851	; .b trailing sign: 1 -, 2 +
-   159                          D_USTAR = 1852	; .b ** fill
-   160                          D_UDOLLAR = 1853	; .b $
-   161                          D_UEXP = 1854	; .b ^^^^
-   162                          D_UWID = 1856	; .w \ \ width
-   163                          D_RNEW = 1860	; RENUM: new first number,
-   164                          D_RFROM = 1864	; from this old line,
-   165                          D_RSTEP = 1868	; step
-   166                          D_LBLCNT = 1872	; .w labels in the cache
-   167                          D_LBLOK = 1874	; .b 0 = no cache, 1 = all labels in it, 2 = too many for it
-   168                          D_STMTSP = 1876	; the stack pointer each statement starts with
-   169                          D_TMPBASE = 1880	; temporary strings start here (0 = at VARBOT)
-   170                          D_GCFLOOR = 1884	; garbage collection leaves the heap below this alone (0 = none)
-   171                          D_CALLFR = 1888	; the innermost multi-line FN/PROC call's frame (0 = none)
-   172                          D_PGROW = 1892	; .w HELP's pager: rows since the last pause
-   173                          D_GRAD = 1894	; .b drawing a gradient: pset works out each pixel's color
-   174                          D_GDX = 1896	; gradient: the change along x (fixed point, 4096 = 1)
-   175                          D_GDY = 1898	; .w and along y
-   176                          D_GMIN = 1924	; the value at the start color (64 bits)
-   177                          D_GRANGE = 1932	; from there to the end color (64 bits)
-   178                          D_ECX = 1940	; big ellipses: the middle x (a float, 10 bytes),
-   179                          D_ECY = 1952	; the middle y,
-   180                          D_EA = 1964	; half the width,
-   181                          D_EB = 1976	; half the height,
-   182                          D_ET = 1988	; and a scratch value
-   183                          D_OUTPTR = 2000	; when not 0, putc writes here instead (MLIST)
-   184                          D_INGP = 2004	; INGEST: where it is in the text,
-   185                          D_INGN = 2008	; lines taken in,
-   186                          D_INGL = 2012	; and the text line it's on
-   187                          D_FREF = 2016	; 8 bytes: files #1-#8: the ProDOS ref_num (0 = not open)
-   188                          D_FMODE = 2024	; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPUT):
-   189                          					; the last line ended with a CR (a LF next is skipped)
-   190                          D_FCOL = 2032	; 8 bytes: the column PRINT # is at in each file (stops at 255)
-   191                          D_FOUT = 2040	; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
-   192                          D_LSREF = 2041	; .b LOADTEXT's file (its ref_num) while it reads it, else 0
-   193                          D_EDP = 2042	; EDIT: where it is in the edited text (0 = not taking it in)
-   194                          					; (2046-2047 free)
-   195                          D_GSHIFT = 1908	; .w shift that brings the range under 65536
-   196                          D_GRNG16 = 1910	; .w the range shifted
-   197                          D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
-   198                          D_GDR = 1916	; .w end - start: red
-   199                          D_GDG = 1918	; .w green
-   200                          D_GDB = 1920	; .w blue
-   201                          D_NODITHER = 1922	; .b DITHER 0 (zero, the start: gradients are dithered)
-   202                          D_CRUNCH = 768	; 512 bytes: crunched program line
-   203                          D_DIRBUF = 1280	; a direct command as a line: length, $ffff, text, then a zero word
-   204                          D_CSTBOT = 2048	; control stack
-   205                          D_CSTTOP = 10240
-   206                          D_LBLTAB = 10240	; label cache: LBLMAX entries of LB_SIZE
-   207                          D_SIZE = 16384	; the program starts here
-   208                          
-   209                          ; label cache entries (built when a label is first looked up, dropped when the program
-   210                          ; or the variables are cleared)
-   211                          LB_NAME = 0	; the name, in the program text (after the *)
-   212                          LB_LINE = 4	; the line it starts
-   213                          LB_HASH = 8	; .w
-   214                          LB_LEN = 10	; .w
-   215                          LB_SIZE = 12
-   216                          LBLMAX = (D_SIZE-D_LBLTAB)/LB_SIZE
-   217                          
-   218                          MAXLINE = 500	; crunched line length limit
-   219                          
-   220                          ; an FN call's parameters, on the stack: entries are laid out like variables
-   221                          FN_PREV = 0	; the call outside this one
-   222                          FN_CNT = 4	; .w parameters
-   223                          FN_KIND = 6	; .w the function's kind
-   224                          FN_CALLER = 8	; the caller's text pointer
-   225                          FN_EXPR = 12	; the definition's expression
-   226                          FN_ENT = 16
-   227                          FN_ESIZE = 56	; size.l, kind.b, namelen.b, name (32), data (16)
-   228                          FN_MAX = 8
-   229                          FN_SIZE = FN_ENT+FN_MAX*FN_ESIZE
-   230                          
-   231                          ; a program line: length.w (whole line, even), number.l, the crunched text, a zero
-   232                          LNUM = 2	; offset of the line number
-   233                          LH = 6	; offset of the text
-   234                          DIRECT = $ffffffff	; the line number of a direct command
-   235                          
-   236                          ; values: a 16 byte block. +0 type.w, +4 data: int64 (hi.l, lo.l), 80 bit float (Intel
-   237                          ; byte order, 10 bytes), or string (pointer.l, length.l)
-   238                          T_INT = 1
-   239                          T_FLT = 2
-   240                          T_STR = 3
-   241                          
-   242                          ; variable kinds (the suffix): %, &, none, $. Bit 7 set = array
-   243                          K_INT = 1	; 32 bit integer (4 bytes)
-   244                          K_LONG = 2	; 64 bit integer (8 bytes)
-   245                          K_FLT = 3	; 80 bit float (10 bytes)
-   246                          K_STR = 4	; string descriptor: pointer.l, length.l (8 bytes)
-   247                          
-   248                          ; variable table entry: size.l, kind.b, namelen.b, name (padded to even), data
-   249                          ; array data: ndims.w, count.l * ndims, elements
-   250                          ; string heap block: owner.l (the descriptor), length.l, the characters (padded to even)
-   251                          
-   252                          ; control stack frames
-   253                          FRAME = 52
-   254                          F_FOR = 1
-   255                          F_GOSUB = 2
-   256                          F_WHILE = 3
-   257                          F_REPEAT = 4
-   258                          F_CALL = 5	; a multi-line FN/PROC is running (RETURN, NEXT, FOR stop here)
-   259                          FR_TYPE = 0	; .w
-   260                          FR_KIND = 2	; .w FOR: variable kind
-   261                          FR_VAR = 4	; FOR: variable address
-   262                          FR_LINE = 8
-   263                          FR_TEXT = 12
-   264                          FR_LIMIT = 16	; FOR: limit value (16)
-   265                          FR_STEP = 32	; FOR: step value (16)
-   266                          FR_SLIF = 48	; .b
-   267                          
-   268                          ; operators for binop
-   269                          OP_ADD = 1
-   270                          OP_SUB = 2
-   271                          OP_MUL = 3
-   272                          OP_DIV = 4
-   273                          OP_IDIV = 5
-   274                          OP_MOD = 6
-   275                          OP_POW = 7
-   276                          OP_AND = 8
-   277                          OP_OR = 9
-   278                          OP_XOR = 10
-   279                          OP_REL = 16	; relational: OP_REL + mask of 1 = equal, 2 = less, 4 = greater
-   280                          OP_EQ = OP_REL+1
-   281                          OP_LT = OP_REL+2
-   282                          OP_LE = OP_REL+3
-   283                          OP_GT = OP_REL+4
-   284                          OP_GE = OP_REL+5
-   285                          OP_NE = OP_REL+6
-   286                          
-   287                          ; error numbers (index into errmsgs)
-   288                          E_SN = 0	; syntax
-   289                          E_OM = 1	; out of memory
-   290                          E_US = 2	; undefined statement (line)
-   291                          E_TM = 3	; type mismatch
-   292                          E_OV = 4	; overflow
-   293                          E_DZ = 5	; division by zero
-   294                          E_FC = 6	; illegal function call
-   295                          E_NF = 7	; NEXT without FOR
-   296                          E_RG = 8	; RETURN without GOSUB
-   297                          E_OD = 9	; out of data
-   298                          E_BS = 10	; bad subscript
-   299                          E_DD = 11	; redimensioned array
-   300                          E_LS = 12	; string too long
-   301                          E_CN = 13	; can't continue
-   302                          E_ST = 14	; formula too complex
-   303                          E_WW = 15	; WEND without WHILE
-   304                          E_UR = 16	; UNTIL without REPEAT
-   305                          E_WH = 17	; WHILE without WEND
-   306                          E_IF = 18	; IF without ENDIF
-   307                          E_SW = 19	; SWITCH without ENDSWITCH
-   308                          E_LL = 20	; line too long
-   309                          E_UF = 21	; undefined function
-   310                          E_RW = 22	; RESUME without error
-   311                          E_UP = 23	; unprintable error (ERROR n with a number BASIC doesn't use)
-   312                          E_ID = 24	; illegal direct
-   313                          E_UL = 25	; undefined label
-   314                          E_AN = 26	; array not dimensioned
-   315                          E_DF = 27	; DEF without END FN/END PROC
-   316                          E_EF = 28	; END FN without RETURN
-   317                          E_EP = 29	; END PROC without PROC
-   318                          E_NP = 30	; not a packed program (or a damaged one)
-   319                          E_PV = 31	; packed by a different version of BASIC
-   320                          E_BN = 32	; bad file number (not 1-8, or not open)
-   321                          E_FNF = 33	; file not found
-   322                          E_BM = 34	; bad file mode (INPUT # from an output file, ...)
-   323                          E_AO = 35	; file already open
-   324                          E_IO = 36	; device I/O error (and any other ProDOS error)
-   325                          E_FE = 37	; file already exists
-   326                          E_DK = 38	; disk full
-   327                          E_IE = 39	; input past end
-   328                          E_NM = 40	; bad file name
-   329                          E_TF = 41	; too many files
-   330                          E_DU = 42	; device unavailable
-   331                          E_PD = 43	; permission denied
-   332                          E_PN = 44	; path not found
-   333                          E_LAST = 44	; the last error number
-   334                          
-   335                          ; ---------------------------------------------------------------- tokens
-   336                          
-   337                          TK_END = $80	; statements, in the order of stmttab
-   338                          TK_FOR = $81
-   339                          TK_NEXT = $82
-   340                          TK_DATA = $83
-   341                          TK_INPUT = $84
-   342                          TK_DIM = $85
-   343                          TK_READ = $86
-   344                          TK_LET = $87
-   345                          TK_GOTO = $88
-   346                          TK_RUN = $89
-   347                          TK_IF = $8a
-   348                          TK_RESTORE = $8b
-   349                          TK_GOSUB = $8c
-   350                          TK_RETURN = $8d
-   351                          TK_REM = $8e
-   352                          TK_STOP = $8f
-   353                          TK_ON = $90
-   354                          TK_POKE = $91
-   355                          TK_PRINT = $92
-   356                          TK_CONT = $93
-   357                          TK_LIST = $94
-   358                          TK_CLEAR = $95
-   359                          TK_NEW = $96
-   360                          TK_CLS = $97
-   361                          TK_LOCATE = $98
-   362                          TK_COLOR = $99
-   363                          TK_WHILE = $9a
-   364                          TK_WEND = $9b
-   365                          TK_REPEAT = $9c
-   366                          TK_UNTIL = $9d
-   367                          TK_SWITCH = $9e
-   368                          TK_CASE = $9f
-   369                          TK_DEFAULT = $a0
-   370                          TK_ENDSWITCH = $a1
-   371                          TK_ELSE = $a2
-   372                          TK_ENDIF = $a3
-   373                          TK_CALL = $a4
-   374                          TK_MONITOR = $a5
-   375                          TK_BYE = $a6
-   376                          TK_DELETE = $a7
-   377                          TK_RANDOMIZE = $a8
-   378                          TK_TRON = $a9
-   379                          TK_TROFF = $aa
-   380                          TK_LINE = $ab
-   381                          TK_APOS = $ac	; ' (a REM)
-   382                          TK_LOMEM = $ad
-   383                          TK_HIMEM = $ae
-   384                          TK_GR = $af
-   385                          TK_TEXT = $b0
-   386                          TK_GRCLS = $b1
-   387                          TK_PLOT = $b2
-   388                          TK_GRCOLOR = $b3
-   389                          TK_RECTANGLE = $b4
-   390                          TK_CIRCLE = $b5
-   391                          TK_FILLRECT = $b6
-   392                          TK_FILLCIRCLE = $b7
-   393                          TK_DEF = $b8
-   394                          TK_SWAP = $b9
-   395                          TK_RENUM = $ba
-   396                          TK_RESUME = $bb
-   397                          TK_ERROR = $bc
-   398                          TK_ELSEIF = $bd
-   399                          TK_LABELS = $be
-   400                          TK_ARRAYS = $bf
-   401                          TK_PROC = $c0
-   402                          TK_LASTST = $c0	; last statement token
-   403                          TK_THEN = $c1	; other keywords
-   404                          TK_TO = $c2
-   405                          TK_STEP = $c3
-   406                          TK_AND = $c4
-   407                          TK_OR = $c5
-   408                          TK_XOR = $c6
-   409                          TK_NOT = $c7
-   410                          TK_MOD = $c8
-   411                          TK_TAB = $c9
-   412                          TK_SPC = $ca
-   413                          TK_USING = $cb
-   414                          TK_FN = $cc
-   415                          TK_FIRSTFN = $cd	; functions, in the order of fntab
-   416                          TK_EXT = $ff	; a two byte token: $ff, then TX_... (1-31, so it never
-   417                          					; looks like another token, a quote, a colon or an end of line)
-   418                          TX_TIMEGET = 1	; the statement
-   419                          TX_FIRSTFN = 2	; then functions, in the order of fntab2
-   420                          TX_LASTFN = 11
-   421                          TX_HELP = 12	; a statement
-   422                          TX_PACK = 13	; a statement
-   423                          TX_UNPACK = 14	; a statement
-   424                          TX_GRADRECT = 15	; a statement
-   425                          TX_GRADCIRCLE = 16	; a statement
-   426                          TX_DITHER = 17	; a statement
-   427                          TX_DRAWTEXT = 18	; a statement
-   428                          TX_TEXTWIDTH = 19	; a function
-   429                          TX_MLIST = 20	; a statement
-   430                          TX_INGEST = 21	; a statement
-   431                          TX_OPEN = 22	; statements: files (OPEN ... RMDIR, in the order of fsttab)
-   432                          TX_CLOSE = 23
-   433                          TX_WRITE = 24
-   434                          TX_KILL = 25
-   435                          TX_NAME = 26
-   436                          TX_PREFIX = 27
-   437                          TX_CATALOG = 28
-   438                          TX_FILER = 29
-   439                          TX_MKDIR = 30
-   440                          TX_RMDIR = 31
-   441                          
-   442                          ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
-   443                          ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
-   444                          ; the lines and their checksum, then the lines as they are stored
-   445                          PACKVER = 1
-   446                          PK_HDR = 20	; header size
-   447                          TK_MID = TK_FIRSTFN+27
-   448                          TK_EOF = $f7
-   449                          TK_LOF = $f8
-   450                          TK_SAVE = $f9	; statements after the functions (newstmt checks for them)
-   451                          TK_LOAD = $fa
-   452                          TK_SAVETEXT = $fb
-   453                          TK_LOADTEXT = $fc
-   454                          TK_EDIT = $fd
-   455                          TK_BEEP = $fe
-   456                          TK_LASTFN = $f8
-   457                          
+    41                          IO_SND_MIX = IO+$128	; the mix: the voices' sum / 2^n
+    42                          BEEPVOICE = 31	; BEEP's voice
+    43                          
+    44                          MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
+    45                          MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
+    46                          MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
+    47                          EDVEC = $1028	; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
+    48                          MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
+    49                          MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
+    50                          MLI_LTBUF = $17a800	; LOADTEXT: a line of the file (2048 bytes)
+    51                          LTMAX = 2047	; (the longest line LOADTEXT takes)
+    52                          BASTOP = MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
+    53                          					; file, filer and LOAD/SAVE buffers are above it
+    54                          
+    55                          FP_INIT = IO+$40	; FP commands: bit 6 = 0 FACC / 1 FARG, $20 = 80 bit
+    56                          FP_MUL = IO+$42
+    57                          FP_DIV = IO+$43
+    58                          FP_ADD = IO+$44
+    59                          FP_SUB = IO+$45
+    60                          FP_LN = IO+$46
+    61                          FP_ILOAD = IO+$47
+    62                          FP_EXP = IO+$49
+    63                          FP_SIN = IO+$4a
+    64                          FP_COS = IO+$4b
+    65                          FP_TAN = IO+$4c
+    66                          FP_ATN = IO+$4d
+    67                          FP_POW = IO+$4e
+    68                          FP_CMP = IO+$4f
+    69                          FP_FROMA = IO+$50
+    70                          FP_TOA = IO+$51
+    71                          FP_FUNC = IO+$52	; low bits: 0 log10 1 sqrt 2 abs 3 neg 4 floor 5 ceil 6 trunc 7 round 8 asin 9 acos
+    72                          FP_CLASS = IO+$53	; FPCOND: 1 zero, 2 negative, $10 NaN, $20 infinite
+    73                          FP_ISAVEC = IO+$54	; to FPINT, FPCOND $20 if out of range
+    74                          FP_TOAF = IO+$55	; fixed point text, low bits = decimals
+    75                          FP_TOAE = IO+$56	; exponent text
+    76                          FPCOND = $1bfcbf
+    77                          FPASCII = $1bfcc0
+    78                          FPINT = $1bfcd8
+    79                          FPACC = $1bfce0
+    80                          FPARG = $1bfcf0
+    81                          X = $20	; extended (80 bit) operation on FACC
+    82                          XA = $60	; extended operation on FARG
+    83                          
+    84                          BRKKEY = 26	; Ctrl-Z stops a program (Ctrl-C belongs to tconsole)
+    85                          DEF_LOMEM = $10000
+    86                          DEF_HIMEM = $16ffff
+    87                          RAMTOP = $180000	; video memory starts here
+    88                          X1CEND = $200000	; the end of memory (UNPACK can read the ROM too)
+    89                          
+    90                          ; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
+    91                          
+    92                          D_MAGIC = 0
+    93                          D_LOMEM = 4	; where this block was set up (checked by the warm start)
+    94                          D_HIMEM = 8	; HIMEM as given (last usable byte)
+    95                          D_MEMTOP = 12	; HIMEM+1, even: the variable table grows down from here
+    96                          D_PRGEND = 16	; the zero word that ends the program
+    97                          D_VARBOT = 20	; bottom of the variable table
+    98                          D_STRBOT = 24	; string heap: start
+    99                          D_STRTOP = 28	; string heap: next free byte
+   100                          D_TMPPTR = 32	; temporary strings: grow down from VARBOT, reset every statement
+   101                          D_GARBAGE = 36	; bytes of dead strings in the heap
+   102                          D_CURLIN = 40	; line being run (D_DIRBUF for a direct command)
+   103                          D_STMT = 44	; start of the statement being run
+   104                          D_CSP = 48	; control stack pointer (grows down)
+   105                          D_DATLIN = 52	; READ position: line,
+   106                          D_DATPTR = 56	; and text pointer
+   107                          D_CONTLIN = 60	; CONT: line,
+   108                          D_CONTPTR = 64	; and text pointer (0 = can't continue)
+   109                          D_GCROOT = 68	; garbage collection: one more string pointer to update
+   110                          D_FORVAR = 72	; FOR: variable address
+   111                          D_INSAVE = 76	; INPUT: start of the statement, to redo it
+   112                          D_SWDEFP = 80	; SWITCH: DEFAULT text pointer (0 = none),
+   113                          D_SWDEFL = 84	; and line
+   114                          D_SLIF = 88	; .b running the THEN part of a one line IF
+   115                          D_TRACE = 89	; .b TRON
+   116                          D_DATIN = 90	; .b READ: 0 = find a DATA statement, 1 = at its first item, 2 = after an item
+   117                          D_FORKIND = 92	; .w FOR: variable kind
+   118                          D_NAMELEN = 94	; .w name just parsed
+   119                          D_NAME = 96	; 32 bytes
+   120                          D_VA = 128	; value accumulator (16 bytes)
+   121                          D_VB = 144	; left operand
+   122                          D_VC = 160	; scratch value
+   123                          D_VZERO = 176	; 16 zero bytes: the value of a missing array element
+   124                          D_SWVAL = 192	; SWITCH value
+   125                          D_FORLIM = 208	; FOR limit
+   126                          D_FORSTEP = 224	; FOR step
+   127                          D_WORK = 240	; 8 bytes
+   128                          D_NUMBUF = 256	; 64 bytes: number to text
+   129                          D_SCRATCH = 320	; 64 bytes: text to number
+   130                          D_WORD = 384	; 64 bytes: keyword being crunched
+   131                          D_GARG = 448	; 8 longs: graphics statement arguments
+   132                          D_GCNT = 480	; .w how many
+   133                          D_GRCOLOR = 482	; .w GRCOLOR
+   134                          D_GW = 484	; .w screen width in pixels
+   135                          D_GH = 486	; .w height
+   136                          D_GROW = 488	; .w bytes per row
+   137                          D_GDEEP = 490	; .b 1 = 4096 colors (2 bytes per pixel)
+   138                          D_INBUF = 512	; 256 bytes: input line
+   139                          D_ONERR = 1800	; ON ERROR GOTO line
+   140                          D_ERRLIN = 1804	; the line (pointer) of the last trapped error
+   141                          D_ERRSTMT = 1808	; and its statement
+   142                          D_FNFRAME = 1812	; the innermost FN call's parameters (0 = none)
+   143                          D_UFMT = 1816	; PRINT USING: the format,
+   144                          D_UFLEN = 1820	; its length,
+   145                          D_UPOS = 1824	; where we are in it
+   146                          D_ERRNUM = 1828	; ERR
+   147                          D_ERRLINE = 1832	; ERL
+   148                          D_ERRCODE = 1836	; .w the error (our number)
+   149                          D_ONERRF = 1838	; .b ON ERROR is set
+   150                          D_INERR = 1839	; .b running an error handler
+   151                          D_UNL = 1840	; .b PRINT USING: no new line at the end
+   152                          D_UTYPE = 1841	; .b field: 1 number, 2 !, 3 \ \, 4 &
+   153                          D_UBEF = 1842	; .w positions before the point
+   154                          D_UDIG = 1844	; .w # positions before the point
+   155                          D_UDEC = 1846	; .w digits after the point
+   156                          D_UPT = 1848	; .b there is a point
+   157                          D_UCOMMA = 1849	; .b commas
+   158                          D_UPLUS = 1850	; .b leading +
+   159                          D_UTRAIL = 1851	; .b trailing sign: 1 -, 2 +
+   160                          D_USTAR = 1852	; .b ** fill
+   161                          D_UDOLLAR = 1853	; .b $
+   162                          D_UEXP = 1854	; .b ^^^^
+   163                          D_UWID = 1856	; .w \ \ width
+   164                          D_RNEW = 1860	; RENUM: new first number,
+   165                          D_RFROM = 1864	; from this old line,
+   166                          D_RSTEP = 1868	; step
+   167                          D_LBLCNT = 1872	; .w labels in the cache
+   168                          D_LBLOK = 1874	; .b 0 = no cache, 1 = all labels in it, 2 = too many for it
+   169                          D_STMTSP = 1876	; the stack pointer each statement starts with
+   170                          D_TMPBASE = 1880	; temporary strings start here (0 = at VARBOT)
+   171                          D_GCFLOOR = 1884	; garbage collection leaves the heap below this alone (0 = none)
+   172                          D_CALLFR = 1888	; the innermost multi-line FN/PROC call's frame (0 = none)
+   173                          D_PGROW = 1892	; .w HELP's pager: rows since the last pause
+   174                          D_GRAD = 1894	; .b drawing a gradient: pset works out each pixel's color
+   175                          D_GDX = 1896	; gradient: the change along x (fixed point, 4096 = 1)
+   176                          D_GDY = 1898	; .w and along y
+   177                          D_GMIN = 1924	; the value at the start color (64 bits)
+   178                          D_GRANGE = 1932	; from there to the end color (64 bits)
+   179                          D_ECX = 1940	; big ellipses: the middle x (a float, 10 bytes),
+   180                          D_ECY = 1952	; the middle y,
+   181                          D_EA = 1964	; half the width,
+   182                          D_EB = 1976	; half the height,
+   183                          D_ET = 1988	; and a scratch value
+   184                          D_OUTPTR = 2000	; when not 0, putc writes here instead (MLIST)
+   185                          D_INGP = 2004	; INGEST: where it is in the text,
+   186                          D_INGN = 2008	; lines taken in,
+   187                          D_INGL = 2012	; and the text line it's on
+   188                          D_FREF = 2016	; 8 bytes: files #1-#8: the ProDOS ref_num (0 = not open)
+   189                          D_FMODE = 2024	; 8 bytes: 0 closed, 1 INPUT, 2 OUTPUT or APPEND; bit 7 (INPUT):
+   190                          					; the last line ended with a CR (a LF next is skipped)
+   191                          D_FCOL = 2032	; 8 bytes: the column PRINT # is at in each file (stops at 255)
+   192                          D_FOUT = 2040	; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
+   193                          D_LSREF = 2041	; .b LOADTEXT's file (its ref_num) while it reads it, else 0
+   194                          D_EDP = 2042	; EDIT: where it is in the edited text (0 = not taking it in)
+   195                          					; (2046-2047 free)
+   196                          D_GSHIFT = 1908	; .w shift that brings the range under 65536
+   197                          D_GRNG16 = 1910	; .w the range shifted
+   198                          D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
+   199                          D_GDR = 1916	; .w end - start: red
+   200                          D_GDG = 1918	; .w green
+   201                          D_GDB = 1920	; .w blue
+   202                          D_NODITHER = 1922	; .b DITHER 0 (zero, the start: gradients are dithered)
+   203                          D_CRUNCH = 768	; 512 bytes: crunched program line
+   204                          D_DIRBUF = 1280	; a direct command as a line: length, $ffff, text, then a zero word
+   205                          D_CSTBOT = 2048	; control stack
+   206                          D_CSTTOP = 10240
+   207                          D_LBLTAB = 10240	; label cache: LBLMAX entries of LB_SIZE
+   208                          D_SIZE = 16384	; the program starts here
+   209                          
+   210                          ; label cache entries (built when a label is first looked up, dropped when the program
+   211                          ; or the variables are cleared)
+   212                          LB_NAME = 0	; the name, in the program text (after the *)
+   213                          LB_LINE = 4	; the line it starts
+   214                          LB_HASH = 8	; .w
+   215                          LB_LEN = 10	; .w
+   216                          LB_SIZE = 12
+   217                          LBLMAX = (D_SIZE-D_LBLTAB)/LB_SIZE
+   218                          
+   219                          MAXLINE = 500	; crunched line length limit
+   220                          
+   221                          ; an FN call's parameters, on the stack: entries are laid out like variables
+   222                          FN_PREV = 0	; the call outside this one
+   223                          FN_CNT = 4	; .w parameters
+   224                          FN_KIND = 6	; .w the function's kind
+   225                          FN_CALLER = 8	; the caller's text pointer
+   226                          FN_EXPR = 12	; the definition's expression
+   227                          FN_ENT = 16
+   228                          FN_ESIZE = 56	; size.l, kind.b, namelen.b, name (32), data (16)
+   229                          FN_MAX = 8
+   230                          FN_SIZE = FN_ENT+FN_MAX*FN_ESIZE
+   231                          
+   232                          ; a program line: length.w (whole line, even), number.l, the crunched text, a zero
+   233                          LNUM = 2	; offset of the line number
+   234                          LH = 6	; offset of the text
+   235                          DIRECT = $ffffffff	; the line number of a direct command
+   236                          
+   237                          ; values: a 16 byte block. +0 type.w, +4 data: int64 (hi.l, lo.l), 80 bit float (Intel
+   238                          ; byte order, 10 bytes), or string (pointer.l, length.l)
+   239                          T_INT = 1
+   240                          T_FLT = 2
+   241                          T_STR = 3
+   242                          
+   243                          ; variable kinds (the suffix): %, &, none, $. Bit 7 set = array
+   244                          K_INT = 1	; 32 bit integer (4 bytes)
+   245                          K_LONG = 2	; 64 bit integer (8 bytes)
+   246                          K_FLT = 3	; 80 bit float (10 bytes)
+   247                          K_STR = 4	; string descriptor: pointer.l, length.l (8 bytes)
+   248                          
+   249                          ; variable table entry: size.l, kind.b, namelen.b, name (padded to even), data
+   250                          ; array data: ndims.w, count.l * ndims, elements
+   251                          ; string heap block: owner.l (the descriptor), length.l, the characters (padded to even)
+   252                          
+   253                          ; control stack frames
+   254                          FRAME = 52
+   255                          F_FOR = 1
+   256                          F_GOSUB = 2
+   257                          F_WHILE = 3
+   258                          F_REPEAT = 4
+   259                          F_CALL = 5	; a multi-line FN/PROC is running (RETURN, NEXT, FOR stop here)
+   260                          FR_TYPE = 0	; .w
+   261                          FR_KIND = 2	; .w FOR: variable kind
+   262                          FR_VAR = 4	; FOR: variable address
+   263                          FR_LINE = 8
+   264                          FR_TEXT = 12
+   265                          FR_LIMIT = 16	; FOR: limit value (16)
+   266                          FR_STEP = 32	; FOR: step value (16)
+   267                          FR_SLIF = 48	; .b
+   268                          
+   269                          ; operators for binop
+   270                          OP_ADD = 1
+   271                          OP_SUB = 2
+   272                          OP_MUL = 3
+   273                          OP_DIV = 4
+   274                          OP_IDIV = 5
+   275                          OP_MOD = 6
+   276                          OP_POW = 7
+   277                          OP_AND = 8
+   278                          OP_OR = 9
+   279                          OP_XOR = 10
+   280                          OP_REL = 16	; relational: OP_REL + mask of 1 = equal, 2 = less, 4 = greater
+   281                          OP_EQ = OP_REL+1
+   282                          OP_LT = OP_REL+2
+   283                          OP_LE = OP_REL+3
+   284                          OP_GT = OP_REL+4
+   285                          OP_GE = OP_REL+5
+   286                          OP_NE = OP_REL+6
+   287                          
+   288                          ; error numbers (index into errmsgs)
+   289                          E_SN = 0	; syntax
+   290                          E_OM = 1	; out of memory
+   291                          E_US = 2	; undefined statement (line)
+   292                          E_TM = 3	; type mismatch
+   293                          E_OV = 4	; overflow
+   294                          E_DZ = 5	; division by zero
+   295                          E_FC = 6	; illegal function call
+   296                          E_NF = 7	; NEXT without FOR
+   297                          E_RG = 8	; RETURN without GOSUB
+   298                          E_OD = 9	; out of data
+   299                          E_BS = 10	; bad subscript
+   300                          E_DD = 11	; redimensioned array
+   301                          E_LS = 12	; string too long
+   302                          E_CN = 13	; can't continue
+   303                          E_ST = 14	; formula too complex
+   304                          E_WW = 15	; WEND without WHILE
+   305                          E_UR = 16	; UNTIL without REPEAT
+   306                          E_WH = 17	; WHILE without WEND
+   307                          E_IF = 18	; IF without ENDIF
+   308                          E_SW = 19	; SWITCH without ENDSWITCH
+   309                          E_LL = 20	; line too long
+   310                          E_UF = 21	; undefined function
+   311                          E_RW = 22	; RESUME without error
+   312                          E_UP = 23	; unprintable error (ERROR n with a number BASIC doesn't use)
+   313                          E_ID = 24	; illegal direct
+   314                          E_UL = 25	; undefined label
+   315                          E_AN = 26	; array not dimensioned
+   316                          E_DF = 27	; DEF without END FN/END PROC
+   317                          E_EF = 28	; END FN without RETURN
+   318                          E_EP = 29	; END PROC without PROC
+   319                          E_NP = 30	; not a packed program (or a damaged one)
+   320                          E_PV = 31	; packed by a different version of BASIC
+   321                          E_BN = 32	; bad file number (not 1-8, or not open)
+   322                          E_FNF = 33	; file not found
+   323                          E_BM = 34	; bad file mode (INPUT # from an output file, ...)
+   324                          E_AO = 35	; file already open
+   325                          E_IO = 36	; device I/O error (and any other ProDOS error)
+   326                          E_FE = 37	; file already exists
+   327                          E_DK = 38	; disk full
+   328                          E_IE = 39	; input past end
+   329                          E_NM = 40	; bad file name
+   330                          E_TF = 41	; too many files
+   331                          E_DU = 42	; device unavailable
+   332                          E_PD = 43	; permission denied
+   333                          E_PN = 44	; path not found
+   334                          E_LAST = 44	; the last error number
+   335                          
+   336                          ; ---------------------------------------------------------------- tokens
+   337                          
+   338                          TK_END = $80	; statements, in the order of stmttab
+   339                          TK_FOR = $81
+   340                          TK_NEXT = $82
+   341                          TK_DATA = $83
+   342                          TK_INPUT = $84
+   343                          TK_DIM = $85
+   344                          TK_READ = $86
+   345                          TK_LET = $87
+   346                          TK_GOTO = $88
+   347                          TK_RUN = $89
+   348                          TK_IF = $8a
+   349                          TK_RESTORE = $8b
+   350                          TK_GOSUB = $8c
+   351                          TK_RETURN = $8d
+   352                          TK_REM = $8e
+   353                          TK_STOP = $8f
+   354                          TK_ON = $90
+   355                          TK_POKE = $91
+   356                          TK_PRINT = $92
+   357                          TK_CONT = $93
+   358                          TK_LIST = $94
+   359                          TK_CLEAR = $95
+   360                          TK_NEW = $96
+   361                          TK_CLS = $97
+   362                          TK_LOCATE = $98
+   363                          TK_COLOR = $99
+   364                          TK_WHILE = $9a
+   365                          TK_WEND = $9b
+   366                          TK_REPEAT = $9c
+   367                          TK_UNTIL = $9d
+   368                          TK_SWITCH = $9e
+   369                          TK_CASE = $9f
+   370                          TK_DEFAULT = $a0
+   371                          TK_ENDSWITCH = $a1
+   372                          TK_ELSE = $a2
+   373                          TK_ENDIF = $a3
+   374                          TK_CALL = $a4
+   375                          TK_MONITOR = $a5
+   376                          TK_BYE = $a6
+   377                          TK_DELETE = $a7
+   378                          TK_RANDOMIZE = $a8
+   379                          TK_TRON = $a9
+   380                          TK_TROFF = $aa
+   381                          TK_LINE = $ab
+   382                          TK_APOS = $ac	; ' (a REM)
+   383                          TK_LOMEM = $ad
+   384                          TK_HIMEM = $ae
+   385                          TK_GR = $af
+   386                          TK_TEXT = $b0
+   387                          TK_GRCLS = $b1
+   388                          TK_PLOT = $b2
+   389                          TK_GRCOLOR = $b3
+   390                          TK_RECTANGLE = $b4
+   391                          TK_CIRCLE = $b5
+   392                          TK_FILLRECT = $b6
+   393                          TK_FILLCIRCLE = $b7
+   394                          TK_DEF = $b8
+   395                          TK_SWAP = $b9
+   396                          TK_RENUM = $ba
+   397                          TK_RESUME = $bb
+   398                          TK_ERROR = $bc
+   399                          TK_ELSEIF = $bd
+   400                          TK_LABELS = $be
+   401                          TK_ARRAYS = $bf
+   402                          TK_PROC = $c0
+   403                          TK_LASTST = $c0	; last statement token
+   404                          TK_THEN = $c1	; other keywords
+   405                          TK_TO = $c2
+   406                          TK_STEP = $c3
+   407                          TK_AND = $c4
+   408                          TK_OR = $c5
+   409                          TK_XOR = $c6
+   410                          TK_NOT = $c7
+   411                          TK_MOD = $c8
+   412                          TK_TAB = $c9
+   413                          TK_SPC = $ca
+   414                          TK_USING = $cb
+   415                          TK_FN = $cc
+   416                          TK_FIRSTFN = $cd	; functions, in the order of fntab
+   417                          TK_EXT = $ff	; a two byte token: $ff, then TX_... (1-31, so it never
+   418                          					; looks like another token, a quote, a colon or an end of line)
+   419                          TX_TIMEGET = 1	; the statement
+   420                          TX_FIRSTFN = 2	; then functions, in the order of fntab2
+   421                          TX_LASTFN = 11
+   422                          TX_HELP = 12	; a statement
+   423                          TX_PACK = 13	; a statement
+   424                          TX_UNPACK = 14	; a statement
+   425                          TX_GRADRECT = 15	; a statement
+   426                          TX_GRADCIRCLE = 16	; a statement
+   427                          TX_DITHER = 17	; a statement
+   428                          TX_DRAWTEXT = 18	; a statement
+   429                          TX_TEXTWIDTH = 19	; a function
+   430                          TX_MLIST = 20	; a statement
+   431                          TX_INGEST = 21	; a statement
+   432                          TX_OPEN = 22	; statements: files (OPEN ... RMDIR, in the order of fsttab)
+   433                          TX_CLOSE = 23
+   434                          TX_WRITE = 24
+   435                          TX_KILL = 25
+   436                          TX_NAME = 26
+   437                          TX_PREFIX = 27
+   438                          TX_CATALOG = 28
+   439                          TX_FILER = 29
+   440                          TX_MKDIR = 30
+   441                          TX_RMDIR = 31
+   442                          
+   443                          ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
+   444                          ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
+   445                          ; the lines and their checksum, then the lines as they are stored
+   446                          PACKVER = 1
+   447                          PK_HDR = 20	; header size
+   448                          TK_MID = TK_FIRSTFN+27
+   449                          TK_EOF = $f7
+   450                          TK_LOF = $f8
+   451                          TK_SAVE = $f9	; statements after the functions (newstmt checks for them)
+   452                          TK_LOAD = $fa
+   453                          TK_SAVETEXT = $fb
+   454                          TK_LOADTEXT = $fc
+   455                          TK_EDIT = $fd
+   456                          TK_BEEP = $fe
+   457                          TK_LASTFN = $f8
+   458                          
 
 ; ******** Source: b816.a
 
@@ -1089,7 +1090,7 @@
     32  017b a900008538a90100...	+LDI32 DEF_LOMEM, a6
     33  0185 a9ffff8500a91600...	+LDI32 DEF_HIMEM, d0
     34  018f 207a03             	jsr setup
-    35  0192 20088e             	jsr mliclose0			; (files left open before a reset)
+    35  0192 200e8e             	jsr mliclose0			; (files left open before a reset)
     36  0195 20bb0c             	jsr do_new
     37  0198 20fb03             	jsr banner
     38  019b 4c6004             	jmp ready
@@ -1112,7 +1113,7 @@
     55  01c8 a0fa07b738c8c817...	+TSTD32 D_EDP			; stopped while EDIT took its text in: memory as it was
     56  01d1 f012               	beq +
     57  01d3 a0fa07a900009738...	+CLRD32 D_EDP
-    58  01df 20ab9e             	jsr edmemtop
+    58  01df 20b19e             	jsr edmemtop
     59  01e2 20db0c             	jsr clear_all
     60  01e5 20d902             +	jsr checkprog			; the program could have been changed from outside
     61  01e8 f02a               	beq @same
@@ -2216,7 +2217,7 @@
   1159                          ; CLEAR: forget the variables, strings, the control stack and the READ position, and
   1160                          ; close the files
   1161                          clear_all:
-  1162  0cdb 207490             	jsr closeall
+  1162  0cdb 207a90             	jsr closeall
   1163  0cde a00c00             	ldy #D_MEMTOP
   1164  0ce1 205802             	jsr cr_geta0
   1165  0ce4 a01400             	ldy #D_VARBOT
@@ -2286,7 +2287,7 @@
   1229  0dad a90100             	lda #1
   1230  0db0 8508               	sta d2
   1231  0db2 640a               	stz d2+2
-  1232  0db4 20a290             	jsr fwrite
+  1232  0db4 20a890             	jsr fwrite
   1233  0db7 688520688522       	+POP32 a0
   1234  0dbd 68850c68850e       	+POP32 d3
   1235  0dc3 68850868850a       	+POP32 d2
@@ -2405,7 +2406,7 @@
   1348  0ea6 850c               	sta d3
   1349  0ea8 640e               	stz d3+2
   1350  0eaa a5048508a506850a   	+MOV32 d1, d2
-  1351  0eb2 20a290             	jsr fwrite
+  1351  0eb2 20a890             	jsr fwrite
   1352  0eb5 18a52065048520a5...	+ADD32 d1, a0
   1353  0ec2 6404               	stz d1
   1354  0ec4 6406               	stz d1+2
@@ -3130,7 +3131,7 @@
    465  17cd 203d17             	jsr range
    466  17d0 a5188500a51a8502   	+MOV32 d6,d0
    467  17d8 200d0b             	jsr findline
-   468  17db 2083a4             	jsr pgstart
+   468  17db 2089a4             	jsr pgstart
    469                          @l:
    470  17de a720               	lda [a0]
    471  17e0 f054               	beq @done
@@ -3156,7 +3157,7 @@
    491  1819 8600               +	stx d0
    492  181b 6402               	stz d0+2
    493  181d d422d420           	+PUSH32 a0
-   494  1821 2078a5             	jsr pgrows			; a full screen: wait for space
+   494  1821 207ea5             	jsr pgrows			; a full screen: wait for space
    495  1824 688520688522       	+POP32 a0
    496  182a a500               	lda d0				; (-1: stop)
    497  182c 3008               	bmi @done
@@ -3433,27 +3434,27 @@
    768                          @nm:
    769  1ace c9f900             	cmp #TK_SAVE
    770  1ad1 d006               	bne @nl
-   771  1ad3 20a998             	jsr st_save
+   771  1ad3 20af98             	jsr st_save
    772  1ad6 827400             	brl after_stmt
    773                          @nl:
    774  1ad9 c9fa00             	cmp #TK_LOAD
    775  1adc d006               	bne @nt
-   776  1ade 209d9f             	jsr st_load
+   776  1ade 20a39f             	jsr st_load
    777  1ae1 826900             	brl after_stmt
    778                          @nt:
    779  1ae4 c9fb00             	cmp #TK_SAVETEXT
    780  1ae7 d006               	bne @nu
-   781  1ae9 207a9a             	jsr st_savetext
+   781  1ae9 20809a             	jsr st_savetext
    782  1aec 825e00             	brl after_stmt
    783                          @nu:
    784  1aef c9fc00             	cmp #TK_LOADTEXT
    785  1af2 d006               	bne @nk
-   786  1af4 20159b             	jsr st_loadtext
+   786  1af4 201b9b             	jsr st_loadtext
    787  1af7 825300             	brl after_stmt
    788                          @nk:
    789  1afa c9fd00             	cmp #TK_EDIT
    790  1afd d003               	bne @nb2
-   791  1aff 4c939c             	jmp st_edit			; (it ends at ready)
+   791  1aff 4c999c             	jmp st_edit			; (it ends at ready)
    792                          @nb2:
    793  1b02 c9fe00             	cmp #TK_BEEP
    794  1b05 d006               	bne @ne
@@ -3470,7 +3471,7 @@
    805  1b1f e91500             	sbc #TX_OPEN-1			; (carry clear)
    806  1b22 0a                 	asl
    807  1b23 aa                 	tax
-   808  1b24 fcc48d             	jsr (fsttab,x)
+   808  1b24 fcca8d             	jsr (fsttab,x)
    809  1b27 8024               	bra after_stmt
    810                          @xs:
    811  1b29 a20000             	ldx #0
@@ -3526,7 +3527,7 @@
    861                          
    862                          ; the two byte statements: TX_ number, routine
    863                          tk_xst:
-   864  1b93 0c00c4a10d006a6b...	!word TX_HELP,st_help,TX_PACK,st_pack,TX_UNPACK,st_unpack
+   864  1b93 0c00caa10d006a6b...	!word TX_HELP,st_help,TX_PACK,st_pack,TX_UNPACK,st_unpack
    865  1b9f 0f00c14a1000c74a...	!word TX_GRADRECT,st_gradrect,TX_GRADCIRCLE,st_gradcircle,TX_DITHER,st_dither
    866  1bab 1200867214002367...	!word TX_DRAWTEXT,st_drawtext,TX_MLIST,st_mlist,TX_INGEST,st_ingest
    867  1bb7 010070830000       	!word TX_TIMEGET,st_timeget,0
@@ -3555,7 +3556,7 @@
    890  1c65 f006               	beq @pend
    891  1c67 a91b004cd91c       	+ERROR E_DF
    892                          @pend:
-   893  1c6d 207490             	jsr closeall			; the program ended: as END
+   893  1c6d 207a90             	jsr closeall			; the program ended: as END
    894                          @direct:
    895  1c70 4c6004             	jmp ready
    896                          
@@ -3599,11 +3600,11 @@
    934  1cd9 a2ffdf             	ldx #STACKTOP
    935  1cdc 9a                 	txs
    936  1cdd 48                 	pha
-   937  1cde 207f9f             	jsr lsabort			; (LOADTEXT's file, if it was reading one)
+   937  1cde 20859f             	jsr lsabort			; (LOADTEXT's file, if it was reading one)
    938  1ce1 a0fa07b738c8c817...	+TSTD32 D_EDP
    939  1cea f004               	beq +
    940  1cec 68                 	pla
-   941  1ced 4c039f             	jmp ederr			; EDIT taking in its text: on to the next line
+   941  1ced 4c099f             	jmp ederr			; EDIT taking in its text: on to the next line
    942  1cf0 68                 +	pla
    943  1cf1 48                 	pha				; the error
    944  1cf2 a06007b738c8c817...	+TSTD32 D_CALLFR		; inside an FN/PROC body: not trapped
@@ -3990,7 +3991,7 @@
    235  23bc c9cc00             	cmp #TK_FN
    236  23bf f026               	beq @fn
    237  23c1 a04000a900009738...	+CLRD32 D_CONTPTR
-   238  23cd 207490             	jsr closeall
+   238  23cd 207a90             	jsr closeall
    239  23d0 4c6004             	jmp ready
    240                          @proc:
    241  23d3 e634d002e636       	+INC32 a5
@@ -4196,7 +4197,7 @@
    441                          
    442                          ; CALL address [, D0 [, D1 ...]]
    443                          st_call:
-   444  25e5 201e88             	jsr docall
+   444  25e5 202488             	jsr docall
    445  25e8 60                 	rts
    446                          
    447                          ; ---------------------------------------------------------------- RUN, GOTO, GOSUB, ON
@@ -5039,7 +5040,7 @@
     20                          
     21                          ; PRINT [#n,] items: to file n if there's a #n (D_FOUT, for putc), else to the screen
     22                          st_print:
-    23  2e7b 20c88e             	jsr pfile
+    23  2e7b 20ce8e             	jsr pfile
     24  2e7e 20e22f             	jsr io_peek
     25  2e81 c9cb00             	cmp #TK_USING
     26  2e84 d005               	bne @p
@@ -5090,7 +5091,7 @@
     71  2ef3 d0e9               	bne @z
     72  2ef5 80af               	bra @l
     73                          @fz:
-    74  2ef7 20058f             	jsr outcol			; a file: 14 - column MOD 14 spaces
+    74  2ef7 200b8f             	jsr outcol			; a file: 14 - column MOD 14 spaces
     75  2efa a500               	lda d0
     76                          @fm:
     77  2efc c90e00             	cmp #14
@@ -5113,7 +5114,7 @@
     94  2f1d e634d002e636       	+INC32 a5
     95  2f23 20742f             	jsr parenbytep			; TAB(0) is the first column
     96                          @tl:
-    97  2f26 20058f             	jsr outcol
+    97  2f26 200b8f             	jsr outcol
     98  2f29 a500               	lda d0
     99  2f2b c504               	cmp d1
    100  2f2d b021               	bcs @gl
@@ -5247,7 +5248,7 @@
    228  3041 20e22f             	jsr io_peek
    229  3044 c92300             	cmp #'#'
    230  3047 d003               	bne @nf
-   231  3049 4c5295             	jmp st_finput
+   231  3049 4c5895             	jmp st_finput
    232                          @nf:
    233  304c a04c00a5349738c8...	+STD32 a5, D_INSAVE
    234                          @again:
@@ -5430,7 +5431,7 @@
    411  3203 20e22f             	jsr io_peek
    412  3206 c92300             	cmp #'#'
    413  3209 d003               	bne @nf
-   414  320b 4c4596             	jmp st_flinput
+   414  320b 4c4b96             	jmp st_flinput
    415                          @nf:
    416  320e 200930             	jsr io_prompt
    417  3211 205539             	jsr target
@@ -5653,7 +5654,7 @@
    634  347b b0ea               	bcs io_fc
    635  347d a502c90100d005a5...	+CMPI32 DEF_LOMEM, d0
    636  3489 90dc               	bcc io_fc
-   637  348b 207490             	jsr closeall			; (the files belong to this block)
+   637  348b 207a90             	jsr closeall			; (the files belong to this block)
    638  348e d43ad438           	+PUSH32 a6
    639  3492 a5008538a502853a   	+MOV32 d0, a6
    640  349a 207e02             	jsr checkblock
@@ -6743,15 +6744,15 @@
   1028  3eef e634d002e636       	+INC32 a5
   1029  3ef5 c9a400             	cmp #TK_CALL
   1030  3ef8 d003               	bne @k1
-  1031  3efa 4c2388             	jmp fn_call
+  1031  3efa 4c2988             	jmp fn_call
   1032                          @k1:
   1033  3efd c9ad00             	cmp #TK_LOMEM
   1034  3f00 d003               	bne @k2
-  1035  3f02 4c0388             	jmp fn_lomem
+  1035  3f02 4c0988             	jmp fn_lomem
   1036                          @k2:
   1037  3f05 c9ae00             	cmp #TK_HIMEM
   1038  3f08 d003               	bne @k3
-  1039  3f0a 4c0e88             	jmp fn_himem
+  1039  3f0a 4c1488             	jmp fn_himem
   1040                          @k3:
   1041  3f0d c9cc00             	cmp #TK_FN
   1042  3f10 d003               	bne @sn
@@ -6798,16 +6799,16 @@
   1083  3f63 60                 	rts
   1084                          
   1085                          fntab2:
-  1086  3f64 f485668574857b85...	!word fn_time,fn_tyear,fn_tmonth,fn_tdom,fn_tdow,fn_thour,fn_tminute,fn_tsecond
-  1087  3f74 6d859e85           	!word fn_tms,fn_tepoch
+  1086  3f64 fa856c857a858185...	!word fn_time,fn_tyear,fn_tmonth,fn_tdom,fn_tdow,fn_thour,fn_tminute,fn_tsecond
+  1087  3f74 7385a485           	!word fn_tms,fn_tepoch
   1088                          
   1089                          fntab:
   1090  3f78 ca810f8262826c82...	!word fn_sgn,fn_int,fn_fix,fn_abs,fn_sqr,fn_rnd,fn_log,fn_log
   1091  3f88 af82ba82c282ca82...	!word fn_log10,fn_exp,fn_sin,fn_cos,fn_tan,fn_atn,fn_asn,fn_acs
-  1092  3f98 ec82e186c487dc87...	!word fn_pi,fn_root,fn_peek,fn_fre,fn_len,fn_asc,fn_val,fn_chr
-  1093  3fa8 0d89a989b889e489...	!word fn_str,fn_left,fn_right,fn_mid,fn_hex,fn_dec,fn_instr
-  1094  3fb6 d38c438d558d5a8d...	!word fn_string,fn_space,fn_ucase,fn_lcase,fn_inkey,fn_pos,fn_cint,fn_err,fn_erl,fn_rndbyte,fn_irnd
-  1095  3fcc 84962e97           	!word fn_eof,fn_lof
+  1092  3f98 ec82e786ca87e287...	!word fn_pi,fn_root,fn_peek,fn_fre,fn_len,fn_asc,fn_val,fn_chr
+  1093  3fa8 1389af89be89ea89...	!word fn_str,fn_left,fn_right,fn_mid,fn_hex,fn_dec,fn_instr
+  1094  3fb6 d98c498d5b8d608d...	!word fn_string,fn_space,fn_ucase,fn_lcase,fn_inkey,fn_pos,fn_cint,fn_err,fn_erl,fn_rndbyte,fn_irnd
+  1095  3fcc 8a963497           	!word fn_eof,fn_lof
   1096                          
   1097                          ; ---------------------------------------------------------------- operators
   1098                          
@@ -11223,7 +11224,7 @@
    127  67f2 8508               	sta d2
    128  67f4 640a               	stz d2+2
    129  67f6 64006402           	+CLR32 d0
-   130  67fa 20698a             	jsr hextext
+   130  67fa 206f8a             	jsr hextext
    131  67fd 4c480e             	jmp puts
    132                          
    133                          ; A0 = the first line (D_SIZE(A6))
@@ -13944,7 +13945,7 @@
    182  820f a92400             	lda #X+4			; floor
    183                          fn_round:
    184  8212 48                 	pha
-   185  8213 20e587             	jsr pnum0
+   185  8213 20eb87             	jsr pnum0
    186  8216 a08000b738         	+LDD D_VA
    187  821b c90300             	cmp #T_STR
    188  821e d00f               	bne @n
@@ -14153,14 +14154,14 @@
    391  83ad 8554               	sta t5
    392  83af d001               	bne +
    393  83b1 60                 	rts
-   394  83b2 a9de84             +	lda #beepsine			; the table: 64 samples while they fit
+   394  83b2 a9e484             +	lda #beepsine			; the table: 64 samples while they fit
    395  83b5 8558               	sta t6
    396  83b7 a94000             	lda #64
    397  83ba 855c               	sta t7
    398  83bc a20000             	ldx #0
    399                          @t:
    400  83bf a550               	lda t4
-   401  83c1 ddd484             	cmp beeplim,x
+   401  83c1 ddda84             	cmp beeplim,x
    402  83c4 9012               	bcc @ok
    403  83c6 f010               	beq @ok
    404  83c8 a558               	lda t6				; (the next table follows)
@@ -14188,1012 +14189,1014 @@
    426  83e7 80f3               	bra @m
    427                          @g:
    428  83e9 854c               	sta t3
-   429  83eb af11fd1b           	lda IO_SND_ON			; the sound on, if it isn't
-   430  83ef 298000             	and #$0080
-   431  83f2 d00a               	bne +
+   429  83eb af11fd1b           	lda IO_SND_ON			; the sound on, if it isn't (and then the mix / 1:
+   430  83ef 298000             	and #$0080			; BEEP alone at its full level)
+   431  83f2 d010               	bne +
    432  83f4 e220               	+A8
    433  83f6 a980               	lda #$80
    434  83f8 8f11fd1b           	sta IO_SND_ON
-   435  83fc c220               	+A16
-   436  83fe a91d00             +	lda #(CB >> 16)			; start, end, loop start, loop end: the cycle
-   437  8401 8506               	sta d1+2
-   438  8403 a558               	lda t6
-   439  8405 8504               	sta d1
-   440  8407 a20000             	ldx #0
-   441  840a 209484             	jsr beepreg
-   442  840d a558               	lda t6
-   443  840f 18                 	clc
-   444  8410 655c               	adc t7
-   445  8412 3a                 	dec
-   446  8413 8504               	sta d1
-   447  8415 a20100             	ldx #1
-   448  8418 209484             	jsr beepreg
-   449  841b a558               	lda t6
-   450  841d 8504               	sta d1
-   451  841f a20200             	ldx #2
-   452  8422 209484             	jsr beepreg
-   453  8425 a558               	lda t6
-   454  8427 18                 	clc
-   455  8428 655c               	adc t7
-   456  842a 3a                 	dec
-   457  842b 8504               	sta d1
-   458  842d a20300             	ldx #3
-   459  8430 209484             	jsr beepreg
-   460  8433 6406               	stz d1+2			; the rate
-   461  8435 a54c               	lda t3
-   462  8437 8504               	sta d1
-   463  8439 a20400             	ldx #4
-   464  843c 209484             	jsr beepreg
-   465  843f a9ffff             	lda #$ffff			; full volume, the middle, no filter
-   466  8442 8504               	sta d1
-   467  8444 a20500             	ldx #5
-   468  8447 209484             	jsr beepreg
-   469  844a 6404               	stz d1
-   470  844c a20600             	ldx #6
-   471  844f 209484             	jsr beepreg
-   472  8452 a20700             	ldx #7
-   473  8455 209484             	jsr beepreg
-   474  8458 e220               	+A8
-   475  845a a91f               	lda #BEEPVOICE
-   476  845c 8f07fd1b           	sta IO_SND_TRIGGER
-   477  8460 c220               	+A16
-   478  8462 20b384             	jsr beepnow			; wait: t5 ms by the clock
-   479  8465 8548               	sta t2
-   480                          @w:
-   481  8467 208e19             	jsr brkkey			; Ctrl-Z?
-   482  846a f00d               	beq @nb
-   483  846c e220               	+A8
-   484  846e a91f               	lda #BEEPVOICE
-   485  8470 8f09fd1b           	sta IO_SND_OFF
-   486  8474 c220               	+A16
-   487  8476 4c8d21             	jmp do_break
-   488                          @nb:
-   489  8479 20b384             	jsr beepnow
-   490  847c 38                 	sec
-   491  847d e548               	sbc t2
-   492  847f b004               	bcs +
-   493  8481 18                 	clc
-   494  8482 6960ea             	adc #60000			; (past a minute)
-   495  8485 c554               +	cmp t5
-   496  8487 90de               	bcc @w
-   497  8489 e220               	+A8
-   498  848b a91f               	lda #BEEPVOICE
-   499  848d 8f09fd1b           	sta IO_SND_OFF
-   500  8491 c220               	+A16
-   501  8493 60                 	rts
-   502                          
-   503                          ; register X of BEEP's voice = d1 (24 bits)
-   504                          beepreg:
-   505  8494 a504               	lda d1
-   506  8496 8f02fd1b           	sta IO_SND_REG
-   507  849a a506               	lda d1+2
-   508  849c 29ff00             	and #$00ff
-   509  849f 8f04fd1b           	sta IO_SND_REG+2
-   510  84a3 e220               	+A8
-   511  84a5 8a                 	txa
-   512  84a6 8f06fd1b           	sta IO_SND_REG_SELECT
-   513  84aa a91f               	lda #BEEPVOICE
-   514  84ac 8f01fd1b           	sta IO_SND_REG_WRITE
-   515  84b0 c220               	+A16
-   516  84b2 60                 	rts
-   517                          
-   518                          ; A = the time within the minute, in ms
-   519                          beepnow:
-   520  84b3 e220               	+A8
-   521  84b5 8fb2fc1b           	sta IO_CLOCK_UPDATE
-   522  84b9 c220               	+A16
-   523  84bb afacfc1b           	lda IO_CLOCK_SECOND
-   524  84bf 29ff00             	and #$00ff
-   525  84c2 aa                 	tax
-   526  84c3 afa8fc1b           	lda IO_CLOCK_MS
-   527  84c7 e00000             -	cpx #0
-   528  84ca f007               	beq +
-   529  84cc 18                 	clc
-   530  84cd 69e803             	adc #1000
-   531  84d0 ca                 	dex
-   532  84d1 80f4               	bra -
-   533  84d3 60                 +	rts
-   534                          
-   535                          ; the highest frequency each table can play (28000 / its samples)
-   536                          beeplim:
-   537  84d4 b5016b03d606ac0d...	!word 437,875,1750,3500,7000
-   538                          ; one cycle of a sine wave (8 bit signed), as 64 samples, then 32, 16, 8 and 4
-   539                          beepsine:
-   540                          	; 64 samples
-   541  84de 000c1925313c4751...	!byte $00,$0c,$19,$25,$31,$3c,$47,$51,$5a,$62,$6a,$70,$75,$7a,$7d,$7e
-   542  84ee 7f7e7d7a75706a62...	!byte $7f,$7e,$7d,$7a,$75,$70,$6a,$62,$5a,$51,$47,$3c,$31,$25,$19,$0c
-   543  84fe 00f4e7dbcfc4b9af...	!byte $00,$f4,$e7,$db,$cf,$c4,$b9,$af,$a6,$9e,$96,$90,$8b,$86,$83,$82
-   544  850e 818283868b90969e...	!byte $81,$82,$83,$86,$8b,$90,$96,$9e,$a6,$af,$b9,$c4,$cf,$db,$e7,$f4
-   545                          	; 32 samples
-   546  851e 001931475a6a757d...	!byte $00,$19,$31,$47,$5a,$6a,$75,$7d,$7f,$7d,$75,$6a,$5a,$47,$31,$19
-   547  852e 00e7cfb9a6968b83...	!byte $00,$e7,$cf,$b9,$a6,$96,$8b,$83,$81,$83,$8b,$96,$a6,$b9,$cf,$e7
-   548                          	; 16 samples
-   549  853e 00315a757f755a31...	!byte $00,$31,$5a,$75,$7f,$75,$5a,$31,$00,$cf,$a6,$8b,$81,$8b,$a6,$cf
-   550                          	; 8 samples
-   551  854e 005a7f5a00a681a6   	!byte $00,$5a,$7f,$5a,$00,$a6,$81,$a6
-   552                          	; 4 samples
-   553  8556 007f0081           	!byte $00,$7f,$00,$81
-   554                          
-   555                          ; a clock byte at A0 -> VA
-   556                          tbyte:
-   557  855a a720               	lda [a0]
-   558  855c 4cb981             	jmp fu_setb
-   559                          ; a 16 bit little endian clock value at A0 -> D1
-   560                          tword:
-   561  855f a720               	lda [a0]
-   562  8561 8504               	sta d1
-   563  8563 6406               	stz d1+2
-   564  8565 60                 	rts
-   565                          
-   566                          fn_tyear:
-   567  8566 afaffc1b           	lda IO_CLOCK_YEAR
-   568  856a 4cbc81             	jmp fu_setw
-   569                          fn_tms:
-   570  856d afa8fc1b           	lda IO_CLOCK_MS
-   571  8571 4cbc81             	jmp fu_setw
-   572                          fn_tmonth:
-   573  8574 afadfc1b           	lda IO_CLOCK_MONTH
-   574  8578 4cb981             	jmp fu_setb
-   575                          fn_tdom:
-   576  857b afaefc1b           	lda IO_CLOCK_DOM
-   577  857f 4cb981             	jmp fu_setb
-   578                          fn_tdow:
-   579  8582 afb1fc1b           	lda IO_CLOCK_DOW
-   580  8586 4cb981             	jmp fu_setb
-   581                          fn_thour:
-   582  8589 afaafc1b           	lda IO_CLOCK_HOUR
-   583  858d 4cb981             	jmp fu_setb
-   584                          fn_tminute:
-   585  8590 afabfc1b           	lda IO_CLOCK_MINUTE
-   586  8594 4cb981             	jmp fu_setb
-   587                          fn_tsecond:
-   588  8597 afacfc1b           	lda IO_CLOCK_SECOND
-   589  859b 4cb981             	jmp fu_setb
-   590                          fn_tepoch:
-   591  859e a20200             	ldx #2				; 8 bytes, little endian: low long -> D1, high -> D0
-   592  85a1 bfa0fc1b           -	lda IO_CLOCK_EPOCH,x
-   593  85a5 9504               	sta d1,x
-   594  85a7 bfa4fc1b           	lda IO_CLOCK_EPOCH+4,x
-   595  85ab 9500               	sta d0,x
-   596  85ad ca                 	dex
-   597  85ae ca                 	dex
-   598  85af 10f0               	bpl -
-   599  85b1 4cba80             	jmp setint
-   600                          
-   601                          ; D1.W as D2.W decimal digits (with leading zeros, more digits if it needs them) at A1
-   602                          ; (A1 advances). keeps D0-D3/A0
-   603                          tdec:
-   604  85b4 a504               	lda d1
-   605  85b6 8560               	sta rt_x
-   606  85b8 a20000             	ldx #0				; digits (pushed on the stack, last first)
-   607                          @l:
-   608  85bb 6462               	stz rt_x+2
-   609  85bd a90a00             	lda #10
-   610  85c0 8564               	sta rt_y
-   611  85c2 da                 	phx
-   612  85c3 206300             	jsr rt_divu16
-   613  85c6 fa                 	plx
-   614  85c7 a56a               	lda rt_r+2
-   615  85c9 093000             	ora #'0'
-   616  85cc 48                 	pha
-   617  85cd e8                 	inx
-   618  85ce a568               	lda rt_r
-   619  85d0 8560               	sta rt_x
-   620  85d2 d0e7               	bne @l
-   621                          @z:
-   622  85d4 e408               	cpx d2
-   623  85d6 b007               	bcs @c
-   624  85d8 a93000             	lda #'0'
-   625  85db 48                 	pha
-   626  85dc e8                 	inx
-   627  85dd 80f5               	bra @z
-   628                          @c:
-   629  85df 68                 	pla
-   630  85e0 20e785             	jsr fu_put1
-   631  85e3 ca                 	dex
-   632  85e4 d0f9               	bne @c
-   633  85e6 60                 	rts
-   634                          
-   635                          ; the byte A at A1, A1 + 1
-   636                          fu_put1:
-   637  85e7 e220               	+A8
-   638  85e9 8724               	sta [a1]
-   639  85eb c220               	+A16
-   640  85ed e624d002e626       	+INC32 a1
-   641  85f3 60                 	rts
-   642                          
-   643                          ; TIME$: the time in ISO 8601 form, YYYY-MM-DDTHH:MM:SS.mmm (local time)
-   644                          fn_time:
-   645  85f4 18a5386900018524...	+LEAD D_NUMBUF,a1
-   646  8603 a20000             	ldx #0
-   647                          @l:
-   648  8606 da                 	phx
-   649  8607 bd6486             	lda fu_ttab+3,x			; added to it
-   650  860a 29ff00             	and #$00ff
-   651  860d 8504               	sta d1
-   652  860f bd6286             	lda fu_ttab+1,x			; digits
-   653  8612 29ff00             	and #$00ff
-   654  8615 8508               	sta d2
-   655  8617 bd6186             	lda fu_ttab,x			; the clock field
-   656  861a 29ff00             	and #$00ff
-   657  861d aa                 	tax
-   658  861e bf00fc1b           	lda IO,x
-   659  8622 a408               	ldy d2
-   660  8624 c00200             	cpy #2
-   661  8627 d003               	bne @w
-   662  8629 29ff00             	and #$00ff			; 2 digits: a byte
-   663                          @w:
-   664  862c 18                 	clc
-   665  862d 6504               	adc d1
-   666  862f 8504               	sta d1
-   667  8631 20b485             	jsr tdec
-   668  8634 fa                 	plx
-   669  8635 bd6386             	lda fu_ttab+2,x			; what follows it
-   670  8638 29ff00             	and #$00ff
-   671  863b f009               	beq @e
-   672  863d 20e785             	jsr fu_put1
-   673  8640 e8                 	inx
-   674  8641 e8                 	inx
-   675  8642 e8                 	inx
-   676  8643 e8                 	inx
-   677  8644 80c0               	bra @l
-   678                          @e:
-   679  8646 18a5386900018520...	+LEAD D_NUMBUF,a0
-   680  8655 38                 	sec
-   681  8656 a524               	lda a1
-   682  8658 e520               	sbc a0
-   683  865a 8500               	sta d0
-   684  865c 6402               	stz d0+2
-   685  865e 4ccb8a             	jmp copystr
-   686                          
-   687                          fu_ttab:				; clock field, digits, what follows, added to it
-   688  8661 af042d00           	!byte IO_CLOCK_YEAR-IO, 4, '-', 0
-   689  8665 ad022d01           	!byte IO_CLOCK_MONTH-IO, 2, '-', 1
-   690  8669 ae025400           	!byte IO_CLOCK_DOM-IO, 2, 'T', 0
-   691  866d aa023a00           	!byte IO_CLOCK_HOUR-IO, 2, ':', 0
-   692  8671 ab023a00           	!byte IO_CLOCK_MINUTE-IO, 2, ':', 0
-   693  8675 ac022e00           	!byte IO_CLOCK_SECOND-IO, 2, '.', 0
-   694  8679 a8030000           	!byte IO_CLOCK_MS-IO, 3, 0, 0
-   695                          
-   696                          ; RNDBYTE or RNDBYTE(): a random byte, 0-255
-   697                          fn_rndbyte:
-   698  867d a92800             	lda #'('
-   699  8680 208d81             	jsr fu_take
-   700  8683 d008               	bne @g
-   701  8685 a92900850020c70f   	+EXPECT ')'
-   702                          @g:
-   703  868d e220               	+A8
-   704  868f 8f21fc1b           	sta IO_RANDBYTE
-   705  8693 af21fc1b           	lda IO_RANDBYTE
-   706  8697 c220               	+A16
-   707  8699 4cb981             	jmp fu_setb
-   708                          
-   709                          ; IRND(limit): a random integer from 0 to limit-1 (limit 1 or more, up to 64 bits)
-   710                          fn_irnd:
-   711  869c 209980             	jsr pnum
-   712  869f 205581             	jsr fu_vaint
-   713  86a2 a502               	lda d0+2
-   714  86a4 3038               	bmi @fc
-   715  86a6 0500               	ora d0
-   716  86a8 0504               	ora d1
-   717  86aa 0506               	ora d1+2
-   718  86ac f030               	beq @fc
-   719  86ae a5008508a502850a   	+MOV32 d0,d2			; the limit
-   720  86b6 a504850ca506850e   	+MOV32 d1,d3
-   721  86be 201883             	jsr fu_rnd8			; 64 random bits, top bit cleared (so it's positive)
-   722  86c1 a502               	lda d0+2
-   723  86c3 29ff7f             	and #$7fff
-   724  86c6 8502               	sta d0+2
-   725  86c8 20e176             	jsr divs64			; the remainder
-   726  86cb a5088500a50a8502   	+MOV32 d2,d0
-   727  86d3 a50c8504a50e8506   	+MOV32 d3,d1
-   728  86db 4cba80             	jmp setint
-   729                          @fc:
-   730  86de 4c3d81             	jmp fcerr
-   731                          
-   732                          ; ROOT(x, n): the nth root of x (an odd root of a negative number is negative)
-   733                          fn_root:
-   734  86e1 a92800850020c70f   	+EXPECT '('
-   735  86e9 200180             	jsr evalnum
-   736  86ec 204381             	jsr fu_vaflt
-   737  86ef a08e00b738488888...	+PUSHVA
-   738  86fc a92c00850020c70f   	+EXPECT ','
-   739  8704 200180             	jsr evalnum
-   740  8707 a92900850020c70f   	+EXPECT ')'
-   741  870f a09000689738c8c8...	+POPVB				; VB = x, VA = n
-   742  871c 204381             	jsr fu_vaflt
-   743                          	; VC = 1/n
-   744  871f a08400             	ldy #D_VA+4
-   745  8722 20f680             	jsr fu_yarg
-   746  8725 a96000             	lda #XA
-   747  8728 a25300             	ldx #FP_CLASS-IO
-   748  872b 201481             	jsr fu_fp
-   749  872e 4a                 	lsr
-   750  872f 9003               	bcc +
-   751  8731 4c3d81             	jmp fcerr
-   752                          +
-   753  8734 a92100             	lda #X+1
-   754  8737 a24000             	ldx #FP_INIT-IO
-   755  873a 201481             	jsr fu_fp
-   756  873d a92000             	lda #X
-   757  8740 a24300             	ldx #FP_DIV-IO
-   758  8743 201481             	jsr fu_fp
-   759  8746 a0a400             	ldy #D_VC+4
-   760  8749 20fb80             	jsr fu_accy
-   761  874c 641c               	stz d7				; negate the result?
-   762  874e a09400             	ldy #D_VB+4
-   763  8751 20df80             	jsr fu_yacc
-   764  8754 200e81             	jsr fu_class
-   765  8757 290200             	and #2
-   766  875a f049               	beq @pos
-   767                          	; x < 0: n has to be an odd integer. FACC = n, FARG = n rounded
-   768  875c a08400             	ldy #D_VA+4
-   769  875f 20df80             	jsr fu_yacc
-   770  8762 a92700             	lda #X+7
-   771  8765 a25200             	ldx #FP_FUNC-IO
-   772  8768 201481             	jsr fu_fp
-   773  876b a20800             	ldx #8
-   774  876e bfe0fc1b           -	lda FPACC,x
-   775  8772 9ff0fc1b           	sta FPARG,x
-   776  8776 ca                 	dex
-   777  8777 ca                 	dex
-   778  8778 10f4               	bpl -
-   779  877a a08400             	ldy #D_VA+4
-   780  877d 20df80             	jsr fu_yacc
-   781  8780 a92000             	lda #X
-   782  8783 a24f00             	ldx #FP_CMP-IO
-   783  8786 201481             	jsr fu_fp
-   784  8789 4a                 	lsr
-   785  878a 9035               	bcc @fc				; not an integer
-   786  878c 205581             	jsr fu_vaint
-   787  878f a504               	lda d1
-   788  8791 4a                 	lsr
-   789  8792 902d               	bcc @fc				; even
-   790  8794 a09400             	ldy #D_VB+4
-   791  8797 20df80             	jsr fu_yacc
-   792  879a a92200             	lda #X+2			; |x|
-   793  879d a25200             	ldx #FP_FUNC-IO
-   794  87a0 201481             	jsr fu_fp
-   795  87a3 e61c               	inc d7
-   796                          @pos:
-   797  87a5 a0a400             	ldy #D_VC+4
-   798  87a8 20f680             	jsr fu_yarg
-   799  87ab a92000             	lda #X
-   800  87ae a24e00             	ldx #FP_POW-IO
-   801  87b1 201481             	jsr fu_fp
-   802  87b4 a51c               	lda d7
-   803  87b6 d003               	bne +
-   804  87b8 4c0683             	jmp fresult
-   805  87bb a92300             +	lda #X+3			; negate
-   806  87be 4c0083             	jmp fu_fpfunc
-   807                          @fc:
-   808  87c1 4c3d81             	jmp fcerr
-   809                          
-   810                          fn_peek:
-   811  87c4 a92800850020c70f   	+EXPECT '('
-   812  87cc 203880             	jsr evaladdr
-   813  87cf a92900850020c70f   	+EXPECT ')'
-   814  87d7 a704               	lda [d1]
-   815  87d9 4cb981             	jmp fu_setb
-   816                          
-   817                          fn_fre:
-   818  87dc 20e587             	jsr pnum0
-   819  87df 202a04             	jsr fre
-   820  87e2 4cba80             	jmp setint
-   821                          
-   822                          ; ( anything ), ignored
-   823                          pnum0:
-   824  87e5 a92800850020c70f   	+EXPECT '('
-   825  87ed 20ed3b             	jsr eval
-   826  87f0 a92900850020c70f   	+EXPECT ')'
-   827  87f8 60                 	rts
-   828                          
-   829                          fn_pos:
-   830  87f9 20e587             	jsr pnum0
-   831  87fc af14fc1b           	lda IO_CON_CURSORH		; 0 = the first column, like LOCATE
-   832  8800 4cb981             	jmp fu_setb
-   833                          
-   834                          fn_lomem:
-   835  8803 a5388504a53a8506   	+MOV32 a6,d1
-   836  880b 4cc081             	jmp fu_setd1
-   837                          fn_himem:
-   838  880e a00800b7388504c8...	+LDD32 D_HIMEM,d1
-   839  881b 4cc081             	jmp fu_setd1
-   840                          
-   841                          ; ---------------------------------------------------------------- CALL
+   435  83fc a900               	lda #0
+   436  83fe 8f28fd1b           	sta IO_SND_MIX
+   437  8402 c220               	+A16
+   438  8404 a91d00             +	lda #(CB >> 16)			; start, end, loop start, loop end: the cycle
+   439  8407 8506               	sta d1+2
+   440  8409 a558               	lda t6
+   441  840b 8504               	sta d1
+   442  840d a20000             	ldx #0
+   443  8410 209a84             	jsr beepreg
+   444  8413 a558               	lda t6
+   445  8415 18                 	clc
+   446  8416 655c               	adc t7
+   447  8418 3a                 	dec
+   448  8419 8504               	sta d1
+   449  841b a20100             	ldx #1
+   450  841e 209a84             	jsr beepreg
+   451  8421 a558               	lda t6
+   452  8423 8504               	sta d1
+   453  8425 a20200             	ldx #2
+   454  8428 209a84             	jsr beepreg
+   455  842b a558               	lda t6
+   456  842d 18                 	clc
+   457  842e 655c               	adc t7
+   458  8430 3a                 	dec
+   459  8431 8504               	sta d1
+   460  8433 a20300             	ldx #3
+   461  8436 209a84             	jsr beepreg
+   462  8439 6406               	stz d1+2			; the rate
+   463  843b a54c               	lda t3
+   464  843d 8504               	sta d1
+   465  843f a20400             	ldx #4
+   466  8442 209a84             	jsr beepreg
+   467  8445 a900b0             	lda #$b000			; the volume (just under the soft clipper), the middle,
+   468  8448 8504               	sta d1
+   469  844a a20500             	ldx #5
+   470  844d 209a84             	jsr beepreg
+   471  8450 6404               	stz d1				; no filter
+   472  8452 a20600             	ldx #6
+   473  8455 209a84             	jsr beepreg
+   474  8458 a20700             	ldx #7
+   475  845b 209a84             	jsr beepreg
+   476  845e e220               	+A8
+   477  8460 a91f               	lda #BEEPVOICE
+   478  8462 8f07fd1b           	sta IO_SND_TRIGGER
+   479  8466 c220               	+A16
+   480  8468 20b984             	jsr beepnow			; wait: t5 ms by the clock
+   481  846b 8548               	sta t2
+   482                          @w:
+   483  846d 208e19             	jsr brkkey			; Ctrl-Z?
+   484  8470 f00d               	beq @nb
+   485  8472 e220               	+A8
+   486  8474 a91f               	lda #BEEPVOICE
+   487  8476 8f09fd1b           	sta IO_SND_OFF
+   488  847a c220               	+A16
+   489  847c 4c8d21             	jmp do_break
+   490                          @nb:
+   491  847f 20b984             	jsr beepnow
+   492  8482 38                 	sec
+   493  8483 e548               	sbc t2
+   494  8485 b004               	bcs +
+   495  8487 18                 	clc
+   496  8488 6960ea             	adc #60000			; (past a minute)
+   497  848b c554               +	cmp t5
+   498  848d 90de               	bcc @w
+   499  848f e220               	+A8
+   500  8491 a91f               	lda #BEEPVOICE
+   501  8493 8f09fd1b           	sta IO_SND_OFF
+   502  8497 c220               	+A16
+   503  8499 60                 	rts
+   504                          
+   505                          ; register X of BEEP's voice = d1 (24 bits)
+   506                          beepreg:
+   507  849a a504               	lda d1
+   508  849c 8f02fd1b           	sta IO_SND_REG
+   509  84a0 a506               	lda d1+2
+   510  84a2 29ff00             	and #$00ff
+   511  84a5 8f04fd1b           	sta IO_SND_REG+2
+   512  84a9 e220               	+A8
+   513  84ab 8a                 	txa
+   514  84ac 8f06fd1b           	sta IO_SND_REG_SELECT
+   515  84b0 a91f               	lda #BEEPVOICE
+   516  84b2 8f01fd1b           	sta IO_SND_REG_WRITE
+   517  84b6 c220               	+A16
+   518  84b8 60                 	rts
+   519                          
+   520                          ; A = the time within the minute, in ms
+   521                          beepnow:
+   522  84b9 e220               	+A8
+   523  84bb 8fb2fc1b           	sta IO_CLOCK_UPDATE
+   524  84bf c220               	+A16
+   525  84c1 afacfc1b           	lda IO_CLOCK_SECOND
+   526  84c5 29ff00             	and #$00ff
+   527  84c8 aa                 	tax
+   528  84c9 afa8fc1b           	lda IO_CLOCK_MS
+   529  84cd e00000             -	cpx #0
+   530  84d0 f007               	beq +
+   531  84d2 18                 	clc
+   532  84d3 69e803             	adc #1000
+   533  84d6 ca                 	dex
+   534  84d7 80f4               	bra -
+   535  84d9 60                 +	rts
+   536                          
+   537                          ; the highest frequency each table can play (28000 / its samples)
+   538                          beeplim:
+   539  84da b5016b03d606ac0d...	!word 437,875,1750,3500,7000
+   540                          ; one cycle of a sine wave (8 bit signed), as 64 samples, then 32, 16, 8 and 4
+   541                          beepsine:
+   542                          	; 64 samples
+   543  84e4 000c1925313c4751...	!byte $00,$0c,$19,$25,$31,$3c,$47,$51,$5a,$62,$6a,$70,$75,$7a,$7d,$7e
+   544  84f4 7f7e7d7a75706a62...	!byte $7f,$7e,$7d,$7a,$75,$70,$6a,$62,$5a,$51,$47,$3c,$31,$25,$19,$0c
+   545  8504 00f4e7dbcfc4b9af...	!byte $00,$f4,$e7,$db,$cf,$c4,$b9,$af,$a6,$9e,$96,$90,$8b,$86,$83,$82
+   546  8514 818283868b90969e...	!byte $81,$82,$83,$86,$8b,$90,$96,$9e,$a6,$af,$b9,$c4,$cf,$db,$e7,$f4
+   547                          	; 32 samples
+   548  8524 001931475a6a757d...	!byte $00,$19,$31,$47,$5a,$6a,$75,$7d,$7f,$7d,$75,$6a,$5a,$47,$31,$19
+   549  8534 00e7cfb9a6968b83...	!byte $00,$e7,$cf,$b9,$a6,$96,$8b,$83,$81,$83,$8b,$96,$a6,$b9,$cf,$e7
+   550                          	; 16 samples
+   551  8544 00315a757f755a31...	!byte $00,$31,$5a,$75,$7f,$75,$5a,$31,$00,$cf,$a6,$8b,$81,$8b,$a6,$cf
+   552                          	; 8 samples
+   553  8554 005a7f5a00a681a6   	!byte $00,$5a,$7f,$5a,$00,$a6,$81,$a6
+   554                          	; 4 samples
+   555  855c 007f0081           	!byte $00,$7f,$00,$81
+   556                          
+   557                          ; a clock byte at A0 -> VA
+   558                          tbyte:
+   559  8560 a720               	lda [a0]
+   560  8562 4cb981             	jmp fu_setb
+   561                          ; a 16 bit little endian clock value at A0 -> D1
+   562                          tword:
+   563  8565 a720               	lda [a0]
+   564  8567 8504               	sta d1
+   565  8569 6406               	stz d1+2
+   566  856b 60                 	rts
+   567                          
+   568                          fn_tyear:
+   569  856c afaffc1b           	lda IO_CLOCK_YEAR
+   570  8570 4cbc81             	jmp fu_setw
+   571                          fn_tms:
+   572  8573 afa8fc1b           	lda IO_CLOCK_MS
+   573  8577 4cbc81             	jmp fu_setw
+   574                          fn_tmonth:
+   575  857a afadfc1b           	lda IO_CLOCK_MONTH
+   576  857e 4cb981             	jmp fu_setb
+   577                          fn_tdom:
+   578  8581 afaefc1b           	lda IO_CLOCK_DOM
+   579  8585 4cb981             	jmp fu_setb
+   580                          fn_tdow:
+   581  8588 afb1fc1b           	lda IO_CLOCK_DOW
+   582  858c 4cb981             	jmp fu_setb
+   583                          fn_thour:
+   584  858f afaafc1b           	lda IO_CLOCK_HOUR
+   585  8593 4cb981             	jmp fu_setb
+   586                          fn_tminute:
+   587  8596 afabfc1b           	lda IO_CLOCK_MINUTE
+   588  859a 4cb981             	jmp fu_setb
+   589                          fn_tsecond:
+   590  859d afacfc1b           	lda IO_CLOCK_SECOND
+   591  85a1 4cb981             	jmp fu_setb
+   592                          fn_tepoch:
+   593  85a4 a20200             	ldx #2				; 8 bytes, little endian: low long -> D1, high -> D0
+   594  85a7 bfa0fc1b           -	lda IO_CLOCK_EPOCH,x
+   595  85ab 9504               	sta d1,x
+   596  85ad bfa4fc1b           	lda IO_CLOCK_EPOCH+4,x
+   597  85b1 9500               	sta d0,x
+   598  85b3 ca                 	dex
+   599  85b4 ca                 	dex
+   600  85b5 10f0               	bpl -
+   601  85b7 4cba80             	jmp setint
+   602                          
+   603                          ; D1.W as D2.W decimal digits (with leading zeros, more digits if it needs them) at A1
+   604                          ; (A1 advances). keeps D0-D3/A0
+   605                          tdec:
+   606  85ba a504               	lda d1
+   607  85bc 8560               	sta rt_x
+   608  85be a20000             	ldx #0				; digits (pushed on the stack, last first)
+   609                          @l:
+   610  85c1 6462               	stz rt_x+2
+   611  85c3 a90a00             	lda #10
+   612  85c6 8564               	sta rt_y
+   613  85c8 da                 	phx
+   614  85c9 206300             	jsr rt_divu16
+   615  85cc fa                 	plx
+   616  85cd a56a               	lda rt_r+2
+   617  85cf 093000             	ora #'0'
+   618  85d2 48                 	pha
+   619  85d3 e8                 	inx
+   620  85d4 a568               	lda rt_r
+   621  85d6 8560               	sta rt_x
+   622  85d8 d0e7               	bne @l
+   623                          @z:
+   624  85da e408               	cpx d2
+   625  85dc b007               	bcs @c
+   626  85de a93000             	lda #'0'
+   627  85e1 48                 	pha
+   628  85e2 e8                 	inx
+   629  85e3 80f5               	bra @z
+   630                          @c:
+   631  85e5 68                 	pla
+   632  85e6 20ed85             	jsr fu_put1
+   633  85e9 ca                 	dex
+   634  85ea d0f9               	bne @c
+   635  85ec 60                 	rts
+   636                          
+   637                          ; the byte A at A1, A1 + 1
+   638                          fu_put1:
+   639  85ed e220               	+A8
+   640  85ef 8724               	sta [a1]
+   641  85f1 c220               	+A16
+   642  85f3 e624d002e626       	+INC32 a1
+   643  85f9 60                 	rts
+   644                          
+   645                          ; TIME$: the time in ISO 8601 form, YYYY-MM-DDTHH:MM:SS.mmm (local time)
+   646                          fn_time:
+   647  85fa 18a5386900018524...	+LEAD D_NUMBUF,a1
+   648  8609 a20000             	ldx #0
+   649                          @l:
+   650  860c da                 	phx
+   651  860d bd6a86             	lda fu_ttab+3,x			; added to it
+   652  8610 29ff00             	and #$00ff
+   653  8613 8504               	sta d1
+   654  8615 bd6886             	lda fu_ttab+1,x			; digits
+   655  8618 29ff00             	and #$00ff
+   656  861b 8508               	sta d2
+   657  861d bd6786             	lda fu_ttab,x			; the clock field
+   658  8620 29ff00             	and #$00ff
+   659  8623 aa                 	tax
+   660  8624 bf00fc1b           	lda IO,x
+   661  8628 a408               	ldy d2
+   662  862a c00200             	cpy #2
+   663  862d d003               	bne @w
+   664  862f 29ff00             	and #$00ff			; 2 digits: a byte
+   665                          @w:
+   666  8632 18                 	clc
+   667  8633 6504               	adc d1
+   668  8635 8504               	sta d1
+   669  8637 20ba85             	jsr tdec
+   670  863a fa                 	plx
+   671  863b bd6986             	lda fu_ttab+2,x			; what follows it
+   672  863e 29ff00             	and #$00ff
+   673  8641 f009               	beq @e
+   674  8643 20ed85             	jsr fu_put1
+   675  8646 e8                 	inx
+   676  8647 e8                 	inx
+   677  8648 e8                 	inx
+   678  8649 e8                 	inx
+   679  864a 80c0               	bra @l
+   680                          @e:
+   681  864c 18a5386900018520...	+LEAD D_NUMBUF,a0
+   682  865b 38                 	sec
+   683  865c a524               	lda a1
+   684  865e e520               	sbc a0
+   685  8660 8500               	sta d0
+   686  8662 6402               	stz d0+2
+   687  8664 4cd18a             	jmp copystr
+   688                          
+   689                          fu_ttab:				; clock field, digits, what follows, added to it
+   690  8667 af042d00           	!byte IO_CLOCK_YEAR-IO, 4, '-', 0
+   691  866b ad022d01           	!byte IO_CLOCK_MONTH-IO, 2, '-', 1
+   692  866f ae025400           	!byte IO_CLOCK_DOM-IO, 2, 'T', 0
+   693  8673 aa023a00           	!byte IO_CLOCK_HOUR-IO, 2, ':', 0
+   694  8677 ab023a00           	!byte IO_CLOCK_MINUTE-IO, 2, ':', 0
+   695  867b ac022e00           	!byte IO_CLOCK_SECOND-IO, 2, '.', 0
+   696  867f a8030000           	!byte IO_CLOCK_MS-IO, 3, 0, 0
+   697                          
+   698                          ; RNDBYTE or RNDBYTE(): a random byte, 0-255
+   699                          fn_rndbyte:
+   700  8683 a92800             	lda #'('
+   701  8686 208d81             	jsr fu_take
+   702  8689 d008               	bne @g
+   703  868b a92900850020c70f   	+EXPECT ')'
+   704                          @g:
+   705  8693 e220               	+A8
+   706  8695 8f21fc1b           	sta IO_RANDBYTE
+   707  8699 af21fc1b           	lda IO_RANDBYTE
+   708  869d c220               	+A16
+   709  869f 4cb981             	jmp fu_setb
+   710                          
+   711                          ; IRND(limit): a random integer from 0 to limit-1 (limit 1 or more, up to 64 bits)
+   712                          fn_irnd:
+   713  86a2 209980             	jsr pnum
+   714  86a5 205581             	jsr fu_vaint
+   715  86a8 a502               	lda d0+2
+   716  86aa 3038               	bmi @fc
+   717  86ac 0500               	ora d0
+   718  86ae 0504               	ora d1
+   719  86b0 0506               	ora d1+2
+   720  86b2 f030               	beq @fc
+   721  86b4 a5008508a502850a   	+MOV32 d0,d2			; the limit
+   722  86bc a504850ca506850e   	+MOV32 d1,d3
+   723  86c4 201883             	jsr fu_rnd8			; 64 random bits, top bit cleared (so it's positive)
+   724  86c7 a502               	lda d0+2
+   725  86c9 29ff7f             	and #$7fff
+   726  86cc 8502               	sta d0+2
+   727  86ce 20e176             	jsr divs64			; the remainder
+   728  86d1 a5088500a50a8502   	+MOV32 d2,d0
+   729  86d9 a50c8504a50e8506   	+MOV32 d3,d1
+   730  86e1 4cba80             	jmp setint
+   731                          @fc:
+   732  86e4 4c3d81             	jmp fcerr
+   733                          
+   734                          ; ROOT(x, n): the nth root of x (an odd root of a negative number is negative)
+   735                          fn_root:
+   736  86e7 a92800850020c70f   	+EXPECT '('
+   737  86ef 200180             	jsr evalnum
+   738  86f2 204381             	jsr fu_vaflt
+   739  86f5 a08e00b738488888...	+PUSHVA
+   740  8702 a92c00850020c70f   	+EXPECT ','
+   741  870a 200180             	jsr evalnum
+   742  870d a92900850020c70f   	+EXPECT ')'
+   743  8715 a09000689738c8c8...	+POPVB				; VB = x, VA = n
+   744  8722 204381             	jsr fu_vaflt
+   745                          	; VC = 1/n
+   746  8725 a08400             	ldy #D_VA+4
+   747  8728 20f680             	jsr fu_yarg
+   748  872b a96000             	lda #XA
+   749  872e a25300             	ldx #FP_CLASS-IO
+   750  8731 201481             	jsr fu_fp
+   751  8734 4a                 	lsr
+   752  8735 9003               	bcc +
+   753  8737 4c3d81             	jmp fcerr
+   754                          +
+   755  873a a92100             	lda #X+1
+   756  873d a24000             	ldx #FP_INIT-IO
+   757  8740 201481             	jsr fu_fp
+   758  8743 a92000             	lda #X
+   759  8746 a24300             	ldx #FP_DIV-IO
+   760  8749 201481             	jsr fu_fp
+   761  874c a0a400             	ldy #D_VC+4
+   762  874f 20fb80             	jsr fu_accy
+   763  8752 641c               	stz d7				; negate the result?
+   764  8754 a09400             	ldy #D_VB+4
+   765  8757 20df80             	jsr fu_yacc
+   766  875a 200e81             	jsr fu_class
+   767  875d 290200             	and #2
+   768  8760 f049               	beq @pos
+   769                          	; x < 0: n has to be an odd integer. FACC = n, FARG = n rounded
+   770  8762 a08400             	ldy #D_VA+4
+   771  8765 20df80             	jsr fu_yacc
+   772  8768 a92700             	lda #X+7
+   773  876b a25200             	ldx #FP_FUNC-IO
+   774  876e 201481             	jsr fu_fp
+   775  8771 a20800             	ldx #8
+   776  8774 bfe0fc1b           -	lda FPACC,x
+   777  8778 9ff0fc1b           	sta FPARG,x
+   778  877c ca                 	dex
+   779  877d ca                 	dex
+   780  877e 10f4               	bpl -
+   781  8780 a08400             	ldy #D_VA+4
+   782  8783 20df80             	jsr fu_yacc
+   783  8786 a92000             	lda #X
+   784  8789 a24f00             	ldx #FP_CMP-IO
+   785  878c 201481             	jsr fu_fp
+   786  878f 4a                 	lsr
+   787  8790 9035               	bcc @fc				; not an integer
+   788  8792 205581             	jsr fu_vaint
+   789  8795 a504               	lda d1
+   790  8797 4a                 	lsr
+   791  8798 902d               	bcc @fc				; even
+   792  879a a09400             	ldy #D_VB+4
+   793  879d 20df80             	jsr fu_yacc
+   794  87a0 a92200             	lda #X+2			; |x|
+   795  87a3 a25200             	ldx #FP_FUNC-IO
+   796  87a6 201481             	jsr fu_fp
+   797  87a9 e61c               	inc d7
+   798                          @pos:
+   799  87ab a0a400             	ldy #D_VC+4
+   800  87ae 20f680             	jsr fu_yarg
+   801  87b1 a92000             	lda #X
+   802  87b4 a24e00             	ldx #FP_POW-IO
+   803  87b7 201481             	jsr fu_fp
+   804  87ba a51c               	lda d7
+   805  87bc d003               	bne +
+   806  87be 4c0683             	jmp fresult
+   807  87c1 a92300             +	lda #X+3			; negate
+   808  87c4 4c0083             	jmp fu_fpfunc
+   809                          @fc:
+   810  87c7 4c3d81             	jmp fcerr
+   811                          
+   812                          fn_peek:
+   813  87ca a92800850020c70f   	+EXPECT '('
+   814  87d2 203880             	jsr evaladdr
+   815  87d5 a92900850020c70f   	+EXPECT ')'
+   816  87dd a704               	lda [d1]
+   817  87df 4cb981             	jmp fu_setb
+   818                          
+   819                          fn_fre:
+   820  87e2 20eb87             	jsr pnum0
+   821  87e5 202a04             	jsr fre
+   822  87e8 4cba80             	jmp setint
+   823                          
+   824                          ; ( anything ), ignored
+   825                          pnum0:
+   826  87eb a92800850020c70f   	+EXPECT '('
+   827  87f3 20ed3b             	jsr eval
+   828  87f6 a92900850020c70f   	+EXPECT ')'
+   829  87fe 60                 	rts
+   830                          
+   831                          fn_pos:
+   832  87ff 20eb87             	jsr pnum0
+   833  8802 af14fc1b           	lda IO_CON_CURSORH		; 0 = the first column, like LOCATE
+   834  8806 4cb981             	jmp fu_setb
+   835                          
+   836                          fn_lomem:
+   837  8809 a5388504a53a8506   	+MOV32 a6,d1
+   838  8811 4cc081             	jmp fu_setd1
+   839                          fn_himem:
+   840  8814 a00800b7388504c8...	+LDD32 D_HIMEM,d1
+   841  8821 4cc081             	jmp fu_setd1
    842                          
-   843                          ; CALL address [, A [, X [, Y]]]    (a statement)
-   844                          ; CALL(address [, A ...])           (a function: X:A when it returns, X the high word)
-   845                          ; JSL to the address in native mode, A/X/Y 16 bits, D = 0, DB = its bank. It returns with RTL
-   846                          docall:
-   847  881e a90000             	lda #0
-   848  8821 800b               	bra callcore
-   849                          fn_call:
-   850  8823 a92800850020c70f   	+EXPECT '('
-   851  882b a90100             	lda #1
-   852                          callcore:
-   853  882e 48                 	pha				; the form
-   854  882f 203880             	jsr evaladdr
-   855  8832 d406d404           	+PUSH32 d1			; the address
-   856  8836 f40000             	pea 0				; the count (in bytes)
-   857  8839 f40000             	pea 0				; Y
-   858  883c f40000             	pea 0				; X
-   859  883f f40000             	pea 0				; A: the frame is S+1: A, X, Y, count, address, form
-   860                          @l:
-   861  8842 a92c00             	lda #','
-   862  8845 208d81             	jsr fu_take
-   863  8848 d020               	bne @e
-   864  884a 202380             	jsr evalint
-   865  884d a307               	lda 7,s
-   866  884f c90600             	cmp #6
-   867  8852 9003               	bcc +
-   868  8854 4c3d81             	jmp fcerr			; more than three
-   869  8857 3b                 +	tsc
-   870  8858 18                 	clc
-   871  8859 6307               	adc 7,s
-   872  885b aa                 	tax
-   873  885c a504               	lda d1
-   874  885e 9f010000           	sta+3 1,x			; bank 0: the frame
-   875  8862 a307               	lda 7,s
-   876  8864 1a                 	inc
-   877  8865 1a                 	inc
-   878  8866 8307               	sta 7,s
-   879  8868 80d8               	bra @l
-   880                          @e:
-   881  886a a30d               	lda 13,s
-   882  886c f008               	beq @go
-   883  886e a92900850020c70f   	+EXPECT ')'
-   884                          @go:
-   885  8876 d436d434           	+PUSH32 a5			; (the frame is now at S+9)
-   886  887a d43ad438           	+PUSH32 a6
-   887  887e 4b                 	phk				; the return address (S+12)
-   888  887f f4a188             	pea @ret-1
-   889  8882 e220               	+A8
-   890  8884 a316               	lda 22,s			; the bank of the routine, for the RTL (S+13)
-   891  8886 48                 	pha
-   892  8887 c220               	+A16
-   893  8889 a315               	lda 21,s			; the address - 1 (S+15)
-   894  888b 3a                 	dec
-   895  888c 48                 	pha
-   896  888d e220               	+A8
-   897  888f a319               	lda 25,s			; DB = the routine's bank
-   898  8891 48                 	pha
-   899  8892 ab                 	plb
-   900  8893 c220               	+A16
-   901  8895 a90000             	lda #0
-   902  8898 5b                 	tcd
-   903  8899 a313               	lda 19,s			; Y
-   904  889b a8                 	tay
-   905  889c a311               	lda 17,s			; X
-   906  889e aa                 	tax
-   907  889f a30f               	lda 15,s			; A
-   908  88a1 6b                 	rtl				; "JSL" to the routine
-   909                          @ret:
-   910  88a2 c238               	rep #$38			; back: 16 bits, binary
-   911  88a4 4b                 	phk
-   912  88a5 ab                 	plb
-   913  88a6 48                 	pha
-   914  88a7 a90002             	lda #BDP
-   915  88aa 5b                 	tcd
-   916  88ab 68                 	pla
-   917  88ac 8504               	sta d1
-   918  88ae 8606               	stx d1+2
-   919  88b0 68853868853a       	+POP32 a6
-   920  88b6 688534688536       	+POP32 a5
-   921  88bc 3b                 	tsc
-   922  88bd 18                 	clc
-   923  88be 690e00             	adc #14
-   924  88c1 1b                 	tcs
-   925  88c2 4ca981             	jmp fu_set32s
-   926                          
-   927                          ; ---------------------------------------------------------------- string functions
+   843                          ; ---------------------------------------------------------------- CALL
+   844                          
+   845                          ; CALL address [, A [, X [, Y]]]    (a statement)
+   846                          ; CALL(address [, A ...])           (a function: X:A when it returns, X the high word)
+   847                          ; JSL to the address in native mode, A/X/Y 16 bits, D = 0, DB = its bank. It returns with RTL
+   848                          docall:
+   849  8824 a90000             	lda #0
+   850  8827 800b               	bra callcore
+   851                          fn_call:
+   852  8829 a92800850020c70f   	+EXPECT '('
+   853  8831 a90100             	lda #1
+   854                          callcore:
+   855  8834 48                 	pha				; the form
+   856  8835 203880             	jsr evaladdr
+   857  8838 d406d404           	+PUSH32 d1			; the address
+   858  883c f40000             	pea 0				; the count (in bytes)
+   859  883f f40000             	pea 0				; Y
+   860  8842 f40000             	pea 0				; X
+   861  8845 f40000             	pea 0				; A: the frame is S+1: A, X, Y, count, address, form
+   862                          @l:
+   863  8848 a92c00             	lda #','
+   864  884b 208d81             	jsr fu_take
+   865  884e d020               	bne @e
+   866  8850 202380             	jsr evalint
+   867  8853 a307               	lda 7,s
+   868  8855 c90600             	cmp #6
+   869  8858 9003               	bcc +
+   870  885a 4c3d81             	jmp fcerr			; more than three
+   871  885d 3b                 +	tsc
+   872  885e 18                 	clc
+   873  885f 6307               	adc 7,s
+   874  8861 aa                 	tax
+   875  8862 a504               	lda d1
+   876  8864 9f010000           	sta+3 1,x			; bank 0: the frame
+   877  8868 a307               	lda 7,s
+   878  886a 1a                 	inc
+   879  886b 1a                 	inc
+   880  886c 8307               	sta 7,s
+   881  886e 80d8               	bra @l
+   882                          @e:
+   883  8870 a30d               	lda 13,s
+   884  8872 f008               	beq @go
+   885  8874 a92900850020c70f   	+EXPECT ')'
+   886                          @go:
+   887  887c d436d434           	+PUSH32 a5			; (the frame is now at S+9)
+   888  8880 d43ad438           	+PUSH32 a6
+   889  8884 4b                 	phk				; the return address (S+12)
+   890  8885 f4a788             	pea @ret-1
+   891  8888 e220               	+A8
+   892  888a a316               	lda 22,s			; the bank of the routine, for the RTL (S+13)
+   893  888c 48                 	pha
+   894  888d c220               	+A16
+   895  888f a315               	lda 21,s			; the address - 1 (S+15)
+   896  8891 3a                 	dec
+   897  8892 48                 	pha
+   898  8893 e220               	+A8
+   899  8895 a319               	lda 25,s			; DB = the routine's bank
+   900  8897 48                 	pha
+   901  8898 ab                 	plb
+   902  8899 c220               	+A16
+   903  889b a90000             	lda #0
+   904  889e 5b                 	tcd
+   905  889f a313               	lda 19,s			; Y
+   906  88a1 a8                 	tay
+   907  88a2 a311               	lda 17,s			; X
+   908  88a4 aa                 	tax
+   909  88a5 a30f               	lda 15,s			; A
+   910  88a7 6b                 	rtl				; "JSL" to the routine
+   911                          @ret:
+   912  88a8 c238               	rep #$38			; back: 16 bits, binary
+   913  88aa 4b                 	phk
+   914  88ab ab                 	plb
+   915  88ac 48                 	pha
+   916  88ad a90002             	lda #BDP
+   917  88b0 5b                 	tcd
+   918  88b1 68                 	pla
+   919  88b2 8504               	sta d1
+   920  88b4 8606               	stx d1+2
+   921  88b6 68853868853a       	+POP32 a6
+   922  88bc 688534688536       	+POP32 a5
+   923  88c2 3b                 	tsc
+   924  88c3 18                 	clc
+   925  88c4 690e00             	adc #14
+   926  88c7 1b                 	tcs
+   927  88c8 4ca981             	jmp fu_set32s
    928                          
-   929                          fn_len:
-   930  88c5 20a680             	jsr pstrarg
-   931  88c8 a08800b7388504c8...	+LDD32 D_VA+8,d1
-   932  88d5 4cc081             	jmp fu_setd1
-   933                          
-   934                          fn_asc:
-   935  88d8 20a680             	jsr pstrarg
-   936  88db a08800b738c8c817...	+TSTD32 D_VA+8
-   937  88e4 d003               	bne +
-   938  88e6 4c3d81             	jmp fcerr
-   939  88e9 206781             +	jsr fu_vastr
-   940  88ec a720               	lda [a0]
-   941  88ee 4cb981             	jmp fu_setb
-   942                          
-   943                          ; VAL(string): the number at the start of it (0 if none)
-   944                          fn_val:
-   945  88f1 20a680             	jsr pstrarg
-   946  88f4 206781             	jsr fu_vastr
-   947  88f7 4cad7a             	jmp strnum
-   948                          
-   949                          fn_chr:
-   950  88fa 209980             	jsr pnum
-   951  88fd 205581             	jsr fu_vaint
-   952  8900 202d81             	jsr fu_u8
-   953  8903 a504               	lda d1
-   954  8905 8508               	sta d2
-   955  8907 a90100             	lda #1
-   956  890a 4c258d             	jmp fu_fill
-   957                          
-   958                          fn_str:
-   959  890d 209980             	jsr pnum
-   960  8910 200578             	jsr numtext
-   961  8913 6408               	stz d2				; add a space?
-   962  8915 a720               	lda [a0]
-   963  8917 29ff00             	and #$00ff
-   964  891a c92d00             	cmp #'-'
-   965  891d f002               	beq +
-   966  891f e608               	inc d2
-   967  8921 a00000             +	ldy #0
-   968  8924 b720               -	lda [a0],y
-   969  8926 29ff00             	and #$00ff
-   970  8929 f003               	beq +
-   971  892b c8                 	iny
-   972  892c 80f6               	bra -
-   973  892e 98                 +	tya				; (the digits are copied without the 68000's extra zero)
-   974  892f 18                 	clc
-   975  8930 6508               	adc d2
-   976  8932 8500               	sta d0
-   977  8934 6402               	stz d0+2
-   978  8936 a5208528a522852a   	+MOV32 a0,a2
-   979  893e 20f57b             	jsr mkstr
-   980  8941 a5208524a5228526   	+MOV32 a0,a1
-   981  8949 a508               	lda d2
-   982  894b f00e               	beq +
-   983  894d a92000             	lda #' '
-   984  8950 20e785             	jsr fu_put1
-   985  8953 a500d002c602c600   	+DEC32 d0
-   986  895b a5288520a52a8522   +	+MOV32 a2,a0
-   987  8963 4caf7b             	jmp copyb
-   988                          
-   989                          ; ( string , n ) -> VA = the string, D1 = n (0-65535)
-   990                          strn:
-   991  8966 a92800850020c70f   	+EXPECT '('
-   992  896e 201280             	jsr evalstr
-   993  8971 a08e00b738488888...	+PUSHVA
-   994  897e a92c00850020c70f   	+EXPECT ','
-   995  8986 202380             	jsr evalint
-   996  8989 203481             	jsr fu_u16
-   997  898c d404               	pei (d1)
-   998  898e a92900850020c70f   	+EXPECT ')'
-   999  8996 fa                 	plx
-  1000  8997 a08000             	ldy #D_VA			; the string back into VA (the 68000 also leaves it in VB)
-  1001  899a 68                 -	pla
-  1002  899b 9738               	sta [a6],y
-  1003  899d c8                 	iny
-  1004  899e c8                 	iny
-  1005  899f c09000             	cpy #D_VA+16
-  1006  89a2 d0f6               	bne -
-  1007  89a4 8604               	stx d1
-  1008  89a6 6406               	stz d1+2
-  1009  89a8 60                 	rts
-  1010                          
-  1011                          fn_left:
-  1012  89a9 206689             	jsr strn
-  1013  89ac a08800             	ldy #D_VA+8
-  1014  89af a504               	lda d1
-  1015  89b1 d738               	cmp [a6],y
-  1016  89b3 b002               	bcs +
-  1017  89b5 9738               	sta [a6],y
-  1018  89b7 60                 +	rts
-  1019                          
-  1020                          fn_right:
-  1021  89b8 206689             	jsr strn
-  1022  89bb a08800             	ldy #D_VA+8
-  1023  89be a504               	lda d1
-  1024  89c0 d738               	cmp [a6],y
-  1025  89c2 b00d               	bcs +
-  1026  89c4 b738               	lda [a6],y
-  1027  89c6 38                 	sec
-  1028  89c7 e504               	sbc d1
-  1029  89c9 48                 	pha
-  1030  89ca a504               	lda d1
-  1031  89cc 9738               	sta [a6],y
-  1032  89ce 68                 	pla
-  1033  89cf 8001               	bra fu_vaadd
-  1034  89d1 60                 +	rts
-  1035                          
-  1036                          ; D_VA+4 (the string pointer) + A
-  1037                          fu_vaadd:
-  1038  89d2 18                 	clc
-  1039  89d3 a08400             	ldy #D_VA+4
-  1040  89d6 7738               	adc [a6],y
-  1041  89d8 9738               	sta [a6],y
-  1042  89da c8                 	iny
-  1043  89db c8                 	iny
-  1044  89dc b738               	lda [a6],y
-  1045  89de 690000             	adc #0
-  1046  89e1 9738               	sta [a6],y
-  1047  89e3 60                 	rts
-  1048                          
-  1049                          ; MID$(string, start [, length])
-  1050                          fn_mid:
-  1051  89e4 a92800850020c70f   	+EXPECT '('
-  1052  89ec 201280             	jsr evalstr
-  1053  89ef a08e00b738488888...	+PUSHVA
-  1054  89fc a92c00850020c70f   	+EXPECT ','
-  1055  8a04 202380             	jsr evalint
-  1056  8a07 203481             	jsr fu_u16
-  1057  8a0a a504               	lda d1
-  1058  8a0c d003               	bne +
-  1059  8a0e 4c3d81             	jmp fcerr
-  1060  8a11 d404               +	pei (d1)			; start
-  1061  8a13 a9ffff             	lda #65535			; the length if none is given
-  1062  8a16 8504               	sta d1
-  1063  8a18 a92c00             	lda #','
-  1064  8a1b 208d81             	jsr fu_take
-  1065  8a1e d006               	bne @nl
-  1066  8a20 202380             	jsr evalint
-  1067  8a23 203481             	jsr fu_u16
-  1068                          @nl:
-  1069  8a26 d404               	pei (d1)
-  1070  8a28 a92900850020c70f   	+EXPECT ')'
-  1071  8a30 68                 	pla
-  1072  8a31 8514               	sta d5				; length
-  1073  8a33 68                 	pla
-  1074  8a34 8518               	sta d6				; start
-  1075  8a36 a08000             	ldy #D_VA
-  1076  8a39 68                 -	pla
-  1077  8a3a 9738               	sta [a6],y
-  1078  8a3c c8                 	iny
-  1079  8a3d c8                 	iny
-  1080  8a3e c09000             	cpy #D_VA+16
-  1081  8a41 d0f6               	bne -
-  1082  8a43 a08800             	ldy #D_VA+8
-  1083  8a46 a518               	lda d6
-  1084  8a48 3a                 	dec
-  1085  8a49 d738               	cmp [a6],y
-  1086  8a4b 9006               	bcc @in
-  1087  8a4d a90000             	lda #0				; past the end
-  1088  8a50 9738               	sta [a6],y
-  1089  8a52 60                 	rts
-  1090                          @in:
-  1091  8a53 8504               	sta d1
-  1092  8a55 20d289             	jsr fu_vaadd
-  1093  8a58 a08800             	ldy #D_VA+8
-  1094  8a5b b738               	lda [a6],y
-  1095  8a5d 38                 	sec
-  1096  8a5e e504               	sbc d1				; what's left
-  1097  8a60 c514               	cmp d5
-  1098  8a62 9002               	bcc +
-  1099  8a64 a514               	lda d5
-  1100  8a66 9738               +	sta [a6],y
-  1101  8a68 60                 	rts
-  1102                          
-  1103                          ; D0:D1 as hex digits (at least D2.W of them) -> A0 text, D0 length
-  1104                          hextext:
-  1105  8a69 a02801             	ldy #D_NUMBUF+40
-  1106  8a6c a90000             	lda #0
-  1107  8a6f e220               	+A8
-  1108  8a71 9738               	sta [a6],y
-  1109  8a73 c220               	+A16
-  1110  8a75 640c               	stz d3				; digits
-  1111                          @l:
-  1112  8a77 88                 	dey
-  1113  8a78 a504               	lda d1
-  1114  8a7a 290f00             	and #15
-  1115  8a7d aa                 	tax
-  1116  8a7e bdbb8a             	lda fu_hexdig,x
-  1117  8a81 e220               	+A8
-  1118  8a83 9738               	sta [a6],y
-  1119  8a85 c220               	+A16
-  1120  8a87 e60c               	inc d3
-  1121  8a89 a20400             	ldx #4
-  1122  8a8c 4602               -	lsr d0+2
-  1123  8a8e 6600               	ror d0
-  1124  8a90 6606               	ror d1+2
-  1125  8a92 6604               	ror d1
-  1126  8a94 ca                 	dex
-  1127  8a95 d0f5               	bne -
-  1128  8a97 a50c               	lda d3
-  1129  8a99 c508               	cmp d2
-  1130  8a9b 90da               	bcc @l
-  1131  8a9d a500               	lda d0
-  1132  8a9f 0502               	ora d0+2
-  1133  8aa1 0504               	ora d1
-  1134  8aa3 0506               	ora d1+2
-  1135  8aa5 d0d0               	bne @l
-  1136  8aa7 98                 	tya
-  1137  8aa8 18                 	clc
-  1138  8aa9 6538               	adc a6
-  1139  8aab 8520               	sta a0
-  1140  8aad a53a               	lda a6+2
-  1141  8aaf 690000             	adc #0
-  1142  8ab2 8522               	sta a0+2
-  1143  8ab4 a50c               	lda d3
-  1144  8ab6 8500               	sta d0
-  1145  8ab8 6402               	stz d0+2
-  1146  8aba 60                 	rts
-  1147                          fu_hexdig:
-  1148  8abb 3031323334353637...	!tx "0123456789ABCDEF"
-  1149                          
-  1150                          ; VA = a temporary copy of D0 bytes at A0
-  1151                          copystr:
-  1152  8acb a5208528a522852a   	+MOV32 a0,a2
-  1153  8ad3 20f57b             	jsr mkstr
-  1154  8ad6 a5208524a5228526   	+MOV32 a0,a1
-  1155  8ade a5288520a52a8522   	+MOV32 a2,a0
-  1156  8ae6 4caf7b             	jmp copyb
-  1157                          
-  1158                          ; HEX$(n): hex digits without leading zeros. A negative number is shown as its 64 bit
-  1159                          ; two's complement (HEX$(-1) = "FFFFFFFFFFFFFFFF")
-  1160                          fn_hex:
-  1161  8ae9 209980             	jsr pnum
-  1162  8aec 205581             	jsr fu_vaint
-  1163  8aef a90100             	lda #1
-  1164  8af2 8508               	sta d2
-  1165  8af4 20698a             	jsr hextext
-  1166  8af7 80d2               	bra copystr
-  1167                          
-  1168                          ; DEC(hex string): its value. A $, 0x or &H in front or an h after are allowed. Anything
-  1169                          ; else that isn't hex gives 0
-  1170                          fn_dec:
-  1171  8af9 20a680             	jsr pstrarg
-  1172  8afc 206781             	jsr fu_vastr
-  1173  8aff a500               	lda d0				; (a string is 65535 bytes at most)
-  1174  8b01 c93f00             	cmp #63
-  1175  8b04 9003               	bcc +
-  1176  8b06 a93f00             	lda #63
-  1177  8b09 8540               +	sta t0
-  1178  8b0b 18a5386940018524...	+LEAD D_SCRATCH,a1
-  1179  8b1a a00000             	ldy #0
-  1180  8b1d e220               	+A8
-  1181  8b1f c440               -	cpy t0
-  1182  8b21 f007               	beq +
-  1183  8b23 b720               	lda [a0],y
-  1184  8b25 9724               	sta [a1],y
-  1185  8b27 c8                 	iny
-  1186  8b28 80f5               	bra -
-  1187  8b2a a900               +	lda #0
-  1188  8b2c 9724               	sta [a1],y
-  1189  8b2e c220               	+A16
-  1190  8b30 a5248520a5268522   	+MOV32 a1,a0
-  1191  8b38 20b610             	jsr peeka0
-  1192  8b3b a500               	lda d0
-  1193  8b3d 29ff00             	and #$00ff
-  1194  8b40 c92400             	cmp #'$'
-  1195  8b43 f02c               	beq @p1
-  1196  8b45 c92600             	cmp #'&'
-  1197  8b48 f014               	beq @amp
-  1198  8b4a c93000             	cmp #'0'
-  1199  8b4d d028               	bne @num
-  1200  8b4f 20b78b             	jsr fu_dec1
-  1201  8b52 c97800             	cmp #'x'
-  1202  8b55 f014               	beq @p2
-  1203  8b57 c95800             	cmp #'X'
-  1204  8b5a f00f               	beq @p2
-  1205  8b5c 8019               	bra @num
-  1206                          @amp:
-  1207  8b5e 20b78b             	jsr fu_dec1
-  1208  8b61 c94800             	cmp #'H'
-  1209  8b64 f005               	beq @p2
-  1210  8b66 c96800             	cmp #'h'
-  1211  8b69 d049               	bne @zero
-  1212                          @p2:
-  1213  8b6b e620d002e622       	+INC32 a0
-  1214                          @p1:
+   929                          ; ---------------------------------------------------------------- string functions
+   930                          
+   931                          fn_len:
+   932  88cb 20a680             	jsr pstrarg
+   933  88ce a08800b7388504c8...	+LDD32 D_VA+8,d1
+   934  88db 4cc081             	jmp fu_setd1
+   935                          
+   936                          fn_asc:
+   937  88de 20a680             	jsr pstrarg
+   938  88e1 a08800b738c8c817...	+TSTD32 D_VA+8
+   939  88ea d003               	bne +
+   940  88ec 4c3d81             	jmp fcerr
+   941  88ef 206781             +	jsr fu_vastr
+   942  88f2 a720               	lda [a0]
+   943  88f4 4cb981             	jmp fu_setb
+   944                          
+   945                          ; VAL(string): the number at the start of it (0 if none)
+   946                          fn_val:
+   947  88f7 20a680             	jsr pstrarg
+   948  88fa 206781             	jsr fu_vastr
+   949  88fd 4cad7a             	jmp strnum
+   950                          
+   951                          fn_chr:
+   952  8900 209980             	jsr pnum
+   953  8903 205581             	jsr fu_vaint
+   954  8906 202d81             	jsr fu_u8
+   955  8909 a504               	lda d1
+   956  890b 8508               	sta d2
+   957  890d a90100             	lda #1
+   958  8910 4c2b8d             	jmp fu_fill
+   959                          
+   960                          fn_str:
+   961  8913 209980             	jsr pnum
+   962  8916 200578             	jsr numtext
+   963  8919 6408               	stz d2				; add a space?
+   964  891b a720               	lda [a0]
+   965  891d 29ff00             	and #$00ff
+   966  8920 c92d00             	cmp #'-'
+   967  8923 f002               	beq +
+   968  8925 e608               	inc d2
+   969  8927 a00000             +	ldy #0
+   970  892a b720               -	lda [a0],y
+   971  892c 29ff00             	and #$00ff
+   972  892f f003               	beq +
+   973  8931 c8                 	iny
+   974  8932 80f6               	bra -
+   975  8934 98                 +	tya				; (the digits are copied without the 68000's extra zero)
+   976  8935 18                 	clc
+   977  8936 6508               	adc d2
+   978  8938 8500               	sta d0
+   979  893a 6402               	stz d0+2
+   980  893c a5208528a522852a   	+MOV32 a0,a2
+   981  8944 20f57b             	jsr mkstr
+   982  8947 a5208524a5228526   	+MOV32 a0,a1
+   983  894f a508               	lda d2
+   984  8951 f00e               	beq +
+   985  8953 a92000             	lda #' '
+   986  8956 20ed85             	jsr fu_put1
+   987  8959 a500d002c602c600   	+DEC32 d0
+   988  8961 a5288520a52a8522   +	+MOV32 a2,a0
+   989  8969 4caf7b             	jmp copyb
+   990                          
+   991                          ; ( string , n ) -> VA = the string, D1 = n (0-65535)
+   992                          strn:
+   993  896c a92800850020c70f   	+EXPECT '('
+   994  8974 201280             	jsr evalstr
+   995  8977 a08e00b738488888...	+PUSHVA
+   996  8984 a92c00850020c70f   	+EXPECT ','
+   997  898c 202380             	jsr evalint
+   998  898f 203481             	jsr fu_u16
+   999  8992 d404               	pei (d1)
+  1000  8994 a92900850020c70f   	+EXPECT ')'
+  1001  899c fa                 	plx
+  1002  899d a08000             	ldy #D_VA			; the string back into VA (the 68000 also leaves it in VB)
+  1003  89a0 68                 -	pla
+  1004  89a1 9738               	sta [a6],y
+  1005  89a3 c8                 	iny
+  1006  89a4 c8                 	iny
+  1007  89a5 c09000             	cpy #D_VA+16
+  1008  89a8 d0f6               	bne -
+  1009  89aa 8604               	stx d1
+  1010  89ac 6406               	stz d1+2
+  1011  89ae 60                 	rts
+  1012                          
+  1013                          fn_left:
+  1014  89af 206c89             	jsr strn
+  1015  89b2 a08800             	ldy #D_VA+8
+  1016  89b5 a504               	lda d1
+  1017  89b7 d738               	cmp [a6],y
+  1018  89b9 b002               	bcs +
+  1019  89bb 9738               	sta [a6],y
+  1020  89bd 60                 +	rts
+  1021                          
+  1022                          fn_right:
+  1023  89be 206c89             	jsr strn
+  1024  89c1 a08800             	ldy #D_VA+8
+  1025  89c4 a504               	lda d1
+  1026  89c6 d738               	cmp [a6],y
+  1027  89c8 b00d               	bcs +
+  1028  89ca b738               	lda [a6],y
+  1029  89cc 38                 	sec
+  1030  89cd e504               	sbc d1
+  1031  89cf 48                 	pha
+  1032  89d0 a504               	lda d1
+  1033  89d2 9738               	sta [a6],y
+  1034  89d4 68                 	pla
+  1035  89d5 8001               	bra fu_vaadd
+  1036  89d7 60                 +	rts
+  1037                          
+  1038                          ; D_VA+4 (the string pointer) + A
+  1039                          fu_vaadd:
+  1040  89d8 18                 	clc
+  1041  89d9 a08400             	ldy #D_VA+4
+  1042  89dc 7738               	adc [a6],y
+  1043  89de 9738               	sta [a6],y
+  1044  89e0 c8                 	iny
+  1045  89e1 c8                 	iny
+  1046  89e2 b738               	lda [a6],y
+  1047  89e4 690000             	adc #0
+  1048  89e7 9738               	sta [a6],y
+  1049  89e9 60                 	rts
+  1050                          
+  1051                          ; MID$(string, start [, length])
+  1052                          fn_mid:
+  1053  89ea a92800850020c70f   	+EXPECT '('
+  1054  89f2 201280             	jsr evalstr
+  1055  89f5 a08e00b738488888...	+PUSHVA
+  1056  8a02 a92c00850020c70f   	+EXPECT ','
+  1057  8a0a 202380             	jsr evalint
+  1058  8a0d 203481             	jsr fu_u16
+  1059  8a10 a504               	lda d1
+  1060  8a12 d003               	bne +
+  1061  8a14 4c3d81             	jmp fcerr
+  1062  8a17 d404               +	pei (d1)			; start
+  1063  8a19 a9ffff             	lda #65535			; the length if none is given
+  1064  8a1c 8504               	sta d1
+  1065  8a1e a92c00             	lda #','
+  1066  8a21 208d81             	jsr fu_take
+  1067  8a24 d006               	bne @nl
+  1068  8a26 202380             	jsr evalint
+  1069  8a29 203481             	jsr fu_u16
+  1070                          @nl:
+  1071  8a2c d404               	pei (d1)
+  1072  8a2e a92900850020c70f   	+EXPECT ')'
+  1073  8a36 68                 	pla
+  1074  8a37 8514               	sta d5				; length
+  1075  8a39 68                 	pla
+  1076  8a3a 8518               	sta d6				; start
+  1077  8a3c a08000             	ldy #D_VA
+  1078  8a3f 68                 -	pla
+  1079  8a40 9738               	sta [a6],y
+  1080  8a42 c8                 	iny
+  1081  8a43 c8                 	iny
+  1082  8a44 c09000             	cpy #D_VA+16
+  1083  8a47 d0f6               	bne -
+  1084  8a49 a08800             	ldy #D_VA+8
+  1085  8a4c a518               	lda d6
+  1086  8a4e 3a                 	dec
+  1087  8a4f d738               	cmp [a6],y
+  1088  8a51 9006               	bcc @in
+  1089  8a53 a90000             	lda #0				; past the end
+  1090  8a56 9738               	sta [a6],y
+  1091  8a58 60                 	rts
+  1092                          @in:
+  1093  8a59 8504               	sta d1
+  1094  8a5b 20d889             	jsr fu_vaadd
+  1095  8a5e a08800             	ldy #D_VA+8
+  1096  8a61 b738               	lda [a6],y
+  1097  8a63 38                 	sec
+  1098  8a64 e504               	sbc d1				; what's left
+  1099  8a66 c514               	cmp d5
+  1100  8a68 9002               	bcc +
+  1101  8a6a a514               	lda d5
+  1102  8a6c 9738               +	sta [a6],y
+  1103  8a6e 60                 	rts
+  1104                          
+  1105                          ; D0:D1 as hex digits (at least D2.W of them) -> A0 text, D0 length
+  1106                          hextext:
+  1107  8a6f a02801             	ldy #D_NUMBUF+40
+  1108  8a72 a90000             	lda #0
+  1109  8a75 e220               	+A8
+  1110  8a77 9738               	sta [a6],y
+  1111  8a79 c220               	+A16
+  1112  8a7b 640c               	stz d3				; digits
+  1113                          @l:
+  1114  8a7d 88                 	dey
+  1115  8a7e a504               	lda d1
+  1116  8a80 290f00             	and #15
+  1117  8a83 aa                 	tax
+  1118  8a84 bdc18a             	lda fu_hexdig,x
+  1119  8a87 e220               	+A8
+  1120  8a89 9738               	sta [a6],y
+  1121  8a8b c220               	+A16
+  1122  8a8d e60c               	inc d3
+  1123  8a8f a20400             	ldx #4
+  1124  8a92 4602               -	lsr d0+2
+  1125  8a94 6600               	ror d0
+  1126  8a96 6606               	ror d1+2
+  1127  8a98 6604               	ror d1
+  1128  8a9a ca                 	dex
+  1129  8a9b d0f5               	bne -
+  1130  8a9d a50c               	lda d3
+  1131  8a9f c508               	cmp d2
+  1132  8aa1 90da               	bcc @l
+  1133  8aa3 a500               	lda d0
+  1134  8aa5 0502               	ora d0+2
+  1135  8aa7 0504               	ora d1
+  1136  8aa9 0506               	ora d1+2
+  1137  8aab d0d0               	bne @l
+  1138  8aad 98                 	tya
+  1139  8aae 18                 	clc
+  1140  8aaf 6538               	adc a6
+  1141  8ab1 8520               	sta a0
+  1142  8ab3 a53a               	lda a6+2
+  1143  8ab5 690000             	adc #0
+  1144  8ab8 8522               	sta a0+2
+  1145  8aba a50c               	lda d3
+  1146  8abc 8500               	sta d0
+  1147  8abe 6402               	stz d0+2
+  1148  8ac0 60                 	rts
+  1149                          fu_hexdig:
+  1150  8ac1 3031323334353637...	!tx "0123456789ABCDEF"
+  1151                          
+  1152                          ; VA = a temporary copy of D0 bytes at A0
+  1153                          copystr:
+  1154  8ad1 a5208528a522852a   	+MOV32 a0,a2
+  1155  8ad9 20f57b             	jsr mkstr
+  1156  8adc a5208524a5228526   	+MOV32 a0,a1
+  1157  8ae4 a5288520a52a8522   	+MOV32 a2,a0
+  1158  8aec 4caf7b             	jmp copyb
+  1159                          
+  1160                          ; HEX$(n): hex digits without leading zeros. A negative number is shown as its 64 bit
+  1161                          ; two's complement (HEX$(-1) = "FFFFFFFFFFFFFFFF")
+  1162                          fn_hex:
+  1163  8aef 209980             	jsr pnum
+  1164  8af2 205581             	jsr fu_vaint
+  1165  8af5 a90100             	lda #1
+  1166  8af8 8508               	sta d2
+  1167  8afa 206f8a             	jsr hextext
+  1168  8afd 80d2               	bra copystr
+  1169                          
+  1170                          ; DEC(hex string): its value. A $, 0x or &H in front or an h after are allowed. Anything
+  1171                          ; else that isn't hex gives 0
+  1172                          fn_dec:
+  1173  8aff 20a680             	jsr pstrarg
+  1174  8b02 206781             	jsr fu_vastr
+  1175  8b05 a500               	lda d0				; (a string is 65535 bytes at most)
+  1176  8b07 c93f00             	cmp #63
+  1177  8b0a 9003               	bcc +
+  1178  8b0c a93f00             	lda #63
+  1179  8b0f 8540               +	sta t0
+  1180  8b11 18a5386940018524...	+LEAD D_SCRATCH,a1
+  1181  8b20 a00000             	ldy #0
+  1182  8b23 e220               	+A8
+  1183  8b25 c440               -	cpy t0
+  1184  8b27 f007               	beq +
+  1185  8b29 b720               	lda [a0],y
+  1186  8b2b 9724               	sta [a1],y
+  1187  8b2d c8                 	iny
+  1188  8b2e 80f5               	bra -
+  1189  8b30 a900               +	lda #0
+  1190  8b32 9724               	sta [a1],y
+  1191  8b34 c220               	+A16
+  1192  8b36 a5248520a5268522   	+MOV32 a1,a0
+  1193  8b3e 20b610             	jsr peeka0
+  1194  8b41 a500               	lda d0
+  1195  8b43 29ff00             	and #$00ff
+  1196  8b46 c92400             	cmp #'$'
+  1197  8b49 f02c               	beq @p1
+  1198  8b4b c92600             	cmp #'&'
+  1199  8b4e f014               	beq @amp
+  1200  8b50 c93000             	cmp #'0'
+  1201  8b53 d028               	bne @num
+  1202  8b55 20bd8b             	jsr fu_dec1
+  1203  8b58 c97800             	cmp #'x'
+  1204  8b5b f014               	beq @p2
+  1205  8b5d c95800             	cmp #'X'
+  1206  8b60 f00f               	beq @p2
+  1207  8b62 8019               	bra @num
+  1208                          @amp:
+  1209  8b64 20bd8b             	jsr fu_dec1
+  1210  8b67 c94800             	cmp #'H'
+  1211  8b6a f005               	beq @p2
+  1212  8b6c c96800             	cmp #'h'
+  1213  8b6f d049               	bne @zero
+  1214                          @p2:
   1215  8b71 e620d002e622       	+INC32 a0
-  1216                          @num:
-  1217  8b77 20b578             	jsr hexnum
-  1218  8b7a a508               	lda d2
-  1219  8b7c f036               	beq @zero
-  1220  8b7e a720               	lda [a0]
-  1221  8b80 29ff00             	and #$00ff
-  1222  8b83 c96800             	cmp #'h'
-  1223  8b86 f005               	beq @h
-  1224  8b88 c94800             	cmp #'H'
-  1225  8b8b d006               	bne @e
-  1226                          @h:
-  1227  8b8d e620d002e622       	+INC32 a0
-  1228                          @e:
-  1229  8b93 d402d400           	+PUSH32 d0
-  1230  8b97 d406d404           	+PUSH32 d1
-  1231  8b9b 20b610             	jsr peeka0
-  1232  8b9e 688504688506       	+POP32 d1
-  1233  8ba4 688500688502       	+POP32 d0
-  1234  8baa a720               	lda [a0]
-  1235  8bac 29ff00             	and #$00ff
-  1236  8baf d003               	bne @zero
-  1237  8bb1 4cba80             	jmp setint
-  1238                          @zero:
-  1239  8bb4 4cb481             	jmp fu_zero
-  1240                          ; A = the byte at 1(A0)
-  1241                          fu_dec1:
-  1242  8bb7 a00100             	ldy #1
-  1243  8bba b720               	lda [a0],y
-  1244  8bbc 29ff00             	and #$00ff
-  1245  8bbf 60                 	rts
-  1246                          
-  1247                          ; INSTR([start,] string, find): where find is in string (1 = the first character), or 0
-  1248                          fn_instr:
-  1249  8bc0 a92800850020c70f   	+EXPECT '('
-  1250  8bc8 f40000             	pea 0
-  1251  8bcb f40100             	pea 1				; start
-  1252  8bce 20ed3b             	jsr eval
-  1253  8bd1 a08000b738         	+LDD D_VA
-  1254  8bd6 c90300             	cmp #T_STR
-  1255  8bd9 f026               	beq @s
-  1256  8bdb 205581             	jsr fu_vaint
-  1257  8bde a500               	lda d0
-  1258  8be0 0502               	ora d0+2
-  1259  8be2 f003               	beq +
-  1260  8be4 4c3d81             	jmp fcerr
-  1261                          +
-  1262  8be7 a504               	lda d1
-  1263  8be9 0506               	ora d1+2
-  1264  8beb d003               	bne +
-  1265  8bed 4c3d81             	jmp fcerr
-  1266                          +
-  1267  8bf0 68                 	pla
-  1268  8bf1 68                 	pla
-  1269  8bf2 d406d404           	+PUSH32 d1
-  1270  8bf6 a92c00850020c70f   	+EXPECT ','
-  1271  8bfe 201280             	jsr evalstr
-  1272                          @s:
-  1273  8c01 a08e00b738488888...	+PUSHVA
-  1274  8c0e a92c00850020c70f   	+EXPECT ','
-  1275  8c16 201280             	jsr evalstr
-  1276  8c19 a92900850020c70f   	+EXPECT ')'
-  1277  8c21 a09000689738c8c8...	+POPVB
-  1278  8c2e 688514688516       	+POP32 d5			; start
-  1279  8c34 a09400b7388520c8...	+LDD32 D_VB+4,a0		; string
-  1280  8c41 a09800b7388500c8...	+LDD32 D_VB+8,d0
-  1281  8c4e a08400b7388524c8...	+LDD32 D_VA+4,a1		; find
-  1282  8c5b a08800b7388504c8...	+LDD32 D_VA+8,d1
-  1283  8c68 38                 	sec				; last place it could start (0 based)
-  1284  8c69 a500               	lda d0
-  1285  8c6b e504               	sbc d1
-  1286  8c6d 8508               	sta d2
-  1287  8c6f a502               	lda d0+2
-  1288  8c71 e506               	sbc d1+2
-  1289  8c73 850a               	sta d2+2
-  1290  8c75 9056               	bcc @no
-  1291  8c77 a514850ca516850e   	+MOV32 d5,d3
-  1292  8c7f a50cd002c60ec60c   	+DEC32 d3			; place (0 based)
-  1293                          @l:
-  1294  8c87 a50ac50ed004a508...	+CMP32 d3,d2
-  1295  8c91 903a               	bcc @no
-  1296  8c93 18                 	clc
-  1297  8c94 a520               	lda a0
-  1298  8c96 650c               	adc d3
-  1299  8c98 8528               	sta a2
-  1300  8c9a a522               	lda a0+2
-  1301  8c9c 650e               	adc d3+2
-  1302  8c9e 852a               	sta a2+2
-  1303  8ca0 a00000             	ldy #0
-  1304                          @c:
-  1305  8ca3 c404               	cpy d1
-  1306  8ca5 f00d               	beq @yes
-  1307  8ca7 e220               	+A8
-  1308  8ca9 b728               	lda [a2],y
-  1309  8cab d724               	cmp [a1],y
-  1310  8cad c220               	+A16
-  1311  8caf d014               	bne @n
-  1312  8cb1 c8                 	iny
-  1313  8cb2 80ef               	bra @c
-  1314                          @yes:
-  1315  8cb4 a50c8504a50e8506   	+MOV32 d3,d1
-  1316  8cbc e604d002e606       	+INC32 d1
-  1317  8cc2 4cc081             	jmp fu_setd1
-  1318                          @n:
-  1319  8cc5 e60cd002e60e       	+INC32 d3
-  1320  8ccb 80ba               	bra @l
-  1321                          @no:
-  1322  8ccd 4cb481             	jmp fu_zero
-  1323                          @fc:
-  1324  8cd0 4c3d81             	jmp fcerr
-  1325                          
-  1326                          ; STRING$(n, character code or string)
-  1327                          fn_string:
-  1328  8cd3 a92800850020c70f   	+EXPECT '('
-  1329  8cdb 202380             	jsr evalint
-  1330  8cde 203481             	jsr fu_u16
-  1331  8ce1 d404               	pei (d1)
-  1332  8ce3 a92c00850020c70f   	+EXPECT ','
-  1333  8ceb 20ed3b             	jsr eval
-  1334  8cee a92900850020c70f   	+EXPECT ')'
-  1335  8cf6 a08000b738         	+LDD D_VA
-  1336  8cfb c90300             	cmp #T_STR
-  1337  8cfe d01a               	bne @n
-  1338  8d00 a08800b738c8c817...	+TSTD32 D_VA+8
-  1339  8d09 d003               	bne +
-  1340  8d0b 4c3d81             	jmp fcerr
-  1341  8d0e 206781             +	jsr fu_vastr
-  1342  8d11 a720               	lda [a0]
-  1343  8d13 29ff00             	and #$00ff
-  1344  8d16 8508               	sta d2
-  1345  8d18 800a               	bra @m
-  1346                          @n:
-  1347  8d1a 205581             	jsr fu_vaint
-  1348  8d1d 202d81             	jsr fu_u8
-  1349  8d20 a504               	lda d1
-  1350  8d22 8508               	sta d2
-  1351                          @m:
-  1352  8d24 68                 	pla
-  1353                          ; VA = A copies of the byte D2
-  1354                          fu_fill:
-  1355  8d25 8500               	sta d0
-  1356  8d27 6402               	stz d0+2
-  1357                          ; VA = D0 copies of the byte D2
-  1358                          fillstr:
-  1359  8d29 20f57b             	jsr mkstr
-  1360  8d2c a5000502           	+TST32 d0
-  1361  8d30 f010               	beq @r
-  1362  8d32 a00000             	ldy #0
-  1363  8d35 a508               	lda d2
-  1364  8d37 e220               	+A8
-  1365  8d39 9720               -	sta [a0],y
-  1366  8d3b c8                 	iny
-  1367  8d3c c400               	cpy d0
-  1368  8d3e d0f9               	bne -
-  1369  8d40 c220               	+A16
-  1370                          @r:
-  1371  8d42 60                 	rts
-  1372                          
-  1373                          fn_space:
-  1374  8d43 209980             	jsr pnum
-  1375  8d46 205581             	jsr fu_vaint
-  1376  8d49 203481             	jsr fu_u16
-  1377  8d4c a92000             	lda #' '
-  1378  8d4f 8508               	sta d2
-  1379  8d51 a504               	lda d1
-  1380  8d53 80d0               	bra fu_fill
-  1381                          
-  1382                          ; (casestr: D5 = 'a' to make capitals, 'A' for small letters)
-  1383                          fn_ucase:
-  1384  8d55 a96100             	lda #'a'
-  1385  8d58 8003               	bra casestr
-  1386                          fn_lcase:
-  1387  8d5a a94100             	lda #'A'
-  1388                          casestr:
-  1389  8d5d 48                 	pha
-  1390  8d5e 20a680             	jsr pstrarg
-  1391  8d61 68                 	pla
-  1392  8d62 8514               	sta d5
-  1393  8d64 206781             	jsr fu_vastr
-  1394  8d67 a5208528a522852a   	+MOV32 a0,a2
-  1395  8d6f 20f57b             	jsr mkstr
-  1396  8d72 a5000502           	+TST32 d0
-  1397  8d76 f020               	beq @r
-  1398  8d78 a00000             	ldy #0
-  1399                          @l:
-  1400  8d7b b728               	lda [a2],y
-  1401  8d7d 29ff00             	and #$00ff
-  1402  8d80 aa                 	tax
-  1403  8d81 38                 	sec
-  1404  8d82 e514               	sbc d5
-  1405  8d84 c91a00             	cmp #26
-  1406  8d87 8a                 	txa
-  1407  8d88 b003               	bcs +
-  1408  8d8a 492000             	eor #$20
-  1409  8d8d e220               +	+A8
-  1410  8d8f 9720               	sta [a0],y
-  1411  8d91 c220               	+A16
-  1412  8d93 c8                 	iny
-  1413  8d94 c400               	cpy d0
-  1414  8d96 d0e3               	bne @l
-  1415                          @r:
-  1416  8d98 60                 	rts
-  1417                          
-  1418                          ; INKEY$: the key waiting, or "" if there's none
-  1419                          fn_inkey:
-  1420  8d99 64006402           	+CLR32 d0
-  1421  8d9d e220               	+A8
-  1422  8d9f af00fc1b           	lda IO_KEYQ_SIZE
-  1423  8da3 c220               	+A16
-  1424  8da5 29ff00             	and #$00ff
-  1425  8da8 d003               	bne +
-  1426  8daa 4cf57b             	jmp mkstr
-  1427  8dad af01fc1b           +	lda IO_KEYQ_WAITING
-  1428  8db1 29ff00             	and #$00ff
-  1429  8db4 8508               	sta d2
-  1430  8db6 e220               	+A8
-  1431  8db8 8f02fc1b           	sta IO_KEYQ_DEQUEUE
-  1432  8dbc c220               	+A16
-  1433  8dbe a90100             	lda #1
-  1434  8dc1 4c258d             	jmp fu_fill
+  1216                          @p1:
+  1217  8b77 e620d002e622       	+INC32 a0
+  1218                          @num:
+  1219  8b7d 20b578             	jsr hexnum
+  1220  8b80 a508               	lda d2
+  1221  8b82 f036               	beq @zero
+  1222  8b84 a720               	lda [a0]
+  1223  8b86 29ff00             	and #$00ff
+  1224  8b89 c96800             	cmp #'h'
+  1225  8b8c f005               	beq @h
+  1226  8b8e c94800             	cmp #'H'
+  1227  8b91 d006               	bne @e
+  1228                          @h:
+  1229  8b93 e620d002e622       	+INC32 a0
+  1230                          @e:
+  1231  8b99 d402d400           	+PUSH32 d0
+  1232  8b9d d406d404           	+PUSH32 d1
+  1233  8ba1 20b610             	jsr peeka0
+  1234  8ba4 688504688506       	+POP32 d1
+  1235  8baa 688500688502       	+POP32 d0
+  1236  8bb0 a720               	lda [a0]
+  1237  8bb2 29ff00             	and #$00ff
+  1238  8bb5 d003               	bne @zero
+  1239  8bb7 4cba80             	jmp setint
+  1240                          @zero:
+  1241  8bba 4cb481             	jmp fu_zero
+  1242                          ; A = the byte at 1(A0)
+  1243                          fu_dec1:
+  1244  8bbd a00100             	ldy #1
+  1245  8bc0 b720               	lda [a0],y
+  1246  8bc2 29ff00             	and #$00ff
+  1247  8bc5 60                 	rts
+  1248                          
+  1249                          ; INSTR([start,] string, find): where find is in string (1 = the first character), or 0
+  1250                          fn_instr:
+  1251  8bc6 a92800850020c70f   	+EXPECT '('
+  1252  8bce f40000             	pea 0
+  1253  8bd1 f40100             	pea 1				; start
+  1254  8bd4 20ed3b             	jsr eval
+  1255  8bd7 a08000b738         	+LDD D_VA
+  1256  8bdc c90300             	cmp #T_STR
+  1257  8bdf f026               	beq @s
+  1258  8be1 205581             	jsr fu_vaint
+  1259  8be4 a500               	lda d0
+  1260  8be6 0502               	ora d0+2
+  1261  8be8 f003               	beq +
+  1262  8bea 4c3d81             	jmp fcerr
+  1263                          +
+  1264  8bed a504               	lda d1
+  1265  8bef 0506               	ora d1+2
+  1266  8bf1 d003               	bne +
+  1267  8bf3 4c3d81             	jmp fcerr
+  1268                          +
+  1269  8bf6 68                 	pla
+  1270  8bf7 68                 	pla
+  1271  8bf8 d406d404           	+PUSH32 d1
+  1272  8bfc a92c00850020c70f   	+EXPECT ','
+  1273  8c04 201280             	jsr evalstr
+  1274                          @s:
+  1275  8c07 a08e00b738488888...	+PUSHVA
+  1276  8c14 a92c00850020c70f   	+EXPECT ','
+  1277  8c1c 201280             	jsr evalstr
+  1278  8c1f a92900850020c70f   	+EXPECT ')'
+  1279  8c27 a09000689738c8c8...	+POPVB
+  1280  8c34 688514688516       	+POP32 d5			; start
+  1281  8c3a a09400b7388520c8...	+LDD32 D_VB+4,a0		; string
+  1282  8c47 a09800b7388500c8...	+LDD32 D_VB+8,d0
+  1283  8c54 a08400b7388524c8...	+LDD32 D_VA+4,a1		; find
+  1284  8c61 a08800b7388504c8...	+LDD32 D_VA+8,d1
+  1285  8c6e 38                 	sec				; last place it could start (0 based)
+  1286  8c6f a500               	lda d0
+  1287  8c71 e504               	sbc d1
+  1288  8c73 8508               	sta d2
+  1289  8c75 a502               	lda d0+2
+  1290  8c77 e506               	sbc d1+2
+  1291  8c79 850a               	sta d2+2
+  1292  8c7b 9056               	bcc @no
+  1293  8c7d a514850ca516850e   	+MOV32 d5,d3
+  1294  8c85 a50cd002c60ec60c   	+DEC32 d3			; place (0 based)
+  1295                          @l:
+  1296  8c8d a50ac50ed004a508...	+CMP32 d3,d2
+  1297  8c97 903a               	bcc @no
+  1298  8c99 18                 	clc
+  1299  8c9a a520               	lda a0
+  1300  8c9c 650c               	adc d3
+  1301  8c9e 8528               	sta a2
+  1302  8ca0 a522               	lda a0+2
+  1303  8ca2 650e               	adc d3+2
+  1304  8ca4 852a               	sta a2+2
+  1305  8ca6 a00000             	ldy #0
+  1306                          @c:
+  1307  8ca9 c404               	cpy d1
+  1308  8cab f00d               	beq @yes
+  1309  8cad e220               	+A8
+  1310  8caf b728               	lda [a2],y
+  1311  8cb1 d724               	cmp [a1],y
+  1312  8cb3 c220               	+A16
+  1313  8cb5 d014               	bne @n
+  1314  8cb7 c8                 	iny
+  1315  8cb8 80ef               	bra @c
+  1316                          @yes:
+  1317  8cba a50c8504a50e8506   	+MOV32 d3,d1
+  1318  8cc2 e604d002e606       	+INC32 d1
+  1319  8cc8 4cc081             	jmp fu_setd1
+  1320                          @n:
+  1321  8ccb e60cd002e60e       	+INC32 d3
+  1322  8cd1 80ba               	bra @l
+  1323                          @no:
+  1324  8cd3 4cb481             	jmp fu_zero
+  1325                          @fc:
+  1326  8cd6 4c3d81             	jmp fcerr
+  1327                          
+  1328                          ; STRING$(n, character code or string)
+  1329                          fn_string:
+  1330  8cd9 a92800850020c70f   	+EXPECT '('
+  1331  8ce1 202380             	jsr evalint
+  1332  8ce4 203481             	jsr fu_u16
+  1333  8ce7 d404               	pei (d1)
+  1334  8ce9 a92c00850020c70f   	+EXPECT ','
+  1335  8cf1 20ed3b             	jsr eval
+  1336  8cf4 a92900850020c70f   	+EXPECT ')'
+  1337  8cfc a08000b738         	+LDD D_VA
+  1338  8d01 c90300             	cmp #T_STR
+  1339  8d04 d01a               	bne @n
+  1340  8d06 a08800b738c8c817...	+TSTD32 D_VA+8
+  1341  8d0f d003               	bne +
+  1342  8d11 4c3d81             	jmp fcerr
+  1343  8d14 206781             +	jsr fu_vastr
+  1344  8d17 a720               	lda [a0]
+  1345  8d19 29ff00             	and #$00ff
+  1346  8d1c 8508               	sta d2
+  1347  8d1e 800a               	bra @m
+  1348                          @n:
+  1349  8d20 205581             	jsr fu_vaint
+  1350  8d23 202d81             	jsr fu_u8
+  1351  8d26 a504               	lda d1
+  1352  8d28 8508               	sta d2
+  1353                          @m:
+  1354  8d2a 68                 	pla
+  1355                          ; VA = A copies of the byte D2
+  1356                          fu_fill:
+  1357  8d2b 8500               	sta d0
+  1358  8d2d 6402               	stz d0+2
+  1359                          ; VA = D0 copies of the byte D2
+  1360                          fillstr:
+  1361  8d2f 20f57b             	jsr mkstr
+  1362  8d32 a5000502           	+TST32 d0
+  1363  8d36 f010               	beq @r
+  1364  8d38 a00000             	ldy #0
+  1365  8d3b a508               	lda d2
+  1366  8d3d e220               	+A8
+  1367  8d3f 9720               -	sta [a0],y
+  1368  8d41 c8                 	iny
+  1369  8d42 c400               	cpy d0
+  1370  8d44 d0f9               	bne -
+  1371  8d46 c220               	+A16
+  1372                          @r:
+  1373  8d48 60                 	rts
+  1374                          
+  1375                          fn_space:
+  1376  8d49 209980             	jsr pnum
+  1377  8d4c 205581             	jsr fu_vaint
+  1378  8d4f 203481             	jsr fu_u16
+  1379  8d52 a92000             	lda #' '
+  1380  8d55 8508               	sta d2
+  1381  8d57 a504               	lda d1
+  1382  8d59 80d0               	bra fu_fill
+  1383                          
+  1384                          ; (casestr: D5 = 'a' to make capitals, 'A' for small letters)
+  1385                          fn_ucase:
+  1386  8d5b a96100             	lda #'a'
+  1387  8d5e 8003               	bra casestr
+  1388                          fn_lcase:
+  1389  8d60 a94100             	lda #'A'
+  1390                          casestr:
+  1391  8d63 48                 	pha
+  1392  8d64 20a680             	jsr pstrarg
+  1393  8d67 68                 	pla
+  1394  8d68 8514               	sta d5
+  1395  8d6a 206781             	jsr fu_vastr
+  1396  8d6d a5208528a522852a   	+MOV32 a0,a2
+  1397  8d75 20f57b             	jsr mkstr
+  1398  8d78 a5000502           	+TST32 d0
+  1399  8d7c f020               	beq @r
+  1400  8d7e a00000             	ldy #0
+  1401                          @l:
+  1402  8d81 b728               	lda [a2],y
+  1403  8d83 29ff00             	and #$00ff
+  1404  8d86 aa                 	tax
+  1405  8d87 38                 	sec
+  1406  8d88 e514               	sbc d5
+  1407  8d8a c91a00             	cmp #26
+  1408  8d8d 8a                 	txa
+  1409  8d8e b003               	bcs +
+  1410  8d90 492000             	eor #$20
+  1411  8d93 e220               +	+A8
+  1412  8d95 9720               	sta [a0],y
+  1413  8d97 c220               	+A16
+  1414  8d99 c8                 	iny
+  1415  8d9a c400               	cpy d0
+  1416  8d9c d0e3               	bne @l
+  1417                          @r:
+  1418  8d9e 60                 	rts
+  1419                          
+  1420                          ; INKEY$: the key waiting, or "" if there's none
+  1421                          fn_inkey:
+  1422  8d9f 64006402           	+CLR32 d0
+  1423  8da3 e220               	+A8
+  1424  8da5 af00fc1b           	lda IO_KEYQ_SIZE
+  1425  8da9 c220               	+A16
+  1426  8dab 29ff00             	and #$00ff
+  1427  8dae d003               	bne +
+  1428  8db0 4cf57b             	jmp mkstr
+  1429  8db3 af01fc1b           +	lda IO_KEYQ_WAITING
+  1430  8db7 29ff00             	and #$00ff
+  1431  8dba 8508               	sta d2
+  1432  8dbc e220               	+A8
+  1433  8dbe 8f02fc1b           	sta IO_KEYQ_DEQUEUE
+  1434  8dc2 c220               	+A16
+  1435  8dc4 a90100             	lda #1
+  1436  8dc7 4c2b8d             	jmp fu_fill
 
 ; ******** Source: b816.a
     33                          	; numeric functions, time, CALL, string functions
@@ -15222,465 +15225,465 @@
     21                          
     22                          ; the file statements, from TX_OPEN on
     23                          fsttab:
-    24  8dc4 61938494c6945e97...	!word st_open,st_close,st_write,st_kill,st_name,st_prefix,st_catalog,st_filer
-    25  8dd4 10983198           	!word st_mkdir,st_rmdir
+    24  8dca 67938a94cc946497...	!word st_open,st_close,st_write,st_kill,st_name,st_prefix,st_catalog,st_filer
+    25  8dda 16983798           	!word st_mkdir,st_rmdir
     26                          
     27                          ; call the MLI: A = the call number, the table at FT -> D0 = the ProDOS error, Z set if
     28                          ; none (A = it too). Keeps the other pseudo registers
     29                          mli:
-    30  8dd8 e220               	+A8
-    31  8dda 8ff40f00           	sta+3 FTRAMP+4
-    32  8dde c220               	+A16
-    33  8de0 a92210             	lda #$1022			; JSL $001010
-    34  8de3 8ff00f00           	sta+3 FTRAMP
-    35  8de7 a91000             	lda #(MLI_ENTRY >> 8) & $ffff
-    36  8dea 8ff20f00           	sta+3 FTRAMP+2
-    37  8dee a9000f             	lda #FT & $ffff
-    38  8df1 8ff50f00           	sta+3 FTRAMP+5
-    39  8df5 a9006b             	lda #$6b00 | (FT >> 16)		; the bank, RTL
-    40  8df8 8ff70f00           	sta+3 FTRAMP+7
-    41  8dfc 22f00f00           	jsl FTRAMP
-    42  8e00 29ff00             	and #$00ff
-    43  8e03 8500               	sta d0
-    44  8e05 6402               	stz d0+2
-    45  8e07 60                 	rts
+    30  8dde e220               	+A8
+    31  8de0 8ff40f00           	sta+3 FTRAMP+4
+    32  8de4 c220               	+A16
+    33  8de6 a92210             	lda #$1022			; JSL $001010
+    34  8de9 8ff00f00           	sta+3 FTRAMP
+    35  8ded a91000             	lda #(MLI_ENTRY >> 8) & $ffff
+    36  8df0 8ff20f00           	sta+3 FTRAMP+2
+    37  8df4 a9000f             	lda #FT & $ffff
+    38  8df7 8ff50f00           	sta+3 FTRAMP+5
+    39  8dfb a9006b             	lda #$6b00 | (FT >> 16)		; the bank, RTL
+    40  8dfe 8ff70f00           	sta+3 FTRAMP+7
+    41  8e02 22f00f00           	jsl FTRAMP
+    42  8e06 29ff00             	and #$00ff
+    43  8e09 8500               	sta d0
+    44  8e0b 6402               	stz d0+2
+    45  8e0d 60                 	rts
     46                          
     47                          ; CLOSE with ref_num 0: every file the MLI has open (a cold start: files left open before
     48                          ; a reset). Keeps all but D0
     49                          mliclose0:
-    50  8e08 a90100             	lda #1				; +0 1, +1 ref_num 0
-    51  8e0b 8f000f00           	sta+3 FT
-    52  8e0f a9cc00             	lda #$cc
-    53  8e12 80c4               	bra mli
+    50  8e0e a90100             	lda #1				; +0 1, +1 ref_num 0
+    51  8e11 8f000f00           	sta+3 FT
+    52  8e15 a9cc00             	lda #$cc
+    53  8e18 80c4               	bra mli
     54                          
     55                          ; store A1 as a 3 byte little endian pointer at FT+X (a parameter table field). Keeps all
     56                          ; but A
     57                          put24:
-    58  8e14 a524               	lda a1
-    59  8e16 9f000f00           	sta+3 FT,x
-    60  8e1a a525               	lda a1+1
-    61  8e1c 9f010f00           	sta+3 FT+1,x
-    62  8e20 60                 	rts
+    58  8e1a a524               	lda a1
+    59  8e1c 9f000f00           	sta+3 FT,x
+    60  8e20 a525               	lda a1+1
+    61  8e22 9f010f00           	sta+3 FT+1,x
+    62  8e26 60                 	rts
     63                          
     64                          ; the ProDOS error D0.B as a BASIC error (doesn't return; ON ERROR can trap it)
     65                          ferr:
-    66  8e21 a20000             	ldx #0
+    66  8e27 a20000             	ldx #0
     67                          @l:
-    68  8e24 bd438e             	lda fi_etab,x
-    69  8e27 29ff00             	and #$00ff
-    70  8e2a f011               	beq @io
-    71  8e2c c500               	cmp d0
-    72  8e2e f004               	beq @f
-    73  8e30 e8                 	inx
-    74  8e31 e8                 	inx
-    75  8e32 80f0               	bra @l
+    68  8e2a bd498e             	lda fi_etab,x
+    69  8e2d 29ff00             	and #$00ff
+    70  8e30 f011               	beq @io
+    71  8e32 c500               	cmp d0
+    72  8e34 f004               	beq @f
+    73  8e36 e8                 	inx
+    74  8e37 e8                 	inx
+    75  8e38 80f0               	bra @l
     76                          @f:
-    77  8e34 bd448e             	lda fi_etab+1,x
-    78  8e37 29ff00             	and #$00ff
-    79  8e3a 4cd91c             	jmp error
+    77  8e3a bd4a8e             	lda fi_etab+1,x
+    78  8e3d 29ff00             	and #$00ff
+    79  8e40 4cd91c             	jmp error
     80                          @io:
-    81  8e3d a924004cd91c       	+ERROR E_IO			; $27, $52 and anything else
+    81  8e43 a924004cd91c       	+ERROR E_IO			; $27, $52 and anything else
     82                          fi_etab:
-    83  8e43 4320462150234725...	!byte $43,E_BN,$46,E_FNF,$50,E_AO,$47,E_FE,$48,E_DK,$4c,E_IE,$40,E_NM,$4b,E_NM
-    84  8e53 42294929282a452a...	!byte $42,E_TF,$49,E_TF,$28,E_DU,$45,E_DU,$2b,E_PD,$4e,E_PD,$44,E_PN,$4d,E_FC
-    85  8e63 00                 	!byte 0
+    83  8e49 4320462150234725...	!byte $43,E_BN,$46,E_FNF,$50,E_AO,$47,E_FE,$48,E_DK,$4c,E_IE,$40,E_NM,$4b,E_NM
+    84  8e59 42294929282a452a...	!byte $42,E_TF,$49,E_TF,$28,E_DU,$45,E_DU,$2b,E_PD,$4e,E_PD,$44,E_PN,$4d,E_FC
+    85  8e69 00                 	!byte 0
     86                          
     87                          ; Y = A + D3 (the file's byte in one of the D_F... arrays), A = that byte (Z set if 0)
     88                          fi_at:
-    89  8e64 18                 	clc
-    90  8e65 650c               	adc d3
-    91  8e67 a8                 	tay
-    92  8e68 b738               	lda [a6],y
-    93  8e6a 29ff00             	and #$00ff
-    94  8e6d 60                 	rts
+    89  8e6a 18                 	clc
+    90  8e6b 650c               	adc d3
+    91  8e6d a8                 	tay
+    92  8e6e b738               	lda [a6],y
+    93  8e70 29ff00             	and #$00ff
+    94  8e73 60                 	rts
     95                          
     96                          ; the byte at D_x+D3 (fi_at's Y) = A
     97                          fi_st:
-    98  8e6e e220               	+A8
-    99  8e70 9738               	sta [a6],y
-   100  8e72 c220               	+A16
-   101  8e74 60                 	rts
+    98  8e74 e220               	+A8
+    99  8e76 9738               	sta [a6],y
+   100  8e78 c220               	+A16
+   101  8e7a 60                 	rts
    102                          
    103                          ; A = the ref_num of file index D3 in the high byte, A in the low (+0 pcount, +1 ref_num)
    104                          fi_pref:
-   105  8e75 48                 	pha
-   106  8e76 a9e007             	lda #D_FREF
-   107  8e79 20648e             	jsr fi_at
-   108  8e7c eb                 	xba
-   109  8e7d 0301               	ora 1,s
-   110  8e7f 7a                 	ply
-   111  8e80 60                 	rts
+   105  8e7b 48                 	pha
+   106  8e7c a9e007             	lda #D_FREF
+   107  8e7f 206a8e             	jsr fi_at
+   108  8e82 eb                 	xba
+   109  8e83 0301               	ora 1,s
+   110  8e85 7a                 	ply
+   111  8e86 60                 	rts
    112                          
    113                          ; a file number D0:D1 (from evalint) -> D3.L = its index (0-7); Bad file number if it isn't
    114                          ; 1-8. Keeps all but D3
    115                          fnum:
-   116  8e81 a500               	lda d0
-   117  8e83 0502               	ora d0+2
-   118  8e85 0506               	ora d1+2
-   119  8e87 d00d               	bne fi_bn
-   120  8e89 a504               	lda d1
-   121  8e8b 3a                 	dec
-   122  8e8c c90800             	cmp #8
-   123  8e8f b005               	bcs fi_bn
-   124  8e91 850c               	sta d3
-   125  8e93 640e               	stz d3+2
-   126  8e95 60                 	rts
+   116  8e87 a500               	lda d0
+   117  8e89 0502               	ora d0+2
+   118  8e8b 0506               	ora d1+2
+   119  8e8d d00d               	bne fi_bn
+   120  8e8f a504               	lda d1
+   121  8e91 3a                 	dec
+   122  8e92 c90800             	cmp #8
+   123  8e95 b005               	bcs fi_bn
+   124  8e97 850c               	sta d3
+   125  8e99 640e               	stz d3+2
+   126  8e9b 60                 	rts
    127                          fi_bn:
-   128  8e96 a920004cd91c       	+ERROR E_BN
+   128  8e9c a920004cd91c       	+ERROR E_BN
    129                          
    130                          ; [#]n at A5 -> D3 = the index of file n (not checked for being open)
    131                          fi_hashn:
-   132  8e9c 20b60f             	jsr peek
-   133  8e9f c92300             	cmp #'#'
-   134  8ea2 d006               	bne @n
-   135  8ea4 e634d002e636       	+INC32 a5
+   132  8ea2 20b60f             	jsr peek
+   133  8ea5 c92300             	cmp #'#'
+   134  8ea8 d006               	bne @n
+   135  8eaa e634d002e636       	+INC32 a5
    136                          @n:
-   137  8eaa 202380             	jsr evalint
-   138  8ead 80d2               	bra fnum
+   137  8eb0 202380             	jsr evalint
+   138  8eb3 80d2               	bra fnum
    139                          
    140                          ; [#]n at A5 -> D3 = the index of file n, which must be open (else Bad file number), and
    141                          ; D2.L = its mode (1 INPUT, 2 OUTPUT)
    142                          fileno:
-   143  8eaf 209c8e             	jsr fi_hashn
+   143  8eb5 20a28e             	jsr fi_hashn
    144                          	; fall into fmode
    145                          
    146                          ; file index D3 -> D2.L = its mode (1 INPUT, 2 OUTPUT); Bad file number if it isn't open.
    147                          ; Keeps all but D2
    148                          fmode:
-   149  8eb2 a9e007             	lda #D_FREF
-   150  8eb5 20648e             	jsr fi_at
-   151  8eb8 f0dc               	beq fi_bn
-   152  8eba a9e807             	lda #D_FMODE
-   153  8ebd 20648e             	jsr fi_at
-   154  8ec0 290300             	and #3
-   155  8ec3 8508               	sta d2
-   156  8ec5 640a               	stz d2+2
-   157  8ec7 60                 	rts
+   149  8eb8 a9e007             	lda #D_FREF
+   150  8ebb 206a8e             	jsr fi_at
+   151  8ebe f0dc               	beq fi_bn
+   152  8ec0 a9e807             	lda #D_FMODE
+   153  8ec3 206a8e             	jsr fi_at
+   154  8ec6 290300             	and #3
+   155  8ec9 8508               	sta d2
+   156  8ecb 640a               	stz d2+2
+   157  8ecd 60                 	rts
    158                          
    159                          ; the "#n," of PRINT # and WRITE # at A5: D_FOUT = n (a file open for output, else Bad file
    160                          ; number / Bad file mode). No # there: D_FOUT = 0 (the screen)
    161                          pfile:
-   162  8ec8 a0f807e220a90097...	+CLRDB D_FOUT
-   163  8ed3 20b60f             	jsr peek
-   164  8ed6 c92300             	cmp #'#'
-   165  8ed9 d023               	bne @r
-   166  8edb 20af8e             	jsr fileno
-   167  8ede a508               	lda d2
-   168  8ee0 c90200             	cmp #2
-   169  8ee3 d01a               	bne fi_bm
-   170  8ee5 a50c               	lda d3
-   171  8ee7 1a                 	inc
-   172  8ee8 a0f807e2209738c2...	+STDB D_FOUT
-   173  8ef1 20d08f             	jsr stmtend			; a comma, or nothing (PRINT #1: a new line)
-   174  8ef4 f008               	beq @r
-   175  8ef6 a92c00850020c70f   	+EXPECT ','
+   162  8ece a0f807e220a90097...	+CLRDB D_FOUT
+   163  8ed9 20b60f             	jsr peek
+   164  8edc c92300             	cmp #'#'
+   165  8edf d023               	bne @r
+   166  8ee1 20b58e             	jsr fileno
+   167  8ee4 a508               	lda d2
+   168  8ee6 c90200             	cmp #2
+   169  8ee9 d01a               	bne fi_bm
+   170  8eeb a50c               	lda d3
+   171  8eed 1a                 	inc
+   172  8eee a0f807e2209738c2...	+STDB D_FOUT
+   173  8ef7 20d68f             	jsr stmtend			; a comma, or nothing (PRINT #1: a new line)
+   174  8efa f008               	beq @r
+   175  8efc a92c00850020c70f   	+EXPECT ','
    176                          @r:
-   177  8efe 60                 	rts
+   177  8f04 60                 	rts
    178                          fi_bm:
-   179  8eff a922004cd91c       	+ERROR E_BM
+   179  8f05 a922004cd91c       	+ERROR E_BM
    180                          
    181                          ; the column the output is at (D_FOUT's file, or the screen's cursor) -> D0.L. Keeps the rest
    182                          outcol:
-   183  8f05 a0f807b73829ff00   	+LDDB D_FOUT
-   184  8f0d f009               	beq @s
-   185  8f0f 18                 	clc
-   186  8f10 69ef07             	adc #D_FCOL-1
-   187  8f13 a8                 	tay
-   188  8f14 b738               	lda [a6],y
-   189  8f16 8004               	bra @r
+   183  8f0b a0f807b73829ff00   	+LDDB D_FOUT
+   184  8f13 f009               	beq @s
+   185  8f15 18                 	clc
+   186  8f16 69ef07             	adc #D_FCOL-1
+   187  8f19 a8                 	tay
+   188  8f1a b738               	lda [a6],y
+   189  8f1c 8004               	bra @r
    190                          @s:
-   191  8f18 af14fc1b           	lda IO_CON_CURSORH
+   191  8f1e af14fc1b           	lda IO_CON_CURSORH
    192                          @r:
-   193  8f1c 29ff00             	and #$00ff
-   194  8f1f 8500               	sta d0
-   195  8f21 6402               	stz d0+2
-   196  8f23 60                 	rts
+   193  8f22 29ff00             	and #$00ff
+   194  8f25 8500               	sta d0
+   195  8f27 6402               	stz d0+2
+   196  8f29 60                 	rts
    197                          
    198                          ; is the word at X (code bank, upper case, zero terminated) next at A5 (after spaces), as a
    199                          ; whole word? If so A5 goes past it and Z is set, else Z is clear. For AS, OUTPUT and
    200                          ; APPEND, which aren't keywords. Keeps D1-D7/A0-A4
    201                          isword:
-   202  8f24 da                 	phx
-   203  8f25 20b60f             	jsr peek
-   204  8f28 fa                 	plx
-   205  8f29 a00000             	ldy #0
+   202  8f2a da                 	phx
+   203  8f2b 20b60f             	jsr peek
+   204  8f2e fa                 	plx
+   205  8f2f a00000             	ldy #0
    206                          @l:
-   207  8f2c bd0000             	lda+2 0,x
-   208  8f2f 29ff00             	and #$00ff
-   209  8f32 f00f               	beq @e
-   210  8f34 8540               	sta t0
-   211  8f36 b734               	lda [a5],y
-   212  8f38 29ff00             	and #$00ff
-   213  8f3b c540               	cmp t0
-   214  8f3d d02b               	bne @no
-   215  8f3f e8                 	inx
-   216  8f40 c8                 	iny
-   217  8f41 80e9               	bra @l
+   207  8f32 bd0000             	lda+2 0,x
+   208  8f35 29ff00             	and #$00ff
+   209  8f38 f00f               	beq @e
+   210  8f3a 8540               	sta t0
+   211  8f3c b734               	lda [a5],y
+   212  8f3e 29ff00             	and #$00ff
+   213  8f41 c540               	cmp t0
+   214  8f43 d02b               	bne @no
+   215  8f45 e8                 	inx
+   216  8f46 c8                 	iny
+   217  8f47 80e9               	bra @l
    218                          @e:
-   219  8f43 b734               	lda [a5],y			; it mustn't go on as a longer name
-   220  8f45 29ff00             	and #$00ff
-   221  8f48 201b10             	jsr cr_islab
-   222  8f4b 901d               	bcc @no
-   223  8f4d c92400             	cmp #'$'
-   224  8f50 f018               	beq @no
-   225  8f52 c92500             	cmp #'%'
-   226  8f55 f013               	beq @no
-   227  8f57 c92600             	cmp #'&'
-   228  8f5a f00e               	beq @no
-   229  8f5c 98                 	tya
-   230  8f5d 18                 	clc
-   231  8f5e 6534               	adc a5
-   232  8f60 8534               	sta a5
-   233  8f62 9002               	bcc +
-   234  8f64 e636               	inc a5+2
-   235  8f66 a90000             +	lda #0
-   236  8f69 60                 	rts
+   219  8f49 b734               	lda [a5],y			; it mustn't go on as a longer name
+   220  8f4b 29ff00             	and #$00ff
+   221  8f4e 201b10             	jsr cr_islab
+   222  8f51 901d               	bcc @no
+   223  8f53 c92400             	cmp #'$'
+   224  8f56 f018               	beq @no
+   225  8f58 c92500             	cmp #'%'
+   226  8f5b f013               	beq @no
+   227  8f5d c92600             	cmp #'&'
+   228  8f60 f00e               	beq @no
+   229  8f62 98                 	tya
+   230  8f63 18                 	clc
+   231  8f64 6534               	adc a5
+   232  8f66 8534               	sta a5
+   233  8f68 9002               	bcc +
+   234  8f6a e636               	inc a5+2
+   235  8f6c a90000             +	lda #0
+   236  8f6f 60                 	rts
    237                          @no:
-   238  8f6a a90100             	lda #1
-   239  8f6d 60                 	rts
+   238  8f70 a90100             	lda #1
+   239  8f73 60                 	rts
    240                          
    241                          w_as:
-   242  8f6e 415300             	!tx "AS",0
+   242  8f74 415300             	!tx "AS",0
    243                          w_output:
-   244  8f71 4f555450555400     	!tx "OUTPUT",0
+   244  8f77 4f555450555400     	!tx "OUTPUT",0
    245                          w_append:
-   246  8f78 415050454e4400     	!tx "APPEND",0
+   246  8f7e 415050454e4400     	!tx "APPEND",0
    247                          
    248                          ; a string expression at A5 -> a counted path (up to 64 characters, else Bad file name) at
    249                          ; A1 (65 bytes). Keeps A1
    250                          getpath:
-   251  8f7f d426d424           	+PUSH32 a1
-   252  8f83 201280             	jsr evalstr
-   253  8f86 688524688526       	+POP32 a1
-   254  8f8c a08800b7388500c8...	+LDD32 D_VA+8, d0
-   255  8f99 a502               	lda d0+2
-   256  8f9b d02d               	bne @nm
-   257  8f9d a500               	lda d0
-   258  8f9f c94100             	cmp #65
-   259  8fa2 b026               	bcs @nm
-   260  8fa4 a08400b7388520c8...	+LDD32 D_VA+4, a0
-   261  8fb1 a600               	ldx d0
-   262  8fb3 a00000             	ldy #0
-   263  8fb6 e220               	+A8
-   264  8fb8 a500               	lda d0
-   265  8fba 8724               	sta [a1]
-   266  8fbc 8a                 	txa
-   267  8fbd f008               	beq @r
+   251  8f85 d426d424           	+PUSH32 a1
+   252  8f89 201280             	jsr evalstr
+   253  8f8c 688524688526       	+POP32 a1
+   254  8f92 a08800b7388500c8...	+LDD32 D_VA+8, d0
+   255  8f9f a502               	lda d0+2
+   256  8fa1 d02d               	bne @nm
+   257  8fa3 a500               	lda d0
+   258  8fa5 c94100             	cmp #65
+   259  8fa8 b026               	bcs @nm
+   260  8faa a08400b7388520c8...	+LDD32 D_VA+4, a0
+   261  8fb7 a600               	ldx d0
+   262  8fb9 a00000             	ldy #0
+   263  8fbc e220               	+A8
+   264  8fbe a500               	lda d0
+   265  8fc0 8724               	sta [a1]
+   266  8fc2 8a                 	txa
+   267  8fc3 f008               	beq @r
    268                          @l:
-   269  8fbf b720               	lda [a0],y
-   270  8fc1 c8                 	iny
-   271  8fc2 9724               	sta [a1],y
-   272  8fc4 ca                 	dex
-   273  8fc5 d0f8               	bne @l
+   269  8fc5 b720               	lda [a0],y
+   270  8fc7 c8                 	iny
+   271  8fc8 9724               	sta [a1],y
+   272  8fca ca                 	dex
+   273  8fcb d0f8               	bne @l
    274                          @r:
-   275  8fc7 c220               	+A16
-   276  8fc9 60                 	rts
+   275  8fcd c220               	+A16
+   276  8fcf 60                 	rts
    277                          @nm:
-   278  8fca a928004cd91c       	+ERROR E_NM
+   278  8fd0 a928004cd91c       	+ERROR E_NM
    279                          
    280                          ; at the end of a statement (nothing, : or ELSE)? Z set if so. D0 = A = the next character
    281                          stmtend:
-   282  8fd0 20b60f             	jsr peek
-   283  8fd3 f008               	beq @r
-   284  8fd5 c93a00             	cmp #':'
-   285  8fd8 f003               	beq @r
-   286  8fda c9a200             	cmp #TK_ELSE
+   282  8fd6 20b60f             	jsr peek
+   283  8fd9 f008               	beq @r
+   284  8fdb c93a00             	cmp #':'
+   285  8fde f003               	beq @r
+   286  8fe0 c9a200             	cmp #TK_ELSE
    287                          @r:
-   288  8fdd 60                 	rts
+   288  8fe3 60                 	rts
    289                          
    290                          ; MLI call A with a 2 parameter table: +1 the ref_num of file index D3, +2 a 3 byte value
    291                          ; D1 -> D1.L = that value after the call (GET_MARK, SET_MARK, GET_EOF, SET_EOF), D0.B = the
    292                          ; ProDOS error, Z set if none. Keeps all but D0-D1
    293                          fcall2:
-   294  8fde 48                 	pha
-   295  8fdf a90200             	lda #2
-   296  8fe2 20758e             	jsr fi_pref
-   297  8fe5 8f000f00           	sta+3 FT
-   298  8fe9 a504               	lda d1
-   299  8feb 8f020f00           	sta+3 FT+2
-   300  8fef a505               	lda d1+1
-   301  8ff1 8f030f00           	sta+3 FT+3
-   302  8ff5 68                 	pla
-   303  8ff6 20d88d             	jsr mli
-   304  8ff9 af020f00           	lda+3 FT+2
-   305  8ffd 8504               	sta d1
-   306  8fff af040f00           	lda+3 FT+4
-   307  9003 29ff00             	and #$00ff
-   308  9006 8506               	sta d1+2
-   309  9008 a500               	lda d0
-   310  900a 60                 	rts
+   294  8fe4 48                 	pha
+   295  8fe5 a90200             	lda #2
+   296  8fe8 207b8e             	jsr fi_pref
+   297  8feb 8f000f00           	sta+3 FT
+   298  8fef a504               	lda d1
+   299  8ff1 8f020f00           	sta+3 FT+2
+   300  8ff5 a505               	lda d1+1
+   301  8ff7 8f030f00           	sta+3 FT+3
+   302  8ffb 68                 	pla
+   303  8ffc 20de8d             	jsr mli
+   304  8fff af020f00           	lda+3 FT+2
+   305  9003 8504               	sta d1
+   306  9005 af040f00           	lda+3 FT+4
+   307  9009 29ff00             	and #$00ff
+   308  900c 8506               	sta d1+2
+   309  900e a500               	lda d0
+   310  9010 60                 	rts
    311                          
    312                          ; CREATE the path at A1 (counted) with file type D1.B and storage type D2.B ($01 a file, $0D
    313                          ; a directory), access $C3, dated now -> D0.B = the ProDOS error, Z set if none. Keeps all
    314                          ; but D0
    315                          create:
-   316  900b a90700             	lda #7
-   317  900e 8f000f00           	sta+3 FT
-   318  9012 a20100             	ldx #1
-   319  9015 20148e             	jsr put24
-   320  9018 a504               	lda d1
-   321  901a eb                 	xba
-   322  901b 2900ff             	and #$ff00
-   323  901e 09c300             	ora #$c3
-   324  9021 8f040f00           	sta+3 FT+4			; +4 access, +5 file_type
-   325  9025 a90000             	lda #0
-   326  9028 8f060f00           	sta+3 FT+6			; aux_type
-   327  902c 8f0a0f00           	sta+3 FT+10
-   328  9030 8f0b0f00           	sta+3 FT+11			; the dates
-   329  9034 a508               	lda d2
-   330  9036 29ff00             	and #$00ff
-   331  9039 8f080f00           	sta+3 FT+8			; storage_type, +9 0
-   332  903d a9c000             	lda #$c0
-   333  9040 4cd88d             	jmp mli
+   316  9011 a90700             	lda #7
+   317  9014 8f000f00           	sta+3 FT
+   318  9018 a20100             	ldx #1
+   319  901b 201a8e             	jsr put24
+   320  901e a504               	lda d1
+   321  9020 eb                 	xba
+   322  9021 2900ff             	and #$ff00
+   323  9024 09c300             	ora #$c3
+   324  9027 8f040f00           	sta+3 FT+4			; +4 access, +5 file_type
+   325  902b a90000             	lda #0
+   326  902e 8f060f00           	sta+3 FT+6			; aux_type
+   327  9032 8f0a0f00           	sta+3 FT+10
+   328  9036 8f0b0f00           	sta+3 FT+11			; the dates
+   329  903a a508               	lda d2
+   330  903c 29ff00             	and #$00ff
+   331  903f 8f080f00           	sta+3 FT+8			; storage_type, +9 0
+   332  9043 a9c000             	lda #$c0
+   333  9046 4cde8d             	jmp mli
    334                          
    335                          ; close file index D3 (if it's open) -> D0.B = the ProDOS error, Z set if none. The number
    336                          ; is free afterwards even if the CLOSE failed. Keeps all but D0
    337                          closef:
-   338  9043 6400               	stz d0
-   339  9045 6402               	stz d0+2
-   340  9047 a9e807             	lda #D_FMODE
-   341  904a 20648e             	jsr fi_at
-   342  904d a90000             	lda #0
-   343  9050 206e8e             	jsr fi_st
-   344  9053 a9e007             	lda #D_FREF
-   345  9056 20648e             	jsr fi_at
-   346  9059 f016               	beq @r
-   347  905b 48                 	pha
-   348  905c a90000             	lda #0
-   349  905f 206e8e             	jsr fi_st
-   350  9062 68                 	pla
-   351  9063 eb                 	xba
-   352  9064 090100             	ora #1
-   353  9067 8f000f00           	sta+3 FT
-   354  906b a9cc00             	lda #$cc
-   355  906e 20d88d             	jsr mli
+   338  9049 6400               	stz d0
+   339  904b 6402               	stz d0+2
+   340  904d a9e807             	lda #D_FMODE
+   341  9050 206a8e             	jsr fi_at
+   342  9053 a90000             	lda #0
+   343  9056 20748e             	jsr fi_st
+   344  9059 a9e007             	lda #D_FREF
+   345  905c 206a8e             	jsr fi_at
+   346  905f f016               	beq @r
+   347  9061 48                 	pha
+   348  9062 a90000             	lda #0
+   349  9065 20748e             	jsr fi_st
+   350  9068 68                 	pla
+   351  9069 eb                 	xba
+   352  906a 090100             	ora #1
+   353  906d 8f000f00           	sta+3 FT
+   354  9071 a9cc00             	lda #$cc
+   355  9074 20de8d             	jsr mli
    356                          @r:
-   357  9071 a500               	lda d0
-   358  9073 60                 	rts
+   357  9077 a500               	lda d0
+   358  9079 60                 	rts
    359                          
    360                          ; close every file (RUN, NEW, CLEAR, END, LOMEM, editing the program); errors are ignored.
    361                          ; Keeps all registers
    362                          closeall:
-   363  9074 d402d400           	+PUSH32 d0
-   364  9078 d40ed40c           	+PUSH32 d3
-   365  907c a0f807e220a90097...	+CLRDB D_FOUT
-   366  9087 a90700             	lda #7
-   367  908a 850c               	sta d3
-   368  908c 640e               	stz d3+2
+   363  907a d402d400           	+PUSH32 d0
+   364  907e d40ed40c           	+PUSH32 d3
+   365  9082 a0f807e220a90097...	+CLRDB D_FOUT
+   366  908d a90700             	lda #7
+   367  9090 850c               	sta d3
+   368  9092 640e               	stz d3+2
    369                          @l:
-   370  908e 204390             	jsr closef
-   371  9091 c60c               	dec d3
-   372  9093 10f9               	bpl @l
-   373  9095 68850c68850e       	+POP32 d3
-   374  909b 688500688502       	+POP32 d0
-   375  90a1 60                 	rts
+   370  9094 204990             	jsr closef
+   371  9097 c60c               	dec d3
+   372  9099 10f9               	bpl @l
+   373  909b 68850c68850e       	+POP32 d3
+   374  90a1 688500688502       	+POP32 d0
+   375  90a7 60                 	rts
    376                          
    377                          ; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
    378                          ; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
    379                          fwrite:
-   380  90a2 d40ad408           	+PUSH32 d2
-   381  90a6 d412d410           	+PUSH32 d4
-   382  90aa d422d420           	+PUSH32 a0
+   380  90a8 d40ad408           	+PUSH32 d2
+   381  90ac d412d410           	+PUSH32 d4
+   382  90b0 d422d420           	+PUSH32 a0
    383                          @l:
-   384  90ae a508               	lda d2
-   385  90b0 050a               	ora d2+2
-   386  90b2 f07c               	beq @x
-   387  90b4 a50a               	lda d2+2			; at most 32K at a time
-   388  90b6 d007               	bne @big
-   389  90b8 a508               	lda d2
-   390  90ba c90180             	cmp #$8001
-   391  90bd 9003               	bcc @c
+   384  90b4 a508               	lda d2
+   385  90b6 050a               	ora d2+2
+   386  90b8 f07c               	beq @x
+   387  90ba a50a               	lda d2+2			; at most 32K at a time
+   388  90bc d007               	bne @big
+   389  90be a508               	lda d2
+   390  90c0 c90180             	cmp #$8001
+   391  90c3 9003               	bcc @c
    392                          @big:
-   393  90bf a90080             	lda #$8000
+   393  90c5 a90080             	lda #$8000
    394                          @c:
-   395  90c2 8510               	sta d4
-   396  90c4 8f050f00           	sta+3 FT+5
-   397  90c8 a90400             	lda #4
-   398  90cb 20758e             	jsr fi_pref
-   399  90ce 8f000f00           	sta+3 FT
-   400  90d2 a520               	lda a0
-   401  90d4 8f020f00           	sta+3 FT+2
-   402  90d8 a521               	lda a0+1
-   403  90da 8f030f00           	sta+3 FT+3
-   404  90de a9cb00             	lda #$cb
-   405  90e1 20d88d             	jsr mli
-   406  90e4 f003               	beq @ok
-   407  90e6 4c218e             	jmp ferr
+   395  90c8 8510               	sta d4
+   396  90ca 8f050f00           	sta+3 FT+5
+   397  90ce a90400             	lda #4
+   398  90d1 207b8e             	jsr fi_pref
+   399  90d4 8f000f00           	sta+3 FT
+   400  90d8 a520               	lda a0
+   401  90da 8f020f00           	sta+3 FT+2
+   402  90de a521               	lda a0+1
+   403  90e0 8f030f00           	sta+3 FT+3
+   404  90e4 a9cb00             	lda #$cb
+   405  90e7 20de8d             	jsr mli
+   406  90ea f003               	beq @ok
+   407  90ec 4c278e             	jmp ferr
    408                          @ok:
-   409  90e9 a9f007             	lda #D_FCOL			; the column
-   410  90ec 20648e             	jsr fi_at
-   411  90ef 5a                 	phy
-   412  90f0 8540               	sta t0
-   413  90f2 a00000             	ldy #0
+   409  90ef a9f007             	lda #D_FCOL			; the column
+   410  90f2 206a8e             	jsr fi_at
+   411  90f5 5a                 	phy
+   412  90f6 8540               	sta t0
+   413  90f8 a00000             	ldy #0
    414                          @cl:
-   415  90f5 b720               	lda [a0],y
-   416  90f7 29ff00             	and #$00ff
-   417  90fa c90d00             	cmp #13
-   418  90fd d004               	bne @cn
-   419  90ff 6440               	stz t0
-   420  9101 8009               	bra @ce
+   415  90fb b720               	lda [a0],y
+   416  90fd 29ff00             	and #$00ff
+   417  9100 c90d00             	cmp #13
+   418  9103 d004               	bne @cn
+   419  9105 6440               	stz t0
+   420  9107 8009               	bra @ce
    421                          @cn:
-   422  9103 a540               	lda t0
-   423  9105 c9ff00             	cmp #$ff
-   424  9108 f002               	beq @ce
-   425  910a e640               	inc t0
+   422  9109 a540               	lda t0
+   423  910b c9ff00             	cmp #$ff
+   424  910e f002               	beq @ce
+   425  9110 e640               	inc t0
    426                          @ce:
-   427  910c c8                 	iny
-   428  910d c410               	cpy d4
-   429  910f d0e4               	bne @cl
-   430  9111 7a                 	ply
-   431  9112 a540               	lda t0
-   432  9114 206e8e             	jsr fi_st
-   433  9117 18                 	clc
-   434  9118 a520               	lda a0
-   435  911a 6510               	adc d4
-   436  911c 8520               	sta a0
-   437  911e 9002               	bcc +
-   438  9120 e622               	inc a0+2
-   439  9122 38                 +	sec
-   440  9123 a508               	lda d2
-   441  9125 e510               	sbc d4
-   442  9127 8508               	sta d2
-   443  9129 b083               	bcs @l
-   444  912b c60a               	dec d2+2
-   445  912d 827eff             	brl @l
+   427  9112 c8                 	iny
+   428  9113 c410               	cpy d4
+   429  9115 d0e4               	bne @cl
+   430  9117 7a                 	ply
+   431  9118 a540               	lda t0
+   432  911a 20748e             	jsr fi_st
+   433  911d 18                 	clc
+   434  911e a520               	lda a0
+   435  9120 6510               	adc d4
+   436  9122 8520               	sta a0
+   437  9124 9002               	bcc +
+   438  9126 e622               	inc a0+2
+   439  9128 38                 +	sec
+   440  9129 a508               	lda d2
+   441  912b e510               	sbc d4
+   442  912d 8508               	sta d2
+   443  912f b083               	bcs @l
+   444  9131 c60a               	dec d2+2
+   445  9133 827eff             	brl @l
    446                          @x:
-   447  9130 688520688522       	+POP32 a0
-   448  9136 688510688512       	+POP32 d4
-   449  913c 68850868850a       	+POP32 d2
-   450  9142 60                 	rts
+   447  9136 688520688522       	+POP32 a0
+   448  913c 688510688512       	+POP32 d4
+   449  9142 68850868850a       	+POP32 d2
+   450  9148 60                 	rts
    451                          
    452                          ; go back D0.L bytes in file index D3 (INPUT # read further than it used), and forget the
    453                          ; CR at the end of the last line (D_FMODE bit 7) -> D0.B = the ProDOS error, Z set if none.
    454                          ; Keeps all but D0-D1
    455                          fback:
-   456  9143 d402d400           	+PUSH32 d0
-   457  9147 a9cf00             	lda #$cf			; GET_MARK
-   458  914a 20de8f             	jsr fcall2
-   459  914d d018               	bne @r
-   460  914f 38                 	sec
-   461  9150 a504               	lda d1
-   462  9152 e301               	sbc 1,s
-   463  9154 8504               	sta d1
-   464  9156 a506               	lda d1+2
-   465  9158 e303               	sbc 3,s
-   466  915a 8506               	sta d1+2
-   467  915c a9ce00             	lda #$ce			; SET_MARK
-   468  915f 20de8f             	jsr fcall2
-   469  9162 d003               	bne @r
-   470  9164 206c91             	jsr fi_nocr
+   456  9149 d402d400           	+PUSH32 d0
+   457  914d a9cf00             	lda #$cf			; GET_MARK
+   458  9150 20e48f             	jsr fcall2
+   459  9153 d018               	bne @r
+   460  9155 38                 	sec
+   461  9156 a504               	lda d1
+   462  9158 e301               	sbc 1,s
+   463  915a 8504               	sta d1
+   464  915c a506               	lda d1+2
+   465  915e e303               	sbc 3,s
+   466  9160 8506               	sta d1+2
+   467  9162 a9ce00             	lda #$ce			; SET_MARK
+   468  9165 20e48f             	jsr fcall2
+   469  9168 d003               	bne @r
+   470  916a 207291             	jsr fi_nocr
    471                          @r:
-   472  9167 68                 	pla
-   473  9168 68                 	pla
-   474  9169 a500               	lda d0
-   475  916b 60                 	rts
+   472  916d 68                 	pla
+   473  916e 68                 	pla
+   474  916f a500               	lda d0
+   475  9171 60                 	rts
    476                          
    477                          ; clear D_FMODE bit 7 of file index D3
    478                          fi_nocr:
-   479  916c a9e807             	lda #D_FMODE
-   480  916f 20648e             	jsr fi_at
-   481  9172 297f00             	and #$7f
-   482  9175 4c6e8e             	jmp fi_st
+   479  9172 a9e807             	lda #D_FMODE
+   480  9175 206a8e             	jsr fi_at
+   481  9178 297f00             	and #$7f
+   482  917b 4c748e             	jmp fi_st
    483                          
    484                          ; read the next line of file index D3 (open for INPUT: NEWLINE stops a READ at a CR) into a
    485                          ; temporary string -> A0 = the text (a zero after it), D1.L = its length, D2.L = how many
@@ -15690,422 +15693,422 @@
    489                          ; can be up to 65535 characters (else String too long). Keeps D3-D7/A1-A4
    490                          ;   D4 the bytes in the buffer, D5 its size, D6 the bytes read, D7 the request, A4 the buffer
    491                          frdline:
-   492  9178 d412d410           	+PUSH32 d4
-   493  917c d416d414           	+PUSH32 d5
-   494  9180 d41ad418           	+PUSH32 d6
-   495  9184 d41ed41c           	+PUSH32 d7
-   496  9188 d426d424           	+PUSH32 a1
-   497  918c d432d430           	+PUSH32 a4
-   498  9190 a90001             	lda #256
-   499  9193 8514               	sta d5
-   500  9195 6416               	stz d5+2
-   501  9197 1a                 	inc
-   502  9198 8500               	sta d0
-   503  919a 6402               	stz d0+2
-   504  919c 206f7b             	jsr talloc
-   505  919f a5208530a5228532   	+MOV32 a0, a4
-   506  91a7 6410               	stz d4
-   507  91a9 6412               	stz d4+2
-   508  91ab 641a               	stz d6+2
-   509  91ad 641e               	stz d7+2
+   492  917e d412d410           	+PUSH32 d4
+   493  9182 d416d414           	+PUSH32 d5
+   494  9186 d41ad418           	+PUSH32 d6
+   495  918a d41ed41c           	+PUSH32 d7
+   496  918e d426d424           	+PUSH32 a1
+   497  9192 d432d430           	+PUSH32 a4
+   498  9196 a90001             	lda #256
+   499  9199 8514               	sta d5
+   500  919b 6416               	stz d5+2
+   501  919d 1a                 	inc
+   502  919e 8500               	sta d0
+   503  91a0 6402               	stz d0+2
+   504  91a2 206f7b             	jsr talloc
+   505  91a5 a5208530a5228532   	+MOV32 a0, a4
+   506  91ad 6410               	stz d4
+   507  91af 6412               	stz d4+2
+   508  91b1 641a               	stz d6+2
+   509  91b3 641e               	stz d7+2
    510                          @rd:
-   511  91af a90400             	lda #4
-   512  91b2 20758e             	jsr fi_pref
-   513  91b5 8f000f00           	sta+3 FT
-   514  91b9 18                 	clc
-   515  91ba a530               	lda a4
-   516  91bc 6510               	adc d4
-   517  91be 8f020f00           	sta+3 FT+2
-   518  91c2 a532               	lda a4+2
-   519  91c4 690000             	adc #0
-   520  91c7 e220               	+A8
-   521  91c9 8f040f00           	sta+3 FT+4
-   522  91cd c220               	+A16
-   523  91cf 38                 	sec
-   524  91d0 a514               	lda d5
-   525  91d2 e510               	sbc d4
-   526  91d4 851c               	sta d7				; the request
-   527  91d6 8f050f00           	sta+3 FT+5
-   528  91da a9ca00             	lda #$ca
-   529  91dd 20d88d             	jsr mli
-   530  91e0 f01c               	beq @got
-   531  91e2 c94c00             	cmp #$4c
-   532  91e5 f003               	beq @eof
-   533  91e7 4c218e             	jmp ferr
+   511  91b5 a90400             	lda #4
+   512  91b8 207b8e             	jsr fi_pref
+   513  91bb 8f000f00           	sta+3 FT
+   514  91bf 18                 	clc
+   515  91c0 a530               	lda a4
+   516  91c2 6510               	adc d4
+   517  91c4 8f020f00           	sta+3 FT+2
+   518  91c8 a532               	lda a4+2
+   519  91ca 690000             	adc #0
+   520  91cd e220               	+A8
+   521  91cf 8f040f00           	sta+3 FT+4
+   522  91d3 c220               	+A16
+   523  91d5 38                 	sec
+   524  91d6 a514               	lda d5
+   525  91d8 e510               	sbc d4
+   526  91da 851c               	sta d7				; the request
+   527  91dc 8f050f00           	sta+3 FT+5
+   528  91e0 a9ca00             	lda #$ca
+   529  91e3 20de8d             	jsr mli
+   530  91e6 f01c               	beq @got
+   531  91e8 c94c00             	cmp #$4c
+   532  91eb f003               	beq @eof
+   533  91ed 4c278e             	jmp ferr
    534                          @eof:
-   535  91ea 6408               	stz d2				; the end of the file
-   536  91ec 640a               	stz d2+2
-   537  91ee a510               	lda d4
-   538  91f0 f003               	beq +
-   539  91f2 820c01             	brl @fin
-   540  91f5 6404               +	stz d1				; nothing at all
-   541  91f7 6406               	stz d1+2
-   542  91f9 202593             	jsr fi_pop
-   543  91fc 38                 	sec
-   544  91fd 60                 	rts
+   535  91f0 6408               	stz d2				; the end of the file
+   536  91f2 640a               	stz d2+2
+   537  91f4 a510               	lda d4
+   538  91f6 f003               	beq +
+   539  91f8 820c01             	brl @fin
+   540  91fb 6404               +	stz d1				; nothing at all
+   541  91fd 6406               	stz d1+2
+   542  91ff 202b93             	jsr fi_pop
+   543  9202 38                 	sec
+   544  9203 60                 	rts
    545                          @got:
-   546  91fe af070f00           	lda+3 FT+7
-   547  9202 8518               	sta d6				; the bytes read
-   548  9204 a9e807             	lda #D_FMODE
-   549  9207 20648e             	jsr fi_at
-   550  920a 898000             	bit #$80
-   551  920d f037               	beq @nsk
-   552  920f 206c91             	jsr fi_nocr
-   553  9212 a730               	lda [a4]
-   554  9214 29ff00             	and #$00ff
-   555  9217 c90a00             	cmp #10				; the LF of a CR LF: drop it
-   556  921a d02a               	bne @nsk
-   557  921c c618               	dec d6
-   558  921e c61c               	dec d7
-   559  9220 a5308524a5328526   	+MOV32 a4, a1
-   560  9228 a5308520a5328522   	+MOV32 a4, a0
-   561  9230 e620d002e622       	+INC32 a0
-   562  9236 a518               	lda d6
-   563  9238 8500               	sta d0
-   564  923a 6402               	stz d0+2
-   565  923c 20af7b             	jsr copyb
-   566  923f a518               	lda d6
-   567  9241 d003               	bne @nsk
-   568  9243 8269ff             	brl @rd
+   546  9204 af070f00           	lda+3 FT+7
+   547  9208 8518               	sta d6				; the bytes read
+   548  920a a9e807             	lda #D_FMODE
+   549  920d 206a8e             	jsr fi_at
+   550  9210 898000             	bit #$80
+   551  9213 f037               	beq @nsk
+   552  9215 207291             	jsr fi_nocr
+   553  9218 a730               	lda [a4]
+   554  921a 29ff00             	and #$00ff
+   555  921d c90a00             	cmp #10				; the LF of a CR LF: drop it
+   556  9220 d02a               	bne @nsk
+   557  9222 c618               	dec d6
+   558  9224 c61c               	dec d7
+   559  9226 a5308524a5328526   	+MOV32 a4, a1
+   560  922e a5308520a5328522   	+MOV32 a4, a0
+   561  9236 e620d002e622       	+INC32 a0
+   562  923c a518               	lda d6
+   563  923e 8500               	sta d0
+   564  9240 6402               	stz d0+2
+   565  9242 20af7b             	jsr copyb
+   566  9245 a518               	lda d6
+   567  9247 d003               	bne @nsk
+   568  9249 8269ff             	brl @rd
    569                          @nsk:
-   570  9246 18                 	clc				; a LF in what was read?
-   571  9247 a530               	lda a4
-   572  9249 6510               	adc d4
-   573  924b 8520               	sta a0
-   574  924d a532               	lda a4+2
-   575  924f 690000             	adc #0
-   576  9252 8522               	sta a0+2
-   577  9254 a00000             	ldy #0
+   570  924c 18                 	clc				; a LF in what was read?
+   571  924d a530               	lda a4
+   572  924f 6510               	adc d4
+   573  9251 8520               	sta a0
+   574  9253 a532               	lda a4+2
+   575  9255 690000             	adc #0
+   576  9258 8522               	sta a0+2
+   577  925a a00000             	ldy #0
    578                          @lf:
-   579  9257 c418               	cpy d6
-   580  9259 b029               	bcs @nolf
-   581  925b b720               	lda [a0],y
-   582  925d 29ff00             	and #$00ff
-   583  9260 c90a00             	cmp #10
-   584  9263 f003               	beq @islf
-   585  9265 c8                 	iny
-   586  9266 80ef               	bra @lf
+   579  925d c418               	cpy d6
+   580  925f b029               	bcs @nolf
+   581  9261 b720               	lda [a0],y
+   582  9263 29ff00             	and #$00ff
+   583  9266 c90a00             	cmp #10
+   584  9269 f003               	beq @islf
+   585  926b c8                 	iny
+   586  926c 80ef               	bra @lf
    587                          @islf:
-   588  9268 98                 	tya				; the line ends there
-   589  9269 18                 	clc
-   590  926a 6510               	adc d4
-   591  926c 8510               	sta d4
-   592  926e 8440               	sty t0
-   593  9270 a518               	lda d6
-   594  9272 38                 	sec
-   595  9273 e540               	sbc t0
-   596  9275 3a                 	dec				; the bytes read after the LF: go back
-   597  9276 f02f               	beq @one
-   598  9278 8500               	sta d0
-   599  927a 6402               	stz d0+2
-   600  927c 204391             	jsr fback
-   601  927f f026               	beq @one
-   602  9281 4c218e             	jmp ferr
+   588  926e 98                 	tya				; the line ends there
+   589  926f 18                 	clc
+   590  9270 6510               	adc d4
+   591  9272 8510               	sta d4
+   592  9274 8440               	sty t0
+   593  9276 a518               	lda d6
+   594  9278 38                 	sec
+   595  9279 e540               	sbc t0
+   596  927b 3a                 	dec				; the bytes read after the LF: go back
+   597  927c f02f               	beq @one
+   598  927e 8500               	sta d0
+   599  9280 6402               	stz d0+2
+   600  9282 204991             	jsr fback
+   601  9285 f026               	beq @one
+   602  9287 4c278e             	jmp ferr
    603                          @nolf:
-   604  9284 a518               	lda d6
-   605  9286 f075               	beq @short
-   606  9288 a418               	ldy d6
-   607  928a 88                 	dey
-   608  928b b720               	lda [a0],y
-   609  928d 29ff00             	and #$00ff
-   610  9290 c90d00             	cmp #13
-   611  9293 d01b               	bne @nocr
-   612  9295 98                 	tya				; a CR (the NEWLINE stop)
-   613  9296 18                 	clc
-   614  9297 6510               	adc d4
-   615  9299 8510               	sta d4
-   616  929b a9e807             	lda #D_FMODE
-   617  929e 20648e             	jsr fi_at
-   618  92a1 098000             	ora #$80
-   619  92a4 206e8e             	jsr fi_st
+   604  928a a518               	lda d6
+   605  928c f075               	beq @short
+   606  928e a418               	ldy d6
+   607  9290 88                 	dey
+   608  9291 b720               	lda [a0],y
+   609  9293 29ff00             	and #$00ff
+   610  9296 c90d00             	cmp #13
+   611  9299 d01b               	bne @nocr
+   612  929b 98                 	tya				; a CR (the NEWLINE stop)
+   613  929c 18                 	clc
+   614  929d 6510               	adc d4
+   615  929f 8510               	sta d4
+   616  92a1 a9e807             	lda #D_FMODE
+   617  92a4 206a8e             	jsr fi_at
+   618  92a7 098000             	ora #$80
+   619  92aa 20748e             	jsr fi_st
    620                          @one:
-   621  92a7 a90100             	lda #1
-   622  92aa 8508               	sta d2
-   623  92ac 640a               	stz d2+2
-   624  92ae 8051               	bra @fin
+   621  92ad a90100             	lda #1
+   622  92b0 8508               	sta d2
+   623  92b2 640a               	stz d2+2
+   624  92b4 8051               	bra @fin
    625                          @nocr:
-   626  92b0 a510               	lda d4
-   627  92b2 18                 	clc
-   628  92b3 6518               	adc d6
-   629  92b5 8510               	sta d4
-   630  92b7 a518               	lda d6
-   631  92b9 c51c               	cmp d7
-   632  92bb 9040               	bcc @short			; less than asked for: the end of the file
-   633  92bd a514               	lda d5				; the buffer is full: twice the size
-   634  92bf c9ffff             	cmp #$ffff
-   635  92c2 b05b               	bcs @ls
-   636  92c4 0a                 	asl
-   637  92c5 9003               	bcc +
-   638  92c7 a9ffff             	lda #$ffff
-   639  92ca 8514               +	sta d5
-   640  92cc 8500               	sta d0
-   641  92ce 6402               	stz d0+2
-   642  92d0 e600d002e602       	+INC32 d0
-   643  92d6 206f7b             	jsr talloc
-   644  92d9 a5208524a5228526   	+MOV32 a0, a1
-   645  92e1 a5308520a5328522   	+MOV32 a4, a0
-   646  92e9 a5248530a5268532   	+MOV32 a1, a4
-   647  92f1 a510               	lda d4
-   648  92f3 8500               	sta d0
-   649  92f5 6402               	stz d0+2
-   650  92f7 20af7b             	jsr copyb
-   651  92fa 82b2fe             	brl @rd
+   626  92b6 a510               	lda d4
+   627  92b8 18                 	clc
+   628  92b9 6518               	adc d6
+   629  92bb 8510               	sta d4
+   630  92bd a518               	lda d6
+   631  92bf c51c               	cmp d7
+   632  92c1 9040               	bcc @short			; less than asked for: the end of the file
+   633  92c3 a514               	lda d5				; the buffer is full: twice the size
+   634  92c5 c9ffff             	cmp #$ffff
+   635  92c8 b05b               	bcs @ls
+   636  92ca 0a                 	asl
+   637  92cb 9003               	bcc +
+   638  92cd a9ffff             	lda #$ffff
+   639  92d0 8514               +	sta d5
+   640  92d2 8500               	sta d0
+   641  92d4 6402               	stz d0+2
+   642  92d6 e600d002e602       	+INC32 d0
+   643  92dc 206f7b             	jsr talloc
+   644  92df a5208524a5228526   	+MOV32 a0, a1
+   645  92e7 a5308520a5328522   	+MOV32 a4, a0
+   646  92ef a5248530a5268532   	+MOV32 a1, a4
+   647  92f7 a510               	lda d4
+   648  92f9 8500               	sta d0
+   649  92fb 6402               	stz d0+2
+   650  92fd 20af7b             	jsr copyb
+   651  9300 82b2fe             	brl @rd
    652                          @short:
-   653  92fd 6408               	stz d2
-   654  92ff 640a               	stz d2+2
+   653  9303 6408               	stz d2
+   654  9305 640a               	stz d2+2
    655                          @fin:
-   656  9301 a410               	ldy d4
-   657  9303 a90000             	lda #0
-   658  9306 e220               	+A8
-   659  9308 9730               	sta [a4],y
-   660  930a c220               	+A16
-   661  930c a5308520a5328522   	+MOV32 a4, a0
-   662  9314 a510               	lda d4
-   663  9316 8504               	sta d1
-   664  9318 6406               	stz d1+2
-   665  931a 202593             	jsr fi_pop
-   666  931d 18                 	clc
-   667  931e 60                 	rts
+   656  9307 a410               	ldy d4
+   657  9309 a90000             	lda #0
+   658  930c e220               	+A8
+   659  930e 9730               	sta [a4],y
+   660  9310 c220               	+A16
+   661  9312 a5308520a5328522   	+MOV32 a4, a0
+   662  931a a510               	lda d4
+   663  931c 8504               	sta d1
+   664  931e 6406               	stz d1+2
+   665  9320 202b93             	jsr fi_pop
+   666  9323 18                 	clc
+   667  9324 60                 	rts
    668                          @ls:
-   669  931f a90c004cd91c       	+ERROR E_LS
+   669  9325 a90c004cd91c       	+ERROR E_LS
    670                          
    671                          ; frdline's end: pull what it kept (the return address is under them)
    672                          fi_pop:
-   673  9325 fa                 	plx				; (this routine's return address)
-   674  9326 688530688532       	+POP32 a4
-   675  932c 688524688526       	+POP32 a1
-   676  9332 68851c68851e       	+POP32 d7
-   677  9338 68851868851a       	+POP32 d6
-   678  933e 688514688516       	+POP32 d5
-   679  9344 688510688512       	+POP32 d4
-   680  934a da                 	phx
-   681  934b 60                 	rts
+   673  932b fa                 	plx				; (this routine's return address)
+   674  932c 688530688532       	+POP32 a4
+   675  9332 688524688526       	+POP32 a1
+   676  9338 68851c68851e       	+POP32 d7
+   677  933e 68851868851a       	+POP32 d6
+   678  9344 688514688516       	+POP32 d5
+   679  934a 688510688512       	+POP32 d4
+   680  9350 da                 	phx
+   681  9351 60                 	rts
    682                          
    683                          ; S -> A1 (bank 0): the space a statement just took on the stack (tsc, sbc, tcs)
    684                          fi_sa1:
-   685  934c 3b                 	tsc
-   686  934d 1a                 	inc
-   687  934e 1a                 	inc
-   688  934f 1a                 	inc				; (above this call's return address)
-   689  9350 8524               	sta a1
-   690  9352 6426               	stz a1+2
-   691  9354 60                 	rts
+   685  9352 3b                 	tsc
+   686  9353 1a                 	inc
+   687  9354 1a                 	inc
+   688  9355 1a                 	inc				; (above this call's return address)
+   689  9356 8524               	sta a1
+   690  9358 6426               	stz a1+2
+   691  935a 60                 	rts
    692                          
    693                          fi_sn:
-   694  9355 a900004cd91c       	+ERROR E_SN
+   694  935b a900004cd91c       	+ERROR E_SN
    695                          fi_ao:
-   696  935b a923004cd91c       	+ERROR E_AO
+   696  9361 a923004cd91c       	+ERROR E_AO
    697                          
    698                          ; OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
    699                          ;   INPUT: the file must be there. OUTPUT: made if it isn't (TXT), emptied if it is.
    700                          ;   APPEND: made if it isn't, written at its end
    701                          st_open:
-   702  9361 3b                 	tsc				; 66 bytes: the path
-   703  9362 38                 	sec
-   704  9363 e94200             	sbc #66
-   705  9366 1b                 	tcs
-   706  9367 204c93             	jsr fi_sa1
-   707  936a 207f8f             	jsr getpath
-   708  936d a98100850020c70f   	+EXPECT TK_FOR
-   709  9375 a90100             	lda #1				; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
-   710  9378 8510               	sta d4
-   711  937a 6412               	stz d4+2
-   712  937c 20b60f             	jsr peek
-   713  937f c98400             	cmp #TK_INPUT
-   714  9382 d008               	bne @o
-   715  9384 e634d002e636       	+INC32 a5
-   716  938a 8014               	bra @as
+   702  9367 3b                 	tsc				; 66 bytes: the path
+   703  9368 38                 	sec
+   704  9369 e94200             	sbc #66
+   705  936c 1b                 	tcs
+   706  936d 205293             	jsr fi_sa1
+   707  9370 20858f             	jsr getpath
+   708  9373 a98100850020c70f   	+EXPECT TK_FOR
+   709  937b a90100             	lda #1				; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
+   710  937e 8510               	sta d4
+   711  9380 6412               	stz d4+2
+   712  9382 20b60f             	jsr peek
+   713  9385 c98400             	cmp #TK_INPUT
+   714  9388 d008               	bne @o
+   715  938a e634d002e636       	+INC32 a5
+   716  9390 8014               	bra @as
    717                          @o:
-   718  938c e610               	inc d4
-   719  938e a2718f             	ldx #w_output
-   720  9391 20248f             	jsr isword
-   721  9394 f00a               	beq @as
-   722  9396 e610               	inc d4
-   723  9398 a2788f             	ldx #w_append
-   724  939b 20248f             	jsr isword
-   725  939e d0b5               	bne fi_sn
+   718  9392 e610               	inc d4
+   719  9394 a2778f             	ldx #w_output
+   720  9397 202a8f             	jsr isword
+   721  939a f00a               	beq @as
+   722  939c e610               	inc d4
+   723  939e a27e8f             	ldx #w_append
+   724  93a1 202a8f             	jsr isword
+   725  93a4 d0b5               	bne fi_sn
    726                          @as:
-   727  93a0 a26e8f             	ldx #w_as
-   728  93a3 20248f             	jsr isword
-   729  93a6 d0ad               	bne fi_sn
-   730  93a8 d410               	pei (d4)
-   731  93aa 209c8e             	jsr fi_hashn
-   732  93ad 68                 	pla
-   733  93ae 8510               	sta d4
-   734  93b0 a9e007             	lda #D_FREF
-   735  93b3 20648e             	jsr fi_at
-   736  93b6 d0a3               	bne fi_ao
-   737  93b8 204c93             	jsr fi_sa1
-   738  93bb a510               	lda d4
-   739  93bd c90100             	cmp #1
-   740  93c0 f017               	beq @open
-   741  93c2 a90400             	lda #$04			; OUTPUT, APPEND: make it if it isn't there (TXT)
-   742  93c5 8504               	sta d1
-   743  93c7 a90100             	lda #$01
-   744  93ca 8508               	sta d2
-   745  93cc 200b90             	jsr create
-   746  93cf f008               	beq @open
-   747  93d1 c94700             	cmp #$47			; (it's there already)
-   748  93d4 f003               	beq @open
-   749  93d6 4c218e             	jmp ferr
+   727  93a6 a2748f             	ldx #w_as
+   728  93a9 202a8f             	jsr isword
+   729  93ac d0ad               	bne fi_sn
+   730  93ae d410               	pei (d4)
+   731  93b0 20a28e             	jsr fi_hashn
+   732  93b3 68                 	pla
+   733  93b4 8510               	sta d4
+   734  93b6 a9e007             	lda #D_FREF
+   735  93b9 206a8e             	jsr fi_at
+   736  93bc d0a3               	bne fi_ao
+   737  93be 205293             	jsr fi_sa1
+   738  93c1 a510               	lda d4
+   739  93c3 c90100             	cmp #1
+   740  93c6 f017               	beq @open
+   741  93c8 a90400             	lda #$04			; OUTPUT, APPEND: make it if it isn't there (TXT)
+   742  93cb 8504               	sta d1
+   743  93cd a90100             	lda #$01
+   744  93d0 8508               	sta d2
+   745  93d2 201190             	jsr create
+   746  93d5 f008               	beq @open
+   747  93d7 c94700             	cmp #$47			; (it's there already)
+   748  93da f003               	beq @open
+   749  93dc 4c278e             	jmp ferr
    750                          @open:
-   751  93d9 a90300             	lda #3
-   752  93dc 8f000f00           	sta+3 FT
-   753  93e0 a20100             	ldx #1
-   754  93e3 20148e             	jsr put24			; +1 the path
-   755  93e6 a90000             	lda #0
-   756  93e9 8f030f00           	sta+3 FT+3
-   757  93ed a50c               	lda d3				; +4 the I/O buffer
-   758  93ef 0a                 	asl
-   759  93f0 0a                 	asl
-   760  93f1 698017             	adc #(MLI_FBUFS >> 8) & $ffff
-   761  93f4 8f050f00           	sta+3 FT+5
-   762  93f8 a9c800             	lda #$c8
-   763  93fb 20d88d             	jsr mli
-   764  93fe f003               	beq +
-   765  9400 4c218e             	jmp ferr
-   766  9403 af070f00           +	lda+3 FT+7			; +7 the ref_num
-   767  9407 29ff00             	and #$00ff
-   768  940a 8514               	sta d5
-   769  940c a9e007             	lda #D_FREF
-   770  940f 20648e             	jsr fi_at
-   771  9412 a514               	lda d5
-   772  9414 206e8e             	jsr fi_st
-   773  9417 a9f007             	lda #D_FCOL
-   774  941a 20648e             	jsr fi_at
-   775  941d a90000             	lda #0
-   776  9420 206e8e             	jsr fi_st
-   777  9423 a9e807             	lda #D_FMODE
-   778  9426 20648e             	jsr fi_at
-   779  9429 a510               	lda d4
-   780  942b c90100             	cmp #1
-   781  942e f026               	beq @in
-   782  9430 a90200             	lda #2
-   783  9433 206e8e             	jsr fi_st
-   784  9436 6404               	stz d1
-   785  9438 6406               	stz d1+2
-   786  943a a9d000             	lda #$d0			; OUTPUT: SET_EOF 0
-   787  943d a610               	ldx d4
-   788  943f e00200             	cpx #2
-   789  9442 f00b               	beq @set
-   790  9444 a9d100             	lda #$d1			; APPEND: GET_EOF, then SET_MARK there
-   791  9447 20de8f             	jsr fcall2
-   792  944a d02d               	bne @cerr
-   793  944c a9ce00             	lda #$ce
+   751  93df a90300             	lda #3
+   752  93e2 8f000f00           	sta+3 FT
+   753  93e6 a20100             	ldx #1
+   754  93e9 201a8e             	jsr put24			; +1 the path
+   755  93ec a90000             	lda #0
+   756  93ef 8f030f00           	sta+3 FT+3
+   757  93f3 a50c               	lda d3				; +4 the I/O buffer
+   758  93f5 0a                 	asl
+   759  93f6 0a                 	asl
+   760  93f7 698017             	adc #(MLI_FBUFS >> 8) & $ffff
+   761  93fa 8f050f00           	sta+3 FT+5
+   762  93fe a9c800             	lda #$c8
+   763  9401 20de8d             	jsr mli
+   764  9404 f003               	beq +
+   765  9406 4c278e             	jmp ferr
+   766  9409 af070f00           +	lda+3 FT+7			; +7 the ref_num
+   767  940d 29ff00             	and #$00ff
+   768  9410 8514               	sta d5
+   769  9412 a9e007             	lda #D_FREF
+   770  9415 206a8e             	jsr fi_at
+   771  9418 a514               	lda d5
+   772  941a 20748e             	jsr fi_st
+   773  941d a9f007             	lda #D_FCOL
+   774  9420 206a8e             	jsr fi_at
+   775  9423 a90000             	lda #0
+   776  9426 20748e             	jsr fi_st
+   777  9429 a9e807             	lda #D_FMODE
+   778  942c 206a8e             	jsr fi_at
+   779  942f a510               	lda d4
+   780  9431 c90100             	cmp #1
+   781  9434 f026               	beq @in
+   782  9436 a90200             	lda #2
+   783  9439 20748e             	jsr fi_st
+   784  943c 6404               	stz d1
+   785  943e 6406               	stz d1+2
+   786  9440 a9d000             	lda #$d0			; OUTPUT: SET_EOF 0
+   787  9443 a610               	ldx d4
+   788  9445 e00200             	cpx #2
+   789  9448 f00b               	beq @set
+   790  944a a9d100             	lda #$d1			; APPEND: GET_EOF, then SET_MARK there
+   791  944d 20e48f             	jsr fcall2
+   792  9450 d02d               	bne @cerr
+   793  9452 a9ce00             	lda #$ce
    794                          @set:
-   795  944f 20de8f             	jsr fcall2
-   796  9452 d025               	bne @cerr
-   797  9454 801c               	bra @done
+   795  9455 20e48f             	jsr fcall2
+   796  9458 d025               	bne @cerr
+   797  945a 801c               	bra @done
    798                          @in:
-   799  9456 206e8e             	jsr fi_st			; INPUT: NEWLINE on, at a CR
-   800  9459 a90300             	lda #3
-   801  945c 20758e             	jsr fi_pref
-   802  945f 8f000f00           	sta+3 FT
-   803  9463 a9ff0d             	lda #$0dff
-   804  9466 8f020f00           	sta+3 FT+2
-   805  946a a9c900             	lda #$c9
-   806  946d 20d88d             	jsr mli
-   807  9470 d007               	bne @cerr
+   799  945c 20748e             	jsr fi_st			; INPUT: NEWLINE on, at a CR
+   800  945f a90300             	lda #3
+   801  9462 207b8e             	jsr fi_pref
+   802  9465 8f000f00           	sta+3 FT
+   803  9469 a9ff0d             	lda #$0dff
+   804  946c 8f020f00           	sta+3 FT+2
+   805  9470 a9c900             	lda #$c9
+   806  9473 20de8d             	jsr mli
+   807  9476 d007               	bne @cerr
    808                          @done:
-   809  9472 3b                 	tsc
-   810  9473 18                 	clc
-   811  9474 694200             	adc #66
-   812  9477 1b                 	tcs
-   813  9478 60                 	rts
+   809  9478 3b                 	tsc
+   810  9479 18                 	clc
+   811  947a 694200             	adc #66
+   812  947d 1b                 	tcs
+   813  947e 60                 	rts
    814                          @cerr:
-   815  9479 d400               	pei (d0)			; close it again
-   816  947b 204390             	jsr closef
-   817  947e 68                 	pla
-   818  947f 8500               	sta d0
-   819  9481 4c218e             	jmp ferr
+   815  947f d400               	pei (d0)			; close it again
+   816  9481 204990             	jsr closef
+   817  9484 68                 	pla
+   818  9485 8500               	sta d0
+   819  9487 4c278e             	jmp ferr
    820                          
    821                          ; CLOSE [[#]n [, [#]n ...]]: no numbers, every file. Closing a number that isn't open is
    822                          ; nothing
    823                          st_close:
-   824  9484 20d08f             	jsr stmtend
-   825  9487 f01b               	beq @all
+   824  948a 20d68f             	jsr stmtend
+   825  948d f01b               	beq @all
    826                          @l:
-   827  9489 209c8e             	jsr fi_hashn
-   828  948c 204390             	jsr closef
-   829  948f f003               	beq +
-   830  9491 4c218e             	jmp ferr
-   831  9494 20b60f             +	jsr peek
-   832  9497 c92c00             	cmp #','
-   833  949a d029               	bne @r
-   834  949c e634d002e636       	+INC32 a5
-   835  94a2 80e5               	bra @l
+   827  948f 20a28e             	jsr fi_hashn
+   828  9492 204990             	jsr closef
+   829  9495 f003               	beq +
+   830  9497 4c278e             	jmp ferr
+   831  949a 20b60f             +	jsr peek
+   832  949d c92c00             	cmp #','
+   833  94a0 d029               	bne @r
+   834  94a2 e634d002e636       	+INC32 a5
+   835  94a8 80e5               	bra @l
    836                          @all:
-   837  94a4 6410               	stz d4				; the first error
-   838  94a6 a90700             	lda #7
-   839  94a9 850c               	sta d3
-   840  94ab 640e               	stz d3+2
+   837  94aa 6410               	stz d4				; the first error
+   838  94ac a90700             	lda #7
+   839  94af 850c               	sta d3
+   840  94b1 640e               	stz d3+2
    841                          @a:
-   842  94ad 204390             	jsr closef
-   843  94b0 f006               	beq @an
-   844  94b2 a610               	ldx d4
-   845  94b4 d002               	bne @an
-   846  94b6 8510               	sta d4
+   842  94b3 204990             	jsr closef
+   843  94b6 f006               	beq @an
+   844  94b8 a610               	ldx d4
+   845  94ba d002               	bne @an
+   846  94bc 8510               	sta d4
    847                          @an:
-   848  94b8 c60c               	dec d3
-   849  94ba 10f1               	bpl @a
-   850  94bc a510               	lda d4
-   851  94be f005               	beq @r
-   852  94c0 8500               	sta d0
-   853  94c2 4c218e             	jmp ferr
+   848  94be c60c               	dec d3
+   849  94c0 10f1               	bpl @a
+   850  94c2 a510               	lda d4
+   851  94c4 f005               	beq @r
+   852  94c6 8500               	sta d0
+   853  94c8 4c278e             	jmp ferr
    854                          @r:
-   855  94c5 60                 	rts
+   855  94cb 60                 	rts
    856                          
    857                          ; WRITE [#n,] items: strings in quotes, numbers without spaces, commas between them, then
    858                          ; a CR (to file n, or the screen)
    859                          st_write:
-   860  94c6 20c88e             	jsr pfile
+   860  94cc 20ce8e             	jsr pfile
    861                          @l:
-   862  94c9 20d08f             	jsr stmtend
-   863  94cc f059               	beq @end
-   864  94ce 207c2f             	jsr evalp
-   865  94d1 a08000b738         	+LDD D_VA
-   866  94d6 c90300             	cmp #T_STR
-   867  94d9 d02b               	bne @num
-   868  94db a92200             	lda #'"'
-   869  94de 20040e             	jsr cr_putca
-   870  94e1 a08400b7388520c8...	+LDD32 D_VA+4, a0
-   871  94ee a08800b7388504c8...	+LDD32 D_VA+8, d1
-   872  94fb 20930e             	jsr putn
-   873  94fe a92200             	lda #'"'
-   874  9501 20040e             	jsr cr_putca
-   875  9504 8006               	bra @sep
+   862  94cf 20d68f             	jsr stmtend
+   863  94d2 f059               	beq @end
+   864  94d4 207c2f             	jsr evalp
+   865  94d7 a08000b738         	+LDD D_VA
+   866  94dc c90300             	cmp #T_STR
+   867  94df d02b               	bne @num
+   868  94e1 a92200             	lda #'"'
+   869  94e4 20040e             	jsr cr_putca
+   870  94e7 a08400b7388520c8...	+LDD32 D_VA+4, a0
+   871  94f4 a08800b7388504c8...	+LDD32 D_VA+8, d1
+   872  9501 20930e             	jsr putn
+   873  9504 a92200             	lda #'"'
+   874  9507 20040e             	jsr cr_putca
+   875  950a 8006               	bra @sep
    876                          @num:
-   877  9506 200578             	jsr numtext
-   878  9509 20480e             	jsr puts
+   877  950c 200578             	jsr numtext
+   878  950f 20480e             	jsr puts
    879                          @sep:
-   880  950c 20b60f             	jsr peek
-   881  950f c92c00             	cmp #','
-   882  9512 f005               	beq @c
-   883  9514 c93b00             	cmp #';'
-   884  9517 d00e               	bne @end
+   880  9512 20b60f             	jsr peek
+   881  9515 c92c00             	cmp #','
+   882  9518 f005               	beq @c
+   883  951a c93b00             	cmp #';'
+   884  951d d00e               	bne @end
    885                          @c:
-   886  9519 e634d002e636       	+INC32 a5
-   887  951f a92c00             	lda #','
-   888  9522 20040e             	jsr cr_putca
-   889  9525 80a2               	bra @l
+   886  951f e634d002e636       	+INC32 a5
+   887  9525 a92c00             	lda #','
+   888  9528 20040e             	jsr cr_putca
+   889  952b 80a2               	bra @l
    890                          @end:
-   891  9527 20fc0d             	jsr crlf
-   892  952a a0f807e220a90097...	+CLRDB D_FOUT
-   893  9535 60                 	rts
+   891  952d 20fc0d             	jsr crlf
+   892  9530 a0f807e220a90097...	+CLRDB D_FOUT
+   893  953b 60                 	rts
    894                          
    895                          ; [#]n of INPUT #/LINE INPUT # -> D3: a file open for INPUT (else Bad file mode), then the
    896                          ; comma
    897                          fi_infile:
-   898  9536 20af8e             	jsr fileno
-   899  9539 a508               	lda d2
-   900  953b c90100             	cmp #1
-   901  953e f003               	beq +
-   902  9540 4cff8e             	jmp fi_bm
-   903  9543 a92c00850020c70f   +	+EXPECT ','
-   904  954b 60                 	rts
+   898  953c 20b58e             	jsr fileno
+   899  953f a508               	lda d2
+   900  9541 c90100             	cmp #1
+   901  9544 f003               	beq +
+   902  9546 4c058f             	jmp fi_bm
+   903  9549 a92c00850020c70f   +	+EXPECT ','
+   904  9551 60                 	rts
    905                          
    906                          fi_ie:
-   907  954c a927004cd91c       	+ERROR E_IE
+   907  9552 a927004cd91c       	+ERROR E_IE
    908                          
    909                          ; INPUT #n, var [, var ...]: fields as INPUT reads them (a quoted string, or text up to a
    910                          ; comma), from as many lines as it takes: a field that ends a line without a comma after
@@ -16115,394 +16118,394 @@
    914                          ;   on the stack: 1,s where it is in the line (0: no line yet), 5,s the line's end,
    915                          ;   9,s the bytes that ended it, 13,s the index
    916                          st_finput:
-   917  9552 203695             	jsr fi_infile
-   918  9555 d40e               	pei (d3+2)
-   919  9557 d40c               	pei (d3)
-   920  9559 a20600             	ldx #6
-   921  955c f40000             -	pea 0
-   922  955f ca                 	dex
-   923  9560 d0fa               	bne -
+   917  9558 203c95             	jsr fi_infile
+   918  955b d40e               	pei (d3+2)
+   919  955d d40c               	pei (d3)
+   920  955f a20600             	ldx #6
+   921  9562 f40000             -	pea 0
+   922  9565 ca                 	dex
+   923  9566 d0fa               	bne -
    924                          @var:
-   925  9562 205539             	jsr target			; -> A1, D7
-   926  9565 a301               	lda 1,s
-   927  9567 0303               	ora 3,s
-   928  9569 f01d               	beq @rl
-   929  956b 203c96             	jsr fi_posa0
-   930  956e 20b610             	jsr peeka0
-   931  9571 d04b               	bne @fld
-   932  9573 203c96             	jsr fi_posa0			; the end of the line: after a comma, an empty field
-   933  9576 a520d002c622c620   	+DEC32 a0
-   934  957e a72029ff00         	+GETC a0
-   935  9583 c92c00             	cmp #','
-   936  9586 f036               	beq @fld
+   925  9568 205539             	jsr target			; -> A1, D7
+   926  956b a301               	lda 1,s
+   927  956d 0303               	ora 3,s
+   928  956f f01d               	beq @rl
+   929  9571 204296             	jsr fi_posa0
+   930  9574 20b610             	jsr peeka0
+   931  9577 d04b               	bne @fld
+   932  9579 204296             	jsr fi_posa0			; the end of the line: after a comma, an empty field
+   933  957c a520d002c622c620   	+DEC32 a0
+   934  9584 a72029ff00         	+GETC a0
+   935  9589 c92c00             	cmp #','
+   936  958c f036               	beq @fld
    937                          @rl:
-   938  9588 a30d               	lda 13,s
-   939  958a 850c               	sta d3
-   940  958c a30f               	lda 15,s
-   941  958e 850e               	sta d3+2
-   942  9590 207891             	jsr frdline			; (keeps A1, D7)
-   943  9593 b0b7               	bcs fi_ie
-   944  9595 a520               	lda a0
-   945  9597 8301               	sta 1,s
-   946  9599 a522               	lda a0+2
-   947  959b 8303               	sta 3,s
-   948  959d 18a52065048520a5...	+ADD32 d1, a0
-   949  95aa a520               	lda a0
-   950  95ac 8305               	sta 5,s
-   951  95ae a522               	lda a0+2
-   952  95b0 8307               	sta 7,s
-   953  95b2 a508               	lda d2
-   954  95b4 8309               	sta 9,s
-   955  95b6 203c96             	jsr fi_posa0
-   956  95b9 20b610             	jsr peeka0
-   957  95bc f0ca               	beq @rl				; an empty line
+   938  958e a30d               	lda 13,s
+   939  9590 850c               	sta d3
+   940  9592 a30f               	lda 15,s
+   941  9594 850e               	sta d3+2
+   942  9596 207e91             	jsr frdline			; (keeps A1, D7)
+   943  9599 b0b7               	bcs fi_ie
+   944  959b a520               	lda a0
+   945  959d 8301               	sta 1,s
+   946  959f a522               	lda a0+2
+   947  95a1 8303               	sta 3,s
+   948  95a3 18a52065048520a5...	+ADD32 d1, a0
+   949  95b0 a520               	lda a0
+   950  95b2 8305               	sta 5,s
+   951  95b4 a522               	lda a0+2
+   952  95b6 8307               	sta 7,s
+   953  95b8 a508               	lda d2
+   954  95ba 8309               	sta 9,s
+   955  95bc 204296             	jsr fi_posa0
+   956  95bf 20b610             	jsr peeka0
+   957  95c2 f0ca               	beq @rl				; an empty line
    958                          @fld:
-   959  95be 203c96             	jsr fi_posa0
-   960  95c1 204f31             	jsr field			; -> A0, D1, A3 after it
-   961  95c4 a52c               	lda a3
-   962  95c6 8301               	sta 1,s
-   963  95c8 a52e               	lda a3+2
-   964  95ca 8303               	sta 3,s
-   965  95cc a51c               	lda d7
-   966  95ce c90400             	cmp #K_STR
-   967  95d1 f00f               	beq @val
-   968  95d3 a504               	lda d1
-   969  95d5 0506               	ora d1+2
-   970  95d7 d009               	bne @val
-   971  95d9 6400               	stz d0				; an empty field: 0
-   972  95db 6402               	stz d0+2
-   973  95dd 20ba80             	jsr setint
-   974  95e0 8005               	bra @set
+   959  95c4 204296             	jsr fi_posa0
+   960  95c7 204f31             	jsr field			; -> A0, D1, A3 after it
+   961  95ca a52c               	lda a3
+   962  95cc 8301               	sta 1,s
+   963  95ce a52e               	lda a3+2
+   964  95d0 8303               	sta 3,s
+   965  95d2 a51c               	lda d7
+   966  95d4 c90400             	cmp #K_STR
+   967  95d7 f00f               	beq @val
+   968  95d9 a504               	lda d1
+   969  95db 0506               	ora d1+2
+   970  95dd d009               	bne @val
+   971  95df 6400               	stz d0				; an empty field: 0
+   972  95e1 6402               	stz d0+2
+   973  95e3 20ba80             	jsr setint
+   974  95e6 8005               	bra @set
    975                          @val:
-   976  95e2 20fa30             	jsr io_val
-   977  95e5 d04f               	bne @tm
+   976  95e8 20fa30             	jsr io_val
+   977  95eb d04f               	bne @tm
    978                          @set:
-   979  95e7 20f03a             	jsr assign
-   980  95ea 20b60f             	jsr peek
-   981  95ed c92c00             	cmp #','
-   982  95f0 d009               	bne @done
-   983  95f2 e634d002e636       	+INC32 a5
-   984  95f8 8267ff             	brl @var
+   979  95ed 20f03a             	jsr assign
+   980  95f0 20b60f             	jsr peek
+   981  95f3 c92c00             	cmp #','
+   982  95f6 d009               	bne @done
+   983  95f8 e634d002e636       	+INC32 a5
+   984  95fe 8267ff             	brl @var
    985                          @done:
-   986  95fb a301               	lda 1,s				; anything left on the line? the file goes back to it
-   987  95fd 0303               	ora 3,s
-   988  95ff f02e               	beq @x
-   989  9601 203c96             	jsr fi_posa0
-   990  9604 20b610             	jsr peeka0
-   991  9607 f026               	beq @x
-   992  9609 38                 	sec
-   993  960a a305               	lda 5,s
-   994  960c e301               	sbc 1,s
-   995  960e 8500               	sta d0
-   996  9610 a307               	lda 7,s
-   997  9612 e303               	sbc 3,s
-   998  9614 8502               	sta d0+2
-   999  9616 18                 	clc
-  1000  9617 a500               	lda d0
-  1001  9619 6309               	adc 9,s
-  1002  961b 8500               	sta d0
-  1003  961d 9002               	bcc +
-  1004  961f e602               	inc d0+2
-  1005  9621 a30d               +	lda 13,s
-  1006  9623 850c               	sta d3
-  1007  9625 640e               	stz d3+2
-  1008  9627 204391             	jsr fback
-  1009  962a f003               	beq @x
-  1010  962c 4c218e             	jmp ferr
+   986  9601 a301               	lda 1,s				; anything left on the line? the file goes back to it
+   987  9603 0303               	ora 3,s
+   988  9605 f02e               	beq @x
+   989  9607 204296             	jsr fi_posa0
+   990  960a 20b610             	jsr peeka0
+   991  960d f026               	beq @x
+   992  960f 38                 	sec
+   993  9610 a305               	lda 5,s
+   994  9612 e301               	sbc 1,s
+   995  9614 8500               	sta d0
+   996  9616 a307               	lda 7,s
+   997  9618 e303               	sbc 3,s
+   998  961a 8502               	sta d0+2
+   999  961c 18                 	clc
+  1000  961d a500               	lda d0
+  1001  961f 6309               	adc 9,s
+  1002  9621 8500               	sta d0
+  1003  9623 9002               	bcc +
+  1004  9625 e602               	inc d0+2
+  1005  9627 a30d               +	lda 13,s
+  1006  9629 850c               	sta d3
+  1007  962b 640e               	stz d3+2
+  1008  962d 204991             	jsr fback
+  1009  9630 f003               	beq @x
+  1010  9632 4c278e             	jmp ferr
   1011                          @x:
-  1012  962f 3b                 	tsc
-  1013  9630 18                 	clc
-  1014  9631 691000             	adc #16
-  1015  9634 1b                 	tcs
-  1016  9635 60                 	rts
+  1012  9635 3b                 	tsc
+  1013  9636 18                 	clc
+  1014  9637 691000             	adc #16
+  1015  963a 1b                 	tcs
+  1016  963b 60                 	rts
   1017                          @tm:
-  1018  9636 a903004cd91c       	+ERROR E_TM
+  1018  963c a903004cd91c       	+ERROR E_TM
   1019                          
   1020                          ; A0 = st_finput's position in the line (3,s after this call's return address)
   1021                          fi_posa0:
-  1022  963c a303               	lda 3,s
-  1023  963e 8520               	sta a0
-  1024  9640 a305               	lda 5,s
-  1025  9642 8522               	sta a0+2
-  1026  9644 60                 	rts
+  1022  9642 a303               	lda 3,s
+  1023  9644 8520               	sta a0
+  1024  9646 a305               	lda 5,s
+  1025  9648 8522               	sta a0+2
+  1026  964a 60                 	rts
   1027                          
   1028                          ; LINE INPUT #n, var$: the next line, as it is
   1029                          st_flinput:
-  1030  9645 203695             	jsr fi_infile
-  1031  9648 d40c               	pei (d3)
-  1032  964a 205539             	jsr target
-  1033  964d 68                 	pla
-  1034  964e 850c               	sta d3
-  1035  9650 640e               	stz d3+2
-  1036  9652 a51c               	lda d7
-  1037  9654 c90400             	cmp #K_STR
-  1038  9657 d00e               	bne @tm
-  1039  9659 207891             	jsr frdline			; (keeps A1, D7)
-  1040  965c 9003               	bcc +
-  1041  965e 4c4c95             	jmp fi_ie
+  1030  964b 203c95             	jsr fi_infile
+  1031  964e d40c               	pei (d3)
+  1032  9650 205539             	jsr target
+  1033  9653 68                 	pla
+  1034  9654 850c               	sta d3
+  1035  9656 640e               	stz d3+2
+  1036  9658 a51c               	lda d7
+  1037  965a c90400             	cmp #K_STR
+  1038  965d d00e               	bne @tm
+  1039  965f 207e91             	jsr frdline			; (keeps A1, D7)
+  1040  9662 9003               	bcc +
+  1041  9664 4c5295             	jmp fi_ie
   1042                          +
-  1043  9661 202a31             	jsr io_vstr
-  1044  9664 4cf03a             	jmp assign
+  1043  9667 202a31             	jsr io_vstr
+  1044  966a 4cf03a             	jmp assign
   1045                          @tm:
-  1046  9667 a903004cd91c       	+ERROR E_TM
+  1046  966d a903004cd91c       	+ERROR E_TM
   1047                          
   1048                          ; ( [#]n ) -> D3 = the index of open file n, D2 = its mode
   1049                          fparen:
-  1050  966d a92800850020c70f   	+EXPECT '('
-  1051  9675 20af8e             	jsr fileno
-  1052  9678 a92900850020c70f   	+EXPECT ')'
-  1053  9680 60                 	rts
+  1050  9673 a92800850020c70f   	+EXPECT '('
+  1051  967b 20b58e             	jsr fileno
+  1052  967e a92900850020c70f   	+EXPECT ')'
+  1053  9686 60                 	rts
   1054                          
   1055                          fi_ferr:
-  1056  9681 4c218e             	jmp ferr
+  1056  9687 4c278e             	jmp ferr
   1057                          
   1058                          ; EOF(n): -1 if file n is at its end (nothing more to read), else 0
   1059                          fn_eof:
-  1060  9684 206d96             	jsr fparen
-  1061  9687 a9d100             	lda #$d1			; GET_EOF
-  1062  968a 20de8f             	jsr fcall2
-  1063  968d d0f2               	bne fi_ferr
-  1064  968f a5048510a5068512   	+MOV32 d1, d4
-  1065  9697 a9cf00             	lda #$cf			; GET_MARK
-  1066  969a 20de8f             	jsr fcall2
-  1067  969d d0e2               	bne fi_ferr
-  1068  969f a506c512d004a504...	+CMP32 d4, d1
-  1069  96a9 b075               	bcs @yes
-  1070  96ab a9e807             	lda #D_FMODE			; one byte left after a line that ended with a CR: the
-  1071  96ae 20648e             	jsr fi_at			; end, if it's the LF of a CR LF
-  1072  96b1 298000             	and #$80
-  1073  96b4 f065               	beq @no
-  1074  96b6 a5048514a5068516   	+MOV32 d1, d5
-  1075  96be e604d002e606       	+INC32 d1
-  1076  96c4 a506c512d004a504...	+CMP32 d4, d1
-  1077  96ce d04b               	bne @no
-  1078  96d0 a90400             	lda #4				; READ it (into FBYTE)
-  1079  96d3 20758e             	jsr fi_pref
-  1080  96d6 8f000f00           	sta+3 FT
-  1081  96da a9e00f             	lda #FBYTE & $ffff
-  1082  96dd 8f020f00           	sta+3 FT+2
-  1083  96e1 a90000             	lda #FBYTE >> 16
-  1084  96e4 8f040f00           	sta+3 FT+4
-  1085  96e8 a90100             	lda #1
-  1086  96eb 8f050f00           	sta+3 FT+5
-  1087  96ef a9ca00             	lda #$ca
-  1088  96f2 20d88d             	jsr mli
-  1089  96f5 d08a               	bne fi_ferr
-  1090  96f7 afe00f00           	lda+3 FBYTE
-  1091  96fb 29ff00             	and #$00ff
-  1092  96fe c90a00             	cmp #10
-  1093  9701 d005               	bne @back
-  1094  9703 206c91             	jsr fi_nocr
-  1095  9706 8018               	bra @yes
+  1060  968a 207396             	jsr fparen
+  1061  968d a9d100             	lda #$d1			; GET_EOF
+  1062  9690 20e48f             	jsr fcall2
+  1063  9693 d0f2               	bne fi_ferr
+  1064  9695 a5048510a5068512   	+MOV32 d1, d4
+  1065  969d a9cf00             	lda #$cf			; GET_MARK
+  1066  96a0 20e48f             	jsr fcall2
+  1067  96a3 d0e2               	bne fi_ferr
+  1068  96a5 a506c512d004a504...	+CMP32 d4, d1
+  1069  96af b075               	bcs @yes
+  1070  96b1 a9e807             	lda #D_FMODE			; one byte left after a line that ended with a CR: the
+  1071  96b4 206a8e             	jsr fi_at			; end, if it's the LF of a CR LF
+  1072  96b7 298000             	and #$80
+  1073  96ba f065               	beq @no
+  1074  96bc a5048514a5068516   	+MOV32 d1, d5
+  1075  96c4 e604d002e606       	+INC32 d1
+  1076  96ca a506c512d004a504...	+CMP32 d4, d1
+  1077  96d4 d04b               	bne @no
+  1078  96d6 a90400             	lda #4				; READ it (into FBYTE)
+  1079  96d9 207b8e             	jsr fi_pref
+  1080  96dc 8f000f00           	sta+3 FT
+  1081  96e0 a9e00f             	lda #FBYTE & $ffff
+  1082  96e3 8f020f00           	sta+3 FT+2
+  1083  96e7 a90000             	lda #FBYTE >> 16
+  1084  96ea 8f040f00           	sta+3 FT+4
+  1085  96ee a90100             	lda #1
+  1086  96f1 8f050f00           	sta+3 FT+5
+  1087  96f5 a9ca00             	lda #$ca
+  1088  96f8 20de8d             	jsr mli
+  1089  96fb d08a               	bne fi_ferr
+  1090  96fd afe00f00           	lda+3 FBYTE
+  1091  9701 29ff00             	and #$00ff
+  1092  9704 c90a00             	cmp #10
+  1093  9707 d005               	bne @back
+  1094  9709 207291             	jsr fi_nocr
+  1095  970c 8018               	bra @yes
   1096                          @back:
-  1097  9708 a5148504a5168506   	+MOV32 d5, d1			; not a LF: back to it
-  1098  9710 a9ce00             	lda #$ce
-  1099  9713 20de8f             	jsr fcall2
-  1100  9716 f003               	beq +
-  1101  9718 4c218e             	jmp ferr
+  1097  970e a5148504a5168506   	+MOV32 d5, d1			; not a LF: back to it
+  1098  9716 a9ce00             	lda #$ce
+  1099  9719 20e48f             	jsr fcall2
+  1100  971c f003               	beq +
+  1101  971e 4c278e             	jmp ferr
   1102                          +
   1103                          @no:
-  1104  971b a90000             	lda #0
-  1105  971e 8003               	bra @set
+  1104  9721 a90000             	lda #0
+  1105  9724 8003               	bra @set
   1106                          @yes:
-  1107  9720 a9ffff             	lda #$ffff
+  1107  9726 a9ffff             	lda #$ffff
   1108                          @set:
-  1109  9723 8500               	sta d0
-  1110  9725 8502               	sta d0+2
-  1111  9727 8504               	sta d1
-  1112  9729 8506               	sta d1+2
-  1113  972b 4cba80             	jmp setint
+  1109  9729 8500               	sta d0
+  1110  972b 8502               	sta d0+2
+  1111  972d 8504               	sta d1
+  1112  972f 8506               	sta d1+2
+  1113  9731 4cba80             	jmp setint
   1114                          
   1115                          ; LOF(n): the length of file n in bytes
   1116                          fn_lof:
-  1117  972e 206d96             	jsr fparen
-  1118  9731 a9d100             	lda #$d1			; GET_EOF
-  1119  9734 20de8f             	jsr fcall2
-  1120  9737 f003               	beq +
-  1121  9739 4c218e             	jmp ferr
-  1122  973c 6400               +	stz d0
-  1123  973e 6402               	stz d0+2
-  1124  9740 4cba80             	jmp setint
+  1117  9734 207396             	jsr fparen
+  1118  9737 a9d100             	lda #$d1			; GET_EOF
+  1119  973a 20e48f             	jsr fcall2
+  1120  973d f003               	beq +
+  1121  973f 4c278e             	jmp ferr
+  1122  9742 6400               +	stz d0
+  1123  9744 6402               	stz d0+2
+  1124  9746 4cba80             	jmp setint
   1125                          
   1126                          ; MLI call D4 with a path from A5 and a 1 parameter table: +1 the path (KILL, PREFIX)
   1127                          pathop:
-  1128  9743 3b                 	tsc				; 66 bytes: the path
-  1129  9744 38                 	sec
-  1130  9745 e94200             	sbc #66
-  1131  9748 1b                 	tcs
-  1132  9749 204c93             	jsr fi_sa1
-  1133  974c d410               	pei (d4)
-  1134  974e 207f8f             	jsr getpath
-  1135  9751 68                 	pla
-  1136  9752 8510               	sta d4
-  1137  9754 20ab97             	jsr fi_call1x
+  1128  9749 3b                 	tsc				; 66 bytes: the path
+  1129  974a 38                 	sec
+  1130  974b e94200             	sbc #66
+  1131  974e 1b                 	tcs
+  1132  974f 205293             	jsr fi_sa1
+  1133  9752 d410               	pei (d4)
+  1134  9754 20858f             	jsr getpath
+  1135  9757 68                 	pla
+  1136  9758 8510               	sta d4
+  1137  975a 20b197             	jsr fi_call1x
   1138                          	; fall into fi_drop
   1139                          
   1140                          ; a statement's end: drop the 66 bytes it took on the stack (reached with a branch)
   1141                          fi_drop:
-  1142  9757 3b                 	tsc
-  1143  9758 18                 	clc
-  1144  9759 694200             	adc #66
-  1145  975c 1b                 	tcs
-  1146  975d 60                 	rts
+  1142  975d 3b                 	tsc
+  1143  975e 18                 	clc
+  1144  975f 694200             	adc #66
+  1145  9762 1b                 	tcs
+  1146  9763 60                 	rts
   1147                          
   1148                          ; KILL path$: delete a file (or an empty directory)
   1149                          st_kill:
-  1150  975e a9c100             	lda #$c1			; DESTROY
-  1151  9761 8510               	sta d4
-  1152  9763 80de               	bra pathop
+  1150  9764 a9c100             	lda #$c1			; DESTROY
+  1151  9767 8510               	sta d4
+  1152  9769 80de               	bra pathop
   1153                          
   1154                          ; PREFIX [path$]: set the prefix (a full path, or partial: from the prefix). Alone: print it
   1155                          st_prefix:
-  1156  9765 20d08f             	jsr stmtend
-  1157  9768 f007               	beq @show
-  1158  976a a9c600             	lda #$c6			; SET_PREFIX
-  1159  976d 8510               	sta d4
-  1160  976f 80d2               	bra pathop
+  1156  976b 20d68f             	jsr stmtend
+  1157  976e f007               	beq @show
+  1158  9770 a9c600             	lda #$c6			; SET_PREFIX
+  1159  9773 8510               	sta d4
+  1160  9775 80d2               	bra pathop
   1161                          @show:
-  1162  9771 3b                 	tsc				; 66 bytes: the prefix
-  1163  9772 38                 	sec
-  1164  9773 e94200             	sbc #66
-  1165  9776 1b                 	tcs
-  1166  9777 204c93             	jsr fi_sa1
-  1167  977a a90000             	lda #0
-  1168  977d e220               	+A8
-  1169  977f 8724               	sta [a1]
-  1170  9781 c220               	+A16
-  1171  9783 a9c700             	lda #$c7			; GET_PREFIX
-  1172  9786 8510               	sta d4
-  1173  9788 20ab97             	jsr fi_call1x
-  1174  978b a724               	lda [a1]
-  1175  978d 29ff00             	and #$00ff
-  1176  9790 8504               	sta d1
-  1177  9792 6406               	stz d1+2
-  1178  9794 a5248520a5268522   	+MOV32 a1, a0
-  1179  979c e620d002e622       	+INC32 a0
-  1180  97a2 20930e             	jsr putn
-  1181  97a5 20fc0d             	jsr crlf
-  1182  97a8 4c5797             	jmp fi_drop
+  1162  9777 3b                 	tsc				; 66 bytes: the prefix
+  1163  9778 38                 	sec
+  1164  9779 e94200             	sbc #66
+  1165  977c 1b                 	tcs
+  1166  977d 205293             	jsr fi_sa1
+  1167  9780 a90000             	lda #0
+  1168  9783 e220               	+A8
+  1169  9785 8724               	sta [a1]
+  1170  9787 c220               	+A16
+  1171  9789 a9c700             	lda #$c7			; GET_PREFIX
+  1172  978c 8510               	sta d4
+  1173  978e 20b197             	jsr fi_call1x
+  1174  9791 a724               	lda [a1]
+  1175  9793 29ff00             	and #$00ff
+  1176  9796 8504               	sta d1
+  1177  9798 6406               	stz d1+2
+  1178  979a a5248520a5268522   	+MOV32 a1, a0
+  1179  97a2 e620d002e622       	+INC32 a0
+  1180  97a8 20930e             	jsr putn
+  1181  97ab 20fc0d             	jsr crlf
+  1182  97ae 4c5d97             	jmp fi_drop
   1183                          
   1184                          ; the 1 parameter table with A1, MLI call D4 (errors: ferr)
   1185                          fi_call1x:
-  1186  97ab a90100             	lda #1
-  1187  97ae 8f000f00           	sta+3 FT
-  1188  97b2 a20100             	ldx #1
-  1189  97b5 20148e             	jsr put24
-  1190  97b8 a510               	lda d4
-  1191  97ba 20d88d             	jsr mli
-  1192  97bd f003               	beq +
-  1193  97bf 4c218e             	jmp ferr
-  1194  97c2 60                 +	rts
+  1186  97b1 a90100             	lda #1
+  1187  97b4 8f000f00           	sta+3 FT
+  1188  97b8 a20100             	ldx #1
+  1189  97bb 201a8e             	jsr put24
+  1190  97be a510               	lda d4
+  1191  97c0 20de8d             	jsr mli
+  1192  97c3 f003               	beq +
+  1193  97c5 4c278e             	jmp ferr
+  1194  97c8 60                 +	rts
   1195                          
   1196                          ; NAME old$ AS new$: rename a file or directory (in the same directory)
   1197                          st_name:
-  1198  97c3 3b                 	tsc				; 132 bytes: the old path, the new one (+66)
-  1199  97c4 38                 	sec
-  1200  97c5 e98400             	sbc #132
-  1201  97c8 1b                 	tcs
-  1202  97c9 204c93             	jsr fi_sa1
-  1203  97cc 207f8f             	jsr getpath
-  1204  97cf a26e8f             	ldx #w_as
-  1205  97d2 20248f             	jsr isword
-  1206  97d5 f003               	beq +
-  1207  97d7 4c5593             	jmp fi_sn
+  1198  97c9 3b                 	tsc				; 132 bytes: the old path, the new one (+66)
+  1199  97ca 38                 	sec
+  1200  97cb e98400             	sbc #132
+  1201  97ce 1b                 	tcs
+  1202  97cf 205293             	jsr fi_sa1
+  1203  97d2 20858f             	jsr getpath
+  1204  97d5 a2748f             	ldx #w_as
+  1205  97d8 202a8f             	jsr isword
+  1206  97db f003               	beq +
+  1207  97dd 4c5b93             	jmp fi_sn
   1208                          +
-  1209  97da 204c93             	jsr fi_sa1
-  1210  97dd a524               	lda a1
-  1211  97df 18                 	clc
-  1212  97e0 694200             	adc #66
-  1213  97e3 8524               	sta a1
-  1214  97e5 207f8f             	jsr getpath
-  1215  97e8 a90200             	lda #2
-  1216  97eb 8f000f00           	sta+3 FT
-  1217  97ef a20400             	ldx #4
-  1218  97f2 20148e             	jsr put24			; +4 the new path
-  1219  97f5 204c93             	jsr fi_sa1
-  1220  97f8 a20100             	ldx #1
-  1221  97fb 20148e             	jsr put24			; +1 the old one
-  1222  97fe a9c200             	lda #$c2			; RENAME
-  1223  9801 20d88d             	jsr mli
-  1224  9804 f003               	beq +
-  1225  9806 4c218e             	jmp ferr
-  1226  9809 3b                 +	tsc
-  1227  980a 18                 	clc
-  1228  980b 698400             	adc #132
-  1229  980e 1b                 	tcs
-  1230  980f 60                 	rts
+  1209  97e0 205293             	jsr fi_sa1
+  1210  97e3 a524               	lda a1
+  1211  97e5 18                 	clc
+  1212  97e6 694200             	adc #66
+  1213  97e9 8524               	sta a1
+  1214  97eb 20858f             	jsr getpath
+  1215  97ee a90200             	lda #2
+  1216  97f1 8f000f00           	sta+3 FT
+  1217  97f5 a20400             	ldx #4
+  1218  97f8 201a8e             	jsr put24			; +4 the new path
+  1219  97fb 205293             	jsr fi_sa1
+  1220  97fe a20100             	ldx #1
+  1221  9801 201a8e             	jsr put24			; +1 the old one
+  1222  9804 a9c200             	lda #$c2			; RENAME
+  1223  9807 20de8d             	jsr mli
+  1224  980a f003               	beq +
+  1225  980c 4c278e             	jmp ferr
+  1226  980f 3b                 +	tsc
+  1227  9810 18                 	clc
+  1228  9811 698400             	adc #132
+  1229  9814 1b                 	tcs
+  1230  9815 60                 	rts
   1231                          
   1232                          ; MKDIR path$: make a directory
   1233                          st_mkdir:
-  1234  9810 3b                 	tsc				; 66 bytes: the path
-  1235  9811 38                 	sec
-  1236  9812 e94200             	sbc #66
-  1237  9815 1b                 	tcs
-  1238  9816 204c93             	jsr fi_sa1
-  1239  9819 207f8f             	jsr getpath
-  1240  981c a90f00             	lda #$0f			; DIR
-  1241  981f 8504               	sta d1
-  1242  9821 a90d00             	lda #$0d
-  1243  9824 8508               	sta d2
-  1244  9826 200b90             	jsr create
-  1245  9829 d003               	bne +
-  1246  982b 4c5797             	jmp fi_drop
-  1247  982e 4c218e             +	jmp ferr
+  1234  9816 3b                 	tsc				; 66 bytes: the path
+  1235  9817 38                 	sec
+  1236  9818 e94200             	sbc #66
+  1237  981b 1b                 	tcs
+  1238  981c 205293             	jsr fi_sa1
+  1239  981f 20858f             	jsr getpath
+  1240  9822 a90f00             	lda #$0f			; DIR
+  1241  9825 8504               	sta d1
+  1242  9827 a90d00             	lda #$0d
+  1243  982a 8508               	sta d2
+  1244  982c 201190             	jsr create
+  1245  982f d003               	bne +
+  1246  9831 4c5d97             	jmp fi_drop
+  1247  9834 4c278e             +	jmp ferr
   1248                          
   1249                          ; RMDIR path$: delete an empty directory (Path not found if it isn't a directory)
   1250                          st_rmdir:
-  1251  9831 3b                 	tsc				; 66 bytes: the path
-  1252  9832 38                 	sec
-  1253  9833 e94200             	sbc #66
-  1254  9836 1b                 	tcs
-  1255  9837 204c93             	jsr fi_sa1
-  1256  983a 207f8f             	jsr getpath
-  1257  983d a90a00             	lda #$0a
-  1258  9840 8f000f00           	sta+3 FT
-  1259  9844 a20100             	ldx #1
-  1260  9847 20148e             	jsr put24
-  1261  984a a9c400             	lda #$c4			; GET_FILE_INFO
-  1262  984d 20d88d             	jsr mli
-  1263  9850 f003               	beq +
-  1264  9852 4c218e             	jmp ferr
-  1265  9855 af080f00           +	lda+3 FT+8			; the storage type
-  1266  9859 29ff00             	and #$00ff
-  1267  985c c90d00             	cmp #$0d
-  1268  985f d00b               	bne @pn
-  1269  9861 a9c100             	lda #$c1			; DESTROY
-  1270  9864 8510               	sta d4
-  1271  9866 20ab97             	jsr fi_call1x
-  1272  9869 4c5797             	jmp fi_drop
+  1251  9837 3b                 	tsc				; 66 bytes: the path
+  1252  9838 38                 	sec
+  1253  9839 e94200             	sbc #66
+  1254  983c 1b                 	tcs
+  1255  983d 205293             	jsr fi_sa1
+  1256  9840 20858f             	jsr getpath
+  1257  9843 a90a00             	lda #$0a
+  1258  9846 8f000f00           	sta+3 FT
+  1259  984a a20100             	ldx #1
+  1260  984d 201a8e             	jsr put24
+  1261  9850 a9c400             	lda #$c4			; GET_FILE_INFO
+  1262  9853 20de8d             	jsr mli
+  1263  9856 f003               	beq +
+  1264  9858 4c278e             	jmp ferr
+  1265  985b af080f00           +	lda+3 FT+8			; the storage type
+  1266  985f 29ff00             	and #$00ff
+  1267  9862 c90d00             	cmp #$0d
+  1268  9865 d00b               	bne @pn
+  1269  9867 a9c100             	lda #$c1			; DESTROY
+  1270  986a 8510               	sta d4
+  1271  986c 20b197             	jsr fi_call1x
+  1272  986f 4c5d97             	jmp fi_drop
   1273                          @pn:
-  1274  986c a92c004cd91c       	+ERROR E_PN
+  1274  9872 a92c004cd91c       	+ERROR E_PN
   1275                          
   1276                          ; CATALOG [path$]: as the filer's C command (the prefix's directory if no path)
   1277                          st_catalog:
-  1278  9872 3b                 	tsc				; 66 bytes: the path
-  1279  9873 38                 	sec
-  1280  9874 e94200             	sbc #66
-  1281  9877 1b                 	tcs
-  1282  9878 6424               	stz a1
-  1283  987a 6426               	stz a1+2
-  1284  987c 20d08f             	jsr stmtend
-  1285  987f f006               	beq @p
-  1286  9881 204c93             	jsr fi_sa1
-  1287  9884 207f8f             	jsr getpath
+  1278  9878 3b                 	tsc				; 66 bytes: the path
+  1279  9879 38                 	sec
+  1280  987a e94200             	sbc #66
+  1281  987d 1b                 	tcs
+  1282  987e 6424               	stz a1
+  1283  9880 6426               	stz a1+2
+  1284  9882 20d68f             	jsr stmtend
+  1285  9885 f006               	beq @p
+  1286  9887 205293             	jsr fi_sa1
+  1287  988a 20858f             	jsr getpath
   1288                          @p:
-  1289  9887 200f0e             	jsr col0
-  1290  988a a524               	lda a1
-  1291  988c a626               	ldx a1+2
-  1292  988e 22201000           	jsl MLI_CATALOG
-  1293  9892 29ff00             	and #$00ff
-  1294  9895 8500               	sta d0
-  1295  9897 6402               	stz d0+2
-  1296  9899 d003               	bne +
-  1297  989b 4c5797             	jmp fi_drop
-  1298  989e 4c218e             +	jmp ferr
+  1289  988d 200f0e             	jsr col0
+  1290  9890 a524               	lda a1
+  1291  9892 a626               	ldx a1+2
+  1292  9894 22201000           	jsl MLI_CATALOG
+  1293  9898 29ff00             	and #$00ff
+  1294  989b 8500               	sta d0
+  1295  989d 6402               	stz d0+2
+  1296  989f d003               	bne +
+  1297  98a1 4c5d97             	jmp fi_drop
+  1298  98a4 4c278e             +	jmp ferr
   1299                          
   1300                          ; FILER: the ROM filer's command line; back here when it quits
   1301                          st_filer:
-  1302  98a1 200f0e             	jsr col0
-  1303  98a4 22181000           	jsl MLI_FILER
-  1304  98a8 60                 	rts
+  1302  98a7 200f0e             	jsr col0
+  1303  98aa 22181000           	jsl MLI_FILER
+  1304  98ae 60                 	rts
   1305                          
   1306                          ; ---------------------------------------------------------------- SAVE, LOAD
   1307                          
@@ -16513,34 +16516,34 @@
   1312                          ; SAVETEMP is deleted and the old file is left as it was. A directory (or volume) of that
   1313                          ; name is File already exists
   1314                          st_save:
-  1315  98a9 3b                 	tsc				; 132 bytes: SAVETEMP's path, then the path
-  1316  98aa 38                 	sec
-  1317  98ab e98400             	sbc #132
-  1318  98ae 1b                 	tcs
-  1319  98af 204c93             	jsr fi_sa1
-  1320  98b2 20699a             	jsr sv_a1p
-  1321  98b5 207f8f             	jsr getpath
-  1322  98b8 204c93             	jsr fi_sa1			; a final / is allowed
-  1323  98bb 20699a             	jsr sv_a1p
-  1324  98be a724               	lda [a1]
-  1325  98c0 29ff00             	and #$00ff
-  1326  98c3 c90200             	cmp #2
-  1327  98c6 9014               	bcc +
-  1328  98c8 a8                 	tay
-  1329  98c9 b724               	lda [a1],y
-  1330  98cb 29ff00             	and #$00ff
-  1331  98ce c92f00             	cmp #'/'
-  1332  98d1 d009               	bne +
-  1333  98d3 e220               	+A8
-  1334  98d5 a724               	lda [a1]
-  1335  98d7 3a                 	dec
-  1336  98d8 8724               	sta [a1]
-  1337  98da c220               	+A16
-  1338  98dc 209e6b             +	jsr pklen			; D3 = the lines' length, D4 the pack's
-  1339  98df 209ba0             	jsr lsroom
-  1340  98e2 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
-  1341  98ef 20df6b             	jsr packto
-  1342  98f2 a9fc00851ca90000...	+LDI32 $fc,d7			; BAS
+  1315  98af 3b                 	tsc				; 132 bytes: SAVETEMP's path, then the path
+  1316  98b0 38                 	sec
+  1317  98b1 e98400             	sbc #132
+  1318  98b4 1b                 	tcs
+  1319  98b5 205293             	jsr fi_sa1
+  1320  98b8 206f9a             	jsr sv_a1p
+  1321  98bb 20858f             	jsr getpath
+  1322  98be 205293             	jsr fi_sa1			; a final / is allowed
+  1323  98c1 206f9a             	jsr sv_a1p
+  1324  98c4 a724               	lda [a1]
+  1325  98c6 29ff00             	and #$00ff
+  1326  98c9 c90200             	cmp #2
+  1327  98cc 9014               	bcc +
+  1328  98ce a8                 	tay
+  1329  98cf b724               	lda [a1],y
+  1330  98d1 29ff00             	and #$00ff
+  1331  98d4 c92f00             	cmp #'/'
+  1332  98d7 d009               	bne +
+  1333  98d9 e220               	+A8
+  1334  98db a724               	lda [a1]
+  1335  98dd 3a                 	dec
+  1336  98de 8724               	sta [a1]
+  1337  98e0 c220               	+A16
+  1338  98e2 209e6b             +	jsr pklen			; D3 = the lines' length, D4 the pack's
+  1339  98e5 20a1a0             	jsr lsroom
+  1340  98e8 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the pack goes in the free memory
+  1341  98f5 20df6b             	jsr packto
+  1342  98f8 a9fc00851ca90000...	+LDI32 $fc,d7			; BAS
   1343                          	; fall into savecommon
   1344                          
   1345                          ; (SAVE, SAVETEXT, in their 132 byte frame: SAVETEMP's path, then the path) write the D4
@@ -16548,211 +16551,211 @@
   1347                          ; is then renamed to the name (a file there before is replaced; a directory: File
   1348                          ; already exists)
   1349                          savecommon:
-  1350  98fc a90a00             	lda #$0a			; GET_FILE_INFO: not a directory
-  1351  98ff 8f000f00           	sta+3 FT
-  1352  9903 204c93             	jsr fi_sa1
-  1353  9906 20699a             	jsr sv_a1p
-  1354  9909 a20100             	ldx #1
-  1355  990c 20148e             	jsr put24
-  1356  990f a9c400             	lda #$c4
-  1357  9912 20d88d             	jsr mli
-  1358  9915 f008               	beq @gi
-  1359  9917 c94600             	cmp #$46			; (not there is fine)
-  1360  991a f01e               	beq @tp
-  1361  991c 4c218e             	jmp ferr
+  1350  9902 a90a00             	lda #$0a			; GET_FILE_INFO: not a directory
+  1351  9905 8f000f00           	sta+3 FT
+  1352  9909 205293             	jsr fi_sa1
+  1353  990c 206f9a             	jsr sv_a1p
+  1354  990f a20100             	ldx #1
+  1355  9912 201a8e             	jsr put24
+  1356  9915 a9c400             	lda #$c4
+  1357  9918 20de8d             	jsr mli
+  1358  991b f008               	beq @gi
+  1359  991d c94600             	cmp #$46			; (not there is fine)
+  1360  9920 f01e               	beq @tp
+  1361  9922 4c278e             	jmp ferr
   1362                          @gi:
-  1363  991f af080f00           	lda+3 FT+8
-  1364  9923 29ff00             	and #$00ff
-  1365  9926 c90d00             	cmp #$0d
-  1366  9929 f005               	beq @fe
-  1367  992b c90f00             	cmp #$0f
-  1368  992e d00a               	bne @tp
+  1363  9925 af080f00           	lda+3 FT+8
+  1364  9929 29ff00             	and #$00ff
+  1365  992c c90d00             	cmp #$0d
+  1366  992f f005               	beq @fe
+  1367  9931 c90f00             	cmp #$0f
+  1368  9934 d00a               	bne @tp
   1369                          @fe:
-  1370  9930 a94700             	lda #$47			; a directory: File already exists
-  1371  9933 8500               	sta d0
-  1372  9935 6402               	stz d0+2
-  1373  9937 4c218e             	jmp ferr
+  1370  9936 a94700             	lda #$47			; a directory: File already exists
+  1371  9939 8500               	sta d0
+  1372  993b 6402               	stz d0+2
+  1373  993d 4c278e             	jmp ferr
   1374                          @tp:
-  1375  993a 204c93             	jsr fi_sa1			; SAVETEMP's path: the path's directory (up to its
-  1376  993d a524               	lda a1				; last /), then the name
-  1377  993f 18                 	clc
-  1378  9940 694200             	adc #66
-  1379  9943 8520               	sta a0
-  1380  9945 6422               	stz a0+2
-  1381  9947 a720               	lda [a0]
-  1382  9949 29ff00             	and #$00ff
-  1383  994c a8                 	tay
+  1375  9940 205293             	jsr fi_sa1			; SAVETEMP's path: the path's directory (up to its
+  1376  9943 a524               	lda a1				; last /), then the name
+  1377  9945 18                 	clc
+  1378  9946 694200             	adc #66
+  1379  9949 8520               	sta a0
+  1380  994b 6422               	stz a0+2
+  1381  994d a720               	lda [a0]
+  1382  994f 29ff00             	and #$00ff
+  1383  9952 a8                 	tay
   1384                          @ld:
-  1385  994d c00000             	cpy #0
-  1386  9950 f00d               	beq @ld2
-  1387  9952 b720               	lda [a0],y
-  1388  9954 29ff00             	and #$00ff
-  1389  9957 c92f00             	cmp #'/'
-  1390  995a f003               	beq @ld2
-  1391  995c 88                 	dey
-  1392  995d 80ee               	bra @ld
+  1385  9953 c00000             	cpy #0
+  1386  9956 f00d               	beq @ld2
+  1387  9958 b720               	lda [a0],y
+  1388  995a 29ff00             	and #$00ff
+  1389  995d c92f00             	cmp #'/'
+  1390  9960 f003               	beq @ld2
+  1391  9962 88                 	dey
+  1392  9963 80ee               	bra @ld
   1393                          @ld2:
-  1394  995f 8404               	sty d1
-  1395  9961 98                 	tya
-  1396  9962 18                 	clc
-  1397  9963 690800             	adc #8
-  1398  9966 c94100             	cmp #65
-  1399  9969 900a               	bcc +
-  1400  996b a94000             	lda #$40			; too long: Bad file name
-  1401  996e 8500               	sta d0
-  1402  9970 6402               	stz d0+2
-  1403  9972 4c218e             	jmp ferr
-  1404  9975 8508               +	sta d2
-  1405  9977 a00000             	ldy #0
+  1394  9965 8404               	sty d1
+  1395  9967 98                 	tya
+  1396  9968 18                 	clc
+  1397  9969 690800             	adc #8
+  1398  996c c94100             	cmp #65
+  1399  996f 900a               	bcc +
+  1400  9971 a94000             	lda #$40			; too long: Bad file name
+  1401  9974 8500               	sta d0
+  1402  9976 6402               	stz d0+2
+  1403  9978 4c278e             	jmp ferr
+  1404  997b 8508               +	sta d2
+  1405  997d a00000             	ldy #0
   1406                          @c0:
-  1407  997a c404               	cpy d1
-  1408  997c f00b               	beq @c1
-  1409  997e c8                 	iny
-  1410  997f e220               	+A8
-  1411  9981 b720               	lda [a0],y
-  1412  9983 9724               	sta [a1],y
-  1413  9985 c220               	+A16
-  1414  9987 80f1               	bra @c0
+  1407  9980 c404               	cpy d1
+  1408  9982 f00b               	beq @c1
+  1409  9984 c8                 	iny
+  1410  9985 e220               	+A8
+  1411  9987 b720               	lda [a0],y
+  1412  9989 9724               	sta [a1],y
+  1413  998b c220               	+A16
+  1414  998d 80f1               	bra @c0
   1415                          @c1:
-  1416  9989 a20000             	ldx #0
+  1416  998f a20000             	ldx #0
   1417                          @c2:
-  1418  998c e00800             	cpx #8
-  1419  998f f00d               	beq @c3
-  1420  9991 c8                 	iny
-  1421  9992 e220               	+A8
-  1422  9994 bd729a             	lda savetemp,x
-  1423  9997 9724               	sta [a1],y
-  1424  9999 c220               	+A16
-  1425  999b e8                 	inx
-  1426  999c 80ee               	bra @c2
+  1418  9992 e00800             	cpx #8
+  1419  9995 f00d               	beq @c3
+  1420  9997 c8                 	iny
+  1421  9998 e220               	+A8
+  1422  999a bd789a             	lda savetemp,x
+  1423  999d 9724               	sta [a1],y
+  1424  999f c220               	+A16
+  1425  99a1 e8                 	inx
+  1426  99a2 80ee               	bra @c2
   1427                          @c3:
-  1428  999e e220               	+A8
-  1429  99a0 a508               	lda d2
-  1430  99a2 8724               	sta [a1]
-  1431  99a4 c220               	+A16
-  1432  99a6 a90100             	lda #1				; DESTROY one left behind (not there is fine)
-  1433  99a9 8f000f00           	sta+3 FT
-  1434  99ad a20100             	ldx #1
-  1435  99b0 20148e             	jsr put24
-  1436  99b3 a9c100             	lda #$c1
-  1437  99b6 20d88d             	jsr mli
-  1438  99b9 f008               	beq +
-  1439  99bb c94600             	cmp #$46
-  1440  99be f003               	beq +
-  1441  99c0 4c218e             	jmp ferr
-  1442  99c3 204c93             +	jsr fi_sa1
-  1443  99c6 a51c               	lda d7				; the file type
-  1444  99c8 8504               	sta d1
-  1445  99ca 6406               	stz d1+2
-  1446  99cc a901008508a90000...	+LDI32 1,d2
-  1447  99d6 200b90             	jsr create
-  1448  99d9 f003               	beq +
-  1449  99db 4c218e             	jmp ferr
-  1450  99de 204c93             +	jsr fi_sa1
-  1451  99e1 20d5a0             	jsr lsopen
-  1452  99e4 d060               	bne @fail
-  1453  99e6 a01c00b7388528c8...	+LDD32 D_STRTOP,a2
-  1454  99f3 a9cb01             	lda #$1cb			; WRITE (and CLOSE), errors back here
-  1455  99f6 2009a1             	jsr lsxfer
-  1456  99f9 d04b               	bne @fail
-  1457  99fb a90100             	lda #1				; DESTROY the old file (not there is fine)
-  1458  99fe 8f000f00           	sta+3 FT
-  1459  9a02 204c93             	jsr fi_sa1
-  1460  9a05 20699a             	jsr sv_a1p
-  1461  9a08 a20100             	ldx #1
-  1462  9a0b 20148e             	jsr put24
-  1463  9a0e a9c100             	lda #$c1
-  1464  9a11 20d88d             	jsr mli
-  1465  9a14 f005               	beq +
-  1466  9a16 c94600             	cmp #$46
-  1467  9a19 d02b               	bne @fail
-  1468  9a1b a90200             +	lda #2				; RENAME SAVETEMP to the name (if that fails, the
-  1469  9a1e 8f000f00           	sta+3 FT			; program is in SAVETEMP)
-  1470  9a22 204c93             	jsr fi_sa1
-  1471  9a25 a20100             	ldx #1
-  1472  9a28 20148e             	jsr put24
-  1473  9a2b 20699a             	jsr sv_a1p
-  1474  9a2e a20400             	ldx #4
-  1475  9a31 20148e             	jsr put24
-  1476  9a34 a9c200             	lda #$c2
-  1477  9a37 20d88d             	jsr mli
-  1478  9a3a f003               	beq +
-  1479  9a3c 4c218e             	jmp ferr
-  1480  9a3f 3b                 +	tsc
-  1481  9a40 18                 	clc
-  1482  9a41 698400             	adc #132
-  1483  9a44 1b                 	tcs
-  1484  9a45 60                 	rts
+  1428  99a4 e220               	+A8
+  1429  99a6 a508               	lda d2
+  1430  99a8 8724               	sta [a1]
+  1431  99aa c220               	+A16
+  1432  99ac a90100             	lda #1				; DESTROY one left behind (not there is fine)
+  1433  99af 8f000f00           	sta+3 FT
+  1434  99b3 a20100             	ldx #1
+  1435  99b6 201a8e             	jsr put24
+  1436  99b9 a9c100             	lda #$c1
+  1437  99bc 20de8d             	jsr mli
+  1438  99bf f008               	beq +
+  1439  99c1 c94600             	cmp #$46
+  1440  99c4 f003               	beq +
+  1441  99c6 4c278e             	jmp ferr
+  1442  99c9 205293             +	jsr fi_sa1
+  1443  99cc a51c               	lda d7				; the file type
+  1444  99ce 8504               	sta d1
+  1445  99d0 6406               	stz d1+2
+  1446  99d2 a901008508a90000...	+LDI32 1,d2
+  1447  99dc 201190             	jsr create
+  1448  99df f003               	beq +
+  1449  99e1 4c278e             	jmp ferr
+  1450  99e4 205293             +	jsr fi_sa1
+  1451  99e7 20dba0             	jsr lsopen
+  1452  99ea d060               	bne @fail
+  1453  99ec a01c00b7388528c8...	+LDD32 D_STRTOP,a2
+  1454  99f9 a9cb01             	lda #$1cb			; WRITE (and CLOSE), errors back here
+  1455  99fc 200fa1             	jsr lsxfer
+  1456  99ff d04b               	bne @fail
+  1457  9a01 a90100             	lda #1				; DESTROY the old file (not there is fine)
+  1458  9a04 8f000f00           	sta+3 FT
+  1459  9a08 205293             	jsr fi_sa1
+  1460  9a0b 206f9a             	jsr sv_a1p
+  1461  9a0e a20100             	ldx #1
+  1462  9a11 201a8e             	jsr put24
+  1463  9a14 a9c100             	lda #$c1
+  1464  9a17 20de8d             	jsr mli
+  1465  9a1a f005               	beq +
+  1466  9a1c c94600             	cmp #$46
+  1467  9a1f d02b               	bne @fail
+  1468  9a21 a90200             +	lda #2				; RENAME SAVETEMP to the name (if that fails, the
+  1469  9a24 8f000f00           	sta+3 FT			; program is in SAVETEMP)
+  1470  9a28 205293             	jsr fi_sa1
+  1471  9a2b a20100             	ldx #1
+  1472  9a2e 201a8e             	jsr put24
+  1473  9a31 206f9a             	jsr sv_a1p
+  1474  9a34 a20400             	ldx #4
+  1475  9a37 201a8e             	jsr put24
+  1476  9a3a a9c200             	lda #$c2
+  1477  9a3d 20de8d             	jsr mli
+  1478  9a40 f003               	beq +
+  1479  9a42 4c278e             	jmp ferr
+  1480  9a45 3b                 +	tsc
+  1481  9a46 18                 	clc
+  1482  9a47 698400             	adc #132
+  1483  9a4a 1b                 	tcs
+  1484  9a4b 60                 	rts
   1485                          @fail:
-  1486  9a46 204c93             	jsr fi_sa1			; DESTROY SAVETEMP, then the error
-  1487  9a49 d402d400           	+PUSH32 d0
-  1488  9a4d a90100             	lda #1
-  1489  9a50 8f000f00           	sta+3 FT
-  1490  9a54 a20100             	ldx #1
-  1491  9a57 20148e             	jsr put24
-  1492  9a5a a9c100             	lda #$c1
-  1493  9a5d 20d88d             	jsr mli
-  1494  9a60 688500688502       	+POP32 d0
-  1495  9a66 4c218e             	jmp ferr
+  1486  9a4c 205293             	jsr fi_sa1			; DESTROY SAVETEMP, then the error
+  1487  9a4f d402d400           	+PUSH32 d0
+  1488  9a53 a90100             	lda #1
+  1489  9a56 8f000f00           	sta+3 FT
+  1490  9a5a a20100             	ldx #1
+  1491  9a5d 201a8e             	jsr put24
+  1492  9a60 a9c100             	lda #$c1
+  1493  9a63 20de8d             	jsr mli
+  1494  9a66 688500688502       	+POP32 d0
+  1495  9a6c 4c278e             	jmp ferr
   1496                          
   1497                          ; A1 += 66: from SAVETEMP's path to the path (st_save's stack frame)
   1498                          sv_a1p:
-  1499  9a69 a524               	lda a1
-  1500  9a6b 18                 	clc
-  1501  9a6c 694200             	adc #66
-  1502  9a6f 8524               	sta a1
-  1503  9a71 60                 	rts
+  1499  9a6f a524               	lda a1
+  1500  9a71 18                 	clc
+  1501  9a72 694200             	adc #66
+  1502  9a75 8524               	sta a1
+  1503  9a77 60                 	rts
   1504                          savetemp:
-  1505  9a72 5341564554454d50   	!tx "SAVETEMP"
+  1505  9a78 5341564554454d50   	!tx "SAVETEMP"
   1506                          
   1507                          ; SAVETEXT path$: the program as a text file (TXT): as LIST shows it, each line ending
   1508                          ; with a return. Saved as SAVE does (through SAVETEMP)
   1509                          st_savetext:
-  1510  9a7a 3b                 	tsc				; (the same frame as SAVE's)
-  1511  9a7b 38                 	sec
-  1512  9a7c e98400             	sbc #132
-  1513  9a7f 1b                 	tcs
-  1514  9a80 204c93             	jsr fi_sa1
-  1515  9a83 20699a             	jsr sv_a1p
-  1516  9a86 207f8f             	jsr getpath
-  1517  9a89 204c93             	jsr fi_sa1			; a final / is allowed
-  1518  9a8c 20699a             	jsr sv_a1p
-  1519  9a8f a724               	lda [a1]
-  1520  9a91 29ff00             	and #$00ff
-  1521  9a94 c90200             	cmp #2
-  1522  9a97 9014               	bcc +
-  1523  9a99 a8                 	tay
-  1524  9a9a b724               	lda [a1],y
-  1525  9a9c 29ff00             	and #$00ff
-  1526  9a9f c92f00             	cmp #'/'
-  1527  9aa2 d009               	bne +
-  1528  9aa4 e220               	+A8
-  1529  9aa6 a724               	lda [a1]
-  1530  9aa8 3a                 	dec
-  1531  9aa9 8724               	sta [a1]
-  1532  9aab c220               	+A16
-  1533  9aad 205967             +	jsr mltlen			; D4 = the listing's length, with its zero
-  1534  9ab0 209ba0             	jsr lsroom
-  1535  9ab3 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the listing goes in the free memory
-  1536  9ac0 207d67             	jsr mlistto
-  1537  9ac3 a510d002c612c610   	+DEC32 d4			; (not the zero)
-  1538  9acb a01c00b7388520c8...	+LDD32 D_STRTOP,a0		; line feeds become returns
-  1539  9ad8 a5108540a5128542   	+MOV32 d4,t0
-  1540  9ae0 a5400542           -	+TST32 t0
-  1541  9ae4 f022               	beq +
-  1542  9ae6 a720               	lda [a0]
-  1543  9ae8 29ff00             	and #$00ff
-  1544  9aeb c90a00             	cmp #10
-  1545  9aee d008               	bne ++
-  1546  9af0 e220               	+A8
-  1547  9af2 a90d               	lda #13
-  1548  9af4 8720               	sta [a0]
-  1549  9af6 c220               	+A16
-  1550  9af8 e620d002e622       ++	+INC32 a0
-  1551  9afe a540d002c642c640   	+DEC32 t0
-  1552  9b06 80d8               	bra -
-  1553  9b08 a90400851ca90000...+	+LDI32 $04,d7			; TXT
-  1554  9b12 4cfc98             	jmp savecommon
+  1510  9a80 3b                 	tsc				; (the same frame as SAVE's)
+  1511  9a81 38                 	sec
+  1512  9a82 e98400             	sbc #132
+  1513  9a85 1b                 	tcs
+  1514  9a86 205293             	jsr fi_sa1
+  1515  9a89 206f9a             	jsr sv_a1p
+  1516  9a8c 20858f             	jsr getpath
+  1517  9a8f 205293             	jsr fi_sa1			; a final / is allowed
+  1518  9a92 206f9a             	jsr sv_a1p
+  1519  9a95 a724               	lda [a1]
+  1520  9a97 29ff00             	and #$00ff
+  1521  9a9a c90200             	cmp #2
+  1522  9a9d 9014               	bcc +
+  1523  9a9f a8                 	tay
+  1524  9aa0 b724               	lda [a1],y
+  1525  9aa2 29ff00             	and #$00ff
+  1526  9aa5 c92f00             	cmp #'/'
+  1527  9aa8 d009               	bne +
+  1528  9aaa e220               	+A8
+  1529  9aac a724               	lda [a1]
+  1530  9aae 3a                 	dec
+  1531  9aaf 8724               	sta [a1]
+  1532  9ab1 c220               	+A16
+  1533  9ab3 205967             +	jsr mltlen			; D4 = the listing's length, with its zero
+  1534  9ab6 20a1a0             	jsr lsroom
+  1535  9ab9 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the listing goes in the free memory
+  1536  9ac6 207d67             	jsr mlistto
+  1537  9ac9 a510d002c612c610   	+DEC32 d4			; (not the zero)
+  1538  9ad1 a01c00b7388520c8...	+LDD32 D_STRTOP,a0		; line feeds become returns
+  1539  9ade a5108540a5128542   	+MOV32 d4,t0
+  1540  9ae6 a5400542           -	+TST32 t0
+  1541  9aea f022               	beq +
+  1542  9aec a720               	lda [a0]
+  1543  9aee 29ff00             	and #$00ff
+  1544  9af1 c90a00             	cmp #10
+  1545  9af4 d008               	bne ++
+  1546  9af6 e220               	+A8
+  1547  9af8 a90d               	lda #13
+  1548  9afa 8720               	sta [a0]
+  1549  9afc c220               	+A16
+  1550  9afe e620d002e622       ++	+INC32 a0
+  1551  9b04 a540d002c642c640   	+DEC32 t0
+  1552  9b0c 80d8               	bra -
+  1553  9b0e a90400851ca90000...+	+LDI32 $04,d7			; TXT
+  1554  9b18 4c0299             	jmp savecommon
   1555                          
   1556                          ; LOADTEXT path$: replace the program with a text file (TXT; SAVETEXT's, or any): it's
   1557                          ; taken in a line at a time as INGEST does (numbered lines go in, blank lines are skipped;
@@ -16760,142 +16763,142 @@
   1559                          ; closed; a running program stops. Lines can be up to LTMAX characters (else Line too
   1560                          ; long). A file that isn't TXT: Bad file mode
   1561                          st_loadtext:
-  1562  9b15 3b                 	tsc				; 68 bytes: the path, then (67,s) the last line ended
-  1563  9b16 38                 	sec				; with a return
-  1564  9b17 e94400             	sbc #68
-  1565  9b1a 1b                 	tcs
-  1566  9b1b 204c93             	jsr fi_sa1
-  1567  9b1e 207f8f             	jsr getpath
-  1568  9b21 a90a00             	lda #$0a			; GET_FILE_INFO: is it a text file?
-  1569  9b24 8f000f00           	sta+3 FT
-  1570  9b28 a20100             	ldx #1
-  1571  9b2b 20148e             	jsr put24
-  1572  9b2e a9c400             	lda #$c4
-  1573  9b31 20d88d             	jsr mli
-  1574  9b34 f003               	beq +
-  1575  9b36 4c218e             	jmp ferr
-  1576  9b39 af050f00           +	lda+3 FT+5
-  1577  9b3d 29ff00             	and #$00ff
-  1578  9b40 c90400             	cmp #$04
-  1579  9b43 d00c               	bne @bm
-  1580  9b45 af080f00           	lda+3 FT+8
-  1581  9b49 29ff00             	and #$00ff
-  1582  9b4c c90d00             	cmp #$0d
-  1583  9b4f 9006               	bcc +
+  1562  9b1b 3b                 	tsc				; 68 bytes: the path, then (67,s) the last line ended
+  1563  9b1c 38                 	sec				; with a return
+  1564  9b1d e94400             	sbc #68
+  1565  9b20 1b                 	tcs
+  1566  9b21 205293             	jsr fi_sa1
+  1567  9b24 20858f             	jsr getpath
+  1568  9b27 a90a00             	lda #$0a			; GET_FILE_INFO: is it a text file?
+  1569  9b2a 8f000f00           	sta+3 FT
+  1570  9b2e a20100             	ldx #1
+  1571  9b31 201a8e             	jsr put24
+  1572  9b34 a9c400             	lda #$c4
+  1573  9b37 20de8d             	jsr mli
+  1574  9b3a f003               	beq +
+  1575  9b3c 4c278e             	jmp ferr
+  1576  9b3f af050f00           +	lda+3 FT+5
+  1577  9b43 29ff00             	and #$00ff
+  1578  9b46 c90400             	cmp #$04
+  1579  9b49 d00c               	bne @bm
+  1580  9b4b af080f00           	lda+3 FT+8
+  1581  9b4f 29ff00             	and #$00ff
+  1582  9b52 c90d00             	cmp #$0d
+  1583  9b55 9006               	bcc +
   1584                          @bm:
-  1585  9b51 a922004cd91c       	+ERROR E_BM
-  1586  9b57 204c93             +	jsr fi_sa1
-  1587  9b5a 20d5a0             	jsr lsopen
-  1588  9b5d f003               	beq +
-  1589  9b5f 4c218e             	jmp ferr
-  1590  9b62 a514               +	lda d5
-  1591  9b64 a0f907e2209738c2...	+STDB D_LSREF			; (an error now closes it: lsabort)
-  1592  9b6d a90300             	lda #3				; NEWLINE: a READ stops at $08-$0F (CR, LF ... tab)
-  1593  9b70 8f000f00           	sta+3 FT
-  1594  9b74 e220               	+A8
-  1595  9b76 a514               	lda d5
-  1596  9b78 8f010f00           	sta+3 FT+1
-  1597  9b7c a9f8               	lda #$f8
-  1598  9b7e 8f020f00           	sta+3 FT+2
-  1599  9b82 a908               	lda #$08
-  1600  9b84 8f030f00           	sta+3 FT+3
-  1601  9b88 c220               	+A16
-  1602  9b8a a9c900             	lda #$c9
-  1603  9b8d 20d88d             	jsr mli
-  1604  9b90 f003               	beq +
-  1605  9b92 4c218e             	jmp ferr
-  1606  9b95 20bb0c             +	jsr do_new			; the old program goes
-  1607  9b98 a0d807a900009738...	+CLRD32 D_INGN
-  1608  9ba4 a0dc07a900009738...	+CLRD32 D_INGL
-  1609  9bb0 a90000             	lda #0
-  1610  9bb3 8343               	sta 67,s
+  1585  9b57 a922004cd91c       	+ERROR E_BM
+  1586  9b5d 205293             +	jsr fi_sa1
+  1587  9b60 20dba0             	jsr lsopen
+  1588  9b63 f003               	beq +
+  1589  9b65 4c278e             	jmp ferr
+  1590  9b68 a514               +	lda d5
+  1591  9b6a a0f907e2209738c2...	+STDB D_LSREF			; (an error now closes it: lsabort)
+  1592  9b73 a90300             	lda #3				; NEWLINE: a READ stops at $08-$0F (CR, LF ... tab)
+  1593  9b76 8f000f00           	sta+3 FT
+  1594  9b7a e220               	+A8
+  1595  9b7c a514               	lda d5
+  1596  9b7e 8f010f00           	sta+3 FT+1
+  1597  9b82 a9f8               	lda #$f8
+  1598  9b84 8f020f00           	sta+3 FT+2
+  1599  9b88 a908               	lda #$08
+  1600  9b8a 8f030f00           	sta+3 FT+3
+  1601  9b8e c220               	+A16
+  1602  9b90 a9c900             	lda #$c9
+  1603  9b93 20de8d             	jsr mli
+  1604  9b96 f003               	beq +
+  1605  9b98 4c278e             	jmp ferr
+  1606  9b9b 20bb0c             +	jsr do_new			; the old program goes
+  1607  9b9e a0d807a900009738...	+CLRD32 D_INGN
+  1608  9baa a0dc07a900009738...	+CLRD32 D_INGL
+  1609  9bb6 a90000             	lda #0
+  1610  9bb9 8343               	sta 67,s
   1611                          @line:
-  1612  9bb5 640c               	stz d3				; a line into MLI_LTBUF: its length
+  1612  9bbb 640c               	stz d3				; a line into MLI_LTBUF: its length
   1613                          @rd:
-  1614  9bb7 a9ff07             	lda #LTMAX
-  1615  9bba 38                 	sec
-  1616  9bbb e50c               	sbc d3
-  1617  9bbd d006               	bne +
-  1618  9bbf a914004cd91c       	+ERROR E_LL			; full, and no end yet
-  1619  9bc5 8508               +	sta d2
-  1620  9bc7 a90400             	lda #4				; READ (ingline changes D5: the ref is in D_LSREF)
-  1621  9bca 8f000f00           	sta+3 FT
-  1622  9bce a0f907b73829ff00   	+LDDB D_LSREF
-  1623  9bd6 e220               	+A8
-  1624  9bd8 8f010f00           	sta+3 FT+1
-  1625  9bdc a917               	lda #MLI_LTBUF >> 16
-  1626  9bde 8f040f00           	sta+3 FT+4
-  1627  9be2 c220               	+A16
-  1628  9be4 a900a8             	lda #MLI_LTBUF & $ffff
-  1629  9be7 18                 	clc
-  1630  9be8 650c               	adc d3
-  1631  9bea 8f020f00           	sta+3 FT+2
-  1632  9bee a508               	lda d2
-  1633  9bf0 8f050f00           	sta+3 FT+5
-  1634  9bf4 a9ca00             	lda #$ca
-  1635  9bf7 20d88d             	jsr mli
-  1636  9bfa f00e               	beq @got
-  1637  9bfc c94c00             	cmp #$4c
-  1638  9bff f003               	beq +
-  1639  9c01 4c218e             	jmp ferr
-  1640  9c04 a50c               +	lda d3
-  1641  9c06 f05f               	beq @eof			; the end, after a whole line
-  1642  9c08 8036               	bra @end			; the last line, without an end
+  1614  9bbd a9ff07             	lda #LTMAX
+  1615  9bc0 38                 	sec
+  1616  9bc1 e50c               	sbc d3
+  1617  9bc3 d006               	bne +
+  1618  9bc5 a914004cd91c       	+ERROR E_LL			; full, and no end yet
+  1619  9bcb 8508               +	sta d2
+  1620  9bcd a90400             	lda #4				; READ (ingline changes D5: the ref is in D_LSREF)
+  1621  9bd0 8f000f00           	sta+3 FT
+  1622  9bd4 a0f907b73829ff00   	+LDDB D_LSREF
+  1623  9bdc e220               	+A8
+  1624  9bde 8f010f00           	sta+3 FT+1
+  1625  9be2 a917               	lda #MLI_LTBUF >> 16
+  1626  9be4 8f040f00           	sta+3 FT+4
+  1627  9be8 c220               	+A16
+  1628  9bea a900a8             	lda #MLI_LTBUF & $ffff
+  1629  9bed 18                 	clc
+  1630  9bee 650c               	adc d3
+  1631  9bf0 8f020f00           	sta+3 FT+2
+  1632  9bf4 a508               	lda d2
+  1633  9bf6 8f050f00           	sta+3 FT+5
+  1634  9bfa a9ca00             	lda #$ca
+  1635  9bfd 20de8d             	jsr mli
+  1636  9c00 f00e               	beq @got
+  1637  9c02 c94c00             	cmp #$4c
+  1638  9c05 f003               	beq +
+  1639  9c07 4c278e             	jmp ferr
+  1640  9c0a a50c               +	lda d3
+  1641  9c0c f05f               	beq @eof			; the end, after a whole line
+  1642  9c0e 8036               	bra @end			; the last line, without an end
   1643                          @got:
-  1644  9c0a af070f00           	lda+3 FT+7
-  1645  9c0e 18                 	clc
-  1646  9c0f 650c               	adc d3
-  1647  9c11 850c               	sta d3
-  1648  9c13 aa                 	tax
-  1649  9c14 ca                 	dex
-  1650  9c15 bf00a817           	lda+3 MLI_LTBUF,x		; what it stopped at
-  1651  9c19 29ff00             	and #$00ff
-  1652  9c1c c90d00             	cmp #13
-  1653  9c1f f016               	beq @cr
-  1654  9c21 c90a00             	cmp #10
-  1655  9c24 d091               	bne @rd				; a tab or the like (or the end of the file): read on
-  1656  9c26 c60c               	dec d3				; a line feed: right after a return it ends nothing
-  1657  9c28 a343               	lda 67,s
-  1658  9c2a f014               	beq @end
-  1659  9c2c a90000             	lda #0
-  1660  9c2f 8343               	sta 67,s
-  1661  9c31 a50c               	lda d3
-  1662  9c33 f080               	beq @line
-  1663  9c35 8009               	bra @end
+  1644  9c10 af070f00           	lda+3 FT+7
+  1645  9c14 18                 	clc
+  1646  9c15 650c               	adc d3
+  1647  9c17 850c               	sta d3
+  1648  9c19 aa                 	tax
+  1649  9c1a ca                 	dex
+  1650  9c1b bf00a817           	lda+3 MLI_LTBUF,x		; what it stopped at
+  1651  9c1f 29ff00             	and #$00ff
+  1652  9c22 c90d00             	cmp #13
+  1653  9c25 f016               	beq @cr
+  1654  9c27 c90a00             	cmp #10
+  1655  9c2a d091               	bne @rd				; a tab or the like (or the end of the file): read on
+  1656  9c2c c60c               	dec d3				; a line feed: right after a return it ends nothing
+  1657  9c2e a343               	lda 67,s
+  1658  9c30 f014               	beq @end
+  1659  9c32 a90000             	lda #0
+  1660  9c35 8343               	sta 67,s
+  1661  9c37 a50c               	lda d3
+  1662  9c39 f080               	beq @line
+  1663  9c3b 8009               	bra @end
   1664                          @cr:
-  1665  9c37 c60c               	dec d3
-  1666  9c39 a90100             	lda #1
-  1667  9c3c 8343               	sta 67,s
-  1668  9c3e 8005               	bra @end1
+  1665  9c3d c60c               	dec d3
+  1666  9c3f a90100             	lda #1
+  1667  9c42 8343               	sta 67,s
+  1668  9c44 8005               	bra @end1
   1669                          @end:
-  1670  9c40 a90000             	lda #0
-  1671  9c43 8343               	sta 67,s
+  1670  9c46 a90000             	lda #0
+  1671  9c49 8343               	sta 67,s
   1672                          @end1:
-  1673  9c45 a60c               	ldx d3
-  1674  9c47 e220               	+A8
-  1675  9c49 a900               	lda #0
-  1676  9c4b 9f00a817           	sta+3 MLI_LTBUF,x
-  1677  9c4f c220               	+A16
-  1678  9c51 a0dc07             	ldy #D_INGL
-  1679  9c54 20676a             	jsr pk_incd
-  1680  9c57 a900a88528a91700...	+LDI32 MLI_LTBUF,a2
-  1681  9c61 20f168             	jsr ingline
-  1682  9c64 824eff             	brl @line
+  1673  9c4b a60c               	ldx d3
+  1674  9c4d e220               	+A8
+  1675  9c4f a900               	lda #0
+  1676  9c51 9f00a817           	sta+3 MLI_LTBUF,x
+  1677  9c55 c220               	+A16
+  1678  9c57 a0dc07             	ldy #D_INGL
+  1679  9c5a 20676a             	jsr pk_incd
+  1680  9c5d a900a88528a91700...	+LDI32 MLI_LTBUF,a2
+  1681  9c67 20f168             	jsr ingline
+  1682  9c6a 824eff             	brl @line
   1683                          @eof:
-  1684  9c67 a0f907b73829ff00   	+LDDB D_LSREF
-  1685  9c6f 8514               	sta d5
-  1686  9c71 6416               	stz d5+2
-  1687  9c73 a90000             	lda #0
-  1688  9c76 a0f907e2209738c2...	+STDB D_LSREF
-  1689  9c7f 20ada1             	jsr lsclose
-  1690  9c82 f003               	beq +
-  1691  9c84 4c218e             	jmp ferr
-  1692  9c87 20766a             +	jsr pk_clr
-  1693  9c8a 3b                 	tsc
-  1694  9c8b 18                 	clc
-  1695  9c8c 694400             	adc #68
-  1696  9c8f 1b                 	tcs
-  1697  9c90 4c6004             	jmp ready
+  1684  9c6d a0f907b73829ff00   	+LDDB D_LSREF
+  1685  9c75 8514               	sta d5
+  1686  9c77 6416               	stz d5+2
+  1687  9c79 a90000             	lda #0
+  1688  9c7c a0f907e2209738c2...	+STDB D_LSREF
+  1689  9c85 20b3a1             	jsr lsclose
+  1690  9c88 f003               	beq +
+  1691  9c8a 4c278e             	jmp ferr
+  1692  9c8d 20766a             +	jsr pk_clr
+  1693  9c90 3b                 	tsc
+  1694  9c91 18                 	clc
+  1695  9c92 694400             	adc #68
+  1696  9c95 1b                 	tcs
+  1697  9c96 4c6004             	jmp ready
   1698                          
   1699                          ; EDIT: the program in the screen editor (docs/editor.md), as LIST shows it; when the
   1700                          ; editor ends, the text becomes the program, a line at a time as INGEST takes it (a line
@@ -16904,390 +16907,390 @@
   1703                          ; while it's edited (the editor can use all of it), and at the top of memory while it's
   1704                          ; taken in (MEMTOP is lowered below it, so the new program can't reach it)
   1705                          st_edit:
-  1706  9c93 af281000           	lda+3 EDVEC			; is there an editor? (JML to "IMLEDITR" at +8)
-  1707  9c97 29ff00             	and #$00ff
-  1708  9c9a c95c00             	cmp #$5c
-  1709  9c9d d068               	bne @du
-  1710  9c9f af291000           	lda+3 EDVEC+1
-  1711  9ca3 8520               	sta a0
-  1712  9ca5 af2b1000           	lda+3 EDVEC+3
-  1713  9ca9 29ff00             	and #$00ff
-  1714  9cac 8522               	sta a0+2
-  1715  9cae a00800             	ldy #8
-  1716  9cb1 a20000             	ldx #0
-  1717  9cb4 e220               	+A8
-  1718  9cb6 b720               -	lda [a0],y
-  1719  9cb8 dd6c9e             	cmp edsig,x
-  1720  9cbb d048               	bne @du8
-  1721  9cbd c8                 	iny
-  1722  9cbe e8                 	inx
-  1723  9cbf e00800             	cpx #8
-  1724  9cc2 90f2               	bcc -
-  1725  9cc4 c220               	+A16
-  1726  9cc6 20db0c             	jsr clear_all
-  1727  9cc9 205967             	jsr mltlen			; D4 = the listing's length, with its zero
-  1728  9ccc a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the free memory: the editor's buffer
-  1729  9cd9 a00c00b7388514c8...	+LDD32 D_MEMTOP,d5
-  1730  9ce6 38a514e5248514a5...	+SUB32 a1,d5			; its size
-  1731  9cf3 a516c512d004a514...	+CMP32 d4,d5
-  1732  9cfd b00e               	bcs +
-  1733  9cff a901004cd91c       	+ERROR E_OM
+  1706  9c99 af281000           	lda+3 EDVEC			; is there an editor? (JML to "IMLEDITR" at +8)
+  1707  9c9d 29ff00             	and #$00ff
+  1708  9ca0 c95c00             	cmp #$5c
+  1709  9ca3 d068               	bne @du
+  1710  9ca5 af291000           	lda+3 EDVEC+1
+  1711  9ca9 8520               	sta a0
+  1712  9cab af2b1000           	lda+3 EDVEC+3
+  1713  9caf 29ff00             	and #$00ff
+  1714  9cb2 8522               	sta a0+2
+  1715  9cb4 a00800             	ldy #8
+  1716  9cb7 a20000             	ldx #0
+  1717  9cba e220               	+A8
+  1718  9cbc b720               -	lda [a0],y
+  1719  9cbe dd729e             	cmp edsig,x
+  1720  9cc1 d048               	bne @du8
+  1721  9cc3 c8                 	iny
+  1722  9cc4 e8                 	inx
+  1723  9cc5 e00800             	cpx #8
+  1724  9cc8 90f2               	bcc -
+  1725  9cca c220               	+A16
+  1726  9ccc 20db0c             	jsr clear_all
+  1727  9ccf 205967             	jsr mltlen			; D4 = the listing's length, with its zero
+  1728  9cd2 a01c00b7388524c8...	+LDD32 D_STRTOP,a1		; the free memory: the editor's buffer
+  1729  9cdf a00c00b7388514c8...	+LDD32 D_MEMTOP,d5
+  1730  9cec 38a514e5248514a5...	+SUB32 a1,d5			; its size
+  1731  9cf9 a516c512d004a514...	+CMP32 d4,d5
+  1732  9d03 b00e               	bcs +
+  1733  9d05 a901004cd91c       	+ERROR E_OM
   1734                          @du8:
-  1735  9d05 c220               	+A16
+  1735  9d0b c220               	+A16
   1736                          @du:
-  1737  9d07 a92a004cd91c       	+ERROR E_DU
-  1738  9d0d d426d424           +	+PUSH32 a1
-  1739  9d11 207d67             	jsr mlistto
-  1740  9d14 688520688522       	+POP32 a0
-  1741  9d1a d422d420           	+PUSH32 a0
-  1742  9d1e a720               -	lda [a0]			; line feeds become returns
-  1743  9d20 29ff00             	and #$00ff
-  1744  9d23 f015               	beq +
-  1745  9d25 c90a00             	cmp #10
-  1746  9d28 d008               	bne ++
-  1747  9d2a e220               	+A8
-  1748  9d2c a90d               	lda #13
-  1749  9d2e 8720               	sta [a0]
-  1750  9d30 c220               	+A16
-  1751  9d32 e620d002e622       ++	+INC32 a0
-  1752  9d38 80e4               	bra -
-  1753  9d3a 68852868852a       +	+POP32 a2			; the table (at FT): the buffer, its size, the length
-  1754  9d40 a528               	lda a2
-  1755  9d42 8f000f00           	sta+3 FT
-  1756  9d46 e220               	+A8
-  1757  9d48 a52a               	lda a2+2
-  1758  9d4a 8f020f00           	sta+3 FT+2
-  1759  9d4e c220               	+A16
-  1760  9d50 a514               	lda d5
-  1761  9d52 8f030f00           	sta+3 FT+3
-  1762  9d56 e220               	+A8
-  1763  9d58 a516               	lda d5+2
-  1764  9d5a 8f050f00           	sta+3 FT+5
-  1765  9d5e c220               	+A16
-  1766  9d60 d42ad428           	+PUSH32 a2
-  1767  9d64 22281000           	jsl EDVEC
-  1768  9d68 000f00             	!24 FT
-  1769  9d6b af060f00           	lda+3 FT+6			; the length
-  1770  9d6f 8510               	sta d4
-  1771  9d71 af080f00           	lda+3 FT+8
-  1772  9d75 29ff00             	and #$00ff
-  1773  9d78 8512               	sta d4+2
-  1774  9d7a 68852868852a       	+POP32 a2			; the text
-  1775  9d80 20bb0c             	jsr do_new
-  1776  9d83 a00c00b738852cc8...	+LDD32 D_MEMTOP,a3		; the text (and its zero) to the top of memory
-  1777  9d90 38a52ce510852ca5...	+SUB32 d4,a3
-  1778  9d9d a52cd002c62ec62c   	+DEC32 a3
-  1779  9da5 a52c               	lda a3
-  1780  9da7 29feff             	and #$fffe
-  1781  9daa 852c               	sta a3
-  1782  9dac a52c8524a52e8526   	+MOV32 a3,a1
-  1783  9db4 a5108504a5128506   	+MOV32 d4,d1
-  1784  9dbc e604d002e606       	+INC32 d1
-  1785  9dc2 a526c52ad004a524...	+CMP32 a2,a1
-  1786  9dcc f002               	beq @dn
-  1787  9dce b024               	bcs @up
+  1737  9d0d a92a004cd91c       	+ERROR E_DU
+  1738  9d13 d426d424           +	+PUSH32 a1
+  1739  9d17 207d67             	jsr mlistto
+  1740  9d1a 688520688522       	+POP32 a0
+  1741  9d20 d422d420           	+PUSH32 a0
+  1742  9d24 a720               -	lda [a0]			; line feeds become returns
+  1743  9d26 29ff00             	and #$00ff
+  1744  9d29 f015               	beq +
+  1745  9d2b c90a00             	cmp #10
+  1746  9d2e d008               	bne ++
+  1747  9d30 e220               	+A8
+  1748  9d32 a90d               	lda #13
+  1749  9d34 8720               	sta [a0]
+  1750  9d36 c220               	+A16
+  1751  9d38 e620d002e622       ++	+INC32 a0
+  1752  9d3e 80e4               	bra -
+  1753  9d40 68852868852a       +	+POP32 a2			; the table (at FT): the buffer, its size, the length
+  1754  9d46 a528               	lda a2
+  1755  9d48 8f000f00           	sta+3 FT
+  1756  9d4c e220               	+A8
+  1757  9d4e a52a               	lda a2+2
+  1758  9d50 8f020f00           	sta+3 FT+2
+  1759  9d54 c220               	+A16
+  1760  9d56 a514               	lda d5
+  1761  9d58 8f030f00           	sta+3 FT+3
+  1762  9d5c e220               	+A8
+  1763  9d5e a516               	lda d5+2
+  1764  9d60 8f050f00           	sta+3 FT+5
+  1765  9d64 c220               	+A16
+  1766  9d66 d42ad428           	+PUSH32 a2
+  1767  9d6a 22281000           	jsl EDVEC
+  1768  9d6e 000f00             	!24 FT
+  1769  9d71 af060f00           	lda+3 FT+6			; the length
+  1770  9d75 8510               	sta d4
+  1771  9d77 af080f00           	lda+3 FT+8
+  1772  9d7b 29ff00             	and #$00ff
+  1773  9d7e 8512               	sta d4+2
+  1774  9d80 68852868852a       	+POP32 a2			; the text
+  1775  9d86 20bb0c             	jsr do_new
+  1776  9d89 a00c00b738852cc8...	+LDD32 D_MEMTOP,a3		; the text (and its zero) to the top of memory
+  1777  9d96 38a52ce510852ca5...	+SUB32 d4,a3
+  1778  9da3 a52cd002c62ec62c   	+DEC32 a3
+  1779  9dab a52c               	lda a3
+  1780  9dad 29feff             	and #$fffe
+  1781  9db0 852c               	sta a3
+  1782  9db2 a52c8524a52e8526   	+MOV32 a3,a1
+  1783  9dba a5108504a5128506   	+MOV32 d4,d1
+  1784  9dc2 e604d002e606       	+INC32 d1
+  1785  9dc8 a526c52ad004a524...	+CMP32 a2,a1
+  1786  9dd2 f002               	beq @dn
+  1787  9dd4 b024               	bcs @up
   1788                          @dn:
-  1789  9dd0 e220               	+A8
-  1790  9dd2 a728               	lda [a2]
-  1791  9dd4 8724               	sta [a1]
-  1792  9dd6 c220               	+A16
-  1793  9dd8 e628d002e62a       	+INC32 a2
-  1794  9dde e624d002e626       	+INC32 a1
-  1795  9de4 a504d002c606c604   	+DEC32 d1
-  1796  9dec a5040506           	+TST32 d1
-  1797  9df0 d0de               	bne @dn
-  1798  9df2 8040               	bra @moved
+  1789  9dd6 e220               	+A8
+  1790  9dd8 a728               	lda [a2]
+  1791  9dda 8724               	sta [a1]
+  1792  9ddc c220               	+A16
+  1793  9dde e628d002e62a       	+INC32 a2
+  1794  9de4 e624d002e626       	+INC32 a1
+  1795  9dea a504d002c606c604   	+DEC32 d1
+  1796  9df2 a5040506           	+TST32 d1
+  1797  9df6 d0de               	bne @dn
+  1798  9df8 8040               	bra @moved
   1799                          @up:
-  1800  9df4 18a52865048528a5...	+ADD32 d1,a2
-  1801  9e01 18a52465048524a5...	+ADD32 d1,a1
-  1802  9e0e a528d002c62ac628   -	+DEC32 a2
-  1803  9e16 a524d002c626c624   	+DEC32 a1
-  1804  9e1e e220               	+A8
-  1805  9e20 a728               	lda [a2]
-  1806  9e22 8724               	sta [a1]
-  1807  9e24 c220               	+A16
-  1808  9e26 a504d002c606c604   	+DEC32 d1
-  1809  9e2e a5040506           	+TST32 d1
-  1810  9e32 d0da               	bne -
+  1800  9dfa 18a52865048528a5...	+ADD32 d1,a2
+  1801  9e07 18a52465048524a5...	+ADD32 d1,a1
+  1802  9e14 a528d002c62ac628   -	+DEC32 a2
+  1803  9e1c a524d002c626c624   	+DEC32 a1
+  1804  9e24 e220               	+A8
+  1805  9e26 a728               	lda [a2]
+  1806  9e28 8724               	sta [a1]
+  1807  9e2a c220               	+A16
+  1808  9e2c a504d002c606c604   	+DEC32 d1
+  1809  9e34 a5040506           	+TST32 d1
+  1810  9e38 d0da               	bne -
   1811                          @moved:
-  1812  9e34 a0fa07a52c9738c8...	+STD32 a3,D_EDP
-  1813  9e41 a00c00a52c9738c8...	+STD32 a3,D_MEMTOP		; (the variables and temporaries stay under it)
-  1814  9e4e 20db0c             	jsr clear_all
-  1815  9e51 a0d807a900009738...	+CLRD32 D_INGN
-  1816  9e5d a0dc07a900009738...	+CLRD32 D_INGL
-  1817  9e69 4c749e             	jmp edline
+  1812  9e3a a0fa07a52c9738c8...	+STD32 a3,D_EDP
+  1813  9e47 a00c00a52c9738c8...	+STD32 a3,D_MEMTOP		; (the variables and temporaries stay under it)
+  1814  9e54 20db0c             	jsr clear_all
+  1815  9e57 a0d807a900009738...	+CLRD32 D_INGN
+  1816  9e63 a0dc07a900009738...	+CLRD32 D_INGL
+  1817  9e6f 4c7a9e             	jmp edline
   1818                          edsig:
-  1819  9e6c 494d4c4544495452   	!tx "IMLEDITR"
+  1819  9e72 494d4c4544495452   	!tx "IMLEDITR"
   1820                          
   1821                          ; take in the edited text's lines from D_EDP (an error comes back here, at ederr)
   1822                          edline:
-  1823  9e74 a0fa07b7388528c8...	+LDD32 D_EDP,a2
-  1824  9e81 a728               	lda [a2]
-  1825  9e83 29ff00             	and #$00ff
-  1826  9e86 f00e               	beq @done
-  1827  9e88 a0dc07             	ldy #D_INGL
-  1828  9e8b 20676a             	jsr pk_incd
-  1829  9e8e 20f168             	jsr ingline			; -> A2 at the line's end
-  1830  9e91 20d39e             	jsr edeol
-  1831  9e94 80de               	bra edline
+  1823  9e7a a0fa07b7388528c8...	+LDD32 D_EDP,a2
+  1824  9e87 a728               	lda [a2]
+  1825  9e89 29ff00             	and #$00ff
+  1826  9e8c f00e               	beq @done
+  1827  9e8e a0dc07             	ldy #D_INGL
+  1828  9e91 20676a             	jsr pk_incd
+  1829  9e94 20f168             	jsr ingline			; -> A2 at the line's end
+  1830  9e97 20d99e             	jsr edeol
+  1831  9e9a 80de               	bra edline
   1832                          @done:
-  1833  9e96 a0fa07a900009738...	+CLRD32 D_EDP			; memory as it was
-  1834  9ea2 20ab9e             	jsr edmemtop
-  1835  9ea5 20766a             	jsr pk_clr
-  1836  9ea8 4c6004             	jmp ready
+  1833  9e9c a0fa07a900009738...	+CLRD32 D_EDP			; memory as it was
+  1834  9ea8 20b19e             	jsr edmemtop
+  1835  9eab 20766a             	jsr pk_clr
+  1836  9eae 4c6004             	jmp ready
   1837                          
   1838                          ; D_MEMTOP from HIMEM again (HIMEM+1, even)
   1839                          edmemtop:
-  1840  9eab a00800b7388500c8...	+LDD32 D_HIMEM,d0
-  1841  9eb8 e600d002e602       	+INC32 d0
-  1842  9ebe a500               	lda d0
-  1843  9ec0 29feff             	and #$fffe
-  1844  9ec3 8500               	sta d0
-  1845  9ec5 a00c00a5009738c8...	+STD32 d0,D_MEMTOP
-  1846  9ed2 60                 	rts
+  1840  9eb1 a00800b7388500c8...	+LDD32 D_HIMEM,d0
+  1841  9ebe e600d002e602       	+INC32 d0
+  1842  9ec4 a500               	lda d0
+  1843  9ec6 29feff             	and #$fffe
+  1844  9ec9 8500               	sta d0
+  1845  9ecb a00c00a5009738c8...	+STD32 d0,D_MEMTOP
+  1846  9ed8 60                 	rts
   1847                          
   1848                          ; past the line's end at A2 (a return, a line feed, or both) -> D_EDP
   1849                          edeol:
-  1850  9ed3 a728               	lda [a2]
-  1851  9ed5 29ff00             	and #$00ff
-  1852  9ed8 f01b               	beq @s
-  1853  9eda e628d002e62a       	+INC32 a2
-  1854  9ee0 c90d00             	cmp #13
-  1855  9ee3 d010               	bne @s
-  1856  9ee5 a728               	lda [a2]
-  1857  9ee7 29ff00             	and #$00ff
-  1858  9eea c90a00             	cmp #10
-  1859  9eed d006               	bne @s
-  1860  9eef e628d002e62a       	+INC32 a2
+  1850  9ed9 a728               	lda [a2]
+  1851  9edb 29ff00             	and #$00ff
+  1852  9ede f01b               	beq @s
+  1853  9ee0 e628d002e62a       	+INC32 a2
+  1854  9ee6 c90d00             	cmp #13
+  1855  9ee9 d010               	bne @s
+  1856  9eeb a728               	lda [a2]
+  1857  9eed 29ff00             	and #$00ff
+  1858  9ef0 c90a00             	cmp #10
+  1859  9ef3 d006               	bne @s
+  1860  9ef5 e628d002e62a       	+INC32 a2
   1861                          @s:
-  1862  9ef5 a0fa07a5289738c8...	+STD32 a2,D_EDP
-  1863  9f02 60                 	rts
+  1862  9efb a0fa07a5289738c8...	+STD32 a2,D_EDP
+  1863  9f08 60                 	rts
   1864                          
   1865                          ; an error (A) in the line of the edited text at D_EDP: shown with the line's number in
   1866                          ; the text, and on to the next line
   1867                          ederr:
-  1868  9f03 851c               	sta d7
-  1869  9f05 204c05             	jsr toplevel
-  1870  9f08 200f0e             	jsr col0
-  1871  9f0b a93f00             	lda #'?'
-  1872  9f0e 208919             	jsr tk_putc
-  1873  9f11 a51c               	lda d7
-  1874  9f13 a2621e             	ldx #errmsgs
-  1875  9f16 208d13             	jsr tk_putn
-  1876  9f19 20190e             	jsr pstr
-  1877  9f1c 206572726f722069...	!tx " error in line ",0
-  1878  9f2c 64006402           	+CLR32 d0
-  1879  9f30 a0dc07b7388504c8...	+LDD32 D_INGL,d1
-  1880  9f3d 20f20e             	jsr pint
-  1881  9f40 20190e             	jsr pstr
-  1882  9f43 206f662074686520...	!tx " of the text",0
-  1883  9f50 20fc0d             	jsr crlf
-  1884  9f53 a0fa07b7388528c8...	+LDD32 D_EDP,a2			; the rest of the line
-  1885  9f60 a728               -	lda [a2]
-  1886  9f62 29ff00             	and #$00ff
-  1887  9f65 f012               	beq +
-  1888  9f67 c90d00             	cmp #13
-  1889  9f6a f00d               	beq +
-  1890  9f6c c90a00             	cmp #10
-  1891  9f6f f008               	beq +
-  1892  9f71 e628d002e62a       	+INC32 a2
-  1893  9f77 80e7               	bra -
-  1894  9f79 20d39e             +	jsr edeol
-  1895  9f7c 4c749e             	jmp edline
+  1868  9f09 851c               	sta d7
+  1869  9f0b 204c05             	jsr toplevel
+  1870  9f0e 200f0e             	jsr col0
+  1871  9f11 a93f00             	lda #'?'
+  1872  9f14 208919             	jsr tk_putc
+  1873  9f17 a51c               	lda d7
+  1874  9f19 a2621e             	ldx #errmsgs
+  1875  9f1c 208d13             	jsr tk_putn
+  1876  9f1f 20190e             	jsr pstr
+  1877  9f22 206572726f722069...	!tx " error in line ",0
+  1878  9f32 64006402           	+CLR32 d0
+  1879  9f36 a0dc07b7388504c8...	+LDD32 D_INGL,d1
+  1880  9f43 20f20e             	jsr pint
+  1881  9f46 20190e             	jsr pstr
+  1882  9f49 206f662074686520...	!tx " of the text",0
+  1883  9f56 20fc0d             	jsr crlf
+  1884  9f59 a0fa07b7388528c8...	+LDD32 D_EDP,a2			; the rest of the line
+  1885  9f66 a728               -	lda [a2]
+  1886  9f68 29ff00             	and #$00ff
+  1887  9f6b f012               	beq +
+  1888  9f6d c90d00             	cmp #13
+  1889  9f70 f00d               	beq +
+  1890  9f72 c90a00             	cmp #10
+  1891  9f75 f008               	beq +
+  1892  9f77 e628d002e62a       	+INC32 a2
+  1893  9f7d 80e7               	bra -
+  1894  9f7f 20d99e             +	jsr edeol
+  1895  9f82 4c7a9e             	jmp edline
   1896                          
   1897                          ; an error stopped LOADTEXT while it had its file open: close it
   1898                          lsabort:
-  1899  9f7f a0f907b73829ff00   	+LDDB D_LSREF
-  1900  9f87 f013               	beq +
-  1901  9f89 8514               	sta d5
-  1902  9f8b 6416               	stz d5+2
-  1903  9f8d a90000             	lda #0
-  1904  9f90 a0f907e2209738c2...	+STDB D_LSREF
-  1905  9f99 20ada1             	jsr lsclose
-  1906  9f9c 60                 +	rts
+  1899  9f85 a0f907b73829ff00   	+LDDB D_LSREF
+  1900  9f8d f013               	beq +
+  1901  9f8f 8514               	sta d5
+  1902  9f91 6416               	stz d5+2
+  1903  9f93 a90000             	lda #0
+  1904  9f96 a0f907e2209738c2...	+STDB D_LSREF
+  1905  9f9f 20b3a1             	jsr lsclose
+  1906  9fa2 60                 +	rts
   1907                          
   1908                          ; LOAD path$: replace the program with a BAS file SAVE made (as UNPACK: the variables are
   1909                          ; cleared and the files closed; a running program stops). A file of another type is a Bad
   1910                          ; file mode
   1911                          st_load:
-  1912  9f9d 3b                 	tsc				; 66 bytes: the path
-  1913  9f9e 38                 	sec
-  1914  9f9f e94200             	sbc #66
-  1915  9fa2 1b                 	tcs
-  1916  9fa3 204c93             	jsr fi_sa1
-  1917  9fa6 207f8f             	jsr getpath
-  1918  9fa9 a90a00             	lda #$0a			; GET_FILE_INFO: is it a BAS file?
-  1919  9fac 8f000f00           	sta+3 FT
-  1920  9fb0 a20100             	ldx #1
-  1921  9fb3 20148e             	jsr put24
-  1922  9fb6 a9c400             	lda #$c4
-  1923  9fb9 20d88d             	jsr mli
-  1924  9fbc f003               	beq +
-  1925  9fbe 4c218e             	jmp ferr
-  1926  9fc1 af050f00           +	lda+3 FT+5
-  1927  9fc5 29ff00             	and #$00ff
-  1928  9fc8 c9fc00             	cmp #$fc
-  1929  9fcb f006               	beq +
-  1930  9fcd a922004cd91c       	+ERROR E_BM
-  1931  9fd3 204c93             +	jsr fi_sa1
-  1932  9fd6 20d5a0             	jsr lsopen
-  1933  9fd9 f003               	beq +
-  1934  9fdb 4c218e             	jmp ferr
-  1935  9fde a90200             +	lda #2				; GET_EOF: its length -> D4
-  1936  9fe1 8f000f00           	sta+3 FT
-  1937  9fe5 a514               	lda d5
-  1938  9fe7 e220               	+A8
-  1939  9fe9 8f010f00           	sta+3 FT+1
-  1940  9fed c220               	+A16
-  1941  9fef a9d100             	lda #$d1
-  1942  9ff2 20d88d             	jsr mli
-  1943  9ff5 f003               	beq +
-  1944  9ff7 828800             	brl @ce
-  1945  9ffa af020f00           +	lda+3 FT+2
-  1946  9ffe 8510               	sta d4
-  1947  a000 af040f00           	lda+3 FT+4
-  1948  a004 29ff00             	and #$00ff
-  1949  a007 8512               	sta d4+2
-  1950  a009 a02000b7388540c8...	+LDD32 D_TMPPTR,t0		; room for it in the free memory?
-  1951  a016 a01c00b7388544c8...	+LDD32 D_STRTOP,t1
-  1952  a023 38a540e5448540a5...	+SUB32 t1,t0
-  1953  a030 a542c512d004a540...	+CMP32 d4,t0
-  1954  a03a 9056               	bcc @om
-  1955  a03c a01c00b7388528c8...	+LDD32 D_STRTOP,a2
-  1956  a049 a9ca00             	lda #$ca			; READ
-  1957  a04c 2009a1             	jsr lsxfer
-  1958  a04f f003               	beq +
-  1959  a051 4c218e             	jmp ferr
-  1960  a054 a01c00b7388528c8...+	+LDD32 D_STRTOP,a2
-  1961  a061 a528851ca52a851e   	+MOV32 a2,d7
-  1962  a069 18a51c6510851ca5...	+ADD32 d4,d7			; (the pack can't go past what was read)
-  1963  a076 3b                 	tsc
-  1964  a077 18                 	clc
-  1965  a078 694200             	adc #66
-  1966  a07b 1b                 	tcs
-  1967  a07c 20866c             	jsr unpackfrom
-  1968  a07f 4c6004             	jmp ready
+  1912  9fa3 3b                 	tsc				; 66 bytes: the path
+  1913  9fa4 38                 	sec
+  1914  9fa5 e94200             	sbc #66
+  1915  9fa8 1b                 	tcs
+  1916  9fa9 205293             	jsr fi_sa1
+  1917  9fac 20858f             	jsr getpath
+  1918  9faf a90a00             	lda #$0a			; GET_FILE_INFO: is it a BAS file?
+  1919  9fb2 8f000f00           	sta+3 FT
+  1920  9fb6 a20100             	ldx #1
+  1921  9fb9 201a8e             	jsr put24
+  1922  9fbc a9c400             	lda #$c4
+  1923  9fbf 20de8d             	jsr mli
+  1924  9fc2 f003               	beq +
+  1925  9fc4 4c278e             	jmp ferr
+  1926  9fc7 af050f00           +	lda+3 FT+5
+  1927  9fcb 29ff00             	and #$00ff
+  1928  9fce c9fc00             	cmp #$fc
+  1929  9fd1 f006               	beq +
+  1930  9fd3 a922004cd91c       	+ERROR E_BM
+  1931  9fd9 205293             +	jsr fi_sa1
+  1932  9fdc 20dba0             	jsr lsopen
+  1933  9fdf f003               	beq +
+  1934  9fe1 4c278e             	jmp ferr
+  1935  9fe4 a90200             +	lda #2				; GET_EOF: its length -> D4
+  1936  9fe7 8f000f00           	sta+3 FT
+  1937  9feb a514               	lda d5
+  1938  9fed e220               	+A8
+  1939  9fef 8f010f00           	sta+3 FT+1
+  1940  9ff3 c220               	+A16
+  1941  9ff5 a9d100             	lda #$d1
+  1942  9ff8 20de8d             	jsr mli
+  1943  9ffb f003               	beq +
+  1944  9ffd 828800             	brl @ce
+  1945  a000 af020f00           +	lda+3 FT+2
+  1946  a004 8510               	sta d4
+  1947  a006 af040f00           	lda+3 FT+4
+  1948  a00a 29ff00             	and #$00ff
+  1949  a00d 8512               	sta d4+2
+  1950  a00f a02000b7388540c8...	+LDD32 D_TMPPTR,t0		; room for it in the free memory?
+  1951  a01c a01c00b7388544c8...	+LDD32 D_STRTOP,t1
+  1952  a029 38a540e5448540a5...	+SUB32 t1,t0
+  1953  a036 a542c512d004a540...	+CMP32 d4,t0
+  1954  a040 9056               	bcc @om
+  1955  a042 a01c00b7388528c8...	+LDD32 D_STRTOP,a2
+  1956  a04f a9ca00             	lda #$ca			; READ
+  1957  a052 200fa1             	jsr lsxfer
+  1958  a055 f003               	beq +
+  1959  a057 4c278e             	jmp ferr
+  1960  a05a a01c00b7388528c8...+	+LDD32 D_STRTOP,a2
+  1961  a067 a528851ca52a851e   	+MOV32 a2,d7
+  1962  a06f 18a51c6510851ca5...	+ADD32 d4,d7			; (the pack can't go past what was read)
+  1963  a07c 3b                 	tsc
+  1964  a07d 18                 	clc
+  1965  a07e 694200             	adc #66
+  1966  a081 1b                 	tcs
+  1967  a082 20866c             	jsr unpackfrom
+  1968  a085 4c6004             	jmp ready
   1969                          @ce:
-  1970  a082 d402d400           	+PUSH32 d0			; an error with the file open: close it first
-  1971  a086 20ada1             	jsr lsclose
-  1972  a089 688500688502       	+POP32 d0
-  1973  a08f 4c218e             	jmp ferr
+  1970  a088 d402d400           	+PUSH32 d0			; an error with the file open: close it first
+  1971  a08c 20b3a1             	jsr lsclose
+  1972  a08f 688500688502       	+POP32 d0
+  1973  a095 4c278e             	jmp ferr
   1974                          @om:
-  1975  a092 20ada1             	jsr lsclose
-  1976  a095 a901004cd91c       	+ERROR E_OM
+  1975  a098 20b3a1             	jsr lsclose
+  1976  a09b a901004cd91c       	+ERROR E_OM
   1977                          
   1978                          ; is there room for D4.L bytes in the free memory (from D_STRTOP up to the temporary
   1979                          ; strings)? Out of memory if not
   1980                          lsroom:
-  1981  a09b a02000b7388540c8...	+LDD32 D_TMPPTR,t0
-  1982  a0a8 a01c00b7388544c8...	+LDD32 D_STRTOP,t1
-  1983  a0b5 38a540e5448540a5...	+SUB32 t1,t0
-  1984  a0c2 a542c512d004a540...	+CMP32 d4,t0
-  1985  a0cc b006               	bcs +
-  1986  a0ce a901004cd91c       	+ERROR E_OM
-  1987  a0d4 60                 +	rts
+  1981  a0a1 a02000b7388540c8...	+LDD32 D_TMPPTR,t0
+  1982  a0ae a01c00b7388544c8...	+LDD32 D_STRTOP,t1
+  1983  a0bb 38a540e5448540a5...	+SUB32 t1,t0
+  1984  a0c8 a542c512d004a540...	+CMP32 d4,t0
+  1985  a0d2 b006               	bcs +
+  1986  a0d4 a901004cd91c       	+ERROR E_OM
+  1987  a0da 60                 +	rts
   1988                          
   1989                          ; OPEN the counted path at A1 with the LOAD/SAVE I/O buffer -> D5 = the ref_num, D0 = the
   1990                          ; error (Z set if none)
   1991                          lsopen:
-  1992  a0d5 a90300             	lda #3
-  1993  a0d8 8f000f00           	sta+3 FT
-  1994  a0dc a20100             	ldx #1
-  1995  a0df 20148e             	jsr put24
-  1996  a0e2 a900a48524a91700...	+LDI32 MLI_LSBUF,a1
-  1997  a0ec a20400             	ldx #4
-  1998  a0ef 20148e             	jsr put24
-  1999  a0f2 a9c800             	lda #$c8
-  2000  a0f5 20d88d             	jsr mli
-  2001  a0f8 d00e               	bne +
-  2002  a0fa af070f00           	lda+3 FT+7
-  2003  a0fe 29ff00             	and #$00ff
-  2004  a101 8514               	sta d5
-  2005  a103 6416               	stz d5+2
-  2006  a105 a90000             	lda #0
-  2007  a108 60                 +	rts
+  1992  a0db a90300             	lda #3
+  1993  a0de 8f000f00           	sta+3 FT
+  1994  a0e2 a20100             	ldx #1
+  1995  a0e5 201a8e             	jsr put24
+  1996  a0e8 a900a48524a91700...	+LDI32 MLI_LSBUF,a1
+  1997  a0f2 a20400             	ldx #4
+  1998  a0f5 201a8e             	jsr put24
+  1999  a0f8 a9c800             	lda #$c8
+  2000  a0fb 20de8d             	jsr mli
+  2001  a0fe d00e               	bne +
+  2002  a100 af070f00           	lda+3 FT+7
+  2003  a104 29ff00             	and #$00ff
+  2004  a107 8514               	sta d5
+  2005  a109 6416               	stz d5+2
+  2006  a10b a90000             	lda #0
+  2007  a10e 60                 +	rts
   2008                          
   2009                          ; READ (A = $CA) or WRITE ($CB) D4.L bytes at A2 with ref_num D5, 32K at a time, then CLOSE
   2010                          ; -> D0 = the CLOSE's error, Z set if none. Another ProDOS error (or a READ that comes up
   2011                          ; short) closes the file and is a BASIC error, or with bit 8 of A set, comes back in D0 (Z
   2012                          ; clear). Keeps D4/D5/A2
   2013                          lsxfer:
-  2014  a109 8518               	sta d6
-  2015  a10b d412d410           	+PUSH32 d4
-  2016  a10f a528852ca52a852e   	+MOV32 a2,a3
+  2014  a10f 8518               	sta d6
+  2015  a111 d412d410           	+PUSH32 d4
+  2016  a115 a528852ca52a852e   	+MOV32 a2,a3
   2017                          @l:
-  2018  a117 a5100512           	+TST32 d4
-  2019  a11b d003               	bne +
-  2020  a11d 828700             	brl @c
-  2021  a120 a512               +	lda d4+2
-  2022  a122 d007               	bne @big
-  2023  a124 a510               	lda d4
-  2024  a126 c90080             	cmp #$8000
-  2025  a129 9003               	bcc @n
+  2018  a11d a5100512           	+TST32 d4
+  2019  a121 d003               	bne +
+  2020  a123 828700             	brl @c
+  2021  a126 a512               +	lda d4+2
+  2022  a128 d007               	bne @big
+  2023  a12a a510               	lda d4
+  2024  a12c c90080             	cmp #$8000
+  2025  a12f 9003               	bcc @n
   2026                          @big:
-  2027  a12b a90080             	lda #$8000
+  2027  a131 a90080             	lda #$8000
   2028                          @n:
-  2029  a12e 8508               	sta d2				; this piece
-  2030  a130 a90400             	lda #4
-  2031  a133 8f000f00           	sta+3 FT
-  2032  a137 a514               	lda d5
-  2033  a139 e220               	+A8
-  2034  a13b 8f010f00           	sta+3 FT+1
-  2035  a13f c220               	+A16
-  2036  a141 a52c8524a52e8526   	+MOV32 a3,a1
-  2037  a149 a20200             	ldx #2
-  2038  a14c 20148e             	jsr put24
-  2039  a14f a508               	lda d2
-  2040  a151 8f050f00           	sta+3 FT+5
-  2041  a155 a518               	lda d6
-  2042  a157 20d88d             	jsr mli
-  2043  a15a d02b               	bne @e
-  2044  a15c af070f00           	lda+3 FT+7
-  2045  a160 f01e               	beq @eof
-  2046  a162 8508               	sta d2
-  2047  a164 18                 	clc
-  2048  a165 652c               	adc a3
-  2049  a167 852c               	sta a3
-  2050  a169 a52e               	lda a3+2
-  2051  a16b 690000             	adc #0
-  2052  a16e 852e               	sta a3+2
-  2053  a170 38                 	sec
-  2054  a171 a510               	lda d4
-  2055  a173 e508               	sbc d2
-  2056  a175 8510               	sta d4
-  2057  a177 a512               	lda d4+2
-  2058  a179 e90000             	sbc #0
-  2059  a17c 8512               	sta d4+2
-  2060  a17e 8097               	bra @l
+  2029  a134 8508               	sta d2				; this piece
+  2030  a136 a90400             	lda #4
+  2031  a139 8f000f00           	sta+3 FT
+  2032  a13d a514               	lda d5
+  2033  a13f e220               	+A8
+  2034  a141 8f010f00           	sta+3 FT+1
+  2035  a145 c220               	+A16
+  2036  a147 a52c8524a52e8526   	+MOV32 a3,a1
+  2037  a14f a20200             	ldx #2
+  2038  a152 201a8e             	jsr put24
+  2039  a155 a508               	lda d2
+  2040  a157 8f050f00           	sta+3 FT+5
+  2041  a15b a518               	lda d6
+  2042  a15d 20de8d             	jsr mli
+  2043  a160 d02b               	bne @e
+  2044  a162 af070f00           	lda+3 FT+7
+  2045  a166 f01e               	beq @eof
+  2046  a168 8508               	sta d2
+  2047  a16a 18                 	clc
+  2048  a16b 652c               	adc a3
+  2049  a16d 852c               	sta a3
+  2050  a16f a52e               	lda a3+2
+  2051  a171 690000             	adc #0
+  2052  a174 852e               	sta a3+2
+  2053  a176 38                 	sec
+  2054  a177 a510               	lda d4
+  2055  a179 e508               	sbc d2
+  2056  a17b 8510               	sta d4
+  2057  a17d a512               	lda d4+2
+  2058  a17f e90000             	sbc #0
+  2059  a182 8512               	sta d4+2
+  2060  a184 8097               	bra @l
   2061                          @eof:
-  2062  a180 a94c00             	lda #$4c			; (shorter than it said)
-  2063  a183 8500               	sta d0
-  2064  a185 6402               	stz d0+2
+  2062  a186 a94c00             	lda #$4c			; (shorter than it said)
+  2063  a189 8500               	sta d0
+  2064  a18b 6402               	stz d0+2
   2065                          @e:
-  2066  a187 d402d400           	+PUSH32 d0
-  2067  a18b 20ada1             	jsr lsclose
-  2068  a18e 688500688502       	+POP32 d0
-  2069  a194 a518               	lda d6
-  2070  a196 290001             	and #$0100
-  2071  a199 d003               	bne +
-  2072  a19b 4c218e             	jmp ferr
-  2073  a19e 688510688512       +	+POP32 d4
-  2074  a1a4 a500               	lda d0
-  2075  a1a6 60                 	rts
+  2066  a18d d402d400           	+PUSH32 d0
+  2067  a191 20b3a1             	jsr lsclose
+  2068  a194 688500688502       	+POP32 d0
+  2069  a19a a518               	lda d6
+  2070  a19c 290001             	and #$0100
+  2071  a19f d003               	bne +
+  2072  a1a1 4c278e             	jmp ferr
+  2073  a1a4 688510688512       +	+POP32 d4
+  2074  a1aa a500               	lda d0
+  2075  a1ac 60                 	rts
   2076                          @c:
-  2077  a1a7 688510688512       	+POP32 d4
+  2077  a1ad 688510688512       	+POP32 d4
   2078                          	; fall into lsclose
   2079                          
   2080                          ; CLOSE ref_num D5 -> D0 = the error, Z set if none
   2081                          lsclose:
-  2082  a1ad a90100             	lda #1
-  2083  a1b0 8f000f00           	sta+3 FT
-  2084  a1b4 a514               	lda d5
-  2085  a1b6 e220               	+A8
-  2086  a1b8 8f010f00           	sta+3 FT+1
-  2087  a1bc c220               	+A16
-  2088  a1be a9cc00             	lda #$cc
-  2089  a1c1 4cd88d             	jmp mli
+  2082  a1b3 a90100             	lda #1
+  2083  a1b6 8f000f00           	sta+3 FT
+  2084  a1ba a514               	lda d5
+  2085  a1bc e220               	+A8
+  2086  a1be 8f010f00           	sta+3 FT+1
+  2087  a1c2 c220               	+A16
+  2088  a1c4 a9cc00             	lda #$cc
+  2089  a1c7 4cde8d             	jmp mli
 
 ; ******** Source: b816.a
     34                          	; files
@@ -17303,439 +17306,439 @@
      8                          ; HELP keyword      a few lines about a keyword (HELP KEYWORDS lists them)
      9                          ; HELP VARIABLES    types and limits; HELP OPERATORS
     10                          st_help:
-    11  a1c4 20ac42             	jsr textback			; (in a graphics mode the text wouldn't show)
-    12  a1c7 2083a4             	jsr pgstart
-    13  a1ca 20b60f             	jsr peek
-    14  a1cd f00f               	beq @manual
-    15  a1cf a500               	lda d0
-    16  a1d1 29ff00             	and #$00ff
-    17  a1d4 c93a00             	cmp #':'
-    18  a1d7 f005               	beq @manual
-    19  a1d9 c9a200             	cmp #TK_ELSE
-    20  a1dc d00d               	bne @topic
+    11  a1ca 20ac42             	jsr textback			; (in a graphics mode the text wouldn't show)
+    12  a1cd 2089a4             	jsr pgstart
+    13  a1d0 20b60f             	jsr peek
+    14  a1d3 f00f               	beq @manual
+    15  a1d5 a500               	lda d0
+    16  a1d7 29ff00             	and #$00ff
+    17  a1da c93a00             	cmp #':'
+    18  a1dd f005               	beq @manual
+    19  a1df c9a200             	cmp #TK_ELSE
+    20  a1e2 d00d               	bne @topic
     21                          @manual:
-    22  a1de a948598520a91c00...	+LDI32 manual, a0
-    23  a1e8 4c8ca4             	jmp pager
+    22  a1e4 a948598520a91c00...	+LDI32 manual, a0
+    23  a1ee 4c92a4             	jmp pager
     24                          @topic:
     25                          	; the topic: a keyword (a token) or a word
-    26  a1eb 18a5386980018524...	+LEAD D_WORD, a1
-    27  a1fa a500               	lda d0
-    28  a1fc 29ff00             	and #$00ff
-    29  a1ff c98000             	cmp #$80
-    30  a202 9032               	bcc @word
-    31  a204 e634d002e636       	+INC32 a5
-    32  a20a c9ff00             	cmp #TK_EXT
-    33  a20d d012               	bne @tk
-    34  a20f a73429ff00         	+GETC a5
-    35  a214 8500               	sta d0
-    36  a216 e634d002e636       	+INC32 a5
-    37  a21c 2063a4             	jsr kwname2
-    38  a21f 8003               	bra @cp
+    26  a1f1 18a5386980018524...	+LEAD D_WORD, a1
+    27  a200 a500               	lda d0
+    28  a202 29ff00             	and #$00ff
+    29  a205 c98000             	cmp #$80
+    30  a208 9032               	bcc @word
+    31  a20a e634d002e636       	+INC32 a5
+    32  a210 c9ff00             	cmp #TK_EXT
+    33  a213 d012               	bne @tk
+    34  a215 a73429ff00         	+GETC a5
+    35  a21a 8500               	sta d0
+    36  a21c e634d002e636       	+INC32 a5
+    37  a222 2069a4             	jsr kwname2
+    38  a225 8003               	bra @cp
     39                          @tk:
-    40  a221 2058a4             	jsr kwname
+    40  a227 205ea4             	jsr kwname
     41                          @cp:
-    42  a224 a00000             	ldy #0
-    43  a227 e220               	+A8
+    42  a22a a00000             	ldy #0
+    43  a22d e220               	+A8
     44                          @cpl:
-    45  a229 b720               	lda [a0],y
-    46  a22b 9724               	sta [a1],y
-    47  a22d f003               	beq @cpe
-    48  a22f c8                 	iny
-    49  a230 80f7               	bra @cpl
+    45  a22f b720               	lda [a0],y
+    46  a231 9724               	sta [a1],y
+    47  a233 f003               	beq @cpe
+    48  a235 c8                 	iny
+    49  a236 80f7               	bra @cpl
     50                          @cpe:
-    51  a232 c220               	+A16
-    52  a234 8062               	bra @find
+    51  a238 c220               	+A16
+    52  a23a 8062               	bra @find
     53                          @word:
-    54  a236 a73429ff00         	+GETC a5
-    55  a23b 8500               	sta d0
-    56  a23d c92400             	cmp #'$'
-    57  a240 f014               	beq @wc
-    58  a242 c92500             	cmp #'%'
-    59  a245 f00f               	beq @wc
-    60  a247 c92600             	cmp #'&'
-    61  a24a f00a               	beq @wc
-    62  a24c 201610             	jsr islabel
-    63  a24f b03f               	bcs @we
-    64  a251 a500               	lda d0
-    65  a253 29ff00             	and #$00ff
+    54  a23c a73429ff00         	+GETC a5
+    55  a241 8500               	sta d0
+    56  a243 c92400             	cmp #'$'
+    57  a246 f014               	beq @wc
+    58  a248 c92500             	cmp #'%'
+    59  a24b f00f               	beq @wc
+    60  a24d c92600             	cmp #'&'
+    61  a250 f00a               	beq @wc
+    62  a252 201610             	jsr islabel
+    63  a255 b03f               	bcs @we
+    64  a257 a500               	lda d0
+    65  a259 29ff00             	and #$00ff
     66                          @wc:
-    67  a256 c96100             	cmp #'a'
-    68  a259 9008               	bcc @wu
-    69  a25b c97b00             	cmp #'z'+1
-    70  a25e b003               	bcs @wu
-    71  a260 e91f00             	sbc #$20-1			; (carry clear)
+    67  a25c c96100             	cmp #'a'
+    68  a25f 9008               	bcc @wu
+    69  a261 c97b00             	cmp #'z'+1
+    70  a264 b003               	bcs @wu
+    71  a266 e91f00             	sbc #$20-1			; (carry clear)
     72                          @wu:
-    73  a263 e220               	+A8
-    74  a265 8724               	sta [a1]
-    75  a267 c220               	+A16
-    76  a269 e624d002e626       	+INC32 a1
-    77  a26f e634d002e636       	+INC32 a5
-    78  a275 18a53869a8018520...	+LEAD D_WORD+40, a0
-    79  a284 a526c522d004a524...	+CMP32 a0, a1
-    80  a28e 90a6               	bcc @word
+    73  a269 e220               	+A8
+    74  a26b 8724               	sta [a1]
+    75  a26d c220               	+A16
+    76  a26f e624d002e626       	+INC32 a1
+    77  a275 e634d002e636       	+INC32 a5
+    78  a27b 18a53869a8018520...	+LEAD D_WORD+40, a0
+    79  a28a a526c522d004a524...	+CMP32 a0, a1
+    80  a294 90a6               	bcc @word
     81                          @we:
-    82  a290 e220               	+A8
-    83  a292 a900               	lda #0
-    84  a294 8724               	sta [a1]
-    85  a296 c220               	+A16
+    82  a296 e220               	+A8
+    83  a298 a900               	lda #0
+    84  a29a 8724               	sta [a1]
+    85  a29c c220               	+A16
     86                          @find:
-    87  a298 a5348520a5368522   	+MOV32 a5, a0			; whatever else is on the statement (HELP FNX: FN)
-    88  a2a0 202710             	jsr skipstmt
-    89  a2a3 a5208534a5228536   	+MOV32 a0, a5
-    90  a2ab 18a5386980018520...	+LEAD D_WORD, a0
-    91  a2ba a72029ff00         	+GETC a0
-    92  a2bf f068               	beq @none
-    93  a2c1 a91da48524a91d00...	+LEAC hp_kws, a1
-    94  a2cb 2045a4             	jsr strsame
-    95  a2ce d003               	bne +
-    96  a2d0 82b300             	brl @list
+    87  a29e a5348520a5368522   	+MOV32 a5, a0			; whatever else is on the statement (HELP FNX: FN)
+    88  a2a6 202710             	jsr skipstmt
+    89  a2a9 a5208534a5228536   	+MOV32 a0, a5
+    90  a2b1 18a5386980018520...	+LEAD D_WORD, a0
+    91  a2c0 a72029ff00         	+GETC a0
+    92  a2c5 f068               	beq @none
+    93  a2c7 a923a48524a91d00...	+LEAC hp_kws, a1
+    94  a2d1 204ba4             	jsr strsame
+    95  a2d4 d003               	bne +
+    96  a2d6 82b300             	brl @list
     97                          +
     98                          	; the help table: names, an empty name, the text
-    99  a2d3 a9161c8528a91c00...	+LDI32 helptab, a2
+    99  a2d9 a9161c8528a91c00...	+LDI32 helptab, a2
    100                          @l:
-   101  a2dd 2026a4             	jsr hp_a2b
-   102  a2e0 f047               	beq @none			; the end of the table
-   103  a2e2 640c               	stz d3				; matched
+   101  a2e3 202ca4             	jsr hp_a2b
+   102  a2e6 f047               	beq @none			; the end of the table
+   103  a2e8 640c               	stz d3				; matched
    104                          @n:
-   105  a2e4 2026a4             	jsr hp_a2b
-   106  a2e7 f026               	beq @ne
-   107  a2e9 18a5386980018520...	+LEAD D_WORD, a0
-   108  a2f8 a5288524a52a8526   	+MOV32 a2, a1
-   109  a300 2045a4             	jsr strsame
-   110  a303 d005               	bne @ns
-   111  a305 a90100             	lda #1
-   112  a308 850c               	sta d3
+   105  a2ea 202ca4             	jsr hp_a2b
+   106  a2ed f026               	beq @ne
+   107  a2ef 18a5386980018520...	+LEAD D_WORD, a0
+   108  a2fe a5288524a52a8526   	+MOV32 a2, a1
+   109  a306 204ba4             	jsr strsame
+   110  a309 d005               	bne @ns
+   111  a30b a90100             	lda #1
+   112  a30e 850c               	sta d3
    113                          @ns:
-   114  a30a 202ca4             	jsr hp_skip
-   115  a30d 80d5               	bra @n
+   114  a310 2032a4             	jsr hp_skip
+   115  a313 80d5               	bra @n
    116                          @ne:
-   117  a30f e628d002e62a       	+INC32 a2			; the text
-   118  a315 a50c               	lda d3
-   119  a317 d005               	bne @show
-   120  a319 202ca4             	jsr hp_skip
-   121  a31c 80bf               	bra @l
+   117  a315 e628d002e62a       	+INC32 a2			; the text
+   118  a31b a50c               	lda d3
+   119  a31d d005               	bne @show
+   120  a31f 2032a4             	jsr hp_skip
+   121  a322 80bf               	bra @l
    122                          @show:
-   123  a31e a5288520a52a8522   	+MOV32 a2, a0
-   124  a326 4c8ca4             	jmp pager
+   123  a324 a5288520a52a8522   	+MOV32 a2, a0
+   124  a32c 4c92a4             	jmp pager
    125                          @none:
-   126  a329 20190e             	jsr pstr
-   127  a32c 4e6f2068656c7020...	!tx "No help for ",0
-   128  a339 18a5386980018520...	+LEAD D_WORD, a0
-   129  a348 20480e             	jsr puts
-   130  a34b 20190e             	jsr pstr
-   131  a34e 2e2048454c50204b...	!tx ". HELP KEYWORDS lists what there is, HELP the manual.",13,0
-   132  a385 60                 	rts
+   126  a32f 20190e             	jsr pstr
+   127  a332 4e6f2068656c7020...	!tx "No help for ",0
+   128  a33f 18a5386980018520...	+LEAD D_WORD, a0
+   129  a34e 20480e             	jsr puts
+   130  a351 20190e             	jsr pstr
+   131  a354 2e2048454c50204b...	!tx ". HELP KEYWORDS lists what there is, HELP the manual.",13,0
+   132  a38b 60                 	rts
    133                          @list:
    134                          	; HELP KEYWORDS: every name in the help table, in columns
-   135  a386 20190e             	jsr pstr
-   136  a389 48454c5020697320...	!tx "HELP is there for these (HELP name):",13,0
-   137  a3af a9161c8528a91c00...	+LDI32 helptab, a2
-   138  a3b9 6410               	stz d4				; column
-   139  a3bb a24200             	ldx #66				; the last column a name can start in
-   140  a3be 203aa4             	jsr hp_vm9
-   141  a3c1 f003               	beq +
-   142  a3c3 a21a00             	ldx #26
-   143  a3c6 861c               +	stx d7
+   135  a38c 20190e             	jsr pstr
+   136  a38f 48454c5020697320...	!tx "HELP is there for these (HELP name):",13,0
+   137  a3b5 a9161c8528a91c00...	+LDI32 helptab, a2
+   138  a3bf 6410               	stz d4				; column
+   139  a3c1 a24200             	ldx #66				; the last column a name can start in
+   140  a3c4 2040a4             	jsr hp_vm9
+   141  a3c7 f003               	beq +
+   142  a3c9 a21a00             	ldx #26
+   143  a3cc 861c               +	stx d7
    144                          @ll:
-   145  a3c8 2026a4             	jsr hp_a2b
-   146  a3cb f04d               	beq @le
+   145  a3ce 202ca4             	jsr hp_a2b
+   146  a3d1 f04d               	beq @le
    147                          @ln:
-   148  a3cd 2026a4             	jsr hp_a2b
-   149  a3d0 f03d               	beq @lt
-   150  a3d2 a5288520a52a8522   	+MOV32 a2, a0
-   151  a3da a51c               	lda d7				; a new row?
-   152  a3dc c510               	cmp d4
-   153  a3de b005               	bcs @lp
-   154  a3e0 20fc0d             	jsr crlf
-   155  a3e3 6410               	stz d4
+   148  a3d3 202ca4             	jsr hp_a2b
+   149  a3d6 f03d               	beq @lt
+   150  a3d8 a5288520a52a8522   	+MOV32 a2, a0
+   151  a3e0 a51c               	lda d7				; a new row?
+   152  a3e2 c510               	cmp d4
+   153  a3e4 b005               	bcs @lp
+   154  a3e6 20fc0d             	jsr crlf
+   155  a3e9 6410               	stz d4
    156                          @lp:
-   157  a3e5 20480e             	jsr puts
+   157  a3eb 20480e             	jsr puts
    158                          @lsk:
-   159  a3e8 e610               	inc d4
-   160  a3ea 2026a4             	jsr hp_a2b
-   161  a3ed 08                 	php
-   162  a3ee e628d002e62a       	+INC32 a2
-   163  a3f4 28                 	plp
-   164  a3f5 d0f1               	bne @lsk
+   159  a3ee e610               	inc d4
+   160  a3f0 202ca4             	jsr hp_a2b
+   161  a3f3 08                 	php
+   162  a3f4 e628d002e62a       	+INC32 a2
+   163  a3fa 28                 	plp
+   164  a3fb d0f1               	bne @lsk
    165                          @lpad:
-   166  a3f7 a510               	lda d4				; to the next 13 column stop
+   166  a3fd a510               	lda d4				; to the next 13 column stop
    167                          @lm:
-   168  a3f9 c90d00             	cmp #13
-   169  a3fc 9005               	bcc @lr
-   170  a3fe e90d00             	sbc #13
-   171  a401 80f6               	bra @lm
+   168  a3ff c90d00             	cmp #13
+   169  a402 9005               	bcc @lr
+   170  a404 e90d00             	sbc #13
+   171  a407 80f6               	bra @lm
    172                          @lr:
-   173  a403 c90000             	cmp #0
-   174  a406 f0c5               	beq @ln
-   175  a408 20010e             	jsr space
-   176  a40b e610               	inc d4
-   177  a40d 80e8               	bra @lpad
+   173  a409 c90000             	cmp #0
+   174  a40c f0c5               	beq @ln
+   175  a40e 20010e             	jsr space
+   176  a411 e610               	inc d4
+   177  a413 80e8               	bra @lpad
    178                          @lt:
-   179  a40f e628d002e62a       	+INC32 a2			; skip the text
-   180  a415 202ca4             	jsr hp_skip
-   181  a418 80ae               	bra @ll
+   179  a415 e628d002e62a       	+INC32 a2			; skip the text
+   180  a41b 2032a4             	jsr hp_skip
+   181  a41e 80ae               	bra @ll
    182                          @le:
-   183  a41a 4cfc0d             	jmp crlf
+   183  a420 4cfc0d             	jmp crlf
    184                          
    185                          hp_kws:
-   186  a41d 4b4559574f524453...	!tx "KEYWORDS",0
+   186  a423 4b4559574f524453...	!tx "KEYWORDS",0
    187                          
    188                          ; A = the byte at A2 (Z set if it's 0)
    189                          hp_a2b:
-   190  a426 a728               	lda [a2]
-   191  a428 29ff00             	and #$00ff
-   192  a42b 60                 	rts
+   190  a42c a728               	lda [a2]
+   191  a42e 29ff00             	and #$00ff
+   192  a431 60                 	rts
    193                          
    194                          ; move A2 past the zero that ends the string at A2
    195                          hp_skip:
-   196  a42c a728               	lda [a2]
-   197  a42e e628d002e62a       	+INC32 a2
-   198  a434 29ff00             	and #$00ff
-   199  a437 d0f3               	bne hp_skip
-   200  a439 60                 	rts
+   196  a432 a728               	lda [a2]
+   197  a434 e628d002e62a       	+INC32 a2
+   198  a43a 29ff00             	and #$00ff
+   199  a43d d0f3               	bne hp_skip
+   200  a43f 60                 	rts
    201                          
    202                          ; Z set if IO_VIDMODE is 9 (80 columns)
    203                          hp_vm9:
-   204  a43a e220               	+A8
-   205  a43c af20fc1b           	lda IO_VIDMODE
-   206  a440 c909               	cmp #9
-   207  a442 c220               	+A16
-   208  a444 60                 	rts
+   204  a440 e220               	+A8
+   205  a442 af20fc1b           	lda IO_VIDMODE
+   206  a446 c909               	cmp #9
+   207  a448 c220               	+A16
+   208  a44a 60                 	rts
    209                          
    210                          ; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
    211                          ; (A0 and A1 are kept too)
    212                          strsame:
-   213  a445 a00000             	ldy #0
-   214  a448 e220               	+A8
+   213  a44b a00000             	ldy #0
+   214  a44e e220               	+A8
    215                          @l:
-   216  a44a b720               	lda [a0],y
-   217  a44c d724               	cmp [a1],y
-   218  a44e d005               	bne @r
-   219  a450 c8                 	iny
-   220  a451 c900               	cmp #0
-   221  a453 d0f5               	bne @l
+   216  a450 b720               	lda [a0],y
+   217  a452 d724               	cmp [a1],y
+   218  a454 d005               	bne @r
+   219  a456 c8                 	iny
+   220  a457 c900               	cmp #0
+   221  a459 d0f5               	bne @l
    222                          @r:
-   223  a455 c220               	+A16
-   224  a457 60                 	rts
+   223  a45b c220               	+A16
+   224  a45d 60                 	rts
    225                          
    226                          ; the name of token D0 -> A0
    227                          kwname:
-   228  a458 a500               	lda d0
-   229  a45a 297f00             	and #$7f
-   230  a45d aa                 	tax
-   231  a45e a09414             	ldy #kwtab
-   232  a461 800a               	bra hp_kwn
+   228  a45e a500               	lda d0
+   229  a460 297f00             	and #$7f
+   230  a463 aa                 	tax
+   231  a464 a09414             	ldy #kwtab
+   232  a467 800a               	bra hp_kwn
    233                          ; the name of two byte token D0 (the TX_ number) -> A0
    234                          kwname2:
-   235  a463 a500               	lda d0
-   236  a465 291f00             	and #$1f
-   237  a468 3a                 	dec
-   238  a469 aa                 	tax
-   239  a46a a0a513             	ldy #kwtab2
+   235  a469 a500               	lda d0
+   236  a46b 291f00             	and #$1f
+   237  a46e 3a                 	dec
+   238  a46f aa                 	tax
+   239  a470 a0a513             	ldy #kwtab2
    240                          ; A0 = the address of string X (from 0) of the table at Y (in the code bank)
    241                          hp_kwn:
-   242  a46d ca                 	dex
-   243  a46e 300b               	bmi @d
+   242  a473 ca                 	dex
+   243  a474 300b               	bmi @d
    244                          @s:
-   245  a470 b90000             	lda+2 0,y
-   246  a473 c8                 	iny
-   247  a474 29ff00             	and #$00ff
-   248  a477 d0f7               	bne @s
-   249  a479 80f2               	bra hp_kwn
+   245  a476 b90000             	lda+2 0,y
+   246  a479 c8                 	iny
+   247  a47a 29ff00             	and #$00ff
+   248  a47d d0f7               	bne @s
+   249  a47f 80f2               	bra hp_kwn
    250                          @d:
-   251  a47b 8420               	sty a0
-   252  a47d a91d00             	lda #CB >> 16
-   253  a480 8522               	sta a0+2
-   254  a482 60                 	rts
+   251  a481 8420               	sty a0
+   252  a483 a91d00             	lda #CB >> 16
+   253  a486 8522               	sta a0+2
+   254  a488 60                 	rts
    255                          
    256                          ; the pager: start counting rows (D_PGROW) for a new piece of text
    257                          pgstart:
-   258  a483 a90000             	lda #0
-   259  a486 a064079738         	+STD D_PGROW
-   260  a48b 60                 	rts
+   258  a489 a90000             	lda #0
+   259  a48c a064079738         	+STD D_PGROW
+   260  a491 60                 	rts
    261                          
    262                          ; print the text at A0 (lines end with 10, the text with 0), word wrapped to the screen
    263                          ; width (a long line's next lines keep its indent), stopping every screenful for a key:
    264                          ; space goes on, anything else stops
    265                          pager:
-   266  a48c a5208528a522852a   	+MOV32 a0, a2
-   267  a494 a24f00             	ldx #79				; the width we fill (one less than the screen's)
-   268  a497 203aa4             	jsr hp_vm9
-   269  a49a f003               	beq +
-   270  a49c a22700             	ldx #39
-   271  a49f 8614               +	stx d5
+   266  a492 a5208528a522852a   	+MOV32 a0, a2
+   267  a49a a24f00             	ldx #79				; the width we fill (one less than the screen's)
+   268  a49d 2040a4             	jsr hp_vm9
+   269  a4a0 f003               	beq +
+   270  a4a2 a22700             	ldx #39
+   271  a4a5 8614               +	stx d5
    272                          @line:
-   273  a4a1 2026a4             	jsr hp_a2b
-   274  a4a4 d001               	bne +
-   275  a4a6 60                 	rts
+   273  a4a7 202ca4             	jsr hp_a2b
+   274  a4aa d001               	bne +
+   275  a4ac 60                 	rts
    276                          +
    277                          	; the indent
-   278  a4a7 6410               	stz d4
+   278  a4ad 6410               	stz d4
    279                          @in:
-   280  a4a9 2026a4             	jsr hp_a2b
-   281  a4ac c92000             	cmp #' '
-   282  a4af d00a               	bne @ie
-   283  a4b1 e628d002e62a       	+INC32 a2
-   284  a4b7 e610               	inc d4
-   285  a4b9 80ee               	bra @in
+   280  a4af 202ca4             	jsr hp_a2b
+   281  a4b2 c92000             	cmp #' '
+   282  a4b5 d00a               	bne @ie
+   283  a4b7 e628d002e62a       	+INC32 a2
+   284  a4bd e610               	inc d4
+   285  a4bf 80ee               	bra @in
    286                          @ie:
-   287  a4bb a514               	lda d5
-   288  a4bd 4a                 	lsr
-   289  a4be c510               	cmp d4				; at most half the width
-   290  a4c0 b002               	bcs @is
-   291  a4c2 8510               	sta d4
+   287  a4c1 a514               	lda d5
+   288  a4c3 4a                 	lsr
+   289  a4c4 c510               	cmp d4				; at most half the width
+   290  a4c6 b002               	bcs @is
+   291  a4c8 8510               	sta d4
    292                          @is:
-   293  a4c4 a510               	lda d4
-   294  a4c6 850c               	sta d3				; column
-   295  a4c8 205ea5             	jsr @indent
+   293  a4ca a510               	lda d4
+   294  a4cc 850c               	sta d3				; column
+   295  a4ce 2064a5             	jsr @indent
    296                          @w:
    297                          	; spaces before the next word
-   298  a4cb 6404               	stz d1
+   298  a4d1 6404               	stz d1
    299                          @sp:
-   300  a4cd 2026a4             	jsr hp_a2b
-   301  a4d0 c92000             	cmp #' '
-   302  a4d3 d00a               	bne @wl
-   303  a4d5 e628d002e62a       	+INC32 a2
-   304  a4db e604               	inc d1
-   305  a4dd 80ee               	bra @sp
+   300  a4d3 202ca4             	jsr hp_a2b
+   301  a4d6 c92000             	cmp #' '
+   302  a4d9 d00a               	bne @wl
+   303  a4db e628d002e62a       	+INC32 a2
+   304  a4e1 e604               	inc d1
+   305  a4e3 80ee               	bra @sp
    306                          @wl:
    307                          	; the word's length
-   308  a4df a00000             	ldy #0
+   308  a4e5 a00000             	ldy #0
    309                          @wlc:
-   310  a4e2 b728               	lda [a2],y
-   311  a4e4 29ff00             	and #$00ff
-   312  a4e7 f00d               	beq @wle
-   313  a4e9 c90a00             	cmp #10
-   314  a4ec f008               	beq @wle
-   315  a4ee c92000             	cmp #' '
-   316  a4f1 f003               	beq @wle
-   317  a4f3 c8                 	iny
-   318  a4f4 80ec               	bra @wlc
+   310  a4e8 b728               	lda [a2],y
+   311  a4ea 29ff00             	and #$00ff
+   312  a4ed f00d               	beq @wle
+   313  a4ef c90a00             	cmp #10
+   314  a4f2 f008               	beq @wle
+   315  a4f4 c92000             	cmp #' '
+   316  a4f7 f003               	beq @wle
+   317  a4f9 c8                 	iny
+   318  a4fa 80ec               	bra @wlc
    319                          @wle:
-   320  a4f6 8408               	sty d2
-   321  a4f8 98                 	tya
-   322  a4f9 f04c               	beq @eol			; the end of the line
-   323  a4fb 18                 	clc
-   324  a4fc 650c               	adc d3
-   325  a4fe 6504               	adc d1
-   326  a500 c514               	cmp d5
-   327  a502 f016               	beq @fit
-   328  a504 9014               	bcc @fit
-   329  a506 a50c               	lda d3				; doesn't fit: on the next line (unless it's the first word)
-   330  a508 c510               	cmp d4
-   331  a50a f00e               	beq @fit
-   332  a50c 206ea5             	jsr @nl
-   333  a50f 304c               	bmi @stop
-   334  a511 a510               	lda d4
-   335  a513 850c               	sta d3
-   336  a515 205ea5             	jsr @indent
-   337  a518 6404               	stz d1
+   320  a4fc 8408               	sty d2
+   321  a4fe 98                 	tya
+   322  a4ff f04c               	beq @eol			; the end of the line
+   323  a501 18                 	clc
+   324  a502 650c               	adc d3
+   325  a504 6504               	adc d1
+   326  a506 c514               	cmp d5
+   327  a508 f016               	beq @fit
+   328  a50a 9014               	bcc @fit
+   329  a50c a50c               	lda d3				; doesn't fit: on the next line (unless it's the first word)
+   330  a50e c510               	cmp d4
+   331  a510 f00e               	beq @fit
+   332  a512 2074a5             	jsr @nl
+   333  a515 304c               	bmi @stop
+   334  a517 a510               	lda d4
+   335  a519 850c               	sta d3
+   336  a51b 2064a5             	jsr @indent
+   337  a51e 6404               	stz d1
    338                          @fit:
-   339  a51a a50c               	lda d3
-   340  a51c 18                 	clc
-   341  a51d 6504               	adc d1
-   342  a51f 850c               	sta d3
+   339  a520 a50c               	lda d3
+   340  a522 18                 	clc
+   341  a523 6504               	adc d1
+   342  a525 850c               	sta d3
    343                          @fs:
-   344  a521 a504               	lda d1
-   345  a523 f007               	beq @fw
-   346  a525 c604               	dec d1
-   347  a527 20010e             	jsr space
-   348  a52a 80f5               	bra @fs
+   344  a527 a504               	lda d1
+   345  a529 f007               	beq @fw
+   346  a52b c604               	dec d1
+   347  a52d 20010e             	jsr space
+   348  a530 80f5               	bra @fs
    349                          @fw:
-   350  a52c a50c               	lda d3
-   351  a52e 18                 	clc
-   352  a52f 6508               	adc d2
-   353  a531 850c               	sta d3
+   350  a532 a50c               	lda d3
+   351  a534 18                 	clc
+   352  a535 6508               	adc d2
+   353  a537 850c               	sta d3
    354                          @fc:
-   355  a533 2026a4             	jsr hp_a2b
-   356  a536 8500               	sta d0
-   357  a538 e628d002e62a       	+INC32 a2
-   358  a53e 205f0d             	jsr putc
-   359  a541 c608               	dec d2
-   360  a543 d0ee               	bne @fc
-   361  a545 8084               	bra @w
+   355  a539 202ca4             	jsr hp_a2b
+   356  a53c 8500               	sta d0
+   357  a53e e628d002e62a       	+INC32 a2
+   358  a544 205f0d             	jsr putc
+   359  a547 c608               	dec d2
+   360  a549 d0ee               	bne @fc
+   361  a54b 8084               	bra @w
    362                          @eol:
-   363  a547 2026a4             	jsr hp_a2b
-   364  a54a c90a00             	cmp #10
-   365  a54d d006               	bne @el
-   366  a54f e628d002e62a       	+INC32 a2
+   363  a54d 202ca4             	jsr hp_a2b
+   364  a550 c90a00             	cmp #10
+   365  a553 d006               	bne @el
+   366  a555 e628d002e62a       	+INC32 a2
    367                          @el:
-   368  a555 206ea5             	jsr @nl
-   369  a558 3003               	bmi @stop
-   370  a55a 8244ff             	brl @line
+   368  a55b 2074a5             	jsr @nl
+   369  a55e 3003               	bmi @stop
+   370  a560 8244ff             	brl @line
    371                          @stop:
-   372  a55d 60                 	rts
+   372  a563 60                 	rts
    373                          ; the indent: D4 spaces
    374                          @indent:
-   375  a55e a510               	lda d4
-   376  a560 8500               	sta d0
+   375  a564 a510               	lda d4
+   376  a566 8500               	sta d0
    377                          @ii:
-   378  a562 a500               	lda d0
-   379  a564 f007               	beq @ir
-   380  a566 c600               	dec d0
-   381  a568 20010e             	jsr space
-   382  a56b 80f5               	bra @ii
+   378  a568 a500               	lda d0
+   379  a56a f007               	beq @ir
+   380  a56c c600               	dec d0
+   381  a56e 20010e             	jsr space
+   382  a571 80f5               	bra @ii
    383                          @ir:
-   384  a56d 60                 	rts
+   384  a573 60                 	rts
    385                          ; a new line, and a pause when the screen is full. N set if the reader wants to stop
    386                          @nl:
-   387  a56e 20fc0d             	jsr crlf
-   388  a571 a90100             	lda #1
-   389  a574 8500               	sta d0
-   390  a576 6402               	stz d0+2
+   387  a574 20fc0d             	jsr crlf
+   388  a577 a90100             	lda #1
+   389  a57a 8500               	sta d0
+   390  a57c 6402               	stz d0+2
    391                          	; (falls into pgrows)
    392                          
    393                          ; D0 more rows have been printed: pause if that fills the screen. N set (D0 = -1) if
    394                          ; the reader wants to stop. keeps D1-D7/A0-A6
    395                          pgrows:
-   396  a578 a06407b738         	+LDD D_PGROW
-   397  a57d 18                 	clc
-   398  a57e 6500               	adc d0
-   399  a580 9738               	sta [a6],y
-   400  a582 a22100             	ldx #33				; rows before a pause
-   401  a585 203aa4             	jsr hp_vm9
-   402  a588 f003               	beq +
-   403  a58a a21000             	ldx #16
-   404  a58d a06407b738         +	+LDD D_PGROW			; (doesn't change X)
-   405  a592 8600               	stx d0
-   406  a594 c500               	cmp d0
-   407  a596 9047               	bcc pg_ok
-   408  a598 a90000             	lda #0
-   409  a59b 9738               	sta [a6],y
+   396  a57e a06407b738         	+LDD D_PGROW
+   397  a583 18                 	clc
+   398  a584 6500               	adc d0
+   399  a586 9738               	sta [a6],y
+   400  a588 a22100             	ldx #33				; rows before a pause
+   401  a58b 2040a4             	jsr hp_vm9
+   402  a58e f003               	beq +
+   403  a590 a21000             	ldx #16
+   404  a593 a06407b738         +	+LDD D_PGROW			; (doesn't change X)
+   405  a598 8600               	stx d0
+   406  a59a c500               	cmp d0
+   407  a59c 9047               	bcc pg_ok
+   408  a59e a90000             	lda #0
+   409  a5a1 9738               	sta [a6],y
    410                          ; "-- press space for more --": N set (D0 = -1) if a key other than space was pressed
    411                          pgpause:
-   412  a59d d422d420           	+PUSH32 a0
-   413  a5a1 a9efa58520a91d00...	+LEAC pg_more, a0
-   414  a5ab 20480e             	jsr puts
-   415  a5ae 20f80e             	jsr getkey
-   416  a5b1 d400               	pei (d0)
-   417  a5b3 a9efa58520a91d00...	+LEAC pg_more, a0		; rub the prompt out
+   412  a5a3 d422d420           	+PUSH32 a0
+   413  a5a7 a9f5a58520a91d00...	+LEAC pg_more, a0
+   414  a5b1 20480e             	jsr puts
+   415  a5b4 20f80e             	jsr getkey
+   416  a5b7 d400               	pei (d0)
+   417  a5b9 a9f5a58520a91d00...	+LEAC pg_more, a0		; rub the prompt out
    418                          @rub:
-   419  a5bd a72029ff00         	+GETC a0
-   420  a5c2 f00b               	beq @rd
-   421  a5c4 20190e             	jsr pstr
-   422  a5c7 08200800           	!tx 8," ",8,0
-   423  a5cb e620               	inc a0
-   424  a5cd 80ee               	bra @rub
+   419  a5c3 a72029ff00         	+GETC a0
+   420  a5c8 f00b               	beq @rd
+   421  a5ca 20190e             	jsr pstr
+   422  a5cd 08200800           	!tx 8," ",8,0
+   423  a5d1 e620               	inc a0
+   424  a5d3 80ee               	bra @rub
    425                          @rd:
-   426  a5cf fa                 	plx
-   427  a5d0 688520688522       	+POP32 a0
-   428  a5d6 8a                 	txa
-   429  a5d7 29ff00             	and #$00ff
-   430  a5da c92000             	cmp #' '
-   431  a5dd d008               	bne pg_no
+   426  a5d5 fa                 	plx
+   427  a5d6 688520688522       	+POP32 a0
+   428  a5dc 8a                 	txa
+   429  a5dd 29ff00             	and #$00ff
+   430  a5e0 c92000             	cmp #' '
+   431  a5e3 d008               	bne pg_no
    432                          pg_ok:
-   433  a5df 6400               	stz d0
-   434  a5e1 6402               	stz d0+2
-   435  a5e3 a90000             	lda #0
-   436  a5e6 60                 	rts
+   433  a5e5 6400               	stz d0
+   434  a5e7 6402               	stz d0+2
+   435  a5e9 a90000             	lda #0
+   436  a5ec 60                 	rts
    437                          pg_no:
-   438  a5e7 a9ffff             	lda #$ffff
-   439  a5ea 8500               	sta d0
-   440  a5ec 8502               	sta d0+2
-   441  a5ee 60                 	rts
+   438  a5ed a9ffff             	lda #$ffff
+   439  a5f0 8500               	sta d0
+   440  a5f2 8502               	sta d0+2
+   441  a5f4 60                 	rts
    442                          pg_more:
-   443  a5ef 2d2d207072657373...	!tx "-- press space for more --",0
+   443  a5f5 2d2d207072657373...	!tx "-- press space for more --",0
 
 ; ******** Source: b816.a
     35                          	; HELP

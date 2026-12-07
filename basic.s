@@ -57,6 +57,7 @@ IO_SND_REG_SELECT equ	IO+$106		; the register
 IO_SND_TRIGGER	equ	IO+$107		; write a voice: it starts
 IO_SND_OFF	equ	IO+$109		; write a voice: it stops
 IO_SND_ON	equ	IO+$111		; $80: sound on
+IO_SND_MIX	equ	IO+$128		; the mix: the voices' sum / 2^n
 BEEPVOICE	equ	31		; BEEP's voice
 
 MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
@@ -9372,9 +9373,10 @@ st_beep:
 	lsr.w #1,d4
 	bra .t
 .ok:
-	tst.b IO_SND_ON			; the sound on, if it isn't
-	bmi .on
+	tst.b IO_SND_ON			; the sound on, if it isn't (and then the mix / 1:
+	bmi .on				; BEEP alone at its full level)
 	move.b #$80,IO_SND_ON
+	clr.b IO_SND_MIX
 .on:
 	move.l a0,d1			; start, end, loop start, loop end: the cycle
 	moveq #0,d5
@@ -9393,10 +9395,10 @@ st_beep:
 	move.l d0,d1			; the rate
 	moveq #4,d5
 	bsr .reg
-	move.l #$ffff,d1		; full volume, the middle, no filter
+	move.l #$b000,d1		; the volume (just under the soft clipper), the middle,
 	moveq #5,d5
 	bsr .reg
-	moveq #0,d1
+	moveq #0,d1			; no filter
 	moveq #6,d5
 	bsr .reg
 	moveq #7,d5

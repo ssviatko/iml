@@ -38,6 +38,7 @@ IO_SND_REG_SELECT = IO+$106	; the register
 IO_SND_TRIGGER = IO+$107	; write a voice: it starts
 IO_SND_OFF = IO+$109	; write a voice: it stops
 IO_SND_ON = IO+$111	; $80: sound on
+IO_SND_MIX = IO+$128	; the mix: the voices' sum / 2^n
 BEEPVOICE = 31	; BEEP's voice
 
 MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
