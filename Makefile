@@ -135,11 +135,11 @@ mouse/spred816.bin: mouse/spred816.a
 
 $(GCONV_TARGET): $(GCONV_OBJS)
 
+	$(LD) $(GCONV_OBJS) -o $(GCONV_TARGET) $(LDFLAGS) -lz
+
 # sconvert (docs/sound-editor.md): WAV files to Apple SND (AIFF) files
 $(SCONV_TARGET): $(SCONV_OBJS)
 	$(LD) $(SCONV_OBJS) -o $(SCONV_TARGET) $(LDFLAGS)
-
-	$(LD) $(GCONV_OBJS) -o $(GCONV_TARGET) $(LDFLAGS) -lz
 
 $(BSAVE_TARGET): $(BSAVE_OBJS)
 
