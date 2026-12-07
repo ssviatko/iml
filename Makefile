@@ -1,10 +1,10 @@
 INCL = -I.
-CFLAGS = -Wall -O3 -flto $(INCL)
+CFLAGS = -Wall -O3 -flto=auto $(INCL)
 UNAME = $(shell uname)
 CC = gcc
 LD = gcc
-LDFLAGS = -flto -lm
-CONS_LDFLAGS = -flto -lX11 -lm -lpthread
+LDFLAGS = -flto=auto -lm
+CONS_LDFLAGS = -flto=auto -lX11 -lm -lpthread
 # sound (docs/audio.md): fconsole plays through ALSA when its headers are there (libasound2-dev
 # on Debian and Ubuntu, alsa-lib on Arch); without them it builds anyway, and plays silently
 ifneq ($(wildcard /usr/include/alsa/asoundlib.h),)
