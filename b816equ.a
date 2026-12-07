@@ -447,6 +447,7 @@ TX_SLEEP = 32	; a statement (32: a space, never a quote, colon or token)
 PACKVER = 1
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
+TK_ERR = TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
 TK_EOF = $f7
 TK_LOF = $f8
 TK_SAVE = $f9	; statements after the functions (newstmt checks for them)

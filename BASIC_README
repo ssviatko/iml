@@ -399,6 +399,8 @@ ON ERROR GOTO line
     RESUME. An error inside the handler stops the program as usual. ON ERROR
     GOTO 0 turns trapping off (inside a handler, it stops with the error being
     handled). RUN, CLEAR and editing the program turn it off too.
+    ON ERR GOTO line is the same (as Applesoft's ONERR GOTO); for a GOTO that
+    picks a line by the error's number, put ERR in brackets: ON (ERR) GOTO ...
       10 ON ERROR GOTO 1000
       20 INPUT "A number"; N: PRINT 100 / N: END
       1000 PRINT "Error"; ERR; "in line"; ERL: RESUME 20

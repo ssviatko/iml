@@ -290,6 +290,7 @@ helptab
 	!tx 0
 	!tx "ERROR",0,"ERR",0,"ERL",0,0
 	!tx "ON ERROR GOTO line   send errors to a handler (ON ERROR GOTO 0: off)",10
+	!tx "ON ERR GOTO line     the same (ON (ERR) GOTO ...: a GOTO by the number)",10
 	!tx "ERR, ERL             the error number and its line",10
 	!tx "ERROR n              cause error n",10
 	!tx "RESUME               end the handler (see HELP RESUME)",10

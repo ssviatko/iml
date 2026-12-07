@@ -470,6 +470,7 @@ TX_SLEEP	equ	32		; a statement (32: a space, never a quote, colon or token)
 PACKVER		equ	1
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
+TK_ERR		equ	TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
 TK_EOF		equ	$f7
 TK_LOF		equ	$f8
 TK_SAVE		equ	$f9		; statements after the functions (newstmt checks for them)
@@ -2702,6 +2703,15 @@ st_on:
 	bsr peek
 	cmp.b #TK_ERROR,d0
 	beq st_onerror
+	cmp.b #TK_ERR,d0		; ON ERR GOTO line: the same as ON ERROR GOTO (ON (ERR)
+	bne .ne				; GOTO ... is the computed GOTO)
+	move.l a5,-(sp)
+	addq.l #1,a5
+	bsr peek
+	move.l (sp)+,a5
+	cmp.b #TK_GOTO,d0
+	beq st_onerror
+.ne:
 	bsr evalint
 	move.l d1,d7			; the choice (only the low long matters if the high is 0)
 	tst.l d0
@@ -12602,6 +12612,7 @@ helptab:
 	dc.b 0
 	dc.b "ERROR",0,"ERR",0,"ERL",0,0
 	dc.b "ON ERROR GOTO line   send errors to a handler (ON ERROR GOTO 0: off)",10
+	dc.b "ON ERR GOTO line     the same (ON (ERR) GOTO ...: a GOTO by the number)",10
 	dc.b "ERR, ERL             the error number and its line",10
 	dc.b "ERROR n              cause error n",10
 	dc.b "RESUME               end the handler (see HELP RESUME)",10

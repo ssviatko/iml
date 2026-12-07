@@ -527,7 +527,17 @@ st_return:
 st_on:
 	jsr fl_peek
 	cmp #TK_ERROR
+	beq @oe
+	cmp #TK_ERR			; ON ERR GOTO line: the same as ON ERROR GOTO (ON (ERR)
+	bne @ne				; GOTO ... is the computed GOTO)
+	+PUSH32 a5
+	+INC32 a5
+	jsr fl_peek
+	tax
+	+POP32 a5
+	cpx #TK_GOTO
 	bne @ne
+@oe:
 	jmp st_onerror
 @ne:
 	jsr evalint
