@@ -355,7 +355,7 @@ putkw:
 ; print two byte keyword D0 (the TX_ number). keeps the pseudo registers
 putkwx:
 	lda d0
-	and #$001f
+	and #$00ff
 	dec
 	ldx #kwtab2
 ; print string A of table X (code bank). keeps the pseudo registers
@@ -376,6 +376,7 @@ kwtab2:
 	!tx "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
 	!tx "OPEN",0,"CLOSE",0,"WRITE",0,"KILL",0,"NAME",0,"PREFIX",0,"CATALOG",0,"FILER",0
 	!tx "MKDIR",0,"RMDIR",0
+	!tx "SLEEP",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -549,7 +550,7 @@ linelen:
 	ldy t1
 	lda [a2],y
 	inc t1
-	and #$001f
+	and #$00ff
 	dec
 	ldx #kwtab2
 	bra @kn
@@ -801,7 +802,7 @@ newstmt:
 	cmp #TX_OPEN			; the file statements: from a table
 	bcc @xs
 	cmp #TX_RMDIR+1
-	bcs ns_sn
+	bcs @xs				; (SLEEP: from the table)
 	sbc #TX_OPEN-1			; (carry clear)
 	asl
 	tax
@@ -864,7 +865,7 @@ tk_xst:
 	!word TX_HELP,st_help,TX_PACK,st_pack,TX_UNPACK,st_unpack
 	!word TX_GRADRECT,st_gradrect,TX_GRADCIRCLE,st_gradcircle,TX_DITHER,st_dither
 	!word TX_DRAWTEXT,st_drawtext,TX_MLIST,st_mlist,TX_INGEST,st_ingest
-	!word TX_TIMEGET,st_timeget,0
+	!word TX_TIMEGET,st_timeget,TX_SLEEP,st_sleep,0
 
 stmttab:
 	!word st_end,st_for,st_next,st_data,st_input,st_dim,st_read,st_let

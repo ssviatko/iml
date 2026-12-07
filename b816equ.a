@@ -414,7 +414,7 @@ TK_SPC = $ca
 TK_USING = $cb
 TK_FN = $cc
 TK_FIRSTFN = $cd	; functions, in the order of fntab
-TK_EXT = $ff	; a two byte token: $ff, then TX_... (1-31, so it never
+TK_EXT = $ff	; a two byte token: $ff, then TX_... (1-32, so it never
 					; looks like another token, a quote, a colon or an end of line)
 TX_TIMEGET = 1	; the statement
 TX_FIRSTFN = 2	; then functions, in the order of fntab2
@@ -439,6 +439,7 @@ TX_CATALOG = 28
 TX_FILER = 29
 TX_MKDIR = 30
 TX_RMDIR = 31
+TX_SLEEP = 32	; a statement (32: a space, never a quote, colon or token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of

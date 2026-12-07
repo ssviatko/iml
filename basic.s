@@ -437,7 +437,7 @@ TK_SPC		equ	$ca
 TK_USING	equ	$cb
 TK_FN		equ	$cc
 TK_FIRSTFN	equ	$cd		; functions, in the order of fntab
-TK_EXT		equ	$ff		; a two byte token: $ff, then TX_... (1-31, so it never
+TK_EXT		equ	$ff		; a two byte token: $ff, then TX_... (1-32, so it never
 					; looks like another token, a quote, a colon or an end of line)
 TX_TIMEGET	equ	1		; the statement
 TX_FIRSTFN	equ	2		; then functions, in the order of fntab2
@@ -462,6 +462,7 @@ TX_CATALOG	equ	28
 TX_FILER	equ	29
 TX_MKDIR	equ	30
 TX_RMDIR	equ	31
+TX_SLEEP	equ	32		; a statement (32: a space, never a quote, colon or token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1816,7 +1817,7 @@ putkw:
 putkwx:
 	movem.l d0-d1/a0,-(sp)
 	lea kwtab2(pc),a0
-	and.w #$1f,d0
+	and.w #$ff,d0
 	subq.w #1,d0
 	bra .f
 .s:
@@ -1835,6 +1836,7 @@ kwtab2:
 	dc.b "HELP",0,"PACK",0,"UNPACK",0,"GRADRECTANGLE",0,"GRADCIRCLE",0,"DITHER",0,"DRAWTEXT",0,"TEXTWIDTH",0,"MLIST",0,"INGEST",0
 	dc.b "OPEN",0,"CLOSE",0,"WRITE",0,"KILL",0,"NAME",0,"PREFIX",0,"CATALOG",0,"FILER",0
 	dc.b "MKDIR",0,"RMDIR",0
+	dc.b "SLEEP",0
 	dc.b 0
 	even
 
@@ -2141,7 +2143,7 @@ newstmt:
 	cmp.b #TX_OPEN,d0		; the file statements: from a table
 	bcs .hp
 	cmp.b #TX_RMDIR,d0
-	bhi ns_sn
+	bhi .sl
 	sub.b #TX_OPEN,d0
 	and.w #$ff,d0
 	add.w d0,d0
@@ -2149,6 +2151,11 @@ newstmt:
 	lea fsttab(pc),a0
 	move.l (a0,d0.w),a0
 	jsr (a0)
+	bra after_stmt
+.sl:
+	cmp.b #TX_SLEEP,d0
+	bne ns_sn
+	bsr st_sleep
 	bra after_stmt
 .hp:
 	cmp.b #TX_HELP,d0
@@ -9337,10 +9344,67 @@ st_timeget:
 	move.b d0,IO_CLOCK_UPDATE
 	rts
 
-; ---------------------------------------------------------------- BEEP
+; ---------------------------------------------------------------- SLEEP, BEEP
 
-; BEEP frequency, ms: a sine wave of 1-7000 Hz for 0-30000 ms, on voice 31 (docs/audio.md),
-; then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
+; SLEEP ms: wait ms milliseconds (0 to 2^32 - 1), by the clock; Ctrl-Z stops it. It waits
+; up to 30000 ms at a time (clockms counts within a minute)
+st_sleep:
+	bsr evalint
+	tst.l d0
+	bne .fc
+	movem.l d2-d4,-(sp)
+	move.l d1,d3			; D3: the ms left
+.chunk:
+	tst.l d3
+	beq .r
+	move.l d3,d2			; D2: this time's
+	cmp.l #30000,d2
+	bls .c
+	move.l #30000,d2
+.c:
+	sub.l d2,d3
+	bsr clockms
+	move.l d0,d4			; D4: when it began
+.w:
+	tst.b IO_KEYQ_SIZE		; Ctrl-Z?
+	beq .nb
+	move.b #BRKKEY,IO_KEYQ_FIND
+	tst.b IO_KEYQ_FOUND
+	beq .nb
+	movem.l (sp)+,d2-d4
+	bra do_break
+.nb:
+	bsr clockms
+	sub.l d4,d0
+	bpl .p
+	add.l #60000,d0			; (past a minute)
+.p:
+	cmp.l d2,d0
+	bcs .w
+	bra .chunk
+.r:
+	movem.l (sp)+,d2-d4
+	rts
+.fc:
+	ERROR E_FC
+
+; D0 = the time within the minute, in ms, by the clock (keeps every other register)
+clockms:
+	movem.l d1/a0,-(sp)
+	move.b d0,IO_CLOCK_UPDATE
+	moveq #0,d0
+	move.b IO_CLOCK_SECOND,d0
+	mulu #1000,d0
+	lea IO_CLOCK_MS,a0
+	bsr tword
+	add.l d1,d0
+	movem.l (sp)+,d1/a0
+	rts
+
+
+; BEEP frequency, ms [, volume [, pan]]: a sine wave of 1-7000 Hz for 0-30000 ms, at a
+; volume of 0-65535 (default $B000) and a pan of -32768 (left) to 32767 (right; default
+; 0, the middle), on voice 31 (docs/audio.md), then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
 ; the longest of the tables (64 samples ... 4) that the rate (frequency x samples, up to
 ; 28000 a second) allows
 st_beep:
@@ -9351,17 +9415,54 @@ st_beep:
 	beq .fc
 	cmp.l #7001,d1
 	bcc .fc
-	move.l d1,-(sp)
+	move.l d1,-(sp)			; (the frequency)
 	EXPECT ','
 	bsr evalint
 	tst.l d0
 	bne .fc
 	cmp.l #30001,d1
 	bcc .fc
-	move.l (sp)+,d2			; D2: the frequency, D3: the time
-	move.l d1,d3
+	move.l d1,-(sp)			; (the time)
+	move.l #$b000,-(sp)		; (the volume and the pan, if they aren't given)
+	clr.l -(sp)
+	bsr peek
+	cmp.b #',',d0
+	bne .args
+	addq.l #1,a5
+	bsr evalint			; the volume: 0-65535
+	tst.l d0
+	bne .fc
+	cmp.l #65536,d1
+	bcc .fc
+	move.l d1,4(sp)
+	bsr peek
+	cmp.b #',',d0
+	bne .args
+	addq.l #1,a5
+	bsr evalint			; the pan: -32768 to 32767
+	tst.l d0
+	bne .neg
+	cmp.l #32768,d1
+	bcc .fc
+	bra .pan
+.neg:
+	addq.l #1,d0			; (negative: D0 is -1, D1 at least -32768)
+	bne .fc
+	cmp.l #-32768,d1
+	blt .fc
+.pan:
+	move.l d1,(sp)
+.args:
+	move.l (sp)+,d1			; D7: the volume (high word) and the pan (low)
+	move.l (sp)+,d0
+	swap d0
+	move.w d1,d0
+	move.l (sp)+,d3			; D3: the time
+	move.l (sp)+,d2			; D2: the frequency
+	tst.l d3
 	beq .r
-	movem.l d4-d6,-(sp)
+	movem.l d4-d7,-(sp)
+	move.l d0,d7
 	lea beepsine(pc),a0		; the table: 64 samples while they fit
 	moveq #64,d4
 .t:
@@ -9395,12 +9496,16 @@ st_beep:
 	move.l d0,d1			; the rate
 	moveq #4,d5
 	bsr .reg
-	move.l #$b000,d1		; the volume (just under the soft clipper), the middle,
+	move.l d7,d1			; the volume, the pan, no filter
+	clr.w d1
+	swap d1
 	moveq #5,d5
 	bsr .reg
-	moveq #0,d1			; no filter
+	moveq #0,d1
+	move.w d7,d1
 	moveq #6,d5
 	bsr .reg
+	moveq #0,d1
 	moveq #7,d5
 	bsr .reg
 	move.b #BEEPVOICE,IO_SND_TRIGGER
@@ -9413,7 +9518,7 @@ st_beep:
 	tst.b IO_KEYQ_FOUND
 	beq .nb
 	move.b #BEEPVOICE,IO_SND_OFF
-	movem.l (sp)+,d4-d6
+	movem.l (sp)+,d4-d7
 	bra do_break
 .nb:
 	bsr .now
@@ -9424,7 +9529,7 @@ st_beep:
 	cmp.l d3,d0
 	bcs .w
 	move.b #BEEPVOICE,IO_SND_OFF
-	movem.l (sp)+,d4-d6
+	movem.l (sp)+,d4-d7
 .r:
 	rts
 .fc:
@@ -12042,7 +12147,7 @@ kwname:
 ; the name of two byte token D0 (the TX_ number) -> A0
 kwname2:
 	lea kwtab2(pc),a0
-	and.w #$1f,d0
+	and.w #$ff,d0
 	subq.w #1,d0
 	bra .f
 .s:
@@ -12678,10 +12783,17 @@ helptab:
 	dc.b "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	dc.b 0
 	dc.b "BEEP",0,0
-	dc.b "BEEP frequency, ms   a sine wave: 1-7000 Hz, for 0-30000 ms (it waits;",10
-	dc.b "                     Ctrl-Z stops it). Voice 31 of the sound (docs/audio.md),",10
-	dc.b "                     fconsole only; elsewhere it's silent but still waits.",10
-	dc.b "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT",10
+	dc.b "BEEP frequency, ms [, volume [, pan]]   a sine wave: 1-7000 Hz, for",10
+	dc.b "       0-30000 ms (it waits; Ctrl-Z stops it), volume 0-65535 (45056 if not",10
+	dc.b "       given), pan -32768 (left) to 32767 (right; 0 the middle if not given).",10
+	dc.b "       Voice 31 of the sound (docs/audio.md), fconsole only; elsewhere it's",10
+	dc.b "       silent but still waits.",10
+	dc.b "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50, 65535, (F - 600) * 80: NEXT",10
+	dc.b 0
+	dc.b "SLEEP",0,0
+	dc.b "SLEEP ms   wait ms milliseconds (0 to 4294967295), by the clock; Ctrl-Z",10
+	dc.b "           stops it.   SLEEP 500   SLEEP(1000)",10
+	dc.b "  FOR I = 1 TO 5: PRINT I: SLEEP 1000: NEXT",10
 	dc.b 0
 	dc.b "EDIT",0,0
 	dc.b "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10

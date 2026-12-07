@@ -233,7 +233,7 @@ kwname:
 ; the name of two byte token D0 (the TX_ number) -> A0
 kwname2:
 	lda d0
-	and #$1f
+	and #$ff
 	dec
 	tax
 	ldy #kwtab2

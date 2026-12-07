@@ -211,13 +211,17 @@ ARRAYS
     (for a string array, without the strings themselves):
       ARY%(100000)            100001 elements, 400020 bytes
       CUBE(9,19,29)           6000 elements, 60024 bytes
-BEEP frequency, ms
+BEEP frequency, ms [, volume [, pan]]
     A sine wave of frequency Hz (1-7000) for ms milliseconds (0-30000), then
-    silence. The program waits while it sounds; Ctrl-Z stops it. It plays on
-    voice 31 of the sound (docs/audio.md), turning the sound on if it's off
-    (and then setting the mix to /1, so the beep is at its full level).
-    Only fconsole makes sound; elsewhere BEEP is silent but still waits.
+    silence. The program waits while it sounds; Ctrl-Z stops it. volume is
+    0-65535 (45056, $B000, if it isn't given) and pan -32768 (all left) to
+    32767 (all right; 0, the middle, if it isn't given); a number out of range
+    is an Illegal function call. It plays on voice 31 of the sound
+    (docs/audio.md), turning the sound on if it's off (and then setting the mix
+    to /1, so the beep is at its full level). Only fconsole makes sound;
+    elsewhere BEEP is silent but still waits.
       10 FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT
+      20 BEEP 440, 300, 20000, -32768: BEEP 660, 300, 20000, 32767
 CALL addr [, d0, d1, ...]
     Call a machine language routine at addr. 68000: in supervisor mode, with up
     to eight more values put in D0-D7 first; return with RTS. 65816: a JSL in
@@ -449,6 +453,11 @@ RETURN
 RUN [line]
     Clear the variables and run the program (from the start, or from that
     line).
+SLEEP ms
+    Wait ms milliseconds (0 to 4294967295, about 49 days), timed by the clock,
+    then go on. Ctrl-Z stops it. SLEEP(ms) works too. A negative number is an
+    Illegal function call.
+      10 FOR I = 5 TO 1 STEP -1: PRINT I: SLEEP 1000: NEXT: PRINT "GO!"
 STOP
     Stop the program as if Ctrl-Z had been pressed (CONT carries on).
 SWAP var, var

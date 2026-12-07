@@ -471,10 +471,17 @@ helptab
 	!tx "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	!tx 0
 	!tx "BEEP",0,0
-	!tx "BEEP frequency, ms   a sine wave: 1-7000 Hz, for 0-30000 ms (it waits;",10
-	!tx "                     Ctrl-Z stops it). Voice 31 of the sound (docs/audio.md),",10
-	!tx "                     fconsole only; elsewhere it's silent but still waits.",10
-	!tx "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT",10
+	!tx "BEEP frequency, ms [, volume [, pan]]   a sine wave: 1-7000 Hz, for",10
+	!tx "       0-30000 ms (it waits; Ctrl-Z stops it), volume 0-65535 (45056 if not",10
+	!tx "       given), pan -32768 (left) to 32767 (right; 0 the middle if not given).",10
+	!tx "       Voice 31 of the sound (docs/audio.md), fconsole only; elsewhere it's",10
+	!tx "       silent but still waits.",10
+	!tx "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50, 65535, (F - 600) * 80: NEXT",10
+	!tx 0
+	!tx "SLEEP",0,0
+	!tx "SLEEP ms   wait ms milliseconds (0 to 4294967295), by the clock; Ctrl-Z",10
+	!tx "           stops it.   SLEEP 500   SLEEP(1000)",10
+	!tx "  FOR I = 1 TO 5: PRINT I: SLEEP 1000: NEXT",10
 	!tx 0
 	!tx "EDIT",0,0
 	!tx "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10

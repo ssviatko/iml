@@ -219,17 +219,19 @@ Keys: 1-8 play the sounds, space stops them all and Q quits.
 BEEP
 ----
 
-Both BASICs have BEEP frequency, ms (1-7000 Hz, 0-30000 ms). It plays a sine on voice
-31, so a program using the sound itself should leave voice 31 free. It turns the
-sound on if it's off, plays one cycle from a table in the BASIC ROM over and over,
-and waits; Ctrl-Z stops it. Each table holds one cycle, at 64, 32, 16, 8 or 4
+Both BASICs have BEEP frequency, ms [, volume [, pan]]: 1-7000 Hz for 0-30000 ms, at a
+volume of 0-65535 ($B000 if it isn't given) and a pan of -32768 to 32767 (0, the
+middle, if it isn't given). A value out of range is an Illegal function call. It plays
+a sine on voice 31, so a program using the sound itself should leave voice 31 free. It
+turns the sound on if it's off, plays one cycle from a table in the BASIC ROM over and
+over, and waits; Ctrl-Z stops it. Each table holds one cycle, at 64, 32, 16, 8 or 4
 samples. BEEP uses the longest one whose rate (frequency × samples) is at most 28000,
 so sounds over 875 Hz are rougher.
 
 When BEEP is what turns the sound on, it also sets the mix to /1, so a beep alone is
-at its full level. It plays at volume $B000, just under the soft clipper, so the sine
-stays clean. When the sound is already on, BEEP leaves the mix alone: the program set
-it.
+at its full level. Its default volume, $B000, is just under the soft clipper, so the
+sine stays clean; louder ones are rounded off a little at their peaks. When the sound
+is already on, BEEP leaves the mix alone: the program set it.
 
 Suggestions
 -----------

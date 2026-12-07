@@ -361,34 +361,131 @@ st_timeget:
 	+A16
 	rts
 
-; ---------------------------------------------------------------- BEEP
+; ---------------------------------------------------------------- SLEEP, BEEP
 
-; BEEP frequency, ms: a sine wave of 1-7000 Hz for 0-30000 ms, on voice 31 (docs/audio.md),
-; then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
-; the longest of the tables (64 samples ... 4) that the rate (frequency x samples, up to
-; 28000 a second) allows. t4 = the frequency, t5 = the time, t6 = the table, t7 = its
-; samples, t3 = the rate, t2 = when it started
-st_beep:
+; SLEEP ms: wait ms milliseconds (0 to 2^32 - 1), by the clock; Ctrl-Z stops it. It waits
+; up to 30000 ms at a time (beepnow counts within a minute). t4 = the ms left (32 bits),
+; t5 = this time's, t2 = when it began
+st_sleep:
 	jsr evalint
 	+TST32 d0
 	bne @fc
-	lda d1+2
-	bne @fc
 	lda d1
-	beq @fc
+	sta t4
+	lda d1+2
+	sta t4+2
+@chunk:
+	lda t4
+	ora t4+2
+	bne +
+	rts
++	lda t4+2			; this time's: up to 30000
+	bne @big
+	lda t4
+	cmp #30001
+	bcc @small
+@big:
+	lda #30000
+@small:
+	sta t5
+	lda t4
+	sec
+	sbc t5
+	sta t4
+	lda t4+2
+	sbc #0
+	sta t4+2
+	jsr beepnow
+	sta t2
+@w:
+	jsr brkkey			; Ctrl-Z?
+	beq @nb
+	jmp do_break
+@nb:
+	jsr beepnow
+	sec
+	sbc t2
+	bcs +
+	clc
+	adc #60000			; (past a minute)
++	cmp t5
+	bcc @w
+	bra @chunk
+@fc:
+	jmp nm_fc
+
+
+; BEEP frequency, ms [, volume [, pan]]: a sine wave of 1-7000 Hz for 0-30000 ms, at a
+; volume of 0-65535 (default $B000) and a pan of -32768 (left) to 32767 (right; default
+; 0, the middle), on voice 31 (docs/audio.md), then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
+; the longest of the tables (64 samples ... 4) that the rate (frequency x samples, up to
+; 28000 a second) allows. t4 = the frequency, t5 = the time, t4+2 = the volume, t5+2 =
+; the pan, t6 = the table, t7 = its samples, t3 = the rate, t2 = when it started
+st_beep:
+	jsr evalint
+	+TST32 d0
+	bne @fc1
+	lda d1+2
+	bne @fc1
+	lda d1
+	beq @fc1
 	cmp #7001
-	bcs @fc
+	bcs @fc1
 	sta t4
 	+EXPECT ','
 	jsr evalint
 	+TST32 d0
-	bne @fc
+	bne @fc1
 	lda d1+2
-	bne @fc
+	bne @fc1
 	lda d1
 	cmp #30001
-	bcs @fc
+	bcs @fc1
 	sta t5
+	bra +
+@fc1:
+	jmp nm_fc
++	lda #$b000			; (the volume and the pan, if they aren't given)
+	sta t4+2
+	stz t5+2
+	jsr peek
+	cmp #','
+	bne @args
+	+INC32 a5
+	jsr evalint			; the volume: 0-65535
+	+TST32 d0
+	bne @fc1
+	lda d1+2
+	bne @fc1
+	lda d1
+	sta t4+2
+	jsr peek
+	cmp #','
+	bne @args
+	+INC32 a5
+	jsr evalint			; the pan: -32768 to 32767
+	lda d0
+	and d0+2
+	cmp #$ffff
+	beq @neg
+	+TST32 d0
+	bne @fc1
+	lda d1+2
+	bne @fc1
+	lda d1
+	bmi @fc				; (32768 and up)
+	bra @pan
+@neg:
+	lda d1+2			; (negative: D0 is -1, D1 at least -32768)
+	cmp #$ffff
+	bne @fc1
+	lda d1
+	bpl @fc1
+@pan:
+	lda d1
+	sta t5+2
+@args:
+	lda t5
 	bne +
 	rts
 +	lda #beepsine			; the table: 64 samples while they fit
@@ -464,13 +561,15 @@ st_beep:
 	sta d1
 	ldx #4
 	jsr beepreg
-	lda #$b000			; the volume (just under the soft clipper), the middle,
+	lda t4+2			; the volume, the pan, no filter
 	sta d1
 	ldx #5
 	jsr beepreg
-	stz d1				; no filter
+	lda t5+2
+	sta d1
 	ldx #6
 	jsr beepreg
+	stz d1
 	ldx #7
 	jsr beepreg
 	+A8
