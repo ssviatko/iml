@@ -13,6 +13,8 @@
 // voices still play, in silence, on time. A_DUMP, if not NULL, is a file every frame of
 // the output is also written to (raw: 48 kHz, 16 bit little endian, left then right)
 void sound_start(unsigned char *a_mem, const char *a_device, const char *a_dump);
+// print the ALSA output devices (names for --sound-device, with their descriptions)
+void sound_list_devices(void);
 // stop the thread and close the device
 void sound_stop(void);
 // an IO_CMD_SND_* message from the server (anything else is ignored)

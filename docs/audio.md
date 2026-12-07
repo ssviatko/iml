@@ -146,8 +146,20 @@ fconsole's options
 | Option | Does |
 |--------|------|
 | --sound-device NAME | the ALSA device (default: "default") |
+| --list-sound-devices | list the ALSA output devices (the names --sound-device takes), then quit |
 | --no-sound | no device: the silent clock above |
 | --sound-dump FILE | also write the output to FILE: raw 48 kHz, 16 bit little endian stereo, left first. For example: `aplay -f S16_LE -r 48000 -c 2 FILE` |
+
+**Choosing the speakers.** On a desktop with PipeWire or PulseAudio, `--sound-device
+pipewire` (or `pulse`) plays through the desktop's sound server, to whatever output it
+uses by default. That includes Bluetooth speakers. To pick one output without changing
+the desktop's default:
+
+    PULSE_SINK=<sink name> ./fconsole --sound-device pulse
+
+The sink names come from `pactl list short sinks`. A Bluetooth speaker's name starts
+with `bluez_output.` (`bluez_sink.` on older systems). The `hw:` and `plughw:` devices
+go straight to a sound card, past the sound server; Bluetooth isn't one of them.
 
 The stream is written a period at a time (256 frames, 5.3 ms) into a buffer of four
 periods, so sounds start about 10-20 ms after the trigger. fconsole is built with ALSA

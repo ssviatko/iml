@@ -23,6 +23,7 @@ struct option g_options[] = {
     { "sound-device", required_argument, NULL, 'd' },	// an ALSA device (default: "default")
     { "no-sound", no_argument, NULL, 'n' },		// no sound device: sounds play in silence
     { "sound-dump", required_argument, NULL, 'w' },	// also write the sound to a raw file
+    { "list-sound-devices", no_argument, NULL, 'L' },	// list the ALSA devices, then quit
     { NULL, 0, NULL, 0 }
 };
 
@@ -213,7 +214,7 @@ int main(int argc, char **argv)
     int opt;
     const char *l_snd_device = NULL, *l_snd_dump = NULL;
     int l_snd_none = 0;
-    while ((opt = getopt_long(argc, argv, "s:e:d:nw:", g_options, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "s:e:d:nw:L", g_options, NULL)) != -1) {
         switch (opt) {
             case 'd':
                 l_snd_device = optarg;
@@ -224,6 +225,9 @@ int main(int argc, char **argv)
             case 'w':
                 l_snd_dump = optarg;
                 break;
+            case 'L':
+                sound_list_devices();
+                exit(0);
             case 's':
                 g_scale = atoi(optarg);
                 break;

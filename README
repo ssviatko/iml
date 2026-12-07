@@ -36,7 +36,9 @@ tconsole and nconsole have no mouse.
 
 fconsole also plays the sound (docs/audio.md): 32 voices of 8 bit samples out of
 memory, mixed into a 48 kHz stereo ALSA stream. Options: --sound-device NAME (an ALSA
-device), --no-sound (play in silence), --sound-dump FILE (also write the raw output).
+device), --no-sound (play in silence), --sound-dump FILE (also write the raw output),
+--list-sound-devices (the devices --sound-device takes). For Bluetooth speakers, use
+--sound-device pipewire (or pulse): docs/audio.md.
 tconsole and nconsole have no sound.
 
 Keys in all three consoles (fconsole, tconsole, nconsole): Ctrl-Alt-End is a warm

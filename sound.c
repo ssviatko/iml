@@ -18,6 +18,7 @@
 #include <pthread.h>
 #include <math.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -253,6 +254,38 @@ void sound_start(unsigned char *a_mem, const char *a_device, const char *a_dump)
 		g_running = 0;
 		fprintf(stderr, "sound: no thread\n");
 	}
+}
+
+void sound_list_devices(void)
+{
+#ifdef HAVE_ALSA
+	void **l_hints;
+	if (snd_device_name_hint(-1, "pcm", &l_hints) < 0) {
+		fprintf(stderr, "sound: can't list the devices\n");
+		return;
+	}
+	printf("ALSA output devices (use the name with --sound-device):\n");
+	for (void **p = l_hints; *p; ++p) {
+		char *l_name = snd_device_name_get_hint(*p, "NAME");
+		char *l_desc = snd_device_name_get_hint(*p, "DESC");
+		char *l_io = snd_device_name_get_hint(*p, "IOID");	// NULL: input and output
+		if (l_name && (!l_io || !strcmp(l_io, "Output"))) {
+			printf("\n  %s\n", l_name);
+			if (l_desc) {				// (indented, a line at a time)
+				printf("      ");
+				for (char *c = l_desc; *c; ++c)
+					fputs(*c == '\n' ? "\n      " : (char[]){*c, 0}, stdout);
+				printf("\n");
+			}
+		}
+		free(l_name);
+		free(l_desc);
+		free(l_io);
+	}
+	snd_device_name_free_hint(l_hints);
+#else
+	printf("fconsole was built without ALSA (install libasound2-dev and make again)\n");
+#endif
 }
 
 void sound_stop(void)
