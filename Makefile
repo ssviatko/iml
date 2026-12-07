@@ -4,7 +4,13 @@ UNAME = $(shell uname)
 CC = gcc
 LD = gcc
 LDFLAGS = -flto -lm
-CONS_LDFLAGS = -flto -lX11 -lm
+CONS_LDFLAGS = -flto -lX11 -lm -lpthread
+# sound (docs/audio.md): fconsole plays through ALSA when its headers are there (libasound2-dev
+# on Debian and Ubuntu, alsa-lib on Arch); without them it builds anyway, and plays silently
+ifneq ($(wildcard /usr/include/alsa/asoundlib.h),)
+SOUND_CFLAGS = -DHAVE_ALSA
+SOUND_LDFLAGS = -lasound
+endif
 # Arch Linux and distros based on it (ID or ID_LIKE "arch" in /etc/os-release) keep the
 # ncursesw headers in /usr/include, not /usr/include/ncursesw: tell nconsole.c
 ifneq ($(shell test -e /etc/arch-release && echo y || grep -qsE '^(ID|ID_LIKE)="?([^"]* )?arch( |"|$$)' /etc/os-release && echo y),)
@@ -28,7 +34,7 @@ KE_OBJS = kbdecho.o memio_driver.o
 KE_TARGET = kbdecho
 #CONS_OBJS = console.o memio_driver.o
 #CONS_TARGET = console
-FASTCONS_OBJS = fastconsole.o memio_driver.o
+FASTCONS_OBJS = fastconsole.o memio_driver.o sound.o
 FASTCONS_TARGET = fconsole
 TCONS_OBJS = tconsole.o memio_driver.o
 TCONS_TARGET = tconsole
@@ -45,7 +51,7 @@ GCONV_TARGET = gconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse foundry
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(FILER_TARGET) warren mouse foundry audio
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both
@@ -75,6 +81,21 @@ foundry/foundry68.bin: foundry/foundry68.s foundry/foundrygfx.bin foundry/foundr
 foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foundrygfx.a
 	cd foundry && acme -l foundry816.lbl foundry816.a
 	cd foundry && cp foundry816c.bin foundry816.bin && truncate -s 65536 foundry816.bin && cat foundrygfx.bin >> foundry816.bin
+
+# the sound test (docs/audio.md): the same program for the 68000 and the 65816, loaded at
+# $20000, with audiogen.py's sounds at $30000. The 65816's program (audiotest816c.bin) is
+# padded to 64K and audiosnd.bin added after it
+audio: audio/audiotest68.bin audio/audiotest816.bin
+
+audio/audiosnd.bin audio/audiosnd.i audio/audiosnd.a &: audio/audiogen.py
+	cd audio && python3 audiogen.py .
+
+audio/audiotest68.bin: audio/audiotest68.s audio/audiosnd.bin audio/audiosnd.i
+	cd audio && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L audiotest68.lst -o audiotest68.bin audiotest68.s
+
+audio/audiotest816.bin: audio/audiotest816.a audio/audiosnd.bin audio/audiosnd.a
+	cd audio && acme -l audiotest816.lbl audiotest816.a
+	cd audio && cp audiotest816c.bin audiotest816.bin && truncate -s 65536 audiotest816.bin && cat audiosnd.bin >> audiotest816.bin
 
 # the mouse demonstration and the sprite editor (docs/mouse.md, docs/sprite-editor.md),
 # for the 68000 and the 65816, loaded at $20000
@@ -118,7 +139,10 @@ $(NCONS_TARGET): $(NCONS_OBJS)
 
 $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 
-	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS)
+	$(LD) $(FASTCONS_OBJS) -o $(FASTCONS_TARGET) $(CONS_LDFLAGS) $(SOUND_LDFLAGS)
+
+sound.o: sound.c sound.h memio_driver.h
+	$(CC) $(CFLAGS) $(SOUND_CFLAGS) -c sound.c
 
 # the system ROMs (docs/mouse.md): interrupts, fatal errors and the mouse, at $1F0000.
 # cursorgen.py draws the ROM mouse cursors for both
@@ -203,6 +227,7 @@ clean:
 	rm -f $(GCONV_TARGET)
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
+	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
 	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr
 

@@ -85,6 +85,35 @@ const static uint32_t IO_MOUSE_STROBE = 0x0d;	// (read) the event: 0 none, 1 a b
 const static uint32_t IO_MOUSEQ_SIZE = 0x0e;	// (read) events in the queue (255 = 255 or more)
 const static uint32_t IO_MOUSEQ_CLEAR = 0x0f;	// (write any value) empty the queue
 #define MOUSEQ_MAX 1024
+
+// Sound (docs/audio.md): 32 voices after the Ensoniq DOC 5503. fconsole plays them (sound.c);
+// it holds the voice registers. The server keeps a copy of every value written so the CPU
+// can read registers back at once, passes the writes on to the console (IO_CMD_SND_*), and
+// raises the sound interrupt when the console says a voice ended
+const static uint32_t IO_SND_REG_READ = 0x100;	// (write a voice 0-1F) its register IO_SND_REG_SELECT
+						// into IO_SND_REG
+const static uint32_t IO_SND_REG_WRITE = 0x101;	// (write a voice) IO_SND_REG into its register
+const static uint32_t IO_SND_REG = 0x102;	// 4 bytes: the register's value
+const static uint32_t IO_SND_REG_SELECT = 0x106;	// the register, 0-8 (8: the play position, read only)
+const static uint32_t IO_SND_TRIGGER = 0x107;	// (write a voice) start it
+const static uint32_t IO_SND_RELEASE = 0x108;	// (write a voice) let it play past its loop to the end
+const static uint32_t IO_SND_OFF = 0x109;	// (write a voice) stop it at once
+const static uint32_t IO_SND_AVAILABLE = 0x110;	// (read) $80: a sound device is playing (fconsole)
+const static uint32_t IO_SND_ON = 0x111;	// $80: sound on (the voice registers cleared); $00 off
+const static uint32_t IO_SND_ALLNOTESOFF = 0x112; // (write any value) stop every voice
+const static uint32_t IO_SND_MASTER_VOL = 0x113;	// 2 bytes: 0-FFFF
+const static uint32_t IO_SND_PLAYING = 0x115;	// 4 bytes (read): bit n, voice n is playing
+const static uint32_t IO_SND_INT = 0x119;	// $80: sound interrupts on
+const static uint32_t IO_SND_INT_STROBE = 0x11a;	// $80: a sound interrupt; write $00 to take it
+const static uint32_t IO_SND_INT_SOURCE = 0x11b;	// the voice that ended ($FF: none)
+const static uint32_t IO_SND_INT_MASK = 0x11c;	// 4 bytes: bit n, voice n interrupts when it ends
+const static uint32_t IO_SND_MUTE = 0x120;	// 4 bytes: bit n, voice n muted
+const static uint32_t IO_SND_SOLO = 0x124;	// 4 bytes: bit n, voice n soloed (any bit: solo on)
+const static uint32_t IO_SND_POSITION = 0x180;	// 96 bytes (read): voice n's play position, 3 bytes
+						// at +3n (the console writes them; register 8)
+#define SND_VOICES 32
+#define SND_REGS 8		// the registers that can be written (0-7)
+#define SND_REG_POSITION 8	// the read only register: where the voice is playing
 #define MOUSE_PRESS 1
 #define MOUSE_RELEASE 2
 #define MOUSE_MOVE 3
@@ -271,6 +300,20 @@ const static uint16_t IO_CMD_POWEROFF = 0xF904;
 const static uint16_t IO_CMD_MOUSE_X = 0xFA00;		// FA00-FA0F
 const static uint16_t IO_CMD_MOUSE_Y = 0xFA10;		// FA10-FA1F
 const static uint16_t IO_CMD_MOUSE_EVENT = 0xFA20;	// FA21-FA23
+// server -> console: sound (docs/audio.md). A register write is IO_CMD_SND_VALUE + 0, 1, 2
+// (the value's bytes, low first), then IO_CMD_SND_SETREG + the register (byte = the voice)
+const static uint16_t IO_CMD_SND_VALUE = 0xFB00;	// FB00-FB02
+const static uint16_t IO_CMD_SND_SETREG = 0xFB10;	// FB10-FB17, byte = the voice
+const static uint16_t IO_CMD_SND_TRIGGER = 0xFB20;	// byte = the voice
+const static uint16_t IO_CMD_SND_RELEASE = 0xFB21;
+const static uint16_t IO_CMD_SND_OFF = 0xFB22;
+const static uint16_t IO_CMD_SND_ALLOFF = 0xFB23;
+const static uint16_t IO_CMD_SND_ON = 0xFB24;		// byte = $80 on, $00 off
+const static uint16_t IO_CMD_SND_MASTER = 0xFB25;	// after IO_CMD_SND_VALUE + 0, 1
+const static uint16_t IO_CMD_SND_MUTE = 0xFB28;		// FB28-FB2B: byte n of IO_SND_MUTE
+const static uint16_t IO_CMD_SND_SOLO = 0xFB2C;		// FB2C-FB2F: byte n of IO_SND_SOLO
+// console -> server: voice (byte) ended by itself
+const static uint16_t IO_CMD_SND_END = 0xFB40;
 
 // Z80 constants
 const static uint16_t Z80_ROM_END = 0x1fff;
@@ -317,6 +360,8 @@ void kbd_clear();
 // the mouse queue, used by the server: a client message that's part of a mouse event
 // (IO_CMD_MOUSE_*) goes here; it returns 0 for any other message
 int mouse_message(uint16_t a_address, uint8_t a_byte);
+// the same for sound: IO_CMD_SND_END (a voice ended, for the sound interrupt)
+int snd_message(uint16_t a_address, uint8_t a_byte);
 void mouse_clear();
 // the interrupt line, for the CPU cores: nonzero while a device asks for an IRQ (now: mouse
 // interrupts are on and there's an event in the queue). It stays up until the program

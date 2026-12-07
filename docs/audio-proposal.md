@@ -1,3 +1,5 @@
+(Superseded: the sound was built to docs/audio.md, which also describes the implementation.)
+
 Audio proposal
 ==============
 

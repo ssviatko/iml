@@ -211,6 +211,12 @@ ARRAYS
     (for a string array, without the strings themselves):
       ARY%(100000)            100001 elements, 400020 bytes
       CUBE(9,19,29)           6000 elements, 60024 bytes
+BEEP frequency, ms
+    A sine wave of frequency Hz (1-7000) for ms milliseconds (0-30000), then
+    silence. The program waits while it sounds; Ctrl-Z stops it. It plays on
+    voice 31 of the sound (docs/audio.md), turning the sound on if it's off.
+    Only fconsole makes sound; elsewhere BEEP is silent but still waits.
+      10 FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT
 CALL addr [, d0, d1, ...]
     Call a machine language routine at addr. 68000: in supervisor mode, with up
     to eight more values put in D0-D7 first; return with RTS. 65816: a JSL in

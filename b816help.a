@@ -470,6 +470,12 @@ helptab
 	!tx "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
 	!tx "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
 	!tx 0
+	!tx "BEEP",0,0
+	!tx "BEEP frequency, ms   a sine wave: 1-7000 Hz, for 0-30000 ms (it waits;",10
+	!tx "                     Ctrl-Z stops it). Voice 31 of the sound (docs/audio.md),",10
+	!tx "                     fconsole only; elsewhere it's silent but still waits.",10
+	!tx "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT",10
+	!tx 0
 	!tx "EDIT",0,0
 	!tx "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10
 	!tx "       ^O X ends it, and the text becomes the program again (a line with",10

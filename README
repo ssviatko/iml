@@ -12,7 +12,7 @@ frame buffer to render the screen instead of drawing directly on the server
 side drawables. This cuts down on XWindows overhead IMMENSELY and pushes
 framerates into the 60-120/sec range.
 
-console (fconsole) - This is the IML console. It contains the video (and eventually audio)
+console (fconsole) - This is the IML console. It contains the video and audio
 frontend and memory/IO structure for any fictitious microprocessor that would
 like to use it.
 
@@ -33,6 +33,11 @@ Programs read them from the mouse soft switches or through the system ROM's mous
 (docs/mouse.md). While mouse interrupts are on (IO_MOUSEQ_INT = $80, as MOUSE_ON
 sets it), X's pointer is hidden over the window: the program shows its own cursor.
 tconsole and nconsole have no mouse.
+
+fconsole also plays the sound (docs/audio.md): 32 voices of 8 bit samples out of
+memory, mixed into a 48 kHz stereo ALSA stream. Options: --sound-device NAME (an ALSA
+device), --no-sound (play in silence), --sound-dump FILE (also write the raw output).
+tconsole and nconsole have no sound.
 
 Keys in all three consoles (fconsole, tconsole, nconsole): Ctrl-Alt-End is a warm
 reset, and Ctrl-Alt-Q powers the machine off, as the monitors' PO command does: the
@@ -197,6 +202,17 @@ each event. docs/mouse.md has it all. Two programs use it, each for the 68000 an
     paint tools; sprites and sprite tables to and from ProDOS files and memory:
     68000:  ./bload -a 20000h mouse/spred68.bin        then  G 20000
     65816:  ./bload -a 20000h mouse/spred816.bin       then  G 020000
+
+--- Sound ---
+
+The sound test (docs/audio.md): eight sounds, each with play, release, stop, mute,
+solo, volume, pan, rate and filter controls and its play position, driven by the
+mouse; for the 68000 and the 65816 (make audio). It needs fconsole:
+
+    68000:  ./bload -a 20000h audio/audiotest68.bin    then  G 20000
+    65816:  ./bload -a 20000h audio/audiotest816.bin   then  G 020000
+
+BASIC has BEEP frequency, ms.
 
 --- Server programs ---
 

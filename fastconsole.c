@@ -12,6 +12,7 @@
 
 #include "memio_driver.h"
 #include "char_rom.h"
+#include "sound.h"
 
 #define DEFAULTX 480
 #define DEFAULTY 272
@@ -19,6 +20,9 @@
 struct option g_options[] = {
     { "scale", required_argument, NULL, 's' },
     { "exec", required_argument, NULL, 'e' },
+    { "sound-device", required_argument, NULL, 'd' },	// an ALSA device (default: "default")
+    { "no-sound", no_argument, NULL, 'n' },		// no sound device: sounds play in silence
+    { "sound-dump", required_argument, NULL, 'w' },	// also write the sound to a raw file
     { NULL, 0, NULL, 0 }
 };
 
@@ -207,8 +211,19 @@ int main(int argc, char **argv)
     int i;
     srand(time(NULL));
     int opt;
-    while ((opt = getopt_long(argc, argv, "s:e:", g_options, NULL)) != -1) {
+    const char *l_snd_device = NULL, *l_snd_dump = NULL;
+    int l_snd_none = 0;
+    while ((opt = getopt_long(argc, argv, "s:e:d:nw:", g_options, NULL)) != -1) {
         switch (opt) {
+            case 'd':
+                l_snd_device = optarg;
+                break;
+            case 'n':
+                l_snd_none = 1;
+                break;
+            case 'w':
+                l_snd_dump = optarg;
+                break;
             case 's':
                 g_scale = atoi(optarg);
                 break;
@@ -240,6 +255,10 @@ int main(int argc, char **argv)
     Window win;
 
     dpy = XOpenDisplay(NULL);
+    if (dpy == NULL) {
+        fprintf(stderr, "fconsole: can't open the X display (is DISPLAY set?)\n");
+        exit(-1);
+    }
 
     XVisualInfo vinfo;
     if (!XMatchVisualInfo(dpy, XDefaultScreen(dpy), 24, TrueColor, &vinfo))
@@ -317,6 +336,8 @@ int main(int argc, char **argv)
     }
     // send CLIENTALIVE
     io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
+    // sound (docs/audio.md): the device (or none: --no-sound) and the sound thread
+    sound_start(mem_driver_buffer(), l_snd_none ? "none" : l_snd_device, l_snd_dump);
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;  // (this console sets IO_VIDBUSY)
 
     XGCValues gcv;
@@ -382,6 +403,8 @@ int main(int argc, char **argv)
             } else if (msg.address == IO_CMD_POWEROFF) {
                 server_gone = 2;
                 runFlag = 0;
+            } else {
+                sound_message(msg.address, msg.byte);  // (the sound's: IO_CMD_SND_*)
             }
         }
         if (poweroff_asked && (time(NULL) - poweroff_asked >= 3)) {
@@ -496,6 +519,7 @@ int main(int argc, char **argv)
         }
     }
 
+    sound_stop();
     printf("fconsole: Shutting down X Windows...\n");
     XFreeCursor(dpy, l_nocursor);
     XFreeGC(dpy, NormalGC);

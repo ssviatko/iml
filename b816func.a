@@ -361,6 +361,197 @@ st_timeget:
 	+A16
 	rts
 
+; ---------------------------------------------------------------- BEEP
+
+; BEEP frequency, ms: a sine wave of 1-7000 Hz for 0-30000 ms, on voice 31 (docs/audio.md),
+; then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
+; the longest of the tables (64 samples ... 4) that the rate (frequency x samples, up to
+; 28000 a second) allows. t4 = the frequency, t5 = the time, t6 = the table, t7 = its
+; samples, t3 = the rate, t2 = when it started
+st_beep:
+	jsr evalint
+	+TST32 d0
+	bne @fc
+	lda d1+2
+	bne @fc
+	lda d1
+	beq @fc
+	cmp #7001
+	bcs @fc
+	sta t4
+	+EXPECT ','
+	jsr evalint
+	+TST32 d0
+	bne @fc
+	lda d1+2
+	bne @fc
+	lda d1
+	cmp #30001
+	bcs @fc
+	sta t5
+	bne +
+	rts
++	lda #beepsine			; the table: 64 samples while they fit
+	sta t6
+	lda #64
+	sta t7
+	ldx #0
+@t:
+	lda t4
+	cmp beeplim,x
+	bcc @ok
+	beq @ok
+	lda t6				; (the next table follows)
+	clc
+	adc t7
+	sta t6
+	lsr t7
+	inx
+	inx
+	bra @t
+@fc:
+	jmp nm_fc
+@ok:
+	lda t4				; the rate: the frequency x the samples
+	ldx t7
+@m:
+	cpx #1
+	beq @g
+	asl
+	pha
+	txa
+	lsr
+	tax
+	pla
+	bra @m
+@g:
+	sta t3
+	lda IO_SND_ON			; the sound on, if it isn't
+	and #$0080
+	bne +
+	+A8
+	lda #$80
+	sta IO_SND_ON
+	+A16
++	lda #(CB >> 16)			; start, end, loop start, loop end: the cycle
+	sta d1+2
+	lda t6
+	sta d1
+	ldx #0
+	jsr beepreg
+	lda t6
+	clc
+	adc t7
+	dec
+	sta d1
+	ldx #1
+	jsr beepreg
+	lda t6
+	sta d1
+	ldx #2
+	jsr beepreg
+	lda t6
+	clc
+	adc t7
+	dec
+	sta d1
+	ldx #3
+	jsr beepreg
+	stz d1+2			; the rate
+	lda t3
+	sta d1
+	ldx #4
+	jsr beepreg
+	lda #$ffff			; full volume, the middle, no filter
+	sta d1
+	ldx #5
+	jsr beepreg
+	stz d1
+	ldx #6
+	jsr beepreg
+	ldx #7
+	jsr beepreg
+	+A8
+	lda #BEEPVOICE
+	sta IO_SND_TRIGGER
+	+A16
+	jsr beepnow			; wait: t5 ms by the clock
+	sta t2
+@w:
+	jsr brkkey			; Ctrl-Z?
+	beq @nb
+	+A8
+	lda #BEEPVOICE
+	sta IO_SND_OFF
+	+A16
+	jmp do_break
+@nb:
+	jsr beepnow
+	sec
+	sbc t2
+	bcs +
+	clc
+	adc #60000			; (past a minute)
++	cmp t5
+	bcc @w
+	+A8
+	lda #BEEPVOICE
+	sta IO_SND_OFF
+	+A16
+	rts
+
+; register X of BEEP's voice = d1 (24 bits)
+beepreg:
+	lda d1
+	sta IO_SND_REG
+	lda d1+2
+	and #$00ff
+	sta IO_SND_REG+2
+	+A8
+	txa
+	sta IO_SND_REG_SELECT
+	lda #BEEPVOICE
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; A = the time within the minute, in ms
+beepnow:
+	+A8
+	sta IO_CLOCK_UPDATE
+	+A16
+	lda IO_CLOCK_SECOND
+	and #$00ff
+	tax
+	lda IO_CLOCK_MS
+-	cpx #0
+	beq +
+	clc
+	adc #1000
+	dex
+	bra -
++	rts
+
+; the highest frequency each table can play (28000 / its samples)
+beeplim:
+	!word 437,875,1750,3500,7000
+; one cycle of a sine wave (8 bit signed), as 64 samples, then 32, 16, 8 and 4
+beepsine:
+	; 64 samples
+	!byte $00,$0c,$19,$25,$31,$3c,$47,$51,$5a,$62,$6a,$70,$75,$7a,$7d,$7e
+	!byte $7f,$7e,$7d,$7a,$75,$70,$6a,$62,$5a,$51,$47,$3c,$31,$25,$19,$0c
+	!byte $00,$f4,$e7,$db,$cf,$c4,$b9,$af,$a6,$9e,$96,$90,$8b,$86,$83,$82
+	!byte $81,$82,$83,$86,$8b,$90,$96,$9e,$a6,$af,$b9,$c4,$cf,$db,$e7,$f4
+	; 32 samples
+	!byte $00,$19,$31,$47,$5a,$6a,$75,$7d,$7f,$7d,$75,$6a,$5a,$47,$31,$19
+	!byte $00,$e7,$cf,$b9,$a6,$96,$8b,$83,$81,$83,$8b,$96,$a6,$b9,$cf,$e7
+	; 16 samples
+	!byte $00,$31,$5a,$75,$7f,$75,$5a,$31,$00,$cf,$a6,$8b,$81,$8b,$a6,$cf
+	; 8 samples
+	!byte $00,$5a,$7f,$5a,$00,$a6,$81,$a6
+	; 4 samples
+	!byte $00,$7f,$00,$81
+
 ; a clock byte at A0 -> VA
 tbyte:
 	lda [a0]

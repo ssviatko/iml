@@ -1,0 +1,1826 @@
+; audiotest816.a - the sound test (docs/audio.md) for the 65816: the same as the 68000's
+; (audiotest68.s), routine for routine.
+;
+; Load it at $20000 and run it in fconsole: ./bload -a 20000h audio/audiotest816.bin, then
+; G 020000. The program is the file's first 64K; its sounds (audiogen.py's audiosnd.bin)
+; follow, at $30000 (make puts them there).
+;
+; Video mode 6. Each of the eight sounds has a row, and plays on its own voice (sound n,
+; voice n): a light while it plays, PLAY, REL (past its loop to its end), STOP, M(ute),
+; S(olo), sliders for its volume, pan, rate and filter, and where it's playing (register
+; 8). Drag a slider with the left button; the right button puts it back where it started.
+; At the top: the master volume, ALL OFF, SOUND ON/OFF and the end of sound interrupts.
+; The keys 1-8 play the sounds, space stops them all, and Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP (d0-d7, ra0: the
+; arguments, as in Iron Warren), its own stack. The mouse callback runs with the same D
+; and DB; the sound's interrupt handler uses long addresses, so it works with any DB.
+
+	!cpu 65816
+	!to "audiotest816c.bin", plain		; (make adds audiosnd.bin at $10000: audiotest816.bin)
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000
+MYSTACK		= $dfff
+
+SYSVEC		= $001030		; the system ROM's calls (docs/mouse.md)
+IRQ_ADD		= 1
+IRQ_REMOVE	= 2
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_SHAPE	= 20
+MOUSE_CALLBACK	= 24
+
+IO_KEYQ_SIZE	= $1bfc00
+IO_KEYQ_WAITING	= $1bfc01
+IO_KEYQ_DEQUEUE	= $1bfc02
+IO_KEYQ_CLEAR	= $1bfc03
+IO_CON_CLS	= $1bfc10
+IO_CON_CHAROUT	= $1bfc12
+IO_CON_CURSORH	= $1bfc14
+IO_CON_CURSORV	= $1bfc15
+IO_VIDMODE	= $1bfc20
+IO_TICKS	= $1bfc24
+IO_GR_BLIT	= $1bfc70
+IO_GR_BLIT_MODE	= $1bfc71
+IO_GR_BLIT_X1	= $1bfc72
+IO_GR_BLIT_Y1	= $1bfc74
+IO_GR_BLIT_X2	= $1bfc76
+IO_GR_BLIT_Y2	= $1bfc78
+IO_GR_BLIT_DX	= $1bfc7a
+IO_GR_BLIT_DY	= $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_LAYER	= $1bfc84
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR	= $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG	= $1bfc9b
+
+IO_SND_REG_READ	= $1bfd00		; the sound (docs/audio.md)
+IO_SND_REG_WRITE = $1bfd01
+IO_SND_REG	= $1bfd02
+IO_SND_REG_SELECT = $1bfd06
+IO_SND_TRIGGER	= $1bfd07
+IO_SND_RELEASE	= $1bfd08
+IO_SND_OFF	= $1bfd09
+IO_SND_AVAILABLE = $1bfd10
+IO_SND_ON	= $1bfd11
+IO_SND_ALLNOTESOFF = $1bfd12
+IO_SND_MASTER_VOL = $1bfd13
+IO_SND_PLAYING	= $1bfd15
+IO_SND_INT	= $1bfd19
+IO_SND_INT_STROBE = $1bfd1a
+IO_SND_INT_SOURCE = $1bfd1b
+IO_SND_INT_MASK	= $1bfd1c
+IO_SND_MUTE	= $1bfd20
+IO_SND_SOLO	= $1bfd24
+
+RINGN		= 64			; the event ring: 64 events of 8 bytes
+
+; the screen
+TOPH		= 60			; the top part
+MASTY		= 36			; the master volume's row
+HEADY		= 66			; the column headings
+ROWY		= 78			; the first sound's row
+ROWH		= 22
+X_LIGHT		= 4			; the columns
+X_NAME		= 14
+X_POS		= 444
+X_MASTER	= 60			; the top row's controls
+X_ALLOFF	= 140
+X_SNDON		= 196
+X_ENDS		= 270
+
+; the controls (their numbers, in the control tables)
+W_PLAY		= 0
+W_REL		= 1
+W_STOP		= 2
+W_MUTE		= 3
+W_SOLO		= 4
+W_VOL		= 5			; the sliders: 5-8, in the order of their places in sl
+W_PAN		= 6
+W_RATE		= 7
+W_LPF		= 8
+W_MASTER	= 9
+W_ALLOFF	= 10
+W_SNDON		= 11
+
+C_TOP		= $124			; colors
+C_LINE		= $48c
+C_PAPER		= $001
+C_ROWA		= $012
+C_ROWB		= $123
+C_TITLE		= $fd0
+C_TEXT		= $fff
+C_INFO		= $8cf
+C_HELP		= $999
+C_BTN		= $346
+C_MUTE		= $c50
+C_SOLO		= $2a4
+C_LIGHT		= $4f4
+C_DARK		= $030
+C_TRACK		= $000
+C_KNOB		= $fff
+C_TICK		= $666
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+ra0 = $10				; a string (in this bank)
+pn = $14				; putnum's and puthex's number (32 bits)
+t0 = $30				; scratch
+t1 = $32
+t2 = $34
+t3 = $36
+t4 = $38
+t5 = $3a
+t6 = $3c
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON		; (MOUSE_ON gives the cursor a sprite table)
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	lda #$ffff
+	sta drag
+	stz ends
+	stz ends+2
+	stz lastend
+	stz showplay
+	stz lightdirty
+	; every sound's sliders where they start
+	ldx #0
+.sl:
+	lda #$203f			; volume full, pan middle
+	sta sl,x
+	lda #$3f30			; rate 22050, no filter
+	sta sl+2,x
+	inx
+	inx
+	inx
+	inx
+	cpx #4*NSOUNDS
+	bcc .sl
+	lda #63
+	sta master
+	stz mute
+	stz solo
+	; the sound: on, every voice set up, interrupts when sounds 0-7 end
+	jsr soundon
+	lda #63
+	sta d1
+	jsr setmaster
+	+A8
+	lda #0
+	sta IO_SND_MUTE
+	sta IO_SND_SOLO
+	sta IO_SND_INT_MASK+1
+	sta IO_SND_INT_MASK+2
+	sta IO_SND_INT_MASK+3
+	lda #$ff
+	sta IO_SND_INT_MASK
+	+A16
+	jsr drawscreen
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #IRQ_ADD
+	ldx #sndirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++
+	+A8
+	lda #$80
+	sta IO_SND_INT
+	+A16
+.loop:
+	jsr getevent
+	bcs .tick
+	jsr event
+	bra .loop
+.tick:
+	+A8				; 60 times a second: the lights, the places, the count
+	lda IO_TICKS
+	cmp lasttick
+	beq .key8
+	sta lasttick
+	+A16
+	jsr refresh
+	bra .key
+.key8:
+	+A16
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'Q'
+	beq .quit
+	cmp #27
+	beq .quit
+	cmp #' '
+	bne .n
+	+A8
+	sta IO_SND_ALLNOTESOFF
+	+A16
+	bra .loop
+.n:
+	sec
+	sbc #'1'
+	cmp #NSOUNDS
+	bcs .loop
+	+A8
+	sta IO_SND_TRIGGER
+	+A16
+	bra .loop
+.quit:
+	+A8
+	lda #0
+	sta IO_SND_INT
+	+A16
+	lda #IRQ_REMOVE
+	ldx #sndirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	+A8
+	lda #0
+	sta IO_SND_ON			; (every voice stops)
+	+A16
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW			; (the next program finds the cursor shown, an arrow)
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+exit:
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; no system ROM: say so, wait for a key
+!zone nomouse
+nomouse:
+	+A8
+	lda #0
+	sta IO_SND_ON
+	+A16
+	lda #IRQ_REMOVE
+	ldx #sndirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #s_nomouse
+	sta ra0
+	lda #150
+	sta d1
+	lda #$f44
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	jmp exit
+
+; ---- interrupt time ---------------------------------------------------------------------
+
+; the mouse callback: A = the event + 256 x the button, X = x, Y = y. Into the ring: a move
+; right behind a move replaces it, and a press or release replaces the newest move if
+; the ring is full, so a press or a release is never lost
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	cmp rtail
+	beq .add			; (empty)
+	dec				; the newest event: X = its offset
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add			; not a move
+	lda cbev			; a move after a move: it takes its place
+	and #$00ff
+	cmp #3
+	beq .put
+	lda rhead			; a button after a move: if there's no room, it takes
+	inc				; the move's place
+	and #RINGN-1
+	cmp rtail
+	beq .put
+.add:
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	jsr .store
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+.put:
+	jsr .store
+	rtl
+.store:
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	rts
+
+; the end of sound interrupt's handler, in the system ROM's IRQ chain. Its interrupt: a
+; sound interrupt showing (IO_SND_INT_STROBE). Count it, keep the voice, take it (the
+; next one waiting, if any, shows at once and interrupts again). Carry clear: it was
+; ours; carry set: it wasn't
+!zone sndirq
+sndirq:
+	+A8
+	lda IO_SND_INT_STROBE
+	bpl .no
+	lda IO_SND_INT_SOURCE
+	sta+3 BANKNUM*$10000+lastend
+	lda #0
+	sta IO_SND_INT_STROBE
+	+A16
+	lda+3 BANKNUM*$10000+ends
+	clc
+	adc #1
+	sta+3 BANKNUM*$10000+ends
+	lda+3 BANKNUM*$10000+ends+2
+	adc #0
+	sta+3 BANKNUM*$10000+ends+2
+	clc
+	rtl
+.no:
+	+A16
+	sec
+	rtl
+
+; ---- the main loop's side ---------------------------------------------------------------
+
+; the next event from the ring: d0 = the event, d1 = x, d2 = y, d3 = the button, carry
+; clear; carry set if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	lda ring+6,x
+	sta d2
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+; an event: d0 = 1 press, 2 release, 3 move; d1 = x, d2 = y, d3 = the button
+!zone event
+event:
+	lda d0
+	cmp #2
+	bne .notrel
+	lda #$ffff			; a release: the end of a drag
+	sta drag
+	rts
+.notrel:
+	cmp #3
+	bne .press
+	lda drag			; a move: the slider being dragged follows it
+	bmi .r
+	sta d0
+	lda dragsnd
+	sta d4
+	jmp setslider
+.press:
+	lda d3				; (the button)
+	sta d6
+	jsr hittest
+	lda d0
+	bmi .r
+	cmp #W_VOL
+	bcc .click
+	cmp #W_MASTER+1
+	bcs .click
+	lda d6				; a slider: the right button puts it back
+	cmp #3
+	bne .drag
+	jmp resetslider
+.drag:
+	cmp #1
+	bne .r
+	lda d0				; the left button drags it
+	sta drag
+	lda d4
+	sta dragsnd
+	jmp setslider
+.click:
+	lda d6
+	cmp #1
+	bne .r
+	jmp click
+.r:
+	rts
+
+; which control is at d1, d2: d0 = the control (-1: none), d4 = the sound (its row).
+; Keeps d1
+!zone hittest
+hittest:
+	ldx #topctl			; the top row
+	lda #$ffff
+	sta d4
+	lda d2
+	cmp #MASTY
+	bcc .none
+	cmp #MASTY+ROWH
+	bcc .found
+	lda #ROWY			; a sound's row
+	sta d5
+	stz d4
+.row:
+	lda d4
+	cmp #NSOUNDS
+	bcs .none
+	lda d2
+	cmp d5
+	bcc .none
+	lda d5
+	clc
+	adc #ROWH
+	sta d5
+	lda d2
+	cmp d5
+	bcc .inrow
+	inc d4
+	bra .row
+.inrow:
+	ldx #rowctl
+.found:					; the control across: X = the row's controls
+	lda+2 0,x
+	bmi .none
+	lda d1
+	cmp+2 0,x
+	bcc .next
+	lda+2 0,x
+	clc
+	adc+2 2,x
+	sta d5
+	lda d1
+	cmp d5
+	bcs .next
+	lda+2 4,x
+	sta d0
+	rts
+.next:
+	inx
+	inx
+	inx
+	inx
+	inx
+	inx
+	bra .found
+.none:
+	lda #$ffff
+	sta d0
+	rts
+
+; a click on control d0 of sound d4
+!zone click
+click:
+	lda d0
+	cmp #W_PLAY
+	bne .rel
+	+A8
+	lda d4
+	sta IO_SND_TRIGGER
+	+A16
+	rts
+.rel:
+	cmp #W_REL
+	bne .stop
+	+A8
+	lda d4
+	sta IO_SND_RELEASE
+	+A16
+	rts
+.stop:
+	cmp #W_STOP
+	bne .mute
+	+A8
+	lda d4
+	sta IO_SND_OFF
+	+A16
+	rts
+.mute:
+	cmp #W_MUTE
+	bne .solo
+	ldx d4
+	lda bits,x
+	and #$00ff
+	eor mute
+	sta mute
+	+A8
+	sta IO_SND_MUTE
+	+A16
+	jmp drawrow
+.solo:
+	cmp #W_SOLO
+	bne .alloff
+	ldx d4
+	lda bits,x
+	and #$00ff
+	eor solo
+	sta solo
+	+A8
+	sta IO_SND_SOLO
+	+A16
+	jmp drawrow
+.alloff:
+	cmp #W_ALLOFF
+	bne .sndon
+	+A8
+	sta IO_SND_ALLNOTESOFF
+	+A16
+	rts
+.sndon:
+	lda IO_SND_ON			; SOUND ON/OFF
+	and #$0080
+	beq .on
+	+A8
+	lda #0
+	sta IO_SND_ON			; off: every voice stops
+	+A16
+	jmp drawtop
+.on:
+	jsr soundon			; on: the voice registers are cleared; set them again
+	jmp drawtop
+
+; slider d0 (W_VOL-W_MASTER) of sound d4 to x = d1 (and the sound with it)
+!zone setslider
+setslider:
+	lda d0
+	sec
+	sbc #W_VOL
+	asl
+	tax
+	lda d1
+	sec
+	sbc slx,x			; the place: 0-63
+	bpl +
+	lda #0
++	cmp #64
+	bcc +
+	lda #63
++	sta d1
+	lda d0
+	cmp #W_MASTER
+	bne .snd
+	lda d1
+	cmp master
+	beq .r
+	sta master
+	jsr setmaster
+	lda #C_TOP			; (only the slider again)
+	sta bg
+	lda #MASTY
+	sta d2
+	jmp drawslider
+.snd:
+	lda d4				; sl: 4 places a sound
+	asl
+	asl
+	clc
+	adc d0
+	sec
+	sbc #W_VOL
+	tax
+	+A8
+	lda d1
+	cmp sl,x
+	beq .r8
+	sta sl,x
+	+A16
+	pei (d0)
+	pei (d1)
+	lda d0
+	sec
+	sbc #W_VOL
+	sta d1
+	lda d4
+	sta d0
+	jsr apply
+	jsr rowbg			; (only the slider again)
+	jsr rowy
+	sta d2
+	pla
+	sta d1
+	pla
+	sta d0
+	jmp drawslider
+.r8:
+	+A16
+.r:
+	rts
+
+; slider d0 of sound d4 back where it started
+!zone resetslider
+resetslider:
+	lda d0
+	sec
+	sbc #W_VOL
+	tax
+	lda sldef,x
+	and #$00ff
+	sta d1
+	txa
+	asl
+	tax
+	lda slx,x
+	clc
+	adc d1
+	sta d1
+	jmp setslider
+
+; slider d1 (0 volume, 1 pan, 2 rate, 3 filter) of sound d0 to its register. Changes d2,
+; d3
+!zone apply
+apply:
+	lda d0
+	asl
+	asl
+	clc
+	adc d1
+	tax
+	lda sl,x			; its place
+	and #$00ff
+	asl
+	sta t0
+	lda d1				; its table
+	asl
+	tax
+	lda tabs,x
+	clc
+	adc t0
+	tax
+	lda+2 0,x			; the value
+	sta d2
+	stz d3
+	pei (d1)
+	ldx d1
+	lda regs,x			; the register
+	and #$00ff
+	sta d1
+	jsr setreg
+	pla
+	sta d1
+	rts
+
+; the master volume from place d1
+!zone setmaster
+setmaster:
+	lda d1
+	and #63
+	asl
+	tax
+	lda voltab,x
+	sta IO_SND_MASTER_VOL
+	rts
+
+; sound on (the voice registers cleared), then every voice set up for its sound: where
+; it is, its loop, and its sliders
+!zone soundon
+soundon:
+	+A8
+	lda #$80
+	sta IO_SND_ON
+	+A16
+	stz d0
+.v:
+	lda d0
+	asl
+	asl
+	asl
+	asl
+	tax
+	stz d1				; registers 0-3: start, end, loop start, loop end
+.r:
+	lda sndtab,x
+	sta d2
+	lda sndtab+2,x
+	sta d3
+	phx
+	jsr setreg
+	plx
+	inx
+	inx
+	inx
+	inx
+	inc d1
+	lda d1
+	cmp #4
+	bcc .r
+	stz d1				; then the sliders
+.s:
+	jsr apply
+	inc d1
+	lda d1
+	cmp #4
+	bcc .s
+	inc d0
+	lda d0
+	cmp #NSOUNDS
+	bcc .v
+	rts
+
+; register d1 of voice d0 to d2 (low word), d3 (high word)
+!zone setreg
+setreg:
+	lda d2
+	sta IO_SND_REG
+	lda d3
+	and #$00ff
+	sta IO_SND_REG+2
+	+A8
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; register d1 of voice d0 into d2 (low word), d3 (high word): it's there at once
+!zone getreg
+getreg:
+	+A8
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_READ
+	+A16
+	lda IO_SND_REG
+	sta d2
+	lda IO_SND_REG+2
+	sta d3
+	rts
+
+; ---- drawing ----------------------------------------------------------------------------
+
+!zone drawscreen
+drawscreen:
+	stz d0				; the paper
+	stz d1
+	lda #480
+	sta d2
+	lda #272
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	lda #TOPH			; the line under the top
+	sta d1
+	lda #2
+	sta d3
+	lda #C_LINE
+	sta d4
+	jsr fillrect
+	jsr drawtop
+	ldx #headings			; the column headings
+.h:
+	lda+2 0,x
+	bmi .hd
+	sta d0
+	inx
+	inx
+	stx ra0
+	lda #HEADY
+	sta d1
+	lda #C_HELP
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+	ldx ra0
+.hs:
+	lda+2 0,x
+	inx
+	and #$00ff
+	bne .hs
+	bra .h
+.hd:
+	stz d4				; the rows
+.row:
+	jsr drawrow
+	inc d4
+	lda d4
+	cmp #NSOUNDS
+	bcc .row
+	lda #s_help
+	sta ra0
+	lda #260
+	sta d1
+	lda #C_HELP
+	sta d2
+	lda #1
+	sta d3
+	jmp ctext
+
+; the top: the title, the sound device, the master volume, ALL OFF, SOUND ON/OFF, the
+; interrupts. Keeps d4
+!zone drawtop
+drawtop:
+	pei (d4)
+	stz d0
+	stz d1
+	lda #480
+	sta d2
+	lda #TOPH
+	sta d3
+	lda #C_TOP
+	sta d4
+	sta bg
+	jsr fillrect
+	lda #s_title
+	sta ra0
+	lda #3
+	sta d1
+	lda #C_TITLE
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	lda #s_device			; the device
+	sta ra0
+	lda IO_SND_AVAILABLE
+	and #$0080
+	bne +
+	lda #s_nodevice
+	sta ra0
++	lda #22
+	sta d1
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	lda #s_master			; the master volume
+	sta ra0
+	lda #X_NAME
+	sta d0
+	lda #MASTY+7
+	sta d1
+	lda #C_TEXT
+	sta d2
+	jsr drawtext
+	lda #W_MASTER
+	sta d0
+	lda master
+	sta d1
+	lda #MASTY
+	sta d2
+	jsr drawslider
+	lda #X_ALLOFF			; ALL OFF
+	sta d0
+	lda #48
+	sta d2
+	lda #C_BTN
+	sta d4
+	lda #s_alloff
+	sta ra0
+	jsr button
+	lda #X_SNDON			; SOUND ON/OFF
+	sta d0
+	lda #54
+	sta d2
+	lda #C_SOLO
+	sta d4
+	lda #s_sndon
+	sta ra0
+	lda IO_SND_ON
+	and #$0080
+	bne +
+	lda #C_MUTE
+	sta d4
+	lda #s_sndoff
+	sta ra0
++	jsr button
+	lda #$ffff			; (the count again)
+	sta shownends
+	sta shownends+2
+	pla
+	sta d4
+	rts
+
+; a button at d0, MASTY (the top row), d2 wide, color d4, text ra0
+!zone button
+button:
+	lda #MASTY+2
+	sta d1
+	lda #18
+	sta d3
+	jsr fillrect
+	jsr strlen			; the text centered: x + (width - 6 length) / 2
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta t0
+	lda d2
+	sec
+	sbc t0
+	lsr
+	clc
+	adc d0
+	sta d0
+	lda #MASTY+7
+	sta d1
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	jmp drawtext
+
+; the row of sound d4
+!zone drawrow
+drawrow:
+	pei (d4)
+	jsr rowy
+	sta d5				; d5: its y
+	jsr rowbg
+	stz d0
+	lda d5
+	sta d1
+	lda #X_POS
+	sta d2
+	lda #ROWH
+	sta d3
+	lda bg
+	sta d4
+	jsr fillrect
+	lda 1,s
+	sta d4
+	asl				; its name
+	asl
+	asl
+	clc
+	adc #sndnames
+	sta ra0
+	lda #X_NAME
+	sta d0
+	lda d5
+	clc
+	adc #7
+	sta d1
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+	ldx #rowctl			; the buttons
+.b:
+	stx t2
+	lda+2 0,x			; x
+	bpl +
+	jmp .sl
++
+	sta d0
+	lda+2 2,x			; width
+	sta d2
+	lda+2 4,x			; the control
+	sta t3
+	cmp #W_VOL
+	bcc +
+	jmp .nextb			; (a slider)
++
+	lda #C_BTN			; its color: M and S lit when on
+	sta t4
+	ldx d4
+	lda t3
+	cmp #W_MUTE
+	bne .ns
+	lda bits,x
+	and mute
+	and #$00ff
+	beq .ns
+	lda #C_MUTE
+	sta t4
+.ns:
+	lda t3
+	cmp #W_SOLO
+	bne .bd
+	lda bits,x
+	and solo
+	and #$00ff
+	beq .bd
+	lda #C_SOLO
+	sta t4
+.bd:
+	lda d5
+	inc
+	inc
+	sta d1
+	lda #18
+	sta d3
+	lda t4
+	sta d4
+	jsr fillrect
+	lda 1,s
+	sta d4
+	lda t3				; its text, centered
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	adc #btnnames
+	sta ra0
+	jsr strlen
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta t0
+	lda d2
+	sec
+	sbc t0
+	lsr
+	clc
+	adc d0
+	sta d0
+	lda d5
+	clc
+	adc #7
+	sta d1
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+.nextb:
+	lda t2
+	clc
+	adc #6
+	tax
+	jmp .b
+.sl:
+	stz d6				; the sliders
+.s:
+	lda d4
+	asl
+	asl
+	clc
+	adc d6
+	tax
+	lda sl,x
+	and #$00ff
+	sta d1
+	lda d6
+	clc
+	adc #W_VOL
+	sta d0
+	lda d5
+	sta d2
+	jsr drawslider
+	inc d6
+	lda d6
+	cmp #4
+	bcc .s
+	ldx d4				; (the light and the place again)
+	lda bits,x
+	and #$00ff
+	ora lightdirty
+	sta lightdirty
+	txa
+	asl
+	asl
+	tax
+	lda #$ffff
+	sta shownpos,x
+	sta shownpos+2,x
+	pla
+	sta d4
+	rts
+
+; slider d0 (W_VOL-W_MASTER) at place d1, in the row at y = d2, on the background bg.
+; Changes d0-d3; keeps d4-d6
+!zone drawslider
+drawslider:
+	pei (d4)
+	pei (d5)
+	pei (d6)
+	lda d0
+	sta t3				; t3: the slider
+	lda d1
+	sta t4				; t4: the place
+	lda d2
+	sta t5				; t5: the y
+	lda d0
+	sec
+	sbc #W_VOL
+	asl
+	tax
+	lda slx,x
+	sta t2				; t2: its x
+	lda slcolor,x
+	sta t6				; t6: its color
+	lda t2				; the background (the knob reaches out one pixel)
+	dec
+	sta d0
+	lda t5
+	inc
+	inc
+	sta d1
+	lda #66
+	sta d2
+	lda #18
+	sta d3
+	lda bg
+	sta d4
+	jsr fillrect
+	lda t2				; the track
+	sta d0
+	lda t5
+	clc
+	adc #6
+	sta d1
+	lda #64
+	sta d2
+	lda #8
+	sta d3
+	lda #C_TRACK
+	sta d4
+	jsr fillrect
+	lda t3
+	cmp #W_PAN
+	bne .fill
+	lda t2				; the pan: a mark in the middle
+	clc
+	adc #32
+	sta d0
+	lda t5
+	clc
+	adc #4
+	sta d1
+	lda #1
+	sta d2
+	lda #12
+	sta d3
+	lda #C_TICK
+	sta d4
+	jsr fillrect
+	bra .knob
+.fill:
+	lda t2				; the others: filled up to the place
+	sta d0
+	lda t4
+	inc
+	sta d2
+	lda #8
+	sta d3
+	lda t6
+	sta d4
+	jsr fillrect
+.knob:
+	lda t2				; the knob
+	clc
+	adc t4
+	dec
+	sta d0
+	lda t5
+	clc
+	adc #3
+	sta d1
+	lda #3
+	sta d2
+	lda #14
+	sta d3
+	lda #C_KNOB
+	sta d4
+	jsr fillrect
+	pla
+	sta d6
+	pla
+	sta d5
+	pla
+	sta d4
+	rts
+
+; bg = the background of sound d4's row (odd rows are the other color)
+!zone rowbg
+rowbg:
+	lda #C_ROWA
+	sta bg
+	lda d4
+	and #1
+	beq +
+	lda #C_ROWB
+	sta bg
++	rts
+
+; A = the y of sound d4's row: ROWY + 22 x d4
+!zone rowy
+rowy:
+	lda d4
+	asl
+	sta t0				; 2 x
+	asl
+	sta t1				; 4 x
+	asl
+	asl				; 16 x
+	clc
+	adc t1
+	adc t0
+	adc #ROWY
+	rts
+
+; 60 times a second: each sound's light (IO_SND_PLAYING) and place (register 8), and the
+; interrupt count, each drawn again when it has changed
+!zone refresh
+refresh:
+	lda IO_SND_PLAYING
+	and #$00ff
+	sta rplay
+	stz d4
+.v:
+	jsr rowy
+	sta d5
+	lda rplay			; the light: drawn when it changes, or its row was
+	eor showplay			; drawn again
+	ora lightdirty
+	ldx d4
+	and bits,x
+	and #$00ff
+	beq .pos
+	lda bits,x
+	and #$00ff
+	eor #$ffff
+	pha
+	and lightdirty
+	sta lightdirty
+	pla
+	and showplay
+	sta showplay
+	lda #C_DARK
+	sta t4
+	lda rplay
+	and bits,x
+	and #$00ff
+	beq .l
+	ora showplay
+	sta showplay
+	lda #C_LIGHT
+	sta t4
+.l:
+	pei (d4)
+	lda t4
+	sta d4
+	lda #X_LIGHT
+	sta d0
+	lda d5
+	clc
+	adc #7
+	sta d1
+	lda #6
+	sta d2
+	lda #8
+	sta d3
+	jsr fillrect
+	pla
+	sta d4
+.pos:
+	lda d4				; the place
+	sta d0
+	lda #8
+	sta d1
+	jsr getreg
+	lda d4
+	asl
+	asl
+	tax
+	lda d2
+	cmp shownpos,x
+	bne .ch
+	lda d3
+	cmp shownpos+2,x
+	beq .nv
+.ch:
+	lda d2
+	sta shownpos,x
+	sta pn
+	lda d3
+	sta shownpos+2,x
+	sta pn+2
+	jsr rowbg
+	pei (d4)
+	lda #X_POS
+	sta d0
+	lda d5
+	sta d1
+	lda #480-X_POS
+	sta d2
+	lda #ROWH
+	sta d3
+	lda bg
+	sta d4
+	jsr fillrect
+	pla
+	sta d4
+	lda #strbuf
+	sta ra0
+	lda #6
+	sta d1
+	jsr puthex
+	lda #strbuf
+	sta ra0
+	lda #X_POS
+	sta d0
+	lda d5
+	clc
+	adc #7
+	sta d1
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+.nv:
+	inc d4
+	lda d4
+	cmp #NSOUNDS
+	bcs +
+	jmp .v
++	php				; the interrupts (sndirq counts them: read the count
+	sei				; whole)
+	lda ends
+	sta t5
+	lda ends+2
+	sta t6
+	plp
+	lda t5
+	cmp shownends
+	bne .e
+	lda t6
+	cmp shownends+2
+	bne .e
+	rts
+.e:
+	lda t5
+	sta shownends
+	lda t6
+	sta shownends+2
+	lda #X_ENDS
+	sta d0
+	lda #MASTY+2
+	sta d1
+	lda #480-X_ENDS
+	sta d2
+	lda #18
+	sta d3
+	lda #C_TOP
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra0
+	ldx #s_ends
+	jsr strcpy
+	lda shownends
+	sta pn
+	lda shownends+2
+	sta pn+2
+	lda #5
+	sta d1
+	jsr putnum
+	ldx #s_last
+	jsr strcpy
+	lda shownends
+	ora shownends+2
+	bne .n
+	ldx ra0
+	+A8
+	lda #'-'
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	bra .t
+.n:
+	lda lastend
+	and #$00ff
+	inc				; (sounds are 1-8 on the screen, like the keys)
+	sta pn
+	stz pn+2
+	lda #1
+	sta d1
+	jsr putnum
+.t:
+	lda #strbuf
+	sta ra0
+	lda #X_ENDS
+	sta d0
+	lda #MASTY+7
+	sta d1
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jmp drawtext
+
+; fill d2 x d3 pixels at d0, d1 with color d4 (the blitter)
+!zone fillrect
+fillrect:
+	+A8
+	lda #5
+	sta IO_GR_BLIT_MODE
+	+A16
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+A8
+	lda #0
+	sta IO_GR_BLIT
+	+A16
+	rts
+
+; text ra0 (ending with 0) at d0, d1, color d2, d3 times the size of the font (the
+; character plotter, no background)
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+A8
+	lda d3
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldx ra0
+	+A8
+.ch:
+	lda+2 0,x
+	beq .done
+	sta IO_GR_CHAR
+	inx
+	bra .ch
+.done:
+	+A16
+	rts
+
+; text ra0 centered across the screen at row d1, color d2, size d3
+!zone ctext
+ctext:
+	jsr strlen
+	sta t0
+	asl				; half its width: length x 3 x size
+	clc
+	adc t0
+	sta t0
+	stz t1
+	ldx d3
+-	lda t1
+	clc
+	adc t0
+	sta t1
+	dex
+	bne -
+	lda #240
+	sec
+	sbc t1
+	sta d0
+	jmp drawtext
+
+; A = the length of the string at ra0
+!zone strlen
+strlen:
+	ldy #0
+.l:
+	lda (ra0),y
+	and #$00ff
+	beq .e
+	iny
+	bra .l
+.e:
+	tya
+	rts
+
+; copy the string at X to ra0 (without its 0); ra0 moves past it
+!zone strcpy
+strcpy:
+	ldy ra0
+	+A8
+.l:
+	lda+2 0,x
+	sta+2 0,y
+	beq .r
+	inx
+	iny
+	bra .l
+.r:
+	+A16
+	sty ra0
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra0 (then a 0); ra0 moves past the digits
+!zone putnum
+putnum:
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax				; X = the power of ten, in pow10
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra0
+	+A8
+	lda t0
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	rts
+
+; pn (32 bits) as d1 hex digits at ra0 (then a 0); ra0 moves past the digits
+!zone puthex
+puthex:
+	lda d1
+	dec
+	sta t0				; t0: the digit, from the top one down
+.d:
+	lda t0
+	cmp #4
+	bcc .lo
+	sec
+	sbc #4
+	tay
+	lda pn+2
+	bra .sh
+.lo:
+	tay
+	lda pn
+.sh:
+	cpy #0
+	beq .g
+	lsr
+	lsr
+	lsr
+	lsr
+	dey
+	bra .sh
+.g:
+	and #15
+	ora #'0'
+	cmp #'9'+1
+	bcc .p
+	adc #6				; (+7: the carry is set)
+.p:
+	ldx ra0
+	+A8
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	dec t0
+	bpl .d
+	rts
+
+; A in upper case
+!zone upper
+upper:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+.r:
+	rts
+
+; ---- tables -----------------------------------------------------------------------------
+
+; the controls across a sound's row: x, width, the control (-1 ends it)
+rowctl:		!16 54,28,W_PLAY, 85,22,W_REL, 110,28,W_STOP
+		!16 141,12,W_MUTE, 156,12,W_SOLO
+		!16 172,64,W_VOL, 240,64,W_PAN, 308,64,W_RATE, 376,64,W_LPF, $ffff
+; across the top row
+topctl:		!16 X_MASTER,64,W_MASTER, X_ALLOFF,48,W_ALLOFF, X_SNDON,54,W_SNDON, $ffff
+; the sliders (volume, pan, rate, filter, master): their x, color and starting place
+slx:		!16 172,240,308,376,X_MASTER
+slcolor:	!16 $48f,$fff,$f84,$c6f,$ff4
+sldef:		!8 63,32,48,63,63
+; the sliders' tables, and the register each sets
+tabs:		!16 voltab,pantab,ratetab,lpftab
+regs:		!8 5,6,4,7
+; a bit for each sound
+bits:		!8 1,2,4,8,16,32,64,128,0
+; the buttons' names: 6 bytes each, by control
+btnnames:	!tx "PLAY",0,0, "REL",0,0,0, "STOP",0,0, "M",0,0,0,0,0, "S",0,0,0,0,0
+; the column headings: x, then the text
+headings:	!16 X_NAME
+		!tx "SOUND",0
+		!16 172
+		!tx "VOL",0
+		!16 240
+		!tx "PAN",0
+		!16 308
+		!tx "RATE",0
+		!16 376
+		!tx "FILTER",0
+		!16 X_POS
+		!tx "POS",0
+		!16 $ffff
+pow10:		!32 100000,10000,1000,100,10,1
+s_title:	!tx "IML SOUND TEST",0
+s_device:	!tx "SOUND DEVICE: PLAYING",0
+s_nodevice:	!tx "NO SOUND DEVICE: THE SOUNDS PLAY IN SILENCE",0
+s_master:	!tx "MASTER",0
+s_alloff:	!tx "ALL OFF",0
+s_sndon:	!tx "SOUND ON",0
+s_sndoff:	!tx "SOUND OFF",0
+s_ends:		!tx "ENDS ",0
+s_last:		!tx "  LAST ",0
+s_help:		!tx "1-8 PLAY  SPACE ALL OFF  RIGHT BUTTON: A SLIDER BACK  Q QUIT",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM",0
+
+	!source "audiosnd.a"
+
+; ---- variables
+rhead:		!16 0			; the event ring: where the callback puts the next
+rtail:		!16 0			; where the main loop takes the next
+cbev:		!16 0			; (the callback's)
+cbx:		!16 0
+cby:		!16 0
+cbnext:		!16 0
+drag:		!16 0			; the slider being dragged (-1: none)
+dragsnd:	!16 0			; and its sound
+bg:		!16 0			; the background the sliders are drawn on
+ends:		!32 0			; end of sound interrupts so far (sndirq counts them)
+shownends:	!32 0			; the count on the screen
+lastend:	!16 0			; the voice of the last one
+master:		!16 0			; the master volume's place
+mute:		!16 0			; the sounds muted (bit n: sound n)
+solo:		!16 0			; and soloed
+showplay:	!16 0			; the lights on the screen (bit n: sound n)
+lightdirty:	!16 0			; the lights to draw again
+rplay:		!16 0			; IO_SND_PLAYING, as refresh read it
+lasttick:	!16 0
+oldmode:	!16 0
+oldsp:		!16 0
+sl:		!fill 4*8, 0		; each sound's slider places: volume, pan, rate, filter
+shownpos:	!fill 4*8, 0		; each sound's place on the screen
+strbuf:		!fill 64, 0
+ring:		!fill RINGN*8, 0

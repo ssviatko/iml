@@ -51,6 +51,13 @@ IO_CLOCK_DOM	equ	IO+$ae
 IO_CLOCK_YEAR	equ	IO+$af		; 2 bytes
 IO_CLOCK_DOW	equ	IO+$b1		; 0-6, Sunday = 0
 IO_CLOCK_UPDATE	equ	IO+$b2		; write: read the clock into the above
+IO_SND_REG_WRITE equ	IO+$101		; the sound (docs/audio.md), for BEEP: write a voice
+IO_SND_REG	equ	IO+$102		; 4 bytes: a register's value
+IO_SND_REG_SELECT equ	IO+$106		; the register
+IO_SND_TRIGGER	equ	IO+$107		; write a voice: it starts
+IO_SND_OFF	equ	IO+$109		; write a voice: it stops
+IO_SND_ON	equ	IO+$111		; $80: sound on
+BEEPVOICE	equ	31		; BEEP's voice
 
 MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
@@ -468,6 +475,7 @@ TK_LOAD		equ	$fa
 TK_SAVETEXT	equ	$fb
 TK_LOADTEXT	equ	$fc
 TK_EDIT		equ	$fd
+TK_BEEP		equ	$fe
 TK_LASTFN	equ	$f8
 
 ; ---------------------------------------------------------------- macros
@@ -1849,7 +1857,7 @@ kwtab:
 	dc.b "PI",0,"ROOT",0,"PEEK",0,"FRE",0,"LEN",0,"ASC",0,"VAL",0,"CHR$",0
 	dc.b "STR$",0,"LEFT$",0,"RIGHT$",0,"MID$",0,"HEX$",0,"DEC",0,"INSTR",0
 	dc.b "STRING$",0,"SPACE$",0,"UCASE$",0,"LCASE$",0,"INKEY$",0,"POS",0,"CINT",0
-	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,"EDIT",0
+	dc.b "ERR",0,"ERL",0,"RNDBYTE",0,"IRND",0,"EOF",0,"LOF",0,"SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,"EDIT",0,"BEEP",0
 	dc.b 0
 	even
 
@@ -2118,8 +2126,13 @@ newstmt:
 	bra after_stmt
 .nk:
 	cmp.b #TK_EDIT,d0
-	bne .ne
+	bne .nb2
 	bra st_edit			; (it ends at ready)
+.nb2:
+	cmp.b #TK_BEEP,d0
+	bne .ne
+	bsr st_beep
+	bra after_stmt
 .ne:
 	cmp.b #TK_EXT,d0
 	bne .nx
@@ -9323,6 +9336,141 @@ st_timeget:
 	move.b d0,IO_CLOCK_UPDATE
 	rts
 
+; ---------------------------------------------------------------- BEEP
+
+; BEEP frequency, ms: a sine wave of 1-7000 Hz for 0-30000 ms, on voice 31 (docs/audio.md),
+; then silence. It waits (Ctrl-Z stops it). One cycle of the sine plays over and over:
+; the longest of the tables (64 samples ... 4) that the rate (frequency x samples, up to
+; 28000 a second) allows
+st_beep:
+	bsr evalint
+	tst.l d0
+	bne .fc
+	tst.l d1
+	beq .fc
+	cmp.l #7001,d1
+	bcc .fc
+	move.l d1,-(sp)
+	EXPECT ','
+	bsr evalint
+	tst.l d0
+	bne .fc
+	cmp.l #30001,d1
+	bcc .fc
+	move.l (sp)+,d2			; D2: the frequency, D3: the time
+	move.l d1,d3
+	beq .r
+	movem.l d4-d6,-(sp)
+	lea beepsine(pc),a0		; the table: 64 samples while they fit
+	moveq #64,d4
+.t:
+	move.l d2,d0
+	mulu d4,d0
+	cmp.l #28000,d0
+	bls .ok
+	adda.w d4,a0			; (the next table follows)
+	lsr.w #1,d4
+	bra .t
+.ok:
+	tst.b IO_SND_ON			; the sound on, if it isn't
+	bmi .on
+	move.b #$80,IO_SND_ON
+.on:
+	move.l a0,d1			; start, end, loop start, loop end: the cycle
+	moveq #0,d5
+	bsr .reg
+	add.l d4,d1
+	subq.l #1,d1
+	moveq #1,d5
+	bsr .reg
+	move.l a0,d1
+	moveq #2,d5
+	bsr .reg
+	add.l d4,d1
+	subq.l #1,d1
+	moveq #3,d5
+	bsr .reg
+	move.l d0,d1			; the rate
+	moveq #4,d5
+	bsr .reg
+	move.l #$ffff,d1		; full volume, the middle, no filter
+	moveq #5,d5
+	bsr .reg
+	moveq #0,d1
+	moveq #6,d5
+	bsr .reg
+	moveq #7,d5
+	bsr .reg
+	move.b #BEEPVOICE,IO_SND_TRIGGER
+	bsr .now			; wait: D3 ms by the clock
+	move.l d0,d6
+.w:
+	tst.b IO_KEYQ_SIZE		; Ctrl-Z?
+	beq .nb
+	move.b #BRKKEY,IO_KEYQ_FIND
+	tst.b IO_KEYQ_FOUND
+	beq .nb
+	move.b #BEEPVOICE,IO_SND_OFF
+	movem.l (sp)+,d4-d6
+	bra do_break
+.nb:
+	bsr .now
+	sub.l d6,d0
+	bpl .p
+	add.l #60000,d0			; (past a minute)
+.p:
+	cmp.l d3,d0
+	bcs .w
+	move.b #BEEPVOICE,IO_SND_OFF
+	movem.l (sp)+,d4-d6
+.r:
+	rts
+.fc:
+	ERROR E_FC
+; register D5 of the voice = D1 (keeps D0-D4)
+.reg:
+	move.l d1,-(sp)
+	move.b d1,IO_SND_REG
+	lsr.l #8,d1
+	move.b d1,IO_SND_REG+1
+	lsr.l #8,d1
+	move.b d1,IO_SND_REG+2
+	clr.b IO_SND_REG+3
+	move.b d5,IO_SND_REG_SELECT
+	move.b #BEEPVOICE,IO_SND_REG_WRITE
+	move.l (sp)+,d1
+	rts
+; D0 = the time within the minute, in ms (keeps D1-D7)
+.now:
+	move.l d1,-(sp)
+	move.b d0,IO_CLOCK_UPDATE
+	moveq #0,d0
+	move.b IO_CLOCK_SECOND,d0
+	mulu #1000,d0
+	lea IO_CLOCK_MS,a0
+	bsr tword
+	add.l d1,d0
+	move.l (sp)+,d1
+	rts
+
+; one cycle of a sine wave (8 bit signed), as 64 samples, then 32, 16, 8 and 4
+beepsine:
+	; 64 samples
+	dc.b $00,$0c,$19,$25,$31,$3c,$47,$51,$5a,$62,$6a,$70,$75,$7a,$7d,$7e
+	dc.b $7f,$7e,$7d,$7a,$75,$70,$6a,$62,$5a,$51,$47,$3c,$31,$25,$19,$0c
+	dc.b $00,$f4,$e7,$db,$cf,$c4,$b9,$af,$a6,$9e,$96,$90,$8b,$86,$83,$82
+	dc.b $81,$82,$83,$86,$8b,$90,$96,$9e,$a6,$af,$b9,$c4,$cf,$db,$e7,$f4
+	; 32 samples
+	dc.b $00,$19,$31,$47,$5a,$6a,$75,$7d,$7f,$7d,$75,$6a,$5a,$47,$31,$19
+	dc.b $00,$e7,$cf,$b9,$a6,$96,$8b,$83,$81,$83,$8b,$96,$a6,$b9,$cf,$e7
+	; 16 samples
+	dc.b $00,$31,$5a,$75,$7f,$75,$5a,$31,$00,$cf,$a6,$8b,$81,$8b,$a6,$cf
+	; 8 samples
+	dc.b $00,$5a,$7f,$5a,$00,$a6,$81,$a6
+	; 4 samples
+	dc.b $00,$7f,$00,$81
+	even
+
 ; a clock byte at A0 -> VA
 tbyte:
 	moveq #0,d1
@@ -12526,6 +12674,12 @@ helptab:
 	dc.b "LOAD path$    a program SAVE made (the variables are cleared, files closed)",10
 	dc.b "SAVETEXT path$  the program as a text file (TXT), as LIST shows it",10
 	dc.b "LOADTEXT path$  a text file's numbered lines become the program (as INGEST)",10
+	dc.b 0
+	dc.b "BEEP",0,0
+	dc.b "BEEP frequency, ms   a sine wave: 1-7000 Hz, for 0-30000 ms (it waits;",10
+	dc.b "                     Ctrl-Z stops it). Voice 31 of the sound (docs/audio.md),",10
+	dc.b "                     fconsole only; elsewhere it's silent but still waits.",10
+	dc.b "  FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT",10
 	dc.b 0
 	dc.b "EDIT",0,0
 	dc.b "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10

@@ -32,6 +32,13 @@ IO_CLOCK_DOM = IO+$ae
 IO_CLOCK_YEAR = IO+$af	; 2 bytes
 IO_CLOCK_DOW = IO+$b1	; 0-6, Sunday = 0
 IO_CLOCK_UPDATE = IO+$b2	; write: read the clock into the above
+IO_SND_REG_WRITE = IO+$101	; the sound (docs/audio.md), for BEEP: write a voice
+IO_SND_REG = IO+$102	; 4 bytes: a register's value
+IO_SND_REG_SELECT = IO+$106	; the register
+IO_SND_TRIGGER = IO+$107	; write a voice: it starts
+IO_SND_OFF = IO+$109	; write a voice: it stops
+IO_SND_ON = IO+$111	; $80: sound on
+BEEPVOICE = 31	; BEEP's voice
 
 MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
@@ -445,5 +452,6 @@ TK_LOAD = $fa
 TK_SAVETEXT = $fb
 TK_LOADTEXT = $fc
 TK_EDIT = $fd
+TK_BEEP = $fe
 TK_LASTFN = $f8
 

@@ -138,6 +138,7 @@ static int get_shm(char **a_shm_ptr)
 }
 
 static void window_defaults(void);
+static void snd_reset(void);
 
 void mem_driver_startup()
 {
@@ -160,6 +161,7 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 	g_shm_ptr[IOSTART + IO_MOUSEQ_INT] = 0; // no mouse interrupts, an empty mouse queue
 	mouse_clear();
+	snd_reset();
 }
 
 // IO_SPEED: when it's 1-255, hold the CPU to that many million cycles a second. The
@@ -709,6 +711,8 @@ void mem_driver_request_poweroff()
 
 static void mouse_irq_update(void);
 static void mouse_dequeue(void);
+static void snd_write(uint32_t a_off, uint8_t a_byte);
+static void snd_reset(void);
 
 void mem_driver_write(uint32_t a_address, uint8_t a_byte)
 {
@@ -747,6 +751,14 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		}
 		return;
 	}
+
+	// sound: $100-$127 (docs/audio.md); the play positions ($180-$1DF) are read only
+	if ((a_address >= IOSTART + IO_SND_REG_READ) && (a_address < IOSTART + IO_SND_SOLO + 4)) {
+		snd_write(a_address - IOSTART, a_byte);
+		return;
+	}
+	if ((a_address >= IOSTART + IO_SND_POSITION) && (a_address < IOSTART + IO_SND_POSITION + 3 * SND_VOICES))
+		return;
 
 	// soft switch functions
 	if (a_address == IOSTART + IO_KEYQ_DEQUEUE) {
@@ -874,9 +886,148 @@ static int g_mouse_head = 0, g_mouse_n = 0;
 static uint16_t g_mouse_x = 0, g_mouse_y = 0;	// from IO_CMD_MOUSE_X/Y, for the next event
 volatile int g_mem_irq_line = 0;
 
+static void snd_present(void);
+
+// the interrupt line: the mouse's queue, or a sound interrupt waiting
 static void mouse_irq_update(void)
 {
-	g_mem_irq_line = (g_mouse_n > 0) && (g_shm_ptr[IOSTART + IO_MOUSEQ_INT] & 0x80);
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	g_mem_irq_line = ((g_mouse_n > 0) && (l_io[IO_MOUSEQ_INT] & 0x80))
+	    || ((l_io[IO_SND_INT] & 0x80) && (l_io[IO_SND_INT_STROBE] & 0x80));
+}
+
+// ---- sound (docs/audio.md): the server's side. fconsole plays the voices and holds their
+// registers; the server keeps a copy of each value written (so IO_SND_REG_READ answers at
+// once), passes every write on (IO_CMD_SND_*), and turns IO_CMD_SND_END into interrupts
+static uint32_t g_snd_reg[SND_VOICES][SND_REGS];
+static uint32_t g_snd_pending = 0;	// voices that ended, their interrupts not yet shown
+
+static uint32_t le32(const uint8_t *a_p)
+{
+	return a_p[0] | (a_p[1] << 8) | (a_p[2] << 16) | ((uint32_t)a_p[3] << 24);
+}
+
+// the next waiting sound interrupt into IO_SND_INT_STROBE/SOURCE (if none is showing)
+static void snd_present(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	if (!(l_io[IO_SND_INT_STROBE] & 0x80) && g_snd_pending) {
+		int v = 0;
+		while (!(g_snd_pending & (1u << v)))
+			++v;
+		g_snd_pending &= ~(1u << v);
+		l_io[IO_SND_INT_SOURCE] = v;
+		l_io[IO_SND_INT_STROBE] = 0x80;
+	}
+	mouse_irq_update();
+}
+
+static void snd_write(uint32_t a_off, uint8_t a_byte)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	int v = a_byte & 0x1f;
+	switch (a_off) {
+	case IO_SND_REG_READ: {
+		int r = l_io[IO_SND_REG_SELECT];
+		uint32_t l_val = 0;
+		if (r < SND_REGS)
+			l_val = g_snd_reg[v][r];
+		else if (r == SND_REG_POSITION)	// where it's playing, as the console last wrote it
+			l_val = l_io[IO_SND_POSITION + 3 * v] | (l_io[IO_SND_POSITION + 3 * v + 1] << 8)
+			    | (l_io[IO_SND_POSITION + 3 * v + 2] << 16);
+		for (int i = 0; i < 4; ++i)
+			l_io[IO_SND_REG + i] = (l_val >> (8 * i)) & 0xff;
+		return;
+	}
+	case IO_SND_REG_WRITE: {
+		int r = l_io[IO_SND_REG_SELECT];
+		if (r >= SND_REGS)	// (the position can't be written)
+			return;
+		uint32_t l_val = le32(l_io + IO_SND_REG) & ((r < 4) ? 0xffffff : 0xffff);
+		g_snd_reg[v][r] = l_val;
+		for (int i = 0; i < 3; ++i)
+			io_driver_post_forward(IO_CMD_SND_VALUE + i, (l_val >> (8 * i)) & 0xff);
+		io_driver_post_forward(IO_CMD_SND_SETREG + r, v);
+		return;
+	}
+	case IO_SND_TRIGGER:
+		io_driver_post_forward(IO_CMD_SND_TRIGGER, v);
+		return;
+	case IO_SND_RELEASE:
+		io_driver_post_forward(IO_CMD_SND_RELEASE, v);
+		return;
+	case IO_SND_OFF:
+		io_driver_post_forward(IO_CMD_SND_OFF, v);
+		return;
+	case IO_SND_ON:
+		l_io[IO_SND_ON] = (a_byte & 0x80) ? 0x80 : 0x00;
+		if (a_byte & 0x80)
+			memset(g_snd_reg, 0, sizeof(g_snd_reg));	// on: the voice registers cleared
+		io_driver_post_forward(IO_CMD_SND_ON, l_io[IO_SND_ON]);
+		return;
+	case IO_SND_ALLNOTESOFF:
+		io_driver_post_forward(IO_CMD_SND_ALLOFF, 0);
+		return;
+	case IO_SND_MASTER_VOL:
+	case IO_SND_MASTER_VOL + 1:
+		l_io[a_off] = a_byte;
+		io_driver_post_forward(IO_CMD_SND_VALUE, l_io[IO_SND_MASTER_VOL]);
+		io_driver_post_forward(IO_CMD_SND_VALUE + 1, l_io[IO_SND_MASTER_VOL + 1]);
+		io_driver_post_forward(IO_CMD_SND_MASTER, 0);
+		return;
+	case IO_SND_INT:
+		l_io[IO_SND_INT] = (a_byte & 0x80) ? 0x80 : 0x00;
+		mouse_irq_update();
+		return;
+	case IO_SND_INT_STROBE:		// the handler takes the interrupt: the next one, if any
+		if (!(a_byte & 0x80)) {
+			l_io[IO_SND_INT_STROBE] = 0;
+			l_io[IO_SND_INT_SOURCE] = 0xff;
+			snd_present();
+		}
+		return;
+	}
+	if ((a_off >= IO_SND_REG) && (a_off < IO_SND_REG + 4)) {
+		l_io[a_off] = a_byte;
+	} else if (a_off == IO_SND_REG_SELECT) {
+		l_io[a_off] = (a_byte <= SND_REG_POSITION) ? a_byte : SND_REG_POSITION;
+	} else if ((a_off >= IO_SND_INT_MASK) && (a_off < IO_SND_INT_MASK + 4)) {
+		l_io[a_off] = a_byte;
+	} else if ((a_off >= IO_SND_MUTE) && (a_off < IO_SND_MUTE + 4)) {
+		l_io[a_off] = a_byte;
+		io_driver_post_forward(IO_CMD_SND_MUTE + (a_off - IO_SND_MUTE), a_byte);
+	} else if ((a_off >= IO_SND_SOLO) && (a_off < IO_SND_SOLO + 4)) {
+		l_io[a_off] = a_byte;
+		io_driver_post_forward(IO_CMD_SND_SOLO + (a_off - IO_SND_SOLO), a_byte);
+	}
+	// (IO_SND_AVAILABLE, IO_SND_PLAYING, IO_SND_INT_SOURCE can't be written: the console
+	// and the server set them)
+}
+
+int snd_message(uint16_t a_address, uint8_t a_byte)
+{
+	if (a_address != IO_CMD_SND_END)
+		return 0;
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	int v = a_byte & 0x1f;
+	if (l_io[IO_SND_INT_MASK + v / 8] & (1 << (v % 8))) {
+		g_snd_pending |= 1u << v;
+		snd_present();
+	}
+	return 1;
+}
+
+// power on: sound off, everything 0, master volume full, no interrupt showing
+static void snd_reset(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	memset(l_io + IO_SND_REG_READ, 0, IO_SND_SOLO + 4 - IO_SND_REG_READ);
+	memset(l_io + IO_SND_POSITION, 0, 3 * SND_VOICES);
+	l_io[IO_SND_MASTER_VOL] = 0xff;
+	l_io[IO_SND_MASTER_VOL + 1] = 0xff;
+	l_io[IO_SND_INT_SOURCE] = 0xff;
+	memset(g_snd_reg, 0, sizeof(g_snd_reg));
+	g_snd_pending = 0;
 }
 
 // put the first event (or nothing) in the soft switches

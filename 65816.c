@@ -190,7 +190,7 @@ int main(int argc, char **argv)
 				l_dead = 1;
 				break;
 			}
-			if (mouse_message(msg.address, msg.byte))
+			if (mouse_message(msg.address, msg.byte) || snd_message(msg.address, msg.byte))
 				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
