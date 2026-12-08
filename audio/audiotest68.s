@@ -533,9 +533,11 @@ resetslider:
 	sub.w	#W_VOL,d5
 	add.w	d5,d5
 	move.w	(a0,d5.w),d1
-	lea	sldef(pc),a0
-	lsr.w	#1,d5
-	add.b	(a0,d5.w),d1
+	lea	sldef(pc),a0		; + its starting place (all 16 bits: the pan's x
+	lsr.w	#1,d5			; + 32 is past 255)
+	moveq	#0,d2
+	move.b	(a0,d5.w),d2
+	add.w	d2,d1
 	bra	setslider
 
 ; slider D1 (0 volume, 1 pan, 2 rate, 3 filter) of sound D0 to its register
