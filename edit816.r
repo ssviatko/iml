@@ -298,56 +298,261 @@
    296  006e b72c               	lda [tbl],y
    297  0070 29ff00             	and #$00ff
    298  0073 8502               	sta size+2
-   299  0075 a5000502           	+ZERO32 size
+   299                          	+ZERO32 size
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0075 a500                lda .r
+   173  0077 0502                ora .r+2
+
+; ******** Source: edit816.a
    300  0079 d014               	bne .go
    301  007b a00600             	ldy #6				; no room at all: a length of 0
    302  007e a90000             	lda #0
    303  0081 972c               	sta [tbl],y
-   304  0083 e220               	+A8
+   304                          	+A8
+
+; ******** macro from edit816.a
+   116  0083 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    305  0085 a00800             	ldy #8
    306  0088 972c               	sta [tbl],y
-   307  008a c220               	+A16
+   307                          	+A16
+
+; ******** macro from edit816.a
+   120  008a c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    308  008c 4c5902             	jmp edret
    309                          .go:
-   310  008f a5008554a5028556   	+LD32 size, t1			; the longest text
-   311  0097 a554d002c656c654   	+DEC32 t1
-   312  009f 64506452           	+CLR32 t0
-   313  00a3 a5448548a546854a   	+LD32 buf, ptr
+   310                          	+LD32 size, t1			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  008f a500                lda .s
+   129  0091 8554                sta .r
+   130  0093 a502                lda .s+2
+   131  0095 8556                sta .r+2
+
+; ******** Source: edit816.a
+   310                           the longest text
+   311                          	+DEC32 t1
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0097 a554                lda .r
+   167  0099 d002                bne +
+   168  009b c656                dec .r+2
+   169  009d c654               + dec .r
+
+; ******** Source: edit816.a
+   312                          	+CLR32 t0
+
+; ******** macro from edit816.a
+   123                          .r
+   124  009f 6450                stz .r
+   125  00a1 6452                stz .r+2
+
+; ******** Source: edit816.a
+   313                          	+LD32 buf, ptr
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  00a3 a544                lda .s
+   129  00a5 8548                sta .r
+   130  00a7 a546                lda .s+2
+   131  00a9 854a                sta .r+2
+
+; ******** Source: edit816.a
    314                          .z:
-   315  00ab a552c556d004a550...	+CMP32 t0, t1
+   315                          	+CMP32 t0, t1
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  00ab a552                lda .a+2
+   153  00ad c556                cmp .b+2
+   154  00af d004                bne +
+   155  00b1 a550                lda .a
+   156  00b3 c554                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    316  00b5 b015               	bcs .cut
    317  00b7 a748               	lda [ptr]
    318  00b9 29ff00             	and #$00ff
    319  00bc f016               	beq .len
-   320  00be e648d002e64a       	+INC32 ptr
-   321  00c4 e650d002e652       	+INC32 t0
+   320                          	+INC32 ptr
+
+; ******** macro from edit816.a
+   159                          .r
+   160  00be e648                inc .r
+   161  00c0 d002                bne +
+   162  00c2 e64a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+   321                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  00c4 e650                inc .r
+   161  00c6 d002                bne +
+   162  00c8 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    322  00ca 80df               	bra .z
    323                          .cut:
-   324  00cc e220               	+A8				; (no zero: it ends where the buffer does)
+   324                          	+A8				;
+
+; ******** macro from edit816.a
+   116  00cc e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
+   324                           (no zero: it ends where the buffer does)
    325  00ce a900               	lda #0
    326  00d0 8748               	sta [ptr]
-   327  00d2 c220               	+A16
+   327                          	+A16
+
+; ******** macro from edit816.a
+   120  00d2 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    328                          .len:
-   329  00d4 a5508504a5528506   	+LD32 t0, len
-   330  00dc a5048598a506859a   	+LD32 len, gs			; the gap: after the text
-   331  00e4 38a500e504859ca5...	+SUB32 size, len, gl
-   332  00f1 a59cd002c69ec69c   	+DEC32 gl
+   329                          	+LD32 t0, len
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  00d4 a550                lda .s
+   129  00d6 8504                sta .r
+   130  00d8 a552                lda .s+2
+   131  00da 8506                sta .r+2
+
+; ******** Source: edit816.a
+   330                          	+LD32 len, gs			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  00dc a504                lda .s
+   129  00de 8598                sta .r
+   130  00e0 a506                lda .s+2
+   131  00e2 859a                sta .r+2
+
+; ******** Source: edit816.a
+   330                           the gap: after the text
+   331                          	+SUB32 size, len, gl
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  00e4 38                  sec
+   144  00e5 a500                lda .a
+   145  00e7 e504                sbc .b
+   146  00e9 859c                sta .r
+   147  00eb a502                lda .a+2
+   148  00ed e506                sbc .b+2
+   149  00ef 859e                sta .r+2
+
+; ******** Source: edit816.a
+   332                          	+DEC32 gl
+
+; ******** macro from edit816.a
+   165                          .r
+   166  00f1 a59c                lda .r
+   167  00f3 d002                bne +
+   168  00f5 c69e                dec .r+2
+   169  00f7 c69c               + dec .r
+
+; ******** Source: edit816.a
    333  00f9 201914             	jsr setga
-   334  00fc 6408640a           	+CLR32 cur
-   335  0100 640c640e           	+CLR32 top
-   336  0104 64106412           	+CLR32 topln
-   337  0108 64146416           	+CLR32 lcol
-   338  010c 6418641a           	+CLR32 goal
-   339  0110 641c641e           	+CLR32 bks
-   340  0114 64206422           	+CLR32 bke
-   341  0118 64306432           	+CLR32 msg
-   342  011c 64346436           	+CLR32 ref
+   334                          	+CLR32 cur
+
+; ******** macro from edit816.a
+   123                          .r
+   124  00fc 6408                stz .r
+   125  00fe 640a                stz .r+2
+
+; ******** Source: edit816.a
+   335                          	+CLR32 top
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0100 640c                stz .r
+   125  0102 640e                stz .r+2
+
+; ******** Source: edit816.a
+   336                          	+CLR32 topln
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0104 6410                stz .r
+   125  0106 6412                stz .r+2
+
+; ******** Source: edit816.a
+   337                          	+CLR32 lcol
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0108 6414                stz .r
+   125  010a 6416                stz .r+2
+
+; ******** Source: edit816.a
+   338                          	+CLR32 goal
+
+; ******** macro from edit816.a
+   123                          .r
+   124  010c 6418                stz .r
+   125  010e 641a                stz .r+2
+
+; ******** Source: edit816.a
+   339                          	+CLR32 bks
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0110 641c                stz .r
+   125  0112 641e                stz .r+2
+
+; ******** Source: edit816.a
+   340                          	+CLR32 bke
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0114 6420                stz .r
+   125  0116 6422                stz .r+2
+
+; ******** Source: edit816.a
+   341                          	+CLR32 msg
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0118 6430                stz .r
+   125  011a 6432                stz .r+2
+
+; ******** Source: edit816.a
+   342                          	+CLR32 ref
+
+; ******** macro from edit816.a
+   123                          .r
+   124  011c 6434                stz .r
+   125  011e 6436                stz .r+2
+
+; ******** Source: edit816.a
    343  0120 6470               	stz blk
    344  0122 a90100             	lda #1
    345  0125 8572               	sta showcr
    346  0127 8574               	sta ins
    347  0129 6478               	stz pfx
-   348  012b e220               	+A8
+   348                          	+A8
+
+; ******** macro from edit816.a
+   116  012b e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    349  012d a900               	lda #0
    350  012f 8f00ca17           	sta E_FNAME
    351  0133 8f48ca17           	sta E_FIND
@@ -367,7 +572,13 @@
    365  0159 6483               	stz cursh+1
    366  015b 6485               	stz cursv+1
    367  015d 6487               	stz cflag+1
-   368  015f c220               	+A16
+   368                          	+A16
+
+; ******** macro from edit816.a
+   120  015f c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    369  0161 a20000             	ldx #0
    370                          .sv:
    371  0164 bf000018           	lda VID,x
@@ -406,32 +617,84 @@
    404  019c 0550               	ora t0
    405  019e 29ff00             	and #$00ff
    406  01a1 857c               	sta inv
-   407  01a3 e220               	+A8
+   407                          	+A8
+
+; ******** macro from edit816.a
+   116  01a3 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    408  01a5 a909               	lda #9
    409  01a7 8f20fc1b           	sta IO_VIDMODE
    410  01ab a980               	lda #$80
    411  01ad 8f16fc1b           	sta IO_CON_CURSOR
-   412  01b1 c220               	+A16
-   413                          
+   412                          	+A16
+
+; ******** macro from edit816.a
+   120  01b1 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    414                          ; the main loop: show the text (unless more keys are waiting), then do a key
    415                          .main:
    416  01b3 20d315             	jsr visible
-   417  01b6 e220               	+A8
+   417                          	+A8
+
+; ******** macro from edit816.a
+   116  01b6 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    418  01b8 af00fc1b           	lda IO_KEYQ_SIZE
-   419  01bc c220               	+A16
+   419                          	+A16
+
+; ******** macro from edit816.a
+   120  01bc c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    420  01be 29ff00             	and #$00ff
    421  01c1 d003               	bne .k
    422  01c3 20d016             	jsr render
    423                          .k:
    424  01c6 206402             	jsr getkey
-   425  01c9 64306432           	+CLR32 msg
+   425                          	+CLR32 msg
+
+; ******** macro from edit816.a
+   123                          .r
+   124  01c9 6430                stz .r
+   125  01cb 6432                stz .r+2
+
+; ******** Source: edit816.a
    426  01cd 6476               	stz vert
    427  01cf 209202             	jsr command
    428  01d2 a576               	lda vert
    429  01d4 d0dd               	bne .main
-   430  01d6 a5088550a50a8552   	+LD32 cur, t0			; anything but up and down: the column to keep
+   430                          	+LD32 cur, t0			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  01d6 a508                lda .s
+   129  01d8 8550                sta .r
+   130  01da a50a                lda .s+2
+   131  01dc 8552                sta .r+2
+
+; ******** Source: edit816.a
+   430                           anything but up and down: the column to keep
    431  01de 206c12             	jsr linestart
-   432  01e1 38a508e5508518a5...	+SUB32 cur, t0, goal
+   432                          	+SUB32 cur, t0, goal
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  01e1 38                  sec
+   144  01e2 a508                lda .a
+   145  01e4 e550                sbc .b
+   146  01e6 8518                sta .r
+   147  01e8 a50a                lda .a+2
+   148  01ea e552                sbc .b+2
+   149  01ec 851a                sta .r+2
+
+; ******** Source: edit816.a
    433  01ee 80c3               	bra .main
    434                          
    435                          ; ^O X: the end. The screen as it was, the length in the table
@@ -446,7 +709,13 @@
    444  01ff e8                 	inx
    445  0200 e04015             	cpx #SCRBYTES
    446  0203 90f1               	bcc .l
-   447  0205 e220               	+A8
+   447                          	+A8
+
+; ******** macro from edit816.a
+   116  0205 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    448  0207 a57e               	lda mode
    449  0209 8f20fc1b           	sta IO_VIDMODE
    450  020d a580               	lda color
@@ -457,22 +726,80 @@
    455  021b 8f15fc1b           	sta IO_CON_CURSORV
    456  021f a586               	lda cflag
    457  0221 8f16fc1b           	sta IO_CON_CURSOR
-   458  0225 c220               	+A16
-   459  0227 a5048550a5068552   	+LD32 len, t0			; the text joined up again, and a zero after it
+   458                          	+A16
+
+; ******** macro from edit816.a
+   120  0225 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+   459                          	+LD32 len, t0			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0227 a504                lda .s
+   129  0229 8550                sta .r
+   130  022b a506                lda .s+2
+   131  022d 8552                sta .r+2
+
+; ******** Source: edit816.a
+   459                           the text joined up again, and a zero after it
    460  022f 205b13             	jsr gapto
-   461  0232 18a54465048548a5...	+PTRAT len, ptr
-   462  023f e220               	+A8
+   461                          	+PTRAT len, ptr
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0232 18                  clc
+   135  0233 a544                lda .a
+   136  0235 6504                adc .b
+   137  0237 8548                sta .r
+   138  0239 a546                lda .a+2
+   139  023b 6506                adc .b+2
+   140  023d 854a                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
+   462                          	+A8
+
+; ******** macro from edit816.a
+   116  023f e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    463  0241 a900               	lda #0
    464  0243 8748               	sta [ptr]
-   465  0245 c220               	+A16
+   465                          	+A16
+
+; ******** macro from edit816.a
+   120  0245 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    466  0247 a00600             	ldy #6
    467  024a a504               	lda len
    468  024c 972c               	sta [tbl],y
-   469  024e e220               	+A8
+   469                          	+A8
+
+; ******** macro from edit816.a
+   116  024e e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    470  0250 a00800             	ldy #8
    471  0253 a506               	lda len+2
    472  0255 972c               	sta [tbl],y
-   473  0257 c220               	+A16
+   473                          	+A16
+
+; ******** macro from edit816.a
+   120  0257 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    474                          edret:
    475  0259 a56e               	lda ecall
    476  025b 4a                 	lsr				; C: back to emulation mode?
@@ -487,12 +814,24 @@
    485                          
    486                          ; wait for a key -> key (and A)
    487                          getkey:
-   488  0264 e220               	+A8
+   488                          	+A8
+
+; ******** macro from edit816.a
+   116  0264 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    489  0266 af00fc1b           -	lda IO_KEYQ_SIZE
    490  026a f0fa               	beq -
    491  026c af01fc1b           	lda IO_KEYQ_WAITING
    492  0270 8f02fc1b           	sta IO_KEYQ_DEQUEUE
-   493  0274 c220               	+A16
+   493                          	+A16
+
+; ******** macro from edit816.a
+   120  0274 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    494  0276 29ff00             	and #$00ff
    495  0279 858a               	sta key
    496  027b 60                 	rts
@@ -592,9 +931,21 @@
    590  0361 a22403             	ldx #otab
    591                          prefix:
    592  0364 da                 	phx
-   593  0365 e220               	+A8
+   593                          	+A8
+
+; ******** macro from edit816.a
+   116  0365 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    594  0367 af00fc1b           	lda IO_KEYQ_SIZE
-   595  036b c220               	+A16
+   595                          	+A16
+
+; ******** macro from edit816.a
+   120  036b c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    596  036d 29ff00             	and #$00ff
    597  0370 d003               	bne .k
    598  0372 20d016             	jsr render
@@ -627,21 +978,118 @@
    625                          k_up:
    626  039e a90100             	lda #1
    627  03a1 8576               	sta vert
-   628  03a3 a5088550a50a8552   	+LD32 cur, t0
+   628                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  03a3 a508                lda .s
+   129  03a5 8550                sta .r
+   130  03a7 a50a                lda .s+2
+   131  03a9 8552                sta .r+2
+
+; ******** Source: edit816.a
    629  03ab 206c12             	jsr linestart
-   630  03ae a5500552           	+ZERO32 t0
+   630                          	+ZERO32 t0
+
+; ******** macro from edit816.a
+   171                          .r
+   172  03ae a550                lda .r
+   173  03b0 0552                ora .r+2
+
+; ******** Source: edit816.a
    631  03b2 f051               	beq .r				; the first line
-   632  03b4 a5508558a552855a   	+LD32 t0, t2
-   633  03bc a550d002c652c650   	+DEC32 t0
+   632                          	+LD32 t0, t2
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  03b4 a550                lda .s
+   129  03b6 8558                sta .r
+   130  03b8 a552                lda .s+2
+   131  03ba 855a                sta .r+2
+
+; ******** Source: edit816.a
+   633                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  03bc a550                lda .r
+   167  03be d002                bne +
+   168  03c0 c652                dec .r+2
+   169  03c2 c650               + dec .r
+
+; ******** Source: edit816.a
    634  03c4 206c12             	jsr linestart			; the line above
-   635  03c7 38a558e5508554a5...	+SUB32 t2, t0, t1
-   636  03d4 a554d002c656c654   	+DEC32 t1			; its length
-   637  03dc a518855ca51a855e   	+LD32 goal, t3
-   638  03e4 a556c55ed004a554...	+CMP32 t1, t3
+   635                          	+SUB32 t2, t0, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  03c7 38                  sec
+   144  03c8 a558                lda .a
+   145  03ca e550                sbc .b
+   146  03cc 8554                sta .r
+   147  03ce a55a                lda .a+2
+   148  03d0 e552                sbc .b+2
+   149  03d2 8556                sta .r+2
+
+; ******** Source: edit816.a
+   636                          	+DEC32 t1			;
+
+; ******** macro from edit816.a
+   165                          .r
+   166  03d4 a554                lda .r
+   167  03d6 d002                bne +
+   168  03d8 c656                dec .r+2
+   169  03da c654               + dec .r
+
+; ******** Source: edit816.a
+   636                           its length
+   637                          	+LD32 goal, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  03dc a518                lda .s
+   129  03de 855c                sta .r
+   130  03e0 a51a                lda .s+2
+   131  03e2 855e                sta .r+2
+
+; ******** Source: edit816.a
+   638                          	+CMP32 t1, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  03e4 a556                lda .a+2
+   153  03e6 c55e                cmp .b+2
+   154  03e8 d004                bne +
+   155  03ea a554                lda .a
+   156  03ec c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    639  03ee b008               	bcs .s
-   640  03f0 a554855ca556855e   	+LD32 t1, t3
+   640                          	+LD32 t1, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  03f0 a554                lda .s
+   129  03f2 855c                sta .r
+   130  03f4 a556                lda .s+2
+   131  03f6 855e                sta .r+2
+
+; ******** Source: edit816.a
    641                          .s:
-   642  03f8 18a550655c8508a5...	+ADD32 t0, t3, cur
+   642                          	+ADD32 t0, t3, cur
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  03f8 18                  clc
+   135  03f9 a550                lda .a
+   136  03fb 655c                adc .b
+   137  03fd 8508                sta .r
+   138  03ff a552                lda .a+2
+   139  0401 655e                adc .b+2
+   140  0403 850a                sta .r+2
+
+; ******** Source: edit816.a
    643                          .r:
    644  0405 60                 	rts
    645                          
@@ -649,46 +1097,240 @@
    647                          k_down:
    648  0406 a90100             	lda #1
    649  0409 8576               	sta vert
-   650  040b a5088550a50a8552   	+LD32 cur, t0
+   650                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  040b a508                lda .s
+   129  040d 8550                sta .r
+   130  040f a50a                lda .s+2
+   131  0411 8552                sta .r+2
+
+; ******** Source: edit816.a
    651  0413 20cd12             	jsr lineend
-   652  0416 a552c506d004a550...	+CMP32 t0, len
+   652                          	+CMP32 t0, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0416 a552                lda .a+2
+   153  0418 c506                cmp .b+2
+   154  041a d004                bne +
+   155  041c a550                lda .a
+   156  041e c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    653  0420 b047               	bcs .r				; the last line
-   654  0422 e650d002e652       	+INC32 t0
-   655  0428 a5508558a552855a   	+LD32 t0, t2			; the next line
+   654                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0422 e650                inc .r
+   161  0424 d002                bne +
+   162  0426 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+   655                          	+LD32 t0, t2			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0428 a550                lda .s
+   129  042a 8558                sta .r
+   130  042c a552                lda .s+2
+   131  042e 855a                sta .r+2
+
+; ******** Source: edit816.a
+   655                           the next line
    656  0430 20cd12             	jsr lineend
-   657  0433 38a550e5588550a5...	+SUB32 t0, t2, t0		; its length
-   658  0440 a518855ca51a855e   	+LD32 goal, t3
-   659  0448 a552c55ed004a550...	+CMP32 t0, t3
+   657                          	+SUB32 t0, t2, t0		;
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0433 38                  sec
+   144  0434 a550                lda .a
+   145  0436 e558                sbc .b
+   146  0438 8550                sta .r
+   147  043a a552                lda .a+2
+   148  043c e55a                sbc .b+2
+   149  043e 8552                sta .r+2
+
+; ******** Source: edit816.a
+   657                           its length
+   658                          	+LD32 goal, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0440 a518                lda .s
+   129  0442 855c                sta .r
+   130  0444 a51a                lda .s+2
+   131  0446 855e                sta .r+2
+
+; ******** Source: edit816.a
+   659                          	+CMP32 t0, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0448 a552                lda .a+2
+   153  044a c55e                cmp .b+2
+   154  044c d004                bne +
+   155  044e a550                lda .a
+   156  0450 c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    660  0452 b008               	bcs .s
-   661  0454 a550855ca552855e   	+LD32 t0, t3
+   661                          	+LD32 t0, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0454 a550                lda .s
+   129  0456 855c                sta .r
+   130  0458 a552                lda .s+2
+   131  045a 855e                sta .r+2
+
+; ******** Source: edit816.a
    662                          .s:
-   663  045c 18a558655c8508a5...	+ADD32 t2, t3, cur
+   663                          	+ADD32 t2, t3, cur
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  045c 18                  clc
+   135  045d a558                lda .a
+   136  045f 655c                adc .b
+   137  0461 8508                sta .r
+   138  0463 a55a                lda .a+2
+   139  0465 655e                adc .b+2
+   140  0467 850a                sta .r+2
+
+; ******** Source: edit816.a
    664                          .r:
    665  0469 60                 	rts
    666                          
    667                          	!zone k_left
    668                          k_left:
-   669  046a a508050a           	+ZERO32 cur
+   669                          	+ZERO32 cur
+
+; ******** macro from edit816.a
+   171                          .r
+   172  046a a508                lda .r
+   173  046c 050a                ora .r+2
+
+; ******** Source: edit816.a
    670  046e f008               	beq .r
-   671  0470 a508d002c60ac608   	+DEC32 cur
+   671                          	+DEC32 cur
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0470 a508                lda .r
+   167  0472 d002                bne +
+   168  0474 c60a                dec .r+2
+   169  0476 c608               + dec .r
+
+; ******** Source: edit816.a
    672                          .r:
    673  0478 60                 	rts
    674                          
    675                          	!zone k_right
    676                          k_right:
-   677  0479 a50ac506d004a508...	+CMP32 cur, len
+   677                          	+CMP32 cur, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0479 a50a                lda .a+2
+   153  047b c506                cmp .b+2
+   154  047d d004                bne +
+   155  047f a508                lda .a
+   156  0481 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    678  0483 b006               	bcs .r
-   679  0485 e608d002e60a       	+INC32 cur
+   679                          	+INC32 cur
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0485 e608                inc .r
+   161  0487 d002                bne +
+   162  0489 e60a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    680                          .r:
    681  048b 60                 	rts
    682                          
    683                          ; ^F: the start of the next word (words end at spaces and returns)
    684                          	!zone k_wright
    685                          k_wright:
-   686  048c a5088554a50a8556   	+LD32 cur, t1
-   687  0494 18a54465548548a5...	+PHYS t1, ptr
+   686                          	+LD32 cur, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  048c a508                lda .s
+   129  048e 8554                sta .r
+   130  0490 a50a                lda .s+2
+   131  0492 8556                sta .r+2
+
+; ******** Source: edit816.a
+   687                          	+PHYS t1, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0494 18                  clc
+   135  0495 a544                lda .a
+   136  0497 6554                adc .b
+   137  0499 8548                sta .r
+   138  049b a546                lda .a+2
+   139  049d 6556                adc .b+2
+   140  049f 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  04a1 a556                lda .a+2
+   153  04a3 c59a                cmp .b+2
+   154  04a5 d004                bne +
+   155  04a7 a554                lda .a
+   156  04a9 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  04ab 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  04ad 18                  clc
+   135  04ae a548                lda .a
+   136  04b0 659c                adc .b
+   137  04b2 8548                sta .r
+   138  04b4 a54a                lda .a+2
+   139  04b6 659e                adc .b+2
+   140  04b8 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
    688                          .a:
-   689  04ba a556c506d004a554...	+CMP32 t1, len
+   689                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  04ba a556                lda .a+2
+   153  04bc c506                cmp .b+2
+   154  04be d004                bne +
+   155  04c0 a554                lda .a
+   156  04c2 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    690  04c4 b06e               	bcs .s
    691  04c6 a748               	lda [ptr]
    692  04c8 29ff00             	and #$00ff
@@ -696,11 +1338,70 @@
    694  04ce f027               	beq .b
    695  04d0 c90d00             	cmp #13
    696  04d3 f022               	beq .b
-   697  04d5 e648d002e64aa54a...	+NEXT ptr
-   698  04ef e654d002e656       	+INC32 t1
+   697                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  04d5 e648                inc .r
+   161  04d7 d002                bne +
+   162  04d9 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  04db a54a                lda .a+2
+   153  04dd c5a2                cmp .b+2
+   154  04df d004                bne +
+   155  04e1 a548                lda .a
+   156  04e3 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  04e5 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  04e7 a5a4                lda .s
+   129  04e9 8548                sta .r
+   130  04eb a5a6                lda .s+2
+   131  04ed 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+   698                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  04ef e654                inc .r
+   161  04f1 d002                bne +
+   162  04f3 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    699  04f5 80c3               	bra .a
    700                          .b:
-   701  04f7 a556c506d004a554...	+CMP32 t1, len
+   701                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  04f7 a556                lda .a+2
+   153  04f9 c506                cmp .b+2
+   154  04fb d004                bne +
+   155  04fd a554                lda .a
+   156  04ff c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    702  0501 b031               	bcs .s
    703  0503 a748               	lda [ptr]
    704  0505 29ff00             	and #$00ff
@@ -709,24 +1410,181 @@
    707  050d c90d00             	cmp #13
    708  0510 d022               	bne .s
    709                          .n:
-   710  0512 e648d002e64aa54a...	+NEXT ptr
-   711  052c e654d002e656       	+INC32 t1
+   710                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0512 e648                inc .r
+   161  0514 d002                bne +
+   162  0516 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0518 a54a                lda .a+2
+   153  051a c5a2                cmp .b+2
+   154  051c d004                bne +
+   155  051e a548                lda .a
+   156  0520 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  0522 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0524 a5a4                lda .s
+   129  0526 8548                sta .r
+   130  0528 a5a6                lda .s+2
+   131  052a 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+   711                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  052c e654                inc .r
+   161  052e d002                bne +
+   162  0530 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    712  0532 80c3               	bra .b
    713                          .s:
-   714  0534 a5548508a556850a   	+LD32 t1, cur
+   714                          	+LD32 t1, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0534 a554                lda .s
+   129  0536 8508                sta .r
+   130  0538 a556                lda .s+2
+   131  053a 850a                sta .r+2
+
+; ******** Source: edit816.a
    715  053c 60                 	rts
    716                          
    717                          ; ^A: the start of this word, or of the one before
    718                          	!zone k_wleft
    719                          k_wleft:
-   720  053d a5088554a50a8556   	+LD32 cur, t1
-   721  0545 18a54465548548a5...	+PHYS t1, ptr
+   720                          	+LD32 cur, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  053d a508                lda .s
+   129  053f 8554                sta .r
+   130  0541 a50a                lda .s+2
+   131  0543 8556                sta .r+2
+
+; ******** Source: edit816.a
+   721                          	+PHYS t1, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0545 18                  clc
+   135  0546 a544                lda .a
+   136  0548 6554                adc .b
+   137  054a 8548                sta .r
+   138  054c a546                lda .a+2
+   139  054e 6556                adc .b+2
+   140  0550 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0552 a556                lda .a+2
+   153  0554 c59a                cmp .b+2
+   154  0556 d004                bne +
+   155  0558 a554                lda .a
+   156  055a c598                cmp .b
+   157                          +
+
+; ******** back
+   181  055c 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  055e 18                  clc
+   135  055f a548                lda .a
+   136  0561 659c                adc .b
+   137  0563 8548                sta .r
+   138  0565 a54a                lda .a+2
+   139  0567 659e                adc .b+2
+   140  0569 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
    722                          .a:
-   723  056b a5540556           	+ZERO32 t1
+   723                          	+ZERO32 t1
+
+; ******** macro from edit816.a
+   171                          .r
+   172  056b a554                lda .r
+   173  056d 0556                ora .r+2
+
+; ******** Source: edit816.a
    724  056f d003               	bne +
    725  0571 4cfe05             	jmp .s
    726                          +
-   727  0574 a54ac5a6d004a548...	+PREV ptr
+   727                          	+PREV ptr
+
+; ******** macro from edit816.a
+   192                          .p
+   193                           +CMP32 .p, gea
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0574 a54a                lda .a+2
+   153  0576 c5a6                cmp .b+2
+   154  0578 d004                bne +
+   155  057a a548                lda .a
+   156  057c c5a4                cmp .b
+   157                          +
+
+; ******** back
+   194  057e d008                bne +
+   195                           +LD32 gsa, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0580 a5a0                lda .s
+   129  0582 8548                sta .r
+   130  0584 a5a2                lda .s+2
+   131  0586 854a                sta .r+2
+
+; ******** back
+   196                          +
+   197                           +DEC32 .p
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0588 a548                lda .r
+   167  058a d002                bne +
+   168  058c c64a                dec .r+2
+   169  058e c648               + dec .r
+
+; ******** back
+
+; ******** Source: edit816.a
    728  0590 a748               	lda [ptr]
    729  0592 29ff00             	and #$00ff
    730  0595 c92000             	cmp #' '
@@ -734,24 +1592,136 @@
    732  059a c90d00             	cmp #13
    733  059d d00a               	bne .b0
    734                          .n:
-   735  059f a554d002c656c654   	+DEC32 t1
+   735                          	+DEC32 t1
+
+; ******** macro from edit816.a
+   165                          .r
+   166  059f a554                lda .r
+   167  05a1 d002                bne +
+   168  05a3 c656                dec .r+2
+   169  05a5 c654               + dec .r
+
+; ******** Source: edit816.a
    736  05a7 80c2               	bra .a
    737                          .b0:
-   738  05a9 e648d002e64aa54a...	+NEXT ptr
+   738                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  05a9 e648                inc .r
+   161  05ab d002                bne +
+   162  05ad e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  05af a54a                lda .a+2
+   153  05b1 c5a2                cmp .b+2
+   154  05b3 d004                bne +
+   155  05b5 a548                lda .a
+   156  05b7 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  05b9 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  05bb a5a4                lda .s
+   129  05bd 8548                sta .r
+   130  05bf a5a6                lda .s+2
+   131  05c1 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
    739                          .b:
-   740  05c3 a5540556           	+ZERO32 t1
+   740                          	+ZERO32 t1
+
+; ******** macro from edit816.a
+   171                          .r
+   172  05c3 a554                lda .r
+   173  05c5 0556                ora .r+2
+
+; ******** Source: edit816.a
    741  05c7 f035               	beq .s
-   742  05c9 a54ac5a6d004a548...	+PREV ptr
+   742                          	+PREV ptr
+
+; ******** macro from edit816.a
+   192                          .p
+   193                           +CMP32 .p, gea
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  05c9 a54a                lda .a+2
+   153  05cb c5a6                cmp .b+2
+   154  05cd d004                bne +
+   155  05cf a548                lda .a
+   156  05d1 c5a4                cmp .b
+   157                          +
+
+; ******** back
+   194  05d3 d008                bne +
+   195                           +LD32 gsa, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  05d5 a5a0                lda .s
+   129  05d7 8548                sta .r
+   130  05d9 a5a2                lda .s+2
+   131  05db 854a                sta .r+2
+
+; ******** back
+   196                          +
+   197                           +DEC32 .p
+
+; ******** macro from edit816.a
+   165                          .r
+   166  05dd a548                lda .r
+   167  05df d002                bne +
+   168  05e1 c64a                dec .r+2
+   169  05e3 c648               + dec .r
+
+; ******** back
+
+; ******** Source: edit816.a
    743  05e5 a748               	lda [ptr]
    744  05e7 29ff00             	and #$00ff
    745  05ea c92000             	cmp #' '
    746  05ed f00f               	beq .s
    747  05ef c90d00             	cmp #13
    748  05f2 f00a               	beq .s
-   749  05f4 a554d002c656c654   	+DEC32 t1
+   749                          	+DEC32 t1
+
+; ******** macro from edit816.a
+   165                          .r
+   166  05f4 a554                lda .r
+   167  05f6 d002                bne +
+   168  05f8 c656                dec .r+2
+   169  05fa c654               + dec .r
+
+; ******** Source: edit816.a
    750  05fc 80c5               	bra .b
    751                          .s:
-   752  05fe a5548508a556850a   	+LD32 t1, cur
+   752                          	+LD32 t1, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  05fe a554                lda .s
+   129  0600 8508                sta .r
+   130  0602 a556                lda .s+2
+   131  0604 850a                sta .r+2
+
+; ******** Source: edit816.a
    753  0606 60                 	rts
    754                          
    755                          ; ^R: a screen up (the text and the cursor move together)
@@ -760,13 +1730,56 @@
    758  0607 a92000             	lda #ROWS-1
    759  060a 8568               	sta t6
    760                          .l:
-   761  060c a50c050e           	+ZERO32 top
+   761                          	+ZERO32 top
+
+; ******** macro from edit816.a
+   171                          .r
+   172  060c a50c                lda .r
+   173  060e 050e                ora .r+2
+
+; ******** Source: edit816.a
    762  0610 f023               	beq .c
-   763  0612 a50c8550a50e8552   	+LD32 top, t0
-   764  061a a550d002c652c650   	+DEC32 t0
+   763                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0612 a50c                lda .s
+   129  0614 8550                sta .r
+   130  0616 a50e                lda .s+2
+   131  0618 8552                sta .r+2
+
+; ******** Source: edit816.a
+   764                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  061a a550                lda .r
+   167  061c d002                bne +
+   168  061e c652                dec .r+2
+   169  0620 c650               + dec .r
+
+; ******** Source: edit816.a
    765  0622 206c12             	jsr linestart
-   766  0625 a550850ca552850e   	+LD32 t0, top
-   767  062d a510d002c612c610   	+DEC32 topln
+   766                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0625 a550                lda .s
+   129  0627 850c                sta .r
+   130  0629 a552                lda .s+2
+   131  062b 850e                sta .r+2
+
+; ******** Source: edit816.a
+   767                          	+DEC32 topln
+
+; ******** macro from edit816.a
+   165                          .r
+   166  062d a510                lda .r
+   167  062f d002                bne +
+   168  0631 c612                dec .r+2
+   169  0633 c610               + dec .r
+
+; ******** Source: edit816.a
    768                          .c:
    769  0635 209e03             	jsr k_up
    770  0638 c668               	dec t6
@@ -781,16 +1794,72 @@
    779  0642 a92000             	lda #ROWS-1
    780  0645 8568               	sta t6
    781                          .l:
-   782  0647 a5088550a50a8552   	+LD32 cur, t0
+   782                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0647 a508                lda .s
+   129  0649 8550                sta .r
+   130  064b a50a                lda .s+2
+   131  064d 8552                sta .r+2
+
+; ******** Source: edit816.a
    783  064f 20cd12             	jsr lineend
-   784  0652 a552c506d004a550...	+CMP32 t0, len
+   784                          	+CMP32 t0, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0652 a552                lda .a+2
+   153  0654 c506                cmp .b+2
+   154  0656 d004                bne +
+   155  0658 a550                lda .a
+   156  065a c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    785  065c b026               	bcs .r				; on the last line
    786  065e 200604             	jsr k_down
-   787  0661 a50c8550a50e8552   	+LD32 top, t0
+   787                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0661 a50c                lda .s
+   129  0663 8550                sta .r
+   130  0665 a50e                lda .s+2
+   131  0667 8552                sta .r+2
+
+; ******** Source: edit816.a
    788  0669 20cd12             	jsr lineend
-   789  066c e650d002e652       	+INC32 t0
-   790  0672 a550850ca552850e   	+LD32 t0, top
-   791  067a e610d002e612       	+INC32 topln
+   789                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  066c e650                inc .r
+   161  066e d002                bne +
+   162  0670 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+   790                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0672 a550                lda .s
+   129  0674 850c                sta .r
+   130  0676 a552                lda .s+2
+   131  0678 850e                sta .r+2
+
+; ******** Source: edit816.a
+   791                          	+INC32 topln
+
+; ******** macro from edit816.a
+   159                          .r
+   160  067a e610                inc .r
+   161  067c d002                bne +
+   162  067e e612                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    792  0680 c668               	dec t6
    793  0682 d0c3               	bne .l
    794                          .r:
@@ -801,13 +1870,56 @@
    799                          k_scrup:
    800  0685 a90100             	lda #1
    801  0688 8576               	sta vert
-   802  068a a50c050e           	+ZERO32 top
+   802                          	+ZERO32 top
+
+; ******** macro from edit816.a
+   171                          .r
+   172  068a a50c                lda .r
+   173  068c 050e                ora .r+2
+
+; ******** Source: edit816.a
    803  068e f02e               	beq .r
-   804  0690 a50c8550a50e8552   	+LD32 top, t0
-   805  0698 a550d002c652c650   	+DEC32 t0
+   804                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0690 a50c                lda .s
+   129  0692 8550                sta .r
+   130  0694 a50e                lda .s+2
+   131  0696 8552                sta .r+2
+
+; ******** Source: edit816.a
+   805                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0698 a550                lda .r
+   167  069a d002                bne +
+   168  069c c652                dec .r+2
+   169  069e c650               + dec .r
+
+; ******** Source: edit816.a
    806  06a0 206c12             	jsr linestart
-   807  06a3 a550850ca552850e   	+LD32 t0, top
-   808  06ab a510d002c612c610   	+DEC32 topln
+   807                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  06a3 a550                lda .s
+   129  06a5 850c                sta .r
+   130  06a7 a552                lda .s+2
+   131  06a9 850e                sta .r+2
+
+; ******** Source: edit816.a
+   808                          	+DEC32 topln
+
+; ******** macro from edit816.a
+   165                          .r
+   166  06ab a510                lda .r
+   167  06ad d002                bne +
+   168  06af c612                dec .r+2
+   169  06b1 c610               + dec .r
+
+; ******** Source: edit816.a
    809  06b3 a524               	lda row
    810  06b5 1a                 	inc
    811  06b6 c92100             	cmp #ROWS
@@ -821,13 +1933,60 @@
    819                          k_scrdn:
    820  06bf a90100             	lda #1
    821  06c2 8576               	sta vert
-   822  06c4 a50c8550a50e8552   	+LD32 top, t0
+   822                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  06c4 a50c                lda .s
+   129  06c6 8550                sta .r
+   130  06c8 a50e                lda .s+2
+   131  06ca 8552                sta .r+2
+
+; ******** Source: edit816.a
    823  06cc 20cd12             	jsr lineend
-   824  06cf a552c506d004a550...	+CMP32 t0, len
+   824                          	+CMP32 t0, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  06cf a552                lda .a+2
+   153  06d1 c506                cmp .b+2
+   154  06d3 d004                bne +
+   155  06d5 a550                lda .a
+   156  06d7 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    825  06d9 b01b               	bcs .r				; the top line is the last
-   826  06db e650d002e652       	+INC32 t0
-   827  06e1 a550850ca552850e   	+LD32 t0, top
-   828  06e9 e610d002e612       	+INC32 topln
+   826                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  06db e650                inc .r
+   161  06dd d002                bne +
+   162  06df e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+   827                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  06e1 a550                lda .s
+   129  06e3 850c                sta .r
+   130  06e5 a552                lda .s+2
+   131  06e7 850e                sta .r+2
+
+; ******** Source: edit816.a
+   828                          	+INC32 topln
+
+; ******** macro from edit816.a
+   159                          .r
+   160  06e9 e610                inc .r
+   161  06eb d002                bne +
+   162  06ed e612                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    829  06ef a524               	lda row
    830  06f1 d003               	bne .r
    831  06f3 4c0604             	jmp k_down			; it was on the top row
@@ -836,20 +1995,72 @@
    834                          
    835                          ; ^Q S, ^Q D, ^Q R, ^Q C: the start or end of the line, of the text
    836                          k_home:
-   837  06f7 a5088550a50a8552   	+LD32 cur, t0
+   837                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  06f7 a508                lda .s
+   129  06f9 8550                sta .r
+   130  06fb a50a                lda .s+2
+   131  06fd 8552                sta .r+2
+
+; ******** Source: edit816.a
    838  06ff 206c12             	jsr linestart
-   839  0702 a5508508a552850a   	+LD32 t0, cur
+   839                          	+LD32 t0, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0702 a550                lda .s
+   129  0704 8508                sta .r
+   130  0706 a552                lda .s+2
+   131  0708 850a                sta .r+2
+
+; ******** Source: edit816.a
    840  070a 60                 	rts
    841                          k_end:
-   842  070b a5088550a50a8552   	+LD32 cur, t0
+   842                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  070b a508                lda .s
+   129  070d 8550                sta .r
+   130  070f a50a                lda .s+2
+   131  0711 8552                sta .r+2
+
+; ******** Source: edit816.a
    843  0713 20cd12             	jsr lineend
-   844  0716 a5508508a552850a   	+LD32 t0, cur
+   844                          	+LD32 t0, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0716 a550                lda .s
+   129  0718 8508                sta .r
+   130  071a a552                lda .s+2
+   131  071c 850a                sta .r+2
+
+; ******** Source: edit816.a
    845  071e 60                 	rts
    846                          k_top:
-   847  071f 6408640a           	+CLR32 cur
+   847                          	+CLR32 cur
+
+; ******** macro from edit816.a
+   123                          .r
+   124  071f 6408                stz .r
+   125  0721 640a                stz .r+2
+
+; ******** Source: edit816.a
    848  0723 60                 	rts
    849                          k_bot:
-   850  0724 a5048508a506850a   	+LD32 len, cur
+   850                          	+LD32 len, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0724 a504                lda .s
+   129  0726 8508                sta .r
+   130  0728 a506                lda .s+2
+   131  072a 850a                sta .r+2
+
+; ******** Source: edit816.a
    851  072c 60                 	rts
    852                          
    853                          ; ---------------------------------------------------------------- typing and deleting
@@ -859,18 +2070,95 @@
    857                          typechar:
    858  072d a574               	lda ins
    859  072f d04b               	bne tcins
-   860  0731 a50ac506d004a508...	+CMP32 cur, len
+   860                          	+CMP32 cur, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0731 a50a                lda .a+2
+   153  0733 c506                cmp .b+2
+   154  0735 d004                bne +
+   155  0737 a508                lda .a
+   156  0739 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    861  073b b03f               	bcs tcins
-   862  073d 18a54465088548a5...	+PHYS cur, ptr
+   862                          	+PHYS cur, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  073d 18                  clc
+   135  073e a544                lda .a
+   136  0740 6508                adc .b
+   137  0742 8548                sta .r
+   138  0744 a546                lda .a+2
+   139  0746 650a                adc .b+2
+   140  0748 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  074a a50a                lda .a+2
+   153  074c c59a                cmp .b+2
+   154  074e d004                bne +
+   155  0750 a508                lda .a
+   156  0752 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  0754 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0756 18                  clc
+   135  0757 a548                lda .a
+   136  0759 659c                adc .b
+   137  075b 8548                sta .r
+   138  075d a54a                lda .a+2
+   139  075f 659e                adc .b+2
+   140  0761 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
    863  0763 a748               	lda [ptr]
    864  0765 29ff00             	and #$00ff
    865  0768 c90d00             	cmp #13
    866  076b f00f               	beq tcins
    867  076d a58a               	lda key
-   868  076f e220               	+A8
+   868                          	+A8
+
+; ******** macro from edit816.a
+   116  076f e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    869  0771 8748               	sta [ptr]
-   870  0773 c220               	+A16
-   871  0775 e608d002e60a       	+INC32 cur
+   870                          	+A16
+
+; ******** macro from edit816.a
+   120  0773 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+   871                          	+INC32 cur
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0775 e608                inc .r
+   161  0777 d002                bne +
+   162  0779 e60a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    872  077b 60                 	rts
    873                          tcins:
    874  077c a90100             	lda #1
@@ -878,14 +2166,62 @@
    876  0781 6456               	stz t1+2
    877  0783 202c13             	jsr room
    878  0786 b026               	bcs .r
-   879  0788 a5088550a50a8552   	+LD32 cur, t0
+   879                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0788 a508                lda .s
+   129  078a 8550                sta .r
+   130  078c a50a                lda .s+2
+   131  078e 8552                sta .r+2
+
+; ******** Source: edit816.a
    880  0790 203414             	jsr gap
-   881  0793 18a54465088548a5...	+PTRAT cur, ptr
+   881                          	+PTRAT cur, ptr
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0793 18                  clc
+   135  0794 a544                lda .a
+   136  0796 6508                adc .b
+   137  0798 8548                sta .r
+   138  079a a546                lda .a+2
+   139  079c 650a                adc .b+2
+   140  079e 854a                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
    882  07a0 a58a               	lda key
-   883  07a2 e220               	+A8
+   883                          	+A8
+
+; ******** macro from edit816.a
+   116  07a2 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    884  07a4 8748               	sta [ptr]
-   885  07a6 c220               	+A16
-   886  07a8 e608d002e60a       	+INC32 cur
+   885                          	+A16
+
+; ******** macro from edit816.a
+   120  07a6 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+   886                          	+INC32 cur
+
+; ******** macro from edit816.a
+   159                          .r
+   160  07a8 e608                inc .r
+   161  07aa d002                bne +
+   162  07ac e60a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    887                          .r:
    888  07ae 60                 	rts
    889                          
@@ -903,22 +2239,81 @@
    901  07bb 6456               	stz t1+2
    902  07bd 202c13             	jsr room
    903  07c0 b020               	bcs .r
-   904  07c2 a5088550a50a8552   	+LD32 cur, t0
+   904                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  07c2 a508                lda .s
+   129  07c4 8550                sta .r
+   130  07c6 a50a                lda .s+2
+   131  07c8 8552                sta .r+2
+
+; ******** Source: edit816.a
    905  07ca 203414             	jsr gap
-   906  07cd 18a54465088548a5...	+PTRAT cur, ptr
-   907  07da e220               	+A8
+   906                          	+PTRAT cur, ptr
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  07cd 18                  clc
+   135  07ce a544                lda .a
+   136  07d0 6508                adc .b
+   137  07d2 8548                sta .r
+   138  07d4 a546                lda .a+2
+   139  07d6 650a                adc .b+2
+   140  07d8 854a                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
+   907                          	+A8
+
+; ******** macro from edit816.a
+   116  07da e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
    908  07dc a90d               	lda #13
    909  07de 8748               	sta [ptr]
-   910  07e0 c220               	+A16
+   910                          	+A16
+
+; ******** macro from edit816.a
+   120  07e0 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
    911                          .r:
    912  07e2 60                 	rts
    913                          
    914                          ; ^G: the character at the cursor goes
    915                          	!zone k_delc
    916                          k_delc:
-   917  07e3 a50ac506d004a508...	+CMP32 cur, len
+   917                          	+CMP32 cur, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  07e3 a50a                lda .a+2
+   153  07e5 c506                cmp .b+2
+   154  07e7 d004                bne +
+   155  07e9 a508                lda .a
+   156  07eb c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    918  07ed b012               	bcs .r
-   919  07ef a5088550a50a8552   	+LD32 cur, t0
+   919                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  07ef a508                lda .s
+   129  07f1 8550                sta .r
+   130  07f3 a50a                lda .s+2
+   131  07f5 8552                sta .r+2
+
+; ******** Source: edit816.a
    920  07f7 a90100             	lda #1
    921  07fa 8554               	sta t1
    922  07fc 6456               	stz t1+2
@@ -929,10 +2324,35 @@
    927                          ; Delete: the character before the cursor goes
    928                          	!zone k_bs
    929                          k_bs:
-   930  0802 a508050a           	+ZERO32 cur
+   930                          	+ZERO32 cur
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0802 a508                lda .r
+   173  0804 050a                ora .r+2
+
+; ******** Source: edit816.a
    931  0806 f01a               	beq .r
-   932  0808 a508d002c60ac608   	+DEC32 cur
-   933  0810 a5088550a50a8552   	+LD32 cur, t0
+   932                          	+DEC32 cur
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0808 a508                lda .r
+   167  080a d002                bne +
+   168  080c c60a                dec .r+2
+   169  080e c608               + dec .r
+
+; ******** Source: edit816.a
+   933                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0810 a508                lda .s
+   129  0812 8550                sta .r
+   130  0814 a50a                lda .s+2
+   131  0816 8552                sta .r+2
+
+; ******** Source: edit816.a
    934  0818 a90100             	lda #1
    935  081b 8554               	sta t1
    936  081d 6456               	stz t1+2
@@ -943,21 +2363,115 @@
    941                          ; ^T: the word at the cursor goes, and the spaces after it (at a return: the return)
    942                          	!zone k_delw
    943                          k_delw:
-   944  0823 a5088550a50a8552   	+LD32 cur, t0
-   945  082b a5088554a50a8556   	+LD32 cur, t1
-   946  0833 a556c506d004a554...	+CMP32 t1, len
+   944                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0823 a508                lda .s
+   129  0825 8550                sta .r
+   130  0827 a50a                lda .s+2
+   131  0829 8552                sta .r+2
+
+; ******** Source: edit816.a
+   945                          	+LD32 cur, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  082b a508                lda .s
+   129  082d 8554                sta .r
+   130  082f a50a                lda .s+2
+   131  0831 8556                sta .r+2
+
+; ******** Source: edit816.a
+   946                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0833 a556                lda .a+2
+   153  0835 c506                cmp .b+2
+   154  0837 d004                bne +
+   155  0839 a554                lda .a
+   156  083b c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    947  083d 9001               	bcc +
    948  083f 60                 	rts
    949                          +
-   950  0840 18a54465548548a5...	+PHYS t1, ptr
+   950                          	+PHYS t1, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0840 18                  clc
+   135  0841 a544                lda .a
+   136  0843 6554                adc .b
+   137  0845 8548                sta .r
+   138  0847 a546                lda .a+2
+   139  0849 6556                adc .b+2
+   140  084b 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  084d a556                lda .a+2
+   153  084f c59a                cmp .b+2
+   154  0851 d004                bne +
+   155  0853 a554                lda .a
+   156  0855 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  0857 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0859 18                  clc
+   135  085a a548                lda .a
+   136  085c 659c                adc .b
+   137  085e 8548                sta .r
+   138  0860 a54a                lda .a+2
+   139  0862 659e                adc .b+2
+   140  0864 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
    951  0866 a748               	lda [ptr]
    952  0868 29ff00             	and #$00ff
    953  086b c90d00             	cmp #13
    954  086e d008               	bne .w
-   955  0870 e654d002e656       	+INC32 t1
+   955                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0870 e654                inc .r
+   161  0872 d002                bne +
+   162  0874 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    956  0876 8075               	bra .cut
    957                          .w:
-   958  0878 a556c506d004a554...	+CMP32 t1, len
+   958                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0878 a556                lda .a+2
+   153  087a c506                cmp .b+2
+   154  087c d004                bne +
+   155  087e a554                lda .a
+   156  0880 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    959  0882 b069               	bcs .cut
    960  0884 a748               	lda [ptr]
    961  0886 29ff00             	and #$00ff
@@ -965,21 +2479,140 @@
    963  088c f027               	beq .sp
    964  088e c90d00             	cmp #13
    965  0891 f05a               	beq .cut
-   966  0893 e648d002e64aa54a...	+NEXT ptr
-   967  08ad e654d002e656       	+INC32 t1
+   966                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0893 e648                inc .r
+   161  0895 d002                bne +
+   162  0897 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0899 a54a                lda .a+2
+   153  089b c5a2                cmp .b+2
+   154  089d d004                bne +
+   155  089f a548                lda .a
+   156  08a1 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  08a3 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  08a5 a5a4                lda .s
+   129  08a7 8548                sta .r
+   130  08a9 a5a6                lda .s+2
+   131  08ab 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+   967                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  08ad e654                inc .r
+   161  08af d002                bne +
+   162  08b1 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    968  08b3 80c3               	bra .w
    969                          .sp:
-   970  08b5 a556c506d004a554...	+CMP32 t1, len
+   970                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  08b5 a556                lda .a+2
+   153  08b7 c506                cmp .b+2
+   154  08b9 d004                bne +
+   155  08bb a554                lda .a
+   156  08bd c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    971  08bf b02c               	bcs .cut
    972  08c1 a748               	lda [ptr]
    973  08c3 29ff00             	and #$00ff
    974  08c6 c92000             	cmp #' '
    975  08c9 d022               	bne .cut
-   976  08cb e648d002e64aa54a...	+NEXT ptr
-   977  08e5 e654d002e656       	+INC32 t1
+   976                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  08cb e648                inc .r
+   161  08cd d002                bne +
+   162  08cf e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  08d1 a54a                lda .a+2
+   153  08d3 c5a2                cmp .b+2
+   154  08d5 d004                bne +
+   155  08d7 a548                lda .a
+   156  08d9 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  08db d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  08dd a5a4                lda .s
+   129  08df 8548                sta .r
+   130  08e1 a5a6                lda .s+2
+   131  08e3 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+   977                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  08e5 e654                inc .r
+   161  08e7 d002                bne +
+   162  08e9 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    978  08eb 80c8               	bra .sp
    979                          .cut:
-   980  08ed 38a554e5508554a5...	+SUB32 t1, t0, t1
+   980                          	+SUB32 t1, t0, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  08ed 38                  sec
+   144  08ee a554                lda .a
+   145  08f0 e550                sbc .b
+   146  08f2 8554                sta .r
+   147  08f4 a556                lda .a+2
+   148  08f6 e552                sbc .b+2
+   149  08f8 8556                sta .r+2
+
+; ******** Source: edit816.a
    981  08fa 4c9614             	jmp cut
    982                          .r:
    983  08fd 60                 	rts
@@ -987,25 +2620,123 @@
    985                          ; ^Y: the line goes (with its return)
    986                          	!zone k_dell
    987                          k_dell:
-   988  08fe a5088550a50a8552   	+LD32 cur, t0
+   988                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  08fe a508                lda .s
+   129  0900 8550                sta .r
+   130  0902 a50a                lda .s+2
+   131  0904 8552                sta .r+2
+
+; ******** Source: edit816.a
    989  0906 20cd12             	jsr lineend
-   990  0909 a552c506d004a550...	+CMP32 t0, len
+   990                          	+CMP32 t0, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0909 a552                lda .a+2
+   153  090b c506                cmp .b+2
+   154  090d d004                bne +
+   155  090f a550                lda .a
+   156  0911 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
    991  0913 b006               	bcs .l
-   992  0915 e650d002e652       	+INC32 t0
+   992                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0915 e650                inc .r
+   161  0917 d002                bne +
+   162  0919 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
    993                          .l:
-   994  091b a550855ca552855e   	+LD32 t0, t3
-   995  0923 a5088550a50a8552   	+LD32 cur, t0
+   994                          	+LD32 t0, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  091b a550                lda .s
+   129  091d 855c                sta .r
+   130  091f a552                lda .s+2
+   131  0921 855e                sta .r+2
+
+; ******** Source: edit816.a
+   995                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0923 a508                lda .s
+   129  0925 8550                sta .r
+   130  0927 a50a                lda .s+2
+   131  0929 8552                sta .r+2
+
+; ******** Source: edit816.a
    996  092b 206c12             	jsr linestart
-   997  092e a5508508a552850a   	+LD32 t0, cur
-   998  0936 38a55ce5508554a5...	+SUB32 t3, t0, t1
+   997                          	+LD32 t0, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  092e a550                lda .s
+   129  0930 8508                sta .r
+   130  0932 a552                lda .s+2
+   131  0934 850a                sta .r+2
+
+; ******** Source: edit816.a
+   998                          	+SUB32 t3, t0, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0936 38                  sec
+   144  0937 a55c                lda .a
+   145  0939 e550                sbc .b
+   146  093b 8554                sta .r
+   147  093d a55e                lda .a+2
+   148  093f e552                sbc .b+2
+   149  0941 8556                sta .r+2
+
+; ******** Source: edit816.a
    999  0943 4c9614             	jmp cut
   1000                          
   1001                          ; ^Q Y: the rest of the line goes
   1002                          k_dele:
-  1003  0946 a5088550a50a8552   	+LD32 cur, t0
+  1003                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0946 a508                lda .s
+   129  0948 8550                sta .r
+   130  094a a50a                lda .s+2
+   131  094c 8552                sta .r+2
+
+; ******** Source: edit816.a
   1004  094e 20cd12             	jsr lineend
-  1005  0951 38a550e5088554a5...	+SUB32 t0, cur, t1
-  1006  095e a5088550a50a8552   	+LD32 cur, t0
+  1005                          	+SUB32 t0, cur, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0951 38                  sec
+   144  0952 a550                lda .a
+   145  0954 e508                sbc .b
+   146  0956 8554                sta .r
+   147  0958 a552                lda .a+2
+   148  095a e50a                sbc .b+2
+   149  095c 8556                sta .r+2
+
+; ******** Source: edit816.a
+  1006                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  095e a508                lda .s
+   129  0960 8550                sta .r
+   130  0962 a50a                lda .s+2
+   131  0964 8552                sta .r+2
+
+; ******** Source: edit816.a
   1007  0966 4c9614             	jmp cut
   1008                          
   1009                          ; ^V: insert or overwrite
@@ -1038,7 +2769,16 @@
   1036  098d af48ca17           	lda E_FIND
   1037  0991 29ff00             	and #$00ff
   1038  0994 f00b               	beq .r
-  1039  0996 a5088550a50a8552   	+LD32 cur, t0
+  1039                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0996 a508                lda .s
+   129  0998 8550                sta .r
+   130  099a a50a                lda .s+2
+   131  099c 8552                sta .r+2
+
+; ******** Source: edit816.a
   1040  099e 4cbd09             	jmp search
   1041                          .r:
   1042  09a1 60                 	rts
@@ -1049,8 +2789,26 @@
   1047  09a2 af48ca17           	lda E_FIND
   1048  09a6 29ff00             	and #$00ff
   1049  09a9 f011               	beq .r
-  1050  09ab a5088550a50a8552   	+LD32 cur, t0
-  1051  09b3 e650d002e652       	+INC32 t0
+  1050                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  09ab a508                lda .s
+   129  09ad 8550                sta .r
+   130  09af a50a                lda .s+2
+   131  09b1 8552                sta .r+2
+
+; ******** Source: edit816.a
+  1051                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  09b3 e650                inc .r
+   161  09b5 d002                bne +
+   162  09b7 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1052  09b9 4cbd09             	jmp search
   1053                          .r:
   1054  09bc 60                 	rts
@@ -1062,14 +2820,83 @@
   1060  09c1 29ff00             	and #$00ff
   1061  09c4 8558               	sta t2				; its length
   1062  09c6 645a               	stz t2+2
-  1063  09c8 38a504e5588560a5...	+SUB32 len, t2, t4		; the last place it can start
+  1063                          	+SUB32 len, t2, t4		;
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  09c8 38                  sec
+   144  09c9 a504                lda .a
+   145  09cb e558                sbc .b
+   146  09cd 8560                sta .r
+   147  09cf a506                lda .a+2
+   148  09d1 e55a                sbc .b+2
+   149  09d3 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1063                           the last place it can start
   1064  09d5 907f               	bcc .nf
   1065                          .l:
-  1066  09d7 a552c562d004a550...	+CMP32 t0, t4
+  1066                          	+CMP32 t0, t4
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  09d7 a552                lda .a+2
+   153  09d9 c562                cmp .b+2
+   154  09db d004                bne +
+   155  09dd a550                lda .a
+   156  09df c560                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1067  09e1 f002               	beq .t
   1068  09e3 b071               	bcs .nf
   1069                          .t:
-  1070  09e5 18a54465508548a5...	+PHYS t0, ptr
+  1070                          	+PHYS t0, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  09e5 18                  clc
+   135  09e6 a544                lda .a
+   136  09e8 6550                adc .b
+   137  09ea 8548                sta .r
+   138  09ec a546                lda .a+2
+   139  09ee 6552                adc .b+2
+   140  09f0 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  09f2 a552                lda .a+2
+   153  09f4 c59a                cmp .b+2
+   154  09f6 d004                bne +
+   155  09f8 a550                lda .a
+   156  09fa c598                cmp .b
+   157                          +
+
+; ******** back
+   181  09fc 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  09fe 18                  clc
+   135  09ff a548                lda .a
+   136  0a01 659c                adc .b
+   137  0a03 8548                sta .r
+   138  0a05 a54a                lda .a+2
+   139  0a07 659e                adc .b+2
+   140  0a09 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
   1071  0a0b a20000             	ldx #0
   1072                          .c:
   1073  0a0e a748               	lda [ptr]
@@ -1081,17 +2908,83 @@
   1079  0a1f 20610a             	jsr fold
   1080  0a22 c564               	cmp t5
   1081  0a24 d028               	bne .n
-  1082  0a26 e648d002e64aa54a...	+NEXT ptr
+  1082                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0a26 e648                inc .r
+   161  0a28 d002                bne +
+   162  0a2a e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0a2c a54a                lda .a+2
+   153  0a2e c5a2                cmp .b+2
+   154  0a30 d004                bne +
+   155  0a32 a548                lda .a
+   156  0a34 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  0a36 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a38 a5a4                lda .s
+   129  0a3a 8548                sta .r
+   130  0a3c a5a6                lda .s+2
+   131  0a3e 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
   1083  0a40 e8                 	inx
   1084  0a41 e458               	cpx t2
   1085  0a43 90c9               	bcc .c
-  1086  0a45 a5508508a552850a   	+LD32 t0, cur
+  1086                          	+LD32 t0, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a45 a550                lda .s
+   129  0a47 8508                sta .r
+   130  0a49 a552                lda .s+2
+   131  0a4b 850a                sta .r+2
+
+; ******** Source: edit816.a
   1087  0a4d 60                 	rts
   1088                          .n:
-  1089  0a4e e650d002e652       	+INC32 t0
+  1089                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0a4e e650                inc .r
+   161  0a50 d002                bne +
+   162  0a52 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1090  0a54 8081               	bra .l
   1091                          .nf:
-  1092  0a56 a9be1a8530a91e00...	+MSG m_nf
+  1092                          	+MSG m_nf
+
+; ******** macro from edit816.a
+   199                          .s
+   200  0a56 a9be1a              lda #.s
+   201  0a59 8530                sta msg
+   202  0a5b a91e00              lda #EDB
+   203  0a5e 8532                sta msg+2
+
+; ******** Source: edit816.a
   1093  0a60 60                 	rts
   1094                          
   1095                          ; A in upper case
@@ -1109,12 +3002,30 @@
   1107                          
   1108                          ; ^O B, ^O K: the block starts, ends at the cursor
   1109                          k_bb:
-  1110  0a6f a508851ca50a851e   	+LD32 cur, bks
+  1110                          	+LD32 cur, bks
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a6f a508                lda .s
+   129  0a71 851c                sta .r
+   130  0a73 a50a                lda .s+2
+   131  0a75 851e                sta .r+2
+
+; ******** Source: edit816.a
   1111  0a77 a90100             	lda #1
   1112  0a7a 8570               	sta blk
   1113  0a7c 60                 	rts
   1114                          k_bk:
-  1115  0a7d a5088520a50a8522   	+LD32 cur, bke
+  1115                          	+LD32 cur, bke
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a7d a508                lda .s
+   129  0a7f 8520                sta .r
+   130  0a81 a50a                lda .s+2
+   131  0a83 8522                sta .r+2
+
+; ******** Source: edit816.a
   1116  0a85 a90100             	lda #1
   1117  0a88 8570               	sta blk
   1118  0a8a 60                 	rts
@@ -1132,16 +3043,62 @@
   1130                          chkblk:
   1131  0a93 a570               	lda blk
   1132  0a95 f027               	beq .no
-  1133  0a97 a51c8558a51e855a   	+LD32 bks, t2
-  1134  0a9f a520855ca522855e   	+LD32 bke, t3
-  1135  0aa7 38a55ce5588554a5...	+SUB32 t3, t2, t1
+  1133                          	+LD32 bks, t2
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a97 a51c                lda .s
+   129  0a99 8558                sta .r
+   130  0a9b a51e                lda .s+2
+   131  0a9d 855a                sta .r+2
+
+; ******** Source: edit816.a
+  1134                          	+LD32 bke, t3
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0a9f a520                lda .s
+   129  0aa1 855c                sta .r
+   130  0aa3 a522                lda .s+2
+   131  0aa5 855e                sta .r+2
+
+; ******** Source: edit816.a
+  1135                          	+SUB32 t3, t2, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0aa7 38                  sec
+   144  0aa8 a55c                lda .a
+   145  0aaa e558                sbc .b
+   146  0aac 8554                sta .r
+   147  0aae a55e                lda .a+2
+   148  0ab0 e55a                sbc .b+2
+   149  0ab2 8556                sta .r+2
+
+; ******** Source: edit816.a
   1136  0ab4 9008               	bcc .no
-  1137  0ab6 a5540556           	+ZERO32 t1
+  1137                          	+ZERO32 t1
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0ab6 a554                lda .r
+   173  0ab8 0556                ora .r+2
+
+; ******** Source: edit816.a
   1138  0aba f002               	beq .no
   1139  0abc 18                 	clc
   1140  0abd 60                 	rts
   1141                          .no:
-  1142  0abe a9c81a8530a91e00...	+MSG m_noblk
+  1142                          	+MSG m_noblk
+
+; ******** macro from edit816.a
+   199                          .s
+   200  0abe a9c81a              lda #.s
+   201  0ac1 8530                sta msg
+   202  0ac3 a91e00              lda #EDB
+   203  0ac6 8532                sta msg+2
+
+; ******** Source: edit816.a
   1143  0ac8 38                 	sec
   1144  0ac9 60                 	rts
   1145                          
@@ -1152,37 +3109,216 @@
   1150  0acd 9001               	bcc +
   1151  0acf 60                 	rts
   1152                          +
-  1153  0ad0 a50ac55ad004a508...	+CMP32 cur, t2
+  1153                          	+CMP32 cur, t2
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0ad0 a50a                lda .a+2
+   153  0ad2 c55a                cmp .b+2
+   154  0ad4 d004                bne +
+   155  0ad6 a508                lda .a
+   156  0ad8 c558                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1154  0ada f011               	beq .ok
   1155  0adc 900f               	bcc .ok
-  1156  0ade a50ac55ed004a508...	+CMP32 cur, t3
+  1156                          	+CMP32 cur, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0ade a50a                lda .a+2
+   153  0ae0 c55e                cmp .b+2
+   154  0ae2 d004                bne +
+   155  0ae4 a508                lda .a
+   156  0ae6 c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1157  0ae8 b003               	bcs +
   1158  0aea 4c700b             	jmp inblk
   1159                          +
   1160                          .ok:
   1161  0aed 202c13             	jsr room
   1162  0af0 b07d               	bcs .r
-  1163  0af2 a5088550a50a8552   	+LD32 cur, t0
+  1163                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0af2 a508                lda .s
+   129  0af4 8550                sta .r
+   130  0af6 a50a                lda .s+2
+   131  0af8 8552                sta .r+2
+
+; ******** Source: edit816.a
   1164  0afa 203414             	jsr gap				; (the block moves up if it was after the cursor)
-  1165  0afd 18a544651c8548a5...	+PHYS bks, ptr
-  1166  0b23 18a5446550854ca5...	+PTRAT t0, ptr2
-  1167  0b30 a5548558a556855a   	+LD32 t1, t2
+  1165                          	+PHYS bks, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0afd 18                  clc
+   135  0afe a544                lda .a
+   136  0b00 651c                adc .b
+   137  0b02 8548                sta .r
+   138  0b04 a546                lda .a+2
+   139  0b06 651e                adc .b+2
+   140  0b08 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0b0a a51e                lda .a+2
+   153  0b0c c59a                cmp .b+2
+   154  0b0e d004                bne +
+   155  0b10 a51c                lda .a
+   156  0b12 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  0b14 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0b16 18                  clc
+   135  0b17 a548                lda .a
+   136  0b19 659c                adc .b
+   137  0b1b 8548                sta .r
+   138  0b1d a54a                lda .a+2
+   139  0b1f 659e                adc .b+2
+   140  0b21 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
+  1166                          	+PTRAT t0, ptr2
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0b23 18                  clc
+   135  0b24 a544                lda .a
+   136  0b26 6550                adc .b
+   137  0b28 854c                sta .r
+   138  0b2a a546                lda .a+2
+   139  0b2c 6552                adc .b+2
+   140  0b2e 854e                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
+  1167                          	+LD32 t1, t2
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0b30 a554                lda .s
+   129  0b32 8558                sta .r
+   130  0b34 a556                lda .s+2
+   131  0b36 855a                sta .r+2
+
+; ******** Source: edit816.a
   1168                          .c:
-  1169  0b38 e220               	+A8
+  1169                          	+A8
+
+; ******** macro from edit816.a
+   116  0b38 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1170  0b3a a748               	lda [ptr]
   1171  0b3c 874c               	sta [ptr2]
-  1172  0b3e c220               	+A16
-  1173  0b40 e648d002e64a       	+INC32 ptr
-  1174  0b46 e64cd002e64e       	+INC32 ptr2
-  1175  0b4c a558d002c65ac658   	+DEC32 t2
-  1176  0b54 a558055a           	+ZERO32 t2
+  1172                          	+A16
+
+; ******** macro from edit816.a
+   120  0b3e c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1173                          	+INC32 ptr
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0b40 e648                inc .r
+   161  0b42 d002                bne +
+   162  0b44 e64a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1174                          	+INC32 ptr2
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0b46 e64c                inc .r
+   161  0b48 d002                bne +
+   162  0b4a e64e                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1175                          	+DEC32 t2
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0b4c a558                lda .r
+   167  0b4e d002                bne +
+   168  0b50 c65a                dec .r+2
+   169  0b52 c658               + dec .r
+
+; ******** Source: edit816.a
+  1176                          	+ZERO32 t2
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0b54 a558                lda .r
+   173  0b56 055a                ora .r+2
+
+; ******** Source: edit816.a
   1177  0b58 d0de               	bne .c
-  1178  0b5a a550851ca552851e   	+LD32 t0, bks
-  1179  0b62 18a55065548520a5...	+ADD32 t0, t1, bke
+  1178                          	+LD32 t0, bks
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0b5a a550                lda .s
+   129  0b5c 851c                sta .r
+   130  0b5e a552                lda .s+2
+   131  0b60 851e                sta .r+2
+
+; ******** Source: edit816.a
+  1179                          	+ADD32 t0, t1, bke
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0b62 18                  clc
+   135  0b63 a550                lda .a
+   136  0b65 6554                adc .b
+   137  0b67 8520                sta .r
+   138  0b69 a552                lda .a+2
+   139  0b6b 6556                adc .b+2
+   140  0b6d 8522                sta .r+2
+
+; ******** Source: edit816.a
   1180                          .r:
   1181  0b6f 60                 	rts
   1182                          inblk:
-  1183  0b70 a9d11a8530a91e00...	+MSG m_inblk
+  1183                          	+MSG m_inblk
+
+; ******** macro from edit816.a
+   199                          .s
+   200  0b70 a9d11a              lda #.s
+   201  0b73 8530                sta msg
+   202  0b75 a91e00              lda #EDB
+   203  0b78 8532                sta msg+2
+
+; ******** Source: edit816.a
   1184  0b7a 60                 	rts
   1185                          
   1186                          ; ^O V: the block moves to the cursor
@@ -1192,40 +3328,221 @@
   1190  0b7e 9001               	bcc +
   1191  0b80 60                 	rts
   1192                          +
-  1193  0b81 a50ac55ad004a508...	+CMP32 cur, t2
+  1193                          	+CMP32 cur, t2
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0b81 a50a                lda .a+2
+   153  0b83 c55a                cmp .b+2
+   154  0b85 d004                bne +
+   155  0b87 a508                lda .a
+   156  0b89 c558                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1194  0b8b 906a               	bcc .bef
-  1195  0b8d a50ac55ed004a508...	+CMP32 cur, t3
+  1195                          	+CMP32 cur, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0b8d a50a                lda .a+2
+   153  0b8f c55e                cmp .b+2
+   154  0b91 d004                bne +
+   155  0b93 a508                lda .a
+   156  0b95 c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1196  0b97 90d7               	bcc inblk
   1197  0b99 f0d5               	beq inblk
   1198  0b9b 20900c             	jsr joined
   1199                          	; after it: [start, end) [end, cursor) -> [end, cursor) [start, end)
-  1200  0b9e a5588560a55a8562   	+LD32 t2, t4
-  1201  0ba6 a55c8564a55e8566   	+LD32 t3, t5
+  1200                          	+LD32 t2, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0b9e a558                lda .s
+   129  0ba0 8560                sta .r
+   130  0ba2 a55a                lda .s+2
+   131  0ba4 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1201                          	+LD32 t3, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0ba6 a55c                lda .s
+   129  0ba8 8564                sta .r
+   130  0baa a55e                lda .s+2
+   131  0bac 8566                sta .r+2
+
+; ******** Source: edit816.a
   1202  0bae 20a60c             	jsr reverse
-  1203  0bb1 a55c8560a55e8562   	+LD32 t3, t4
-  1204  0bb9 a5088564a50a8566   	+LD32 cur, t5
+  1203                          	+LD32 t3, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bb1 a55c                lda .s
+   129  0bb3 8560                sta .r
+   130  0bb5 a55e                lda .s+2
+   131  0bb7 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1204                          	+LD32 cur, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bb9 a508                lda .s
+   129  0bbb 8564                sta .r
+   130  0bbd a50a                lda .s+2
+   131  0bbf 8566                sta .r+2
+
+; ******** Source: edit816.a
   1205  0bc1 20a60c             	jsr reverse
-  1206  0bc4 a5588560a55a8562   	+LD32 t2, t4
-  1207  0bcc a5088564a50a8566   	+LD32 cur, t5
+  1206                          	+LD32 t2, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bc4 a558                lda .s
+   129  0bc6 8560                sta .r
+   130  0bc8 a55a                lda .s+2
+   131  0bca 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1207                          	+LD32 cur, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bcc a508                lda .s
+   129  0bce 8564                sta .r
+   130  0bd0 a50a                lda .s+2
+   131  0bd2 8566                sta .r+2
+
+; ******** Source: edit816.a
   1208  0bd4 20a60c             	jsr reverse
-  1209  0bd7 a5088520a50a8522   	+LD32 cur, bke
-  1210  0bdf 38a508e554851ca5...	+SUB32 cur, t1, bks
-  1211  0bec a51c8508a51e850a   	+LD32 bks, cur
+  1209                          	+LD32 cur, bke
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bd7 a508                lda .s
+   129  0bd9 8520                sta .r
+   130  0bdb a50a                lda .s+2
+   131  0bdd 8522                sta .r+2
+
+; ******** Source: edit816.a
+  1210                          	+SUB32 cur, t1, bks
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0bdf 38                  sec
+   144  0be0 a508                lda .a
+   145  0be2 e554                sbc .b
+   146  0be4 851c                sta .r
+   147  0be6 a50a                lda .a+2
+   148  0be8 e556                sbc .b+2
+   149  0bea 851e                sta .r+2
+
+; ******** Source: edit816.a
+  1211                          	+LD32 bks, cur
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bec a51c                lda .s
+   129  0bee 8508                sta .r
+   130  0bf0 a51e                lda .s+2
+   131  0bf2 850a                sta .r+2
+
+; ******** Source: edit816.a
   1212  0bf4 4c3115             	jmp fixtop
   1213                          .bef:
   1214  0bf7 20900c             	jsr joined
   1215                          	; before it: [cursor, start) [start, end) -> [start, end) [cursor, start)
-  1216  0bfa a5088560a50a8562   	+LD32 cur, t4
-  1217  0c02 a5588564a55a8566   	+LD32 t2, t5
+  1216                          	+LD32 cur, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0bfa a508                lda .s
+   129  0bfc 8560                sta .r
+   130  0bfe a50a                lda .s+2
+   131  0c00 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1217                          	+LD32 t2, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c02 a558                lda .s
+   129  0c04 8564                sta .r
+   130  0c06 a55a                lda .s+2
+   131  0c08 8566                sta .r+2
+
+; ******** Source: edit816.a
   1218  0c0a 20a60c             	jsr reverse
-  1219  0c0d a5588560a55a8562   	+LD32 t2, t4
-  1220  0c15 a55c8564a55e8566   	+LD32 t3, t5
+  1219                          	+LD32 t2, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c0d a558                lda .s
+   129  0c0f 8560                sta .r
+   130  0c11 a55a                lda .s+2
+   131  0c13 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1220                          	+LD32 t3, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c15 a55c                lda .s
+   129  0c17 8564                sta .r
+   130  0c19 a55e                lda .s+2
+   131  0c1b 8566                sta .r+2
+
+; ******** Source: edit816.a
   1221  0c1d 20a60c             	jsr reverse
-  1222  0c20 a5088560a50a8562   	+LD32 cur, t4
-  1223  0c28 a55c8564a55e8566   	+LD32 t3, t5
+  1222                          	+LD32 cur, t4
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c20 a508                lda .s
+   129  0c22 8560                sta .r
+   130  0c24 a50a                lda .s+2
+   131  0c26 8562                sta .r+2
+
+; ******** Source: edit816.a
+  1223                          	+LD32 t3, t5
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c28 a55c                lda .s
+   129  0c2a 8564                sta .r
+   130  0c2c a55e                lda .s+2
+   131  0c2e 8566                sta .r+2
+
+; ******** Source: edit816.a
   1224  0c30 20a60c             	jsr reverse
-  1225  0c33 a508851ca50a851e   	+LD32 cur, bks
-  1226  0c3b 18a50865548520a5...	+ADD32 cur, t1, bke
+  1225                          	+LD32 cur, bks
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c33 a508                lda .s
+   129  0c35 851c                sta .r
+   130  0c37 a50a                lda .s+2
+   131  0c39 851e                sta .r+2
+
+; ******** Source: edit816.a
+  1226                          	+ADD32 cur, t1, bke
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0c3b 18                  clc
+   135  0c3c a508                lda .a
+   136  0c3e 6554                adc .b
+   137  0c40 8520                sta .r
+   138  0c42 a50a                lda .a+2
+   139  0c44 6556                adc .b+2
+   140  0c46 8522                sta .r+2
+
+; ******** Source: edit816.a
   1227  0c48 4c3115             	jmp fixtop
   1228                          .r:
   1229  0c4b 60                 	rts
@@ -1235,17 +3552,71 @@
   1233                          k_by:
   1234  0c4c 20930a             	jsr chkblk
   1235  0c4f b03e               	bcs .r
-  1236  0c51 a50ac55ed004a508...	+CMP32 cur, t3
+  1236                          	+CMP32 cur, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0c51 a50a                lda .a+2
+   153  0c53 c55e                cmp .b+2
+   154  0c55 d004                bne +
+   155  0c57 a508                lda .a
+   156  0c59 c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1237  0c5b 900f               	bcc .in
-  1238  0c5d 38a508e5548508a5...	+SUB32 cur, t1, cur		; after it
+  1238                          	+SUB32 cur, t1, cur		;
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0c5d 38                  sec
+   144  0c5e a508                lda .a
+   145  0c60 e554                sbc .b
+   146  0c62 8508                sta .r
+   147  0c64 a50a                lda .a+2
+   148  0c66 e556                sbc .b+2
+   149  0c68 850a                sta .r+2
+
+; ******** Source: edit816.a
+  1238                           after it
   1239  0c6a 8016               	bra .s0
   1240                          .in:
-  1241  0c6c a50ac55ad004a508...	+CMP32 cur, t2
+  1241                          	+CMP32 cur, t2
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0c6c a50a                lda .a+2
+   153  0c6e c55a                cmp .b+2
+   154  0c70 d004                bne +
+   155  0c72 a508                lda .a
+   156  0c74 c558                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1242  0c76 f00a               	beq .s0
   1243  0c78 9008               	bcc .s0				; before it
-  1244  0c7a a5588508a55a850a   	+LD32 t2, cur			; inside it
+  1244                          	+LD32 t2, cur			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c7a a558                lda .s
+   129  0c7c 8508                sta .r
+   130  0c7e a55a                lda .s+2
+   131  0c80 850a                sta .r+2
+
+; ******** Source: edit816.a
+  1244                           inside it
   1245                          .s0:
-  1246  0c82 a5588550a55a8552   	+LD32 t2, t0
+  1246                          	+LD32 t2, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c82 a558                lda .s
+   129  0c84 8550                sta .r
+   130  0c86 a55a                lda .s+2
+   131  0c88 8552                sta .r+2
+
+; ******** Source: edit816.a
   1247  0c8a 209614             	jsr cut
   1248  0c8d 6470               	stz blk
   1249                          .r:
@@ -1255,7 +3626,16 @@
   1253                          joined:
   1254  0c90 d450               	pei (t0)
   1255  0c92 d452               	pei (t0+2)
-  1256  0c94 a5048550a5068552   	+LD32 len, t0
+  1256                          	+LD32 len, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0c94 a504                lda .s
+   129  0c96 8550                sta .r
+   130  0c98 a506                lda .s+2
+   131  0c9a 8552                sta .r+2
+
+; ******** Source: edit816.a
   1257  0c9c 205b13             	jsr gapto
   1258  0c9f 68                 	pla
   1259  0ca0 8552               	sta t0+2
@@ -1266,23 +3646,111 @@
   1264                          ; reverse the bytes from t4 up to t5 (the text joined). Keeps t0-t3
   1265                          	!zone reverse
   1266                          reverse:
-  1267  0ca6 18a54465608548a5...	+PTRAT t4, ptr
-  1268  0cb3 18a5446564854ca5...	+PTRAT t5, ptr2
+  1267                          	+PTRAT t4, ptr
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0ca6 18                  clc
+   135  0ca7 a544                lda .a
+   136  0ca9 6560                adc .b
+   137  0cab 8548                sta .r
+   138  0cad a546                lda .a+2
+   139  0caf 6562                adc .b+2
+   140  0cb1 854a                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
+  1268                          	+PTRAT t5, ptr2
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0cb3 18                  clc
+   135  0cb4 a544                lda .a
+   136  0cb6 6564                adc .b
+   137  0cb8 854c                sta .r
+   138  0cba a546                lda .a+2
+   139  0cbc 6566                adc .b+2
+   140  0cbe 854e                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
   1269                          .l:
-  1270  0cc0 a54ac54ed004a548...	+CMP32 ptr, ptr2
+  1270                          	+CMP32 ptr, ptr2
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0cc0 a54a                lda .a+2
+   153  0cc2 c54e                cmp .b+2
+   154  0cc4 d004                bne +
+   155  0cc6 a548                lda .a
+   156  0cc8 c54c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1271  0cca b02a               	bcs .r
-  1272  0ccc a54cd002c64ec64c   	+DEC32 ptr2
-  1273  0cd4 a54ac54ed004a548...	+CMP32 ptr, ptr2
+  1272                          	+DEC32 ptr2
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0ccc a54c                lda .r
+   167  0cce d002                bne +
+   168  0cd0 c64e                dec .r+2
+   169  0cd2 c64c               + dec .r
+
+; ******** Source: edit816.a
+  1273                          	+CMP32 ptr, ptr2
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  0cd4 a54a                lda .a+2
+   153  0cd6 c54e                cmp .b+2
+   154  0cd8 d004                bne +
+   155  0cda a548                lda .a
+   156  0cdc c54c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1274  0cde b016               	bcs .r
-  1275  0ce0 e220               	+A8
+  1275                          	+A8
+
+; ******** macro from edit816.a
+   116  0ce0 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1276  0ce2 a74c               	lda [ptr2]
   1277  0ce4 48                 	pha
   1278  0ce5 a748               	lda [ptr]
   1279  0ce7 874c               	sta [ptr2]
   1280  0ce9 68                 	pla
   1281  0cea 8748               	sta [ptr]
-  1282  0cec c220               	+A16
-  1283  0cee e648d002e64a       	+INC32 ptr
+  1282                          	+A16
+
+; ******** macro from edit816.a
+   120  0cec c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1283                          	+INC32 ptr
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0cee e648                inc .r
+   161  0cf0 d002                bne +
+   162  0cf2 e64a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1284  0cf4 80ca               	bra .l
   1285                          .r:
   1286  0cf6 60                 	rts
@@ -1292,10 +3760,22 @@
   1290                          ; ^O R: a file is read in at the cursor
   1291                          	!zone k_read
   1292                          k_read:
-  1293  0cf7 e220               	+A8
+  1293                          	+A8
+
+; ******** macro from edit816.a
+   116  0cf7 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1294  0cf9 a900               	lda #0
   1295  0cfb 8f90ca17           	sta E_INP
-  1296  0cff c220               	+A16
+  1296                          	+A16
+
+; ******** macro from edit816.a
+   120  0cff c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   1297  0d01 a98b1a             	lda #s_read
   1298  0d04 20ba0e             	jsr askinp
   1299  0d07 9001               	bcc +
@@ -1304,12 +3784,55 @@
   1302  0d0a 206610             	jsr fopen
   1303  0d0d f003               	beq +
   1304  0d0f 4cc610             	jmp ferr
-  1305  0d12 e220a9028f80cb17...+	+PUTB 0, 2			; GET_EOF
-  1306  0d1c e220               	+A8
+  1305                          +	+PUTB 0, 2			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0d12 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0d14 a902                lda #.v
+   228  0d16 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0d1a c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1305                           GET_EOF
+  1306                          	+A8
+
+; ******** macro from edit816.a
+   116  0d1c e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1307  0d1e a534               	lda ref
   1308  0d20 8f81cb17           	sta E_PARM+1
-  1309  0d24 c220               	+A16
-  1310  0d26 22101000d180cb17...	+MLI $d1
+  1309                          	+A16
+
+; ******** macro from edit816.a
+   120  0d24 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1310                          	+MLI $d1
+
+; ******** macro from edit816.a
+   211                          .c
+   212  0d26 22101000            jsl $001010 
+   213  0d2a d1                  !byte .c
+   214  0d2b 80cb17              !24 E_PARM
+   215  0d2e 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1311  0d31 f003               	beq +
   1312  0d33 4cc610             	jmp ferr
   1313  0d36 af82cb17           +	lda E_PARM+2
@@ -1317,16 +3840,60 @@
   1315  0d3c af84cb17           	lda E_PARM+4
   1316  0d40 29ff00             	and #$00ff
   1317  0d43 853a               	sta n+2
-  1318  0d45 a5388554a53a8556   	+LD32 n, t1
+  1318                          	+LD32 n, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0d45 a538                lda .s
+   129  0d47 8554                sta .r
+   130  0d49 a53a                lda .s+2
+   131  0d4b 8556                sta .r+2
+
+; ******** Source: edit816.a
   1319  0d4d 202c13             	jsr room
   1320  0d50 9003               	bcc +
   1321  0d52 4cc910             	jmp fclose			; (room said "Buffer full")
-  1322  0d55 a5088550a50a8552   +	+LD32 cur, t0
+  1322                          +	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0d55 a508                lda .s
+   129  0d57 8550                sta .r
+   130  0d59 a50a                lda .s+2
+   131  0d5b 8552                sta .r+2
+
+; ******** Source: edit816.a
   1323  0d5d 203414             	jsr gap
-  1324  0d60 643c643e           	+CLR32 got
+  1324                          	+CLR32 got
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0d60 643c                stz .r
+   125  0d62 643e                stz .r+2
+
+; ******** Source: edit816.a
   1325                          .rd:
-  1326  0d64 38a538e53c8558a5...	+SUB32 n, got, t2
-  1327  0d71 a558055a           	+ZERO32 t2
+  1326                          	+SUB32 n, got, t2
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0d64 38                  sec
+   144  0d65 a538                lda .a
+   145  0d67 e53c                sbc .b
+   146  0d69 8558                sta .r
+   147  0d6b a53a                lda .a+2
+   148  0d6d e53e                sbc .b+2
+   149  0d6f 855a                sta .r+2
+
+; ******** Source: edit816.a
+  1327                          	+ZERO32 t2
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0d71 a558                lda .r
+   173  0d73 055a                ora .r+2
+
+; ******** Source: edit816.a
   1328  0d75 d003               	bne +
   1329  0d77 4cfd0d             	jmp .done
   1330                          +
@@ -1339,17 +3906,107 @@
   1337  0d85 a90080             	lda #CHUNK
   1338  0d88 8558               	sta t2
   1339                          .rq:
-  1340  0d8a e220a9048f80cb17...	+PUTB 0, 4			; READ
-  1341  0d94 e220               	+A8
+  1340                          	+PUTB 0, 4			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0d8a e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0d8c a904                lda #.v
+   228  0d8e 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0d92 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1340                           READ
+  1341                          	+A8
+
+; ******** macro from edit816.a
+   116  0d94 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1342  0d96 a534               	lda ref
   1343  0d98 8f81cb17           	sta E_PARM+1
-  1344  0d9c c220               	+A16
-  1345  0d9e 18a54465088548a5...	+ADD32 buf, cur, ptr
-  1346  0dab 18a548653c8548a5...	+ADD32 ptr, got, ptr
-  1347  0db8 a5488f82cb17e220...	+PUT24 2, ptr
+  1344                          	+A16
+
+; ******** macro from edit816.a
+   120  0d9c c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1345                          	+ADD32 buf, cur, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0d9e 18                  clc
+   135  0d9f a544                lda .a
+   136  0da1 6508                adc .b
+   137  0da3 8548                sta .r
+   138  0da5 a546                lda .a+2
+   139  0da7 650a                adc .b+2
+   140  0da9 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1346                          	+ADD32 ptr, got, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0dab 18                  clc
+   135  0dac a548                lda .a
+   136  0dae 653c                adc .b
+   137  0db0 8548                sta .r
+   138  0db2 a54a                lda .a+2
+   139  0db4 653e                adc .b+2
+   140  0db6 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1347                          	+PUT24 2, ptr
+
+; ******** macro from edit816.a
+   217                          .off,.s
+   218  0db8 a548                lda .s
+   219  0dba 8f82cb17            sta E_PARM+.off
+   220                           +A8
+
+; ******** macro from edit816.a
+   116  0dbe e220                sep #$20
+   117                           !as
+
+; ******** back
+   221  0dc0 a54a                lda .s+2
+   222  0dc2 8f84cb17            sta E_PARM+.off+2
+   223                           +A16
+
+; ******** macro from edit816.a
+   120  0dc6 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
   1348  0dc8 a558               	lda t2
   1349  0dca 8f85cb17           	sta E_PARM+5
-  1350  0dce 22101000ca80cb17...	+MLI $ca
+  1350                          	+MLI $ca
+
+; ******** macro from edit816.a
+   211                          .c
+   212  0dce 22101000            jsl $001010 
+   213  0dd2 ca                  !byte .c
+   214  0dd3 80cb17              !24 E_PARM
+   215  0dd6 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1351  0dd9 f00d               	beq .got
   1352  0ddb c94c00             	cmp #$4c
   1353  0dde f01d               	beq .done			; (the end, sooner than GET_EOF said)
@@ -1369,21 +4026,86 @@
   1367  0dfa 4c640d             	jmp .rd
   1368                          .done:
   1369  0dfd 204a0e             	jsr .short
-  1370  0e00 18a54465088548a5...	+PTRAT cur, ptr			; zero bytes would end the text: spaces
-  1371  0e0d a53c8554a53e8556   	+LD32 got, t1
+  1370                          	+PTRAT cur, ptr			;
+
+; ******** macro from edit816.a
+   175                          .o,.p
+   176                           +ADD32 buf, .o, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0e00 18                  clc
+   135  0e01 a544                lda .a
+   136  0e03 6508                adc .b
+   137  0e05 8548                sta .r
+   138  0e07 a546                lda .a+2
+   139  0e09 650a                adc .b+2
+   140  0e0b 854a                sta .r+2
+
+; ******** back
+
+; ******** Source: edit816.a
+  1370                           zero bytes would end the text: spaces
+  1371                          	+LD32 got, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0e0d a53c                lda .s
+   129  0e0f 8554                sta .r
+   130  0e11 a53e                lda .s+2
+   131  0e13 8556                sta .r+2
+
+; ******** Source: edit816.a
   1372                          .zl:
-  1373  0e15 a5540556           	+ZERO32 t1
+  1373                          	+ZERO32 t1
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0e15 a554                lda .r
+   173  0e17 0556                ora .r+2
+
+; ******** Source: edit816.a
   1374  0e19 f01f               	beq .ze
   1375  0e1b a748               	lda [ptr]
   1376  0e1d 29ff00             	and #$00ff
   1377  0e20 d008               	bne .zn
-  1378  0e22 e220               	+A8
+  1378                          	+A8
+
+; ******** macro from edit816.a
+   116  0e22 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1379  0e24 a920               	lda #' '
   1380  0e26 8748               	sta [ptr]
-  1381  0e28 c220               	+A16
+  1381                          	+A16
+
+; ******** macro from edit816.a
+   120  0e28 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   1382                          .zn:
-  1383  0e2a e648d002e64a       	+INC32 ptr
-  1384  0e30 a554d002c656c654   	+DEC32 t1
+  1383                          	+INC32 ptr
+
+; ******** macro from edit816.a
+   159                          .r
+   160  0e2a e648                inc .r
+   161  0e2c d002                bne +
+   162  0e2e e64a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1384                          	+DEC32 t1
+
+; ******** macro from edit816.a
+   165                          .r
+   166  0e30 a554                lda .r
+   167  0e32 d002                bne +
+   168  0e34 c656                dec .r+2
+   169  0e36 c654               + dec .r
+
+; ******** Source: edit816.a
   1385  0e38 80db               	bra .zl
   1386                          .ze:
   1387  0e3a af00ca17           	lda E_FNAME			; the file's name for ^O S, if there isn't one yet
@@ -1394,8 +4116,32 @@
   1392                          .r:
   1393  0e49 60                 	rts
   1394                          .short:					; the room not read into goes again
-  1395  0e4a 18a508653c8550a5...	+ADD32 cur, got, t0
-  1396  0e57 38a538e53c8554a5...	+SUB32 n, got, t1
+  1395                          	+ADD32 cur, got, t0
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  0e4a 18                  clc
+   135  0e4b a508                lda .a
+   136  0e4d 653c                adc .b
+   137  0e4f 8550                sta .r
+   138  0e51 a50a                lda .a+2
+   139  0e53 653e                adc .b+2
+   140  0e55 8552                sta .r+2
+
+; ******** Source: edit816.a
+  1396                          	+SUB32 n, got, t1
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0e57 38                  sec
+   144  0e58 a538                lda .a
+   145  0e5a e53c                sbc .b
+   146  0e5c 8554                sta .r
+   147  0e5e a53a                lda .a+2
+   148  0e60 e53e                sbc .b+2
+   149  0e62 8556                sta .r+2
+
+; ******** Source: edit816.a
   1397  0e64 4c9614             	jmp cut
   1398                          
   1399                          ; ^O S: the text is saved (the name asked for, the last one offered)
@@ -1412,8 +4158,24 @@
   1410  0e7c 20ba0e             	jsr askinp
   1411  0e7f b012               	bcs .r
   1412  0e81 205912             	jsr inpname
-  1413  0e84 64506452           	+CLR32 t0
-  1414  0e88 a5048554a5068556   	+LD32 len, t1
+  1413                          	+CLR32 t0
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0e84 6450                stz .r
+   125  0e86 6452                stz .r+2
+
+; ******** Source: edit816.a
+  1414                          	+LD32 len, t1
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0e88 a504                lda .s
+   129  0e8a 8554                sta .r
+   130  0e8c a506                lda .s+2
+   131  0e8e 8556                sta .r+2
+
+; ******** Source: edit816.a
   1415  0e90 4cd80e             	jmp savefile
   1416                          .r:
   1417  0e93 60                 	rts
@@ -1423,15 +4185,36 @@
   1421                          k_write:
   1422  0e94 20930a             	jsr chkblk
   1423  0e97 b020               	bcs .r
-  1424  0e99 e220               	+A8
+  1424                          	+A8
+
+; ******** macro from edit816.a
+   116  0e99 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1425  0e9b a900               	lda #0
   1426  0e9d 8f90ca17           	sta E_INP
-  1427  0ea1 c220               	+A16
+  1427                          	+A16
+
+; ******** macro from edit816.a
+   120  0ea1 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   1428  0ea3 a9a11a             	lda #s_write
   1429  0ea6 20ba0e             	jsr askinp
   1430  0ea9 b00e               	bcs .r
   1431  0eab 20930a             	jsr chkblk
-  1432  0eae a5588550a55a8552   	+LD32 t2, t0
+  1432                          	+LD32 t2, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0eae a558                lda .s
+   129  0eb0 8550                sta .r
+   130  0eb2 a55a                lda .s+2
+   131  0eb4 8552                sta .r+2
+
+; ******** Source: edit816.a
   1433  0eb6 4cd80e             	jmp savefile
   1434                          .r:
   1435  0eb9 60                 	rts
@@ -1457,23 +4240,325 @@
   1455                          ; save t1 bytes from t0 as the file E_INP (a text file, made if it isn't there)
   1456                          	!zone savefile
   1457                          savefile:
-  1458  0ed8 a5508540a5528542   	+LD32 t0, wpos
-  1459  0ee0 a5548538a556853a   	+LD32 t1, n
+  1458                          	+LD32 t0, wpos
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0ed8 a550                lda .s
+   129  0eda 8540                sta .r
+   130  0edc a552                lda .s+2
+   131  0ede 8542                sta .r+2
+
+; ******** Source: edit816.a
+  1459                          	+LD32 t1, n
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  0ee0 a554                lda .s
+   129  0ee2 8538                sta .r
+   130  0ee4 a556                lda .s+2
+   131  0ee6 853a                sta .r+2
+
+; ******** Source: edit816.a
   1460  0ee8 20900c             	jsr joined			; (WRITE takes it from the buffer, in a row)
-  1461  0eeb e220a9078f80cb17...	+PUTB 0, 7			; CREATE
-  1462  0ef5 e220a9908f81cb17...	+PUTB 1, <E_INP
-  1463  0eff e220a9ca8f82cb17...	+PUTB 2, >E_INP
-  1464  0f09 e220a9178f83cb17...	+PUTB 3, ^E_INP
-  1465  0f13 e220a9c38f84cb17...	+PUTB 4, $c3
-  1466  0f1d e220a9048f85cb17...	+PUTB 5, $04			; TXT
-  1467  0f27 e220a9008f86cb17...	+PUTB 6, 0
-  1468  0f31 e220a9008f87cb17...	+PUTB 7, 0
-  1469  0f3b e220a9018f88cb17...	+PUTB 8, $01
-  1470  0f45 e220a9008f89cb17...	+PUTB 9, 0
-  1471  0f4f e220a9008f8acb17...	+PUTB 10, 0
-  1472  0f59 e220a9008f8bcb17...	+PUTB 11, 0
-  1473  0f63 e220a9008f8ccb17...	+PUTB 12, 0
-  1474  0f6d 22101000c080cb17...	+MLI $c0
+  1461                          	+PUTB 0, 7			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0eeb e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0eed a907                lda #.v
+   228  0eef 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0ef3 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1461                           CREATE
+  1462                          	+PUTB 1, <E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0ef5 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0ef7 a990                lda #.v
+   228  0ef9 8f81cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0efd c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1463                          	+PUTB 2, >E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0eff e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f01 a9ca                lda #.v
+   228  0f03 8f82cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f07 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1464                          	+PUTB 3, ^E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f09 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f0b a917                lda #.v
+   228  0f0d 8f83cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f11 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1465                          	+PUTB 4, $c3
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f13 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f15 a9c3                lda #.v
+   228  0f17 8f84cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f1b c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1466                          	+PUTB 5, $04			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f1d e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f1f a904                lda #.v
+   228  0f21 8f85cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f25 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1466                           TXT
+  1467                          	+PUTB 6, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f27 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f29 a900                lda #.v
+   228  0f2b 8f86cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f2f c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1468                          	+PUTB 7, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f31 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f33 a900                lda #.v
+   228  0f35 8f87cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f39 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1469                          	+PUTB 8, $01
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f3b e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f3d a901                lda #.v
+   228  0f3f 8f88cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f43 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1470                          	+PUTB 9, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f45 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f47 a900                lda #.v
+   228  0f49 8f89cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f4d c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1471                          	+PUTB 10, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f4f e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f51 a900                lda #.v
+   228  0f53 8f8acb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f57 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1472                          	+PUTB 11, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f59 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f5b a900                lda #.v
+   228  0f5d 8f8bcb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f61 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1473                          	+PUTB 12, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f63 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f65 a900                lda #.v
+   228  0f67 8f8ccb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f6b c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1474                          	+MLI $c0
+
+; ******** macro from edit816.a
+   211                          .c
+   212  0f6d 22101000            jsl $001010 
+   213  0f71 c0                  !byte .c
+   214  0f72 80cb17              !24 E_PARM
+   215  0f75 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1475  0f78 f008               	beq .o
   1476  0f7a c94700             	cmp #$47			; it's there already
   1477  0f7d f003               	beq .o
@@ -1482,21 +4567,153 @@
   1480  0f82 206610             	jsr fopen
   1481  0f85 f003               	beq +
   1482  0f87 4cc610             	jmp ferr
-  1483  0f8a e220a9028f80cb17...+	+PUTB 0, 2			; SET_EOF 0
-  1484  0f94 e220               	+A8
+  1483                          +	+PUTB 0, 2			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f8a e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0f8c a902                lda #.v
+   228  0f8e 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0f92 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1483                           SET_EOF 0
+  1484                          	+A8
+
+; ******** macro from edit816.a
+   116  0f94 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1485  0f96 a534               	lda ref
   1486  0f98 8f81cb17           	sta E_PARM+1
-  1487  0f9c c220               	+A16
-  1488  0f9e e220a9008f82cb17...	+PUTB 2, 0
-  1489  0fa8 e220a9008f83cb17...	+PUTB 3, 0
-  1490  0fb2 e220a9008f84cb17...	+PUTB 4, 0
-  1491  0fbc 22101000d080cb17...	+MLI $d0
+  1487                          	+A16
+
+; ******** macro from edit816.a
+   120  0f9c c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1488                          	+PUTB 2, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0f9e e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0fa0 a900                lda #.v
+   228  0fa2 8f82cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0fa6 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1489                          	+PUTB 3, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0fa8 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0faa a900                lda #.v
+   228  0fac 8f83cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0fb0 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1490                          	+PUTB 4, 0
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0fb2 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0fb4 a900                lda #.v
+   228  0fb6 8f84cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0fba c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1491                          	+MLI $d0
+
+; ******** macro from edit816.a
+   211                          .c
+   212  0fbc 22101000            jsl $001010 
+   213  0fc0 d0                  !byte .c
+   214  0fc1 80cb17              !24 E_PARM
+   215  0fc4 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1492  0fc7 f003               	beq +
   1493  0fc9 4cc610             	jmp ferr
-  1494  0fcc 643c643e           +	+CLR32 got
+  1494                          +	+CLR32 got
+
+; ******** macro from edit816.a
+   123                          .r
+   124  0fcc 643c                stz .r
+   125  0fce 643e                stz .r+2
+
+; ******** Source: edit816.a
   1495                          .w:
-  1496  0fd0 38a538e53c8558a5...	+SUB32 n, got, t2
-  1497  0fdd a558055a           	+ZERO32 t2
+  1496                          	+SUB32 n, got, t2
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  0fd0 38                  sec
+   144  0fd1 a538                lda .a
+   145  0fd3 e53c                sbc .b
+   146  0fd5 8558                sta .r
+   147  0fd7 a53a                lda .a+2
+   148  0fd9 e53e                sbc .b+2
+   149  0fdb 855a                sta .r+2
+
+; ******** Source: edit816.a
+  1497                          	+ZERO32 t2
+
+; ******** macro from edit816.a
+   171                          .r
+   172  0fdd a558                lda .r
+   173  0fdf 055a                ora .r+2
+
+; ******** Source: edit816.a
   1498  0fe1 f076               	beq .done
   1499  0fe3 a55a               	lda t2+2
   1500  0fe5 d007               	bne .big
@@ -1508,35 +4725,302 @@
   1506  0ff1 8558               	sta t2
   1507  0ff3 645a               	stz t2+2
   1508                          .rq:
-  1509  0ff5 e220a9048f80cb17...	+PUTB 0, 4			; WRITE
-  1510  0fff e220               	+A8
+  1509                          	+PUTB 0, 4			;
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  0ff5 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  0ff7 a904                lda #.v
+   228  0ff9 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  0ffd c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1509                           WRITE
+  1510                          	+A8
+
+; ******** macro from edit816.a
+   116  0fff e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1511  1001 a534               	lda ref
   1512  1003 8f81cb17           	sta E_PARM+1
-  1513  1007 c220               	+A16
-  1514  1009 18a54465408548a5...	+ADD32 buf, wpos, ptr
-  1515  1016 18a548653c8548a5...	+ADD32 ptr, got, ptr
-  1516  1023 a5488f82cb17e220...	+PUT24 2, ptr
+  1513                          	+A16
+
+; ******** macro from edit816.a
+   120  1007 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1514                          	+ADD32 buf, wpos, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1009 18                  clc
+   135  100a a544                lda .a
+   136  100c 6540                adc .b
+   137  100e 8548                sta .r
+   138  1010 a546                lda .a+2
+   139  1012 6542                adc .b+2
+   140  1014 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1515                          	+ADD32 ptr, got, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1016 18                  clc
+   135  1017 a548                lda .a
+   136  1019 653c                adc .b
+   137  101b 8548                sta .r
+   138  101d a54a                lda .a+2
+   139  101f 653e                adc .b+2
+   140  1021 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1516                          	+PUT24 2, ptr
+
+; ******** macro from edit816.a
+   217                          .off,.s
+   218  1023 a548                lda .s
+   219  1025 8f82cb17            sta E_PARM+.off
+   220                           +A8
+
+; ******** macro from edit816.a
+   116  1029 e220                sep #$20
+   117                           !as
+
+; ******** back
+   221  102b a54a                lda .s+2
+   222  102d 8f84cb17            sta E_PARM+.off+2
+   223                           +A16
+
+; ******** macro from edit816.a
+   120  1031 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
   1517  1033 a558               	lda t2
   1518  1035 8f85cb17           	sta E_PARM+5
-  1519  1039 22101000cb80cb17...	+MLI $cb
+  1519                          	+MLI $cb
+
+; ******** macro from edit816.a
+   211                          .c
+   212  1039 22101000            jsl $001010 
+   213  103d cb                  !byte .c
+   214  103e 80cb17              !24 E_PARM
+   215  1041 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1520  1044 f003               	beq +
   1521  1046 4cc610             	jmp ferr
-  1522  1049 18a53c6558853ca5...+	+ADD32 got, t2, got
+  1522                          +	+ADD32 got, t2, got
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1049 18                  clc
+   135  104a a53c                lda .a
+   136  104c 6558                adc .b
+   137  104e 853c                sta .r
+   138  1050 a53e                lda .a+2
+   139  1052 655a                adc .b+2
+   140  1054 853e                sta .r+2
+
+; ******** Source: edit816.a
   1523  1056 4cd00f             	jmp .w
   1524                          .done:
-  1525  1059 a9f81a8530a91e00...	+MSG m_saved
+  1525                          	+MSG m_saved
+
+; ******** macro from edit816.a
+   199                          .s
+   200  1059 a9f81a              lda #.s
+   201  105c 8530                sta msg
+   202  105e a91e00              lda #EDB
+   203  1061 8532                sta msg+2
+
+; ******** Source: edit816.a
   1526  1063 4cc910             	jmp fclose
   1527                          
   1528                          ; OPEN E_INP -> ref, A = the error (Z set if none)
   1529                          fopen:
-  1530  1066 e220a9038f80cb17...	+PUTB 0, 3
-  1531  1070 e220a9908f81cb17...	+PUTB 1, <E_INP
-  1532  107a e220a9ca8f82cb17...	+PUTB 2, >E_INP
-  1533  1084 e220a9178f83cb17...	+PUTB 3, ^E_INP
-  1534  108e e220a9008f84cb17...	+PUTB 4, <E_IOBUF
-  1535  1098 e220a9b08f85cb17...	+PUTB 5, >E_IOBUF
-  1536  10a2 e220a9178f86cb17...	+PUTB 6, ^E_IOBUF
-  1537  10ac 22101000c880cb17...	+MLI $c8
+  1530                          	+PUTB 0, 3
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  1066 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  1068 a903                lda #.v
+   228  106a 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  106e c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1531                          	+PUTB 1, <E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  1070 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  1072 a990                lda #.v
+   228  1074 8f81cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  1078 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1532                          	+PUTB 2, >E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  107a e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  107c a9ca                lda #.v
+   228  107e 8f82cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  1082 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1533                          	+PUTB 3, ^E_INP
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  1084 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  1086 a917                lda #.v
+   228  1088 8f83cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  108c c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1534                          	+PUTB 4, <E_IOBUF
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  108e e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  1090 a900                lda #.v
+   228  1092 8f84cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  1096 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1535                          	+PUTB 5, >E_IOBUF
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  1098 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  109a a9b0                lda #.v
+   228  109c 8f85cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  10a0 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1536                          	+PUTB 6, ^E_IOBUF
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  10a2 e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  10a4 a917                lda #.v
+   228  10a6 8f86cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  10aa c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1537                          	+MLI $c8
+
+; ******** macro from edit816.a
+   211                          .c
+   212  10ac 22101000            jsl $001010 
+   213  10b0 c8                  !byte .c
+   214  10b1 80cb17              !24 E_PARM
+   215  10b4 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1538  10b7 d00c               	bne +
   1539  10b9 af87cb17           	lda E_PARM+7
   1540  10bd 29ff00             	and #$00ff
@@ -1552,16 +5036,66 @@
   1550                          fclose:
   1551  10c9 a534               	lda ref
   1552  10cb f02e               	beq .r
-  1553  10cd e220a9018f80cb17...	+PUTB 0, 1
-  1554  10d7 e220               	+A8
+  1553                          	+PUTB 0, 1
+
+; ******** macro from edit816.a
+   225                          .off,.v
+   226                           +A8
+
+; ******** macro from edit816.a
+   116  10cd e220                sep #$20
+   117                           !as
+
+; ******** back
+   227  10cf a901                lda #.v
+   228  10d1 8f80cb17            sta E_PARM+.off
+   229                           +A16
+
+; ******** macro from edit816.a
+   120  10d5 c220                rep #$20
+   121                           !al
+
+; ******** back
+
+; ******** Source: edit816.a
+  1554                          	+A8
+
+; ******** macro from edit816.a
+   116  10d7 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1555  10d9 a534               	lda ref
   1556  10db 8f81cb17           	sta E_PARM+1
-  1557  10df c220               	+A16
+  1557                          	+A16
+
+; ******** macro from edit816.a
+   120  10df c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   1558  10e1 6434               	stz ref
-  1559  10e3 22101000cc80cb17...	+MLI $cc
+  1559                          	+MLI $cc
+
+; ******** macro from edit816.a
+   211                          .c
+   212  10e3 22101000            jsl $001010 
+   213  10e7 cc                  !byte .c
+   214  10e8 80cb17              !24 E_PARM
+   215  10eb 29ff00              and #$00ff
+
+; ******** Source: edit816.a
   1560  10ee f00b               	beq .r
   1561  10f0 aa                 	tax
-  1562  10f1 a5300532           	+ZERO32 msg			; (a first error is the one shown)
+  1562                          	+ZERO32 msg			;
+
+; ******** macro from edit816.a
+   171                          .r
+   172  10f1 a530                lda .r
+   173  10f3 0532                ora .r+2
+
+; ******** Source: edit816.a
+  1562                           (a first error is the one shown)
   1563  10f5 d004               	bne .r
   1564  10f7 8a                 	txa
   1565  10f8 20fc10             	jsr mlierr
@@ -1631,9 +5165,21 @@
   1629  116f 9003               	bcc .put
   1630  1171 690600             	adc #6				; (carry set: + 7)
   1631                          .put:
-  1632  1174 e220               	+A8
+  1632                          	+A8
+
+; ******** macro from edit816.a
+   116  1174 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1633  1176 9f40cb17           	sta E_MBUF,x
-  1634  117a c220               	+A16
+  1634                          	+A16
+
+; ******** macro from edit816.a
+   120  117a c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   1635  117c e8                 	inx
   1636  117d 60                 	rts
   1637                          
@@ -1684,17 +5230,124 @@
   1682                          ; the start of the line holding t0 -> t0. Changes ptr
   1683                          	!zone linestart
   1684                          linestart:
-  1685  126c a5500552           	+ZERO32 t0
+  1685                          	+ZERO32 t0
+
+; ******** macro from edit816.a
+   171                          .r
+   172  126c a550                lda .r
+   173  126e 0552                ora .r+2
+
+; ******** Source: edit816.a
   1686  1270 f05a               	beq .r
-  1687  1272 18a54465508548a5...	+PHYS t0, ptr
+  1687                          	+PHYS t0, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1272 18                  clc
+   135  1273 a544                lda .a
+   136  1275 6550                adc .b
+   137  1277 8548                sta .r
+   138  1279 a546                lda .a+2
+   139  127b 6552                adc .b+2
+   140  127d 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  127f a552                lda .a+2
+   153  1281 c59a                cmp .b+2
+   154  1283 d004                bne +
+   155  1285 a550                lda .a
+   156  1287 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  1289 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  128b 18                  clc
+   135  128c a548                lda .a
+   136  128e 659c                adc .b
+   137  1290 8548                sta .r
+   138  1292 a54a                lda .a+2
+   139  1294 659e                adc .b+2
+   140  1296 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
   1688                          .l:
-  1689  1298 a54ac5a6d004a548...	+PREV ptr
+  1689                          	+PREV ptr
+
+; ******** macro from edit816.a
+   192                          .p
+   193                           +CMP32 .p, gea
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1298 a54a                lda .a+2
+   153  129a c5a6                cmp .b+2
+   154  129c d004                bne +
+   155  129e a548                lda .a
+   156  12a0 c5a4                cmp .b
+   157                          +
+
+; ******** back
+   194  12a2 d008                bne +
+   195                           +LD32 gsa, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  12a4 a5a0                lda .s
+   129  12a6 8548                sta .r
+   130  12a8 a5a2                lda .s+2
+   131  12aa 854a                sta .r+2
+
+; ******** back
+   196                          +
+   197                           +DEC32 .p
+
+; ******** macro from edit816.a
+   165                          .r
+   166  12ac a548                lda .r
+   167  12ae d002                bne +
+   168  12b0 c64a                dec .r+2
+   169  12b2 c648               + dec .r
+
+; ******** back
+
+; ******** Source: edit816.a
   1690  12b4 a748               	lda [ptr]
   1691  12b6 29ff00             	and #$00ff
   1692  12b9 c90d00             	cmp #13
   1693  12bc f00e               	beq .r
-  1694  12be a550d002c652c650   	+DEC32 t0
-  1695  12c6 a5500552           	+ZERO32 t0
+  1694                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  12be a550                lda .r
+   167  12c0 d002                bne +
+   168  12c2 c652                dec .r+2
+   169  12c4 c650               + dec .r
+
+; ******** Source: edit816.a
+  1695                          	+ZERO32 t0
+
+; ******** macro from edit816.a
+   171                          .r
+   172  12c6 a550                lda .r
+   173  12c8 0552                ora .r+2
+
+; ******** Source: edit816.a
   1696  12ca d0cc               	bne .l
   1697                          .r:
   1698  12cc 60                 	rts
@@ -1702,16 +5355,120 @@
   1700                          ; the end of the line holding t0 (its return, or the end of the text) -> t0. Changes ptr
   1701                          	!zone lineend
   1702                          lineend:
-  1703  12cd 18a54465508548a5...	+PHYS t0, ptr
+  1703                          	+PHYS t0, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  12cd 18                  clc
+   135  12ce a544                lda .a
+   136  12d0 6550                adc .b
+   137  12d2 8548                sta .r
+   138  12d4 a546                lda .a+2
+   139  12d6 6552                adc .b+2
+   140  12d8 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  12da a552                lda .a+2
+   153  12dc c59a                cmp .b+2
+   154  12de d004                bne +
+   155  12e0 a550                lda .a
+   156  12e2 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  12e4 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  12e6 18                  clc
+   135  12e7 a548                lda .a
+   136  12e9 659c                adc .b
+   137  12eb 8548                sta .r
+   138  12ed a54a                lda .a+2
+   139  12ef 659e                adc .b+2
+   140  12f1 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
   1704                          .l:
-  1705  12f3 a552c506d004a550...	+CMP32 t0, len
+  1705                          	+CMP32 t0, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  12f3 a552                lda .a+2
+   153  12f5 c506                cmp .b+2
+   154  12f7 d004                bne +
+   155  12f9 a550                lda .a
+   156  12fb c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1706  12fd b02c               	bcs .r
   1707  12ff a748               	lda [ptr]
   1708  1301 29ff00             	and #$00ff
   1709  1304 c90d00             	cmp #13
   1710  1307 f022               	beq .r
-  1711  1309 e648d002e64aa54a...	+NEXT ptr
-  1712  1323 e650d002e652       	+INC32 t0
+  1711                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1309 e648                inc .r
+   161  130b d002                bne +
+   162  130d e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  130f a54a                lda .a+2
+   153  1311 c5a2                cmp .b+2
+   154  1313 d004                bne +
+   155  1315 a548                lda .a
+   156  1317 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  1319 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  131b a5a4                lda .s
+   129  131d 8548                sta .r
+   130  131f a5a6                lda .s+2
+   131  1321 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  1712                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1323 e650                inc .r
+   161  1325 d002                bne +
+   162  1327 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1713  1329 80c8               	bra .l
   1714                          .r:
   1715  132b 60                 	rts
@@ -1720,64 +5477,329 @@
   1718                          ; Changes t5 only
   1719                          	!zone room
   1720                          room:
-  1721  132c 38a500e5048564a5...	+SUB32 size, len, t5
-  1722  1339 a564d002c666c664   	+DEC32 t5
-  1723  1341 a566c556d004a564...	+CMP32 t5, t1
+  1721                          	+SUB32 size, len, t5
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  132c 38                  sec
+   144  132d a500                lda .a
+   145  132f e504                sbc .b
+   146  1331 8564                sta .r
+   147  1333 a502                lda .a+2
+   148  1335 e506                sbc .b+2
+   149  1337 8566                sta .r+2
+
+; ******** Source: edit816.a
+  1722                          	+DEC32 t5
+
+; ******** macro from edit816.a
+   165                          .r
+   166  1339 a564                lda .r
+   167  133b d002                bne +
+   168  133d c666                dec .r+2
+   169  133f c664               + dec .r
+
+; ******** Source: edit816.a
+  1723                          	+CMP32 t5, t1
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1341 a566                lda .a+2
+   153  1343 c556                cmp .b+2
+   154  1345 d004                bne +
+   155  1347 a564                lda .a
+   156  1349 c554                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1724  134b 9002               	bcc .no
   1725  134d 18                 	clc
   1726  134e 60                 	rts
   1727                          .no:
-  1728  134f a9ec1a8530a91e00...	+MSG m_full
+  1728                          	+MSG m_full
+
+; ******** macro from edit816.a
+   199                          .s
+   200  134f a9ec1a              lda #.s
+   201  1352 8530                sta msg
+   202  1354 a91e00              lda #EDB
+   203  1357 8532                sta msg+2
+
+; ******** Source: edit816.a
   1729  1359 38                 	sec
   1730  135a 60                 	rts
   1731                          
   1732                          ; the gap to t0 (moving the text between there and where it was). Keeps t0-t5
   1733                          	!zone gapto
   1734                          gapto:
-  1735  135b a552c59ad004a550...	+CMP32 t0, gs
+  1735                          	+CMP32 t0, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  135b a552                lda .a+2
+   153  135d c59a                cmp .b+2
+   154  135f d004                bne +
+   155  1361 a550                lda .a
+   156  1363 c598                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1736  1365 d001               	bne +
   1737  1367 60                 	rts
   1738  1368 9054               +	bcc .dn
-  1739  136a a59c059e           	+ZERO32 gl			; later: the text after the gap comes down
+  1739                          	+ZERO32 gl			;
+
+; ******** macro from edit816.a
+   171                          .r
+   172  136a a59c                lda .r
+   173  136c 059e                ora .r+2
+
+; ******** Source: edit816.a
+  1739                           later: the text after the gap comes down
   1740  136e d003               	bne +
   1741  1370 4c1114             	jmp .s
   1742                          +
-  1743  1373 18a5446598854ca5...	+ADD32 buf, gs, ptr2
-  1744  1380 18a54c659c8548a5...	+ADD32 ptr2, gl, ptr
-  1745  138d 38a550e5988568a5...	+SUB32 t0, gs, t6
+  1743                          	+ADD32 buf, gs, ptr2
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1373 18                  clc
+   135  1374 a544                lda .a
+   136  1376 6598                adc .b
+   137  1378 854c                sta .r
+   138  137a a546                lda .a+2
+   139  137c 659a                adc .b+2
+   140  137e 854e                sta .r+2
+
+; ******** Source: edit816.a
+  1744                          	+ADD32 ptr2, gl, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1380 18                  clc
+   135  1381 a54c                lda .a
+   136  1383 659c                adc .b
+   137  1385 8548                sta .r
+   138  1387 a54e                lda .a+2
+   139  1389 659e                adc .b+2
+   140  138b 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1745                          	+SUB32 t0, gs, t6
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  138d 38                  sec
+   144  138e a550                lda .a
+   145  1390 e598                sbc .b
+   146  1392 8568                sta .r
+   147  1394 a552                lda .a+2
+   148  1396 e59a                sbc .b+2
+   149  1398 856a                sta .r+2
+
+; ******** Source: edit816.a
   1746                          .f:
-  1747  139a e220               	+A8
+  1747                          	+A8
+
+; ******** macro from edit816.a
+   116  139a e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1748  139c a748               	lda [ptr]
   1749  139e 874c               	sta [ptr2]
-  1750  13a0 c220               	+A16
-  1751  13a2 e648d002e64a       	+INC32 ptr
-  1752  13a8 e64cd002e64e       	+INC32 ptr2
-  1753  13ae a568d002c66ac668   	+DEC32 t6
-  1754  13b6 a568056a           	+ZERO32 t6
+  1750                          	+A16
+
+; ******** macro from edit816.a
+   120  13a0 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1751                          	+INC32 ptr
+
+; ******** macro from edit816.a
+   159                          .r
+   160  13a2 e648                inc .r
+   161  13a4 d002                bne +
+   162  13a6 e64a                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1752                          	+INC32 ptr2
+
+; ******** macro from edit816.a
+   159                          .r
+   160  13a8 e64c                inc .r
+   161  13aa d002                bne +
+   162  13ac e64e                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1753                          	+DEC32 t6
+
+; ******** macro from edit816.a
+   165                          .r
+   166  13ae a568                lda .r
+   167  13b0 d002                bne +
+   168  13b2 c66a                dec .r+2
+   169  13b4 c668               + dec .r
+
+; ******** Source: edit816.a
+  1754                          	+ZERO32 t6
+
+; ******** macro from edit816.a
+   171                          .r
+   172  13b6 a568                lda .r
+   173  13b8 056a                ora .r+2
+
+; ******** Source: edit816.a
   1755  13ba d0de               	bne .f
   1756  13bc 8053               	bra .s
   1757                          .dn:
-  1758  13be a59c059e           	+ZERO32 gl			; sooner: the text before the gap goes up
+  1758                          	+ZERO32 gl			;
+
+; ******** macro from edit816.a
+   171                          .r
+   172  13be a59c                lda .r
+   173  13c0 059e                ora .r+2
+
+; ******** Source: edit816.a
+  1758                           sooner: the text before the gap goes up
   1759  13c2 f04d               	beq .s
-  1760  13c4 18a54465988548a5...	+ADD32 buf, gs, ptr
-  1761  13d1 18a548659c854ca5...	+ADD32 ptr, gl, ptr2
-  1762  13de 38a598e5508568a5...	+SUB32 gs, t0, t6
+  1760                          	+ADD32 buf, gs, ptr
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  13c4 18                  clc
+   135  13c5 a544                lda .a
+   136  13c7 6598                adc .b
+   137  13c9 8548                sta .r
+   138  13cb a546                lda .a+2
+   139  13cd 659a                adc .b+2
+   140  13cf 854a                sta .r+2
+
+; ******** Source: edit816.a
+  1761                          	+ADD32 ptr, gl, ptr2
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  13d1 18                  clc
+   135  13d2 a548                lda .a
+   136  13d4 659c                adc .b
+   137  13d6 854c                sta .r
+   138  13d8 a54a                lda .a+2
+   139  13da 659e                adc .b+2
+   140  13dc 854e                sta .r+2
+
+; ******** Source: edit816.a
+  1762                          	+SUB32 gs, t0, t6
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  13de 38                  sec
+   144  13df a598                lda .a
+   145  13e1 e550                sbc .b
+   146  13e3 8568                sta .r
+   147  13e5 a59a                lda .a+2
+   148  13e7 e552                sbc .b+2
+   149  13e9 856a                sta .r+2
+
+; ******** Source: edit816.a
   1763                          .b:
-  1764  13eb a548d002c64ac648   	+DEC32 ptr
-  1765  13f3 a54cd002c64ec64c   	+DEC32 ptr2
-  1766  13fb e220               	+A8
+  1764                          	+DEC32 ptr
+
+; ******** macro from edit816.a
+   165                          .r
+   166  13eb a548                lda .r
+   167  13ed d002                bne +
+   168  13ef c64a                dec .r+2
+   169  13f1 c648               + dec .r
+
+; ******** Source: edit816.a
+  1765                          	+DEC32 ptr2
+
+; ******** macro from edit816.a
+   165                          .r
+   166  13f3 a54c                lda .r
+   167  13f5 d002                bne +
+   168  13f7 c64e                dec .r+2
+   169  13f9 c64c               + dec .r
+
+; ******** Source: edit816.a
+  1766                          	+A8
+
+; ******** macro from edit816.a
+   116  13fb e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   1767  13fd a748               	lda [ptr]
   1768  13ff 874c               	sta [ptr2]
-  1769  1401 c220               	+A16
-  1770  1403 a568d002c66ac668   	+DEC32 t6
-  1771  140b a568056a           	+ZERO32 t6
+  1769                          	+A16
+
+; ******** macro from edit816.a
+   120  1401 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
+  1770                          	+DEC32 t6
+
+; ******** macro from edit816.a
+   165                          .r
+   166  1403 a568                lda .r
+   167  1405 d002                bne +
+   168  1407 c66a                dec .r+2
+   169  1409 c668               + dec .r
+
+; ******** Source: edit816.a
+  1771                          	+ZERO32 t6
+
+; ******** macro from edit816.a
+   171                          .r
+   172  140b a568                lda .r
+   173  140d 056a                ora .r+2
+
+; ******** Source: edit816.a
   1772  140f d0da               	bne .b
   1773                          .s:
-  1774  1411 a5508598a552859a   	+LD32 t0, gs
+  1774                          	+LD32 t0, gs
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1411 a550                lda .s
+   129  1413 8598                sta .r
+   130  1415 a552                lda .s+2
+   131  1417 859a                sta .r+2
+
+; ******** Source: edit816.a
   1775                          ; gsa and gea from gs and gl
   1776                          setga:
-  1777  1419 18a544659885a0a5...	+ADD32 buf, gs, gsa
-  1778  1426 18a5a0659c85a4a5...	+ADD32 gsa, gl, gea
+  1777                          	+ADD32 buf, gs, gsa
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1419 18                  clc
+   135  141a a544                lda .a
+   136  141c 6598                adc .b
+   137  141e 85a0                sta .r
+   138  1420 a546                lda .a+2
+   139  1422 659a                adc .b+2
+   140  1424 85a2                sta .r+2
+
+; ******** Source: edit816.a
+  1778                          	+ADD32 gsa, gl, gea
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1426 18                  clc
+   135  1427 a5a0                lda .a
+   136  1429 659c                adc .b
+   137  142b 85a4                sta .r
+   138  142d a5a2                lda .a+2
+   139  142f 659e                adc .b+2
+   140  1431 85a6                sta .r+2
+
+; ******** Source: edit816.a
   1779  1433 60                 	rts
   1780                          
   1781                          ; make room for t1 bytes at t0: the gap goes there and they come out of it, so they're at
@@ -1785,18 +5807,102 @@
   1783                          	!zone gap
   1784                          gap:
   1785  1434 205b13             	jsr gapto
-  1786  1437 18a59865548598a5...	+ADD32 gs, t1, gs
-  1787  1444 38a59ce554859ca5...	+SUB32 gl, t1, gl
-  1788  1451 18a50465548504a5...	+ADD32 len, t1, len
+  1786                          	+ADD32 gs, t1, gs
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1437 18                  clc
+   135  1438 a598                lda .a
+   136  143a 6554                adc .b
+   137  143c 8598                sta .r
+   138  143e a59a                lda .a+2
+   139  1440 6556                adc .b+2
+   140  1442 859a                sta .r+2
+
+; ******** Source: edit816.a
+  1787                          	+SUB32 gl, t1, gl
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  1444 38                  sec
+   144  1445 a59c                lda .a
+   145  1447 e554                sbc .b
+   146  1449 859c                sta .r
+   147  144b a59e                lda .a+2
+   148  144d e556                sbc .b+2
+   149  144f 859e                sta .r+2
+
+; ******** Source: edit816.a
+  1788                          	+ADD32 len, t1, len
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1451 18                  clc
+   135  1452 a504                lda .a
+   136  1454 6554                adc .b
+   137  1456 8504                sta .r
+   138  1458 a506                lda .a+2
+   139  145a 6556                adc .b+2
+   140  145c 8506                sta .r+2
+
+; ******** Source: edit816.a
   1789  145e 201914             	jsr setga
-  1790  1461 a51ec552d004a51c...	+CMP32 bks, t0			; a block that starts here or later moves
+  1790                          	+CMP32 bks, t0			;
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1461 a51e                lda .a+2
+   153  1463 c552                cmp .b+2
+   154  1465 d004                bne +
+   155  1467 a51c                lda .a
+   156  1469 c550                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
+  1790                           a block that starts here or later moves
   1791  146b 900d               	bcc .g1
-  1792  146d 18a51c6554851ca5...	+ADD32 bks, t1, bks
+  1792                          	+ADD32 bks, t1, bks
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  146d 18                  clc
+   135  146e a51c                lda .a
+   136  1470 6554                adc .b
+   137  1472 851c                sta .r
+   138  1474 a51e                lda .a+2
+   139  1476 6556                adc .b+2
+   140  1478 851e                sta .r+2
+
+; ******** Source: edit816.a
   1793                          .g1:
-  1794  147a a522c552d004a520...	+CMP32 bke, t0			; one that ends after here grows or moves
+  1794                          	+CMP32 bke, t0			;
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  147a a522                lda .a+2
+   153  147c c552                cmp .b+2
+   154  147e d004                bne +
+   155  1480 a520                lda .a
+   156  1482 c550                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
+  1794                           one that ends after here grows or moves
   1795  1484 f00f               	beq .g2
   1796  1486 900d               	bcc .g2
-  1797  1488 18a52065548520a5...	+ADD32 bke, t1, bke
+  1797                          	+ADD32 bke, t1, bke
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1488 18                  clc
+   135  1489 a520                lda .a
+   136  148b 6554                adc .b
+   137  148d 8520                sta .r
+   138  148f a522                lda .a+2
+   139  1491 6556                adc .b+2
+   140  1493 8522                sta .r+2
+
+; ******** Source: edit816.a
   1798                          .g2:
   1799  1495 60                 	rts
   1800                          
@@ -1804,20 +5910,75 @@
   1802                          ; screen follow). Keeps t0, t1
   1803                          	!zone cut
   1804                          cut:
-  1805  1496 a5540556           	+ZERO32 t1
+  1805                          	+ZERO32 t1
+
+; ******** macro from edit816.a
+   171                          .r
+   172  1496 a554                lda .r
+   173  1498 0556                ora .r+2
+
+; ******** Source: edit816.a
   1806  149a d001               	bne .go
   1807  149c 60                 	rts
   1808                          .go:
   1809  149d 205b13             	jsr gapto
-  1810  14a0 18a59c6554859ca5...	+ADD32 gl, t1, gl
-  1811  14ad 38a504e5548504a5...	+SUB32 len, t1, len
+  1810                          	+ADD32 gl, t1, gl
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  14a0 18                  clc
+   135  14a1 a59c                lda .a
+   136  14a3 6554                adc .b
+   137  14a5 859c                sta .r
+   138  14a7 a59e                lda .a+2
+   139  14a9 6556                adc .b+2
+   140  14ab 859e                sta .r+2
+
+; ******** Source: edit816.a
+  1811                          	+SUB32 len, t1, len
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  14ad 38                  sec
+   144  14ae a504                lda .a
+   145  14b0 e554                sbc .b
+   146  14b2 8504                sta .r
+   147  14b4 a506                lda .a+2
+   148  14b6 e556                sbc .b+2
+   149  14b8 8506                sta .r+2
+
+; ******** Source: edit816.a
   1812  14ba 201914             	jsr setga
-  1813  14bd 18a55065548558a5...	+ADD32 t0, t1, t2		; the end of what went
+  1813                          	+ADD32 t0, t1, t2		;
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  14bd 18                  clc
+   135  14be a550                lda .a
+   136  14c0 6554                adc .b
+   137  14c2 8558                sta .r
+   138  14c4 a552                lda .a+2
+   139  14c6 6556                adc .b+2
+   140  14c8 855a                sta .r+2
+
+; ******** Source: edit816.a
+  1813                           the end of what went
   1814  14ca a21c00             	ldx #bks
   1815  14cd 200015             	jsr .adj
   1816  14d0 a22000             	ldx #bke
   1817  14d3 200015             	jsr .adj
-  1818  14d6 a552c50ed004a550...	+CMP32 t0, top
+  1818                          	+CMP32 t0, top
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  14d6 a552                lda .a+2
+   153  14d8 c50e                cmp .b+2
+   154  14da d004                bne +
+   155  14dc a550                lda .a
+   156  14de c50c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1819  14e0 b01d               	bcs .r
   1820  14e2 a20c00             	ldx #top			; before the top of the screen
   1821  14e5 200015             	jsr .adj
@@ -1870,32 +6031,211 @@
   1868                          ; (after the text before it changed)
   1869                          	!zone fixtop
   1870                          fixtop:
-  1871  1531 a50ec506d004a50c...	+CMP32 top, len
+  1871                          	+CMP32 top, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1531 a50e                lda .a+2
+   153  1533 c506                cmp .b+2
+   154  1535 d004                bne +
+   155  1537 a50c                lda .a
+   156  1539 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1872  153b f00a               	beq .a
   1873  153d 9008               	bcc .a
-  1874  153f a504850ca506850e   	+LD32 len, top
+  1874                          	+LD32 len, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  153f a504                lda .s
+   129  1541 850c                sta .r
+   130  1543 a506                lda .s+2
+   131  1545 850e                sta .r+2
+
+; ******** Source: edit816.a
   1875                          .a:
-  1876  1547 a50c8550a50e8552   	+LD32 top, t0
+  1876                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1547 a50c                lda .s
+   129  1549 8550                sta .r
+   130  154b a50e                lda .s+2
+   131  154d 8552                sta .r+2
+
+; ******** Source: edit816.a
   1877  154f 206c12             	jsr linestart
-  1878  1552 a550850ca552850e   	+LD32 t0, top
-  1879  155a 64546456           	+CLR32 t1
-  1880  155e 6458645a           	+CLR32 t2
-  1881  1562 18a54465588548a5...	+PHYS t2, ptr
-  1882  1588 a5508558a552855a   	+LD32 t0, t2
+  1878                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1552 a550                lda .s
+   129  1554 850c                sta .r
+   130  1556 a552                lda .s+2
+   131  1558 850e                sta .r+2
+
+; ******** Source: edit816.a
+  1879                          	+CLR32 t1
+
+; ******** macro from edit816.a
+   123                          .r
+   124  155a 6454                stz .r
+   125  155c 6456                stz .r+2
+
+; ******** Source: edit816.a
+  1880                          	+CLR32 t2
+
+; ******** macro from edit816.a
+   123                          .r
+   124  155e 6458                stz .r
+   125  1560 645a                stz .r+2
+
+; ******** Source: edit816.a
+  1881                          	+PHYS t2, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  1562 18                  clc
+   135  1563 a544                lda .a
+   136  1565 6558                adc .b
+   137  1567 8548                sta .r
+   138  1569 a546                lda .a+2
+   139  156b 655a                adc .b+2
+   140  156d 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  156f a55a                lda .a+2
+   153  1571 c59a                cmp .b+2
+   154  1573 d004                bne +
+   155  1575 a558                lda .a
+   156  1577 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  1579 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  157b 18                  clc
+   135  157c a548                lda .a
+   136  157e 659c                adc .b
+   137  1580 8548                sta .r
+   138  1582 a54a                lda .a+2
+   139  1584 659e                adc .b+2
+   140  1586 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
+  1882                          	+LD32 t0, t2
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1588 a550                lda .s
+   129  158a 8558                sta .r
+   130  158c a552                lda .s+2
+   131  158e 855a                sta .r+2
+
+; ******** Source: edit816.a
   1883                          .c:
-  1884  1590 a558055a           	+ZERO32 t2
+  1884                          	+ZERO32 t2
+
+; ******** macro from edit816.a
+   171                          .r
+   172  1590 a558                lda .r
+   173  1592 055a                ora .r+2
+
+; ******** Source: edit816.a
   1885  1594 f034               	beq .e
   1886  1596 a748               	lda [ptr]
   1887  1598 29ff00             	and #$00ff
   1888  159b c90d00             	cmp #13
   1889  159e d006               	bne .n
-  1890  15a0 e654d002e656       	+INC32 t1
+  1890                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  15a0 e654                inc .r
+   161  15a2 d002                bne +
+   162  15a4 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1891                          .n:
-  1892  15a6 e648d002e64aa54a...	+NEXT ptr
-  1893  15c0 a558d002c65ac658   	+DEC32 t2
+  1892                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  15a6 e648                inc .r
+   161  15a8 d002                bne +
+   162  15aa e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  15ac a54a                lda .a+2
+   153  15ae c5a2                cmp .b+2
+   154  15b0 d004                bne +
+   155  15b2 a548                lda .a
+   156  15b4 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  15b6 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  15b8 a5a4                lda .s
+   129  15ba 8548                sta .r
+   130  15bc a5a6                lda .s+2
+   131  15be 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  1893                          	+DEC32 t2
+
+; ******** macro from edit816.a
+   165                          .r
+   166  15c0 a558                lda .r
+   167  15c2 d002                bne +
+   168  15c4 c65a                dec .r+2
+   169  15c6 c658               + dec .r
+
+; ******** Source: edit816.a
   1894  15c8 80c6               	bra .c
   1895                          .e:
-  1896  15ca a5548510a5568512   	+LD32 t1, topln
+  1896                          	+LD32 t1, topln
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  15ca a554                lda .s
+   129  15cc 8510                sta .r
+   130  15ce a556                lda .s+2
+   131  15d0 8512                sta .r+2
+
+; ******** Source: edit816.a
   1897  15d2 60                 	rts
   1898                          
   1899                          ; ---------------------------------------------------------------- the screen
@@ -1904,28 +6244,141 @@
   1902                          ; out row and col
   1903                          	!zone visible
   1904                          visible:
-  1905  15d3 a5088550a50a8552   	+LD32 cur, t0
+  1905                          	+LD32 cur, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  15d3 a508                lda .s
+   129  15d5 8550                sta .r
+   130  15d7 a50a                lda .s+2
+   131  15d9 8552                sta .r+2
+
+; ******** Source: edit816.a
   1906  15db 206c12             	jsr linestart
-  1907  15de a550855ca552855e   	+LD32 t0, t3			; the cursor's line
+  1907                          	+LD32 t0, t3			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  15de a550                lda .s
+   129  15e0 855c                sta .r
+   130  15e2 a552                lda .s+2
+   131  15e4 855e                sta .r+2
+
+; ******** Source: edit816.a
+  1907                           the cursor's line
   1908                          .u:
-  1909  15e6 a50ec55ed004a50c...	+CMP32 top, t3			; above the top: the top goes up a line at a time
+  1909                          	+CMP32 top, t3			;
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  15e6 a50e                lda .a+2
+   153  15e8 c55e                cmp .b+2
+   154  15ea d004                bne +
+   155  15ec a50c                lda .a
+   156  15ee c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
+  1909                           above the top: the top goes up a line at a time
   1910  15f0 f027               	beq .d
   1911  15f2 9025               	bcc .d
-  1912  15f4 a50c8550a50e8552   	+LD32 top, t0
-  1913  15fc a550d002c652c650   	+DEC32 t0
+  1912                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  15f4 a50c                lda .s
+   129  15f6 8550                sta .r
+   130  15f8 a50e                lda .s+2
+   131  15fa 8552                sta .r+2
+
+; ******** Source: edit816.a
+  1913                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  15fc a550                lda .r
+   167  15fe d002                bne +
+   168  1600 c652                dec .r+2
+   169  1602 c650               + dec .r
+
+; ******** Source: edit816.a
   1914  1604 206c12             	jsr linestart
-  1915  1607 a550850ca552850e   	+LD32 t0, top
-  1916  160f a510d002c612c610   	+DEC32 topln
+  1915                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1607 a550                lda .s
+   129  1609 850c                sta .r
+   130  160b a552                lda .s+2
+   131  160d 850e                sta .r+2
+
+; ******** Source: edit816.a
+  1916                          	+DEC32 topln
+
+; ******** macro from edit816.a
+   165                          .r
+   166  160f a510                lda .r
+   167  1611 d002                bne +
+   168  1613 c612                dec .r+2
+   169  1615 c610               + dec .r
+
+; ******** Source: edit816.a
   1917  1617 80cd               	bra .u
   1918                          .d:
-  1919  1619 64606462           	+CLR32 t4			; the rows from the top to the cursor's line
-  1920  161d a50c8550a50e8552   	+LD32 top, t0
+  1919                          	+CLR32 t4			;
+
+; ******** macro from edit816.a
+   123                          .r
+   124  1619 6460                stz .r
+   125  161b 6462                stz .r+2
+
+; ******** Source: edit816.a
+  1919                           the rows from the top to the cursor's line
+  1920                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  161d a50c                lda .s
+   129  161f 8550                sta .r
+   130  1621 a50e                lda .s+2
+   131  1623 8552                sta .r+2
+
+; ******** Source: edit816.a
   1921                          .c:
-  1922  1625 a552c55ed004a550...	+CMP32 t0, t3
+  1922                          	+CMP32 t0, t3
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1625 a552                lda .a+2
+   153  1627 c55e                cmp .b+2
+   154  1629 d004                bne +
+   155  162b a550                lda .a
+   156  162d c55c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1923  162f b011               	bcs .s
   1924  1631 20cd12             	jsr lineend
-  1925  1634 e650d002e652       	+INC32 t0
-  1926  163a e660d002e662       	+INC32 t4
+  1925                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1634 e650                inc .r
+   161  1636 d002                bne +
+   162  1638 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1926                          	+INC32 t4
+
+; ******** macro from edit816.a
+   159                          .r
+   160  163a e660                inc .r
+   161  163c d002                bne +
+   162  163e e662                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   1927  1640 80e3               	bra .c
   1928                          .s:
   1929  1642 a562               	lda t4+2			; below the bottom: the top comes down
@@ -1934,17 +6387,95 @@
   1932  1648 c92100             	cmp #ROWS
   1933  164b 9029               	bcc .h
   1934                          .dn:
-  1935  164d a50c8550a50e8552   	+LD32 top, t0
+  1935                          	+LD32 top, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  164d a50c                lda .s
+   129  164f 8550                sta .r
+   130  1651 a50e                lda .s+2
+   131  1653 8552                sta .r+2
+
+; ******** Source: edit816.a
   1936  1655 20cd12             	jsr lineend
-  1937  1658 e650d002e652       	+INC32 t0
-  1938  165e a550850ca552850e   	+LD32 t0, top
-  1939  1666 e610d002e612       	+INC32 topln
-  1940  166c a560d002c662c660   	+DEC32 t4
+  1937                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1658 e650                inc .r
+   161  165a d002                bne +
+   162  165c e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1938                          	+LD32 t0, top
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  165e a550                lda .s
+   129  1660 850c                sta .r
+   130  1662 a552                lda .s+2
+   131  1664 850e                sta .r+2
+
+; ******** Source: edit816.a
+  1939                          	+INC32 topln
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1666 e610                inc .r
+   161  1668 d002                bne +
+   162  166a e612                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  1940                          	+DEC32 t4
+
+; ******** macro from edit816.a
+   165                          .r
+   166  166c a560                lda .r
+   167  166e d002                bne +
+   168  1670 c662                dec .r+2
+   169  1672 c660               + dec .r
+
+; ******** Source: edit816.a
   1941  1674 80cc               	bra .s
   1942                          .h:
-  1943  1676 a5608524a5628526   	+LD32 t4, row
-  1944  167e 38a508e55c8528a5...	+SUB32 cur, t3, col
-  1945  168b a52ac516d004a528...	+CMP32 col, lcol		; the column: on the screen, or the screen moves
+  1943                          	+LD32 t4, row
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1676 a560                lda .s
+   129  1678 8524                sta .r
+   130  167a a562                lda .s+2
+   131  167c 8526                sta .r+2
+
+; ******** Source: edit816.a
+  1944                          	+SUB32 cur, t3, col
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  167e 38                  sec
+   144  167f a508                lda .a
+   145  1681 e55c                sbc .b
+   146  1683 8528                sta .r
+   147  1685 a50a                lda .a+2
+   148  1687 e55e                sbc .b+2
+   149  1689 852a                sta .r+2
+
+; ******** Source: edit816.a
+  1945                          	+CMP32 col, lcol		;
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  168b a52a                lda .a+2
+   153  168d c516                cmp .b+2
+   154  168f d004                bne +
+   155  1691 a528                lda .a
+   156  1693 c514                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
+  1945                           the column: on the screen, or the screen moves
   1946  1695 901b               	bcc .x				; (to have the cursor 60 columns in)
   1947  1697 18                 	clc
   1948  1698 a514               	lda lcol
@@ -1953,7 +6484,18 @@
   1951  169f a516               	lda lcol+2
   1952  16a1 690000             	adc #0
   1953  16a4 8566               	sta t5+2
-  1954  16a6 a52ac566d004a528...	+CMP32 col, t5
+  1954                          	+CMP32 col, t5
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  16a6 a52a                lda .a+2
+   153  16a8 c566                cmp .b+2
+   154  16aa d004                bne +
+   155  16ac a528                lda .a
+   156  16ae c564                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1955  16b0 901d               	bcc .r
   1956                          .x:
   1957  16b2 38                 	sec
@@ -1964,17 +6506,88 @@
   1962  16bc e90000             	sbc #0
   1963  16bf 8566               	sta t5+2
   1964  16c1 b004               	bcs .y
-  1965  16c3 64646466           	+CLR32 t5
+  1965                          	+CLR32 t5
+
+; ******** macro from edit816.a
+   123                          .r
+   124  16c3 6464                stz .r
+   125  16c5 6466                stz .r+2
+
+; ******** Source: edit816.a
   1966                          .y:
-  1967  16c7 a5648514a5668516   	+LD32 t5, lcol
+  1967                          	+LD32 t5, lcol
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  16c7 a564                lda .s
+   129  16c9 8514                sta .r
+   130  16cb a566                lda .s+2
+   131  16cd 8516                sta .r+2
+
+; ******** Source: edit816.a
   1968                          .r:
   1969  16cf 60                 	rts
   1970                          
   1971                          ; draw the text, the status bar and the cursor
   1972                          	!zone render
   1973                          render:
-  1974  16d0 18a544650c8548a5...	+PHYS top, ptr
-  1975  16f6 a50c8554a50e8556   	+LD32 top, t1			; where the row starts in the text
+  1974                          	+PHYS top, ptr
+
+; ******** macro from edit816.a
+   178                          .o,.p
+   179                           +ADD32 buf, .o, .p 
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  16d0 18                  clc
+   135  16d1 a544                lda .a
+   136  16d3 650c                adc .b
+   137  16d5 8548                sta .r
+   138  16d7 a546                lda .a+2
+   139  16d9 650e                adc .b+2
+   140  16db 854a                sta .r+2
+
+; ******** back
+   180                           +CMP32 .o, gs
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  16dd a50e                lda .a+2
+   153  16df c59a                cmp .b+2
+   154  16e1 d004                bne +
+   155  16e3 a50c                lda .a
+   156  16e5 c598                cmp .b
+   157                          +
+
+; ******** back
+   181  16e7 900d                bcc +
+   182                           +ADD32 .p, gl, .p
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  16e9 18                  clc
+   135  16ea a548                lda .a
+   136  16ec 659c                adc .b
+   137  16ee 8548                sta .r
+   138  16f0 a54a                lda .a+2
+   139  16f2 659e                adc .b+2
+   140  16f4 854a                sta .r+2
+
+; ******** back
+   183                          +
+
+; ******** Source: edit816.a
+  1975                          	+LD32 top, t1			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  16f6 a50c                lda .s
+   129  16f8 8554                sta .r
+   130  16fa a50e                lda .s+2
+   131  16fc 8556                sta .r+2
+
+; ******** Source: edit816.a
+  1975                           where the row starts in the text
   1976  16fe 6488               	stz eot				; past the end of the text
   1977  1700 648e               	stz vrow			; the row
   1978  1702 a20000             	ldx #0				; where it is in the video memory
@@ -1987,35 +6600,153 @@
   1985  1711 a588               	lda eot
   1986  1713 f003               	beq +
   1987  1715 4ce617             	jmp .fill
-  1988  1718 a5148558a516855a   +	+LD32 lcol, t2			; the columns left of the screen
+  1988                          +	+LD32 lcol, t2			;
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1718 a514                lda .s
+   129  171a 8558                sta .r
+   130  171c a516                lda .s+2
+   131  171e 855a                sta .r+2
+
+; ******** Source: edit816.a
+  1988                           the columns left of the screen
   1989                          .sk:
-  1990  1720 a558055a           	+ZERO32 t2
+  1990                          	+ZERO32 t2
+
+; ******** macro from edit816.a
+   171                          .r
+   172  1720 a558                lda .r
+   173  1722 055a                ora .r+2
+
+; ******** Source: edit816.a
   1991  1724 f040               	beq .ch
-  1992  1726 a556c506d004a554...	+CMP32 t1, len
+  1992                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1726 a556                lda .a+2
+   153  1728 c506                cmp .b+2
+   154  172a d004                bne +
+   155  172c a554                lda .a
+   156  172e c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   1993  1730 b034               	bcs .ch
   1994  1732 a748               	lda [ptr]
   1995  1734 29ff00             	and #$00ff
   1996  1737 c90d00             	cmp #13
   1997  173a f02a               	beq .ch
-  1998  173c e648d002e64aa54a...	+NEXT ptr
-  1999  1756 e654d002e656       	+INC32 t1
-  2000  175c a558d002c65ac658   	+DEC32 t2
+  1998                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  173c e648                inc .r
+   161  173e d002                bne +
+   162  1740 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1742 a54a                lda .a+2
+   153  1744 c5a2                cmp .b+2
+   154  1746 d004                bne +
+   155  1748 a548                lda .a
+   156  174a c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  174c d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  174e a5a4                lda .s
+   129  1750 8548                sta .r
+   130  1752 a5a6                lda .s+2
+   131  1754 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  1999                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1756 e654                inc .r
+   161  1758 d002                bne +
+   162  175a e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
+  2000                          	+DEC32 t2
+
+; ******** macro from edit816.a
+   165                          .r
+   166  175c a558                lda .r
+   167  175e d002                bne +
+   168  1760 c65a                dec .r+2
+   169  1762 c658               + dec .r
+
+; ******** Source: edit816.a
   2001  1764 80ba               	bra .sk
   2002                          .ch:
   2003  1766 a58c               	lda vx
   2004  1768 c95000             	cmp #COLS
   2005  176b 9003               	bcc +
   2006  176d 4cf917             	jmp .long
-  2007  1770 a556c506d004a554...+	+CMP32 t1, len
+  2007                          +	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1770 a556                lda .a+2
+   153  1772 c506                cmp .b+2
+   154  1774 d004                bne +
+   155  1776 a554                lda .a
+   156  1778 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   2008  177a 9003               	bcc +
   2009  177c 4ce117             	jmp .eot
   2010  177f a57a               +	lda norm			; the block inverted
   2011  1781 855c               	sta t3
   2012  1783 a570               	lda blk
   2013  1785 f01c               	beq .na
-  2014  1787 a556c51ed004a554...	+CMP32 t1, bks
+  2014                          	+CMP32 t1, bks
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1787 a556                lda .a+2
+   153  1789 c51e                cmp .b+2
+   154  178b d004                bne +
+   155  178d a554                lda .a
+   156  178f c51c                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   2015  1791 9010               	bcc .na
-  2016  1793 a556c522d004a554...	+CMP32 t1, bke
+  2016                          	+CMP32 t1, bke
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1793 a556                lda .a+2
+   153  1795 c522                cmp .b+2
+   154  1797 d004                bne +
+   155  1799 a554                lda .a
+   156  179b c520                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   2017  179d b004               	bcs .na
   2018  179f a57c               	lda inv
   2019  17a1 855c               	sta t3
@@ -2023,8 +6754,56 @@
   2021  17a3 a748               	lda [ptr]
   2022  17a5 29ff00             	and #$00ff
   2023  17a8 8560               	sta t4
-  2024  17aa e648d002e64aa54a...	+NEXT ptr
-  2025  17c4 e654d002e656       	+INC32 t1
+  2024                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  17aa e648                inc .r
+   161  17ac d002                bne +
+   162  17ae e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  17b0 a54a                lda .a+2
+   153  17b2 c5a2                cmp .b+2
+   154  17b4 d004                bne +
+   155  17b6 a548                lda .a
+   156  17b8 c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  17ba d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  17bc a5a4                lda .s
+   129  17be 8548                sta .r
+   130  17c0 a5a6                lda .s+2
+   131  17c2 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  2025                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  17c4 e654                inc .r
+   161  17c6 d002                bne +
+   162  17c8 e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   2026  17ca a560               	lda t4
   2027  17cc c90d00             	cmp #13
   2028  17cf f005               	beq .cr
@@ -2050,18 +6829,125 @@
   2048  17f4 205d18             	jsr .put
   2049  17f7 80f1               	bra .f
   2050                          .long:					; the rest of the line is right of the screen
-  2051  17f9 a556c506d004a554...	+CMP32 t1, len
+  2051                          	+CMP32 t1, len
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  17f9 a556                lda .a+2
+   153  17fb c506                cmp .b+2
+   154  17fd d004                bne +
+   155  17ff a554                lda .a
+   156  1801 c504                cmp .b
+   157                          +
+
+; ******** Source: edit816.a
   2052  1803 b04e               	bcs .le
   2053  1805 a748               	lda [ptr]
   2054  1807 29ff00             	and #$00ff
   2055  180a c90d00             	cmp #13
   2056  180d f022               	beq .lc
-  2057  180f e648d002e64aa54a...	+NEXT ptr
-  2058  1829 e654d002e656       	+INC32 t1
+  2057                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  180f e648                inc .r
+   161  1811 d002                bne +
+   162  1813 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1815 a54a                lda .a+2
+   153  1817 c5a2                cmp .b+2
+   154  1819 d004                bne +
+   155  181b a548                lda .a
+   156  181d c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  181f d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1821 a5a4                lda .s
+   129  1823 8548                sta .r
+   130  1825 a5a6                lda .s+2
+   131  1827 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  2058                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1829 e654                inc .r
+   161  182b d002                bne +
+   162  182d e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   2059  182f 80c8               	bra .long
   2060                          .lc:
-  2061  1831 e648d002e64aa54a...	+NEXT ptr
-  2062  184b e654d002e656       	+INC32 t1
+  2061                          	+NEXT ptr
+
+; ******** macro from edit816.a
+   185                          .p
+   186                           +INC32 .p
+
+; ******** macro from edit816.a
+   159                          .r
+   160  1831 e648                inc .r
+   161  1833 d002                bne +
+   162  1835 e64a                inc .r+2
+   163                          +
+
+; ******** back
+   187                           +CMP32 .p, gsa
+
+; ******** macro from edit816.a
+   151                          .a,.b
+   152  1837 a54a                lda .a+2
+   153  1839 c5a2                cmp .b+2
+   154  183b d004                bne +
+   155  183d a548                lda .a
+   156  183f c5a0                cmp .b
+   157                          +
+
+; ******** back
+   188  1841 d008                bne +
+   189                           +LD32 gea, .p
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1843 a5a4                lda .s
+   129  1845 8548                sta .r
+   130  1847 a5a6                lda .s+2
+   131  1849 854a                sta .r+2
+
+; ******** back
+   190                          +
+
+; ******** Source: edit816.a
+  2062                          	+INC32 t1
+
+; ******** macro from edit816.a
+   159                          .r
+   160  184b e654                inc .r
+   161  184d d002                bne +
+   162  184f e656                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   2063  1851 8005               	bra .next
   2064                          .le:
   2065  1853 a90100             	lda #1
@@ -2083,70 +6969,257 @@
   2081  1872 60                 	rts
   2082                          .stat:
   2083  1873 208a18             	jsr status
-  2084  1876 e220               	+A8
+  2084                          	+A8
+
+; ******** macro from edit816.a
+   116  1876 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2085  1878 a528               	lda col
   2086  187a 38                 	sec
   2087  187b e514               	sbc lcol
   2088  187d 8f14fc1b           	sta IO_CON_CURSORH
   2089  1881 a524               	lda row
   2090  1883 8f15fc1b           	sta IO_CON_CURSORV
-  2091  1887 c220               	+A16
+  2091                          	+A16
+
+; ******** macro from edit816.a
+   120  1887 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2092  1889 60                 	rts
   2093                          
   2094                          ; the status bar: a message, the ^O or ^Q menu, or where the cursor is
   2095                          	!zone status
   2096                          status:
   2097  188a a20000             	ldx #0				; X: where it is in E_SBUF
-  2098  188d a5300532           	+ZERO32 msg
+  2098                          	+ZERO32 msg
+
+; ******** macro from edit816.a
+   171                          .r
+   172  188d a530                lda .r
+   173  188f 0532                ora .r+2
+
+; ******** Source: edit816.a
   2099  1891 f00e               	beq .pf
-  2100  1893 a530854ca532854e   	+LD32 msg, ptr2
+  2100                          	+LD32 msg, ptr2
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1893 a530                lda .s
+   129  1895 854c                sta .r
+   130  1897 a532                lda .s+2
+   131  1899 854e                sta .r+2
+
+; ******** Source: edit816.a
   2101  189b 20fe1a             	jsr sstr
   2102  189e 4c8319             	jmp .pad
   2103                          .pf:
   2104  18a1 a578               	lda pfx
   2105  18a3 f021               	beq .n
-  2106  18a5 a9ee19854ca91e00...	+TXT omenu, ptr2
+  2106                          	+TXT omenu, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  18a5 a9ee19              lda #.s
+   207  18a8 854c                sta .p
+   208  18aa a91e00              lda #EDB
+   209  18ad 854e                sta .p+2
+
+; ******** Source: edit816.a
   2107  18af a578               	lda pfx
   2108  18b1 c94f00             	cmp #'O'
   2109  18b4 f00a               	beq .m
-  2110  18b6 a93d1a854ca91e00...	+TXT qmenu, ptr2
+  2110                          	+TXT qmenu, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  18b6 a93d1a              lda #.s
+   207  18b9 854c                sta .p
+   208  18bb a91e00              lda #EDB
+   209  18be 854e                sta .p+2
+
+; ******** Source: edit816.a
   2111                          .m:
   2112  18c0 20fe1a             	jsr sstr
   2113  18c3 4c8319             	jmp .pad
   2114                          .n:
-  2115  18c6 a9b519854ca91e00...	+TXT st_ln, ptr2
+  2115                          	+TXT st_ln, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  18c6 a9b519              lda #.s
+   207  18c9 854c                sta .p
+   208  18cb a91e00              lda #EDB
+   209  18ce 854e                sta .p+2
+
+; ******** Source: edit816.a
   2116  18d0 20fe1a             	jsr sstr
-  2117  18d3 18a51065248550a5...	+ADD32 topln, row, t0
-  2118  18e0 e650d002e652       	+INC32 t0
+  2117                          	+ADD32 topln, row, t0
+
+; ******** macro from edit816.a
+   133                          .a,.b,.r
+   134  18d3 18                  clc
+   135  18d4 a510                lda .a
+   136  18d6 6524                adc .b
+   137  18d8 8550                sta .r
+   138  18da a512                lda .a+2
+   139  18dc 6526                adc .b+2
+   140  18de 8552                sta .r+2
+
+; ******** Source: edit816.a
+  2118                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  18e0 e650                inc .r
+   161  18e2 d002                bne +
+   162  18e4 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   2119  18e6 202a1b             	jsr sdec
-  2120  18e9 a9bb19854ca91e00...	+TXT st_co, ptr2
+  2120                          	+TXT st_co, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  18e9 a9bb19              lda #.s
+   207  18ec 854c                sta .p
+   208  18ee a91e00              lda #EDB
+   209  18f1 854e                sta .p+2
+
+; ******** Source: edit816.a
   2121  18f3 20fe1a             	jsr sstr
-  2122  18f6 a5288550a52a8552   	+LD32 col, t0
-  2123  18fe e650d002e652       	+INC32 t0
+  2122                          	+LD32 col, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  18f6 a528                lda .s
+   129  18f8 8550                sta .r
+   130  18fa a52a                lda .s+2
+   131  18fc 8552                sta .r+2
+
+; ******** Source: edit816.a
+  2123                          	+INC32 t0
+
+; ******** macro from edit816.a
+   159                          .r
+   160  18fe e650                inc .r
+   161  1900 d002                bne +
+   162  1902 e652                inc .r+2
+   163                          +
+
+; ******** Source: edit816.a
   2124  1904 202a1b             	jsr sdec
-  2125  1907 a9c219854ca91e00...	+TXT st_le, ptr2
+  2125                          	+TXT st_le, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  1907 a9c219              lda #.s
+   207  190a 854c                sta .p
+   208  190c a91e00              lda #EDB
+   209  190f 854e                sta .p+2
+
+; ******** Source: edit816.a
   2126  1911 20fe1a             	jsr sstr
-  2127  1914 a5048550a5068552   	+LD32 len, t0
+  2127                          	+LD32 len, t0
+
+; ******** macro from edit816.a
+   127                          .s,.r
+   128  1914 a504                lda .s
+   129  1916 8550                sta .r
+   130  1918 a506                lda .s+2
+   131  191a 8552                sta .r+2
+
+; ******** Source: edit816.a
   2128  191c 202a1b             	jsr sdec
-  2129  191f a9c919854ca91e00...	+TXT st_fr, ptr2
+  2129                          	+TXT st_fr, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  191f a9c919              lda #.s
+   207  1922 854c                sta .p
+   208  1924 a91e00              lda #EDB
+   209  1927 854e                sta .p+2
+
+; ******** Source: edit816.a
   2130  1929 20fe1a             	jsr sstr
-  2131  192c 38a500e5048550a5...	+SUB32 size, len, t0
-  2132  1939 a550d002c652c650   	+DEC32 t0
+  2131                          	+SUB32 size, len, t0
+
+; ******** macro from edit816.a
+   142                          .a,.b,.r
+   143  192c 38                  sec
+   144  192d a500                lda .a
+   145  192f e504                sbc .b
+   146  1931 8550                sta .r
+   147  1933 a502                lda .a+2
+   148  1935 e506                sbc .b+2
+   149  1937 8552                sta .r+2
+
+; ******** Source: edit816.a
+  2132                          	+DEC32 t0
+
+; ******** macro from edit816.a
+   165                          .r
+   166  1939 a550                lda .r
+   167  193b d002                bne +
+   168  193d c652                dec .r+2
+   169  193f c650               + dec .r
+
+; ******** Source: edit816.a
   2133  1941 202a1b             	jsr sdec
-  2134  1944 a9d119854ca91e00...	+TXT st_in, ptr2
+  2134                          	+TXT st_in, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  1944 a9d119              lda #.s
+   207  1947 854c                sta .p
+   208  1949 a91e00              lda #EDB
+   209  194c 854e                sta .p+2
+
+; ******** Source: edit816.a
   2135  194e a574               	lda ins
   2136  1950 d00a               	bne .i
-  2137  1952 a9d719854ca91e00...	+TXT st_ov, ptr2
+  2137                          	+TXT st_ov, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  1952 a9d719              lda #.s
+   207  1955 854c                sta .p
+   208  1957 a91e00              lda #EDB
+   209  195a 854e                sta .p+2
+
+; ******** Source: edit816.a
   2138                          .i:
   2139  195c 20fe1a             	jsr sstr
   2140  195f a572               	lda showcr
   2141  1961 f00d               	beq .nc
-  2142  1963 a9dd19854ca91e00...	+TXT st_cr, ptr2
+  2142                          	+TXT st_cr, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  1963 a9dd19              lda #.s
+   207  1966 854c                sta .p
+   208  1968 a91e00              lda #EDB
+   209  196b 854e                sta .p+2
+
+; ******** Source: edit816.a
   2143  196d 20fe1a             	jsr sstr
   2144                          .nc:
   2145  1970 a94500             	lda #69
   2146  1973 20151b             	jsr spad
-  2147  1976 a9e219854ca91e00...	+TXT st_mn, ptr2
+  2147                          	+TXT st_mn, ptr2
+
+; ******** macro from edit816.a
+   205                          .s,.p
+   206  1976 a9e219              lda #.s
+   207  1979 854c                sta .p
+   208  197b a91e00              lda #EDB
+   209  197e 854e                sta .p+2
+
+; ******** Source: edit816.a
   2148  1980 20fe1a             	jsr sstr
   2149                          .pad:
   2150  1983 a95000             	lda #COLS
@@ -2221,9 +7294,21 @@
   2219  1b01 b74c               -	lda [ptr2],y
   2220  1b03 29ff00             	and #$00ff
   2221  1b06 f00c               	beq +
-  2222  1b08 e220               	+A8
+  2222                          	+A8
+
+; ******** macro from edit816.a
+   116  1b08 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2223  1b0a 9fe0ca17           	sta E_SBUF,x
-  2224  1b0e c220               	+A16
+  2224                          	+A16
+
+; ******** macro from edit816.a
+   120  1b0e c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2225  1b10 e8                 	inx
   2226  1b11 c8                 	iny
   2227  1b12 80ed               	bra -
@@ -2235,9 +7320,21 @@
   2233  1b17 e464               -	cpx t5
   2234  1b19 b00e               	bcs +
   2235  1b1b a92000             	lda #' '
-  2236  1b1e e220               	+A8
+  2236                          	+A8
+
+; ******** macro from edit816.a
+   116  1b1e e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2237  1b20 9fe0ca17           	sta E_SBUF,x
-  2238  1b24 c220               	+A16
+  2238                          	+A16
+
+; ******** macro from edit816.a
+   120  1b24 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2239  1b26 e8                 	inx
   2240  1b27 80ee               	bra -
   2241  1b29 60                 +	rts
@@ -2277,9 +7374,21 @@
   2275                          .p:
   2276  1b65 e664               	inc t5
   2277  1b67 a560               	lda t4
-  2278  1b69 e220               	+A8
+  2278                          	+A8
+
+; ******** macro from edit816.a
+   116  1b69 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2279  1b6b 9fe0ca17           	sta E_SBUF,x
-  2280  1b6f c220               	+A16
+  2280                          	+A16
+
+; ******** macro from edit816.a
+   120  1b6f c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2281  1b71 e8                 	inx
   2282                          .n:
   2283  1b72 c8                 	iny
@@ -2291,9 +7400,21 @@
   2289  1b78 a550               	lda t0
   2290  1b7a 18                 	clc
   2291  1b7b 693000             	adc #'0'
-  2292  1b7e e220               	+A8
+  2292                          	+A8
+
+; ******** macro from edit816.a
+   116  1b7e e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2293  1b80 9fe0ca17           	sta E_SBUF,x
-  2294  1b84 c220               	+A16
+  2294                          	+A16
+
+; ******** macro from edit816.a
+   120  1b84 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2295  1b86 e8                 	inx
   2296  1b87 60                 	rts
   2297                          pow10:
@@ -2319,9 +7440,21 @@
   2317  1bc5 a564               	lda t5
   2318  1bc7 f010               	beq .ce
   2319  1bc9 b794               	lda [pin],y
-  2320  1bcb e220               	+A8
+  2320                          	+A8
+
+; ******** macro from edit816.a
+   116  1bcb e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2321  1bcd 9fe0ca17           	sta E_SBUF,x
-  2322  1bd1 c220               	+A16
+  2322                          	+A16
+
+; ******** macro from edit816.a
+   120  1bd1 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2323  1bd3 e8                 	inx
   2324  1bd4 c8                 	iny
   2325  1bd5 c664               	dec t5
@@ -2331,12 +7464,24 @@
   2329  1bdb a95000             	lda #COLS
   2330  1bde 20151b             	jsr spad
   2331  1be1 208919             	jsr srow
-  2332  1be4 e220               	+A8
+  2332                          	+A8
+
+; ******** macro from edit816.a
+   116  1be4 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2333  1be6 a58c               	lda vx
   2334  1be8 8f14fc1b           	sta IO_CON_CURSORH
   2335  1bec a921               	lda #ROWS
   2336  1bee 8f15fc1b           	sta IO_CON_CURSORV
-  2337  1bf2 c220               	+A16
+  2337                          	+A16
+
+; ******** macro from edit816.a
+   120  1bf2 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2338  1bf4 206402             	jsr getkey
   2339  1bf7 c90d00             	cmp #13
   2340  1bfa f042               	beq .ok
@@ -2354,12 +7499,24 @@
   2352  1c18 b092               	bcs .draw
   2353  1c1a 1a                 	inc
   2354  1c1b a8                 	tay
-  2355  1c1c e220               	+A8
+  2355                          	+A8
+
+; ******** macro from edit816.a
+   116  1c1c e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2356  1c1e a58a               	lda key
   2357  1c20 9794               	sta [pin],y
   2358  1c22 98                 	tya
   2359  1c23 8794               	sta [pin]
-  2360  1c25 c220               	+A16
+  2360                          	+A16
+
+; ******** macro from edit816.a
+   120  1c25 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2361  1c27 4cac1b             	jmp .draw
   2362                          .bs:
   2363  1c2a a794               	lda [pin]
@@ -2367,9 +7524,21 @@
   2365  1c2f d003               	bne +
   2366  1c31 4cac1b             	jmp .draw
   2367  1c34 3a                 +	dec
-  2368  1c35 e220               	+A8
+  2368                          	+A8
+
+; ******** macro from edit816.a
+   116  1c35 e220                sep #$20
+   117                           !as
+
+; ******** Source: edit816.a
   2369  1c37 8794               	sta [pin]
-  2370  1c39 c220               	+A16
+  2370                          	+A16
+
+; ******** macro from edit816.a
+   120  1c39 c220                rep #$20
+   121                           !al
+
+; ******** Source: edit816.a
   2371  1c3b 4cac1b             	jmp .draw
   2372                          .ok:
   2373  1c3e 18                 	clc
@@ -2382,3 +7551,6 @@
   2380                          !if edend > $10000 {
   2381                          	!error "the editor doesn't fit in bank $1E"
   2382                          }
+  2383                          
+
+; ******** done
