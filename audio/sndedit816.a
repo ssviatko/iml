@@ -1327,7 +1327,10 @@ c_generate:
 +	tax
 	bra .v
 .no:
-	lda IO_RANDBYTE			; noise
+	+A8				; noise (writing it makes a new random byte)
+	sta IO_RANDBYTE
+	+A16
+	lda IO_RANDBYTE
 	and #$00ff
 	tax
 .v:
@@ -1348,7 +1351,9 @@ c_generate:
 +	dec r2
 	lda r2
 	ora r2+2
-	bne .l
+	beq +
+	jmp .l
++
 	jmp edited
 
 ; voltab: the value for each sample (-128 .. 127 at 0 .. 255) times volume / 100

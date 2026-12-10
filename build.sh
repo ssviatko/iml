@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # build.sh - build the whole IML suite from scratch: make clean, then every program,
-# ROM image, the games (Iron Warren, Foundry Fall), the mouse programs (the demonstration and the sprite
-# editor), the sound test and the sound editor, with one make job per available
-# processor.
+# ROM image, the games (Iron Warren, Foundry Fall, Abyssal Salvage), the mouse programs
+# (the demonstration and the sprite editor), the sound test and the sound editor, with
+# one make job per available processor.
 #
 # usage: ./build.sh
 
@@ -28,6 +28,6 @@ echo "build.sh: making the IML suite"
 make -j"$jobs" all
 
 echo "build.sh: making the games, the mouse programs, the sound test and the sound editor"
-make -j"$jobs" warren mouse foundry audio
+make -j"$jobs" warren mouse foundry abyssal audio
 
 echo "build.sh: done"

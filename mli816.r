@@ -6,7 +6,6 @@
      4                          
      5                          	!to "mli816.bin", plain
      6                          	!cpu 65816
-     7                          	!source "mli816c.sym"
 
 ; ******** Source: mli816c.sym
      1                          parm = $1d0000 + $c
@@ -150,8 +149,8 @@
    139                          fimonths = $1d0000 + $d208
    140                          fidocat = $1d0000 + $c93d
    141                          f = $1d0000 + $40
-   142                          finodate = $1d0000 + $d1fe
-   143                          fiunknown = $1d0000 + $d0fa
+   142                          fiunknown = $1d0000 + $d0fa
+   143                          finodate = $1d0000 + $d1fe
    144                          fitypes = $1d0000 + $d22c
    145                          lookup = $1d0000 + $abe4
    146                          out24 = $1d0000 + $bc4e
@@ -237,8 +236,8 @@
    226                          figetkey = $1d0000 + $c8e6
    227                          f_key = $1d0000 + $48
    228                          div512 = $1d0000 + $a923
-   229                          fibsave = $1d0000 + $c393
-   230                          fit0 = $1d0000 + $28
+   229                          fit0 = $1d0000 + $28
+   230                          fibsave = $1d0000 + $c393
    231                          dirtyand = $1d0000 + $a91a
    232                          fit1 = $1d0000 + $2a
    233                          FI_VIDMODE = $1bfc20
@@ -372,9 +371,9 @@
    361                          fiputdec = $1d0000 + $cd54
    362                          BLK = $1d0000 + $1300
    363                          findvol = $1d0000 + $ab6f
-   364                          
 
 ; ******** Source: mli816.a
+     8                          
      9                          	* = MLIBASE & $ffff
     10                          
     11  fe00 5c00a71d           	jml core_mli			; +0 the MLI
@@ -383,6 +382,3 @@
     14  fe10 00fe1c00           	!32 MLIBASE			; +16 where this was assembled for
     15  fe14 0001               	!16 $0100			; +20 version
     16  fe16 5cfcc81d           	jml ficatalog			; +22 CATALOG
-    17                          
-
-; ******** done

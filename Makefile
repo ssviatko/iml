@@ -53,7 +53,7 @@ SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry audio
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both, warrensnd.py makes the sounds (at $34000; the
@@ -93,6 +93,28 @@ foundry/foundry816.bin: foundry/foundry816.a foundry/foundrygfx.bin foundry/foun
 	cd foundry && acme -l foundry816.lbl foundry816.a
 	cd foundry && cp foundry816c.bin foundry816.bin && truncate -s 65536 foundry816.bin && cat foundrygfx.bin >> foundry816.bin
 	cd foundry && truncate -s 425984 foundry816.bin && cat foundrysnd.bin >> foundry816.bin
+
+# Abyssal Salvage (docs/abyssal.md): the same game for the 68000 and the 65816, loaded at
+# $20000. abyssalgen.py draws the graphics and lays out the 30 waves for both:
+# abyssalgfx.bin (at $30000) and where things are in it; abyssalsnd.py makes the sounds,
+# at $130000. The 68000's program takes both in itself (incbin); the 65816's code
+# (abyssal816c.bin) is padded to 64K, abyssalgfx.bin added, the file padded to $110000,
+# then abyssalsnd.bin
+abyssal: abyssal/abyssal68.bin abyssal/abyssal816.bin abyssal/abyssal.spr
+
+abyssal/abyssalgfx.bin abyssal/abyssalgfx.i abyssal/abyssalgfx.a abyssal/abyssal.spr &: abyssal/abyssalgen.py
+	cd abyssal && python3 abyssalgen.py .
+
+abyssal/abyssalsnd.bin abyssal/abyssalsnd.i abyssal/abyssalsnd.a &: abyssal/abyssalsnd.py audio/sndlib.py
+	cd abyssal && python3 abyssalsnd.py .
+
+abyssal/abyssal68.bin: abyssal/abyssal68.s abyssal/abyssalgfx.bin abyssal/abyssalgfx.i abyssal/abyssalsnd.bin abyssal/abyssalsnd.i audio/snddrv68.i
+	cd abyssal && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L abyssal68.lst -o abyssal68.bin abyssal68.s
+
+abyssal/abyssal816.bin: abyssal/abyssal816.a abyssal/abyssalgfx.bin abyssal/abyssalgfx.a abyssal/abyssalsnd.bin abyssal/abyssalsnd.a audio/snddrv816.a
+	cd abyssal && acme -l abyssal816.lbl abyssal816.a
+	cd abyssal && cp abyssal816c.bin abyssal816.bin && truncate -s 65536 abyssal816.bin && cat abyssalgfx.bin >> abyssal816.bin
+	cd abyssal && truncate -s 1114112 abyssal816.bin && cat abyssalsnd.bin >> abyssal816.bin
 
 # the sound test (docs/audio.md) and the sound editor (docs/sound-editor.md), each the
 # same program for the 68000 and the 65816, loaded at $20000. The sound test has
@@ -254,5 +276,7 @@ clean:
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
 	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr foundry/foundrysnd.bin foundry/foundrysnd.i foundry/foundrysnd.a
+	rm -f abyssal/*.bin abyssal/*.lst abyssal/*.lbl abyssal/abyssalgfx.i abyssal/abyssalgfx.a abyssal/abyssal.spr abyssal/abyssalsnd.i abyssal/abyssalsnd.a
+	rm -rf abyssal/__pycache__
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 

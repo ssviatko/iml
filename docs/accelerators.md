@@ -61,7 +61,7 @@ The block is 24 bytes:
 | Offset | Size | What                                                              |
 |--------|------|-------------------------------------------------------------------|
 | +0     | 1    | $80: the layer is on ($00: off, as if there were none)            |
-| +1     | 1    | the tile size, 8 or 16 pixels square                              |
+| +1     | 1    | the tile size: 8, 16, 32 or 64 pixels square                      |
 | +2     | 2    | the map's width, in tiles                                         |
 | +4     | 2    | the map's height, in tiles                                        |
 | +6     | 2    | scroll x: the map pixel shown at the left edge of the screen (signed) |
@@ -73,7 +73,10 @@ The block is 24 bytes:
 | +22    | 2    | the overlay color (12 bits)                                       |
 
 * **Tile pictures** are size x size words, $0RGB, row by row, in the same format as the
-  video memory.
+  video memory: 128 bytes a tile at 8 x 8, 512 at 16 x 16, 2048 at 32 x 32, 8192 at
+  64 x 64. A map byte picks one of up to 256 tiles. Another tile size turns the layer off.
+* **Bigger tiles** make a smaller map for the same screen (a 480 x 256 window is 15 x 8
+  tiles of 32, or 8 x 4 of 64) and leave room for much more detail in each picture.
 * **The window** is rows top to bottom - 1 of the screen, across its whole width.
 * **The layer is under the video memory.** In the window, a video memory pixel of the
   overlay color lets the layer show through, and any other color is drawn over the

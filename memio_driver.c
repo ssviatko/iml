@@ -619,7 +619,7 @@ int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 		// +1 bit 7: shown; bit 6: the pixels are at the address in +14 (4 bytes), not
 		// right there
 		uint32_t l_data = (l_p[1] & 0x40) ? (le24(l_p + 14) & MEMTOP) : l_s + 14;
-		if ((l_p[1] & 0x80) && ((l_size == 8) || (l_size == 16)) && ((l_cm == 1) || (l_cm == 2))
+		if ((l_p[1] & 0x80) && ((l_size == 8) || (l_size == 16) || (l_size == 32)) && ((l_cm == 1) || (l_cm == 2))
 		    && (l_data + l_size * l_size * 2 <= MEMTOP + 1)) {
 			int l_x = le16(l_p + 4), l_y = le16(l_p + 6);
 			unsigned l_key = (l_p[12] | (l_p[13] << 8)) & 0x0fff;
@@ -659,14 +659,14 @@ static void layer_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, in
 		return;
 	const unsigned char *p = a_mem + l_d;
 	int l_size = p[1];
-	if (!(p[0] & 0x80) || ((l_size != 8) && (l_size != 16)))
+	int l_shift = (l_size == 8) ? 3 : (l_size == 16) ? 4 : (l_size == 32) ? 5 : (l_size == 64) ? 6 : 0;
+	if (!(p[0] & 0x80) || !l_shift)		// (8, 16, 32 or 64 pixels square)
 		return;
 	int l_mw = (uint16_t)le16(p + 2), l_mh = (uint16_t)le16(p + 4);
 	int l_sx = le16(p + 6), l_sy = le16(p + 8);
 	int l_top = le16(p + 10), l_bot = le16(p + 12);
 	uint32_t l_map = le24(p + 14) & MEMTOP, l_set = le24(p + 18) & MEMTOP;
 	unsigned l_key = (p[22] | (p[23] << 8)) & 0x0fff;
-	int l_shift = (l_size == 16) ? 4 : 3;
 	if (l_top < 0)
 		l_top = 0;
 	if (l_bot > a_h)

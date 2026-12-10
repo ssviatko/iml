@@ -238,22 +238,10 @@
    236  a756 c91400             	cmp #$14
    237  a759 b01c               	bcs .badcall
    238  a75b aa                 	tax
-   239                          	+A8
-
-; ******** macro from mli816c.a
-   159  a75c e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   239  a75c e220               	+A8
    240  a75e a70c               	lda [parm]		; the parameter count
    241  a760 df54a81d           	cmp+3 CBL+pcounts,x
-   242                          	+A16
-
-; ******** macro from mli816c.a
-   163  a764 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   242  a764 c220               	+A16
    243  a766 d014               	bne .badcount
    244  a768 8a                 	txa
    245  a769 0a                 	asl
@@ -272,27 +260,13 @@
    258                          
    259                          	!zone mli_done
    260                          mli_done			; A = the error
-   261                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  a77f c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   261  a77f c230               	+AXY16
    262  a781 29ff00             	and #$00ff
    263  a784 8504               	sta errw
    264  a786 a602               	ldx curfcb		; an FCB that was being worked on goes back
    265  a788 3003               	bmi +
    266  a78a 2025b6             	jsr putfcb
-   267                          +	+A8			;
-
-; ******** macro from mli816c.a
-   159  a78d e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
-   267                           the caller's P: carry set and Z clear on an error, else
+   267  a78d e220               +	+A8			; the caller's P: carry set and Z clear on an error, else
    268  a78f a309               	lda 9,s			; carry clear and Z set; N clear
    269  a791 297c               	and #$7c
    270  a793 a604               	ldx errw
@@ -301,13 +275,7 @@
    273  a799 8002               	bra ++
    274  a79b 0901               +	ora #$01
    275  a79d 8309               ++	sta 9,s
-   276                          	+A16
-
-; ******** macro from mli816c.a
-   163  a79f c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   276  a79f c220               	+A16
    277  a7a1 ab                 	plb
    278  a7a2 2b                 	pld
    279  a7a3 7a                 	ply
@@ -346,15 +314,7 @@
    312  a7d9 c91000             	cmp #16
    313  a7dc d0e3               	bne .d
    314  a7de 60                 	rts
-   315                          .found	+AXY8			;
-
-; ******** macro from mli816c.a
-   167  a7df e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
-   315                           (ep: the header)
+   315  a7df e230               .found	+AXY8			; (ep: the header)
    316  a7e1 b222               	lda (ep)
    317  a7e3 290f               	and #$0f
    318  a7e5 aa                 	tax
@@ -373,26 +333,12 @@
    331  a7fe 99011a             	sta PREFIX+1,y
    332  a801 c8                 	iny
    333  a802 80f1               	bra -
-   334                          +	+AXY16
-
-; ******** macro from mli816c.a
-   172  a804 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   334  a804 c230               +	+AXY16
    335  a806 60                 	rts
    336                          
    337                          	!zone throw
    338                          throw				; A = the error: back to the innermost catch (with A = the error)
-   339                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  a807 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   339  a807 c230               	+AXY16
    340  a809 29ff00             	and #$00ff
    341  a80c a600               	ldx savesp
    342  a80e 9a                 	txs
@@ -462,83 +408,41 @@
    406                          
    407                          	!zone copyent
    408                          copyent				; ENT = the entry at ep
-   409                          	+A8
-
-; ******** macro from mli816c.a
-   159  a8a7 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   409  a8a7 e220               	+A8
    410  a8a9 a00000             	ldy #0
    411  a8ac b122               -	lda (ep),y
    412  a8ae 99cc1a             	sta ENT,y
    413  a8b1 c8                 	iny
    414  a8b2 c02700             	cpy #39
    415  a8b5 d0f5               	bne -
-   416                          	+A16
-
-; ******** macro from mli816c.a
-   163  a8b7 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   416  a8b7 c220               	+A16
    417  a8b9 60                 	rts
    418                          
    419                          	!zone zent
    420                          zent				; zero the entry at ep
-   421                          	+A8
-
-; ******** macro from mli816c.a
-   159  a8ba e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   421  a8ba e220               	+A8
    422  a8bc a900               	lda #0
    423  a8be a02600             	ldy #38
    424  a8c1 9122               -	sta (ep),y
    425  a8c3 88                 	dey
    426  a8c4 10fb               	bpl -
-   427                          	+A16
-
-; ******** macro from mli816c.a
-   163  a8c6 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   427  a8c6 c220               	+A16
    428  a8c8 60                 	rts
    429                          
    430                          	!zone clrname
    431                          clrname				; zero the name bytes (+1 to +15) of the entry at ep
-   432                          	+A8
-
-; ******** macro from mli816c.a
-   159  a8c9 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   432  a8c9 e220               	+A8
    433  a8cb a900               	lda #0
    434  a8cd a00f00             	ldy #15
    435  a8d0 9122               -	sta (ep),y
    436  a8d2 88                 	dey
    437  a8d3 d0fb               	bne -
-   438                          	+A16
-
-; ******** macro from mli816c.a
-   163  a8d5 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   438  a8d5 c220               	+A16
    439  a8d7 60                 	rts
    440                          
    441                          	!zone putname
    442                          putname				; the counted name at direct page X into the entry at ep (+1 ...)
-   443                          	+A8
-
-; ******** macro from mli816c.a
-   159  a8d8 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   443  a8d8 e220               	+A8
    444  a8da b500               	lda 0,x
    445  a8dc f00f               	beq +
    446  a8de 8534               	sta t0
@@ -549,13 +453,7 @@
    451  a8e8 c8                 	iny
    452  a8e9 c634               	dec t0
    453  a8eb d0f6               	bne -
-   454                          +	+A16
-
-; ******** macro from mli816c.a
-   163  a8ed c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   454  a8ed c220               +	+A16
    455  a8ef 60                 	rts
    456                          
    457                          	!zone putwhen
@@ -587,41 +485,17 @@
    483                          
    484                          	!zone dirtyor
    485                          dirtyor				; f_dirty |= A
-   486                          	+A8
-
-; ******** macro from mli816c.a
-   159  a911 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   486  a911 e220               	+A8
    487  a913 0546               	ora f_dirty
    488  a915 8546               	sta f_dirty
-   489                          	+A16
-
-; ******** macro from mli816c.a
-   163  a917 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   489  a917 c220               	+A16
    490  a919 60                 	rts
    491                          	!zone dirtyand
    492                          dirtyand			; f_dirty &= A
-   493                          	+A8
-
-; ******** macro from mli816c.a
-   159  a91a e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   493  a91a e220               	+A8
    494  a91c 2546               	and f_dirty
    495  a91e 8546               	sta f_dirty
-   496                          	+A16
-
-; ******** macro from mli816c.a
-   163  a920 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   496  a920 c220               	+A16
    497  a922 60                 	rts
    498                          
    499                          	!zone div512
@@ -646,21 +520,9 @@
    518                          ; day, hour << 8 | minute)
    519                          	!zone stamp
    520                          stamp
-   521                          	+A8
-
-; ******** macro from mli816c.a
-   159  a938 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   521  a938 e220               	+A8
    522  a93a 8fb2fc1b           	sta IOC_UPDATE
-   523                          	+A16
-
-; ******** macro from mli816c.a
-   163  a93e c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   523  a93e c220               	+A16
    524  a940 afaffc1b           	lda IOC_YEAR
    525  a944 c96400             -	cmp #100
    526  a947 9005               	bcc +
@@ -714,25 +576,13 @@
    574  a9a3 60                 	rts
    575                          	!zone blkread
    576                          blkread
-   577                          	+A8
-
-; ******** macro from mli816c.a
-   159  a9a4 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   577  a9a4 e220               	+A8
    578  a9a6 2079a9             	jsr blkset
    579  a9a9 8f90fc1b           	sta IOB_READ
    580  a9ad 8009               	bra blkerr
    581                          	!zone blkwrite
    582                          blkwrite
-   583                          	+A8
-
-; ******** macro from mli816c.a
-   159  a9af e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   583  a9af e220               	+A8
    584  a9b1 2079a9             	jsr blkset
    585  a9b4 8f91fc1b           	sta IOB_WRITE
    586                          	!zone blkerr
@@ -746,37 +596,17 @@
    594  a9c6 c9ea               +	cmp #$ea
    595  a9c8 d002               	bne ++
    596  a9ca a927               	lda #$27
-   597                          ++	+A16
-
-; ******** macro from mli816c.a
-   163  a9cc c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   597  a9cc c220               ++	+A16
    598  a9ce 29ff00             	and #$00ff
    599  a9d1 60                 	rts
    600                          
    601                          	!zone rdb
    602  a9d2 20a4a9             rdb	jsr blkread
-   603                          	+THROWNZ
-
-; ******** macro from mli816c.a
-   177  a9d5 f003                beq .ok
-   178  a9d7 4c07a8              jmp throw
-   179                          .ok
-
-; ******** Source: mli816c.a
+   603  a9d5 f0034c07a8         	+THROWNZ
    604  a9da 60                 	rts
    605                          	!zone wrb
    606  a9db 20afa9             wrb	jsr blkwrite
-   607                          	+THROWNZ
-
-; ******** macro from mli816c.a
-   177  a9de f003                beq .ok
-   178  a9e0 4c07a8              jmp throw
-   179                          .ok
-
-; ******** Source: mli816c.a
+   607  a9de f0034c07a8         	+THROWNZ
    608  a9e3 60                 	rts
    609                          
    610                          	!zone bufblk
@@ -850,14 +680,7 @@
    678                          ; path, upper case, a final / dropped. Every name checked: throws E_BADPATH ($40)
    679                          	!zone fullpath
    680                          fullpath
-   681                          	+AXY8
-
-; ******** macro from mli816c.a
-   167  aa45 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+   681  aa45 e230               	+AXY8
    682  aa47 a710               	lda [pp]
    683  aa49 f004               	beq .bad1
    684  aa4b c941               	cmp #65
@@ -934,23 +757,9 @@
    755  aad8 9007               	bcc .bad
    756  aada a636               	ldx t1
    757  aadc 80c7               	bra .name
-   758                          .ok	+AXY16
-
-; ******** macro from mli816c.a
-   172  aade c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   758  aade c230               .ok	+AXY16
    759  aae0 60                 	rts
-   760                          .bad	+AXY16
-
-; ******** macro from mli816c.a
-   172  aae1 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   760  aae1 c230               .bad	+AXY16
    761  aae3 a94000             	lda #$40
    762  aae6 4c07a8             	jmp throw
    763                          
@@ -987,23 +796,9 @@
    794                          
    795                          	!zone nextname16
    796                          nextname16			; nextname from 16 bit code (carry as it says)
-   797                          	+AXY8
-
-; ******** macro from mli816c.a
-   167  ab14 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+   797  ab14 e230               	+AXY8
    798  ab16 20e9aa             	jsr nextname
-   799                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  ab19 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   799  ab19 c230               	+AXY16
    800  ab1b 60                 	rts
    801                          
    802                          	!zone isvolhdr
@@ -1015,13 +810,7 @@
    808  ab24 18                 	clc
    809  ab25 690400             	adc #4
    810  ab28 8522               	sta ep
-   811                          	+A8
-
-; ******** macro from mli816c.a
-   159  ab2a e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+   811  ab2a e220               	+A8
    812  ab2c b222               	lda (ep)
    813  ab2e 29f0               	and #$f0
    814  ab30 c9f0               	cmp #$f0
@@ -1037,35 +826,16 @@
    824  ab44 b122               	lda (ep),y
    825  ab46 c90d               	cmp #$0d
    826  ab48 d004               	bne .no8
-   827                          	+A16
-
-; ******** macro from mli816c.a
-   163  ab4a c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   827  ab4a c220               	+A16
    828  ab4c 38                 	sec
    829  ab4d 60                 	rts
-   830                          .no8	+A16
-
-; ******** macro from mli816c.a
-   163  ab4e c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+   830  ab4e c220               .no8	+A16
    831  ab50 18                 .no	clc
    832  ab51 60                 	rts
    833                          
    834                          	!zone samename
    835                          samename			; Z set if the entry at ep has the counted name name
-   836                          	+AXY8
-
-; ******** macro from mli816c.a
-   167  ab52 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+   836  ab52 e230               	+AXY8
    837  ab54 b222               	lda (ep)
    838  ab56 290f               	and #$0f
    839  ab58 c560               	cmp name
@@ -1079,15 +849,7 @@
    847  ab68 c8                 	iny
    848  ab69 ca                 	dex
    849  ab6a d0f5               	bne -
-   850                          .out	+AXY16			;
-
-; ******** macro from mli816c.a
-   172  ab6c c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
-   850                           (Z kept)
+   850  ab6c c230               .out	+AXY16			; (Z kept)
    851  ab6e 60                 	rts
    852                          
    853                          	!zone findvol
@@ -1168,25 +930,11 @@
    928  abe8 642e               	stz r_dirkey
    929  abea 6430               	stz r_block
    930  abec 6432               	stz r_entno
-   931                          	+AXY8
-
-; ******** macro from mli816c.a
-   167  abee e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+   931  abee e230               	+AXY8
    932  abf0 a901               	lda #1
    933  abf2 8524               	sta pos
    934  abf4 20e9aa             	jsr nextname
-   935                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  abf7 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+   935  abf7 c230               	+AXY16
    936  abf9 206fab             	jsr findvol
    937  abfc b004               	bcs +
    938  abfe a94500             	lda #$45
@@ -1363,24 +1111,12 @@
   1109  ad55 e63c               	inc t4
   1110  ad57 80df               	bra .k
   1111  ad59 a20000             .found	ldx #0			; the first free block in this byte
-  1112                          	+A8
-
-; ******** macro from mli816c.a
-   159  ad5c e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1112  ad5c e220               	+A8
   1113  ad5e 0a                 -	asl
   1114  ad5f b003               	bcs +
   1115  ad61 e8                 	inx
   1116  ad62 80fa               	bra -
-  1117                          +	+A16
-
-; ******** macro from mli816c.a
-   163  ad64 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1117  ad64 c220               +	+A16
   1118  ad66 8636               	stx t1
   1119  ad68 a53c               	lda t4			; b = k * 4096 + i * 8 + bit
   1120  ad6a eb                 	xba
@@ -1406,24 +1142,12 @@
   1140  ad89 e526               	sbc vb_bm
   1141  ad8b c53a               	cmp t3
   1142  ad8d 9029               	bcc .bad
-  1143                          	+A8
-
-; ******** macro from mli816c.a
-   159  ad8f e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1143  ad8f e220               	+A8
   1144  ad91 bf90a81d           	lda CBL+bitmask,x
   1145  ad95 49ff               	eor #$ff
   1146  ad97 390015             	and BLK2,y
   1147  ad9a 990015             	sta BLK2,y
-  1148                          	+A16
-
-; ******** macro from mli816c.a
-   163  ad9d c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1148  ad9d c220               	+A16
   1149  ad9f a53c               	lda t4
   1150  ada1 18                 	clc
   1151  ada2 6526               	adc vb_bm
@@ -1477,23 +1201,11 @@
   1199  adfd a538               	lda t2
   1200  adff 290700             	and #$0007
   1201  ae02 aa                 	tax
-  1202                          	+A8
-
-; ******** macro from mli816c.a
-   159  ae03 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1202  ae03 e220               	+A8
   1203  ae05 bf90a81d           	lda CBL+bitmask,x
   1204  ae09 190015             	ora BLK2,y
   1205  ae0c 990015             	sta BLK2,y
-  1206                          	+A16
-
-; ******** macro from mli816c.a
-   163  ae0f c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1206  ae0f c220               	+A16
   1207  ae11 a53a               	lda t3
   1208  ae13 4c00aa             	jmp wr_blk2
   1209  ae16 a95a00             .bad	lda #$5a
@@ -1688,13 +1400,7 @@
   1398  afa3 a530               	lda r_block
   1399  afa5 a02300             	ldy #$23
   1400  afa8 9122               	sta (ep),y
-  1401                          	+A8
-
-; ******** macro from mli816c.a
-   159  afaa e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1401  afaa e220               	+A8
   1402  afac a570               	lda rname
   1403  afae 09e0               	ora #$e0
   1404  afb0 9222               	sta (ep)
@@ -1716,13 +1422,7 @@
   1420  afd1 c8                 	iny
   1421  afd2 a927               	lda #$27
   1422  afd4 9122               	sta (ep),y
-  1423                          	+A16
-
-; ******** macro from mli816c.a
-   163  afd6 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1423  afd6 c220               	+A16
   1424  afd8 a27000             	ldx #rname
   1425  afdb 20d8a8             	jsr putname
   1426  afde a5ba               	lda v1
@@ -1735,13 +1435,7 @@
   1433  aff0 20baa8             	jsr zent
   1434  aff3 a27000             	ldx #rname
   1435  aff6 20d8a8             	jsr putname
-  1436                          	+A8
-
-; ******** macro from mli816c.a
-   159  aff9 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1436  aff9 e220               	+A8
   1437  affb a5b8               	lda v0
   1438  affd 0a                 	asl
   1439  affe 0a                 	asl
@@ -1761,13 +1455,7 @@
   1453  b01b b70c               	lda [parm],y
   1454  b01d a01e00             	ldy #$1e
   1455  b020 9122               	sta (ep),y
-  1456                          	+A16
-
-; ******** macro from mli816c.a
-   163  b022 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1456  b022 c220               	+A16
   1457  b024 a5ba               	lda v1
   1458  b026 a01100             	ldy #$11
   1459  b029 9122               	sta (ep),y
@@ -1921,22 +1609,10 @@
   1607  b17b a90013             	lda #BLK
   1608  b17e a632               	ldx r_entno
   1609  b180 2098a8             	jsr setep
-  1610                          	+A8
-
-; ******** macro from mli816c.a
-   159  b183 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1610  b183 e220               	+A8
   1611  b185 a900               	lda #0
   1612  b187 9222               	sta (ep)
-  1613                          	+A16
-
-; ******** macro from mli816c.a
-   163  b189 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1613  b189 c220               	+A16
   1614  b18b a530               	lda r_block
   1615  b18d 20f3a9             	jsr wr_blk
   1616  b190 a52e               	lda r_dirkey
@@ -1963,15 +1639,7 @@
   1637  b1be 2045aa             	jsr fullpath
   1638  b1c1 64b8               	stz v0
   1639  b1c3 64ba               	stz v1
-  1640                          	+AXY8			;
-
-; ******** macro from mli816c.a
-   167  b1c5 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
-  1640                           the same directory: everything up to the last / must match
+  1640  b1c5 e230               	+AXY8			; the same directory: everything up to the last / must match
   1641  b1c7 ae881a             	ldx OLD
   1642  b1ca bd881a             -	lda OLD,x
   1643  b1cd c92f               	cmp #'/'
@@ -1993,14 +1661,7 @@
   1659  b1ef d020               	bne .bad8
   1660  b1f1 ca                 	dex
   1661  b1f2 d0f5               	bne -
-  1662                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  b1f4 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1662  b1f4 c230               	+AXY16
   1663  b1f6 20e4ab             	jsr lookup
   1664  b1f9 d004               	bne +
   1665  b1fb a94700             	lda #$47
@@ -2013,25 +1674,10 @@
   1672  b20b e00100             	cpx #1
   1673  b20e f007               	beq .ok
   1674  b210 60                 .ret	rts
-  1675                          .bad8	+AXY16
-
-; ******** macro from mli816c.a
-   172  b211 c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1675  b211 c230               .bad8	+AXY16
   1676  b213 a94000             	lda #$40
   1677  b216 60                 	rts
-  1678                          .ok	+AXY8			;
-
-; ******** macro from mli816c.a
-   167  b217 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
-  1678                           newname = what's after the last /
+  1678  b217 e230               .ok	+AXY8			; newname = what's after the last /
   1679  b219 a6ba               	ldx v1
   1680  b21b a000               	ldy #0
   1681  b21d ec441a             -	cpx PATH
@@ -2042,14 +1688,7 @@
   1686  b227 998011             	sta DPB+newname,y
   1687  b22a 80f1               	bra -
   1688  b22c 8480               +	sty newname
-  1689                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  b22e c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1689  b22e c230               	+AXY16
   1690  b230 a24000             	ldx #64			; PATH = OLD
   1691  b233 bd881a             -	lda OLD,x
   1692  b236 9d441a             	sta PATH,x
@@ -2074,14 +1713,7 @@
   1711  b25c 29ff00             	and #$00ff
   1712  b25f c5c0               	cmp v4
   1713  b261 903a               	bcc .np			; shorter than "/NAME/"
-  1714                          	+AXY8
-
-; ******** macro from mli816c.a
-   167  b263 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+  1714  b263 e230               	+AXY8
   1715  b265 a201               	ldx #1
   1716  b267 bd001a             -	lda PREFIX,x		; "/NAME"
   1717  b26a dd881a             	cmp OLD,x
@@ -2092,14 +1724,7 @@
   1722  b274 bd001a             	lda PREFIX,x
   1723  b277 c92f               	cmp #'/'
   1724  b279 d020               	bne .np8
-  1725                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  b27b c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1725  b27b c230               	+AXY16
   1726  b27d ad001a             	lda PREFIX
   1727  b280 29ff00             	and #$00ff
   1728  b283 38                 	sec
@@ -2114,52 +1739,25 @@
   1737  b295 9006               	bcc .np
   1738  b297 a94000             	lda #$40
   1739  b29a 60                 	rts
-  1740                          .np8	+AXY16
-
-; ******** macro from mli816c.a
-   172  b29b c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1740  b29b c230               .np8	+AXY16
   1741  b29d a90200             .np	lda #2
   1742  b2a0 20eea9             	jsr rd_blk
   1743  b2a3 a90013             	lda #BLK
   1744  b2a6 a20100             	ldx #1
   1745  b2a9 2098a8             	jsr setep
   1746  b2ac 20c9a8             	jsr clrname
-  1747                          	+A8
-
-; ******** macro from mli816c.a
-   159  b2af e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1747  b2af e220               	+A8
   1748  b2b1 a580               	lda newname
   1749  b2b3 09f0               	ora #$f0
   1750  b2b5 9222               	sta (ep)
-  1751                          	+A16
-
-; ******** macro from mli816c.a
-   163  b2b7 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1751  b2b7 c220               	+A16
   1752  b2b9 a28000             	ldx #newname
   1753  b2bc 20d8a8             	jsr putname
   1754  b2bf a90200             	lda #2
   1755  b2c2 20f3a9             	jsr wr_blk
   1756  b2c5 a5bc               	lda v2
   1757  b2c7 f043               	beq .vx
-  1758                          	+AXY8			;
-
-; ******** macro from mli816c.a
-   167  b2c9 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
-  1758                           the prefix: "/" new name, then what followed the old name
+  1758  b2c9 e230               	+AXY8			; the prefix: "/" new name, then what followed the old name
   1759  b2cb ad001a             	lda PREFIX		; (by way of BLK)
   1760  b2ce 38                 	sec
   1761  b2cf e5be               	sbc v3
@@ -2191,14 +1789,7 @@
   1787  b303 80f2               	bra -
   1788  b305 a5bc               +	lda v2
   1789  b307 8d001a             	sta PREFIX
-  1790                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  b30a c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  1790  b30a c230               	+AXY16
   1791  b30c a90000             .vx	lda #0
   1792  b30f 60                 	rts
   1793  b310 adea1a             .file	lda ENT+$1e
@@ -2213,24 +1804,12 @@
   1802  b327 a632               	ldx r_entno
   1803  b329 2098a8             	jsr setep
   1804  b32c 20c9a8             	jsr clrname
-  1805                          	+A8
-
-; ******** macro from mli816c.a
-   159  b32f e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1805  b32f e220               	+A8
   1806  b331 b222               	lda (ep)
   1807  b333 29f0               	and #$f0
   1808  b335 0580               	ora newname
   1809  b337 9222               	sta (ep)
-  1810                          	+A16
-
-; ******** macro from mli816c.a
-   163  b339 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1810  b339 c220               	+A16
   1811  b33b a28000             	ldx #newname
   1812  b33e 20d8a8             	jsr putname
   1813  b341 a530               	lda r_block
@@ -2246,23 +1825,11 @@
   1823  b35c a20100             	ldx #1
   1824  b35f 2098a8             	jsr setep
   1825  b362 20c9a8             	jsr clrname
-  1826                          	+A8
-
-; ******** macro from mli816c.a
-   159  b365 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1826  b365 e220               	+A8
   1827  b367 a580               	lda newname
   1828  b369 09e0               	ora #$e0
   1829  b36b 9222               	sta (ep)
-  1830                          	+A16
-
-; ******** macro from mli816c.a
-   163  b36d c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1830  b36d c220               	+A16
   1831  b36f a28000             	ldx #newname
   1832  b372 20d8a8             	jsr putname
   1833  b375 a5bc               	lda v2
@@ -2286,13 +1853,7 @@
   1851  b395 ca                 	dex
   1852  b396 ca                 	dex
   1853  b397 10fa               	bpl -
-  1854                          	+A8
-
-; ******** macro from mli816c.a
-   159  b399 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1854  b399 e220               	+A8
   1855  b39b adea1a             	lda ENT+$1e
   1856  b39e 8590               	sta info+0
   1857  b3a0 adcc1a             	lda ENT
@@ -2301,13 +1862,7 @@
   1860  b3a5 4a                 	lsr
   1861  b3a6 4a                 	lsr
   1862  b3a7 8594               	sta info+4
-  1863                          	+A16
-
-; ******** macro from mli816c.a
-   163  b3a9 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1863  b3a9 c220               	+A16
   1864  b3ab ade41a             	lda ENT+$18
   1865  b3ae 859b               	sta info+11
   1866  b3b0 ade61a             	lda ENT+$1a
@@ -2321,39 +1876,15 @@
   1874  b3c3 38                 	sec
   1875  b3c4 e5b8               	sbc v0
   1876  b3c6 8595               	sta info+5
-  1877                          	+A8
-
-; ******** macro from mli816c.a
-   159  b3c8 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1877  b3c8 e220               	+A8
   1878  b3ca a90f               	lda #$0f
   1879  b3cc 8591               	sta info+1
-  1880                          	+A16
-
-; ******** macro from mli816c.a
-   163  b3ce c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1880  b3ce c220               	+A16
   1881  b3d0 801d               	bra .out
-  1882                          .file	+A8
-
-; ******** macro from mli816c.a
-   159  b3d2 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1882  b3d2 e220               .file	+A8
   1883  b3d4 addc1a             	lda ENT+$10
   1884  b3d7 8591               	sta info+1
-  1885                          	+A16
-
-; ******** macro from mli816c.a
-   163  b3d9 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1885  b3d9 c220               	+A16
   1886  b3db adeb1a             	lda ENT+$1f
   1887  b3de 8592               	sta info+2
   1888  b3e0 addf1a             	lda ENT+$13
@@ -2362,13 +1893,7 @@
   1891  b3e8 8597               	sta info+7
   1892  b3ea adef1a             	lda ENT+$23
   1893  b3ed 8599               	sta info+9
-  1894                          .out	+A8
-
-; ******** macro from mli816c.a
-   159  b3ef e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1894  b3ef e220               .out	+A8
   1895  b3f1 a20000             	ldx #0
   1896  b3f4 a00400             	ldy #4
   1897  b3f7 b590               -	lda info,x
@@ -2377,13 +1902,7 @@
   1900  b3fc c8                 	iny
   1901  b3fd c01300             	cpy #19
   1902  b400 d0f5               	bne -
-  1903                          	+A16
-
-; ******** macro from mli816c.a
-   163  b402 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1903  b402 c220               	+A16
   1904  b404 a90000             	lda #0
   1905  b407 60                 	rts
   1906                          
@@ -2400,23 +1919,11 @@
   1917  b41c f01c               	beq .file
   1918  b41e a90200             	lda #2
   1919  b421 20eea9             	jsr rd_blk
-  1920                          	+A8
-
-; ******** macro from mli816c.a
-   159  b424 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1920  b424 e220               	+A8
   1921  b426 a00400             	ldy #4
   1922  b429 b70c               	lda [parm],y
   1923  b42b 8d2213             	sta BLK+4+$1e
-  1924                          	+A16
-
-; ******** macro from mli816c.a
-   163  b42e c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1924  b42e c220               	+A16
   1925  b430 a90200             	lda #2
   1926  b433 20f3a9             	jsr wr_blk
   1927  b436 a90000             	lda #0
@@ -2426,13 +1933,7 @@
   1931  b43f a90013             	lda #BLK
   1932  b442 a632               	ldx r_entno
   1933  b444 2098a8             	jsr setep
-  1934                          	+A8
-
-; ******** macro from mli816c.a
-   159  b447 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1934  b447 e220               	+A8
   1935  b449 a00400             	ldy #4
   1936  b44c b70c               	lda [parm],y
   1937  b44e a01e00             	ldy #$1e
@@ -2441,13 +1942,7 @@
   1940  b456 b70c               	lda [parm],y
   1941  b458 a01000             	ldy #$10
   1942  b45b 9122               	sta (ep),y
-  1943                          	+A16
-
-; ******** macro from mli816c.a
-   163  b45d c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  1943  b45d c220               	+A16
   1944  b45f a00600             	ldy #6
   1945  b462 b70c               	lda [parm],y
   1946  b464 a01f00             	ldy #$1f
@@ -2497,13 +1992,7 @@
   1990  b4bf a90200             	lda #2
   1991  b4c2 2010aa             	jsr rd_blk_nt
   1992  b4c5 85c0               	sta v4			; err
-  1993                          	+A8
-
-; ******** macro from mli816c.a
-   159  b4c7 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  1993  b4c7 e220               	+A8
   1994  b4c9 a4be               	ldy v3
   1995  b4cb a900               	lda #0
   1996  b4cd a21000             	ldx #16
@@ -2518,13 +2007,7 @@
   2005  b4db 0a                 	asl
   2006  b4dc a4be               	ldy v3
   2007  b4de 9714               	sta [ubuf],y
-  2008                          	+A16
-
-; ******** macro from mli816c.a
-   163  b4e0 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2008  b4e0 c220               	+A16
   2009  b4e2 a5c0               	lda v4
   2010  b4e4 d00d               	bne .err
   2011  b4e6 a90013             	lda #BLK
@@ -2539,23 +2022,11 @@
   2020  b4fa a5c0               +	lda v4
   2021  b4fc c92800             	cmp #$28
   2022  b4ff f047               	beq .next		; no volume file: nothing to say
-  2023                          	+A8
-
-; ******** macro from mli816c.a
-   159  b501 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2023  b501 e220               	+A8
   2024  b503 a4be               	ldy v3
   2025  b505 c8                 	iny
   2026  b506 9714               	sta [ubuf],y
-  2027                          	+A16
-
-; ******** macro from mli816c.a
-   163  b508 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2027  b508 c220               	+A16
   2028  b50a 8034               	bra .adv
   2029  b50c a90013             .good	lda #BLK
   2030  b50f a20100             	ldx #1
@@ -2566,13 +2037,7 @@
   2035  b51d 88                 	dey
   2036  b51e 88                 	dey
   2037  b51f 10f7               	bpl -
-  2038                          	+A8
-
-; ******** macro from mli816c.a
-   159  b521 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2038  b521 e220               	+A8
   2039  b523 a560               	lda name
   2040  b525 290f               	and #$0f
   2041  b527 8534               	sta t0
@@ -2587,13 +2052,7 @@
   2050  b539 c8                 	iny
   2051  b53a c634               	dec t0
   2052  b53c d0f5               	bne -
-  2053                          	+A16
-
-; ******** macro from mli816c.a
-   163  b53e c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2053  b53e c220               	+A16
   2054  b540 a5be               .adv	lda v3
   2055  b542 18                 	clc
   2056  b543 691000             	adc #16
@@ -2619,21 +2078,9 @@
   2076  b56b a710               	lda [pp]
   2077  b56d 29ff00             	and #$00ff
   2078  b570 d008               	bne +
-  2079                          	+A8
-
-; ******** macro from mli816c.a
-   159  b572 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2079  b572 e220               	+A8
   2080  b574 9c001a             	stz PREFIX
-  2081                          	+A16
-
-; ******** macro from mli816c.a
-   163  b577 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2081  b577 c220               	+A16
   2082  b579 60                 	rts			; (A = 0)
   2083  b57a 2045aa             +	jsr fullpath
   2084  b57d ad441a             	lda PATH		; with its final '/', at most 64
@@ -2653,14 +2100,7 @@
   2098  b59f f004               	beq .ok
   2099  b5a1 a94b00             	lda #$4b
   2100  b5a4 60                 	rts
-  2101                          .ok	+AXY8
-
-; ******** macro from mli816c.a
-   167  b5a5 e230                sep #$30
-   168                           !as
-   169                           !rs
-
-; ******** Source: mli816c.a
+  2101  b5a5 e230               .ok	+AXY8
   2102  b5a7 ae441a             	ldx PATH
   2103  b5aa bd441a             -	lda PATH,x
   2104  b5ad 9d001a             	sta PREFIX,x
@@ -2671,14 +2111,7 @@
   2109  b5b7 a92f               	lda #'/'
   2110  b5b9 9d001a             	sta PREFIX,x
   2111  b5bc 8e001a             	stx PREFIX
-  2112                          	+AXY16
-
-; ******** macro from mli816c.a
-   172  b5bf c230                rep #$30
-   173                           !al
-   174                           !rl
-
-; ******** Source: mli816c.a
+  2112  b5bf c230               	+AXY16
   2113  b5c1 a90000             	lda #0
   2114  b5c4 60                 	rts
   2115                          
@@ -2690,13 +2123,7 @@
   2121  b5ce ad001a             	lda PREFIX
   2122  b5d1 29ff00             	and #$00ff
   2123  b5d4 85b8               	sta v0
-  2124                          	+A8
-
-; ******** macro from mli816c.a
-   159  b5d6 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2124  b5d6 e220               	+A8
   2125  b5d8 a00000             	ldy #0
   2126  b5db b9001a             -	lda PREFIX,y
   2127  b5de 9714               	sta [ubuf],y
@@ -2704,13 +2131,7 @@
   2129  b5e2 f003               	beq +
   2130  b5e4 c8                 	iny
   2131  b5e5 80f4               	bra -
-  2132                          +	+A16
-
-; ******** macro from mli816c.a
-   163  b5e7 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2132  b5e7 c220               +	+A16
   2133  b5e9 a90000             	lda #0
   2134  b5ec 60                 	rts
   2135                          
@@ -2828,13 +2249,7 @@
   2247  b6ba ca                 	dex
   2248  b6bb ca                 	dex
   2249  b6bc 10fa               	bpl -
-  2250                          	+A8
-
-; ******** macro from mli816c.a
-   159  b6be e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2250  b6be e220               	+A8
   2251  b6c0 a901               	lda #1
   2252  b6c2 8540               	sta f_used
   2253  b6c4 a52a               	lda r_dev
@@ -2845,13 +2260,7 @@
   2258  b6cf 8543               	sta f_acc
   2259  b6d1 a532               	lda r_entno
   2260  b6d3 8547               	sta f_entno
-  2261                          	+A16
-
-; ******** macro from mli816c.a
-   163  b6d5 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2261  b6d5 c220               	+A16
   2262  b6d7 a530               	lda r_block
   2263  b6d9 854c               	sta f_dirblk
   2264  b6db a52c               	lda r_isvol
@@ -2860,22 +2269,10 @@
   2267  b6e2 8548               	sta f_key
   2268  b6e4 a90008             	lda #4*512
   2269  b6e7 854e               	sta f_eof
-  2270                          	+A8
-
-; ******** macro from mli816c.a
-   159  b6e9 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2270  b6e9 e220               	+A8
   2271  b6eb a901               	lda #$01		; (read only)
   2272  b6ed 8543               	sta f_acc
-  2273                          	+A16
-
-; ******** macro from mli816c.a
-   163  b6ef c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2273  b6ef c220               	+A16
   2274  b6f1 8024               	bra .buf
   2275  b6f3 addd1a             .file	lda ENT+$11
   2276  b6f6 8548               	sta f_key
@@ -2905,42 +2302,18 @@
   2300  b72b 4a                 	lsr
   2301  b72c 4a                 	lsr
   2302  b72d 1a                 	inc
-  2303                          	+A8
-
-; ******** macro from mli816c.a
-   159  b72e e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2303  b72e e220               	+A8
   2304  b730 a00700             	ldy #7
   2305  b733 970c               	sta [parm],y
-  2306                          	+A16
-
-; ******** macro from mli816c.a
-   163  b735 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2306  b735 c220               	+A16
   2307  b737 a90000             	lda #0
   2308  b73a 60                 	rts
   2309                          	!zone dirtyand_acc
   2310                          dirtyand_acc			; f_acc &= A
-  2311                          	+A8
-
-; ******** macro from mli816c.a
-   159  b73b e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2311  b73b e220               	+A8
   2312  b73d 2543               	and f_acc
   2313  b73f 8543               	sta f_acc
-  2314                          	+A16
-
-; ******** macro from mli816c.a
-   163  b741 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2314  b741 c220               	+A16
   2315  b743 60                 	rts
   2316                          
   2317                          	!zone c_newline
@@ -2985,13 +2358,7 @@
   2356  b795 aa                 	tax
   2357  b796 a90013             	lda #BLK
   2358  b799 2098a8             	jsr setep
-  2359                          	+A8
-
-; ******** macro from mli816c.a
-   159  b79c e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2359  b79c e220               	+A8
   2360  b79e b222               	lda (ep)
   2361  b7a0 290f               	and #$0f
   2362  b7a2 85b0               	sta w6
@@ -3005,13 +2372,7 @@
   2370  b7ae a01700             	ldy #$17
   2371  b7b1 a550               	lda f_eof+2
   2372  b7b3 9122               	sta (ep),y
-  2373                          	+A16
-
-; ******** macro from mli816c.a
-   163  b7b5 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2373  b7b5 c220               	+A16
   2374  b7b7 a548               	lda f_key
   2375  b7b9 a01100             	ldy #$11
   2376  b7bc 9122               	sta (ep),y
@@ -3148,13 +2509,7 @@
   2507  b8b7 2034b8             +	jsr fileblock		; becomes a sapling: an index block with the old block first
   2508  b8ba 85aa               	sta w3
   2509  b8bc 2009b8             	jsr loadidx
-  2510                          	+A8
-
-; ******** macro from mli816c.a
-   159  b8bf e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2510  b8bf e220               	+A8
   2511  b8c1 a00002             	ldy #512
   2512  b8c4 a548               	lda f_key
   2513  b8c6 9756               	sta [f_iobuf],y
@@ -3163,13 +2518,7 @@
   2516  b8cd 9756               	sta [f_iobuf],y
   2517  b8cf a902               	lda #$02
   2518  b8d1 8542               	sta f_stor
-  2519                          	+A16
-
-; ******** macro from mli816c.a
-   163  b8d3 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2519  b8d3 c220               	+A16
   2520  b8d5 a90200             	lda #$02
   2521  b8d8 2011a9             	jsr dirtyor
   2522  b8db a5aa               	lda w3
@@ -3191,44 +2540,20 @@
   2538  b8fc 2034b8             +	jsr fileblock		; becomes a tree: a master index with the old index block first
   2539  b8ff 85aa               	sta w3
   2540  b901 20f8a9             	jsr rd_blk2
-  2541                          	+A8
-
-; ******** macro from mli816c.a
-   159  b904 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2541  b904 e220               	+A8
   2542  b906 a548               	lda f_key
   2543  b908 8d0015             	sta BLK2
   2544  b90b a549               	lda f_key+1
   2545  b90d 8d0016             	sta BLK2+256
-  2546                          	+A16
-
-; ******** macro from mli816c.a
-   163  b910 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2546  b910 c220               	+A16
   2547  b912 a5aa               	lda w3
   2548  b914 2000aa             	jsr wr_blk2
   2549  b917 a5aa               	lda w3
   2550  b919 8548               	sta f_key
-  2551                          	+A8
-
-; ******** macro from mli816c.a
-   159  b91b e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2551  b91b e220               	+A8
   2552  b91d a903               	lda #$03
   2553  b91f 8542               	sta f_stor
-  2554                          	+A16
-
-; ******** macro from mli816c.a
-   163  b921 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2554  b921 c220               	+A16
   2555  b923 a542               .tree	lda f_stor
   2556  b925 29ff00             	and #$00ff
   2557  b928 c90300             	cmp #$03
@@ -3262,24 +2587,12 @@
   2585  b967 a548               	lda f_key
   2586  b969 20f8a9             	jsr rd_blk2
   2587  b96c a6ae               	ldx w5
-  2588                          	+A8
-
-; ******** macro from mli816c.a
-   159  b96e e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2588  b96e e220               	+A8
   2589  b970 a5ac               	lda w4
   2590  b972 9d0015             	sta BLK2,x
   2591  b975 a5ad               	lda w4+1
   2592  b977 9d0016             	sta BLK2+256,x
-  2593                          	+A16
-
-; ******** macro from mli816c.a
-   163  b97a c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2593  b97a c220               	+A16
   2594  b97c a548               	lda f_key
   2595  b97e 2000aa             	jsr wr_blk2
   2596  b981 a5ac               .idx	lda w4
@@ -3314,42 +2627,18 @@
   2625  b9bd 18                 	clc
   2626  b9be 690002             	adc #512
   2627  b9c1 a8                 	tay
-  2628                          	+A8
-
-; ******** macro from mli816c.a
-   159  b9c2 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2628  b9c2 e220               	+A8
   2629  b9c4 a5b6               	lda mb
   2630  b9c6 9756               	sta [f_iobuf],y
-  2631                          	+A16
-
-; ******** macro from mli816c.a
-   163  b9c8 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2631  b9c8 c220               	+A16
   2632  b9ca 98                 	tya
   2633  b9cb 18                 	clc
   2634  b9cc 690001             	adc #256
   2635  b9cf a8                 	tay
-  2636                          	+A8
-
-; ******** macro from mli816c.a
-   159  b9d0 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2636  b9d0 e220               	+A8
   2637  b9d2 a5b7               	lda mb+1
   2638  b9d4 9756               	sta [f_iobuf],y
-  2639                          	+A16
-
-; ******** macro from mli816c.a
-   163  b9d6 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2639  b9d6 c220               	+A16
   2640  b9d8 a90200             	lda #$02
   2641  b9db 2011a9             	jsr dirtyor
   2642  b9de 60                 .ret	rts
@@ -3455,24 +2744,12 @@
   2742  ba99 a552               	lda f_mark
   2743  ba9b 29ff01             	and #$01ff
   2744  ba9e a8                 	tay
-  2745                          	+A8
-
-; ******** macro from mli816c.a
-   159  ba9f e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2745  ba9f e220               	+A8
   2746  baa1 b756               	lda [f_iobuf],y
   2747  baa3 a4ca               	ldy trans
   2748  baa5 9714               	sta [ubuf],y
   2749  baa7 85ce               	sta ch
-  2750                          	+A16
-
-; ******** macro from mli816c.a
-   163  baa9 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2750  baa9 c220               	+A16
   2751  baab e6ca               	inc trans
   2752  baad e652               	inc f_mark
   2753  baaf d002               	bne +
@@ -3480,23 +2757,11 @@
   2755  bab3 a544               +	lda f_nlm
   2756  bab5 29ff00             	and #$00ff
   2757  bab8 f0ca               	beq readloop
-  2758                          	+A8
-
-; ******** macro from mli816c.a
-   159  baba e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2758  baba e220               	+A8
   2759  babc a5ce               	lda ch
   2760  babe 2544               	and f_nlm
   2761  bac0 c545               	cmp f_nlc
-  2762                          	+A16
-
-; ******** macro from mli816c.a
-   163  bac2 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2762  bac2 c220               	+A16
   2763  bac4 d0be               	bne readloop
   2764  bac6 a90000             .done	lda #0
   2765  bac9 60                 	rts
@@ -3543,41 +2808,17 @@
   2806  bb1d 85b4               	sta alloc_f
   2807  bb1f 20e5b9             	jsr loaddata
   2808  bb22 a4ca               	ldy trans
-  2809                          	+A8
-
-; ******** macro from mli816c.a
-   159  bb24 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2809  bb24 e220               	+A8
   2810  bb26 b714               	lda [ubuf],y
   2811  bb28 85ce               	sta ch
-  2812                          	+A16
-
-; ******** macro from mli816c.a
-   163  bb2a c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2812  bb2a c220               	+A16
   2813  bb2c a552               	lda f_mark
   2814  bb2e 29ff01             	and #$01ff
   2815  bb31 a8                 	tay
-  2816                          	+A8
-
-; ******** macro from mli816c.a
-   159  bb32 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2816  bb32 e220               	+A8
   2817  bb34 a5ce               	lda ch
   2818  bb36 9756               	sta [f_iobuf],y
-  2819                          	+A16
-
-; ******** macro from mli816c.a
-   163  bb38 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2819  bb38 c220               	+A16
   2820  bb3a a90100             	lda #$01
   2821  bb3d 2011a9             	jsr dirtyor
   2822  bb40 e6ca               	inc trans
@@ -3667,21 +2908,9 @@
   2906  bbe5 a6c4               	ldx v6
   2907  bbe7 d002               	bne +
   2908  bbe9 85c4               	sta v6
-  2909                          +	+A8
-
-; ******** macro from mli816c.a
-   159  bbeb e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2909  bbeb e220               +	+A8
   2910  bbed 6440               	stz f_used
-  2911                          	+A16
-
-; ******** macro from mli816c.a
-   163  bbef c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2911  bbef c220               	+A16
   2912  bbf1 2025b6             	jsr putfcb
   2913  bbf4 a9ffff             	lda #$ffff
   2914  bbf7 8502               	sta curfcb
@@ -3697,21 +2926,9 @@
   2924  bc0b b004               	bcs +
   2925  bc0d a94300             	lda #$43
   2926  bc10 60                 	rts
-  2927                          +	+A8
-
-; ******** macro from mli816c.a
-   159  bc11 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2927  bc11 e220               +	+A8
   2928  bc13 6440               	stz f_used		; (closed even if the flush fails)
-  2929                          	+A16
-
-; ******** macro from mli816c.a
-   163  bc15 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2929  bc15 c220               	+A16
   2930  bc17 4c52b7             	jmp flushfcb
   2931                          
   2932                          	!zone c_setmark
@@ -3749,23 +2966,11 @@
   2964  bc4e a5c6               	lda v7
   2965  bc50 a00200             	ldy #2
   2966  bc53 970c               	sta [parm],y
-  2967                          	+A8
-
-; ******** macro from mli816c.a
-   159  bc55 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  2967  bc55 e220               	+A8
   2968  bc57 a5c8               	lda v8
   2969  bc59 a00400             	ldy #4
   2970  bc5c 970c               	sta [parm],y
-  2971                          	+A16
-
-; ******** macro from mli816c.a
-   163  bc5e c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  2971  bc5e c220               	+A16
   2972  bc60 a90000             	lda #0
   2973  bc63 60                 	rts
   2974                          
@@ -3840,42 +3045,18 @@
   3043  bceb 18                 	clc
   3044  bcec 690002             	adc #512
   3045  bcef a8                 	tay
-  3046                          	+A8
-
-; ******** macro from mli816c.a
-   159  bcf0 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3046  bcf0 e220               	+A8
   3047  bcf2 a900               	lda #0
   3048  bcf4 9756               	sta [f_iobuf],y
-  3049                          	+A16
-
-; ******** macro from mli816c.a
-   163  bcf6 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3049  bcf6 c220               	+A16
   3050  bcf8 98                 	tya
   3051  bcf9 18                 	clc
   3052  bcfa 690001             	adc #256
   3053  bcfd a8                 	tay
-  3054                          	+A8
-
-; ******** macro from mli816c.a
-   159  bcfe e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3054  bcfe e220               	+A8
   3055  bd00 a900               	lda #0
   3056  bd02 9756               	sta [f_iobuf],y
-  3057                          	+A16
-
-; ******** macro from mli816c.a
-   163  bd04 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3057  bd04 c220               	+A16
   3058  bd06 a90200             	lda #$02
   3059  bd09 2011a9             	jsr dirtyor
   3060  bd0c c64a               	dec f_bused
@@ -4039,31 +3220,10 @@
   3218  bd83 f40000             	pea $0000
   3219  bd86 ab                 	plb
   3220  bd87 ab                 	plb
-  3221                          	+PUTS fibanner
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  bd88 a9eccd              lda #.s
-  3203  bd8b 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
-  3222                          .cmd	+PUTS fiprompt
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  bd8e a903ce              lda #.s
-  3203  bd91 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3221  bd88 a9eccd2003cd       	+PUTS fibanner
+  3222  bd8e a903ce2003cd       .cmd	+PUTS fiprompt
   3223  bd94 209ecd             	jsr figetline
-  3224                          	+A8			;
-
-; ******** macro from mli816c.a
-   159  bd97 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
-  3224                           the command: its first letter, then the argument (anything
+  3224  bd97 e220               	+A8			; the command: its first letter, then the argument (anything
   3225  bd99 a20000             	ldx #0			; after the first space)
   3226  bd9c bd001c             -	lda FI_LINE,x
   3227  bd9f c920               	cmp #' '
@@ -4114,13 +3274,7 @@
   3272  bdf5 80f1               	bra -
   3273  bdf7 98                 +	tya
   3274  bdf8 8d001d             	sta FI_ARG
-  3275                          	+A16
-
-; ******** macro from mli816c.a
-   163  bdfb c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3275  bdfb c220               	+A16
   3276  bdfd a532               	lda ficmd
   3277  bdff f08d               	beq .cmd
   3278  be01 c94f00             	cmp #'O'
@@ -4175,25 +3329,11 @@
   3327  be86 4c8ebd             	jmp .cmd
   3328  be89 c93f00             +	cmp #'?'
   3329  be8c d009               	bne +
-  3330                          	+PUTS fihelp
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  be8e a90ace              lda #.s
-  3203  be91 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3330  be8e a90ace2003cd       	+PUTS fihelp
   3331  be94 4c8ebd             	jmp .cmd
   3332  be97 c95100             +	cmp #'Q'
   3333  be9a f009               	beq .quit
-  3334                          	+PUTS fiunknown
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  be9c a9fad0              lda #.s
-  3203  be9f 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3334  be9c a9fad02003cd       	+PUTS fiunknown
   3335  bea2 4c8ebd             	jmp .cmd
   3336  bea5 ab                 .quit	plb
   3337  bea6 2b                 	pld
@@ -4210,36 +3350,16 @@
   3348  beb5 ca                 	dex
   3349  beb6 ca                 	dex
   3350  beb7 10f8               	bpl -
-  3351                          	+A8
-
-; ******** macro from mli816c.a
-   159  beb9 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3351  beb9 e220               	+A8
   3352  bebb a902               	lda #2
   3353  bebd 8d501c             	sta FI_PARM
   3354  bec0 9c511c             	stz FI_PARM+1
-  3355                          	+A16
-
-; ******** macro from mli816c.a
-   163  bec3 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3355  bec3 c220               	+A16
   3356  bec5 a900a0             	lda #FI_IOBUF & $ffff
   3357  bec8 8d521c             	sta FI_PARM+2
   3358  becb a91700             	lda #FI_IOBUF >> 16
   3359  bece 8d541c             	sta FI_PARM+4
-  3360                          	+MLI $c5
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  bed1 2200a71d            jsl CBL+core_mli
-  3198  bed5 c5                  !byte .call
-  3199  bed6 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3360  bed1 2200a71dc5501c00   	+MLI $c5
   3361  bed9 9003               	bcc +
   3362  bedb 4cdabf             	jmp fierror
   3363  bede a20000             +	ldx #0
@@ -4275,14 +3395,7 @@
   3393  bf2a c62c               	dec fit2
   3394  bf2c d0f4               	bne -
   3395  bf2e 8015               	bra .nl
-  3396                          .err	+PUTS fierrpar
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  bf30 a922d1              lda #.s
-  3203  bf33 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3396  bf30 a922d12003cd       .err	+PUTS fierrpar
   3397  bf36 a628               	ldx fit0
   3398  bf38 bf01a017           	lda FI_IOBUF+1,x
   3399  bf3c 201bcd             	jsr fihex8
@@ -4307,14 +3420,7 @@
   3418  bf62 adb41c             	lda FI_FULL
   3419  bf65 29ff00             	and #$00ff
   3420  bf68 d007               	bne +
-  3421                          	+PUTS finopfx
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  bf6a a917d1              lda #.s
-  3203  bf6d 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3421  bf6a a917d12003cd       	+PUTS finopfx
   3422  bf70 60                 	rts
   3423  bf71 8528               +	sta fit0
   3424  bf73 a20000             	ldx #0
@@ -4333,61 +3439,21 @@
   3437                          figetpfx			; GET_PREFIX into the buffer at A (bank 0)
   3438  bf90 8d511c             	sta FI_PARM+1
   3439  bf93 9c531c             	stz FI_PARM+3
-  3440                          	+A8
-
-; ******** macro from mli816c.a
-   159  bf96 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3440  bf96 e220               	+A8
   3441  bf98 a901               	lda #1
   3442  bf9a 8d501c             	sta FI_PARM
-  3443                          	+A16
-
-; ******** macro from mli816c.a
-   163  bf9d c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  3444                          	+MLI $c7
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  bf9f 2200a71d            jsl CBL+core_mli
-  3198  bfa3 c7                  !byte .call
-  3199  bfa4 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3443  bf9d c220               	+A16
+  3444  bf9f 2200a71dc7501c00   	+MLI $c7
   3445  bfa7 60                 	rts
   3446                          
   3447                          fisetpfx			; SET_PREFIX to the path at A (bank 0): carry set, A = the error
   3448  bfa8 8d511c             	sta FI_PARM+1
   3449  bfab 9c531c             	stz FI_PARM+3
-  3450                          	+A8
-
-; ******** macro from mli816c.a
-   159  bfae e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3450  bfae e220               	+A8
   3451  bfb0 a901               	lda #1
   3452  bfb2 8d501c             	sta FI_PARM
-  3453                          	+A16
-
-; ******** macro from mli816c.a
-   163  bfb5 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  3454                          	+MLI $c6
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  bfb7 2200a71d            jsl CBL+core_mli
-  3198  bfbb c6                  !byte .call
-  3199  bfbc 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3453  bfb5 c220               	+A16
+  3454  bfb7 2200a71dc6501c00   	+MLI $c6
   3455  bfbf 60                 	rts
   3456                          
   3457                          	!zone ficcmd
@@ -4408,14 +3474,7 @@
   3472                          fierror				; "Error $xx: the message"
   3473  bfda 29ff00             	and #$00ff
   3474  bfdd 8528               	sta fit0
-  3475                          	+PUTS fierrtxt
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  bfdf a92bd1              lda #.s
-  3203  bfe2 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3475  bfdf a92bd12003cd       	+PUTS fierrtxt
   3476  bfe5 a528               	lda fit0
   3477  bfe7 201bcd             	jsr fihex8
   3478  bfea a93a00             	lda #':'
@@ -4458,15 +3517,7 @@
   3515  c041 8d581c             	sta FI_PARM+8
   3516  c044 9c5a1c             	stz FI_PARM+10
   3517  c047 9c5b1c             	stz FI_PARM+11
-  3518                          	+MLI $c0
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c04a 2200a71d            jsl CBL+core_mli
-  3198  c04e c0                  !byte .call
-  3199  c04f 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3518  c04a 2200a71dc0501c00   	+MLI $c0
   3519  c052 8042               	bra fidone
   3520                          
   3521                          firename			; R old new: rename (in the same directory)
@@ -4480,15 +3531,7 @@
   3529  c068 a9601d             	lda #FI_ARG2
   3530  c06b 8d541c             	sta FI_PARM+4
   3531  c06e 9c561c             	stz FI_PARM+6
-  3532                          	+MLI $c2
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c071 2200a71d            jsl CBL+core_mli
-  3198  c075 c2                  !byte .call
-  3199  c076 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3532  c071 2200a71dc2501c00   	+MLI $c2
   3533  c079 801b               	bra fidone
   3534                          
   3535                          ficopycmd			; CO from to: copy a file
@@ -4510,15 +3553,7 @@
   3551  c098 4cdabf             	jmp fierror
   3552  c09b 60                 +	rts
   3553                          
-  3554                          fibad	+PUTS fiq		;
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c09c a9aad0              lda #.s
-  3203  c09f 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
-  3554                           the wrong arguments
+  3554  c09c a9aad02003cd       fibad	+PUTS fiq		; the wrong arguments
   3555  c0a2 60                 	rts
   3556                          
   3557                          fitypecmd			; T path type: set a file's type (type: xx or TYPE=xx)
@@ -4549,25 +3584,10 @@
   3582  c0d5 d0c5               	bne fibad
   3583  c0d7 203ac4             	jsr fibload
   3584  c0da b0ba               	bcs fidone
-  3585                          	+PUTS filoaded		;
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c0dc a9bed0              lda #.s
-  3203  c0df 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
-  3585                           "Loaded $LLLLLL bytes at $AAAAAA"
+  3585  c0dc a9bed02003cd       	+PUTS filoaded		; "Loaded $LLLLLL bytes at $AAAAAA"
   3586  c0e2 a23c00             	ldx #filen
   3587  c0e5 2084c3             	jsr fihex24
-  3588                          	+PUTS fibytesat
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c0e8 a9c7d0              lda #.s
-  3203  c0eb 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3588  c0e8 a9c7d02003cd       	+PUTS fibytesat
   3589  c0ee a23800             	ldx #fiaddr
   3590  c0f1 2084c3             	jsr fihex24
   3591  c0f4 4cedcc             	jmp ficr
@@ -4579,28 +3599,14 @@
   3597  c0fd d003               	bne +
   3598  c0ff 4c9cc0             	jmp fibad
   3599  c102 852c               +	sta fit2
-  3600                          	+PUTS fidelq
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c104 a9add0              lda #.s
-  3203  c107 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3600  c104 a9add02003cd       	+PUTS fidelq
   3601  c10a a20000             	ldx #0
   3602  c10d bd011d             -	lda FI_ARG+1,x
   3603  c110 20e0cc             	jsr fiputc
   3604  c113 e8                 	inx
   3605  c114 e42c               	cpx fit2
   3606  c116 d0f5               	bne -
-  3607                          	+PUTS fiynq
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c118 a9b5d0              lda #.s
-  3203  c11b 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  3607  c118 a9b5d02003cd       	+PUTS fiynq
   3608  c11e 209ecd             	jsr figetline
   3609  c121 a20000             	ldx #0
   3610  c124 bd001c             -	lda FI_LINE,x
@@ -4617,15 +3623,7 @@
   3621  c140 a9001d             	lda #FI_ARG
   3622  c143 8d511c             	sta FI_PARM+1
   3623  c146 9c531c             	stz FI_PARM+3
-  3624                          	+MLI $c1
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c149 2200a71d            jsl CBL+core_mli
-  3198  c14d c1                  !byte .call
-  3199  c14e 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3624  c149 2200a71dc1501c00   	+MLI $c1
   3625  c151 4c96c0             	jmp fidone
   3626  c154 60                 +	rts
   3627                          
@@ -4644,34 +3642,16 @@
   3640  c16f e8                 	inx
   3641  c170 80ee               	bra .s
   3642  c172 8a                 +	txa			; (the argument has no leading spaces: X isn't 0)
-  3643                          	+A8
-
-; ******** macro from mli816c.a
-   159  c173 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3643  c173 e220               	+A8
   3644  c175 8d001d             	sta FI_ARG
-  3645                          	+A16
-
-; ******** macro from mli816c.a
-   163  c178 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3645  c178 c220               	+A16
   3646  c17a e8                 -	inx			; (trailing spaces are gone: something follows)
   3647  c17b bd011d             	lda FI_ARG+1,x
   3648  c17e 29ff00             	and #$00ff
   3649  c181 c92000             	cmp #' '
   3650  c184 f0f4               	beq -
   3651  c186 a00100             	ldy #1
-  3652                          	+A8
-
-; ******** macro from mli816c.a
-   159  c189 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3652  c189 e220               	+A8
   3653  c18b bd011d             -	lda FI_ARG+1,x
   3654  c18e 99601d             	sta FI_ARG2,y
   3655  c191 c8                 	iny
@@ -4681,13 +3661,7 @@
   3659  c197 88                 	dey
   3660  c198 98                 	tya
   3661  c199 8d601d             	sta FI_ARG2
-  3662                          	+A16
-
-; ******** macro from mli816c.a
-   163  c19c c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3662  c19c c220               	+A16
   3663  c19e 18                 	clc
   3664  c19f 60                 	rts
   3665  c1a0 38                 .no	sec
@@ -4767,13 +3741,7 @@
   3739  c234 8540               	sta fitype		; are more than 2, or more than one TYPE=
   3740  c236 6442               	stz fihastype
   3741  c238 a20000             	ldx #0
-  3742                          	+A8
-
-; ******** macro from mli816c.a
-   159  c23b e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  3742  c23b e220               	+A8
   3743  c23d e428               -	cpx fit0
   3744  c23f b00d               	bcs +
   3745  c241 bd011d             	lda FI_ARG+1,x
@@ -4784,13 +3752,7 @@
   3750  c24c 80ef               	bra -
   3751  c24e 8a                 +	txa
   3752  c24f 8d601d             	sta FI_ARG2
-  3753                          	+A16
-
-; ******** macro from mli816c.a
-   163  c252 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  3753  c252 c220               	+A16
   3754  c254 e00000             	cpx #0
   3755  c257 d002               	bne +
   3756  c259 38                 	sec			; no path
@@ -4982,15 +3944,7 @@
   3942  c3ea 8d581c             	sta FI_PARM+8
   3943  c3ed 9c591c             	stz FI_PARM+9
   3944  c3f0 9c5b1c             	stz FI_PARM+11
-  3945                          	+MLI $c0
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c3f3 2200a71d            jsl CBL+core_mli
-  3198  c3f7 c0                  !byte .call
-  3199  c3f8 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3945  c3f3 2200a71dc0501c00   	+MLI $c0
   3946  c3fb b02f               	bcs .x
   3947  c3fd a2601d             	ldx #FI_ARG2
   3948  c400 a900a0             	lda #FI_IOBUF & $ffff
@@ -5003,15 +3957,7 @@
   3955  c411 f014               	beq +
   3956  c413 a64a               	ldx fikref2
   3957  c415 20c7c6             	jsr fipiece
-  3958                          	+MLI $cb
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c418 2200a71d            jsl CBL+core_mli
-  3198  c41c cb                  !byte .call
-  3199  c41d 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3958  c418 2200a71dcb501c00   	+MLI $cb
   3959  c420 b00b               	bcs fiundo
   3960  c422 20ecc6             	jsr fiadvance
   3961  c425 80e6               	bra -
@@ -5052,15 +3998,7 @@
   3996  c467 8d501c             	sta FI_PARM
   3997  c46a a548               	lda fikref1
   3998  c46c 8d511c             	sta FI_PARM+1
-  3999                          	+MLI $d1
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c46f 2200a71d            jsl CBL+core_mli
-  3198  c473 d1                  !byte .call
-  3199  c474 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  3999  c46f 2200a71dd1501c00   	+MLI $d1
   4000  c477 b064               	bcs .c
   4001  c479 ad521c             	lda FI_PARM+2
   4002  c47c 853c               	sta filen
@@ -5097,15 +4035,7 @@
   4033  c4c4 f01e               	beq .done
   4034  c4c6 a648               	ldx fikref1
   4035  c4c8 20c7c6             	jsr fipiece
-  4036                          	+MLI $ca
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c4cb 2200a71d            jsl CBL+core_mli
-  3198  c4cf ca                  !byte .call
-  3199  c4d0 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4036  c4cb 2200a71dca501c00   	+MLI $ca
   4037  c4d3 b008               	bcs .c
   4038  c4d5 20ecc6             	jsr fiadvance
   4039  c4d8 d0e6               	bne -
@@ -5147,15 +4077,7 @@
   4075  c528 8d591c             	sta FI_PARM+9
   4076  c52b adc11d             	lda FI_INFO+17
   4077  c52e 8d5b1c             	sta FI_PARM+11
-  4078                          	+MLI $c0
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c531 2200a71d            jsl CBL+core_mli
-  3198  c535 c0                  !byte .call
-  3199  c536 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4078  c531 2200a71dc0501c00   	+MLI $c0
   4079  c539 9001               	bcc +			; (nothing made yet: there's nothing to undo)
   4080  c53b 60                 	rts
   4081  c53c a2001d             +	ldx #FI_ARG		; OPEN both
@@ -5177,15 +4099,7 @@
   4097  c565 8554               	sta firest
   4098  c567 a648               	ldx fikref1
   4099  c569 20c7c6             	jsr fipiece
-  4100                          	+MLI $ca
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c56c 2200a71d            jsl CBL+core_mli
-  3198  c570 ca                  !byte .call
-  3199  c571 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4100  c56c 2200a71dca501c00   	+MLI $ca
   4101  c574 9007               	bcc +
   4102  c576 c94c00             	cmp #$4c
   4103  c579 f019               	beq .done
@@ -5194,15 +4108,7 @@
   4106  c580 8554               	sta firest
   4107  c582 a64a               	ldx fikref2
   4108  c584 20c7c6             	jsr fipiece
-  4109                          	+MLI $cb
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c587 2200a71d            jsl CBL+core_mli
-  3198  c58b cb                  !byte .call
-  3199  c58c 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4109  c587 2200a71dcb501c00   	+MLI $cb
   4110  c58f 90d1               	bcc .rd
   4111  c591 4c2dc4             .undo	jmp fiundo
   4112  c594 206cc6             .done	jsr ficlose
@@ -5220,15 +4126,7 @@
   4124  c5b7 8d5b1c             	sta FI_PARM+11
   4125  c5ba adbd1d             	lda FI_INFO+13
   4126  c5bd 8d5d1c             	sta FI_PARM+13
-  4127                          	+MLI $c3
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c5c0 2200a71d            jsl CBL+core_mli
-  3198  c5c4 c3                  !byte .call
-  3199  c5c5 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4127  c5c0 2200a71dc3501c00   	+MLI $c3
   4128  c5c8 b0c7               	bcs .undo
   4129  c5ca 60                 .x	rts
   4130                          
@@ -5261,15 +4159,7 @@
   4157  c60a 8d5b1c             	sta FI_PARM+11
   4158  c60d adbd1d             	lda FI_INFO+13
   4159  c610 8d5d1c             	sta FI_PARM+13
-  4160                          	+MLI $c3
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c613 2200a71d            jsl CBL+core_mli
-  3198  c617 c3                  !byte .call
-  3199  c618 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4160  c613 2200a71dc3501c00   	+MLI $c3
   4161  c61b 60                 .x	rts
   4162                          
   4163                          	!zone fihelpers
@@ -5282,15 +4172,7 @@
   4170                          fidestroy			; DESTROY the path X (bank 0): carry set, A = the error
   4171  c626 a90100             	lda #1
   4172  c629 201cc6             	jsr fiparm
-  4173                          	+MLI $c1
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c62c 2200a71d            jsl CBL+core_mli
-  3198  c630 c1                  !byte .call
-  3199  c631 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4173  c62c 2200a71dc1501c00   	+MLI $c1
   4174  c634 60                 	rts
   4175                          
   4176                          figetinfo			; GET_FILE_INFO of the path X (bank 0) into FI_INFO: carry set,
@@ -5311,15 +4193,7 @@
   4191  c652 8d541c             	sta FI_PARM+4
   4192  c655 a91700             	lda #FI_IOBUF >> 16
   4193  c658 8d561c             	sta FI_PARM+6
-  4194                          	+MLI $c8
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c65b 2200a71d            jsl CBL+core_mli
-  3198  c65f c8                  !byte .call
-  3199  c660 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4194  c65b 2200a71dc8501c00   	+MLI $c8
   4195  c663 b006               	bcs +
   4196  c665 ad571c             	lda FI_PARM+7
   4197  c668 29ff00             	and #$00ff
@@ -5340,15 +4214,7 @@
   4212  c684 a90100             	lda #1
   4213  c687 8d501c             	sta FI_PARM
   4214  c68a 8e511c             	stx FI_PARM+1
-  4215                          	+MLI $cc
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c68d 2200a71d            jsl CBL+core_mli
-  3198  c691 cc                  !byte .call
-  3199  c692 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4215  c68d 2200a71dcc501c00   	+MLI $cc
   4216  c695 9006               	bcc +
   4217  c697 a658               	ldx fikerr
   4218  c699 d002               	bne +
@@ -5467,15 +4333,7 @@
   4331  c776 6456               	stz firest+2
   4332  c778 a648               	ldx fikref1
   4333  c77a 20c7c6             	jsr fipiece
-  4334                          	+MLI $ca
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c77d 2200a71d            jsl CBL+core_mli
-  3198  c781 ca                  !byte .call
-  3199  c782 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4334  c77d 2200a71dca501c00   	+MLI $ca
   4335  c785 901b               	bcc .got
   4336  c787 c94c00             	cmp #$4c
   4337  c78a d05c               	bne .c
@@ -5505,21 +4363,9 @@
   4361  c7c0 b023               	bcs .ok			; stopped
   4362  c7c2 80e5               	bra .b
   4363  c7c4 a666               .hx	ldx fihn
-  4364                          	+A8
-
-; ******** macro from mli816c.a
-   159  c7c6 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4364  c7c6 e220               	+A8
   4365  c7c8 956c               	sta fihl,x
-  4366                          	+A16
-
-; ******** macro from mli816c.a
-   163  c7ca c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  4366  c7ca c220               	+A16
   4367  c7cc e8                 	inx
   4368  c7cd 8666               	stx fihn
   4369  c7cf a91000             	lda #16
@@ -5578,14 +4424,7 @@
   4422  c831 c560               	cmp firows
   4423  c833 9035               	bcc .ok
   4424  c835 645c               	stz firow
-  4425                          	+PUTS fimore
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c837 a9d8d0              lda #.s
-  3203  c83a 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4425  c837 a9d8d02003cd       	+PUTS fimore
   4426  c83d 20e6c8             	jsr figetkey
   4427  c840 48                 	pha
   4428  c841 a20000             	ldx #0			; rub the prompt out
@@ -5612,14 +4451,7 @@
   4449                          fihexline			; HEXDUMP: the fihn bytes in fihl: "oooooo- hh hh ...  - text"
   4450  c86c a26800             	ldx #fioff		; and a counted new line; the offset moves on. Carry set if
   4451  c86f 2084c3             	jsr fihex24		; the reader stopped it
-  4452                          	+PUTS fidash+1
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c872 a9f7d0              lda #.s
-  3203  c875 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4452  c872 a9f7d02003cd       	+PUTS fidash+1
   4453  c878 a91000             	lda #16			; the bytes on a line
   4454  c87b a662               	ldx fiscrw
   4455  c87d e02800             	cpx #40
@@ -5642,14 +4474,7 @@
   4472  c8a7 d0e1               	bne .l
   4473  c8a9 e00800             	cpx #8			; 40 columns: no text
   4474  c8ac f025               	beq .e
-  4475                          	+PUTS fidash
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  c8ae a9f6d0              lda #.s
-  3203  c8b1 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4475  c8ae a9f6d02003cd       	+PUTS fidash
   4476  c8b4 a20000             	ldx #0
   4477  c8b7 e466               .t	cpx fihn
   4478  c8b9 b018               	bcs .e
@@ -5674,24 +4499,12 @@
   4497  c8e3 4c28c8             	jmp fipnl
   4498                          
   4499                          figetkey			; wait for a key -> A
-  4500                          	+A8
-
-; ******** macro from mli816c.a
-   159  c8e6 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4500  c8e6 e220               	+A8
   4501  c8e8 af00fc1b           -	lda FI_KEYQ_SIZE
   4502  c8ec f0fa               	beq -
   4503  c8ee af01fc1b           	lda FI_KEYQ_WAITING
   4504  c8f2 8f02fc1b           	sta FI_KEYQ_DEQUEUE
-  4505                          	+A16
-
-; ******** macro from mli816c.a
-   163  c8f6 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  4505  c8f6 c220               	+A16
   4506  c8f8 29ff00             	and #$00ff
   4507  c8fb 60                 	rts
   4508                          
@@ -5719,14 +4532,7 @@
   4530  c916 203dc9             	jsr fidocat
   4531  c919 29ff00             	and #$00ff
   4532  c91c 851a               	sta fierr
-  4533                          	+A8			;
-
-; ******** macro from mli816c.a
-   159  c91e e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
-  4533                           1,s DB  2,s D  4,s Y  6,s X  8,s P  9,s P
+  4533  c91e e220               	+A8			; 1,s DB  2,s D  4,s Y  6,s X  8,s P  9,s P
   4534  c920 a309               	lda 9,s
   4535  c922 297c               	and #$7c
   4536  c924 a61a               	ldx fierr
@@ -5735,13 +4541,7 @@
   4539  c92a 8002               	bra ++
   4540  c92c 0901               +	ora #$01
   4541  c92e 8309               ++	sta 9,s
-  4542                          	+A16
-
-; ******** macro from mli816c.a
-   163  c930 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  4542  c930 c220               	+A16
   4543  c932 ab                 	plb
   4544  c933 2b                 	pld
   4545  c934 7a                 	ply
@@ -5781,31 +4581,11 @@
   4579  c974 8d511c             	sta FI_PARM+1		; the old one back
   4580  c977 a518               	lda ficpath+2
   4581  c979 8d531c             	sta FI_PARM+3
-  4582                          	+A8
-
-; ******** macro from mli816c.a
-   159  c97c e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4582  c97c e220               	+A8
   4583  c97e a901               	lda #1
   4584  c980 8d501c             	sta FI_PARM
-  4585                          	+A16
-
-; ******** macro from mli816c.a
-   163  c983 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  4586                          	+MLI $c6
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c985 2200a71d            jsl CBL+core_mli
-  3198  c989 c6                  !byte .call
-  3199  c98a 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4585  c983 c220               	+A16
+  4586  c985 2200a71dc6501c00   	+MLI $c6
   4587  c98d 9001               	bcc +
   4588  c98f 60                 	rts
   4589  c990 a9b41c             +	lda #FI_FULL
@@ -5842,31 +4622,11 @@
   4620  c9de 8d541c             	sta FI_PARM+4
   4621  c9e1 a91700             	lda #FI_IOBUF >> 16
   4622  c9e4 8d561c             	sta FI_PARM+6
-  4623                          	+A8
-
-; ******** macro from mli816c.a
-   159  c9e7 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4623  c9e7 e220               	+A8
   4624  c9e9 a903               	lda #3
   4625  c9eb 8d501c             	sta FI_PARM
-  4626                          	+A16
-
-; ******** macro from mli816c.a
-   163  c9ee c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  4627                          	+MLI $c8
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  c9f0 2200a71d            jsl CBL+core_mli
-  3198  c9f4 c8                  !byte .call
-  3199  c9f5 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4626  c9ee c220               	+A16
+  4627  c9f0 2200a71dc8501c00   	+MLI $c8
   4628  c9f8 9001               	bcc +
   4629  c9fa 60                 	rts
   4630  c9fb ad571c             +	lda FI_PARM+7
@@ -5879,33 +4639,13 @@
   4637  ca0e 9c541c             	stz FI_PARM+4
   4638  ca11 a90002             	lda #512
   4639  ca14 8d551c             	sta FI_PARM+5
-  4640                          	+A8
-
-; ******** macro from mli816c.a
-   159  ca17 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4640  ca17 e220               	+A8
   4641  ca19 a904               	lda #4
   4642  ca1b 8d501c             	sta FI_PARM
   4643  ca1e a526               	lda firef
   4644  ca20 8d511c             	sta FI_PARM+1
-  4645                          	+A16
-
-; ******** macro from mli816c.a
-   163  ca23 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  4646                          	+MLI $ca
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  ca25 2200a71d            jsl CBL+core_mli
-  3198  ca29 ca                  !byte .call
-  3199  ca2a 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4645  ca23 c220               	+A16
+  4646  ca25 2200a71dca501c00   	+MLI $ca
   4647  ca2d 900b               	bcc +
   4648  ca2f c94c00             	cmp #$4c		; the end; any other error is returned
   4649  ca32 f042               	beq .end
@@ -5940,14 +4680,7 @@
   4678  ca72 641c               	stz fifirst
   4679  ca74 8092               	bra .rd
   4680  ca76 2016cb             .end	jsr .close
-  4681                          	+A8			;
-
-; ******** macro from mli816c.a
-   159  ca79 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
-  4681                           the volume: "/" and the first name of the path
+  4681  ca79 e220               	+A8			; the volume: "/" and the first name of the path
   4682  ca7b a20100             	ldx #1
   4683  ca7e bdb41c             -	lda FI_FULL,x
   4684  ca81 9d481d             	sta FI_VOLP,x
@@ -5960,100 +4693,32 @@
   4691  ca91 ca                 +	dex
   4692  ca92 8a                 	txa
   4693  ca93 8d481d             	sta FI_VOLP
-  4694                          	+A16
-
-; ******** macro from mli816c.a
-   163  ca96 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  4694  ca96 c220               	+A16
   4695  ca98 a9481d             	lda #FI_VOLP		; GET_FILE_INFO
   4696  ca9b 8d511c             	sta FI_PARM+1
   4697  ca9e 9c531c             	stz FI_PARM+3
-  4698                          	+A8
-
-; ******** macro from mli816c.a
-   159  caa1 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4698  caa1 e220               	+A8
   4699  caa3 a90a               	lda #$0a
   4700  caa5 8d501c             	sta FI_PARM
-  4701                          	+A16
-
-; ******** macro from mli816c.a
-   163  caa8 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  4702                          	+MLI $c4
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  caaa 2200a71d            jsl CBL+core_mli
-  3198  caae c4                  !byte .call
-  3199  caaf 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4701  caa8 c220               	+A16
+  4702  caaa 2200a71dc4501c00   	+MLI $c4
   4703  cab2 9001               	bcc +
   4704  cab4 60                 	rts
   4705  cab5 20edcc             +	jsr ficr
   4706  cab8 a524               	lda fishort
   4707  caba d01d               	bne .short
-  4708                          	+PUTS fifree80
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cabc a9acd1              lda #.s
-  3203  cabf 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4708  cabc a9acd12003cd       	+PUTS fifree80
   4709  cac2 20fbca             	jsr .free
-  4710                          	+PUTS fiused80
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cac5 a9b9d1              lda #.s
-  3203  cac8 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4710  cac5 a9b9d12003cd       	+PUTS fiused80
   4711  cacb 2004cb             	jsr .used
-  4712                          	+PUTS fitotal80
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cace a9cbd1              lda #.s
-  3203  cad1 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4712  cace a9cbd12003cd       	+PUTS fitotal80
   4713  cad4 2009cb             	jsr .total
   4714  cad7 801b               	bra .done
-  4715                          .short	+PUTS fifree40
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cad9 a9ded1              lda #.s
-  3203  cadc 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4715  cad9 a9ded12003cd       .short	+PUTS fifree40
   4716  cadf 20fbca             	jsr .free
-  4717                          	+PUTS fiused40
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cae2 a9e4d1              lda #.s
-  3203  cae5 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4717  cae2 a9e4d12003cd       	+PUTS fiused40
   4718  cae8 2004cb             	jsr .used
-  4719                          	+PUTS fitotal40
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  caeb a9ebd1              lda #.s
-  3203  caee 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4719  caeb a9ebd12003cd       	+PUTS fitotal40
   4720  caf1 2009cb             	jsr .total
   4721  caf4 20edcc             .done	jsr ficr
   4722  caf7 a90000             	lda #0
@@ -6069,34 +4734,13 @@
   4732  cb0e 6406               	stz finum+2
   4733  cb10 a90500             	lda #5
   4734  cb13 4c54cd             	jmp fiputdec
-  4735                          .close	+A8			;
-
-; ******** macro from mli816c.a
-   159  cb16 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
-  4735                           CLOSE
+  4735  cb16 e220               .close	+A8			; CLOSE
   4736  cb18 a901               	lda #1
   4737  cb1a 8d501c             	sta FI_PARM
   4738  cb1d a526               	lda firef
   4739  cb1f 8d511c             	sta FI_PARM+1
-  4740                          	+A16
-
-; ******** macro from mli816c.a
-   163  cb22 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
-  4741                          	+MLI $cc
-
-; ******** macro from mli816c.a
-  3196                          .call
-  3197  cb24 2200a71d            jsl CBL+core_mli
-  3198  cb28 cc                  !byte .call
-  3199  cb29 501c00              !24 FI_PARM
-
-; ******** Source: mli816c.a
+  4740  cb22 c220               	+A16
+  4741  cb24 2200a71dcc501c00   	+MLI $cc
   4742  cb2c 60                 	rts
   4743                          
   4744                          	!zone ficatent
@@ -6169,14 +4813,7 @@
   4811  cbcf a522               	lda fiet
   4812  cbd1 c90400             	cmp #$04
   4813  cbd4 d014               	bne +
-  4814                          	+PUTS fircol
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cbd6 a9f3d1              lda #.s
-  3203  cbd9 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4814  cbd6 a9f3d12003cd       	+PUTS fircol
   4815  cbdc a528               	lda fit0
   4816  cbde 8504               	sta finum
   4817  cbe0 6406               	stz finum+2
@@ -6185,14 +4822,7 @@
   4820  cbe8 8016               	bra .nl
   4821  cbea c90600             +	cmp #$06
   4822  cbed d011               	bne .nl
-  4823                          	+PUTS fiacol
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cbef a9f8d1              lda #.s
-  3203  cbf2 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4823  cbef a9f8d12003cd       	+PUTS fiacol
   4824  cbf5 a528               	lda fit0
   4825  cbf7 eb                 	xba
   4826  cbf8 201bcd             	jsr fihex8
@@ -6297,14 +4927,7 @@
   4925  ccc7 e93c00             	sbc #60
   4926  ccca 80f6               	bra -
   4927  cccc 4c35cd             +	jmp fidec2
-  4928                          .none	+PUTS finodate
-
-; ******** macro from mli816c.a
-  3201                          .s
-  3202  cccf a9fed1              lda #.s
-  3203  ccd2 2003cd              jsr fiputs
-
-; ******** Source: mli816c.a
+  4928  cccf a9fed12003cd       .none	+PUTS finodate
   4929  ccd5 a524               	lda fishort
   4930  ccd7 d006               	bne +
   4931  ccd9 a20600             	ldx #6
@@ -6316,13 +4939,7 @@
   4937                          	!zone fiputc
   4938                          fiputc				; print A's low byte (A 8 or 16 bits)
   4939  cce0 08                 	php
-  4940                          	+A8
-
-; ******** macro from mli816c.a
-   159  cce1 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  4940  cce1 e220               	+A8
   4941  cce3 8f12fc1b           	sta FI_CHAROUT
   4942  cce7 8f13fc1b           	sta FI_REGISTER
   4943  cceb 28                 	plp
@@ -6434,13 +5051,7 @@
   5049                          	!zone figetline
   5050                          figetline			; a line into FI_LINE (0 ended), echoed; Return ends it
   5051  cd9e a20000             	ldx #0
-  5052                          .l	+A8
-
-; ******** macro from mli816c.a
-   159  cda1 e220                sep #$20
-   160                           !as
-
-; ******** Source: mli816c.a
+  5052  cda1 e220               .l	+A8
   5053  cda3 af00fc1b           	lda FI_KEYQ_SIZE
   5054  cda7 f0f8               	beq .l
   5055  cda9 af01fc1b           	lda FI_KEYQ_WAITING
@@ -6469,13 +5080,7 @@
   5078  cde0 80bf               	bra .l
   5079  cde2 a900               .cr	lda #0
   5080  cde4 9d001c             	sta FI_LINE,x
-  5081                          	+A16
-
-; ******** macro from mli816c.a
-   163  cde7 c220                rep #$20
-   164                           !al
-
-; ******** Source: mli816c.a
+  5081  cde7 c220               	+A16
   5082  cde9 4cedcc             	jmp ficr
   5083                          
   5084                          ; ---------------------------------------------------------------- text
@@ -6598,6 +5203,3 @@
   5201                          
   5202                          	!zone core_end
   5203                          core_end
-  5204                          
-
-; ******** done

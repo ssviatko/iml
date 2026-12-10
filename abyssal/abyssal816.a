@@ -1,0 +1,8464 @@
+; abyssal816.a - Abyssal Salvage (docs/abyssal.md) for the 65816: the same game as the
+; 68000's (abyssal68.s), routine for routine.
+;
+; Load it at $20000 and run it: ./bload -a 20000h abyssal/abyssal816.bin, then G 020000.
+; It needs fconsole (the mouse) and the system ROM (docs/mouse.md).
+;
+; The hardware does the drawing, as on the 68000 (see abyssal68.s): the tile layer, the
+; video memory over it (the blitter, the character plotter), sprites, the multiplier and
+; divider, the mouse, the sound.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank (2), D = MYDP, its own stack.
+; The 68000's registers are in the direct page, 4 bytes each (low byte first): d0-d7 its
+; data registers, a0-a6 its address registers (long pointers: [a0],y reaches anywhere).
+; A routine takes and gives back what the 68000's does, in the same registers, and keeps
+; the same ones (its MOVEMs become pushes of the direct page). Where the 68000's returns
+; the carry, so does this one. Records (creatures, darts, ...) are little endian here:
+; a .l field's pixel part (its asr.l #8) is the word at the field + 1.
+;
+; Memory (as the 68000's):
+;   $020000-  the program and its variables (bank 2)
+;   $030000-  the graphics and the waves (abyssalgen.py: abyssalgfx.a); make adds
+;             abyssalgfx.bin after the program, padded to 64K
+;   $130000-  the sounds (abyssalsnd.py: abyssalsnd.a); make pads the file to put
+;             abyssalsnd.bin here
+;   $160000-  the sprite table; $161000 the layer's map; $162000 the MLI's I/O buffer
+;   $00D000-  the direct page; the stack below $00E000
+
+	!cpu 65816
+	!to "abyssal816c.bin", plain		; (make adds the graphics and the sounds: abyssal816.bin)
+
+BANKNUM		= $02
+FBASE		= $020000		; where it's loaded: FBASE + a label = its address
+MYDP		= $d000
+MYSTACK		= $dfff
+
+; ---- the 68000's equates (abyssal68.s) -------------------------------------------------
+
+
+SYSVEC          = $1030	; the system ROM's calls (docs/mouse.md)
+MOUSE_ON        = 16
+MOUSE_OFF       = 17
+MOUSE_SHOW      = 18
+MOUSE_SHAPE     = 20
+MOUSE_CUSTOM    = 21
+MOUSE_STATE     = 22
+MOUSE_CALLBACK  = 24
+MOUSE_SPRITE    = 25
+
+IO_KEYQ_SIZE    = $1bfc00
+IO_KEYQ_WAITING = $1bfc01
+IO_KEYQ_DEQUEUE = $1bfc02
+IO_KEYQ_CLEAR   = $1bfc03
+IO_CON_CLS      = $1bfc10
+IO_CON_CHAROUT  = $1bfc12
+IO_CON_CURSORH  = $1bfc14
+IO_CON_CURSORV  = $1bfc15
+IO_VIDMODE      = $1bfc20
+IO_RANDBYTE     = $1bfc21
+IO_TICKS        = $1bfc24
+IO_GR_BLIT      = $1bfc70
+IO_GR_BLIT_MODE = $1bfc71
+IO_GR_BLIT_X1   = $1bfc72
+IO_GR_BLIT_Y1   = $1bfc74
+IO_GR_BLIT_X2   = $1bfc76
+IO_GR_BLIT_Y2   = $1bfc78
+IO_GR_BLIT_DX   = $1bfc7a
+IO_GR_BLIT_DY   = $1bfc7c
+IO_GR_SPRITES_ON = $1bfc7e
+IO_GR_SPRITE_TABLE = $1bfc80
+IO_GR_LAYER     = $1bfc84
+IO_GR_BLIT_SRC  = $1bfc88
+IO_GR_BLIT_STRIDE = $1bfc8b
+IO_GR_BLIT_COLOR = $1bfc8d
+IO_GR_CHAR      = $1bfc8f
+IO_GR_CHAR_SCALE = $1bfc9a
+IO_GR_CHAR_BG   = $1bfc9b
+
+IO_VIDBUSY      = $1bfc22
+IO_VIDCONSOLE   = $1bfc23
+IO_MATH_A       = $1bfc26
+IO_MATH_B       = $1bfc2a
+IO_MATH_OP      = $1bfc2c
+SPRTAB          = $160000	; the sprite table
+MAPBUF          = $161000	; the layer's map: 15 x 8 tiles of 32 x 32
+IOBUF           = $162000	; the MLI's I/O buffer (1K)
+MLI             = $1010	; the MLI (docs/mli-asm.md)
+HISIZE          = 84	; ABYSSAL.HI: "AS", the best wave reached, 0, then 10 of:
+HIENT           = 8	; the score (32 bits, little endian), 3 initials, the wave
+KEY             = $0f0f	; see-through: sprites, and the video memory over the layer
+SPRSIZE         = 18	; a sprite in the table: 14 bytes, then its picture's address
+PLAYY           = 16	; the playfield's top on the screen (the status bar above)
+PW              = 480
+PH              = 256
+SELY            = 184	; the title's wave selector: its row, its arrows' places
+SELLX           = 162
+SELRX           = 306
+
+; the sprite slots (63, and the mouse's reticle: the hardware's 64)
+SL_SUB          = 0
+SL_DART         = 1	; 1-4
+SL_FX           = 5	; 5-12: explosions
+SL_CRE          = 13	; 13-36: creatures
+SL_SHOT         = 37	; 37-42: creatures' shots (spines, shells)
+SL_POOL         = 43	; 43-52: long bodies' segments and lures, given out each frame
+SL_INK          = 53	; 53-56: ink (over the creatures and the sub: it hides them)
+NSLOTS          = 57
+NCRE            = 24
+NSHOT           = 6
+NPOOL           = 10
+NINK            = 4
+EELHIST         = 64	; the electric eel's path: its head's last 64 places
+NDARTS          = 4
+NFX             = 8
+NTHINGS         = 48
+
+; the steering (per frame, in 1/256 pixels): the sub swims to the reticle, accelerating
+; toward it by the distance (up to FOLLOWMAX pixels) x FOLLOWGAIN / 64 a frame: the
+; farther, the harder. The drag (5/64 a frame, at least 1) slows it as it gets there;
+; within FOLLOWDEAD pixels it's there (no push)
+FOLLOWGAIN      = 46
+FOLLOWMAX       = 160
+FOLLOWDEAD      = 2
+TOPSPEED        = 1382	; 5.4 pixels a frame at most
+DARTSPEED       = 8*256
+
+; the creatures
+SHRIMPDASH      = 1613	; a mantis shrimp's dash: 6.3 pixels a frame
+SHRIMPWAIT      = 60	; and the 2 seconds it waits between
+OCTOSPEED       = 230	; an octopus crawls 0.9 pixels a frame
+MORAYREACH      = 72	; a moray strikes this far out of its cave,
+MORAYSENSE      = 100	; at a sub this near it,
+MORAYREST       = 60	; and rests this long after
+MINEBLAST       = 48	; a mine's blast reaches this far
+PUFFSPEED       = 150	; a pufferfish swims 0.6 pixels a frame,
+PUFFTIME        = 180	; and stays blown up for 6 seconds
+SPINESPEED      = 768	; its spines fly 3 pixels a frame
+ANGLERSENSE     = 56	; an anglerfish lunges at a sub this near its lure,
+ANGLERLUNGE     = 1280	; 5 pixels a frame
+CRABSPEED       = 128	; a hermit crab walks half a pixel a frame,
+CRABTHROW       = 75	; and throws a shell every 2.5 seconds
+EELSPEED        = 384	; an electric eel swims 1.5 pixels a frame
+INKTIME         = 120	; ink lasts 4 seconds
+CURRENT         = 20	; a current's push (1/256 pixels a frame, each frame)
+VENTLIFT        = 28	; a vent's
+
+; a wave (abyssalgen.py): little endian words
+WV_NAME         = 0
+WV_AIR          = 24
+WV_PART         = 26
+WV_SX           = 28
+WV_SY           = 30
+WV_PEARLS       = 32
+WV_THINGS       = 34
+WV_HX           = 36	; the hatch's tile: column, row
+WV_HY           = 38
+WV_HT           = 40	; its tile number shut, and open
+WV_HTO          = 42
+WV_MAP          = 44	; 15 x 8 tile numbers
+WV_CAP          = 164	; the most creatures at once
+WV_SPAWN        = 166	; NSPAWN of: kind, first (frames), between, the most
+WV_LIST         = 214
+
+; a thing (a pearl, a pickup): 8 bytes
+TH_KIND         = 0	; O_ (0: gone)
+TH_X            = 2	; its middle, in the playfield
+TH_Y            = 4
+TH_N            = 6	; a chest's hits; then the frames its open lid shows
+THSIZE          = 8
+
+; a dart, an explosion: 12 bytes
+DA_ACT          = 0	; frames it has left (0: none)
+DA_X            = 2	; .l (1/256 pixels)
+DA_Y            = 6
+DA_VX           = 10	; .w (a dart) / the frame (an explosion: DA_X, DA_Y in pixels)
+DA_VY           = 12
+DASIZE          = 14
+
+; a creature: 32 bytes
+CR_T            = 0	; C_ (0: none)
+CR_X            = 2	; .l its middle (1/256 pixels, in the playfield)
+CR_Y            = 6	; .l
+CR_VX           = 10	; its speed (1/256 pixels a frame)
+CR_VY           = 12
+CR_ST           = 14	; its state (each kind its own)
+CR_TM           = 16	; a timer
+CR_HP           = 18	; hits it can still take
+CR_A            = 20	; frames since it came (for its pictures)
+CR_H            = 22	; its heading, 0-7 (its picture)
+CR_L            = 24	; (a fish) its leader's number; its own: it leads
+CR_OX           = 26	; (a fish) its place in the school, from the leader
+CR_OY           = 28
+CRSIZE          = 32
+; (a moray: CR_OX, CR_OY its cave; CR_L how far out its head is; CR_VX, CR_VY the way it
+; strikes, x 256. An anglerfish: CR_OX, CR_OY where it waits; CR_H 0 facing right, 1
+; left. A mine: CR_OY where it bobs. An eel: CR_OY the middle of its wave; CR_L its phase.
+; An octopus: CR_ST 1 while it carries a pearl)
+
+; a shot: 16 bytes
+SH_ACT          = 0	; frames it has left (0: none)
+SH_X            = 2	; .l (1/256 pixels)
+SH_Y            = 6
+SH_VX           = 10
+SH_VY           = 12
+SH_K            = 14	; 0 a spine, 1 a shell (+ 256: it has bounced)
+SHSIZE          = 16
+
+; an ink cloud: 6 bytes: frames left (0: none), its middle
+INKSIZE         = 6
+
+; the sub's states
+ST_PLAY         = 0
+ST_DEAD         = 1	; blowing up
+ST_OUT          = 2	; through the hatch
+ST_OVER         = 3	; no subs left
+
+RINGN           = 64	; the mouse events' ring
+
+
+; ---- the direct page: the 68000's registers -----------------------------------------------
+d0 = $00
+d1 = $04
+d2 = $08
+d3 = $0c
+d4 = $10
+d5 = $14
+d6 = $18
+d7 = $1c
+a0 = $20				; long pointers (the 4th byte 0)
+a1 = $24
+a2 = $28
+a3 = $2c
+a4 = $30
+a5 = $34
+a6 = $38
+t0 = $40				; scratch words, for any routine (not kept across a jsr)
+t1 = $42
+t2 = $44
+t3 = $46
+t4 = $48
+t5 = $4a
+t6 = $4c
+t7 = $4e
+cbev = $50				; (the mouse's callback: its own)
+cbx = $52
+cby = $54
+cbnext = $56
+
+; ---- macros ----------------------------------------------------------------------------
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; a byte to an I/O register (keeps A 16 bits wide)
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+; keep a register (4 bytes of the direct page) on the stack, and take it back (in the
+; opposite order to keeping them)
+!macro push .r {
+	pei (.r+2)
+	pei (.r)
+}
+!macro pull .r {
+	pla
+	sta .r
+	pla
+	sta .r+2
+}
+; .dst = .src, 32 bits (direct page or absolute)
+!macro movl .src, .dst {
+	lda .src
+	sta .dst
+	lda .src+2
+	sta .dst+2
+}
+; .r = the address .lab (in this bank) as a long pointer (lea .lab,an)
+!macro lea .lab, .r {
+	lda #.lab
+	sta .r
+	lda #BANKNUM
+	sta .r+2
+}
+; .r = a long address (lea of something outside this bank: the graphics, the hardware)
+!macro leal .addr, .r {
+	lda #(.addr) & $ffff
+	sta .r
+	lda #(.addr) >> 16
+	sta .r+2
+}
+; an MLI call: the call number, the parameter table (in this bank). Carry set: an error,
+; in A
+!macro mlicall .n, .tab {
+	jsl MLI
+	!byte .n
+	!24 FBASE+.tab
+}
+
+	* = $0000
+	!al
+	!rl
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	jsr snd_init
+	jsr sprinit
+	lda #MOUSE_SPRITE		; the cursor's sprite after ours
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++	stx t0				; (X = its address, Y = its bank)
+	sty t1
+	lda lastslot
+	sta a0
+	lda lastslot+2
+	sta a0+2
+	ldy #8
+	lda t0
+	sta [a0],y
+	ldy #10
+	lda t1
+	and #$00ff
+	sta [a0],y
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++	lda #MOUSE_CUSTOM		; the reticle
+	ldx #(cur_reticle) & $ffff
+	ldy #(cur_reticle) >> 16
+	jsl SYSVEC
+	jsr ticks
+	sta lastticks
+	jsr loadhi
+.title:
+	jsr title
+	lda d0
+	bne .quit
+	jsr newgame
+.wave:
+	jsr playwave			; d0: 0 the wave done, 1 the game over, 2 given up
+	lda d0
+	bne .title
+	inc wave
+	lda wave
+	cmp #NWAVES
+	bcs .end
+	sta t0				; a sonar charge more every 5 waves (5 at most)
+	stz t1
+	ldx #5
+	jsr udiv
+	cpx #0
+	bne .wave
+	lda sonar
+	cmp #5
+	bcs .wave
+	inc sonar
+	bra .wave
+.end:
+	jsr theend
+	bra .title
+.quit:
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+exit:
+	jsr snd_quit
+	+iob IO_GR_SPRITES_ON, 0
+	jsr layeroff
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+!zone nomouse
+nomouse:
+	+lea s_nomouse, a0
+	lda #100
+	sta d1
+	lda #$f44
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	jmp exit
+
+; ---- timing ------------------------------------------------------------------------------
+
+; d0 (and A) = IO_TICKS (60 a second)
+!zone ticks
+ticks:
+	lda IO_TICKS+1
+	and #$00ff
+	sta t7
+	lda IO_TICKS
+	and #$00ff
+	sta t6
+	lda IO_TICKS+1			; (the high byte again: it didn't change in between)
+	and #$00ff
+	cmp t7
+	bne ticks
+	xba
+	ora t6
+	sta d0
+	stz d0+2
+	rts
+
+; wait for the next frame: 30 a second (2 ticks); a late frame doesn't make the next one
+; early
+!zone waitframe
+waitframe:
+	+push d0
+	+push d1
+.w:
+	jsr ticks
+	sec
+	sbc lastticks
+	sta d1
+	cmp #2
+	bcc .w
+	cmp #7
+	bcs .late
+	lda lastticks
+	clc
+	adc #2
+	sta lastticks
+	bra .x
+.late:
+	lda d0
+	sta lastticks
+.x:
+	inc frame
+	jsr mus_tick			; (the music goes on in every loop that waits)
+	+pull d1
+	+pull d0
+	rts
+
+; d0 = a random number 0 .. d1 - 1 (d1 up to 255)
+!zone random
+random:
+	+A8
+	sta IO_RANDBYTE			; (writing it makes a new random byte)
+	lda IO_RANDBYTE
+	+A16
+	and #$00ff
+	ldx d1
+	jsr umul
+	xba
+	and #$00ff
+	sta d0
+	stz d0+2
+	rts
+
+; ---- the mouse ---------------------------------------------------------------------------
+
+; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y; D and DB
+; are this program's. Into the ring (event, button, x, y: 8 bytes): a move behind a move
+; replaces it; a press or release replaces the newest move if the ring is full
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	cmp rtail
+	beq .add
+	dec				; the newest event: X = its offset
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add
+	lda cbev
+	and #$00ff
+	cmp #3
+	beq .over
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	bne .add
+.over:
+	jsr .store
+	rtl
+.add:
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	jsr .store
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+.store:
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	rts
+
+; the next event: d0 = the event, d1 = x, d2 = y, d3 = the button, carry clear; carry set
+; if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	lda ring+6,x
+	sta d2
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+!zone flushevents
+flushevents:
+	lda rhead
+	sta rtail
+	rts
+
+; wait for a click or a key: d0 = the key (upper case), or 0 for a click
+!zone waitclick
+waitclick:
+	jsr flushevents
+	+iob IO_KEYQ_CLEAR, 0
+; (the same, keeping what's already typed)
+waitmore:
+.w:
+	jsr waitframe
+	jsr getevent
+	bcs .k
+	lda d0
+	cmp #1
+	bne .w
+	stz d0
+	stz d0+2
+	rts
+.k:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	stz d0+2
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jmp upper
+
+; ---- the title ---------------------------------------------------------------------------
+
+; the title's input: D0 = a key (upper case; the arrow keys 8, 11, 9, 10), or for the mouse:
+; 0 a click (dive), 8 or 11 a click on the wave selector's left or right arrow, 9 or 10
+; the wheel up or down
+!zone titlein
+titlein:
+	+push d1
+	+push d2
+	+push d3
+.w:
+	jsr waitframe
+	jsr getevent
+	bcs .k
+	lda d0				; (presses only)
+	cmp #1
+	bne .w
+	stz d0+2
+	ldx #9				; the wheel
+	lda d3
+	cmp #4
+	beq .r
+	ldx #10
+	cmp #5
+	beq .r
+	ldx #0				; a click: on an arrow?
+	lda d2
+	cmp #SELY-6
+	bcc .r
+	cmp #SELY+18+1
+	bcs .r
+	lda d1
+	cmp #SELLX-24
+	bcc .r
+	cmp #SELRX+36+1
+	bcs .r
+	ldx #8
+	cmp #SELLX+36+1
+	bcc .r
+	ldx #11
+	cmp #SELRX-24
+	bcs .r
+	ldx #0
+.r:
+	stx d0
+	bra .x
+.k:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	stz d0+2
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+.x:
+	+pull d3
+	+pull d2
+	+pull d1
+	rts
+
+; d0 = 0 to play, 1 to quit
+!zone title
+title:
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	lda #MUS_TITLE
+	jsr mus_start
+.top:
+	jsr hideall
+	stz d0				; the first wave's scenery behind
+	stz d0+2
+	jsr loadmap
+	jsr layeron
+	jsr clearplay
+	stz d0
+	stz d1
+	lda #PW
+	sta d2
+	lda #PLAYY
+	sta d3
+	stz d4
+	jsr fillrect
+	+lea s_title, a0
+	lda #56
+	sta d1
+	lda #$8ef
+	sta d2
+	lda #4
+	sta d3
+	jsr ctext
+	+lea s_sub, a0
+	lda #96
+	sta d1
+	lda #$fd8
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+lea s_help1, a0
+	lda #150
+	sta d1
+	lda #$cde
+	sta d2
+	jsr ctext
+	+lea s_help2, a0
+	lda #162
+	sta d1
+	jsr ctext
+	+lea s_help3, a0
+	lda #174
+	sta d1
+	jsr ctext
+	+lea s_quitkey, a0
+	lda #220
+	sta d1
+	lda #$9ab
+	sta d2
+	jsr ctext
+	lda hierr
+	beq .he
+	+lea s_hierr, a0		; (the file was there, but couldn't be read)
+	lda #236
+	sta d1
+	lda #$f86
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+.he:
+	lda hiscore
+	ora hiscore+2
+	beq .k0
+	+lea strbuf, a0			; the high score
+	+lea s_hi, a1
+	jsr strcpy
+	+movl hiscore, d0
+	lda #7
+	sta d1
+	jsr putnum
+	+lea strbuf, a0
+	lda #2
+	sta d1
+	lda #$ff8
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+.k0:
+	jsr flushevents			; (once: keys typed early aren't lost)
+	+iob IO_KEYQ_CLEAR, 0
+.k:
+	jsr showstart
+	jsr titlein
+	lda d0
+	and #$00ff
+	bne +
+	jmp .play
++	cmp #8				; left (the arrow key, or the left arrow clicked), down,
+	beq .dn				; or -: a wave back
+	cmp #10
+	beq .dn
+	cmp #'-'
+	beq .dn
+	cmp #11				; right, up, + (or =): a wave on
+	beq .up
+	cmp #9
+	beq .up
+	cmp #'+'
+	beq .up
+	cmp #'='
+	bne .nd
+.up:
+	lda startwave			; (up to the last wave)
+	inc
+	cmp #NWAVES
+	bcs +
+	sta startwave
++	jmp .k
+.dn:
+	lda startwave
+	beq +
+	dec startwave
++	jmp .k
+.nd:
+	cmp #' '
+	beq .play
+	cmp #13
+	beq .play
+	cmp #'T'			; T: the sound (all, effects only, none)
+	bne .nt
+	jsr snd_cycle
+	jmp .k
+.nt:
+	cmp #'H'			; H: the high scores
+	bne .nh
+	lda #$ffff
+	sta d2
+	sta d2+2
+	stz d3
+	stz d3+2
+	jsr hitable
+	jsr waitclick
+	jmp .top
+.nh:
+	cmp #'Q'
+	beq .quit
+	cmp #27
+	beq .quit
+	jmp .k
+.quit:
+	lda #1
+	sta d0
+	stz d0+2
+	bra .x
+.play:
+	stz d0
+	stz d0+2
+.x:
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	rts
+
+!zone newgame
+newgame:
+	stz score
+	stz score+2
+	lda #25000
+	sta nextsub
+	stz nextsub+2
+	lda #3
+	sta subs
+	sta sonar
+	lda startwave
+	sta wave
+	rts
+
+; the title's wave selector: "< WAVE nn >" (an arrow dim where it can't go), and under it
+; how to use it
+!zone showstart
+showstart:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	+push a1
+	stz d0
+	stz d0+2
+	lda #SELY
+	sta d1
+	lda #PW
+	sta d2
+	lda #16
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	lda #SELY+22
+	sta d1
+	lda #8
+	sta d3
+	jsr fillrect
+	lda #NWAVES			; D4: the last wave
+	sta d4
+	+lea strbuf, a0			; WAVE nn
+	+lea s_wave, a1
+	jsr strcpy
+	lda startwave
+	inc
+	sta d0
+	stz d0+2
+	lda #2
+	sta d1
+	jsr putnum
+	+lea strbuf, a0
+	lda #SELY
+	sta d1
+	lda #$fd8
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	+lea s_left, a0			; the arrows
+	lda #SELLX
+	sta d0
+	lda #$8ef
+	sta d2
+	lda startwave
+	bne +
+	lda #$345
+	sta d2
++	jsr drawtext
+	+lea s_right, a0
+	lda #SELRX
+	sta d0
+	lda #$8ef
+	sta d2
+	lda startwave
+	inc
+	cmp d4
+	bcc +
+	lda #$345
+	sta d2
++	jsr drawtext
+	+lea s_start, a0			; the line under it
+	lda #SELY+22
+	sta d1
+	lda #$fff
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	+pull a1
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the end: every wave done
+!zone theend
+theend:
+	lda #MUS_ENDING
+	jsr mus_start
+	jsr hideall
+	jsr clearplay
+	+lea s_end1, a0
+	lda #100
+	sta d1
+	lda #$8ef
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	+lea s_end2, a0
+	lda #130
+	sta d1
+	lda #$fff
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	jsr waitclick
+	jmp keephi
+
+; the game is over: a score good enough goes in the table (the player types initials);
+; the table (and the best wave reached) saved if they changed
+!zone keephi
+keephi:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	+push a1
+	+push a2
+	+movl score, d0
+	lda d0
+	ora d0+2
+	bne +
+	jmp .save
++	+lea hidata+4, a1		; its place: before the first lower score
+	stz d2
+	stz d2+2
+.f:
+	jsr ldle32
+	lda d0+2			; (d0 > d1, unsigned)
+	cmp d1+2
+	bne +
+	lda d0
+	cmp d1
++	beq .nx
+	bcs .ins
+.nx:
+	lda a1
+	clc
+	adc #HIENT
+	sta a1
+	inc d2
+	lda d2
+	cmp #10
+	bcc .f
+	jmp .save
+.ins:
+	ldx #hidata+HISIZE-HIENT	; the ones below move down (the last is dropped):
+	ldy #hidata+HISIZE		; X from, Y to (this bank)
+.sh:
+	cpx a1
+	beq .put
+	dex
+	dey
+	+A8
+	lda+2 $0000,x
+	sta+2 $0000,y
+	+A16
+	bra .sh
+.put:
+	+movl a1, a0
+	jsr stle32
+	+A8
+	lda #' '
+	ldy #4
+	sta [a1],y
+	iny
+	sta [a1],y
+	iny
+	sta [a1],y
+	+A16
+	lda wave
+	inc
+	cmp #NWAVES+1
+	bcc .w
+	lda #NWAVES
+.w:
+	sta d0
+	+A8
+	ldy #7
+	sta [a1],y
+	+A16
+	lda #1
+	sta hichanged
+	jsr initials
+.save:
+	+lea hidata+4, a1		; (the best, for the title)
+	jsr ldle32
+	+movl d1, hiscore
+	lda hichanged
+	beq .x
+	stz hichanged
+	jsr savehi
+	bcc .x
+	lda #$ffff			; it couldn't be saved: say so
+	sta d2
+	sta d2+2
+	lda #2
+	sta d3
+	stz d3+2
+	jsr hitable
+	jsr waitclick
+.x:
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the player types initials into entry d2 (a1): letters, digits, a space; backspace;
+; return (or a click) when done
+!zone initials
+initials:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	stz d7				; d7: how many typed
+	stz d7+2
+	jsr flushevents
+	+iob IO_KEYQ_CLEAR, 0
+	bra .d
+.k:
+	jsr waitmore
+	lda d0
+	and #$00ff
+	beq .x
+	cmp #13
+	beq .x
+	cmp #8
+	beq .bs
+	cmp #127
+	beq .bs
+	ldx d7
+	cpx #3
+	bcs .k
+	cmp #' '
+	beq .ok
+	cmp #'0'
+	bcc .k
+	cmp #'9'+1
+	bcc .ok
+	cmp #'A'
+	bcc .k
+	cmp #'Z'+1
+	bcs .k
+.ok:
+	lda d7
+	clc
+	adc #4
+	tay
+	+A8
+	lda d0
+	sta [a1],y
+	+A16
+	inc d7
+	bra .d
+.bs:
+	lda d7
+	beq .k
+	dec d7
+	lda d7
+	clc
+	adc #4
+	tay
+	+A8
+	lda #' '
+	sta [a1],y
+	+A16
+.d:
+	lda #1
+	sta d3
+	stz d3+2
+	jsr hitable
+	bra .k
+.x:
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the high score table on the playfield: d2 = the entry to light up (-1: none); d3 = 0
+; "click to go on", 1 "type your initials", 2 "couldn't be saved"
+!zone hitable
+hitable:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	+push a1
+	+push a2
+	lda d2				; d5: the one lit up
+	sta d5
+	jsr hideall
+	jsr clearplay
+	+lea s_hitable, a0
+	lda #PLAYY+20
+	sta d1
+	lda #$8ef
+	sta d2
+	lda d3
+	pha
+	lda #2
+	sta d3
+	jsr ctext
+	pla
+	sta d3
+	+lea hidata+4, a2
+	stz d4				; d4: the entry
+	stz d4+2
+.e:
+	+lea strbuf, a0
+	lda d4
+	inc
+	sta d0
+	stz d0+2
+	lda #2
+	sta d1
+	jsr putnum
+	lda #$2020			; two spaces
+	sta [a0]
+	lda a0
+	clc
+	adc #2
+	sta a0
+	+push a1
+	+movl a2, a1
+	jsr ldle32
+	+pull a1
+	lda d1				; (none yet: dashes)
+	ora d1+2
+	bne .n
+	+lea s_hinone, a1
+	jsr strcpy
+	bra .row
+.n:
+	ldy #4				; the initials, two spaces
+	lda [a2],y
+	sta [a0]
+	ldy #6
+	lda [a2],y
+	and #$00ff
+	ora #$2000
+	ldy #2
+	sta [a0],y
+	lda #' '
+	ldy #4
+	sta [a0],y
+	lda a0
+	clc
+	adc #5
+	sta a0
+	+push a1
+	+movl a2, a1
+	jsr ldle32
+	+pull a1
+	+movl d1, d0
+	lda #7
+	sta d1
+	jsr putnum
+	+lea s_hiwave, a1
+	jsr strcpy
+	ldy #7
+	lda [a2],y
+	and #$00ff
+	sta d0
+	stz d0+2
+	lda #2
+	sta d1
+	jsr putnum
+.row:
+	+lea strbuf, a0
+	lda d4				; its row
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #PLAYY+60
+	sta d1
+	lda #$cde
+	sta d2
+	lda d4
+	cmp d5
+	bne .c
+	lda #$ff8
+	sta d2
+.c:
+	lda d3
+	pha
+	lda #1
+	sta d3
+	jsr ctext
+	pla
+	sta d3
+	lda a2
+	clc
+	adc #HIENT
+	sta a2
+	inc d4
+	lda d4
+	cmp #10
+	bcs +
+	jmp .e
++	+lea s_higo, a0			; the line at the bottom
+	lda #$9ab
+	sta d2
+	lda d3
+	beq .b
+	+lea s_hitype, a0
+	lda #$fff
+	sta d2
+	lda d3
+	cmp #1
+	beq .b
+	+lea s_hisave, a0
+	lda #$f86
+	sta d2
+.b:
+	lda #PLAYY+232
+	sta d1
+	lda #1
+	sta d3
+	jsr ctext
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; read ABYSSAL.HI (in the prefix) into hidata; none (or not one of ours): an empty table.
+; hierr: nonzero if it was there but couldn't be read
+!zone loadhi
+loadhi:
+	+push d0
+	+push d1
+	+push d2
+	+push d6
+	+push a0
+	+push a1
+	+push a6
+	stz hierr
+	stz hichanged
+	+mlicall $c8, p_open		; OPEN
+	bcc .o
+	and #$00ff
+	cmp #$46			; (not there: fine, a new table)
+	beq .new
+	cmp #$45
+	beq .new
+	bra .bad
+.o:
+	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	+mlicall $ca, p_rw		; READ
+	sta d2				; (its error, 0 if none)
+	+mlicall $cc, p_close		; CLOSE
+	lda d2
+	and #$00ff
+	bne .bad
+	lda p_rw+7			; (all of it, and ours?)
+	and #$00ff
+	cmp #HISIZE
+	bne .bad
+	lda hidata
+	cmp #'A' + 256*'S'
+	bne .bad
+	bra .x
+.bad:
+	lda #1
+	sta hierr
+.new:
+	ldx #HISIZE-2
+.c:
+	stz hidata,x
+	dex
+	dex
+	bpl .c
+	lda #'A' + 256*'S'
+	sta hidata
+	lda #1
+	sta hidata+2
+.x:
+	+lea hidata+4, a1
+	jsr ldle32
+	+movl d1, hiscore
+	+pull a6
+	+pull a1
+	+pull a0
+	+pull d6
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; write hidata to ABYSSAL.HI (a BIN file): carry set if it couldn't be
+!zone savehi
+savehi:
+	+push d0
+	+push d1
+	+push d2
+	+push d6
+	+push a6
+	+mlicall $c1, p_destroy		; DESTROY (an error: there was none)
+	+mlicall $c0, p_create		; CREATE
+	bcs .err
+	+mlicall $c8, p_open		; OPEN
+	bcs .err
+	+A8
+	lda p_open+7
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	+mlicall $cb, p_rw		; WRITE
+	sta d2				; (its error, 0 if none)
+	+mlicall $cc, p_close		; CLOSE
+	bcs .err
+	lda d2
+	and #$00ff
+	bne .err
+	+pull a6
+	+pull d6
+	+pull d2
+	+pull d1
+	+pull d0
+	clc
+	rts
+.err:
+	+pull a6
+	+pull d6
+	+pull d2
+	+pull d1
+	+pull d0
+	sec
+	rts
+; ---- a wave ------------------------------------------------------------------------------
+
+; play wave `wave`: D0 = 0 done, 1 the game is over, 2 given up
+!zone playwave
+playwave:
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	+push a0
+	+push a1
+	+push a2
+	+push a3
+	+push a4
+	+push a5
+	+push a6
+	lda wave
+	sta d0
+	jsr loadwave
+	lda hidata+2			; the best wave reached (kept with the high scores)
+	and #$00ff
+	sta d1
+	stz d1+2
+	lda d0
+	inc
+	sta d0
+	cmp d1
+	beq .nb
+	bcc .nb
+	+A8
+	sta hidata+2
+	+A16
+	lda #1
+	sta hichanged
+.nb:
+	jsr layeron
+	jsr drawwave
+	+movl wvptr, a1			; the music: the reef's (parts 0-1), the deep's below
+	ldy #WV_PART
+	lda [a1],y
+	cmp #2
+	lda #MUS_REEF
+	bcc +
+	lda #MUS_REEF+1
++	sta d0
+	jsr mus_start
+	lda #60				; "WAVE n: NAME" for 2 seconds
+	sta banner
+	jsr drawbanner
+	stz lost			; (a sub lost this wave)
+.frame:
+	jsr waitframe
+	jsr input
+	lda giveup
+	beq +
+	jmp .giveup
++	lda paused
+	bne .frame
+	jsr movesub
+	jsr movedarts
+	jsr spawner
+	jsr creatures
+	jsr moveshots
+	jsr flows
+	jsr things
+	jsr bpearls
+	jsr effects
+	jsr airtick
+	jsr show
+	lda banner
+	beq .st
+	dec banner
+	bne .st
+	jsr unbanner
+.st:
+	lda state
+	cmp #ST_DEAD
+	bne .ns
+	dec stimer
+	bne .frame
+	dec subs			; the next sub, or the end
+	beq .over
+	jsr respawn
+	bra .frame
+.ns:
+	cmp #ST_OUT
+	bne .frame
+	dec stimer
+	bne .frame
+	jsr wavebonus			; out through the hatch
+	stz d0
+	stz d0+2
+	bra .x
+.over:
+	lda #ST_OVER
+	sta state
+	lda #MUS_OVER
+	sta d0
+	jsr mus_start
+	jsr hideall
+	+lea s_over, a0
+	lda #110
+	sta d1
+	lda #$f66
+	sta d2
+	lda #3
+	sta d3
+	jsr ctext
+	jsr keephi
+	lda #90
+	sta d1
+.ow:
+	jsr waitframe
+	dec d1
+	bpl .ow
+	jsr waitclick
+	lda #1
+	sta d0
+	stz d0+2
+	bra .x
+.giveup:
+	jsr keephi
+	lda #2
+	sta d0
+	stz d0+2
+.x:
+	+pull a6
+	+pull a5
+	+pull a4
+	+pull a3
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	rts
+
+; set up wave D0: its map, its things, the sub at the start, full air
+!zone loadwave
+loadwave:
+	+push d0
+	+push d1
+	+push d2
+	+push a0
+	+push a1
+	+push a2
+	jsr loadmap
+	lda d0				; (wavetab: in this bank)
+	asl
+	asl
+	tax
+	lda wavetab,x
+	sta a0
+	lda wavetab+2,x
+	sta a0+2
+	+movl a0, wvptr
+	ldy #WV_AIR			; the air: seconds x 30 frames
+	lda [a0],y
+	ldx #30
+	jsr umul
+	sta air
+	sta airmax
+	ldy #WV_PEARLS
+	lda [a0],y
+	sta pearls
+	ldx #0				; no creatures, shots or ink (before the things: some
+.cz:					; of them are creatures)
+	stz cre,x
+	inx
+	inx
+	cpx #NCRE*CRSIZE+NSHOT*SHSIZE+NINK*INKSIZE
+	bcc .cz
+	+lea things_, a2		; the things
+	lda a0
+	clc
+	adc #WV_LIST
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	lda #NTHINGS-1
+	sta d2
+.t:
+	ldy #TH_KIND
+	lda [a1]
+	sta d0
+	sta [a2],y
+	bne +
+	jmp .te
++	ldy #2
+	lda [a1],y
+	ldy #TH_X
+	sta [a2],y
+	ldy #4
+	lda [a1],y
+	ldy #TH_Y
+	sta [a2],y
+	lda a1
+	clc
+	adc #6
+	sta a1
+	bcc +
+	inc a1+2
++	lda #0
+	ldy #TH_N
+	sta [a2],y
+	lda d0
+	cmp #O_BPEARL			; a black pearl: its worth (hundreds), 10000 in the last wave
+	bne .tb
+	lda #50
+	sta [a2],y
+	lda wave
+	cmp #NWAVES-1
+	bne .tb
+	lda #100
+	sta [a2],y
+.tb:
+	lda d0
+	cmp #O_MINE			; a creature that stays put: placed, not a thing
+	bcc .tn
+	jsr place
+	bra .t
+.tn:
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d2
+	bpl .t
+	bra .td
+.te:
+	lda a2				; (the rest: none)
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d2
+	bmi .td
+.tz:
+	lda #0
+	ldy #TH_KIND
+	sta [a2],y
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d2
+	bpl .tz
+.td:
+	ldx #0				; no darts or explosions
+.dz:
+	stz darts+DA_ACT,x
+	txa
+	clc
+	adc #DASIZE
+	tax
+	cpx #(NDARTS+NFX)*DASIZE
+	bcc .dz
+	ldy #WV_CAP
+	lda [a0],y
+	sta crecap
+	ldy #WV_SPAWN+2			; each kind's first comes after its first time
+	ldx #0
+.sp:
+	lda [a0],y
+	sta spawnt,x
+	tya
+	clc
+	adc #8
+	tay
+	inx
+	inx
+	cpx #NSPAWN*2
+	bcc .sp
+	stz stings
+	stz giveup
+	stz paused
+	stz streak
+	jsr respawn
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; thing A2 is a creature that stays put (a mine, an anglerfish, a moray): it's placed
+; among the creatures, and the thing is none (A2 stays, for the next)
+!zone place
+place:
+	+push d0
+	+push d1
+	+push d2
+	+push a0
+	+push a2
+	ldy #TH_KIND
+	lda [a2],y
+	sta d1
+	stz d1+2
+	ldy #TH_X
+	lda [a2],y
+	sta d0+2
+	ldy #TH_Y
+	lda [a2],y
+	sta d0
+	lda #0
+	ldy #TH_KIND
+	sta [a2],y
+	+push d0
+	jsr crefree
+	+pull d0			; (keeps the carry)
+	bcs .x
+	stz d2+2
+	lda #C_MINE
+	ldx d1
+	cpx #O_MINE
+	beq .k
+	lda #C_ANGLER
+	cpx #O_ANGLER
+	beq .k
+	lda #C_MORAY
+.k:
+	sta d2
+	jsr crenew			; kind D2 at D0's halves (x, y)
+.x:
+	+pull a2
+	+pull a0
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; creature A2 made kind D2, at x = D0's high word, y = its low word (pixels): its
+; starting numbers
+!zone crenew
+crenew:
+	lda d2
+	ldy #CR_T
+	sta [a2],y
+	lda d0				; (where it lives)
+	ldy #CR_OY
+	sta [a2],y
+	ldx #0				; CR_Y = y x 256 (.l): 0, y, its sign
+	lda d0
+	bpl +
+	ldx #$ffff
++	txa
+	ldy #CR_Y+2
+	sta [a2],y
+	lda #0
+	ldy #CR_Y
+	sta [a2],y
+	lda d0
+	ldy #CR_Y+1
+	sta [a2],y
+	lda d0+2
+	ldy #CR_OX
+	sta [a2],y
+	ldx #0				; CR_X = x x 256
+	lda d0+2
+	bpl +
+	ldx #$ffff
++	txa
+	ldy #CR_X+2
+	sta [a2],y
+	lda #0
+	ldy #CR_X
+	sta [a2],y
+	lda d0+2
+	ldy #CR_X+1
+	sta [a2],y
+	lda #0
+	ldy #CR_VX
+	sta [a2],y
+	ldy #CR_VY
+	sta [a2],y
+	ldy #CR_ST
+	sta [a2],y
+	ldy #CR_A
+	sta [a2],y
+	ldy #CR_H
+	sta [a2],y
+	ldy #CR_L
+	sta [a2],y
+	lda #SHRIMPWAIT
+	ldy #CR_TM
+	sta [a2],y
+	lda d2
+	asl
+	tax
+	lda crehp,x
+	ldy #CR_HP
+	sta [a2],y
+	lda d2				; an anglerfish faces the middle of the screen
+	cmp #C_ANGLER
+	bne .x
+	ldy #CR_OX
+	lda [a2],y
+	cmp #PW/2
+	bcc .x
+	lda #1
+	ldy #CR_H
+	sta [a2],y
+.x:
+	rts
+
+; the sub back at the wave's start: still, safe for 2 seconds, full air, no stings
+!zone respawn
+respawn:
+	+push d0
+	+push a0
+	+push a1
+	+movl wvptr, a0
+	ldx #0				; subx = its x x 256 (.l): 0, x, its sign
+	ldy #WV_SX
+	lda [a0],y
+	bpl +
+	ldx #$ffff
++	stx subx+2
+	stz subx
+	sta subx+1
+	ldx #0
+	ldy #WV_SY
+	lda [a0],y
+	bpl +
+	ldx #$ffff
++	stx suby+2
+	stz suby
+	sta suby+1
+	stz subvx
+	stz subvy
+	stz heading
+	stz stun
+	lda #60
+	sta invuln
+	lda airmax
+	sta air
+	stz stings
+	lda #ST_PLAY
+	sta state
+	lda #1
+	sta statusdirty
+	+pull a1
+	+pull a0
+	+pull d0
+	rts
+
+; the map of wave D0 into MAPBUF, and its part's tiles (for the layer) and which of them
+; are solid
+!zone loadmap
+loadmap:
+	+push d0
+	+push d1
+	+push a0
+	+push a1
+	lda d0				; (wavetab, parttab: in this bank)
+	asl
+	asl
+	tax
+	lda wavetab,x
+	sta a0
+	lda wavetab+2,x
+	sta a0+2
+	ldy #WV_PART
+	lda [a0],y
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda parttab,x
+	sta tileset
+	lda parttab+2,x
+	sta tileset+2
+	lda parttab+4,x
+	sta solidset
+	lda parttab+6,x
+	sta solidset+2
+	lda parttab+8,x
+	sta flowset
+	lda parttab+10,x
+	sta flowset+2
+	lda parttab+12,x
+	sta animset
+	lda parttab+14,x
+	sta animset+2
+	ldy #WV_MAP
+	ldx #0
+	+A8
+.m:
+	lda [a0],y
+	sta MAPBUF,x
+	iny
+	inx
+	cpx #MW*MH
+	bcc .m
+	+A16
+	+pull a1
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; the screen for a wave: the playfield's overlay clear (see-through), its things, the
+; status bar
+!zone drawwave
+drawwave:
+	jsr hideall
+	jsr clearplay
+	jsr drawthings
+	lda #1
+	sta statusdirty
+	lda #$ffff
+	sta shownscore
+	sta shownscore+2
+	jmp status
+
+; the video memory over the playfield: all see-through
+!zone clearplay
+clearplay:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	stz d0
+	lda #PLAYY
+	sta d1
+	lda #PW
+	sta d2
+	lda #PH
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the banner: "WAVE n: NAME", in the middle of the playfield
+!zone drawbanner
+drawbanner:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	+push a1
+	+lea strbuf, a0
+	+lea s_wave, a1
+	jsr strcpy
+	lda wave
+	inc
+	sta d0
+	stz d0+2
+	lda #2
+	sta d1
+	jsr putnum
+	+A8
+	lda #':'
+	sta [a0]
+	ldy #1
+	lda #' '
+	sta [a0],y
+	+A16
+	lda a0
+	clc
+	adc #2
+	sta a0
+	bcc +
+	inc a0+2
++	+movl wvptr, a1
+	jsr strcpy
+	+lea strbuf, a0
+	lda #PLAYY+40
+	sta d1
+	lda #$fff
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	+pull a1
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the banner gone: its rows see-through again, and the things in them drawn again
+!zone unbanner
+unbanner:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	stz d0
+	lda #PLAYY+40
+	sta d1
+	lda #PW
+	sta d2
+	lda #16
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	jsr drawthings
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; every thing still there, drawn into the overlay
+!zone drawthings
+drawthings:
+	+push d0
+	+push a2
+	+lea things_, a2
+	lda #NTHINGS-1
+	sta d0
+.t:
+	ldy #TH_KIND
+	lda [a2],y
+	beq .n
+	jsr drawthing
+.n:
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d0
+	bpl .t
+	+pull a2
+	+pull d0
+	rts
+
+; thing A2 drawn (the blitter's transparent copy of its picture)
+!zone drawthing
+drawthing:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	ldy #TH_KIND
+	lda [a2],y
+	sta d0
+	cmp #O_PEARL
+	bne .b
+	lda frame			; (a pearl's sparkle goes round)
+	lsr
+	lsr
+	lsr
+	ldy #TH_X
+	clc
+	adc [a2],y
+	and #3
+	xba				; x 128
+	lsr
+	sta d1
+	+leal spr_pearl0, a0
+	bra .add
+.b:
+	cmp #O_BPEARL
+	bne .o
+	lda frame
+	lsr
+	lsr
+	lsr
+	and #3
+	xba
+	lsr
+	sta d1
+	+leal spr_bpearl0, a0
+.add:
+	lda a0
+	clc
+	adc d1
+	sta a0
+	bcc +
+	inc a0+2
++	lda #8
+	sta d3
+	bra .d
+.o:
+	lda #16
+	sta d3
+	+leal spr_oxygen, a0
+	lda d0
+	cmp #O_OXYGEN
+	beq .d
+	+leal spr_sonar, a0
+	lda d0
+	cmp #O_SONAR
+	beq .d
+	+leal spr_chest, a0
+	ldy #TH_N
+	lda [a2],y
+	bpl .d
+	+leal spr_chestopen, a0
+.d:
+	ldy #TH_X
+	lda [a2],y
+	sta d0
+	ldy #TH_Y
+	lda [a2],y
+	clc
+	adc #PLAYY
+	sta d1
+	jsr blitpic
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; thing A2 gone from the overlay
+!zone erasething
+erasething:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	lda #16
+	sta d2
+	lda #8
+	sta d0
+	ldy #TH_KIND
+	lda [a2],y
+	cmp #O_PEARL
+	beq .p
+	cmp #O_BPEARL
+	bne .e
+.p:
+	lda #8
+	sta d2
+	lda #4
+	sta d0
+.e:
+	lda d2
+	sta d3
+	ldy #TH_X
+	lda [a2],y
+	sec
+	sbc d0
+	sta d1
+	ldy #TH_Y
+	lda [a2],y
+	sec
+	sbc d0
+	clc
+	adc #PLAYY
+	sta d4
+	lda d1
+	sta d0
+	lda d4
+	sta d1
+	lda #KEY
+	sta d4
+	jsr fillrect
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; picture A0 (D3 x D3: 8 or 16) with its middle at D0, D1 on the screen: the blitter's
+; transparent copy (KEY not drawn). (D0-D4 kept: it works in A and t0)
+!zone blitpic
+blitpic:
+	+iob IO_GR_BLIT_MODE, 4
+	lda a0
+	sta IO_GR_BLIT_SRC
+	+A8
+	lda a0+2
+	sta IO_GR_BLIT_SRC+2
+	+A16
+	lda d3				; the stride: 2 x the size
+	asl
+	sta IO_GR_BLIT_STRIDE
+	lda #KEY
+	sta IO_GR_BLIT_COLOR
+	lda #0
+	sta IO_GR_BLIT_X1
+	sta IO_GR_BLIT_Y1
+	lda d3
+	dec
+	sta IO_GR_BLIT_X2
+	sta IO_GR_BLIT_Y2
+	lda d3
+	lsr
+	sta t0
+	lda d0
+	sec
+	sbc t0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sec
+	sbc t0
+	sta IO_GR_BLIT_DY
+	+iob IO_GR_BLIT, 0
+	rts
+
+; ---- the frame's work --------------------------------------------------------------------
+
+; the keys and the mouse's buttons
+!zone input
+input:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push a0
+.ev:
+	jsr getevent			; a right button press: sonar; the middle one: pause
+	bcs .keys
+	lda d0
+	cmp #1
+	bne .ev
+	lda d3
+	cmp #2
+	bne .e3
+	jsr pause
+	bra .ev
+.e3:
+	cmp #3
+	bne .ev
+	lda paused
+	bne .ev
+	jsr usesonar
+	bra .ev
+.keys:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .x
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	stz d0+2
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper			; (D0 in upper case)
+	lda d0
+	and #$00ff
+	cmp #27
+	bne .k1
+	lda #1
+	sta giveup
+	bra .keys
+.k1:
+	cmp #' '			; Space or P: pause
+	beq .p
+	cmp #'P'
+	bne .k2
+.p:
+	jsr pause
+	bra .keys
+.k2:
+	cmp #'T'
+	bne .keys
+	jsr snd_cycle
+	bra .keys
+.x:
+	+pull a0
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; Space: paused (the sprites stay) until another Space; anything else keeps it paused.
+; (Changes D4, as the 68000's)
+!zone pause
+pause:
+	lda paused
+	eor #1
+	sta paused
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	lda paused
+	beq .off
+	jsr mus_hush
+	+lea s_paused, a0
+	lda #PLAYY+100
+	sta d1
+	lda #$ff8
+	sta d2
+	lda #3
+	sta d3
+	jsr ctext
+	bra .x
+.off:
+	stz d0				; (the words gone, the things there drawn again)
+	lda #PLAYY+100
+	sta d1
+	lda #PW
+	sta d2
+	lda #24
+	sta d3
+	lda #KEY
+	sta d4
+	jsr fillrect
+	jsr drawthings
+	jsr ticks			; (no jump in the frames)
+	lda d0
+	sta lastticks
+.x:
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the drag on the speed at X (in this bank): 5/64 of it a frame (1/16 + 1/64), at least 1
+; (toward 0)
+!zone fdrag
+fdrag:
+	lda+2 0,x
+	beq .x
+	cmp #$8000			; (asr #4)
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	sta t0
+	cmp #$8000			; (and asr #2 more: asr #6)
+	ror
+	cmp #$8000
+	ror
+	clc
+	adc t0
+	bne .s
+	lda #1				; (only a small positive one: asr leaves -1 below 0)
+.s:
+	sta t0
+	lda+2 0,x
+	sec
+	sbc t0
+	sta+2 0,x
+.x:
+	rts
+
+; the sub: the steering (it swims to the reticle), the drag, the top speed, the walls;
+; its darts (the left button held)
+!zone movesub
+movesub:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	+push a0
+	lda #MOUSE_STATE		; the pointer: X, Y; the buttons: A
+	jsl SYSVEC
+	sta d3
+	sta buttons
+	stx d1
+	sty d2
+	lda state
+	cmp #ST_PLAY
+	beq +
+	jmp .x
++	lda stun			; (stunned: no push, it coasts to a stop)
+	beq .go
+	dec stun
+	jmp .fd
+.go:
+	lda d1				; the reticle from the sub (pixels)
+	sec
+	sbc subx+1
+	sta d4
+	lda d2
+	sec
+	sbc #PLAYY
+	sec
+	sbc suby+1
+	sta d5
+	jsr dist			; D0: the distance
+	lda d0
+	cmp #FOLLOWDEAD+1		; (there: no push)
+	bcc .fd
+	cmp #FOLLOWMAX+1		; the push: the distance (FOLLOWMAX at most)
+	bcc +				; x FOLLOWGAIN / 64, toward the reticle
+	lda #FOLLOWMAX
++	ldx #FOLLOWGAIN
+	jsr umul
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d6
+	lda d4
+	ldx d6
+	jsr smul
+	ldx d0
+	jsr sdiv
+	clc
+	adc subvx
+	sta subvx
+	lda d5
+	ldx d6
+	jsr smul
+	ldx d0
+	jsr sdiv
+	clc
+	adc subvy
+	sta subvy
+.fd:
+	ldx #subvx			; its drag: 5/64 a frame (at least 1, to a stop)
+	jsr fdrag
+	ldx #subvy
+	jsr fdrag
+.top:
+	lda subvx			; the top speed
+	sta d4
+	lda subvy
+	sta d5
+	jsr dist
+	lda d0
+	cmp #TOPSPEED+1
+	bcc .move
+	lda subvx
+	ldx #TOPSPEED
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d1
+	sta subvx
+	lda subvy
+	ldx #TOPSPEED
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d1
+	sta subvy
+.move:
+	ldx #0				; across: if it hits a wall, it bounces back at half speed
+	lda subvx
+	bpl +
+	ldx #$ffff
++	clc
+	adc subx
+	sta d0
+	txa
+	adc subx+2
+	sta d0+2
+	+movl suby, d1
+	jsr subhits
+	bcs .bx
+	+movl d0, subx
+	bra .my
+.bx:
+	lda subvx
+	cmp #$8000
+	ror
+	eor #$ffff
+	inc
+	sta subvx
+.my:
+	ldx #0				; and up and down
+	lda subvy
+	bpl +
+	ldx #$ffff
++	clc
+	adc suby
+	sta d1
+	txa
+	adc suby+2
+	sta d1+2
+	+movl subx, d0
+	jsr subhits
+	bcs .by
+	+movl d1, suby
+	bra .head
+.by:
+	lda subvy
+	cmp #$8000
+	ror
+	eor #$ffff
+	inc
+	sta subvy
+.head:
+	lda subvx			; the heading: the way it moves (when it moves)
+	sta d4
+	lda subvy
+	sta d5
+	jsr dist
+	lda d0
+	cmp #40
+	bcc .fire
+	jsr angle32
+	lda d0
+	sta heading
+.fire:
+	lda cooldown
+	beq .f
+	dec cooldown
+	bra .x
+.f:
+	lda buttons			; the left button held: a dart
+	and #1
+	beq .x
+	lda stun
+	bne .x
+	jsr firedart
+.x:
+	+pull a0
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+
+; D0 = about the length of D4, D5: the larger + 3/8 of the smaller (keeps D4, D5: works
+; in t0, t1)
+!zone dist
+dist:
+	lda d4
+	bpl .a
+	eor #$ffff
+	inc
+.a:
+	sta t0
+	lda d5
+	bpl .b
+	eor #$ffff
+	inc
+.b:
+	sta t1
+	lda t0
+	cmp t1
+	bcs .c
+	ldx t1				; (exchanged)
+	sta t1
+	stx t0
+.c:
+	lda t1				; 3/8 of the smaller
+	asl
+	clc
+	adc t1
+	lsr
+	lsr
+	lsr
+	clc
+	adc t0
+	sta d0
+	rts
+
+; D0 = the heading (0-31: 0 right, then clockwise, as the sub's pictures) of D4, D5.
+; (Keeps D1-D5: works in t2-t6)
+!zone angle32
+angle32:
+	stz t4				; the signs: 1 x negative, 2 y negative
+	lda d4
+	bpl .a
+	eor #$ffff
+	inc
+	ldx #1
+	stx t4
+.a:
+	sta t2				; |x|
+	lda d5
+	bpl .b
+	eor #$ffff
+	inc
+	inc t4
+	inc t4
+.b:
+	sta t3				; |y|
+	stz d0				; the sector within the quarter (0-8): |y| x 256 against
+	stz d0+2			; |x| x the tangents of the sectors' edges (x 256)
+	lda t3
+	xba
+	and #$ff00
+	sta t5				; |y| x 256: t5 (low), t6 (high)
+	lda t3
+	xba
+	and #$00ff
+	sta t6
+	ldy #0
+.s:
+	lda slopes,y
+	ldx t2
+	jsr umul			; t0, t1
+	lda t6				; |y| x 256 below it?
+	cmp t1
+	bcc .q
+	bne .up
+	lda t5
+	cmp t0
+	bcc .q
+.up:
+	inc d0
+	iny
+	iny
+	cpy #16
+	bcc .s
+.q:
+	lda t4				; the quarter
+	cmp #1
+	bne .q2
+	lda #16				; x < 0, y >= 0: 16 - it
+	sec
+	sbc d0
+	sta d0
+	bra .x
+.q2:
+	cmp #3
+	bne .q3
+	lda d0				; both < 0: 16 + it
+	clc
+	adc #16
+	sta d0
+	bra .x
+.q3:
+	cmp #2
+	bne .x
+	lda #32				; y < 0: 32 - it
+	sec
+	sbc d0
+	sta d0
+.x:
+	lda d0
+	and #31
+	sta d0
+	rts
+
+; is the sub, with its middle at D0, D1 (1/256 pixels), in a wall? Carry set: yes. Its
+; body is SUBW x SUBH pixels (abyssalgen.py checks every wave with it). Keeps every
+; register
+!zone subhits
+subhits:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	lda d0+1			; (asr.l #8: the word at +1)
+	sta d0
+	sta d2
+	lda d1+1
+	sta d1
+	sta d3
+	lda d0
+	sec
+	sbc #SUBW/2
+	sta d0
+	lda d1
+	sec
+	sbc #SUBH/2
+	sta d1
+	jsr solidat
+	bcs .y
+	lda d2
+	clc
+	adc #SUBW/2-1
+	sta d0
+	jsr solidat
+	bcs .y
+	lda d3
+	clc
+	adc #SUBH/2-1
+	sta d1
+	jsr solidat
+	bcs .y
+	lda d2
+	sec
+	sbc #SUBW/2
+	sta d0
+	jsr solidat
+.y:
+	+pull d3			; (the pulls keep the carry)
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; is playfield pixel D0, D1 solid (a solid tile, or off the playfield)? Carry set: yes.
+; Keeps every register (the 68000's: uses A, X, Y, t0-t2)
+!zone solidat
+solidat:
+	lda d0
+	cmp #PW
+	bcs .y				; (negative too: unsigned)
+	lda d1
+	cmp #PH
+	bcs .y
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	ldx #MW
+	jsr umul
+	sta t2
+	lda d0
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc t2
+	tax
+	lda solidset			; (the long pointer: t0, t1)
+	sta t0
+	lda solidset+2
+	sta t1
+	lda #0
+	+A8
+	lda MAPBUF,x
+	+A16
+	tay
+	+A8
+	lda [t0],y
+	+A16				; (keeps Z)
+	bne .y
+	clc
+	rts
+.y:
+	sec
+	rts
+
+; a dart from the sub's nose, the way it faces (as fast as DARTSPEED, plus the sub's own
+; speed)
+!zone firedart
+firedart:
+	+push d0
+	+push d1
+	+push d2
+	+push a0
+	+lea darts, a0
+	lda #NDARTS-1
+	sta d0
+.f:
+	ldy #DA_ACT
+	lda [a0],y
+	beq .got
+	lda a0
+	clc
+	adc #DASIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d0
+	bpl .f
+	brl .x
+.got:
+	lda #30				; 1 second at most
+	sta [a0],y
+	lda heading
+	asl
+	tax
+	lda hdx,x			; the heading's direction (x 256)
+	sta d1
+	lda hdy,x
+	sta d2
+	lda d1				; from 9 pixels out (the nose)
+	asl
+	asl
+	asl
+	clc
+	adc d1
+	sta t0
+	ldx #0				; (ext.l)
+	cmp #$8000
+	bcc +
+	dex
++	stx t1
+	lda t0
+	clc
+	adc subx
+	ldy #DA_X
+	sta [a0],y
+	lda t1
+	adc subx+2
+	ldy #DA_X+2
+	sta [a0],y
+	lda d2
+	asl
+	asl
+	asl
+	clc
+	adc d2
+	sta t0
+	ldx #0
+	cmp #$8000
+	bcc +
+	dex
++	stx t1
+	lda t0
+	clc
+	adc suby
+	ldy #DA_Y
+	sta [a0],y
+	lda t1
+	adc suby+2
+	ldy #DA_Y+2
+	sta [a0],y
+	lda d1				; x DARTSPEED/256 (8)
+	asl
+	asl
+	asl
+	clc
+	adc subvx
+	ldy #DA_VX
+	sta [a0],y
+	lda d2
+	asl
+	asl
+	asl
+	clc
+	adc subvy
+	ldy #DA_VY
+	sta [a0],y
+	lda #6				; 0.2 seconds to the next
+	sta cooldown
+	lda #SFX_DART
+	sta d0
+	stz d0+2
+	jsr sfxsub
+.x:
+	+pull a0
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the darts: along; a wall stops one; one that meets a chest hits it
+!zone movedarts
+movedarts:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	+push a2
+	+lea darts, a0
+	lda #NDARTS-1
+	sta d3
+.d:
+	ldy #DA_ACT
+	lda [a0],y
+	bne +
+	brl .n
++	dec
+	sta [a0],y
+	bne +
+	brl .n
++	ldy #DA_VX			; DA_X += DA_VX (ext.l)
+	lda [a0],y
+	sta t0
+	ldx #0
+	cmp #$8000
+	bcc +
+	dex
++	stx t1
+	lda t0
+	clc
+	ldy #DA_X
+	adc [a0],y
+	sta [a0],y
+	lda t1
+	ldy #DA_X+2
+	adc [a0],y
+	sta [a0],y
+	ldy #DA_VY			; DA_Y += DA_VY
+	lda [a0],y
+	sta t0
+	ldx #0
+	cmp #$8000
+	bcc +
+	dex
++	stx t1
+	lda t0
+	clc
+	ldy #DA_Y
+	adc [a0],y
+	sta [a0],y
+	lda t1
+	ldy #DA_Y+2
+	adc [a0],y
+	sta [a0],y
+	ldy #DA_X+1			; (asr.l #8)
+	lda [a0],y
+	sta d0
+	ldy #DA_Y+1
+	lda [a0],y
+	sta d1
+	jsr solidat
+	bcs .stop
+	+lea things_, a2		; a chest?
+	lda #NTHINGS-1
+	sta d2
+.c:
+	ldy #TH_KIND
+	lda [a2],y
+	cmp #O_CHEST
+	bne .cn
+	ldy #TH_N
+	lda [a2],y
+	bmi .cn
+	ldy #TH_X
+	lda [a2],y
+	sec
+	sbc d0
+	bpl .c1
+	eor #$ffff
+	inc
+.c1:
+	cmp #10
+	bcs .cn
+	ldy #DA_Y+1
+	lda [a0],y
+	sec
+	ldy #TH_Y
+	sbc [a2],y
+	bpl .c2
+	eor #$ffff
+	inc
+.c2:
+	cmp #10
+	bcs .cn
+	jsr hitchest
+	bra .stop
+.cn:
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d2
+	bpl .c
+	bra .n
+.stop:
+	lda #0
+	ldy #DA_ACT
+	sta [a0],y
+.n:
+	lda a0
+	clc
+	adc #DASIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d3
+	bmi +
+	brl .d
++	+pull a2
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; a dart hit chest A2: the third hit opens it, for a bonus: 500-2500 points, or (1 in 16)
+; a sub. The open chest shows for 1.5 seconds
+!zone hitchest
+hitchest:
+	+push d0
+	+push d1
+	ldy #TH_N
+	lda [a2],y
+	inc
+	sta [a2],y
+	cmp #3
+	bcs +
+	brl .x
++	lda #-45			; open: its lid shows for 45 frames
+	sta [a2],y
+	jsr drawthing
+	lda #SFX_CHEST
+	sta d0
+	stz d0+2
+	ldy #TH_X
+	lda [a2],y
+	sta d1
+	jsr sfxat
+	lda #16
+	sta d1
+	stz d1+2
+	jsr random
+	lda d0
+	bne .pts
+	lda subs
+	cmp #9
+	bcs .pts
+	inc subs
+	lda #1
+	sta statusdirty
+	lda #SFX_EXTRA
+	sta d0
+	stz d0+2
+	jsr sfxmid
+	bra .x
+.pts:
+	lda #5				; 500, 1000 ... 2500
+	sta d1
+	stz d1+2
+	jsr random
+	lda d0
+	inc
+	ldx #500
+	jsr umul
+	lda t0
+	sta d0
+	lda t1
+	sta d0+2
+	jsr addscore
+.x:
+	+pull d1
+	+pull d0
+	rts
+
+; the things: the sub takes what it touches; pearls sparkle; open chests go
+!zone things
+things:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a2
+	lda frame			; (every 8 frames the pictures again: the sparkle)
+	and #7
+	bne .t0
+	jsr drawthings
+.t0:
+	lda subx+1			; (asr.l #8)
+	sta d2
+	lda suby+1
+	sta d3
+	+lea things_, a2
+	lda #NTHINGS-1
+	sta d1
+.t:
+	ldy #TH_KIND
+	lda [a2],y
+	sta d0
+	beq .n
+	cmp #O_CHEST
+	bne .take
+	ldy #TH_N			; an open chest: its time
+	lda [a2],y
+	bpl .n
+	inc
+	sta [a2],y
+	bne .n
+	jsr erasething
+	lda #0
+	ldy #TH_KIND
+	sta [a2],y
+	bra .n
+.take:
+	lda state
+	cmp #ST_PLAY
+	bne .n
+	+push d4			; within PICKUP pixels of the sub's middle?
+	+push d5
+	ldy #TH_X
+	lda [a2],y
+	sec
+	sbc d2
+	sta d4
+	ldy #TH_Y
+	lda [a2],y
+	sec
+	sbc d3
+	sta d5
+	jsr dist
+	+pull d5
+	+pull d4
+	lda d0
+	cmp #PICKUP
+	beq +
+	bcs .n
++	jsr take
+.n:
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d1
+	bmi +
+	brl .t
++	lda pearls			; the hatch, when it's open: in it, the wave is done
+	bne .x
+	lda state
+	cmp #ST_PLAY
+	bne .x
+	lsr d2				; the sub's tile
+	lsr d2
+	lsr d2
+	lsr d2
+	lsr d2
+	lsr d3
+	lsr d3
+	lsr d3
+	lsr d3
+	lsr d3
+	+push a1
+	+movl wvptr, a1
+	ldy #WV_HX
+	lda [a1],y
+	cmp d2
+	bne .nh
+	ldy #WV_HY
+	lda [a1],y
+	cmp d3
+	bne .nh
+	lda #ST_OUT			; out
+	sta state
+	lda #45
+	sta stimer
+.nh:
+	+pull a1
+.x:
+	+pull a2
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the sub takes thing A2
+!zone take
+take:
+	+push d0
+	+push d1
+	+push a0
+	+push a1
+	ldy #TH_KIND
+	lda [a2],y
+	sta d1
+	jsr erasething
+	lda #0
+	ldy #TH_KIND
+	sta [a2],y
+	lda d1
+	cmp #O_PEARL
+	beq +
+	brl .b
++	lda frame			; the chime: higher in a quick run of pearls
+	sec
+	sbc pearltime
+	sta d0
+	lda frame
+	sta pearltime
+	lda d0
+	cmp #45
+	bcc .run
+	lda #-1
+	sta streak
+.run:
+	lda streak			; (signed: below 4)
+	sec
+	sbc #4
+	bvc +
+	eor #$8000
++	bpl .ch
+	inc streak
+.ch:
+	lda #SFX_PEARL0
+	clc
+	adc streak
+	sta d0
+	stz d0+2
+	jsr sfxsub
+	lda wave			; 100 + 10 x the wave
+	inc
+	ldx #10
+	jsr umul
+	lda t0
+	clc
+	adc #100
+	sta d0
+	lda t1
+	sta d0+2
+	jsr addscore
+	dec pearls
+	bne .x
+	jsr openhatch			; the last: the hatch opens
+	bra .x
+.b:
+	lda #SFX_PICKUP			; (the other things)
+	sta d0
+	stz d0+2
+	jsr sfxsub
+	lda d1
+	cmp #O_BPEARL
+	bne .o
+	ldy #TH_N			; (what it's still worth)
+	lda [a2],y
+	ldx #100
+	jsr umul
+	lda t0
+	sta d0
+	lda t1
+	sta d0+2
+	jsr addscore
+	bra .x
+.o:
+	cmp #O_OXYGEN
+	bne .s
+	lda air				; 15 seconds more (99 at most)
+	clc
+	adc #15*30
+	sta air
+	cmp #99*30+1
+	bcc .o1
+	lda #99*30
+	sta air
+.o1:
+	lda #1
+	sta statusdirty
+	bra .x
+.s:
+	lda sonar			; a sonar charge (5 at most)
+	cmp #5
+	bcs .x
+	inc sonar
+	lda #1
+	sta statusdirty
+.x:
+	+pull a1
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; the black pearls: each drifts away from the sub when it comes near, and loses 100 of
+; its worth a second; worth nothing, it's gone
+!zone bpearls
+bpearls:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a2
+	+lea things_, a2
+	lda #NTHINGS-1
+	sta d3
+.t:
+	ldy #TH_KIND
+	lda [a2],y
+	cmp #O_BPEARL
+	beq +
+	brl .n
++	lda frame			; a second gone: 100 less
+	sta t0
+	stz t1
+	ldx #30
+	jsr udiv
+	stx d0
+	txa
+	bne .mv
+	ldy #TH_N
+	lda [a2],y
+	sec
+	sbc #1
+	sta [a2],y
+	beq .gone			; (bgt: above 0, signed)
+	bvs +
+	bpl .mv
+	bra .gone
++	bmi .mv
+.gone:
+	jsr erasething
+	lda #0
+	ldy #TH_KIND
+	sta [a2],y
+	brl .n
+.mv:
+	lda frame			; (half a pixel a frame)
+	and #1
+	beq +
+	brl .n
++	lda state
+	cmp #ST_PLAY
+	beq +
+	brl .n
++	lda subx+1			; from the sub
+	sta d0
+	ldy #TH_X
+	lda [a2],y
+	sec
+	sbc d0
+	sta d4
+	lda suby+1
+	sta d0
+	ldy #TH_Y
+	lda [a2],y
+	sec
+	sbc d0
+	sta d5
+	jsr dist
+	lda d0
+	cmp #100
+	bcc +
+	brl .n
++	jsr erasething
+	stz d2				; across, away (unless there's a wall)
+	lda d4
+	beq .y
+	lda #1
+	sta d2
+	bit d4				; (d4's sign)
+	bpl .x1
+	lda #-1
+	sta d2
+.x1:
+	lda d2
+	asl
+	asl
+	ldy #TH_X
+	clc
+	adc [a2],y
+	clc
+	adc d2
+	sta d0
+	ldy #TH_Y
+	lda [a2],y
+	sta d1
+	jsr solidat
+	bcs .y
+	ldy #TH_X
+	lda [a2],y
+	clc
+	adc d2
+	sta [a2],y
+.y:
+	stz d2				; down or up, away
+	lda d5
+	beq .d
+	lda #1
+	sta d2
+	bit d5
+	bpl .y1
+	lda #-1
+	sta d2
+.y1:
+	lda d2
+	asl
+	asl
+	ldy #TH_Y
+	clc
+	adc [a2],y
+	clc
+	adc d2
+	sta d1
+	ldy #TH_X
+	lda [a2],y
+	sta d0
+	jsr solidat
+	bcs .d
+	ldy #TH_Y
+	lda [a2],y
+	clc
+	adc d2
+	sta [a2],y
+.d:
+	jsr drawthing
+.n:
+	lda a2
+	clc
+	adc #THSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d3
+	bmi +
+	brl .t
++	+pull a2
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the hatch opens: its open tile in the map
+!zone openhatch
+openhatch:
+	+push d0
+	+push d1
+	+push a0
+	+push a1
+	+movl wvptr, a0
+	ldy #WV_HY
+	lda [a0],y
+	ldx #MW
+	jsr umul
+	sta d1
+	ldy #WV_HX
+	lda [a0],y
+	clc
+	adc d1
+	sta d1
+	ldy #WV_HTO
+	lda [a0],y
+	sta d0
+	ldx d1
+	+A8
+	sta MAPBUF,x
+	+A16
+	lda #SFX_HATCH
+	sta d0
+	stz d0+2
+	jsr sfxmid
+	+pull a1
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; D0.L more points; a sub more every 25000 (9 at most)
+!zone addscore
+addscore:
+	lda score
+	clc
+	adc d0
+	sta score
+	sta d0
+	lda score+2
+	adc d0+2
+	sta score+2
+	sta d0+2
+	lda d0				; below nextsub (unsigned)?
+	cmp nextsub
+	lda d0+2
+	sbc nextsub+2
+	bcc .x
+	lda nextsub
+	clc
+	adc #25000
+	sta nextsub
+	bcc +
+	inc nextsub+2
++	lda subs
+	cmp #9
+	bcs .x
+	inc subs
+	lda #1
+	sta statusdirty
+	lda #SFX_EXTRA
+	sta d0
+	stz d0+2
+	jsr sfxmid
+.x:
+	rts
+
+; an explosion at playfield pixel D0, D1 (its middle)
+!zone boom
+boom:
+	ldx #0
+	ldy #NFX
+.f:
+	lda fx+DA_ACT,x
+	beq .g
+	txa
+	clc
+	adc #DASIZE
+	tax
+	dey
+	bne .f
+	bra .x
+.g:
+	lda #24				; 6 pictures, 4 frames each
+	sta fx+DA_ACT,x
+	lda d0				; (the words at DA_X, DA_Y)
+	sta fx+DA_X,x
+	lda d1
+	sta fx+DA_Y,x
+.x:
+	rts
+
+!zone effects
+effects:
+	ldx #0
+	ldy #NFX
+.f:
+	lda fx+DA_ACT,x
+	beq .n
+	dec fx+DA_ACT,x
+.n:
+	txa
+	clc
+	adc #DASIZE
+	tax
+	dey
+	bne .f
+	lda invuln
+	beq .x
+	dec invuln
+.x:
+	rts
+
+; the right button: a sonar charge: every creature on the screen destroyed
+!zone usesonar
+usesonar:
+	+push d0
+	+push d1
+	lda state
+	cmp #ST_PLAY
+	bne .x
+	lda sonar
+	beq .x
+	dec sonar
+	lda #1
+	sta statusdirty
+	lda #SFX_SONAR
+	sta d0
+	stz d0+2
+	jsr sfxsub
+	lda subx+1
+	sta d0
+	lda suby+1
+	sta d1
+	jsr boom
+	+push d2			; every creature destroyed (and scored)
+	+push a2
+	+lea cre, a2
+	lda #NCRE-1
+	sta d2
+.c:
+	ldy #CR_T
+	lda [a2],y
+	beq .cn
+	cmp #C_OCTO			; (an octopus drops what it carries)
+	bne .ck
+	jsr octodrop
+.ck:
+	jsr crekill
+.cn:
+	lda a2
+	clc
+	adc #CRSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d2
+	bpl .c
+	+pull a2
+	+pull d2
+.x:
+	+pull d1
+	+pull d0
+	rts
+
+; the air: a frame less; at none, the sub is lost
+!zone airtick
+airtick:
+	lda state
+	cmp #ST_PLAY
+	bne .x
+	lda air
+	beq .x
+	sta d0
+	dec air
+	bne +
+	jmp killsub
++	sta t0				; a second gone: the gauge again
+	stz t1
+	ldx #30
+	jsr udiv
+	sta d0+2			; (divu, swap: the remainder low, the quotient high)
+	stx d0
+	txa
+	bne .x
+	lda #1
+	sta airdirty
+	lda air				; under 10 seconds: the alarm each second
+	cmp #10*30
+	bcs .x
+	lda #SFX_ALARM
+	sta d0
+	stz d0+2
+	jsr sfxmid
+.x:
+	rts
+
+; the sub is lost: it blows up; the next comes in 2 seconds
+!zone killsub
+killsub:
+	+push d0
+	+push d1
+	lda #SFX_BOOM
+	sta d0
+	stz d0+2
+	jsr sfxsub
+	lda #ST_DEAD
+	sta state
+	lda #60
+	sta stimer
+	lda #1
+	sta lost
+	lda subx+1
+	sta d0
+	lda suby+1
+	sta d1
+	jsr boom
+	+pull d1
+	+pull d0
+	rts
+
+; out through the hatch: the bonus for the air left and for no sub lost
+!zone wavebonus
+wavebonus:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	+push a1
+	lda #MUS_CLEAR
+	jsr mus_start
+	jsr hideall
+	lda air
+	sta t0
+	stz t1
+	ldx #30
+	jsr udiv
+	ldx #50
+	jsr umul
+	lda t0
+	sta d0
+	lda t1
+	sta d0+2
+	lda lost
+	bne .b
+	lda d0
+	clc
+	adc #2000
+	sta d0
+	bcc .b
+	inc d0+2
+.b:
+	+push d0
+	jsr addscore
+	+lea strbuf, a0
+	+lea s_cleared, a1
+	jsr strcpy
+	+pull d0
+	lda #5
+	sta d1
+	stz d1+2
+	jsr putnum
+	+lea strbuf, a0
+	lda #PLAYY+110
+	sta d1
+	lda #$8f8
+	sta d2
+	lda #2
+	sta d3
+	stz d3+2
+	jsr ctext
+	lda #1
+	sta statusdirty
+	jsr status
+	lda #59
+	sta d1
+	stz d1+2
+.w:
+	jsr waitframe
+	dec d1
+	bpl .w
+	+pull a1
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; ---- sound ------------------------------------------------------------------------------
+
+; effect D0 from x = D1 in the playfield: panned to where it is (keeps every register)
+!zone sfxat
+sfxat:
+	pha
+	lda d1
+sfxpan:					; (sfxsub: A = the x)
+	phx
+	sec
+	sbc #PW/2			; -240 (the left edge) .. 240 (the right)
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda d0
+	jsr sfx_play
+	plx
+	pla
+	rts
+
+; effect D0 from where the sub is
+!zone sfxsub
+sfxsub:
+	pha
+	lda subx+1			; (asr.l #8)
+	bra sfxpan
+
+; effect D0 in the middle
+!zone sfxmid
+sfxmid:
+	phx
+	pha
+	ldx #0
+	lda d0
+	jsr sfx_play
+	pla
+	plx
+	rts
+
+	!source "../audio/snddrv816.a"
+; ---- creatures --------------------------------------------------------------------------
+
+; their arrivals: each kind of the wave's has a timer; when it runs out one comes (a fish:
+; a school), if there's room for it, and the timer starts again
+!zone spawner
+spawner:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	+push a1
+	+push a2
+	lda state
+	cmp #ST_PLAY
+	beq +
+	brl .x
++	+movl wvptr, a0
+	lda a0
+	clc
+	adc #WV_SPAWN
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	+lea spawnt, a2
+	lda #NSPAWN-1
+	sta d4
+	stz d4+2
+.k:
+	lda [a1]		; the kind (little endian already)
+	sta d0
+	stz d0+2
+	bne +
+	brl .n
++	lda [a2]
+	dec
+	sta [a2]
+	beq +			; (bgt: still counting)
+	bmi +
+	brl .n
++	lda d0
+	sta d3			; D3: the kind
+	ldy #4			; the time between: the timer again
+	lda [a1],y
+	sta [a2]
+	ldy #6			; the most of this kind: how many more may come
+	lda [a1],y
+	sta d1
+	lda d3
+	sta d0
+	jsr crecount		; D2: of this kind now; D0: all of them
+	lda d1
+	sec
+	sbc d2
+	sta d1
+	beq .no
+	bvc +
+	eor #$8000
++	bmi .no
+	lda crecap
+	sec
+	sbc d0
+	sta d2
+	beq .no
+	bvc +
+	eor #$8000
++	bmi .no
+	lda d1			; D1: how many may come now
+	cmp d2
+	beq .c
+	bcc .c
+	lda d2
+	sta d1
+.c:
+	lda d3
+	cmp #C_FISH
+	beq .school
+	lda #1
+	sta d1
+	stz d1+2
+.school:
+	lda d3
+	sta d0
+	jsr arrive
+.no:
+.n:
+	lda a1
+	clc
+	adc #8
+	sta a1
+	bcc +
+	inc a1+2
++	lda a2
+	clc
+	adc #2
+	sta a2
+	bcc +
+	inc a2+2
++	dec d4
+	lda d4
+	cmp #$ffff
+	beq .x
+	brl .k
+.x:
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; D2 = how many creatures of kind D0 there are, D0 = how many of every kind
+!zone crecount
+crecount:
+	+push d1
+	+push d3
+	+push a0
+	stz d2
+	stz d2+2
+	stz d1
+	stz d1+2
+	+lea cre, a0
+	lda #NCRE-1
+	sta d3
+.c:
+	lda [a0]		; (CR_T)
+	beq .n
+	inc d1
+	cmp d0
+	bne .n
+	inc d2
+.n:
+	lda a0
+	clc
+	adc #CRSIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d3
+	bpl .c
+	lda d1
+	sta d0
+	+pull a0
+	+pull d3
+	+pull d1
+	rts
+
+; D1 creatures of kind D0 come in, at a place in open water at an edge of the playfield,
+; at least 120 pixels from the sub (a school together, in a ring round its leader; an
+; electric eel at the left or right edge; a hermit crab on the sea floor)
+!zone arrive
+arrive:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	+push a0
+	+push a1
+	+push a2
+	lda d0			; D6: the kind, D7: how many
+	sta d6
+	lda d1
+	sta d7
+	lda #15			; (tries for a place)
+	sta d5
+	stz d5+2
+.try:
+	dec d5
+	bpl +
+	brl .x
++	lda d6
+	cmp #C_CRAB
+	beq +
+	brl .edge
++	lda #PW-32		; a crab: a column, then its floor from the bottom up
+	sta d1
+	jsr random
+	lda d0
+	clc
+	adc #16
+	sta d0
+	sta d2
+	lda #PH-12
+	sta d3
+.fl:
+	lda d2
+	sta d0
+	lda d3
+	sta d1
+	jsr solidat
+	bcs .fu
+	lda d1
+	clc
+	adc #9
+	sta d1
+	jsr solidat
+	bcc .fu
+	brl .p			; open, with the floor under it
+.fu:
+	lda d3
+	sec
+	sbc #4
+	sta d3
+	cmp #16
+	bcs .fl
+	brl .try
+.edge:
+	lda #4			; an edge, and where along it
+	sta d1
+	stz d1+2
+	lda d6
+	cmp #C_EEL
+	bne .e4
+	lda #2			; (an eel: left or right)
+	sta d1
+.e4:
+	jsr random
+	lda d0
+	sta d4
+	cmp #2
+	bcs .ud
+	lda #PH-48		; left or right: 24 pixels in
+	sta d1
+	lda d6
+	cmp #C_EEL
+	bne .lr
+	lda #PH-128		; (an eel: its wave kept within the water)
+	sta d1
+.lr:
+	jsr random
+	lda d0
+	clc
+	adc #24
+	sta d0
+	lda d6
+	cmp #C_EEL
+	bne .lr2
+	lda d0
+	clc
+	adc #32
+	sta d0
+.lr2:
+	lda d0
+	sta d3
+	lda #24
+	sta d2
+	stz d2+2
+	lda d4
+	beq .p
+	lda #PW-24
+	sta d2
+	bra .p
+.ud:
+	lda #PW-48		; top or bottom
+	sta d1
+	jsr random
+	lda d0
+	clc
+	adc #24
+	sta d0
+	sta d2
+	lda #24
+	sta d3
+	stz d3+2
+	lda d4
+	cmp #2
+	beq .p
+	lda #PH-24
+	sta d3
+.p:
+	lda d6			; (an eel swims over everything)
+	cmp #C_EEL
+	beq .far
+	lda d2			; open water, and the sub far enough away?
+	sta d0
+	lda d3
+	sta d1
+	jsr solidat
+	bcc .far
+	brl .try
+.far:
+	+push d4		; (D5 counts the tries: kept)
+	+push d5
+	lda subx+1		; (subx asr 8)
+	sec
+	sbc d2
+	sta d4
+	lda suby+1
+	sec
+	sbc d3
+	sta d5
+	jsr dist
+	+pull d5
+	+pull d4
+	lda d0
+	cmp #120
+	bcs +
+	brl .try		; (too near the sub: another place)
++	lda #$ffff		; D4: the leader's number (a school)
+	sta d4
+	sta d4+2
+	stz d5			; D5: which one this is
+	stz d5+2
+.one:
+	jsr crefree		; A2: a free creature (none: no more)
+	bcc +
+	brl .x
++	lda d2			; D0: x in the high word, y in the low
+	sta d0+2
+	lda d3
+	sta d0
+	+push d2
+	lda d6
+	sta d2
+	jsr crenew
+	+pull d2
+	lda d6
+	cmp #C_JELLY
+	bne .nj
+	lda #160		; a jelly drifts a little across
+	sta d1
+	jsr random
+	lda d0
+	sec
+	sbc #80
+	ldy #CR_VX
+	sta [a2],y
+	lda #60
+	sta d1
+	jsr random
+	lda d0
+	ldy #CR_TM
+	sta [a2],y		; (its first pulse)
+	brl .nx
+.nj:
+	cmp #C_EEL
+	beq +
+	brl .ne
++	ldy #CR_VX		; an eel: across, from its side
+	lda #EELSPEED
+	sta [a2],y
+	lda d2
+	cmp #PW/2
+	bcc .e1
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+	ldy #CR_X		; (from just off the screen: - 40 x 256 + 64 x 256)
+	lda [a2],y
+	clc
+	adc #24*256
+	sta [a2],y
+	ldy #CR_X+2
+	lda [a2],y
+	adc #0
+	sta [a2],y
+	bra .e2
+.e1:
+	ldy #CR_X
+	lda [a2],y
+	sec
+	sbc #40*256
+	sta [a2],y
+	ldy #CR_X+2
+	lda [a2],y
+	sbc #0
+	sta [a2],y
+.e2:
+	stz eelpos		; its path: all where it starts (x, then y)
+	ldx #0
+	lda #EELHIST-1
+	sta d0
+.eh:
+	ldy #CR_X+1
+	lda [a2],y
+	sta d1
+	sta eelhist,x
+	lda d3
+	sta eelhist+2,x
+	inx
+	inx
+	inx
+	inx
+	dec d0
+	bpl .eh
+	brl .nx
+.ne:
+	cmp #C_CRAB
+	bne .nc
+	ldy #CR_VX		; a crab walks off one way or the other
+	lda #CRABSPEED
+	sta [a2],y
+	lda d2
+	and #1
+	beq .c1
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+.c1:
+	ldy #CR_TM
+	lda #CRABTHROW
+	sta [a2],y
+	brl .nx
+.nc:
+	cmp #C_PUFFER
+	bne .nf
+	ldy #CR_VX		; a pufferfish swims in from its side
+	lda #PUFFSPEED
+	sta [a2],y
+	lda d2
+	cmp #PW/2
+	bcc .nx
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+	bra .nx
+.nf:
+	cmp #C_FISH
+	bne .nx
+	lda a2			; a fish: the first leads; the rest in a ring round it
+	sec
+	sbc #cre
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d0
+	lda d4
+	bpl .fol
+	lda d0
+	sta d4
+.fol:
+	lda d4
+	ldy #CR_L
+	sta [a2],y
+	lda #30
+	ldy #CR_TM
+	sta [a2],y
+	lda d5
+	and #7
+	asl
+	sta d0
+	tax
+	lda ringx,x
+	ldy #CR_OX
+	sta [a2],y
+	lda ringy,x
+	ldy #CR_OY
+	sta [a2],y
+	ldy #CR_OX		; (it starts there)
+	lda [a2],y
+	ldy #CR_X
+	jsr .add8
+	ldy #CR_OY
+	lda [a2],y
+	ldy #CR_Y
+	jsr .add8
+.nx:
+	inc d5
+	lda d5
+	cmp d7
+	bcs .x
+	brl .one
+.x:
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+.add8:					; (the .l at A2 + Y += A ext.l, asl.l #8)
+	xba
+	sta t2
+	and #$ff00
+	sta t0
+	lda t2
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta t1
+	lda [a2],y
+	clc
+	adc t0
+	sta [a2],y
+	iny
+	iny
+	lda [a2],y
+	adc t1
+	sta [a2],y
+	rts
+
+; A2 = a free creature, carry clear; carry set: none
+!zone crefree
+crefree:
+	+push d0
+	+lea cre, a2
+	lda #NCRE-1
+	sta d0
+.f:
+	lda [a2]		; (CR_T)
+	beq .g
+	lda a2
+	clc
+	adc #CRSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d0
+	bpl .f
+	+pull d0
+	sec
+	rts
+.g:
+	+pull d0
+	clc
+	rts
+
+; every creature: its own way of moving; then the sub and the darts
+!zone creatures
+creatures:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	+push a0
+	+push a1
+	+push a2
+	+lea cre, a2
+	lda #NCRE-1
+	sta d7
+	stz d7+2
+.c:
+	lda [a2]		; (CR_T)
+	sta d0
+	beq .n
+	ldy #CR_A
+	lda [a2],y
+	inc
+	sta [a2],y
+	lda d0
+	cmp #C_JELLY
+	bne .c2
+	jsr jellymove
+	bra .hit
+.c2:
+	cmp #C_FISH
+	bne .c3
+	jsr fishmove
+	bra .hit
+.c3:
+	asl			; the others: from the table
+	sta d0
+	tax			; (movetab: the routines' addresses, in this bank)
+	jsr (movetab,x)
+.hit:
+	jsr crehits
+.n:
+	lda a2
+	clc
+	adc #CRSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d7
+	bmi +
+	brl .c
++	+pull a2
+	+pull a1
+	+pull a0
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; move creature A2 by its speed; a wall (or the playfield's edge) in the way bounces it
+; back that way (the speed reversed). Carry set: it hit one
+!zone cremove
+cremove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	stz d3			; (hit)
+	stz d3+2
+	ldy #CR_VX
+	lda [a2],y
+	sta t0
+	and #$8000
+	beq +
+	lda #$ffff
++	sta t1
+	ldy #CR_X
+	lda [a2],y
+	clc
+	adc t0
+	sta d2
+	ldy #CR_X+2
+	lda [a2],y
+	adc t1
+	sta d2+2
+	lda d2+1		; (asr.l #8)
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d1
+	jsr solidat
+	bcs .bx
+	ldy #CR_X
+	lda d2
+	sta [a2],y
+	ldy #CR_X+2
+	lda d2+2
+	sta [a2],y
+	bra .y
+.bx:
+	ldy #CR_VX
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+	lda #1
+	sta d3
+.y:
+	ldy #CR_VY
+	lda [a2],y
+	sta t0
+	and #$8000
+	beq +
+	lda #$ffff
++	sta t1
+	ldy #CR_Y
+	lda [a2],y
+	clc
+	adc t0
+	sta d2
+	ldy #CR_Y+2
+	lda [a2],y
+	adc t1
+	sta d2+2
+	lda d2+1
+	sta d1
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	jsr solidat
+	bcs .by
+	ldy #CR_Y
+	lda d2
+	sta [a2],y
+	ldy #CR_Y+2
+	lda d2+2
+	sta [a2],y
+	bra .r
+.by:
+	ldy #CR_VY
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+	lda #1
+	sta d3
+.r:
+	lda d3			; (carry: D3 is 1)
+	cmp #1
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; a moon jelly: pulses up now and then, sinking slowly between; drifts a little across
+!zone jellymove
+jellymove:
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .s
++	ldy #CR_VY		; a pulse
+	lda #-300 & $ffff
+	sta [a2],y
+	ldy #CR_TM
+	lda #60
+	sta [a2],y
+	ldy #CR_ST		; (CR_ST: frames since: the squeezed picture for 8)
+	lda #0
+	sta [a2],y
+.s:
+	ldy #CR_ST
+	lda [a2],y
+	inc
+	sta [a2],y
+	ldy #CR_VY		; sinking: up to 90
+	lda [a2],y
+	sec
+	sbc #90
+	bvc +
+	eor #$8000
++	bpl .m
+	lda [a2],y
+	clc
+	adc #6
+	sta [a2],y
+.m:
+	+push d0		; a current carries it along
+	+push d1
+	+push d2
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d1
+	jsr flowat
+	lda d2
+	cmp #1
+	bne .j2
+	ldy #CR_VX
+	lda [a2],y
+	clc
+	adc #4
+	sta [a2],y
+.j2:
+	lda d2
+	cmp #2
+	bne .j3
+	ldy #CR_VX
+	lda [a2],y
+	sec
+	sbc #4
+	sta [a2],y
+.j3:
+	+pull d2
+	+pull d1
+	+pull d0
+	jmp cremove
+
+; a lanternfish: the leader wanders, turning now and then; the rest keep to their places
+; round it. A dart near any of them scatters it for a moment
+!zone fishmove
+fishmove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	+push a1
+	ldy #CR_ST		; scattering?
+	lda [a2],y
+	beq .f
+	dec
+	sta [a2],y
+	brl .go
+.f:
+	jsr dartnear		; a dart within 32 pixels: flee it
+	bcc .nd
+	ldy #CR_ST
+	lda #20
+	sta [a2],y
+	lda d4			; (D4, D5: from the dart) x 3
+	asl
+	clc
+	adc d4
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	asl
+	clc
+	adc d5
+	ldy #CR_VY
+	sta [a2],y
+	brl .go
+.nd:
+	ldy #CR_L		; the leader
+	lda [a2],y
+	sta d0
+	lda a2
+	sec
+	sbc #cre
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta d1
+	cmp d0
+	bne +
+	brl .lead
++	lda d0
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #cre
+	sta a0
+	lda #BANKNUM
+	sta a0+2
+	lda [a0]		; gone: this one leads now (and those that followed it
+	cmp #C_FISH		; find it the same way)
+	bne +
+	brl .fol
++	lda d1
+	sta d0
+	+lea cre, a0
+	lda #NCRE-1
+	sta d2
+.re:
+	lda [a0]
+	cmp #C_FISH
+	bne .re2
+	ldy #CR_L
+	lda [a0],y
+	sta d3
+	lda [a2],y
+	cmp d3
+	bne .re2
+	lda d1
+	sta [a0],y
+.re2:
+	lda a0
+	clc
+	adc #CRSIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d2
+	bpl .re
+	ldy #CR_L
+	lda d1
+	sta [a2],y
+	brl .lead
+.fol:
+	ldy #CR_OX		; toward its place: (the place - where it is) / 16
+	lda [a2],y		; (t0, t1: CR_OX ext.l, asl.l #8)
+	xba
+	sta t2
+	and #$ff00
+	sta t0
+	lda t2
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta t1
+	ldy #CR_X
+	lda t0
+	clc
+	adc [a0],y
+	sta t0
+	ldy #CR_X+2
+	lda t1
+	adc [a0],y
+	sta t1
+	ldy #CR_X
+	lda t0
+	sec
+	sbc [a2],y
+	sta t0
+	ldy #CR_X+2
+	lda t1
+	sbc [a2],y
+	sta t1
+	lsr t1			; (asr.l #4: only its low word is used)
+	ror t0
+	lsr t1
+	ror t0
+	lsr t1
+	ror t0
+	lsr t1
+	ror t0
+	lda t0
+	sta d0
+	ldy #CR_VX		; the speed: 7/8 of it + that
+	lda [a2],y
+	sta d1
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	sta d2
+	lda d1
+	sec
+	sbc d2
+	clc
+	adc d0
+	sta d1
+	jsr .clamp
+	lda d1
+	ldy #CR_VX
+	sta [a2],y
+	ldy #CR_OY
+	lda [a2],y
+	xba
+	sta t2
+	and #$ff00
+	sta t0
+	lda t2
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta t1
+	ldy #CR_Y
+	lda t0
+	clc
+	adc [a0],y
+	sta t0
+	ldy #CR_Y+2
+	lda t1
+	adc [a0],y
+	sta t1
+	ldy #CR_Y
+	lda t0
+	sec
+	sbc [a2],y
+	sta t0
+	ldy #CR_Y+2
+	lda t1
+	sbc [a2],y
+	sta t1
+	lsr t1
+	ror t0
+	lsr t1
+	ror t0
+	lsr t1
+	ror t0
+	lsr t1
+	ror t0
+	lda t0
+	sta d0
+	ldy #CR_VY
+	lda [a2],y
+	sta d1
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	sta d2
+	lda d1
+	sec
+	sbc d2
+	clc
+	adc d0
+	sta d1
+	jsr .clamp
+	lda d1
+	ldy #CR_VY
+	sta [a2],y
+	bra .go
+.lead:
+	ldy #CR_TM		; the leader: now and then a turn
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .go
++	lda #25
+	sta [a2],y
+	lda #8
+	sta d1
+	stz d1+2
+	jsr random
+	lda d0
+	asl
+	sta d0
+	tax
+	lda dir8x,x
+	ldy #CR_VX
+	sta [a2],y
+	lda dir8y,x
+	ldy #CR_VY
+	sta [a2],y
+.go:
+	jsr cremove
+	+pull a1
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+.clamp:					; (D1 within +- 600)
+	lda d1
+	sec
+	sbc #600
+	beq .c1
+	bvc +
+	eor #$8000
++	bmi .c1
+	lda #600
+	sta d1
+.c1:
+	lda d1
+	sec
+	sbc #-600 & $ffff
+	bvc +
+	eor #$8000
++	bpl .c2
+	lda #-600 & $ffff
+	sta d1
+.c2:
+	rts
+
+; is a dart within 32 pixels of creature A2? Carry set: yes, and D4, D5 = from the dart
+; to the creature (pixels)
+!zone dartnear
+dartnear:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	+lea darts, a0
+	lda #NDARTS-1
+	sta d3
+.d:
+	lda [a0]		; (DA_ACT)
+	bne +
+	brl .n
++	ldy #CR_X		; D4: (CR_X - DA_X) asr.l #8
+	lda [a2],y
+	sta t0
+	ldy #CR_X+2
+	lda [a2],y
+	sta t1
+	ldy #DA_X
+	lda t0
+	sec
+	sbc [a0],y
+	sta t0
+	ldy #DA_X+2
+	lda t1
+	sbc [a0],y
+	sta t1
+	lda t0+1
+	sta d4
+	lda t1
+	xba
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta d4+2
+	ldy #CR_Y		; D5: (CR_Y - DA_Y) asr.l #8
+	lda [a2],y
+	sta t0
+	ldy #CR_Y+2
+	lda [a2],y
+	sta t1
+	ldy #DA_Y
+	lda t0
+	sec
+	sbc [a0],y
+	sta t0
+	ldy #DA_Y+2
+	lda t1
+	sbc [a0],y
+	sta t1
+	lda t0+1
+	sta d5
+	lda t1
+	xba
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta d5+2
+	jsr dist
+	lda d0
+	cmp #32
+	bcc .y
+.n:
+	lda a0
+	clc
+	adc #DASIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d3
+	bmi +
+	brl .d
++	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	clc
+	rts
+.y:
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	sec
+	rts
+
+; a mantis shrimp: hovers facing the sub for 2 seconds (SHRIMPWAIT), then dashes straight
+; at where the sub was (SHRIMPDASH: 6.3 pixels a frame), until a wall stops it or the dash
+; is spent; then again
+!zone shrimpmove
+shrimpmove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	ldy #CR_ST
+	lda [a2],y
+	beq +
+	brl .dash
++	lda #0			; hovering: facing the sub
+	ldy #CR_VX
+	sta [a2],y
+	ldy #CR_VY
+	sta [a2],y
+	jsr tosub		; D4, D5: to the sub
+	jsr angle32
+	lda d0
+	clc
+	adc #2
+	lsr
+	lsr
+	and #7
+	sta d0
+	ldy #CR_H
+	sta [a2],y
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .x
++	jsr dist		; dash: SHRIMPDASH toward it
+	lda d0
+	beq .x
+	lda d4			; (muls, divs)
+	ldx #SHRIMPDASH
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d4
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	ldx #SHRIMPDASH
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d5
+	ldy #CR_VY
+	sta [a2],y
+	ldy #CR_ST
+	lda #1
+	sta [a2],y
+	ldy #CR_TM
+	lda #25
+	sta [a2],y
+	lda #SFX_DASH
+	sta d0
+	stz d0+2
+	ldy #CR_X+1
+	lda [a2],y
+	sta d1
+	jsr sfxat
+	bra .x
+.dash:
+	jsr cremove
+	bcs .stop
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq .stop
+	bpl .x
+.stop:
+	ldy #CR_ST
+	lda #0
+	sta [a2],y
+	ldy #CR_TM
+	lda #SHRIMPWAIT
+	sta [a2],y
+.x:
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; an octopus: crawls to the nearest pearl and takes it; then carries it to the nearer
+; side of the screen, where it's gone (and so is the pearl)
+!zone octomove
+octomove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	+push a1
+	ldy #CR_ST
+	lda [a2],y
+	beq +
+	brl .carry
++	jsr nearpearl		; A1: the nearest pearl (0: none), D4, D5: to it
+	lda a1
+	ora a1+2
+	beq .sub
+	jsr dist
+	lda d0
+	cmp #10
+	bcs .go
+	+push a2		; got it
+	+movl a1, a2
+	jsr erasething
+	ldy #TH_KIND
+	lda #0
+	sta [a2],y
+	+pull a2
+	ldy #CR_ST
+	lda #1
+	sta [a2],y
+	brl .x
+.sub:
+	jsr tosub		; (no pearls: toward the sub)
+	jsr dist
+.go:
+	lda d0
+	bne +
+	brl .x
++	lda d4			; (muls, divs)
+	ldx #OCTOSPEED
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d4
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	ldx #OCTOSPEED
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d5
+	ldy #CR_VY
+	sta [a2],y
+	jsr cremove
+	brl .x
+.carry:
+	ldy #CR_VX		; to the nearer side (slowly: laden)
+	lda #OCTOSPEED/2
+	sta [a2],y
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	cmp #PW/2
+	bcs .r
+	ldy #CR_VX
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+.r:
+	jsr cremove
+	bcc .edge
+	ldy #CR_VY		; (a wall: along it, up or down)
+	lda #OCTOSPEED/2
+	sta [a2],y
+	ldy #CR_A		; (bit 5 of CR_A)
+	lda [a2],y
+	and #$0020
+	beq .edge
+	ldy #CR_VY
+	lda #0
+	sec
+	sbc [a2],y
+	sta [a2],y
+.edge:
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	sec
+	sbc #10
+	bvc +
+	eor #$8000
++	bmi .gone
+	lda d0
+	sec
+	sbc #PW-10
+	beq .x
+	bvc +
+	eor #$8000
++	bmi .x
+.gone:
+	lda #0			; off the screen with the pearl: it's lost
+	sta [a2]		; (CR_T)
+	jsr pearlgone
+.x:
+	+pull a1
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; an octopus (A2) hit or destroyed while it carries a pearl: it drops it there
+!zone octodrop
+octodrop:
+	+push d0
+	+push d1
+	+push a1
+	+push a2
+	ldy #CR_ST
+	lda [a2],y
+	beq .x
+	lda #0
+	sta [a2],y
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d1
+	+lea things_, a1		; a free thing: the pearl there
+	ldx #NTHINGS
+.f:
+	lda [a1]			; (TH_KIND)
+	beq .g
+	lda a1
+	clc
+	adc #THSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	dex
+	bne .f
+	bra .x
+.g:
+	lda #O_PEARL
+	sta [a1]
+	ldy #TH_X
+	lda d0
+	sta [a1],y
+	ldy #TH_Y
+	lda d1
+	sta [a1],y
+	ldy #TH_N
+	lda #0
+	sta [a1],y
+	+movl a1, a2
+	jsr drawthing
+.x:
+	+pull a2
+	+pull a1
+	+pull d1
+	+pull d0
+	rts
+
+; A1 = the pearl nearest creature A2 (0: none), D4, D5 = from the creature to it
+!zone nearpearl
+nearpearl:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a0
+	stz a1
+	stz a1+2
+	lda #$7fff			; (the nearest so far)
+	sta d3
+	+lea things_, a0
+	lda #NTHINGS-1
+	sta d2
+.t:
+	lda [a0]			; (TH_KIND)
+	cmp #O_PEARL
+	bne .n
+	ldy #TH_X
+	lda [a0],y
+	sec
+	ldy #CR_X+1
+	sbc [a2],y
+	sta d4
+	ldy #TH_Y
+	lda [a0],y
+	sec
+	ldy #CR_Y+1
+	sbc [a2],y
+	sta d5
+	jsr dist
+	lda d0
+	cmp d3
+	bcs .n
+	sta d3
+	+movl a0, a1
+.n:
+	lda a0
+	clc
+	adc #THSIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d2
+	bpl .t
+	lda a1				; (to it)
+	ora a1+2
+	beq .x
+	ldy #TH_X
+	lda [a1],y
+	sec
+	ldy #CR_X+1
+	sbc [a2],y
+	sta d4
+	ldy #TH_Y
+	lda [a1],y
+	sec
+	ldy #CR_Y+1
+	sbc [a2],y
+	sta d5
+.x:
+	+pull a0
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; a pearl is lost (carried off): one fewer to find; if it was the last, the hatch opens
+!zone pearlgone
+pearlgone:
+	dec pearls
+	bne .x
+	jsr openhatch
+.x:
+	rts
+
+; an ink cloud where creature A2 is
+!zone inkcloud
+inkcloud:
+	+push d0
+	+push d1
+	+push a0
+	+lea inks, a0
+	lda #NINK-1
+	sta d1
+.f:
+	lda [a0]
+	beq .g
+	lda a0
+	clc
+	adc #INKSIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d1
+	bpl .f
+	bra .x
+.g:
+	lda #INKTIME
+	sta [a0]
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	ldy #2
+	sta [a0],y
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d0
+	ldy #4
+	sta [a0],y
+.x:
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; t2 (low), t3 (high) = A (a signed word) x 256 as 32 bits (the 68000's ext.l / asl.l #8).
+; Keeps t0, t1
+!zone p5sx8
+p5sx8:
+	xba
+	pha
+	and #$ff00
+	sta t2
+	pla
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta t3
+	rts
+
+; a moray: hidden in its cave; when the sub comes near, it strikes out at it, holds, and
+; goes back; then rests
+!zone moraymove
+moraymove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	ldy #CR_ST
+	lda [a2],y
+	sta d0
+	beq +
+	brl .out
++	ldy #CR_TM			; resting?
+	lda [a2],y
+	beq .sense
+	dec
+	sta [a2],y
+	brl .place
+.sense:
+	lda state			; the sub near: strike at it
+	cmp #ST_PLAY
+	beq +
+	brl .place
++	lda subx+1
+	sec
+	ldy #CR_OX
+	sbc [a2],y
+	sta d4
+	lda suby+1
+	sec
+	ldy #CR_OY
+	sbc [a2],y
+	sta d5
+	jsr dist
+	lda d0
+	cmp #MORAYSENSE
+	bcc +
+	brl .place
++	lda d0
+	bne +
+	brl .place
++	lda d4				; the way: x 256 / the distance
+	xba
+	and #$ff00
+	sta t0
+	lda #0
+	bit t0
+	bpl +
+	dec
++	sta t1
+	ldx d0
+	jsr sdiv
+	sta d4
+	stx d4+2
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	xba
+	and #$ff00
+	sta t0
+	lda #0
+	bit t0
+	bpl +
+	dec
++	sta t1
+	ldx d0
+	jsr sdiv
+	sta d5
+	stx d5+2
+	ldy #CR_VY
+	sta [a2],y
+	jsr angle32
+	lda d0
+	clc
+	adc #2
+	lsr
+	lsr
+	and #7
+	sta d0
+	ldy #CR_H
+	sta [a2],y
+	lda #1
+	ldy #CR_ST
+	sta [a2],y
+	bra .place
+.out:
+	cmp #1
+	bne .hold
+	ldy #CR_L			; striking out
+	lda [a2],y
+	clc
+	adc #6
+	sta [a2],y
+	cmp #MORAYREACH
+	bcc .place
+	lda #2
+	ldy #CR_ST
+	sta [a2],y
+	lda #15
+	ldy #CR_TM
+	sta [a2],y
+	bra .place
+.hold:
+	cmp #2
+	bne .back
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .place
++	lda #3
+	ldy #CR_ST
+	sta [a2],y
+	bra .place
+.back:
+	ldy #CR_L			; going back
+	lda [a2],y
+	sec
+	sbc #6
+	sta [a2],y
+	beq +
+	bpl .place
++	lda #0
+	ldy #CR_L
+	sta [a2],y
+	ldy #CR_ST
+	sta [a2],y
+	lda #MORAYREST
+	ldy #CR_TM
+	sta [a2],y
+.place:
+	ldy #CR_L			; its head: the cave + the way x how far out
+	lda [a2],y
+	sta d0
+	ldy #CR_VX
+	lda [a2],y
+	tax
+	lda d0
+	jsr smul
+	ldy #CR_OX
+	lda [a2],y
+	jsr p5sx8
+	lda t0
+	clc
+	adc t2
+	sta d4
+	ldy #CR_X
+	sta [a2],y
+	lda t1
+	adc t3
+	sta d4+2
+	ldy #CR_X+2
+	sta [a2],y
+	ldy #CR_VY
+	lda [a2],y
+	tax
+	lda d0
+	jsr smul
+	ldy #CR_OY
+	lda [a2],y
+	jsr p5sx8
+	lda t0
+	clc
+	adc t2
+	sta d5
+	ldy #CR_Y
+	sta [a2],y
+	lda t1
+	adc t3
+	sta d5+2
+	ldy #CR_Y+2
+	sta [a2],y
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; a mine: bobs on its chain; one whose fuse is lit (a blast near it) goes off when it
+; runs out
+!zone minemove
+minemove:
+	+push d0
+	+push d1
+	+push a0
+	ldy #CR_A
+	lda [a2],y
+	lsr
+	lsr
+	lsr
+	and #7
+	asl
+	tax
+	lda bob,x
+	clc
+	ldy #CR_OY
+	adc [a2],y
+	sta d0
+	jsr p5sx8
+	lda t2
+	ldy #CR_Y
+	sta [a2],y
+	lda t3
+	ldy #CR_Y+2
+	sta [a2],y
+	ldy #CR_ST
+	lda [a2],y
+	cmp #2
+	bne .x
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .x
++	jsr mineblast
+.x:
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; mine A2 goes off: an explosion; within MINEBLAST, the sub is lost, other mines' fuses
+; are lit, and every other creature is destroyed
+!zone mineblast
+mineblast:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	+push a2
+	ldy #CR_X			; (its middle)
+	lda [a2],y
+	sta d2
+	ldy #CR_X+2
+	lda [a2],y
+	sta d2+2
+	ldy #CR_Y
+	lda [a2],y
+	sta d3
+	ldy #CR_Y+2
+	lda [a2],y
+	sta d3+2
+	lda #SFX_BOOM
+	sta d0
+	stz d0+2
+	lda d2+1
+	sta d1
+	jsr sfxat
+	jsr crepop
+	lda d2+1			; a bigger explosion: three
+	sec
+	sbc #8
+	sta d0
+	lda d3+1
+	sta d1
+	jsr boom
+	lda d0
+	clc
+	adc #16
+	sta d0
+	jsr boom
+	lda d0
+	sec
+	sbc #8
+	sta d0
+	lda d1
+	sec
+	sbc #8
+	sta d1
+	jsr boom
+	lda state			; the sub
+	cmp #ST_PLAY
+	bne .c
+	lda invuln
+	bne .c
+	lda subx
+	sec
+	sbc d2
+	sta t0
+	lda subx+2
+	sbc d2+2
+	sta t1
+	lda t0+1
+	sta d4
+	lda suby
+	sec
+	sbc d3
+	sta t0
+	lda suby+2
+	sbc d3+2
+	sta t1
+	lda t0+1
+	sta d5
+	jsr dist
+	lda d0
+	cmp #MINEBLAST
+	bcs .c
+	jsr killsub
+.c:
+	+lea cre, a2			; the creatures
+	lda #NCRE-1
+	sta d1
+.k:
+	lda [a2]			; (CR_T)
+	beq .n
+	ldy #CR_X
+	lda [a2],y
+	sec
+	sbc d2
+	sta t0
+	ldy #CR_X+2
+	lda [a2],y
+	sbc d2+2
+	sta t1
+	lda t0+1
+	sta d4
+	ldy #CR_Y
+	lda [a2],y
+	sec
+	sbc d3
+	sta t0
+	ldy #CR_Y+2
+	lda [a2],y
+	sbc d3+2
+	sta t1
+	lda t0+1
+	sta d5
+	jsr dist
+	lda d0
+	cmp #MINEBLAST
+	bcs .n
+	lda [a2]
+	cmp #C_MINE
+	bne .kill
+	ldy #CR_ST			; a mine: its fuse lit (a chain)
+	lda [a2],y
+	cmp #2
+	beq .n
+	lda #2
+	sta [a2],y
+	lda #6
+	ldy #CR_TM
+	sta [a2],y
+	bra .n
+.kill:
+	cmp #C_OCTO
+	bne .kk
+	jsr octodrop
+.kk:
+	jsr crekill
+.n:
+	lda a2
+	clc
+	adc #CRSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	dec d1
+	bmi +
+	brl .k
++	+pull a2
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; a pufferfish: swims slowly, turning now and then; blown up, it drifts until its time
+; is up, then bursts
+!zone puffmove
+puffmove:
+	+push d0
+	+push d1
+	+push a0
+	ldy #CR_ST
+	lda [a2],y
+	bne .big
+	ldy #CR_TM			; now and then a new way
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .m
++	lda #60
+	sta [a2],y
+	lda #8
+	sta d1
+	stz d1+2
+	jsr random
+	lda d0
+	asl
+	sta d0
+	tax
+	lda dir8x,x
+	cmp #$8000
+	ror
+	sta d1
+	ldy #CR_VX
+	sta [a2],y
+	ldx d0
+	lda dir8y,x
+	cmp #$8000
+	ror
+	sta d1
+	ldy #CR_VY
+	sta [a2],y
+.m:
+	jsr cremove
+	bra .x
+.big:
+	ldy #CR_VX			; drifting to a stop
+	lda [a2],y
+	sta t0
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	sta d0
+	lda t0
+	sec
+	sbc d0
+	sta [a2],y
+	ldy #CR_VY
+	lda [a2],y
+	sta t0
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	sta d0
+	lda t0
+	sec
+	sbc d0
+	sta [a2],y
+	jsr cremove
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .x
++	jsr spines			; time's up: it bursts (no points)
+	jsr crepop
+.x:
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; eight spines fly out from creature A2
+!zone spines
+spines:
+	+push d0
+	+push d1
+	+push d2
+	+push a0
+	+push a1
+	stz d2
+	stz d2+2
+.s:
+	jsr shotfree			; A1: a free shot
+	bcc +
+	brl .x
++	lda #40
+	sta [a1]			; (SH_ACT)
+	ldy #CR_X
+	lda [a2],y
+	ldy #SH_X
+	sta [a1],y
+	ldy #CR_X+2
+	lda [a2],y
+	ldy #SH_X+2
+	sta [a1],y
+	ldy #CR_Y
+	lda [a2],y
+	ldy #SH_Y
+	sta [a1],y
+	ldy #CR_Y+2
+	lda [a2],y
+	ldy #SH_Y+2
+	sta [a1],y
+	lda d2
+	asl
+	sta d0
+	tax
+	lda dir8x,x			; (1.3 pixels a frame: x 2.3 = 3)
+	ldx #SPINESPEED
+	jsr smul
+	ldx #330
+	jsr sdiv
+	sta d1
+	ldy #SH_VX
+	sta [a1],y
+	ldx d0
+	lda dir8y,x
+	ldx #SPINESPEED
+	jsr smul
+	ldx #330
+	jsr sdiv
+	sta d1
+	ldy #SH_VY
+	sta [a1],y
+	lda #0
+	ldy #SH_K
+	sta [a1],y
+	inc d2
+	lda d2
+	cmp #8
+	bcs .x
+	brl .s
+.x:
+	+pull a1
+	+pull a0
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; A1 = a free shot, carry clear; carry set: none (keeps d0; changes X)
+!zone shotfree
+shotfree:
+	+lea shots, a1
+	ldx #NSHOT
+.f:
+	lda [a1]			; (SH_ACT)
+	beq .g
+	lda a1
+	clc
+	adc #SHSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	dex
+	bne .f
+	sec
+	rts
+.g:
+	clc
+	rts
+
+; an anglerfish: waits with its lure out; a sub near the lure makes it lunge, then it
+; goes back to its place and waits again
+!zone anglermove
+anglermove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	ldy #CR_ST
+	lda [a2],y
+	sta d0
+	beq +
+	brl .lunge
++	ldy #CR_TM
+	lda [a2],y
+	beq .sense
+	dec
+	sta [a2],y
+	brl .x
+.sense:
+	lda state
+	cmp #ST_PLAY
+	beq +
+	brl .x
++	jsr lurepos			; D4, D5: the lure (pixels)
+	lda d4
+	sec
+	sbc subx+1
+	sta d4
+	lda d5
+	sec
+	sbc suby+1
+	sta d5
+	jsr dist
+	lda d0
+	cmp #ANGLERSENSE
+	bcc +
+	brl .x
++	jsr tosub			; lunge at the sub
+	jsr dist
+	lda d0
+	bne +
+	brl .x
++	lda d4
+	ldx #ANGLERLUNGE
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d4
+	stx d4+2
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	ldx #ANGLERLUNGE
+	jsr smul
+	ldx d0
+	jsr sdiv
+	sta d5
+	stx d5+2
+	ldy #CR_VY
+	sta [a2],y
+	lda #1
+	ldy #CR_ST
+	sta [a2],y
+	lda #12
+	ldy #CR_TM
+	sta [a2],y
+	lda #SFX_DASH
+	sta d0
+	stz d0+2
+	ldy #CR_X+1
+	lda [a2],y
+	sta d1
+	jsr sfxat
+	brl .x
+.lunge:
+	cmp #1
+	bne .back
+	jsr cremove
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bmi +
+	brl .x
++	lda #2
+	ldy #CR_ST
+	sta [a2],y
+	brl .x
+.back:
+	ldy #CR_OX			; back to its place, 2 pixels a frame
+	lda [a2],y
+	sec
+	ldy #CR_X+1
+	sbc [a2],y
+	sta d4
+	ldy #CR_OY
+	lda [a2],y
+	sec
+	ldy #CR_Y+1
+	sbc [a2],y
+	sta d5
+	jsr dist
+	lda d0
+	cmp #3
+	bcs .b
+	ldy #CR_OX			; there
+	lda [a2],y
+	jsr p5sx8
+	lda t2
+	sta d0
+	ldy #CR_X
+	sta [a2],y
+	lda t3
+	sta d0+2
+	ldy #CR_X+2
+	sta [a2],y
+	ldy #CR_OY
+	lda [a2],y
+	jsr p5sx8
+	lda t2
+	sta d0
+	ldy #CR_Y
+	sta [a2],y
+	lda t3
+	sta d0+2
+	ldy #CR_Y+2
+	sta [a2],y
+	lda #0
+	ldy #CR_ST
+	sta [a2],y
+	lda #60
+	ldy #CR_TM
+	sta [a2],y
+	bra .x
+.b:
+	lda d4
+	xba
+	and #$ff00
+	sta t0
+	lda #0
+	bit t0
+	bpl +
+	dec
++	sta t1
+	ldx d0
+	jsr sdiv
+	asl
+	sta d4
+	ldy #CR_VX
+	sta [a2],y
+	lda d5
+	xba
+	and #$ff00
+	sta t0
+	lda #0
+	bit t0
+	bpl +
+	dec
++	sta t1
+	ldx d0
+	jsr sdiv
+	asl
+	sta d5
+	ldy #CR_VY
+	sta [a2],y
+	jsr cremove
+.x:
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; D4, D5 = where anglerfish A2's lure is (pixels): up and forward of it (the low words)
+!zone lurepos
+lurepos:
+	ldy #CR_X+1
+	lda [a2],y
+	clc
+	adc #14
+	sta d4
+	ldy #CR_H
+	lda [a2],y
+	beq .y
+	lda d4
+	sec
+	sbc #28
+	sta d4
+.y:
+	ldy #CR_Y+1
+	lda [a2],y
+	sec
+	sbc #14
+	sta d5
+	rts
+
+; a hermit crab: walks along the floor, turning at a wall or an edge; now and then it
+; throws a shell at the sub
+!zone crabmove
+crabmove:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push a1
+	ldy #CR_X+1			; (no floor under it: it falls)
+	lda [a2],y
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	clc
+	adc #9
+	sta d1
+	jsr solidat
+	bcs .walk
+	ldy #CR_Y
+	lda [a2],y
+	clc
+	adc #2*256
+	sta [a2],y
+	ldy #CR_Y+2
+	lda [a2],y
+	adc #0
+	sta [a2],y
+	bra .throw
+.walk:
+	ldy #CR_X+1			; ahead: a wall, or no floor?
+	lda [a2],y
+	sta d0
+	ldx #8
+	ldy #CR_VX
+	lda [a2],y
+	bpl .a
+	ldx #-8
+.a:
+	stx d2
+	txa
+	clc
+	adc d0
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d1
+	jsr solidat
+	bcs .turn
+	lda d1
+	clc
+	adc #10
+	sta d1
+	jsr solidat
+	bcs .step
+.turn:
+	ldy #CR_VX
+	lda [a2],y
+	eor #$ffff
+	inc
+	sta [a2],y
+	bra .throw
+.step:
+	lda #0
+	sta t1
+	ldy #CR_VX
+	lda [a2],y
+	bpl +
+	dec t1
++	clc
+	ldy #CR_X
+	adc [a2],y
+	sta [a2],y
+	ldy #CR_X+2
+	lda [a2],y
+	adc t1
+	sta [a2],y
+.throw:
+	ldy #CR_TM
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bmi +
+	brl .x
++	lda #CRABTHROW
+	sta [a2],y
+	lda state
+	cmp #ST_PLAY
+	beq +
+	brl .x
++	jsr shotfree
+	bcc +
+	brl .x
++	lda #90				; a shell, lobbed toward the sub
+	sta [a1]			; (SH_ACT)
+	ldy #CR_X
+	lda [a2],y
+	ldy #SH_X
+	sta [a1],y
+	ldy #CR_X+2
+	lda [a2],y
+	ldy #SH_X+2
+	sta [a1],y
+	ldy #CR_Y
+	lda [a2],y
+	sec
+	sbc #6*256
+	sta d0
+	ldy #SH_Y
+	sta [a1],y
+	ldy #CR_Y+2
+	lda [a2],y
+	sbc #0
+	sta d0+2
+	ldy #SH_Y+2
+	sta [a1],y
+	jsr tosub
+	lda d4
+	ldx #256
+	jsr smul
+	ldx #40
+	jsr sdiv
+	sta d4
+	sec				; more than 768: 768
+	sbc #768+1
+	bvc +
+	eor #$8000
++	bmi .c1
+	lda #768
+	sta d4
+.c1:
+	lda d4				; less than -768: -768
+	sec
+	sbc #-768
+	bvc +
+	eor #$8000
++	bpl .c2
+	lda #-768
+	sta d4
+.c2:
+	lda d4
+	ldy #SH_VX
+	sta [a1],y
+	lda #-900
+	ldy #SH_VY
+	sta [a1],y
+	lda #1
+	ldy #SH_K
+	sta [a1],y
+.x:
+	+pull a1
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; an electric eel: across the screen in a slow wave, its path kept for its body; gone
+; once it's well past the far side
+!zone eelmove
+eelmove:
+	+push d0
+	+push d1
+	+push a0
+	lda #0
+	sta t1
+	ldy #CR_VX
+	lda [a2],y
+	bpl +
+	dec t1
++	clc
+	ldy #CR_X
+	adc [a2],y
+	sta [a2],y
+	ldy #CR_X+2
+	lda [a2],y
+	adc t1
+	sta [a2],y
+	ldy #CR_L			; the wave: its phase, 0-255
+	lda [a2],y
+	clc
+	adc #3
+	sta [a2],y
+	lsr
+	lsr
+	lsr
+	and #31
+	asl
+	tax
+	lda wave32,x
+	clc
+	ldy #CR_OY
+	adc [a2],y
+	jsr p5sx8
+	lda t2
+	ldy #CR_Y
+	sta [a2],y
+	lda t3
+	ldy #CR_Y+2
+	sta [a2],y
+	lda eelpos			; its path
+	inc
+	and #EELHIST-1
+	sta eelpos
+	asl
+	asl
+	tax
+	ldy #CR_X+1
+	lda [a2],y
+	sta eelhist,x
+	ldy #CR_Y+1
+	lda [a2],y
+	sta eelhist+2,x
+	ldy #CR_X+1			; well past the far side: gone
+	lda [a2],y
+	sta d0
+	sec
+	sbc #-60
+	bvc +
+	eor #$8000
++	bmi .gone
+	lda d0
+	sec
+	sbc #PW+60+1
+	bvc +
+	eor #$8000
++	bmi .x
+.gone:
+	lda #0
+	sta [a2]			; (CR_T)
+.x:
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; the shots (spines, shells): along; a spine stops at a wall, a shell bounces once; one
+; that meets the sub destroys it. (SH_K: bit 0 a shell, bit 8 it has bounced)
+!zone moveshots
+moveshots:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a1
+	+lea shots, a1
+	lda #NSHOT-1
+	sta d3
+.s:
+	lda [a1]			; (SH_ACT)
+	bne +
+	brl .n
++	dec
+	sta [a1]
+	bne +
+	brl .n
++	ldy #SH_K			; a shell falls
+	lda [a1],y
+	and #1
+	beq .mv
+	ldy #SH_VY
+	lda [a1],y
+	clc
+	adc #31
+	sta [a1],y
+.mv:
+	lda #0				; (D4, D5: the new place, 1/256 pixels)
+	sta t1
+	ldy #SH_VX
+	lda [a1],y
+	bpl +
+	dec t1
++	clc
+	ldy #SH_X
+	adc [a1],y
+	sta d4
+	ldy #SH_X+2
+	lda [a1],y
+	adc t1
+	sta d4+2
+	lda #0
+	sta t1
+	ldy #SH_VY
+	lda [a1],y
+	bpl +
+	dec t1
++	clc
+	ldy #SH_Y
+	adc [a1],y
+	sta d5
+	ldy #SH_Y+2
+	lda [a1],y
+	adc t1
+	sta d5+2
+	lda d4+1
+	sta d0
+	lda d5+1
+	sta d1
+	jsr solidat
+	bcc .ok
+	ldy #SH_K			; a wall: a spine stops; a shell bounces, once
+	lda [a1],y
+	bit #1
+	beq .off
+	bit #$0100
+	bne .off
+	ora #$0100
+	sta [a1],y
+	ldy #SH_VY
+	lda [a1],y
+	cmp #$8000
+	ror
+	eor #$ffff
+	inc
+	sta [a1],y
+	bra .n
+.ok:
+	lda d4
+	ldy #SH_X
+	sta [a1],y
+	lda d4+2
+	ldy #SH_X+2
+	sta [a1],y
+	lda d5
+	ldy #SH_Y
+	sta [a1],y
+	lda d5+2
+	ldy #SH_Y+2
+	sta [a1],y
+	lda state			; the sub?
+	cmp #ST_PLAY
+	bne .n
+	lda invuln
+	bne .n
+	lda d4
+	sec
+	sbc subx
+	sta t0
+	lda d4+2
+	sbc subx+2
+	sta t1
+	lda t0+1
+	sta d4
+	lda d5
+	sec
+	sbc suby
+	sta t0
+	lda d5+2
+	sbc suby+2
+	sta t1
+	lda t0+1
+	sta d5
+	jsr dist
+	lda d0
+	cmp #8
+	bcs .n
+	jsr killsub
+.off:
+	lda #0
+	sta [a1]
+.n:
+	lda a1
+	clc
+	adc #SHSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	dec d3
+	bmi +
+	brl .s
++	+lea inks, a1			; and the ink fades
+	lda #NINK-1
+	sta d3
+.i:
+	lda [a1]
+	beq .in
+	dec
+	sta [a1]
+.in:
+	lda a1
+	clc
+	adc #INKSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	dec d3
+	bpl .i
+	+pull a1
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the currents and vents: the tile under the sub pushes it; and their pictures move on
+; (every 6 frames)
+!zone flows
+flows:
+	+push d0
+	+push d1
+	+push d2
+	+push a0
+	+push a1
+	lda state
+	cmp #ST_PLAY
+	bne .anim
+	lda subx+1
+	sta d0
+	lda suby+1
+	sta d1
+	jsr flowat			; D2: the push there
+	lda d2
+	cmp #1
+	bne .f2
+	lda subvx
+	clc
+	adc #CURRENT
+	sta subvx
+	bra .anim
+.f2:
+	cmp #2
+	bne .f3
+	lda subvx
+	sec
+	sbc #CURRENT
+	sta subvx
+	bra .anim
+.f3:
+	cmp #3
+	bne .anim
+	lda subvy
+	sec
+	sbc #VENTLIFT
+	sta subvy
+.anim:
+	lda frame
+	sta t0
+	stz t1
+	ldx #6
+	jsr udiv
+	cpx #0
+	bne .x
+	+leal MAPBUF, a0
+	+movl animset, a1
+	ldy #0
+.a:
+	sty t0
+	lda [a0],y
+	and #$00ff
+	tay
+	lda [a1],y
+	ldy t0
+	+A8
+	sta [a0],y
+	+A16
+	iny
+	cpy #MW*MH
+	bne .a
+.x:
+	+pull a1
+	+pull a0
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; D2 = the push (1 right, 2 left, 3 up, 0 none) at playfield pixel D0, D1
+!zone flowat
+flowat:
+	+push d0
+	+push d1
+	+push a0
+	stz d2
+	stz d2+2
+	lda d0
+	cmp #PW
+	bcs .x
+	lda d1
+	cmp #PH
+	bcs .x
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	ldx #MW
+	jsr umul
+	sta d1
+	lda d0
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc d1
+	tax
+	lda MAPBUF,x
+	and #$00ff
+	tay
+	+movl flowset, a0
+	lda [a0],y
+	and #$00ff
+	sta d2
+.x:
+	+pull a0
+	+pull d1
+	+pull d0
+	rts
+
+; D4, D5 = from creature A2 to the sub (pixels, 32 bits as the 68000's asr.l)
+!zone tosub
+tosub:
+	lda subx
+	sec
+	ldy #CR_X
+	sbc [a2],y
+	sta t0
+	lda subx+2
+	ldy #CR_X+2
+	sbc [a2],y
+	sta t1
+	lda t0+1
+	sta d4
+	lda t1
+	xba
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta d4+2
+	lda suby
+	sec
+	ldy #CR_Y
+	sbc [a2],y
+	sta t0
+	lda suby+2
+	ldy #CR_Y+2
+	sbc [a2],y
+	sta t1
+	lda t0+1
+	sta d5
+	lda t1
+	xba
+	and #$00ff
+	bit #$0080
+	beq +
+	ora #$ff00
++	sta d5+2
+	rts
+
+; creature A2 against the sub (it stings or kills it) and the darts (they hurt it)
+!zone crehits
+crehits:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	ldy #CR_T
+	lda [a2],y
+	bne +
+	brl .x
++	jsr creradius		; D3: its radius for hits (0: it can't be hit now)
+	lda d3
+	beq .body
+	lda state		; the sub
+	cmp #ST_PLAY
+	bne .darts
+	lda invuln
+	bne .darts
+	jsr tosub
+	jsr dist
+	lda d3
+	clc
+	adc #6
+	sta d1
+	lda d0
+	cmp d1
+	bcs .body
+.touch:
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_JELLY
+	bne .mi
+	jsr sting		; a jelly stings, and is gone
+	jsr crepop
+	brl .x
+.mi:
+	cmp #C_MINE		; a mine goes off
+	bne .kill
+	jsr mineblast
+	brl .x
+.kill:
+	jsr killsub
+	brl .x
+.body:
+	jsr bodytouch		; a long body's segments (a moray's, an eel's)
+	bcs .kill
+	lda d3
+	bne .darts
+	brl .x
+.darts:
+	+lea darts, a0
+	lda #NDARTS-1
+	sta d2
+	stz d2+2
+.d:
+	ldy #DA_ACT
+	lda [a0],y
+	beq .dn
+	ldy #CR_X		; D4 = (the creature's x - the dart's) / 256
+	lda [a2],y
+	ldy #DA_X
+	sec
+	sbc [a0],y
+	sta d4
+	ldy #CR_X+2
+	lda [a2],y
+	ldy #DA_X+2
+	sbc [a0],y
+	sta d4+2
+	ldx #d4
+	jsr p6asr8
+	ldy #CR_Y		; D5 the same for y
+	lda [a2],y
+	ldy #DA_Y
+	sec
+	sbc [a0],y
+	sta d5
+	ldy #CR_Y+2
+	lda [a2],y
+	ldy #DA_Y+2
+	sbc [a0],y
+	sta d5+2
+	ldx #d5
+	jsr p6asr8
+	jsr dist
+	lda d3
+	clc
+	adc #2
+	sta d1
+	lda d0
+	cmp d1
+	bcs .dn
+	lda #0			; hit
+	ldy #DA_ACT
+	sta [a0],y
+	jsr crehit
+	ldy #CR_T
+	lda [a2],y
+	beq .x
+.dn:
+	lda a0
+	clc
+	adc #DASIZE
+	sta a0
+	bcc +
+	inc a0+2
++	dec d2
+	bpl .d
+.x:
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; (the long in the direct page at X, d0-d7: asr.l #8)
+!zone p6asr8
+p6asr8:
+	lda 1,x
+	sta 0,x
+	lda 3,x
+	and #$00ff
+	cmp #$0080
+	bcc +
+	ora #$ff00
++	sta 2,x
+	rts
+
+; (the long in the direct page at X = A, a signed word: ext.l, asl.l #8)
+!zone p6ext8
+p6ext8:
+	pha
+	lda #0
+	sta 0,x
+	sta 2,x
+	pla
+	sta 1,x
+	bpl +
+	+A8
+	lda #$ff
+	sta 3,x
+	+A16
++	rts
+
+; (a0 += A, unsigned: adda.w of a picture's offset)
+!zone p6adda
+p6adda:
+	clc
+	adc a0
+	sta a0
+	bcc +
+	inc a0+2
++	rts
+
+; D3 = creature A2's radius for hits (0: it can't be hit, or touched, just now)
+!zone creradius
+creradius:
+	ldy #CR_T
+	lda [a2],y
+	asl
+	tax
+	lda radii,x
+	sta d3
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_MORAY		; a moray: only its head, when it's out
+	bne .p
+	ldy #CR_L
+	lda [a2],y
+	cmp #8
+	bcs .x
+	stz d3
+	stz d3+2
+	bra .x
+.p:
+	cmp #C_PUFFER		; a pufferfish blown up is big
+	bne .x
+	ldy #CR_ST
+	lda [a2],y
+	beq .x
+	lda #14
+	sta d3
+	stz d3+2
+.x:
+	rts
+
+; dart A0 hit creature A2 (D5: the dart's from above it, when positive): what that does
+!zone crehit
+crehit:
+	+push d0
+	+push d1
+	ldy #CR_T
+	lda [a2],y
+	sta d0
+	cmp #C_CRAB		; a crab: its shell turns a dart from above
+	bne .mi
+	ldy #DA_VY		; (DA_VY > 128, signed)
+	lda [a0],y
+	sec
+	sbc #129
+	bvc +
+	eor #$8000
++	bpl .x
+	bra .hp
+.mi:
+	cmp #C_MINE		; a mine goes off
+	bne .pu
+	lda #100		; (its points: the dart set it off)
+	sta d0
+	stz d0+2
+	jsr addscore
+	jsr mineblast
+	bra .x
+.pu:
+	cmp #C_PUFFER		; a pufferfish: the first blows it up, the next bursts it
+	bne .oc
+	ldy #CR_ST
+	lda [a2],y
+	bne .burst
+	lda #1
+	sta [a2],y
+	lda #PUFFTIME
+	ldy #CR_TM
+	sta [a2],y
+	bra .x
+.burst:
+	jsr spines
+	jsr crekill
+	bra .x
+.oc:
+	cmp #C_OCTO		; an octopus: ink, and it drops what it carries
+	bne .hp
+	jsr inkcloud
+	jsr octodrop
+.hp:
+	ldy #CR_HP
+	lda [a2],y
+	dec
+	sta [a2],y
+	beq +
+	bpl .x
++	ldy #CR_T
+	lda [a2],y
+	cmp #C_OCTO
+	bne .k
+	jsr octodrop
+.k:
+	jsr crekill
+.x:
+	+pull d1
+	+pull d0
+	rts
+
+; is the sub touching creature A2's long body (a moray's, an eel's segments)? Carry set:
+; yes (and it's playing, not safe)
+!zone bodytouch
+bodytouch:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	lda state
+	cmp #ST_PLAY
+	bne .no
+	lda invuln
+	bne .no
+	jsr nsegs		; D1: the segments
+	lda d1
+	beq .no
+.s:
+	jsr segpos		; segment D1: at D4, D5
+	lda d4
+	sec
+	sbc subx
+	sta d4
+	lda d4+2
+	sbc subx+2
+	sta d4+2
+	lda d5
+	sec
+	sbc suby
+	sta d5
+	lda d5+2
+	sbc suby+2
+	sta d5+2
+	ldx #d4
+	jsr p6asr8
+	ldx #d5
+	jsr p6asr8
+	jsr dist
+	lda d0
+	cmp #9
+	bcc .yes
+	dec d1
+	bne .s
+.no:
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	clc
+	rts
+.yes:
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	sec
+	rts
+
+; D1 = how many segments creature A2's body has just now (0: none)
+!zone nsegs
+nsegs:
+	stz d1
+	stz d1+2
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_EEL
+	bne .m
+	lda #8
+	sta d1
+	rts
+.m:
+	cmp #C_MORAY
+	bne .r
+	ldy #CR_L
+	lda [a2],y
+	cmp #8
+	bcc .r
+	lda #4
+	sta d1
+.r:
+	rts
+
+; D4, D5 = where segment D1 (1 - nsegs) of creature A2 is (1/256 pixels)
+!zone segpos
+segpos:
+	+push d0
+	+push d1
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_EEL
+	bne .m
+	lda d1			; an eel: its head's place 5 x D1 frames ago
+	asl
+	asl
+	clc
+	adc d1
+	eor #$ffff
+	inc
+	clc
+	adc eelpos
+	and #EELHIST-1
+	asl
+	asl
+	sta d0
+	tax
+	lda eelhist,x
+	ldx #d4
+	jsr p6ext8
+	ldx d0
+	lda eelhist+2,x
+	ldx #d5
+	jsr p6ext8
+	bra .x
+.m:
+	ldy #CR_L		; a moray: on the line from its cave to its head, at
+	lda [a2],y		; D1 / 5 of the way
+	ldx d1
+	jsr umul
+	ldx #5
+	jsr udiv
+	sta d0
+	ldy #CR_VX
+	lda [a2],y
+	tax
+	lda d0
+	jsr smul
+	lda t0
+	sta d4
+	lda t1
+	sta d4+2
+	ldy #CR_OX
+	lda [a2],y
+	ldx #d1
+	jsr p6ext8
+	lda d4
+	clc
+	adc d1
+	sta d4
+	lda d4+2
+	adc d1+2
+	sta d4+2
+	ldy #CR_VY
+	lda [a2],y
+	tax
+	lda d0
+	jsr smul
+	lda t0
+	sta d5
+	lda t1
+	sta d5+2
+	ldy #CR_OY
+	lda [a2],y
+	ldx #d1
+	jsr p6ext8
+	lda d5
+	clc
+	adc d1
+	sta d5
+	lda d5+2
+	adc d1+2
+	sta d5+2
+.x:
+	+pull d1
+	+pull d0
+	rts
+
+; creature A2 destroyed: its points, an explosion
+!zone crekill
+crekill:
+	+push d0
+	+push d1
+	ldy #CR_T
+	lda [a2],y
+	asl
+	tax
+	lda crepoints,x
+	sta d0
+	stz d0+2
+	jsr addscore
+	lda #SFX_POP
+	sta d0
+	ldy #CR_X+1
+	lda [a2],y
+	sta d1
+	jsr sfxat
+	+pull d1
+	+pull d0
+; creature A2 gone, in a small burst
+!zone crepop
+crepop:
+	+push d0
+	+push d1
+	ldy #CR_X+1
+	lda [a2],y
+	sta d0
+	ldy #CR_Y+1
+	lda [a2],y
+	sta d1
+	jsr boom
+	lda #0
+	ldy #CR_T
+	sta [a2],y
+	+pull d1
+	+pull d0
+	rts
+
+; a jelly's sting: the sub stunned for 1.5 seconds and 5 seconds of air lost; the third
+; in a wave destroys it
+!zone sting
+sting:
+	+push d0
+	lda #SFX_STING
+	sta d0
+	stz d0+2
+	jsr sfxsub
+	+pull d0
+	lda #45
+	sta stun
+	lda air
+	sec
+	sbc #5*30
+	sta air
+	beq .one		; (still above 0, signed)
+	bvc +
+	eor #$8000
++	bpl .a
+.one:
+	lda #1
+	sta air
+.a:
+	lda #1
+	sta airdirty
+	sta statusdirty
+	inc stings
+	lda stings
+	cmp #3
+	bcc .x
+	jsr killsub
+.x:
+	rts
+
+; the creatures' sprites; long bodies' segments and lures from the pool; the shots; ink
+!zone showcre
+showcre:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	+push a1
+	+push a2
+	stz poolidx
+	+lea cre, a2
+	stz d4
+	stz d4+2
+.c:
+	stz a0
+	stz a0+2
+	lda #16
+	sta d3
+	stz d3+2
+	ldy #CR_T
+	lda [a2],y
+	sta d0
+	beq .s
+	asl			; its picture: from its kind's routine (A0, D3)
+	tax
+	jsr (pictab,x)
+	lda a0
+	ora a0+2
+	beq .s
+	ldy #CR_X+1
+	lda [a2],y
+	sta d1
+	ldy #CR_Y+1
+	lda [a2],y
+	clc
+	adc #PLAYY
+	sta d2
+	lda d3
+	lsr
+	sta d0
+	lda d1
+	sec
+	sbc d0
+	sta d1
+	lda d2
+	sec
+	sbc d0
+	sta d2
+.s:
+	lda #SL_CRE
+	clc
+	adc d4
+	sta d0
+	stz d0+2
+	jsr setspr
+	jsr segsprites		; its segments, its lure
+	lda a2
+	clc
+	adc #CRSIZE
+	sta a2
+	bcc +
+	inc a2+2
++	inc d4
+	lda d4
+	cmp #NCRE
+	bcs .ph
+	brl .c
+.ph:
+	lda poolidx		; the pool's slots not used: hidden
+	cmp #NPOOL
+	bcs .sh
+	clc
+	adc #SL_POOL
+	sta d0
+	stz a0
+	stz a0+2
+	jsr setspr
+	inc poolidx
+	bra .ph
+.sh:
+	+lea shots, a1		; the shots
+	stz d4
+.t:
+	stz a0
+	stz a0+2
+	ldy #SH_ACT
+	lda [a1],y
+	beq .ts
+	+leal spr_shot0, a0
+	ldy #SH_K
+	lda [a1],y
+	and #1
+	beq .t1
+	+leal spr_shot1, a0
+.t1:
+	ldy #SH_X+1
+	lda [a1],y
+	sec
+	sbc #4
+	sta d1
+	ldy #SH_Y+1
+	lda [a1],y
+	clc
+	adc #PLAYY-4
+	sta d2
+.ts:
+	lda #SL_SHOT
+	clc
+	adc d4
+	sta d0
+	lda #8
+	sta d3
+	jsr setspr
+	lda a1
+	clc
+	adc #SHSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	inc d4
+	lda d4
+	cmp #NSHOT
+	bcc .t
+	+lea inks, a1		; the ink: thinning for its last 40 frames
+	stz d4
+.i:
+	stz a0
+	stz a0+2
+	lda [a1]
+	beq .is
+	+leal spr_ink0, a0
+	lda [a1]
+	cmp #40
+	bcs .i1
+	+leal spr_ink1, a0
+.i1:
+	ldy #2
+	lda [a1],y
+	sec
+	sbc #16
+	sta d1
+	ldy #4
+	lda [a1],y
+	clc
+	adc #PLAYY-16
+	sta d2
+.is:
+	lda #SL_INK
+	clc
+	adc d4
+	sta d0
+	lda #32
+	sta d3
+	jsr setspr
+	lda a1
+	clc
+	adc #INKSIZE
+	sta a1
+	bcc +
+	inc a1+2
++	inc d4
+	lda d4
+	cmp #NINK
+	bcc .i
+	+pull a2
+	+pull a1
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; creature A2's segments (a moray's, an eel's) and lure (an anglerfish's), from the pool
+!zone segsprites
+segsprites:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push a0
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_ANGLER
+	bne .seg
+	jsr lurepos
+	lda d4
+	sec
+	sbc #4
+	sta d1
+	lda d5
+	clc
+	adc #PLAYY-4
+	sta d2
+	+leal spr_lure, a0
+	jsr poolspr
+	bra .x
+.seg:
+	jsr nsegs
+	lda d1
+	beq .x
+	+leal spr_seg0, a0
+	ldy #CR_T
+	lda [a2],y
+	cmp #C_EEL
+	bne .s
+	+leal spr_seg1, a0
+.s:
+	jsr segpos		; segment D1: at D4, D5 (their pixels: the words at +1)
+	+push d1
+	+push d2
+	lda d4+1
+	sec
+	sbc #4
+	sta d1
+	lda d5+1
+	clc
+	adc #PLAYY-4
+	sta d2
+	jsr poolspr
+	+pull d2
+	+pull d1
+	dec d1
+	bne .s
+.x:
+	+pull a0
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the pool's next sprite: picture A0 (8 x 8) at D1, D2 (none left: not shown)
+!zone poolspr
+poolspr:
+	+push d0
+	+push d3
+	lda poolidx
+	cmp #NPOOL
+	bcs .x
+	inc poolidx
+	clc
+	adc #SL_POOL
+	sta d0
+	lda #8
+	sta d3
+	jsr setspr
+.x:
+	+pull d3
+	+pull d0
+	rts
+
+; each kind's picture for creature A2: A0 (0: none), D3 its size
+!zone picjelly
+picjelly:
+	+leal spr_jelly0, a0	; (squeezed for 8 frames after a pulse)
+	ldy #CR_ST
+	lda [a2],y
+	cmp #8
+	bcs .x
+	+leal spr_jelly1, a0
+.x:
+	rts
+!zone picfish
+picfish:
+	+push d0		; a fish faces the way it swims
+	+push d4
+	+push d5
+	ldy #CR_VX
+	lda [a2],y
+	sta d4
+	ldy #CR_VY
+	lda [a2],y
+	sta d5
+	jsr angle32
+	lda d0
+	clc
+	adc #2
+	lsr
+	lsr
+	and #7
+	xba			; (x 128)
+	lsr
+	sta t0
+	+leal spr_fish0, a0
+	lda t0
+	jsr p6adda
+	lda #8
+	sta d3
+	stz d3+2
+	+pull d5
+	+pull d4
+	+pull d0
+	rts
+!zone picshrimp
+picshrimp:
+	ldy #CR_H		; a mantis shrimp: its claws out while it dashes
+	lda [a2],y
+	xba			; (x 512)
+	and #$ff00
+	asl
+	sta t0
+	+leal spr_shrimp0_0, a0
+	ldy #CR_ST
+	lda [a2],y
+	beq .a
+	+leal spr_shrimp1_0, a0
+.a:
+	lda t0
+	jsr p6adda
+	rts
+!zone picocto
+picocto:
+	+leal spr_octo0, a0	; (its arms move)
+	ldy #CR_A
+	lda [a2],y
+	and #$10
+	beq .a
+	+leal spr_octo1, a0
+.a:
+	lda #32
+	sta d3
+	stz d3+2
+	rts
+!zone picmoray
+picmoray:
+	stz a0			; (in its cave: not shown)
+	stz a0+2
+	ldy #CR_L
+	lda [a2],y
+	cmp #8
+	bcc .x
+	ldy #CR_H
+	lda [a2],y
+	xba			; (x 512)
+	and #$ff00
+	asl
+	sta t0
+	+leal spr_head0_0, a0
+	lda t0
+	jsr p6adda
+.x:
+	rts
+!zone picmine
+picmine:
+	+leal spr_mine0, a0	; (its light blinks)
+	ldy #CR_A
+	lda [a2],y
+	and #$10
+	beq .x
+	+leal spr_mine1, a0
+.x:
+	rts
+!zone picpuffer
+picpuffer:
+	+leal spr_puffer, a0
+	ldy #CR_ST
+	lda [a2],y
+	beq .x
+	+leal spr_pufferbig, a0
+	lda #32
+	sta d3
+	stz d3+2
+.x:
+	rts
+!zone picangler
+picangler:
+	+leal spr_angler0, a0	; (its jaws open as it lunges; facing left: mirrored)
+	ldy #CR_H
+	lda [a2],y
+	beq .a
+	+leal spr_anglerl0, a0
+.a:
+	ldy #CR_ST
+	lda [a2],y
+	cmp #1
+	bne .b
+	lda #2048
+	jsr p6adda
+.b:
+	lda #32
+	sta d3
+	stz d3+2
+	rts
+!zone piccrab
+piccrab:
+	+leal spr_crab0, a0
+	ldy #CR_A
+	lda [a2],y
+	and #$08
+	beq .x
+	+leal spr_crab1, a0
+.x:
+	rts
+!zone piceel
+piceel:
+	+leal spr_head1_0, a0	; an eel's head, facing the way it swims
+	ldy #CR_VX
+	lda [a2],y
+	bpl .x
+	lda #4*512
+	jsr p6adda
+.x:
+	rts
+
+; ---- showing it --------------------------------------------------------------------------
+
+; the frame: the sprites (the sub, darts, explosions, the creatures) and the status bar
+!zone show
+show:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push d5
+	+push d6
+	+push d7
+	+push a0
+	stz a0			; the sub: hidden unless it's playing (and blinking while
+	stz a0+2
+	lda state		; it's safe)
+	cmp #ST_PLAY
+	bne .sub
+	lda invuln
+	and #4
+	bne .sub
+	+leal spr_sub0, a0	; (16 x 16: 512 bytes each)
+	lda heading
+	xba
+	and #$ff00
+	asl
+	jsr p6adda
+.sub:
+	lda #SL_SUB
+	sta d0
+	stz d0+2
+	lda subx+1
+	sec
+	sbc #8
+	sta d1
+	lda suby+1
+	clc
+	adc #PLAYY-8
+	sta d2
+	lda #16
+	sta d3
+	stz d3+2
+	jsr setspr
+	+lea darts, a1		; the darts
+	stz d7
+	stz d7+2
+.d:
+	lda #SL_DART
+	clc
+	adc d7
+	sta d0
+	stz a0
+	stz a0+2
+	ldy #DA_ACT
+	lda [a1],y
+	beq .ds
+	+leal spr_dart, a0
+	ldy #DA_X+1
+	lda [a1],y
+	sec
+	sbc #4
+	sta d1
+	ldy #DA_Y+1
+	lda [a1],y
+	clc
+	adc #PLAYY-4
+	sta d2
+.ds:
+	lda #8
+	sta d3
+	jsr setspr
+	lda a1
+	clc
+	adc #DASIZE
+	sta a1
+	bcc +
+	inc a1+2
++	inc d7
+	lda d7
+	cmp #NDARTS
+	bcc .d
+	+lea fx, a1		; the explosions
+	stz d7
+.f:
+	lda #SL_FX
+	clc
+	adc d7
+	sta d0
+	stz a0
+	stz a0+2
+	ldy #DA_ACT
+	lda [a1],y
+	sta d1
+	beq .fs
+	lda #24			; the picture: (24 - frames left) / 4
+	sec
+	sbc d1
+	lsr
+	lsr
+	xba			; (x 512)
+	and #$ff00
+	asl
+	sta d2
+	+leal spr_boom0, a0
+	lda d2
+	jsr p6adda
+	ldy #DA_X
+	lda [a1],y
+	sec
+	sbc #8
+	sta d1
+	ldy #DA_Y
+	lda [a1],y
+	clc
+	adc #PLAYY-8
+	sta d2
+.fs:
+	lda #16
+	sta d3
+	jsr setspr
+	lda a1
+	clc
+	adc #DASIZE
+	sta a1
+	bcc +
+	inc a1+2
++	inc d7
+	lda d7
+	cmp #NFX
+	bcc .f
+	jsr showcre
+	jsr status
+	+pull a0
+	+pull d7
+	+pull d6
+	+pull d5
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; the status bar: the score, the wave, the subs, the sonar charges, the stings and the air
+!zone status
+status:
+	+push d0
+	+push d1
+	+push d2
+	+push d3
+	+push d4
+	+push a0
+	+push a1
+	lda score
+	cmp shownscore
+	bne .all
+	lda score+2
+	cmp shownscore+2
+	bne .all
+	lda statusdirty
+	bne .all
+	lda airdirty
+	bne +
+	brl .x
++	brl .air
+.all:
+	stz statusdirty
+	+movl score, shownscore
+	stz d0
+	stz d0+2
+	stz d1
+	stz d1+2
+	lda #380
+	sta d2
+	lda #PLAYY
+	sta d3
+	stz d3+2
+	lda #$001
+	sta d4
+	jsr fillrect
+	+lea strbuf, a0
+	+lea s_score, a1
+	jsr strcpy
+	+movl score, d0
+	lda #7
+	sta d1
+	jsr putnum
+	+lea s_wavet, a1
+	jsr strcpy
+	lda wave
+	inc
+	sta d0
+	stz d0+2
+	lda #2
+	sta d1
+	jsr putnum
+	+lea s_subs, a1
+	jsr strcpy
+	lda subs
+	sta d0
+	stz d0+2
+	lda #1
+	sta d1
+	jsr putnum
+	+lea s_sonar, a1
+	jsr strcpy
+	lda sonar
+	sta d0
+	stz d0+2
+	lda #1
+	sta d1
+	jsr putnum
+	+lea s_stings, a1
+	jsr strcpy
+	lda stings		; a * for each sting, - for each left (3)
+	sta d0
+	lda #2
+	sta d1
+.st:
+	+A8
+	lda #'-'
+	sta [a0]
+	+A16
+	lda d0
+	beq .st1
+	+A8
+	lda #'*'
+	sta [a0]
+	+A16
+	dec d0
+.st1:
+	inc a0
+	bne +
+	inc a0+2
++	dec d1
+	bpl .st
+	+A8
+	ldy #0
+	lda #' '
+	sta [a0],y
+	iny
+	lda #'A'
+	sta [a0],y
+	iny
+	lda #'I'
+	sta [a0],y
+	iny
+	lda #'R'
+	sta [a0],y
+	iny
+	lda #0
+	sta [a0],y
+	+A16
+	+lea strbuf, a0
+	lda #4
+	sta d0
+	sta d1
+	lda #$cef
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+.air:
+	stz airdirty		; the air gauge: 96 pixels at 380, red under 10 seconds
+	lda #380
+	sta d0
+	lda #4
+	sta d1
+	lda #96
+	sta d2
+	lda #8
+	sta d3
+	lda #$123
+	sta d4
+	jsr fillrect
+	lda air
+	ldx #96
+	jsr umul
+	ldx airmax
+	jsr udiv
+	sta d2
+	cmp #97
+	bcc .g
+	lda #96
+	sta d2
+.g:
+	lda d2
+	beq .x
+	lda #$4cf
+	sta d4
+	lda air
+	cmp #10*30
+	bcs .g2
+	lda #$f43
+	sta d4
+.g2:
+	jsr fillrect
+.x:
+	+pull a1
+	+pull a0
+	+pull d4
+	+pull d3
+	+pull d2
+	+pull d1
+	+pull d0
+	rts
+
+; ---- the multiplier and divider (for the 68000's muls, mulu, divs, divu) ------------------
+
+; t0 (low), t1 (high) = A x X, signed 16 bits each; A = the low 16 bits
+!zone smul
+smul:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 2
+	lda IO_MATH_A+2
+	sta t1
+	lda IO_MATH_A
+	sta t0
+	rts
+
+; t0 (low), t1 (high) = A x X, unsigned; A = the low 16 bits
+!zone umul
+umul:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A+2
+	sta t1
+	lda IO_MATH_A
+	sta t0
+	rts
+
+; A = t0/t1 (32 bits, signed) / X (signed), toward 0; X = the remainder (the sign of the
+; dividend). (The 68000's divs: the quotient's low 16 bits)
+!zone sdiv
+sdiv:
+	lda t0
+	sta IO_MATH_A
+	lda t1
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 4
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+
+; A = t0/t1 (32 bits) / X, unsigned; X = the remainder
+!zone udiv
+udiv:
+	lda t0
+	sta IO_MATH_A
+	lda t1
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+; ---- the hardware ------------------------------------------------------------------------
+
+; the sprite table: NSLOTS slots (hidden), then the mouse's cursor (its sprite linked after
+; the last); sprites on. (The table is little endian, as the 68000 wrote it: X is a
+; slot's offset in SPRTAB; lastslot = the last slot's long address)
+!zone sprinit
+sprinit:
+	+A8
+	lda #NSLOTS+1			; (+ the cursor)
+	sta SPRTAB
+	lda #0
+	sta SPRTAB+1
+	+A16
+	ldx #2
+.s:
+	lda #16				; 16 x 16, hidden
+	sta SPRTAB,x
+	lda #1
+	sta SPRTAB+2,x
+	lda #0
+	sta SPRTAB+4,x
+	sta SPRTAB+6,x
+	txa				; +8: the next slot (a long)
+	clc
+	adc #(SPRTAB & $ffff) + SPRSIZE
+	sta SPRTAB+8,x
+	lda #SPRTAB >> 16
+	sta SPRTAB+10,x
+	lda #KEY
+	sta SPRTAB+12,x
+	lda #0
+	sta SPRTAB+14,x
+	sta SPRTAB+16,x
+	txa
+	clc
+	adc #SPRTAB & $ffff
+	sta lastslot
+	lda #SPRTAB >> 16
+	sta lastslot+2
+	txa
+	clc
+	adc #SPRSIZE
+	tax
+	cpx #2 + NSLOTS*SPRSIZE
+	bcc .s
+	lda #SPRTAB & $ffff
+	sta IO_GR_SPRITE_TABLE
+	lda #SPRTAB >> 16
+	sta IO_GR_SPRITE_TABLE+2
+	+iob IO_GR_SPRITES_ON, $80
+	rts
+
+; sprite slot D0: picture A0 (D3 x D3: 32, 16 or 8) with its top left at D1, D2 on the screen
+; (shown); A0 = 0 hides it
+!zone setspr
+setspr:
+	lda d0
+	ldx #SPRSIZE
+	jsr umul
+	clc
+	adc #2
+	tax				; X: the slot's offset in SPRTAB
+	lda a0
+	ora a0+2
+	beq .hide
+	+A8
+	lda d3
+	sta SPRTAB,x
+	lda #$c0			; shown; its picture at the pointer
+	sta SPRTAB+1,x
+	+A16
+	lda d1
+	sta SPRTAB+4,x
+	lda d2
+	sta SPRTAB+6,x
+	lda a0
+	sta SPRTAB+14,x
+	lda a0+2
+	sta SPRTAB+16,x
+	rts
+.hide:
+	+A8
+	lda #0
+	sta SPRTAB+1,x
+	+A16
+	rts
+
+!zone hideall
+hideall:
+	+push d0
+	+push a0
+	stz a0
+	stz a0+2
+	lda #NSLOTS-1
+	sta d0
+	stz d0+2
+.h:
+	jsr setspr
+	dec d0
+	bpl .h
+	+pull a0
+	+pull d0
+	rts
+
+; the tile layer on: 32 x 32 tiles, the 15 x 8 map, under the playfield's rows
+!zone layeron
+layeron:
+	+A8
+	lda #$80
+	sta layerd
+	lda #TS
+	sta layerd+1
+	+A16
+	lda #MW
+	sta layerd+2
+	lda #MH
+	sta layerd+4
+	stz layerd+6			; not scrolled
+	stz layerd+8
+	lda #PLAYY			; the window: the playfield's rows
+	sta layerd+10
+	lda #PLAYY+PH
+	sta layerd+12
+	lda #MAPBUF & $ffff
+	sta layerd+14
+	lda #MAPBUF >> 16
+	sta layerd+16
+	lda tileset
+	sta layerd+18
+	lda tileset+2
+	sta layerd+20
+	lda #KEY
+	sta layerd+22
+	lda #(FBASE + layerd) & $ffff
+	sta IO_GR_LAYER
+	lda #(FBASE + layerd) >> 16
+	sta IO_GR_LAYER+2
+	rts
+
+!zone layeroff
+layeroff:
+	lda #0
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+2
+	rts
+
+; fill D2 x D3 pixels at D0, D1 with color D4 (the blitter)
+!zone fillrect
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	lda d1
+	sta IO_GR_BLIT_Y1
+	lda d0
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text A0 at D0, D1, color D2, D3 times the font's size (no background)
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+A8
+	lda d3
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldy #0
+	+A8
+.ch:
+	lda [a0],y
+	beq .done
+	sta IO_GR_CHAR
+	iny
+	bra .ch
+.done:
+	+A16
+	rts
+
+; text A0 centered across the screen at row D1, color D2, size D3
+!zone ctext
+ctext:
+	+push d0
+	ldy #0
+.l:
+	lda [a0],y
+	and #$00ff
+	beq .e
+	iny
+	bra .l
+.e:
+	tya				; half its width: the length x 6 x the size / 2
+	sta t2
+	asl
+	clc
+	adc t2
+	ldx d3
+	jsr umul
+	sta t2
+	lda #240
+	sec
+	sbc t2
+	sta d0
+	jsr drawtext
+	+pull d0
+	rts
+
+; ---- little helpers ----------------------------------------------------------------------
+
+; copy the string at A1 to A0 (with its 0; A0 is left at the 0, A1 after it)
+!zone strcpy
+strcpy:
+	+A8
+	lda [a1]
+	sta [a0]
+	+A16
+	and #$00ff
+	tax
+	inc a1
+	bne +
+	inc a1+2
++	txa
+	beq .r
+	inc a0
+	bne strcpy
+	inc a0+2
+	bra strcpy
+.r:
+	rts
+
+; D0.L as D1 decimal digits at A0, leading zeros (then a 0; A0 at the 0)
+!zone putnum
+putnum:
+	lda d0				; t0/t1: what's left of it
+	sta t0
+	lda d0+2
+	sta t1
+	lda #7				; from pow10end - D1 x 4
+	sec
+	sbc d1
+	asl
+	asl
+	tax
+	ldy d1
+.d:
+	lda #'0'
+	sta t2
+.s:
+	lda t1				; (unsigned, 32 bits)
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda t0
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda t0
+	sec
+	sbc pow10,x
+	sta t0
+	lda t1
+	sbc pow10+2,x
+	sta t1
+	inc t2
+	bra .s
+.w:
+	+A8
+	lda t2
+	sta [a0]
+	+A16
+	inc a0
+	bne +
+	inc a0+2
++	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	+A8
+	lda #0
+	sta [a0]
+	+A16
+	rts
+
+; D0's low byte in upper case
+!zone upper
+upper:
+	+A8
+	lda d0
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+	sta d0
+.r:
+	+A16
+	rts
+
+; D0 = the little endian word at A1 (its high word 0; A = it, N/Z by it)
+!zone ldle16
+ldle16:
+	lda [a1]
+	sta d0
+	stz d0+2
+	rts
+
+; D1 = the little endian long at A1
+!zone ldle32
+ldle32:
+	lda [a1]
+	sta d1
+	ldy #2
+	lda [a1],y
+	sta d1+2
+	rts
+
+; D0 as a little endian 16 or 32 bit number at A0
+!zone stle16
+stle16:
+	lda d0
+	sta [a0]
+	rts
+!zone stle32
+stle32:
+	lda d0
+	sta [a0]
+	ldy #2
+	lda d0+2
+	sta [a0],y
+	rts
+
+; ---- tables ------------------------------------------------------------------------------
+
+pow10:		!32	1000000,100000,10000,1000,100,10,1	; (little endian)
+pow10end:
+; the tangents of the sectors' edges, 5.625 + 11.25 x k degrees, x 256 (angle32)
+slopes:		!word	25,78,137,210,312,479,844,2599
+; each heading's direction, x 256 (0 right, then clockwise)
+hdx:		!word	256,251,237,213,181,142,98,50,0,-50,-98,-142,-181,-213,-237,-251
+		!word	-256,-251,-237,-213,-181,-142,-98,-50,0,50,98,142,181,213,237,251
+hdy:		!word	0,50,98,142,181,213,237,251,256,251,237,213,181,142,98,50
+		!word	0,-50,-98,-142,-181,-213,-237,-251,-256,-251,-237,-213,-181,-142,-98,-50
+; the 8 ways a lanternfish leader swims (1.3 pixels a frame), and a school's places round
+; its leader (pixels)
+dir8x:		!word	330,233,0,-233,-330,-233,0,233
+dir8y:		!word	0,233,330,233,0,-233,-330,-233
+ringx:		!word	0,5,-5,-11,-11,-5,5,11
+ringy:		!word	0,9,9,4,-4,-9,-9,-4
+; each kind of creature (C_): its radius (for hits), its points, the hits it takes
+radii:		!word	0,6,3,6,13,6,7,6,12,6,7
+crepoints:	!word	0,50,25,150,300,200,100,250,500,200,750
+crehp:		!word	0,1,1,1,2,2,1,1,3,1,3
+; each kind's routines: how it moves, its picture (from the table). Here (unlike the
+; 68000's offsets from the table) each entry is the routine's own address (16 bits, this
+; bank), 0 for kind 0: jmp (movetab,x) / jsr (pictab,x) with X = the kind x 2
+movetab:	!word	0,jellymove,fishmove,shrimpmove
+		!word	octomove,moraymove,minemove,puffmove
+		!word	anglermove,crabmove,eelmove
+pictab:		!word	0,picjelly,picfish,picshrimp
+		!word	picocto,picmoray,picmine,picpuffer
+		!word	picangler,piccrab,piceel
+; an electric eel's wave (pixels), a mine's bobbing
+wave32:		!word	0,8,15,22,28,33,37,39,40,39,37,33,28,22,15,8,0,-8,-15,-22,-28,-33,-37,-39,-40,-39,-37,-33,-28,-22,-15,-8
+bob:		!word	0,1,2,1,0,-1,-2,-1
+
+s_nomouse:	!text	"NO MOUSE SUPPORT IN ROM",0
+s_title:	!text	"ABYSSAL SALVAGE",0
+s_sub:		!text	"GATHER THE PEARLS OF THE DEEP",0
+s_help1:	!text	"THE SUB SWIMS TO THE RETICLE: THE FARTHER, THE FASTER",0
+s_help2:	!text	"LEFT BUTTON FIRES, RIGHT SETS OFF SONAR, MIDDLE OR P PAUSES,",0
+s_help3:	!text	"T THE SOUND, ESC GIVES UP",0
+s_start:	!text	"CLICK TO DIVE. THE ARROWS OR THE WHEEL PICK THE WAVE",0
+s_left:		!text	"<",0
+s_right:	!text	">",0
+s_quitkey:	!text	"H THE HIGH SCORES, Q TO QUIT",0
+s_hierr:	!text	"(THE HIGH SCORE FILE COULDN'T BE READ)",0
+s_hisave:	!text	"(THE HIGH SCORES COULDN'T BE SAVED)",0
+s_hitable:	!text	"THE DEEPEST DIVERS",0
+s_hitype:	!text	"A NEW HIGH SCORE! TYPE YOUR INITIALS, THEN RETURN",0
+s_higo:		!text	"CLICK TO GO ON",0
+s_hiwave:	!text	"   WAVE ",0
+s_hinone:	!text	"---  -------   WAVE --",0
+s_hifile:	!text	10,"ABYSSAL.HI"
+s_hi:		!text	"HIGH SCORE ",0
+s_wave:		!text	"WAVE ",0
+s_paused:	!text	"PAUSED (P GOES ON)",0
+s_over:		!text	"GAME OVER",0
+s_cleared:	!text	"WAVE CLEARED! BONUS ",0
+s_end1:		!text	"THE STRONGROOM IS EMPTY",0
+s_end2:		!text	"EVERY PEARL SALVAGED. CLICK TO SURFACE",0
+s_score:	!text	"SCORE ",0
+s_wavet:	!text	"  WAVE ",0
+s_subs:		!text	"  SUBS ",0
+s_sonar:	!text	"  SONAR ",0
+s_stings:	!text	"  STINGS ",0
+
+	!source "abyssalgfx.a"
+	!source "abyssalsnd.a"
+
+; ---- variables ---------------------------------------------------------------------------
+
+oldsp:		!32	0
+lastslot:	!32	0		; our last sprite (its +8: the cursor's)
+wvptr:		!32	0		; this wave's data
+tileset:	!32	0		; this part's tiles
+solidset:	!32	0		; and which are solid
+flowset:	!32	0		; their pushes (currents, vents)
+animset:	!32	0		; the tile each moves on to
+score:		!32	0
+shownscore:	!32	0
+hiscore:	!32	0
+hierr:		!word	0		; ABYSSAL.HI was there but couldn't be read
+hichanged:	!word	0		; the table (or the best wave) changed: save it
+nextsub:	!32	0		; the score that gives a sub more
+subx:		!32	0		; the sub's middle (1/256 pixels, in the playfield)
+suby:		!32	0
+subvx:		!word	0		; its speed (1/256 pixels a frame)
+subvy:		!word	0
+heading:	!word	0		; 0-31
+state:		!word	0		; ST_
+stimer:		!word	0		; frames left in ST_DEAD, ST_OUT
+stun:		!word	0		; frames it's stunned for
+invuln:		!word	0		; frames it's safe for
+cooldown:	!word	0		; frames until it can fire
+buttons:	!word	0		; the mouse's buttons held
+wave:		!word	0		; 0-29
+subs:		!word	0
+sonar:		!word	0
+stings:		!word	0
+air:		!word	0		; frames of air left
+airmax:		!word	0		; and at the wave's start
+pearls:		!word	0		; pearls left
+lost:		!word	0		; a sub lost this wave
+startwave:	!word	0		; the wave a game starts at
+crecap:		!word	0		; the most creatures at once (the wave's)
+eelpos:		!word	0		; the newest place in eelhist
+poolidx:	!word	0		; (showcre) the pool's next sprite
+streak:		!word	0		; pearls taken in a quick run (the chime's pitch)
+pearltime:	!word	0		; the frame of the last pearl
+banner:		!word	0		; frames the wave's banner shows for
+statusdirty:	!word	0
+airdirty:	!word	0
+giveup:		!word	0
+paused:		!word	0
+frame:		!word	0
+lastticks:	!word	0
+rhead:		!word	0		; the event ring
+rtail:		!word	0
+oldmode:	!byte	0
+; the MLI's parameter tables (ABYSSAL.HI)
+p_open:		!byte	3
+		!24	FBASE+s_hifile
+		!24	IOBUF
+		!byte	0
+p_rw:		!byte	4,0
+		!24	FBASE+hidata
+		!byte	HISIZE,0,0,0
+p_close:	!byte	1,0
+p_destroy:	!byte	1
+		!24	FBASE+s_hifile
+p_create:	!byte	7
+		!24	FBASE+s_hifile
+		!byte	$c3,$06,0,0,$01,0,0,0,0
+hidata:		!fill	HISIZE, 0	; ABYSSAL.HI
+layerd:		!fill	24, 0		; the tile layer's parameter block
+things_:	!fill	NTHINGS*THSIZE, 0
+darts:		!fill	NDARTS*DASIZE, 0
+fx:		!fill	NFX*DASIZE, 0
+cre:		!fill	NCRE*CRSIZE, 0	; the creatures
+shots:		!fill	NSHOT*SHSIZE, 0	; their shots (cleared with them)
+inks:		!fill	NINK*INKSIZE, 0	; ink clouds (cleared with them)
+spawnt:		!fill	NSPAWN*2, 0	; each kind's time to its next
+eelhist:	!fill	EELHIST*4, 0	; the electric eel's head's last places (x, y)
+strbuf:		!fill	100, 0
+ring:		!fill	RINGN*8, 0

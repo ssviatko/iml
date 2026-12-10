@@ -82,5 +82,3 @@
     80  fffc 00e4               reset	!word romstart			;$FFFC RESET
     81  fffe 4010               irq	!word $1040			;$FFFE IRQ (emulation): the emulation IRQ vector in RAM
     82                           
-
-; ******** done

@@ -193,6 +193,21 @@ DMA, the multiplier and the interrupt driven mouse; make builds both
 It needs fconsole (the mouse). It has music and sound effects (T switches them). See
 docs/foundry.md for how to play. docs/game-sound.md describes the games' sound system.
 
+Abyssal Salvage (abyssal/): steer a salvage sub with the mouse through 30 waves of a
+sunken wreck and the sea floor around it, gathering every pearl before the air runs
+out, then leaving through the hatch, past jellies, mantis shrimp, morays, octopus
+thieves, mines, pufferfish, anglerfish, hermit crabs, currents and electric eels. The
+same game for the 68000 and the 65816, using 32 x 32 tiles, 8 to 32 pixel sprites, the
+blitter, the multiplier and the interrupt driven mouse; the high scores are saved to
+ABYSSAL.HI with the MLI. make builds both (make abyssal). Load it at $20000 and start
+it from the monitor:
+
+    68000:  ./bload -a 20000h abyssal/abyssal68.bin    then  G 20000
+    65816:  ./bload -a 20000h abyssal/abyssal816.bin   then  G 020000
+
+It needs fconsole (the mouse). It has music and sound effects (T switches them). See
+docs/abyssal.md for how to play and docs/abyssal-waves.md for a guide to the waves.
+
 --- The mouse ---
 
 The machine has a mouse (fconsole), interrupts (68000 and 65816) and a system ROM at

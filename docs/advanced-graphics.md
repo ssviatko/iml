@@ -33,7 +33,7 @@ Byte 01 - Empty (for alignment on 68000)
 
 (Sprites start immediately after)
 
-Byte 00 - Sprite size (8 or 16, all other values illegal)
+Byte 00 - Sprite size (8, 16 or 32: 8x8, 16x16 or 32x32 pixels; all other values illegal)
 Byte 01 - Sprite enabled/disabled ($80 or $00)
 Byte 02 - Sprite copy mode
     $01 - Straight copy to screen
@@ -44,7 +44,7 @@ Byte 06-07 - Y coordinate where sprite lives on screen
 Byte 08-0B - 32 bits reserved for 24 bit address of next sprite. Zero if this is the last sprite.
 Byte 0C-0D - Transparency color (12 bits)
 Bytes 0E-?
-    Pixel data, 16 bit words that describe either an 8x8 or a 16x16 graphic.
+    Pixel data, 16 bit words that describe an 8x8, 16x16 or 32x32 graphic, row by row (32x32: 2048 bytes).
 
 Sprites only work in 4096 color modes 4, 5, 6.
 

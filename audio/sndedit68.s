@@ -992,7 +992,8 @@ c_generate:
 	sub.w	#128,d0
 	bra	.v
 .no:
-	move.b	IO_RANDBYTE,d0		; noise
+	move.b	d0,IO_RANDBYTE		; noise (writing it makes a new random byte)
+	move.b	IO_RANDBYTE,d0
 .v:
 	ext.w	d0
 	move.b	(a1,d0.w),(a0)+		; times the volume
