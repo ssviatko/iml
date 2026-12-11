@@ -11,7 +11,7 @@
 #
 # usage: python3 abyssalgen.py [outdir]
 
-import math, os, random, struct, sys
+import math, os, random, re, struct, sys
 
 BASE = 0x30000
 KEY = 0x0f0f			# the see-through color (sprites, and the video memory over the layer)
@@ -1615,11 +1615,22 @@ def main():
         f.write('; the waves\nwavetab\n')
         for i in range(len(waves)):
             f.write('\t!32 wave%d\n' % i)
-    # the sprites as a table file (docs/sprite-editor.md): 16 x 16 ones and 8 x 8 ones
-    sprs = sprs[:64]			# (the sprite editor takes 64)
-    tab = bytearray([len(sprs), 0])
+    # the sprites as a table file (docs/sprite-editor.md): 8 x 8, 16 x 16 and 32 x 32. The
+    # editor takes 64, so the turned ones are thinned: every 4th of the sub's 32 headings
+    # and the shrimp's 8, every 2nd of the fish's and the eel's heads; all the rest
+    def keep(name):
+        m = re.match(r'(sub|fish)(\d+)$', name)
+        if m:
+            return int(m.group(2)) % (4 if m.group(1) == 'sub' else 2) == 0
+        m = re.match(r'(shrimp|head)\d_(\d)$', name)
+        if m:
+            return int(m.group(2)) % (4 if m.group(1) == 'shrimp' else 2) == 0
+        return True
+    tsprs = [t for t in sprs if keep(t[0])]
+    assert len(tsprs) <= 64, len(tsprs)
+    tab = bytearray([len(tsprs), 0])
     offs = []
-    for name, size, pix in sprs:
+    for name, size, pix in tsprs:
         offs.append(len(tab))
         tab += bytes([size, 0x80, 1, 0]) + bytes(4) + bytes(4) + struct.pack('<H', KEY) + words(pix)
     for i, o in enumerate(offs):
@@ -1629,6 +1640,7 @@ def main():
         f.write(tab)
     print('abyssalgfx.bin: %d bytes at $%06x-$%06x, %d sprites, %d waves, tiles a part: %s' %
           (len(blob), BASE, BASE + len(blob) - 1, len(sprs), len(waves), ntiles))
+    print('abyssal.spr: %d sprites (%d bytes)' % (len(tsprs), len(tab)))
     if os.environ.get('ABYSSAL_REPORT'):
         report()
 

@@ -220,8 +220,8 @@ each event. docs/mouse.md has it all. Two programs use it, each for the 68000 an
     68000:  ./bload -a 20000h mouse/mousedemo68.bin    then  G 20000
     65816:  ./bload -a 20000h mouse/mousedemo816.bin   then  G 020000
 
-    the sprite editor (docs/sprite-editor.md): 8 x 8 and 16 x 16 sprites, 4096 colors,
-    paint tools; sprites and sprite tables to and from ProDOS files and memory:
+    the sprite editor (docs/sprite-editor.md): 8 x 8, 16 x 16 and 32 x 32 sprites, 4096
+    colors, paint tools; sprites and sprite tables to and from ProDOS files and memory:
     68000:  ./bload -a 20000h mouse/spred68.bin        then  G 20000
     65816:  ./bload -a 20000h mouse/spred816.bin       then  G 020000
 

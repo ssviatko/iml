@@ -2,9 +2,9 @@ The sprite editor
 =================
 
 A mouse-driven editor for the hardware sprites (docs/advanced-graphics.md). It works on
-a table of up to 64 sprites, each 8 × 8 or 16 × 16 pixels. It can load and save single
-sprites and whole tables on a ProDOS volume, take the ROM's mouse cursors, and take or
-put a sprite table anywhere in memory.
+a table of up to 64 sprites, each 8 × 8, 16 × 16 or 32 × 32 pixels. It can load and save
+single sprites and whole tables on a ProDOS volume, take the ROM's mouse cursors, and
+take or put a sprite table anywhere in memory.
 
 There are two versions that work the same: mouse/spred68.s for the 68000 and
 mouse/spred816.a for the 65816. make (or make mouse) builds both.
@@ -40,7 +40,8 @@ The screen
 
 The screen is video mode 6.
 
-**Left: the grid.** The sprite, zoomed: 15 pixels a square for 16 × 16, 30 for 8 × 8.
+**Left: the grid.** The sprite, zoomed: 30 pixels a square for 8 × 8, 15 for 16 × 16 and 7
+for 32 × 32 (that grid is 224 pixels wide, so it leaves a margin on the right and bottom).
 See-through pixels show as a gray checkerboard. Over the grid the cursor is a cross;
 elsewhere it's an arrow.
 
@@ -103,7 +104,7 @@ Each button has a key; the keys work in upper or lower case.
 | CLEAR    | C | makes every pixel see-through |
 | FLIP H   | H | mirrors the sprite left to right |
 | FLIP V   | V | mirrors it top to bottom |
-| 8/16     | Z | 16 × 16 to 8 × 8 keeps the top left quarter; 8 × 8 to 16 × 16 puts the sprite in the top left corner, with see-through round it |
+| SIZE     | Z | the next size: 8 × 8 to 16 × 16 to 32 × 32, then back to 8 × 8. Growing puts the sprite in the top left corner, with see-through round it; shrinking keeps the top left corner |
 | UNDO     | U | undoes the last change to this sprite. Press it again to redo. |
 
 **Moving through the table:**
@@ -161,7 +162,7 @@ A sprite in the file:
 
 | Offset | Size | What |
 |--------|------|------|
-| +0     | 1    | the size, 8 or 16 |
+| +0     | 1    | the size, 8, 16 or 32 |
 | +1     | 1    | $80 (shown) |
 | +2     | 1    | 1 (copy) |
 | +3     | 1    | 0 |
@@ -175,8 +176,11 @@ Every number is little endian, on both CPUs.
 To use a file in a program, load it anywhere and add the load address to each nonzero
 +8 field. Then point IO_GR_SPRITE_TABLE at it.
 
+Files are read and written 32K at a time, so a table can be bigger than 64K: 64
+sprites of 32 × 32 make a file of 131,970 bytes.
+
 The editor only reads tables like this. A file with sprites of other sizes, or whose
-pixels are at pointers, is "THAT ISN'T A TABLE OF 8 X 8 OR 16 X 16 SPRITES".
+pixels are at pointers, is "THAT ISN'T A TABLE OF 8 X 8, 16 X 16 OR 32 X 32 SPRITES".
 
 
 Memory
@@ -188,17 +192,17 @@ hardware:
 * The +8 fields are real addresses.
 * Point IO_GR_SPRITE_TABLE at it and turn the sprites on (IO_GR_SPRITES_ON = $80).
 * The sprites are at 0, 0; a program sets their places (+4, +6).
-* The address must leave room for the biggest table (64 × 16 × 16, 33,666 bytes) below
-  the video memory ($180000), and not overlap the editor at $20000-$5FFFF.
+* The address must leave room for the biggest table (64 × 32 × 32, 131,970 bytes) below
+  the video memory ($180000), and not overlap the editor at $20000-$9FFFF.
 
 **FROM MEM** asks for an address and loads the sprite table there:
 
 * It follows the +8 fields as addresses. A +8 field below the table's own address is
   taken as an offset from its start instead, so a table file loaded into memory works
   too: `./bload -a 100000h warren/warren.spr`, then FROM MEM, address 100000.
-* The table can't be in the editor's own memory, $20000-$5FFFF: the editor overwrites
-  it ("NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM"). $60000-$17FFFF is free for it.
-* It takes up to 64 sprites, 8 × 8 or 16 × 16.
+* The table can't be in the editor's own memory, $20000-$9FFFF: the editor overwrites
+  it ("NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM"). $A0000-$17FFFF is free for it.
+* It takes up to 64 sprites, 8 × 8, 16 × 16 or 32 × 32.
 * Sprites whose pixels are at a pointer (+1 bit 6) are fine. For example, address 1090
   is the mouse cursor's own sprite (docs/mouse.md).
 
@@ -208,11 +212,11 @@ hardware:
 |------------|------|
 | $020000-   | the program |
 | $030000-   | the sprite table on the screen: the preview, then the mouse cursor |
-| $040000-   | the sprites: 64 slots of 516 bytes |
-| $048200-   | the undo copy |
-| $04A000-   | the MLI's I/O buffer |
-| $04A400-   | the fill's stack |
-| $050000-$05FFFF | where files are read and written |
+| $040000-$0600FF | the sprites: 64 slots of 2052 bytes (room for 32 × 32) |
+| $060800-   | the undo copy |
+| $061000-   | the MLI's I/O buffer |
+| $061400-   | the fill's stack (8K) |
+| $070000-$09FFFF | where files are read and written |
 
 On the 65816, it also uses the direct page at $00D000 and a stack below $00E000.
 
@@ -231,11 +235,16 @@ Tips
 * **Undo while you work.** It covers one step, so a slip with FILL is one U away.
 * **8 × 8 sprites** are good for shots and small effects. The 30 pixel squares make
   them easy to paint.
+* **32 × 32 sprites** are for big things: bosses, large creatures, title pieces. To
+  start one from a 16 × 16 drawing, press Z once to grow it (the drawing lands in the top
+  left corner), then move or redraw it with the tools.
 * **The games' sprites.** make writes each game's sprites as a table file:
-  `warren/warren.spr` (Iron Warren's 19) and `foundry/foundry.spr` (59 of Foundry
-  Fall's). Copy one onto a volume and LOAD TBL it:
+  `warren/warren.spr` (Iron Warren's 19), `foundry/foundry.spr` (59 of Foundry Fall's)
+  and `abyssal/abyssal.spr` (64 of Abyssal Salvage's 112: every creature and object,
+  the 32 × 32 ones too, with fewer of the turned copies of the sub, fish, shrimp and
+  eel). Copy one onto a volume and LOAD TBL it:
 
       ./filer vol0 -e -s warren/warren.spr -d WARREN.SPR
 
   Edits there don't go back into the games by themselves: the games' pictures are
-  drawn by warrengen.py and foundrygen.py.
+  drawn by warrengen.py, foundrygen.py and abyssalgen.py.

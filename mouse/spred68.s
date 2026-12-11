@@ -3,7 +3,7 @@
 ;
 ; Load it at $20000 and run it: ./bload -a 20000h mouse/spred68.bin, then G 20000.
 ; Video mode 6, driven by the mouse (docs/mouse.md). It edits a table of up to 64 sprites,
-; 8 x 8 or 16 x 16: a zoomed grid to paint in, a palette of all 4096 colors, paint tools,
+; 8 x 8, 16 x 16 or 32 x 32: a zoomed grid to paint in, a palette of all 4096 colors, paint tools,
 ; and loading and saving sprites and whole sprite tables on a ProDOS volume, from the ROM's
 ; mouse cursors and from any sprite table in memory.
 ;
@@ -14,12 +14,12 @@
 ; Memory:
 ;   $020000-  the program
 ;   $030000-  the sprite table the screen shows: the preview, then the mouse cursor
-;   $040000-  the sprites being edited: 64 slots of 516 bytes (SLOTS)
-;   $048200-  the undo copy of a slot; $04A000- the MLI's I/O buffer; $04A400- the fill
-;             stack
-;   $050000-  files are read and written here (FBUF)
+;   $040000-  the sprites being edited: 64 slots of 2052 bytes (SLOTS), to $0600FF
+;   $060800-  the undo copy of a slot; $061000- the MLI's I/O buffer; $061400- the fill
+;             stack (8K)
+;   $070000-  files are read and written here (FBUF), in pieces of 32K, up to $09FFFF
 ;
-; A slot: +0 the size (8 or 16), +1 0, +2 the see-through color (little endian), +4 the
+; A slot: +0 the size (8, 16 or 32), +1 0, +2 the see-through color (little endian), +4 the
 ; pixels (size x size words, $0RGB little endian, row by row: a sprite's +14 on)
 
 SYSVEC		equ	$1030		; the system ROM's calls (docs/mouse.md)
@@ -62,13 +62,18 @@ IO_GR_CHAR_BG	equ	$1bfc9b
 
 SPRTAB		equ	$30000		; the screen's sprite table
 SLOTS		equ	$40000		; the sprites being edited
-SLOTSIZE	equ	516
+SLOTSIZE	equ	4+32*32*2	; (room for the biggest, 32 x 32)
 NSLOTS		equ	64
-UNDOBUF		equ	$48200
-IOBUF		equ	$4a000
-FILLSTK		equ	$4a400		; the flood fill's stack: 2 bytes a cell
-FBUF		equ	$50000
-FBUFSIZE	equ	$ffff
+UNDOBUF		equ	$60800
+IOBUF		equ	$61000
+FILLSTK		equ	$61400		; the flood fill's stack: 2 bytes a cell
+FILLMAX		equ	8192
+FBUF		equ	$70000
+FBUFEND		equ	$a0000		; (files are read up to here)
+CHUNK		equ	$8000		; (and read and written this much at a time)
+EDEND		equ	$9ffff		; the editor's memory: $20000 to here
+MAXTAB		equ	2+NSLOTS*(14+32*32*2)	; the biggest table
+CURSIZE		equ	4+16*16*2	; a ROM cursor record (MOUSE_CURSORS)
 DEFKEY		equ	$0f0f		; a new sprite's see-through color
 
 ; the screen
@@ -355,12 +360,12 @@ ingrid:
 	move.w	mx,d4
 	sub.w	#GX,d4
 	bmi.s	.no
-	cmp.w	#GW,d4
+	cmp.w	gridw,d4
 	bhs.s	.no
 	move.w	my,d5
 	sub.w	#GY,d5
 	bmi.s	.no
-	cmp.w	#GW,d5
+	cmp.w	gridw,d5
 	bhs.s	.no
 	and.l	#$ffff,d4
 	divu	zoom,d4
@@ -643,34 +648,43 @@ c_flipv:
 	dbra	d5,.row
 	bra	drawgrid
 
-; 16 x 16 to 8 x 8 (the top left quarter is kept) or 8 x 8 to 16 x 16 (see-through
-; around it), from the undo copy
+; the next size: 8 to 16 to 32 to 8. Growing puts the sprite in the top left corner,
+; see-through round it; shrinking keeps the top left corner (from the undo copy)
 c_size:
 	bsr	saveundo
 	bsr	slotaddr
 	move.w	slotsize,d0
-	moveq	#24,d1
-	sub.w	d0,d1			; the new size: 8 <-> 16
-	move.b	d1,(a0)
+	add.w	d0,d0			; the new size: double, or 8 after 32
+	cmp.w	#32,d0
+	bls.s	.ns
+	moveq	#8,d0
+.ns:
+	move.b	d0,(a0)
+	move.w	d0,d1			; D1: the new size
 	move.w	slotkey,d0
 	bsr	fillslot
+	moveq	#0,d2			; D2: the old size
+	move.b	UNDOBUF,d2
+	move.w	d2,d5			; the part kept: the smaller, D5 x D5
+	cmp.w	d1,d5
+	bls.s	.k
+	move.w	d1,d5
+.k:
 	lea	UNDOBUF+4,a1
 	lea	4(a0),a2
-	moveq	#7,d5			; 8 rows of 8
+	add.w	d2,d2			; (rows in bytes)
+	add.w	d1,d1
+	subq.w	#1,d5
+	move.w	d5,d6
 .row:
-	moveq	#7,d4
+	move.w	d6,d4
 	move.l	a1,a3
 	move.l	a2,a4
 .c:
 	move.w	(a3)+,(a4)+
 	dbra	d4,.c
-	moveq	#0,d0			; the next row: old row length, new row length
-	move.b	UNDOBUF,d0
-	add.w	d0,d0
-	adda.w	d0,a1
-	add.w	d1,d1
+	adda.w	d2,a1
 	adda.w	d1,a2
-	lsr.w	#1,d1
 	dbra	d5,.row
 	bsr	loadslot
 	bsr	setpreview
@@ -847,13 +861,13 @@ c_rom:
 	clr.b	1(a0)
 	addq.l	#2,a1
 	addq.l	#2,a0
-	move.w	#SLOTSIZE/2-2,d1	; the key and the pixels
+	move.w	#16*16,d1		; the key and the 16 x 16 pixels
 .cp:
 	move.b	(a1)+,(a0)+
 	move.b	(a1)+,(a0)+
 	dbra	d1,.cp
 	movem.l	(sp)+,d0/a0
-	lea	SLOTSIZE(a0),a0
+	lea	CURSIZE(a0),a0		; the next record
 	addq.w	#1,d0
 	cmp.w	d5,d0
 	blo.s	.l
@@ -866,9 +880,9 @@ c_rom:
 c_frommem:
 	bsr	askaddr
 	bcs	nothing
-	cmp.l	#$20000,d0		; not in the editor's own memory ($20000-$5FFFF): the
+	cmp.l	#$20000,d0		; not in the editor's own memory ($20000-$9FFFF): the
 	blo.s	.ok			; table would be overwritten
-	cmp.l	#$5ffff,d0
+	cmp.l	#EDEND,d0
 	bls	inuse
 .ok:
 	move.l	d0,a0
@@ -889,11 +903,11 @@ c_tomem:
 	bsr	askaddr
 	bcs	nothing
 	move.l	d0,d7		; (the biggest table fits: RAM below the video memory, not
-	cmp.l	#$180000-NSLOTS*526-2,d0	; over the editor at $20000-$5FFFF)
+	cmp.l	#$180000-MAXTAB,d0	; over the editor at $20000-$9FFFF)
 	bhi	inuse
-	cmp.l	#$5ffff,d0
+	cmp.l	#EDEND,d0
 	bhi.s	.ok
-	cmp.l	#$20000-NSLOTS*526-2,d0
+	cmp.l	#$20000-MAXTAB,d0
 	bhi	inuse
 .ok:
 	move.l	d0,a0
@@ -978,11 +992,11 @@ initslot:
 	movem.l	(sp)+,d0/a0
 	rts
 
-; the slot at A0: all its 256 pixels D0
+; the slot at A0: all its pixels D0 (as many as the biggest has)
 fillslot:
 	movem.l	d1/a0,-(sp)
 	addq.l	#4,a0
-	move.w	#255,d1
+	move.w	#32*32-1,d1
 .l:
 	bsr	stle
 	addq.l	#2,a0
@@ -990,7 +1004,8 @@ fillslot:
 	movem.l	(sp)+,d1/a0
 	rts
 
-; this slot's size and see-through color: slotsize, slotkey, zoom (the grid's squares)
+; this slot's size and see-through color: slotsize, slotkey, zoom (the grid's squares),
+; gridw (its width)
 loadslot:
 	movem.l	d0/a0,-(sp)
 	bsr	slotaddr
@@ -1003,6 +1018,8 @@ loadslot:
 	move.w	#GW,d0
 	divu	slotsize,d0
 	move.w	d0,zoom
+	mulu	slotsize,d0		; (the grid's width: 224 for 32 x 32)
+	move.w	d0,gridw
 	movem.l	(sp)+,d0/a0
 	rts
 
@@ -1211,7 +1228,7 @@ floodfill:
 	movem.l	(sp)+,d0-d7/a0-a1
 	rts
 .push:					; D0, D1 onto the stack, if there's room
-	cmpa.l	#FILLSTK+2048,a1
+	cmpa.l	#FILLSTK+FILLMAX,a1
 	bhs.s	.pr
 	move.w	d0,d2
 	lsl.w	#8,d2
@@ -1227,8 +1244,8 @@ floodfill:
 ; start is an offset from it, as in a table file loaded into memory) or an offset from
 ; D7. D4 =
 ; nonzero: a sprite may have its pixels at a pointer (+1 bit 6). D0 = how many were
-; taken (slot D6 on), carry clear; carry set: it isn't a table of 8 x 8 and 16 x 16
-; sprites (nothing changed)
+; taken (slot D6 on), carry clear; carry set: it isn't a table of 8 x 8, 16 x 16 and
+; 32 x 32 sprites (nothing changed)
 parsetab:
 	movem.l	d1-d7/a0-a3,-(sp)
 	move.l	a0,tbase
@@ -1250,6 +1267,8 @@ parsetab:
 	cmp.b	#8,(a2)
 	beq.s	.s
 	cmp.b	#16,(a2)
+	beq.s	.s
+	cmp.b	#32,(a2)
 	bne	.bad
 .s:
 	btst	#6,1(a2)
@@ -1385,42 +1404,60 @@ buildtab:
 
 ; ---- files -----------------------------------------------------------------------------
 
-; read the file named in path into FBUF: carry set, D0 = the MLI error if it failed
+; read the file named in path into FBUF (CHUNK at a time, to FBUFEND at most): carry set,
+; D0 = the MLI error if it failed
 readfile:
-	movem.l	d6/a6,-(sp)
+	movem.l	d5-d6/a6,-(sp)
 	lea	path,a0
 	move.l	a0,d0
 	lea	p_open+1,a0
 	bsr	stle24
 	MLICALL	$c8,p_open		; OPEN
-	bne.s	.err
+	bne	.err
 	move.b	p_open+7,p_rw+1
-	move.l	#FBUF,d0
+	move.l	#FBUF,d5		; D5: where the next piece goes
+.rd:
+	move.l	d5,d0
 	lea	p_rw+2,a0
 	bsr	stle24
-	move.w	#FBUFSIZE,d0
+	move.w	#CHUNK,d0
 	lea	p_rw+5,a0
 	bsr	stle
 	MLICALL	$ca,p_rw		; READ
+	cmp.b	#$4c,d0			; (the end of the file: done)
+	beq.s	.end
+	tst.b	d0
+	bne	.cl
+	lea	p_rw+7,a0		; a whole piece: there may be more
+	bsr	ldle
+	and.l	#$ffff,d0
+	add.l	d0,d5
+	cmp.w	#CHUNK,d0
+	blo.s	.end
+	cmp.l	#FBUFEND-CHUNK,d5
+	bls.s	.rd
+.end:
+	moveq	#0,d0
+.cl:
 	move.l	d0,-(sp)
 	move.b	p_rw+1,p_close+1
 	MLICALL	$cc,p_close		; CLOSE
 	move.l	(sp)+,d0
 	tst.b	d0
-	bne.s	.err
-	movem.l	(sp)+,d6/a6
+	bne	.err
+	movem.l	(sp)+,d5-d6/a6
 	andi	#$fe,ccr
 	rts
 .err:
-	movem.l	(sp)+,d6/a6
+	movem.l	(sp)+,d5-d6/a6
 	ori	#1,ccr
 	rts
 
-; write D0 bytes from FBUF to the file named in path (a BIN file, made anew): carry set,
-; D0 = the MLI error if it failed
+; write D0.L bytes from FBUF to the file named in path (a BIN file, made anew; CHUNK at a
+; time): carry set, D0 = the MLI error if it failed
 writefile:
-	movem.l	d5-d6/a6,-(sp)
-	move.w	d0,d5
+	movem.l	d4-d6/a6,-(sp)
+	move.l	d0,d5			; D5: what's left to write
 	lea	path,a0
 	move.l	a0,d0
 	lea	p_destroy+1,a0
@@ -1431,28 +1468,41 @@ writefile:
 	bsr	stle24
 	MLICALL	$c1,p_destroy		; DESTROY (an error: there was none)
 	MLICALL	$c0,p_create		; CREATE
-	bne.s	.err
+	bne	.err
 	MLICALL	$c8,p_open		; OPEN
-	bne.s	.err
+	bne	.err
 	move.b	p_open+7,p_rw+1
-	move.l	#FBUF,d0
+	move.l	#FBUF,d4		; D4: where the next piece is
+.wr:
+	move.l	d4,d0
 	lea	p_rw+2,a0
 	bsr	stle24
-	move.w	d5,d0
+	move.l	d5,d0			; this piece: CHUNK at most
+	cmp.l	#CHUNK,d0
+	bls.s	.p
+	move.l	#CHUNK,d0
+.p:
+	add.l	d0,d4
+	sub.l	d0,d5
 	lea	p_rw+5,a0
 	bsr	stle
 	MLICALL	$cb,p_rw		; WRITE
+	tst.b	d0
+	bne	.cl
+	tst.l	d5
+	bne.s	.wr
+.cl:
 	move.l	d0,-(sp)
 	move.b	p_rw+1,p_close+1
 	MLICALL	$cc,p_close		; CLOSE
 	move.l	(sp)+,d0
 	tst.b	d0
-	bne.s	.err
-	movem.l	(sp)+,d5-d6/a6
+	bne	.err
+	movem.l	(sp)+,d4-d6/a6
 	andi	#$fe,ccr
 	rts
 .err:
-	movem.l	(sp)+,d5-d6/a6
+	movem.l	(sp)+,d4-d6/a6
 	ori	#1,ccr
 	rts
 
@@ -1626,10 +1676,14 @@ drawall:
 ; the grid: every cell of this slot
 drawgrid:
 	movem.l	d0-d4,-(sp)
-	moveq	#GX,d0
+	moveq	#GX,d0			; (the margin a 32 x 32 grid leaves)
 	moveq	#GY,d1
 	move.w	#GW,d2
 	move.w	#GW,d3
+	move.w	#C_BG,d4
+	bsr	fillrect
+	move.w	gridw,d2
+	move.w	gridw,d3
 	move.w	#C_GRID,d4
 	bsr	fillrect
 	moveq	#0,d1
@@ -1835,6 +1889,9 @@ drawinfo:
 	cmp.w	#8,slotsize
 	beq.s	.s
 	lea	s_16x16(pc),a1
+	cmp.w	#16,slotsize
+	beq.s	.s
+	lea	s_32x32(pc),a1
 .s:
 	bsr	strcpy
 	lea	strbuf,a0
@@ -2081,7 +2138,7 @@ b_setkey:	dc.b	"SET KEY",0
 b_clear:	dc.b	"CLEAR",0
 b_fliph:	dc.b	"FLIP H",0
 b_flipv:	dc.b	"FLIP V",0
-b_size:		dc.b	"8/16",0
+b_size:		dc.b	"SIZE",0
 b_undo:		dc.b	"UNDO",0
 b_prev:		dc.b	"< PREV",0
 b_next:		dc.b	"NEXT >",0
@@ -2104,6 +2161,7 @@ s_sprite:	dc.b	"SPRITE ",0
 s_of:		dc.b	" OF ",0
 s_8x8:		dc.b	"   8 X 8",0
 s_16x16:	dc.b	"   16 X 16",0
+s_32x32:	dc.b	"   32 X 32",0
 s_askname:	dc.b	"FILE NAME: ",0
 s_askaddr:	dc.b	"ADDRESS (HEX): $",0
 s_loaded:	dc.b	"LOADED",0
@@ -2113,7 +2171,7 @@ s_put:		dc.b	"THE TABLE IS IN MEMORY",0
 s_quit:		dc.b	"QUIT THE SPRITE EDITOR? (Y/N)",0
 s_full:		dc.b	"THE TABLE IS FULL: 64 SPRITES",0
 s_inuse:	dc.b	"NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM",0
-s_bad:		dc.b	"THAT ISN'T A TABLE OF 8 X 8 OR 16 X 16 SPRITES",0
+s_bad:		dc.b	"THAT ISN'T A TABLE OF 8 X 8, 16 X 16 OR 32 X 32 SPRITES",0
 s_mlierr:	dc.b	"MLI ERROR $",0
 s_empty:	dc.b	0
 	even
@@ -2138,7 +2196,8 @@ cur:		dc.w	0		; the slot being edited
 nslots:		dc.w	0		; the sprites in the table
 slotsize:	dc.w	0		; this slot's size,
 slotkey:	dc.w	0		; its see-through color,
-zoom:		dc.w	0		; and the grid's squares (pixels apart)
+zoom:		dc.w	0		; the grid's squares (pixels apart),
+gridw:		dc.w	0		; and its width
 color:		dc.w	0		; the color painting with
 tool:		dc.w	0		; T_
 undoslot:	dc.w	0		; the slot UNDOBUF is a copy of (-1: none)
