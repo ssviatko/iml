@@ -15,6 +15,9 @@ SW_LOAD1	= SW+44
 SW_LOAD2	= SW+48
 SW_LOAD3	= SW+52
 SW_SAVE		= SW+56
+SW_TL1		= SW+64
+SW_TL2		= SW+68
+SW_TSAVE	= SW+72
 
 ; is the worker there ("IMLSPRWK" at +8)? Z set if so
 sx_there:
@@ -67,6 +70,14 @@ sx_stmt:
 	cmp #TX_SAVESHAPES
 	bne +
 	jmp sx_save
++	cmp #TX_LOADTILES
+	beq +
+	cmp #TX_LOADMAP
+	bne ++
++	jmp sx_tload
+++	cmp #TX_SAVEMAP
+	bne +
+	jmp sx_tsave
 +	jsl SW_STMT
 	rts
 
@@ -87,6 +98,10 @@ sx_clear:
 +	+A8
 	lda #0
 	sta IO_SPRON
+	sta IO_LAYER
+	sta IO_LAYER+1
+	sta IO_LAYER+2
+	sta IO_LAYER+3
 	+A16
 	rts
 
@@ -180,6 +195,82 @@ sx_save:
 	jsr sv_a1p
 	jsr getpath
 	jsl SW_SAVE			; the table at D_STRTOP, D4 long
+	+LDI32 $06,d7			; BIN
+	jmp savecommon
+
+; LOADTILES path$ [, first] / LOADMAP path$ [, address]: A = the TX number (as st_load:
+; 66 bytes for the path). The file is read to the free memory, and the worker takes it
+; from there
+sx_tload:
+	pha
+	tsc
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	lda 67,s
+	jsl SW_TL1			; the rest of the arguments
+	lda #$0a			; GET_FILE_INFO: is it a BIN file?
+	sta+3 FT
+	jsr fi_sa1
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+5
+	and #$00ff
+	cmp #$06
+	beq +
+	+ERROR E_BM
++	jsr fi_sa1
+	jsr lsopen
+	beq +
+	jmp ferr
++	lda d5
+	+STDB D_LSREF			; (an error now closes it)
+	lda #2				; GET_EOF: its length -> D4
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	lda #$d1
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+2
+	sta d4
+	lda+3 FT+4
+	and #$00ff
+	sta d4+2
+	jsr lsroom
+	+LDD32 D_STRTOP,a2
+	lda #0
+	+STDB D_LSREF			; (lsxfer closes it)
+	lda #$ca			; READ
+	jsr lsxfer
+	beq +
+	jmp ferr
++	jsl SW_TL2			; the tiles / the map from it
+	tsc
+	clc
+	adc #68
+	tcs
+	rts
+
+; SAVEMAP path$ (as st_save: 132 bytes, SAVETEMP's path, the path)
+sx_tsave:
+	tsc
+	sec
+	sbc #132
+	tcs
+	jsr fi_sa1
+	jsr sv_a1p
+	jsr getpath
+	jsl SW_TSAVE			; the map file at D_STRTOP, D4 long
 	+LDI32 $06,d7			; BIN
 	jmp savecommon
 

@@ -199,9 +199,10 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
 
     +8   "IMLSPRWK"          b816sx.a's sx_there and 65816.c look for it
     +16  $001E4000           where it was assembled for
-    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_FRAME)
-    +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS)
-    +28  jmp sw_clear        RUN, NEW, CLEAR: every sprite hidden, sprites off
+    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_TILEKEY)
+    +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS, TX_TILE, TX_TILEAT)
+    +28  jmp sw_clear        RUN, NEW, CLEAR: every sprite hidden, sprites and the
+                             tile layer off
     +32  jmp sw_cold         a cold start: the default sprite area, empty
     +36  jmp sw_block        HIMEM, LOMEM: may the block be D0..D1? (else E_PM)
     +40  jmp sw_pmshow       after ?Protected memory: " (what $lo-$hi)"
@@ -210,6 +211,11 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
     +52  jmp sw_load3        the table has been read: check it, make the shapes
     +56  jmp sw_save         SAVESHAPES: build the file at D_STRTOP, D4 long
     +60  the HELP table's long address (b816htab.a, assembled into the worker)
+    +64  jmp sw_tl1          LOADTILES / LOADMAP (A = the TX number): the arguments
+                             after the path
+    +68  jmp sw_tl2          the file has been read to D_STRTOP (A2), D4 long: make
+                             the tiles / the map from it
+    +72  jmp sw_tsave        SAVEMAP: build the map file at D_STRTOP, D4 long
 
 Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
 stays $1D, so the worker reads its own tables with long addressing (or jmp (abs,x),
@@ -217,12 +223,14 @@ which uses the program bank) and calls BASIC's routines through the fx_ stubs in
 b816sx.a (each a JSR and an RTL): fx_error, fx_evalint, fx_evaladdr, fx_peek and so on.
 An error in the worker is lda #e : jml fx_error, which unwinds as any BASIC error does.
 
-The file parts of LOADSHAPES and SAVESHAPES stay in bank $1D (sx_load, sx_save), next to
+The file parts of LOADSHAPES and SAVESHAPES (and of LOADTILES, LOADMAP and SAVEMAP:
+sx_tload, sx_tsave) stay in bank $1D (sx_load, sx_save), next to
 the MLI helpers they use (getpath, lsopen, lsxfer, savecommon and the FT table at
 $000F00); they call the worker for the rest. The worker's scratch is direct page
 $80-$A4 (SL0-SLI) and $C0-$FF (SPRITEHIT).
 
-The sprite area's header and directory are little endian here and big endian on the
+The tile keywords (docs/basic-tiles.md) are in the worker too. The sprite area's header,
+directory, tile count and map tile size are little endian here and big endian on the
 68000 (each CPU's own); the hardware's records, the pixels and the files are little
 endian on both. Without b816spr.bin, BASIC runs as before, except that the sprite
 keywords are an Illegal function call and HELP keyword finds nothing (HELP alone, the

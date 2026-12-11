@@ -952,18 +952,22 @@ SPRITEMEM address, length moves it.
 
 The area is used from the top down. Its fixed parts are at the very top:
 
-  end - $0C90   32 bytes    a header: "SHPS", the start, the length, the
+  end - $0CB0   32 bytes    a header: "SHPT", the start, the length, the
                             floor, and where the free memory ends
-  end - $0C70   2 bytes     the hardware's sprite table: its count (63)
-  end - $0C6E   1134 bytes  63 sprite records of 18 bytes, linked in order
-  end - $0800   2048 bytes  the shape directory: 256 entries of 8 bytes
+  end - $0C90   2 bytes     the hardware's sprite table: its count (63)
+  end - $0C8E   1134 bytes  63 sprite records of 18 bytes, linked in order
+  end - $0820   2048 bytes  the shape directory: 256 entries of 8 bytes
                             (size, key, where the pixels are)
+  end - $0020   24 bytes    the tile layer's settings, as the hardware reads
+                            them (see Tiles)
+  end - $0008   8 bytes     the tile count, the map's tile size
 
-(The header and the directory are BASIC's own, in each CPU's byte order.)
+(The header, the directory and the last 8 bytes are BASIC's own, in each
+CPU's byte order.)
 
-The pixels of shapes are given out below that, going down, from the start of
-the free memory towards the area's floor. The floor is normally the area's
-start. This leaves the bottom of the area unused for as long as possible, so
+The pixels of shapes (and tile sets and maps made without an address) are
+given out below that, going down, from the start of the free memory towards
+the area's floor. The floor is normally the area's start. This leaves the bottom of the area unused for as long as possible, so
 a table loaded at an address just below the area can run on into it: the
 floor then rises to just past the table's end. That is how the biggest table
 (131,970 bytes) fits at $150000 with HIMEM at $14FFFF: it ends at $170381, 898
@@ -974,16 +978,115 @@ used part, is refused (Out of memory, or ?Protected memory).
 A shape replaced by one of the same size or smaller reuses its memory; a
 bigger one gets new memory, and the old is only given back by SHAPECLEAR,
 which empties the area and puts the floor back at its start. In a 32K area
-about 29K is free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230 of
-8 x 8, or a mix. Big sets don't need a bigger area: load them at an address.
+29,520 bytes are free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230
+of 8 x 8, or a mix. Big sets don't need a bigger area: load them at an address.
 
 The area and the tables loaded at addresses aren't part of BASIC's block, so
 bsave'ing the block doesn't save them; a program loads its shapes when it
-starts. HIMEM and LOMEM refuse (?Protected memory) to take in the sprite area
-or a table that shapes are using, so the HIMEM &H14FFFF above can't be undone
+starts. HIMEM and LOMEM refuse (?Protected memory) to take in the sprite area,
+a table that shapes are using, or a tile set or map, so the HIMEM &H14FFFF above can't be undone
 by mistake while the table at $150000 is in use. Everything the hardware
 reads is little endian on both machines, and a table file is the same on
 both.
+
+
+Tiles
+-----
+
+In modes 4-6 the hardware can also draw a tile layer: a big scrolling picture
+made of tiles, under the picture and the sprites. A tile set holds up to 256
+tiles, all the same size (8 x 8, 16 x 16, 32 x 32 or 64 x 64 pixels of $RGB);
+a map holds a tile number (0-255) for each of its cells. The layer shows the
+map's tiles wherever the picture is the overlay color (TILEKEY; black, 0, to
+start with), so a program clears the screen to that color, turns the layer on,
+and then anything else it draws (a score, a message) shows over the tiles.
+Sprites show over both. Scrolling is one statement: nothing is redrawn.
+
+  10 GR(6): GRCLS
+  20 TILESET 16, 2: TILEMAP 64, 17
+  30 FILLRECTANGLE(0, 0, 15, 15, &H040): TILEGRAB 0, 0, 0
+  40 FILLRECTANGLE(0, 0, 15, 15, &H888): TILEGRAB 1, 0, 0: GRCLS
+  50 FOR X = 0 TO 63: TILE X, 0, 1: TILE X, 16, 1: NEXT
+  60 FOR Y = 0 TO 16: TILE 0, Y, 1: TILE 63, Y, 1: NEXT
+  70 TILES 1
+  80 FOR X = 0 TO 544: SCROLL X, 0: FRAME: NEXT
+  90 TILES 0: TEXT(9)
+
+Lines 20-40 make two tiles (grass and stone) and a map of 64 x 17 cells (as
+high as the screen), all grass; lines 50-60 put a wall round it. Line 80
+scrolls the view across the map, a pixel a frame.
+
+The sprite editor makes both halves: its tables are tile sets (LOADTILES), and
+its TILE MAP mode paints a map with them and saves it as a map file (LOADMAP).
+A map file's tile n is the table's sprite n, so
+
+  10 TILESET 16, 48: LOADTILES "/VOL0/DUNGEON.SPR": LOADMAP "/VOL0/LEVEL1.MAP"
+
+gives the same picture the editor showed.
+
+TILESET size, count [, address]
+    Make a tile set of count (1-256) tiles of size x size pixels (8, 16, 32
+    or 64), all black. It replaces the tile set there was. It goes into the
+    sprite area (see Sprites), or at the address (even), checked like a
+    LOADSHAPES address. A 16 x 16 tile is 512 bytes, and the area has 29,520
+    bytes free, so a big set goes at an address above HIMEM:
+      10 HIMEM &H14FFFF: TILESET 32, 64, &H150000
+TILEROW n, row, pixels$
+    Set a row of tile n from 3 hex digits a pixel (size x 3 characters).
+TILEGRAB n, x, y
+    Make tile n from the screen: the square whose top left corner is x, y.
+    Pixels off the screen come in black. Modes 4-6.
+LOADTILES path$ [, first]
+    Load a sprite editor table (a BIN file) into the tile set: its sprites
+    become tiles first, first+1, ... (first is 0 if not given). The tile set
+    must have room for all of them. A sprite of another size than the set's
+    is skipped (that tile stays as it was), so tile numbers still match the
+    sprite numbers; if none is the right size, it's an Illegal function call.
+    The file is read into free memory first, so loading doesn't need any room
+    in the sprite area.
+
+TILEMAP w, h [, address]
+    Make a map of w x h cells (each 1-65535, at most 1,048,576 cells), all
+    tile 0. It replaces the map there was. Into the sprite area, or at the
+    address (even, checked like a LOADSHAPES one).
+TILE x, y, n
+    Cell x, y (from 0, 0 at the top left) shows tile n.
+TILE(x, y)
+    The tile in cell x, y.
+MAPROW y, cells$
+    Set row y from the left from 2 hex digits a cell (up to the map's width):
+      100 FOR Y = 0 TO 13: READ R$: MAPROW Y, R$: NEXT
+      110 DATA "0101010101010101", ...
+LOADMAP path$ [, address]
+    Load a map file (the sprite editor saves them) as the map, into the sprite
+    area or at the address. If there is a tile set, the file's tile size must
+    be the same. A file that isn't BIN is a Bad file mode error; one that
+    isn't a map file is an Illegal function call (and the old map stays).
+SAVEMAP path$
+    Save the map as a map file, which the editor can open.
+
+TILES 1 / TILES 0
+    Turn the layer on (it needs a tile set and a map) or off. RUN, NEW,
+    CLEAR and MONITOR turn it off; the tile set and the map are kept, as
+    shapes are.
+SCROLL x, y
+    The map's pixel x, y shows at the screen's left edge, in the window's top
+    row (-32768 to 32767). Past the map's edges the layer is black.
+TILEWINDOW top, bottom
+    The layer shows only in screen rows top to bottom - 1 (the whole screen to
+    start with). The other rows are just the picture: a status bar.
+TILEKEY color
+    The overlay color ($000-$FFF): where the picture has it, the layer shows.
+TILEAT(x, y)
+    The tile the layer shows at screen pixel x, y, allowing for the scroll and
+    the window, or -1 if it shows none there (outside the window or the map).
+    This is how a game asks what a player is standing on:
+      300 IF TILEAT(PX + 8, PY + 16) = 1 THEN PY = PY - 1: REM a wall
+
+SHAPECLEAR forgets a tile set or map that is in the sprite area (and turns
+the layer off); one at an address is kept. SPRITEMEM address, length forgets
+both. HIMEM and LOMEM won't take in either. The technical details are in
+docs/basic-tiles.md.
 
 
 Errors
@@ -1018,7 +1121,8 @@ Errors
    40  ?Packed by another BASIC version
                                       UNPACK of a pack from a BASIC whose
                                       keywords are numbered differently
-   41  ?Protected memory              LOADSHAPES, SPRITEMEM, HIMEM or LOMEM
+   41  ?Protected memory              LOADSHAPES, SPRITEMEM, TILESET,
+                                      TILEMAP, LOADMAP, HIMEM or LOMEM
                                       would take in memory that's in use;
                                       the message says what (see Sprites)
    10  ?Redimensioned array           DIM of an array that already exists

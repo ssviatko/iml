@@ -335,7 +335,53 @@ helptab
 	!tx "SPRITEMEM address, length   move the sprite area (4K to 1M; a SHAPECLEAR)",10
 	!tx "The sprite area (normally $170000-$177FFF) holds the hardware's sprite table",10
 	!tx "and the shapes of SHAPE, SHAPEGRAB and LOADSHAPES with no address. It fills",10
-	!tx "from the top down. HIMEM and LOMEM won't take in the area or shapes in use.",10
+	!tx "from the top down (tile sets and maps without an address go there too).",10
+	!tx "HIMEM and LOMEM won't take in the area, shapes in use, or a tile set or map.",10
+	!tx 0
+	!tx "TILES",0,"TILESET",0,"TILEKEY",0,0
+	!tx "TILESET size, count [, address]   a tile set: count (1-256) black tiles of",10
+	!tx "                    size x size pixels (8, 16, 32 or 64), in the sprite area",10
+	!tx "                    or at an (even) address. It replaces the old tile set.",10
+	!tx "                    A 16 x 16 tile is 512 bytes; the area has about 29K free",10
+	!tx "                    (more: SPRITEMEM, or an address above HIMEM).",10
+	!tx "TILES 1 / TILES 0   the tile layer on / off (on needs a tile set and a map).",10
+	!tx "                    The hardware draws the map's tiles behind the picture",10
+	!tx "                    (modes 4-6): it shows wherever the picture is the key.",10
+	!tx "TILEKEY color       that color (0, black, at the start)",10
+	!tx "RUN, NEW and CLEAR turn the layer off; the tile set and map are kept.",10
+	!tx "See TILEMAP, TILEROW, LOADTILES, SCROLL, and the manual's Tiles section.",10
+	!tx 0
+	!tx "TILEMAP",0,"TILE",0,"MAPROW",0,"TILEAT",0,0
+	!tx "TILEMAP w, h [, address]   a map of w x h cells (at most 1M), all tile 0",10
+	!tx "TILE x, y, n               cell x, y shows tile n (0-255)",10
+	!tx "TILE(x, y)                 the tile in cell x, y",10
+	!tx "MAPROW y, cells$           row y from the left: 2 hex digits a cell",10
+	!tx "  MAPROW 0, ",34,"0001010203",34,10
+	!tx "TILEAT(x, y)   the tile shown at screen pixel x, y (with the scroll and the",10
+	!tx "               window), or -1: what a player is standing on",10
+	!tx 0
+	!tx "TILEROW",0,"TILEGRAB",0,0
+	!tx "TILEROW n, row, pixels$   a row of tile n: 3 hex digits a pixel",10
+	!tx "TILEGRAB n, x, y          tile n from the screen (modes 4-6): the square whose",10
+	!tx "                          top left corner is x, y (off the screen: black)",10
+	!tx 0
+	!tx "LOADTILES",0,"LOADMAP",0,"SAVEMAP",0,0
+	!tx "LOADTILES path$ [, first]   a sprite editor table's sprites become tiles",10
+	!tx "                            first, first+1, ... of the tile set (it must have",10
+	!tx "                            room; a sprite of another size is skipped)",10
+	!tx "LOADMAP path$ [, address]   a map file (the sprite editor's MAP mode saves",10
+	!tx "                            them) becomes the map, in the sprite area or at",10
+	!tx "                            the address. Its tile size must match the set's.",10
+	!tx "SAVEMAP path$               save the map as a map file",10
+	!tx "  TILESET 16, 48: LOADTILES ",34,"DUNGEON.SPR",34,": LOADMAP ",34,"LEVEL1.MAP",34,10
+	!tx 0
+	!tx "SCROLL",0,"TILEWINDOW",0,0
+	!tx "SCROLL x, y          the map pixel shown at the screen's left edge and the",10
+	!tx "                     window's top row (-32768 to 32767; outside the map is",10
+	!tx "                     black)",10
+	!tx "TILEWINDOW top, bot  the layer shows only in screen rows top to bot - 1",10
+	!tx "                     (the rest, e.g. a status bar, is just the picture)",10
+	!tx "  10 SX = SX + 1: SCROLL SX, 0: FRAME: GOTO 10",10
 	!tx 0
 	!tx "DEF",0,"FN",0,0
 	!tx "DEF FNname(params) = expr            a one line function",10

@@ -303,6 +303,10 @@ st_monitor:
 	+A8
 	lda #0
 	sta IO_SPRON			; (the sprites off)
+	sta IO_LAYER			; (and the tile layer)
+	sta IO_LAYER+1
+	sta IO_LAYER+2
+	sta IO_LAYER+3
 	+A16
 	jml $1c0003
 

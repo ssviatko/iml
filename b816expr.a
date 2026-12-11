@@ -1057,7 +1057,7 @@ xp_ptok:
 @x0:
 	cmp #TX_SHAPESIZE		; the sprites: b816sx.a
 	bcc @x1
-	cmp #TX_TICKS+1
+	cmp #TX_TILEAT+1
 	bcs @sn
 	jmp sx_fn
 @x1:

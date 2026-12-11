@@ -4,7 +4,8 @@ The sprite editor
 A mouse-driven editor for the hardware sprites (docs/advanced-graphics.md). It works on
 a table of up to 64 sprites, each 8 × 8, 16 × 16 or 32 × 32 pixels. It can load and save
 single sprites and whole tables on a ProDOS volume, take the ROM's mouse cursors, and
-take or put a sprite table anywhere in memory.
+take or put a sprite table anywhere in memory. It also makes tile maps: grids of the
+table's sprites, saved and loaded as MAP files.
 
 There are two versions that work the same: mouse/spred68.s for the 68000 and
 mouse/spred816.a for the 65816. make (or make mouse) builds both.
@@ -18,6 +19,7 @@ Contents
 * Painting
 * The buttons and keys
 * Files
+* Tile maps
 * Memory
 * Tips
 
@@ -128,10 +130,11 @@ Each button has a key; the keys work in upper or lower case.
 | FROM MEM | M | loads a sprite table from memory (replaces them all) |
 | TO MEM   | P | puts the table into memory |
 | QUIT     | Q | leaves (it asks first) |
+| TILE MAP | T | the tile map (see Tile maps) |
 
 **Undo** keeps one step, for the sprite you're on. Moving to another sprite forgets it.
 
-**Questions on the message line** (a file name, an address):
+**Questions on the message line** (a file name, an address, a map's size):
 
 * The answer starts as your last one.
 * Backspace deletes, Return accepts and Escape cancels.
@@ -183,6 +186,78 @@ The editor only reads tables like this. A file with sprites of other sizes, or w
 pixels are at pointers, is "THAT ISN'T A TABLE OF 8 X 8, 16 X 16 OR 32 X 32 SPRITES".
 
 
+Tile maps
+---------
+
+A tile map is a grid of the table's sprites, all the same size: a level, a room, a
+screen. Each cell holds a sprite's number. T (or TILE MAP) shows the map where the grid
+was; T again (or SPRITES) goes back to the sprites. The first time, the map is 32 × 32
+cells of the sprite you're on, with tiles of its size.
+
+**The view** shows the map at its real size, from the cell at its top left: 30 × 30
+cells of 8 × 8, 15 × 15 of 16 × 16 or 7 × 7 of 32 × 32. A cell whose sprite isn't in
+the table, or is another size, shows as a gray checkerboard. Over the view the cursor is
+a cross, and the cell under it has a frame.
+
+**Mouse buttons on the view:**
+
+| Button | Does |
+|--------|------|
+| left   | paints the cell with the sprite you're on (the brush), and every cell the mouse crosses while it's held |
+| right or middle | the cell's sprite becomes the brush |
+
+The brush must be the map's tile size: a sprite of another size is refused with "THE
+MAP'S TILES ARE 16 X 16" (or 8 X 8, or 32 X 32).
+
+**The lines:**
+
+* Under the view: "VIEW x,y" (the cell at the view's top left), then the cell under the
+  mouse and its sprite: "CELL 12,3: SPRITE 5".
+* The slot line: the brush, then the map's size and its tiles' size: "SPRITE 5 OF 59
+  MAP 30X14 16X16".
+
+Sprite numbers on the screen count from 1, like the slot line. In the map and its file
+they count from 0, as programs use them: SPRITE 5 is a 4 in the file.
+
+**The buttons and keys in the map:**
+
+| Button   | Key | Does |
+|----------|-----|------|
+| < PREV   | < | the sprite before (the brush) |
+| NEXT >   | > | the sprite after |
+| NEW MAP  | N | a new map. It asks "MAP SIZE (WIDTH,HEIGHT)": 1-128 cells each way. Every cell is the brush, and the tiles are its size. |
+| FILL MAP | F | makes every cell the brush |
+| LOAD MAP | L | loads a map from a file (replaces it) |
+| SAVE MAP | W | saves the map to a file |
+| SPRITES  | T | back to the sprites |
+| QUIT     | Q | leaves (it asks first); Escape too |
+| LEFT, RIGHT, UP, DOWN | the arrow keys | scroll the view half its width |
+
+The map stays while you edit the sprites, so you can go back and forth. The map keeps its
+numbers when sprites are added or deleted (ADD, DELETE, LOAD TBL), so cells can end up
+showing other sprites, or the checkerboard.
+
+**A map file** is BIN, and every number is little endian:
+
+| Offset | Size | What |
+|--------|------|------|
+| +0     | 4    | "TMAP" |
+| +4     | 1    | the tile size: 8, 16 or 32 |
+| +5     | 1    | 0 |
+| +6     | 2    | the width in cells |
+| +8     | 2    | the height in cells |
+| +10    | 2    | 0 |
+| +12    |      | width × height bytes: the cells' sprite numbers (from 0), row by row |
+
+A file that doesn't start "TMAP", has another tile size, or isn't exactly 12 + width ×
+height bytes long is "THAT ISN'T A TILE MAP OF 8 X 8, 16 X 16 OR 32 X 32 TILES". A map
+wider or higher than 128 is "A MAP IS 1-128 TILES ACROSS AND 1-128 DOWN". Either way the
+map in the editor doesn't change.
+
+To draw a map in a program, load the table and the map. For each cell, draw sprite n of
+the table at (column × size, row × size), or copy its pixels with the blitter (mode 3).
+
+
 Memory
 ------
 
@@ -216,6 +291,7 @@ hardware:
 | $060800-   | the undo copy |
 | $061000-   | the MLI's I/O buffer |
 | $061400-   | the fill's stack (8K) |
+| $064000-$067FFF | the tile map (up to 128 × 128 cells, a byte each) |
 | $070000-$09FFFF | where files are read and written |
 
 On the 65816, it also uses the direct page at $00D000 and a stack below $00E000.

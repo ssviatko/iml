@@ -28,6 +28,7 @@ IO_TICKS = IO+$24	; 2 bytes: 60 a second
 IO_BLIT = IO+$70	; the blitter (docs/accelerators.md): write to start it
 IO_SPRON = IO+$7e	; $80: the sprites on
 IO_SPRTAB = IO+$80	; 4 bytes: the sprite table's address
+IO_LAYER = IO+$84	; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH = IO+$a0	; 8 bytes, little endian: seconds since 1970 (UTC)
 IO_CLOCK_MS = IO+$a8	; 2 bytes: milliseconds
 IO_CLOCK_HOUR = IO+$aa
@@ -462,11 +463,22 @@ TX_SAVESHAPES = 45
 TX_FRAME = 49
 TX_SHAPESIZE = 50	; functions, in the order of sprftab
 TX_TICKS = 54
+; the tiles: 55-57, then 59 up (58 is a colon: a dummy in kwtab2). Codes from 59 to 127
+; are as safe as 35-57: the byte by byte scanners only look for a zero, a quote, a colon
+; and tokens ($80 up), and look for * and digits only where a statement or a jump target
+; starts, never right after $FF
+TX_TILES = 55	; statements, in sprstab too
+TX_LOADTILES = 57
+TX_LOADMAP = 62
+TX_SAVEMAP = 63
+TX_TILE = 64	; a statement, and a function: TILE(x, y)
+TX_TILEKEY = 68	; the last statement
+TX_TILEAT = 69	; a function
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER = 2	; (2: the sprite keywords. Packs of 1 still unpack)
+PACKVER = 3	; (2: the sprite keywords, 3: the tiles. Older packs unpack)
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
 TK_ERR = TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -483,7 +495,7 @@ TK_LASTFN = $f8
 ; the sprites (from the sprites section)
 SPR_AREA = $170000	; the default sprite area
 SPR_LEN = $8000
-SPMAGIC = $53485053	; "SHPS"
+SPMAGIC = $53485054	; "SHPT" (SHPS before the tiles: an old area is set up again)
 SH_START = 4
 SH_LEN = 8
 SH_FLOOR = 12
@@ -491,7 +503,10 @@ SH_FREE = 16
 SH_TAB = 32
 SH_REC = 34
 SH_DIR = 1168
-SH_SIZE = 3216
+SH_LAY = 3216	; the tile layer's parameter block (24 bytes, little endian)
+SH_TCNT = 3240	; .l how many tiles the tile set has (0: no tile set)
+SH_MSZ = 3244	; .l the tile size LOADMAP's file gave (for SAVEMAP), or 0
+SH_SIZE = 3248
 NSPR = 63
 SR_SIZE = 18
 SPRMAXF = 2+64*(14+2048)	; the biggest sprite table file

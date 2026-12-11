@@ -17,6 +17,7 @@
 ;   $040000-  the sprites being edited: 64 slots of 2052 bytes (SLOTS), to $0600FF
 ;   $060800-  the undo copy of a slot; $061000- the MLI's I/O buffer; $061400- the fill
 ;             stack (8K)
+;   $064000-  the tile map: a byte a cell, row by row, up to 128 x 128 (MAPBUF, to $067FFF)
 ;   $070000-  files are read and written here (FBUF), in pieces of 32K, up to $09FFFF
 ;
 ; A slot: +0 the size (8, 16 or 32), +1 0, +2 the see-through color (little endian), +4 the
@@ -55,6 +56,8 @@ IO_GR_BLIT_DY	equ	$1bfc7c
 IO_GR_SPRITES_ON equ	$1bfc7e
 IO_GR_SPRITE_TABLE equ	$1bfc80
 IO_GR_LAYER	equ	$1bfc84
+IO_GR_BLIT_SRC	equ	$1bfc88
+IO_GR_BLIT_STRIDE equ	$1bfc8b
 IO_GR_BLIT_COLOR equ	$1bfc8d
 IO_GR_CHAR	equ	$1bfc8f
 IO_GR_CHAR_SCALE equ	$1bfc9a
@@ -68,6 +71,8 @@ UNDOBUF		equ	$60800
 IOBUF		equ	$61000
 FILLSTK		equ	$61400		; the flood fill's stack: 2 bytes a cell
 FILLMAX		equ	8192
+MAPBUF		equ	$64000		; the tile map
+MAPMAX		equ	128		; its most cells across and down
 FBUF		equ	$70000
 FBUFEND		equ	$a0000		; (files are read up to here)
 CHUNK		equ	$8000		; (and read and written this much at a time)
@@ -86,10 +91,11 @@ SWX		equ	404		; the color and see-through color swatches
 PVX		equ	436		; the middle of the preview
 PVY		equ	116
 BTNX		equ	264		; the buttons: 4 a row, 52 apart
-BTNY		equ	142		; rows 16 apart
+BTNY		equ	140		; rows 15 apart
 BTNW		equ	50
 BTNH		equ	14
-INFOY		equ	242		; the slot line
+INFOY		equ	247		; the slot line
+MAPTY		equ	248		; the map's line, under the grid
 MSGY		equ	258		; the message line
 
 C_BG		equ	$123
@@ -150,6 +156,8 @@ start:
 	clr.w	stroke
 	move.w	#-1,shape
 	clr.b	quitreq
+	clr.w	mapmode
+	clr.w	mapw
 	moveq	#0,d0
 	moveq	#16,d1
 	bsr	initslot
@@ -310,7 +318,13 @@ mouseevent:
 	move.w	d1,mx
 	move.w	d2,my
 	move.w	d3,mbtn
-	bsr	ingrid			; the cursor: a cross over the grid, else an arrow
+	tst.w	mapmode			; the cursor: a cross over the grid (or the map), else
+	beq.s	.sg			; an arrow
+	bsr	inmap
+	bra.s	.cs
+.sg:
+	bsr	ingrid
+.cs:
 	scs	d4
 	moveq	#SHAPE_ARROW,d1
 	tst.b	d4
@@ -329,6 +343,8 @@ mouseevent:
 	beq	press
 	cmp.w	#2,d0
 	beq	release
+	tst.w	mapmode
+	bne	mapmove
 	; a move: a pen stroke goes on
 	tst.w	stroke
 	beq.s	.r
@@ -381,8 +397,15 @@ ingrid:
 press:
 	cmp.w	#3,mbtn
 	bhi	.r			; (the wheel)
+	tst.w	mapmode
+	beq.s	.sg
+	bsr	inmap
+	bcc	mappress
+	bra.s	.pal
+.sg:
 	bsr	ingrid
 	bcc	gridpress
+.pal:
 	; the palette: the left button picks the color
 	move.w	mx,d0
 	sub.w	#PX,d0
@@ -401,7 +424,7 @@ press:
 	bra	drawswatches
 .btn:
 	; a button
-	lea	buttons(pc),a0
+	bsr	btntab
 	moveq	#0,d6
 .b:
 	move.w	(a0),d0
@@ -492,6 +515,8 @@ release:
 	tst.w	stroke
 	beq.s	.r
 	clr.w	stroke
+	tst.w	mapmode
+	bne.s	.r			; (the map paints as it goes)
 	move.w	tool,d0
 	cmp.w	#T_PEN,d0
 	beq.s	.r
@@ -520,6 +545,10 @@ release:
 ; key D0 (upper case): its command
 keycmd:
 	lea	keys(pc),a0
+	tst.w	mapmode
+	beq.s	.k
+	lea	mkeys(pc),a0
+.k:
 	moveq	#0,d6
 .l:
 	move.b	(a0)+,d1
@@ -535,12 +564,17 @@ keycmd:
 	cmp.b	#27,d0			; Escape: quit too
 	bne.s	.n
 	moveq	#23,d0
+	tst.w	mapmode
+	beq	command
+	moveq	#M_QUIT,d0
 	bra	command
 .n:
 	rts
 
 ; command D0 (a button's number)
 command:
+	tst.w	mapmode
+	bne	mapcmd
 	cmp.w	#6,d0
 	bhs.s	.c
 	move.w	d0,tool			; 0-5: a tool
@@ -558,6 +592,7 @@ cmdtab:
 	dc.l	c_prev,c_next,c_add,c_del
 	dc.l	c_loadtbl,c_savetbl,c_loadspr,c_savespr
 	dc.l	c_rom,c_frommem,c_tomem,c_quit
+	dc.l	c_map
 
 ; the current color becomes the see-through color: the see-through pixels change with it
 c_setkey:
@@ -1402,10 +1437,690 @@ buildtab:
 	movem.l	(sp)+,d1-d7/a0-a3
 	rts
 
+; ---- the tile map ------------------------------------------------------------------------
+
+; The map (docs/sprite-editor.md, "Tile maps"): mapw x maph cells at MAPBUF, a byte each,
+; row by row: a sprite's number (0 = the first). All its tiles are mapsz square. The view
+; (the grid's place) shows mcols x mcols cells from vx, vy, each at its real size
+
+M_QUIT		equ	7		; (mcmdtab: Escape)
+
+; command D0 in the map
+mapcmd:
+	add.w	d0,d0
+	add.w	d0,d0
+	lea	mcmdtab(pc),a0
+	move.l	(a0,d0.w),a0
+	jmp	(a0)
+
+mcmdtab:
+	dc.l	c_prev,c_next,m_new,m_fill,m_load,m_save,m_back,c_quit
+	dc.l	m_left,m_right,m_up,m_down
+
+; T: to the map (the first time, a new 32 x 32 one of this sprite)
+c_map:
+	tst.w	mapw
+	bne.s	.has
+	move.w	#32,mapw
+	move.w	#32,maph
+	move.w	slotsize,mapsz
+	move.w	cur,d0
+	bsr	mapfill
+	clr.w	vx
+	clr.w	vy
+.has:
+	move.w	#1,mapmode
+	clr.w	stroke
+	move.w	#-1,undoslot
+	bsr	mapclamp
+	bra	drawall
+
+; back to the sprites
+m_back:
+	clr.w	mapmode
+	clr.w	stroke
+	bra	drawall
+
+; a new map: its size asked for; it's all this sprite, and of its size
+m_new:
+	lea	s_asksize(pc),a0
+	lea	sizetxt,a1
+	moveq	#7,d0
+	moveq	#2,d1
+	bsr	prompt
+	bcs	nothing
+	lea	sizetxt,a0
+	bsr	getdec
+	bcs.s	.bad
+	move.w	d0,d6
+	cmp.b	#',',(a0)+
+	bne.s	.bad
+	bsr	getdec
+	bcs.s	.bad
+	tst.b	(a0)
+	bne.s	.bad
+	move.w	d0,d7
+	tst.w	d6
+	beq.s	.bad
+	cmp.w	#MAPMAX,d6
+	bhi.s	.bad
+	tst.w	d7
+	beq.s	.bad
+	cmp.w	#MAPMAX,d7
+	bhi.s	.bad
+	move.w	d6,mapw
+	move.w	d7,maph
+	move.w	slotsize,mapsz
+	move.w	cur,d0
+	bsr	mapfill
+	clr.w	vx
+	clr.w	vy
+	bra	mapredraw
+.bad:
+	lea	s_mapdims(pc),a0
+	bra	message
+
+; every cell this sprite
+m_fill:
+	bsr	sizeok
+	bcs	nothing
+	move.w	cur,d0
+	bsr	mapfill
+	bra	mapredraw
+
+; the map to a file: "TMAP", the tile size, 0, the width, the height (little endian), 0,
+; then the cells
+m_save:
+	bsr	askname
+	bcs	nothing
+	lea	FBUF,a0
+	move.b	#'T',(a0)+
+	move.b	#'M',(a0)+
+	move.b	#'A',(a0)+
+	move.b	#'P',(a0)+
+	move.b	mapsz+1,(a0)+
+	clr.b	(a0)+
+	move.w	mapw,d0
+	bsr	stle
+	addq.l	#2,a0
+	move.w	maph,d0
+	bsr	stle
+	addq.l	#2,a0
+	clr.b	(a0)+
+	clr.b	(a0)+
+	lea	MAPBUF,a1
+	moveq	#0,d1
+	move.w	mapw,d1
+	mulu	maph,d1
+	move.l	d1,d0
+	subq.w	#1,d1
+.c:
+	move.b	(a1)+,(a0)+
+	dbra	d1,.c
+	add.l	#12,d0
+	bsr	writefile
+	bcs	mlierror
+	lea	s_saved(pc),a0
+	bra	message
+
+; a map from a file (checked first: nothing changes if it isn't one)
+m_load:
+	bsr	askname
+	bcs	nothing
+	bsr	readfile
+	bcs	mlierror
+	lea	FBUF,a0
+	move.l	rdlen,d2
+	cmp.l	#12,d2
+	blo	.bad
+	cmp.b	#'T',(a0)
+	bne	.bad
+	cmp.b	#'M',1(a0)
+	bne	.bad
+	cmp.b	#'A',2(a0)
+	bne	.bad
+	cmp.b	#'P',3(a0)
+	bne	.bad
+	moveq	#0,d3
+	move.b	4(a0),d3		; the tiles' size
+	cmp.w	#8,d3
+	beq.s	.s
+	cmp.w	#16,d3
+	beq.s	.s
+	cmp.w	#32,d3
+	bne	.bad
+.s:
+	lea	FBUF+6,a0
+	bsr	ldle
+	move.w	d0,d6			; the width
+	lea	FBUF+8,a0
+	bsr	ldle
+	move.w	d0,d7			; the height
+	tst.w	d6
+	beq	.bad
+	tst.w	d7
+	beq	.bad
+	moveq	#0,d0			; the length must be right
+	move.w	d6,d0
+	mulu	d7,d0
+	add.l	#12,d0
+	cmp.l	d2,d0
+	bne	.bad
+	cmp.w	#MAPMAX,d6		; (a good map, but bigger than the editor takes)
+	bhi	.big
+	cmp.w	#MAPMAX,d7
+	bhi	.big
+	move.w	d6,mapw
+	move.w	d7,maph
+	move.w	d3,mapsz
+	lea	FBUF+12,a0
+	lea	MAPBUF,a1
+	moveq	#0,d1
+	move.w	d6,d1
+	mulu	d7,d1
+	subq.w	#1,d1
+.c:
+	move.b	(a0)+,(a1)+
+	dbra	d1,.c
+	clr.w	vx
+	clr.w	vy
+	lea	s_loaded(pc),a0
+	bsr	message
+	bra	mapredraw
+.bad:
+	lea	s_badmap(pc),a0
+	bra	message
+.big:
+	lea	s_mapdims(pc),a0
+	bra	message
+
+; scrolling: half a view at a time
+m_left:
+	bsr.s	mapstep
+	sub.w	d0,vx
+	bpl.s	mapscr
+	clr.w	vx
+	bra.s	mapscr
+m_right:
+	bsr.s	mapstep
+	add.w	d0,vx
+	bra.s	mapscr
+m_up:
+	bsr.s	mapstep
+	sub.w	d0,vy
+	bpl.s	mapscr
+	clr.w	vy
+	bra.s	mapscr
+m_down:
+	bsr.s	mapstep
+	add.w	d0,vy
+mapscr:
+	bsr	mapclamp
+	bra	drawmap
+mapstep:
+	move.w	mcols,d0
+	lsr.w	#1,d0
+	bne.s	.r
+	moveq	#1,d0
+.r:
+	rts
+
+; is this sprite the map's tiles' size? Carry set (and a message) if not
+sizeok:
+	move.w	slotsize,d0
+	cmp.w	mapsz,d0
+	bne.s	.no
+	andi	#$fe,ccr
+	rts
+.no:
+	lea	s_ws8(pc),a0
+	cmp.w	#8,mapsz
+	beq.s	.m
+	lea	s_ws16(pc),a0
+	cmp.w	#16,mapsz
+	beq.s	.m
+	lea	s_ws32(pc),a0
+.m:
+	bsr	message
+	ori	#1,ccr
+	rts
+
+; every cell D0.B
+mapfill:
+	movem.l	d1/a0,-(sp)
+	lea	MAPBUF,a0
+	move.w	mapw,d1
+	mulu	maph,d1
+	subq.w	#1,d1
+.l:
+	move.b	d0,(a0)+
+	dbra	d1,.l
+	movem.l	(sp)+,d1/a0
+	rts
+
+; mcols (the cells the view shows across), and the view kept on the map
+mapclamp:
+	movem.l	d0-d1,-(sp)
+	move.l	#GW,d0
+	divu	mapsz,d0
+	move.w	d0,mcols
+	move.w	mapw,d1			; vx at most the width - mcols (or 0)
+	sub.w	d0,d1
+	bpl.s	.a
+	moveq	#0,d1
+.a:
+	cmp.w	vx,d1
+	bhs.s	.b
+	move.w	d1,vx
+.b:
+	move.w	maph,d1
+	sub.w	d0,d1
+	bpl.s	.c
+	moveq	#0,d1
+.c:
+	cmp.w	vy,d1
+	bhs.s	.d
+	move.w	d1,vy
+.d:
+	movem.l	(sp)+,d0-d1
+	rts
+
+; after a new map: everything that shows it
+mapredraw:
+	bsr	mapclamp
+	bsr	drawinfo
+	bra	drawmap
+
+; A0 = cell D0, D1 of the map. Keeps the rest
+mapaddr:
+	move.l	d1,-(sp)
+	and.l	#$ffff,d1
+	mulu	mapw,d1
+	add.w	d0,d1
+	lea	MAPBUF,a0
+	adda.l	d1,a0
+	move.l	(sp)+,d1
+	rts
+
+; is the mouse over a cell of the map in the view? Carry clear: D4 = its column, D5 its
+; row (in the map); carry set: no
+inmap:
+	move.w	mx,d4
+	sub.w	#GX,d4
+	bmi.s	.no
+	move.w	my,d5
+	sub.w	#GY,d5
+	bmi.s	.no
+	and.l	#$ffff,d4
+	divu	mapsz,d4
+	cmp.w	mcols,d4
+	bhs.s	.no
+	and.l	#$ffff,d5
+	divu	mapsz,d5
+	cmp.w	mcols,d5
+	bhs.s	.no
+	add.w	vx,d4
+	cmp.w	mapw,d4
+	bhs.s	.no
+	add.w	vy,d5
+	cmp.w	maph,d5
+	bhs.s	.no
+	andi	#$fe,ccr
+	rts
+.no:
+	ori	#1,ccr
+	rts
+
+; a press on cell D4, D5: the left button paints this sprite there (and as it's dragged),
+; the others take the cell's sprite as this one
+mappress:
+	cmp.w	#1,mbtn
+	bne.s	.pick
+	bsr	sizeok
+	bcs.s	.r
+	move.w	#1,stroke
+	move.w	d4,lastc
+	move.w	d5,lastr
+	bra	mapput
+.pick:
+	move.w	d4,d0
+	move.w	d5,d1
+	bsr	mapaddr
+	moveq	#0,d0
+	move.b	(a0),d0
+	cmp.w	nslots,d0
+	bhs.s	.r
+	cmp.w	cur,d0
+	beq.s	.r
+	bra	goslot
+.r:
+	rts
+
+; a move in the map: a stroke goes on, and the cell under the mouse is marked
+mapmove:
+	tst.w	stroke
+	beq.s	.h
+	moveq	#MOUSE_STATE,d0		; a button still held? (if not, the stroke is over)
+	jsr	SYSVEC
+	tst.w	d3
+	bne.s	.held
+	clr.w	stroke
+	bra.s	.h
+.held:
+	bsr	inmap
+	bcs.s	.h
+	move.w	d4,d6			; from the last cell to this one, a cell at a time
+	move.w	d5,d7
+.l:
+	move.w	lastc,d4
+	move.w	lastr,d5
+	cmp.w	d6,d4
+	beq.s	.y
+	blo.s	.xi
+	subq.w	#1,d4
+	bra.s	.y
+.xi:
+	addq.w	#1,d4
+.y:
+	cmp.w	d7,d5
+	beq.s	.p
+	blo.s	.yi
+	subq.w	#1,d5
+	bra.s	.p
+.yi:
+	addq.w	#1,d5
+.p:
+	move.w	d4,lastc
+	move.w	d5,lastr
+	bsr	mapput
+	cmp.w	d6,d4
+	bne.s	.l
+	cmp.w	d7,d5
+	bne.s	.l
+.h:
+	bra	maphover
+
+; cell D4, D5 (in the view) = this sprite
+mapput:
+	movem.l	d0-d1/a0,-(sp)
+	move.w	d4,d0
+	move.w	d5,d1
+	bsr	mapaddr
+	move.b	cur+1,(a0)
+	bsr	drawmcell
+	cmp.w	hovc,d0
+	bne.s	.r
+	cmp.w	hovr,d1
+	bne.s	.r
+	bsr	markcell
+	bsr	maptext			; (its sprite has changed)
+.r:
+	movem.l	(sp)+,d0-d1/a0
+	rts
+
+; the mark on the cell under the mouse, and the map's line
+maphover:
+	bsr	inmap
+	bcc.s	.in
+	moveq	#-1,d4
+	moveq	#-1,d5
+.in:
+	cmp.w	hovc,d4
+	bne.s	.ch
+	cmp.w	hovr,d5
+	beq.s	.r
+.ch:
+	move.w	hovc,d0			; the old one back as it was
+	bmi.s	.nm
+	move.w	hovr,d1
+	bsr	drawmcell
+.nm:
+	move.w	d4,hovc
+	move.w	d5,hovr
+	tst.w	d4
+	bmi.s	.t
+	bsr	markcell
+.t:
+	bra	maptext
+.r:
+	rts
+
+; the view: every cell of the map in it
+drawmap:
+	movem.l	d0-d4,-(sp)
+	move.w	#-2,hovc		; (no mark, and the map's line to be redrawn)
+	moveq	#GX,d0
+	moveq	#GY,d1
+	move.w	#GW,d2
+	move.w	#GW,d3
+	move.w	#C_BG,d4
+	bsr	fillrect
+	moveq	#0,d3			; the view's row
+.r:
+	cmp.w	mcols,d3
+	bhs.s	.done
+	move.w	d3,d1
+	add.w	vy,d1
+	cmp.w	maph,d1
+	bhs.s	.done
+	moveq	#0,d2			; the view's column
+.c:
+	cmp.w	mcols,d2
+	bhs.s	.nr
+	move.w	d2,d0
+	add.w	vx,d0
+	cmp.w	mapw,d0
+	bhs.s	.nr
+	bsr	drawmcell
+	addq.w	#1,d2
+	bra.s	.c
+.nr:
+	addq.w	#1,d3
+	bra.s	.r
+.done:
+	movem.l	(sp)+,d0-d4
+	bra	maphover
+
+; cell D0, D1 of the map (in the view): its sprite's pixels (the blitter's copy from
+; memory), or a checkerboard if there's no such sprite or it's another size
+drawmcell:
+	movem.l	d0-d5/a0,-(sp)
+	move.w	d0,d4			; D4, D5: where it goes on the screen
+	sub.w	vx,d4
+	mulu	mapsz,d4
+	add.w	#GX,d4
+	move.w	d1,d5
+	sub.w	vy,d5
+	mulu	mapsz,d5
+	add.w	#GY,d5
+	bsr	mapaddr
+	moveq	#0,d0
+	move.b	(a0),d0
+	cmp.w	nslots,d0
+	bhs	.bad
+	bsr	slotaddr0
+	moveq	#0,d1
+	move.b	(a0),d1
+	cmp.w	mapsz,d1
+	bne	.bad
+	move.l	a0,d0			; the source: the slot's pixels, a row size x 2 bytes
+	addq.l	#4,d0
+	move.b	d0,IO_GR_BLIT_SRC
+	lsr.l	#8,d0
+	move.b	d0,IO_GR_BLIT_SRC+1
+	lsr.l	#8,d0
+	move.b	d0,IO_GR_BLIT_SRC+2
+	move.w	mapsz,d0
+	add.w	d0,d0
+	IOW	d0,IO_GR_BLIT_STRIDE
+	move.b	#3,IO_GR_BLIT_MODE
+	moveq	#0,d0
+	IOW	d0,IO_GR_BLIT_X1
+	IOW	d0,IO_GR_BLIT_Y1
+	move.w	mapsz,d0
+	subq.w	#1,d0
+	IOW	d0,IO_GR_BLIT_X2
+	IOW	d0,IO_GR_BLIT_Y2
+	IOW	d4,IO_GR_BLIT_DX
+	IOW	d5,IO_GR_BLIT_DY
+	move.b	#0,IO_GR_BLIT
+	bra	.r
+.bad:
+	move.w	d4,d0
+	move.w	d5,d1
+	move.w	mapsz,d2
+	move.w	d2,d3
+	move.w	#C_T1,d4
+	bsr	fillrect
+	lsr.w	#1,d2
+	lsr.w	#1,d3
+	move.w	#C_T2,d4
+	bsr	fillrect
+	add.w	d2,d0
+	add.w	d3,d1
+	bsr	fillrect
+.r:
+	movem.l	(sp)+,d0-d5/a0
+	rts
+
+; a frame round the cell under the mouse (hovc, hovr)
+markcell:
+	movem.l	d0-d4,-(sp)
+	move.w	hovc,d0
+	sub.w	vx,d0
+	mulu	mapsz,d0
+	add.w	#GX,d0
+	move.w	hovr,d1
+	sub.w	vy,d1
+	mulu	mapsz,d1
+	add.w	#GY,d1
+	move.w	mapsz,d2
+	moveq	#1,d3
+	move.w	#C_BTNON,d4
+	bsr	fillrect		; the top
+	move.w	d1,-(sp)
+	add.w	mapsz,d1
+	subq.w	#1,d1
+	bsr	fillrect		; the bottom
+	move.w	(sp)+,d1
+	moveq	#1,d2
+	move.w	mapsz,d3
+	bsr	fillrect		; the left
+	add.w	mapsz,d0
+	subq.w	#1,d0
+	bsr	fillrect		; the right
+	movem.l	(sp)+,d0-d4
+	rts
+
+; the map's line under the grid: "VIEW x,y   CELL c,r: SPRITE n"
+maptext:
+	movem.l	d0-d4/a0-a1,-(sp)
+	moveq	#0,d0
+	move.w	#MAPTY,d1
+	move.w	#256,d2
+	moveq	#8,d3
+	move.w	#C_BG,d4
+	bsr	fillrect
+	lea	strbuf,a0
+	lea	s_view(pc),a1
+	bsr	strcpy
+	moveq	#0,d0
+	move.w	vx,d0
+	bsr	putdec
+	move.b	#',',(a0)+
+	move.w	vy,d0
+	bsr	putdec
+	move.w	hovc,d0
+	bmi.s	.show
+	lea	s_cell(pc),a1
+	bsr	strcpy
+	move.w	hovc,d0
+	bsr	putdec
+	move.b	#',',(a0)+
+	move.w	hovr,d0
+	bsr	putdec
+	lea	s_cellis(pc),a1
+	bsr	strcpy
+	move.l	a0,-(sp)
+	move.w	hovc,d0
+	move.w	hovr,d1
+	bsr	mapaddr
+	moveq	#0,d3
+	move.b	(a0),d3
+	move.l	(sp)+,a0
+	move.w	d3,d0
+	addq.w	#1,d0			; (numbered from 1, as SPRITE nn OF nn)
+	bsr	putdec
+.show:
+	lea	strbuf,a0
+	moveq	#GX,d0
+	move.w	#MAPTY,d1
+	move.w	#C_DIM,d2
+	bsr	text
+	movem.l	(sp)+,d0-d4/a0-a1
+	rts
+
+; a decimal number at A0 -> D0, A0 past it. Carry set: no digit, or over 9999
+getdec:
+	moveq	#0,d0
+	moveq	#0,d1
+	move.b	(a0),d1
+	sub.b	#'0',d1
+	cmp.b	#10,d1
+	bhs.s	.no
+.l:
+	move.b	(a0),d1
+	sub.b	#'0',d1
+	cmp.b	#10,d1
+	bhs.s	.ok
+	addq.l	#1,a0
+	mulu	#10,d0
+	add.w	d1,d0
+	cmp.w	#9999,d0
+	bhi.s	.no
+	bra.s	.l
+.ok:
+	andi	#$fe,ccr
+	rts
+.no:
+	ori	#1,ccr
+	rts
+
+; D0.L (0-999999) in decimal at A0, no leading zeros (then a 0); A0 moves past it
+putdec:
+	movem.l	d0-d4/a1,-(sp)
+	lea	pow10,a1
+	moveq	#5,d1
+	moveq	#0,d4			; a digit put yet
+.d:
+	move.l	(a1)+,d2
+	moveq	#'0',d3
+.s:
+	cmp.l	d2,d0
+	blo.s	.w
+	sub.l	d2,d0
+	addq.b	#1,d3
+	bra.s	.s
+.w:
+	tst.w	d1			; (the last digit always)
+	beq.s	.p
+	tst.b	d4
+	bne.s	.p
+	cmp.b	#'0',d3
+	beq.s	.n
+.p:
+	move.b	d3,(a0)+
+	st	d4
+.n:
+	dbra	d1,.d
+	clr.b	(a0)
+	movem.l	(sp)+,d0-d4/a1
+	rts
+
 ; ---- files -----------------------------------------------------------------------------
 
-; read the file named in path into FBUF (CHUNK at a time, to FBUFEND at most): carry set,
-; D0 = the MLI error if it failed
+; read the file named in path into FBUF (CHUNK at a time, to FBUFEND at most; rdlen = how
+; much): carry set, D0 = the MLI error if it failed
 readfile:
 	movem.l	d5-d6/a6,-(sp)
 	lea	path,a0
@@ -1437,6 +2152,9 @@ readfile:
 	cmp.l	#FBUFEND-CHUNK,d5
 	bls.s	.rd
 .end:
+	move.l	d5,d0			; how much was read
+	sub.l	#FBUF,d0
+	move.l	d0,rdlen
 	moveq	#0,d0
 .cl:
 	move.l	d0,-(sp)
@@ -1568,7 +2286,7 @@ askaddr:
 	rts
 
 ; prompt A0 on the message line; the answer (ending with 0, at most D0 characters, upper
-; case; D1 nonzero: hex digits only) edited in A1, which holds the last one. Return: carry
+; case; D1 1: hex digits only, 2: decimal digits and commas) edited in A1, which holds the last one. Return: carry
 ; clear; Escape: carry set
 prompt:
 	movem.l	d0-d6/a0-a2,-(sp)
@@ -1589,14 +2307,14 @@ prompt:
 	bsr	message
 .key:
 	tst.b	IO_KEYQ_SIZE
-	beq.s	.key
+	beq	.key
 	move.b	IO_KEYQ_WAITING,d0
 	move.b	d0,IO_KEYQ_DEQUEUE
 	bsr	upper
 	cmp.b	#13,d0
-	beq.s	.done
+	beq	.done
 	cmp.b	#27,d0
-	beq.s	.cancel
+	beq	.cancel
 	move.l	a1,a0			; its length
 	moveq	#0,d2
 .len:
@@ -1606,27 +2324,37 @@ prompt:
 	bra.s	.len
 .lg:
 	cmp.b	#8,d0
-	beq.s	.del
+	beq	.del
 	cmp.b	#127,d0
-	beq.s	.del
+	beq	.del
 	cmp.w	d5,d2
-	bhs.s	.key
+	bhs	.key
 	tst.w	d6
-	beq.s	.any
+	beq	.any
+	cmp.w	#2,d6
+	bne.s	.hex
+	cmp.b	#',',d0
+	beq	.put
 	cmp.b	#'0',d0
-	blo.s	.key
+	blo	.key
 	cmp.b	#'9',d0
-	bls.s	.put
+	bls	.put
+	bra	.key
+.hex:
+	cmp.b	#'0',d0
+	blo	.key
+	cmp.b	#'9',d0
+	bls	.put
 	cmp.b	#'A',d0
-	blo.s	.key
+	blo	.key
 	cmp.b	#'F',d0
-	bhi.s	.key
-	bra.s	.put
+	bhi	.key
+	bra	.put
 .any:
 	cmp.b	#32,d0
-	blo.s	.key
+	blo	.key
 	cmp.b	#126,d0
-	bhi.s	.key
+	bhi	.key
 .put:
 	move.b	d0,(a1,d2.w)
 	clr.b	1(a1,d2.w)
@@ -1675,6 +2403,8 @@ drawall:
 
 ; the grid: every cell of this slot
 drawgrid:
+	tst.w	mapmode
+	bne	drawmap
 	movem.l	d0-d4,-(sp)
 	moveq	#GX,d0			; (the margin a 32 x 32 grid leaves)
 	moveq	#GY,d1
@@ -1827,8 +2557,14 @@ hexcolor:
 
 ; every button, the current tool lit
 drawbuttons:
-	movem.l	d0-d6/a0-a1,-(sp)
-	lea	buttons(pc),a1
+	movem.l	d0-d7/a0-a1,-(sp)
+	bsr	btntab
+	move.l	a0,a1
+	move.w	tool,d7			; the lit one: the tool (none in the map)
+	tst.w	mapmode
+	beq.s	.t
+	moveq	#-1,d7
+.t:
 	moveq	#0,d6
 .b:
 	move.w	(a1),d0
@@ -1837,7 +2573,7 @@ drawbuttons:
 	moveq	#BTNW,d2
 	moveq	#BTNH,d3
 	move.w	#C_BTN,d4
-	cmp.w	tool,d6
+	cmp.w	d7,d6
 	bne.s	.f
 	move.w	#C_BTNON,d4
 .f:
@@ -1861,10 +2597,19 @@ drawbuttons:
 	addq.w	#1,d6
 	bra.s	.b
 .done:
-	movem.l	(sp)+,d0-d6/a0-a1
+	movem.l	(sp)+,d0-d7/a0-a1
 	rts
 
-; "SPRITE nn OF nn  16 X 16"
+; A0 = the buttons on show (the sprite's or the map's)
+btntab:
+	lea	buttons(pc),a0
+	tst.w	mapmode
+	beq.s	.r
+	lea	mbuttons(pc),a0
+.r:
+	rts
+
+; "SPRITE nn OF nn  16 X 16" (in the map: "SPRITE nn OF nn  MAP 32X32 16X16")
 drawinfo:
 	movem.l	d0-d4/a0-a1,-(sp)
 	move.w	#BTNX,d0
@@ -1885,6 +2630,8 @@ drawinfo:
 	bsr	strcpy
 	move.w	nslots,d0
 	bsr	putnum
+	tst.w	mapmode
+	bne.s	.m
 	lea	s_8x8(pc),a1
 	cmp.w	#8,slotsize
 	beq.s	.s
@@ -1894,6 +2641,7 @@ drawinfo:
 	lea	s_32x32(pc),a1
 .s:
 	bsr	strcpy
+.show:
 	lea	strbuf,a0
 	move.w	#BTNX,d0
 	move.w	#INFOY,d1
@@ -1901,6 +2649,21 @@ drawinfo:
 	bsr	text
 	movem.l	(sp)+,d0-d4/a0-a1
 	rts
+.m:
+	lea	s_mapinfo(pc),a1
+	bsr	strcpy
+	moveq	#0,d0
+	move.w	mapw,d0
+	bsr	putdec
+	move.b	#'X',(a0)+
+	move.w	maph,d0
+	bsr	putdec
+	move.b	#' ',(a0)+
+	move.w	mapsz,d0
+	bsr	putdec
+	move.b	#'X',(a0)+
+	bsr	putdec
+	bra.s	.show
 
 ; the message line: text A0
 message:
@@ -2094,7 +2857,7 @@ stle24:
 
 ; the buttons: x, y, then the label. The order is the commands' (command): 0-5 the tools
 	macro	BTN
-	dc.w	BTNX+(\1)*52,BTNY+(\2)*16
+	dc.w	BTNX+(\1)*52,BTNY+(\2)*15
 	dc.l	\3
 	endm
 buttons:
@@ -2122,10 +2885,31 @@ buttons:
 	BTN	1,5,b_frommem
 	BTN	2,5,b_tomem
 	BTN	3,5,b_quit
+	BTN	0,6,b_map
 	dc.w	-1
 
 ; the keys, in the same order
-keys:	dc.b	"123456KCHVZU<>ADLWISRMPQ",0
+keys:	dc.b	"123456KCHVZU<>ADLWISRMPQT",0
+	even
+
+; the map's buttons (mapcmd): the order of mcmdtab
+mbuttons:
+	BTN	0,0,b_prev
+	BTN	1,0,b_next
+	BTN	2,0,b_newmap
+	BTN	3,0,b_fillmap
+	BTN	0,1,b_loadmap
+	BTN	1,1,b_savemap
+	BTN	2,1,b_sprites
+	BTN	3,1,b_quit
+	BTN	0,2,b_left
+	BTN	1,2,b_right
+	BTN	2,2,b_up
+	BTN	3,2,b_down
+	dc.w	-1
+
+; and their keys (the arrows: left 8, right 11, up 9, down 10)
+mkeys:	dc.b	"<>NFLWTQ",8,11,9,10,0
 	even
 
 b_pen:		dc.b	"PEN",0
@@ -2152,6 +2936,16 @@ b_rom:		dc.b	"ROM CURS",0
 b_frommem:	dc.b	"FROM MEM",0
 b_tomem:	dc.b	"TO MEM",0
 b_quit:		dc.b	"QUIT",0
+b_map:		dc.b	"TILE MAP",0
+b_newmap:	dc.b	"NEW MAP",0
+b_fillmap:	dc.b	"FILL MAP",0
+b_loadmap:	dc.b	"LOAD MAP",0
+b_savemap:	dc.b	"SAVE MAP",0
+b_sprites:	dc.b	"SPRITES",0
+b_left:		dc.b	"LEFT",0
+b_right:	dc.b	"RIGHT",0
+b_up:		dc.b	"UP",0
+b_down:		dc.b	"DOWN",0
 
 s_hello:	dc.b	"IML SPRITE EDITOR. LEFT PAINTS, RIGHT ERASES, MIDDLE PICKS",0
 s_nomouse:	dc.b	"NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
@@ -2173,6 +2967,16 @@ s_full:		dc.b	"THE TABLE IS FULL: 64 SPRITES",0
 s_inuse:	dc.b	"NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM",0
 s_bad:		dc.b	"THAT ISN'T A TABLE OF 8 X 8, 16 X 16 OR 32 X 32 SPRITES",0
 s_mlierr:	dc.b	"MLI ERROR $",0
+s_mapinfo:	dc.b	"  MAP ",0
+s_view:		dc.b	"VIEW ",0
+s_cell:		dc.b	"   CELL ",0
+s_cellis:	dc.b	": SPRITE ",0
+s_asksize:	dc.b	"MAP SIZE (WIDTH,HEIGHT): ",0
+s_mapdims:	dc.b	"A MAP IS 1-128 TILES ACROSS AND 1-128 DOWN",0
+s_badmap:	dc.b	"THAT ISN'T A TILE MAP OF 8 X 8, 16 X 16 OR 32 X 32 TILES",0
+s_ws8:		dc.b	"THE MAP'S TILES ARE 8 X 8",0
+s_ws16:		dc.b	"THE MAP'S TILES ARE 16 X 16",0
+s_ws32:		dc.b	"THE MAP'S TILES ARE 32 X 32",0
 s_empty:	dc.b	0
 	even
 pow10:		dc.l	100000,10000,1000,100,10,1
@@ -2211,9 +3015,20 @@ mx:		dc.w	0		; the mouse at the last event
 my:		dc.w	0
 mbtn:		dc.w	0
 shape:		dc.w	0		; the cursor shape set
+mapmode:	dc.w	0		; nonzero: the tile map is on the screen
+mapw:		dc.w	0		; the map's size in tiles (0: no map yet)
+maph:		dc.w	0
+mapsz:		dc.w	0		; its tiles' size
+vx:		dc.w	0		; the cell at the view's top left
+vy:		dc.w	0
+mcols:		dc.w	0		; cells the view shows across (and down)
+hovc:		dc.w	0		; the cell marked under the mouse (-1: none)
+hovr:		dc.w	0
+rdlen:		dc.l	0		; readfile: how much it read
 quitreq:	dc.b	0
 oldmode:	dc.b	0
 path:		ds.b	66		; a counted pathname
 name:		ds.b	42		; the file name (as typed)
 addrtxt:	ds.b	8		; the address (as typed)
+sizetxt:	dc.b	"32,32",0,0,0	; the map's size (as typed)
 strbuf:		ds.b	96

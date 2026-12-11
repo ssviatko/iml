@@ -383,6 +383,10 @@ kwtab2:
 	!tx "SPRITESHOW",0,"SHAPE",0,"SHAPEPLOT",0,"SHAPEROW",0,"SHAPEGRAB",0,"LOADSHAPES",0
 	!tx "SAVESHAPES",0,"SHAPECLEAR",0,"STAMP",0,"SPRITEMEM",0,"FRAME",0
 	!tx "SHAPESIZE",0,"SPRITEX",0,"SPRITEY",0,"SPRITEHIT",0,"TICKS",0
+	!tx "TILES",0,"TILESET",0,"LOADTILES",0
+	!byte 1,0
+	!tx "TILEGRAB",0,"TILEROW",0,"TILEMAP",0,"LOADMAP",0,"SAVEMAP",0,"TILE",0
+	!tx "MAPROW",0,"SCROLL",0,"TILEWINDOW",0,"TILEKEY",0,"TILEAT",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -817,7 +821,7 @@ newstmt:
 @xs:
 	cmp #TX_SPRITES			; the sprites: b816sx.a
 	bcc @xs0
-	cmp #TX_FRAME+1
+	cmp #TX_TILEKEY+1
 	bcs @xs0
 	jsr sx_stmt
 	bra after_stmt

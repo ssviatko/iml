@@ -47,6 +47,7 @@ IO_TICKS	equ	IO+$24		; 2 bytes: 60 a second
 IO_BLIT		equ	IO+$70		; the blitter (docs/accelerators.md): write to start it
 IO_SPRON	equ	IO+$7e		; $80: the sprites on
 IO_SPRTAB	equ	IO+$80		; 4 bytes: the sprite table's address
+IO_LAYER	equ	IO+$84		; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH	equ	IO+$a0		; 8 bytes, little endian: seconds since 1970 (UTC)
 IO_CLOCK_MS	equ	IO+$a8		; 2 bytes: milliseconds
 IO_CLOCK_HOUR	equ	IO+$aa
@@ -485,11 +486,22 @@ TX_SAVESHAPES	equ	45
 TX_FRAME	equ	49
 TX_SHAPESIZE	equ	50		; functions, in the order of sprftab
 TX_TICKS	equ	54
+; the tiles: 55-57, then 59 up (58 is a colon: a dummy in kwtab2). Codes from 59 to 127
+; are as safe as 35-57: the byte by byte scanners only look for a zero, a quote, a colon
+; and tokens ($80 up), and look for * and digits only where a statement or a jump target
+; starts, never right after $FF
+TX_TILES	equ	55		; statements, in sprstab too
+TX_LOADTILES	equ	57
+TX_LOADMAP	equ	62
+TX_SAVEMAP	equ	63
+TX_TILE		equ	64		; a statement, and a function: TILE(x, y)
+TX_TILEKEY	equ	68		; the last statement
+TX_TILEAT	equ	69		; a function
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER		equ	2		; (2: the sprite keywords. Packs of 1 still unpack)
+PACKVER		equ	3		; (2: the sprite keywords, 3: the tiles. Older packs unpack)
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
 TK_ERR		equ	TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -1868,6 +1880,9 @@ kwtab2:
 	dc.b "SPRITESHOW",0,"SHAPE",0,"SHAPEPLOT",0,"SHAPEROW",0,"SHAPEGRAB",0,"LOADSHAPES",0
 	dc.b "SAVESHAPES",0,"SHAPECLEAR",0,"STAMP",0,"SPRITEMEM",0,"FRAME",0
 	dc.b "SHAPESIZE",0,"SPRITEX",0,"SPRITEY",0,"SPRITEHIT",0,"TICKS",0
+	dc.b "TILES",0,"TILESET",0,"LOADTILES",0,1,0,"TILEGRAB",0,"TILEROW",0,"TILEMAP",0
+	dc.b "LOADMAP",0,"SAVEMAP",0,"TILE",0,"MAPROW",0,"SCROLL",0,"TILEWINDOW",0
+	dc.b "TILEKEY",0,"TILEAT",0
 	dc.b 0
 	even
 
@@ -2196,7 +2211,7 @@ newstmt:
 .sq:
 	cmp.b #TX_SPRITE,d0
 	bcs ns_sn
-	cmp.b #TX_FRAME,d0
+	cmp.b #TX_TILEKEY,d0
 	bhi ns_sn
 	sub.b #TX_SPRITE,d0
 	and.w #$ff,d0
@@ -2565,6 +2580,7 @@ st_data:
 
 st_monitor:
 	clr.b IO_SPRON			; (the sprites off)
+	jsr layoff			; (and the tile layer)
 	moveq #9,d0
 	trap #15
 
@@ -4805,7 +4821,7 @@ primary:
 	beq fn_textwidth
 	cmp.b #TX_SHAPESIZE,d0
 	bcs .x1
-	cmp.b #TX_TICKS,d0
+	cmp.b #TX_TILEAT,d0
 	bhi .sn
 	sub.b #TX_SHAPESIZE,d0
 	add.w d0,d0
@@ -12740,7 +12756,53 @@ helptab:
 	dc.b "SPRITEMEM address, length   move the sprite area (4K to 1M; a SHAPECLEAR)",10
 	dc.b "The sprite area (normally $170000-$177FFF) holds the hardware's sprite table",10
 	dc.b "and the shapes of SHAPE, SHAPEGRAB and LOADSHAPES with no address. It fills",10
-	dc.b "from the top down. HIMEM and LOMEM won't take in the area or shapes in use.",10
+	dc.b "from the top down (tile sets and maps without an address go there too).",10
+	dc.b "HIMEM and LOMEM won't take in the area, shapes in use, or a tile set or map.",10
+	dc.b 0
+	dc.b "TILES",0,"TILESET",0,"TILEKEY",0,0
+	dc.b "TILESET size, count [, address]   a tile set: count (1-256) black tiles of",10
+	dc.b "                    size x size pixels (8, 16, 32 or 64), in the sprite area",10
+	dc.b "                    or at an (even) address. It replaces the old tile set.",10
+	dc.b "                    A 16 x 16 tile is 512 bytes; the area has about 29K free",10
+	dc.b "                    (more: SPRITEMEM, or an address above HIMEM).",10
+	dc.b "TILES 1 / TILES 0   the tile layer on / off (on needs a tile set and a map).",10
+	dc.b "                    The hardware draws the map's tiles behind the picture",10
+	dc.b "                    (modes 4-6): it shows wherever the picture is the key.",10
+	dc.b "TILEKEY color       that color (0, black, at the start)",10
+	dc.b "RUN, NEW and CLEAR turn the layer off; the tile set and map are kept.",10
+	dc.b "See TILEMAP, TILEROW, LOADTILES, SCROLL, and the manual's Tiles section.",10
+	dc.b 0
+	dc.b "TILEMAP",0,"TILE",0,"MAPROW",0,"TILEAT",0,0
+	dc.b "TILEMAP w, h [, address]   a map of w x h cells (at most 1M), all tile 0",10
+	dc.b "TILE x, y, n               cell x, y shows tile n (0-255)",10
+	dc.b "TILE(x, y)                 the tile in cell x, y",10
+	dc.b "MAPROW y, cells$           row y from the left: 2 hex digits a cell",10
+	dc.b "  MAPROW 0, ",34,"0001010203",34,10
+	dc.b "TILEAT(x, y)   the tile shown at screen pixel x, y (with the scroll and the",10
+	dc.b "               window), or -1: what a player is standing on",10
+	dc.b 0
+	dc.b "TILEROW",0,"TILEGRAB",0,0
+	dc.b "TILEROW n, row, pixels$   a row of tile n: 3 hex digits a pixel",10
+	dc.b "TILEGRAB n, x, y          tile n from the screen (modes 4-6): the square whose",10
+	dc.b "                          top left corner is x, y (off the screen: black)",10
+	dc.b 0
+	dc.b "LOADTILES",0,"LOADMAP",0,"SAVEMAP",0,0
+	dc.b "LOADTILES path$ [, first]   a sprite editor table's sprites become tiles",10
+	dc.b "                            first, first+1, ... of the tile set (it must have",10
+	dc.b "                            room; a sprite of another size is skipped)",10
+	dc.b "LOADMAP path$ [, address]   a map file (the sprite editor's MAP mode saves",10
+	dc.b "                            them) becomes the map, in the sprite area or at",10
+	dc.b "                            the address. Its tile size must match the set's.",10
+	dc.b "SAVEMAP path$               save the map as a map file",10
+	dc.b "  TILESET 16, 48: LOADTILES ",34,"DUNGEON.SPR",34,": LOADMAP ",34,"LEVEL1.MAP",34,10
+	dc.b 0
+	dc.b "SCROLL",0,"TILEWINDOW",0,0
+	dc.b "SCROLL x, y          the map pixel shown at the screen's left edge and the",10
+	dc.b "                     window's top row (-32768 to 32767; outside the map is",10
+	dc.b "                     black)",10
+	dc.b "TILEWINDOW top, bot  the layer shows only in screen rows top to bot - 1",10
+	dc.b "                     (the rest, e.g. a status bar, is just the picture)",10
+	dc.b "  10 SX = SX + 1: SCROLL SX, 0: FRAME: GOTO 10",10
 	dc.b 0
 	dc.b "DEF",0,"FN",0,0
 	dc.b "DEF FNname(params) = expr            a one line function",10
@@ -13115,7 +13177,7 @@ fontend:
 
 SPR_AREA	equ	$170000		; the default sprite area
 SPR_LEN		equ	$8000
-SPMAGIC		equ	$53485053	; "SHPS"
+SPMAGIC		equ	$53485054	; "SHPT" (SHPS before the tiles: an old area is set up again)
 SH_START	equ	4
 SH_LEN		equ	8
 SH_FLOOR	equ	12
@@ -13123,7 +13185,10 @@ SH_FREE		equ	16
 SH_TAB		equ	32
 SH_REC		equ	34
 SH_DIR		equ	1168
-SH_SIZE		equ	3216
+SH_LAY		equ	3216		; the tile layer's parameter block (24 bytes, little endian)
+SH_TCNT		equ	3240		; .l how many tiles the tile set has (0: no tile set)
+SH_MSZ		equ	3244		; .l the tile size LOADMAP's file gave (for SAVEMAP), or 0
+SH_SIZE		equ	3248
 NSPR		equ	63
 SR_SIZE		equ	18
 SPRMAXF		equ	2+64*(14+2048)	; the biggest sprite table file
@@ -13218,20 +13283,24 @@ spinit:
 	lea SR_SIZE(a0),a0
 	dbra d2,.r
 	lea SH_DIR(a4),a0
-	move.w #511,d2
+	move.w #511+8,d2		; (and the layer's block, the tile count, the map's size)
 .d:
 	clr.l (a0)+
 	dbra d2,.d
+	move.w #$ff7f,SH_LAY+12(a4)	; the window: rows 0 to 32766 (the whole screen)
+	bsr layoff
 	movem.l (sp)+,d2/a0
 	rts
 
 ; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps all
 spclear:
 	clr.b IO_SPRON
+	bsr layoff
 	movem.l d0-d2/a0/a4,-(sp)
 	bsr spaddr
 	bsr spvalid
 	bne .r
+	clr.b SH_LAY(a4)		; (the layer off)
 	lea SH_REC+1(a4),a0
 	moveq #NSPR-1,d2
 .l:
@@ -13285,6 +13354,8 @@ spfc:
 	ERROR E_FC
 spom:
 	ERROR E_OM
+spsn:
+	ERROR E_SN
 
 ; record A0 shows shape D2.B (directory entry A1): its size, color, pixels. Keeps all
 setrec:
@@ -13400,7 +13471,7 @@ sprotect:
 	cmp.l d3,d1
 	bhi pmerr0
 .nb:
-	tst.b d2
+	btst #0,d2
 	bne .na
 	move.l SH_FREE(a4),d3		; the area's used part
 	move.l SH_START(a4),d4
@@ -13413,6 +13484,18 @@ sprotect:
 	lea pm_area(pc),a0
 	bra pmerr
 .na:
+	btst #1,d2			; the tile set (unless it is being replaced)
+	bne .nt
+	bsr tsrange
+	lea pm_tset(pc),a0
+	bsr spovl
+.nt:
+	btst #2,d2			; the tile map (likewise)
+	bne .nm
+	bsr tmrange
+	lea pm_tmap(pc),a0
+	bsr spovl
+.nm:
 	cmp.l #MLI_FBUFS,d1
 	bhi .buf
 	movem.l (sp)+,d3-d4
@@ -13446,6 +13529,10 @@ pm_buf:
 	dc.b "buffers, video and ROM",0
 pm_shp:
 	dc.b "shapes in use",0
+pm_tset:
+	dc.b "the tile set",0
+pm_tmap:
+	dc.b "the tile map",0
 	even
 
 ; HIMEM, LOMEM: may BASIC's block be D0..D1 (the last byte)? Not over the sprite area or
@@ -13490,6 +13577,14 @@ spblock:
 .n:
 	addq.l #8,a1
 	dbra d1,.l
+	move.l d2,d0			; the block: D0..D1-1
+	move.l d3,d1
+	bsr tsrange			; not over the tile set or the map either
+	lea pm_tset(pc),a0
+	bsr spovl
+	bsr tmrange
+	lea pm_tmap(pc),a0
+	bsr spovl
 .r:
 	movem.l (sp)+,d0-d4/a0-a1/a4
 	rts
@@ -13672,9 +13767,14 @@ sprstab:
 	dc.l st_sprite,st_spritemove,st_spriteshape,st_spritehide,st_spriteshow,st_shape
 	dc.l st_shapeplot,st_shaperow,st_shapegrab,st_loadshapes,st_saveshapes,st_shapeclear
 	dc.l st_stamp,st_spritemem,st_frame
+	dc.l spsn,spsn,spsn,spsn,spsn			; (50-54: functions)
+	dc.l st_tiles,st_tileset,st_loadtiles,spsn,st_tilegrab,st_tilerow,st_tilemap
+	dc.l st_loadmap,st_savemap,st_tile,st_maprow,st_scroll,st_tilewindow,st_tilekey
 ; and the functions, from TX_SHAPESIZE on
 sprftab:
 	dc.l fn_shapesize,fn_spritex,fn_spritey,fn_spritehit,fn_ticks
+	dc.l spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (55-63: statements)
+	dc.l fn_tile,spsn,spsn,spsn,spsn,fn_tileat
 
 ; SPRITES 1 / SPRITES 0: the hardware sprites on (showing our table) or off
 st_sprites:
@@ -14067,7 +14167,7 @@ spshclr:
 	dbra d2,.r
 	move.l a4,SH_FREE(a4)
 	move.l SH_START(a4),SH_FLOOR(a4)
-	rts
+	bra tclear			; the tile set and map: forgotten if they were in the area
 
 ; STAMP shape, x, y [, opaque]: draw the shape into the picture (modes 4-6) with the
 ; blitter: see-through pixels left out (or drawn too with opaque = 1)
@@ -14436,7 +14536,7 @@ st_spritemem:
 	move.l d1,D_GARG+4(a6)
 	move.l D_GARG(a6),d0
 	add.l d0,d1
-	moveq #1,d2			; (the area itself doesn't count)
+	moveq #7,d2			; (the area, the tile set and the map don't count: they go)
 	bsr sprotect
 	bsr sparea			; the old area: its shapes go
 	bsr spshclr
@@ -14707,3 +14807,916 @@ sphit:
 .s3:
 	ori.b #1,ccr
 	rts
+
+; ---- the tile layer (docs/basic-tiles.md): a tile set (TILESET, LOADTILES, TILEGRAB,
+; TILEROW), a map of tile numbers (TILEMAP, LOADMAP, TILE, MAPROW) and the hardware's
+; parameter block for them at SH_LAY in the sprite area (little endian, as it reads it):
+; +0 $80 on, +1 the tile size, +2 the map's width, +4 its height, +6 scroll x, +8 scroll
+; y, +10 the window's top row, +12 the row below it, +14 the map, +18 the tile set, +22
+; the overlay color. The set and the map go in the area (allocated as shapes are) or at
+; an address (checked as LOADSHAPES's are). 0 at +14 / +18: no map / no tile set
+
+; the tile layer off (IO_LAYER = 0). Keeps all
+layoff:
+	clr.b IO_LAYER
+	clr.b IO_LAYER+1
+	clr.b IO_LAYER+2
+	clr.b IO_LAYER+3
+	rts
+
+; D0 = the tile set's address / the map's address (0: none). Keeps all but D0
+tsaddr:
+	move.l SH_LAY+18(a4),d0
+	bra lel
+tmaddr:
+	move.l SH_LAY+14(a4),d0
+	bra lel
+
+; D0 = the bytes of one tile (0: no tile set). Keeps all but D0
+tsbytes:
+	moveq #0,d0
+	move.b SH_LAY+1(a4),d0
+	mulu d0,d0
+	add.l d0,d0
+	rts
+
+; D0 = the map's cells (width x height). Keeps all but D0
+tmcells:
+	move.l d1,-(sp)
+	move.w SH_LAY+2(a4),d0
+	ror.w #8,d0
+	move.w SH_LAY+4(a4),d1
+	ror.w #8,d1
+	mulu d1,d0
+	move.l (sp)+,d1
+	rts
+
+; the tile set's / the map's memory: D3..D4-1 (D3 = D4 = 0: there isn't one). Keeps all
+; but D3-D4
+tsrange:
+	move.l d0,-(sp)
+	bsr tsaddr
+	move.l d0,d3
+	move.l d0,d4
+	beq .r
+	bsr tsbytes
+	mulu SH_TCNT+2(a4),d0
+	add.l d0,d4
+.r:
+	move.l (sp)+,d0
+	rts
+tmrange:
+	move.l d0,-(sp)
+	bsr tmaddr
+	move.l d0,d3
+	move.l d0,d4
+	beq .r
+	bsr tmcells
+	add.l d0,d4
+.r:
+	move.l (sp)+,d0
+	rts
+
+; does D3..D4-1 (empty if D3 = D4) overlap D0..D1-1? Then ?Protected memory, A0 = what
+spovl:
+	cmp.l d3,d4
+	beq .r
+	cmp.l d4,d0
+	bcc .r
+	cmp.l d3,d1
+	bls .r
+	subq.l #1,d4
+	bra pmerr
+.r:
+	rts
+
+; store D0 at (A1) little endian. Keeps all
+stlel:
+	move.l d0,-(sp)
+	bsr lel
+	move.l d0,(a1)
+	move.l (sp)+,d0
+	rts
+
+; SHAPECLEAR's part: a tile set or map in the area is forgotten (its memory is free
+; again); one at an address stays, and keeps the floor above it
+tclear:
+	movem.l d0-d4,-(sp)
+	bsr tsrange
+	tst.l d3
+	beq .m
+	bsr tinarea
+	bcc .s
+	clr.l SH_LAY+18(a4)		; forgotten
+	clr.l SH_TCNT(a4)
+	clr.b SH_LAY+1(a4)
+	bsr .off
+	bra .m
+.s:
+	move.l d3,d0
+	move.l d4,d1
+	bsr spfloor
+.m:
+	bsr tmrange
+	tst.l d3
+	beq .r
+	bsr tinarea
+	bcc .t
+	clr.l SH_LAY+14(a4)
+	clr.l SH_LAY+2(a4)
+	bsr .off
+	bra .r
+.t:
+	move.l d3,d0
+	move.l d4,d1
+	bsr spfloor
+.r:
+	movem.l (sp)+,d0-d4
+	rts
+.off:
+	clr.b SH_LAY(a4)
+	bra layoff
+
+; is D3 in the sprite area? Carry set if so. Keeps all but D0
+tinarea:
+	move.l SH_START(a4),d0
+	cmp.l d0,d3
+	bcs .no
+	add.l SH_LEN(a4),d0
+	cmp.l d0,d3
+	bcc .no
+	ori.b #1,ccr
+	rts
+.no:
+	andi.b #$fe,ccr
+	rts
+
+; the address argument D_GARG+8 (if there are 3) -> D0: -1 if not given or 0 (the area),
+; else even (Illegal function call if not)
+tgaddr:
+	moveq #-1,d0
+	cmp.w #3,D_GCNT(a6)
+	bcs .r
+	move.l D_GARG+8(a6),d0
+	beq .a
+	bmi spfc
+	btst #0,d0
+	bne spfc
+	rts
+.a:
+	moveq #-1,d0
+.r:
+	rts
+
+; room for D4 bytes for the tile set (D2 = 2) or the map (D2 = 4): at address D0 (checked
+; like LOADSHAPES's; the floor goes up past it if it runs into the area) or, if D0 is -1,
+; in the area -> A0. Keeps D2-D7
+tplace:
+	tst.l d0
+	bmi .area
+	move.l d0,d1
+	add.l d4,d1
+	bsr sprotect
+	bsr spfloor
+	move.l d0,a0
+	rts
+.area:
+	move.l d4,d0
+	addq.l #1,d0
+	and.b #$fe,d0
+	move.l SH_FREE(a4),a0
+	sub.l d0,a0
+	cmpa.l SH_FLOOR(a4),a0
+	bcs spom
+	move.l a0,SH_FREE(a4)
+	rts
+
+; tile D1 of the set -> A0 (Illegal function call if there's no tile set or no such tile),
+; D3 = the tile size. Keeps all but D0/D3/A0
+tileptr:
+	bsr tsaddr
+	tst.l d0
+	beq spfc
+	cmp.l SH_TCNT(a4),d1
+	bcc spfc
+	move.l d0,a0
+	bsr tsbytes
+	mulu d1,d0
+	add.l d0,a0
+	moveq #0,d3
+	move.b SH_LAY+1(a4),d3
+	rts
+
+; the map's cell D1 (x), D2 (y) -> A0 (Illegal function call if there's no map, or it's
+; outside it). Keeps all but D0/D3/A0
+tcell:
+	bsr tmaddr
+	tst.l d0
+	beq spfc
+	move.l d0,a0
+	moveq #0,d0
+	move.w SH_LAY+2(a4),d0
+	ror.w #8,d0
+	cmp.l d0,d1
+	bcc spfc
+	moveq #0,d3
+	move.w SH_LAY+4(a4),d3
+	ror.w #8,d3
+	cmp.l d3,d2
+	bcc spfc
+	mulu d2,d0
+	add.l d0,a0
+	add.l d1,a0
+	rts
+
+; TILES 1 / TILES 0: the tile layer on (it needs a tile set and a map) or off
+st_tiles:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	move.l D_GARG(a6),d0
+	cmp.l #2,d0
+	bcc spfc
+	bsr sparea
+	tst.l D_GARG(a6)
+	beq .off
+	tst.l SH_LAY+14(a4)
+	beq spfc
+	tst.l SH_LAY+18(a4)
+	beq spfc
+	move.b #$80,SH_LAY(a4)
+	lea SH_LAY(a4),a0
+	move.l a0,d0
+	move.b d0,IO_LAYER
+	lsr.l #8,d0
+	move.b d0,IO_LAYER+1
+	lsr.l #8,d0
+	move.b d0,IO_LAYER+2
+	clr.b IO_LAYER+3
+	rts
+.off:
+	clr.b SH_LAY(a4)
+	bra layoff
+
+; TILESET size, count [, address]: a new tile set of count (1-256) black tiles of size x
+; size (8, 16, 32 or 64), in the area or at the address
+st_tileset:
+	moveq #2,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d3
+	cmp.l #8,d3
+	beq .s
+	cmp.l #16,d3
+	beq .s
+	cmp.l #32,d3
+	beq .s
+	cmp.l #64,d3
+	bne spfc
+.s:
+	move.l D_GARG+4(a6),d5
+	beq spfc
+	cmp.l #257,d5
+	bcc spfc
+	move.l d3,d4			; its bytes
+	mulu d3,d4
+	add.l d4,d4
+	mulu d5,d4
+	bsr tgaddr
+	moveq #2,d2
+	bsr tplace
+	move.l a0,a1			; black
+	move.l d4,d0
+	lsr.l #2,d0
+.c:
+	clr.l (a1)+
+	subq.l #1,d0
+	bne .c
+	move.b d3,SH_LAY+1(a4)
+	move.l a0,d0
+	lea SH_LAY+18(a4),a1
+	bsr stlel
+	move.l d5,SH_TCNT(a4)
+	rts
+
+; TILEMAP width, height [, address]: a new map, every cell tile 0, in the area or at the
+; address. width and height 1-65535, at most 1M cells
+st_tilemap:
+	moveq #2,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d3
+	subq.l #1,d3
+	cmp.l #65535,d3
+	bcc spfc
+	addq.l #1,d3
+	move.l D_GARG+4(a6),d5
+	subq.l #1,d5
+	cmp.l #65535,d5
+	bcc spfc
+	addq.l #1,d5
+	move.l d3,d4
+	mulu d5,d4
+	cmp.l #$100001,d4
+	bcc spfc
+	bsr tgaddr
+	moveq #4,d2
+	bsr tplace
+	move.l a0,a1
+	move.l d4,d0
+.c:
+	clr.b (a1)+
+	subq.l #1,d0
+	bne .c
+	clr.l SH_MSZ(a4)
+	; fall into tmset
+
+; the map is at A0, D3 x D5 cells: put that in the layer's block. Keeps all but D0/A1
+tmset:
+	move.w d3,d0
+	ror.w #8,d0
+	move.w d0,SH_LAY+2(a4)
+	move.w d5,d0
+	ror.w #8,d0
+	move.w d0,SH_LAY+4(a4)
+	move.l a0,d0
+	lea SH_LAY+14(a4),a1
+	bra stlel
+
+; TILEGRAB n, x, y: tile n from the screen (modes 4-6): the square whose top left corner
+; is x, y. Pixels off the screen come in black
+st_tilegrab:
+	moveq #3,d0
+	moveq #3,d1
+	jsr gargs
+	jsr gsetup
+	tst.b D_GDEEP(a6)
+	beq spfc
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr tileptr
+	moveq #0,d6			; the row
+.r:
+	move.l D_GARG+8(a6),d1
+	add.l d6,d1			; the screen's y
+	moveq #0,d7			; the column
+.c:
+	moveq #0,d0
+	tst.l d1
+	bmi .p
+	moveq #0,d4
+	move.w D_GH(a6),d4
+	cmp.l d4,d1
+	bcc .p
+	move.l D_GARG+4(a6),d4
+	add.l d7,d4			; the screen's x
+	bmi .p
+	moveq #0,d0
+	move.w D_GW(a6),d0
+	cmp.l d0,d4
+	bcc .p0
+	mulu d1,d0
+	add.l d4,d0
+	add.l d0,d0
+	lea VIDSTART,a3
+	move.w (a3,d0.l),d0
+	and.w #$ff0f,d0
+	bra .p
+.p0:
+	moveq #0,d0
+.p:
+	move.w d0,(a0)+
+	addq.l #1,d7
+	cmp.l d3,d7
+	bcs .c
+	addq.l #1,d6
+	cmp.l d3,d6
+	bcs .r
+	rts
+
+; TILEROW n, row, pixels$: a row of tile n, 3 hex digits a pixel
+st_tilerow:
+	moveq #0,d0
+	move.w d0,-(sp)			; parentheses?
+	jsr peek
+	cmp.b #'(',d0
+	bne .a
+	addq.l #1,a5
+	move.w #1,(sp)
+.a:
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,D_GARG(a6)
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,D_GARG+4(a6)
+	moveq #',',d0
+	jsr expect
+	jsr evalstr
+	tst.w (sp)+
+	beq .np
+	moveq #')',d0
+	jsr expect
+.np:
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr tileptr
+	move.l D_GARG+4(a6),d1		; the row
+	cmp.l d3,d1
+	bcc spfc
+	move.l d3,d0
+	mulu #3,d0
+	cmp.l D_VA+8(a6),d0
+	bne spfc
+	mulu d3,d1
+	add.l d1,d1
+	add.l d1,a0			; the row's pixels
+	move.l D_VA+4(a6),a2		; the text
+	subq.w #1,d3
+.p:
+	moveq #2,d2
+	moveq #0,d1
+.d:
+	move.b (a2)+,d0
+	bsr sphexd
+	lsl.w #4,d1
+	or.b d0,d1
+	dbra d2,.d
+	ror.w #8,d1
+	move.w d1,(a0)+
+	dbra d3,.p
+	rts
+
+; TILE x, y, n: cell x, y of the map gets tile n
+st_tile:
+	moveq #3,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG+8(a6),d0
+	cmp.l #256,d0
+	bcc spfc
+	move.l D_GARG(a6),d1
+	move.l D_GARG+4(a6),d2
+	bsr tcell
+	move.b D_GARG+11(a6),(a0)
+	rts
+
+; MAPROW y, cells$: row y of the map from 2 hex digits a cell, from the left (as many
+; cells as the string has, up to the map's width)
+st_maprow:
+	moveq #0,d0
+	move.w d0,-(sp)			; parentheses?
+	jsr peek
+	cmp.b #'(',d0
+	bne .a
+	addq.l #1,a5
+	move.w #1,(sp)
+.a:
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,D_GARG(a6)
+	moveq #',',d0
+	jsr expect
+	jsr evalstr
+	tst.w (sp)+
+	beq .np
+	moveq #')',d0
+	jsr expect
+.np:
+	bsr sparea
+	moveq #0,d1
+	move.l D_GARG(a6),d2
+	bsr tcell			; the row's first cell
+	move.l D_VA+8(a6),d4		; the length: even, up to 2 x the width
+	btst #0,d4
+	bne spfc
+	moveq #0,d0
+	move.w SH_LAY+2(a4),d0
+	ror.w #8,d0
+	add.l d0,d0
+	cmp.l d0,d4
+	bhi spfc
+	lsr.l #1,d4
+	beq .r
+	move.l D_VA+4(a6),a2
+	subq.l #1,d4
+.c:
+	move.b (a2)+,d0
+	bsr sphexd
+	move.b d0,d1
+	lsl.b #4,d1
+	move.b (a2)+,d0
+	bsr sphexd
+	or.b d0,d1
+	move.b d1,(a0)+
+	dbra d4,.c
+.r:
+	rts
+
+; SCROLL x, y: the map pixel shown at the left edge, and in the window's top row
+st_scroll:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr spcoord
+	ror.w #8,d1
+	move.w d1,SH_LAY+6(a4)
+	move.l D_GARG+4(a6),d1
+	bsr spcoord
+	ror.w #8,d1
+	move.w d1,SH_LAY+8(a4)
+	rts
+
+; TILEWINDOW top, bottom: the layer shows in screen rows top to bottom - 1 (0 <= top <
+; bottom <= 32767)
+st_tilewindow:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d0
+	cmp.l #32767,d0
+	bcc spfc
+	move.l D_GARG+4(a6),d1
+	cmp.l d0,d1
+	ble spfc
+	cmp.l #32768,d1
+	bcc spfc
+	ror.w #8,d0
+	move.w d0,SH_LAY+10(a4)
+	ror.w #8,d1
+	move.w d1,SH_LAY+12(a4)
+	rts
+
+; TILEKEY color: the overlay color: where the picture has it, the layer shows through
+st_tilekey:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sparea
+	moveq #0,d0
+	bsr spcolor
+	ror.w #8,d5
+	move.w d5,SH_LAY+22(a4)
+	rts
+
+; LOADTILES path$ [, first]: the sprites of a sprite table file (all the tile set's size)
+; become tiles first, first+1, ...
+; LOADMAP path$ [, address]: a map file (docs/sprite-editor.md, "TMAP") becomes the map,
+; in the area or at the address
+; Both read the file into the free memory (D_STRTOP) first. In st_load's frame
+st_loadtiles:
+	moveq #0,d7
+	bra tload
+st_loadmap:
+	moveq #1,d7
+tload:
+	lea -92(sp),sp			; 0: the parameter tables, 24: the path
+	move.l d7,D_GARG+12(a6)		; which
+	lea 24(sp),a1
+	jsr getpath
+	moveq #-1,d0
+	move.l d0,D_GARG(a6)		; first / the address: not given
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	tst.l D_GARG+12(a6)
+	bne .ad
+	jsr evalint			; first
+	tst.l d0
+	bne spfc
+	cmp.l #256,d1
+	bcc spfc
+	move.l d1,D_GARG(a6)
+	bra .go
+.ad:
+	jsr evaladdr			; the address (0: the area)
+	tst.l d1
+	beq .go
+	btst #0,d1
+	bne spfc
+	move.l d1,D_GARG(a6)
+.go:
+	bsr sparea
+	tst.l D_GARG+12(a6)
+	bne .gi
+	tst.l SH_LAY+18(a4)		; tiles need a tile set
+	beq spfc
+.gi:
+	move.b #$0a,(sp)		; GET_FILE_INFO: is it a BIN file?
+	jsr lspath
+	move.l sp,a0
+	move.b #$c4,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	cmp.b #$06,5(sp)
+	bne .bm
+	jsr lsopen
+	beq.s *+8
+	jmp ferr
+	move.b d5,D_LSREF(a6)		; (an error now closes it)
+	move.b #2,(sp)			; GET_EOF: its length -> D4
+	move.b d5,1(sp)
+	move.l sp,a0
+	move.b #$d1,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	moveq #0,d4
+	move.b 4(sp),d4
+	lsl.l #8,d4
+	move.b 3(sp),d4
+	lsl.l #8,d4
+	move.b 2(sp),d4
+	jsr lsroom			; it goes in the free memory
+	move.l D_STRTOP(a6),a2
+	clr.b D_LSREF(a6)		; (lsxfer closes it)
+	move.b #$ca,d0			; READ
+	jsr lsxfer
+	beq.s *+8
+	jmp ferr
+	bsr sparea
+	tst.l D_GARG+12(a6)
+	bne .map
+	bsr tfromspr
+	bra .r
+.map:
+	bsr tfrommap
+.r:
+	lea 92(sp),sp
+	rts
+.bm:
+	ERROR E_BM
+
+; the sprite table at A2 (D4 bytes, read by LOADTILES) -> tiles D_GARG (-1: 0) on. A
+; sprite of another size is skipped (so tile n is still sprite n - first)
+tfromspr:
+	move.l a2,a0
+	bsr spcheck
+	bcs spfc
+	move.l D_GARG(a6),d7		; first
+	bpl .f
+	moveq #0,d7
+.f:
+	move.l d7,d0
+	add.l d5,d0
+	cmp.l SH_TCNT(a4),d0
+	bhi spfc
+	move.l d7,d1
+	bsr tileptr			; where they go
+	bsr tsbytes
+	move.l d0,d6
+	moveq #0,d3			; sprites the tile size become tiles; others are
+	move.b SH_LAY+1(a4),d3		; skipped (their tiles stay as they were)
+	moveq #0,d4			; (how many did)
+	lea 2(a2),a1
+	move.w d5,d2
+	subq.w #1,d2
+.t:
+	moveq #0,d0
+	move.b (a1),d0
+	lea 14(a1),a1			; its pixels
+	cmp.w d3,d0
+	bne .sk
+	addq.w #1,d4
+	move.w d6,d1
+	subq.w #1,d1
+.b:
+	move.b (a1)+,(a0)+
+	dbra d1,.b
+	dbra d2,.t
+	bra .e
+.sk:
+	mulu d0,d0
+	add.l d0,d0
+	add.l d0,a1
+	add.l d6,a0
+	dbra d2,.t
+.e:
+	tst.w d4			; none the size: Illegal function call
+	beq spfc
+	rts
+
+; the map file at A2 (D4 bytes, read by LOADMAP) -> the map, at D_GARG (-1: the area)
+tfrommap:
+	cmp.l #13,d4
+	bcs spfc
+	cmp.b #'T',(a2)
+	bne spfc
+	cmp.b #'M',1(a2)
+	bne spfc
+	cmp.b #'A',2(a2)
+	bne spfc
+	cmp.b #'P',3(a2)
+	bne spfc
+	moveq #0,d6			; the tile size
+	move.b 4(a2),d6
+	cmp.b #8,d6
+	beq .s
+	cmp.b #16,d6
+	beq .s
+	cmp.b #32,d6
+	beq .s
+	cmp.b #64,d6
+	bne spfc
+.s:
+	tst.l SH_LAY+18(a4)		; with a tile set, the same size
+	beq .s2
+	cmp.b SH_LAY+1(a4),d6
+	bne spfc
+.s2:
+	moveq #0,d3			; the width
+	move.b 7(a2),d3
+	lsl.w #8,d3
+	move.b 6(a2),d3
+	tst.w d3
+	beq spfc
+	moveq #0,d5			; the height
+	move.b 9(a2),d5
+	lsl.w #8,d5
+	move.b 8(a2),d5
+	tst.w d5
+	beq spfc
+	move.l d3,d0
+	mulu d5,d0
+	moveq #12,d1
+	add.l d0,d1
+	cmp.l d1,d4			; the file is the header and the cells
+	bne spfc
+	cmp.l #$100001,d0
+	bcc spfc
+	move.l d0,d4
+	move.l D_GARG(a6),d0
+	moveq #4,d2
+	bsr tplace
+	lea 12(a2),a1
+	move.l a0,-(sp)
+	move.l d4,d0
+.c:
+	move.b (a1)+,(a0)+
+	subq.l #1,d0
+	bne .c
+	move.l (sp)+,a0
+	move.l d6,SH_MSZ(a4)
+	bra tmset
+
+; SAVEMAP path$: the map as a map file ("TMAP", the tile size, the width, the height,
+; the cells) that LOADMAP and the sprite editor can load
+st_savemap:
+	lea -160(sp),sp			; (SAVE's frame: the path at 92)
+	lea 92(sp),a1
+	jsr getpath
+	bsr sparea
+	bsr tmaddr
+	tst.l d0
+	beq spfc
+	move.l d0,a0
+	bsr tmcells
+	move.l d0,d5
+	moveq #12,d4
+	add.l d0,d4
+	jsr lsroom
+	move.l D_STRTOP(a6),a3		; it goes in the free memory
+	move.b #'T',(a3)+
+	move.b #'M',(a3)+
+	move.b #'A',(a3)+
+	move.b #'P',(a3)+
+	moveq #0,d0			; the tile size: the tile set's, LOADMAP's, or 16
+	move.b SH_LAY+1(a4),d0
+	bne .s
+	move.l SH_MSZ(a4),d0
+	bne .s
+	moveq #16,d0
+.s:
+	move.b d0,(a3)+
+	clr.b (a3)+
+	move.b SH_LAY+2(a4),(a3)+	; the width and height (little endian already)
+	move.b SH_LAY+3(a4),(a3)+
+	move.b SH_LAY+4(a4),(a3)+
+	move.b SH_LAY+5(a4),(a3)+
+	clr.b (a3)+
+	clr.b (a3)+
+.c:
+	move.b (a0)+,(a3)+
+	subq.l #1,d5
+	bne .c
+	moveq #$06,d6			; BIN
+	jmp savecommon
+
+; ---- the functions
+
+; ( a, b ) -> D1, D2 (32 bit numbers, either sign)
+sparg2:
+	moveq #'(',d0
+	jsr expect
+	jsr evalint
+	bsr sp32
+	move.l d1,-(sp)
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	bsr sp32
+	move.l d1,d2
+	moveq #')',d0
+	jsr expect
+	move.l (sp)+,d1
+	rts
+; D0:D1 must fit in 32 bits (signed)
+sp32:
+	tst.l d1
+	bmi .n
+	tst.l d0
+	bne spfc
+	rts
+.n:
+	cmp.l #-1,d0
+	bne spfc
+	rts
+
+; TILE(x, y): the tile at cell x, y of the map
+fn_tile:
+	bsr sparg2
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	bsr tcell
+	moveq #0,d1
+	move.b (a0),d1
+	moveq #0,d0
+	jmp setint
+
+; TILEAT(x, y): the tile the layer shows at screen pixel x, y (allowing for the scroll and
+; the window), or -1 if none does there (outside the window or the map, or no tile set)
+fn_tileat:
+	bsr sparg2
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	bsr tmaddr
+	tst.l d0
+	beq .no
+	move.l d0,a0
+	moveq #0,d3
+	move.b SH_LAY+1(a4),d3		; the tile size
+	beq .no
+	move.w SH_LAY+10(a4),d0		; in the window?
+	ror.w #8,d0
+	ext.l d0
+	cmp.l d0,d2
+	blt .no
+	move.w SH_LAY+12(a4),d4
+	ror.w #8,d4
+	ext.l d4
+	cmp.l d4,d2
+	bge .no
+	sub.l d0,d2			; the map's pixel
+	move.w SH_LAY+8(a4),d0
+	ror.w #8,d0
+	ext.l d0
+	add.l d0,d2
+	bmi .no
+	move.w SH_LAY+6(a4),d0
+	ror.w #8,d0
+	ext.l d0
+	add.l d0,d1
+	bmi .no
+	moveq #-1,d4			; its cell: / the size
+.lg:
+	addq.w #1,d4
+	lsr.w #1,d3
+	bne .lg
+	lsr.l d4,d1
+	lsr.l d4,d2
+	moveq #0,d0
+	move.w SH_LAY+2(a4),d0
+	ror.w #8,d0
+	cmp.l d0,d1
+	bcc .no
+	moveq #0,d3
+	move.w SH_LAY+4(a4),d3
+	ror.w #8,d3
+	cmp.l d3,d2
+	bcc .no
+	mulu d2,d0
+	add.l d0,a0
+	add.l d1,a0
+	moveq #0,d1
+	move.b (a0),d1
+	moveq #0,d0
+	jmp setint
+.no:
+	moveq #-1,d0
+	moveq #-1,d1
+	jmp setint

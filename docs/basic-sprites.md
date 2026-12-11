@@ -31,26 +31,30 @@ The area's fixed parts are at its top, counted back from its end E:
 
 | Address              | Bytes | What |
 |----------------------|-------|------|
-| E - $0C90 (SH_SIZE)  | 32    | the header (below) |
-| E - $0C70 (+SH_TAB)  | 2     | the hardware's sprite table: the count (63), a pad byte |
-| E - $0C6E (+SH_REC)  | 1134  | 63 sprite records of 18 bytes |
-| E - $0800 (+SH_DIR)  | 2048  | the shape directory: 256 entries of 8 bytes |
-| below E - $0C90      | ...   | pixels, handed out downwards |
+| E - $0CB0 (SH_SIZE)  | 32    | the header (below) |
+| E - $0C90 (+SH_TAB)  | 2     | the hardware's sprite table: the count (63), a pad byte |
+| E - $0C8E (+SH_REC)  | 1134  | 63 sprite records of 18 bytes |
+| E - $0820 (+SH_DIR)  | 2048  | the shape directory: 256 entries of 8 bytes |
+| E - $0020 (+SH_LAY)  | 24    | the tile layer's parameter block ([basic-tiles.md](basic-tiles.md)) |
+| E - $0008 (+SH_TCNT) | 4     | the tile set's tile count (0: no tile set) |
+| E - $0004 (+SH_MSZ)  | 4     | the tile size LOADMAP's file gave (for SAVEMAP), or 0 |
+| below E - $0CB0      | ...   | pixels (and tile sets and maps), handed out downwards |
 
 The header:
 
 | Offset | What |
 |--------|------|
-| +0     | "SHPS" (SPMAGIC), so BASIC can tell a set-up area from garbage |
+| +0     | "SHPT" (SPMAGIC), so BASIC can tell a set-up area from garbage ("SHPS" before the tiles, so an older area is set up again) |
 | +4     | SH_START: the area's start (D_SPRAREA when it was set up) |
 | +8     | SH_LEN: its length |
 | +12    | SH_FLOOR: the lowest address the area may hand out |
 | +16    | SH_FREE: the free memory's top end; everything from here up to E is in use |
 | +20    | 12 bytes, zero (spare) |
 
-The header and the directory are BASIC's own, in each CPU's byte order: big endian on
-the 68000, little endian on the 65816. The sprite table, its records and the pixels are
-little endian on both, because the hardware reads them. So are the sprite editor's
+The header, the directory, SH_TCNT and SH_MSZ are BASIC's own, in each CPU's byte order:
+big endian on the 68000, little endian on the 65816. The sprite table, its records, the
+tile layer's block and the pixels are little endian on both, because the hardware reads
+them. So are the sprite editor's
 files.
 
 A sprite record (as the hardware reads it):
@@ -113,10 +117,10 @@ bytes), loaded at $150000 with HIMEM at $14FFFF:
     $170000            the area's start
     $170381            the table's last byte
     $170382            SH_FLOOR, raised past the table
-       ...             free: 28,654 bytes, about 14 shapes of 32 x 32
+       ...             free: 28,622 bytes, about 13 shapes of 32 x 32
     SH_FREE            shapes made by SHAPE and SHAPEGRAB, going down
-    $177370            the header (E - $0C90)
-    $177390            the sprite table, the records, the directory
+    $177350            the header (E - $0CB0)
+    $177370            the sprite table, the records, the directory, the tile layer
     $177FFF            E - 1
 
 If shapes had already been handed out below $170382, the load would be refused with
@@ -224,8 +228,9 @@ scanners that step through a line a byte at a time (next statement, ELSE, ENDIF,
 labels, RENUM) skip them safely. This was tested on both CPUs, with the codes next to
 quotes, colons, ELSE, DATA and REM.
 
-PACKVER is 2. UNPACK takes packs of version 1 or 2, and an older BASIC refuses a
-version 2 pack with "?Packed by another BASIC version".
+PACKVER was 2 for the sprite keywords; the tile keywords (TX 55-69,
+[basic-tiles.md](basic-tiles.md)) made it 3. UNPACK takes packs of version 1 to 3, and
+an older BASIC refuses a newer pack with "?Packed by another BASIC version".
 
 
 Both CPUs
