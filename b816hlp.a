@@ -134,7 +134,10 @@ st_help:
 	; HELP KEYWORDS: every name in the help table, in columns
 	jsr pstr
 	!tx "HELP is there for these (HELP name):",13,0
-	jsr sx_htab			; A2 = the help table (in the sprite worker)
+	jsr hp_row			; (a row, for the pager)
+	bpl +
+	rts
++	jsr sx_htab			; A2 = the help table (in the sprite worker)
 	stz d4				; column
 	ldx #66				; the last column a name can start in
 	jsr hp_vm9
@@ -152,7 +155,10 @@ st_help:
 	cmp d4
 	bcs @lp
 	jsr crlf
-	stz d4
+	jsr hp_row			; a pause when the screen is full
+	bpl +
+	rts				; (the reader stopped it)
++	stz d4
 @lp:
 	jsr puts
 @lsk:
@@ -184,6 +190,13 @@ st_help:
 
 hp_kws:
 	!tx "KEYWORDS",0
+
+; one more row printed (pgrows): N set if the reader wants to stop
+hp_row:
+	lda #1
+	sta d0
+	stz d0+2
+	jmp pgrows
 
 ; A = the byte at A2 (Z set if it's 0)
 hp_a2b:

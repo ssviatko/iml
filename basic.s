@@ -12161,6 +12161,9 @@ st_help:
 .list:
 	; HELP KEYWORDS: every name in the help table, in columns
 	PRINTS <"HELP is there for these (HELP name):",13>
+	moveq #1,d0			; (a row, for the pager)
+	bsr pgrows
+	bmi .lq
 	lea helptab(pc),a2
 	moveq #0,d4			; column
 	moveq #66,d7			; the last column a name can start in
@@ -12177,6 +12180,9 @@ st_help:
 	cmp.w d7,d4			; a new row?
 	bls .lp
 	bsr crlf
+	moveq #1,d0			; a pause when the screen is full
+	bsr pgrows
+	bmi .lq				; (the reader stopped it)
 	moveq #0,d4
 .lp:
 	bsr puts
@@ -12203,6 +12209,7 @@ st_help:
 	bra .ll
 .le:
 	bsr crlf
+.lq:
 	rts
 .kws:
 	dc.b "KEYWORDS",0

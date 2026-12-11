@@ -1131,7 +1131,7 @@
     34  018f 207d03             	jsr setup
     35  0192 209590             	jsr mliclose0			; (files left open before a reset)
     36  0195 20ec0c             	jsr do_new
-    37  0198 200fa9             	jsr sx_cold			; (the sprite area empty)
+    37  0198 2025a9             	jsr sx_cold			; (the sprite area empty)
     38  019b 202c04             	jsr banner
     39  019e 4c9104             	jmp ready
     40                          
@@ -2261,7 +2261,7 @@
   1164                          ; CLEAR: forget the variables, strings, the control stack and the READ position, and
   1165                          ; close the files
   1166                          clear_all:
-  1167  0d0c 20faa8             	jsr sx_clear			; (the sprites hidden and off)
+  1167  0d0c 2010a9             	jsr sx_clear			; (the sprites hidden and off)
   1168  0d0f 200193             	jsr closeall
   1169  0d12 a00c00             	ldy #D_MEMTOP
   1170  0d15 205b02             	jsr cr_geta0
@@ -3183,7 +3183,7 @@
    472  18c9 203918             	jsr range
    473  18cc a5188500a51a8502   	+MOV32 d6,d0
    474  18d4 203e0b             	jsr findline
-   475  18d7 2002a7             	jsr pgstart
+   475  18d7 2018a7             	jsr pgstart
    476                          @l:
    477  18da a720               	lda [a0]
    478  18dc f054               	beq @done
@@ -3209,7 +3209,7 @@
    498  1915 8600               +	stx d0
    499  1917 6402               	stz d0+2
    500  1919 d422d420           	+PUSH32 a0
-   501  191d 20f7a7             	jsr pgrows			; a full screen: wait for space
+   501  191d 200da8             	jsr pgrows			; a full screen: wait for space
    502  1920 688520688522       	+POP32 a0
    503  1926 a500               	lda d0				; (-1: stop)
    504  1928 3008               	bmi @done
@@ -3530,7 +3530,7 @@
    819  1c29 900a               	bcc @xs0
    820  1c2b c93200             	cmp #TX_FRAME+1
    821  1c2e b005               	bcs @xs0
-   822  1c30 20d6a8             	jsr sx_stmt
+   822  1c30 20eca8             	jsr sx_stmt
    823  1c33 8024               	bra after_stmt
    824                          @xs0:
    825  1c35 a20000             	ldx #0
@@ -3744,7 +3744,7 @@
   1033  1f26 a02c07b738         	+LDD D_ERRCODE
   1034  1f2b c92d00             	cmp #E_PM
   1035  1f2e d008               	bne tk_stop2
-  1036  1f30 2023a9             	jsr sx_pmshow			; (what was in the way)
+  1036  1f30 2039a9             	jsr sx_pmshow			; (what was in the way)
   1037  1f33 8003               	bra tk_stop2
   1038                          ; " in <line>", a new line, no CONT, the control stack empty, and back to Ready
   1039                          tk_stop:
@@ -5717,7 +5717,7 @@
    617  3597 9045               	bcc io_fc
    618  3599 a5008504a5028506   	+MOV32 d0, d1			; not over the sprite area or shapes in use
    619  35a1 a5388500a53a8502   	+MOV32 a6, d0
-   620  35a9 2019a9             	jsr sx_block
+   620  35a9 202fa9             	jsr sx_block
    621  35ac a5048500a5068502   	+MOV32 d1, d0
    622  35b4 a00800a5009738c8...	+STD32 d0, D_HIMEM
    623  35c1 e600d002e602       	+INC32 d0
@@ -5777,7 +5777,7 @@
    677  369a 8538               	sta a6
    678  369c a303               	lda 3,s
    679  369e 853a               	sta a6+2
-   680  36a0 2019a9             	jsr sx_block
+   680  36a0 202fa9             	jsr sx_block
    681  36a3 a5008538a502853a   	+MOV32 d0, a6
    682  36ab a5048500a5068502   	+MOV32 d1, d0
    683  36b3 207d03             	jsr setup
@@ -6869,7 +6869,7 @@
   1059  40e1 9008               	bcc @x1
   1060  40e3 c93700             	cmp #TX_TICKS+1
   1061  40e6 b0d2               	bcs @sn
-  1062  40e8 4cf0a8             	jmp sx_fn
+  1062  40e8 4c06a9             	jmp sx_fn
   1063                          @x1:
   1064  40eb c90200             	cmp #TX_FIRSTFN
   1065  40ee 90ca               	bcc @sn
@@ -17513,7 +17513,7 @@
      9                          ; HELP VARIABLES    types and limits; HELP OPERATORS
     10                          st_help:
     11  a451 205e44             	jsr textback			; (in a graphics mode the text wouldn't show)
-    12  a454 2002a7             	jsr pgstart
+    12  a454 2018a7             	jsr pgstart
     13  a457 20ea0f             	jsr peek
     14  a45a f00f               	beq @manual
     15  a45c a500               	lda d0
@@ -17524,7 +17524,7 @@
     20  a469 d00d               	bne @topic
     21                          @manual:
     22  a46b a9161c8520a91c00...	+LDI32 manual, a0
-    23  a475 4c0ba7             	jmp pager
+    23  a475 4c21a7             	jmp pager
     24                          @topic:
     25                          	; the topic: a keyword (a token) or a word
     26  a478 18a5386980018524...	+LEAD D_WORD, a1
@@ -17538,10 +17538,10 @@
     34  a49c a73429ff00         	+GETC a5
     35  a4a1 8500               	sta d0
     36  a4a3 e634d002e636       	+INC32 a5
-    37  a4a9 20e2a6             	jsr kwname2
+    37  a4a9 20f8a6             	jsr kwname2
     38  a4ac 8003               	bra @cp
     39                          @tk:
-    40  a4ae 20d7a6             	jsr kwname
+    40  a4ae 20eda6             	jsr kwname
     41                          @cp:
     42  a4b1 a00000             	ldy #0
     43  a4b4 e220               	+A8
@@ -17594,38 +17594,38 @@
     90  a538 18a5386980018520...	+LEAD D_WORD, a0
     91  a547 a72029ff00         	+GETC a0
     92  a54c f061               	beq @none
-    93  a54e a99ca68524a91d00...	+LEAC hp_kws, a1
-    94  a558 20c4a6             	jsr strsame
+    93  a54e a9a8a68524a91d00...	+LEAC hp_kws, a1
+    94  a558 20daa6             	jsr strsame
     95  a55b d003               	bne +
     96  a55d 82ac00             	brl @list
     97                          +
     98                          	; the help table: names, an empty name, the text
-    99  a560 20aca8             	jsr sx_htab			; A2 = the help table (in the sprite worker)
+    99  a560 20c2a8             	jsr sx_htab			; A2 = the help table (in the sprite worker)
    100                          @l:
-   101  a563 20a5a6             	jsr hp_a2b
+   101  a563 20bba6             	jsr hp_a2b
    102  a566 f047               	beq @none			; the end of the table
    103  a568 640c               	stz d3				; matched
    104                          @n:
-   105  a56a 20a5a6             	jsr hp_a2b
+   105  a56a 20bba6             	jsr hp_a2b
    106  a56d f026               	beq @ne
    107  a56f 18a5386980018520...	+LEAD D_WORD, a0
    108  a57e a5288524a52a8526   	+MOV32 a2, a1
-   109  a586 20c4a6             	jsr strsame
+   109  a586 20daa6             	jsr strsame
    110  a589 d005               	bne @ns
    111  a58b a90100             	lda #1
    112  a58e 850c               	sta d3
    113                          @ns:
-   114  a590 20aba6             	jsr hp_skip
+   114  a590 20c1a6             	jsr hp_skip
    115  a593 80d5               	bra @n
    116                          @ne:
    117  a595 e628d002e62a       	+INC32 a2			; the text
    118  a59b a50c               	lda d3
    119  a59d d005               	bne @show
-   120  a59f 20aba6             	jsr hp_skip
+   120  a59f 20c1a6             	jsr hp_skip
    121  a5a2 80bf               	bra @l
    122                          @show:
    123  a5a4 a5288520a52a8522   	+MOV32 a2, a0
-   124  a5ac 4c0ba7             	jmp pager
+   124  a5ac 4c21a7             	jmp pager
    125                          @none:
    126  a5af 204d0e             	jsr pstr
    127  a5b2 4e6f2068656c7020...	!tx "No help for ",0
@@ -17638,313 +17638,326 @@
    134                          	; HELP KEYWORDS: every name in the help table, in columns
    135  a60c 204d0e             	jsr pstr
    136  a60f 48454c5020697320...	!tx "HELP is there for these (HELP name):",13,0
-   137  a635 20aca8             	jsr sx_htab			; A2 = the help table (in the sprite worker)
-   138  a638 6410               	stz d4				; column
-   139  a63a a24200             	ldx #66				; the last column a name can start in
-   140  a63d 20b9a6             	jsr hp_vm9
-   141  a640 f003               	beq +
-   142  a642 a21a00             	ldx #26
-   143  a645 861c               +	stx d7
-   144                          @ll:
-   145  a647 20a5a6             	jsr hp_a2b
-   146  a64a f04d               	beq @le
-   147                          @ln:
-   148  a64c 20a5a6             	jsr hp_a2b
-   149  a64f f03d               	beq @lt
-   150  a651 a5288520a52a8522   	+MOV32 a2, a0
-   151  a659 a51c               	lda d7				; a new row?
-   152  a65b c510               	cmp d4
-   153  a65d b005               	bcs @lp
-   154  a65f 20300e             	jsr crlf
-   155  a662 6410               	stz d4
-   156                          @lp:
-   157  a664 207c0e             	jsr puts
-   158                          @lsk:
-   159  a667 e610               	inc d4
-   160  a669 20a5a6             	jsr hp_a2b
-   161  a66c 08                 	php
-   162  a66d e628d002e62a       	+INC32 a2
-   163  a673 28                 	plp
-   164  a674 d0f1               	bne @lsk
-   165                          @lpad:
-   166  a676 a510               	lda d4				; to the next 13 column stop
-   167                          @lm:
-   168  a678 c90d00             	cmp #13
-   169  a67b 9005               	bcc @lr
-   170  a67d e90d00             	sbc #13
-   171  a680 80f6               	bra @lm
-   172                          @lr:
-   173  a682 c90000             	cmp #0
-   174  a685 f0c5               	beq @ln
-   175  a687 20350e             	jsr space
-   176  a68a e610               	inc d4
-   177  a68c 80e8               	bra @lpad
-   178                          @lt:
-   179  a68e e628d002e62a       	+INC32 a2			; skip the text
-   180  a694 20aba6             	jsr hp_skip
-   181  a697 80ae               	bra @ll
-   182                          @le:
-   183  a699 4c300e             	jmp crlf
-   184                          
-   185                          hp_kws:
-   186  a69c 4b4559574f524453...	!tx "KEYWORDS",0
-   187                          
-   188                          ; A = the byte at A2 (Z set if it's 0)
-   189                          hp_a2b:
-   190  a6a5 a728               	lda [a2]
-   191  a6a7 29ff00             	and #$00ff
-   192  a6aa 60                 	rts
+   137  a635 20b1a6             	jsr hp_row			; (a row, for the pager)
+   138  a638 1001               	bpl +
+   139  a63a 60                 	rts
+   140  a63b 20c2a8             +	jsr sx_htab			; A2 = the help table (in the sprite worker)
+   141  a63e 6410               	stz d4				; column
+   142  a640 a24200             	ldx #66				; the last column a name can start in
+   143  a643 20cfa6             	jsr hp_vm9
+   144  a646 f003               	beq +
+   145  a648 a21a00             	ldx #26
+   146  a64b 861c               +	stx d7
+   147                          @ll:
+   148  a64d 20bba6             	jsr hp_a2b
+   149  a650 f053               	beq @le
+   150                          @ln:
+   151  a652 20bba6             	jsr hp_a2b
+   152  a655 f043               	beq @lt
+   153  a657 a5288520a52a8522   	+MOV32 a2, a0
+   154  a65f a51c               	lda d7				; a new row?
+   155  a661 c510               	cmp d4
+   156  a663 b00b               	bcs @lp
+   157  a665 20300e             	jsr crlf
+   158  a668 20b1a6             	jsr hp_row			; a pause when the screen is full
+   159  a66b 1001               	bpl +
+   160  a66d 60                 	rts				; (the reader stopped it)
+   161  a66e 6410               +	stz d4
+   162                          @lp:
+   163  a670 207c0e             	jsr puts
+   164                          @lsk:
+   165  a673 e610               	inc d4
+   166  a675 20bba6             	jsr hp_a2b
+   167  a678 08                 	php
+   168  a679 e628d002e62a       	+INC32 a2
+   169  a67f 28                 	plp
+   170  a680 d0f1               	bne @lsk
+   171                          @lpad:
+   172  a682 a510               	lda d4				; to the next 13 column stop
+   173                          @lm:
+   174  a684 c90d00             	cmp #13
+   175  a687 9005               	bcc @lr
+   176  a689 e90d00             	sbc #13
+   177  a68c 80f6               	bra @lm
+   178                          @lr:
+   179  a68e c90000             	cmp #0
+   180  a691 f0bf               	beq @ln
+   181  a693 20350e             	jsr space
+   182  a696 e610               	inc d4
+   183  a698 80e8               	bra @lpad
+   184                          @lt:
+   185  a69a e628d002e62a       	+INC32 a2			; skip the text
+   186  a6a0 20c1a6             	jsr hp_skip
+   187  a6a3 80a8               	bra @ll
+   188                          @le:
+   189  a6a5 4c300e             	jmp crlf
+   190                          
+   191                          hp_kws:
+   192  a6a8 4b4559574f524453...	!tx "KEYWORDS",0
    193                          
-   194                          ; move A2 past the zero that ends the string at A2
-   195                          hp_skip:
-   196  a6ab a728               	lda [a2]
-   197  a6ad e628d002e62a       	+INC32 a2
-   198  a6b3 29ff00             	and #$00ff
-   199  a6b6 d0f3               	bne hp_skip
-   200  a6b8 60                 	rts
-   201                          
-   202                          ; Z set if IO_VIDMODE is 9 (80 columns)
-   203                          hp_vm9:
-   204  a6b9 e220               	+A8
-   205  a6bb af20fc1b           	lda IO_VIDMODE
-   206  a6bf c909               	cmp #9
-   207  a6c1 c220               	+A16
-   208  a6c3 60                 	rts
-   209                          
-   210                          ; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
-   211                          ; (A0 and A1 are kept too)
-   212                          strsame:
-   213  a6c4 a00000             	ldy #0
-   214  a6c7 e220               	+A8
-   215                          @l:
-   216  a6c9 b720               	lda [a0],y
-   217  a6cb d724               	cmp [a1],y
-   218  a6cd d005               	bne @r
-   219  a6cf c8                 	iny
-   220  a6d0 c900               	cmp #0
-   221  a6d2 d0f5               	bne @l
-   222                          @r:
-   223  a6d4 c220               	+A16
-   224  a6d6 60                 	rts
-   225                          
-   226                          ; the name of token D0 -> A0
-   227                          kwname:
-   228  a6d7 a500               	lda d0
-   229  a6d9 297f00             	and #$7f
-   230  a6dc aa                 	tax
-   231  a6dd a09015             	ldy #kwtab
-   232  a6e0 800a               	bra hp_kwn
-   233                          ; the name of two byte token D0 (the TX_ number) -> A0
-   234                          kwname2:
-   235  a6e2 a500               	lda d0
-   236  a6e4 29ff00             	and #$ff
-   237  a6e7 3a                 	dec
-   238  a6e8 aa                 	tax
-   239  a6e9 a0d913             	ldy #kwtab2
-   240                          ; A0 = the address of string X (from 0) of the table at Y (in the code bank)
-   241                          hp_kwn:
-   242  a6ec ca                 	dex
-   243  a6ed 300b               	bmi @d
-   244                          @s:
-   245  a6ef b90000             	lda+2 0,y
-   246  a6f2 c8                 	iny
-   247  a6f3 29ff00             	and #$00ff
-   248  a6f6 d0f7               	bne @s
-   249  a6f8 80f2               	bra hp_kwn
-   250                          @d:
-   251  a6fa 8420               	sty a0
-   252  a6fc a91d00             	lda #CB >> 16
-   253  a6ff 8522               	sta a0+2
-   254  a701 60                 	rts
-   255                          
-   256                          ; the pager: start counting rows (D_PGROW) for a new piece of text
-   257                          pgstart:
-   258  a702 a90000             	lda #0
-   259  a705 a064079738         	+STD D_PGROW
-   260  a70a 60                 	rts
-   261                          
-   262                          ; print the text at A0 (lines end with 10, the text with 0), word wrapped to the screen
-   263                          ; width (a long line's next lines keep its indent), stopping every screenful for a key:
-   264                          ; space goes on, anything else stops
-   265                          pager:
-   266  a70b a5208528a522852a   	+MOV32 a0, a2
-   267  a713 a24f00             	ldx #79				; the width we fill (one less than the screen's)
-   268  a716 20b9a6             	jsr hp_vm9
-   269  a719 f003               	beq +
-   270  a71b a22700             	ldx #39
-   271  a71e 8614               +	stx d5
-   272                          @line:
-   273  a720 20a5a6             	jsr hp_a2b
-   274  a723 d001               	bne +
-   275  a725 60                 	rts
-   276                          +
-   277                          	; the indent
-   278  a726 6410               	stz d4
-   279                          @in:
-   280  a728 20a5a6             	jsr hp_a2b
-   281  a72b c92000             	cmp #' '
-   282  a72e d00a               	bne @ie
-   283  a730 e628d002e62a       	+INC32 a2
-   284  a736 e610               	inc d4
-   285  a738 80ee               	bra @in
-   286                          @ie:
-   287  a73a a514               	lda d5
-   288  a73c 4a                 	lsr
-   289  a73d c510               	cmp d4				; at most half the width
-   290  a73f b002               	bcs @is
-   291  a741 8510               	sta d4
-   292                          @is:
-   293  a743 a510               	lda d4
-   294  a745 850c               	sta d3				; column
-   295  a747 20dda7             	jsr @indent
-   296                          @w:
-   297                          	; spaces before the next word
-   298  a74a 6404               	stz d1
-   299                          @sp:
-   300  a74c 20a5a6             	jsr hp_a2b
-   301  a74f c92000             	cmp #' '
-   302  a752 d00a               	bne @wl
-   303  a754 e628d002e62a       	+INC32 a2
-   304  a75a e604               	inc d1
-   305  a75c 80ee               	bra @sp
-   306                          @wl:
-   307                          	; the word's length
-   308  a75e a00000             	ldy #0
-   309                          @wlc:
-   310  a761 b728               	lda [a2],y
-   311  a763 29ff00             	and #$00ff
-   312  a766 f00d               	beq @wle
-   313  a768 c90a00             	cmp #10
-   314  a76b f008               	beq @wle
-   315  a76d c92000             	cmp #' '
-   316  a770 f003               	beq @wle
-   317  a772 c8                 	iny
-   318  a773 80ec               	bra @wlc
-   319                          @wle:
-   320  a775 8408               	sty d2
-   321  a777 98                 	tya
-   322  a778 f04c               	beq @eol			; the end of the line
-   323  a77a 18                 	clc
-   324  a77b 650c               	adc d3
-   325  a77d 6504               	adc d1
-   326  a77f c514               	cmp d5
-   327  a781 f016               	beq @fit
-   328  a783 9014               	bcc @fit
-   329  a785 a50c               	lda d3				; doesn't fit: on the next line (unless it's the first word)
-   330  a787 c510               	cmp d4
-   331  a789 f00e               	beq @fit
-   332  a78b 20eda7             	jsr @nl
-   333  a78e 304c               	bmi @stop
-   334  a790 a510               	lda d4
-   335  a792 850c               	sta d3
-   336  a794 20dda7             	jsr @indent
-   337  a797 6404               	stz d1
-   338                          @fit:
-   339  a799 a50c               	lda d3
-   340  a79b 18                 	clc
-   341  a79c 6504               	adc d1
-   342  a79e 850c               	sta d3
-   343                          @fs:
-   344  a7a0 a504               	lda d1
-   345  a7a2 f007               	beq @fw
-   346  a7a4 c604               	dec d1
-   347  a7a6 20350e             	jsr space
-   348  a7a9 80f5               	bra @fs
-   349                          @fw:
-   350  a7ab a50c               	lda d3
-   351  a7ad 18                 	clc
-   352  a7ae 6508               	adc d2
-   353  a7b0 850c               	sta d3
-   354                          @fc:
-   355  a7b2 20a5a6             	jsr hp_a2b
-   356  a7b5 8500               	sta d0
-   357  a7b7 e628d002e62a       	+INC32 a2
-   358  a7bd 20930d             	jsr putc
-   359  a7c0 c608               	dec d2
-   360  a7c2 d0ee               	bne @fc
-   361  a7c4 8084               	bra @w
-   362                          @eol:
-   363  a7c6 20a5a6             	jsr hp_a2b
-   364  a7c9 c90a00             	cmp #10
-   365  a7cc d006               	bne @el
-   366  a7ce e628d002e62a       	+INC32 a2
-   367                          @el:
-   368  a7d4 20eda7             	jsr @nl
-   369  a7d7 3003               	bmi @stop
-   370  a7d9 8244ff             	brl @line
-   371                          @stop:
-   372  a7dc 60                 	rts
-   373                          ; the indent: D4 spaces
-   374                          @indent:
-   375  a7dd a510               	lda d4
-   376  a7df 8500               	sta d0
-   377                          @ii:
-   378  a7e1 a500               	lda d0
-   379  a7e3 f007               	beq @ir
-   380  a7e5 c600               	dec d0
-   381  a7e7 20350e             	jsr space
-   382  a7ea 80f5               	bra @ii
-   383                          @ir:
-   384  a7ec 60                 	rts
-   385                          ; a new line, and a pause when the screen is full. N set if the reader wants to stop
-   386                          @nl:
-   387  a7ed 20300e             	jsr crlf
-   388  a7f0 a90100             	lda #1
-   389  a7f3 8500               	sta d0
-   390  a7f5 6402               	stz d0+2
-   391                          	; (falls into pgrows)
-   392                          
-   393                          ; D0 more rows have been printed: pause if that fills the screen. N set (D0 = -1) if
-   394                          ; the reader wants to stop. keeps D1-D7/A0-A6
-   395                          pgrows:
-   396  a7f7 a06407b738         	+LDD D_PGROW
-   397  a7fc 18                 	clc
-   398  a7fd 6500               	adc d0
-   399  a7ff 9738               	sta [a6],y
-   400  a801 a22100             	ldx #33				; rows before a pause
-   401  a804 20b9a6             	jsr hp_vm9
-   402  a807 f003               	beq +
-   403  a809 a21000             	ldx #16
-   404  a80c a06407b738         +	+LDD D_PGROW			; (doesn't change X)
-   405  a811 8600               	stx d0
-   406  a813 c500               	cmp d0
-   407  a815 9047               	bcc pg_ok
-   408  a817 a90000             	lda #0
-   409  a81a 9738               	sta [a6],y
-   410                          ; "-- press space for more --": N set (D0 = -1) if a key other than space was pressed
-   411                          pgpause:
-   412  a81c d422d420           	+PUSH32 a0
-   413  a820 a96ea88520a91d00...	+LEAC pg_more, a0
-   414  a82a 207c0e             	jsr puts
-   415  a82d 202c0f             	jsr getkey
-   416  a830 d400               	pei (d0)
-   417  a832 a96ea88520a91d00...	+LEAC pg_more, a0		; rub the prompt out
-   418                          @rub:
-   419  a83c a72029ff00         	+GETC a0
-   420  a841 f00b               	beq @rd
-   421  a843 204d0e             	jsr pstr
-   422  a846 08200800           	!tx 8," ",8,0
-   423  a84a e620               	inc a0
-   424  a84c 80ee               	bra @rub
-   425                          @rd:
-   426  a84e fa                 	plx
-   427  a84f 688520688522       	+POP32 a0
-   428  a855 8a                 	txa
-   429  a856 29ff00             	and #$00ff
-   430  a859 c92000             	cmp #' '
-   431  a85c d008               	bne pg_no
-   432                          pg_ok:
-   433  a85e 6400               	stz d0
-   434  a860 6402               	stz d0+2
-   435  a862 a90000             	lda #0
-   436  a865 60                 	rts
-   437                          pg_no:
-   438  a866 a9ffff             	lda #$ffff
-   439  a869 8500               	sta d0
-   440  a86b 8502               	sta d0+2
-   441  a86d 60                 	rts
-   442                          pg_more:
-   443  a86e 2d2d207072657373...	!tx "-- press space for more --",0
+   194                          ; one more row printed (pgrows): N set if the reader wants to stop
+   195                          hp_row:
+   196  a6b1 a90100             	lda #1
+   197  a6b4 8500               	sta d0
+   198  a6b6 6402               	stz d0+2
+   199  a6b8 4c0da8             	jmp pgrows
+   200                          
+   201                          ; A = the byte at A2 (Z set if it's 0)
+   202                          hp_a2b:
+   203  a6bb a728               	lda [a2]
+   204  a6bd 29ff00             	and #$00ff
+   205  a6c0 60                 	rts
+   206                          
+   207                          ; move A2 past the zero that ends the string at A2
+   208                          hp_skip:
+   209  a6c1 a728               	lda [a2]
+   210  a6c3 e628d002e62a       	+INC32 a2
+   211  a6c9 29ff00             	and #$00ff
+   212  a6cc d0f3               	bne hp_skip
+   213  a6ce 60                 	rts
+   214                          
+   215                          ; Z set if IO_VIDMODE is 9 (80 columns)
+   216                          hp_vm9:
+   217  a6cf e220               	+A8
+   218  a6d1 af20fc1b           	lda IO_VIDMODE
+   219  a6d5 c909               	cmp #9
+   220  a6d7 c220               	+A16
+   221  a6d9 60                 	rts
+   222                          
+   223                          ; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
+   224                          ; (A0 and A1 are kept too)
+   225                          strsame:
+   226  a6da a00000             	ldy #0
+   227  a6dd e220               	+A8
+   228                          @l:
+   229  a6df b720               	lda [a0],y
+   230  a6e1 d724               	cmp [a1],y
+   231  a6e3 d005               	bne @r
+   232  a6e5 c8                 	iny
+   233  a6e6 c900               	cmp #0
+   234  a6e8 d0f5               	bne @l
+   235                          @r:
+   236  a6ea c220               	+A16
+   237  a6ec 60                 	rts
+   238                          
+   239                          ; the name of token D0 -> A0
+   240                          kwname:
+   241  a6ed a500               	lda d0
+   242  a6ef 297f00             	and #$7f
+   243  a6f2 aa                 	tax
+   244  a6f3 a09015             	ldy #kwtab
+   245  a6f6 800a               	bra hp_kwn
+   246                          ; the name of two byte token D0 (the TX_ number) -> A0
+   247                          kwname2:
+   248  a6f8 a500               	lda d0
+   249  a6fa 29ff00             	and #$ff
+   250  a6fd 3a                 	dec
+   251  a6fe aa                 	tax
+   252  a6ff a0d913             	ldy #kwtab2
+   253                          ; A0 = the address of string X (from 0) of the table at Y (in the code bank)
+   254                          hp_kwn:
+   255  a702 ca                 	dex
+   256  a703 300b               	bmi @d
+   257                          @s:
+   258  a705 b90000             	lda+2 0,y
+   259  a708 c8                 	iny
+   260  a709 29ff00             	and #$00ff
+   261  a70c d0f7               	bne @s
+   262  a70e 80f2               	bra hp_kwn
+   263                          @d:
+   264  a710 8420               	sty a0
+   265  a712 a91d00             	lda #CB >> 16
+   266  a715 8522               	sta a0+2
+   267  a717 60                 	rts
+   268                          
+   269                          ; the pager: start counting rows (D_PGROW) for a new piece of text
+   270                          pgstart:
+   271  a718 a90000             	lda #0
+   272  a71b a064079738         	+STD D_PGROW
+   273  a720 60                 	rts
+   274                          
+   275                          ; print the text at A0 (lines end with 10, the text with 0), word wrapped to the screen
+   276                          ; width (a long line's next lines keep its indent), stopping every screenful for a key:
+   277                          ; space goes on, anything else stops
+   278                          pager:
+   279  a721 a5208528a522852a   	+MOV32 a0, a2
+   280  a729 a24f00             	ldx #79				; the width we fill (one less than the screen's)
+   281  a72c 20cfa6             	jsr hp_vm9
+   282  a72f f003               	beq +
+   283  a731 a22700             	ldx #39
+   284  a734 8614               +	stx d5
+   285                          @line:
+   286  a736 20bba6             	jsr hp_a2b
+   287  a739 d001               	bne +
+   288  a73b 60                 	rts
+   289                          +
+   290                          	; the indent
+   291  a73c 6410               	stz d4
+   292                          @in:
+   293  a73e 20bba6             	jsr hp_a2b
+   294  a741 c92000             	cmp #' '
+   295  a744 d00a               	bne @ie
+   296  a746 e628d002e62a       	+INC32 a2
+   297  a74c e610               	inc d4
+   298  a74e 80ee               	bra @in
+   299                          @ie:
+   300  a750 a514               	lda d5
+   301  a752 4a                 	lsr
+   302  a753 c510               	cmp d4				; at most half the width
+   303  a755 b002               	bcs @is
+   304  a757 8510               	sta d4
+   305                          @is:
+   306  a759 a510               	lda d4
+   307  a75b 850c               	sta d3				; column
+   308  a75d 20f3a7             	jsr @indent
+   309                          @w:
+   310                          	; spaces before the next word
+   311  a760 6404               	stz d1
+   312                          @sp:
+   313  a762 20bba6             	jsr hp_a2b
+   314  a765 c92000             	cmp #' '
+   315  a768 d00a               	bne @wl
+   316  a76a e628d002e62a       	+INC32 a2
+   317  a770 e604               	inc d1
+   318  a772 80ee               	bra @sp
+   319                          @wl:
+   320                          	; the word's length
+   321  a774 a00000             	ldy #0
+   322                          @wlc:
+   323  a777 b728               	lda [a2],y
+   324  a779 29ff00             	and #$00ff
+   325  a77c f00d               	beq @wle
+   326  a77e c90a00             	cmp #10
+   327  a781 f008               	beq @wle
+   328  a783 c92000             	cmp #' '
+   329  a786 f003               	beq @wle
+   330  a788 c8                 	iny
+   331  a789 80ec               	bra @wlc
+   332                          @wle:
+   333  a78b 8408               	sty d2
+   334  a78d 98                 	tya
+   335  a78e f04c               	beq @eol			; the end of the line
+   336  a790 18                 	clc
+   337  a791 650c               	adc d3
+   338  a793 6504               	adc d1
+   339  a795 c514               	cmp d5
+   340  a797 f016               	beq @fit
+   341  a799 9014               	bcc @fit
+   342  a79b a50c               	lda d3				; doesn't fit: on the next line (unless it's the first word)
+   343  a79d c510               	cmp d4
+   344  a79f f00e               	beq @fit
+   345  a7a1 2003a8             	jsr @nl
+   346  a7a4 304c               	bmi @stop
+   347  a7a6 a510               	lda d4
+   348  a7a8 850c               	sta d3
+   349  a7aa 20f3a7             	jsr @indent
+   350  a7ad 6404               	stz d1
+   351                          @fit:
+   352  a7af a50c               	lda d3
+   353  a7b1 18                 	clc
+   354  a7b2 6504               	adc d1
+   355  a7b4 850c               	sta d3
+   356                          @fs:
+   357  a7b6 a504               	lda d1
+   358  a7b8 f007               	beq @fw
+   359  a7ba c604               	dec d1
+   360  a7bc 20350e             	jsr space
+   361  a7bf 80f5               	bra @fs
+   362                          @fw:
+   363  a7c1 a50c               	lda d3
+   364  a7c3 18                 	clc
+   365  a7c4 6508               	adc d2
+   366  a7c6 850c               	sta d3
+   367                          @fc:
+   368  a7c8 20bba6             	jsr hp_a2b
+   369  a7cb 8500               	sta d0
+   370  a7cd e628d002e62a       	+INC32 a2
+   371  a7d3 20930d             	jsr putc
+   372  a7d6 c608               	dec d2
+   373  a7d8 d0ee               	bne @fc
+   374  a7da 8084               	bra @w
+   375                          @eol:
+   376  a7dc 20bba6             	jsr hp_a2b
+   377  a7df c90a00             	cmp #10
+   378  a7e2 d006               	bne @el
+   379  a7e4 e628d002e62a       	+INC32 a2
+   380                          @el:
+   381  a7ea 2003a8             	jsr @nl
+   382  a7ed 3003               	bmi @stop
+   383  a7ef 8244ff             	brl @line
+   384                          @stop:
+   385  a7f2 60                 	rts
+   386                          ; the indent: D4 spaces
+   387                          @indent:
+   388  a7f3 a510               	lda d4
+   389  a7f5 8500               	sta d0
+   390                          @ii:
+   391  a7f7 a500               	lda d0
+   392  a7f9 f007               	beq @ir
+   393  a7fb c600               	dec d0
+   394  a7fd 20350e             	jsr space
+   395  a800 80f5               	bra @ii
+   396                          @ir:
+   397  a802 60                 	rts
+   398                          ; a new line, and a pause when the screen is full. N set if the reader wants to stop
+   399                          @nl:
+   400  a803 20300e             	jsr crlf
+   401  a806 a90100             	lda #1
+   402  a809 8500               	sta d0
+   403  a80b 6402               	stz d0+2
+   404                          	; (falls into pgrows)
+   405                          
+   406                          ; D0 more rows have been printed: pause if that fills the screen. N set (D0 = -1) if
+   407                          ; the reader wants to stop. keeps D1-D7/A0-A6
+   408                          pgrows:
+   409  a80d a06407b738         	+LDD D_PGROW
+   410  a812 18                 	clc
+   411  a813 6500               	adc d0
+   412  a815 9738               	sta [a6],y
+   413  a817 a22100             	ldx #33				; rows before a pause
+   414  a81a 20cfa6             	jsr hp_vm9
+   415  a81d f003               	beq +
+   416  a81f a21000             	ldx #16
+   417  a822 a06407b738         +	+LDD D_PGROW			; (doesn't change X)
+   418  a827 8600               	stx d0
+   419  a829 c500               	cmp d0
+   420  a82b 9047               	bcc pg_ok
+   421  a82d a90000             	lda #0
+   422  a830 9738               	sta [a6],y
+   423                          ; "-- press space for more --": N set (D0 = -1) if a key other than space was pressed
+   424                          pgpause:
+   425  a832 d422d420           	+PUSH32 a0
+   426  a836 a984a88520a91d00...	+LEAC pg_more, a0
+   427  a840 207c0e             	jsr puts
+   428  a843 202c0f             	jsr getkey
+   429  a846 d400               	pei (d0)
+   430  a848 a984a88520a91d00...	+LEAC pg_more, a0		; rub the prompt out
+   431                          @rub:
+   432  a852 a72029ff00         	+GETC a0
+   433  a857 f00b               	beq @rd
+   434  a859 204d0e             	jsr pstr
+   435  a85c 08200800           	!tx 8," ",8,0
+   436  a860 e620               	inc a0
+   437  a862 80ee               	bra @rub
+   438                          @rd:
+   439  a864 fa                 	plx
+   440  a865 688520688522       	+POP32 a0
+   441  a86b 8a                 	txa
+   442  a86c 29ff00             	and #$00ff
+   443  a86f c92000             	cmp #' '
+   444  a872 d008               	bne pg_no
+   445                          pg_ok:
+   446  a874 6400               	stz d0
+   447  a876 6402               	stz d0+2
+   448  a878 a90000             	lda #0
+   449  a87b 60                 	rts
+   450                          pg_no:
+   451  a87c a9ffff             	lda #$ffff
+   452  a87f 8500               	sta d0
+   453  a881 8502               	sta d0+2
+   454  a883 60                 	rts
+   455                          pg_more:
+   456  a884 2d2d207072657373...	!tx "-- press space for more --",0
 
 ; ******** Source: b816.a
     35                          	; HELP
@@ -17970,210 +17983,210 @@
     18                          
     19                          ; is the worker there ("IMLSPRWK" at +8)? Z set if so
     20                          sx_there:
-    21  a889 af08401e           	lda+3 SW+8
-    22  a88d c9494d             	cmp #$4d49
-    23  a890 d019               	bne @r
-    24  a892 af0a401e           	lda+3 SW+10
-    25  a896 c94c53             	cmp #$534c
-    26  a899 d010               	bne @r
-    27  a89b af0c401e           	lda+3 SW+12
-    28  a89f c95052             	cmp #$5250
-    29  a8a2 d007               	bne @r
-    30  a8a4 af0e401e           	lda+3 SW+14
-    31  a8a8 c9574b             	cmp #$4b57
+    21  a89f af08401e           	lda+3 SW+8
+    22  a8a3 c9494d             	cmp #$4d49
+    23  a8a6 d019               	bne @r
+    24  a8a8 af0a401e           	lda+3 SW+10
+    25  a8ac c94c53             	cmp #$534c
+    26  a8af d010               	bne @r
+    27  a8b1 af0c401e           	lda+3 SW+12
+    28  a8b5 c95052             	cmp #$5250
+    29  a8b8 d007               	bne @r
+    30  a8ba af0e401e           	lda+3 SW+14
+    31  a8be c9574b             	cmp #$4b57
     32                          @r:
-    33  a8ab 60                 	rts
+    33  a8c1 60                 	rts
     34                          
     35                          ; A2 = HELP's table, which is in the worker (+60); without the worker, an empty one
     36                          sx_htab:
-    37  a8ac 2089a8             	jsr sx_there
-    38  a8af d00d               	bne @e
-    39  a8b1 af3c401e           	lda+3 SW+60
-    40  a8b5 8528               	sta a2
-    41  a8b7 af3e401e           	lda+3 SW+62
-    42  a8bb 852a               	sta a2+2
-    43  a8bd 60                 	rts
+    37  a8c2 209fa8             	jsr sx_there
+    38  a8c5 d00d               	bne @e
+    39  a8c7 af3c401e           	lda+3 SW+60
+    40  a8cb 8528               	sta a2
+    41  a8cd af3e401e           	lda+3 SW+62
+    42  a8d1 852a               	sta a2+2
+    43  a8d3 60                 	rts
     44                          @e:
-    45  a8be a9c9a8             	lda #@z
-    46  a8c1 8528               	sta a2
-    47  a8c3 a91d00             	lda #$1d
-    48  a8c6 852a               	sta a2+2
-    49  a8c8 60                 	rts
+    45  a8d4 a9dfa8             	lda #@z
+    46  a8d7 8528               	sta a2
+    47  a8d9 a91d00             	lda #$1d
+    48  a8dc 852a               	sta a2+2
+    49  a8de 60                 	rts
     50                          @z:
-    51  a8c9 00                 	!byte 0
+    51  a8df 00                 	!byte 0
     52                          
     53                          ; the worker must be there (else Illegal function call)
     54                          sx_need:
-    55  a8ca 2089a8             	jsr sx_there
-    56  a8cd f006               	beq +
-    57  a8cf a906004ce91d       	+ERROR E_FC
-    58  a8d5 60                 +	rts
+    55  a8e0 209fa8             	jsr sx_there
+    56  a8e3 f006               	beq +
+    57  a8e5 a906004ce91d       	+ERROR E_FC
+    58  a8eb 60                 +	rts
     59                          
     60                          ; a sprite statement: A = d0 = its TX number
     61                          sx_stmt:
-    62  a8d6 20caa8             	jsr sx_need
-    63  a8d9 a500               	lda d0
-    64  a8db 29ff00             	and #$00ff
-    65  a8de c92c00             	cmp #TX_LOADSHAPES
-    66  a8e1 f04a               	beq sx_load
-    67  a8e3 c92d00             	cmp #TX_SAVESHAPES
-    68  a8e6 d003               	bne +
-    69  a8e8 4cd1a9             	jmp sx_save
-    70  a8eb 2214401e           +	jsl SW_STMT
-    71  a8ef 60                 	rts
+    62  a8ec 20e0a8             	jsr sx_need
+    63  a8ef a500               	lda d0
+    64  a8f1 29ff00             	and #$00ff
+    65  a8f4 c92c00             	cmp #TX_LOADSHAPES
+    66  a8f7 f04a               	beq sx_load
+    67  a8f9 c92d00             	cmp #TX_SAVESHAPES
+    68  a8fc d003               	bne +
+    69  a8fe 4ce7a9             	jmp sx_save
+    70  a901 2214401e           +	jsl SW_STMT
+    71  a905 60                 	rts
     72                          
     73                          ; a sprite function: A = its TX number
     74                          sx_fn:
-    75  a8f0 48                 	pha
-    76  a8f1 20caa8             	jsr sx_need
-    77  a8f4 68                 	pla
-    78  a8f5 2218401e           	jsl SW_FN
-    79  a8f9 60                 	rts
+    75  a906 48                 	pha
+    76  a907 20e0a8             	jsr sx_need
+    77  a90a 68                 	pla
+    78  a90b 2218401e           	jsl SW_FN
+    79  a90f 60                 	rts
     80                          
     81                          ; RUN, NEW, CLEAR: the sprites hidden and off. Keeps the pseudo registers
     82                          sx_clear:
-    83  a8fa 2089a8             	jsr sx_there
-    84  a8fd d005               	bne +
-    85  a8ff 221c401e           	jsl SW_CLEAR
-    86  a903 60                 	rts
-    87  a904 e220               +	+A8
-    88  a906 a900               	lda #0
-    89  a908 8f7efc1b           	sta IO_SPRON
-    90  a90c c220               	+A16
-    91  a90e 60                 	rts
+    83  a910 209fa8             	jsr sx_there
+    84  a913 d005               	bne +
+    85  a915 221c401e           	jsl SW_CLEAR
+    86  a919 60                 	rts
+    87  a91a e220               +	+A8
+    88  a91c a900               	lda #0
+    89  a91e 8f7efc1b           	sta IO_SPRON
+    90  a922 c220               	+A16
+    91  a924 60                 	rts
     92                          
     93                          ; a cold start: the sprite area empty
     94                          sx_cold:
-    95  a90f 2089a8             	jsr sx_there
-    96  a912 d0e6               	bne sx_clear
-    97  a914 2220401e           	jsl SW_COLD
-    98  a918 60                 	rts
+    95  a925 209fa8             	jsr sx_there
+    96  a928 d0e6               	bne sx_clear
+    97  a92a 2220401e           	jsl SW_COLD
+    98  a92e 60                 	rts
     99                          
    100                          ; HIMEM, LOMEM: may the block be D0..D1? (?Protected memory if not). Keeps the pseudo
    101                          ; registers
    102                          sx_block:
-   103  a919 2089a8             	jsr sx_there
-   104  a91c d004               	bne +
-   105  a91e 2224401e           	jsl SW_BLOCK
-   106  a922 60                 +	rts
+   103  a92f 209fa8             	jsr sx_there
+   104  a932 d004               	bne +
+   105  a934 2224401e           	jsl SW_BLOCK
+   106  a938 60                 +	rts
    107                          
    108                          ; after ?Protected memory: what was in the way
    109                          sx_pmshow:
-   110  a923 2089a8             	jsr sx_there
-   111  a926 d004               	bne +
-   112  a928 2228401e           	jsl SW_PMSHOW
-   113  a92c 60                 +	rts
+   110  a939 209fa8             	jsr sx_there
+   111  a93c d004               	bne +
+   112  a93e 2228401e           	jsl SW_PMSHOW
+   113  a942 60                 +	rts
    114                          
    115                          ; LOADSHAPES path$ [, address [, first]] (as st_load: 66 bytes for the path)
    116                          sx_load:
-   117  a92d 3b                 	tsc
-   118  a92e 38                 	sec
-   119  a92f e94200             	sbc #66
-   120  a932 1b                 	tcs
-   121  a933 20d995             	jsr fi_sa1
-   122  a936 200c92             	jsr getpath
-   123  a939 222c401e           	jsl SW_LOAD1			; the rest of the arguments
-   124  a93d a90a00             	lda #$0a			; GET_FILE_INFO: is it a BIN file?
-   125  a940 8f000f00           	sta+3 FT
-   126  a944 20d995             	jsr fi_sa1
-   127  a947 a20100             	ldx #1
-   128  a94a 20a190             	jsr put24
-   129  a94d a9c400             	lda #$c4
-   130  a950 206590             	jsr mli
-   131  a953 f003               	beq +
-   132  a955 4cae90             	jmp ferr
-   133  a958 af050f00           +	lda+3 FT+5
-   134  a95c 29ff00             	and #$00ff
-   135  a95f c90600             	cmp #$06
-   136  a962 f006               	beq +
-   137  a964 a922004ce91d       	+ERROR E_BM
-   138  a96a 20d995             +	jsr fi_sa1
-   139  a96d 2062a3             	jsr lsopen
-   140  a970 f003               	beq +
-   141  a972 4cae90             	jmp ferr
-   142  a975 a514               +	lda d5
-   143  a977 a0f907e2209738c2...	+STDB D_LSREF			; (an error now closes it)
-   144  a980 a90200             	lda #2				; GET_EOF: its length -> D4
-   145  a983 8f000f00           	sta+3 FT
-   146  a987 a514               	lda d5
-   147  a989 e220               	+A8
-   148  a98b 8f010f00           	sta+3 FT+1
-   149  a98f c220               	+A16
-   150  a991 a9d100             	lda #$d1
-   151  a994 206590             	jsr mli
-   152  a997 f003               	beq +
-   153  a999 4cae90             	jmp ferr
-   154  a99c af020f00           +	lda+3 FT+2
-   155  a9a0 8510               	sta d4
-   156  a9a2 af040f00           	lda+3 FT+4
-   157  a9a6 29ff00             	and #$00ff
-   158  a9a9 8512               	sta d4+2
-   159  a9ab 2230401e           	jsl SW_LOAD2			; -> A2 = where it goes
-   160  a9af a90000             	lda #0
-   161  a9b2 a0f907e2209738c2...	+STDB D_LSREF			; (lsxfer closes it)
-   162  a9bb a9ca00             	lda #$ca			; READ
-   163  a9be 2096a3             	jsr lsxfer
-   164  a9c1 f003               	beq +
-   165  a9c3 4cae90             	jmp ferr
-   166  a9c6 2234401e           +	jsl SW_LOAD3			; check it, make the shapes
-   167  a9ca 3b                 	tsc
-   168  a9cb 18                 	clc
-   169  a9cc 694200             	adc #66
-   170  a9cf 1b                 	tcs
-   171  a9d0 60                 	rts
+   117  a943 3b                 	tsc
+   118  a944 38                 	sec
+   119  a945 e94200             	sbc #66
+   120  a948 1b                 	tcs
+   121  a949 20d995             	jsr fi_sa1
+   122  a94c 200c92             	jsr getpath
+   123  a94f 222c401e           	jsl SW_LOAD1			; the rest of the arguments
+   124  a953 a90a00             	lda #$0a			; GET_FILE_INFO: is it a BIN file?
+   125  a956 8f000f00           	sta+3 FT
+   126  a95a 20d995             	jsr fi_sa1
+   127  a95d a20100             	ldx #1
+   128  a960 20a190             	jsr put24
+   129  a963 a9c400             	lda #$c4
+   130  a966 206590             	jsr mli
+   131  a969 f003               	beq +
+   132  a96b 4cae90             	jmp ferr
+   133  a96e af050f00           +	lda+3 FT+5
+   134  a972 29ff00             	and #$00ff
+   135  a975 c90600             	cmp #$06
+   136  a978 f006               	beq +
+   137  a97a a922004ce91d       	+ERROR E_BM
+   138  a980 20d995             +	jsr fi_sa1
+   139  a983 2062a3             	jsr lsopen
+   140  a986 f003               	beq +
+   141  a988 4cae90             	jmp ferr
+   142  a98b a514               +	lda d5
+   143  a98d a0f907e2209738c2...	+STDB D_LSREF			; (an error now closes it)
+   144  a996 a90200             	lda #2				; GET_EOF: its length -> D4
+   145  a999 8f000f00           	sta+3 FT
+   146  a99d a514               	lda d5
+   147  a99f e220               	+A8
+   148  a9a1 8f010f00           	sta+3 FT+1
+   149  a9a5 c220               	+A16
+   150  a9a7 a9d100             	lda #$d1
+   151  a9aa 206590             	jsr mli
+   152  a9ad f003               	beq +
+   153  a9af 4cae90             	jmp ferr
+   154  a9b2 af020f00           +	lda+3 FT+2
+   155  a9b6 8510               	sta d4
+   156  a9b8 af040f00           	lda+3 FT+4
+   157  a9bc 29ff00             	and #$00ff
+   158  a9bf 8512               	sta d4+2
+   159  a9c1 2230401e           	jsl SW_LOAD2			; -> A2 = where it goes
+   160  a9c5 a90000             	lda #0
+   161  a9c8 a0f907e2209738c2...	+STDB D_LSREF			; (lsxfer closes it)
+   162  a9d1 a9ca00             	lda #$ca			; READ
+   163  a9d4 2096a3             	jsr lsxfer
+   164  a9d7 f003               	beq +
+   165  a9d9 4cae90             	jmp ferr
+   166  a9dc 2234401e           +	jsl SW_LOAD3			; check it, make the shapes
+   167  a9e0 3b                 	tsc
+   168  a9e1 18                 	clc
+   169  a9e2 694200             	adc #66
+   170  a9e5 1b                 	tcs
+   171  a9e6 60                 	rts
    172                          
    173                          ; SAVESHAPES path$ [, first [, count]] (as st_save: 132 bytes, SAVETEMP's path, the path)
    174                          sx_save:
-   175  a9d1 3b                 	tsc
-   176  a9d2 38                 	sec
-   177  a9d3 e98400             	sbc #132
-   178  a9d6 1b                 	tcs
-   179  a9d7 20d995             	jsr fi_sa1
-   180  a9da 20f69c             	jsr sv_a1p
-   181  a9dd 200c92             	jsr getpath
-   182  a9e0 2238401e           	jsl SW_SAVE			; the table at D_STRTOP, D4 long
-   183  a9e4 a90600851ca90000...	+LDI32 $06,d7			; BIN
-   184  a9ee 4c899b             	jmp savecommon
+   175  a9e7 3b                 	tsc
+   176  a9e8 38                 	sec
+   177  a9e9 e98400             	sbc #132
+   178  a9ec 1b                 	tcs
+   179  a9ed 20d995             	jsr fi_sa1
+   180  a9f0 20f69c             	jsr sv_a1p
+   181  a9f3 200c92             	jsr getpath
+   182  a9f6 2238401e           	jsl SW_SAVE			; the table at D_STRTOP, D4 long
+   183  a9fa a90600851ca90000...	+LDI32 $06,d7			; BIN
+   184  aa04 4c899b             	jmp savecommon
    185                          
    186                          ; the worker's calls into this bank
    187                          fx_error = error
    188                          fx_break = do_break
    189                          fx_gargs:
-   190  a9f1 20a943             	jsr gargs
-   191  a9f4 6b                 	rtl
+   190  aa07 20a943             	jsr gargs
+   191  aa0a 6b                 	rtl
    192                          fx_gsetup:
-   193  a9f5 20ac44             	jsr gsetup
-   194  a9f8 6b                 	rtl
+   193  aa0b 20ac44             	jsr gsetup
+   194  aa0e 6b                 	rtl
    195                          fx_peek:
-   196  a9f9 20ea0f             	jsr peek
-   197  a9fc 6b                 	rtl
+   196  aa0f 20ea0f             	jsr peek
+   197  aa12 6b                 	rtl
    198                          fx_evalint:
-   199  a9fd 20e981             	jsr evalint
-   200  aa00 6b                 	rtl
+   199  aa13 20e981             	jsr evalint
+   200  aa16 6b                 	rtl
    201                          fx_evaladdr:
-   202  aa01 20fe81             	jsr evaladdr
-   203  aa04 6b                 	rtl
+   202  aa17 20fe81             	jsr evaladdr
+   203  aa1a 6b                 	rtl
    204                          fx_evalstr:
-   205  aa05 20d881             	jsr evalstr
-   206  aa08 6b                 	rtl
+   205  aa1b 20d881             	jsr evalstr
+   206  aa1e 6b                 	rtl
    207                          fx_expect:
-   208  aa09 20fb0f             	jsr expect
-   209  aa0c 6b                 	rtl
+   208  aa1f 20fb0f             	jsr expect
+   209  aa22 6b                 	rtl
    210                          fx_setint:
-   211  aa0d 208082             	jsr setint
-   212  aa10 6b                 	rtl
+   211  aa23 208082             	jsr setint
+   212  aa26 6b                 	rtl
    213                          fx_stmtend:
-   214  aa11 205d92             	jsr stmtend
-   215  aa14 6b                 	rtl
+   214  aa27 205d92             	jsr stmtend
+   215  aa2a 6b                 	rtl
    216                          fx_puts:
-   217  aa15 207c0e             	jsr puts
-   218  aa18 6b                 	rtl
+   217  aa2b 207c0e             	jsr puts
+   218  aa2e 6b                 	rtl
    219                          fx_putc:
-   220  aa19 20930d             	jsr putc
-   221  aa1c 6b                 	rtl
+   220  aa2f 20930d             	jsr putc
+   221  aa32 6b                 	rtl
    222                          fx_lsroom:
-   223  aa1d 2028a3             	jsr lsroom
-   224  aa20 6b                 	rtl
+   223  aa33 2028a3             	jsr lsroom
+   224  aa36 6b                 	rtl
 
 ; ******** Source: b816.a
     36                          	; the sprites' glue (the sprites are in bank $1E: b816spr.a)
