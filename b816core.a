@@ -34,6 +34,7 @@ cold:
 	jsr setup
 	jsr mliclose0			; (files left open before a reset)
 	jsr do_new
+	jsr sx_cold			; (the sprite area empty)
 	jsr banner
 	jmp ready
 
@@ -261,6 +262,10 @@ setup:
 	+CLRDB D_TRACE
 	lda #$fff			; white in every mode
 	+STD D_GRCOLOR
+	+LDI32 SPR_AREA,t0		; the default sprite area
+	+STD32 t0,D_SPRAREA
+	+LDI32 SPR_LEN,t0
+	+STD32 t0,D_SPRLEN
 	+CLRDB D_NODITHER		; gradients dithered
 	jsr nofiles
 	ldy #D_VZERO
@@ -1159,6 +1164,7 @@ do_new:
 ; CLEAR: forget the variables, strings, the control stack and the READ position, and
 ; close the files
 clear_all:
+	jsr sx_clear			; (the sprites hidden and off)
 	jsr closeall
 	ldy #D_MEMTOP
 	jsr cr_geta0

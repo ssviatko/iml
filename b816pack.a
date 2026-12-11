@@ -558,8 +558,9 @@ unpackfrom:
 	+MOV32 a2,a0
 	+ADDI32 8,a0
 	jsr getlong
+	+DEC32 d0			; (1 or 2)
 	+CMPI32 PACKVER,d0
-	beq @v
+	bcc @v
 	+ERROR E_PV
 @np:
 	+ERROR E_NP

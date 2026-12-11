@@ -1069,6 +1069,12 @@ st_resume:
 
 ; ERROR n: cause error n (1-255)
 st_error:
+	ldy #D_PMWHAT			; ERROR 41 has no range to show
+	lda #0
+	sta [a6],y
+	iny
+	iny
+	sta [a6],y
 	jsr df_eint
 	lda d1+2
 	bne @fc

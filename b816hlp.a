@@ -96,7 +96,7 @@ st_help:
 	brl @list
 +
 	; the help table: names, an empty name, the text
-	+LDI32 helptab, a2
+	jsr sx_htab			; A2 = the help table (in the sprite worker)
 @l:
 	jsr hp_a2b
 	beq @none			; the end of the table
@@ -134,7 +134,7 @@ st_help:
 	; HELP KEYWORDS: every name in the help table, in columns
 	jsr pstr
 	!tx "HELP is there for these (HELP name):",13,0
-	+LDI32 helptab, a2
+	jsr sx_htab			; A2 = the help table (in the sprite worker)
 	stz d4				; column
 	ldx #66				; the last column a name can start in
 	jsr hp_vm9

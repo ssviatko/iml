@@ -22,6 +22,12 @@ IO_CON_CURSORH = IO+$14
 IO_CON_CURSORV = IO+$15
 IO_VIDMODE = IO+$20
 IO_RANDBYTE = IO+$21
+IO_VIDBUSY = IO+$22	; $80 while the console draws a frame
+IO_VIDCON = IO+$23	; $80 if a console that draws the screen is there
+IO_TICKS = IO+$24	; 2 bytes: 60 a second
+IO_BLIT = IO+$70	; the blitter (docs/accelerators.md): write to start it
+IO_SPRON = IO+$7e	; $80: the sprites on
+IO_SPRTAB = IO+$80	; 4 bytes: the sprite table's address
 IO_CLOCK_EPOCH = IO+$a0	; 8 bytes, little endian: seconds since 1970 (UTC)
 IO_CLOCK_MS = IO+$a8	; 2 bytes: milliseconds
 IO_CLOCK_HOUR = IO+$aa
@@ -135,6 +141,11 @@ D_GW = 484	; .w screen width in pixels
 D_GH = 486	; .w height
 D_GROW = 488	; .w bytes per row
 D_GDEEP = 490	; .b 1 = 4096 colors (2 bytes per pixel)
+D_SPRAREA = 492	; the sprite area: its start,
+D_SPRLEN = 496	; and length
+D_PMLO = 500	; ?Protected memory: what's in the way, from,
+D_PMHI = 504	; to,
+D_PMWHAT = 508	; and its name
 D_INBUF = 512	; 256 bytes: input line
 D_ONERR = 1800	; ON ERROR GOTO line
 D_ERRLIN = 1804	; the line (pointer) of the last trapped error
@@ -331,7 +342,8 @@ E_TF = 41	; too many files
 E_DU = 42	; device unavailable
 E_PD = 43	; permission denied
 E_PN = 44	; path not found
-E_LAST = 44	; the last error number
+E_PM = 45	; protected memory (D_PMWHAT, D_PMLO, D_PMHI say what)
+E_LAST = 45	; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -440,11 +452,21 @@ TX_FILER = 29
 TX_MKDIR = 30
 TX_RMDIR = 31
 TX_SLEEP = 32	; a statement (32: a space, never a quote, colon or token)
+; the sprites: 33, then 35-54 (34 is a quote: never used, a dummy in kwtab2). Up to 57:
+; never a quote, a colon, a zero or a token, so the scanners that step over a line byte by
+; byte (skipstmt and the rest) aren't fooled
+TX_SPRITES = 33	; a statement
+TX_SPRITE = 35	; statements, in the order of sprstab
+TX_LOADSHAPES = 44
+TX_SAVESHAPES = 45
+TX_FRAME = 49
+TX_SHAPESIZE = 50	; functions, in the order of sprftab
+TX_TICKS = 54
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER = 1
+PACKVER = 2	; (2: the sprite keywords. Packs of 1 still unpack)
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
 TK_ERR = TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -458,3 +480,19 @@ TK_EDIT = $fd
 TK_BEEP = $fe
 TK_LASTFN = $f8
 
+; the sprites (from the sprites section)
+SPR_AREA = $170000	; the default sprite area
+SPR_LEN = $8000
+SPMAGIC = $53485053	; "SHPS"
+SH_START = 4
+SH_LEN = 8
+SH_FLOOR = 12
+SH_FREE = 16
+SH_TAB = 32
+SH_REC = 34
+SH_DIR = 1168
+SH_SIZE = 3216
+NSPR = 63
+SR_SIZE = 18
+SPRMAXF = 2+64*(14+2048)	; the biggest sprite table file
+SPRMINF = 2+14+128	; the smallest

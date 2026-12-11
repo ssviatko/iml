@@ -1052,8 +1052,14 @@ xp_ptok:
 	and #$00ff
 	+INC32 a5
 	cmp #TX_TEXTWIDTH
-	bne @x1
+	bne @x0
 	jmp fn_textwidth
+@x0:
+	cmp #TX_SHAPESIZE		; the sprites: b816sx.a
+	bcc @x1
+	cmp #TX_TICKS+1
+	bcs @sn
+	jmp sx_fn
 @x1:
 	cmp #TX_FIRSTFN
 	bcc @sn

@@ -2,7 +2,8 @@
 # b816gen.py - makes the parts of the 65816 BASIC that must match the 68000 BASIC exactly,
 # from basic.s (so there is only one copy of them):
 #   b816equ.a   the equates: hardware, the block layout (D_xxx), tokens, error numbers...
-#   b816help.a  the HELP table, the manual (BASIC_README) and the DRAWTEXT font
+#   b816help.a  the manual (BASIC_README) and the DRAWTEXT font (bank $1C)
+#   b816htab.a  the HELP table (in the sprite worker, b816spr.a, bank $1E)
 # The Makefile runs it whenever basic.s changes.
 
 import re
@@ -43,6 +44,14 @@ for l in src[start:end]:
         out.append('%s = %s%s' % (name, val, ('\t' + com) if com else ''))
     else:
         out.append(l)
+# and the sprites' equates (the 65816 sprite worker, b816spr.a, uses them too)
+sprites = find('; ---------------------------------------------------------------- sprites')
+out.append('; the sprites (from the sprites section)')
+for l in src[sprites:]:
+    m = re.match(r'^(\w+)\s+equ\s+([^;]*?)\s*(;.*)?$', l)
+    if m:
+        name, val, com = m.group(1), m.group(2), m.group(3) or ''
+        out.append('%s = %s%s' % (name, val, ('\t' + com) if com else ''))
 open('b816equ.a', 'w').write('\n'.join(out) + '\n')
 
 # ---------------------------------------------------------------- help, manual, font
@@ -84,9 +93,25 @@ def dcb(args):
     return items
 
 
+# The HELP table goes to b816htab.a, which the sprite worker (b816spr.a, bank $1E) takes
+# in: bank $1C has room for the manual and the font, but not the table too. The manual and
+# the font go to b816help.a (bank $1C, b816data.a).
 start = find('helptab:')
+tabend = find('; HELPTAB end')
 out = ['; made by b816gen.py from basic.s: do not edit', '']
-for l in src[start:]:
+
+
+def flush(name):
+    global out
+    open(name, 'w').write('\n'.join(out) + '\n')
+    out = ['; made by b816gen.py from basic.s: do not edit', '']
+
+
+for i, l in enumerate(src[start:sprites]):
+    if start + i == tabend:
+        out.append(l)
+        flush('b816htab.a')
+        continue
     s = l.strip()
     m = re.match(r'^(\w+):\s*$', l)
     if m:
@@ -103,4 +128,4 @@ for l in src[start:]:
         out.append(l)
     else:
         sys.exit('b816gen: don\'t know "%s"' % l)
-open('b816help.a', 'w').write('\n'.join(out) + '\n')
+flush('b816help.a')

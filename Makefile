@@ -209,7 +209,9 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	python3 b816gen.py
 	acme -DBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
 	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1c0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
-	acme -r b816.r b816.a
+	acme -r b816.r -l b816.lbl b816.a
+	sed -n 's/^[[:space:]]*\(fx_[A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1d0000 + $$\2/p' b816.lbl > b816sx.sym
+	acme -r b816spr.r b816spr.a
 	acme -DCORE=$$(( 0x1d0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
 	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$1d0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
 	acme -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a

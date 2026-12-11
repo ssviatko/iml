@@ -615,6 +615,10 @@ st_himem:
 	+ADDI32 1024, d2
 	+CMP32 d2, d0
 	bcc io_fc
+	+MOV32 d0, d1			; not over the sprite area or shapes in use
+	+MOV32 a6, d0
+	jsr sx_block
+	+MOV32 d1, d0
 	+STD32 d0, D_HIMEM
 	+INC32 d0
 	lda d0
@@ -638,8 +642,9 @@ st_lomem:
 	+PUSH32 a6
 	+MOV32 d0, a6
 	jsr checkblock
-	beq @use
-	; nothing there: a new buffer, up to the same HIMEM (or the default HIMEM if the
+	bne +
+	brl @use
++	; nothing there: a new buffer, up to the same HIMEM (or the default HIMEM if the
 	; current one is below the new buffer)
 	lda 1,s
 	sta a0
@@ -666,6 +671,15 @@ st_lomem:
 	+POP32 a6
 	brl io_fc
 @hm:
+	+MOV32 d0, d1			; not over the sprite area or shapes in use (an
+	+MOV32 a6, d0			; error goes back to the old block)
+	lda 1,s
+	sta a6
+	lda 3,s
+	sta a6+2
+	jsr sx_block
+	+MOV32 d0, a6
+	+MOV32 d1, d0
 	jsr setup
 	jsr do_new
 	pla

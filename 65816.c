@@ -157,6 +157,24 @@ int main(int argc, char **argv)
 		}
 	}
 
+	// BASIC's sprite worker (b816spr.a, docs/basic-sprites.md) at $1E4000, where BASIC
+	// looks for it
+	FILE *wrom = fopen("b816spr.bin", "r");
+	if (wrom == NULL) {
+		fprintf(stderr, "65816: no b816spr.bin, so no sprites or HELP keyword in BASIC.\n");
+	} else {
+		uint8_t *l_w = mem + 0x1e4000;
+		size_t l_wsize = fread(l_w, 1, 0xc000, wrom);
+		fclose(wrom);
+		uint32_t l_worg = l_w[16] | (l_w[17] << 8) | (l_w[18] << 16) | (l_w[19] << 24);
+		if ((l_wsize < 64) || memcmp(l_w + 8, "IMLSPRWK", 8) || (l_worg != 0x1e4000)) {
+			fprintf(stderr, "65816: b816spr.bin isn't a sprite worker assembled for $1E4000 (rebuild it with make), not loaded.\n");
+			memset(l_w, 0, l_wsize);
+		} else {
+			printf("65816: read $%lx bytes of BASIC's sprite worker at $1E4000.\n", l_wsize);
+		}
+	}
+
 	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $1F0000, where
 	// the monitor looks for it
 	FILE *srom = fopen("sys816.bin", "r");

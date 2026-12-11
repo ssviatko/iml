@@ -300,6 +300,10 @@ fl_seta5:
 	rts
 
 st_monitor:
+	+A8
+	lda #0
+	sta IO_SPRON			; (the sprites off)
+	+A16
 	jml $1c0003
 
 st_tron:

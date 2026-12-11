@@ -9,17 +9,24 @@ with the same programs.
 Files
 -----
 
-    b816gen.py   makes b816equ.a (equates) and b816help.a (HELP table, manual, font)
-                 from basic.s, so they can't drift apart. The Makefile runs it.
+    b816gen.py   makes b816equ.a (equates, the sprites section's too), b816help.a (the
+                 manual and the font) and b816htab.a (the HELP table) from basic.s, so
+                 they can't drift apart. The Makefile runs it.
     b816data.a   part 1, bank $1C at BASE (the next $100 boundary above the monitor):
                  entry points (BASE+0 cold, BASE+4 warm), "IMLBASIC", the origin, the
                  version, then b816help.a. Built first; its labels go to b816data.sym as
-                 long addresses (helptab, manual, font, fontend).
+                 long addresses (manual, font, fontend).
     b816.a       part 2, the code: all of bank $1D (origin 0, so labels are 16 bits).
                  $1D0000 jmp cold, $1D0004 jmp warm, then the modules below.
     b816mac.a    the direct page map and the macros (read it: it's short)
     b816rt.a     multiply and divide (the 68000's MULU/MULS/DIVU/DIVS, 32 bit versions)
-    65816.c      loads 1c.o, then b816data.bin at BASE and b816code.bin at $1D0000.
+    b816sx.a     in bank $1D: the glue to the sprite worker (sx_), and the fx_ stubs
+                 the worker calls BASIC through. The Makefile writes the fx_ labels'
+                 long addresses to b816sx.sym for the worker.
+    b816spr.a    part 3, the sprite worker: bank $1E at $1E4000 (see "The sprite
+                 worker" below), b816spr.bin. It also holds b816htab.a, the HELP table.
+    65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $1D0000 and
+                 b816spr.bin at $1E4000 (checking "IMLSPRWK" and the origin).
 
 The monitor's Z command cold starts BASIC, ZW warm starts it; MONITOR (or BYE) goes back
 to the monitor with JML $1C0003.
@@ -43,7 +50,9 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816num.a     nm_     numbers, strings, evaluation helpers
     b816func.a    fu_     numeric functions, time, CALL, string functions
     b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls)
-    b816hlp.a     hp_     HELP (the code; the table, the manual and the font are in bank $1C)
+    b816hlp.a     hp_     HELP (the code; the manual and the font are in bank $1C, the
+                          table in the sprite worker in bank $1E)
+    b816spr.a     (none)  sprites (the whole section, in bank $1E: see below)
 
 Machine state
 -------------
@@ -145,7 +154,8 @@ Translation notes
 * (a0)+ -> lda [a0] then +INC32 a0, or better: keep the pointer and index with Y.
   [dp],y adds Y to the full 24 bit address (crossing banks is fine).
 * lea label(pc),a0 -> +LEAC label,a0 (a code bank label). Bank $1C data
-  (helptab, manual, font, fontend) are long addresses already: +LDI32 helptab,a0.
+  (manual, font, fontend) are long addresses already: +LDI32 manual,a0. The HELP
+  table is in the sprite worker: jsr sx_htab gives its address in A2.
 * Jump tables: dc.l st_end,... -> !word st_end,...; call with jsr (stmttab,x) (X =
   index * 2). Tables live in the code bank and are read with absolute ,x.
 * mulu/muls/divu/divs -> b816rt.a (rt_mulu16, rt_muls16, rt_divu16, rt_divs16; and
@@ -179,10 +189,49 @@ The 65816 specifics (the only behaviour that differs from the 68000 version)
   byte and EOF's look-ahead byte are at $000FE0. Paths are on the stack as on the 68000.
   Same behaviour and file format as the 68000 version.
 
+The sprite worker
+-----------------
+
+Bank $1D (the code) and bank $1C (the data) had no room for the sprites section of
+basic.s (docs/basic-sprites-proposal.md, BASIC_README's Sprites), so it is translated in
+b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded there by
+65816.c as b816spr.bin. Its header:
+
+    +8   "IMLSPRWK"          b816sx.a's sx_there and 65816.c look for it
+    +16  $001E4000           where it was assembled for
+    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_FRAME)
+    +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS)
+    +28  jmp sw_clear        RUN, NEW, CLEAR: every sprite hidden, sprites off
+    +32  jmp sw_cold         a cold start: the default sprite area, empty
+    +36  jmp sw_block        HIMEM, LOMEM: may the block be D0..D1? (else E_PM)
+    +40  jmp sw_pmshow       after ?Protected memory: " (what $lo-$hi)"
+    +44  jmp sw_load1        LOADSHAPES: the arguments after the path
+    +48  jmp sw_load2        the file's length D4 -> where it goes (checked)
+    +52  jmp sw_load3        the table has been read: check it, make the shapes
+    +56  jmp sw_save         SAVESHAPES: build the file at D_STRTOP, D4 long
+    +60  the HELP table's long address (b816htab.a, assembled into the worker)
+
+Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
+stays $1D, so the worker reads its own tables with long addressing (or jmp (abs,x),
+which uses the program bank) and calls BASIC's routines through the fx_ stubs in
+b816sx.a (each a JSR and an RTL): fx_error, fx_evalint, fx_evaladdr, fx_peek and so on.
+An error in the worker is lda #e : jml fx_error, which unwinds as any BASIC error does.
+
+The file parts of LOADSHAPES and SAVESHAPES stay in bank $1D (sx_load, sx_save), next to
+the MLI helpers they use (getpath, lsopen, lsxfer, savecommon and the FT table at
+$000F00); they call the worker for the rest. The worker's scratch is direct page
+$80-$A4 (SL0-SLI) and $C0-$FF (SPRITEHIT).
+
+The sprite area's header and directory are little endian here and big endian on the
+68000 (each CPU's own); the hardware's records, the pixels and the files are little
+endian on both. Without b816spr.bin, BASIC runs as before, except that the sprite
+keywords are an Illegal function call and HELP keyword finds nothing (HELP alone, the
+manual, still works).
+
 Checking a module
 -----------------
 
-    python3 b816gen.py        (once, makes b816equ.a and b816help.a)
+    python3 b816gen.py        (once, makes b816equ.a, b816help.a and b816htab.a)
     make 65816                (the whole thing)
     acme --maxerrors 9999 -r b816.r b816.a 2>&1 | grep b816xxx.a
 

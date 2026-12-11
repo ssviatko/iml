@@ -1,0 +1,224 @@
+; IML BASIC 65816: module sx, the sprites' glue in bank $1D (prefix sx_). The sprite
+; statements and functions are in bank $1E (b816spr.a, the sprite worker at $1E4000): this
+; calls its entries with JSL, and it calls BASIC's routines through the fx_ stubs below.
+; LOADSHAPES and SAVESHAPES keep their path and MLI calls here, in st_load's and st_save's
+; frames, and call the worker for the rest.
+
+SW		= $1e4000		; the sprite worker (b816spr.a)
+SW_STMT		= SW+20
+SW_FN		= SW+24
+SW_CLEAR	= SW+28
+SW_COLD		= SW+32
+SW_BLOCK	= SW+36
+SW_PMSHOW	= SW+40
+SW_LOAD1	= SW+44
+SW_LOAD2	= SW+48
+SW_LOAD3	= SW+52
+SW_SAVE		= SW+56
+
+; is the worker there ("IMLSPRWK" at +8)? Z set if so
+sx_there:
+	lda+3 SW+8
+	cmp #$4d49
+	bne @r
+	lda+3 SW+10
+	cmp #$534c
+	bne @r
+	lda+3 SW+12
+	cmp #$5250
+	bne @r
+	lda+3 SW+14
+	cmp #$4b57
+@r:
+	rts
+
+; A2 = HELP's table, which is in the worker (+60); without the worker, an empty one
+sx_htab:
+	jsr sx_there
+	bne @e
+	lda+3 SW+60
+	sta a2
+	lda+3 SW+62
+	sta a2+2
+	rts
+@e:
+	lda #@z
+	sta a2
+	lda #$1d
+	sta a2+2
+	rts
+@z:
+	!byte 0
+
+; the worker must be there (else Illegal function call)
+sx_need:
+	jsr sx_there
+	beq +
+	+ERROR E_FC
++	rts
+
+; a sprite statement: A = d0 = its TX number
+sx_stmt:
+	jsr sx_need
+	lda d0
+	and #$00ff
+	cmp #TX_LOADSHAPES
+	beq sx_load
+	cmp #TX_SAVESHAPES
+	bne +
+	jmp sx_save
++	jsl SW_STMT
+	rts
+
+; a sprite function: A = its TX number
+sx_fn:
+	pha
+	jsr sx_need
+	pla
+	jsl SW_FN
+	rts
+
+; RUN, NEW, CLEAR: the sprites hidden and off. Keeps the pseudo registers
+sx_clear:
+	jsr sx_there
+	bne +
+	jsl SW_CLEAR
+	rts
++	+A8
+	lda #0
+	sta IO_SPRON
+	+A16
+	rts
+
+; a cold start: the sprite area empty
+sx_cold:
+	jsr sx_there
+	bne sx_clear
+	jsl SW_COLD
+	rts
+
+; HIMEM, LOMEM: may the block be D0..D1? (?Protected memory if not). Keeps the pseudo
+; registers
+sx_block:
+	jsr sx_there
+	bne +
+	jsl SW_BLOCK
++	rts
+
+; after ?Protected memory: what was in the way
+sx_pmshow:
+	jsr sx_there
+	bne +
+	jsl SW_PMSHOW
++	rts
+
+; LOADSHAPES path$ [, address [, first]] (as st_load: 66 bytes for the path)
+sx_load:
+	tsc
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	jsl SW_LOAD1			; the rest of the arguments
+	lda #$0a			; GET_FILE_INFO: is it a BIN file?
+	sta+3 FT
+	jsr fi_sa1
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+5
+	and #$00ff
+	cmp #$06
+	beq +
+	+ERROR E_BM
++	jsr fi_sa1
+	jsr lsopen
+	beq +
+	jmp ferr
++	lda d5
+	+STDB D_LSREF			; (an error now closes it)
+	lda #2				; GET_EOF: its length -> D4
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	lda #$d1
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+2
+	sta d4
+	lda+3 FT+4
+	and #$00ff
+	sta d4+2
+	jsl SW_LOAD2			; -> A2 = where it goes
+	lda #0
+	+STDB D_LSREF			; (lsxfer closes it)
+	lda #$ca			; READ
+	jsr lsxfer
+	beq +
+	jmp ferr
++	jsl SW_LOAD3			; check it, make the shapes
+	tsc
+	clc
+	adc #66
+	tcs
+	rts
+
+; SAVESHAPES path$ [, first [, count]] (as st_save: 132 bytes, SAVETEMP's path, the path)
+sx_save:
+	tsc
+	sec
+	sbc #132
+	tcs
+	jsr fi_sa1
+	jsr sv_a1p
+	jsr getpath
+	jsl SW_SAVE			; the table at D_STRTOP, D4 long
+	+LDI32 $06,d7			; BIN
+	jmp savecommon
+
+; the worker's calls into this bank
+fx_error = error
+fx_break = do_break
+fx_gargs:
+	jsr gargs
+	rtl
+fx_gsetup:
+	jsr gsetup
+	rtl
+fx_peek:
+	jsr peek
+	rtl
+fx_evalint:
+	jsr evalint
+	rtl
+fx_evaladdr:
+	jsr evaladdr
+	rtl
+fx_evalstr:
+	jsr evalstr
+	rtl
+fx_expect:
+	jsr expect
+	rtl
+fx_setint:
+	jsr setint
+	rtl
+fx_stmtend:
+	jsr stmtend
+	rtl
+fx_puts:
+	jsr puts
+	rtl
+fx_putc:
+	jsr putc
+	rtl
+fx_lsroom:
+	jsr lsroom
+	rtl

@@ -41,6 +41,12 @@ IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_VIDMODE	equ	IO+$20
 IO_RANDBYTE	equ	IO+$21
+IO_VIDBUSY	equ	IO+$22		; $80 while the console draws a frame
+IO_VIDCON	equ	IO+$23		; $80 if a console that draws the screen is there
+IO_TICKS	equ	IO+$24		; 2 bytes: 60 a second
+IO_BLIT		equ	IO+$70		; the blitter (docs/accelerators.md): write to start it
+IO_SPRON	equ	IO+$7e		; $80: the sprites on
+IO_SPRTAB	equ	IO+$80		; 4 bytes: the sprite table's address
 IO_CLOCK_EPOCH	equ	IO+$a0		; 8 bytes, little endian: seconds since 1970 (UTC)
 IO_CLOCK_MS	equ	IO+$a8		; 2 bytes: milliseconds
 IO_CLOCK_HOUR	equ	IO+$aa
@@ -158,6 +164,11 @@ D_GW		equ	484		; .w screen width in pixels
 D_GH		equ	486		; .w height
 D_GROW		equ	488		; .w bytes per row
 D_GDEEP		equ	490		; .b 1 = 4096 colors (2 bytes per pixel)
+D_SPRAREA	equ	492		; the sprite area: its start,
+D_SPRLEN	equ	496		; and length
+D_PMLO		equ	500		; ?Protected memory: what's in the way, from,
+D_PMHI		equ	504		; to,
+D_PMWHAT	equ	508		; and its name
 D_INBUF		equ	512		; 256 bytes: input line
 D_ONERR		equ	1800		; ON ERROR GOTO line
 D_ERRLIN	equ	1804		; the line (pointer) of the last trapped error
@@ -354,7 +365,8 @@ E_TF		equ	41		; too many files
 E_DU		equ	42		; device unavailable
 E_PD		equ	43		; permission denied
 E_PN		equ	44		; path not found
-E_LAST		equ	44		; the last error number
+E_PM		equ	45		; protected memory (D_PMWHAT, D_PMLO, D_PMHI say what)
+E_LAST		equ	45		; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -463,11 +475,21 @@ TX_FILER	equ	29
 TX_MKDIR	equ	30
 TX_RMDIR	equ	31
 TX_SLEEP	equ	32		; a statement (32: a space, never a quote, colon or token)
+; the sprites: 33, then 35-54 (34 is a quote: never used, a dummy in kwtab2). Up to 57:
+; never a quote, a colon, a zero or a token, so the scanners that step over a line byte by
+; byte (skipstmt and the rest) aren't fooled
+TX_SPRITES	equ	33		; a statement
+TX_SPRITE	equ	35		; statements, in the order of sprstab
+TX_LOADSHAPES	equ	44
+TX_SAVESHAPES	equ	45
+TX_FRAME	equ	49
+TX_SHAPESIZE	equ	50		; functions, in the order of sprftab
+TX_TICKS	equ	54
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER		equ	1
+PACKVER		equ	2		; (2: the sprite keywords. Packs of 1 still unpack)
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
 TK_ERR		equ	TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -512,6 +534,7 @@ cold:
 	bsr setup
 	bsr mliclose0			; (files left open before a reset)
 	bsr do_new
+	jsr spcold			; (the sprite area empty)
 	bsr banner
 	bra ready
 
@@ -612,6 +635,8 @@ setup:
 	clr.l D_EDP(a6)
 	clr.b D_TRACE(a6)
 	move.w #$fff,D_GRCOLOR(a6)	; white in every mode
+	move.l #SPR_AREA,D_SPRAREA(a6)	; the default sprite area
+	move.l #SPR_LEN,D_SPRLEN(a6)
 	clr.b D_NODITHER(a6)		; gradients dithered
 	bsr nofiles
 	lea D_VZERO(a6),a0
@@ -1210,6 +1235,7 @@ do_new:
 ; CLEAR: forget the variables, strings, the control stack and the READ position, and
 ; close the files
 clear_all:
+	jsr spclear			; (the sprites hidden and off)
 	bsr closeall
 	move.l D_MEMTOP(a6),a0
 	move.l a0,D_VARBOT(a6)
@@ -1838,6 +1864,10 @@ kwtab2:
 	dc.b "OPEN",0,"CLOSE",0,"WRITE",0,"KILL",0,"NAME",0,"PREFIX",0,"CATALOG",0,"FILER",0
 	dc.b "MKDIR",0,"RMDIR",0
 	dc.b "SLEEP",0
+	dc.b "SPRITES",0,1,0,"SPRITE",0,"SPRITEMOVE",0,"SPRITESHAPE",0,"SPRITEHIDE",0
+	dc.b "SPRITESHOW",0,"SHAPE",0,"SHAPEPLOT",0,"SHAPEROW",0,"SHAPEGRAB",0,"LOADSHAPES",0
+	dc.b "SAVESHAPES",0,"SHAPECLEAR",0,"STAMP",0,"SPRITEMEM",0,"FRAME",0
+	dc.b "SHAPESIZE",0,"SPRITEX",0,"SPRITEY",0,"SPRITEHIT",0,"TICKS",0
 	dc.b 0
 	even
 
@@ -2155,8 +2185,26 @@ newstmt:
 	bra after_stmt
 .sl:
 	cmp.b #TX_SLEEP,d0
-	bne ns_sn
+	bne .sp
 	bsr st_sleep
+	bra after_stmt
+.sp:
+	cmp.b #TX_SPRITES,d0
+	bne .sq
+	jsr st_sprites
+	bra after_stmt
+.sq:
+	cmp.b #TX_SPRITE,d0
+	bcs ns_sn
+	cmp.b #TX_FRAME,d0
+	bhi ns_sn
+	sub.b #TX_SPRITE,d0
+	and.w #$ff,d0
+	add.w d0,d0
+	add.w d0,d0
+	lea sprstab,a0
+	move.l (a0,d0.w),a0
+	jsr (a0)
 	bra after_stmt
 .hp:
 	cmp.b #TX_HELP,d0
@@ -2367,6 +2415,10 @@ error:
 .e:
 	PRINTS " error"
 	bsr inline
+	cmp.w #E_PM,D_ERRCODE(a6)
+	bne .np
+	jsr pmshow
+.np:
 	bsr crlf
 	clr.l D_CONTPTR(a6)
 	lea D_CSTTOP(a6),a0
@@ -2399,14 +2451,14 @@ errmsgs:
 	dc.b "Bad file number",0,"File not found",0,"Bad file mode",0,"File already open",0
 	dc.b "Device I/O error",0,"File already exists",0,"Disk full",0,"Input past end",0
 	dc.b "Bad file name",0,"Too many files",0,"Device unavailable",0,"Permission denied",0
-	dc.b "Path not found",0
+	dc.b "Path not found",0,"Protected memory",0
 	even
 
 ; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
 gwnum:
 	dc.b 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
 	dc.b 39,40
-	dc.b 52,53,54,55,57,58,61,62,64,67,68,70,76
+	dc.b 52,53,54,55,57,58,61,62,64,67,68,70,76,41
 	even
 
 ; Ctrl-Z: stop, remembering where for CONT
@@ -2512,6 +2564,7 @@ st_data:
 	rts
 
 st_monitor:
+	clr.b IO_SPRON			; (the sprites off)
 	moveq #9,d0
 	trap #15
 
@@ -3935,6 +3988,12 @@ st_lomem:
 	cmp.l d1,d0
 	bcs .fc1
 .hm:
+	move.l d0,d1			; not over the sprite area or shapes in use (an
+	move.l a6,d0			; error goes back to the old block)
+	move.l (sp),a6
+	jsr spblock
+	move.l d0,a6
+	move.l d1,d0
 	bsr setup
 	bsr do_new
 	addq.l #4,sp
@@ -3967,6 +4026,10 @@ st_himem:
 	add.l #1024,d2
 	cmp.l d2,d0
 	bcs .fc
+	move.l d0,d1			; not over the sprite area or shapes in use
+	move.l a6,d0
+	jsr spblock
+	move.l d1,d0
 	move.l d0,D_HIMEM(a6)
 	addq.l #1,d0
 	and.b #$fe,d0
@@ -4740,6 +4803,17 @@ primary:
 	move.b (a5)+,d0
 	cmp.b #TX_TEXTWIDTH,d0
 	beq fn_textwidth
+	cmp.b #TX_SHAPESIZE,d0
+	bcs .x1
+	cmp.b #TX_TICKS,d0
+	bhi .sn
+	sub.b #TX_SHAPESIZE,d0
+	add.w d0,d0
+	add.w d0,d0
+	lea sprftab,a0
+	move.l (a0,d0.w),a0
+	jmp (a0)
+.x1:
 	cmp.b #TX_FIRSTFN,d0
 	bcs .sn
 	cmp.b #TX_LASTFN,d0
@@ -6172,6 +6246,7 @@ st_resume:
 
 ; ERROR n: cause error n (1-255)
 st_error:
+	clr.l D_PMWHAT(a6)		; ERROR 41 has no range to show
 	bsr evalint
 	tst.l d0
 	bne .fc
@@ -7401,8 +7476,9 @@ unpackfrom:
 	bne .np
 	dbra d1,.s
 	bsr getlong
+	subq.l #1,d0			; (1 or 2)
 	cmp.l #PACKVER,d0
-	bne .pv
+	bcc .pv
 	bsr getlong
 	move.l d0,d3			; the lines' length
 	bsr getlong
@@ -12586,6 +12662,79 @@ helptab:
 	dc.b "1 (the start): GRADRECTANGLE and GRADCIRCLE are dithered, so the blend looks",10
 	dc.b "smooth. 0: plain bands of the 16 levels per channel.",10
 	dc.b 0
+	dc.b "SPRITES",0,0
+	dc.b "SPRITES 1 / SPRITES 0   turn the hardware sprites on / off (each keeps its",10
+	dc.b "shape and place). Shapes 0-255 are pictures; sprites 0-62 show them over the",10
+	dc.b "picture in modes 4-6 without touching it. See SHAPE, LOADSHAPES, SPRITE, STAMP,",10
+	dc.b "SPRITEHIT, FRAME and SPRITEMEM, and the manual's Sprites section.",10
+	dc.b "  SHAPE 0, 8, 0: SHAPEROW 0, 3, ",34,"FFFFFFFFFFFFFFFFFFFFFFFF",34,10
+	dc.b "  GR(6): SPRITES 1: SPRITE 0, 0, 100, 100",10
+	dc.b 0
+	dc.b "SHAPE",0,"SHAPEPLOT",0,"SHAPEROW",0,"SHAPESIZE",0,0
+	dc.b "SHAPE n, size [, key]      make shape n (0-255): size x size pixels (8, 16 or",10
+	dc.b "                           32), all key, the see-through color ($F0F if not",10
+	dc.b "                           given). Sprites showing an old shape n show the new.",10
+	dc.b "SHAPEPLOT n, x, y, color   set one of its pixels",10
+	dc.b "SHAPEROW n, row, pixels$   set a row: 3 hex digits a pixel, ... for see-through",10
+	dc.b "  SHAPE 1, 8, 0: SHAPEROW 1, 0, ",34,"......FFFFFFFFFFFF......",34,10
+	dc.b "SHAPESIZE(n)               its size, or 0 if there's no shape n",10
+	dc.b 0
+	dc.b "SHAPEGRAB",0,0
+	dc.b "SHAPEGRAB n, x, y [, size [, key]]",10
+	dc.b "Make shape n from the screen (modes 4-6): the size x size square (16 if not",10
+	dc.b "given) whose top left corner is x, y. Pixels off the screen come in as key",10
+	dc.b "(the shape's old key, or $F0F, if not given).",10
+	dc.b 0
+	dc.b "LOADSHAPES",0,"SAVESHAPES",0,"SHAPECLEAR",0,0
+	dc.b "LOADSHAPES path$ [, address [, first]]   a sprite editor table (a BIN file)",10
+	dc.b "  becomes shapes first, first+1, ... (first is 0 if not given). At an (even)",10
+	dc.b "  address it is used in place, so a big table goes outside BASIC's block:",10
+	dc.b "    HIMEM &H14FFFF: LOADSHAPES ",34,"GAME.SPR",34,", &H150000",10
+	dc.b "  No address (or 0): into the sprite area (see SPRITEMEM). If the table would",10
+	dc.b "  land on protected memory ($0-$FFFF, BASIC's block, shapes in use, the sprite",10
+	dc.b "  area's used part, $178000 up) it's a ?Protected memory error (ERR 41), and",10
+	dc.b "  nothing is read. Shapes whose pixels it overwrites are forgotten first.",10
+	dc.b "SAVESHAPES path$ [, first [, count]]   shapes as a table the editor can open",10
+	dc.b "SHAPECLEAR   forget every shape, hide every sprite, empty the sprite area",10
+	dc.b 0
+	dc.b "SPRITE",0,"SPRITEMOVE",0,"SPRITESHAPE",0,"SPRITEHIDE",0,"SPRITESHOW",0,"SPRITEX",0,"SPRITEY",0,0
+	dc.b "SPRITE n, shape, x, y [, mode]   show sprite n (0-62) as the shape at x, y",10
+	dc.b "                       (-32768 to 32767). mode 1 copy (the default), 2 XOR.",10
+	dc.b "                       A higher n is drawn on top.",10
+	dc.b "SPRITEMOVE n, x, y     move it            SPRITESHAPE n, shape   change shape",10
+	dc.b "SPRITEHIDE [n]         hide it (or all)   SPRITESHOW n           show it again",10
+	dc.b "SPRITEX(n), SPRITEY(n) where it is",10
+	dc.b "RUN, NEW and CLEAR hide every sprite and turn them off; shapes are kept.",10
+	dc.b 0
+	dc.b "SPRITEHIT",0,0
+	dc.b "SPRITEHIT(a, b)   -1 if sprites a and b touch: somewhere both have a pixel",10
+	dc.b "                  that isn't see-through (exact, not just the squares)",10
+	dc.b "SPRITEHIT(a)      the lowest numbered sprite touching a, or -1",10
+	dc.b "A hidden sprite touches nothing.",10
+	dc.b "  H = SPRITEHIT(0): IF H >= 0 THEN SPRITEHIDE H: SC = SC + 10",10
+	dc.b 0
+	dc.b "STAMP",0,0
+	dc.b "STAMP shape, x, y [, opaque]",10
+	dc.b "Draw the shape into the picture at x, y with the blitter (modes 4-6; modes",10
+	dc.b "0-2: nothing). Its see-through pixels are left out, or drawn too if opaque is",10
+	dc.b "1. Tiles, backgrounds and marks left behind are drawn this way.",10
+	dc.b 0
+	dc.b "FRAME",0,"TICKS",0,0
+	dc.b "FRAME   wait until the next frame is drawn (fconsole or nconsole; otherwise",10
+	dc.b "        the next 1/60 s tick), so changes made after it show together and",10
+	dc.b "        sprites don't tear. Ctrl-Z stops it.",10
+	dc.b "TICKS   the 60 Hz tick counter, 0-65535 (it wraps)",10
+	dc.b "  10 X = X + 1: SPRITEMOVE 0, X, 100: FRAME: GOTO 10",10
+	dc.b 0
+	dc.b "SPRITEMEM",0,0
+	dc.b "SPRITEMEM address           use a sprite table already in memory (put there",10
+	dc.b "                            by bload, FILER or the editor's TO MEM): its",10
+	dc.b "                            sprites become shapes 0, 1, ...",10
+	dc.b "SPRITEMEM address, length   move the sprite area (4K to 1M; a SHAPECLEAR)",10
+	dc.b "The sprite area (normally $170000-$177FFF) holds the hardware's sprite table",10
+	dc.b "and the shapes of SHAPE, SHAPEGRAB and LOADSHAPES with no address. It fills",10
+	dc.b "from the top down. HIMEM and LOMEM won't take in the area or shapes in use.",10
+	dc.b 0
 	dc.b "DEF",0,"FN",0,0
 	dc.b "DEF FNname(params) = expr            a one line function",10
 	dc.b "DEF FNname(params) ... RETURN value ... END FN      over several lines",10
@@ -12754,7 +12903,8 @@ helptab:
 	dc.b 0
 	dc.b "PACK",0,"UNPACK",0,0
 	dc.b "PACK address     write the program, packed, at address (any free RAM from",10
-	dc.b "                 $10000 to $17FFFF outside BASIC's block; $170000 is free)",10
+	dc.b "                 $10000 to $177FFF outside BASIC's block; $170000 is free",10
+	dc.b "                 unless sprite shapes fill the sprite area down to it)",10
 	dc.b "                 and say how many bytes it took",10
 	dc.b "UNPACK address   replace the program with one packed there (checked first;",10
 	dc.b "                 the variables are cleared)",10
@@ -12933,3 +13083,1620 @@ font:
 	dc.b 6,$00,$00,$64,$98,$00,$00,$00,$00,$00	; ~
 	dc.b 5,$f8,$88,$88,$88,$88,$88,$f8,$00,$00	; box
 fontend:
+
+	even
+
+; ---------------------------------------------------------------- sprites
+
+; Shapes (pictures, 0-255) and the hardware sprites (0-62), for modes 4-6
+; (docs/basic-sprites.md). Everything lives in the sprite area (D_SPRAREA, D_SPRLEN; by
+; default $170000-$177FFF), whose fixed parts are at its top, counted back from its end E:
+;   E-SH_SIZE   the header (ours, big endian): "SHPS", the start, the length, the floor
+;               (the lowest address the area may use) and the free end (shapes' pixels
+;               are allocated downwards from here)
+;   +SH_TAB     the hardware's sprite table (little endian, as the hardware reads it):
+;               the count (63), a pad byte, then 63 records of 18 bytes, linked in order:
+;               +0 size (0: no shape), +1 $C0 shown (pixels at a pointer) or 0 hidden,
+;               +2 1 copy / 2 XOR, +3 the shape's number (ours), +4 x, +6 y, +8 the next
+;               record, +12 the see-through color, +14 the pixels' address
+;   +SH_DIR     the shape directory: 256 entries of 8 bytes (ours, big endian): +0 size
+;               (0: no shape), +1 1 if its pixels were allocated in the area by SHAPE or
+;               SHAPEGRAB (they can be reused), +2 the see-through color, +4 the pixels
+; The pixels are always little endian words ($0RGB), as the hardware and the sprite
+; editor's files have them. A table loaded by LOADSHAPES (or taken by SPRITEMEM address)
+; stays where it is, and its shapes point into it.
+
+SPR_AREA	equ	$170000		; the default sprite area
+SPR_LEN		equ	$8000
+SPMAGIC		equ	$53485053	; "SHPS"
+SH_START	equ	4
+SH_LEN		equ	8
+SH_FLOOR	equ	12
+SH_FREE		equ	16
+SH_TAB		equ	32
+SH_REC		equ	34
+SH_DIR		equ	1168
+SH_SIZE		equ	3216
+NSPR		equ	63
+SR_SIZE		equ	18
+SPRMAXF		equ	2+64*(14+2048)	; the biggest sprite table file
+SPRMINF		equ	2+14+128	; the smallest
+
+; a long D0 <-> little endian (bytes reversed). Keeps the rest
+lel:
+	ror.w #8,d0
+	swap d0
+	ror.w #8,d0
+	rts
+
+; A4 = the sprite area's header, D0 its start, D1 its length (not checked)
+spaddr:
+	move.l D_SPRAREA(a6),d0
+	move.l D_SPRLEN(a6),d1
+	btst #0,d0			; (sensible? a block from an older BASIC may not have them)
+	bne .def
+	btst #0,d1
+	bne .def
+	cmp.l #$1000,d1
+	bcs .def
+	cmp.l #$10000,d0
+	bcs .def
+	move.l d0,a4
+	add.l d1,a4
+	cmpa.l #MLI_FBUFS,a4
+	bhi .def
+	sub.w #SH_SIZE,a4
+	rts
+.def:
+	move.l #SPR_AREA,d0
+	move.l #SPR_LEN,d1
+	move.l d0,D_SPRAREA(a6)
+	move.l d1,D_SPRLEN(a6)
+	move.l d0,a4
+	add.l d1,a4
+	sub.w #SH_SIZE,a4
+	rts
+
+; Z set if the area at A4 (from spaddr) has been set up. Keeps all
+spvalid:
+	cmp.l #SPMAGIC,(a4)
+	bne .r
+	cmp.l SH_START(a4),d0
+	bne .r
+	cmp.l SH_LEN(a4),d1
+.r:
+	rts
+
+; A4 = the sprite area's header; an empty one is set up if there isn't one. Keeps all but
+; D0-D1/A4
+sparea:
+	bsr spaddr
+	bsr spvalid
+	bne spinit
+	rts
+
+; a cold start: the sprites off, the sprite area empty
+spcold:
+	clr.b IO_SPRON
+	bsr spaddr
+	; fall into spinit
+
+; set up an empty sprite area: header A4, start D0, length D1. Keeps all but D0-D1/A4
+spinit:
+	movem.l d2/a0,-(sp)
+	move.l #SPMAGIC,(a4)
+	move.l d0,SH_START(a4)
+	move.l d1,SH_LEN(a4)
+	move.l d0,SH_FLOOR(a4)
+	move.l a4,SH_FREE(a4)
+	clr.l 20(a4)
+	clr.l 24(a4)
+	clr.l 28(a4)
+	move.w #NSPR*256,SH_TAB(a4)	; the count, a pad byte
+	lea SH_REC(a4),a0
+	moveq #NSPR-1,d2
+.r:
+	move.l #$00000100,(a0)		; no shape, hidden, copy
+	clr.l 4(a0)
+	move.l a0,d0
+	add.l #SR_SIZE,d0
+	tst.w d2
+	bne .n
+	moveq #0,d0			; (the last)
+.n:
+	bsr lel
+	move.l d0,8(a0)
+	clr.w 12(a0)
+	clr.l 14(a0)
+	lea SR_SIZE(a0),a0
+	dbra d2,.r
+	lea SH_DIR(a4),a0
+	move.w #511,d2
+.d:
+	clr.l (a0)+
+	dbra d2,.d
+	movem.l (sp)+,d2/a0
+	rts
+
+; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps all
+spclear:
+	clr.b IO_SPRON
+	movem.l d0-d2/a0/a4,-(sp)
+	bsr spaddr
+	bsr spvalid
+	bne .r
+	lea SH_REC+1(a4),a0
+	moveq #NSPR-1,d2
+.l:
+	clr.b (a0)
+	lea SR_SIZE(a0),a0
+	dbra d2,.l
+.r:
+	movem.l (sp)+,d0-d2/a0/a4
+	rts
+
+; D1 = a shape number -> A1 = its directory entry (Illegal function call if not 0-255).
+; Keeps all but D0/A1
+shpent:
+	cmp.l #256,d1
+	bcc spfc
+	move.l d1,d0
+	lsl.w #3,d0
+	lea SH_DIR(a4),a1
+	add.w d0,a1
+	rts
+
+; the same, and the shape must exist
+shpneed:
+	bsr shpent
+	tst.b (a1)
+	beq spfc
+	rts
+
+; D1 = a sprite number -> A0 = its record (Illegal function call if not 0-62). Keeps all
+; but D0/A0
+sprent:
+	cmp.l #NSPR,d1
+	bcc spfc
+	move.w d1,d0
+	mulu #SR_SIZE,d0
+	lea SH_REC(a4),a0
+	add.l d0,a0
+	rts
+
+; D1 must be a 16 bit signed number (a coordinate)
+spcoord:
+	move.l d0,-(sp)
+	move.w d1,d0
+	ext.l d0
+	cmp.l d1,d0
+	bne spfc
+	move.l (sp)+,d0
+	rts
+
+spfc:
+	ERROR E_FC
+spom:
+	ERROR E_OM
+
+; record A0 shows shape D2.B (directory entry A1): its size, color, pixels. Keeps all
+setrec:
+	move.l d0,-(sp)
+	move.b d2,3(a0)
+	move.w 2(a1),d0
+	ror.w #8,d0
+	move.w d0,12(a0)
+	move.l 4(a1),d0
+	bsr lel
+	move.l d0,14(a0)
+	move.b (a1),(a0)
+	move.l (sp)+,d0
+	rts
+
+; shape D2.B has changed (or gone): the sprites showing it follow. Keeps all
+sprefresh:
+	movem.l d0-d3/a0-a1,-(sp)
+	moveq #0,d0
+	move.b d2,d0
+	lsl.w #3,d0
+	lea SH_DIR(a4),a1
+	add.w d0,a1
+	lea SH_REC(a4),a0
+	moveq #NSPR-1,d3
+.l:
+	tst.b (a0)
+	beq .n
+	cmp.b 3(a0),d2
+	bne .n
+	tst.b (a1)
+	bne .set
+	clr.b 1(a0)			; the shape is gone: hidden, no shape
+	clr.b (a0)
+	bra .n
+.set:
+	bsr setrec
+.n:
+	lea SR_SIZE(a0),a0
+	dbra d3,.l
+	movem.l (sp)+,d0-d3/a0-a1
+	rts
+
+; size D0.B -> D0.L = the bytes of its pixels. Keeps the rest
+pixbytes:
+	and.l #$ff,d0
+	mulu d0,d0
+	add.l d0,d0
+	rts
+
+; shape entry A1 gets new pixels of size D3 (allocated in the area, or its own old ones if
+; they're big enough). Out of memory if there's no room. Keeps all but D0/A0
+shpalloc:
+	tst.b (a1)
+	beq .new
+	tst.b 1(a1)
+	beq .new
+	cmp.b (a1),d3
+	bls .set			; (its own, and big enough)
+.new:
+	move.l d3,d0
+	bsr pixbytes
+	move.l SH_FREE(a4),a0
+	sub.l d0,a0
+	cmpa.l SH_FLOOR(a4),a0
+	bcs spom
+	move.l a0,SH_FREE(a4)
+	move.l a0,4(a1)
+	move.b #1,1(a1)
+.set:
+	move.b d3,(a1)
+	rts
+
+; forget every shape with pixels in D0..D1-1 (and hide the sprites showing them). Keeps all
+spforget:
+	movem.l d2-d4/a1,-(sp)
+	lea SH_DIR(a4),a1
+	moveq #0,d2
+.l:
+	tst.b (a1)
+	beq .n
+	move.l 4(a1),d3			; its pixels: D3..D4-1
+	move.l d0,-(sp)
+	move.b (a1),d0
+	bsr pixbytes
+	move.l d0,d4
+	move.l (sp)+,d0
+	add.l d3,d4
+	cmp.l d1,d3
+	bcc .n
+	cmp.l d0,d4
+	bls .n
+	clr.b (a1)
+	bsr sprefresh
+.n:
+	addq.l #8,a1
+	addq.w #1,d2
+	cmp.w #256,d2
+	bcs .l
+	movem.l (sp)+,d2-d4/a1
+	rts
+
+; may D0..D1-1 be written? D2.B = 1 to leave the sprite area out of it. If not:
+; ?Protected memory (naming what's in the way). Keeps all but A0
+sprotect:
+	movem.l d3-d4,-(sp)
+	cmp.l #$10000,d0
+	bcs .sys
+	move.l a6,d3			; BASIC's block
+	move.l D_HIMEM(a6),d4
+	cmp.l d4,d0
+	bhi .nb
+	cmp.l d3,d1
+	bhi pmerr0
+.nb:
+	tst.b d2
+	bne .na
+	move.l SH_FREE(a4),d3		; the area's used part
+	move.l SH_START(a4),d4
+	add.l SH_LEN(a4),d4
+	cmp.l d4,d0
+	bcc .na
+	cmp.l d3,d1
+	bls .na
+	subq.l #1,d4
+	lea pm_area(pc),a0
+	bra pmerr
+.na:
+	cmp.l #MLI_FBUFS,d1
+	bhi .buf
+	movem.l (sp)+,d3-d4
+	rts
+.sys:
+	moveq #0,d3
+	move.l #$ffff,d4
+	lea pm_sys(pc),a0
+	bra pmerr
+.buf:
+	move.l #MLI_FBUFS,d3
+	move.l #$1fffff,d4
+	lea pm_buf(pc),a0
+	bra pmerr
+pmerr0:
+	lea pm_blk(pc),a0
+; ?Protected memory: A0 = what, D3-D4 = where
+pmerr:
+	move.l a0,D_PMWHAT(a6)
+	move.l d3,D_PMLO(a6)
+	move.l d4,D_PMHI(a6)
+	ERROR E_PM
+
+pm_sys:
+	dc.b "the system's memory",0
+pm_blk:
+	dc.b "BASIC's block",0
+pm_area:
+	dc.b "the sprite area",0
+pm_buf:
+	dc.b "buffers, video and ROM",0
+pm_shp:
+	dc.b "shapes in use",0
+	even
+
+; HIMEM, LOMEM: may BASIC's block be D0..D1 (the last byte)? Not over the sprite area or
+; a shape's pixels: ?Protected memory. Keeps all
+spblock:
+	movem.l d0-d4/a0-a1/a4,-(sp)
+	move.l d0,d2
+	move.l d1,d3
+	addq.l #1,d3			; D2..D3-1
+	bsr spaddr
+	bsr spvalid
+	bne .r
+	move.l d0,d4			; the area: D0..D4-1
+	add.l d1,d4
+	cmp.l d4,d2
+	bcc .sh
+	cmp.l d0,d3
+	bls .sh
+	move.l d0,d3
+	subq.l #1,d4
+	lea pm_area(pc),a0
+	bra pmerr
+.sh:
+	lea SH_DIR(a4),a1
+	move.w #255,d1
+.l:
+	tst.b (a1)
+	beq .n
+	move.b (a1),d0
+	bsr pixbytes
+	move.l 4(a1),d4
+	add.l d4,d0			; its pixels: 4(a1)..D0-1
+	cmp.l d0,d2
+	bcc .n
+	cmp.l 4(a1),d3
+	bls .n
+	move.l 4(a1),d3
+	move.l d0,d4
+	subq.l #1,d4
+	lea pm_shp(pc),a0
+	bra pmerr
+.n:
+	addq.l #8,a1
+	dbra d1,.l
+.r:
+	movem.l (sp)+,d0-d4/a0-a1/a4
+	rts
+
+; print what's in the way after a ?Protected memory error: " (what $lo-$hi)"
+pmshow:
+	tst.l D_PMWHAT(a6)		; nothing recorded (ERROR 41): just the message
+	bne .w
+	rts
+.w:
+	jsr pstr
+	dc.b " (",0
+	even
+	move.l D_PMWHAT(a6),a0
+	jsr puts
+	jsr pstr
+	dc.b " $",0
+	even
+	move.l D_PMLO(a6),d1
+	bsr phex6
+	moveq #'-',d0
+	jsr putc
+	moveq #'$',d0
+	jsr putc
+	move.l D_PMHI(a6),d1
+	bsr phex6
+	clr.l D_PMWHAT(a6)		; shown once: a later ERROR 41 has no range
+	moveq #')',d0
+	jmp putc
+
+; print D1 as 6 hex digits
+phex6:
+	lsl.l #8,d1
+	moveq #5,d2
+.l:
+	rol.l #4,d1
+	moveq #15,d0
+	and.b d1,d0
+	add.b #'0',d0
+	cmp.b #'9'+1,d0
+	bcs .p
+	addq.b #7,d0
+.p:
+	jsr putc
+	dbra d2,.l
+	rts
+
+; is there a sprite table at A0 (as the sprite editor makes them: a count of 1-64, then
+; sprites of 8, 16 or 32 with their pixels, each +8 the next one's offset or address, 0 for
+; the last), no longer than D4 bytes (0: any length)? Carry clear if so, D5 = the count,
+; D6 = its length. Keeps all but D0-D3/D5-D6
+spcheck:
+	moveq #0,d5
+	move.b (a0),d5
+	beq .bad
+	cmp.w #64,d5
+	bhi .bad
+	moveq #2,d6			; the offset of this sprite
+	moveq #0,d3			; its number
+.l:
+	moveq #0,d0
+	move.b (a0,d6.l),d0
+	cmp.b #8,d0
+	beq .s
+	cmp.b #16,d0
+	beq .s
+	cmp.b #32,d0
+	bne .bad
+.s:
+	btst #6,1(a0,d6.l)		; pixels at a pointer: not a table of ours
+	bne .bad
+	bsr pixbytes
+	add.l #14,d0
+	move.l d6,d2
+	add.l d0,d2			; the next one's offset
+	move.b 11(a0,d6.l),d1		; +8, little endian
+	lsl.l #8,d1
+	move.b 10(a0,d6.l),d1
+	lsl.l #8,d1
+	move.b 9(a0,d6.l),d1
+	lsl.l #8,d1
+	move.b 8(a0,d6.l),d1
+	move.l d2,d6
+	addq.w #1,d3
+	cmp.w d5,d3
+	beq .last
+	cmp.l d2,d1			; an offset,
+	beq .nx
+	add.l a0,d2			; or an address
+	cmp.l d2,d1
+	bne .bad
+.nx:
+	tst.l d4
+	beq .l
+	cmp.l d4,d6
+	bcs .l
+	bra .bad
+.last:
+	tst.l d1
+	bne .bad
+	tst.l d4
+	beq .ok
+	cmp.l d4,d6
+	bhi .bad
+.ok:
+	andi.b #$fe,ccr
+	rts
+.bad:
+	ori.b #1,ccr
+	rts
+
+; the D5 sprites of the table at A0 become shapes D7, D7+1, ... (the shapes must fit:
+; checked by the caller). Keeps all but D0-D3/A0-A1
+spdefine:
+	addq.l #2,a0
+	move.l d7,d2
+	move.w d5,d3
+	subq.w #1,d3
+.l:
+	moveq #0,d1
+	move.b d2,d1
+	bsr shpent
+	move.b (a0),(a1)		; its size,
+	clr.b 1(a1)			; (not our own)
+	move.w 12(a0),d0		; its see-through color,
+	ror.w #8,d0
+	and.w #$fff,d0
+	move.w d0,2(a1)
+	lea 14(a0),a0
+	move.l a0,4(a1)			; its pixels
+	bsr sprefresh
+	move.b (a1),d0
+	bsr pixbytes
+	add.l d0,a0
+	addq.b #1,d2
+	dbra d3,.l
+	rts
+
+; the area at A4 overlaps D0..D1-1 below its free end: its floor goes up past D1
+spfloor:
+	move.l d2,-(sp)
+	move.l SH_START(a4),d2
+	cmp.l d2,d1
+	bls .r
+	cmp.l SH_FREE(a4),d0
+	bcc .r
+	cmp.l SH_FLOOR(a4),d1
+	bls .r
+	move.l d1,d2
+	addq.l #1,d2
+	and.b #$fe,d2
+	move.l d2,SH_FLOOR(a4)
+.r:
+	move.l (sp)+,d2
+	rts
+
+; Ctrl-Z? (for waits)
+spbrk:
+	tst.b IO_KEYQ_SIZE
+	beq .r
+	move.b #BRKKEY,IO_KEYQ_FIND
+	tst.b IO_KEYQ_FOUND
+	beq.s *+8
+	jmp do_break
+.r:
+	rts
+
+; the tick counter -> D0.L (0-65535)
+spticks:
+	moveq #0,d0
+	move.b IO_TICKS+1,d0
+	lsl.w #8,d0
+	move.b IO_TICKS,d0
+	rts
+
+; ---- the statements
+
+; the sprite statements, from TX_SPRITE on
+sprstab:
+	dc.l st_sprite,st_spritemove,st_spriteshape,st_spritehide,st_spriteshow,st_shape
+	dc.l st_shapeplot,st_shaperow,st_shapegrab,st_loadshapes,st_saveshapes,st_shapeclear
+	dc.l st_stamp,st_spritemem,st_frame
+; and the functions, from TX_SHAPESIZE on
+sprftab:
+	dc.l fn_shapesize,fn_spritex,fn_spritey,fn_spritehit,fn_ticks
+
+; SPRITES 1 / SPRITES 0: the hardware sprites on (showing our table) or off
+st_sprites:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	move.l D_GARG(a6),d0
+	cmp.l #2,d0
+	bcc spfc
+	tst.l d0
+	beq .off
+	bsr sparea
+	lea SH_TAB(a4),a0
+	move.l a0,d0
+	move.b d0,IO_SPRTAB
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+1
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+2
+	clr.b IO_SPRTAB+3
+	move.b #$80,IO_SPRON
+	rts
+.off:
+	clr.b IO_SPRON
+	rts
+
+; x D_GARG+4*D0, y the next -> the record A0's +4, +6 (little endian)
+spxy:
+	lsl.w #2,d0
+	lea D_GARG(a6),a1
+	add.w d0,a1
+	move.l (a1)+,d1
+	bsr spcoord
+	ror.w #8,d1
+	move.w d1,4(a0)
+	move.l (a1),d1
+	bsr spcoord
+	ror.w #8,d1
+	move.w d1,6(a0)
+	rts
+
+; SPRITE n, shape, x, y [, mode]: show sprite n as the shape at x, y (1 copy, 2 XOR)
+st_sprite:
+	moveq #4,d0
+	moveq #5,d1
+	jsr gargs
+	bsr sparea
+	moveq #1,d3			; the mode
+	cmp.w #5,D_GCNT(a6)
+	bne .m
+	move.l D_GARG+16(a6),d3
+	subq.l #1,d3
+	cmp.l #2,d3
+	bcc spfc
+	addq.l #1,d3
+.m:
+	move.l D_GARG+4(a6),d1
+	bsr shpneed
+	move.l d1,d2
+	move.l D_GARG(a6),d1
+	bsr sprent
+	move.l a1,-(sp)
+	moveq #2,d0
+	bsr spxy
+	move.l (sp)+,a1
+	move.b d3,2(a0)
+	bsr setrec
+	move.b #$c0,1(a0)
+	rts
+
+; SPRITEMOVE n, x, y
+st_spritemove:
+	moveq #3,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sprent
+	moveq #1,d0
+	bra spxy
+
+; SPRITESHAPE n, shape
+st_spriteshape:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG+4(a6),d1
+	bsr shpneed
+	move.l d1,d2
+	move.l D_GARG(a6),d1
+	bsr sprent
+	bra setrec
+
+; SPRITEHIDE [n]: hide sprite n, or all of them
+st_spritehide:
+	jsr stmtend
+	beq .all
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sprent
+	clr.b 1(a0)
+	rts
+.all:
+	bsr sparea
+	lea SH_REC+1(a4),a0
+	moveq #NSPR-1,d2
+.l:
+	clr.b (a0)
+	lea SR_SIZE(a0),a0
+	dbra d2,.l
+	rts
+
+; SPRITESHOW n: show it again (it must have a shape)
+st_spriteshow:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sprent
+	tst.b (a0)
+	beq spfc
+	move.b #$c0,1(a0)
+	rts
+
+; size D_GARG+4*D0 -> D3 (8, 16 or 32, else Illegal function call)
+spsize:
+	lsl.w #2,d0
+	lea D_GARG(a6),a0
+	move.l (a0,d0.w),d3
+	cmp.l #8,d3
+	beq .r
+	cmp.l #16,d3
+	beq .r
+	cmp.l #32,d3
+	bne spfc
+.r:
+	rts
+
+; a color D_GARG+4*D0 -> D5 (0-$FFF, else Illegal function call)
+spcolor:
+	lsl.w #2,d0
+	lea D_GARG(a6),a0
+	move.l (a0,d0.w),d5
+	cmp.l #$1000,d5
+	bcc spfc
+	rts
+
+; fill shape A1's pixels with its see-through color. Keeps all but D0-D1/A0
+spfill:
+	move.l 4(a1),a0
+	move.b (a1),d0
+	bsr pixbytes
+	lsr.l #1,d0
+	subq.w #1,d0
+	move.w 2(a1),d1
+	ror.w #8,d1
+.l:
+	move.w d1,(a0)+
+	dbra d0,.l
+	rts
+
+; SHAPE n, size [, key]: an empty shape (all see-through)
+st_shape:
+	moveq #2,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	moveq #1,d0
+	bsr spsize
+	move.l #$f0f,d5
+	cmp.w #3,D_GCNT(a6)
+	bne .k
+	moveq #2,d0
+	bsr spcolor
+.k:
+	move.l D_GARG(a6),d1
+	bsr shpent
+	move.l d1,d2
+	bsr shpalloc
+	move.w d5,2(a1)
+	bsr spfill
+	bra sprefresh
+
+; SHAPEPLOT n, x, y, color: one pixel of the shape
+st_shapeplot:
+	moveq #4,d0
+	moveq #4,d1
+	jsr gargs
+	bsr sparea
+	moveq #3,d0
+	bsr spcolor
+	move.l D_GARG(a6),d1
+	bsr shpneed
+	moveq #0,d3
+	move.b (a1),d3
+	move.l D_GARG+4(a6),d1		; x
+	cmp.l d3,d1
+	bcc spfc
+	move.l D_GARG+8(a6),d0		; y
+	cmp.l d3,d0
+	bcc spfc
+	mulu d3,d0
+	add.l d1,d0
+	add.l d0,d0
+	move.l 4(a1),a0
+	ror.w #8,d5
+	move.w d5,(a0,d0.l)
+	rts
+
+; a hex digit D0.B -> its value (Illegal function call if it isn't one)
+sphexd:
+	sub.b #'0',d0
+	bcs spfc
+	cmp.b #10,d0
+	bcs .r
+	and.b #$df,d0			; (lower case)
+	sub.b #'A'-'0',d0
+	bcs spfc
+	cmp.b #6,d0
+	bcc spfc
+	add.b #10,d0
+.r:
+	rts
+
+; SHAPEROW n, row, pixels$: a row of the shape, 3 hex digits a pixel ("..." see-through)
+st_shaperow:
+	moveq #0,d0
+	move.w d0,-(sp)			; parentheses?
+	jsr peek
+	cmp.b #'(',d0
+	bne .a
+	addq.l #1,a5
+	move.w #1,(sp)
+.a:
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,D_GARG(a6)
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,D_GARG+4(a6)
+	moveq #',',d0
+	jsr expect
+	jsr evalstr
+	tst.w (sp)+
+	beq .np
+	moveq #')',d0
+	jsr expect
+.np:
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr shpneed
+	moveq #0,d3
+	move.b (a1),d3
+	move.l D_GARG+4(a6),d1		; the row
+	cmp.l d3,d1
+	bcc spfc
+	move.l d3,d0
+	mulu #3,d0
+	cmp.l D_VA+8(a6),d0
+	bne spfc
+	mulu d3,d1
+	add.l d1,d1
+	move.l 4(a1),a0
+	add.l d1,a0			; the row's pixels
+	move.l D_VA+4(a6),a2		; the text
+	move.w 2(a1),d4			; the see-through color, little endian
+	ror.w #8,d4
+	subq.w #1,d3
+.p:
+	cmp.b #'.',(a2)
+	bne .h
+	cmp.b #'.',1(a2)
+	bne spfc
+	cmp.b #'.',2(a2)
+	bne spfc
+	addq.l #3,a2
+	move.w d4,(a0)+
+	bra .n
+.h:
+	moveq #2,d2
+	moveq #0,d1
+.d:
+	move.b (a2)+,d0
+	bsr sphexd
+	lsl.w #4,d1
+	or.b d0,d1
+	dbra d2,.d
+	ror.w #8,d1
+	move.w d1,(a0)+
+.n:
+	dbra d3,.p
+	rts
+
+; SHAPEGRAB n, x, y [, size [, key]]: the shape from the screen (modes 4-6)
+st_shapegrab:
+	moveq #3,d0
+	moveq #5,d1
+	jsr gargs
+	jsr gsetup
+	tst.b D_GDEEP(a6)
+	beq spfc
+	bsr sparea
+	moveq #16,d3
+	cmp.w #4,D_GCNT(a6)
+	bcs .s
+	moveq #3,d0
+	bsr spsize
+.s:
+	move.l D_GARG(a6),d1
+	bsr shpent
+	move.l d1,d2
+	move.l #$f0f,d5			; the key: given, the shape's own, or $F0F
+	tst.b (a1)
+	beq .k
+	move.w 2(a1),d5
+.k:
+	cmp.w #5,D_GCNT(a6)
+	bne .k2
+	moveq #4,d0
+	bsr spcolor
+	move.l D_GARG(a6),d1
+	bsr shpent
+.k2:
+	bsr shpalloc
+	move.w d5,2(a1)
+	ror.w #8,d5			; (little endian from here on)
+	move.l 4(a1),a0
+	moveq #0,d6			; the row
+.r:
+	move.l D_GARG+8(a6),d1
+	add.l d6,d1			; the screen's y
+	moveq #0,d7			; the column
+.c:
+	move.l d5,d0
+	tst.l d1
+	bmi .p
+	moveq #0,d4
+	move.w D_GH(a6),d4
+	cmp.l d4,d1
+	bcc .p
+	move.l D_GARG+4(a6),d4
+	add.l d7,d4			; the screen's x
+	bmi .p
+	moveq #0,d0
+	move.w D_GW(a6),d0
+	cmp.l d0,d4
+	bcc .p0
+	mulu d1,d0
+	add.l d4,d0
+	add.l d0,d0
+	lea VIDSTART,a3
+	move.w (a3,d0.l),d0
+	and.w #$ff0f,d0
+	bra .p
+.p0:
+	move.l d5,d0
+.p:
+	move.w d0,(a0)+
+	addq.l #1,d7
+	cmp.l d3,d7
+	bcs .c
+	addq.l #1,d6
+	cmp.l d3,d6
+	bcs .r
+	bra sprefresh
+
+; SHAPECLEAR: forget every shape, hide every sprite, free the area's memory
+st_shapeclear:
+	bsr sparea
+spshclr:
+	lea SH_DIR(a4),a0
+	move.w #511,d2
+.d:
+	clr.l (a0)+
+	dbra d2,.d
+	lea SH_REC(a4),a0
+	moveq #NSPR-1,d2
+.r:
+	clr.w (a0)
+	lea SR_SIZE(a0),a0
+	dbra d2,.r
+	move.l a4,SH_FREE(a4)
+	move.l SH_START(a4),SH_FLOOR(a4)
+	rts
+
+; STAMP shape, x, y [, opaque]: draw the shape into the picture (modes 4-6) with the
+; blitter: see-through pixels left out (or drawn too with opaque = 1)
+st_stamp:
+	moveq #3,d0
+	moveq #4,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr shpneed
+	moveq #4,d3			; transparent
+	cmp.w #4,D_GCNT(a6)
+	bne .o
+	move.l D_GARG+12(a6),d0
+	cmp.l #2,d0
+	bcc spfc
+	sub.l d0,d3			; opaque: 3
+.o:
+	move.l D_GARG+4(a6),d1
+	bsr spcoord
+	move.l D_GARG+8(a6),d1
+	bsr spcoord
+	jsr gsetup
+	tst.b D_GDEEP(a6)
+	beq .r				; modes 0-2: nothing
+	move.b d3,IO_BLIT+1		; the mode
+	clr.b IO_BLIT+2			; X1, Y1 = 0
+	clr.b IO_BLIT+3
+	clr.b IO_BLIT+4
+	clr.b IO_BLIT+5
+	moveq #0,d0
+	move.b (a1),d0
+	subq.b #1,d0
+	move.b d0,IO_BLIT+6		; X2, Y2 = size - 1
+	clr.b IO_BLIT+7
+	move.b d0,IO_BLIT+8
+	clr.b IO_BLIT+9
+	move.l D_GARG+4(a6),d0
+	move.b d0,IO_BLIT+$a		; DX, DY
+	lsr.w #8,d0
+	move.b d0,IO_BLIT+$b
+	move.l D_GARG+8(a6),d0
+	move.b d0,IO_BLIT+$c
+	lsr.w #8,d0
+	move.b d0,IO_BLIT+$d
+	move.l 4(a1),d0
+	move.b d0,IO_BLIT+$18		; the source
+	lsr.l #8,d0
+	move.b d0,IO_BLIT+$19
+	lsr.l #8,d0
+	move.b d0,IO_BLIT+$1a
+	moveq #0,d0
+	move.b (a1),d0
+	add.w d0,d0
+	move.b d0,IO_BLIT+$1b		; the stride
+	lsr.w #8,d0
+	move.b d0,IO_BLIT+$1c
+	move.w 2(a1),d0
+	move.b d0,IO_BLIT+$1d		; the see-through color
+	lsr.w #8,d0
+	move.b d0,IO_BLIT+$1e
+	move.b d0,IO_BLIT		; go
+.r:
+	rts
+
+; FRAME: wait until the console has drawn the next frame (or, with no console that
+; draws, for the next tick)
+st_frame:
+	tst.b IO_VIDCON
+	bpl .tick
+	bsr spticks
+	move.w d0,d3
+.w1:
+	bsr spbrk			; wait for it to start drawing (at most 6 ticks)
+	tst.b IO_VIDBUSY
+	bmi .w2
+	bsr spticks
+	sub.w d3,d0
+	cmp.w #6,d0
+	bcs .w1
+	rts
+.w2:
+	bsr spticks
+	move.w d0,d3
+.w3:
+	bsr spbrk			; and to finish (at most 6 ticks)
+	tst.b IO_VIDBUSY
+	bpl .r
+	bsr spticks
+	sub.w d3,d0
+	cmp.w #6,d0
+	bcs .w3
+.r:
+	rts
+.tick:
+	bsr spticks
+	move.w d0,d3
+.t:
+	bsr spbrk
+	bsr spticks
+	cmp.w d3,d0
+	beq .t
+	rts
+
+; LOADSHAPES path$ [, address [, first]]: a sprite table file (BIN) into memory at
+; address (or in the sprite area), its sprites shapes first, first+1, ...
+st_loadshapes:
+	lea -92(sp),sp			; 0: the parameter tables, 24: the path
+	lea 24(sp),a1
+	jsr getpath
+	moveq #-1,d0
+	move.l d0,D_GARG(a6)		; no address
+	clr.l D_GARG+4(a6)		; first 0
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	jsr evaladdr
+	tst.l d1
+	beq .ar				; 0: the sprite area, as with no address
+	btst #0,d1
+	bne spfc			; (even)
+	move.l d1,D_GARG(a6)
+.ar:
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	jsr evalint
+	tst.l d0
+	bne spfc
+	cmp.l #256,d1
+	bcc spfc
+	move.l d1,D_GARG+4(a6)
+.go:
+	bsr sparea
+	move.b #$0a,(sp)		; GET_FILE_INFO: is it a BIN file?
+	jsr lspath
+	move.l sp,a0
+	move.b #$c4,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	cmp.b #$06,5(sp)
+	bne .bm
+	jsr lsopen
+	beq.s *+8
+	jmp ferr
+	move.b d5,D_LSREF(a6)		; (an error now closes it)
+	move.b #2,(sp)			; GET_EOF: its length -> D4
+	move.b d5,1(sp)
+	move.l sp,a0
+	move.b #$d1,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	moveq #0,d4
+	move.b 4(sp),d4
+	lsl.l #8,d4
+	move.b 3(sp),d4
+	lsl.l #8,d4
+	move.b 2(sp),d4
+	cmp.l #SPRMINF,d4
+	bcs spfc
+	cmp.l #SPRMAXF,d4
+	bhi spfc
+	move.l SH_FREE(a4),D_GARG+8(a6)	; (to give back if the table is bad)
+	move.l D_GARG(a6),d0
+	bmi .area
+	move.l d0,d1			; at the address: D0..D1-1
+	add.l d4,d1
+	moveq #0,d2
+	bsr sprotect
+	bsr spforget
+	bsr spfloor
+	move.l d0,a2
+	bra .rd
+.area:
+	move.l d4,d0			; in the area
+	addq.l #1,d0
+	and.b #$fe,d0
+	move.l SH_FREE(a4),a2
+	sub.l d0,a2
+	cmpa.l SH_FLOOR(a4),a2
+	bcs spom
+	move.l a2,SH_FREE(a4)
+.rd:
+	clr.b D_LSREF(a6)		; (lsxfer closes it)
+	move.b #$ca,d0			; READ
+	jsr lsxfer
+	beq.s *+8
+	jmp ferr
+	move.l a2,a0
+	bsr spcheck
+	bcs .bad
+	move.l D_GARG+4(a6),d7		; first
+	move.l d7,d0
+	add.l d5,d0
+	cmp.l #257,d0
+	bcc .bad
+	move.l a2,a0
+	bsr spdefine
+	lea 92(sp),sp
+	rts
+.bad:
+	tst.l D_GARG(a6)
+	bpl spfc
+	move.l D_GARG+8(a6),SH_FREE(a4)	; (in the area: its memory back)
+	bra spfc
+.bm:
+	ERROR E_BM
+
+; SAVESHAPES path$ [, first [, count]]: shapes as a sprite table file (BIN) the sprite
+; editor can open
+st_saveshapes:
+	lea -160(sp),sp			; (SAVE's frame: the path at 92)
+	lea 92(sp),a1
+	jsr getpath
+	clr.l D_GARG(a6)		; first
+	clr.l D_GARG+4(a6)		; count: up to the last shape
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	jsr evalint
+	tst.l d0
+	bne spfc
+	cmp.l #256,d1
+	bcc spfc
+	move.l d1,D_GARG(a6)
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	jsr evalint
+	tst.l d0
+	bne spfc
+	tst.l d1
+	beq spfc
+	move.l d1,D_GARG+4(a6)
+.go:
+	bsr sparea
+	move.l D_GARG+4(a6),d5		; the count
+	bne .cn
+	move.l #255,d1			; (the last shape there is, from first)
+.f:
+	bsr shpent
+	tst.b (a1)
+	bne .fl
+	subq.l #1,d1
+	cmp.l D_GARG(a6),d1
+	bge .f
+	bra spfc			; none
+.fl:
+	move.l d1,d5
+	sub.l D_GARG(a6),d5
+	addq.l #1,d5
+.cn:
+	cmp.l #65,d5
+	bcc spfc
+	move.l D_GARG(a6),d1
+	add.l d5,d1
+	cmp.l #257,d1
+	bcc spfc
+	moveq #2,d4			; the file's length (and each shape must be there)
+	move.l D_GARG(a6),d1
+	move.w d5,d3
+	subq.w #1,d3
+.len:
+	bsr shpneed
+	move.b (a1),d0
+	bsr pixbytes
+	add.l #14,d0
+	add.l d0,d4
+	addq.l #1,d1
+	dbra d3,.len
+	jsr lsroom
+	move.l D_STRTOP(a6),a2		; it goes in the free memory
+	move.l a2,a3
+	move.b d5,(a3)+
+	clr.b (a3)+
+	move.l D_GARG(a6),d1
+	move.w d5,d3
+	subq.w #1,d3
+.sp:
+	bsr shpent
+	move.b (a1),(a3)		; +0 size, +1 shown, +2 copy, +3 0, +4 x 0, +6 y 0
+	move.b #$80,1(a3)
+	move.b #1,2(a3)
+	clr.b 3(a3)
+	clr.b 4(a3)
+	clr.b 5(a3)
+	clr.b 6(a3)
+	clr.b 7(a3)
+	move.b (a1),d0
+	bsr pixbytes
+	move.l d0,d2			; the pixels' bytes
+	moveq #0,d0			; +8 the next one's offset (0 for the last)
+	tst.w d3
+	beq .nx
+	move.l a3,d0
+	sub.l a2,d0
+	add.l d2,d0
+	add.l #14,d0
+.nx:
+	move.b d0,8(a3)
+	lsr.l #8,d0
+	move.b d0,9(a3)
+	lsr.l #8,d0
+	move.b d0,10(a3)
+	lsr.l #8,d0
+	move.b d0,11(a3)
+	move.w 2(a1),d0			; +12 the see-through color
+	move.b d0,12(a3)
+	lsr.w #8,d0
+	move.b d0,13(a3)
+	lea 14(a3),a3
+	move.l 4(a1),a0			; the pixels
+	lsr.l #1,d2
+	subq.w #1,d2
+.px:
+	move.b (a0)+,(a3)+
+	move.b (a0)+,(a3)+
+	dbra d2,.px
+	addq.l #1,d1
+	dbra d3,.sp
+	moveq #$06,d6			; BIN
+	jmp savecommon
+
+; SPRITEMEM address: take the sprite table at address as shapes 0, 1, ...
+; SPRITEMEM address, length: move the sprite area there (it starts empty)
+st_spritemem:
+	jsr evaladdr
+	btst #0,d1
+	bne spfc
+	move.l d1,D_GARG(a6)
+	jsr peek
+	cmp.b #',',d0
+	beq .move
+	bsr sparea
+	move.l D_GARG(a6),a0
+	moveq #0,d4
+	bsr spcheck
+	bcs spfc
+	move.l D_GARG(a6),d0
+	move.l d0,d1
+	add.l d6,d1
+	moveq #0,d2
+	bsr sprotect
+	bsr spforget
+	bsr spfloor
+	move.l d0,a0
+	moveq #0,d7
+	bra spdefine
+.move:
+	addq.l #1,a5
+	jsr evalint
+	tst.l d0
+	bne spfc
+	btst #0,d1
+	bne spfc
+	cmp.l #$1000,d1
+	bcs spfc
+	cmp.l #$100001,d1
+	bcc spfc
+	move.l d1,D_GARG+4(a6)
+	move.l D_GARG(a6),d0
+	add.l d0,d1
+	moveq #1,d2			; (the area itself doesn't count)
+	bsr sprotect
+	bsr sparea			; the old area: its shapes go
+	bsr spshclr
+	clr.l (a4)
+	move.l D_GARG(a6),D_SPRAREA(a6)
+	move.l D_GARG+4(a6),D_SPRLEN(a6)
+	bsr sparea			; the new one, empty
+	tst.b IO_SPRON			; showing the old table: show the new one
+	bpl .r
+	lea SH_TAB(a4),a0
+	move.l a0,d0
+	move.b d0,IO_SPRTAB
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+1
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+2
+	clr.b IO_SPRTAB+3
+.r:
+	rts
+
+; ---- the functions
+
+; ( n ) -> D1 (32 bits, 0 or more: Illegal function call if not)
+sparg1:
+	moveq #'(',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	moveq #')',d0
+	jsr expect
+	rts
+
+; SHAPESIZE(n): 8, 16, 32, or 0 if there is no shape n
+fn_shapesize:
+	bsr sparg1
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	bsr shpent
+	moveq #0,d1
+	move.b (a1),d1
+	moveq #0,d0
+	jmp setint
+
+; SPRITEX(n), SPRITEY(n)
+fn_spritex:
+	moveq #4,d0
+	bra spxyfn
+fn_spritey:
+	moveq #6,d0
+spxyfn:
+	move.w d0,-(sp)
+	bsr sparg1
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	move.w (sp)+,d2
+	bsr sprent
+	move.w (a0,d2.w),d1
+	ror.w #8,d1
+	ext.l d1
+	smi d0
+	ext.w d0
+	ext.l d0
+	jmp setint
+
+; SPRITEHIT(a, b): -1 if they touch; SPRITEHIT(a): the lowest numbered sprite touching a,
+; or -1
+fn_spritehit:
+	moveq #'(',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,-(sp)
+	moveq #-1,d0
+	move.l d0,-(sp)			; no b
+	jsr peek
+	cmp.b #',',d0
+	bne .e
+	addq.l #1,a5
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,(sp)
+.e:
+	moveq #')',d0
+	jsr expect
+	bsr sparea
+	move.l (sp)+,d7
+	move.l (sp)+,d1
+	bsr sprent
+	move.l a0,a2			; a
+	tst.l d7
+	bmi .any
+	move.l d7,d1
+	bsr sprent
+	move.l a0,a1
+	move.l a2,a0
+	bsr sphit
+	neg.l d0			; -1 or 0
+	move.l d0,d1
+	jmp setint
+.any:
+	moveq #0,d7
+.l:
+	move.l d7,d1
+	bsr sprent
+	cmpa.l a0,a2
+	beq .n
+	move.l a0,a1
+	move.l a2,a0
+	bsr sphit
+	tst.l d0
+	bne .f
+.n:
+	addq.l #1,d7
+	cmp.l #NSPR,d7
+	bcs .l
+	moveq #-1,d7
+.f:
+	move.l d7,d1
+	smi d0
+	ext.w d0
+	ext.l d0
+	jmp setint
+
+; TICKS: the 60 Hz tick counter (0-65535)
+fn_ticks:
+	jsr peek
+	cmp.b #'(',d0
+	bne .g
+	addq.l #1,a5
+	moveq #')',d0
+	jsr expect
+.g:
+	bsr spticks
+	move.l d0,d1
+	moveq #0,d0
+	jmp setint
+
+; a record's x (D0 = 4) or y (6) at A0 -> D1 (signed). Keeps the rest
+sprpos:
+	move.w (a0,d0.w),d1
+	ror.w #8,d1
+	ext.l d1
+	rts
+
+; do sprites A0 and A1 touch (a pixel of both that isn't see-through in the same place;
+; hidden sprites touch nothing)? D0 = 1 if so, else 0. Keeps the rest
+sphit:
+	movem.l d1-d7/a0-a4,-(sp)
+	tst.b (a0)
+	beq .no
+	tst.b 1(a0)
+	bpl .no
+	tst.b (a1)
+	beq .no
+	tst.b 1(a1)
+	bpl .no
+	; across: D2 = the first column of both, D3 = past the last
+	moveq #4,d0
+	bsr sprpos
+	move.l d1,d4			; a's x
+	exg a0,a1
+	bsr sprpos
+	exg a0,a1
+	move.l d1,d5			; b's x
+	bsr .span
+	bcs .no
+	move.l d2,d6			; across: first, width
+	move.l d3,d7
+	sub.l d2,d7
+	sub.l d4,d2			; a's column there
+	sub.l d5,d6			; b's column there
+	movem.l d2/d6-d7,-(sp)
+	moveq #6,d0
+	bsr sprpos
+	move.l d1,d4			; a's y
+	exg a0,a1
+	bsr sprpos
+	exg a0,a1
+	move.l d1,d5			; b's y
+	bsr .span
+	movem.l (sp)+,d0/d6-d7		; (D0 = a's column, D6 = b's, D7 = the width)
+	bcs .no
+	sub.l d2,d3			; the height
+	move.l d2,d1
+	sub.l d4,d1			; a's row
+	sub.l d5,d2			; b's row
+	; a's first pixel: A2, row step D4; b's: A3, D5
+	moveq #0,d4
+	move.b (a0),d4
+	mulu d4,d1
+	add.l d0,d1
+	add.l d1,d1
+	move.l 14(a0),d0
+	bsr lel
+	move.l d0,a2
+	add.l d1,a2
+	moveq #0,d5
+	move.b (a1),d5
+	mulu d5,d2
+	add.l d6,d2
+	add.l d2,d2
+	move.l 14(a1),d0
+	bsr lel
+	move.l d0,a3
+	add.l d2,a3
+	add.l d4,d4
+	add.l d5,d5
+	move.w 12(a0),d1		; the keys, as the pixels are read
+	and.w #$ff0f,d1
+	move.w 12(a1),d2
+	and.w #$ff0f,d2
+	subq.w #1,d3
+	subq.w #1,d7
+.r:
+	move.l a2,a0
+	move.l a3,a1
+	move.w d7,d6
+.c:
+	move.w (a0)+,d0
+	and.w #$ff0f,d0
+	cmp.w d1,d0
+	beq .s
+	move.w (a1),d0
+	and.w #$ff0f,d0
+	cmp.w d2,d0
+	bne .yes
+.s:
+	addq.l #2,a1
+	dbra d6,.c
+	add.l d4,a2
+	add.l d5,a3
+	dbra d3,.r
+.no:
+	moveq #0,d0
+	movem.l (sp)+,d1-d7/a0-a4
+	rts
+.yes:
+	moveq #1,d0
+	movem.l (sp)+,d1-d7/a0-a4
+	rts
+; where a (D4, size (A0)) and b (D5, size (A1)) overlap along one axis: D2 = the first,
+; D3 = past the last; carry set if they don't
+.span:
+	move.l d4,d2
+	cmp.l d5,d2
+	bge .s1
+	move.l d5,d2
+.s1:
+	moveq #0,d0
+	move.b (a0),d0
+	move.l d4,d3
+	add.l d0,d3
+	move.b (a1),d0
+	add.l d5,d0
+	cmp.l d0,d3
+	ble .s2
+	move.l d0,d3
+.s2:
+	cmp.l d3,d2
+	bge .s3
+	andi.b #$fe,ccr
+	rts
+.s3:
+	ori.b #1,ccr
+	rts

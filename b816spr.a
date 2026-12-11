@@ -1,0 +1,2557 @@
+; IML BASIC for the 65816: the sprite worker, in bank $1E at $1E4000 (docs/basic816.md,
+; docs/basic-sprites.md). It is basic.s's sprites section, routine for routine: shapes,
+; sprites, the sprite area and its protected memory checks. Bank $1D (BASIC's code) is
+; nearly full, so the work is here and b816sx.a in bank $1D is the glue: it calls the
+; entries below with JSL, and this code calls BASIC's routines through its fx_ stubs (JSL,
+; each a JSR and an RTL). DB stays $1D, so this code reads its own tables with long
+; addressing (or jmp (abs,x), which uses the program bank).
+;
+; The 68000 keeps the area's header and directory big endian; here they're little endian,
+; like everything else. The hardware's records and the pixels are little endian on both.
+;
+; Assemble with: acme b816spr.a (after b816.a: b816sx.sym gives the fx_ labels)
+
+	!to "b816spr.bin", plain
+	!cpu 65816
+
+	!source "b816equ.a"
+	!source "b816mac.a"
+	!source "b816sx.sym"
+
+SWBANK		= $1e
+SWBASE		= $1e4000
+VIDSTART	= $180000
+
+; module scratch (direct page; good until a call into bank $1D)
+SL0		= $80
+SL1		= $82
+SL2		= $84
+SL3		= $86
+SL4		= $88
+SL5		= $8a
+SL6		= $8c
+SL7		= $8e
+SL8		= $90
+SL9		= $92
+SLA		= $94
+SLB		= $96
+SLC		= $98
+SLD		= $9a
+SLE		= $9c
+SLF		= $9e
+SLG		= $a0
+SLH		= $a2
+SLI		= $a4
+
+!macro FERR .e {			; stop with error e (BASIC's error, in bank $1D)
+	lda #.e
+	jml fx_error
+}
+!macro FEXPECT .c {			; the next character must be c: take it
+	lda #.c
+	sta d0
+	jsl fx_expect
+}
+!macro LEAS .l, .r {			; r = the long address of label l (in this bank)
+	lda #.l
+	sta .r
+	lda #SWBANK
+	sta .r+2
+}
+!macro LDH32 .o, .r {			; r = the long at A4 + o (the area's header)
+	ldy #.o
+	lda [a4],y
+	sta .r
+	iny
+	iny
+	lda [a4],y
+	sta .r+2
+}
+!macro STH32 .r, .o {			; the long at A4 + o = r
+	ldy #.o
+	lda .r
+	sta [a4],y
+	iny
+	iny
+	lda .r+2
+	sta [a4],y
+}
+!macro SPON {				; IO_GR_SPRITE_TABLE = the table at A4 + SH_TAB
+	clc
+	lda a4
+	adc #SH_TAB
+	sta t0
+	lda a4+2
+	adc #0
+	sta t0+2
+	+A8
+	lda t0
+	sta IO_SPRTAB
+	lda t0+1
+	sta IO_SPRTAB+1
+	lda t0+2
+	sta IO_SPRTAB+2
+	lda #0
+	sta IO_SPRTAB+3
+	+A16
+}
+
+	* = $4000
+	!al
+	!rl
+
+	!byte 0,0,0,0,0,0,0,0
+	!tx "IMLSPRWK"			; b816sx.a and 65816.c look for this
+	!32 SWBASE			; where it was assembled for
+	; +20: the entries, called with JSL (A, X, Y 16 bits); each returns with RTL
+	jmp sw_stmt			; +20 a statement: A = its TX number
+	nop
+	jmp sw_fn			; +24 a function: A = its TX number
+	nop
+	jmp sw_clear			; +28 RUN, NEW, CLEAR: every sprite hidden, sprites off
+	nop
+	jmp sw_cold			; +32 a cold start: the sprite area empty
+	nop
+	jmp sw_block			; +36 HIMEM, LOMEM: may the block be D0..D1?
+	nop
+	jmp sw_pmshow			; +40 after ?Protected memory: what's in the way
+	nop
+	jmp sw_load1			; +44 LOADSHAPES: the arguments after the path
+	nop
+	jmp sw_load2			; +48 the file's length D4 -> A2 = where it goes
+	nop
+	jmp sw_load3			; +52 the table read: check it, make the shapes
+	nop
+	jmp sw_save			; +56 SAVESHAPES: the file at D_STRTOP, D4 long
+	nop
+	!32 SWBANK << 16 | helptab	; +60 HELP's table (b816htab.a, from basic.s), for b816hlp.a
+
+sw_stmt:
+	cmp #TX_SPRITES
+	bne +
+	jsr st_sprites
+	rtl
++	sec
+	sbc #TX_SPRITE
+	asl
+	tax
+	jsr (sw_stab,x)
+	rtl
+sw_stab:
+	!word st_sprite,st_spritemove,st_spriteshape,st_spritehide,st_spriteshow,st_shape
+	!word st_shapeplot,st_shaperow,st_shapegrab,spfc,spfc,st_shapeclear
+	!word st_stamp,st_spritemem,st_frame
+sw_fn:
+	sec
+	sbc #TX_SHAPESIZE
+	asl
+	tax
+	jsr (sw_ftab,x)
+	rtl
+sw_ftab:
+	!word fn_shapesize,fn_spritex,fn_spritey,fn_spritehit,fn_ticks
+sw_clear:
+	jsr spclear
+	rtl
+sw_cold:
+	jsr spcold
+	rtl
+sw_block:
+	jsr spblock
+	rtl
+sw_pmshow:
+	jsr pmshow
+	rtl
+sw_load1:
+	jsr load1
+	rtl
+sw_load2:
+	jsr load2
+	rtl
+sw_load3:
+	jsr load3
+	rtl
+sw_save:
+	jsr saveb
+	rtl
+
+spfc:
+	+FERR E_FC
+spom:
+	+FERR E_OM
+
+; ---------------------------------------------------------------- the area
+
+; A4 = the sprite area's header, D0 its start, D1 its length (not checked; values that
+; can't be right, from a block made by an older BASIC, become the default)
+spaddr:
+	+LDD32 D_SPRAREA,d0
+	+LDD32 D_SPRLEN,d1
+	lda d0
+	ora d1
+	lsr
+	bcs @def
+	+CMPI32 $1000,d1
+	bcc @def
+	+CMPI32 $10000,d0
+	bcc @def
+	+MOV32 d0,a4
+	+ADD32 d1,a4
+	+CMPI32 MLI_FBUFS+1,a4
+	bcs @def
+@a:
+	+SUBI32 SH_SIZE,a4
+	rts
+@def:
+	+LDI32 SPR_AREA,d0
+	+LDI32 SPR_LEN,d1
+	+STD32 d0,D_SPRAREA
+	+STD32 d1,D_SPRLEN
+	+MOV32 d0,a4
+	+ADD32 d1,a4
+	bra @a
+
+; Z set if the area at A4 (from spaddr) has been set up
+spvalid:
+	lda [a4]
+	cmp #SPMAGIC & $ffff
+	bne @r
+	ldy #2
+	lda [a4],y
+	cmp #SPMAGIC >> 16
+	bne @r
+	ldy #SH_START
+	lda [a4],y
+	cmp d0
+	bne @r
+	iny
+	iny
+	lda [a4],y
+	cmp d0+2
+	bne @r
+	ldy #SH_LEN
+	lda [a4],y
+	cmp d1
+	bne @r
+	iny
+	iny
+	lda [a4],y
+	cmp d1+2
+@r:
+	rts
+
+; A4 = the sprite area's header; an empty one is set up if there isn't one. Changes D0-D1
+sparea:
+	jsr spaddr
+	jsr spvalid
+	bne spinit
+	rts
+
+; a cold start: the sprites off, the sprite area empty
+spcold:
+	+A8
+	lda #0
+	sta IO_SPRON
+	+A16
+	jsr spaddr
+	; fall into spinit
+
+; set up an empty sprite area: header A4, start D0, length D1
+spinit:
+	lda #SPMAGIC & $ffff
+	sta [a4]
+	ldy #2
+	lda #SPMAGIC >> 16
+	sta [a4],y
+	+STH32 d0,SH_START
+	+STH32 d1,SH_LEN
+	+STH32 d0,SH_FLOOR
+	+STH32 a4,SH_FREE
+	lda #0
+	ldy #20
+-	sta [a4],y
+	iny
+	iny
+	cpy #32
+	bne -
+	lda #NSPR			; the count, a pad byte
+	ldy #SH_TAB
+	sta [a4],y
+	+PUSH32 a0
+	+MOV32 a4,a0
+	+ADDI32 SH_REC,a0
+	ldx #NSPR
+@r:
+	lda #0				; no shape, hidden, copy
+	sta [a0]
+	ldy #2
+	lda #1
+	sta [a0],y
+	lda #0
+	ldy #4
+	sta [a0],y
+	ldy #6
+	sta [a0],y
+	ldy #12
+	sta [a0],y
+	ldy #14
+	sta [a0],y
+	ldy #16
+	sta [a0],y
+	clc				; +8: the next record (0 after the last)
+	lda a0
+	adc #SR_SIZE
+	sta t0
+	lda a0+2
+	adc #0
+	sta t0+2
+	cpx #1
+	bne +
+	stz t0
+	stz t0+2
++	ldy #8
+	lda t0
+	sta [a0],y
+	ldy #10
+	lda t0+2
+	sta [a0],y
+	+MOV32 t0,a0
+	dex
+	bne @r
+	+POP32 a0
+	lda #0				; the directory: empty
+	ldy #SH_DIR
+-	sta [a4],y
+	iny
+	iny
+	cpy #SH_DIR+2048
+	bne -
+	rts
+
+; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps the pseudo
+; registers
+spclear:
+	+A8
+	lda #0
+	sta IO_SPRON
+	+A16
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 a0
+	+PUSH32 a4
+	jsr spaddr
+	jsr spvalid
+	bne @r
+	jsr sphideall
+@r:
+	+POP32 a4
+	+POP32 a0
+	+POP32 d1
+	+POP32 d0
+	rts
+
+; hide every sprite (A4 = the area). Changes A0
+sphideall:
+	+MOV32 a4,a0
+	+ADDI32 SH_REC+1,a0
+	ldx #NSPR
+-	+A8
+	lda #0
+	sta [a0]
+	+A16
+	+ADDI32 SR_SIZE,a0
+	dex
+	bne -
+	rts
+
+; D1 = a shape number -> A1 = its directory entry (Illegal function call if not 0-255)
+shpent:
+	lda d1+2
+	bne @fc
+	lda d1
+	cmp #256
+	bcs @fc
+	asl
+	asl
+	asl
+	clc
+	adc #SH_DIR
+	clc
+	adc a4
+	sta a1
+	lda a4+2
+	adc #0
+	sta a1+2
+	rts
+@fc:
+	+FERR E_FC
+
+; the same, and the shape must exist
+shpneed:
+	jsr shpent
+	lda [a1]
+	and #$00ff
+	bne @k1
+	brl spfc
+@k1:
+	rts
+spfc2:
+	+FERR E_FC
+
+; D1 = a sprite number -> A0 = its record (Illegal function call if not 0-62)
+sprent:
+	lda d1+2
+	beq @k2
+	brl spfc
+@k2:
+	lda d1
+	cmp #NSPR
+	bcc @k3
+	brl spfc
+@k3:
+	asl
+	sta t0
+	asl
+	asl
+	asl
+	clc
+	adc t0				; x 18
+	clc
+	adc #SH_REC
+	clc
+	adc a4
+	sta a0
+	lda a4+2
+	adc #0
+	sta a0+2
+	rts
+
+; D1 must be a 16 bit signed number (a coordinate)
+spcoord:
+	lda d1+2
+	beq @p
+	cmp #$ffff
+	beq @k4
+	brl spfc
+@k4:
+	lda d1
+	bmi @k5
+	brl spfc
+@k5:
+	rts
+@p:
+	lda d1
+	bpl @k6
+	brl spfc
+@k6:
+	rts
+
+; record A0 shows shape D2 (directory entry A1): its size, color, pixels. Changes A, Y
+setrec:
+	+A8
+	lda d2
+	ldy #3
+	sta [a0],y
+	+A16
+	ldy #2
+	lda [a1],y
+	ldy #12
+	sta [a0],y
+	ldy #4
+	lda [a1],y
+	ldy #14
+	sta [a0],y
+	ldy #6
+	lda [a1],y
+	ldy #16
+	sta [a0],y
+	+A8
+	lda [a1]
+	sta [a0]
+	+A16
+	rts
+
+; shape D2 has changed (or gone): the sprites showing it follow. Keeps the pseudo
+; registers and X
+sprefresh:
+	phx
+	+PUSH32 a0
+	+PUSH32 a1
+	lda d2
+	and #$00ff
+	sta SL0
+	asl
+	asl
+	asl
+	clc
+	adc #SH_DIR
+	clc
+	adc a4
+	sta a1
+	lda a4+2
+	adc #0
+	sta a1+2
+	+MOV32 a4,a0
+	+ADDI32 SH_REC,a0
+	ldx #NSPR
+@l:
+	lda [a0]
+	and #$00ff
+	beq @n
+	ldy #3
+	lda [a0],y
+	and #$00ff
+	cmp SL0
+	bne @n
+	lda [a1]
+	and #$00ff
+	bne @set
+	lda #0				; the shape is gone: hidden, no shape
+	sta [a0]
+	bra @n
+@set:
+	jsr setrec
+@n:
+	+ADDI32 SR_SIZE,a0
+	dex
+	bne @l
+	+POP32 a1
+	+POP32 a0
+	plx
+	rts
+
+; A = a size (8, 16, 32; 0) -> A = the bytes of its pixels. Keeps X, Y
+pixa:
+	and #$00ff
+	cmp #8
+	bne +
+	lda #128
+	rts
++	cmp #16
+	bne +
+	lda #512
+	rts
++	cmp #32
+	bne +
+	lda #2048
+	rts
++	lda #0
+	rts
+
+; A = A x X (X = a power of two). Changes X
+mulsz:
+	cpx #1
+	beq @r
+	asl
+	pha
+	txa
+	lsr
+	tax
+	pla
+	bra mulsz
+@r:
+	rts
+
+; t6 = SLB x SLC (16 x 16 bits, unsigned). Changes SLB, SLE, SLF
+mul16:
+	stz t6
+	stz t6+2
+	lda SLC
+	sta SLE
+	stz SLF
+@l:
+	lda SLB
+	beq @r
+	lsr SLB
+	bcc @n
+	clc
+	lda t6
+	adc SLE
+	sta t6
+	lda t6+2
+	adc SLF
+	sta t6+2
+@n:
+	asl SLE
+	rol SLF
+	bra @l
+@r:
+	rts
+
+; shape entry A1 gets new pixels of size D3 (allocated in the area, or its own old ones
+; if they're big enough). Out of memory if there's no room. Changes A0
+shpalloc:
+	lda [a1]
+	and #$00ff
+	beq @new
+	ldy #1
+	lda [a1],y
+	and #$00ff
+	beq @new
+	lda [a1]
+	and #$00ff
+	cmp d3
+	bcs @set			; (its own, and big enough)
+@new:
+	lda d3
+	jsr pixa
+	sta t0
+	ldy #SH_FREE
+	lda [a4],y
+	sec
+	sbc t0
+	sta a0
+	iny
+	iny
+	lda [a4],y
+	sbc #0
+	sta a0+2
+	ldy #SH_FLOOR+2			; below the floor: no room
+	lda a0+2
+	cmp [a4],y
+	bne +
+	ldy #SH_FLOOR
+	lda a0
+	cmp [a4],y
++	bcs +
+	brl spom
++	+STH32 a0,SH_FREE
+	ldy #4
+	lda a0
+	sta [a1],y
+	ldy #6
+	lda a0+2
+	sta [a1],y
+	+A8
+	lda #1
+	ldy #1
+	sta [a1],y
+	+A16
+@set:
+	+A8
+	lda d3
+	sta [a1]
+	+A16
+	rts
+
+; forget every shape with pixels in D0..D1-1 (and hide the sprites showing them). Keeps
+; the pseudo registers
+spforget:
+	+PUSH32 d2
+	+PUSH32 a1
+	+MOV32 a4,a1
+	+ADDI32 SH_DIR,a1
+	stz d2
+	stz d2+2
+@l:
+	lda [a1]
+	and #$00ff
+	beq @n
+	jsr pixa
+	sta SL1
+	ldy #4				; its pixels: SL2..SL4-1
+	lda [a1],y
+	sta SL2
+	ldy #6
+	lda [a1],y
+	sta SL2+2
+	lda SL2+2			; at or past D1: no
+	cmp d1+2
+	bne +
+	lda SL2
+	cmp d1
++	bcs @n
+	clc
+	lda SL2
+	adc SL1
+	sta SL4
+	lda SL2+2
+	adc #0
+	sta SL4+2
+	lda d0+2			; ending at or before D0: no
+	cmp SL4+2
+	bne +
+	lda d0
+	cmp SL4
++	bcs @n
+	+A8
+	lda #0
+	sta [a1]
+	+A16
+	jsr sprefresh
+@n:
+	+ADDI32 8,a1
+	inc d2
+	lda d2
+	cmp #256
+	bne @l
+	+POP32 a1
+	+POP32 d2
+	rts
+
+; may D0..D1-1 be written? D2 = 1 to leave the sprite area out of it. If not:
+; ?Protected memory (naming what's in the way). Changes A0, t0-t4
+sprotect:
+	+CMPI32 $10000,d0
+	bcs +
+	+CLR32 t3			; the system's memory
+	+LDI32 $ffff,t4
+	+LEAS pm_sys,a0
+	brl pmerr
++	+LDD32 D_HIMEM,t0		; BASIC's block: A6..HIMEM
+	+CMP32 d0,t0
+	bcc @nb				; (it starts past HIMEM)
+	+CMP32 d1,a6
+	bcs @nb				; (it ends before LOMEM)
+	+MOV32 a6,t3
+	+MOV32 t0,t4
+	+LEAS pm_blk,a0
+	brl pmerr
+@nb:
+	lda d2
+	bne @na
+	+LDH32 SH_START,t1		; the area's used part: its free end .. its end
+	+LDH32 SH_LEN,t0
+	+ADD32 t0,t1
+	+LDH32 SH_FREE,t2
+	+CMP32 t1,d0
+	bcs @na				; (it starts past the area)
+	+CMP32 d1,t2
+	bcs @na				; (it ends below the used part)
+	+MOV32 t2,t3
+	+MOV32 t1,t4
+	+DEC32 t4
+	+LEAS pm_area,a0
+	bra pmerr
+@na:
+	+CMPI32 MLI_FBUFS+1,d1
+	bcs +
+	rts
++	+LDI32 MLI_FBUFS,t3		; the buffers, video and ROM
+	+LDI32 $1fffff,t4
+	+LEAS pm_buf,a0
+; ?Protected memory: A0 = what, t3-t4 = where
+pmerr:
+	+STD32 a0,D_PMWHAT
+	+STD32 t3,D_PMLO
+	+STD32 t4,D_PMHI
+	+FERR E_PM
+
+pm_sys:
+	!tx "the system's memory",0
+pm_blk:
+	!tx "BASIC's block",0
+pm_area:
+	!tx "the sprite area",0
+pm_buf:
+	!tx "buffers, video and ROM",0
+pm_shp:
+	!tx "shapes in use",0
+s_open:
+	!tx " (",0
+s_dol:
+	!tx " $",0
+s_dash:
+	!tx "-$",0
+
+; HIMEM, LOMEM: may BASIC's block be D0..D1 (the last byte)? Not over the sprite area or
+; a shape's pixels: ?Protected memory. Keeps the pseudo registers
+spblock:
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 d2
+	+PUSH32 d3
+	+PUSH32 d4
+	+PUSH32 a0
+	+PUSH32 a1
+	+PUSH32 a4
+	+MOV32 d0,d2			; D2..D3-1
+	+MOV32 d1,d3
+	+INC32 d3
+	jsr spaddr
+	jsr spvalid
+	beq +
+	brl @r
++	+MOV32 d0,d4			; the area: D0..D4-1
+	+ADD32 d1,d4
+	+CMP32 d4,d2
+	bcs @sh
+	+CMP32 d3,d0
+	bcs @sh
+	+MOV32 d0,t3
+	+MOV32 d4,t4
+	+DEC32 t4
+	+LEAS pm_area,a0
+	brl pmerr
+@sh:
+	+MOV32 a4,a1
+	+ADDI32 SH_DIR,a1
+	ldx #256
+@l:
+	lda [a1]
+	and #$00ff
+	beq @n
+	jsr pixa
+	sta t2
+	ldy #4				; its pixels: t0..t1-1
+	lda [a1],y
+	sta t0
+	ldy #6
+	lda [a1],y
+	sta t0+2
+	clc
+	lda t0
+	adc t2
+	sta t1
+	lda t0+2
+	adc #0
+	sta t1+2
+	+CMP32 t1,d2
+	bcs @n
+	+CMP32 d3,t0
+	bcs @n
+	+MOV32 t0,t3
+	+MOV32 t1,t4
+	+DEC32 t4
+	+LEAS pm_shp,a0
+	brl pmerr
+@n:
+	+ADDI32 8,a1
+	dex
+	bne @l
+@r:
+	+POP32 a4
+	+POP32 a1
+	+POP32 a0
+	+POP32 d4
+	+POP32 d3
+	+POP32 d2
+	+POP32 d1
+	+POP32 d0
+	rts
+
+; print what's in the way after a ?Protected memory error: " (what $lo-$hi)"
+pmshow:
+	+LDD32 D_PMWHAT,a0
+	lda a0
+	ora a0+2
+	bne +
+	rts				; nothing recorded (ERROR 41): just the message
++	+LEAS s_open,a0
+	jsl fx_puts
+	+LDD32 D_PMWHAT,a0
+	jsl fx_puts
+	+LEAS s_dol,a0
+	jsl fx_puts
+	+LDD32 D_PMLO,d1
+	jsr phex6
+	+LEAS s_dash,a0
+	jsl fx_puts
+	+LDD32 D_PMHI,d1
+	jsr phex6
+	ldy #D_PMWHAT			; shown once: a later ERROR 41 has no range
+	lda #0
+	sta [a6],y
+	iny
+	iny
+	sta [a6],y
+	lda #')'
+	sta d0
+	stz d0+2
+	jsl fx_putc
+	rts
+
+; print D1 as 6 hex digits
+phex6:
+	ldx #6
+@l:
+	lda d1+2
+	and #$00ff
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc #'0'
+	cmp #'9'+1
+	bcc +
+	adc #6				; (carry set: + 7)
++	sta d0
+	stz d0+2
+	phx
+	jsl fx_putc
+	plx
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	dex
+	bne @l
+	rts
+
+; is there a sprite table at A0 (as the sprite editor makes them: a count of 1-64, then
+; sprites of 8, 16 or 32 with their pixels, each +8 the next one's offset or address, 0 for
+; the last), no longer than D4 bytes (0: any length)? Carry clear if so, D5 = the count,
+; D6 = its length. Changes D2-D3, A1, t0-t1
+spcheck:
+	lda [a0]
+	and #$00ff
+	beq @bad0
+	cmp #65
+	bcc +
+@bad0:
+	brl @bad
++	sta d5
+	stz d5+2
+	lda #2				; the offset of this sprite
+	sta d6
+	stz d6+2
+	stz d3				; its number
+@l:
+	+MOV32 a0,a1
+	+ADD32 d6,a1
+	lda [a1]
+	and #$00ff
+	cmp #8
+	beq @s
+	cmp #16
+	beq @s
+	cmp #32
+	bne @bad
+@s:
+	jsr pixa
+	clc
+	adc #14
+	sta t0
+	ldy #1
+	lda [a1],y
+	and #$0040			; pixels at a pointer: not a table of ours
+	bne @bad
+	ldy #8				; +8
+	lda [a1],y
+	sta t1
+	ldy #10
+	lda [a1],y
+	sta t1+2
+	clc				; the next one's offset
+	lda d6
+	adc t0
+	sta d2
+	lda d6+2
+	adc #0
+	sta d2+2
+	+MOV32 d2,d6
+	inc d3
+	lda d3
+	cmp d5
+	beq @last
+	+CMP32 d2,t1			; an offset,
+	beq @nx
+	+ADD32 a0,d2			; or an address
+	+CMP32 d2,t1
+	bne @bad
+@nx:
+	+TST32 d4
+	beq @nl
+	+CMP32 d4,d6
+	bcs @bad
+@nl:
+	brl @l
+@bad:
+	sec
+	rts
+@last:
+	+TST32 t1
+	bne @bad
+	+TST32 d4
+	beq +
+	+CMP32 d6,d4
+	bcc @bad
++	clc
+	rts
+
+; the D5 sprites of the table at A0 become shapes D7, D7+1, ... (they must fit: checked by
+; the caller). Changes D1-D2, A0-A1
+spdefine:
+	+ADDI32 2,a0
+	lda d7
+	sta d2
+	stz d2+2
+	lda d5
+	sta SL8
+@l:
+	+MOV32 d2,d1
+	jsr shpent
+	+A8
+	lda [a0]			; its size,
+	sta [a1]
+	lda #0				; (not our own)
+	ldy #1
+	sta [a1],y
+	+A16
+	ldy #12				; its see-through color,
+	lda [a0],y
+	and #$0fff
+	ldy #2
+	sta [a1],y
+	+ADDI32 14,a0
+	ldy #4				; its pixels
+	lda a0
+	sta [a1],y
+	ldy #6
+	lda a0+2
+	sta [a1],y
+	jsr sprefresh
+	lda [a1]
+	jsr pixa
+	clc
+	adc a0
+	sta a0
+	lda a0+2
+	adc #0
+	sta a0+2
+	inc d2
+	dec SL8
+	bne @l
+	rts
+
+; the area at A4 overlaps D0..D1-1 below its free end: its floor goes up past D1. Changes
+; t0-t2
+spfloor:
+	+LDH32 SH_START,t0
+	+CMP32 d1,t0
+	bcs @r				; (it ends below the area)
+	+LDH32 SH_FREE,t1
+	+CMP32 t1,d0
+	bcs @r				; (it starts in the used part: can't be)
+	+LDH32 SH_FLOOR,t2
+	+CMP32 d1,t2
+	bcs @r				; (below the floor already)
+	+MOV32 d1,t2
+	+INC32 t2
+	lda t2
+	and #$fffe
+	sta t2
+	+STH32 t2,SH_FLOOR
+@r:
+	rts
+
+; Ctrl-Z? (for waits)
+spbrk:
+	+A8
+	lda IO_KEYQ_SIZE
+	beq +
+	lda #BRKKEY
+	sta IO_KEYQ_FIND
+	lda IO_KEYQ_FOUND
+	beq +
+	+A16
+	jml fx_break
++	+A16
+	rts
+
+; A = the tick counter (0-65535)
+spticks:
+	lda IO_TICKS
+	rts
+
+; ---------------------------------------------------------------- the statements
+
+; D0 = fewest, D1 = most arguments: gargs
+spargs:
+	sta d0
+	stz d0+2
+	stx d1
+	stz d1+2
+	jsl fx_gargs
+	rts
+
+; SPRITES 1 / SPRITES 0: the hardware sprites on (showing our table) or off
+st_sprites:
+	lda #1
+	ldx #1
+	jsr spargs
+	+LDD32 D_GARG,d0
+	lda d0+2
+	beq @k7
+	brl spfc
+@k7:
+	lda d0
+	cmp #2
+	bcc @k8
+	brl spfc
+@k8:
+	cmp #0
+	beq @off
+	jsr sparea
+	+SPON
+	+A8
+	lda #$80
+	sta IO_SPRON
+	+A16
+	rts
+@off:
+	+A8
+	lda #0
+	sta IO_SPRON
+	+A16
+	rts
+spfc3:
+	+FERR E_FC
+
+; x at D_GARG + 4 x A, y the next -> record A0's +4, +6
+spxy:
+	asl
+	asl
+	clc
+	adc #D_GARG
+	sta SL1
+	tay
+	lda [a6],y
+	sta d1
+	iny
+	iny
+	lda [a6],y
+	sta d1+2
+	jsr spcoord
+	lda d1
+	ldy #4
+	sta [a0],y
+	lda SL1
+	clc
+	adc #4
+	tay
+	lda [a6],y
+	sta d1
+	iny
+	iny
+	lda [a6],y
+	sta d1+2
+	jsr spcoord
+	lda d1
+	ldy #6
+	sta [a0],y
+	rts
+
+; SPRITE n, shape, x, y [, mode]: show sprite n as the shape at x, y (1 copy, 2 XOR)
+st_sprite:
+	lda #4
+	ldx #5
+	jsr spargs
+	jsr sparea
+	lda #1				; the mode
+	sta d3
+	+LDD D_GCNT
+	cmp #5
+	bne @m
+	+LDD32 D_GARG+16,t0
+	lda t0+2
+	beq @k9
+	brl spfc
+@k9:
+	lda t0
+	bne @k10
+	brl spfc
+@k10:
+	cmp #3
+	bcc @k11
+	brl spfc
+@k11:
+	sta d3
+@m:
+	+LDD32 D_GARG+4,d1
+	jsr shpneed
+	+MOV32 d1,d2
+	+LDD32 D_GARG,d1
+	jsr sprent
+	lda #2
+	jsr spxy
+	+A8
+	lda d3
+	ldy #2
+	sta [a0],y
+	+A16
+	jsr setrec
+	+A8
+	lda #$c0
+	ldy #1
+	sta [a0],y
+	+A16
+	rts
+
+; SPRITEMOVE n, x, y
+st_spritemove:
+	lda #3
+	ldx #3
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr sprent
+	lda #1
+	jmp spxy
+
+; SPRITESHAPE n, shape
+st_spriteshape:
+	lda #2
+	ldx #2
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG+4,d1
+	jsr shpneed
+	+MOV32 d1,d2
+	+LDD32 D_GARG,d1
+	jsr sprent
+	jmp setrec
+
+; SPRITEHIDE [n]: hide sprite n, or all of them
+st_spritehide:
+	jsl fx_stmtend
+	beq @all
+	lda #1
+	ldx #1
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr sprent
+	+A8
+	lda #0
+	ldy #1
+	sta [a0],y
+	+A16
+	rts
+@all:
+	jsr sparea
+	jmp sphideall
+
+; SPRITESHOW n: show it again (it must have a shape)
+st_spriteshow:
+	lda #1
+	ldx #1
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr sprent
+	lda [a0]
+	and #$00ff
+	bne +
+	+FERR E_FC
++	+A8
+	lda #$c0
+	ldy #1
+	sta [a0],y
+	+A16
+	rts
+
+; size D_GARG + 4 x A -> D3 (8, 16 or 32, else Illegal function call)
+spsize:
+	asl
+	asl
+	clc
+	adc #D_GARG
+	tay
+	lda [a6],y
+	sta d3
+	stz d3+2
+	iny
+	iny
+	lda [a6],y
+	beq @k12
+	brl spfc
+@k12:
+	lda d3
+	cmp #8
+	beq @r
+	cmp #16
+	beq @r
+	cmp #32
+	beq @k13
+	brl spfc
+@k13:
+@r:
+	rts
+spfc4:
+	+FERR E_FC
+
+; a color D_GARG + 4 x A -> D5 (0-$FFF, else Illegal function call)
+spcolor:
+	asl
+	asl
+	clc
+	adc #D_GARG
+	tay
+	lda [a6],y
+	sta d5
+	stz d5+2
+	iny
+	iny
+	lda [a6],y
+	bne @fc
+	lda d5
+	cmp #$1000
+	bcs @fc
+	rts
+@fc:
+	+FERR E_FC
+
+; fill shape A1's pixels with its see-through color. Changes A0
+spfill:
+	ldy #4
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	lda [a1]
+	jsr pixa
+	tax
+	ldy #2
+	lda [a1],y
+	ldy #0
+-	sta [a0],y
+	iny
+	iny
+	dex
+	dex
+	bne -
+	rts
+
+; SHAPE n, size [, key]: an empty shape (all see-through)
+st_shape:
+	lda #2
+	ldx #3
+	jsr spargs
+	jsr sparea
+	lda #1
+	jsr spsize
+	lda #$f0f
+	sta d5
+	stz d5+2
+	+LDD D_GCNT
+	cmp #3
+	bne @k
+	lda #2
+	jsr spcolor
+@k:
+	+LDD32 D_GARG,d1
+	jsr shpent
+	+MOV32 d1,d2
+	jsr shpalloc
+	lda d5
+	ldy #2
+	sta [a1],y
+	jsr spfill
+	jmp sprefresh
+
+; SHAPEPLOT n, x, y, color: one pixel of the shape
+st_shapeplot:
+	lda #4
+	ldx #4
+	jsr spargs
+	jsr sparea
+	lda #3
+	jsr spcolor
+	+LDD32 D_GARG,d1
+	jsr shpneed
+	lda [a1]
+	and #$00ff
+	sta d3
+	+LDD32 D_GARG+4,t0		; x
+	lda t0+2
+	beq @k14
+	brl spfc
+@k14:
+	lda t0
+	cmp d3
+	bcc @k15
+	brl spfc
+@k15:
+	+LDD32 D_GARG+8,t1		; y
+	lda t1+2
+	beq @k16
+	brl spfc
+@k16:
+	lda t1
+	cmp d3
+	bcc @k17
+	brl spfc
+@k17:
+	ldx d3
+	jsr mulsz
+	clc
+	adc t0
+	asl
+	sta t2
+	ldy #4
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	ldy t2
+	lda d5
+	sta [a0],y
+	rts
+
+; a hex digit A -> its value (Illegal function call if it isn't one)
+sphexd:
+	and #$00ff
+	sec
+	sbc #'0'
+	bcs @k18
+	brl spfc
+@k18:
+	cmp #10
+	bcc @r
+	and #$00df			; (lower case)
+	sec
+	sbc #'A'-'0'
+	bcs @k19
+	brl spfc
+@k19:
+	cmp #6
+	bcc @k20
+	brl spfc
+@k20:
+	adc #10				; (carry clear)
+@r:
+	rts
+spfc5:
+	+FERR E_FC
+
+; SHAPEROW n, row, pixels$: a row of the shape, 3 hex digits a pixel ("..." see-through)
+st_shaperow:
+	lda #0				; parentheses?
+	pha
+	jsl fx_peek
+	cmp #'('
+	bne @a
+	+INC32 a5
+	pla
+	lda #1
+	pha
+@a:
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k21
+	brl spfc
+@k21:
+	+STD32 d1,D_GARG
+	+FEXPECT ','
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k22
+	brl spfc
+@k22:
+	+STD32 d1,D_GARG+4
+	+FEXPECT ','
+	jsl fx_evalstr
+	pla
+	beq @np
+	+FEXPECT ')'
+@np:
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr shpneed
+	lda [a1]
+	and #$00ff
+	sta d3
+	+LDD32 D_GARG+4,t0		; the row
+	lda t0+2
+	beq @k23
+	brl spfc
+@k23:
+	lda t0
+	cmp d3
+	bcc @k24
+	brl spfc
+@k24:
+	+LDD32 D_VA+8,t1		; the text must be size x 3 long
+	lda t1+2
+	beq @k25
+	brl spfc
+@k25:
+	lda d3
+	asl
+	clc
+	adc d3
+	cmp t1
+	beq @k26
+	brl spfc
+@k26:
+	lda t0
+	ldx d3
+	jsr mulsz
+	asl
+	ldy #4
+	clc
+	adc [a1],y
+	sta a0				; the row's pixels
+	ldy #6
+	lda [a1],y
+	adc #0
+	sta a0+2
+	+LDD32 D_VA+4,a2		; the text
+	ldy #2				; the see-through color
+	lda [a1],y
+	sta d4
+	stz SL3				; where in the text
+	stz SL4				; where in the row
+	lda d3
+	sta SL5				; pixels left
+@p:
+	ldy SL3
+	lda [a2],y
+	and #$00ff
+	cmp #'.'
+	bne @h
+	iny
+	lda [a2],y
+	and #$00ff
+	cmp #'.'
+	beq @k27
+	brl spfc
+@k27:
+	iny
+	lda [a2],y
+	and #$00ff
+	cmp #'.'
+	beq @k28
+	brl spfc
+@k28:
+	iny
+	sty SL3
+	lda d4
+	bra @w
+@h:
+	stz SL6
+	ldx #3
+-	ldy SL3
+	lda [a2],y
+	inc SL3
+	jsr sphexd
+	sta SL7
+	lda SL6
+	asl
+	asl
+	asl
+	asl
+	ora SL7
+	sta SL6
+	dex
+	bne -
+	lda SL6
+@w:
+	ldy SL4
+	sta [a0],y
+	iny
+	iny
+	sty SL4
+	dec SL5
+	bne @p
+	rts
+
+; SHAPEGRAB n, x, y [, size [, key]]: the shape from the screen (modes 4-6)
+st_shapegrab:
+	lda #3
+	ldx #5
+	jsr spargs
+	jsl fx_gsetup
+	+LDDB D_GDEEP
+	bne +
+	brl spfc5
++	jsr sparea
+	lda #16
+	sta d3
+	stz d3+2
+	+LDD D_GCNT
+	cmp #4
+	bcc @s
+	lda #3
+	jsr spsize
+@s:
+	+LDD32 D_GARG,d1
+	jsr shpent
+	+MOV32 d1,d2
+	lda #$f0f			; the key: given, the shape's own, or $F0F
+	sta d5
+	lda [a1]
+	and #$00ff
+	beq @k
+	ldy #2
+	lda [a1],y
+	sta d5
+@k:
+	+LDD D_GCNT
+	cmp #5
+	bne @k2
+	lda #4
+	jsr spcolor
+@k2:
+	jsr shpalloc
+	lda d5
+	ldy #2
+	sta [a1],y
+	ldy #4
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	+LDD D_GW
+	sta SL8
+	+LDD D_GH
+	sta SL9
+	+LDD32 D_GARG+8,t0		; y
+	+LDD32 D_GARG+4,t1		; x
+	stz SLA				; where in the shape
+	stz d6				; the row
+@r:
+	clc				; the screen's row: t2
+	lda t0
+	adc d6
+	sta t2
+	lda t0+2
+	adc #0
+	sta t2+2
+	stz SLD				; is it on the screen?
+	lda t2+2
+	bne @rv
+	lda t2
+	cmp SL9
+	bcs @rv
+	sta SLB				; its pixels: t4
+	lda SL8
+	asl
+	sta SLC
+	jsr mul16
+	clc
+	lda t6
+	adc #VIDSTART & $ffff
+	sta t4
+	lda t6+2
+	adc #VIDSTART >> 16
+	sta t4+2
+	inc SLD
+@rv:
+	stz d7				; the column
+@c:
+	lda SLD
+	beq @key
+	clc				; the screen's column
+	lda t1
+	adc d7
+	sta t3
+	lda t1+2
+	adc #0
+	bne @key
+	lda t3
+	cmp SL8
+	bcs @key
+	asl
+	tay
+	lda [t4],y
+	and #$0fff
+	bra @put
+@key:
+	lda d5
+@put:
+	ldy SLA
+	sta [a0],y
+	iny
+	iny
+	sty SLA
+	inc d7
+	lda d7
+	cmp d3
+	bcc @c
+	inc d6
+	lda d6
+	cmp d3
+	bcc @r
+	jmp sprefresh
+
+; SHAPECLEAR: forget every shape, hide every sprite, free the area's memory
+st_shapeclear:
+	jsr sparea
+spshclr:
+	lda #0
+	ldy #SH_DIR
+-	sta [a4],y
+	iny
+	iny
+	cpy #SH_DIR+2048
+	bne -
+	+MOV32 a4,a0
+	+ADDI32 SH_REC,a0
+	ldx #NSPR
+-	lda #0
+	sta [a0]
+	+ADDI32 SR_SIZE,a0
+	dex
+	bne -
+	+STH32 a4,SH_FREE
+	+LDH32 SH_START,t0
+	+STH32 t0,SH_FLOOR
+	rts
+
+; STAMP shape, x, y [, opaque]: draw the shape into the picture (modes 4-6) with the
+; blitter: see-through pixels left out (or drawn too with opaque = 1)
+st_stamp:
+	lda #3
+	ldx #4
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr shpneed
+	lda #4				; transparent
+	sta d3
+	+LDD D_GCNT
+	cmp #4
+	bne @o
+	+LDD32 D_GARG+12,t0
+	lda t0+2
+	beq @k29
+	brl spfc
+@k29:
+	lda t0
+	cmp #2
+	bcc @k30
+	brl spfc
+@k30:
+	eor #$ffff
+	sec
+	adc #4				; 4 - opaque
+	sta d3
+@o:
+	+LDD32 D_GARG+4,d1
+	jsr spcoord
+	+LDD32 D_GARG+8,d1
+	jsr spcoord
+	jsl fx_gsetup
+	+LDDB D_GDEEP
+	bne +
+	rts				; modes 0-2: nothing
++	lda [a1]
+	and #$00ff
+	sta t1
+	asl
+	sta t2				; the stride
+	dec t1				; X2, Y2
+	ldy #2
+	lda [a1],y
+	sta t3				; the see-through color
+	ldy #4
+	lda [a1],y
+	sta t5				; the source
+	ldy #6
+	lda [a1],y
+	sta t5+2
+	+LDD32 D_GARG+4,t6
+	+LDD32 D_GARG+8,t7
+	+A8
+	lda d3
+	sta IO_BLIT+1			; the mode
+	lda #0
+	sta IO_BLIT+2			; X1, Y1 = 0
+	sta IO_BLIT+3
+	sta IO_BLIT+4
+	sta IO_BLIT+5
+	sta IO_BLIT+7
+	sta IO_BLIT+9
+	lda t1
+	sta IO_BLIT+6
+	sta IO_BLIT+8
+	lda t6				; DX, DY
+	sta IO_BLIT+$a
+	lda t6+1
+	sta IO_BLIT+$b
+	lda t7
+	sta IO_BLIT+$c
+	lda t7+1
+	sta IO_BLIT+$d
+	lda t5				; the source
+	sta IO_BLIT+$18
+	lda t5+1
+	sta IO_BLIT+$19
+	lda t5+2
+	sta IO_BLIT+$1a
+	lda t2				; the stride
+	sta IO_BLIT+$1b
+	lda t2+1
+	sta IO_BLIT+$1c
+	lda t3				; the see-through color
+	sta IO_BLIT+$1d
+	lda t3+1
+	sta IO_BLIT+$1e
+	sta IO_BLIT			; go
+	+A16
+	rts
+spfc6:
+	+FERR E_FC
+
+; FRAME: wait until the console has drawn the next frame (or, with no console that
+; draws, for the next tick)
+st_frame:
+	jsr spticks
+	sta SLG
+	+A8
+	lda IO_VIDCON
+	+A16
+	bpl @tick
+@w1:
+	jsr spbrk			; wait for it to start drawing (at most 6 ticks)
+	+A8
+	lda IO_VIDBUSY
+	+A16
+	bmi @w2
+	jsr spticks
+	sec
+	sbc SLG
+	cmp #6
+	bcc @w1
+	rts
+@w2:
+	jsr spticks
+	sta SLG
+@w3:
+	jsr spbrk			; and to finish (at most 6 ticks)
+	+A8
+	lda IO_VIDBUSY
+	+A16
+	bpl @r
+	jsr spticks
+	sec
+	sbc SLG
+	cmp #6
+	bcc @w3
+@r:
+	rts
+@tick:
+	jsr spbrk
+	jsr spticks
+	cmp SLG
+	beq @tick
+	rts
+
+; LOADSHAPES path$ [, address [, first]] (b816sx.a has the path and the file): the
+; arguments after the path -> D_GARG = the address (-1: none), D_GARG+4 = first
+load1:
+	lda #$ffff
+	sta t0
+	sta t0+2
+	+STD32 t0,D_GARG
+	+CLRD32 D_GARG+4
+	jsl fx_peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	jsl fx_evaladdr
+	lda d1
+	ora d1+2
+	beq @ar				; 0: the sprite area, as with no address
+	lda d1
+	lsr
+	bcc +
+	brl spfc6			; (even)
++
+	+STD32 d1,D_GARG
+@ar:
+	jsl fx_peek
+	cmp #','
+	bne @r
+	+INC32 a5
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	ora d1+2
+	beq @k31
+	brl spfc
+@k31:
+	lda d1
+	cmp #256
+	bcc @k32
+	brl spfc
+@k32:
+	+STD32 d1,D_GARG+4
+@r:
+	jmp sparea
+
+; the file is open (D5, D_LSREF), D4 long -> A2 = where it goes: at the address (checked
+; against protected memory; shapes there are forgotten) or in the area. Keeps D4-D5
+load2:
+	jsr sparea
+	+CMPI32 SPRMINF,d4
+	bcs @k33
+	brl spfc
+@k33:
+	+CMPI32 SPRMAXF+1,d4
+	bcc @k34
+	brl spfc
+@k34:
+	+LDH32 SH_FREE,t0		; (to give back if the table is bad)
+	+STD32 t0,D_GARG+8
+	+LDD32 D_GARG,d0
+	lda d0+2
+	cmp #$ffff
+	beq @area
+	+MOV32 d0,d1			; at the address: D0..D1-1
+	+ADD32 d4,d1
+	stz d2
+	jsr sprotect
+	jsr spforget
+	jsr spfloor
+	+MOV32 d0,a2
+	rts
+@area:
+	+MOV32 d4,t0			; in the area
+	+INC32 t0
+	lda t0
+	and #$fffe
+	sta t0
+	+LDH32 SH_FREE,a2
+	+SUB32 t0,a2
+	+LDH32 SH_FLOOR,t1
+	+CMP32 t1,a2
+	bcs +
+	brl spom
++	+STH32 a2,SH_FREE
+	rts
+
+; the table is read (at A2, D4 long): check it, make the shapes
+load3:
+	jsr sparea
+	+MOV32 a2,a0
+	jsr spcheck
+	bcs @bad
+	+LDD32 D_GARG+4,d7		; first
+	lda d7
+	clc
+	adc d5
+	cmp #257
+	bcs @bad
+	+MOV32 a2,a0
+	jmp spdefine
+@bad:
+	+LDD32 D_GARG,t0
+	lda t0+2
+	cmp #$ffff
+	bne +
+	+LDD32 D_GARG+8,t0		; (in the area: its memory back)
+	+STH32 t0,SH_FREE
++	+FERR E_FC
+
+; SAVESHAPES path$ [, first [, count]] (b816sx.a has the path and saves the file): the
+; shapes as a sprite table at D_STRTOP, D4 = its length
+saveb:
+	+CLRD32 D_GARG			; first
+	+CLRD32 D_GARG+4		; count: up to the last shape
+	jsl fx_peek
+	cmp #','
+	bne @go
+	+INC32 a5
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	ora d1+2
+	beq @k35
+	brl spfc
+@k35:
+	lda d1
+	cmp #256
+	bcc @k36
+	brl spfc
+@k36:
+	+STD32 d1,D_GARG
+	jsl fx_peek
+	cmp #','
+	bne @go
+	+INC32 a5
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k37
+	brl spfc
+@k37:
+	+TST32 d1
+	bne @k38
+	brl spfc
+@k38:
+	+STD32 d1,D_GARG+4
+@go:
+	jsr sparea
+	+LDD32 D_GARG+4,d5		; the count
+	+TST32 d5
+	bne @cn
+	lda #255			; (the last shape there is, from first)
+	sta d1
+	stz d1+2
+@f:
+	jsr shpent
+	lda [a1]
+	and #$00ff
+	bne @fl
+	+LDD D_GARG
+	cmp d1
+	bne @k39
+	brl spfc
+@k39:			; none
+	dec d1
+	bra @f
+@fl:
+	+LDD D_GARG
+	sta t0
+	lda d1
+	sec
+	sbc t0
+	inc
+	sta d5
+	stz d5+2
+@cn:
+	lda d5+2
+	beq @k40
+	brl spfc
+@k40:
+	lda d5
+	cmp #65
+	bcc @k41
+	brl spfc
+@k41:
+	+LDD D_GARG
+	clc
+	adc d5
+	cmp #257
+	bcc +
+	brl spfc
++	lda #2				; the file's length (and each shape must be there)
+	sta d4
+	stz d4+2
+	+LDD32 D_GARG,d1
+	lda d5
+	sta SLH
+@len:
+	jsr shpneed
+	lda [a1]
+	jsr pixa
+	clc
+	adc #14
+	clc
+	adc d4
+	sta d4
+	lda d4+2
+	adc #0
+	sta d4+2
+	inc d1
+	dec SLH
+	bne @len
+	jsl fx_lsroom
+	+LDD32 D_STRTOP,a2		; it goes in the free memory
+	+MOV32 a2,a3
+	+A8
+	lda d5
+	sta [a3]
+	lda #0
+	ldy #1
+	sta [a3],y
+	+A16
+	+ADDI32 2,a3
+	+LDD32 D_GARG,d1
+	lda d5
+	sta SLH
+@sp:
+	jsr shpent
+	lda [a1]			; +0 size, +1 shown
+	and #$00ff
+	ora #$8000
+	sta [a3]
+	lda #1				; +2 copy, +3 0
+	ldy #2
+	sta [a3],y
+	lda #0				; +4 x, +6 y
+	ldy #4
+	sta [a3],y
+	ldy #6
+	sta [a3],y
+	lda [a1]
+	jsr pixa
+	sta SLI				; the pixels' bytes
+	stz t0				; +8 the next one's offset (0 for the last)
+	stz t0+2
+	lda SLH
+	cmp #1
+	beq @nx
+	+MOV32 a3,t0
+	+SUB32 a2,t0
+	clc
+	lda t0
+	adc SLI
+	sta t0
+	lda t0+2
+	adc #0
+	sta t0+2
+	+ADDI32 14,t0
+@nx:
+	ldy #8
+	lda t0
+	sta [a3],y
+	ldy #10
+	lda t0+2
+	sta [a3],y
+	ldy #2				; +12 the see-through color
+	lda [a1],y
+	ldy #12
+	sta [a3],y
+	+ADDI32 14,a3
+	ldy #4				; the pixels
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	ldy #0
+-	lda [a0],y
+	sta [a3],y
+	iny
+	iny
+	cpy SLI
+	bne -
+	clc
+	lda a3
+	adc SLI
+	sta a3
+	lda a3+2
+	adc #0
+	sta a3+2
+	inc d1
+	dec SLH
+	beq +
+	brl @sp
++
+	rts
+
+; SPRITEMEM address: take the sprite table at address as shapes 0, 1, ...
+; SPRITEMEM address, length: move the sprite area there (it starts empty)
+st_spritemem:
+	jsl fx_evaladdr
+	lda d1
+	lsr
+	bcc @k42
+	brl spfc
+@k42:
+	+STD32 d1,D_GARG
+	jsl fx_peek
+	cmp #','
+	beq @move
+	jsr sparea
+	+LDD32 D_GARG,a0
+	+CLR32 d4
+	jsr spcheck
+	bcc @k43
+	brl spfc
+@k43:
+	+LDD32 D_GARG,d0
+	+MOV32 d0,d1
+	+ADD32 d6,d1
+	stz d2
+	jsr sprotect
+	jsr spforget
+	jsr spfloor
+	+MOV32 d0,a0
+	stz d7
+	jmp spdefine
+@move:
+	+INC32 a5
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k44
+	brl spfc
+@k44:
+	lda d1
+	lsr
+	bcc @k45
+	brl spfc
+@k45:
+	+CMPI32 $1000,d1
+	bcs @k46
+	brl spfc
+@k46:
+	+CMPI32 $100001,d1
+	bcc @k47
+	brl spfc
+@k47:
+	+STD32 d1,D_GARG+4
+	+LDD32 D_GARG,d0
+	+ADD32 d0,d1
+	lda #1				; (the area itself doesn't count)
+	sta d2
+	jsr sprotect
+	jsr sparea			; the old area: its shapes go
+	jsr spshclr
+	lda #0
+	sta [a4]
+	+LDD32 D_GARG,t0
+	+STD32 t0,D_SPRAREA
+	+LDD32 D_GARG+4,t0
+	+STD32 t0,D_SPRLEN
+	jsr sparea			; the new one, empty
+	+A8
+	lda IO_SPRON			; showing the old table: show the new one
+	+A16
+	bpl @r
+	+SPON
+@r:
+	rts
+spfc8:
+	+FERR E_FC
+
+; ---------------------------------------------------------------- the functions
+
+; ( n ) -> D1 (32 bits, 0 or more: Illegal function call if not)
+sparg1:
+	+FEXPECT '('
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k48
+	brl spfc
+@k48:
+	+FEXPECT ')'
+	rts
+
+; SHAPESIZE(n): 8, 16, 32, or 0 if there is no shape n
+fn_shapesize:
+	jsr sparg1
+	+PUSH32 d1
+	jsr sparea
+	+POP32 d1
+	jsr shpent
+	lda [a1]
+	and #$00ff
+	sta d1
+	stz d1+2
+	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; SPRITEX(n), SPRITEY(n)
+fn_spritex:
+	lda #4
+	bra spxyfn
+fn_spritey:
+	lda #6
+spxyfn:
+	pha
+	jsr sparg1
+	+PUSH32 d1
+	jsr sparea
+	+POP32 d1
+	jsr sprent
+	ply
+	lda [a0],y
+	sta d1
+	and #$8000
+	beq +
+	lda #$ffff
++	sta d1+2
+	sta d0
+	sta d0+2
+	jsl fx_setint
+	rts
+
+; SPRITEHIT(a, b): -1 if they touch; SPRITEHIT(a): the lowest numbered sprite touching
+; a, or -1
+fn_spritehit:
+	+FEXPECT '('
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k49
+	brl spfc
+@k49:
+	+PUSH32 d1			; a
+	lda #$ffff			; no b
+	sta d1
+	sta d1+2
+	jsl fx_peek
+	cmp #','
+	bne @e
+	+INC32 a5
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	beq @k50
+	brl spfc
+@k50:
+@e:
+	+PUSH32 d1			; b
+	+FEXPECT ')'
+	jsr sparea
+	+POP32 d7
+	+POP32 d1
+	jsr sprent
+	+MOV32 a0,a2			; a
+	lda d7+2
+	bne @any
+	+MOV32 d7,d1
+	jsr sprent
+	+MOV32 a0,a1
+	+MOV32 a2,a0
+	jsr sphit
+	beq +
+	lda #$ffff
++	sta d1
+	sta d1+2
+	sta d0
+	sta d0+2
+	jsl fx_setint
+	rts
+@any:
+	stz d7
+@l:
+	lda d7
+	sta d1
+	stz d1+2
+	jsr sprent
+	lda a0
+	cmp a2
+	beq @n
+	+MOV32 a0,a1
+	+MOV32 a2,a0
+	jsr sphit
+	bne @f
+@n:
+	inc d7
+	lda d7
+	cmp #NSPR
+	bcc @l
+	lda #$ffff
+	sta d7
+@f:
+	lda d7
+	sta d1
+	and #$8000
+	beq +
+	lda #$ffff
++	sta d1+2
+	sta d0
+	sta d0+2
+	jsl fx_setint
+	rts
+
+; TICKS: the 60 Hz tick counter (0-65535)
+fn_ticks:
+	jsl fx_peek
+	cmp #'('
+	bne +
+	+INC32 a5
+	+FEXPECT ')'
++	jsr spticks
+	sta d1
+	stz d1+2
+	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; ($e0 = a's start, $e4 = b's: 32 bits, biased so they're not negative; $e8 = a's size,
+; $ea = b's) -> $ec = the first place of both, $f0 = past the last; carry set if they
+; don't overlap
+hspan:
+	+CMP32 $e4,$e0
+	bcs @a
+	+MOV32 $e4,$ec
+	bra @h
+@a:
+	+MOV32 $e0,$ec
+@h:
+	clc
+	lda $e0
+	adc $e8
+	sta $f0
+	lda $e2
+	adc #0
+	sta $f2
+	clc
+	lda $e4
+	adc $ea
+	sta $f4
+	lda $e6
+	adc #0
+	sta $f6
+	+CMP32 $f4,$f0
+	bcc +
+	+MOV32 $f4,$f0
++	+CMP32 $f0,$ec
+	rts
+
+; do sprites A0 and A1 touch (a pixel of both that isn't see-through in the same place;
+; hidden sprites touch nothing)? A = 1 (Z clear) if so, else 0. Keeps the pseudo
+; registers (uses $c0-$ff)
+sphit:
+	lda [a0]
+	and #$00ff
+	bne +
+	brl @no
++	ldy #1
+	lda [a0],y
+	and #$0080
+	bne +
+	brl @no
++	lda [a1]
+	and #$00ff
+	bne +
+	brl @no
++	lda [a1],y
+	and #$0080
+	bne +
+	brl @no
++	lda [a0]
+	and #$00ff
+	sta $e8
+	sta $d8
+	lda [a1]
+	and #$00ff
+	sta $ea
+	sta $da
+	ldy #4				; across
+	lda [a0],y
+	eor #$8000
+	sta $e0
+	stz $e2
+	lda [a1],y
+	eor #$8000
+	sta $e4
+	stz $e6
+	jsr hspan
+	bcc +
+	brl @no
++	lda $f0
+	sec
+	sbc $ec
+	sta $dc				; the width
+	lda $ec
+	sec
+	sbc $e0
+	sta $d0				; a's column there
+	lda $ec
+	sec
+	sbc $e4
+	sta $d2				; b's
+	ldy #6				; down
+	lda [a0],y
+	eor #$8000
+	sta $e0
+	stz $e2
+	lda [a1],y
+	eor #$8000
+	sta $e4
+	stz $e6
+	jsr hspan
+	bcc +
+	brl @no
++	lda $f0
+	sec
+	sbc $ec
+	sta $de				; the height
+	lda $ec
+	sec
+	sbc $e0
+	sta $d4				; a's row there
+	lda $ec
+	sec
+	sbc $e4
+	sta $d6				; b's
+	lda $d4				; a's first pixel: $f8
+	ldx $d8
+	jsr mulsz
+	clc
+	adc $d0
+	asl
+	ldy #14
+	clc
+	adc [a0],y
+	sta $f8
+	ldy #16
+	lda [a0],y
+	adc #0
+	sta $fa
+	lda $d6				; b's: $fc
+	ldx $da
+	jsr mulsz
+	clc
+	adc $d2
+	asl
+	ldy #14
+	clc
+	adc [a1],y
+	sta $fc
+	ldy #16
+	lda [a1],y
+	adc #0
+	sta $fe
+	ldy #12				; the keys
+	lda [a0],y
+	and #$0fff
+	sta $c0
+	lda [a1],y
+	and #$0fff
+	sta $c2
+	lda $d8				; the rows' lengths
+	asl
+	sta $c4
+	lda $da
+	asl
+	sta $c6
+@r:
+	ldy #0
+	ldx $dc
+@c:
+	lda [$f8],y
+	and #$0fff
+	cmp $c0
+	beq @s
+	lda [$fc],y
+	and #$0fff
+	cmp $c2
+	bne @yes
+@s:
+	iny
+	iny
+	dex
+	bne @c
+	clc
+	lda $f8
+	adc $c4
+	sta $f8
+	lda $fa
+	adc #0
+	sta $fa
+	clc
+	lda $fc
+	adc $c6
+	sta $fc
+	lda $fe
+	adc #0
+	sta $fe
+	dec $de
+	bne @r
+@no:
+	lda #0
+	rts
+@yes:
+	lda #1
+	rts
+
+; HELP's table: keyword names and their text (made by b816gen.py from basic.s's helptab).
+; It is here because bank $1C has room for the manual and the font, but not this too
+	!source "b816htab.a"
+
+swend
+!if swend > $10000 {
+	!error "the sprite worker doesn't fit in bank $1E"
+}

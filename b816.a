@@ -33,6 +33,7 @@
 	!source "b816func.a"		; numeric functions, time, CALL, string functions
 	!source "b816file.a"		; files
 	!source "b816hlp.a"		; HELP
+	!source "b816sx.a"		; the sprites' glue (the sprites are in bank $1E: b816spr.a)
 
 codeend
 !if codeend > $10000 {
