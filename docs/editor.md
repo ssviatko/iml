@@ -8,6 +8,7 @@ volumes. You can start it three ways:
 
 * in BASIC, EDIT puts the program in the editor (see below)
 * in either monitor, X addr size edits the text at addr
+* in the ROM filer, E path edits a text file (docs/mli.md)
 * from machine language, call it through the EDIT vector at $001028 (see below)
 
 docs/editing.md is the original proposal.
@@ -35,6 +36,27 @@ columns don't wrap: the whole screen scrolls sideways to follow the cursor.
 
 When the editor ends, the screen comes back exactly as it was: the video mode, its
 contents, the colors and the cursor.
+
+The mouse
+---------
+
+With fconsole, the editor follows the mouse (docs/mouse.md). It reads the mouse's events
+from the queue itself, without interrupts: while it runs, interrupts are masked (on the
+68000 if it was called in supervisor mode, as it always is from BASIC and the monitors)
+and IO_MOUSEQ_INT is $80, so fconsole hides X's pointer over the window. Both come back
+as they were when the editor ends, and the queue is emptied.
+
+* The mouse cursor is the cell under the mouse, its background purple (color 3; text
+  that's purple already turns white on it). It appears with the first event.
+* A left click puts the cursor where it is: on the end of the line if the line is
+  shorter, on the last line if it's below the text. A click anywhere, on the status bar
+  too, drops the block (as ^O H hides it).
+* Dragging with the left button held marks the block from where the drag started to
+  where the mouse is, and the cursor follows the mouse.
+* The wheel (buttons 4 and 5) is the up and down arrows.
+
+While the status bar asks something, the mouse cursor still moves but clicks are
+ignored.
 
 Keys
 ----
@@ -116,6 +138,7 @@ moving the block into itself says "The cursor is in the block".
 | ^O S                 | saves the whole text to a file. It asks "Save as:" and offers the last name used, which you can edit or replace |
 | ^O R                 | reads a file in at the cursor, asking "Read file:". To load a file, start with an empty buffer and read it in. The first name read becomes the one ^O S offers |
 | ^O W                 | writes the marked block to a file                           |
+| ^O L                 | loads a file in place of the text, asking "Load file:". It becomes the name ^O S offers. A file that isn't there gives an empty text and "New file". If the text has changes that haven't been saved, it asks first |
 
 Names are ProDOS paths: /VOL/DIR/NAME, or a partial path from the prefix, which is
 the same prefix the filer and BASIC use. A new file is a text file (TXT). Saving over a
@@ -136,7 +159,7 @@ question. An empty answer does nothing.
 | ^Q                   | shows the ^Q menu in the status bar and waits for the letter |
 | ^O                   | shows the ^O menu and waits for the letter                  |
 | ^O D                 | shows or hides the return symbols                           |
-| ^O X                 | leaves the editor                                           |
+| ^O X                 | leaves the editor. Editing a file (the filer's E), if there are changes that haven't been saved, it asks "Save the changes (Y/N, Esc goes on editing)?" |
 
 The letter after ^Q or ^O can be typed in either case, or with Ctrl held down (^O ^X is
 the same as ^O X). A letter that isn't in the menu does nothing.
@@ -148,7 +171,8 @@ the same as ^O X). A letter that isn't in the menu does nothing.
     Delete:  Delete (left)  ^G (here)  ^T word  ^Y line  ^Q Y to end of line
     Other:   Return  ^N split  ^V insert/overwrite  ^Q F find  ^L find again
     ^O:      B/K block begin/end  H hide  C copy  V move  Y delete  W write block
-             S save  R read  D show returns  X exit
+             S save  L load  R read  D show returns  X exit
+    Mouse:   click: the cursor there   drag: a block   wheel: up/down
 
 
 EDIT in BASIC
@@ -205,6 +229,16 @@ whose first byte is zero is an empty text. The editor returns when the user type
 leaving the edited text at the start of the buffer, ending with a zero. A size of 0
 returns at once, with a length of 0.
 
+The editor's second entry edits a file: JSR to the editor's +4 on the 68000, JSL to
+its +3 on the 65816 (the address is in the EDIT vector; check "IMLEDITR" at +8). The
+table then has one more field:
+
+    +9  a pointer to the file's name (counted: a length byte, then the name)
+
+The text in the buffer is replaced by the file (an empty text if it isn't there), the
+name is the one ^O S offers, and ^O X asks before changes that haven't been saved are
+lost. The ROM filer's E command uses it.
+
 While it runs, the editor uses the whole buffer, all size bytes, not just the text. It
 is a gap buffer: the text before the gap stays at the start, the text after the gap
 moves to the end of the buffer (up to byte size-2), and the free room lies between them.
@@ -245,6 +279,7 @@ Memory the editor uses
                      as it was, the file name, the find text, the status bar, the
                      MLI table, and the 68000 editor's variables ($17CC00)
     $000E00-$000EFF  (65816) the editor's direct page
+    $17CBD0          1 while it edits a file (the second entry)
     $17CBE0-$17CBE8  the parameter table of the monitors' X command
 
 While it reads or writes a file it calls the MLI, which uses its own memory as usual

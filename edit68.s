@@ -3,6 +3,9 @@
 ; Assembled at EDBASE (the next $100 boundary above the MLI; the Makefile works it out).
 ;
 ; Calling it:  lea table,a6 / jsr $1028 (the EDIT vector, set by the monitor at reset)
+; or, to edit a file, jsr +4 (the ROM filer's E): the table's +9 is then a pointer to the
+; file's name (counted), which is loaded (an empty text if it isn't there) and is the name
+; ^O S offers; ^O X asks before changes that haven't been saved are lost
 ;   table +0  the buffer (3 bytes, little endian): all of it is used while the editor
 ;             runs (the gap buffer), so it mustn't overlap $17B000-$17CFFF
 ;         +3  its size (3 bytes): the most it can hold, the final zero included
@@ -28,6 +31,12 @@ IO		equ	$1bfc00
 IO_KEYQ_SIZE	equ	IO+$00
 IO_KEYQ_WAITING	equ	IO+$01
 IO_KEYQ_DEQUEUE	equ	IO+$02
+IO_MOUSEQ_INT	equ	IO+$07		; the mouse (docs/mouse.md)
+IO_MOUSE_EVENT_X equ	IO+$08
+IO_MOUSE_EVENT_Y equ	IO+$0a
+IO_MOUSE_BUTTON	equ	IO+$0c
+IO_MOUSE_STROBE	equ	IO+$0d
+IO_MOUSEQ_CLEAR	equ	IO+$0f
 IO_CON_COLOR	equ	IO+$11
 IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
@@ -38,6 +47,7 @@ MLI		equ	$1010
 COLS		equ	80
 ROWS		equ	33		; text rows (the status bar is row 33)
 SCRBYTES	equ	80*34*2
+MPURPLE		equ	3		; the mouse cursor's color (the background of its cell)
 CHUNK		equ	$8000		; READ and WRITE this much at a time
 
 ; RAM
@@ -49,6 +59,7 @@ E_INP		equ	$17ca90		; a prompt's input (counted)
 E_SBUF		equ	$17cae0		; the status bar being built (80)
 E_MBUF		equ	$17cb40		; a message being built (48)
 E_PARM		equ	$17cb80		; an MLI parameter table (32)
+E_FMODE		equ	$17cbd0		; 1: editing a file (started at +4)
 EV		equ	$17cc00		; the variables (A5)
 
 ; variables (from A5). Positions in the text are offsets from the buffer's start
@@ -86,6 +97,18 @@ e_gs		equ	84		; (l) the gap: where it is in the text,
 e_gl		equ	88		; (l) its length (size - 1 - len),
 e_gsa		equ	92		; (l) its address,
 e_gea		equ	96		; (l) and the address of the text after it
+e_mx		equ	100		; (w) the mouse: its column (-1: not seen yet),
+e_my		equ	102		; (w) its row
+e_maddr		equ	104		; (l) the color byte of the cell the mouse cursor is on,
+e_manc		equ	108		; (l) a drag: where it started in the text
+e_mcol		equ	112		; the cell's color before the mouse cursor,
+e_mhc		equ	113		; and with it
+e_mon		equ	114		; the mouse cursor is drawn
+e_drag		equ	115		; the left button is held: a drag marks the block
+e_mint		equ	116		; IO_MOUSEQ_INT as it was
+e_sup		equ	117		; started in supervisor mode (e_sr is kept)
+e_sr		equ	118		; (w) SR as it was
+e_mod		equ	120		; the text has changed since it was loaded or saved
 
 ; ---------------------------------------------------------------- macros
 
@@ -151,14 +174,19 @@ e_gea		equ	96		; (l) and the address of the text after it
 	org EDBASE
 
 	bra.w editor			; +0 the editor
-	dc.l 0				; +4
+	bra.w editfile			; +4 the editor, on a file
 	dc.b "IMLEDITR"			; +8
 	dc.l EDBASE			; +16 where this was assembled for
 	dc.w $0100			; +20 version
 
 ; ---------------------------------------------------------------- start and end
 
+editfile:
+	move.b #1,E_FMODE
+	bra edstart
 editor:
+	clr.b E_FMODE
+edstart:
 	movem.l d0-d7/a0-a6,-(sp)
 	lea EV,a5
 	move.l sp,e_sp(a5)
@@ -233,6 +261,32 @@ editor:
 	move.b d0,e_inv(a5)
 	move.b #9,IO_VIDMODE
 	move.b #$80,IO_CON_CURSOR
+	; the mouse: polled. In supervisor mode, interrupts are masked and IO_MOUSEQ_INT is
+	; $80 (so fconsole hides X's pointer over the window: the cursor is a purple cell)
+	move.w #-1,e_mx(a5)
+	clr.b e_mon(a5)
+	clr.b e_drag(a5)
+	move.b IO_MOUSEQ_INT,e_mint(a5)
+	clr.b e_sup(a5)
+	clr.b IO_MOUSEQ_INT
+	move.w sr,d0
+	btst #13,d0
+	beq .us
+	move.w d0,e_sr(a5)
+	st e_sup(a5)
+	ori.w #$0700,sr
+	move.b #$80,IO_MOUSEQ_INT
+.us:
+	move.b d0,IO_MOUSEQ_CLEAR
+	clr.b e_mod(a5)
+	tst.b E_FMODE			; a file to edit: loaded (its name at +9)
+	beq .main
+	move.l e_tbl(a5),a0
+	RD24 9,a0,d0
+	move.l d0,a0
+	lea E_INP,a1
+	bsr copyname
+	bsr loadfile
 
 ; the main loop: show the text (unless more keys are waiting), then do a key
 .main:
@@ -241,7 +295,7 @@ editor:
 	bne .k
 	bsr render
 .k:
-	bsr getkey
+	bsr getev
 	clr.l e_msg(a5)
 	clr.b e_vert(a5)
 	bsr command
@@ -254,8 +308,34 @@ editor:
 	move.l d2,e_goal(a5)
 	bra .main
 
-; ^O X: the end. The screen as it was, the length in the table
+; ^O X: the end. Editing a file, with changes that haven't been saved: asks first
 k_exit:
+	tst.b E_FMODE
+	beq exit
+	tst.b e_mod(a5)
+	beq exit
+	lea .q(pc),a0
+	bsr ask
+	cmp.b #'N',d0
+	beq exit
+	cmp.b #'Y',d0
+	bne .r				; (anything else: go on editing)
+	lea E_FNAME,a0
+	lea E_INP,a1
+	bsr copyname
+	moveq #0,d0
+	move.l e_len(a5),d1
+	bsr savefile
+	tst.b e_mod(a5)
+	beq exit			; (saved)
+.r:
+	rts
+.q:
+	dc.b "Save the changes (Y/N, Esc goes on editing)? ",0
+	even
+
+; the end. The screen as it was, the length in the table
+exit:
 	move.l e_sp(a5),sp
 	lea E_SCR,a0
 	lea VID,a1
@@ -273,17 +353,198 @@ k_exit:
 	clr.b (a4,d0.l)
 	move.l e_tbl(a5),a6
 	WR24 6,a6,d0
+	move.b d0,IO_MOUSEQ_CLEAR	; the mouse as it was
+	move.b e_mint(a5),IO_MOUSEQ_INT
+	tst.b e_sup(a5)
+	beq edret
+	move.w e_sr(a5),sr
 edret:
 	movem.l (sp)+,d0-d7/a0-a6
 	rts
 
-; wait for a key -> D0.L
+; wait for a key -> D0.L. Meanwhile the mouse cursor follows the mouse (its other events
+; are dropped)
 getkey:
 	tst.b IO_KEYQ_SIZE
+	bne .k
+	tst.b IO_MOUSE_STROBE
 	beq getkey
+	movem.l d1-d4,-(sp)
+	bsr mtake
+	movem.l (sp)+,d1-d4
+	bra getkey
+.k:
 	moveq #0,d0
 	move.b IO_KEYQ_WAITING,d0
 	move.b d0,IO_KEYQ_DEQUEUE
+	rts
+
+; (the main loop) wait for a key or the mouse -> D0.L: the key, or 0 when the mouse has
+; moved the cursor or the block. The wheel (buttons 4 and 5) is the up and down arrows.
+; A left click anywhere drops the block; in the text it puts the cursor there, and a drag
+; from there marks the block from where it started to where the mouse is
+getev:
+	tst.b IO_KEYQ_SIZE
+	bne getkey
+	tst.b IO_MOUSE_STROBE
+	beq getev
+	bsr mtake
+	cmp.b #1,d4
+	beq .press
+	cmp.b #3,d4
+	bne getev
+	tst.b e_drag(a5)		; a move: with the left button held?
+	beq getev
+	bsr mpos
+	move.l d0,e_cur(a5)
+	move.l e_manc(a5),d1
+	cmp.l d1,d0
+	bcc .o
+	exg d0,d1
+.o:
+	move.l d1,e_bks(a5)
+	move.l d0,e_bke(a5)
+	cmp.l d1,d0
+	sne d0
+	and.b #1,d0
+	move.b d0,e_blk(a5)
+	moveq #0,d0
+	rts
+.press:
+	moveq #9,d0
+	cmp.b #4,d3			; the wheel
+	beq .r
+	moveq #10,d0
+	cmp.b #5,d3
+	beq .r
+	cmp.b #1,d3
+	bne getev
+	clr.b e_blk(a5)			; a click: no block
+	moveq #0,d0
+	cmp.w #ROWS,d2
+	bcc .r				; (on the status bar)
+	bsr mpos
+	move.l d0,e_cur(a5)
+	move.l d0,e_manc(a5)
+	move.b #1,e_drag(a5)
+	moveq #0,d0
+.r:
+	rts
+
+; take the mouse's event off the queue -> D1 = its column, D2 its row (both kept on the
+; screen), D3 the button, D4 the event (1 press, 2 release, 3 move). The mouse cursor
+; moves; a release of the left button ends a drag. Keeps all but D0-D4
+mtake:
+	moveq #0,d1
+	move.b IO_MOUSE_EVENT_X,d1	; (mode 9: under 256)
+	moveq #0,d2
+	move.b IO_MOUSE_EVENT_Y,d2
+	moveq #0,d3
+	move.b IO_MOUSE_BUTTON,d3
+	moveq #0,d4
+	move.b IO_MOUSE_STROBE,d4
+	move.b d4,IO_MOUSE_STROBE	; the next one
+	cmp.b #2,d4
+	bne .p
+	cmp.b #1,d3
+	bne .p
+	clr.b e_drag(a5)
+.p:
+	cmp.w #COLS,d1
+	bcs .x
+	moveq #COLS-1,d1
+.x:
+	cmp.w #ROWS+1,d2
+	bcs .y
+	moveq #ROWS,d2
+.y:
+	cmp.w e_mx(a5),d1
+	bne .mv
+	cmp.w e_my(a5),d2
+	beq .r
+.mv:
+	bsr mhide
+	move.w d1,e_mx(a5)
+	move.w d2,e_my(a5)
+	bsr mshow
+.r:
+	rts
+
+; the mouse cursor off: its cell's color back (unless it has been drawn over). Keeps all
+mhide:
+	tst.b e_mon(a5)
+	beq .r
+	clr.b e_mon(a5)
+	movem.l d0/a0,-(sp)
+	move.l e_maddr(a5),a0
+	move.b e_mhc(a5),d0
+	cmp.b (a0),d0
+	bne .x
+	move.b e_mcol(a5),(a0)
+.x:
+	movem.l (sp)+,d0/a0
+.r:
+	rts
+
+; the mouse cursor on (once the mouse has been seen): its cell's background purple (the
+; text on it white if it was purple). Keeps all
+mshow:
+	tst.w e_mx(a5)
+	bmi .r
+	movem.l d0-d1/a0,-(sp)
+	move.w e_my(a5),d0
+	mulu #COLS*2,d0
+	move.w e_mx(a5),d1
+	add.w d1,d1
+	add.w d1,d0
+	lea VID+1,a0
+	adda.l d0,a0
+	move.l a0,e_maddr(a5)
+	move.b (a0),d0
+	move.b d0,e_mcol(a5)
+	and.b #$0f,d0
+	cmp.b #MPURPLE,d0
+	bne .f
+	moveq #$0f,d0
+.f:
+	or.b #MPURPLE<<4,d0
+	move.b d0,(a0)
+	move.b d0,e_mhc(a5)
+	st e_mon(a5)
+	movem.l (sp)+,d0-d1/a0
+.r:
+	rts
+
+; the text's position at screen row D2, column D1: on the end of the line if it's
+; shorter, on the last line if the text ends above (a row below the text's rows is the
+; last). -> D0. Keeps all but D0, A0
+mpos:
+	movem.l d1-d4,-(sp)
+	move.l d1,d3
+	cmp.w #ROWS,d2
+	bcs .a
+	moveq #ROWS-1,d2
+.a:
+	move.l e_top(a5),d0
+.l:
+	move.l d0,d4			; the line's start
+	bsr lineend
+	tst.w d2
+	beq .c
+	cmp.l e_len(a5),d0
+	bcc .c				; the last line
+	addq.l #1,d0
+	subq.w #1,d2
+	bra .l
+.c:
+	move.l d3,d1
+	add.l e_lcol(a5),d1
+	add.l d4,d1
+	cmp.l d0,d1
+	bcc .e
+	move.l d1,d0
+.e:
+	movem.l (sp)+,d1-d4
 	rts
 
 ; ---------------------------------------------------------------- the keys
@@ -349,6 +610,7 @@ otab:
 	dc.w 'V',k_bv-keytab
 	dc.w 'Y',k_by-keytab
 	dc.w 'R',k_read-keytab
+	dc.w 'L',k_load-keytab
 	dc.w 'S',k_save-keytab
 	dc.w 'W',k_write-keytab
 	dc.w 'D',k_crs-keytab
@@ -617,6 +879,7 @@ typechar:
 	cmp.b #13,(a0)
 	beq .i
 	move.b d0,(a0)
+	move.b #1,e_mod(a5)
 	addq.l #1,e_cur(a5)
 	rts
 .i:
@@ -954,6 +1217,7 @@ joined:
 
 ; reverse the bytes from D0 up to D5 (the text joined). Keeps all but A0-A1, D6
 reverse:
+	move.b #1,e_mod(a5)
 	lea (a4,d0.l),a0
 	lea (a4,d5.l),a1
 .l:
@@ -978,9 +1242,19 @@ k_read:
 	bsr prompt
 	bcs .r
 	tst.b E_INP
-	beq .r
+	bne readin
+.r:
+	rts
+.p:
+	dc.b "Read file: ",0
+	even
+
+; read the file E_INP in at the cursor (it becomes the name if there isn't one)
+readin:
 	bsr fopen
 	bne ferr
+; (the file is open)
+readopen:
 	lea E_PARM,a0			; GET_EOF
 	move.b #2,(a0)
 	move.b e_ref+3(a5),1(a0)
@@ -1047,17 +1321,92 @@ k_read:
 	bne fclose
 	bsr inpname
 	bra fclose
-.r:
-	rts
 .short:					; the room not read into goes again
 	move.l e_cur(a5),d0
 	add.l e_got(a5),d0
 	move.l e_n(a5),d1
 	sub.l e_got(a5),d1
 	bra cut
+
+; ^O L: a file in place of the text (if the text has changes, after asking)
+k_load:
+	tst.b e_mod(a5)
+	beq .go
+	lea .q(pc),a0
+	bsr ask
+	cmp.b #'Y',d0
+	bne .r
+.go:
+	clr.b E_INP
+	lea .p(pc),a0
+	lea E_INP,a1
+	bsr prompt
+	bcs .r
+	tst.b E_INP
+	beq .r
+	bra loadfile
+.r:
+	rts
 .p:
-	dc.b "Read file: ",0
+	dc.b "Load file: ",0
+.q:
+	dc.b "The text has changes that haven't been saved. Load anyway (Y/N)? ",0
 	even
+
+; the text becomes the file E_INP, which becomes the name. A file that isn't there: an
+; empty text, "New file"
+loadfile:
+	moveq #0,d0
+	move.l e_len(a5),d1
+	bsr cut
+	moveq #0,d0
+	move.l d0,e_cur(a5)
+	move.l d0,e_top(a5)
+	move.l d0,e_topln(a5)
+	move.l d0,e_lcol(a5)
+	move.l d0,e_bks(a5)
+	move.l d0,e_bke(a5)
+	clr.b e_blk(a5)
+	clr.b e_drag(a5)
+	bsr inpname
+	bsr fopen
+	beq .rd
+	cmp.b #$46,d0			; (File not found: a new file)
+	bne ferr
+	clr.b e_mod(a5)
+	MSG "New file"
+	rts
+.rd:
+	bsr readopen
+	tst.l e_msg(a5)
+	bne .r				; (an error: the text isn't the file's)
+	clr.b e_mod(a5)
+.r:
+	rts
+
+; ask the question at A0 in the status bar -> D0 = the key (a letter in upper case).
+; Keeps all but D0
+ask:
+	movem.l d1/a0-a2,-(sp)
+	lea E_SBUF,a2
+	bsr sstr
+	move.l a2,d1
+	sub.l #E_SBUF,d1
+	move.b d1,IO_CON_CURSORH
+	move.b #ROWS,IO_CON_CURSORV
+	moveq #COLS,d1
+	bsr spad
+	lea E_SBUF,a0
+	bsr srow
+	bsr getkey
+	cmp.b #'a',d0
+	bcs .r
+	cmp.b #'z'+1,d0
+	bcc .r
+	sub.b #$20,d0
+.r:
+	movem.l (sp)+,d1/a0-a2
+	rts
 
 ; ^O S: the text is saved (the name asked for, the last one offered)
 k_save:
@@ -1161,6 +1510,13 @@ savefile:
 	add.l d2,e_got(a5)
 	bra .w
 .done:
+	tst.l e_wpos(a5)		; the whole text: it's as the file is now
+	bne .sv
+	move.l e_n(a5),d0
+	cmp.l e_len(a5),d0
+	bne .sv
+	clr.b e_mod(a5)
+.sv:
 	MSG "Saved"
 	bra fclose
 
@@ -1386,6 +1742,7 @@ setga:
 ; A4 + D0 on (the block moves with the text after them). Keeps all
 gap:
 	move.l d2,-(sp)
+	move.b #1,e_mod(a5)
 	bsr gapto
 	add.l d1,e_gs(a5)
 	sub.l d1,e_gl(a5)
@@ -1410,6 +1767,7 @@ cut:
 	movem.l d0-d3/a0-a1,-(sp)
 	tst.l d1
 	beq .r
+	move.b #1,e_mod(a5)
 	bsr gapto
 	add.l d1,e_gl(a5)
 	sub.l d1,e_len(a5)
@@ -1530,6 +1888,7 @@ visible:
 ; draw the text, the status bar and the cursor
 render:
 	movem.l d0-d7/a0-a3,-(sp)
+	clr.b e_mon(a5)			; (all of the screen is drawn again)
 	lea VID,a1
 	move.l e_top(a5),d2		; where the row starts in the text
 	PHYS d2,a3			; (A3: its address)
@@ -1618,6 +1977,7 @@ render:
 	sub.l e_lcol(a5),d0
 	move.b d0,IO_CON_CURSORH
 	move.b e_row+3(a5),IO_CON_CURSORV
+	bsr mshow
 	movem.l (sp)+,d0-d7/a0-a3
 	rts
 
@@ -1709,7 +2069,7 @@ st_cr:
 st_mn:
 	dc.b "^O ^Q menus",0
 omenu:
-	dc.b "^O B begin K end H hide C copy V move Y del R read S save W write D CRs X exit",0
+	dc.b "^O B/K block H hide C copy V move Y del R read L load S save W write D CR X exit",0
 qmenu:
 	dc.b "^Q S start of line D end of line R top C bottom Y delete to end F find",0
 	even

@@ -61,6 +61,9 @@ IO_SND_SOLO = IO+$124	; 4 bytes: soloed voices
 
 MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
+MLI_EMAGIC = $1284	; "EDBF" while FILER runs: the filer's E edits in BASIC's
+MLI_EBUF = $1288	; free memory, here,
+MLI_ESIZE = $128c	; this long
 MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
 EDVEC = $1028	; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
 MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
@@ -497,7 +500,8 @@ TX_SAVESOUND = 72
 TX_SOUNDRATE = 75
 TX_VOICEREG = 86
 TX_SOUND = 91
-TX_SNDLAST = 97	; the last two byte token
+TX_SNDLAST = 97	; the last sound token
+TX_TYPE = 98	; a statement (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of

@@ -14,7 +14,8 @@ The 68000 and the 65816 can now be interrupted, and both have a system ROM at $1
   sprite, six ROM cursor shapes, custom cursors and a callback for every event.
 
 Two programs use it, each in a 68000 and a 65816 version: the mouse demonstration and
-the sprite editor (docs/sprite-editor.md). docs/mouse-proposal.md is the original
+the sprite editor (docs/sprite-editor.md). The screen editor (docs/editor.md) polls the
+queue itself instead, in text mode 9. docs/mouse-proposal.md is the original
 proposal.
 
 

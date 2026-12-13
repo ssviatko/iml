@@ -1300,7 +1300,174 @@ st_catalog:
 ; FILER: the ROM filer's command line; back here when it quits
 st_filer:
 	jsr col0
+	+LDD32 D_STRTOP,t0		; the filer's E edits in the free memory
+	+LDD32 D_TMPPTR,t1
+	lda t0
+	sta+3 MLI_EBUF
+	lda t0+2
+	sta+3 MLI_EBUF+2
+	+SUB32 t0,t1
+	lda t1
+	sta+3 MLI_ESIZE
+	lda t1+2
+	sta+3 MLI_ESIZE+2
+	lda #$4445			; "EDBF"
+	sta+3 MLI_EMAGIC
+	lda #$4642
+	sta+3 MLI_EMAGIC+2
 	jsl MLI_FILER
+	lda #0
+	sta+3 MLI_EMAGIC
+	sta+3 MLI_EMAGIC+2
+	rts
+
+; TYPE path$: show a file as text, a screenful at a time (space for more, another key
+; stops). Lines may end with a CR, a LF or a CR then a LF; a tab goes on to the next
+; multiple of 8 columns; other control characters aren't shown. A line wider than the
+; screen goes on on the next row. The file is read 512 bytes at a time into the free
+; memory (D_STRTOP), with the LOAD/SAVE I/O buffer. D3 = the column, D4 the screen's
+; width, D5 the ref_num, D6 bit 0: the last byte was a CR, bit 1: the console has just
+; gone on to the next row by itself (a full row), D7 the bytes left in the buffer, A2
+; the next one
+st_type:
+	tsc				; 66 bytes: the path
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	+LDI32 512,d4
+	jsr lsroom
+	jsr textback			; (in a graphics mode the text wouldn't show)
+	jsr col0
+	jsr pgstart
+	jsr fi_sa1
+	jsr lsopen
+	beq +
+	jmp ferr
++	lda #80
+	sta d4
+	jsr hp_vm9
+	beq +
+	lda #40
+	sta d4
++	stz d3
+	stz d6
+@rd:
+	lda #4				; READ up to 512 bytes
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	+LDD32 D_STRTOP,a1
+	ldx #2
+	jsr put24
+	lda #512
+	sta+3 FT+5
+	lda #$ca
+	jsr mli
+	beq @got
+	cmp #$4c			; the end of the file
+	beq @end
+	+PUSH32 d0			; another error: close the file first
+	jsr lsclose
+	+POP32 d0
+	jmp ferr
+@got:
+	lda+3 FT+7
+	sta d7
+	beq @end
+	+LDD32 D_STRTOP,a2
+@c:
+	lda [a2]
+	and #$00ff
+	sta d0
+	stz d0+2
+	+INC32 a2
+	jsr ty_ch
+	bmi @stop			; (the reader stopped it)
+	dec d7
+	bne @c
+	bra @rd
+@end:
+	lda d3				; a last line without a line end
+	beq @stop
+	jsr crlf
+@stop:
+	jsr lsclose
+	beq +
+	jmp ferr
++	jmp fi_drop
+
+; (TYPE) show byte D0: N set (D0 = -1) if the reader wants to stop
+ty_ch:
+	lda d0
+	cmp #10
+	bne @nlf
+	lda d6				; a LF: right after a CR, nothing more
+	bit #1
+	beq @eol
+	and #$fffe
+	sta d6
+	bra @ok
+@nlf:
+	lda d6
+	and #$fffe
+	sta d6
+	lda d0
+	cmp #13
+	bne @ncr
+	lda d6
+	ora #1
+	sta d6
+@eol:
+	lda d6				; after a full row the console is on the next row already
+	bit #2
+	beq @nl
+	and #$fffd
+	sta d6
+	bra @ok
+@nl:
+	stz d3
+	jsr crlf
+	bra @row
+@ncr:
+	cmp #9
+	beq @tab
+	cmp #' '
+	bcc @ok				; other control characters aren't shown
+	cmp #127
+	beq @ok
+	lda d6
+	and #$fffd
+	sta d6
+	jsr putc
+	inc d3
+	lda d3
+	cmp d4
+	bcc @ok
+	stz d3				; a full row: the console goes on to the next one itself
+	lda d6
+	ora #2
+	sta d6
+@row:
+	lda #1
+	sta d0
+	stz d0+2
+	jmp pgrows
+@ok:
+	lda #0
+	rts
+@tab:
+	lda #' '
+	sta d0
+	jsr ty_ch
+	bmi @tr
+	lda d3
+	and #7
+	bne @tab
+@tr:
 	rts
 
 ; ---------------------------------------------------------------- SAVE, LOAD

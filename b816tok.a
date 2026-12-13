@@ -392,6 +392,7 @@ kwtab2:
 	!tx "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0
 	!tx "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
 	!tx "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
+	!tx "TYPE",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -891,7 +892,7 @@ tk_xst:
 	!word TX_HELP,st_help,TX_PACK,st_pack,TX_UNPACK,st_unpack
 	!word TX_GRADRECT,st_gradrect,TX_GRADCIRCLE,st_gradcircle,TX_DITHER,st_dither
 	!word TX_DRAWTEXT,st_drawtext,TX_MLIST,st_mlist,TX_INGEST,st_ingest
-	!word TX_TIMEGET,st_timeget,TX_SLEEP,st_sleep,0
+	!word TX_TIMEGET,st_timeget,TX_SLEEP,st_sleep,TX_TYPE,st_type,0
 
 stmttab:
 	!word st_end,st_for,st_next,st_data,st_input,st_dim,st_read,st_let

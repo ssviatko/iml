@@ -264,6 +264,16 @@ REL SYS.
                  Both stop at a full screen: "-- press space to continue --" (any other
                  key stops), keeping its access, aux
                  type and modification date; a directory: $4B
+    E path [addr len]
+                 edit a text file in the screen editor (docs/editor.md): it's loaded
+                 (a file that isn't there is a new, empty one), ^O S saves it, and ^O X
+                 asks "Save the changes (Y/N, Esc goes on editing)?" if there are any.
+                 The editor's buffer is addr, len bytes (hex) if given; else, in BASIC's
+                 FILER, BASIC's free memory (BASIC puts it at $1288/$128C, with "EDBF"
+                 at $1284, while the filer runs); else $100000-$17AFFF. The filer calls
+                 the editor's second entry (+4 on the 68000, +3 on the 65816) with the
+                 table at $1290 (on the 65816 through a JSL it writes at $12A0). Without
+                 an editor: "No editor"
     Q            back to where it was called from
     ?            these commands
 

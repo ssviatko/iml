@@ -637,10 +637,17 @@ NAME old$ AS new$       rename (in the same directory)
 MKDIR path$, RMDIR path$    make / delete an (empty) directory
 PREFIX [path$]          set the prefix (alone: print it)
 CATALOG [path$]         list a directory, as the filer does
+TYPE path$              show a file as text, a screenful at a time: space
+                        for more, any other key stops. Lines may end with a
+                        return, a line feed or both; tabs go to every 8th
+                        column, other control characters aren't shown, and a
+                        line wider than the screen goes on on the next row
 FILER                   the ROM filer: O volumes, P prefix, C catalog, D
                         delete, R rename, M make a directory, CO copy, S save
                         memory, L load into memory, T set a file's type, TYPE
-                        show a file as text, H hex dump, Q quit (? lists them)
+                        show a file as text, H hex dump, E edit a text file in
+                        the screen editor (in BASIC's free memory), Q quit (?
+                        lists them)
 SAVE path$              the program to disk: a BAS file ($FC) holding it as
                         PACK packs it. A file with that name is replaced
                         safely: the program is written to SAVETEMP in the
@@ -667,7 +674,11 @@ EDIT                    the program in the full screen editor (WordStar keys,
                         line at a time as INGEST takes it: a line with an error
                         is reported ("?Syntax error in line 5 of the text")
                         and skipped, and the rest go in. Variables are cleared,
-                        files closed. ^O S / ^O R save and read text files
+                        files closed. ^O S saves the text, ^O L loads a text
+                        file in its place, ^O R reads one in at the cursor.
+                        The mouse (fconsole): a purple cell follows it, a click
+                        puts the cursor there, a drag marks a block, a click
+                        drops it, and the wheel is the up and down arrows
 
   10 OPEN "SCORES" FOR OUTPUT AS #1
   20 FOR I = 1 TO 3: READ N$, S: WRITE #1, N$, S: NEXT: CLOSE #1

@@ -3325,6 +3325,10 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	bne +
 	jsr fimkdir
 	jmp .cmd
++	cmp #'E'
+	bne +
+	jsr fiedit
+	jmp .cmd
 +	cmp #'?'
 	bne +
 	+PUTS fihelp
@@ -3589,6 +3593,116 @@ filoadcmd			; L path addr: load a file into memory
 	ldx #fiaddr
 	jsr fihex24
 	jmp ficr
+
+; E path [addr len]: edit a text file in the screen editor (docs/editor.md), with the
+; memory given as its buffer, or else BASIC's free memory (FILER in BASIC: "EDBF" at
+; FI_EMAGIC, then the address and the length), or else $100000-$17AFFF. The editor's
+; entry +3 is called through a JSL in FI_ETRAMP (it takes its table inline)
+FI_EMAGIC	= $1284			; (above the direct page's variables)
+FI_EBUF		= $1288
+FI_ESIZE	= $128c
+FI_ETAB		= $1290			; the editor's parameter table (12)
+FI_ETRAMP	= $12a0			; JSL the editor's +3, its table, RTL (8)
+	!zone fiedit
+fiedit
+	jsr fipathnums
+	bcs .bad
+	lda fihastype
+	bne .bad
+	lda finct
+	cmp #2
+	beq .go
+	cmp #0
+	bne .bad
+	stz fiaddr
+	lda #$10
+	sta fiaddr+2
+	lda #$b000
+	sta filen
+	lda #$07
+	sta filen+2
+	lda FI_EMAGIC
+	cmp #$4445
+	bne .go
+	lda FI_EMAGIC+2
+	cmp #$4642
+	bne .go
+	lda FI_EBUF
+	sta fiaddr
+	lda FI_EBUF+2
+	sta fiaddr+2
+	lda FI_ESIZE
+	sta filen
+	lda FI_ESIZE+2
+	sta filen+2
+	bra .go
+.ne	+PUTS finoed
+	rts
+.bad	jmp fibad
+.go	+A8			; the editor: JML at $1028 to "IMLEDITR" at +8
+	lda $1028
+	cmp #$5c
+	+A16
+	bne .ne
+	lda $1029
+	sta fiv
+	lda $102b
+	and #$00ff
+	sta fiv+2
+	ldy #8
+	lda [fiv],y
+	cmp #$4d49
+	bne .ne
+	ldy #10
+	lda [fiv],y
+	cmp #$454c
+	bne .ne
+	ldy #12
+	lda [fiv],y
+	cmp #$4944
+	bne .ne
+	ldy #14
+	lda [fiv],y
+	cmp #$5254
+	bne .ne
+	lda filen
+	ora filen+2
+	beq .r
+	+A8			; an empty text: the file is loaded into it
+	lda #0
+	sta [fiaddr]
+	+A16
+	lda fiaddr		; the table: +0 the buffer, +3 its size, +9 the name
+	sta FI_ETAB
+	lda fiaddr+1
+	sta FI_ETAB+1
+	lda filen
+	sta FI_ETAB+3
+	lda filen+1
+	sta FI_ETAB+4
+	lda #FI_ARG2
+	sta FI_ETAB+9
+	lda #0
+	sta FI_ETAB+11
+	+A8
+	lda #$22		; JSL
+	sta FI_ETRAMP
+	+A16
+	lda fiv
+	clc
+	adc #3
+	sta FI_ETRAMP+1
+	lda fiv+2
+	adc #0
+	+A8
+	sta FI_ETRAMP+3
+	+A16
+	lda #FI_ETAB
+	sta FI_ETRAMP+4
+	lda #$6b00		; (bank 0), RTL
+	sta FI_ETRAMP+6
+	jsl FI_ETRAMP
+.r	rts
 
 	!zone fidelete
 fidelete			; D path: delete a file or an empty directory, after asking
@@ -5099,6 +5213,7 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "T path type      change a file's type", $0d
 		!tx "TY path          show a file as text", $0d
 		!tx "H path           show a file in hex (HEXDUMP)", $0d
+		!tx "E path [addr len] edit a text file (the screen editor; hex: its buffer)", $0d
 		!tx "Q                quit", $0d
 		!tx "?                these commands", $0d, 0
 fiq		!tx "?", $0d, 0
@@ -5110,6 +5225,7 @@ fitypeeq	!tx "TYPE="
 fimore		!tx "-- press space to continue --", 0
 fidash		!tx " - ", 0
 fiunknown	!tx "Unknown command, ? for help", $0d, 0
+finoed		!tx "No editor", $0d, 0
 finopfx		!tx "No prefix", $0d, 0
 fierrpar	!tx "(error $", 0
 fierrtxt	!tx "Error $", 0

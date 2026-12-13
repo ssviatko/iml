@@ -80,6 +80,9 @@ IO_SND_SOLO	equ	IO+$124		; 4 bytes: soloed voices
 
 MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
+MLI_EMAGIC	equ	$1284		; "EDBF" while FILER runs: the filer's E edits in BASIC's
+MLI_EBUF	equ	$1288		; free memory, here,
+MLI_ESIZE	equ	$128c		; this long
 MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
 EDVEC		equ	$1028		; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
 MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
@@ -520,7 +523,8 @@ TX_SAVESOUND	equ	72
 TX_SOUNDRATE	equ	75
 TX_VOICEREG	equ	86
 TX_SOUND	equ	91
-TX_SNDLAST	equ	97		; the last two byte token
+TX_SNDLAST	equ	97		; the last sound token
+TX_TYPE		equ	98		; a statement (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1913,6 +1917,7 @@ kwtab2:
 	dc.b "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0
 	dc.b "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
 	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
+	dc.b "TYPE",0
 	dc.b 0
 	even
 
@@ -2243,6 +2248,11 @@ newstmt:
 	jsr st_sprites
 	bra after_stmt
 .sq:
+	cmp.b #TX_TYPE,d0
+	bne .sr
+	jsr st_type
+	bra after_stmt
+.sr:
 	cmp.b #TX_SPRITE,d0
 	bcs ns_sn
 	cmp.b #TX_SNDLAST,d0
@@ -11511,9 +11521,132 @@ st_catalog:
 ; FILER: the ROM filer's command line; back here when it quits
 st_filer:
 	bsr col0
+	move.l D_STRTOP(a6),d0		; the filer's E edits in the free memory
+	move.l d0,MLI_EBUF
+	move.l D_TMPPTR(a6),d1
+	sub.l d0,d1
+	move.l d1,MLI_ESIZE
+	move.l #$45444246,MLI_EMAGIC	; "EDBF"
 	movem.l d0-d7/a0-a6,-(sp)
 	jsr MLI_FILER
 	movem.l (sp)+,d0-d7/a0-a6
+	clr.l MLI_EMAGIC
+	rts
+
+; TYPE path$: show a file as text, a screenful at a time (space for more, another key
+; stops). Lines may end with a CR, a LF or a CR then a LF; a tab goes on to the next
+; multiple of 8 columns; other control characters aren't shown. A line wider than the
+; screen goes on on the next row. The file is read 512 bytes at a time into the free
+; memory (D_STRTOP), with the LOAD/SAVE I/O buffer. D3 = the column, D4 the screen's
+; width, D5 the ref_num, D6 bit 0: the last byte was a CR, bit 1: the console has just
+; gone on to the next row by itself (a full row), D7 the bytes left in the buffer
+st_type:
+	lea -92(sp),sp			; 0: the parameter table, 24: the path (as st_load's)
+	lea 24(sp),a1
+	bsr getpath
+	move.l #512,d4
+	bsr lsroom
+	jsr textback			; (in a graphics mode the text wouldn't show)
+	bsr col0
+	jsr pgstart
+	bsr lsopen
+	bne ferr
+	moveq #80,d4
+	cmp.b #9,IO_VIDMODE
+	beq .w
+	moveq #40,d4
+.w:
+	moveq #0,d3
+	moveq #0,d6
+.rd:
+	move.l sp,a0			; READ up to 512 bytes
+	move.b #4,(a0)
+	move.b d5,1(a0)
+	move.l D_STRTOP(a6),d0
+	lea 2(a0),a1
+	bsr put24
+	clr.b 5(a0)
+	move.b #2,6(a0)
+	move.b #$ca,d0
+	bsr mli
+	beq .got
+	cmp.b #$4c,d0			; the end of the file
+	beq .end
+	move.l d0,d7			; another error: close the file first
+	bsr lsclose
+	move.l d7,d0
+	bra ferr
+.got:
+	moveq #0,d7
+	move.b 8(a0),d7
+	lsl.w #8,d7
+	move.b 7(a0),d7
+	tst.w d7
+	beq .end
+	move.l D_STRTOP(a6),a2
+.c:
+	moveq #0,d0
+	move.b (a2)+,d0
+	bsr .ch
+	bmi .stop			; (the reader stopped it)
+	subq.w #1,d7
+	bne .c
+	bra .rd
+.end:
+	tst.w d3			; a last line without a line end
+	beq .stop
+	jsr crlf
+.stop:
+	bsr lsclose
+	bne ferr
+	lea 92(sp),sp
+	rts
+; show byte D0: N set (D0 = -1) if the reader wants to stop
+.ch:
+	cmp.b #10,d0
+	bne .nlf
+	bclr #0,d6			; a LF: right after a CR, nothing more
+	bne .ok
+	bra .eol
+.nlf:
+	bclr #0,d6
+	cmp.b #13,d0
+	bne .ncr
+	bset #0,d6
+.eol:
+	bclr #1,d6			; after a full row the console is on the next row already
+	bne .ok
+	moveq #0,d3
+	jsr crlf
+	moveq #1,d0
+	jmp pgrows
+.ncr:
+	cmp.b #9,d0
+	beq .tab
+	cmp.b #' ',d0
+	bcs .ok				; other control characters aren't shown
+	cmp.b #127,d0
+	beq .ok
+	bclr #1,d6
+	jsr putc
+	addq.w #1,d3
+	cmp.w d4,d3
+	bcs .ok
+	moveq #0,d3			; a full row: the console goes on to the next one itself
+	bset #1,d6
+	moveq #1,d0
+	jmp pgrows
+.ok:
+	moveq #0,d0
+	rts
+.tab:
+	moveq #' ',d0
+	bsr .ch
+	bmi .tr
+	move.w d3,d0
+	and.w #7,d0
+	bne .tab
+.tr:
 	rts
 
 ; ---------------------------------------------------------------- SAVE, LOAD
@@ -13126,12 +13259,13 @@ helptab:
 	dc.b "Text files (TXT, lines end with a return). See HELP KILL, CATALOG, ERROR.",10
 	dc.b "  OPEN ",34,"LOG",34," FOR APPEND AS #1: PRINT #1, TIME$: CLOSE #1",10
 	dc.b 0
-	dc.b "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,0
+	dc.b "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,"TYPE",0,0
 	dc.b "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10
 	dc.b "PREFIX [path$]  set the prefix (alone: print it)   CATALOG [path$]  list",10
+	dc.b "TYPE path$      show a file as text (space for more, another key stops)",10
 	dc.b "FILER           the ROM filer (O volumes, P prefix, C catalog, D delete,",10
 	dc.b "                R rename, M mkdir, CO copy, S/L save/load memory, T type,",10
-	dc.b "                Q quits)",10
+	dc.b "                E edit a text file, Q quits)",10
 	dc.b "Paths: /VOL/DIR/NAME, or partial (from the prefix).",10
 	dc.b 0
 	dc.b "SAVE",0,"LOAD",0,"SAVETEXT",0,"LOADTEXT",0,0
@@ -13158,6 +13292,8 @@ helptab:
 	dc.b "       ^O X ends it, and the text becomes the program again (a line with",10
 	dc.b "       an error is reported and skipped). Arrows or ^E ^X ^S ^D move,",10
 	dc.b "       Delete/^G delete, ^Y deletes a line, ^O and ^Q show their menus.",10
+	dc.b "       ^O S save, ^O L load (in place of the text), ^O R read in. Mouse: a",10
+	dc.b "       click moves the cursor, a drag marks a block, the wheel scrolls.",10
 	dc.b 0
 	dc.b "HELP",0,0
 	dc.b "HELP            the whole manual (space for more, any other key stops)",10

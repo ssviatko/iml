@@ -148,6 +148,12 @@ f_hex		equ	$126e		; 1: HEXDUMP
 f_hn		equ	$126f		; HEXDUMP: the bytes in f_hl so far
 f_off		equ	$1270		; HEXDUMP: the offset of the line (a long)
 f_hl		equ	$1274		; HEXDUMP: the line's bytes (16)
+f_emagic	equ	$1284		; (l) EDMAGIC while BASIC's FILER runs: E's buffer is
+f_ebuf		equ	$1288		; (l) BASIC's free memory, here,
+f_esize		equ	$128c		; (l) this long
+f_etab		equ	$1290		; E: the editor's parameter table (12)
+EDMAGIC		equ	$45444246	; "EDBF"
+EDVEC		equ	$1028		; the EDIT vector (docs/editor.md): JMP abs.l
 f_blk		equ	$1c00		; a directory block (512)
 f_line		equ	$1e00		; the command line (80)
 f_arg		equ	$1e60		; its argument, counted (80)
@@ -302,6 +308,8 @@ filer:
 .nh:
 	cmp.b #'M',d5
 	beq .md
+	cmp.b #'E',d5
+	beq .ed
 	cmp.b #'Q',d5
 	beq .q
 	cmp.b #'?',d5
@@ -446,6 +454,7 @@ filer:
 	PUTS <"T path type      change a file's type",13>
 	PUTS <"TY path          show a file as text",13>
 	PUTS <"H path           show a file in hex (HEXDUMP)",13>
+	PUTS <"E path [addr len] edit a text file (the screen editor; hex: its buffer)",13>
 	PUTS <"Q                quit",13>
 	PUTS <"?                these commands",13>
 	bra .loop
@@ -474,6 +483,28 @@ filer:
 	bsr bloadfile
 	beq .loop
 	bsr perr
+	bra .loop
+
+	; E path [addr len]: edit a text file in the screen editor (docs/editor.md), with the
+	; memory given as its buffer, or else BASIC's free memory (FILER in BASIC), or else
+	; $100000-$17AFFF
+.ed:
+	bsr pathnums
+	bcs .bad
+	tst.b f_tset
+	bne .bad
+	cmp.w #2,d2
+	beq .eg
+	tst.w d2
+	bne .bad
+	move.l #$100000,d3
+	move.l #$7b000,d4
+	cmp.l #EDMAGIC,f_emagic
+	bne .eg
+	move.l f_ebuf,d3
+	move.l f_esize,d4
+.eg:
+	bsr fedit
 	bra .loop
 
 	; M path: make a directory
@@ -530,6 +561,32 @@ filer:
 	beq .loop
 	bsr perr
 	bra .loop
+
+; edit the file f_arg2 in the screen editor (its entry +4), with the buffer D3, D4 bytes
+; long. "No editor" if there isn't one
+fedit:
+	cmp.w #$4ef9,EDVEC		; JMP abs.l to "IMLEDITR" at +8
+	bne .ne
+	move.l EDVEC+2,a0
+	cmp.l #$494d4c45,8(a0)
+	bne .ne
+	cmp.l #$44495452,12(a0)
+	bne .ne
+	tst.l d4
+	beq .r
+	move.l d3,a1			; an empty text: the file is loaded into it
+	clr.b (a1)
+	lea f_etab,a6
+	WR24 0,a6,d3
+	WR24 3,a6,d4
+	move.l #f_arg2,d0
+	WR24 9,a6,d0
+	jsr 4(a0)
+.r:
+	rts
+.ne:
+	PUTS <"No editor",13>
+	rts
 
 ; split the counted argument f_arg at its first space(s): f_arg = what's before it,
 ; f_arg2 = what's after it. Carry set if there aren't two parts
