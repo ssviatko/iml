@@ -9,13 +9,14 @@ with the same programs.
 Files
 -----
 
-    b816gen.py   makes b816equ.a (equates, the sprites section's too), b816help.a (the
-                 manual and the font) and b816htab.a (the HELP table) from basic.s, so
+    b816gen.py   makes b816equ.a (equates, the sprites and sound sections' too),
+                 b816help.a (the font) and b816man.bin (HELP's table and the manual, in
+                 segments: see "HELP's text" below) from basic.s and BASIC_README, so
                  they can't drift apart. The Makefile runs it.
     b816data.a   part 1, bank $1C at BASE (the next $100 boundary above the monitor):
                  entry points (BASE+0 cold, BASE+4 warm), "IMLBASIC", the origin, the
                  version, then b816help.a. Built first; its labels go to b816data.sym as
-                 long addresses (manual, font, fontend).
+                 long addresses (font, fontend).
     b816.a       part 2, the code: all of bank $1D (origin 0, so labels are 16 bits).
                  $1D0000 jmp cold, $1D0004 jmp warm, then the modules below.
     b816mac.a    the direct page map and the macros (read it: it's short)
@@ -24,9 +25,10 @@ Files
                  the worker calls BASIC through. The Makefile writes the fx_ labels'
                  long addresses to b816sx.sym for the worker.
     b816spr.a    part 3, the sprite worker: bank $1E at $1E4000 (see "The sprite
-                 worker" below), b816spr.bin. It also holds b816htab.a, the HELP table.
-    65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $1D0000 and
-                 b816spr.bin at $1E4000 (checking "IMLSPRWK" and the origin).
+                 worker" below), b816spr.bin. It includes b816snd.a, the sound.
+    65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $1D0000,
+                 b816spr.bin at $1E4000 (checking "IMLSPRWK" and the origin) and
+                 b816man.bin's segments (checking each).
 
 The monitor's Z command cold starts BASIC, ZW warm starts it; MONITOR (or BYE) goes back
 to the monitor with JML $1C0003.
@@ -50,9 +52,10 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816num.a     nm_     numbers, strings, evaluation helpers
     b816func.a    fu_     numeric functions, time, CALL, string functions
     b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls)
-    b816hlp.a     hp_     HELP (the code; the manual and the font are in bank $1C, the
-                          table in the sprite worker in bank $1E)
+    b816hlp.a     hp_     HELP (the code; the font is in bank $1C, the table and the
+                          manual in b816man.bin's segments)
     b816spr.a     (none)  sprites (the whole section, in bank $1E: see below)
+    b816snd.a     (none)  sound (the whole section, in the sprite worker: see below)
 
 Machine state
 -------------
@@ -154,8 +157,9 @@ Translation notes
 * (a0)+ -> lda [a0] then +INC32 a0, or better: keep the pointer and index with Y.
   [dp],y adds Y to the full 24 bit address (crossing banks is fine).
 * lea label(pc),a0 -> +LEAC label,a0 (a code bank label). Bank $1C data
-  (manual, font, fontend) are long addresses already: +LDI32 manual,a0. The HELP
-  table is in the sprite worker: jsr sx_htab gives its address in A2.
+  (font, fontend) are long addresses already: +LDI32 font,a0. HELP's table and manual
+  are in b816man.bin: jsr sx_htab gives the table's address in A2, jsr sx_hman the
+  manual's (Z set if b816man.bin isn't loaded).
 * Jump tables: dc.l st_end,... -> !word st_end,...; call with jsr (stmttab,x) (X =
   index * 2). Tables live in the code bank and are read with absolute ,x.
 * mulu/muls/divu/divs -> b816rt.a (rt_mulu16, rt_muls16, rt_divu16, rt_divs16; and
@@ -199,8 +203,9 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
 
     +8   "IMLSPRWK"          b816sx.a's sx_there and 65816.c look for it
     +16  $001E4000           where it was assembled for
-    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_TILEKEY)
-    +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS, TX_TILE, TX_TILEAT)
+    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_SNDLAST)
+    +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS, TX_TILE, TX_TILEAT,
+                             SOUNDRATE, VOICEREG, TX_PLAYING..TX_SNDLAST)
     +28  jmp sw_clear        RUN, NEW, CLEAR: every sprite hidden, sprites and the
                              tile layer off
     +32  jmp sw_cold         a cold start: the default sprite area, empty
@@ -210,12 +215,18 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
     +48  jmp sw_load2        the file's length D4 -> where it goes (checked)
     +52  jmp sw_load3        the table has been read: check it, make the shapes
     +56  jmp sw_save         SAVESHAPES: build the file at D_STRTOP, D4 long
-    +60  the HELP table's long address (b816htab.a, assembled into the worker)
+    +60  0 (it was the HELP table's address: the table is in b816man.bin now)
     +64  jmp sw_tl1          LOADTILES / LOADMAP (A = the TX number): the arguments
                              after the path
     +68  jmp sw_tl2          the file has been read to D_STRTOP (A2), D4 long: make
                              the tiles / the map from it
     +72  jmp sw_tsave        SAVEMAP: build the map file at D_STRTOP, D4 long
+    +76  jmp sw_sl1          LOADSOUND: the arguments after the path
+    +80  jmp sw_sl2          the file's length D4 -> A2 = where it is read to (at the
+                             address, checked; or the free memory)
+    +84  jmp sw_sl3          the file has been read: the sound from it (b816snd.a's
+                             sndconv), copied into the area if it has no address
+    +88  jmp sw_ssave        SAVESOUND: build the AIFF file at D_STRTOP, D4 long
 
 Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
 stays $1D, so the worker reads its own tables with long addressing (or jmp (abs,x),
@@ -224,7 +235,8 @@ b816sx.a (each a JSR and an RTL): fx_error, fx_evalint, fx_evaladdr, fx_peek and
 An error in the worker is lda #e : jml fx_error, which unwinds as any BASIC error does.
 
 The file parts of LOADSHAPES and SAVESHAPES (and of LOADTILES, LOADMAP and SAVEMAP:
-sx_tload, sx_tsave) stay in bank $1D (sx_load, sx_save), next to
+sx_tload, sx_tsave; LOADSOUND and SAVESOUND: sx_sload, sx_ssave) stay in bank $1D
+(sx_load, sx_save), next to
 the MLI helpers they use (getpath, lsopen, lsxfer, savecommon and the FT table at
 $000F00); they call the worker for the rest. The worker's scratch is direct page
 $80-$A4 (SL0-SLI) and $C0-$FF (SPRITEHIT).
@@ -232,14 +244,35 @@ $80-$A4 (SL0-SLI) and $C0-$FF (SPRITEHIT).
 The tile keywords (docs/basic-tiles.md) are in the worker too. The sprite area's header,
 directory, tile count and map tile size are little endian here and big endian on the
 68000 (each CPU's own); the hardware's records, the pixels and the files are little
-endian on both. Without b816spr.bin, BASIC runs as before, except that the sprite
-keywords are an Illegal function call and HELP keyword finds nothing (HELP alone, the
-manual, still works).
+endian on both. Without b816spr.bin, BASIC runs as before, except that the sprite,
+tile and sound keywords are an Illegal function call.
+
+The sound keywords (docs/basic-sound.md) are in the worker as well, in b816snd.a. What
+must work without it is in b816sx.a, in bank $1D: the voices stopping (sx_sndoff,
+sx_halt: END, the program's end, an error that isn't trapped, Ctrl-Z, MONITOR), RUN /
+NEW / CLEAR (sx_sndclear), the cold start turning the sound off (sx_cold), and ON SOUND
+GOSUB (sx_onsound; newstmt calls sx_poll when D_SNDF is set). The sound directory is
+little endian here, big endian on the 68000; the samples and the files are the same.
+
+HELP's text
+-----------
+
+HELP's table and the manual (BASIC_README) are more than a bank and will grow, so
+b816gen.py writes them to b816man.bin in segments, each placed in a free part of memory
+(REGIONS in b816gen.py: $1F4000-$1FFFFF, then $1C4000-$1CFFFF, after BASIC's data; the
+Makefile checks that bank $1C's data ends below $1C4000). The first segment starts with
+a header: "IMLHELPD", the manual's address and the table's address (longs, little
+endian). A segment ends with $01 and a 3 byte address: the text goes on there. Cuts are
+only made between table entries and between manual lines, where b816hlp.a's hp_seg
+looks for them. b816man.bin is the segments one after another, each as its address and
+length (longs) then its bytes; 65816.c checks and loads each. The system ROM (sys816.bin)
+is limited to $1F0000-$1F3FFF. Without b816man.bin, HELP says the manual isn't loaded
+and HELP keyword finds nothing.
 
 Checking a module
 -----------------
 
-    python3 b816gen.py        (once, makes b816equ.a, b816help.a and b816htab.a)
+    python3 b816gen.py        (once, makes b816equ.a, b816help.a and b816man.bin)
     make 65816                (the whole thing)
     acme --maxerrors 9999 -r b816.r b816.a 2>&1 | grep b816xxx.a
 

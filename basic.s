@@ -66,6 +66,17 @@ IO_SND_OFF	equ	IO+$109		; write a voice: it stops
 IO_SND_ON	equ	IO+$111		; $80: sound on
 IO_SND_MIX	equ	IO+$128		; the mix: the voices' sum / 2^n
 BEEPVOICE	equ	31		; BEEP's voice
+IO_SND_REG_READ	equ	IO+$100		; write a voice: its register (IO_SND_REG_SELECT) -> IO_SND_REG
+IO_SND_RELEASE	equ	IO+$108		; write a voice: it plays past its loop to its end
+IO_SND_AVAIL	equ	IO+$110		; $80: the console makes sound
+IO_SND_ALLOFF	equ	IO+$112		; write anything: every voice stops
+IO_SND_MASTER	equ	IO+$113		; 2 bytes, little endian: the master volume
+IO_SND_PLAYING	equ	IO+$115		; 4 bytes, little endian: a bit for each voice playing
+IO_SND_STROBE	equ	IO+$11a		; $80: a voice ended by itself (write 0: taken, the next shows)
+IO_SND_SOURCE	equ	IO+$11b		; which voice
+IO_SND_IMASK	equ	IO+$11c		; 4 bytes: the voices whose end shows in IO_SND_STROBE
+IO_SND_MUTE	equ	IO+$120		; 4 bytes: muted voices
+IO_SND_SOLO	equ	IO+$124		; 4 bytes: soloed voices
 
 MLI_ENTRY	equ	$1010		; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER	equ	$1018		; the ROM filer's command line (returns when it quits)
@@ -227,7 +238,11 @@ D_FCOL		equ	2032		; 8 bytes: the column PRINT # is at in each file (stops at 255
 D_FOUT		equ	2040		; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
 D_LSREF		equ	2041		; .b LOADTEXT's file (its ref_num) while it reads it, else 0
 D_EDP		equ	2042		; EDIT: where it is in the edited text (0 = not taking it in)
-					; (2046-2047 free)
+D_PMSND		equ	2046		; .w ?Protected memory by a sound: its number
+D_SNDLINE	equ	1900		; ON SOUND GOSUB: the line,
+D_SNDV		equ	1904		; .w the voice whose end called it (-1: none yet; VOICEEND),
+D_SNDF		equ	1906		; .b ON SOUND is set,
+D_SNDIN		equ	1907		; .b its handler is running (no other event until it RETURNs)
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
 D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
@@ -495,13 +510,22 @@ TX_LOADTILES	equ	57
 TX_LOADMAP	equ	62
 TX_SAVEMAP	equ	63
 TX_TILE		equ	64		; a statement, and a function: TILE(x, y)
-TX_TILEKEY	equ	68		; the last statement
+TX_TILEKEY	equ	68		; a statement
 TX_TILEAT	equ	69		; a function
+; the sound: statements 70-91 (SOUND only in ON SOUND GOSUB), functions 92-97. SOUNDRATE
+; and VOICEREG are functions too (sprftab at their codes)
+TX_SOUNDS	equ	70
+TX_LOADSOUND	equ	71
+TX_SAVESOUND	equ	72
+TX_SOUNDRATE	equ	75
+TX_VOICEREG	equ	86
+TX_SOUND	equ	91
+TX_SNDLAST	equ	97		; the last two byte token
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER		equ	3		; (2: the sprite keywords, 3: the tiles. Older packs unpack)
+PACKVER		equ	4		; (2: the sprite keywords, 3: the tiles, 4: the sound. Older packs unpack)
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
 TK_ERR		equ	TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -1248,6 +1272,7 @@ do_new:
 ; close the files
 clear_all:
 	jsr spclear			; (the sprites hidden and off)
+	jsr sndclear			; (the voices stopped, ON SOUND off)
 	bsr closeall
 	move.l D_MEMTOP(a6),a0
 	move.l a0,D_VARBOT(a6)
@@ -1883,6 +1908,11 @@ kwtab2:
 	dc.b "TILES",0,"TILESET",0,"LOADTILES",0,1,0,"TILEGRAB",0,"TILEROW",0,"TILEMAP",0
 	dc.b "LOADMAP",0,"SAVEMAP",0,"TILE",0,"MAPROW",0,"SCROLL",0,"TILEWINDOW",0
 	dc.b "TILEKEY",0,"TILEAT",0
+	dc.b "SOUNDS",0,"LOADSOUND",0,"SAVESOUND",0,"MAKESOUND",0,"SOUNDLOOP",0,"SOUNDRATE",0
+	dc.b "SOUNDCLEAR",0,"VOICE",0,"TRIGGER",0,"RELEASE",0,"PLAY",0,"VOICEOFF",0
+	dc.b "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0
+	dc.b "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
+	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	dc.b 0
 	even
 
@@ -2120,6 +2150,10 @@ newstmt:
 	tst.b IO_KEYQ_FOUND
 	bne do_break
 .nb:
+	tst.b D_SNDF(a6)		; ON SOUND: a voice that ended calls its handler
+	beq .nsd
+	jsr sndpoll
+.nsd:
 	move.l D_VARBOT(a6),d0		; temporaries start again (below the caller's, in a call)
 	move.l D_TMPBASE(a6),d1
 	beq .tb
@@ -2211,7 +2245,7 @@ newstmt:
 .sq:
 	cmp.b #TX_SPRITE,d0
 	bcs ns_sn
-	cmp.b #TX_TILEKEY,d0
+	cmp.b #TX_SNDLAST,d0
 	bhi ns_sn
 	sub.b #TX_SPRITE,d0
 	and.w #$ff,d0
@@ -2331,6 +2365,7 @@ nextline:
 	ERROR E_DF
 .pend:
 	bsr closeall			; the program ended: as END
+	jsr sndhalt
 .direct:
 	jmp ready
 
@@ -2408,6 +2443,10 @@ error:
 	move.l d7,d0
 .show:
 	clr.b D_INERR(a6)
+	tst.l D_ERRLINE(a6)		; a program stopped: its voices too
+	beq .sv
+	jsr sndhalt
+.sv:
 	move.l d0,d7
 	bsr textback
 	bsr col0
@@ -2478,6 +2517,7 @@ gwnum:
 
 ; Ctrl-Z: stop, remembering where for CONT
 do_break:
+	jsr sndalloff			; (the voices stopped)
 	bsr textback
 	bsr col0
 	tst.l D_CALLFR(a6)
@@ -2513,6 +2553,7 @@ st_end:
 	beq .fn
 	clr.l D_CONTPTR(a6)
 	bsr closeall
+	jsr sndhalt			; (the voices stopped)
 	jmp ready
 .proc:
 	addq.l #1,a5
@@ -2579,6 +2620,7 @@ st_data:
 	rts
 
 st_monitor:
+	jsr sndalloff			; (the voices stopped)
 	clr.b IO_SPRON			; (the sprites off)
 	jsr layoff			; (and the tile layer)
 	moveq #9,d0
@@ -2714,6 +2756,7 @@ st_gosub:
 gosubframe:
 	bsr pushframe
 	move.w #F_GOSUB,FR_TYPE(a0)
+	clr.w FR_KIND(a0)		; (1: ON SOUND's)
 	move.l D_CURLIN(a6),FR_LINE(a0)
 	move.l a5,FR_TEXT(a0)
 	move.b D_SLIF(a6),FR_SLIF(a0)
@@ -2761,9 +2804,13 @@ st_return:
 	move.l FR_LINE(a0),D_CURLIN(a6)
 	move.l FR_TEXT(a0),a5
 	move.b FR_SLIF(a0),D_SLIF(a6)
+	move.w FR_KIND(a0),d0
 	lea FRAME(a0),a0
 	move.l a0,D_CSP(a6)
-	bra after_stmt
+	tst.w d0
+	beq after_stmt
+	clr.b D_SNDIN(a6)		; the end of ON SOUND's handler: back to the statement it
+	bra newstmt			; came before
 .rg:
 	ERROR E_RG
 
@@ -2772,6 +2819,12 @@ st_on:
 	bsr peek
 	cmp.b #TK_ERROR,d0
 	beq st_onerror
+	cmp.b #TK_EXT,d0		; ON SOUND GOSUB
+	bne .nsd
+	cmp.b #TX_SOUND,1(a5)
+	bne .nsd
+	jmp st_onsound
+.nsd:
 	cmp.b #TK_ERR,d0		; ON ERR GOTO line: the same as ON ERROR GOTO (ON (ERR)
 	bne .ne				; GOTO ... is the computed GOTO)
 	move.l a5,-(sp)
@@ -4821,7 +4874,7 @@ primary:
 	beq fn_textwidth
 	cmp.b #TX_SHAPESIZE,d0
 	bcs .x1
-	cmp.b #TX_TILEAT,d0
+	cmp.b #TX_SNDLAST,d0
 	bhi .sn
 	sub.b #TX_SHAPESIZE,d0
 	add.w d0,d0
@@ -12804,6 +12857,60 @@ helptab:
 	dc.b "                     (the rest, e.g. a status bar, is just the picture)",10
 	dc.b "  10 SX = SX + 1: SCROLL SX, 0: FRAME: GOTO 10",10
 	dc.b 0
+	dc.b "SOUNDS",0,"LOADSOUND",0,"SAVESOUND",0,"MAKESOUND",0,0
+	dc.b "SOUNDS 1 / SOUNDS 0     the sound on (every voice cleared) or off",10
+	dc.b "LOADSOUND path$, n [, address]   an AIFF file (SND or BIN; mono or stereo, 8",10
+	dc.b "                        or 16 bits, its rate and sustain loop) or raw 8 bit",10
+	dc.b "                        unsigned samples (11025/s) as sound n (0-255), in the",10
+	dc.b "                        sprite area or at an (even) address",10
+	dc.b "SAVESOUND path$, n      sound n as an AIFF file (8 bit mono, its loop)",10
+	dc.b "MAKESOUND n, length [, rate [, address]]   length samples of silence (fill",10
+	dc.b "                        them with POKE SOUNDADDR(n) + i; signed bytes)",10
+	dc.b "The first sound takes 5,120 bytes of the area (the directory). Big ones go",10
+	dc.b "above HIMEM:  HIMEM &H14FFFF: LOADSOUND ",34,"MUSIC.AIF",34,", 0, &H150000",10
+	dc.b 0
+	dc.b "SOUNDLOOP",0,"SOUNDRATE",0,"SOUNDCLEAR",0,"SOUNDLEN",0,"SOUNDADDR",0,0
+	dc.b "SOUNDLOOP n, start, end   sound n loops over samples start to end - 1 until",10
+	dc.b "                          its voice is released (0, 0: no loop)",10
+	dc.b "SOUNDRATE n, rate         its rate when VOICE or PLAY doesn't give one",10
+	dc.b "SOUNDCLEAR                forget every sound, stop every voice",10
+	dc.b "SOUNDLEN(n), SOUNDADDR(n), SOUNDRATE(n)   its length, address, rate (or 0)",10
+	dc.b "SHAPECLEAR forgets the sounds in the sprite area (those at an address stay).",10
+	dc.b 0
+	dc.b "VOICE",0,"PLAY",0,"TRIGGER",0,"RELEASE",0,"VOICEOFF",0,0
+	dc.b "VOICE v, n [, rate [, volume [, pan [, filter]]]]   voice v (0-31) set up to",10
+	dc.b "                   play sound n: rate 1-28000 (the sound's own), volume",10
+	dc.b "                   0-65535 (full), pan -32768 left to 32767 right (0), filter",10
+	dc.b "                   0-65535 (0: none)",10
+	dc.b "PLAY v, n [, ...]  the same, and started",10
+	dc.b "TRIGGER v          start voice v (again)",10
+	dc.b "RELEASE v          let it leave its loop and play on to the end",10
+	dc.b "VOICEOFF [v]       stop voice v at once, or every voice",10
+	dc.b "SOUNDS 1 first (else Illegal function call). END, an error, Ctrl-Z, RUN,",10
+	dc.b "NEW, CLEAR and MONITOR stop every voice.",10
+	dc.b 0
+	dc.b "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0,"VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,0
+	dc.b "VOICERATE v, rate   VOICEVOL v, volume   VOICEPAN v, pan   VOICEFILTER v, f",10
+	dc.b "                    change one setting, even while it plays",10
+	dc.b "VOICEREG v, r, value   register r (0-7) as it is: 0 start, 1 end (the last",10
+	dc.b "                    sample), 2 loop start, 3 loop end, 4 rate, 5 volume,",10
+	dc.b "                    6 pan, 7 filter (docs/audio.md)",10
+	dc.b "VOICEREG(v, r)      read one (8: where it is playing)",10
+	dc.b "VOICEMUTE v, 1/0    mute it        VOICESOLO v, 1/0   only soloed voices heard",10
+	dc.b "SOUNDVOL volume     the master volume (0-65535)",10
+	dc.b "SOUNDMIX n          the voices' sum / 2^n (0-5; 2 at the start)",10
+	dc.b 0
+	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDAVAIL",0,"VOICEEND",0,"SOUND",0,0
+	dc.b "ON SOUND GOSUB line   when a voice gets to its sound's end by itself, GOSUB",10
+	dc.b "                      line between statements (one at a time; VOICEOFF",10
+	dc.b "                      doesn't count). ON SOUND GOSUB 0: off",10
+	dc.b "VOICEEND              the voice whose end called it (-1 before any)",10
+	dc.b "PLAYING(v)            -1 if voice v is playing (a few ms behind PLAY), else 0;",10
+	dc.b "                      PLAYING(-1): if any is",10
+	dc.b "VOICEPOS(v)           the sample it is at, from its sound's start",10
+	dc.b "SOUNDAVAIL            -1 if the console makes sound (fconsole with a device)",10
+	dc.b "  10 ON SOUND GOSUB 100: PLAY 0, 0 ... 100 PLAY VOICEEND, 1: RETURN",10
+	dc.b 0
 	dc.b "DEF",0,"FN",0,0
 	dc.b "DEF FNname(params) = expr            a one line function",10
 	dc.b "DEF FNname(params) ... RETURN value ... END FN      over several lines",10
@@ -13177,7 +13284,8 @@ fontend:
 
 SPR_AREA	equ	$170000		; the default sprite area
 SPR_LEN		equ	$8000
-SPMAGIC		equ	$53485054	; "SHPT" (SHPS before the tiles: an old area is set up again)
+SPMAGIC		equ	$53485055	; "SHPU" (SHPS before the tiles, SHPT before the sound: an
+					; old area is set up again)
 SH_START	equ	4
 SH_LEN		equ	8
 SH_FLOOR	equ	12
@@ -13188,7 +13296,16 @@ SH_DIR		equ	1168
 SH_LAY		equ	3216		; the tile layer's parameter block (24 bytes, little endian)
 SH_TCNT		equ	3240		; .l how many tiles the tile set has (0: no tile set)
 SH_MSZ		equ	3244		; .l the tile size LOADMAP's file gave (for SAVEMAP), or 0
-SH_SIZE		equ	3248
+SH_SDIR		equ	3248		; .l the sound directory (0: none yet)
+SH_SIZE		equ	3252
+NSND		equ	256		; sounds 0-255: their directory entries (BASIC's byte order)
+SD_ADDR		equ	0		; .l the first sample (0: no sound)
+SD_LEN		equ	4		; .l how many samples
+SD_LS		equ	8		; .l the loop's first sample
+SD_LE		equ	12		; .l the sample after the loop (0: no loop)
+SD_RATE		equ	16		; .w samples a second
+SD_AREA		equ	18		; .b 1: its memory is in the area (it may be reused)
+SD_SIZE		equ	20
 NSPR		equ	63
 SR_SIZE		equ	18
 SPRMAXF		equ	2+64*(14+2048)	; the biggest sprite table file
@@ -13250,12 +13367,14 @@ sparea:
 ; a cold start: the sprites off, the sprite area empty
 spcold:
 	clr.b IO_SPRON
+	move.b #0,IO_SND_ON		; (the sound off)
 	bsr spaddr
 	; fall into spinit
 
 ; set up an empty sprite area: header A4, start D0, length D1. Keeps all but D0-D1/A4
 spinit:
 	movem.l d2/a0,-(sp)
+	move.b #0,IO_SND_ALLOFF		; (every sound is forgotten)
 	move.l #SPMAGIC,(a4)
 	move.l d0,SH_START(a4)
 	move.l d1,SH_LEN(a4)
@@ -13283,7 +13402,8 @@ spinit:
 	lea SR_SIZE(a0),a0
 	dbra d2,.r
 	lea SH_DIR(a4),a0
-	move.w #511+8,d2		; (and the layer's block, the tile count, the map's size)
+	move.w #511+9,d2		; (and the layer's block, the tile count, the map's size, the
+					; sound directory)
 .d:
 	clr.l (a0)+
 	dbra d2,.d
@@ -13496,6 +13616,10 @@ sprotect:
 	lea pm_tmap(pc),a0
 	bsr spovl
 .nm:
+	btst #3,d2			; the sounds at addresses (likewise)
+	bne .nn
+	jsr sndovl
+.nn:
 	cmp.l #MLI_FBUFS,d1
 	bhi .buf
 	movem.l (sp)+,d3-d4
@@ -13585,6 +13709,7 @@ spblock:
 	bsr tmrange
 	lea pm_tmap(pc),a0
 	bsr spovl
+	jsr sndovl			; or a sound
 .r:
 	movem.l (sp)+,d0-d4/a0-a1/a4
 	rts
@@ -13600,6 +13725,14 @@ pmshow:
 	even
 	move.l D_PMWHAT(a6),a0
 	jsr puts
+	cmpa.l #pm_snd,a0
+	bne .ns
+	jsr space			; "sound n"
+	moveq #0,d0
+	moveq #0,d1
+	move.w D_PMSND(a6),d1
+	jsr pint
+.ns:
 	jsr pstr
 	dc.b " $",0
 	even
@@ -13770,11 +13903,21 @@ sprstab:
 	dc.l spsn,spsn,spsn,spsn,spsn			; (50-54: functions)
 	dc.l st_tiles,st_tileset,st_loadtiles,spsn,st_tilegrab,st_tilerow,st_tilemap
 	dc.l st_loadmap,st_savemap,st_tile,st_maprow,st_scroll,st_tilewindow,st_tilekey
+	dc.l spsn					; (69: a function)
+	dc.l st_sounds,st_loadsound,st_savesound,st_makesound,st_soundloop,st_soundrate
+	dc.l st_soundclear,st_voice,st_trigger,st_release,st_play,st_voiceoff,st_voicerate
+	dc.l st_voicevol,st_voicepan,st_voicefilter,st_voicereg,st_voicemute,st_voicesolo
+	dc.l st_soundvol,st_soundmix,spsn			; (91: SOUND, only after ON)
+	dc.l spsn,spsn,spsn,spsn,spsn,spsn		; (92-97: functions)
 ; and the functions, from TX_SHAPESIZE on
 sprftab:
 	dc.l fn_shapesize,fn_spritex,fn_spritey,fn_spritehit,fn_ticks
 	dc.l spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (55-63: statements)
 	dc.l fn_tile,spsn,spsn,spsn,spsn,fn_tileat
+	dc.l spsn,spsn,spsn,spsn,spsn,fn_soundrate		; (70-74: statements)
+	dc.l spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (76-85)
+	dc.l fn_voicereg,spsn,spsn,spsn,spsn,spsn		; (87-91)
+	dc.l fn_playing,fn_voicepos,fn_soundlen,fn_soundaddr,fn_soundavail,fn_voiceend
 
 ; SPRITES 1 / SPRITES 0: the hardware sprites on (showing our table) or off
 st_sprites:
@@ -14167,6 +14310,7 @@ spshclr:
 	dbra d2,.r
 	move.l a4,SH_FREE(a4)
 	move.l SH_START(a4),SH_FLOOR(a4)
+	jsr sndshclr			; the sounds in the area: forgotten
 	bra tclear			; the tile set and map: forgotten if they were in the area
 
 ; STAMP shape, x, y [, opaque]: draw the shape into the picture (modes 4-6) with the
@@ -14536,7 +14680,8 @@ st_spritemem:
 	move.l d1,D_GARG+4(a6)
 	move.l D_GARG(a6),d0
 	add.l d0,d1
-	moveq #7,d2			; (the area, the tile set and the map don't count: they go)
+	moveq #15,d2			; (the area, the tile set, the map and the sounds don't count:
+					; they go)
 	bsr sprotect
 	bsr sparea			; the old area: its shapes go
 	bsr spshclr
@@ -15720,3 +15865,1350 @@ fn_tileat:
 	moveq #-1,d0
 	moveq #-1,d1
 	jmp setint
+
+; ---------------------------------------------------------------- sound
+
+; Sounds and voices (docs/basic-sound.md). A sound (0-255) is 8 bit signed samples in
+; memory, as the sound hardware plays them (docs/audio.md): in the sprite area, or at an
+; address the program gave. Their directory is NSND entries of SD_SIZE bytes (BASIC's own
+; byte order), handed out in the sprite area the first time a sound is made (SH_SDIR; 0:
+; not yet). A voice (0-31) is one of the hardware's: VOICE writes its registers from a
+; sound, TRIGGER starts it, RELEASE lets a loop play out. ON SOUND GOSUB polls the end of
+; sound strobe between statements (the voices' bits in IO_SND_INT_MASK, no CPU interrupt)
+
+; the sound off and its voices' registers cleared; voices stopped (keeps all)
+sndalloff:
+	move.b #0,IO_SND_ALLOFF
+	rts
+
+; a program stopped (END, its end, an error): every voice stops, and an ON SOUND handler
+; that was running is over
+sndhalt:
+	bsr sndalloff
+	clr.b D_SNDIN(a6)
+	rts
+
+; RUN, NEW, CLEAR: every voice stops, ON SOUND off. Keeps all
+sndclear:
+	bsr sndhalt
+	clr.b D_SNDF(a6)
+	move.w #-1,D_SNDV(a6)
+	; fall into sndmask0
+; no end of sound events (the voices' mask bits clear, the waiting ones taken)
+sndmask0:
+	move.l d0,-(sp)
+	moveq #0,d0
+	bra sndmask
+; every voice's end an event (keeps all)
+sndmask1:
+	move.l d0,-(sp)
+	moveq #-1,d0
+sndmask:
+	move.b d0,IO_SND_IMASK
+	move.b d0,IO_SND_IMASK+1
+	move.b d0,IO_SND_IMASK+2
+	move.b d0,IO_SND_IMASK+3
+	moveq #40,d0			; (at most 32 waiting)
+.t:
+	tst.b IO_SND_STROBE
+	bpl .r
+	clr.b IO_SND_STROBE
+	dbra d0,.t
+.r:
+	move.l (sp)+,d0
+	rts
+
+; between statements, with ON SOUND set: a voice ended by itself? Then GOSUB the handler
+; (unless one is running), returning to this statement (A5). Only in a program
+sndpoll:
+	tst.b D_SNDIN(a6)
+	bne .r
+	move.l D_CURLIN(a6),a0
+	cmp.l #DIRECT,LNUM(a0)
+	beq .r
+	tst.b IO_SND_STROBE
+	bpl .r
+	moveq #0,d0
+	move.b IO_SND_SOURCE,d0
+	clr.b IO_SND_STROBE		; (taken: the next waiting one shows)
+	move.w d0,D_SNDV(a6)
+	st D_SNDIN(a6)
+	jsr gosubframe
+	move.w #1,FR_KIND(a0)		; (RETURN goes back to newstmt, not after_stmt)
+	move.l D_SNDLINE(a6),d0
+	jmp goline
+.r:
+	rts
+
+; ON SOUND GOSUB line (0: off). A5 is at SOUND's TK_EXT
+st_onsound:
+	addq.l #2,a5
+	jsr peek
+	cmp.b #TK_GOSUB,d0
+	bne .sn
+	addq.l #1,a5
+	jsr jumpline
+	tst.l d0
+	beq .off
+	move.l d0,D_SNDLINE(a6)
+	st D_SNDF(a6)
+	bra sndmask1
+.off:
+	clr.b D_SNDF(a6)
+	bra sndmask0
+.sn:
+	ERROR E_SN
+
+; ---- the directory
+
+; A3 = the sound directory, made (empty, in the area) if there isn't one. Changes D0/A0
+snddir:
+	move.l SH_SDIR(a4),d0
+	bne .h
+	move.l SH_FREE(a4),a3
+	suba.w #NSND*SD_SIZE,a3
+	cmpa.l SH_FLOOR(a4),a3
+	bcs spom
+	move.l a3,SH_FREE(a4)
+	move.l a3,SH_SDIR(a4)
+	move.l a3,a0
+	move.w #NSND*SD_SIZE/4-1,d0
+.c:
+	clr.l (a0)+
+	dbra d0,.c
+	rts
+.h:
+	move.l d0,a3
+	rts
+
+; D1 = a sound number -> A1 = its entry (Illegal function call if not 0-255). Changes
+; D0/A0/A3
+sndent:
+	cmp.l #NSND,d1
+	bcc spfc
+	bsr snddir
+	move.l d1,d0
+	mulu #SD_SIZE,d0
+	lea (a3,d0.l),a1
+	rts
+
+; the same, and the sound must exist
+sndneed:
+	bsr sndent
+	tst.l SD_ADDR(a1)
+	beq spfc
+	rts
+
+; D1 = a sound number (0-255, else Illegal function call) -> A1 = its entry, Z set if
+; there's no such sound. Changes D0
+sndfind:
+	cmp.l #NSND,d1
+	bcc spfc
+	move.l SH_SDIR(a4),d0
+	beq .r
+	move.l d0,a1
+	move.l d1,d0
+	mulu #SD_SIZE,d0
+	add.l d0,a1
+	tst.l SD_ADDR(a1)
+.r:
+	rts
+
+; voices playing memory D0..D1-1 (their start register in it) stop. Keeps all
+sndstopr:
+	movem.l d0-d4,-(sp)
+	move.l d0,d3
+	move.l d1,d4
+	moveq #31,d0
+.v:
+	moveq #0,d1
+	bsr sndrd
+	cmp.l d3,d2
+	bcs .n
+	cmp.l d4,d2
+	bcc .n
+	move.b d0,IO_SND_OFF
+.n:
+	dbra d0,.v
+	movem.l (sp)+,d0-d4
+	rts
+
+; sound A1 is forgotten (its voices stopped). Keeps all
+sndforget:
+	movem.l d0-d1,-(sp)
+	move.l SD_ADDR(a1),d0
+	beq .r
+	move.l d0,d1
+	add.l SD_LEN(a1),d1
+	bsr sndstopr
+	clr.l SD_ADDR(a1)
+.r:
+	movem.l (sp)+,d0-d1
+	rts
+
+; room in the area for D4 bytes of sound D1 -> A0 (the old sound's memory if it was in the
+; area and is big enough; its voices stop), A1 = its entry. Keeps D3-D7
+sndarea:
+	bsr sndent
+	move.l SD_ADDR(a1),d0
+	beq .new
+	bsr sndforget
+	tst.b SD_AREA(a1)
+	beq .new
+	cmp.l SD_LEN(a1),d4
+	bhi .new
+	move.l d0,a0
+	rts
+.new:
+	moveq #-1,d0
+	bra tplace
+
+; SHAPECLEAR's part (the area is empty again): sounds in it are forgotten; sounds at an
+; address are kept (and keep the floor above them), so the directory moves to the top of
+; the empty area (or is dropped if none is left)
+sndshclr:
+	move.l SH_SDIR(a4),d0
+	beq .r
+	clr.l SH_SDIR(a4)
+	move.l d0,a0
+	move.l a0,a1
+	moveq #0,d3			; (how many are kept)
+	move.w #NSND-1,d2
+.l:
+	tst.l SD_ADDR(a1)
+	beq .n
+	tst.b SD_AREA(a1)
+	beq .k
+	bsr sndforget
+	bra .n
+.k:
+	addq.l #1,d3
+	move.l SD_ADDR(a1),d0
+	move.l d0,d1
+	add.l SD_LEN(a1),d1
+	bsr spfloor
+.n:
+	lea SD_SIZE(a1),a1
+	dbra d2,.l
+	tst.l d3
+	beq .r
+	move.l SH_FREE(a4),a1		; the new place: at or above the old one, so the
+	suba.w #NSND*SD_SIZE,a1		; entries are copied from the end down
+	cmpa.l SH_FLOOR(a4),a1
+	bcs .r				; (no room left: they're all forgotten)
+	move.l a1,SH_FREE(a4)
+	move.l a1,SH_SDIR(a4)
+	lea NSND*SD_SIZE(a0),a0
+	lea NSND*SD_SIZE(a1),a1
+	move.w #NSND*SD_SIZE/4-1,d2
+.c:
+	move.l -(a0),-(a1)
+	dbra d2,.c
+.r:
+	rts
+
+; D0..D1-1 must not hold shapes' pixels (a table loaded at an address): ?Protected memory
+; if it does. Keeps all
+sndshp:
+	movem.l d0-d4/a1,-(sp)
+	move.l d0,d2
+	move.l d1,d3
+	lea SH_DIR(a4),a1
+	move.w #255,d1
+.l:
+	tst.b (a1)
+	beq .n
+	moveq #0,d0
+	move.b (a1),d0
+	bsr pixbytes
+	move.l 4(a1),d4
+	add.l d4,d0			; its pixels: D4..D0-1
+	cmp.l d0,d2
+	bcc .n
+	cmp.l d4,d3
+	bls .n
+	move.l d4,d3
+	move.l d0,d4
+	subq.l #1,d4
+	lea pm_shp(pc),a0
+	bra pmerr
+.n:
+	addq.l #8,a1
+	dbra d1,.l
+	movem.l (sp)+,d0-d4/a1
+	rts
+
+; sprotect's and spblock's part: D0..D1-1 must not hold a sound at an address (sounds in
+; the area are the area's): ?Protected memory, naming it. Changes D3-D4/A0
+sndovl:
+	move.l SH_SDIR(a4),d3
+	beq .r
+	movem.l d5/a1,-(sp)
+	move.l d3,a1
+	move.w #NSND-1,d5
+.l:
+	move.l SD_ADDR(a1),d3
+	beq .n
+	tst.b SD_AREA(a1)
+	bne .n
+	move.l d3,d4
+	add.l SD_LEN(a1),d4
+	cmp.l d4,d0
+	bcc .n
+	cmp.l d3,d1
+	bls .n
+	move.w #NSND-1,d4		; its number
+	sub.w d5,d4
+	move.w d4,D_PMSND(a6)
+	move.l d3,d4
+	add.l SD_LEN(a1),d4
+	subq.l #1,d4
+	lea pm_snd(pc),a0
+	bra pmerr
+.n:
+	lea SD_SIZE(a1),a1
+	dbra d5,.l
+	movem.l (sp)+,d5/a1
+.r:
+	rts
+pm_snd:
+	dc.b "sound",0
+	even
+
+; ---- the hardware
+
+; register D1 of voice D0 = D2 (keeps all)
+sndreg:
+	move.l d2,-(sp)
+	move.b d2,IO_SND_REG
+	lsr.l #8,d2
+	move.b d2,IO_SND_REG+1
+	lsr.l #8,d2
+	move.b d2,IO_SND_REG+2
+	lsr.l #8,d2
+	move.b d2,IO_SND_REG+3
+	move.b d1,IO_SND_REG_SELECT
+	move.b d0,IO_SND_REG_WRITE
+	move.l (sp)+,d2
+	rts
+
+; D2 = register D1 of voice D0 (keeps all else)
+sndrd:
+	move.b d1,IO_SND_REG_SELECT
+	move.b d0,IO_SND_REG_READ
+	moveq #0,d2
+	move.b IO_SND_REG+3,d2
+	lsl.l #8,d2
+	move.b IO_SND_REG+2,d2
+	lsl.l #8,d2
+	move.b IO_SND_REG+1,d2
+	lsl.l #8,d2
+	move.b IO_SND_REG,d2
+	rts
+
+; the sound must be on (SOUNDS 1), else Illegal function call
+sndon:
+	tst.b IO_SND_ON
+	bpl spfc
+	rts
+
+; D_GARG -> D0 = a voice (0-31, else Illegal function call)
+sndvarg:
+	move.l D_GARG(a6),d0
+	cmp.l #32,d0
+	bcc spfc
+	rts
+
+; D2 must be a rate: 1-28000
+sndrate:
+	tst.l d2
+	ble spfc
+	cmp.l #28001,d2
+	bcc spfc
+	rts
+; D2 must be 0-65535
+snd16:
+	cmp.l #65536,d2
+	bcc spfc
+	rts
+; D2 must be a pan, -32768 to 32767 -> D2 = it as 16 bits
+sndpan:
+	cmp.l #-32768,d2
+	blt spfc
+	cmp.l #32768,d2
+	bge spfc
+	and.l #$ffff,d2
+	rts
+
+; ---- the statements
+
+; SOUNDS 1 / SOUNDS 0: the sound on (every voice's registers cleared) or off
+st_sounds:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	move.l D_GARG(a6),d0
+	cmp.l #2,d0
+	bcc spfc
+	tst.l d0
+	beq .off
+	move.b #$80,IO_SND_ON
+	rts
+.off:
+	move.b #0,IO_SND_ON
+	rts
+
+; SOUNDVOL volume: the master volume (0-65535)
+st_soundvol:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	move.l D_GARG(a6),d2
+	bsr snd16
+	move.b d2,IO_SND_MASTER
+	lsr.w #8,d2
+	move.b d2,IO_SND_MASTER+1
+	rts
+
+; SOUNDMIX n: the voices' sum / 2^n (0-5)
+st_soundmix:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	move.l D_GARG(a6),d0
+	cmp.l #6,d0
+	bcc spfc
+	move.b d0,IO_SND_MIX
+	rts
+
+; VOICE v, n [, rate [, volume [, pan [, filter]]]]: voice v set up to play sound n (not
+; started). PLAY: the same, and started
+st_voice:
+	moveq #2,d0
+	moveq #6,d1
+	jsr gargs
+	bsr sparea
+	bra sndvoice
+st_play:
+	moveq #2,d0
+	moveq #6,d1
+	jsr gargs
+	bsr sparea
+	bsr sndvoice
+	move.b d0,IO_SND_TRIGGER
+	rts
+
+; voice D_GARG's registers from sound D_GARG+4 and the rest of the arguments -> D0 = it
+sndvoice:
+	bsr sndon
+	bsr sndvarg
+	move.l d0,d7
+	move.l D_GARG+4(a6),d1
+	bsr sndneed
+	moveq #0,d3			; the rate: the sound's own, if not given
+	move.w SD_RATE(a1),d3
+	cmp.w #3,D_GCNT(a6)
+	bcs .v
+	move.l D_GARG+8(a6),d2
+	bsr sndrate
+	move.l d2,d3
+.v:
+	move.l #65535,d4		; the volume: full
+	cmp.w #4,D_GCNT(a6)
+	bcs .p
+	move.l D_GARG+12(a6),d2
+	bsr snd16
+	move.l d2,d4
+.p:
+	moveq #0,d5			; the pan: the middle
+	cmp.w #5,D_GCNT(a6)
+	bcs .f
+	move.l D_GARG+16(a6),d2
+	bsr sndpan
+	move.l d2,d5
+.f:
+	moveq #0,d6			; the filter: none
+	cmp.w #6,D_GCNT(a6)
+	bcs .w
+	move.l D_GARG+20(a6),d2
+	bsr snd16
+	move.l d2,d6
+.w:
+	move.l d7,d0
+	moveq #0,d1			; 0 the start, 1 the end (its last sample)
+	move.l SD_ADDR(a1),d2
+	bsr sndreg
+	moveq #1,d1
+	add.l SD_LEN(a1),d2
+	subq.l #1,d2
+	bsr sndreg
+	moveq #0,d2			; 2, 3 the loop (0: none)
+	moveq #0,d7
+	tst.l SD_LE(a1)
+	beq .nl
+	move.l SD_ADDR(a1),d2
+	move.l d2,d7
+	add.l SD_LS(a1),d2
+	add.l SD_LE(a1),d7
+	subq.l #1,d7
+.nl:
+	moveq #2,d1
+	bsr sndreg
+	move.l d7,d2
+	moveq #3,d1
+	bsr sndreg
+	moveq #4,d1
+	move.l d3,d2
+	bsr sndreg
+	moveq #5,d1
+	move.l d4,d2
+	bsr sndreg
+	moveq #6,d1
+	move.l d5,d2
+	bsr sndreg
+	moveq #7,d1
+	move.l d6,d2
+	bra sndreg
+
+; TRIGGER v: start voice v. RELEASE v: let it play out past its loop
+st_trigger:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sndon
+	bsr sndvarg
+	move.b d0,IO_SND_TRIGGER
+	rts
+st_release:
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sndon
+	bsr sndvarg
+	move.b d0,IO_SND_RELEASE
+	rts
+
+; VOICEOFF [v]: stop voice v at once, or every voice
+st_voiceoff:
+	jsr peek
+	beq .all
+	cmp.b #':',d0
+	beq .all
+	cmp.b #TK_ELSE,d0
+	beq .all
+	moveq #1,d0
+	moveq #1,d1
+	jsr gargs
+	bsr sndvarg
+	move.b d0,IO_SND_OFF
+	rts
+.all:
+	bra sndalloff
+
+; VOICERATE v, rate / VOICEVOL v, volume / VOICEPAN v, pan / VOICEFILTER v, filter
+st_voicerate:
+	moveq #4,d1
+	bra sndset
+st_voicevol:
+	moveq #5,d1
+	bra sndset
+st_voicepan:
+	moveq #6,d1
+	bra sndset
+st_voicefilter:
+	moveq #7,d1
+sndset:
+	move.l d1,-(sp)
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	move.l (sp)+,d1
+	bsr sndon
+	bsr sndvarg
+	move.l D_GARG+4(a6),d2
+	cmp.w #4,d1
+	bne .v
+	bsr sndrate
+	bra sndreg
+.v:
+	cmp.w #6,d1
+	bne .f
+	bsr sndpan
+	bra sndreg
+.f:
+	bsr snd16
+	bra sndreg
+
+; VOICEREG v, r, value: register r (0-7) of voice v, as it is
+st_voicereg:
+	moveq #3,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sndon
+	bsr sndvarg
+	move.l D_GARG+4(a6),d1
+	cmp.l #8,d1
+	bcc spfc
+	move.l D_GARG+8(a6),d2
+	cmp.w #4,d1
+	bcc .w
+	cmp.l #$1000000,d2		; 0-3: addresses, 24 bits
+	bcc spfc
+	bra sndreg
+.w:
+	cmp.l #-32768,d2		; 4-7: 16 bits (a pan may be negative)
+	blt spfc
+	cmp.l #65536,d2
+	bge spfc
+	and.l #$ffff,d2
+	bra sndreg
+
+; VOICEMUTE v, 1 / 0 and VOICESOLO v, 1 / 0
+st_voicemute:
+	pea IO_SND_MUTE
+	bra sndbit
+st_voicesolo:
+	pea IO_SND_SOLO
+sndbit:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs			; (changes A1)
+	move.l (sp)+,a1
+	bsr sndvarg
+	move.l D_GARG+4(a6),d2
+	cmp.l #2,d2
+	bcc spfc
+	move.l d0,d1
+	lsr.w #3,d1
+	add.w d1,a1
+	and.w #7,d0
+	move.b (a1),d1
+	bclr d0,d1
+	tst.l d2
+	beq .w
+	bset d0,d1
+.w:
+	move.b d1,(a1)
+	rts
+
+; LOADSOUND path$, n [, address]: an SND file (AIFF, or raw 8 bit unsigned) as sound n,
+; in the sprite area, or at the (even) address
+st_loadsound:
+	lea -92(sp),sp			; 0: the parameter tables, 24: the path
+	lea 24(sp),a1
+	jsr getpath
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	cmp.l #NSND,d1
+	bcc spfc
+	move.l d1,D_GARG(a6)		; n
+	moveq #-1,d0
+	move.l d0,D_GARG+4(a6)		; the address (-1: the area)
+	jsr peek
+	cmp.b #',',d0
+	bne .go
+	addq.l #1,a5
+	jsr evaladdr
+	tst.l d1
+	beq .go
+	btst #0,d1
+	bne spfc
+	move.l d1,D_GARG+4(a6)
+.go:
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sndent			; (the directory, before the memory is taken)
+	move.b #$0a,(sp)		; GET_FILE_INFO: SND ($D8) or BIN
+	jsr lspath
+	move.l sp,a0
+	move.b #$c4,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	cmp.b #$d8,5(sp)
+	beq .ty
+	cmp.b #$06,5(sp)
+	bne .bm
+.ty:
+	jsr lsopen
+	beq.s *+8
+	jmp ferr
+	move.b d5,D_LSREF(a6)		; (an error now closes it)
+	move.b #2,(sp)			; GET_EOF: its length -> D4
+	move.b d5,1(sp)
+	move.l sp,a0
+	move.b #$d1,d0
+	jsr mli
+	beq.s *+8
+	jmp ferr
+	moveq #0,d4
+	move.b 4(sp),d4
+	lsl.l #8,d4
+	move.b 3(sp),d4
+	lsl.l #8,d4
+	move.b 2(sp),d4
+	move.l D_GARG+4(a6),d0
+	bmi .ar
+	bsr sparea			; at the address: the whole file goes there first
+	move.l D_GARG(a6),d1
+	bsr sndent
+	bsr sndforget			; (the old sound n may be there)
+	move.l D_GARG+4(a6),d0
+	move.l d0,d1
+	add.l d4,d1
+	moveq #0,d2
+	bsr sprotect
+	bsr sndshp
+	move.l d0,a2
+	bra .rd
+.ar:
+	jsr lsroom			; in the area: the file goes in the free memory first
+	move.l D_STRTOP(a6),a2
+.rd:
+	clr.b D_LSREF(a6)		; (lsxfer closes it)
+	move.b #$ca,d0			; READ
+	jsr lsxfer
+	beq.s *+8
+	jmp ferr
+	bsr sparea
+	bsr sndconv			; -> samples from A2 on: D5, D6 the rate, D3-D7 the loop
+	move.l D_GARG+4(a6),d0
+	bmi .pl
+	move.l d0,d1			; in place: the floor goes up past it
+	add.l d5,d1
+	bsr spfloor
+	move.l D_GARG(a6),d1
+	bsr sndent
+	move.l D_GARG+4(a6),a0
+	moveq #0,d2
+	bra .set
+.pl:
+	move.l D_GARG(a6),d1
+	move.l d5,d4
+	bsr sndarea			; -> A0, A1
+	move.l a0,-(sp)
+	move.l d5,d0
+.cp:
+	move.b (a2)+,(a0)+
+	subq.l #1,d0
+	bne .cp
+	move.l (sp)+,a0
+	moveq #1,d2
+.set:
+	move.l a0,SD_ADDR(a1)
+	move.l d5,SD_LEN(a1)
+	move.l d3,SD_LS(a1)
+	move.l d7,SD_LE(a1)
+	move.w d6,SD_RATE(a1)
+	move.b d2,SD_AREA(a1)
+	clr.b SD_AREA+1(a1)
+	lea 92(sp),sp
+	rts
+.bm:
+	ERROR E_BM
+
+; D0 = the big endian long at A0, A0 past it (keeps all else)
+rbe32:
+	moveq #0,d0
+	move.b (a0)+,d0
+	lsl.l #8,d0
+	move.b (a0)+,d0
+	lsl.l #8,d0
+	move.b (a0)+,d0
+	lsl.l #8,d0
+	move.b (a0)+,d0
+	rts
+; D0 = the big endian word at A0, A0 past it
+rbe16:
+	moveq #0,d0
+	move.b (a0)+,d0
+	lsl.w #8,d0
+	move.b (a0)+,d0
+	rts
+
+; the file at A2, D4 bytes long -> 8 bit signed samples from A2 on: D5 of them, D6 the
+; rate, D3 / D7 the loop's start / end (D7 = 0: no loop). An AIFF file (FORM AIFF): COMM,
+; SSND, and INST's sustain loop with its MARK markers; any channels (the first is taken)
+; and sample size (the high byte is taken). Not FORM: raw 8 bit unsigned samples at 11025
+; a second. Illegal function call if it's FORM but not a sound this can read.
+; Uses D_GARG+8 on
+sndconv:
+	moveq #0,d3
+	moveq #0,d7
+	cmp.l #12,d4
+	bcs .raw
+	move.l a2,a0
+	bsr rbe32
+	cmp.l #'FORM',d0
+	bne .raw
+	lea 8(a2),a0
+	bsr rbe32
+	cmp.l #'AIFF',d0
+	bne spfc
+	move.l a2,d2			; D2: the file's end
+	add.l d4,d2
+	sub.l a1,a1			; A1: COMM's data, A3: SSND's, D5: INST's, D6: MARK's
+	sub.l a3,a3
+	moveq #0,d5
+	moveq #0,d6
+.ch:
+	move.l d2,d1			; room for a chunk's header?
+	sub.l a0,d1
+	cmp.l #8,d1
+	bcs .done
+	bsr rbe32
+	move.l d0,d1			; its name
+	bsr rbe32			; its length
+	cmp.l #'COMM',d1
+	bne .c1
+	move.l a0,a1
+.c1:
+	cmp.l #'SSND',d1
+	bne .c2
+	move.l a0,a3
+.c2:
+	cmp.l #'INST',d1
+	bne .c3
+	move.l a0,d5
+.c3:
+	cmp.l #'MARK',d1
+	bne .c4
+	move.l a0,d6
+.c4:
+	addq.l #1,d0			; (padded to even)
+	bclr #0,d0
+	move.l d2,d1
+	sub.l a0,d1
+	cmp.l d1,d0
+	bhi .done
+	add.l d0,a0
+	bra .ch
+.done:
+	move.l a1,d0
+	beq spfc
+	move.l a3,d0
+	beq spfc
+	move.l a1,a0			; COMM: the channels, the frames, the sample size, the rate
+	bsr rbe16
+	tst.w d0
+	beq spfc
+	cmp.w #16,d0
+	bhi spfc
+	move.l d0,d1
+	bsr rbe32
+	tst.l d0
+	beq spfc
+	cmp.l #$1000000,d0
+	bcc spfc
+	move.l d0,D_GARG+12(a6)		; the frames
+	bsr rbe16
+	tst.w d0
+	beq spfc
+	cmp.w #32,d0
+	bhi spfc
+	addq.w #7,d0
+	lsr.w #3,d0
+	mulu d0,d1
+	move.l d1,D_GARG+8(a6)		; bytes a frame
+	bsr rbe16			; the rate: an 80 bit float, its exponent
+	and.w #$7fff,d0
+	sub.w #16383,d0
+	move.w d0,d1
+	bsr rbe32			; and the mantissa's top 32 bits
+	tst.w d1
+	bmi .r0
+	cmp.w #31,d1
+	bhi .rh
+	neg.w d1
+	add.w #31,d1
+	lsr.l d1,d0
+	bra .rt
+.r0:
+	moveq #0,d0
+	bra .rt
+.rh:
+	move.l #28000,d0
+.rt:
+	cmp.l #1000,d0
+	bcc .r1
+	move.l #1000,d0
+.r1:
+	cmp.l #28000,d0
+	bls .r2
+	move.l #28000,d0
+.r2:
+	move.l d0,D_GARG+16(a6)
+	move.l a3,a0			; SSND: the offset, the block size, the frames
+	bsr rbe32
+	addq.l #4,a0
+	add.l d0,a0
+	move.l a0,a3			; A3: the first frame
+	move.l d2,d1			; they must all be in the file
+	sub.l a3,d1
+	bcs spfc
+	move.l D_GARG+12(a6),d0
+	move.l d1,-(sp)
+	move.l D_GARG+8(a6),d1
+	jsr mul32lo
+	move.l (sp)+,d1
+	cmp.l d1,d0
+	bhi spfc
+	moveq #-1,d3			; the loop: INST's sustain loop, if it has one
+	moveq #-1,d7
+	tst.l d5
+	beq .nl
+	tst.l d6
+	beq .nl
+	move.l d5,a0
+	addq.l #8,a0
+	bsr rbe16			; the play mode
+	tst.w d0
+	beq .nl
+	bsr rbe16
+	move.w d0,D_GARG+20(a6)		; the markers of its start and end
+	bsr rbe16
+	move.w d0,D_GARG+22(a6)
+	move.l d6,a0			; MARK: the markers
+	bsr rbe16
+	move.w d0,d6
+	bra .me
+.m:
+	move.l d2,d1
+	sub.l a0,d1
+	cmp.l #7,d1
+	bcs .nl
+	bsr rbe16			; its id
+	move.w d0,d1
+	bsr rbe32			; its position
+	cmp.w D_GARG+20(a6),d1
+	bne .m1
+	move.l d0,d3
+.m1:
+	cmp.w D_GARG+22(a6),d1
+	bne .m2
+	move.l d0,d7
+.m2:
+	moveq #0,d0			; its name: a count, the bytes, padded to even
+	move.b (a0)+,d0
+	bset #0,d0			; (count | 1: the rest of it, with the pad)
+	add.l d0,a0
+.me:
+	dbra d6,.m
+.nl:
+	move.l D_GARG+12(a6),d5		; D5: the frames
+	cmp.l d5,d7			; a loop needs start < end <= the frames
+	bhi .nol
+	cmp.l d7,d3
+	bcs .cv
+.nol:
+	moveq #0,d3
+	moveq #0,d7
+.cv:
+	move.l D_GARG+8(a6),d1		; the first byte of each frame, packed down from A2
+	move.l a2,a0
+	move.l d5,d0
+.cl:
+	move.b (a3),(a0)+
+	add.l d1,a3
+	subq.l #1,d0
+	bne .cl
+	move.l D_GARG+16(a6),d6
+	rts
+.raw:
+	tst.l d4
+	beq spfc
+	move.l d4,d5
+	move.l a2,a0
+	move.l d4,d0
+.rx:
+	eor.b #$80,(a0)+
+	subq.l #1,d0
+	bne .rx
+	move.l #11025,d6
+	rts
+
+; MAKESOUND n, length [, rate [, address]]: sound n, length samples (1-16777215) of silence
+; at the rate (11025 if not given), in the area or at the (even) address
+st_makesound:
+	moveq #2,d0
+	moveq #4,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG+4(a6),d5
+	tst.l d5
+	ble spfc
+	cmp.l #$1000000,d5
+	bcc spfc
+	move.l #11025,d6
+	cmp.w #3,D_GCNT(a6)
+	bcs .r
+	move.l D_GARG+8(a6),d2
+	bsr sndrate
+	move.l d2,d6
+.r:
+	move.l D_GARG(a6),d1
+	bsr sndent
+	cmp.w #4,D_GCNT(a6)
+	bcs .ar
+	move.l D_GARG+12(a6),d0
+	beq .ar
+	btst #0,d0
+	bne spfc
+	bsr sndforget
+	move.l d0,d1
+	add.l d5,d1
+	moveq #0,d2
+	bsr sprotect
+	bsr sndshp
+	bsr spfloor
+	move.l d0,a0
+	moveq #0,d2
+	bra .z
+.ar:
+	move.l d5,d4
+	bsr sndarea
+	moveq #1,d2
+.z:
+	move.l a0,a2
+	move.l d5,d0
+.c:
+	clr.b (a2)+
+	subq.l #1,d0
+	bne .c
+	move.l a0,SD_ADDR(a1)
+	move.l d5,SD_LEN(a1)
+	clr.l SD_LS(a1)
+	clr.l SD_LE(a1)
+	move.w d6,SD_RATE(a1)
+	move.b d2,SD_AREA(a1)
+	clr.b SD_AREA+1(a1)
+	rts
+
+; SOUNDLOOP n, start, end: sound n loops over samples start to end - 1 (0, 0: no loop)
+st_soundloop:
+	moveq #3,d0
+	moveq #3,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sndneed
+	move.l D_GARG+4(a6),d3
+	move.l D_GARG+8(a6),d7
+	move.l d3,d0
+	or.l d7,d0
+	beq .set
+	cmp.l SD_LEN(a1),d7		; 0 <= start < end <= the length
+	bhi spfc
+	cmp.l d7,d3
+	bcc spfc
+.set:
+	move.l d3,SD_LS(a1)
+	move.l d7,SD_LE(a1)
+	rts
+
+; SOUNDRATE n, rate: the rate sound n plays at when a voice isn't given one
+st_soundrate:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	bsr sparea
+	move.l D_GARG(a6),d1
+	bsr sndneed
+	move.l D_GARG+4(a6),d2
+	bsr sndrate
+	move.w d2,SD_RATE(a1)
+	rts
+
+; SOUNDCLEAR: every sound forgotten, every voice stopped (memory in the area is only given
+; back by SHAPECLEAR)
+st_soundclear:
+	bsr sndalloff
+	bsr sparea
+	move.l SH_SDIR(a4),d0
+	beq .r
+	move.l d0,a0
+	move.w #NSND*SD_SIZE/4-1,d0
+.c:
+	clr.l (a0)+
+	dbra d0,.c
+.r:
+	rts
+
+; D0 = the big endian long D0 at A3, A3 past it. And the word
+wbe32:
+	swap d0
+	bsr wbe16
+	swap d0
+wbe16:
+	ror.w #8,d0
+	move.b d0,(a3)+
+	ror.w #8,d0
+	move.b d0,(a3)+
+	rts
+
+; SAVESOUND path$, n: sound n as an SND file ($D8, AIFF: COMM, SSND, 8 bit mono at its
+; rate; its loop as INST's sustain loop and two MARK markers)
+st_savesound:
+	lea -160(sp),sp			; (SAVE's frame: the path at 92)
+	lea 92(sp),a1
+	jsr getpath
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne spfc
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	bsr sndneed
+	move.l SD_LEN(a1),d5
+	moveq #12+26+16,d4		; FORM, COMM, SSND's header, the samples (even)
+	add.l d5,d4
+	btst #0,d5
+	beq .e
+	addq.l #1,d4
+.e:
+	tst.l SD_LE(a1)
+	beq .nl
+	add.l #28+26,d4			; INST, MARK
+.nl:
+	move.l a1,-(sp)
+	jsr lsroom
+	move.l (sp)+,a1
+	move.l D_STRTOP(a6),a3
+	move.l #'FORM',d0
+	bsr wbe32
+	move.l d4,d0
+	subq.l #8,d0
+	bsr wbe32
+	move.l #'AIFF',d0
+	bsr wbe32
+	move.l #'COMM',d0
+	bsr wbe32
+	moveq #18,d0
+	bsr wbe32
+	moveq #1,d0			; one channel
+	bsr wbe16
+	move.l d5,d0			; the frames
+	bsr wbe32
+	moveq #8,d0			; 8 bits
+	bsr wbe16
+	moveq #0,d0			; the rate, as an 80 bit float
+	move.w SD_RATE(a1),d0
+	move.w #16383+31,d1
+.nm:
+	tst.l d0
+	bmi .nd
+	lsl.l #1,d0
+	subq.w #1,d1
+	bra .nm
+.nd:
+	exg d0,d1
+	bsr wbe16
+	move.l d1,d0
+	bsr wbe32
+	moveq #0,d0
+	bsr wbe32
+	tst.l SD_LE(a1)
+	beq .ss
+	move.l #'INST',d0
+	bsr wbe32
+	moveq #20,d0
+	bsr wbe32
+	move.l #$3c00007f,d0		; middle C, no detune, notes 0-127
+	bsr wbe32
+	move.l #$017f0000,d0		; velocities 1-127, no gain
+	bsr wbe32
+	moveq #1,d0			; the sustain loop: forwards, from marker 1 to 2
+	bsr wbe16
+	moveq #1,d0
+	bsr wbe16
+	moveq #2,d0
+	bsr wbe16
+	moveq #0,d0			; no release loop
+	bsr wbe16
+	bsr wbe32
+	move.l #'MARK',d0
+	bsr wbe32
+	moveq #18,d0
+	bsr wbe32
+	moveq #2,d0
+	bsr wbe16
+	moveq #1,d0
+	bsr wbe16
+	move.l SD_LS(a1),d0
+	bsr wbe32
+	moveq #0,d0			; (no name)
+	bsr wbe16
+	moveq #2,d0
+	bsr wbe16
+	move.l SD_LE(a1),d0
+	bsr wbe32
+	moveq #0,d0
+	bsr wbe16
+.ss:
+	move.l #'SSND',d0
+	bsr wbe32
+	moveq #8,d0
+	add.l d5,d0
+	bsr wbe32
+	moveq #0,d0
+	bsr wbe32
+	bsr wbe32
+	move.l SD_ADDR(a1),a0
+	move.l d5,d0
+.cp:
+	move.b (a0)+,(a3)+
+	subq.l #1,d0
+	bne .cp
+	btst #0,d5
+	beq .sv
+	clr.b (a3)+
+.sv:
+	move.l #$d8,d6			; SND
+	jmp savecommon
+
+; ---- the functions
+
+; PLAYING(v): -1 if voice v is playing, else 0. PLAYING(-1): if any is
+fn_playing:
+	moveq #'(',d0
+	jsr expect
+	jsr evalint			; (sparg1 refuses -1)
+	cmp.l #-1,d0
+	bne .p
+	cmp.l d0,d1
+	beq .p1
+.p:
+	tst.l d0
+	bne spfc
+.p1:
+	moveq #')',d0
+	jsr expect
+	moveq #0,d0			; the playing bits (little endian, at an odd address)
+	move.b IO_SND_PLAYING+3,d0
+	lsl.l #8,d0
+	move.b IO_SND_PLAYING+2,d0
+	lsl.l #8,d0
+	move.b IO_SND_PLAYING+1,d0
+	lsl.l #8,d0
+	move.b IO_SND_PLAYING,d0
+	cmp.l #-1,d1
+	beq .any
+	cmp.l #32,d1
+	bcc spfc
+	btst d1,d0
+	bra .t
+.any:
+	tst.l d0
+.t:
+	beq .no
+	moveq #-1,d0
+	moveq #-1,d1
+	jmp setint
+.no:
+	moveq #0,d0
+	moveq #0,d1
+	jmp setint
+
+; VOICEPOS(v): where voice v is in its sound (the sample, from its start)
+fn_voicepos:
+	bsr sparg1
+	cmp.l #32,d1
+	bcc spfc
+	move.l d1,d0
+	moveq #8,d1
+	bsr sndrd
+	move.l d2,d3
+	moveq #0,d1
+	bsr sndrd
+	move.l d3,d1
+	sub.l d2,d1
+	bcc .r
+	moveq #0,d1
+.r:
+	moveq #0,d0
+	jmp setint
+
+; VOICEREG(v, r): register r (0-8) of voice v
+fn_voicereg:
+	bsr sparg2
+	cmp.l #32,d1
+	bcc spfc
+	cmp.l #9,d2
+	bcc spfc
+	move.l d1,d0
+	move.l d2,d1
+	bsr sndrd
+	move.l d2,d1
+	moveq #0,d0
+	jmp setint
+
+; SOUNDLEN(n), SOUNDADDR(n), SOUNDRATE(n): sound n's length, address, rate (0: no sound n)
+fn_soundlen:
+	moveq #SD_LEN,d2
+	bra sndfn
+fn_soundaddr:
+	moveq #SD_ADDR,d2
+	bra sndfn
+fn_soundrate:
+	moveq #SD_RATE,d2
+sndfn:
+	move.w d2,-(sp)
+	bsr sparg1
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d1
+	move.w (sp)+,d2
+	bsr sndfind
+	beq .no
+	cmp.w #SD_RATE,d2
+	beq .w
+	move.l (a1,d2.w),d1
+	bra .r
+.w:
+	moveq #0,d1
+	move.w (a1,d2.w),d1
+	bra .r
+.no:
+	moveq #0,d1
+.r:
+	moveq #0,d0
+	jmp setint
+
+; SOUNDAVAIL: -1 if the console makes sound, else 0
+fn_soundavail:
+	bsr sndnoarg
+	tst.b IO_SND_AVAIL
+	bpl .no
+	moveq #-1,d0
+	moveq #-1,d1
+	jmp setint
+.no:
+	moveq #0,d0
+	moveq #0,d1
+	jmp setint
+
+; VOICEEND: the voice whose end called the ON SOUND handler (-1 before any)
+fn_voiceend:
+	bsr sndnoarg
+	move.w D_SNDV(a6),d1
+	ext.l d1
+	smi d0
+	ext.w d0
+	ext.l d0
+	jmp setint
+
+; an optional () after a function with no arguments
+sndnoarg:
+	jsr peek
+	cmp.b #'(',d0
+	bne .r
+	addq.l #1,a5
+	moveq #')',d0
+	jmp expect
+.r:
+	rts

@@ -19,7 +19,12 @@ st_help:
 	cmp #TK_ELSE
 	bne @topic
 @manual:
-	+LDI32 manual, a0
+	jsr sx_hman			; A2 = the manual (b816man.bin), Z set if it isn't there
+	bne +
+	jsr pstr
+	!tx "The manual isn't loaded (b816man.bin).",13,0
+	rts
++	+MOV32 a2, a0
 	jmp pager
 @topic:
 	; the topic: a keyword (a token) or a word
@@ -96,8 +101,9 @@ st_help:
 	brl @list
 +
 	; the help table: names, an empty name, the text
-	jsr sx_htab			; A2 = the help table (in the sprite worker)
+	jsr sx_htab			; A2 = the help table (b816man.bin)
 @l:
+	jsr hp_seg
 	jsr hp_a2b
 	beq @none			; the end of the table
 	stz d3				; matched
@@ -137,7 +143,7 @@ st_help:
 	jsr hp_row			; (a row, for the pager)
 	bpl +
 	rts
-+	jsr sx_htab			; A2 = the help table (in the sprite worker)
++	jsr sx_htab			; A2 = the help table (b816man.bin)
 	stz d4				; column
 	ldx #66				; the last column a name can start in
 	jsr hp_vm9
@@ -145,6 +151,7 @@ st_help:
 	ldx #26
 +	stx d7
 @ll:
+	jsr hp_seg
 	jsr hp_a2b
 	beq @le
 @ln:
@@ -202,6 +209,26 @@ hp_row:
 hp_a2b:
 	lda [a2]
 	and #$00ff
+	rts
+
+; the help text is in segments (b816gen.py): at the start of a table entry or a manual
+; line, $01 and a 3 byte address say it goes on there. Moves A2 there if so. Changes A, Y
+hp_seg:
+	lda [a2]
+	and #$00ff
+	cmp #1
+	bne @r
+	ldy #3
+	lda [a2],y
+	and #$00ff
+	pha
+	ldy #1
+	lda [a2],y
+	sta a2
+	pla
+	sta a2+2
+	bra hp_seg
+@r:
 	rts
 
 ; move A2 past the zero that ends the string at A2
@@ -283,6 +310,7 @@ pager:
 	ldx #39
 +	stx d5
 @line:
+	jsr hp_seg
 	jsr hp_a2b
 	bne +
 	rts

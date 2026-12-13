@@ -45,6 +45,8 @@ Options include:
 -x, --extract   Extract --source ProDOS file (at set prefix) to --dest linux filename
 -e, --emplace   Emplace --source linux filename into ProDOS directory specified by --prefix, as ProDOS filename --dest
 
+2IMG disk images. filer also works on Apple II emulator disk images in the 2IMG format (.2mg, .2img), such as IIgs 800K disks: it reads the 64 byte "2IMG" header and uses the blocks where the header says they start, so `./filer disk.2mg -l` catalogs it, and every other option works on it too. Only ProDOS order images can be used (DOS 3.3 order and nibble images are refused, with a message saying so). An image marked write protected in its header can be read but not changed. filer won't --create or --format a 2IMG image. --check may report "the header's byte $10 is $76, not $75" for directories made on a IIgs. ProDOS 8 always writes $75 there; filer reads such directories normally.
+
 Filer must respect all the pointers and internal data structures of a ProDOS 8 volume and not cause any corruption. The volx file should be capable of running through Mr. Fixit on an Apple IIgs emulator and showing no errors after a filer operation.
 
 MLI (both 65816 and 68000 versions)

@@ -952,15 +952,16 @@ SPRITEMEM address, length moves it.
 
 The area is used from the top down. Its fixed parts are at the very top:
 
-  end - $0CB0   32 bytes    a header: "SHPT", the start, the length, the
+  end - $0CB4   32 bytes    a header: "SHPU", the start, the length, the
                             floor, and where the free memory ends
-  end - $0C90   2 bytes     the hardware's sprite table: its count (63)
-  end - $0C8E   1134 bytes  63 sprite records of 18 bytes, linked in order
-  end - $0820   2048 bytes  the shape directory: 256 entries of 8 bytes
+  end - $0C94   2 bytes     the hardware's sprite table: its count (63)
+  end - $0C92   1134 bytes  63 sprite records of 18 bytes, linked in order
+  end - $0824   2048 bytes  the shape directory: 256 entries of 8 bytes
                             (size, key, where the pixels are)
-  end - $0020   24 bytes    the tile layer's settings, as the hardware reads
+  end - $0024   24 bytes    the tile layer's settings, as the hardware reads
                             them (see Tiles)
-  end - $0008   8 bytes     the tile count, the map's tile size
+  end - $000C   12 bytes    the tile count, the map's tile size, where the
+                            sound directory is (see Sound)
 
 (The header, the directory and the last 8 bytes are BASIC's own, in each
 CPU's byte order.)
@@ -978,7 +979,7 @@ used part, is refused (Out of memory, or ?Protected memory).
 A shape replaced by one of the same size or smaller reuses its memory; a
 bigger one gets new memory, and the old is only given back by SHAPECLEAR,
 which empties the area and puts the floor back at its start. In a 32K area
-29,520 bytes are free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230
+29,516 bytes are free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230
 of 8 x 8, or a mix. Big sets don't need a bigger area: load them at an address.
 
 The area and the tables loaded at addresses aren't part of BASIC's block, so
@@ -1028,7 +1029,7 @@ TILESET size, count [, address]
     Make a tile set of count (1-256) tiles of size x size pixels (8, 16, 32
     or 64), all black. It replaces the tile set there was. It goes into the
     sprite area (see Sprites), or at the address (even), checked like a
-    LOADSHAPES address. A 16 x 16 tile is 512 bytes, and the area has 29,520
+    LOADSHAPES address. A 16 x 16 tile is 512 bytes, and the area has 29,516
     bytes free, so a big set goes at an address above HIMEM:
       10 HIMEM &H14FFFF: TILESET 32, 64, &H150000
 TILEROW n, row, pixels$
@@ -1087,6 +1088,139 @@ SHAPECLEAR forgets a tile set or map that is in the sprite area (and turns
 the layer off); one at an address is kept. SPRITEMEM address, length forgets
 both. HIMEM and LOMEM won't take in either. The technical details are in
 docs/basic-tiles.md.
+
+
+Sound
+-----
+
+The console has 32 voices (0-31) that play 8 bit sounds out of memory, each at
+its own rate, volume, pan and filter (docs/audio.md). In BASIC a sound (0-255)
+is a run of samples in memory, and a voice plays a sound. Many voices can play
+the same sound at once, at different rates.
+
+  10 SOUNDS 1
+  20 LOADSOUND "/VOL0/DRUM.AIF", 0
+  30 LOADSOUND "/VOL0/FLUTE.AIF", 1
+  40 PLAY 0, 0
+  50 PLAY 1, 1, 11025, 40000, -16000
+  60 IF PLAYING(1) THEN 60
+
+Line 10 turns the sound on. Lines 20-30 load two sounds into the sprite area.
+Line 40 plays the drum on voice 0 at its own rate, full volume, in the middle;
+line 50 plays the flute on voice 1 at 11025 samples a second, a bit quieter
+and to the left. Line 60 waits until the flute has finished.
+
+Sounds live where shapes do: in the sprite area (see Sprites), or at an
+address the program gives, so big ones go above HIMEM:
+
+  10 HIMEM &H14FFFF: SOUNDS 1: LOADSOUND "/VOL0/MUSIC.AIF", 0, &H150000
+
+The first sound made takes 5,120 bytes of the area for the sound directory
+(256 entries), so a 32K area has about 24K left for samples. A sound replaced
+by one of the same length or shorter reuses its memory in the area.
+
+SOUNDS 1 / SOUNDS 0
+    Turn the sound on (every voice's registers cleared) or off. A voice can't
+    be set up or started while it's off (an Illegal function call).
+LOADSOUND path$, n [, address]
+    Load a sound file as sound n, into the sprite area, or at the (even)
+    address (checked like a LOADSHAPES address). The file is an AIFF file
+    (FORM AIFF; ProDOS type SND, $D8, or BIN): mono or stereo (the first
+    channel is taken), 8 or 16 bits (the high byte is taken), at its own rate
+    (1000-28000; outside that, the nearest). A sustain loop in it (its INST
+    and MARK chunks) becomes the sound's loop. A file that isn't AIFF is raw
+    8 bit unsigned samples at 11025 a second. An AIFF file this can't read is
+    an Illegal function call; a file that's neither SND nor BIN, a Bad file
+    mode error.
+SAVESOUND path$, n
+    Save sound n as an AIFF file (type SND): 8 bit mono at its rate, with its
+    loop as a sustain loop.
+MAKESOUND n, length [, rate [, address]]
+    Make sound n: length samples (1-16777215) of silence, at the rate (11025
+    if not given), in the area or at the address. Fill it with POKE:
+      10 MAKESOUND 0, 1000: A = SOUNDADDR(0)
+      20 FOR I = 0 TO 999: POKE A + I, (I MOD 50) * 5 AND 255: NEXT
+    The samples are signed: 0-127 above the middle, 128-255 below it.
+SOUNDLOOP n, start, end
+    Sound n loops over samples start to end - 1 until its voice is released
+    (SOUNDLOOP n, 0, 0: no loop). A voice set up after this uses it.
+SOUNDRATE n, rate
+    The rate sound n plays at when VOICE or PLAY isn't given one.
+SOUNDCLEAR
+    Forget every sound and stop every voice. The memory they had in the area
+    is given back by SHAPECLEAR.
+
+VOICE v, n [, rate [, volume [, pan [, filter]]]]
+    Set up voice v (0-31) to play sound n: from its first sample to its last,
+    with its loop, at the rate (1-28000; the sound's own if not given), the
+    volume (0-65535, full if not given), the pan (-32768 left to 32767 right,
+    0 the middle) and the filter (a low pass, 0 none, up to 65535). It doesn't
+    start.
+PLAY v, n [, rate [, volume [, pan [, filter]]]]
+    VOICE, then TRIGGER.
+TRIGGER v
+    Start voice v from the beginning of its sound (again, if it's playing).
+RELEASE v
+    Let voice v leave its loop and play on to the sound's end.
+VOICEOFF [v]
+    Stop voice v at once, or every voice.
+VOICERATE v, rate / VOICEVOL v, volume / VOICEPAN v, pan / VOICEFILTER v, f
+    Change one setting of voice v, even while it plays: a pitch bend, a fade.
+VOICEREG v, r, value
+    Set register r (0-7) of voice v as it is (docs/audio.md): 0 the start
+    address, 1 the end (its last sample), 2 the loop start, 3 the loop end (0:
+    no loop), 4 the rate, 5 the volume, 6 the pan, 7 the filter.
+VOICEMUTE v, 1 / 0
+    Mute voice v, or hear it again.
+VOICESOLO v, 1 / 0
+    Solo voice v: while any voice is soloed, only soloed voices are heard.
+SOUNDVOL volume
+    The master volume (0-65535).
+SOUNDMIX n
+    The voices are added up and divided by 2^n (0-5; 2 at the start), so one
+    voice is as loud alone as with others playing.
+
+ON SOUND GOSUB line
+    From now on, when a voice gets to the end of its sound by itself, the
+    program GOSUBs line between two statements; RETURN goes back to the
+    statement it was about to run. VOICEEND says which voice it was. While the
+    handler runs, other ends wait their turn. ON SOUND GOSUB 0 turns it off.
+    A voice stopped by VOICEOFF doesn't call it.
+      10 SOUNDS 1: LOADSOUND "/VOL0/NOTE.AIF", 0: ON SOUND GOSUB 100
+      20 PLAY 0, 0: PRINT "playing": GOTO 20
+      100 PRINT "voice"; VOICEEND; "is done": END
+
+PLAYING(v)
+    -1 if voice v is playing, otherwise 0. PLAYING(-1): if any voice is. The
+    console sets it as it plays, a few milliseconds behind: right after PLAY,
+    PLAYING may still be 0.
+VOICEPOS(v)
+    Where voice v is in its sound (the sample, from its start).
+VOICEREG(v, r)
+    Register r (0-8) of voice v; 8 is where it is playing (an address).
+SOUNDLEN(n), SOUNDADDR(n), SOUNDRATE(n)
+    Sound n's length, address and rate (0 if there is no sound n).
+SOUNDAVAIL
+    -1 if the console makes sound (fconsole with a sound device), else 0.
+    Without a device fconsole still plays the voices, in silence: they end,
+    and ON SOUND and PLAYING work. A console without sound (tconsole) plays
+    nothing, so no voice ever ends.
+VOICEEND
+    The voice whose end called the ON SOUND handler (-1 before any).
+
+When things happen:
+
+  cold start (B, Z)    the sound off, every sound forgotten
+  RUN, NEW, CLEAR      every voice stopped, ON SOUND off; sounds kept
+  END, the end of the  every voice stopped (an error ON ERROR traps doesn't)
+  program, an error,
+  STOP, Ctrl-Z
+  MONITOR, BYE         every voice stopped
+
+SHAPECLEAR forgets the sounds in the sprite area; those at an address are
+kept. SPRITEMEM address, length forgets every sound. HIMEM and LOMEM won't
+take in a sound at an address (?Protected memory, naming the sound). The
+technical details are in docs/basic-sound.md.
 
 
 Errors

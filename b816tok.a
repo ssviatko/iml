@@ -387,6 +387,11 @@ kwtab2:
 	!byte 1,0
 	!tx "TILEGRAB",0,"TILEROW",0,"TILEMAP",0,"LOADMAP",0,"SAVEMAP",0,"TILE",0
 	!tx "MAPROW",0,"SCROLL",0,"TILEWINDOW",0,"TILEKEY",0,"TILEAT",0
+	!tx "SOUNDS",0,"LOADSOUND",0,"SAVESOUND",0,"MAKESOUND",0,"SOUNDLOOP",0,"SOUNDRATE",0
+	!tx "SOUNDCLEAR",0,"VOICE",0,"TRIGGER",0,"RELEASE",0,"PLAY",0,"VOICEOFF",0
+	!tx "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0
+	!tx "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
+	!tx "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -724,6 +729,10 @@ newstmt:
 	beq @nb
 	jmp do_break
 @nb:
+	+LDDB D_SNDF			; ON SOUND: a voice that ended calls its handler
+	beq @nsd
+	jsr sx_poll
+@nsd:
 	+LDD32 D_VARBOT,d0		; temporaries start again (below the caller's, in a call)
 	+LDD32 D_TMPBASE,d1
 	ora d1
@@ -821,7 +830,7 @@ newstmt:
 @xs:
 	cmp #TX_SPRITES			; the sprites: b816sx.a
 	bcc @xs0
-	cmp #TX_TILEKEY+1
+	cmp #TX_SNDLAST+1
 	bcs @xs0
 	jsr sx_stmt
 	bra after_stmt
@@ -909,6 +918,7 @@ nextline:
 	+ERROR E_DF
 @pend:
 	jsr closeall			; the program ended: as END
+	jsr sx_halt
 @direct:
 	jmp ready
 
@@ -1014,6 +1024,10 @@ error:
 	sta d0
 @show:
 	+CLRDB D_INERR
+	+TSTD32 D_ERRLINE		; a program stopped: its voices too
+	beq +
+	jsr sx_halt
++
 	+LDD D_ERRCODE			; (d0 was changed by tk_lnum)
 	pha
 	jsr textback
@@ -1084,6 +1098,7 @@ gwnum:
 
 ; Ctrl-Z: stop, remembering where for CONT
 do_break:
+	jsr sx_sndoff			; (the voices stopped)
 	jsr textback
 	jsr col0
 	+TSTD32 D_CALLFR

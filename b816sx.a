@@ -18,6 +18,10 @@ SW_SAVE		= SW+56
 SW_TL1		= SW+64
 SW_TL2		= SW+68
 SW_TSAVE	= SW+72
+SW_SL1		= SW+76
+SW_SL2		= SW+80
+SW_SL3		= SW+84
+SW_SSAVE	= SW+88
 
 ; is the worker there ("IMLSPRWK" at +8)? Z set if so
 sx_there:
@@ -35,13 +39,46 @@ sx_there:
 @r:
 	rts
 
-; A2 = HELP's table, which is in the worker (+60); without the worker, an empty one
-sx_htab:
-	jsr sx_there
-	bne @e
-	lda+3 SW+60
+; HELP's text (b816man.bin, made by b816gen.py): its header at HELPHDR is "IMLHELPD", the
+; manual's address, the table's address
+HELPHDR		= $1f4000
+; is it there? Z clear if so
+sx_hthere:
+	lda+3 HELPHDR
+	cmp #$4d49
+	bne @no
+	lda+3 HELPHDR+2
+	cmp #$484c
+	bne @no
+	lda+3 HELPHDR+4
+	cmp #$4c45
+	bne @no
+	lda+3 HELPHDR+6
+	cmp #$4450
+	bne @no
+	lda #1
+	rts
+@no:
+	lda #0
+	rts
+; A2 = the manual, Z set if it isn't there
+sx_hman:
+	jsr sx_hthere
+	beq @r
+	lda+3 HELPHDR+8
 	sta a2
-	lda+3 SW+62
+	lda+3 HELPHDR+10
+	sta a2+2
+	lda #1
+@r:
+	rts
+; A2 = HELP's table; without b816man.bin, an empty one
+sx_htab:
+	jsr sx_hthere
+	beq @e
+	lda+3 HELPHDR+12
+	sta a2
+	lda+3 HELPHDR+14
 	sta a2+2
 	rts
 @e:
@@ -66,8 +103,9 @@ sx_stmt:
 	lda d0
 	and #$00ff
 	cmp #TX_LOADSHAPES
-	beq sx_load
-	cmp #TX_SAVESHAPES
+	bne +
+	jmp sx_load
++	cmp #TX_SAVESHAPES
 	bne +
 	jmp sx_save
 +	cmp #TX_LOADTILES
@@ -78,6 +116,12 @@ sx_stmt:
 ++	cmp #TX_SAVEMAP
 	bne +
 	jmp sx_tsave
++	cmp #TX_LOADSOUND
+	bne +
+	jmp sx_sload
++	cmp #TX_SAVESOUND
+	bne +
+	jmp sx_ssave
 +	jsl SW_STMT
 	rts
 
@@ -105,8 +149,12 @@ sx_clear:
 	+A16
 	rts
 
-; a cold start: the sprite area empty
+; a cold start: the sprite area empty, the sound off
 sx_cold:
+	+A8
+	lda #0
+	sta IO_SND_ON
+	+A16
 	jsr sx_there
 	bne sx_clear
 	jsl SW_COLD
@@ -274,6 +322,183 @@ sx_tsave:
 	+LDI32 $06,d7			; BIN
 	jmp savecommon
 
+; LOADSOUND path$, n [, address] (as st_load: 66 bytes for the path). An SND ($D8) or BIN
+; file, read where the worker says
+sx_sload:
+	tsc
+	sec
+	sbc #66
+	tcs
+	jsr fi_sa1
+	jsr getpath
+	jsl SW_SL1			; the rest of the arguments
+	lda #$0a			; GET_FILE_INFO: SND or BIN?
+	sta+3 FT
+	jsr fi_sa1
+	ldx #1
+	jsr put24
+	lda #$c4
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+5
+	and #$00ff
+	cmp #$d8
+	beq +
+	cmp #$06
+	beq +
+	+ERROR E_BM
++	jsr fi_sa1
+	jsr lsopen
+	beq +
+	jmp ferr
++	lda d5
+	+STDB D_LSREF			; (an error now closes it)
+	lda #2				; GET_EOF: its length -> D4
+	sta+3 FT
+	lda d5
+	+A8
+	sta+3 FT+1
+	+A16
+	lda #$d1
+	jsr mli
+	beq +
+	jmp ferr
++	lda+3 FT+2
+	sta d4
+	lda+3 FT+4
+	and #$00ff
+	sta d4+2
+	jsl SW_SL2			; -> A2 = where it goes
+	lda #0
+	+STDB D_LSREF			; (lsxfer closes it)
+	lda #$ca			; READ
+	jsr lsxfer
+	beq +
+	jmp ferr
++	jsl SW_SL3			; the sound from it
+	tsc
+	clc
+	adc #66
+	tcs
+	rts
+
+; SAVESOUND path$, n (as st_save: 132 bytes, SAVETEMP's path, the path)
+sx_ssave:
+	tsc
+	sec
+	sbc #132
+	tcs
+	jsr fi_sa1
+	jsr sv_a1p
+	jsr getpath
+	jsl SW_SSAVE			; the file at D_STRTOP, D4 long
+	+LDI32 $d8,d7			; SND
+	jmp savecommon
+
+; ---- the sound's hooks (docs/basic-sound.md). They keep the pseudo registers, and work
+; without the worker
+
+; every voice stops
+sx_sndoff:
+	+A8
+	lda #0
+	sta IO_SND_ALLOFF
+	+A16
+	rts
+
+; a program stopped (END, its end, an error): every voice stops, and an ON SOUND handler
+; that was running is over
+sx_halt:
+	jsr sx_sndoff
+	+CLRDB D_SNDIN
+	rts
+
+; RUN, NEW, CLEAR: every voice stops, ON SOUND off
+sx_sndclear:
+	jsr sx_halt
+	+CLRDB D_SNDF
+	lda #$ffff
+	+STD D_SNDV
+	; fall into sx_mask0
+; no end of sound events (the voices' mask bits clear, the waiting ones taken)
+sx_mask0:
+	lda #0
+	bra sx_mask
+; every voice's end an event
+sx_mask1:
+	lda #$ffff
+sx_mask:
+	+A8
+	sta IO_SND_IMASK
+	sta IO_SND_IMASK+1
+	sta IO_SND_IMASK+2
+	sta IO_SND_IMASK+3
+	ldx #40				; (at most 32 waiting)
+-	lda IO_SND_STROBE
+	bpl +
+	lda #0
+	sta IO_SND_STROBE
+	dex
+	bne -
++	+A16
+	rts
+
+; between statements, with ON SOUND set: a voice ended by itself? Then GOSUB the handler
+; (unless one is running), returning to this statement (A5). Only in a program
+sx_poll:
+	+LDDB D_SNDIN
+	bne @r
+	+A8
+	lda IO_SND_STROBE
+	+A16
+	and #$0080
+	beq @r
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	beq @r
+	+A8
+	lda IO_SND_SOURCE
+	+A16
+	and #$00ff
+	+STD D_SNDV
+	+A8
+	lda #0
+	sta IO_SND_STROBE		; (taken: the next waiting one shows)
+	+A16
+	lda #$ff
+	+STDB D_SNDIN
+	jsr gosubframe
+	ldy #FR_KIND			; (RETURN goes back to newstmt, not after_stmt)
+	lda #1
+	sta [a0],y
+	+LDD32 D_SNDLINE,d0
+	jmp goline
+@r:
+	rts
+
+; ON SOUND GOSUB line (0: off). A5 is at SOUND's TK_EXT
+sx_onsound:
+	+ADDI32 2,a5
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #TK_GOSUB
+	bne @sn
+	+INC32 a5
+	jsr jumpline
+	+TST32 d0
+	beq @off
+	+STD32 d0,D_SNDLINE
+	lda #$ff
+	+STDB D_SNDF
+	jmp sx_mask1
+@off:
+	+CLRDB D_SNDF
+	jmp sx_mask0
+@sn:
+	+ERROR E_SN
+
 ; the worker's calls into this bank
 fx_error = error
 fx_break = do_break
@@ -312,4 +537,7 @@ fx_putc:
 	rtl
 fx_lsroom:
 	jsr lsroom
+	rtl
+fx_pint:
+	jsr pint
 	rtl

@@ -1,4 +1,5 @@
-// filer - work on an IML volume file (vol0-volf: a ProDOS 8 volume, see docs/filer.md)
+// filer - work on an IML volume file (vol0-volf: a ProDOS 8 volume, see docs/filer.md), or
+// a ProDOS order 2IMG disk image (.2mg, from an Apple II emulator)
 //
 //   filer VOLFILE [options]
 //     -c, --create          make a new, empty volume file (65535 blocks)
@@ -29,12 +30,19 @@
 
 static FILE *g_vol;
 static const char *g_volname;
+static long g_dataoff = 0;		// where block 0 starts in the file (a 2IMG file: its header's offset)
+static uint32_t g_nblocks = 0;		// a 2IMG file: how many blocks it has (0: no limit)
+static int g_locked = 0;		// a 2IMG file marked write protected
 
 static int blockio(int a_dev, uint16_t a_block, uint8_t *a_buf, int a_write)
 {
 	if ((a_dev != 0) || (g_vol == NULL))
 		return E_NODEV;
-	if (fseek(g_vol, (long)a_block * PD_BLOCK, SEEK_SET) != 0)
+	if (g_nblocks && (a_block >= g_nblocks))
+		return E_IO;
+	if (a_write && g_locked)
+		return E_WRPROT;
+	if (fseek(g_vol, g_dataoff + (long)a_block * PD_BLOCK, SEEK_SET) != 0)
 		return E_IO;
 	if (a_write) {
 		if (fwrite(a_buf, 1, PD_BLOCK, g_vol) != PD_BLOCK)
@@ -497,6 +505,30 @@ int main(int argc, char **argv)
 	if (!g_vol) {
 		fprintf(stderr, "filer: can't open %s: %s\n", g_volname, strerror(errno));
 		return 1;
+	}
+	// a 2IMG (.2mg, .2img) disk image: a 64 byte header, then the blocks. Only ProDOS
+	// order images can be used (the format at +12: 0 DOS order, 1 ProDOS, 2 nibbles)
+	uint8_t hdr[64];
+	if (!create && (fread(hdr, 1, 64, g_vol) == 64) && (memcmp(hdr, "2IMG", 4) == 0)) {
+		uint32_t fmt = hdr[12] | (hdr[13] << 8) | (hdr[14] << 16) | ((uint32_t)hdr[15] << 24);
+		uint32_t flags = hdr[16] | (hdr[17] << 8) | (hdr[18] << 16) | ((uint32_t)hdr[19] << 24);
+		uint32_t blocks = hdr[20] | (hdr[21] << 8) | (hdr[22] << 16) | ((uint32_t)hdr[23] << 24);
+		uint32_t off = hdr[24] | (hdr[25] << 8) | (hdr[26] << 16) | ((uint32_t)hdr[27] << 24);
+		uint32_t len = hdr[28] | (hdr[29] << 8) | (hdr[30] << 16) | ((uint32_t)hdr[31] << 24);
+		if (fmt != 1) {
+			fprintf(stderr, "filer: %s is a 2IMG image in %s order; only ProDOS order images can be used\n",
+				g_volname, (fmt == 0) ? "DOS 3.3 sector" : "nibble");
+			return 1;
+		}
+		if ((blocks == 0) && len)
+			blocks = len / PD_BLOCK;
+		g_dataoff = off;
+		g_nblocks = blocks;
+		g_locked = (flags & 0x80000000u) != 0;
+		if (format) {
+			fprintf(stderr, "filer: won't format a 2IMG image (%s)\n", g_volname);
+			return 1;
+		}
 	}
 	pd_init(blockio);
 	pd_set_clock(now_date, now_time);

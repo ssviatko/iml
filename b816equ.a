@@ -47,6 +47,17 @@ IO_SND_OFF = IO+$109	; write a voice: it stops
 IO_SND_ON = IO+$111	; $80: sound on
 IO_SND_MIX = IO+$128	; the mix: the voices' sum / 2^n
 BEEPVOICE = 31	; BEEP's voice
+IO_SND_REG_READ = IO+$100	; write a voice: its register (IO_SND_REG_SELECT) -> IO_SND_REG
+IO_SND_RELEASE = IO+$108	; write a voice: it plays past its loop to its end
+IO_SND_AVAIL = IO+$110	; $80: the console makes sound
+IO_SND_ALLOFF = IO+$112	; write anything: every voice stops
+IO_SND_MASTER = IO+$113	; 2 bytes, little endian: the master volume
+IO_SND_PLAYING = IO+$115	; 4 bytes, little endian: a bit for each voice playing
+IO_SND_STROBE = IO+$11a	; $80: a voice ended by itself (write 0: taken, the next shows)
+IO_SND_SOURCE = IO+$11b	; which voice
+IO_SND_IMASK = IO+$11c	; 4 bytes: the voices whose end shows in IO_SND_STROBE
+IO_SND_MUTE = IO+$120	; 4 bytes: muted voices
+IO_SND_SOLO = IO+$124	; 4 bytes: soloed voices
 
 MLI_ENTRY = $1010	; the ProDOS 8 MLI in ROM (docs/mli.md): D6.B call, A6 table
 MLI_FILER = $1018	; the ROM filer's command line (returns when it quits)
@@ -204,7 +215,11 @@ D_FCOL = 2032	; 8 bytes: the column PRINT # is at in each file (stops at 255)
 D_FOUT = 2040	; .b putc writes to this file (1-8; PRINT #, WRITE #), 0 = screen
 D_LSREF = 2041	; .b LOADTEXT's file (its ref_num) while it reads it, else 0
 D_EDP = 2042	; EDIT: where it is in the edited text (0 = not taking it in)
-					; (2046-2047 free)
+D_PMSND = 2046	; .w ?Protected memory by a sound: its number
+D_SNDLINE = 1900	; ON SOUND GOSUB: the line,
+D_SNDV = 1904	; .w the voice whose end called it (-1: none yet; VOICEEND),
+D_SNDF = 1906	; .b ON SOUND is set,
+D_SNDIN = 1907	; .b its handler is running (no other event until it RETURNs)
 D_GSHIFT = 1908	; .w shift that brings the range under 65536
 D_GRNG16 = 1910	; .w the range shifted
 D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
@@ -472,13 +487,22 @@ TX_LOADTILES = 57
 TX_LOADMAP = 62
 TX_SAVEMAP = 63
 TX_TILE = 64	; a statement, and a function: TILE(x, y)
-TX_TILEKEY = 68	; the last statement
+TX_TILEKEY = 68	; a statement
 TX_TILEAT = 69	; a function
+; the sound: statements 70-91 (SOUND only in ON SOUND GOSUB), functions 92-97. SOUNDRATE
+; and VOICEREG are functions too (sprftab at their codes)
+TX_SOUNDS = 70
+TX_LOADSOUND = 71
+TX_SAVESOUND = 72
+TX_SOUNDRATE = 75
+TX_VOICEREG = 86
+TX_SOUND = 91
+TX_SNDLAST = 97	; the last two byte token
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER = 3	; (2: the sprite keywords, 3: the tiles. Older packs unpack)
+PACKVER = 4	; (2: the sprite keywords, 3: the tiles, 4: the sound. Older packs unpack)
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
 TK_ERR = TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -495,7 +519,7 @@ TK_LASTFN = $f8
 ; the sprites (from the sprites section)
 SPR_AREA = $170000	; the default sprite area
 SPR_LEN = $8000
-SPMAGIC = $53485054	; "SHPT" (SHPS before the tiles: an old area is set up again)
+SPMAGIC = $53485055	; "SHPU" (SHPS before the tiles, SHPT before the sound: an
 SH_START = 4
 SH_LEN = 8
 SH_FLOOR = 12
@@ -506,7 +530,16 @@ SH_DIR = 1168
 SH_LAY = 3216	; the tile layer's parameter block (24 bytes, little endian)
 SH_TCNT = 3240	; .l how many tiles the tile set has (0: no tile set)
 SH_MSZ = 3244	; .l the tile size LOADMAP's file gave (for SAVEMAP), or 0
-SH_SIZE = 3248
+SH_SDIR = 3248	; .l the sound directory (0: none yet)
+SH_SIZE = 3252
+NSND = 256	; sounds 0-255: their directory entries (BASIC's byte order)
+SD_ADDR = 0	; .l the first sample (0: no sound)
+SD_LEN = 4	; .l how many samples
+SD_LS = 8	; .l the loop's first sample
+SD_LE = 12	; .l the sample after the loop (0: no loop)
+SD_RATE = 16	; .w samples a second
+SD_AREA = 18	; .b 1: its memory is in the area (it may be reused)
+SD_SIZE = 20
 NSPR = 63
 SR_SIZE = 18
 SPRMAXF = 2+64*(14+2048)	; the biggest sprite table file

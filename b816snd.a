@@ -1,0 +1,1680 @@
+; IML BASIC for the 65816: the sound, in the sprite worker (b816spr.a includes this). It is
+; basic.s's sound section routine for routine (docs/basic-sound.md). The sound directory
+; is little endian here (BASIC's own byte order), big endian on the 68000; the samples and
+; the files are the same on both. ON SOUND GOSUB and the voices stopping at END, an error,
+; Ctrl-Z, RUN and the rest are in bank $1D (b816sx.a), so they work without the worker.
+
+!macro BCCFC {				; carry clear: Illegal function call
+	bcs .ok
+	brl spfc
+.ok
+}
+!macro BCSFC {
+	bcc .ok
+	brl spfc
+.ok
+}
+!macro BEQFC {
+	bne .ok
+	brl spfc
+.ok
+}
+!macro BNEFC {
+	beq .ok
+	brl spfc
+.ok
+}
+!macro LDE32 .o, .r {			; r = the long at A1 + o (a directory entry)
+	ldy #.o
+	lda [a1],y
+	sta .r
+	iny
+	iny
+	lda [a1],y
+	sta .r+2
+}
+!macro STE32 .r, .o {			; the long at A1 + o = r
+	ldy #.o
+	lda .r
+	sta [a1],y
+	iny
+	iny
+	lda .r+2
+	sta [a1],y
+}
+
+; ---------------------------------------------------------------- the directory
+
+; every voice stops
+sndalloff:
+	+A8
+	lda #0
+	sta IO_SND_ALLOFF
+	+A16
+	rts
+
+; A3 = the sound directory, made (empty, in the area) if there isn't one. Changes t1
+snddir:
+	+LDH32 SH_SDIR,a3
+	+TST32 a3
+	beq +
+	rts
++	+LDH32 SH_FREE,a3
+	+SUBI32 NSND*SD_SIZE,a3
+	+LDH32 SH_FLOOR,t1
+	+CMP32 t1,a3
+	bcs +
+	brl spom
++	+STH32 a3,SH_FREE
+	+STH32 a3,SH_SDIR
+	lda #0
+	ldy #0
+-	sta [a3],y
+	iny
+	iny
+	cpy #NSND*SD_SIZE
+	bne -
+	rts
+
+; A = D1 x SD_SIZE (D1 < 256)
+sndoff:
+	lda d1
+	asl
+	asl
+	sta t0
+	asl
+	asl
+	clc
+	adc t0
+	rts
+
+; D1 = a sound number -> A1 = its entry (Illegal function call if not 0-255). Changes
+; A3, t0-t1
+sndent:
+	lda d1+2
+	+BNEFC
+	lda d1
+	cmp #NSND
+	+BCSFC
+	jsr snddir
+	jsr sndoff
+	clc
+	adc a3
+	sta a1
+	lda a3+2
+	adc #0
+	sta a1+2
+	rts
+
+; the same, and the sound must exist
+sndneed:
+	jsr sndent
+	ldy #SD_ADDR
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	+BEQFC
+	rts
+
+; D1 = a sound number (0-255, else Illegal function call) -> A1 = its entry, Z set if
+; there's no such sound. Changes t0
+sndfind:
+	lda d1+2
+	+BNEFC
+	lda d1
+	cmp #NSND
+	+BCSFC
+	+LDH32 SH_SDIR,a1
+	+TST32 a1
+	beq @r
+	jsr sndoff
+	clc
+	adc a1
+	sta a1
+	lda a1+2
+	adc #0
+	sta a1+2
+	ldy #SD_ADDR
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+@r:
+	rts
+
+; voices playing memory D0..D1-1 (their start register in it) stop. Keeps the pseudo
+; registers but SL0-SL3
+sndstopr:
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 d2
+	+MOV32 d0,SL0
+	+MOV32 d1,SL2
+	lda #31
+	sta d0
+	stz d0+2
+@v:
+	stz d1
+	jsr sndrd
+	+CMP32 SL0,d2
+	bcc @n
+	+CMP32 SL2,d2
+	bcs @n
+	+A8
+	lda d0
+	sta IO_SND_OFF
+	+A16
+@n:
+	dec d0
+	bpl @v
+	+POP32 d2
+	+POP32 d1
+	+POP32 d0
+	rts
+
+; sound A1 is forgotten (its voices stopped). Keeps the pseudo registers but SL0-SL3
+sndforget:
+	ldy #SD_ADDR
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	beq @r
+	+PUSH32 d0
+	+PUSH32 d1
+	+LDE32 SD_ADDR,d0
+	+LDE32 SD_LEN,d1
+	+ADD32 d0,d1
+	jsr sndstopr
+	lda #0
+	ldy #SD_ADDR
+	sta [a1],y
+	iny
+	iny
+	sta [a1],y
+	+POP32 d1
+	+POP32 d0
+@r:
+	rts
+
+; room in the area for D4 bytes of sound D1 -> A0 (the old sound's memory if it was in the
+; area and is big enough; its voices stop), A1 = its entry. Keeps D3-D7, A2
+sndarea:
+	jsr sndent
+	+LDE32 SD_ADDR,t5
+	+TST32 t5
+	beq @new
+	jsr sndforget
+	ldy #SD_AREA
+	lda [a1],y
+	and #$00ff
+	beq @new
+	+LDE32 SD_LEN,t0
+	+CMP32 d4,t0
+	bcc @new
+	+MOV32 t5,a0
+	rts
+@new:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	jmp tplace
+
+; SHAPECLEAR's part (the area is empty again): sounds in it are forgotten; sounds at an
+; address are kept (and keep the floor above them), so the directory moves to the top of
+; the empty area (or is dropped if none is left). Changes D0-D1, A0-A1
+sndshclr:
+	+LDH32 SH_SDIR,a0
+	+TST32 a0
+	bne +
+	rts
++	lda #0
+	ldy #SH_SDIR
+	sta [a4],y
+	iny
+	iny
+	sta [a4],y
+	+MOV32 a0,a1
+	stz SL4				; (how many are kept)
+	lda #NSND
+	sta SL5
+@l:
+	ldy #SD_ADDR
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	beq @n
+	ldy #SD_AREA
+	lda [a1],y
+	and #$00ff
+	beq @k
+	jsr sndforget
+	bra @n
+@k:
+	inc SL4
+	+LDE32 SD_ADDR,d0
+	+LDE32 SD_LEN,d1
+	+ADD32 d0,d1
+	jsr spfloor
+@n:
+	+ADDI32 SD_SIZE,a1
+	dec SL5
+	bne @l
+	lda SL4
+	beq @r
+	+LDH32 SH_FREE,a1		; the new place: at or above the old one, so the
+	+SUBI32 NSND*SD_SIZE,a1		; entries are copied from the end down
+	+LDH32 SH_FLOOR,t1
+	+CMP32 t1,a1
+	bcc @r				; (no room left: they're all forgotten)
+	+STH32 a1,SH_FREE
+	+STH32 a1,SH_SDIR
+	ldy #NSND*SD_SIZE-2
+-	lda [a0],y
+	sta [a1],y
+	dey
+	dey
+	bpl -
+@r:
+	rts
+
+; D0..D1-1 must not hold shapes' pixels (a table loaded at an address): ?Protected memory
+; if it does. Keeps D0-D1, A1
+sndshp:
+	+MOV32 a4,a0
+	+ADDI32 SH_DIR,a0
+	ldx #256
+@l:
+	lda [a0]
+	and #$00ff
+	beq @n
+	jsr pixa
+	sta t2
+	ldy #4				; its pixels: t3..t4-1
+	lda [a0],y
+	sta t3
+	ldy #6
+	lda [a0],y
+	sta t3+2
+	clc
+	lda t3
+	adc t2
+	sta t4
+	lda t3+2
+	adc #0
+	sta t4+2
+	+CMP32 t4,d0
+	bcs @n
+	+CMP32 d1,t3
+	bcs @n
+	+DEC32 t4
+	+LEAS pm_shp,a0
+	brl pmerr
+@n:
+	+ADDI32 8,a0
+	dex
+	bne @l
+	rts
+
+; sprotect's and spblock's part: D0..D1-1 must not hold a sound at an address (sounds in
+; the area are the area's): ?Protected memory, naming it. Changes A0, X, t3-t4
+sndovl:
+	+LDH32 SH_SDIR,a0
+	+TST32 a0
+	beq @r
+	ldx #0
+@l:
+	ldy #SD_ADDR
+	lda [a0],y
+	sta t3
+	iny
+	iny
+	lda [a0],y
+	sta t3+2
+	+TST32 t3
+	beq @n
+	ldy #SD_AREA
+	lda [a0],y
+	and #$00ff
+	bne @n
+	ldy #SD_LEN
+	clc
+	lda [a0],y
+	adc t3
+	sta t4
+	iny
+	iny
+	lda [a0],y
+	adc t3+2
+	sta t4+2
+	+CMP32 t4,d0
+	bcs @n
+	+CMP32 d1,t3
+	bcs @n
+	txa				; its number
+	+STD D_PMSND
+	+DEC32 t4
+	+LEAS pm_snd,a0
+	brl pmerr
+@n:
+	+ADDI32 SD_SIZE,a0
+	inx
+	cpx #NSND
+	bne @l
+@r:
+	rts
+pm_snd:
+	!tx "sound",0
+
+; ---------------------------------------------------------------- the hardware
+
+; register D1 of voice D0 = D2 (keeps all but A)
+sndreg:
+	+A8
+	lda d2
+	sta IO_SND_REG
+	lda d2+1
+	sta IO_SND_REG+1
+	lda d2+2
+	sta IO_SND_REG+2
+	lda d2+3
+	sta IO_SND_REG+3
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; D2 = register D1 of voice D0 (keeps all else but A)
+sndrd:
+	+A8
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_READ
+	+A16
+	lda IO_SND_REG
+	sta d2
+	lda IO_SND_REG+2
+	sta d2+2
+	rts
+
+; the sound must be on (SOUNDS 1), else Illegal function call
+sndon:
+	+A8
+	lda IO_SND_ON
+	+A16
+	and #$0080
+	+BEQFC
+	rts
+
+; D_GARG -> D0 = a voice (0-31, else Illegal function call)
+sndvarg:
+	+LDD32 D_GARG,d0
+	lda d0+2
+	+BNEFC
+	lda d0
+	cmp #32
+	+BCSFC
+	rts
+
+; D2 must be a rate: 1-28000
+sndrate:
+	lda d2+2
+	+BNEFC
+	lda d2
+	+BEQFC
+	cmp #28001
+	+BCSFC
+	rts
+; D2 must be 0-65535
+snd16:
+	lda d2+2
+	+BNEFC
+	rts
+; D2 must be a pan, -32768 to 32767 -> D2 = it as 16 bits
+sndpan:
+	lda d2+2
+	beq @p
+	cmp #$ffff
+	+BNEFC
+	lda d2
+	bmi @k
+	brl spfc
+@p:
+	lda d2
+	bpl @k
+	brl spfc
+@k:
+	stz d2+2
+	rts
+
+; ---------------------------------------------------------------- the statements
+
+; SOUNDS 1 / SOUNDS 0: the sound on (every voice's registers cleared) or off
+st_sounds:
+	lda #1
+	ldx #1
+	jsr spargs
+	+LDD32 D_GARG,d0
+	lda d0+2
+	+BNEFC
+	lda d0
+	cmp #2
+	+BCSFC
+	tax
+	+A8
+	lda #0
+	cpx #0
+	beq +
+	lda #$80
++	sta IO_SND_ON
+	+A16
+	rts
+
+; SOUNDVOL volume: the master volume (0-65535)
+st_soundvol:
+	lda #1
+	ldx #1
+	jsr spargs
+	+LDD32 D_GARG,d2
+	jsr snd16
+	+A8
+	lda d2
+	sta IO_SND_MASTER
+	lda d2+1
+	sta IO_SND_MASTER+1
+	+A16
+	rts
+
+; SOUNDMIX n: the voices' sum / 2^n (0-5)
+st_soundmix:
+	lda #1
+	ldx #1
+	jsr spargs
+	+LDD32 D_GARG,d0
+	lda d0+2
+	+BNEFC
+	lda d0
+	cmp #6
+	+BCSFC
+	+A8
+	sta IO_SND_MIX
+	+A16
+	rts
+
+; VOICE v, n [, rate [, volume [, pan [, filter]]]]: voice v set up to play sound n (not
+; started). PLAY: the same, and started
+st_voice:
+	lda #2
+	ldx #6
+	jsr spargs
+	jsr sparea
+	jmp sndvoice
+st_play:
+	lda #2
+	ldx #6
+	jsr spargs
+	jsr sparea
+	jsr sndvoice
+	+A8
+	lda d0
+	sta IO_SND_TRIGGER
+	+A16
+	rts
+
+; voice D_GARG's registers from sound D_GARG+4 and the rest of the arguments -> D0 = it
+sndvoice:
+	jsr sndon
+	jsr sndvarg
+	+MOV32 d0,d7
+	+LDD32 D_GARG+4,d1
+	jsr sndneed
+	ldy #SD_RATE			; the rate: the sound's own, if not given
+	lda [a1],y
+	sta d3
+	stz d3+2
+	+LDD D_GCNT
+	cmp #3
+	bcc @v
+	+LDD32 D_GARG+8,d2
+	jsr sndrate
+	+MOV32 d2,d3
+@v:
+	+LDI32 65535,d4			; the volume: full
+	+LDD D_GCNT
+	cmp #4
+	bcc @p
+	+LDD32 D_GARG+12,d2
+	jsr snd16
+	+MOV32 d2,d4
+@p:
+	+CLR32 d5			; the pan: the middle
+	+LDD D_GCNT
+	cmp #5
+	bcc @f
+	+LDD32 D_GARG+16,d2
+	jsr sndpan
+	+MOV32 d2,d5
+@f:
+	+CLR32 d6			; the filter: none
+	+LDD D_GCNT
+	cmp #6
+	bcc @w
+	+LDD32 D_GARG+20,d2
+	jsr snd16
+	+MOV32 d2,d6
+@w:
+	+MOV32 d7,d0
+	stz d1+2
+	stz d1				; 0 the start, 1 the end (its last sample)
+	+LDE32 SD_ADDR,d2
+	jsr sndreg
+	inc d1
+	ldy #SD_LEN
+	clc
+	lda [a1],y
+	adc d2
+	sta d2
+	iny
+	iny
+	lda [a1],y
+	adc d2+2
+	sta d2+2
+	+DEC32 d2
+	jsr sndreg
+	+CLR32 d2			; 2, 3 the loop (0: none)
+	+CLR32 d7
+	ldy #SD_LE
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	beq @nl
+	+LDE32 SD_ADDR,d2
+	+MOV32 d2,d7
+	ldy #SD_LS
+	clc
+	lda [a1],y
+	adc d2
+	sta d2
+	iny
+	iny
+	lda [a1],y
+	adc d2+2
+	sta d2+2
+	ldy #SD_LE
+	clc
+	lda [a1],y
+	adc d7
+	sta d7
+	iny
+	iny
+	lda [a1],y
+	adc d7+2
+	sta d7+2
+	+DEC32 d7
+@nl:
+	lda #2
+	sta d1
+	jsr sndreg
+	+MOV32 d7,d2
+	lda #3
+	sta d1
+	jsr sndreg
+	lda #4
+	sta d1
+	+MOV32 d3,d2
+	jsr sndreg
+	lda #5
+	sta d1
+	+MOV32 d4,d2
+	jsr sndreg
+	lda #6
+	sta d1
+	+MOV32 d5,d2
+	jsr sndreg
+	lda #7
+	sta d1
+	+MOV32 d6,d2
+	jmp sndreg
+
+; TRIGGER v: start voice v. RELEASE v: let it play out past its loop
+st_trigger:
+	lda #1
+	ldx #1
+	jsr spargs
+	jsr sndon
+	jsr sndvarg
+	+A8
+	lda d0
+	sta IO_SND_TRIGGER
+	+A16
+	rts
+st_release:
+	lda #1
+	ldx #1
+	jsr spargs
+	jsr sndon
+	jsr sndvarg
+	+A8
+	lda d0
+	sta IO_SND_RELEASE
+	+A16
+	rts
+
+; VOICEOFF [v]: stop voice v at once, or every voice
+st_voiceoff:
+	jsl fx_peek
+	and #$00ff
+	beq @all
+	cmp #':'
+	beq @all
+	cmp #TK_ELSE
+	beq @all
+	lda #1
+	ldx #1
+	jsr spargs
+	jsr sndvarg
+	+A8
+	lda d0
+	sta IO_SND_OFF
+	+A16
+	rts
+@all:
+	jmp sndalloff
+
+; VOICERATE v, rate / VOICEVOL v, volume / VOICEPAN v, pan / VOICEFILTER v, filter
+st_voicerate:
+	lda #4
+	bra sndset
+st_voicevol:
+	lda #5
+	bra sndset
+st_voicepan:
+	lda #6
+	bra sndset
+st_voicefilter:
+	lda #7
+sndset:
+	pha
+	lda #2
+	ldx #2
+	jsr spargs
+	jsr sndon
+	jsr sndvarg
+	+LDD32 D_GARG+4,d2
+	pla
+	sta d1
+	stz d1+2
+	cmp #4
+	bne @v
+	jsr sndrate
+	jmp sndreg
+@v:
+	cmp #6
+	bne @f
+	jsr sndpan
+	jmp sndreg
+@f:
+	jsr snd16
+	jmp sndreg
+
+; VOICEREG v, r, value: register r (0-7) of voice v, as it is
+st_voicereg:
+	lda #3
+	ldx #3
+	jsr spargs
+	jsr sndon
+	jsr sndvarg
+	+LDD32 D_GARG+4,d1
+	lda d1+2
+	+BNEFC
+	lda d1
+	cmp #8
+	+BCSFC
+	+LDD32 D_GARG+8,d2
+	lda d1
+	cmp #4
+	bcs @w
+	lda d2+2			; 0-3: addresses, 24 bits
+	and #$ff00
+	+BNEFC
+	jmp sndreg
+@w:
+	lda d2+2			; 4-7: 16 bits (a pan may be negative)
+	beq @ok
+	cmp #$ffff
+	+BNEFC
+	lda d2
+	bmi @ok
+	brl spfc
+@ok:
+	stz d2+2
+	jmp sndreg
+
+; VOICEMUTE v, 1 / 0 and VOICESOLO v, 1 / 0
+st_voicemute:
+	lda #0
+	bra sndbit
+st_voicesolo:
+	lda #IO_SND_SOLO-IO_SND_MUTE
+sndbit:
+	pha
+	lda #2
+	ldx #2
+	jsr spargs
+	jsr sndvarg
+	+LDD32 D_GARG+4,d2
+	lda d2+2
+	+BNEFC
+	lda d2
+	cmp #2
+	+BCSFC
+	pla
+	sta t0
+	lda d0				; its byte
+	lsr
+	lsr
+	lsr
+	clc
+	adc t0
+	tax
+	lda d0				; its bit
+	and #7
+	tay
+	lda #1
+-	dey
+	bmi +
+	asl
+	bra -
++	sta t0
+	+A8
+	lda IO_SND_MUTE,x
+	ora t0
+	ldy d2
+	bne +
+	eor t0
++	sta IO_SND_MUTE,x
+	+A16
+	rts
+
+; LOADSOUND path$, n [, address] (b816sx.a has the file): the arguments after the path ->
+; D_GARG = n, D_GARG+4 = the (even) address, or $FFFFFFFF: the area
+sl1:
+	+FEXPECT ','
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	ora d1+2
+	+BNEFC
+	lda d1
+	cmp #NSND
+	+BCSFC
+	+STD32 d1,D_GARG
+	lda #$ffff
+	sta t0
+	sta t0+2
+	+STD32 t0,D_GARG+4
+	jsl fx_peek
+	and #$00ff
+	cmp #','
+	bne @go
+	+INC32 a5
+	jsl fx_evaladdr
+	lda d1
+	ora d1+2
+	beq @go
+	lda d1
+	lsr
+	+BCSFC
+	+STD32 d1,D_GARG+4
+@go:
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jmp sndent			; (the directory, before the memory is taken)
+
+; the file is D4 bytes long -> A2 = where it is read to: at the address (the old sound
+; there forgotten, the range checked), or the free memory (it's copied to the area later)
+sl2:
+	jsr sparea
+	+LDD32 D_GARG+4,d0
+	lda d0+2
+	cmp #$ffff
+	beq @ar
+	+LDD32 D_GARG,d1
+	jsr sndent
+	jsr sndforget			; (the old sound n may be there)
+	+LDD32 D_GARG+4,d0
+	+MOV32 d0,d1
+	+ADD32 d4,d1
+	stz d2
+	jsr sprotect
+	jsr sndshp
+	+MOV32 d0,a2
+	rts
+@ar:
+	jsl fx_lsroom
+	+LDD32 D_STRTOP,a2
+	rts
+
+; the file has been read to A2, D4 long: sound D_GARG from it
+sl3:
+	jsr sparea
+	jsr sndconv			; -> samples from A2 on: D5, D6 the rate, D3-D7 the loop
+	+LDD32 D_GARG+4,d0
+	lda d0+2
+	cmp #$ffff
+	beq @pl
+	+MOV32 d0,d1			; in place: the floor goes up past it
+	+ADD32 d5,d1
+	jsr spfloor
+	+LDD32 D_GARG,d1
+	jsr sndent
+	+LDD32 D_GARG+4,a0
+	stz d2
+	bra sndset2
+@pl:
+	+LDD32 D_GARG,d1
+	+MOV32 d5,d4
+	jsr sndarea			; -> A0, A1
+	+PUSH32 a0
+	+MOV32 d5,t1
+-	+A8
+	lda [a2]
+	sta [a0]
+	+A16
+	+INC32 a2
+	+INC32 a0
+	+DEC32 t1
+	+TST32 t1
+	bne -
+	+POP32 a0
+	lda #1
+	sta d2
+; entry A1: the sound at A0, D5 samples, the loop D3-D7, the rate D6, in the area if D2 = 1
+sndset2:
+	+STE32 a0,SD_ADDR
+	+STE32 d5,SD_LEN
+	+STE32 d3,SD_LS
+	+STE32 d7,SD_LE
+	ldy #SD_RATE
+	lda d6
+	sta [a1],y
+	ldy #SD_AREA			; (and the pad byte, 0)
+	lda d2
+	and #$00ff
+	sta [a1],y
+	rts
+
+; A = the big endian word at A0, A0 past it
+rbw:
+	lda [a0]
+	xba
+	pha
+	+ADDI32 2,a0
+	pla
+	rts
+; D0 = the big endian word at A0 (A too), A0 past it
+rbe16:
+	jsr rbw
+	sta d0
+	stz d0+2
+	rts
+; D0 = the big endian long at A0, A0 past it
+rbe32:
+	jsr rbw
+	pha
+	jsr rbw
+	sta d0
+	pla
+	sta d0+2
+	rts
+
+; the file at A2, D4 bytes long -> 8 bit signed samples from A2 on: D5 of them, D6 the
+; rate, D3 / D7 the loop's start / end (D7 = 0: no loop). An AIFF file (FORM AIFF): COMM,
+; SSND, and INST's sustain loop with its MARK markers; any channels (the first is taken)
+; and sample size (the high byte is taken). Not FORM: raw 8 bit unsigned samples at 11025
+; a second. Illegal function call if it's FORM but not a sound this can read.
+; Uses D_GARG+8 on, SL0-SL7
+sndconv:
+	+CLR32 d3
+	+CLR32 d7
+	+CMPI32 12,d4
+	bcs +
+	brl @raw
++	+MOV32 a2,a0
+	jsr rbe32
+	+CMPI32 $464f524d,d0		; "FORM"
+	beq +
+	brl @raw
++	+MOV32 a2,a0
+	+ADDI32 8,a0
+	jsr rbe32
+	+CMPI32 $41494646,d0		; "AIFF"
+	+BNEFC
+	+MOV32 a2,SL0			; SL0: the file's end
+	+ADD32 d4,SL0
+	+CLR32 a1			; A1: COMM's data, A3: SSND's, D5: INST's, D6: MARK's
+	+CLR32 a3
+	+CLR32 d5
+	+CLR32 d6
+@ch:
+	sec				; room for a chunk's header?
+	lda SL0
+	sbc a0
+	sta t0
+	lda SL0+2
+	sbc a0+2
+	sta t0+2
+	+CMPI32 8,t0
+	bcs +
+	brl @done
++	jsr rbe32
+	+MOV32 d0,d1			; its name
+	jsr rbe32			; its length
+	+CMPI32 $434f4d4d,d1		; "COMM"
+	bne +
+	+MOV32 a0,a1
++	+CMPI32 $53534e44,d1		; "SSND"
+	bne +
+	+MOV32 a0,a3
++	+CMPI32 $494e5354,d1		; "INST"
+	bne +
+	+MOV32 a0,d5
++	+CMPI32 $4d41524b,d1		; "MARK"
+	bne +
+	+MOV32 a0,d6
++	+INC32 d0			; (padded to even)
+	lda d0
+	and #$fffe
+	sta d0
+	sec
+	lda SL0
+	sbc a0
+	sta d1
+	lda SL0+2
+	sbc a0+2
+	sta d1+2
+	+CMP32 d0,d1
+	bcs +
+	brl @done
++	+ADD32 d0,a0
+	brl @ch
+@done:
+	+TST32 a1
+	+BEQFC
+	+TST32 a3
+	+BEQFC
+	+MOV32 a1,a0			; COMM: the channels, the frames, the sample size, the rate
+	jsr rbe16
+	+BEQFC
+	cmp #17
+	+BCSFC
+	sta SL2
+	jsr rbe32
+	+TST32 d0
+	+BEQFC
+	lda d0+2
+	and #$ff00
+	+BNEFC
+	+STD32 d0,D_GARG+12		; the frames
+	jsr rbe16
+	+BEQFC
+	cmp #33
+	+BCSFC
+	clc
+	adc #7
+	lsr
+	lsr
+	lsr
+	sta SL3
+	stz t0				; bytes a frame: that times the channels
+	ldx SL2
+-	clc
+	lda t0
+	adc SL3
+	sta t0
+	dex
+	bne -
+	stz t0+2
+	+STD32 t0,D_GARG+8
+	jsr rbe16			; the rate: an 80 bit float, its exponent
+	and #$7fff
+	sec
+	sbc #16383
+	sta SL3
+	jsr rbe32			; and the mantissa's top 32 bits
+	lda SL3
+	bmi @r0
+	cmp #32
+	bcs @rh
+	sta t0
+	lda #31
+	sec
+	sbc t0
+	tax
+	beq @rt
+-	+LSR32 d0
+	dex
+	bne -
+	bra @rt
+@r0:
+	+CLR32 d0
+	bra @rt
+@rh:
+	+LDI32 28000,d0
+@rt:
+	+CMPI32 1000,d0
+	bcs +
+	+LDI32 1000,d0
++	+CMPI32 28001,d0
+	bcc +
+	+LDI32 28000,d0
++	+STD32 d0,D_GARG+16
+	+MOV32 a3,a0			; SSND: the offset, the block size, the frames
+	jsr rbe32
+	+ADDI32 4,a0
+	+ADD32 d0,a0
+	+MOV32 a0,a3			; A3: the first frame
+	sec				; they must all be in the file
+	lda SL0
+	sbc a3
+	sta d1
+	lda SL0+2
+	sbc a3+2
+	sta d1+2
+	+BCCFC
+	+LDD32 D_GARG+12,t0		; the frames x the bytes a frame (64 at most)
+	+LDD32 D_GARG+8,t1
+	+CLR32 t2
+@mu:
+	lda t1
+	beq @me
+	lsr
+	sta t1
+	bcc @m0
+	+ADD32 t0,t2
+@m0:
+	+LSL32 t0
+	bra @mu
+@me:
+	+CMP32 t2,d1
+	+BCCFC
+	lda #$ffff			; the loop: INST's sustain loop, if it has one
+	sta d3
+	sta d3+2
+	sta d7
+	sta d7+2
+	+TST32 d5
+	bne +
+	brl @nl
++	+TST32 d6
+	bne +
+	brl @nl
++	+MOV32 d5,a0
+	+ADDI32 8,a0
+	jsr rbe16			; the play mode
+	beq @nl
+	jsr rbe16			; the markers of its start and end
+	sta SL4
+	jsr rbe16
+	sta SL5
+	+MOV32 d6,a0			; MARK: the markers
+	jsr rbe16
+	sta SL6
+@m:
+	lda SL6
+	beq @nl
+	dec SL6
+	sec
+	lda SL0
+	sbc a0
+	sta t0
+	lda SL0+2
+	sbc a0+2
+	sta t0+2
+	+CMPI32 7,t0
+	bcc @nl
+	jsr rbe16			; its id
+	sta SL7
+	jsr rbe32			; its position
+	lda SL7
+	cmp SL4
+	bne +
+	+MOV32 d0,d3
++	lda SL7
+	cmp SL5
+	bne +
+	+MOV32 d0,d7
++	lda [a0]			; its name: a count, the bytes, padded to even
+	and #$00ff
+	ora #1
+	inc
+	clc
+	adc a0
+	sta a0
+	lda a0+2
+	adc #0
+	sta a0+2
+	bra @m
+@nl:
+	+LDD32 D_GARG+12,d5		; D5: the frames
+	+CMP32 d7,d5			; a loop needs start < end <= the frames
+	bcc @nol
+	+CMP32 d7,d3
+	bcc @cv
+@nol:
+	+CLR32 d3
+	+CLR32 d7
+@cv:
+	+LDD32 D_GARG+8,t1		; the first byte of each frame, packed down from A2
+	+MOV32 a2,a0
+	+MOV32 d5,t0
+@cl:
+	+A8
+	lda [a3]
+	sta [a0]
+	+A16
+	+INC32 a0
+	+ADD32 t1,a3
+	+DEC32 t0
+	+TST32 t0
+	bne @cl
+	+LDD32 D_GARG+16,d6
+	rts
+@raw:
+	+TST32 d4
+	+BEQFC
+	+MOV32 d4,d5
+	+MOV32 a2,a0
+	+MOV32 d4,t0
+@rx:
+	+A8
+	lda [a0]
+	eor #$80
+	sta [a0]
+	+A16
+	+INC32 a0
+	+DEC32 t0
+	+TST32 t0
+	bne @rx
+	+LDI32 11025,d6
+	rts
+
+; MAKESOUND n, length [, rate [, address]]: sound n, length samples (1-16777215) of silence
+; at the rate (11025 if not given), in the area or at the (even) address
+st_makesound:
+	lda #2
+	ldx #4
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG+4,d5
+	lda d5+2
+	and #$ff00
+	+BNEFC
+	+TST32 d5
+	+BEQFC
+	+LDI32 11025,d6
+	+LDD D_GCNT
+	cmp #3
+	bcc @r
+	+LDD32 D_GARG+8,d2
+	jsr sndrate
+	+MOV32 d2,d6
+@r:
+	+LDD32 D_GARG,d1
+	jsr sndent
+	+LDD D_GCNT
+	cmp #4
+	bcc @ar
+	+LDD32 D_GARG+12,d0
+	+TST32 d0
+	beq @ar
+	lda d0
+	lsr
+	+BCSFC
+	jsr sndforget
+	+MOV32 d0,d1
+	+ADD32 d5,d1
+	stz d2
+	jsr sprotect
+	jsr sndshp
+	jsr spfloor
+	+MOV32 d0,a0
+	stz d2
+	bra @z
+@ar:
+	+MOV32 d5,d4
+	jsr sndarea
+	lda #1
+	sta d2
+@z:
+	+MOV32 a0,a2
+	+MOV32 d5,t1
+-	+A8
+	lda #0
+	sta [a2]
+	+A16
+	+INC32 a2
+	+DEC32 t1
+	+TST32 t1
+	bne -
+	+CLR32 d3
+	+CLR32 d7
+	jmp sndset2
+
+; SOUNDLOOP n, start, end: sound n loops over samples start to end - 1 (0, 0: no loop)
+st_soundloop:
+	lda #3
+	ldx #3
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr sndneed
+	+LDD32 D_GARG+4,d3
+	+LDD32 D_GARG+8,d7
+	lda d3
+	ora d3+2
+	ora d7
+	ora d7+2
+	beq @set
+	+LDE32 SD_LEN,t0		; 0 <= start < end <= the length
+	+CMP32 d7,t0
+	+BCCFC
+	+CMP32 d7,d3
+	+BCSFC
+@set:
+	+STE32 d3,SD_LS
+	+STE32 d7,SD_LE
+	rts
+
+; SOUNDRATE n, rate: the rate sound n plays at when a voice isn't given one
+st_soundrate:
+	lda #2
+	ldx #2
+	jsr spargs
+	jsr sparea
+	+LDD32 D_GARG,d1
+	jsr sndneed
+	+LDD32 D_GARG+4,d2
+	jsr sndrate
+	ldy #SD_RATE
+	lda d2
+	sta [a1],y
+	rts
+
+; SOUNDCLEAR: every sound forgotten, every voice stopped (memory in the area is only given
+; back by SHAPECLEAR)
+st_soundclear:
+	jsr sndalloff
+	jsr sparea
+	+LDH32 SH_SDIR,a0
+	+TST32 a0
+	beq @r
+	lda #0
+	ldy #0
+-	sta [a0],y
+	iny
+	iny
+	cpy #NSND*SD_SIZE
+	bne -
+@r:
+	rts
+
+; A (16 bits) big endian at A3, A3 past it
+wbw:
+	xba
+	sta [a3]
+	+ADDI32 2,a3
+	rts
+; the big endian long D0 at A3, A3 past it. And the word
+wbe32:
+	lda d0+2
+	jsr wbw
+wbe16:
+	lda d0
+	bra wbw
+; the big endian long A:X (A the high word) at A3
+wbax:
+	jsr wbw
+	txa
+	bra wbw
+
+; SAVESOUND path$, n (b816sx.a has the file): the arguments after the path -> the file at
+; D_STRTOP, D4 long (AIFF: COMM, SSND, 8 bit mono at its rate; its loop as INST's sustain
+; loop and two MARK markers)
+ssave:
+	+FEXPECT ','
+	jsl fx_evalint
+	lda d0
+	ora d0+2
+	+BNEFC
+	+PUSH32 d1
+	jsr sparea
+	+POP32 d1
+	jsr sndneed
+	+LDE32 SD_LEN,d5
+	+LDI32 12+26+16,d4		; FORM, COMM, SSND's header, the samples (even)
+	+ADD32 d5,d4
+	lda d5
+	lsr
+	bcc +
+	+INC32 d4
++	ldy #SD_LE
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	beq +
+	+ADDI32 28+26,d4		; INST, MARK
++	+PUSH32 a1
+	jsl fx_lsroom
+	+POP32 a1
+	+LDD32 D_STRTOP,a3
+	lda #$464f			; "FORM"
+	ldx #$524d
+	jsr wbax
+	+MOV32 d4,d0
+	+SUBI32 8,d0
+	jsr wbe32
+	lda #$4149			; "AIFF"
+	ldx #$4646
+	jsr wbax
+	lda #$434f			; "COMM"
+	ldx #$4d4d
+	jsr wbax
+	lda #0
+	ldx #18
+	jsr wbax
+	lda #1				; one channel
+	jsr wbw
+	+MOV32 d5,d0			; the frames
+	jsr wbe32
+	lda #8				; 8 bits
+	jsr wbw
+	ldy #SD_RATE			; the rate, as an 80 bit float
+	lda [a1],y
+	sta t0
+	stz t0+2
+	lda #16383+31
+	sta t1
+-	lda t0+2
+	bmi +
+	+LSL32 t0
+	dec t1
+	bra -
++	lda t1
+	jsr wbw
+	+MOV32 t0,d0
+	jsr wbe32
+	lda #0
+	tax
+	jsr wbax
+	ldy #SD_LE
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	bne +
+	brl @ss
++	lda #$494e			; "INST"
+	ldx #$5354
+	jsr wbax
+	lda #0
+	ldx #20
+	jsr wbax
+	lda #$3c00			; middle C, no detune, notes 0-127
+	ldx #$007f
+	jsr wbax
+	lda #$017f			; velocities 1-127, no gain
+	ldx #0
+	jsr wbax
+	lda #1				; the sustain loop: forwards, from marker 1 to 2
+	jsr wbw
+	lda #1
+	jsr wbw
+	lda #2
+	jsr wbw
+	lda #0				; no release loop
+	tax
+	jsr wbax
+	lda #0
+	jsr wbw
+	lda #$4d41			; "MARK"
+	ldx #$524b
+	jsr wbax
+	lda #0
+	ldx #18
+	jsr wbax
+	lda #2
+	jsr wbw
+	lda #1
+	jsr wbw
+	+LDE32 SD_LS,d0
+	jsr wbe32
+	lda #0				; (no name)
+	jsr wbw
+	lda #2
+	jsr wbw
+	+LDE32 SD_LE,d0
+	jsr wbe32
+	lda #0
+	jsr wbw
+@ss:
+	lda #$5353			; "SSND"
+	ldx #$4e44
+	jsr wbax
+	+MOV32 d5,d0
+	+ADDI32 8,d0
+	jsr wbe32
+	lda #0
+	tax
+	jsr wbax
+	lda #0
+	tax
+	jsr wbax
+	+LDE32 SD_ADDR,a0
+	+MOV32 d5,t1
+-	+A8
+	lda [a0]
+	sta [a3]
+	+A16
+	+INC32 a0
+	+INC32 a3
+	+DEC32 t1
+	+TST32 t1
+	bne -
+	lda d5
+	lsr
+	bcc +
+	+A8
+	lda #0
+	sta [a3]
+	+A16
++	rts
+
+; ---------------------------------------------------------------- the functions
+
+; -1 (true) or 0 (false) as the function's value: A = 0 for false
+sndbool:
+	beq @f
+	lda #$ffff
+	sta d0
+	sta d0+2
+	sta d1
+	sta d1+2
+	jsl fx_setint
+	rts
+@f:
+	+CLR32 d0
+	+CLR32 d1
+	jsl fx_setint
+	rts
+
+; PLAYING(v): -1 if voice v is playing, else 0. PLAYING(-1): if any is
+fn_playing:
+	+FEXPECT '('
+	jsl fx_evalint
+	lda d0				; -1?
+	and d0+2
+	and d1
+	and d1+2
+	cmp #$ffff
+	beq @any
+	lda d0
+	ora d0+2
+	ora d1+2
+	+BNEFC
+	lda d1
+	cmp #32
+	+BCSFC
+	pha
+	+FEXPECT ')'
+	lda 1,s				; its byte
+	lsr
+	lsr
+	lsr
+	tax
+	pla				; its bit
+	and #7
+	tay
+	+A8
+	lda IO_SND_PLAYING,x
+	+A16
+	and #$00ff
+-	dey
+	bmi +
+	lsr
+	bra -
++	and #1
+	jmp sndbool
+@any:
+	+FEXPECT ')'
+	lda IO_SND_PLAYING
+	ora IO_SND_PLAYING+2
+	jmp sndbool
+
+; VOICEPOS(v): where voice v is in its sound (the sample, from its start)
+fn_voicepos:
+	jsr sparg1
+	lda d1+2
+	+BNEFC
+	lda d1
+	cmp #32
+	+BCSFC
+	sta d0
+	stz d0+2
+	lda #8
+	sta d1
+	jsr sndrd
+	+MOV32 d2,d3
+	stz d1
+	jsr sndrd
+	+MOV32 d3,d1
+	+SUB32 d2,d1
+	bcs +
+	+CLR32 d1
++	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; VOICEREG(v, r): register r (0-8) of voice v
+fn_voicereg:
+	jsr sparg2
+	lda d1+2
+	+BNEFC
+	lda d1
+	cmp #32
+	+BCSFC
+	lda d2+2
+	+BNEFC
+	lda d2
+	cmp #9
+	+BCSFC
+	lda d1
+	sta d0
+	stz d0+2
+	lda d2
+	sta d1
+	jsr sndrd
+	+MOV32 d2,d1
+	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; SOUNDLEN(n), SOUNDADDR(n), SOUNDRATE(n): sound n's length, address, rate (0: no sound n)
+fn_soundlen:
+	lda #SD_LEN
+	bra sndfn
+fn_soundaddr:
+	lda #SD_ADDR
+	bra sndfn
+fn_soundrate:
+	lda #SD_RATE
+sndfn:
+	pha
+	jsr sparg1
+	+PUSH32 d1
+	jsr sparea
+	+POP32 d1
+	jsr sndfind
+	beq @no
+	pla
+	tay
+	lda [a1],y
+	sta d1
+	stz d1+2
+	cpy #SD_RATE
+	beq @r
+	iny
+	iny
+	lda [a1],y
+	sta d1+2
+	bra @r
+@no:
+	pla
+	+CLR32 d1
+@r:
+	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; SOUNDAVAIL: -1 if the console makes sound, else 0
+fn_soundavail:
+	jsr sndnoarg
+	+A8
+	lda IO_SND_AVAIL
+	+A16
+	and #$0080
+	jmp sndbool
+
+; VOICEEND: the voice whose end called the ON SOUND handler (-1 before any)
+fn_voiceend:
+	jsr sndnoarg
+	+LDD D_SNDV
+	sta d1
+	stz d1+2
+	+CLR32 d0
+	lda d1
+	bpl +
+	lda #$ffff
+	sta d0
+	sta d0+2
+	sta d1+2
++	jsl fx_setint
+	rts
+
+; an optional () after a function with no arguments
+sndnoarg:
+	jsl fx_peek
+	and #$00ff
+	cmp #'('
+	bne @r
+	+INC32 a5
+	+FEXPECT ')'
+@r:
+	rts

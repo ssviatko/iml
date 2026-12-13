@@ -1,16 +1,5 @@
 ; made by b816gen.py from basic.s: do not edit
 
-
-
-; the manual (BASIC_README), as it is, ending with a zero
-manual
-	!binary "BASIC_README"
-	!tx 0
-	!align 1,0,0
-
-	!tx "END OF BASIC"
-	!align 1,0,0
-
 ; the font (made by a script): for each character from 32 to 126, then a box for
 ; anything else: its width (1-8 pixels), then 9 rows (bit 7 is the left pixel).
 ; rows 0-6 are above the baseline, 7-8 below it; letters are 1 pixel apart

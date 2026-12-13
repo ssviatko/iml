@@ -28,10 +28,12 @@ with the tile layer's fields:
 | SH_TCNT (3240)       | 4     | how many tiles the tile set has (0: no tile set) |
 | SH_MSZ (3244)        | 4     | the tile size LOADMAP's file gave (for SAVEMAP), or 0 |
 
-SH_SIZE is 3248, so the header is at E - $0CB0 and the block at E - $0020. SH_TCNT and
-SH_MSZ are BASIC's own, in each CPU's byte order (big endian on the 68000). Adding the
-tile fields changed the magic from "SHPS" to "SHPT", so an area set up by an older
-BASIC (whose header was 32 bytes smaller) is set up again rather than misread.
+SH_SIZE was 3248, with the header at E - $0CB0 and the block at E - $0020; the sound
+added SH_SDIR (3248) after them, so SH_SIZE is now 3252, the header is at E - $0CB4 and
+the block at E - $0024 ([basic-sound.md](basic-sound.md)). SH_TCNT and SH_MSZ are BASIC's
+own, in each CPU's byte order (big endian on the 68000). Adding the tile fields changed
+the magic from "SHPS" to "SHPT" (and the sound from "SHPT" to "SHPU"), so an area set up
+by an older BASIC is set up again rather than misread.
 
 The parameter block, as BASIC uses it:
 

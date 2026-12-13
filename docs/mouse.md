@@ -448,7 +448,8 @@ Memory
 
 Leave this area alone.
 
-**$1F0000-$1FE3FF:** the system ROM, about 4.5K.
+**$1F0000-$1F3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
+$1F4000 up holds HELP's text (b816man.bin, docs/basic816.md).
 
 **The 65816 while a call or the mouse handler runs:**
 

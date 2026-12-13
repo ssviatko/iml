@@ -182,7 +182,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "65816: no sys816.bin, so no mouse or interrupt support.\n");
 	} else {
 		uint8_t *l_s = mem + 0x1f0000;
-		size_t l_ssize = fread(l_s, 1, 0xe400, srom);
+		size_t l_ssize = fread(l_s, 1, 0x4000, srom);	// (up to $1F3FFF: HELP's text follows)
 		fclose(srom);
 		uint32_t l_sorg = l_s[16] | (l_s[17] << 8) | (l_s[18] << 16) | (l_s[19] << 24);
 		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0x1f0000)) {
@@ -190,6 +190,36 @@ int main(int argc, char **argv)
 			memset(l_s, 0, l_ssize);
 		} else {
 			printf("65816: read $%lx bytes of system ROM at $1F0000.\n", l_ssize);
+		}
+	}
+
+	// BASIC's HELP text (b816gen.py): segments, each its address and length (little endian
+	// longs) then its bytes, in the free parts of banks $1F and $1C. The first starts with
+	// "IMLHELPD", where BASIC looks for it ($1F4000)
+	FILE *hrom = fopen("b816man.bin", "r");
+	if (hrom == NULL) {
+		fprintf(stderr, "65816: no b816man.bin, so no HELP text in BASIC.\n");
+	} else {
+		uint8_t l_h[8];
+		int l_n = 0, l_ok = 1;
+		size_t l_tot = 0;
+		while (fread(l_h, 1, 8, hrom) == 8) {
+			uint32_t l_a = l_h[0] | (l_h[1] << 8) | (l_h[2] << 16) | ((uint32_t)l_h[3] << 24);
+			uint32_t l_l = l_h[4] | (l_h[5] << 8) | (l_h[6] << 16) | ((uint32_t)l_h[7] << 24);
+			if ((l_a < 0x1c0000) || (l_a + l_l > 0x200000) || (fread(mem + l_a, 1, l_l, hrom) != l_l)
+			    || ((l_n == 0) && ((l_a != 0x1f4000) || (l_l < 16) || memcmp(mem + l_a, "IMLHELPD", 8)))) {
+				l_ok = 0;
+				break;
+			}
+			++l_n;
+			l_tot += l_l;
+		}
+		fclose(hrom);
+		if (!l_ok || (l_n == 0)) {
+			fprintf(stderr, "65816: b816man.bin isn't BASIC's HELP text (rebuild it with make), not loaded.\n");
+			memset(mem + 0x1f4000, 0, 16);
+		} else {
+			printf("65816: read $%lx bytes of BASIC's HELP text in %d segments.\n", l_tot, l_n);
 		}
 	}
 

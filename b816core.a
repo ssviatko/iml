@@ -1165,6 +1165,7 @@ do_new:
 ; close the files
 clear_all:
 	jsr sx_clear			; (the sprites hidden and off)
+	jsr sx_sndclear			; (the voices stopped, ON SOUND off)
 	jsr closeall
 	ldy #D_MEMTOP
 	jsr cr_geta0

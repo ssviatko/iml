@@ -236,6 +236,7 @@ st_end:
 	beq @fn
 	+CLRD32 D_CONTPTR
 	jsr closeall
+	jsr sx_halt			; (the voices stopped)
 	jmp ready
 @proc:
 	+INC32 a5
@@ -300,6 +301,7 @@ fl_seta5:
 	rts
 
 st_monitor:
+	jsr sx_sndoff			; (the voices stopped)
 	+A8
 	lda #0
 	sta IO_SPRON			; (the sprites off)
@@ -487,7 +489,11 @@ st_gosub:
 ; push a GOSUB frame returning to A5
 gosubframe:
 	lda #F_GOSUB
-	jmp fl_pushf
+	jsr fl_pushf
+	ldy #FR_KIND			; (1: ON SOUND's)
+	lda #0
+	sta [a0],y
+	rts
 
 ; make room for a frame on the control stack -> A0
 pushframe:
@@ -526,14 +532,31 @@ st_return:
 	bra @l
 @f:
 	jsr fl_resume
+	ldy #FR_KIND
+	lda [a0],y
+	pha
 	jsr fl_pop
+	pla
+	bne +
 	jmp after_stmt
++	+CLRDB D_SNDIN			; the end of ON SOUND's handler: back to the statement it
+	jmp newstmt			; came before
 @rg:
 	+ERROR E_RG
 
 ; ON expr GOTO/GOSUB line, line, ...
 st_on:
 	jsr fl_peek
+	cmp #TK_EXT			; ON SOUND GOSUB
+	bne @ns
+	ldy #1
+	lda [a5],y
+	and #$00ff
+	cmp #TX_SOUND
+	bne +
+	jmp sx_onsound
++	lda #TK_EXT
+@ns:
 	cmp #TK_ERROR
 	beq @oe
 	cmp #TK_ERR			; ON ERR GOTO line: the same as ON ERROR GOTO (ON (ERR)

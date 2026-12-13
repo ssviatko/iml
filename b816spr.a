@@ -124,12 +124,20 @@ SLI		= $a4
 	nop
 	jmp sw_save			; +56 SAVESHAPES: the file at D_STRTOP, D4 long
 	nop
-	!32 SWBANK << 16 | helptab	; +60 HELP's table (b816htab.a, from basic.s), for b816hlp.a
+	!32 0				; +60 (was HELP's table: now in b816man.bin)
 	jmp sw_tl1			; +64 LOADTILES, LOADMAP: the arguments after the path (A =
 	nop				;     the TX number)
 	jmp sw_tl2			; +68 the file has been read: at A2, D4 long
 	nop
 	jmp sw_tsave			; +72 SAVEMAP: the file at D_STRTOP, D4 long
+	nop
+	jmp sw_sl1			; +76 LOADSOUND: the arguments after the path
+	nop
+	jmp sw_sl2			; +80 the file's length D4 -> A2 = where it is read to
+	nop
+	jmp sw_sl3			; +84 the file has been read: the sound from it
+	nop
+	jmp sw_ssave			; +88 SAVESOUND: the file at D_STRTOP, D4 long
 	nop
 
 sw_stmt:
@@ -150,6 +158,12 @@ sw_stab:
 	!word spsn,spsn,spsn,spsn,spsn			; (50-54: functions)
 	!word st_tiles,st_tileset,spfc,spsn,st_tilegrab,st_tilerow,st_tilemap
 	!word spfc,spfc,st_tile,st_maprow,st_scroll,st_tilewindow,st_tilekey
+	!word spsn						; (69: a function)
+	!word st_sounds,spfc,spfc,st_makesound,st_soundloop,st_soundrate	; (71, 72: b816sx.a)
+	!word st_soundclear,st_voice,st_trigger,st_release,st_play,st_voiceoff,st_voicerate
+	!word st_voicevol,st_voicepan,st_voicefilter,st_voicereg,st_voicemute,st_voicesolo
+	!word st_soundvol,st_soundmix,spsn			; (91: SOUND, only after ON)
+	!word spsn,spsn,spsn,spsn,spsn,spsn			; (92-97: functions)
 sw_fn:
 	sec
 	sbc #TX_SHAPESIZE
@@ -161,6 +175,10 @@ sw_ftab:
 	!word fn_shapesize,fn_spritex,fn_spritey,fn_spritehit,fn_ticks
 	!word spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (55-63: statements)
 	!word fn_tile,spsn,spsn,spsn,spsn,fn_tileat
+	!word spsn,spsn,spsn,spsn,spsn,fn_soundrate		; (70-74: statements)
+	!word spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (76-85)
+	!word fn_voicereg,spsn,spsn,spsn,spsn,spsn		; (87-91)
+	!word fn_playing,fn_voicepos,fn_soundlen,fn_soundaddr,fn_soundavail,fn_voiceend
 sw_clear:
 	jsr spclear
 	rtl
@@ -193,6 +211,18 @@ sw_tl2:
 	rtl
 sw_tsave:
 	jsr tsave
+	rtl
+sw_sl1:
+	jsr sl1
+	rtl
+sw_sl2:
+	jsr sl2
+	rtl
+sw_sl3:
+	jsr sl3
+	rtl
+sw_ssave:
+	jsr ssave
 	rtl
 spsn:
 	+FERR E_SN
@@ -280,6 +310,7 @@ spcold:
 
 ; set up an empty sprite area: header A4, start D0, length D1
 spinit:
+	jsr sndalloff			; (every sound is forgotten)
 	lda #SPMAGIC & $ffff
 	sta [a4]
 	ldy #2
@@ -341,8 +372,8 @@ spinit:
 	dex
 	bne @r
 	+POP32 a0
-	lda #0				; the directory, the layer's block, the tile count
-	ldy #SH_DIR			; and the map's size: empty
+	lda #0				; the directory, the layer's block, the tile count,
+	ldy #SH_DIR			; the map's size and the sound directory: empty
 -	sta [a4],y
 	iny
 	iny
@@ -774,6 +805,11 @@ sprotect:
 	+LEAS pm_tmap,a0
 	jsr spovl
 @nm:
+	lda d2				; the sounds at addresses (likewise)
+	and #8
+	bne @nn
+	jsr sndovl
+@nn:
 	+CMPI32 MLI_FBUFS+1,d1
 	bcs +
 	rts
@@ -881,6 +917,7 @@ spblock:
 	jsr tmrange
 	+LEAS pm_tmap,a0
 	jsr spovl
+	jsr sndovl			; or a sound
 @r:
 	+POP32 a4
 	+POP32 a1
@@ -903,7 +940,23 @@ pmshow:
 	jsl fx_puts
 	+LDD32 D_PMWHAT,a0
 	jsl fx_puts
-	+LEAS s_dol,a0
+	+LDD32 D_PMWHAT,a0		; a sound: its number
+	lda a0
+	cmp #pm_snd
+	bne +
+	lda a0+2
+	cmp #SWBANK
+	bne +
+	lda #' '
+	sta d0
+	stz d0+2
+	jsl fx_putc
+	+LDD D_PMSND
+	sta d1
+	stz d1+2
+	+CLR32 d0
+	jsl fx_pint
++	+LEAS s_dol,a0
 	jsl fx_puts
 	+LDD32 D_PMLO,d1
 	jsr phex6
@@ -1760,6 +1813,7 @@ spshclr:
 	+STH32 a4,SH_FREE
 	+LDH32 SH_START,t0
 	+STH32 t0,SH_FLOOR
+	jsr sndshclr			; the sounds in the area: forgotten
 	jmp tclear			; the tile set and map: forgotten if they were in the area
 
 ; STAMP shape, x, y [, opaque]: draw the shape into the picture (modes 4-6) with the
@@ -2250,7 +2304,8 @@ st_spritemem:
 	+STD32 d1,D_GARG+4
 	+LDD32 D_GARG,d0
 	+ADD32 d0,d1
-	lda #7				; (the area, the tile set and the map don't count: they go)
+	lda #15				; (the area, the tile set, the map and the sounds don't count:
+					; they go)
 	sta d2
 	jsr sprotect
 	jsr sparea			; the old area: its shapes go
@@ -3862,9 +3917,8 @@ fn_tileat:
 	jsl fx_setint
 	rts
 
-; HELP's table: keyword names and their text (made by b816gen.py from basic.s's helptab).
-; It is here because bank $1C has room for the manual and the font, but not this too
-	!source "b816htab.a"
+
+	!source "b816snd.a"		; the sound
 
 swend
 !if swend > $10000 {
