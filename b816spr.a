@@ -139,6 +139,8 @@ SLI		= $a4
 	nop
 	jmp sw_ssave			; +88 SAVESOUND: the file at D_STRTOP, D4 long
 	nop
+	jmp sw_fre			; +92 FRE(D1), D1 = 1-5 -> D0:D1
+	nop
 
 sw_stmt:
 	cmp #TX_SPRITES
@@ -224,6 +226,9 @@ sw_sl3:
 sw_ssave:
 	jsr ssave
 	rtl
+sw_fre:
+	jsr spfre
+	rtl
 spsn:
 	+FERR E_SN
 
@@ -296,7 +301,27 @@ spvalid:
 sparea:
 	jsr spaddr
 	jsr spvalid
-	bne spinit
+	beq spsetfl
+	jmp spinit
+
+; SH_FLOOR, the lowest address the area hands out: its base (just past HIMEM when HIMEM
+; is below the area, so lowering HIMEM gives the area room to grow down; else its start),
+; or higher if something at an address is in the way (SH_RAISE). Changes t0-t1
+spsetfl:
+	+LDD32 D_HIMEM,t0
+	+ADDI32 2,t0
+	lda t0
+	and #$fffe
+	sta t0
+	+LDH32 SH_START,t1
+	+CMP32 t0,t1			; start >= base?
+	bcs +
+	+MOV32 t1,t0
++	+LDH32 SH_RAISE,t1
+	+CMP32 t0,t1			; raised above it?
+	bcc +
+	+MOV32 t1,t0
++	+STH32 t0,SH_FLOOR
 	rts
 
 ; a cold start: the sprites off, the sprite area empty
@@ -862,9 +887,13 @@ spblock:
 	jsr spvalid
 	beq +
 	brl @r
-+	+MOV32 d0,d4			; the area: D0..D4-1
-	+ADD32 d1,d4
-	+CMP32 d4,d2
++	+MOV32 d0,d4			; the area: D0..D4-1 (from its used part's start if
+	+ADD32 d1,d4			; it has grown below its start)
+	+LDH32 SH_FREE,d1
+	+CMP32 d0,d1
+	bcs +
+	+MOV32 d1,d0
++	+CMP32 d4,d2
 	bcs @sh
 	+CMP32 d3,d0
 	bcs @sh
@@ -1137,20 +1166,21 @@ spdefine:
 ; the area at A4 overlaps D0..D1-1 below its free end: its floor goes up past D1. Changes
 ; t0-t2
 spfloor:
-	+LDH32 SH_START,t0
-	+CMP32 d1,t0
-	bcs @r				; (it ends below the area)
 	+LDH32 SH_FREE,t1
 	+CMP32 t1,d0
 	bcs @r				; (it starts in the used part: can't be)
-	+LDH32 SH_FLOOR,t2
+	+LDH32 SH_RAISE,t2
 	+CMP32 d1,t2
-	bcs @r				; (below the floor already)
+	bcs @r				; (below the raised floor already)
 	+MOV32 d1,t2
 	+INC32 t2
 	lda t2
 	and #$fffe
 	sta t2
+	+STH32 t2,SH_RAISE
+	+LDH32 SH_FLOOR,t0
+	+CMP32 t2,t0
+	bcs @r
 	+STH32 t2,SH_FLOOR
 @r:
 	rts
@@ -1810,9 +1840,16 @@ spshclr:
 	+ADDI32 SR_SIZE,a0
 	dex
 	bne -
+	+LDH32 SH_FREE,t0		; (tinarea: what was the area's)
+	+STH32 t0,SH_OFREE
 	+STH32 a4,SH_FREE
-	+LDH32 SH_START,t0
-	+STH32 t0,SH_FLOOR
+	lda #0
+	ldy #SH_RAISE
+	sta [a4],y
+	iny
+	iny
+	sta [a4],y
+	jsr spsetfl
 	jsr sndshclr			; the sounds in the area: forgotten
 	jmp tclear			; the tile set and map: forgotten if they were in the area
 
@@ -2737,9 +2774,10 @@ spovl:
 
 ; is t3 in the sprite area? Carry set if so. Changes t0-t1
 tinarea:
-	+LDH32 SH_START,t0
+	+LDH32 SH_OFREE,t0		; (SHAPECLEAR: from where the used part started)
 	+CMP32 t0,t3
 	bcc @no
+	+LDH32 SH_START,t0
 	+LDH32 SH_LEN,t1
 	+ADD32 t1,t0
 	+CMP32 t0,t3

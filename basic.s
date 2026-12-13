@@ -9971,8 +9971,22 @@ fn_peek:
 	moveq #0,d0
 	bra setint
 
+; FRE(x): BASIC's free memory; FRE(1)-FRE(5): the sprite area and the assets (spfre)
 fn_fre:
 	bsr pnum0
+	cmp.w #T_STR,D_VA(a6)
+	beq .b
+	lea D_VA(a6),a0
+	bsr toint
+	tst.l d0
+	bne .b
+	subq.l #1,d1
+	cmp.l #5,d1
+	bcc .b
+	addq.l #1,d1
+	jsr spfre
+	bra setint
+.b:
 	bsr fre
 	bra setint
 
@@ -12809,7 +12823,8 @@ helptab:
 	dc.b "SPRITEMEM address, length   move the sprite area (4K to 1M; a SHAPECLEAR)",10
 	dc.b "The sprite area (normally $170000-$177FFF) holds the hardware's sprite table",10
 	dc.b "and the shapes of SHAPE, SHAPEGRAB and LOADSHAPES with no address. It fills",10
-	dc.b "from the top down (tile sets and maps without an address go there too).",10
+	dc.b "from the top down (tile sets, maps and sounds without an address go there",10
+	dc.b "too); with HIMEM below it, it grows down to HIMEM. FRE(1)-FRE(5): its use.",10
 	dc.b "HIMEM and LOMEM won't take in the area, shapes in use, or a tile set or map.",10
 	dc.b 0
 	dc.b "TILES",0,"TILESET",0,"TILEKEY",0,0
@@ -13019,6 +13034,12 @@ helptab:
 	dc.b 0
 	dc.b "FRE",0,0
 	dc.b "FRE(0)     free memory in bytes",10
+	dc.b "FRE(1)     shapes' pixels     FRE(2)  the tile set and map",10
+	dc.b "FRE(3)     sounds (and their directory)",10
+	dc.b "FRE(4)     memory for them all: past HIMEM (if below the sprite area) to",10
+	dc.b "           the area's end",10
+	dc.b "FRE(5)     how much of it is still free",10
+	dc.b "Lowering HIMEM gives shapes, tiles and sounds more room.",10
 	dc.b 0
 	dc.b "POS",0,0
 	dc.b "POS(0)     the cursor's column (0 = the first)",10
@@ -13290,6 +13311,8 @@ SH_START	equ	4
 SH_LEN		equ	8
 SH_FLOOR	equ	12
 SH_FREE		equ	16
+SH_RAISE	equ	20		; .l the floor raised by things at an address (0: not)
+SH_OFREE	equ	24		; .l SHAPECLEAR: where the used part started before
 SH_TAB		equ	32
 SH_REC		equ	34
 SH_DIR		equ	1168
@@ -13362,6 +13385,26 @@ sparea:
 	bsr spaddr
 	bsr spvalid
 	bne spinit
+	; fall into spsetfl
+
+; SH_FLOOR, the lowest address the area hands out: its base (just past HIMEM when HIMEM
+; is below the area, so lowering HIMEM gives the area room to grow down; else its start),
+; or higher if something at an address is in the way (SH_RAISE). Keeps all but D0-D1
+spsetfl:
+	move.l D_HIMEM(a6),d0
+	addq.l #2,d0
+	and.b #$fe,d0
+	move.l SH_START(a4),d1
+	cmp.l d1,d0
+	bls .b
+	move.l d1,d0
+.b:
+	move.l SH_RAISE(a4),d1
+	cmp.l d0,d1
+	bls .s
+	move.l d1,d0
+.s:
+	move.l d0,SH_FLOOR(a4)
 	rts
 
 ; a cold start: the sprites off, the sprite area empty
@@ -13669,8 +13712,13 @@ spblock:
 	bsr spaddr
 	bsr spvalid
 	bne .r
-	move.l d0,d4			; the area: D0..D4-1
-	add.l d1,d4
+	move.l d0,d4			; the area: D0..D4-1 (from its used part's start if
+	add.l d1,d4			; it has grown below its start)
+	move.l SH_FREE(a4),d1
+	cmp.l d0,d1
+	bcc .lo
+	move.l d1,d0
+.lo:
 	cmp.l d4,d2
 	bcc .sh
 	cmp.l d0,d3
@@ -13859,16 +13907,16 @@ spdefine:
 ; the area at A4 overlaps D0..D1-1 below its free end: its floor goes up past D1
 spfloor:
 	move.l d2,-(sp)
-	move.l SH_START(a4),d2
-	cmp.l d2,d1
-	bls .r
 	cmp.l SH_FREE(a4),d0
 	bcc .r
-	cmp.l SH_FLOOR(a4),d1
+	cmp.l SH_RAISE(a4),d1
 	bls .r
 	move.l d1,d2
 	addq.l #1,d2
 	and.b #$fe,d2
+	move.l d2,SH_RAISE(a4)
+	cmp.l SH_FLOOR(a4),d2
+	bls .r
 	move.l d2,SH_FLOOR(a4)
 .r:
 	move.l (sp)+,d2
@@ -14308,8 +14356,10 @@ spshclr:
 	clr.w (a0)
 	lea SR_SIZE(a0),a0
 	dbra d2,.r
+	move.l SH_FREE(a4),SH_OFREE(a4)	; (tinarea: what was the area's)
 	move.l a4,SH_FREE(a4)
-	move.l SH_START(a4),SH_FLOOR(a4)
+	clr.l SH_RAISE(a4)
+	bsr spsetfl
 	jsr sndshclr			; the sounds in the area: forgotten
 	bra tclear			; the tile set and map: forgotten if they were in the area
 
@@ -15082,11 +15132,13 @@ tclear:
 	clr.b SH_LAY(a4)
 	bra layoff
 
-; is D3 in the sprite area? Carry set if so. Keeps all but D0
+; was D3 in the sprite area's used part (SHAPECLEAR's SH_OFREE to the end)? Carry set if
+; so. Keeps all but D0
 tinarea:
-	move.l SH_START(a4),d0
+	move.l SH_OFREE(a4),d0
 	cmp.l d0,d3
 	bcs .no
+	move.l SH_START(a4),d0
 	add.l SH_LEN(a4),d0
 	cmp.l d0,d3
 	bcc .no
@@ -16174,6 +16226,77 @@ sndovl:
 pm_snd:
 	dc.b "sound",0
 	even
+
+; FRE(D1), D1 = 1-5 -> D0:D1: 1 the shapes' pixels, 2 the tile set and map, 3 the
+; sounds (their samples and the directory), 4 the memory for them all (from just past
+; HIMEM, or the area's start, to the area's end), 5 how much of it is still free
+spfre:
+	move.l d1,-(sp)
+	bsr sparea
+	move.l (sp)+,d2
+	moveq #0,d1
+	subq.w #1,d2
+	beq .shp
+	subq.w #1,d2
+	beq .til
+	subq.w #1,d2
+	beq .snd
+	subq.w #1,d2
+	beq .tot
+	move.l SH_FREE(a4),d1		; 5: free
+	sub.l SH_FLOOR(a4),d1
+	bcc .r
+	moveq #0,d1
+	bra .r
+.tot:
+	move.l SH_START(a4),d1
+	add.l SH_LEN(a4),d1
+	move.l D_HIMEM(a6),d0
+	addq.l #2,d0
+	and.b #$fe,d0
+	cmp.l SH_START(a4),d0
+	bls .t
+	move.l SH_START(a4),d0
+.t:
+	sub.l d0,d1
+	bra .r
+.shp:
+	lea SH_DIR(a4),a0
+	move.w #255,d2
+.sl:
+	moveq #0,d0
+	move.b (a0),d0
+	beq .sn
+	bsr pixbytes
+	add.l d0,d1
+.sn:
+	addq.l #8,a0
+	dbra d2,.sl
+	bra .r
+.til:
+	bsr tsrange
+	move.l d4,d1
+	sub.l d3,d1
+	bsr tmrange
+	add.l d4,d1
+	sub.l d3,d1
+	bra .r
+.snd:
+	move.l SH_SDIR(a4),d0
+	beq .r
+	move.l d0,a0
+	move.l #NSND*SD_SIZE,d1
+	move.w #NSND-1,d2
+.dl:
+	tst.l SD_ADDR(a0)
+	beq .dn
+	add.l SD_LEN(a0),d1
+.dn:
+	lea SD_SIZE(a0),a0
+	dbra d2,.dl
+.r:
+	moveq #0,d0
+	rts
 
 ; ---- the hardware
 

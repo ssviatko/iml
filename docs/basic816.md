@@ -227,6 +227,7 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
     +84  jmp sw_sl3          the file has been read: the sound from it (b816snd.a's
                              sndconv), copied into the area if it has no address
     +88  jmp sw_ssave        SAVESOUND: build the AIFF file at D_STRTOP, D4 long
+    +92  jmp sw_fre          FRE(1)-FRE(5): D1 the argument -> D0:D1 the value (spfre)
 
 Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
 stays $1D, so the worker reads its own tables with long addressing (or jmp (abs,x),

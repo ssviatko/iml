@@ -368,6 +368,102 @@ sndovl:
 pm_snd:
 	!tx "sound",0
 
+; FRE(D1), D1 = 1-5 -> D0:D1: 1 the shapes' pixels, 2 the tile set and map, 3 the
+; sounds (their samples and the directory), 4 the memory for them all (from just past
+; HIMEM, or the area's start, to the area's end), 5 how much of it is still free
+spfre:
+	lda d1
+	pha
+	jsr sparea
+	pla
+	+CLR32 d1
+	cmp #1
+	bne +
+	brl @shp
++	cmp #2
+	bne +
+	brl @til
++	cmp #3
+	bne +
+	brl @snd
++	cmp #4
+	beq @tot
+	+LDH32 SH_FREE,d1		; 5: free
+	+LDH32 SH_FLOOR,t0
+	+SUB32 t0,d1
+	bcs +
+	+CLR32 d1
++	brl @r
+@tot:
+	+LDH32 SH_START,d1
+	+LDH32 SH_LEN,t0
+	+ADD32 t0,d1
+	+LDD32 D_HIMEM,t0
+	+ADDI32 2,t0
+	lda t0
+	and #$fffe
+	sta t0
+	+LDH32 SH_START,t1
+	+CMP32 t0,t1
+	bcs +
+	+MOV32 t1,t0
++	+SUB32 t0,d1
+	brl @r
+@shp:
+	+MOV32 a4,a0
+	+ADDI32 SH_DIR,a0
+	ldx #256
+-	lda [a0]
+	and #$00ff
+	beq +
+	jsr pixa
+	clc
+	adc d1
+	sta d1
+	lda d1+2
+	adc #0
+	sta d1+2
++	+ADDI32 8,a0
+	dex
+	bne -
+	brl @r
+@til:
+	jsr tsrange
+	+MOV32 t4,d1
+	+SUB32 t3,d1
+	jsr tmrange
+	+ADD32 t4,d1
+	+SUB32 t3,d1
+	bra @r
+@snd:
+	+LDH32 SH_SDIR,a0
+	+TST32 a0
+	beq @r
+	+LDI32 NSND*SD_SIZE,d1
+	ldx #NSND
+-	ldy #SD_ADDR
+	lda [a0],y
+	iny
+	iny
+	ora [a0],y
+	beq +
+	ldy #SD_LEN
+	clc
+	lda [a0],y
+	adc d1
+	sta d1
+	iny
+	iny
+	lda [a0],y
+	adc d1+2
+	sta d1+2
++	+ADDI32 SD_SIZE,a0
+	dex
+	bne -
+@r:
+	+CLR32 d0
+	rts
+
 ; ---------------------------------------------------------------- the hardware
 
 ; register D1 of voice D0 = D2 (keeps all but A)

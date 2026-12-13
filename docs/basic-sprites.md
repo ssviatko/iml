@@ -50,7 +50,9 @@ The header:
 | +8     | SH_LEN: its length |
 | +12    | SH_FLOOR: the lowest address the area may hand out |
 | +16    | SH_FREE: the free memory's top end; everything from here up to E is in use |
-| +20    | 12 bytes, zero (spare) |
+| +20    | SH_RAISE: the floor as things at an address have raised it (0: not raised) |
+| +24    | SH_OFREE: SH_FREE as it was before the last SHAPECLEAR (tinarea) |
+| +28    | 4 bytes, zero (spare) |
 
 The header, the directory, SH_TCNT, SH_MSZ and SH_SDIR are BASIC's own, in each CPU's byte order:
 big endian on the 68000, little endian on the 65816. The sprite table, its records, the
@@ -97,8 +99,23 @@ Pixels are handed out from SH_FREE downwards. shpalloc subtracts the size (128, 
 memory error. A table that LOADSHAPES puts in the area (no address, or 0) is handed
 out the same way, as one block the length of the file, and its shapes point into it.
 SH_FREE only ever goes down. Memory comes back all at once, when SHAPECLEAR (or
-SPRITEMEM address, length) sets SH_FREE back to the header and SH_FLOOR back to the
-start.
+SPRITEMEM address, length) sets SH_FREE back to the header, SH_RAISE to 0 and
+recomputes SH_FLOOR.
+
+### The floor and HIMEM
+
+SH_FLOOR is recomputed by spsetfl each time sparea finds the area (so after every
+HIMEM): it is the larger of SH_RAISE and the base. The base is HIMEM + 1 rounded up to
+even if that is at or below SH_START, else SH_START. So with HIMEM lowered, the area
+grows down to just past it, and shapes, tile sets, maps and sounds without an address
+can use all of that memory. HIMEM and LOMEM (spblock) refuse a range overlapping
+min(SH_START, SH_FREE) to E - 1, so HIMEM can't be raised into memory the area has
+handed out; after SHAPECLEAR it can.
+
+FRE(1)-FRE(5) (spfre) report the use: the shapes' pixels (pixbytes of each shape that
+owns its memory, or the table's length), the tile set and map (tsrange, tmrange), the
+sounds (their lengths, plus the 5,120 byte directory if any), E - base, and SH_FREE -
+SH_FLOOR. The 65816 calls it in the worker through +92 sw_fre.
 
 Replacing a shape reuses its memory if the shape owns it (+1 = 1) and the new size is
 no bigger. Anything else gets new memory, and the old is lost until SHAPECLEAR. That
@@ -109,7 +126,9 @@ The point of going downwards is that **the area's bottom is the last part to be 
 so the memory just below the area and the area's unused bottom form one free run. A
 table loaded at an address may run on into the area, as long as it stays below
 SH_FREE. When it does, spfloor raises SH_FLOOR to just past the table's end (rounded up
-to even), so later shapes can't be handed out on top of it.
+to even), so later shapes can't be handed out on top of it. More generally, any range
+put at an address that starts below SH_FREE raises SH_RAISE (and SH_FLOOR) past its
+end.
 
 The standard case is the biggest table the editor makes, 64 sprites of 32 × 32 (131,970
 bytes), loaded at $150000 with HIMEM at $14FFFF:
@@ -128,8 +147,9 @@ If shapes had already been handed out below $170382, the load would be refused w
 "?Protected memory error (the sprite area $lo-$177FFF)", and nothing read. SHAPECLEAR
 first, then the load works.
 
-The floor only goes up. It goes back to the start only on SHAPECLEAR, SPRITEMEM
-address, length, and a cold start, when no shape uses a loaded table any more.
+The raised floor only goes up. It goes back down only on SHAPECLEAR, SPRITEMEM
+address, length, and a cold start, when no shape uses a loaded table any more. SHAPECLEAR
+keeps tile sets, maps and sounds at an address, and they raise it again.
 
 ### When the header is lost
 

@@ -57,7 +57,9 @@ memory (lsroom, D_STRTOP), converts it there, then copies the samples into the a
 MAKESOUND allocates directly. sndarea gives the sound the memory its old self had if it
 was in the area and is at least as long (its voices are stopped first), otherwise new
 memory below SH_FREE (tplace, as a tile set without an address). Memory in the area is
-only given back by SHAPECLEAR.
+only given back by SHAPECLEAR. With HIMEM below the area the floor is just past HIMEM,
+so a long sound (SKID, 30,910 bytes, doesn't fit a 32K area with the directory) loads
+after HIMEM &H14FFFF. FRE(3) is the sounds' memory, FRE(5) what's still free.
 
 **At an address.** LOADSOUND and MAKESOUND with an address forget the old sound n first
 (sndforget: its voices stop), then check the range: sprotect (as LOADSHAPES at an

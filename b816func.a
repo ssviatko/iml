@@ -915,8 +915,26 @@ fn_peek:
 	lda [d1]
 	jmp fu_setb
 
+; FRE(x): BASIC's free memory; FRE(1)-FRE(5): the sprite area and the assets (the
+; sprite worker's spfre, through sx_fre)
 fn_fre:
 	jsr pnum0
+	+LDD D_VA
+	cmp #T_STR
+	beq @b
+	+LEAD D_VA,a0
+	jsr toint
+	lda d0
+	ora d0+2
+	ora d1+2
+	bne @b
+	lda d1
+	beq @b
+	cmp #6
+	bcs @b
+	jsr sx_fre
+	jmp setint
+@b:
 	jsr fre
 	jmp setint
 

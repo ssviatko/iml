@@ -124,7 +124,8 @@ LOMEM so their variables don't overlap:
                             $100000-$16FFFF)
   LOMEM &H10000             (back to the first one)
 
-FRE(0) gives the free memory.
+FRE(0) gives the free memory. FRE(1) to FRE(5) are about the memory for shapes,
+tiles and sounds (see "Asset memory" under Sprites).
 
 Speed: BASIC normally runs as fast as the emulator can go. To run it at the
 speed of a real machine, set the IO_SPEED soft switch to a number of MHz
@@ -571,7 +572,8 @@ Machine and memory:
                      call machine code (like the CALL statement) and give back
                      D0 as a 32 bit integer: A% = CALL(102080h). On the 65816
                      it gives back X:A (X the high word)
-  FRE(x)             free memory in bytes
+  FRE(x)             free memory in bytes (FRE(1)-FRE(5): asset memory, see
+                     Sprites)
   HIMEM, LOMEM       the current HIMEM and LOMEM
   PEEK(addr)         the byte at a 24 bit address
   POS(x)             the column the cursor is in (0 is the first)
@@ -966,27 +968,51 @@ The area is used from the top down. Its fixed parts are at the very top:
 (The header, the directory and the last 8 bytes are BASIC's own, in each
 CPU's byte order.)
 
-The pixels of shapes (and tile sets and maps made without an address) are
-given out below that, going down, from the start of the free memory towards
-the area's floor. The floor is normally the area's start. This leaves the bottom of the area unused for as long as possible, so
-a table loaded at an address just below the area can run on into it: the
-floor then rises to just past the table's end. That is how the biggest table
-(131,970 bytes) fits at $150000 with HIMEM at $14FFFF: it ends at $170381, 898
-bytes into the area, and the area still has about 28K for shapes. A load or
-shape that would need memory below the floor, or a table that would reach the
-used part, is refused (Out of memory, or ?Protected memory).
+The pixels of shapes (and tile sets, maps and sounds made without an address)
+are given out below that, going down, from the start of the free memory towards
+the area's floor. The floor is normally the area's start, but if HIMEM is below
+the area, the floor is just past HIMEM: the area grows down into the memory
+between HIMEM and its start. So lowering HIMEM gives shapes, tiles and sounds
+more room without any addresses:
+
+  10 HIMEM &H14FFFF: REM 160K for shapes, tiles and sounds
+
+Anything put in that memory at an address (a table, a tile set, a map, a sound)
+raises the floor to just past its end, and a table loaded at an address just
+below the area can run on into it. That is how the biggest table (131,970
+bytes) fits at $150000 with HIMEM at $14FFFF: it ends at $170381, 898 bytes
+into the area, and the area still has about 28K for shapes. A load or shape
+that would need memory below the floor, or a table that would reach the used
+part, is refused (Out of memory, or ?Protected memory). Memory between HIMEM
+and the area that a program fills itself (with bload or POKE) isn't known to
+BASIC: put it at an address below the floor's reach, or keep HIMEM up.
 
 A shape replaced by one of the same size or smaller reuses its memory; a
 bigger one gets new memory, and the old is only given back by SHAPECLEAR,
-which empties the area and puts the floor back at its start. In a 32K area
+which empties the area and puts the floor back down. In a 32K area
 29,516 bytes are free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230
 of 8 x 8, or a mix. Big sets don't need a bigger area: load them at an address.
 
 The area and the tables loaded at addresses aren't part of BASIC's block, so
 bsave'ing the block doesn't save them; a program loads its shapes when it
-starts. HIMEM and LOMEM refuse (?Protected memory) to take in the sprite area,
-a table that shapes are using, or a tile set or map, so the HIMEM &H14FFFF above can't be undone
-by mistake while the table at $150000 is in use. Everything the hardware
+starts. HIMEM and LOMEM refuse (?Protected memory) to take in the sprite area
+(with what it has grown into below its start), a table that shapes are using,
+or a tile set, map or sound, so the HIMEM &H14FFFF above can't be undone by
+mistake while the table at $150000 is in use; SHAPECLEAR first.
+
+Asset memory. FRE tells how it's used (in bytes):
+
+  FRE(1)   the shapes' pixels (wherever they are)
+  FRE(2)   the tile set and the map
+  FRE(3)   the sounds' samples and the sound directory
+  FRE(4)   all the memory for them: from just past HIMEM (or the area's
+           start, if HIMEM isn't below it) to the area's end, the area's
+           fixed 3,252 bytes included: 32768 to start with
+  FRE(5)   how much of that the area can still give out (above the floor)
+
+FRE(1)-FRE(3) count things loaded at an address too. Memory freed by a shape,
+tile set or sound that was replaced by a bigger one only comes back with
+SHAPECLEAR, so FRE(5) can be less than FRE(4) minus the rest. Everything the hardware
 reads is little endian on both machines, and a table file is the same on
 both.
 
@@ -1116,7 +1142,9 @@ address the program gives, so big ones go above HIMEM:
   10 HIMEM &H14FFFF: SOUNDS 1: LOADSOUND "/VOL0/MUSIC.AIF", 0, &H150000
 
 The first sound made takes 5,120 bytes of the area for the sound directory
-(256 entries), so a 32K area has about 24K left for samples. A sound replaced
+(256 entries), so a 32K area has about 24K left for samples. Lowering HIMEM
+gives sounds without an address more room: the area grows down to it (see
+Sprites). FRE(3) is the memory sounds use. A sound replaced
 by one of the same length or shorter reuses its memory in the area.
 
 SOUNDS 1 / SOUNDS 0

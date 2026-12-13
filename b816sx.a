@@ -22,6 +22,7 @@ SW_SL1		= SW+76
 SW_SL2		= SW+80
 SW_SL3		= SW+84
 SW_SSAVE	= SW+88
+SW_FRE		= SW+92
 
 ; is the worker there ("IMLSPRWK" at +8)? Z set if so
 sx_there:
@@ -395,6 +396,16 @@ sx_ssave:
 	jsl SW_SSAVE			; the file at D_STRTOP, D4 long
 	+LDI32 $d8,d7			; SND
 	jmp savecommon
+
+; FRE(D1), D1 = 1-5 -> D0:D1 (0 without the worker)
+sx_fre:
+	jsr sx_there
+	bne +
+	jsl SW_FRE
+	rts
++	+CLR32 d0
+	+CLR32 d1
+	rts
 
 ; ---- the sound's hooks (docs/basic-sound.md). They keep the pseudo registers, and work
 ; without the worker
