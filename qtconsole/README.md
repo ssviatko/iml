@@ -1,0 +1,117 @@
+# qconsole: the IML console in Qt 6
+
+qconsole is a console like `fconsole`, built with Qt 6 Widgets. It does what fconsole
+does:
+- shows the screen in every video mode, with the sprites and the tile layer
+- plays the sound through ALSA
+- sends the keyboard and the mouse to the machine
+- hides the system's mouse pointer while the program draws its own
+
+Unlike fconsole, it opens with an empty screen. Connect to a server from the
+**Machine** menu.
+
+It uses the same `memio_driver.c`, `sound.c` and character ROM as fconsole, from the
+directory above.
+
+## What to install
+
+You need Qt 6.5 or later (Widgets), CMake 3.19 or later, a C/C++ compiler, and the ALSA
+headers if you want sound.
+
+### Debian (13 "trixie") and Ubuntu
+
+```sh
+sudo apt-get install build-essential cmake qt6-base-dev libasound2-dev
+```
+
+- `qt6-base-dev` provides the Qt 6 Core, Gui and Widgets headers and CMake files. It
+  also brings the OpenGL and Vulkan headers they refer to, and qmake6.
+- `libasound2-dev` is the ALSA headers, for sound. Without them qconsole still builds,
+  but the sounds play in silence.
+
+Running qconsole only needs the Qt libraries (`libqt6widgets6`, which the desktop has
+already) and the platform plugins (`qt6-qpa-plugins`, which includes X11 and Wayland).
+
+### Arch Linux
+
+```sh
+sudo pacman -S --needed base-devel cmake qt6-base alsa-lib
+```
+
+On Arch, `qt6-base` includes the headers and CMake files, and `alsa-lib` includes the
+ALSA headers.
+
+## Building
+
+From this directory:
+
+```sh
+cmake -B build
+cmake --build build -j
+```
+
+The program is `build/qconsole`. The C files are always built with `-O3`, as the Makefile
+builds them, even in a Debug build: `memio_driver.c` only compiles when gcc optimizes.
+
+## Running
+
+```sh
+./qtconsole/build/qconsole                 # an empty console: Machine > Connect to server...
+./qtconsole/build/qconsole -e ./m68k       # start the 68000 machine and show it, as fconsole -e
+./qtconsole/build/qconsole -a ./m68k       # connect to a server started by hand
+./qtconsole/build/qconsole -n -e ./65816   # no sound device, for this run only
+```
+
+The server's directory is the machine's directory. It must have the `token` file (the
+shared memory and the message queues are found through it), the ROMs, and the volumes
+(`vol0` ...).
+
+**Machine > Connect to server...** offers the servers it finds (m68k, 65816, z80 ...), the
+last ones used, and a Browse button. A check box connects to a server already running
+instead of starting one.
+
+A server that qconsole starts writes its messages to the terminal qconsole was started
+from. It stops when you choose Disconnect or close the window, as it does with fconsole.
+
+### The menus
+
+- **Machine**: Connect, Disconnect, Warm reset (Ctrl-Alt-End), Power off (Ctrl-Alt-Q),
+  Quit. The menus have no keyboard shortcuts, because the Ctrl and Alt keys belong to
+  the machine.
+- **Edit > Preferences...**: the settings, a page each:
+  - **Sound**: the output device, picked from ALSA's list: default, none, pipewire,
+    pulse, the cards. You can also type a name that isn't listed. A new device takes
+    over at once.
+  - **Display**: the scale, smooth scaling, and the status bar.
+- **View**: Full screen (F11), and Scale (the same choice as in Preferences).
+
+### Scale
+
+- **Fit to window** (the default) scales the picture to the window at any size,
+  whole-number scales or not. Where the window's shape differs from the screen's
+  (480 x 272), black bars fill the sides or the top and bottom.
+- **1x ... 8x** draws each machine pixel as that many screen pixels, and sizes the
+  window to fit. Maximized or full screen, the picture stays at that scale in the
+  middle. A window too small for the scale gets the largest whole number that fits.
+- **Smooth scaling** filters the picture. When it is off (the default), pixels stay
+  sharp, though at scales that aren't whole numbers some are a screen pixel wider than
+  others.
+
+The settings are kept in `~/.config/IML/qconsole.conf`. The `-d` and `-n` options choose
+the sound device for one run without changing the saved setting.
+
+## Adding a setting
+
+1. Add a member in `Prefs`, and its load and save, in `preferencesdialog.h/.cpp`.
+2. Add a control on a page of `PreferencesDialog` (or a new tab).
+3. Put it into effect in `ConsoleWindow::applyPrefs()`.
+
+## The files
+
+| file | what it is |
+|---|---|
+| `main.cpp` | the command line |
+| `consolewindow.*` | the window, the menus, connecting, the frame timer (~120 a second) |
+| `screenwidget.*` | the screen: scaling, bars, the keyboard and the mouse |
+| `preferencesdialog.*` | the settings and the Preferences window |
+| `iml_link.*` | C: the drawing (fastconsole.c's) and the calls into memio_driver.c and sound.c |
