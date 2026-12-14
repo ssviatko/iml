@@ -83,6 +83,6 @@ In the 4096 color modes (4, 5, 6) a pixel is a 16 bit word, $0RGB. If bit 12 is 
 
 So a filled shape needs only its edges in video memory: on each row, the left edge pixel in $1RGB and a pixel just past the right edge in any color but $0000 (or nothing, to fill to the edge of the screen). The video memory itself doesn't change: the fill is done when the console shows the page, before the tile layer and the sprites are put over it (so the tile layer's overlay color is compared with the filled pixel).
 
-The blitter keeps bit 12: its fill color, its transparent color and the pixels it copies from memory are 13 bits in modes 4-6, and so are the character plotter's color and background (docs/accelerators.md). Sprite and tile pictures are 12 bits ($0RGB): fill mode is only for the video memory.
+The blitter keeps bit 12: its fill color, its transparent color and the pixels it copies from memory are whole 16 bit words in modes 4-6, and the character plotter's color and background are 13 bits (docs/accelerators.md). Sprite and tile pictures are 12 bits ($0RGB): fill mode is only for the video memory.
 
 In BASIC every color argument of the drawing commands takes 16 bits (0-$FFFF): PLOT(10, 5, &H100F) ... PLOT(50, 5, &HFFF) shows a blue run from x 10 to 49. GRADRECTANGLE and GRADCIRCLE put the start color's bits 12-15 into every pixel. HELP FILL has a summary.

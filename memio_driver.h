@@ -209,8 +209,8 @@ const static uint32_t IO_GR_LAYER = 0x84;	// 4 bytes (24 bits used)
 const static uint32_t IO_GR_BLIT_SRC = 0x88;	// 3 bytes: the source picture's address
 const static uint32_t IO_GR_BLIT_STRIDE = 0x8b;	// 2 bytes: bytes from one of its rows to the next
 const static uint32_t IO_GR_BLIT_COLOR = 0x8d;	// 2 bytes: mode 4's see-through color, mode 5's
-						// fill color, IO_GR_CHAR's color (modes 4-6: 13
-						// bits, bit 12 the fill bit)
+						// fill color (modes 4-6: all 16 bits, bit 12 the
+						// fill bit), IO_GR_CHAR's color (13 bits)
 // The character plotter: writing a character code to IO_GR_CHAR draws it (the machine's
 // font) at IO_GR_BLIT_DX, DY in IO_GR_BLIT_COLOR, IO_GR_CHAR_SCALE times the size, and
 // moves IO_GR_BLIT_DX on to where the next character goes

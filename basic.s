@@ -5390,6 +5390,36 @@ pset:
 .r:
 	rts
 
+; fill the rectangle (D2, D3)-(D4, D5), all on the screen and in order, in color D7 with
+; the blitter (IO_GR_BLIT mode 5, on DRAWPAGE). keeps everything but D0
+bfill:
+	move.b #5,IO_BLIT+1		; the mode: fill
+	move.w d2,d0			; X1, Y1, X2, Y2 (little endian)
+	ror.w #8,d0
+	move.w d0,IO_BLIT+2
+	move.w d3,d0
+	ror.w #8,d0
+	move.w d0,IO_BLIT+4
+	move.w d4,d0
+	ror.w #8,d0
+	move.w d0,IO_BLIT+6
+	move.w d5,d0
+	ror.w #8,d0
+	move.w d0,IO_BLIT+8
+	tst.b D_GDEEP(a6)		; the color, low byte first
+	beq .n
+	move.w d7,d0			; (D7 has its bytes swapped already)
+	lsr.w #8,d0
+	move.b d0,IO_BLIT+$1d
+	move.b d7,IO_BLIT+$1e
+	bra .go
+.n:
+	move.b d7,IO_BLIT+$1d		; (the color number in both nibbles: the blitter
+	clr.b IO_BLIT+$1e		; takes the low one)
+.go:
+	move.b d0,IO_BLIT		; go
+	rts
+
 ; a horizontal line from D2 to D4 on row D3 (D2 <= D4). keeps D2-D7
 hline:
 	moveq #0,d0
@@ -5410,9 +5440,18 @@ hline:
 .b:
 	cmp.l d4,d2
 	bgt .e
+	tst.b D_GRAD(a6)
+	bne .px				; a gradient: pixel by pixel
+	move.l d5,-(sp)
+	move.l d3,d5
+	bsr bfill			; otherwise the whole run at once
+	move.l (sp)+,d5
+	bra .e
+.px:
 	bsr pset
 	addq.l #1,d2
-	bra .b
+	cmp.l d4,d2
+	ble .px
 .e:
 	movem.l (sp)+,d2/d4
 .r:
@@ -5613,8 +5652,27 @@ fillrect_core:
 	move.w D_GH(a6),d0
 	subq.l #1,d0
 	cmp.l d0,d5
-	ble .l
+	ble .c
 	move.l d0,d5
+.c:
+	tst.b D_GRAD(a6)
+	bne .l				; a gradient: row by row, pixel by pixel
+	cmp.l d5,d3
+	bgt .r
+	tst.l d2			; and the columns: then the blitter fills it all
+	bpl .x
+	moveq #0,d2
+.x:
+	moveq #0,d0
+	move.w D_GW(a6),d0
+	subq.l #1,d0
+	cmp.l d0,d4
+	ble .y
+	move.l d0,d4
+.y:
+	cmp.l d4,d2
+	bgt .r
+	bra bfill
 .l:
 	cmp.l d5,d3
 	bgt .r

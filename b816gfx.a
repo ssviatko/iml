@@ -488,6 +488,28 @@ gf_clip:
 @r:
 	rts
 
+; fill the rectangle (D2, D3)-(D4, D5), all on the screen and in order, in color D7 with
+; the blitter (IO_GR_BLIT mode 5, on DRAWPAGE). keeps everything
+bfill:
+	+A8
+	lda #5				; the mode: fill
+	sta IO_BLIT+1
+	+A16
+	lda d2				; X1, Y1, X2, Y2 (little endian, as stored)
+	sta IO_BLIT+2
+	lda d3
+	sta IO_BLIT+4
+	lda d4
+	sta IO_BLIT+6
+	lda d5
+	sta IO_BLIT+8
+	lda d7				; the color (in modes 0-2 the number in both nibbles:
+	sta IO_BLIT+$1d			; the blitter takes the low one)
+	+A8
+	sta IO_BLIT			; go
+	+A16
+	rts
+
 ; a horizontal line from D2 to D4 on row D3 (D2 <= D4). keeps D2-D7
 hline:
 	lda d3+2			; (unsigned: a row above the screen is huge)
@@ -501,6 +523,15 @@ hline:
 	ldx #d2
 	ldy #D_GW
 	jsr gf_clip
+	+gf_slt d4,d2
+	bmi @e
+	+LDDB D_GRAD
+	bne @b				; a gradient: pixel by pixel
+	+PUSH32 d5
+	+MOV32 d3,d5
+	jsr bfill			; otherwise the whole run at once
+	+POP32 d5
+	bra @e
 @b:
 	+gf_slt d4,d2
 	bmi @e
@@ -802,6 +833,16 @@ fillrect_core:
 	ldx #d3				; only the rows on the screen
 	ldy #D_GH
 	jsr gf_clip
+	+LDDB D_GRAD
+	bne @l				; a gradient: row by row, pixel by pixel
+	+gf_slt d5,d3
+	bmi @r
+	ldx #d2				; and the columns: then the blitter fills it all
+	ldy #D_GW
+	jsr gf_clip
+	+gf_slt d4,d2
+	bmi @r
+	jmp bfill
 @l:
 	+gf_slt d5,d3
 	bmi @r

@@ -419,7 +419,7 @@ static void gr_blit(void)
 	int x1 = le16(l_io + IO_GR_BLIT_X1), y1 = le16(l_io + IO_GR_BLIT_Y1);
 	int x2 = le16(l_io + IO_GR_BLIT_X2), y2 = le16(l_io + IO_GR_BLIT_Y2);
 	int dx = le16(l_io + IO_GR_BLIT_DX), dy = le16(l_io + IO_GR_BLIT_DY);
-	unsigned l_color = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & (l_deep ? 0x1fff : 0x0f);	// (bit 12: fill mode)
+	unsigned l_color = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & (l_deep ? 0xffff : 0x0f);	// (the whole word, as PLOT stores it)
 	if (l_op == 5) {
 		// fill the rectangle X1,Y1-X2,Y2 (the part on the screen) with the color
 		if (x1 < 0) x1 = 0;
@@ -449,7 +449,7 @@ static void gr_blit(void)
 				if (l_deep) {
 					const unsigned char *l_m = (const unsigned char *)g_shm_ptr;
 					uint32_t a = (l_src + y * l_stride + x * 2) & MEMTOP;
-					c = (l_m[a] | (l_m[(a + 1) & MEMTOP] << 8)) & 0x1fff;
+					c = l_m[a] | (l_m[(a + 1) & MEMTOP] << 8);
 				} else {
 					uint8_t b = g_shm_ptr[(l_src + y * l_stride + x / 2) & MEMTOP];
 					c = (x & 1) ? (b & 0x0f) : (b >> 4);

@@ -497,7 +497,8 @@ IO_GR_BLIT_SRC = 0xdffc88-0xdffc8a - The blitter, modes 3 (copy from memory) and
 IO_GR_BLIT_STRIDE = 0xdffc8b-0xdffc8c - Bytes from one of its rows to the next
 IO_GR_BLIT_COLOR = 0xdffc8d-0xdffc8e - Mode 4's see-through color, mode 5's fill color
     (mode 5 fills the rectangle X1,Y1-X2,Y2), the character plotter's color (in modes
-    4-6, 13 bits: $0RGB, or $1RGB with the fill bit, see the video modes below)
+    4-6, $0RGB, or $1RGB with the fill bit, see the video modes below: the blitter
+    uses all 16 bits, the character plotter 13)
 IO_GR_CHAR = 0xdffc8f - (write a character code) Draw it in the machine's font at
     IO_GR_BLIT_DX, DY, then move DX on to the next character's place
 IO_GR_CHAR_SCALE = 0xdffc9a - 1-8 times the font's size
