@@ -15,20 +15,20 @@
 ; Every routine keeps A, X, Y and the flags' widths, and uses no direct page. The music
 ; plays on voices 0-3, a channel each; the effects take voices 4-11 in turn.
 
-SND_REG_WRITE	= $1bfd01
-SND_REG		= $1bfd02
-SND_REG_SELECT	= $1bfd06
-SND_TRIGGER	= $1bfd07
-SND_RELEASE	= $1bfd08
-SND_OFF		= $1bfd09
-SND_ON		= $1bfd11
-SND_ALLOFF	= $1bfd12
-SND_MASTER	= $1bfd13
-SND_MUTE	= $1bfd20
-SND_SOLO	= $1bfd24
-SND_MIX		= $1bfd28
+SND_REG_WRITE	= $dffd01
+SND_REG		= $dffd02
+SND_REG_SELECT	= $dffd06
+SND_TRIGGER	= $dffd07
+SND_RELEASE	= $dffd08
+SND_OFF		= $dffd09
+SND_ON		= $dffd11
+SND_ALLOFF	= $dffd12
+SND_MASTER	= $dffd13
+SND_MUTE	= $dffd20
+SND_SOLO	= $dffd24
+SND_MIX		= $dffd28
 SND_GAMEMIX	= 1			; the games' mix: the sum / 2 (docs/audio.md)
-SND_TICKS	= $1bfc24
+SND_TICKS	= $dffc24
 
 SND_FXFIRST	= 4			; the effects' voices: 4-11
 SND_FXN		= 8

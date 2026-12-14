@@ -2,7 +2,7 @@
 ; basic.s's sound section routine for routine (docs/basic-sound.md). The sound directory
 ; is little endian here (BASIC's own byte order), big endian on the 68000; the samples and
 ; the files are the same on both. ON SOUND GOSUB and the voices stopping at END, an error,
-; Ctrl-Z, RUN and the rest are in bank $1D (b816sx.a), so they work without the worker.
+; Ctrl-Z, RUN and the rest are in bank $FD (b816sx.a), so they work without the worker.
 
 !macro BCCFC {				; carry clear: Illegal function call
 	bcs .ok

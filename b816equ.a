@@ -8,7 +8,7 @@ MAGIC_HI = $364c
 
 ; ---------------------------------------------------------------- hardware
 
-IO = $1bfc00
+IO = $dffc00
 IO_KEYQ_SIZE = IO+$00
 IO_KEYQ_WAITING = IO+$01
 IO_KEYQ_DEQUEUE = IO+$02
@@ -21,6 +21,8 @@ IO_CON_REGISTER = IO+$13
 IO_CON_CURSORH = IO+$14
 IO_CON_CURSORV = IO+$15
 IO_VIDMODE = IO+$20
+IO_VIEWPAGE = IO+$18	; the video page shown (0-3)
+IO_DRAWPAGE = IO+$19	; the video page drawn on (0-3)
 IO_RANDBYTE = IO+$21
 IO_VIDBUSY = IO+$22	; $80 while the console draws a frame
 IO_VIDCON = IO+$23	; $80 if a console that draws the screen is there
@@ -66,9 +68,9 @@ MLI_EBUF = $1288	; free memory, here,
 MLI_ESIZE = $128c	; this long
 MLI_CATALOG = $1020	; print a catalog: A0 = counted path (0 = the prefix)
 EDVEC = $1028	; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
-MLI_FBUFS = $178000	; the I/O buffers of files #1-#8, 1024 bytes each
-MLI_LSBUF = $17a400	; the I/O buffer of LOAD and SAVE
-MLI_LTBUF = $17a800	; LOADTEXT: a line of the file (2048 bytes)
+MLI_FBUFS = $de8000	; the I/O buffers of files #1-#8, 1024 bytes each
+MLI_LSBUF = $dea400	; the I/O buffer of LOAD and SAVE
+MLI_LTBUF = $dea800	; LOADTEXT: a line of the file (2048 bytes)
 LTMAX = 2047	; (the longest line LOADTEXT takes)
 BASTOP = MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
 					; file, filer and LOAD/SAVE buffers are above it
@@ -94,19 +96,19 @@ FP_CLASS = IO+$53	; FPCOND: 1 zero, 2 negative, $10 NaN, $20 infinite
 FP_ISAVEC = IO+$54	; to FPINT, FPCOND $20 if out of range
 FP_TOAF = IO+$55	; fixed point text, low bits = decimals
 FP_TOAE = IO+$56	; exponent text
-FPCOND = $1bfcbf
-FPASCII = $1bfcc0
-FPINT = $1bfcd8
-FPACC = $1bfce0
-FPARG = $1bfcf0
+FPCOND = $dffcbf
+FPASCII = $dffcc0
+FPINT = $dffcd8
+FPACC = $dffce0
+FPARG = $dffcf0
 X = $20	; extended (80 bit) operation on FACC
 XA = $60	; extended operation on FARG
 
 BRKKEY = 26	; Ctrl-Z stops a program (Ctrl-C belongs to tconsole)
 DEF_LOMEM = $10000
-DEF_HIMEM = $16ffff
-RAMTOP = $180000	; video memory starts here
-X1CEND = $200000	; the end of memory (UNPACK can read the ROM too)
+DEF_HIMEM = $cfffff
+RAMTOP = $e00000	; video memory starts here
+X1CEND = $1000000	; the end of memory (UNPACK can read the ROM too)
 
 ; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
 
@@ -225,7 +227,8 @@ D_SNDF = 1906	; .b ON SOUND is set,
 D_SNDIN = 1907	; .b its handler is running (no other event until it RETURNs)
 D_GSHIFT = 1908	; .w shift that brings the range under 65536
 D_GRNG16 = 1910	; .w the range shifted
-D_GC1 = 1912	; 3 bytes: the start color's red, green, blue
+D_GC1 = 1912	; 3 bytes: the start color's red, green, blue, then .b its
+				; bits 12-15 (fill mode), which every pixel gets
 D_GDR = 1916	; .w end - start: red
 D_GDG = 1918	; .w green
 D_GDB = 1920	; .w blue
@@ -362,7 +365,8 @@ E_DU = 42	; device unavailable
 E_PD = 43	; permission denied
 E_PN = 44	; path not found
 E_PM = 45	; protected memory (D_PMWHAT, D_PMLO, D_PMHI say what)
-E_LAST = 45	; the last error number
+E_DM = 46	; direct mode only (MAKEDATA in a program)
+E_LAST = 46	; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -501,7 +505,12 @@ TX_SOUNDRATE = 75
 TX_VOICEREG = 86
 TX_SOUND = 91
 TX_SNDLAST = 97	; the last sound token
-TX_TYPE = 98	; a statement (the last two byte token)
+TX_TYPE = 98	; a statement
+TX_ASSETMEM = 99	; a statement, and a function
+TX_PAGE = 100	; a statement
+TX_VIEWPAGE = 101	; a statement, and a function
+TX_DRAWPAGE = 102	; a statement, and a function
+TX_MAKEDATA = 103	; a statement (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -521,7 +530,7 @@ TK_BEEP = $fe
 TK_LASTFN = $f8
 
 ; the sprites (from the sprites section)
-SPR_AREA = $170000	; the default sprite area
+SPR_AREA = $dd8000	; the default sprite area
 SPR_LEN = $8000
 SPMAGIC = $53485055	; "SHPU" (SHPS before the tiles, SHPT before the sound: an
 SH_START = 4

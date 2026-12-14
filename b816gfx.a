@@ -12,7 +12,7 @@
 ;
 ; D_GMIN and D_GRANGE (only used here) are plain little endian 64 bit numbers.
 
-VIDSTART	= $180000
+VIDSTART	= $e00000
 
 ; module scratch ($80-$ff)
 gf_k		= $80			; 2: work
@@ -257,7 +257,9 @@ st_grcls:
 	jsr rt_mulu16
 	+MOV32 rt_r,t0
 	+LSR32 t0			; words
-	+LDI32 VIDSTART,a0
+	stz a0				; the page drawn on
+	jsr vidhi
+	sta a0+2
 	ldy #0
 @c:
 	lda #0
@@ -270,6 +272,51 @@ st_grcls:
 	+DEC32 t0
 	+TST32 t0
 	bne @c
+	rts
+
+; PAGE n: video page n (0-3) viewed and drawn on. VIEWPAGE n: the page shown. DRAWPAGE
+; n: the page drawn on (basic.s st_page). D0 = the TX number
+st_page:
+	lda d0
+	pha
+	jsr evalbyte
+	pla
+	sta d0
+	lda d1
+	cmp #4
+	bcs @fc
+	+A8
+	ldx d0
+	cpx #TX_DRAWPAGE
+	beq @d
+	sta IO_VIEWPAGE
+	cpx #TX_VIEWPAGE
+	beq @r
+@d:
+	sta IO_DRAWPAGE
+@r:
+	+A16
+	rts
+@fc:
+	+ERROR E_FC
+
+; VIEWPAGE: the page shown. DRAWPAGE: the page drawn on
+fn_viewpage:
+	lda IO_VIEWPAGE
+	jmp fu_setb
+fn_drawpage:
+	lda IO_DRAWPAGE
+	jmp fu_setb
+
+; A = the high word of the start of the video page drawn on: (VIDSTART >> 16) + 4 *
+; IO_DRAWPAGE (a page is $40000). 16 bit A
+vidhi:
+	lda IO_DRAWPAGE
+	and #$0003
+	asl
+	asl
+	clc
+	adc #VIDSTART >> 16
 	rts
 
 ; GRCOLOR(color): the color for drawing when none is given
@@ -377,9 +424,9 @@ pset:
 	jsr rt_mulu16
 	lda rt_r
 	sta a0
-	lda rt_r+2
+	jsr vidhi			; (the page drawn on)
 	clc
-	adc #VIDSTART >> 16
+	adc rt_r+2
 	sta a0+2
 	+LDDB D_GDEEP
 	beq @n
@@ -1087,8 +1134,9 @@ st_dither:
 ; GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
 ; GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
 ; Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end color
-; (12 bit $RGB, as in the 4096 color modes; the blend is worked out at 8 bits a channel
-; and dithered, so it comes out smooth). The angle (0-360 degrees, clockwise like a
+; ($RGB, as in the 4096 color modes; bit 12, the fill bit, of the start color goes into
+; every pixel. The blend is worked out at 8 bits a channel and dithered, so it comes out
+; smooth). The angle (0-360 degrees, clockwise like a
 ; compass) says where the start color is, seen from the middle: 0 = the top, 90 = the
 ; right edge, 180 = the bottom, 270 = the left; the end color is on the opposite side.
 ; Only in the 4096 color modes (4-6): in modes 0-2 nothing is drawn
@@ -1113,11 +1161,8 @@ grad:
 	lda 1,s
 	cmp #4
 	bcc @st				; a coordinate
-	lda d1+2			; a color: 12 bits, $RGB
+	lda d1+2			; a color: 16 bits, $RGB and the fill bit
 	bne @fc
-	lda d1
-	cmp #$1000
-	bcs @fc
 	lda 1,s
 @st:
 	asl
@@ -1200,6 +1245,9 @@ grad:
 	ldy #D_GARG+20
 	lda [a6],y
 	sta gf_c1			; end
+	lda gf_c0+1			; the start color's bits 12-15 (shifted down 8)
+	and #$00f0
+	+STDB D_GC1+3
 	ldx #0				; red, then green, then blue
 @cl:
 	lda gf_c0
@@ -1739,6 +1787,10 @@ gradpix:
 	inx
 	cpx #3
 	bne @ch
+	+LDDB D_GC1+3			; the start color's bits 12-15
+	xba
+	ora d0
+	sta d0
 	rts
 gf_bayer:
 	!byte 0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5

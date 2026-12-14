@@ -5,7 +5,7 @@ The machine has a mouse. fconsole reports what the mouse does in its window, the
 keeps the events in a queue, and a program reads them from soft switches. It can poll
 them, or have an interrupt for each one.
 
-The 68000 and the 65816 can now be interrupted, and both have a system ROM at $1F0000
+The 68000 and the 65816 can now be interrupted, and both have a system ROM at $FF0000
 (sys68.s, sys816.a). The system ROM provides:
 
 * a chain of IRQ handlers that any program can add to;
@@ -39,19 +39,19 @@ Contents
 The mouse soft switches
 -----------------------
 
-The soft switches are at $1BFC07-$1BFC0F on both CPUs. On the 65816 (and the Z80) they
+The soft switches are at $DFFC07-$DFFC0F on both CPUs. On the 65816 (and the Z80) they
 also appear at $E007-$E00F. Two-byte values are little endian on both CPUs, as all the
 soft switches are.
 
 | Address  | Name             | Use |
 |----------|------------------|-----|
-| $1BFC07  | IO_MOUSEQ_INT    | $80: an IRQ while the queue isn't empty. $00: none (the default). Write $80 or $00; read it back. |
-| $1BFC08  | IO_MOUSE_EVENT_X | 2 bytes (read): where the event happened, across |
-| $1BFC0A  | IO_MOUSE_EVENT_Y | 2 bytes (read): where it happened, down |
-| $1BFC0C  | IO_MOUSE_BUTTON  | (read) the X Window button number: 1 left, 2 middle, 3 right, 4 and 5 the wheel. 0 for a move. |
-| $1BFC0D  | IO_MOUSE_STROBE  | (read) the event: 0 none, 1 a button was pressed, 2 released, 3 the mouse moved. Write any value to take this event off the queue and show the next one. |
-| $1BFC0E  | IO_MOUSEQ_SIZE   | (read) events in the queue, this one included (255 means 255 or more) |
-| $1BFC0F  | IO_MOUSEQ_CLEAR  | (write any value) empty the queue |
+| $DFFC07  | IO_MOUSEQ_INT    | $80: an IRQ while the queue isn't empty. $00: none (the default). Write $80 or $00; read it back. |
+| $DFFC08  | IO_MOUSE_EVENT_X | 2 bytes (read): where the event happened, across |
+| $DFFC0A  | IO_MOUSE_EVENT_Y | 2 bytes (read): where it happened, down |
+| $DFFC0C  | IO_MOUSE_BUTTON  | (read) the X Window button number: 1 left, 2 middle, 3 right, 4 and 5 the wheel. 0 for a move. |
+| $DFFC0D  | IO_MOUSE_STROBE  | (read) the event: 0 none, 1 a button was pressed, 2 released, 3 the mouse moved. Write any value to take this event off the queue and show the next one. |
+| $DFFC0E  | IO_MOUSEQ_SIZE   | (read) events in the queue, this one included (255 means 255 or more) |
+| $DFFC0F  | IO_MOUSEQ_CLEAR  | (write any value) empty the queue |
 
 How the queue works:
 
@@ -101,13 +101,13 @@ instructions.
 A program that doesn't want interrupts can poll:
 
     68000:
-    loop:   move.b  $1bfc0d,d0          ; an event?
+    loop:   move.b  $dffc0d,d0          ; an event?
             beq.s   loop
             ...                         ; IO_MOUSE_EVENT_X/Y, IO_MOUSE_BUTTON
-            move.b  d0,$1bfc0d          ; next
+            move.b  d0,$dffc0d          ; next
             bra.s   loop
 
-The 65816 is the same with `lda $1bfc0d` / `sta $1bfc0d`. Polling works on the Z80 too,
+The 65816 is the same with `lda $dffc0d` / `sta $dffc0d`. Polling works on the Z80 too,
 through $E00D.
 
 
@@ -151,7 +151,7 @@ The system ROM
 --------------
 
 sys68.bin and sys816.bin are built from sys68.s and sys816.a. The servers load them at
-$1F0000; make builds them, along with the ROM cursors that cursorgen.py draws
+$FF0000; make builds them, along with the ROM cursors that cursorgen.py draws
 (syscur.i, syscur.a).
 
 The header, on both CPUs:
@@ -160,7 +160,7 @@ The header, on both CPUs:
 |--------|------|
 | +0     | the calls (a jump) |
 | +8     | "IMLSYSTM" |
-| +16    | $1F0000, the address it was assembled for (big endian on the 68000, little on the 65816) |
+| +16    | $FF0000, the address it was assembled for (big endian on the 68000, little on the 65816) |
 | +20    | the IRQ handler |
 | +28    | reset |
 | +36    | (65816) the emulation mode IRQ handler |
@@ -400,21 +400,21 @@ key ends it.
 
     68000:
             org     $20000
-            move.b  #6,$1bfc20          ; mode 6
+            move.b  #6,$dffc20          ; mode 6
             moveq   #24,d0              ; MOUSE_CALLBACK
             lea     cb(pc),a0
             jsr     $1030
             moveq   #16,d0              ; MOUSE_ON
             jsr     $1030
-    wait:   tst.b   $1bfc00             ; a key ends it
+    wait:   tst.b   $dffc00             ; a key ends it
             beq.s   wait
-            move.b  d0,$1bfc02
+            move.b  d0,$dffc02
             moveq   #17,d0              ; MOUSE_OFF
             jsr     $1030
             moveq   #24,d0              ; no callback
             sub.l   a0,a0
             jsr     $1030
-            move.b  #9,$1bfc20
+            move.b  #9,$dffc20
             rts
     cb:     addq.l  #1,count            ; every event: D0 event, D1 x, D2 y, D3 button
             rts
@@ -449,8 +449,8 @@ Memory
 
 Leave this area alone.
 
-**$1F0000-$1F3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
-$1F4000 up holds HELP's text (b816man.bin, docs/basic816.md).
+**$FF0000-$FF3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
+$FF4000 up holds HELP's text (b816man.bin, docs/basic816.md).
 
 **The 65816 while a call or the mouse handler runs:**
 

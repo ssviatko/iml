@@ -1055,6 +1055,18 @@ xp_ptok:
 	bne @x0
 	jmp fn_textwidth
 @x0:
+	cmp #TX_ASSETMEM		; (the sprite worker)
+	bne @x2
+	jmp sx_fn
+@x2:
+	cmp #TX_VIEWPAGE
+	bne @x3
+	jmp fn_viewpage
+@x3:
+	cmp #TX_DRAWPAGE
+	bne @x4
+	jmp fn_drawpage
+@x4:
 	cmp #TX_SHAPESIZE		; the sprites: b816sx.a
 	bcc @x1
 	cmp #TX_SNDLAST+1

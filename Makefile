@@ -190,7 +190,7 @@ $(FASTCONS_TARGET): $(FASTCONS_OBJS)
 sound.o: sound.c sound.h memio_driver.h
 	$(CC) $(CFLAGS) $(SOUND_CFLAGS) -c sound.c
 
-# the system ROMs (docs/mouse.md): interrupts, fatal errors and the mouse, at $1F0000.
+# the system ROMs (docs/mouse.md): interrupts, fatal errors and the mouse, at $FF0000.
 # cursorgen.py draws the ROM mouse cursors for both
 syscur.i syscur.a &: cursorgen.py
 	python3 cursorgen.py .
@@ -207,15 +207,15 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	acme -r edit816.r edit816.a
 	acme -r 1c.r 1c.a
 	python3 b816gen.py
-	acme -DBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
-	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1c0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
+	acme -DBASE=$$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
+	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$fc0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
 	acme -r b816.r -l b816.lbl b816.a
-	sed -n 's/^[[:space:]]*\(fx_[A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$1d0000 + $$\2/p' b816.lbl > b816sx.sym
+	sed -n 's/^[[:space:]]*\(fx_[A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$fd0000 + $$\2/p' b816.lbl > b816sx.sym
 	acme -r b816spr.r b816spr.a
-	acme -DCORE=$$(( 0x1d0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
-	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$1d0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
-	acme -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a
-	@test $$(( 0x1c0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0x1c4000 )) || (echo "bank 1C: BASIC's data runs into HELP's text at 1C4000 (see REGIONS in b816gen.py)"; false)
+	acme -DCORE=$$(( 0xfd0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
+	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$fd0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
+	acme -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a
+	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfc4000 )) || (echo "bank FC: BASIC's data runs into HELP's text at FC4000 (see REGIONS in b816gen.py)"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
 $(Z80_TARGET): $(Z80_OBJS) zrom.z80
@@ -226,9 +226,9 @@ $(Z80_TARGET): $(Z80_OBJS) zrom.z80
 $(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
-	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
-	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
-	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DEDBASE=$$(( 0x1c0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) + (($$(stat -c %s mli68.bin) + 0xff) & ~0xff) )) -L edit68.lst -o edit68.bin edit68.s
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DEDBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) + (($$(stat -c %s mli68.bin) + 0xff) & ~0xff) )) -L edit68.lst -o edit68.bin edit68.s
 	$(LD) $(M68K_OBJS) -o $(M68K_TARGET) $(LDFLAGS)
 
 $(RV_TARGET): $(RV_OBJS)
@@ -252,6 +252,17 @@ $(MMGC_TARGET): $(MMGC_OBJS)
 	$(LD) $(MMGC_OBJS) -o $(MMGC_TARGET) $(CONS_LDFLAGS)
 	
 bsave.o bload.o: binio.h
+
+# everything that includes memio_driver.h (the memory map, the soft switches) is built again
+# when it changes
+65816.o 65816_engine.o z80.o z80_engine.o m68k.o m68k_engine.o memio_driver.o speedreport.o: memio_driver.h
+randvideo.o nearcolor.o kbdecho.o fastconsole.o tconsole.o nconsole.o: memio_driver.h
+# the font (and the code page 437 table for the text consoles)
+fastconsole.o memio_driver.o: char_rom.h
+tconsole.o nconsole.o: cp437.h
+65816.o 65816_engine.o: 65816_engine.h
+m68k.o m68k_engine.o: m68k_engine.h
+z80.o z80_engine.o: z80_engine.h
 
 %.o: %.c
 	$(CC) $(CFLAGS) -c $<

@@ -53,3 +53,36 @@ Sprites will be implemented in fconsole and nconsole. The "draw_gr" routine will
 Tank game
 
 The tank game will be rewritten to take advantage of blitter and sprite capability.
+
+Video pages
+
+Every video mode has 4 pages of video memory, 256K each:
+
+    page 0   $E00000-$E3FFFF
+    page 1   $E40000-$E7FFFF
+    page 2   $E80000-$EBFFFF
+    page 3   $EC0000-$EFFFFF
+
+Two soft switches pick them (only bits 0-1 count, so a value reads back 0-3):
+
+$DFFC18 IO_VIEWPAGE - the page the console shows. The sprites and the tile layer are shown over it.
+$DFFC19 IO_DRAWPAGE - the page the machine draws on: the text output (IO_CON_CLS, IO_CON_REGISTER, IO_CON_CR and the scrolling), the blitter (all its modes) and the character plotter.
+
+Both are 0 at power on. The monitors set both to 0 when they start, when a program run with G returns to them, and after an exception; the system ROM's fatal error screen does too, and the screen editor uses page 0 and puts both back when it quits. A program that only ever uses page 0 can ignore them.
+
+For flicker free animation, draw the next frame on the page that isn't shown, then make it the shown page:
+
+    view 0, draw 1: draw frame 1 on page 1, then IO_VIEWPAGE = 1, IO_DRAWPAGE = 0
+    draw frame 2 on page 0, then IO_VIEWPAGE = 0, IO_DRAWPAGE = 1 ...
+
+A program that writes the video memory itself works out the page's address: $E00000 + page x $40000. In BASIC: VIEWPAGE n, DRAWPAGE n, PAGE n (both), and the functions VIEWPAGE and DRAWPAGE.
+
+Fill mode
+
+In the 4096 color modes (4, 5, 6) a pixel is a 16 bit word, $0RGB. If bit 12 is set ($1RGB, e.g. $1FFF for white), the pixel starts fill mode: it is shown as $RGB, and so is every pixel after it on the same scan line that is $0000, up to the right edge. A pixel that isn't $0000 turns fill mode off and is shown as itself; another pixel with bit 12 set starts a new fill in its own color. Bits 13-15 are ignored (but a pixel that has only those set isn't $0000, so it ends a fill and shows black).
+
+So a filled shape needs only its edges in video memory: on each row, the left edge pixel in $1RGB and a pixel just past the right edge in any color but $0000 (or nothing, to fill to the edge of the screen). The video memory itself doesn't change: the fill is done when the console shows the page, before the tile layer and the sprites are put over it (so the tile layer's overlay color is compared with the filled pixel).
+
+The blitter keeps bit 12: its fill color, its transparent color and the pixels it copies from memory are 13 bits in modes 4-6, and so are the character plotter's color and background (docs/accelerators.md). Sprite and tile pictures are 12 bits ($0RGB): fill mode is only for the video memory.
+
+In BASIC every color argument of the drawing commands takes 16 bits (0-$FFFF): PLOT(10, 5, &H100F) ... PLOT(50, 5, &HFFF) shows a blue run from x 10 to 49. GRADRECTANGLE and GRADCIRCLE put the start color's bits 12-15 into every pixel. HELP FILL has a summary.

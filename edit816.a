@@ -1,12 +1,12 @@
 ; edit816.a - the IML screen editor for the 65816 (docs/editor.md): the same editor as the
 ; 68000's (edit68.s), routine for routine: the same keys, the same screen, the same results.
-; It fills the start of bank $1E (EDBASE); 65816.c loads it there.
+; It fills the start of bank $FE (EDBASE); 65816.c loads it there.
 ;
 ; Calling it (any mode, any register widths):
 ;         JSL $001028           ; the EDIT vector, set by the monitor at reset
 ;         !24 table             ; a 24 bit pointer to the table (execution goes on past it)
 ;   table +0  the buffer (3 bytes, little endian): all of it is used while the editor
-;             runs (the gap buffer), so it mustn't overlap $17B000-$17CFFF or $000E00
+;             runs (the gap buffer), so it mustn't overlap $DEB000-$DECFFF or $000E00
 ;         +3  its size (3 bytes): the most it can hold, the final zero included
 ;         +6  (returned) the length of the text (3 bytes)
 ; Or, to edit a file, JSL the editor's +3 (the ROM filer's E) with the table's +9 a pointer
@@ -23,48 +23,50 @@
 ; at the start, the text after it at the end; edits move the gap to where they are, reads
 ; step over it, and at the end the text is joined up again with a zero after it.
 ;
-; RAM: $000E00-$000EFF (the direct page), $17B000-$17CFFF (as the 68000's: the I/O buffer,
+; RAM: $000E00-$000EFF (the direct page), $DEB000-$DECFFF (as the 68000's: the I/O buffer,
 ; the saved screen, names, the status bar, the MLI table)
 
 	!to "edit816.bin", plain
 	!cpu 65816
 
-EDBASE		= $1e0000
-EDB		= $1e			; this bank
+EDBASE		= $fe0000
+EDB		= $fe			; this bank
 EDP		= $0e00			; the direct page
 
-IO_KEYQ_SIZE	= $1bfc00
-IO_KEYQ_WAITING	= $1bfc01
-IO_KEYQ_DEQUEUE	= $1bfc02
-IO_MOUSEQ_INT	= $1bfc07		; the mouse (docs/mouse.md)
-IO_MOUSE_EVENT_X = $1bfc08
-IO_MOUSE_EVENT_Y = $1bfc0a
-IO_MOUSE_BUTTON	= $1bfc0c
-IO_MOUSE_STROBE	= $1bfc0d
-IO_MOUSEQ_CLEAR	= $1bfc0f
-IO_CON_COLOR	= $1bfc11
-IO_CON_CURSORH	= $1bfc14
-IO_CON_CURSORV	= $1bfc15
-IO_CON_CURSOR	= $1bfc16
-IO_VIDMODE	= $1bfc20
-VID		= $180000
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_MOUSEQ_INT	= $dffc07		; the mouse (docs/mouse.md)
+IO_MOUSE_EVENT_X = $dffc08
+IO_MOUSE_EVENT_Y = $dffc0a
+IO_MOUSE_BUTTON	= $dffc0c
+IO_MOUSE_STROBE	= $dffc0d
+IO_MOUSEQ_CLEAR	= $dffc0f
+IO_CON_COLOR	= $dffc11
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_CON_CURSOR	= $dffc16
+IO_VIDMODE	= $dffc20
+IO_VIEWPAGE	= $dffc18		; the video page shown
+IO_DRAWPAGE	= $dffc19		; the video page drawn on
+VID		= $e00000
 COLS		= 80
 ROWS		= 33			; text rows (the status bar is row 33)
 SCRBYTES	= 80*34*2
 MPURPLE		= 3			; the mouse cursor's color (the background of its cell)
 CHUNK		= $8000			; READ and WRITE this much at a time
 
-; RAM (bank $17)
-E_IOBUF		= $17b000		; OPEN's I/O buffer (1024)
-E_SCR		= $17b400		; the screen as it was (5440)
-E_FNAME		= $17ca00		; the file name (counted)
-E_FIND		= $17ca48		; the text to find (counted)
-E_INP		= $17ca90		; a prompt's input (counted)
-E_SBUF		= $17cae0		; the status bar being built (80)
-E_MBUF		= $17cb40		; a message being built (48)
-E_PARM		= $17cb80		; an MLI parameter table (32)
-E_FMODE		= $17cbd0		; 1: editing a file (started at +3)
-E_ROWS		= $17cd00		; (32 x ROWS+1) where each row started in the text (render)
+; RAM (bank $DE)
+E_IOBUF		= $deb000		; OPEN's I/O buffer (1024)
+E_SCR		= $deb400		; the screen as it was (5440)
+E_FNAME		= $deca00		; the file name (counted)
+E_FIND		= $deca48		; the text to find (counted)
+E_INP		= $deca90		; a prompt's input (counted)
+E_SBUF		= $decae0		; the status bar being built (80)
+E_MBUF		= $decb40		; a message being built (48)
+E_PARM		= $decb80		; an MLI parameter table (32)
+E_FMODE		= $decbd0		; 1: editing a file (started at +3)
+E_ROWS		= $decd00		; (32 x ROWS+1) where each row started in the text (render)
 
 ; ---------------------------------------------------------------- direct page
 ; 32 bit: positions and counts
@@ -142,6 +144,8 @@ rtop		= $cc			; (32) top when E_ROWS was made ($FFFFFFFF: the screen is stale)
 rlcol		= $d0			; (32) lcol then
 plo		= $d4			; (32) a drag: the text that may have changed color, from
 phi		= $d8			; (32) here to here
+vpage		= $dc			; the video page shown, as it was (the editor uses page 0)
+dpage		= $de			; the video page drawn on, as it was
 
 ; ---------------------------------------------------------------- macros
 
@@ -409,6 +413,13 @@ edmode:
 	sta cursv
 	lda IO_CON_CURSOR
 	sta cflag
+	lda IO_VIEWPAGE			; (page 0 while the editor runs)
+	sta vpage
+	lda IO_DRAWPAGE
+	sta dpage
+	lda #0
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
 	stz mode+1
 	stz color+1
 	stz cursh+1
@@ -593,6 +604,10 @@ exit:
 	sta IO_CON_CURSORV
 	lda cflag
 	sta IO_CON_CURSOR
+	lda vpage
+	sta IO_VIEWPAGE
+	lda dpage
+	sta IO_DRAWPAGE
 	+A16
 	+LD32 len, t0			; the text joined up again, and a zero after it
 	jsr gapto
@@ -2962,5 +2977,5 @@ prompt:
 
 edend
 !if edend > $10000 {
-	!error "the editor doesn't fit in bank $1E"
+	!error "the editor doesn't fit in bank $FE"
 }

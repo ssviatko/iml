@@ -1,5 +1,5 @@
 ; IML BASIC for the 65816 (see docs/basic816.md): the same BASIC as the 68000 one (basic.s),
-; routine for routine. Part 2: the code, all of bank $1D. Part 1 (b816data.a) is in bank $1C
+; routine for routine. Part 2: the code, all of bank $FD. Part 1 (b816data.a) is in bank $FC
 ; above the monitor.
 ;
 ; Assemble with: acme b816.a (after b816data.a: b816data.sym gives its labels)
@@ -14,9 +14,9 @@
 	* = $0000
 	!al
 	!rl
-	jmp cold			; $1D0000
+	jmp cold			; $FD0000
 	nop
-	jmp warm			; $1D0004
+	jmp warm			; $FD0004
 	nop
 
 	!source "b816rt.a"
@@ -33,9 +33,9 @@
 	!source "b816func.a"		; numeric functions, time, CALL, string functions
 	!source "b816file.a"		; files
 	!source "b816hlp.a"		; HELP
-	!source "b816sx.a"		; the sprites' glue (the sprites are in bank $1E: b816spr.a)
+	!source "b816sx.a"		; the sprites' glue (the sprites are in bank $FE: b816spr.a)
 
 codeend
 !if codeend > $10000 {
-	!error "the code doesn't fit in bank $1D"
+	!error "the code doesn't fit in bank $FD"
 }

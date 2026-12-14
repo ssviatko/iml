@@ -5,16 +5,16 @@
 
 	!align $ffff,$e400	;leave room for softswitches
 
-IO_CON_CLS = $1bfc10
-IO_CON_COLOR = $1bfc11
-IO_CON_CHAROUT = $1bfc12
-IO_CON_REGISTER = $1bfc13
-IO_CON_CURSORH = $1bfc14;
-IO_CON_CURSORV = $1bfc15;
-IO_CON_CURSOR = $1bfc16;
-IO_VIDMODE = $1bfc20
+IO_CON_CLS = $dffc10
+IO_CON_COLOR = $dffc11
+IO_CON_CHAROUT = $dffc12
+IO_CON_REGISTER = $dffc13
+IO_CON_CURSORH = $dffc14;
+IO_CON_CURSORV = $dffc15;
+IO_CON_CURSOR = $dffc16;
+IO_VIDMODE = $dffc20
 
-x1crominit = $1c0000
+x1crominit = $fc0000
 
 romstart
 	clc

@@ -13,7 +13,7 @@
 
 #define BINIO_MAX_ADDRESS 0x1000000 // 24 bit address space (16MB)
 
-// parse a 24 bit value: hex with an h or H suffix (1c0000h), or decimal. Returns 0 if ok,
+// parse a 24 bit value: hex with an h or H suffix (fc0000h), or decimal. Returns 0 if ok,
 // -1 on a bad or out of range value
 static int binio_parse(const char *a_str, uint32_t *a_value)
 {

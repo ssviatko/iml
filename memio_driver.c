@@ -125,8 +125,19 @@ static int get_shm(char **a_shm_ptr)
 		fprintf(stderr, "ftok error\n");
 		exit(-1);
 	}
-	if ((l_shmid = shmget(l_key, SHM_SIZE, SHM_MODE | IPC_CREAT)) < 0) {
-		fprintf(stderr, "shmget error\n");
+	if (((l_shmid = shmget(l_key, SHM_SIZE, SHM_MODE | IPC_CREAT)) < 0) && (errno == EINVAL)) {
+		// a segment left over from before the machine had 16MB (2MB): too small. Nothing
+		// is attached to it any more, so take it away and make a new one
+		struct shmid_ds l_ds;
+		int l_old = shmget(l_key, 0, 0);
+		if ((l_old >= 0) && (shmctl(l_old, IPC_STAT, &l_ds) == 0) && (l_ds.shm_segsz < SHM_SIZE)
+		    && (l_ds.shm_nattch == 0) && (shmctl(l_old, IPC_RMID, NULL) == 0)) {
+			fprintf(stderr, "removed an old %lu byte shared memory segment\n", (unsigned long)l_ds.shm_segsz);
+			l_shmid = shmget(l_key, SHM_SIZE, SHM_MODE | IPC_CREAT);
+		}
+	}
+	if (l_shmid < 0) {
+		fprintf(stderr, "shmget error: %s\n", strerror(errno));
 		exit(-1);
 	}
 	if ((l_shm_ptr = shmat(l_shmid, 0, 0)) == (void *)-1) {
@@ -150,6 +161,8 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_CON_CURSOR] = 0; // cursor off
 	g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
 	g_shm_ptr[IOSTART + IO_CON_CURSORV] = 0; // cursor at top left corner
+	g_shm_ptr[IOSTART + IO_VIEWPAGE] = 0; // page 0 shown and drawn on
+	g_shm_ptr[IOSTART + IO_DRAWPAGE] = 0;
 	clock_update(); // the clock registers hold something sensible from the start
 	g_shm_ptr[IOSTART + IO_GR_SPRITES_ON] = 0; // sprites off
 	g_shm_ptr[IOSTART + IO_VIDBUSY] = 0; // no console drawing yet
@@ -237,7 +250,8 @@ static void block_io(int a_write)
 	uint32_t l_block = l_io[IO_BLOCK_BLOCK] | (l_io[IO_BLOCK_BLOCK + 1] << 8);
 	uint32_t l_addr = (l_io[IO_BLOCK_ADDRESS] | (l_io[IO_BLOCK_ADDRESS + 1] << 8) |
 		(l_io[IO_BLOCK_ADDRESS + 2] << 16)) & MEMTOP;
-	if ((l_addr + 512 > IOSTART) || ((l_addr < 0x10000) && (l_addr + 512 > 0xe400) && !a_write)) {
+	if (((l_addr + 512 > IOSTART) && (l_addr <= IOEND)) || (l_addr + 512 > ROMSTART)
+	    || ((l_addr < 0x10000) && (l_addr + 512 > 0xe400) && !a_write)) {
 		l_io[IO_BLOCK_ERROR] = BLOCK_ERR_RANGE; // (the 65816 ROM at E400 can't be read into)
 		return;
 	}
@@ -365,10 +379,10 @@ static uint32_t le24(const unsigned char *a_p)
 	return a_p[0] | (a_p[1] << 8) | (a_p[2] << 16);
 }
 
-// a pixel of the screen (a color number in modes 0-2, $0RGB in modes 4-6)
+// a pixel of the screen (a color number in modes 0-2, the whole 16 bit word in modes 4-6)
 static unsigned gr_get(int a_deep, int a_w, int a_x, int a_y)
 {
-	unsigned char *l_v = (unsigned char *)g_shm_ptr + VIDSTART;
+	unsigned char *l_v = (unsigned char *)g_shm_ptr + vid_draw_base((unsigned char *)g_shm_ptr);
 	if (a_deep) {
 		int l_a = (a_y * a_w + a_x) * 2;
 		return l_v[l_a] | (l_v[l_a + 1] << 8);
@@ -379,7 +393,7 @@ static unsigned gr_get(int a_deep, int a_w, int a_x, int a_y)
 
 static void gr_put(int a_deep, int a_w, int a_x, int a_y, unsigned a_c)
 {
-	unsigned char *l_v = (unsigned char *)g_shm_ptr + VIDSTART;
+	unsigned char *l_v = (unsigned char *)g_shm_ptr + vid_draw_base((unsigned char *)g_shm_ptr);
 	if (a_deep) {
 		int l_a = (a_y * a_w + a_x) * 2;
 		l_v[l_a] = a_c & 0xff;
@@ -405,7 +419,7 @@ static void gr_blit(void)
 	int x1 = le16(l_io + IO_GR_BLIT_X1), y1 = le16(l_io + IO_GR_BLIT_Y1);
 	int x2 = le16(l_io + IO_GR_BLIT_X2), y2 = le16(l_io + IO_GR_BLIT_Y2);
 	int dx = le16(l_io + IO_GR_BLIT_DX), dy = le16(l_io + IO_GR_BLIT_DY);
-	unsigned l_color = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & (l_deep ? 0x0fff : 0x0f);
+	unsigned l_color = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & (l_deep ? 0x1fff : 0x0f);	// (bit 12: fill mode)
 	if (l_op == 5) {
 		// fill the rectangle X1,Y1-X2,Y2 (the part on the screen) with the color
 		if (x1 < 0) x1 = 0;
@@ -435,7 +449,7 @@ static void gr_blit(void)
 				if (l_deep) {
 					const unsigned char *l_m = (const unsigned char *)g_shm_ptr;
 					uint32_t a = (l_src + y * l_stride + x * 2) & MEMTOP;
-					c = (l_m[a] | (l_m[(a + 1) & MEMTOP] << 8)) & 0x0fff;
+					c = (l_m[a] | (l_m[(a + 1) & MEMTOP] << 8)) & 0x1fff;
 				} else {
 					uint8_t b = g_shm_ptr[(l_src + y * l_stride + x / 2) & MEMTOP];
 					c = (x & 1) ? (b & 0x0f) : (b >> 4);
@@ -488,7 +502,7 @@ static void gr_char(uint8_t a_c)
 		l_s = 1;
 	if (l_s > 8)
 		l_s = 8;
-	unsigned l_mask = l_deep ? 0x0fff : 0x0f;
+	unsigned l_mask = l_deep ? 0x1fff : 0x0f;	// (bit 12: fill mode)
 	unsigned l_fg = (uint16_t)le16(l_io + IO_GR_BLIT_COLOR) & l_mask;
 	uint16_t l_bgw = (uint16_t)le16(l_io + IO_GR_CHAR_BG);
 	int l_bgon = !(l_bgw & 0x8000);
@@ -561,8 +575,10 @@ static int dma_writable(uint32_t a_a, uint32_t a_n)
 		return 0;
 	if ((a_a < 0x10000) && (l_end > 0xe400))
 		return 0;			// the 65816's ROM
-	if (l_end > IOSTART)
-		return 0;			// the soft switches and the ROM above them
+	if ((l_end > IOSTART) && (a_a <= IOEND))
+		return 0;			// the soft switches
+	if (l_end > ROMSTART)
+		return 0;			// the ROM
 	return 1;
 }
 
@@ -692,9 +708,29 @@ static void layer_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, in
 
 void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 {
-	const unsigned char *l_v = a_mem + VIDSTART;
-	for (int i = 0; i < a_w * a_h; ++i)
-		a_pix[i] = (l_v[i * 2] | (l_v[i * 2 + 1] << 8)) & 0x0fff;
+	const unsigned char *l_v = a_mem + vid_view_base(a_mem);
+	// fill mode: a pixel with bit 12 set ($1RGB) paints its color over every pixel that
+	// is $0000 after it, up to the end of the scan line. Any other nonzero pixel turns
+	// fill mode off; another fill pixel starts it again with its own color. Bits 13-15
+	// are ignored.
+	for (int y = 0; y < a_h; ++y) {
+		int l_fill = 0;		// the fill color
+		int l_on = 0;		// fill mode on?
+		for (int x = 0; x < a_w; ++x) {
+			int i = y * a_w + x;
+			uint16_t w = l_v[i * 2] | (l_v[i * 2 + 1] << 8);
+			if (w & 0x1000) {
+				l_fill = w & 0x0fff;
+				l_on = 1;
+			} else if (w != 0) {
+				l_on = 0;
+			} else if (l_on) {
+				a_pix[i] = l_fill;
+				continue;
+			}
+			a_pix[i] = w & 0x0fff;
+		}
+	}
 	layer_apply(a_mem, a_pix, a_w, a_h);
 	sprites_apply(a_mem, a_pix, a_w, a_h);
 }	// IO_POWEROFF was written
@@ -734,10 +770,12 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 	// dealbreakers, check these right off the bat
 	if (a_address > MEMTOP)
 		return; // no memory there
-	if ((a_address >= 0x1c0000) && (a_address <= 0x1fffff))
-		return; // no write to ROM
-	if ((a_address >= 0xe400) && (a_address <= 0xffff))
-		return; // no write to ROM
+	if (a_address >= ROMSTART)
+		return; // no write to ROM (F0-FF)
+	if (a_address > IOEND) {
+		g_shm_ptr[a_address] = a_byte; // the video memory (E0-EF) is plain RAM
+		return;
+	}
 		
 	// the mouse: $07-$0f. The event registers can't be written
 	if ((a_address >= IOSTART + IO_MOUSEQ_INT) && (a_address <= IOSTART + IO_MOUSEQ_CLEAR)) {
@@ -779,6 +817,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 			g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
 			g_shm_ptr[IOSTART + IO_CON_CURSORV] = 0;
 		}
+	} else if ((a_address == IOSTART + IO_VIEWPAGE) || (a_address == IOSTART + IO_DRAWPAGE)) {
+		a_byte &= VIDPAGES - 1;	// pages 0-3
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_6) {
 		g_window[0] = a_byte;
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_8) {
@@ -870,7 +910,7 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 uint8_t mem_driver_read(uint32_t a_address)
 {
 	// protect reading out of memory range
-	a_address &= 0x1fffff;
+	a_address &= MEMTOP;
 	if ((a_address - SHADOWSTART) <= (SHADOWEND - SHADOWSTART)) // unsigned compare: 0x6000-0xe3ff
 		a_address = mem_driver_effadr(a_address);
 	return g_shm_ptr[a_address];
@@ -1161,10 +1201,11 @@ void con_cls()
 		l_w = 0;
 		l_h = 0;
 	}
+	uint32_t l_v = vid_draw_base((unsigned char *)g_shm_ptr);	// (the page drawn on)
 	for (unsigned int h = 0; h < l_h; ++h) {
 		for (unsigned int w = 0; w < l_w; ++w) {
-			g_shm_ptr[VIDSTART + (h * l_w * 2) + (w * 2)] = g_shm_ptr[IOSTART + IO_CON_CHAROUT];
-			g_shm_ptr[VIDSTART + (h * l_w * 2) + (w * 2) + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
+			g_shm_ptr[l_v + (h * l_w * 2) + (w * 2)] = g_shm_ptr[IOSTART + IO_CON_CHAROUT];
+			g_shm_ptr[l_v + (h * l_w * 2) + (w * 2) + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
 		}
 	}
 }
@@ -1182,12 +1223,13 @@ static void scrollup()
 	}
 	if (g_shm_ptr[IOSTART + IO_CON_CURSORV] >= l_h) {
 		g_shm_ptr[IOSTART + IO_CON_CURSORV] = l_h - 1;
-		// scroll the screen
-		for (uint32_t d = VIDSTART; d < VIDSTART + (l_w * 2) * (l_h - 1); ++d) {
+		// scroll the screen (the page drawn on)
+		uint32_t l_v = vid_draw_base((unsigned char *)g_shm_ptr);
+		for (uint32_t d = l_v; d < l_v + (l_w * 2) * (l_h - 1); ++d) {
 			g_shm_ptr[d] = g_shm_ptr[d + (l_w * 2)];
 		}
 		// blank out the last line
-		for (uint32_t d = VIDSTART + (l_w * 2) * (l_h - 1); d < VIDSTART + (l_w * 2) * l_h; d += 2) {
+		for (uint32_t d = l_v + (l_w * 2) * (l_h - 1); d < l_v + (l_w * 2) * l_h; d += 2) {
 			g_shm_ptr[d] = 0x20;
 			g_shm_ptr[d + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
 		}
@@ -1251,7 +1293,7 @@ void con_register()
 		goto register_advance;
 	}
 	// place the character at the cursor position
-	uint32_t l_base = VIDSTART + (g_shm_ptr[IOSTART + IO_CON_CURSORH] * 2) + (l_w * g_shm_ptr[IOSTART + IO_CON_CURSORV] * 2);
+	uint32_t l_base = vid_draw_base((unsigned char *)g_shm_ptr) + (g_shm_ptr[IOSTART + IO_CON_CURSORH] * 2) + (l_w * g_shm_ptr[IOSTART + IO_CON_CURSORV] * 2);
     g_shm_ptr[l_base] = g_shm_ptr[IOSTART + IO_CON_CHAROUT];
     g_shm_ptr[l_base + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
 	// advance the cursor
@@ -1294,7 +1336,7 @@ uint8_t z80_mem_read(uint16_t a_address)
 void z80_mem_write(uint16_t a_address, uint8_t a_byte)
 {
 	// the conventional rules about writing to ROM areas also apply
-	// (0x00e400-0x00ffff and 0x1c0000-0x1fffff), and in Z80 mode the bottom 8K is ROM too,
+	// (0x00e400-0x00ffff and 0xf00000-0xffffff), and in Z80 mode the bottom 8K is ROM too,
 	// whether it is reached directly or through a window.
 	uint32_t l_effadr = mem_driver_effadr(a_address);
 
@@ -1318,9 +1360,9 @@ void z80_io_write(uint8_t a_address, uint8_t a_byte)
 
 /* m68k support */
 
-// The 68000 sees the 2MB space flat (no shadow windows), big endian, with the address
-// bus mirrored every 2MB. Everything below the video buffer is RAM (the 65816 ROM area at
-// 0xe400-0xffff is not protected here); the ROM at 0x1c0000-0x1fffff is. Accesses are broken into bytes so that word and long writes to
+// The 68000 sees the 16MB space flat (no shadow windows), big endian. Everything but the
+// soft switches and the ROM is RAM (the 65816 ROM area at 0xe400-0xffff is not protected
+// here); the ROM at 0xf00000-0xffffff is. Accesses are broken into bytes so that word and long writes to
 // the soft switches trigger them in address order.
 
 void m68k_driver_startup()
@@ -1353,7 +1395,7 @@ void m68k_mem_write8(uint32_t a_address, uint8_t a_byte)
 		g_shm_ptr[a_address] = a_byte; // fast path for plain RAM
 		return;
 	}
-	mem_write_phys(a_address, a_byte); // soft switches; the ROM at 0x1c0000 is write protected
+	mem_write_phys(a_address, a_byte); // soft switches; the ROM at 0xf00000 is write protected
 }
 
 void m68k_mem_write16(uint32_t a_address, uint16_t a_word)
@@ -1578,7 +1620,7 @@ void fp_to_ascii(uint8_t a_byte)
 	// acquire the value we need
 	fp_val = fp_read_specified(fp_width, fp_extended, fp_reg);
 	
-	// convert it to ascii and write buffer out to 1bfcc0
+	// convert it to ascii and write buffer out to FPASCII (dffcc0)
 //	printf("fp_val is %20.20Lf\n", fp_val);
 	snprintf(buff, 24, "%20.20Lf", fp_val);
 	for (i = 0; i < 24; ++i)

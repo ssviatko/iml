@@ -1,10 +1,10 @@
-; IML BASIC 65816: module sx, the sprites' glue in bank $1D (prefix sx_). The sprite
-; statements and functions are in bank $1E (b816spr.a, the sprite worker at $1E4000): this
+; IML BASIC 65816: module sx, the sprites' glue in bank $FD (prefix sx_). The sprite
+; statements and functions are in bank $FE (b816spr.a, the sprite worker at $FE4000): this
 ; calls its entries with JSL, and it calls BASIC's routines through the fx_ stubs below.
 ; LOADSHAPES and SAVESHAPES keep their path and MLI calls here, in st_load's and st_save's
 ; frames, and call the worker for the rest.
 
-SW		= $1e4000		; the sprite worker (b816spr.a)
+SW		= $fe4000		; the sprite worker (b816spr.a)
 SW_STMT		= SW+20
 SW_FN		= SW+24
 SW_CLEAR	= SW+28
@@ -42,7 +42,7 @@ sx_there:
 
 ; HELP's text (b816man.bin, made by b816gen.py): its header at HELPHDR is "IMLHELPD", the
 ; manual's address, the table's address
-HELPHDR		= $1f4000
+HELPHDR		= $ff4000
 ; is it there? Z clear if so
 sx_hthere:
 	lda+3 HELPHDR
@@ -85,7 +85,7 @@ sx_htab:
 @e:
 	lda #@z
 	sta a2
-	lda #$1d
+	lda #$fd
 	sta a2+2
 	rts
 @z:

@@ -268,7 +268,7 @@ hardware:
 * Point IO_GR_SPRITE_TABLE at it and turn the sprites on (IO_GR_SPRITES_ON = $80).
 * The sprites are at 0, 0; a program sets their places (+4, +6).
 * The address must leave room for the biggest table (64 × 32 × 32, 131,970 bytes) below
-  the video memory ($180000), and not overlap the editor at $20000-$9FFFF.
+  the system buffers at $DE8000, and not overlap the editor at $20000-$9FFFF.
 
 **FROM MEM** asks for an address and loads the sprite table there:
 
@@ -276,7 +276,7 @@ hardware:
   taken as an offset from its start instead, so a table file loaded into memory works
   too: `./bload -a 100000h warren/warren.spr`, then FROM MEM, address 100000.
 * The table can't be in the editor's own memory, $20000-$9FFFF: the editor overwrites
-  it ("NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM"). $A0000-$17FFFF is free for it.
+  it ("NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM"). $A0000-$DFFBFF is free for it.
 * It takes up to 64 sprites, 8 × 8, 16 × 16 or 32 × 32.
 * Sprites whose pixels are at a pointer (+1 bit 6) are fine. For example, address 1090
   is the mouse cursor's own sprite (docs/mouse.md).

@@ -1,7 +1,7 @@
-; IML BASIC for the 65816: the sprite worker, in bank $1E at $1E4000 (docs/basic816.md,
+; IML BASIC for the 65816: the sprite worker, in bank $FE at $FE4000 (docs/basic816.md,
 ; docs/basic-sprites.md). It is basic.s's sprites section, routine for routine: shapes,
 ; sprites, the sprite area and its protected memory checks. Bank $1D (BASIC's code) is
-; nearly full, so the work is here and b816sx.a in bank $1D is the glue: it calls the
+; nearly full, so the work is here and b816sx.a in bank $FD is the glue: it calls the
 ; entries below with JSL, and this code calls BASIC's routines through its fx_ stubs (JSL,
 ; each a JSR and an RTL). DB stays $1D, so this code reads its own tables with long
 ; addressing (or jmp (abs,x), which uses the program bank).
@@ -18,11 +18,11 @@
 	!source "b816mac.a"
 	!source "b816sx.sym"
 
-SWBANK		= $1e
-SWBASE		= $1e4000
-VIDSTART	= $180000
+SWBANK		= $fe
+SWBASE		= $fe4000
+VIDSTART	= $e00000
 
-; module scratch (direct page; good until a call into bank $1D)
+; module scratch (direct page; good until a call into bank $FD)
 SL0		= $80
 SL1		= $82
 SL2		= $84
@@ -43,7 +43,7 @@ SLG		= $a0
 SLH		= $a2
 SLI		= $a4
 
-!macro FERR .e {			; stop with error e (BASIC's error, in bank $1D)
+!macro FERR .e {			; stop with error e (BASIC's error, in bank $FD)
 	lda #.e
 	jml fx_error
 }
@@ -166,6 +166,7 @@ sw_stab:
 	!word st_voicevol,st_voicepan,st_voicefilter,st_voicereg,st_voicemute,st_voicesolo
 	!word st_soundvol,st_soundmix,spsn			; (91: SOUND, only after ON)
 	!word spsn,spsn,spsn,spsn,spsn,spsn			; (92-97: functions)
+	!word spsn,st_assetmem					; (98: TYPE, b816tok.a)
 sw_fn:
 	sec
 	sbc #TX_SHAPESIZE
@@ -181,6 +182,7 @@ sw_ftab:
 	!word spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn,spsn	; (76-85)
 	!word fn_voicereg,spsn,spsn,spsn,spsn,spsn		; (87-91)
 	!word fn_playing,fn_voicepos,fn_soundlen,fn_soundaddr,fn_soundavail,fn_voiceend
+	!word spsn,fn_assetmem					; (98: TYPE)
 sw_clear:
 	jsr spclear
 	rtl
@@ -839,7 +841,7 @@ sprotect:
 	bcs +
 	rts
 +	+LDI32 MLI_FBUFS,t3		; the buffers, video and ROM
-	+LDI32 $1fffff,t4
+	+LDI32 $ffffff,t4
 	+LEAS pm_buf,a0
 ; ?Protected memory: A0 = what, t3-t4 = where
 pmerr:
@@ -1775,12 +1777,11 @@ st_shapegrab:
 	asl
 	sta SLC
 	jsr mul16
-	clc
-	lda t6
-	adc #VIDSTART & $ffff
+	lda t6				; (VIDSTART's low word is 0)
 	sta t4
-	lda t6+2
-	adc #VIDSTART >> 16
+	jsr swvidhi			; (the page drawn on)
+	clc
+	adc t6+2
 	sta t4+2
 	inc SLD
 @rv:
@@ -2338,6 +2339,7 @@ st_spritemem:
 	bcc @k47
 	brl spfc
 @k47:
+spmove:					; (ASSETMEM: D_GARG = the start, D1 = the length)
 	+STD32 d1,D_GARG+4
 	+LDD32 D_GARG,d0
 	+ADD32 d0,d1
@@ -2363,6 +2365,46 @@ st_spritemem:
 	rts
 spfc8:
 	+FERR E_FC
+
+; ASSETMEM address: move the sprite area (the shapes', tiles' and sounds' memory, which
+; fills from its top down) so that its last byte is address; its length stays the same.
+; As SPRITEMEM address, length, it starts empty
+st_assetmem:
+	jsl fx_evaladdr
+	+INC32 d1			; the end (just past)
+	lda d1
+	lsr
+	bcc +
+	brl spfc
++	+MOV32 d1,d2
+	jsr spaddr			; D1 = the length
+	+SUB32 d1,d2			; the start
+	bcs +
+	brl spfc
++	+CMPI32 $10000,d2
+	bcs +
+	brl spfc
++	+STD32 d2,D_GARG
+	brl spmove
+
+; ASSETMEM: the sprite area's last byte (the top of the assets' memory)
+fn_assetmem:
+	jsr spaddr
+	+ADD32 d0,d1
+	+DEC32 d1
+	+CLR32 d0
+	jsl fx_setint
+	rts
+
+; A = the high word of the start of the video page drawn on (as b816gfx.a's vidhi)
+swvidhi:
+	lda IO_DRAWPAGE
+	and #$0003
+	asl
+	asl
+	clc
+	adc #VIDSTART >> 16
+	rts
 
 ; ---------------------------------------------------------------- the functions
 
@@ -3209,12 +3251,11 @@ st_tilegrab:
 	asl
 	sta SLC
 	jsr mul16
-	clc
-	lda t6
-	adc #VIDSTART & $ffff
+	lda t6				; (VIDSTART's low word is 0)
 	sta t4
-	lda t6+2
-	adc #VIDSTART >> 16
+	jsr swvidhi			; (the page drawn on)
+	clc
+	adc t6+2
 	sta t4+2
 	inc SLD
 @rv:
@@ -3960,5 +4001,5 @@ fn_tileat:
 
 swend
 !if swend > $10000 {
-	!error "the sprite worker doesn't fit in bank $1E"
+	!error "the sprite worker doesn't fit in bank $FE"
 }

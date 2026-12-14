@@ -13,10 +13,10 @@
 #include <time.h>
 #include <tgmath.h>
 
-#define SHM_SIZE 2097152
+#define SHM_SIZE 16777216
 #define SHM_MODE 0600
 #define MSQ_MODE 0600
-#define MEMTOP 0x1fffff
+#define MEMTOP 0xffffff
 
 typedef struct __attribute__((packed)) {
 	long type;
@@ -24,24 +24,37 @@ typedef struct __attribute__((packed)) {
 	uint8_t byte;
 } io_message_t;
 
-// video space
-const static uint32_t VIDSTART = 0x180000;
-const static uint32_t VIDEND = 0x1bfbff;
-const static uint32_t IOSTART = 0x1bfc00;
-const static uint32_t IOEND = 0x1bffff;
+// the 16MB memory map (docs/enlarge-proposal.md):
+//   000000-CFFFFF  RAM (BASIC's default block ends at CFFFFF)
+//   D00000-DFEFFF  RAM for the system: assets, buffers (DE0000-DEFFFF: the old bank 17's)
+//   DFF000-DFFBFF  reserved for more I/O
+//   DFFC00-DFFFFF  the soft switches
+//   E00000-EFFFFF  the video memory: 4 pages of 256K (E00000, E40000, E80000, EC0000)
+//   F00000-FBFFFF  reserved for ROM; FC0000-FFFFFF the ROM (write protected, all of F0-FF)
+const static uint32_t VIDSTART = 0xe00000;
+const static uint32_t VIDEND = 0xefffff;	// (the end of page 3)
+#define VIDPAGES 4
+const static uint32_t VIDPAGESIZE = 0x40000;	// every mode fits in a page
+// Modes 4-6 (4096 colors): a pixel is a 16 bit word, low byte first, $0RGB. Fill mode: a
+// pixel with bit 12 set ($1RGB) is shown as $RGB and so is every $0000 pixel after it on
+// its scan line, until a pixel that isn't $0000 (a $0RGB one ends the fill, a $1RGB one
+// starts a new fill in its color). Bits 13-15 are ignored. See video_compose
+const static uint32_t IOSTART = 0xdffc00;
+const static uint32_t IOEND = 0xdfffff;
+const static uint32_t ROMSTART = 0xf00000;	// write protected from here to the top
 
 // reserved memory spaces
 const static uint32_t ZEROPAGESTART = 0x000000;
 const static uint32_t ZEROPAGEEND = 0x0000ff;
 const static uint32_t E400ROMSTART = 0x00e400;
 const static uint32_t E400ROMEND = 0x00ffff;
-const static uint32_t X1CROMSTART = 0x1c0000;
-const static uint32_t X1CROMEND = 0x1fffff;
-const static uint32_t E4SHADOWSTART = 0x1fe400;
-const static uint32_t E4SHADOWEND = 0x1fffff;
+const static uint32_t X1CROMSTART = 0xfc0000;
+const static uint32_t X1CROMEND = 0xffffff;
+const static uint32_t E4SHADOWSTART = 0xffe400;
+const static uint32_t E4SHADOWEND = 0xffffff;
 
 // floating point registers
-const static uint32_t FPCOND = 0x1bfcbf; // condition/error byte
+const static uint32_t FPCOND = 0xdffcbf; // condition/error byte
 // FPCOND bits:
 // 7 = division by zero error (set)
 // 6 = FP_FROM_ASCII: the text wasn't a number
@@ -52,10 +65,10 @@ const static uint32_t FPCOND = 0x1bfcbf; // condition/error byte
 // 1 = FP_COMPARE: FACC < FARG. FP_CLASSIFY: negative
 // 0 = equality (when set). FP_CLASSIFY: zero
 
-const static uint32_t FPASCII = 0x1bfcc0; // 24 byte ASCII buffer
-const static uint32_t FPINT = 0x1bfcd8; // 64 bit integer buffer
-const static uint32_t FPACCUMULATOR = 0x1bfce0;
-const static uint32_t FPARGUMENT = 0x1bfcf0;
+const static uint32_t FPASCII = 0xdffcc0; // 24 byte ASCII buffer
+const static uint32_t FPINT = 0xdffcd8; // 64 bit integer buffer
+const static uint32_t FPACCUMULATOR = 0xdffce0;
+const static uint32_t FPARGUMENT = 0xdffcf0;
 
 // IO address space is from 0000-03ff. 0400-F7FF is reserved.
 // Commands/conditions begin at F800.
@@ -128,6 +141,12 @@ const static uint32_t IO_CON_CURSORH = 0x14;
 const static uint32_t IO_CON_CURSORV = 0x15;
 const static uint32_t IO_CON_CURSOR = 0x16;
 const static uint32_t IO_CON_CR = 0x17;
+// Video pages (docs/enlarge-proposal.md, task 2): every video mode has 4 pages, page n at
+// VIDSTART + n * VIDPAGESIZE. The consoles show IO_VIEWPAGE; the server's drawing (the text
+// console, the blitter, the character plotter) goes to IO_DRAWPAGE. The sprites and the
+// tile layer are laid over the page that is shown. Both 0-3 (written values are masked)
+const static uint32_t IO_VIEWPAGE = 0x18;	// the page the consoles show
+const static uint32_t IO_DRAWPAGE = 0x19;	// the page drawing goes to
 
 // Misc environment
 const static uint32_t IO_VIDMODE = 0x20;
@@ -190,7 +209,8 @@ const static uint32_t IO_GR_LAYER = 0x84;	// 4 bytes (24 bits used)
 const static uint32_t IO_GR_BLIT_SRC = 0x88;	// 3 bytes: the source picture's address
 const static uint32_t IO_GR_BLIT_STRIDE = 0x8b;	// 2 bytes: bytes from one of its rows to the next
 const static uint32_t IO_GR_BLIT_COLOR = 0x8d;	// 2 bytes: mode 4's see-through color, mode 5's
-						// fill color, IO_GR_CHAR's color
+						// fill color, IO_GR_CHAR's color (modes 4-6: 13
+						// bits, bit 12 the fill bit)
 // The character plotter: writing a character code to IO_GR_CHAR draws it (the machine's
 // font) at IO_GR_BLIT_DX, DY in IO_GR_BLIT_COLOR, IO_GR_CHAR_SCALE times the size, and
 // moves IO_GR_BLIT_DX on to where the next character goes
@@ -232,7 +252,7 @@ const static uint32_t IO_CLOCK_DOW = 0xb1;	// 0-6, Sunday = 0
 const static uint32_t IO_CLOCK_UPDATE = 0xb2;	// (write any value) read the clock into the above
 
 // Memory window shadowing (applies to every CPU). Writing a byte N to one of these soft switches
-// shadows the 8192 byte section N of the 2MB address space (physical N*0x2000) into the
+// shadows the 8192 byte section N of the lower 2MB of the address space (physical N*0x2000) into the
 // corresponding window in low memory: reads and writes of the window go to the upper memory.
 //   IO_Z80_WINDOW_6 -> 0x6000-0x7fff   (power-on value 0x03)
 //   IO_Z80_WINDOW_8 -> 0x8000-0x9fff   (power-on value 0x04)
@@ -321,10 +341,20 @@ const static uint16_t IO_CMD_SND_END = 0xFB40;
 const static uint16_t Z80_ROM_END = 0x1fff;
 
 // Low memory that is subject to shadowing: 0x6000-0xdfff are the four 8K windows above, and
-// 0xe000-0xe3ff always shadows the soft switch bank at 0x1bfc00-0x1bffff.
+// 0xe000-0xe3ff always shadows the soft switch bank at 0xdffc00-0xdfffff.
 const static uint32_t SHADOWSTART = 0x006000;
 const static uint32_t SHADOWEND = 0x00e3ff;
 const static uint32_t IOSHADOWSTART = 0x00e000;
+
+// the start of the page shown and of the page drawn on (A_MEM: the shared memory)
+static inline uint32_t vid_view_base(const unsigned char *a_mem)
+{
+	return VIDSTART + (a_mem[IOSTART + IO_VIEWPAGE] & (VIDPAGES - 1)) * VIDPAGESIZE;
+}
+static inline uint32_t vid_draw_base(const unsigned char *a_mem)
+{
+	return VIDSTART + (a_mem[IOSTART + IO_DRAWPAGE] & (VIDPAGES - 1)) * VIDPAGESIZE;
+}
 
 // memory driver
 void mem_driver_startup();
@@ -339,7 +369,7 @@ uint8_t mem_driver_read(uint32_t a_address);
 // 12 bit colors. Returns 0 (and does nothing) when the sprites are off
 int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h);
 // the consoles: A_PIX = the 12 bit colors of the A_W x A_H screen of a 4096 color mode,
-// with the sprites over it
+// with fill mode (bit 12 of a pixel) applied, then the tile layer and the sprites over it
 void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h);
 void mem_driver_write(uint32_t a_address, uint8_t a_byte);
 uint32_t mem_driver_effadr(uint32_t a_address); // translate an address through the shadow windows
@@ -381,12 +411,12 @@ void z80_mem_write(uint16_t a_address, uint8_t a_byte);
 uint8_t z80_io_read(uint8_t a_address);
 void z80_io_write(uint8_t a_address, uint8_t a_byte);
 
-// m68k support (flat 24 bit big endian address space, mirrored every 2MB).
-// The ROM image is loaded at 0x1c0000 (the write protected 1C ROM area) and begins with its
+// m68k support (flat 24 bit big endian address space, 16MB).
+// The ROM image is loaded at 0xfc0000 (the write protected ROM area) and begins with its
 // exception vector table. The 68000 fetches its reset vectors from address 0, so the first
 // M68K_VECTORS_SIZE bytes of the ROM are copied to 0x000000 at power on and warm reset.
 // Everything below the video buffer is RAM, including the vector table.
-const static uint32_t M68K_ROM_BASE = 0x1c0000;
+const static uint32_t M68K_ROM_BASE = 0xfc0000;
 const static uint32_t M68K_ROM_SIZE = 0x40000;
 const static uint32_t M68K_VECTORS_SIZE = 0x400;
 

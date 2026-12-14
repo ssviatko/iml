@@ -3,8 +3,8 @@ Sound in IML BASIC: how it works
 
 This is the implementation reference for BASIC's sound keywords, on the 68000 (basic.s,
 the "sound" section at the end, with its hooks in the interpreter) and the 65816
-(b816snd.a in the sprite worker in bank $1E, with the file parts and the hooks in
-b816sx.a in bank $1D; see docs/basic816.md, "The sprite worker"). How to use the
+(b816snd.a in the sprite worker in bank $FE, with the file parts and the hooks in
+b816sx.a in bank $FD; see docs/basic816.md, "The sprite worker"). How to use the
 keywords is in the manual (BASIC_README, "Sound", which is also HELP). The hardware is
 described in docs/audio.md. docs/basic-sound-proposal.md is the design as it was
 proposed.

@@ -14,20 +14,20 @@
 ; Every routine keeps every register. The music plays on voices 0-3, a channel each; the
 ; effects take voices 4-11 in turn, so up to 8 overlap and the oldest makes way.
 
-SND_REG_WRITE	equ	$1bfd01
-SND_REG		equ	$1bfd02
-SND_REG_SELECT	equ	$1bfd06
-SND_TRIGGER	equ	$1bfd07
-SND_RELEASE	equ	$1bfd08
-SND_OFF		equ	$1bfd09
-SND_ON		equ	$1bfd11
-SND_ALLOFF	equ	$1bfd12
-SND_MASTER	equ	$1bfd13
-SND_MUTE	equ	$1bfd20
-SND_SOLO	equ	$1bfd24
-SND_MIX		equ	$1bfd28
+SND_REG_WRITE	equ	$dffd01
+SND_REG		equ	$dffd02
+SND_REG_SELECT	equ	$dffd06
+SND_TRIGGER	equ	$dffd07
+SND_RELEASE	equ	$dffd08
+SND_OFF		equ	$dffd09
+SND_ON		equ	$dffd11
+SND_ALLOFF	equ	$dffd12
+SND_MASTER	equ	$dffd13
+SND_MUTE	equ	$dffd20
+SND_SOLO	equ	$dffd24
+SND_MIX		equ	$dffd28
 SND_GAMEMIX	equ	1		; the games' mix: the sum / 2 (docs/audio.md)
-SND_TICKS	equ	$1bfc24
+SND_TICKS	equ	$dffc24
 
 SND_FXFIRST	equ	4		; the effects' voices: 4-11
 SND_FXN		equ	8

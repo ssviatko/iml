@@ -1,6 +1,6 @@
-; IML MLI for the 65816 (see docs/mli.md), part 1: bank $1C above the BASIC data
+; IML MLI for the 65816 (see docs/mli.md), part 1: bank $FC above the BASIC data
 ; (MLIBASE, from the Makefile): the header. The MLI, the ROM filer and CATALOG are
-; mli816c.a in bank $1D (its labels come from mli816c.sym).
+; mli816c.a in bank $FD (its labels come from mli816c.sym).
 
 	!to "mli816.bin", plain
 	!cpu 65816

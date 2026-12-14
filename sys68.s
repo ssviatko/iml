@@ -1,7 +1,7 @@
 ; sys68.s - the 68000 system ROM: interrupts, fatal errors and the mouse (docs/mouse.md)
 ;
 ; Assemble with vasm: vasmm68k_mot -Fbin -m68000 -opt-brajmp -o sys68.bin sys68.s
-; The image is loaded at $1f0000 (m68k.c). sys816.a is the same for the 65816, routine for
+; The image is loaded at $ff0000 (m68k.c). sys816.a is the same for the 65816, routine for
 ; routine.
 ;
 ; The monitor checks for "IMLSYSTM" at +8 at power on and reset. If it's there, it points
@@ -12,8 +12,8 @@
 ; pointer in A0. It returns D0.L = 0, carry clear (Z set) when it worked; D0.L = an error
 ; number, carry set when it didn't. Results in D1-D3 or A0. Other registers are kept.
 
-SYSBASE		equ	$1f0000
-IO		equ	$1bfc00
+SYSBASE		equ	$ff0000
+IO		equ	$dffc00
 IO_MOUSEQ_INT	equ	IO+$07
 IO_MOUSE_EVENT_X equ	IO+$08
 IO_MOUSE_EVENT_Y equ	IO+$0a
@@ -28,6 +28,8 @@ IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_CON_CURSOR	equ	IO+$16
 IO_VIDMODE	equ	IO+$20
+IO_VIEWPAGE	equ	IO+$18		; the video page shown
+IO_DRAWPAGE	equ	IO+$19		; the video page drawn on
 IO_GR_SPRITES_ON equ	IO+$7e
 IO_GR_SPRITE_TABLE equ	IO+$80
 IO_GR_LAYER	equ	IO+$84
@@ -217,6 +219,8 @@ fatal:
 	clr.b IO_GR_LAYER+1
 	clr.b IO_GR_LAYER+2
 	clr.b IO_GR_LAYER+3
+	clr.b IO_VIEWPAGE		; page 0 shown and drawn on
+	clr.b IO_DRAWPAGE
 	move.b #8,IO_VIDMODE
 	clr.b IO_CON_CURSOR
 	move.b #$01,IO_CON_COLOR	; red on black

@@ -6,7 +6,7 @@ Mode 4: 120x68, 4096 colors
 Mode 5: 240x136, 4096 colors
 Mode 6: 480x272, 4096 colors
 
-The pixels for the 4096 color modes are arranged linearly going horizontally through the pixels of one line, then wrapping to the next line, starting at $180000. Each pixel is 16 bits wide, with the red channel occypying bits 8-11, green on bits 4-7, and blue on bits 0-3.
+The pixels for the 4096 color modes are arranged linearly going horizontally through the pixels of one line, then wrapping to the next line, starting at $E00000 (video page 0). Each pixel is 16 bits wide, with the red channel occypying bits 8-11, green on bits 4-7, and blue on bits 0-3.
 
 The structure of the command is as follows:
 
@@ -21,7 +21,7 @@ long argument correlations:
 
 The --input file can be any bitmap, targa, or jpeg file that can be processed. The resolution is expected to not exceed the selected mode, or an error will be thrown reminding the user to specify -s or --scale.
 
-The --output file is the screen image which will be loaded at $180000.
+The --output file is the screen image which will be loaded at $E00000 (video page 0).
 
 The --mode specifier selects modes 4, 5, or 6, which correspond to 120x68, 240x136, and 480x272.
 

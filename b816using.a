@@ -653,6 +653,144 @@ unum:
 	jsr numtext
 	jmp puts
 
+; ---------------------------------------------------------------- MAKEDATA
+
+; MAKEDATA line, addr, len: DATA statements for the len bytes at addr, 16 to a line, as
+; &Hxx, from line on in steps of 10 (as RENUM's), put in as if they had been typed (a line
+; with the same number is replaced). Direct mode only (in a program: Direct mode only).
+; Then back to Ready: the variables are cleared, as when a line is typed
+st_makedata:
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	beq +
+	+ERROR E_DM
++	jsr linenum
+	+PUSH32 d0			; the first line
+	+EXPECT ','
+	jsr evalint
+	lda d0
+	ora d0+2
+	bne @fc0
+	+PUSH32 d1			; the address
+	+EXPECT ','
+	jsr evalint
+	lda d0
+	ora d0+2
+	bne @fc0
+	+TST32 d1
+	beq @fc0				; (at least one byte)
+	+MOV32 d1,d4			; the length
+	jsr peek
+	beq +
+	+ERROR E_SN			; (nothing after it)
+@fc0:
+	+ERROR E_FC
++	+POP32 a3
+	+POP32 d7
+	+MOV32 a3,d0			; it has to be in the 16MB
+	+ADD32 d4,d0
+	bcs @fc
+	+CMPI32 $1000001,d0
+	bcs @fc
+	+MOV32 d4,d0			; and so does the last line number
+	+DEC32 d0
+	+LSR32 d0
+	+LSR32 d0
+	+LSR32 d0
+	+LSR32 d0			; lines - 1
+	+MOV32 d0,d1
+	+LSL32 d0
+	+LSL32 d0
+	+LSL32 d1
+	+ADD32 d1,d0
+	+LSL32 d0			; x 10
+	+ADD32 d7,d0
+	bcs @fc
+	lda d0
+	and d0+2
+	cmp #$ffff			; DIRECT
+	bne @line
+@fc:
+	+ERROR E_FC
+@line:
+	+LEAD D_INBUF,a1		; the line as it would be typed
+	lda #'D'
+	jsr @put
+	lda #'A'
+	jsr @put
+	lda #'T'
+	jsr @put
+	lda #'A'
+	jsr @put
+	lda #' '
+	jsr @put
+	lda #16				; D3 = the bytes on this line
+	sta d3
+	stz d3+2
+	+CMP32 d3,d4
+	bcs +
+	+MOV32 d4,d3
++	+SUB32 d3,d4
+@b:
+	lda #'&'
+	jsr @put
+	lda #'H'
+	jsr @put
+	+GETC a3
+	+INC32 a3
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr @hex
+	pla
+	jsr @hex
+	dec d3
+	beq +
+	lda #','
+	jsr @put
+	bra @b
++	+PUSH32 d4
+	+PUSH32 d7
+	+PUSH32 a3
+	+LEAD D_INBUF,a5
+	+LEAD D_CRUNCH,a1
+	jsr crunch
+	lda a1				; the length with the final zero
+	sec
+	sbc a6
+	sec
+	sbc #D_CRUNCH
+	sta d6
+	stz d6+2
+	lda 5,s				; D7 (the line number) again
+	sta d7
+	lda 7,s
+	sta d7+2
+	jsr edit_line
+	+POP32 a3
+	+POP32 d7
+	+POP32 d4
+	+ADDI32 10,d7
+	+TST32 d4
+	beq +
+	brl @line
++	jsr clear_all
+	+CLRD32 D_CONTPTR
+	jmp ready
+; the low 4 bits of A as a hex digit at (A1)+ (a zero after it)
+@hex:
+	and #15
+	cmp #10
+	bcc +
+	adc #6				; (carry set: + 7)
++	adc #'0'
+@put:
+	sta [a1]			; (16 bits: the zero after it too)
+	+INC32 a1
+	rts
+
 ; ---------------------------------------------------------------- RENUM
 
 ; RENUM [new [, from [, step]]]: renumber the lines from line "from" on (default: all),

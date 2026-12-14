@@ -22,3 +22,10 @@ CIRCLE() ... same as RECTANGLE except draws a circle
 FILLRECTANGLE
 FILLCIRCLE ... same as RECTANGLE and CIRCLE except filled with color
 
+
+Later additions (both BASICs):
+
+GRADRECTANGLE(x1, y1, x2, y2, start, end, angle) / GRADCIRCLE(...) - a blend from start to end color (modes 4-6)
+DRAWTEXT(x, y, text$ [, color]) - text in the proportional font
+VIEWPAGE n / DRAWPAGE n / PAGE n - the video page (0-3) shown / drawn on / both (docs/advanced-graphics.md); VIEWPAGE and DRAWPAGE are also functions
+Colors in modes 4, 5, 6 are 16 bits: bit 12 set ($1RGB) is a fill mode pixel (docs/advanced-graphics.md, HELP FILL)

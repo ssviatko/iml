@@ -116,7 +116,7 @@ void iml_shutdown(int a_tell_server)
 static void draw_text(uint32_t *a_pix, unsigned a_cols, unsigned a_rows, unsigned a_scale)
 {
     const unsigned char *mem = mem_driver_buffer();
-    uint32_t l_addr = VIDSTART;
+    uint32_t l_addr = vid_view_base(mem);  // (the page shown)
     int l_cursor = mem[IOSTART + IO_CON_CURSOR] >= 0x80;
     for (unsigned row = 0; row < a_rows; ++row) {
         for (unsigned col = 0; col < a_cols; ++col) {
@@ -158,7 +158,7 @@ static void draw_gr(uint32_t *a_pix, unsigned a_cols, unsigned a_rows, unsigned 
                 uint32_t r = (l_v >> 8) & 0x0f, g = (l_v >> 4) & 0x0f, b = l_v & 0x0f;
                 l_c = 0xff000000 | (r * 0x11) << 16 | (g * 0x11) << 8 | (b * 0x11);
             } else {
-                uint8_t l_b = mem[VIDSTART + (col >> 1) + row * (a_cols >> 1)];
+                uint8_t l_b = mem[vid_view_base(mem) + (col >> 1) + row * (a_cols >> 1)];
                 l_c = g_colors[(col & 1) ? (l_b & 0x0f) : (l_b >> 4)];
             }
             uint32_t *l_p = a_pix + row * a_scale * IML_SCREEN_W + col * a_scale;

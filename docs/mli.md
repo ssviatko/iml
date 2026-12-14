@@ -7,22 +7,23 @@ code, see docs/mli-asm.md.)
 Block devices
 -------------
 
-Soft switches $1BFC90-$1BFC99 (memio_driver.h): 16 devices, 0-F, backed by the files
+Soft switches $DFFC90-$DFFC99 (memio_driver.h): 16 devices, 0-F, backed by the files
 vol0 ... volf (lower case hex) in the server's directory, 65535 blocks of 512 bytes each
 (33,553,920 bytes: the largest ProDOS volume, the standard full-size .po/.hdv image).
 
-    $1BFC90  IO_BLOCK_READ     write any value: read the block into the buffer
-    $1BFC91  IO_BLOCK_WRITE    write any value: write the buffer to the block
-    $1BFC92  IO_BLOCK_DEVICE   device number, bits 0-3
-    $1BFC93  IO_BLOCK_BLOCK    2 bytes, little endian
-    $1BFC95  IO_BLOCK_ADDRESS  4 bytes, little endian (24 bits used): a 512 byte buffer
-    $1BFC99  IO_BLOCK_ERROR    $00 done, $E9 no volume file, $EA the file couldn't be
+    $DFFC90  IO_BLOCK_READ     write any value: read the block into the buffer
+    $DFFC91  IO_BLOCK_WRITE    write any value: write the buffer to the block
+    $DFFC92  IO_BLOCK_DEVICE   device number, bits 0-3
+    $DFFC93  IO_BLOCK_BLOCK    2 bytes, little endian
+    $DFFC95  IO_BLOCK_ADDRESS  4 bytes, little endian (24 bits used): a 512 byte buffer
+    $DFFC99  IO_BLOCK_ERROR    $00 done, $E9 no volume file, $EA the file couldn't be
                                used, $27 no such block (or the buffer isn't RAM),
                                $2B a write to a file that can't be written (its
                                permissions, or a read-only file system)
 
-The buffer must be RAM: below $1BFC00 and, for a read, not $00E400-$00FFFF (the 65816's
-ROM in bank 0). The MLI turns $E9 into ProDOS error $28 (no device connected) and $EA
+The buffer must be RAM: not the soft switches ($DFFC00-$DFFFFF) or the ROM ($F00000 up)
+and, for a read, not $00E400-$00FFFF (the 65816's ROM in bank 0). The video memory
+($E00000-$EFFFFF) is allowed. The MLI turns $E9 into ProDOS error $28 (no device connected) and $EA
 into $27 (I/O error); $27 and $2B (write protected: a read-only volume file) stay as
 they are.
 
@@ -50,11 +51,13 @@ Memory (both CPUs)
     $001200-$0012FF  ROM filer direct page / variables
     $001300-$001BFF  MLI buffers: three work blocks, FCBs, prefix, path
     $001C00-$001FFF  ROM filer buffers
-    $178000-$179FFF  BASIC: the I/O buffers of files #1-#8 (1024 bytes each)
-    $17A000-$17A3FF  the ROM filer's / CATALOG's I/O buffer
-    $17A400-$17A7FF  BASIC: the I/O buffer of SAVE, LOAD, SAVETEXT and LOADTEXT; the
+    $DE8000-$DE9FFF  BASIC: the I/O buffers of files #1-#8 (1024 bytes each)
+    $DEA000-$DEA3FF  the ROM filer's / CATALOG's I/O buffer
+    $DEA400-$DEA7FF  BASIC: the I/O buffer of SAVE, LOAD, SAVETEXT and LOADTEXT; the
                      ROM filer's second I/O buffer (COPY)
-    $17A800-$17B7FF  the ROM filer's COPY buffer; BASIC LOADTEXT's line (2048 bytes)
+    $DEA800-$DEB7FF  the ROM filer's COPY buffer; BASIC LOADTEXT's line (2048 bytes)
+
+(Bank $DE is the system's: these buffers, and the screen editor's at $DEB000-$DECFFF.)
 
 Each monitor fills in the three vectors at power on and reset, and again whenever control
 comes back to it (from BASIC, or a program's return to the monitor). It finds the MLI ROM by
@@ -69,10 +72,10 @@ Where the code is
 Makefile works it out; m68k.c loads it there). The filer first, then the MLI.
 
 65816: two parts.
-  mli816.a   bank $1C at the next $100 boundary above b816data.bin: just the header
-             (26 bytes), whose JMLs lead into bank $1D. Bank $1C is nearly full of
+  mli816.a   bank $FC at the next $100 boundary above b816data.bin: just the header
+             (26 bytes), whose JMLs lead into bank $FD. Bank $FC is nearly full of
              BASIC's help text and manual, so nothing else goes there.
-  mli816c.a  bank $1D at the next $100 boundary above b816code.bin: the MLI (its entry
+  mli816c.a  bank $FD at the next $100 boundary above b816code.bin: the MLI (its entry
              at +0), then the ROM filer and the CATALOG routine. Assembled first; its
              labels go to mli816c.sym for mli816.a, like BASIC's b816data.sym.
 65816.c loads both.
@@ -244,16 +247,16 @@ REL SYS.
     M path       make an empty directory
     CO from to   copy a file (not a directory): the copy gets the source's type, aux
                  type, access and dates; it mustn't exist ($47). If anything goes wrong
-                 the copy is deleted again. Uses the I/O buffers $17A000 and $17A400 and
-                 4096 bytes at $17A800
+                 the copy is deleted again. Uses the I/O buffers $DEA000 and $DEA400 and
+                 4096 bytes at $DEA800
     S path addr len [TYPE=xx]
                  save memory as a file: type xx (TYPE=BAS, TYPE=$FC, or just BAS;
                  BIN if not given), aux type the
                  address' low 16 bits. A file of that name and type is replaced; a
-                 directory or another type: $4A (file type mismatch). Past $1FFFFF: $56
+                 directory or another type: $4A (file type mismatch). Past $FFFFFF: $56
     L path addr  load a file (all of it) into memory at addr: "Loaded $nnnnnn bytes at
                  $aaaaaa". Not over $1000-$1FFF (the vectors and the MLI's and filer's
-                 memory), the filer's I/O buffer or past $1FFFFF: $56 (bad buffer
+                 memory), the filer's I/O buffer or past $FFFFFF: $56 (bad buffer
                  address)
     T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS)
     TY path      show a file (any file) as text: bit 7 ignored, a return or a line feed
@@ -270,7 +273,8 @@ REL SYS.
                  asks "Save the changes (Y/N, Esc goes on editing)?" if there are any.
                  The editor's buffer is addr, len bytes (hex) if given; else, in BASIC's
                  FILER, BASIC's free memory (BASIC puts it at $1288/$128C, with "EDBF"
-                 at $1284, while the filer runs); else $100000-$17AFFF. The filer calls
+                 at $1284, while the filer runs); else $100000-$17AFFF (plain RAM: the
+                 same as with the 2MB memory map). The filer calls
                  the editor's second entry (+4 on the 68000, +3 on the 65816) with the
                  table at $1290 (on the 65816 through a JSL it writes at $12A0). Without
                  an editor: "No editor"
@@ -284,7 +288,7 @@ BASIC
 -----
 
 (Both BASICs, the same.) File numbers 1-8, each with its 1024 byte I/O buffer at
-$178000 + (n-1)*1024. Text files are TXT ($04), lines end with a return (13); INPUT #
+$DE8000 + (n-1)*1024. Text files are TXT ($04), lines end with a return (13); INPUT #
 also takes a line feed as a line end (and a return followed by a line feed as one).
 
     OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
@@ -324,7 +328,7 @@ also takes a line feed as a line end (and a return followed by a line feed as on
                                    file mode
 
 RUN, NEW, CLEAR, LOMEM and END close every file. BASIC's memory (HIMEM, PACK/MLIST/INGEST
-targets) stays below $178000, the file buffers. Files #1-#8 can use all 8 of the MLI's
+targets) stays below $DE8000, the file buffers. Files #1-#8 can use all 8 of the MLI's
 FCBs (ProDOS 8 has 8): with all 8 open, SAVE, LOAD, CATALOG and FILER give Too many files.
 Errors (ERR numbers as GW-BASIC):
 

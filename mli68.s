@@ -19,15 +19,15 @@
 ;   $001900-$001a3f  8 FCBs of 40 bytes
 ;   $001a40-$001b5f  the prefix, the path being worked on, RENAME's old path, names
 ;   $001c00-$001fff  ROM filer buffers (a directory block, the command line, paths)
-;   $17a000-$17a3ff  the ROM filer's / CATALOG's I/O buffer
+;   $dea000-$dea3ff  the ROM filer's / CATALOG's I/O buffer
 
 	ifnd MLIBASE
-MLIBASE	equ	$1d4d00
+MLIBASE	equ	$fd4d00
 	endif
 
 ; ---------------------------------------------------------------- equates
 
-IO		equ	$1bfc00
+IO		equ	$dffc00
 IO_KEYQ_SIZE	equ	IO+$00
 IO_KEYQ_WAITING	equ	IO+$01
 IO_KEYQ_DEQUEUE	equ	IO+$02
@@ -162,9 +162,9 @@ f_cpath		equ	$1f00		; CATALOG: the directory's full path (68)
 f_vpath		equ	$1f50		; CATALOG: the volume's path (20)
 f_online	equ	$1f70		; ON_LINE's record (16)
 f_arg2		equ	$1f80		; R: the new name, counted (80)
-f_iobuf		equ	$17a000		; the I/O buffer (1024)
-f_iobuf2	equ	$17a400		; COPY: the copy's I/O buffer (1024; BASIC's LOAD/SAVE one)
-f_kbuf		equ	$17a800		; COPY: the data, 4096 bytes at a time
+f_iobuf		equ	$dea000		; the I/O buffer (1024)
+f_iobuf2	equ	$dea400		; COPY: the copy's I/O buffer (1024; BASIC's LOAD/SAVE one)
+f_kbuf		equ	$dea800		; COPY: the data, 4096 bytes at a time
 KBUFSZ		equ	4096
 
 ; ---------------------------------------------------------------- macros
@@ -858,7 +858,7 @@ bsavefile:
 	moveq #$56,d0			; (bad buffer address)
 	move.l d3,d1
 	add.l d4,d1
-	cmp.l #$200000,d1
+	cmp.l #$1000000,d1
 	bhi .x
 	lea f_info,a6			; is it there?
 	move.b #$0a,(a6)
@@ -1243,7 +1243,7 @@ bloadfile:
 	moveq #$56,d0			; where it goes: in memory, and clear of what's in use
 	move.l d3,d1
 	add.l d4,d1			; (the end)
-	cmp.l #$200000,d1
+	cmp.l #$1000000,d1
 	bhi .c
 	tst.l d4
 	beq .rd

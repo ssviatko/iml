@@ -310,7 +310,7 @@ st_monitor:
 	sta IO_LAYER+2
 	sta IO_LAYER+3
 	+A16
-	jml $1c0003
+	jml $fc0003
 
 st_tron:
 	lda #$ff

@@ -6,8 +6,8 @@
 ORG	= $021000		; where it's loaded
 BANK	= ORG & $ff0000		; its bank: BANK+label is a label's long address
 MLI	= $001010		; the MLI vector: JSL MLI, then the call number and the table
-CHAROUT	= $1bfc12		; console: the character,
-CHARREG	= $1bfc13		; then a write here prints it
+CHAROUT	= $dffc12		; console: the character,
+CHARREG	= $dffc13		; then a write here prints it
 IOBUF	= $030000		; 1024 bytes for OPEN (any RAM not used by anyone else)
 
 	* = ORG & $ffff		; (labels are 16 bits)

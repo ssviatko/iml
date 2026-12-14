@@ -1,7 +1,7 @@
 ; IML BASIC for the 65816: direct page, macros and the conventions every module follows
 ; (see docs/basic816.md for the full porting notes)
 ;
-; The code runs in bank $1D (PBR = DB = $1D) in native mode with A, X and Y 16 bits wide
+; The code runs in bank $FD (PBR = DB = $FD) in native mode with A, X and Y 16 bits wide
 ; at every JSR/RTS boundary. Direct page is BDP while BASIC runs.
 ;
 ; The 68000 BASIC's registers are direct page "pseudo registers" of 4 bytes each, little
@@ -16,7 +16,7 @@
 ; is pointer.l at +4, length.l at +8. Every other word and long in memory (line headers,
 ; variable entries, pointers in the block) is little endian.
 
-CB		= $1d0000		; the code bank: CB+label is a label's long address
+CB		= $fd0000		; the code bank: CB+label is a label's long address
 BDP		= $0200			; BASIC's direct page (bank 0)
 
 ; ---------------------------------------------------------------- direct page

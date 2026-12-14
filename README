@@ -103,14 +103,14 @@ bload - Load a file into shared memory at an address, while a server is running.
 usage: ./bsave --address <addr> --length <len> filename
        ./bload --address <addr> filename
 
-Addresses and lengths are decimal, or hex with an h or H suffix (e.g. 1c0000h).
-Short forms -a and -l also work. The block must fit inside the 2MB shared memory
+Addresses and lengths are decimal, or hex with an h or H suffix (e.g. fc0000h).
+Short forms -a and -l also work. The block must fit inside the 16MB shared memory
 segment. Like the other programs, run them from the IML directory (they find
 shared memory through the "token" file). They attach to the existing segment and never create
 one, so if no server is running they just say so and exit. bload writes straight
 into memory, bypassing the soft switches and the ROM write protection.
 
-example: ./bsave -a 1c0000h -l 1024 vectors.bin
+example: ./bsave -a fc0000h -l 1024 vectors.bin
          ./bload -a 10000h prog.bin
 
 gconvert - Convert a BMP, Targa, JPEG or PNG image to a 4096 color screen image.
@@ -156,7 +156,7 @@ example: ./filer vol0 -c -f -n WORK
          ./filer vol0 -l
 
 Disks: 16 block devices, 0-F, are the files vol0 ... volf in the server's
-directory (soft switches $1BFC90-$1BFC99, see memio_driver.h). Both the 68000 and
+directory (soft switches $DFFC90-$DFFC99, see memio_driver.h). Both the 68000 and
 the 65816 have a ProDOS 8 MLI in ROM (mli68.s; mli816.a/mli816c.a), a ROM filer
 (the monitors' P command, or FILER in BASIC: O lists the volumes, P sets the
 prefix, C catalogs, D deletes, R renames, M makes a directory, CO copies, S
@@ -211,7 +211,7 @@ docs/abyssal.md for how to play and docs/abyssal-waves.md for a guide to the wav
 --- The mouse ---
 
 The machine has a mouse (fconsole), interrupts (68000 and 65816) and a system ROM at
-$1F0000 with an IRQ handler chain, a fatal error screen and a mouse API: interrupt
+$FF0000 with an IRQ handler chain, a fatal error screen and a mouse API: interrupt
 driven tracking, a sprite cursor in six ROM shapes or your own, and a callback for
 each event. docs/mouse.md has it all. Two programs use it, each for the 68000 and the
 65816 (make builds them: make mouse), loaded at $20000:
@@ -255,7 +255,7 @@ mono and the rate changed (default 11025):
 65816 - This is my 65816 emulator. It loads up a ROM file called "e4.o" at
 $00/E400 and this contains a mock ROM and all the ROM vectors up to $00/FFFF.
 It initiates a reset cycle, which prints a ROM splash message and jumps to the
-system monitor in "1c.o" (loaded at $1C/0000). The monitor's addresses are 16
+system monitor in "1c.o" (loaded at $FC/0000). The monitor's addresses are 16
 bits within the bank set with B, except where noted; ? lists the commands:
   A, D <addr>[.<addr>]  dump ASCII / hex      E <addr> <byte>...  enter bytes
   L [addr]  disassemble (a 6 digit address sets the bank too)
@@ -281,12 +281,12 @@ runs, 7 cycles, until C counts past 0, as the real chip does), the IRQ (the vect
 $FFEE native and $FFFE emulation mode point at the IRQ vectors in RAM, $001038 and
 $001040), RTI, and WAI, which waits for the IRQ (docs/mouse.md). COP isn't there yet,
 and BRK halts the processor.
-The system ROM (sys816.bin, docs/mouse.md) is loaded at $1F0000; the monitor sets up
+The system ROM (sys816.bin, docs/mouse.md) is loaded at $FF0000; the monitor sets up
 its vectors at reset.
 The 65816 BASIC is the same as the 68000 one (see BASIC_README, docs/basic816.md).
 Its first part (entry points, help text, manual, font: b816data.bin) is loaded at
-the next $100 boundary above the monitor in bank $1C, and its code (b816code.bin)
-fills bank $1D. b816gen.py makes the equates and help data from basic.s, so the
+the next $100 boundary above the monitor in bank $FC, and its code (b816code.bin)
+fills bank $FD. b816gen.py makes the equates and help data from basic.s, so the
 two can't drift apart; make 65816 builds it all.
 
 randvideo - This cycles through the console's video modes and throws random
@@ -296,11 +296,11 @@ kbdecho - Demonstrates keyboard echo using the built in CON feature of the
 IO layer.
 
 m68k - Motorola 68000 emulator. It loads a ROM file called "mrom.bin" at
-$1C0000 (the write protected 1C ROM area) and copies the ROM's first 1K, its
+$FC0000 (in the write protected ROM area, $F00000-$FFFFFF) and copies the ROM's first 1K, its
 exception vector table, down to $000000, where the 68000 fetches its reset
 vectors. The vector table is RAM, so programs can hook exceptions. Ctrl-Alt-End
-copies the vectors again and resets the CPU. The 68000 sees the 2MB space flat
-(no Z80 windows): the soft switches are at $1BFC00.
+copies the vectors again and resets the CPU. The 68000 sees the 16MB space flat
+(no Z80 windows): the soft switches are at $DFFC00.
 
 The ROM (mrom.s) is a machine language monitor with a disassembler and an
 Apple II style mini-assembler; type ? for its commands. It is built with vasm
@@ -309,7 +309,7 @@ name), override with "make VASM=vasmm68k_mot" if yours is called differently.
 All numbers are hex, so a TRAP is "TRAP #$F" or "TRAP #0F".
 
 BASIC (basic.s, built into basic.bin by the same make) is loaded at the next $100
-boundary after the monitor ($1C2A00 at the moment); the Makefile works the address
+boundary after the monitor ($FC2C00 at the moment); the Makefile works the address
 out from the size of mrom.bin, and m68k checks that basic.bin was built for it. In
 the monitor, B starts BASIC (cold start) and W goes back to it keeping the program
 (warm start); MONITOR in BASIC returns to the monitor. See BASIC_README for the
@@ -325,11 +325,12 @@ for any other, a width byte and 9 row bytes (bit 7 is the leftmost pixel).
 00/0400-00/0FFF - Monitor variables
 00/1000-00/1003 - BASIC: the address of its memory block (LOMEM)
 00/1004-00/FFFF - Supervisor stack (starts at 01/0000)
-01/0000-17/FFFF - User RAM (BASIC uses 01/0000-16/FFFF by default)
-18/0000-1B/FBFF - Video buffer
-1B/FC00-1B/FFFF - Soft switches
-1C/0000-1F/FFFF - ROM: vector table, the monitor at 1C/0400, then BASIC, the MLI and
-                  the editor; the system ROM (sys68.bin, docs/mouse.md) at 1F/0000
+01/0000-DF/FBFF - RAM, laid out as in the memory map below (BASIC's block is
+                  01/0000-CF/FFFF by default)
+DF/FC00-DF/FFFF - Soft switches
+E0/0000-EF/FFFF - Video memory (4 pages)
+FC/0000-FF/FFFF - ROM: vector table, the monitor at FC/0400, then BASIC, the MLI and
+                  the editor; the system ROM (sys68.bin, docs/mouse.md) at FF/0000
 
 00/1010-00/102D are the MLI's and the editor's vectors, 00/1030-00/10FF the system ROM's
 vectors and RAM (docs/mouse.md). Interrupt levels 1-6 go to the IRQ vector at 00/1038;
@@ -346,78 +347,106 @@ to the monitor.
 
 Memory map:
 
+The address space is 16MB (24 bits, $000000-$FFFFFF), one shared memory segment that
+every server and console attaches to.
+
 00/0000-00/00FF - Zero page. Not used on processors other than 65 series.
 00/0100-00/01FF - Emulation mode stack. Not used on processors other than 65 series.
 00/0200-00/E3FF - Bank 0 program area, native mode stack starts at E3FF and works down.
-00/E400-00/FFFF - 7k Bank 0 ROM image, reset vectors
-01/0000-16/FFFF - Roughly 1.5MB of user RAM area
-17/0000-17/FFFF - 1C ROM data area, system usage
-18/0000-1B/FBFF - 256k video buffer
-1B/FC00-1B/FFFF - Soft switches (see guide below)
-1C/0000-1F/FFFF - 256k 1C ROM image
-20/0000-FF/FFFF - 14MB free RAM area for future expansion, currently unimplemented on 2MB system.
+                  The 65816 monitor's input line is at 00/0400-00/07FF; the 65816
+                  BASIC uses 00/0200-00/02FF and 00/0F00-00/0FFF, and the editor, the
+                  system ROM, the MLI and the filer 00/0E00-00/1FFF (docs/mli.md).
+00/E400-00/FFFF - 7k Bank 0 ROM image, reset vectors (65816; write protected)
+01/0000-CF/FFFF - User RAM, about 13MB: BASIC's default block (LOMEM 01/0000, HIMEM
+                  CF/FFFF)
+D0/0000-DD/FFFF - Assets: graphics and sound. BASIC's sprite area (shapes, tiles,
+                  maps, sounds) ends at ASSETMEM, DD/FFFF by default, and starts at
+                  DD/8000 (32K); it can grow down as far as HIMEM + 1
+DE/0000-DE/FFFF - System buffers: the BASIC file buffers at DE/8000, the LOAD/SAVE
+                  and LOADTEXT buffers at DE/A400 and DE/A800, the ROM filer's and the
+                  screen editor's buffers at DE/A000-DE/CFFF (DE/0000-DE/7FFF free)
+DF/0000-DF/EFFF - System use (free so far)
+DF/F000-DF/FBFF - Reserved for more I/O
+DF/FC00-DF/FFFF - Soft switches (see guide below)
+E0/0000-EF/FFFF - Video memory: 4 pages of 256K, at E0/0000, E4/0000, E8/0000 and
+                  EC/0000 (IO_VIEWPAGE and IO_DRAWPAGE, below)
+F0/0000-FB/FFFF - Reserved for ROM
+FC/0000-FF/FFFF - 256k ROM image: the monitor at FC/0000; on the 65816 BASIC's data
+                  after it in bank FC and its code in bank FD, the screen editor at
+                  FE/0000, BASIC's sprite worker at FE/4000, the system ROM at FF/0000
+                  and the HELP text at FF/4000 (the E4 ROM is shadowed at FF/E400)
+
+All of F0/0000-FF/FFFF is write protected: writes there are ignored, and DMA and the
+blitter refuse it, as they refuse the soft switches. Memory below that is ordinary RAM;
+bload writes anywhere.
 
 Soft switches:
 
-IO_KEYQ_SIZE = 0x1bfc00 - (read) - Number of keypresses waiting in keyboard queue
-IO_KEYQ_WAITING = 0x1bfc01 - (read) The next waiting keypress
-IO_KEYQ_DEQUEUE = 0x1bfc02 - (write any value) - Remove longest keypress, reveal next waiting keypress
-IO_KEYQ_CLEAR = 0x1bfc03 - (write any value) - Clear keyboard queue
-IO_KEYQ_FIND = 0x1bfc04 - (write a key code) - Remove the first of that key from anywhere in the queue (other keys stay in order)
-IO_KEYQ_FOUND = 0x1bfc05 - (read) - 1 if IO_KEYQ_FIND found the key, 0 if not
+IO_KEYQ_SIZE = 0xdffc00 - (read) - Number of keypresses waiting in keyboard queue
+IO_KEYQ_WAITING = 0xdffc01 - (read) The next waiting keypress
+IO_KEYQ_DEQUEUE = 0xdffc02 - (write any value) - Remove longest keypress, reveal next waiting keypress
+IO_KEYQ_CLEAR = 0xdffc03 - (write any value) - Clear keyboard queue
+IO_KEYQ_FIND = 0xdffc04 - (write a key code) - Remove the first of that key from anywhere in the queue (other keys stay in order)
+IO_KEYQ_FOUND = 0xdffc05 - (read) - 1 if IO_KEYQ_FIND found the key, 0 if not
 Mouse (docs/mouse.md; fconsole reports it): a queue of up to 1024 events, the first one
 in IO_MOUSE_EVENT_X ... IO_MOUSE_STROBE:
-IO_MOUSEQ_INT = 0x1bfc07 - (read/write) - $80: an IRQ while the mouse queue isn't empty, $00 none
-IO_MOUSE_EVENT_X = 0x1bfc08-0x1bfc09 - (read) - Where the event happened (pixels of the
+IO_MOUSEQ_INT = 0xdffc07 - (read/write) - $80: an IRQ while the mouse queue isn't empty, $00 none
+IO_MOUSE_EVENT_X = 0xdffc08-0xdffc09 - (read) - Where the event happened (pixels of the
     video mode; the column in the text modes)
-IO_MOUSE_EVENT_Y = 0x1bfc0a-0x1bfc0b - (read) - The same, down (the row in the text modes)
-IO_MOUSE_BUTTON = 0x1bfc0c - (read) - The button (1 left, 2 middle, 3 right, 4/5 the wheel), 0 for a move
-IO_MOUSE_STROBE = 0x1bfc0d - (read) - The event: 0 none, 1 press, 2 release, 3 move;
+IO_MOUSE_EVENT_Y = 0xdffc0a-0xdffc0b - (read) - The same, down (the row in the text modes)
+IO_MOUSE_BUTTON = 0xdffc0c - (read) - The button (1 left, 2 middle, 3 right, 4/5 the wheel), 0 for a move
+IO_MOUSE_STROBE = 0xdffc0d - (read) - The event: 0 none, 1 press, 2 release, 3 move;
     (write any value) - Next event
-IO_MOUSEQ_SIZE = 0x1bfc0e - (read) - Events in the queue (255 = 255 or more)
-IO_MOUSEQ_CLEAR = 0x1bfc0f - (write any value) - Empty the mouse queue
-IO_CON_CLS = 0x1bfc10 - (write any value) - Clear the text screen (video modes 8/9) to CHAROUT using COLOR
-IO_CON_COLOR = 0x1bfc11 - (read/write) - Set color byte to be used on next CLS or REGISTER operation
-IO_CON_CHAROUT = 0x1bfc12 - (read/write) - Character to use for next CLS or REGISTER operation
-IO_CON_REGISTER = 0x1bfc13 - (write any value) - Writes CHAROUT to screen, advances cursors/scrolls screen if necessary
-IO_CON_CURSORH = 0x1bfc14 - (read/write) - Horizontal cursor position
-IO_CON_CURSORV = 0x1bfc15 - (read/write) - Vertizontal cursor position
-IO_CON_CURSOR = 0x1bfc16 - (read/write) - High bit set determines if cursor is visible
-IO_CON_CR = 0x1bfc17 - (write any value) - Prints a carriage return
-IO_VIDMODE = 0x1bfc20 - (read/write) - Console video mode
-IO_RANDBYTE = 0x1bfc21 - (write any value, then read) - A random byte
-IO_VIDBUSY = 0x1bfc22 - (read) - $80 while the console is drawing a frame (from when
+IO_MOUSEQ_SIZE = 0xdffc0e - (read) - Events in the queue (255 = 255 or more)
+IO_MOUSEQ_CLEAR = 0xdffc0f - (write any value) - Empty the mouse queue
+IO_CON_CLS = 0xdffc10 - (write any value) - Clear the text screen (video modes 8/9) to CHAROUT using COLOR
+IO_CON_COLOR = 0xdffc11 - (read/write) - Set color byte to be used on next CLS or REGISTER operation
+IO_CON_CHAROUT = 0xdffc12 - (read/write) - Character to use for next CLS or REGISTER operation
+IO_CON_REGISTER = 0xdffc13 - (write any value) - Writes CHAROUT to screen, advances cursors/scrolls screen if necessary
+IO_CON_CURSORH = 0xdffc14 - (read/write) - Horizontal cursor position
+IO_CON_CURSORV = 0xdffc15 - (read/write) - Vertizontal cursor position
+IO_CON_CURSOR = 0xdffc16 - (read/write) - High bit set determines if cursor is visible
+IO_CON_CR = 0xdffc17 - (write any value) - Prints a carriage return
+IO_VIEWPAGE = 0xdffc18 - (read/write) - The video page the consoles show, 0-3 (only the
+    low 2 bits are kept). Page n is at $E00000 + n x $40000, in every video mode
+IO_DRAWPAGE = 0xdffc19 - (read/write) - The video page that is drawn on, 0-3: the
+    console's text output (IO_CON_CLS, IO_CON_REGISTER, scrolling), the blitter and the
+    character plotter use it. Both are 0 at power on, and the monitors set both back
+    to 0. For flicker free animation, draw on the page that isn't shown, then show it
+IO_VIDMODE = 0xdffc20 - (read/write) - Console video mode
+IO_RANDBYTE = 0xdffc21 - (write any value, then read) - A random byte
+IO_VIDBUSY = 0xdffc22 - (read) - $80 while the console is drawing a frame (from when
     it starts reading the video memory until the frame is on the screen), $00 the rest
     of the time. fconsole and nconsole set it; with tconsole (or no console) it stays
     $00. To change the screen without flicker, wait for it to go from $80 to $00, then
     make the changes: they're all in before the console looks again. Wait with a time
     limit, since a console that doesn't draw never sets it.
-IO_VIDCONSOLE = 0x1bfc23 - (read) - $80 while a console that draws the screen (and so
+IO_VIDCONSOLE = 0xdffc23 - (read) - $80 while a console that draws the screen (and so
     sets IO_VIDBUSY) is connected: fconsole, nconsole. $00 with tconsole or none.
-IO_TICKS = 0x1bfc24-0x1bfc25 - (read) - Counts 60 a second from the server's start
+IO_TICKS = 0xdffc24-0xdffc25 - (read) - Counts 60 a second from the server's start
     (wraps at 65536). For timing: e.g. a frame every 2 ticks is 30 frames a second.
 
 Accelerators (docs/accelerators.md has the details): multiply and divide, DMA memory
 copies and fills, the tile layer, the blitter's copy from memory and fill, the character
 plotter, sprites that point at their pictures:
 
-IO_MATH_A = 0x1bfc26-0x1bfc29, IO_MATH_B = 0x1bfc2a-0x1bfc2b - The operands; then
+IO_MATH_A = 0xdffc26-0xdffc29, IO_MATH_B = 0xdffc2a-0xdffc2b - The operands; then
     the result in A (and the remainder in B)
-IO_MATH_OP = 0x1bfc2c - (write) 1 A x B unsigned, 2 signed (16 x 16 = 32 bits), 3 A / B
+IO_MATH_OP = 0xdffc2c - (write) 1 A x B unsigned, 2 signed (16 x 16 = 32 bits), 3 A / B
     unsigned, 4 signed (32 / 16 bits: A = the quotient, B = the remainder)
-IO_MATH_STATUS = 0x1bfc2d - (read) $80: the last division was by zero
-IO_DMA = 0x1bfc2e - (write any value) - Copy or fill memory as the parameter block at
+IO_MATH_STATUS = 0xdffc2d - (read) $80: the last division was by zero
+IO_DMA = 0xdffc2e - (write any value) - Copy or fill memory as the parameter block at
     IO_DMA_TABLE says (mode, source, destination, length, fill value)
-IO_DMA_STATUS = 0x1bfc2f - (read) 0 done, $80 refused (ROM, soft switches, out of range)
-IO_DMA_TABLE = 0x1bfc9d-0x1bfc9f - The DMA parameter block's address
-IO_POWEROFF = 0x1bfcbd - (write any value) - Power the machine off: the server stops,
+IO_DMA_STATUS = 0xdffc2f - (read) 0 done, $80 refused (ROM, soft switches, out of range)
+IO_DMA_TABLE = 0xdffc9d-0xdffc9f - The DMA parameter block's address
+IO_POWEROFF = 0xdffcbd - (write any value) - Power the machine off: the server stops,
     tells the console (IO_CMD_POWEROFF, $F904), which says "the machine was powered off"
     and quits (tconsole, nconsole and fconsole all do), and then removes the shared
     memory and the message queues, so no IPC objects are left. The monitors' PO
-    command does this (all three: 68000, 65816, Z80); from BASIC, POKE &H1BFCBD, 1.
+    command does this (all three: 68000, 65816, Z80); from BASIC, POKE &HDFFCBD, 1.
     The consoles' Ctrl-Alt-Q does it too: the console sends IO_CMD_POWEROFF on the
     backchannel, and the server powers off just as if IO_POWEROFF had been written
-IO_SPEED = 0x1bfcbe - (read/write) - CPU speed limit: 0 (the default) = as fast as
+IO_SPEED = 0xdffcbe - (read/write) - CPU speed limit: 0 (the default) = as fast as
     the host can run the emulator; 1-255 = hold the CPU to that many MHz, i.e. that
     many million of its machine cycles a second (65816 cycles, Z80 T-states, 68000
     clocks). All three servers obey it, and it can be changed at any time. A server
@@ -428,25 +457,25 @@ IO_SPEED = 0x1bfcbe - (read/write) - CPU speed limit: 0 (the default) = as fast 
     IO_SPEED is now 5 MHz"). When it exits, its "estimated emulation speed" is the
     speed since IO_SPEED was last set, and "average over the whole run" counts the
     time at every speed (so after a change the two differ). From the 65816 monitor, set it
-    with "B 1B" and then "E FCBE 05" (the monitor's addresses are 16 bits within
-    the current bank); from the 68000 monitor, "E 1BFCBE 05"; from BASIC,
-    POKE &H1BFCBE, 5.
+    with "B DF" and then "E FCBE 05" (the monitor's addresses are 16 bits within
+    the current bank); from the 68000 monitor, "E DFFCBE 05"; from BASIC,
+    POKE &HDFFCBE, 5.
 
 Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number here
 is little endian, on the 68000 too (it swaps the bytes of a word, e.g. ror.w #8):
 
-IO_GR_BLIT = 0x1bfc70 - (write any value) - The blitter: copy the region X1,Y1-X2,Y2
+IO_GR_BLIT = 0xdffc70 - (write any value) - The blitter: copy the region X1,Y1-X2,Y2
     (corners included, pixels of the current mode) so its top left corner lands on
     DX,DY. The region is copied off the screen first, so the two may overlap (it
     scrolls). Whatever lies outside the screen is left out. Modes 0, 1, 2 (4 bit
     pixels) and 4, 5, 6 (16 bit pixels); in a text mode it does nothing.
-IO_GR_BLIT_MODE = 0x1bfc71 - 0 nothing, 1 copy, 2 XOR the region onto the destination
-IO_GR_BLIT_X1, _Y1 = 0x1bfc72, 0x1bfc74 - (2 bytes each, signed) the top left corner
-IO_GR_BLIT_X2, _Y2 = 0x1bfc76, 0x1bfc78 - the bottom right corner
-IO_GR_BLIT_DX, _DY = 0x1bfc7a, 0x1bfc7c - where the top left corner goes
-IO_GR_SPRITES_ON = 0x1bfc7e - $80 = the consoles draw the sprites, $00 = they don't
+IO_GR_BLIT_MODE = 0xdffc71 - 0 nothing, 1 copy, 2 XOR the region onto the destination
+IO_GR_BLIT_X1, _Y1 = 0xdffc72, 0xdffc74 - (2 bytes each, signed) the top left corner
+IO_GR_BLIT_X2, _Y2 = 0xdffc76, 0xdffc78 - the bottom right corner
+IO_GR_BLIT_DX, _DY = 0xdffc7a, 0xdffc7c - where the top left corner goes
+IO_GR_SPRITES_ON = 0xdffc7e - $80 = the consoles draw the sprites, $00 = they don't
     (the default). Sprites only show in the 4096 color modes (4, 5, 6).
-IO_GR_SPRITE_TABLE = 0x1bfc80-0x1bfc83 - The sprite table's address (24 bits used):
+IO_GR_SPRITE_TABLE = 0xdffc80-0xdffc83 - The sprite table's address (24 bits used):
     +0 the number of sprites (1-64; more than 64 and none show), +1 a pad byte, then
     the first sprite. A sprite: +0 its size (8 or 16), +1 $80 shown / $00 not, +2 1 =
     copied over the screen, 2 = XORed onto it, +3 pad, +4 x, +6 y (16 bit signed: a
@@ -459,66 +488,86 @@ IO_GR_SPRITE_TABLE = 0x1bfc80-0x1bfc83 - The sprite table's address (24 bits use
     size or mode is skipped (the chain goes on). +1 = $C0 (bit 6 as well): its pixels
     aren't at +14 but at the address there (24 bits in 4 bytes), so animating it is
     changing that address.
-IO_GR_LAYER = 0x1bfc84-0x1bfc87 - The tile layer: the address of its parameter block
+IO_GR_LAYER = 0xdffc84-0xdffc87 - The tile layer: the address of its parameter block
     (0: none). A background of tiles (a map of tile numbers, a set of tile pictures)
     that the console draws under the video memory in modes 4-6, scrolled by two numbers
     in the block; video memory pixels of its overlay color let it show through
-IO_GR_BLIT_SRC = 0x1bfc88-0x1bfc8a - The blitter, modes 3 (copy from memory) and 4
+IO_GR_BLIT_SRC = 0xdffc88-0xdffc8a - The blitter, modes 3 (copy from memory) and 4
     (the same, leaving out pixels of IO_GR_BLIT_COLOR): the source picture's address
-IO_GR_BLIT_STRIDE = 0x1bfc8b-0x1bfc8c - Bytes from one of its rows to the next
-IO_GR_BLIT_COLOR = 0x1bfc8d-0x1bfc8e - Mode 4's see-through color, mode 5's fill color
-    (mode 5 fills the rectangle X1,Y1-X2,Y2), the character plotter's color
-IO_GR_CHAR = 0x1bfc8f - (write a character code) Draw it in the machine's font at
+IO_GR_BLIT_STRIDE = 0xdffc8b-0xdffc8c - Bytes from one of its rows to the next
+IO_GR_BLIT_COLOR = 0xdffc8d-0xdffc8e - Mode 4's see-through color, mode 5's fill color
+    (mode 5 fills the rectangle X1,Y1-X2,Y2), the character plotter's color (in modes
+    4-6, 13 bits: $0RGB, or $1RGB with the fill bit, see the video modes below)
+IO_GR_CHAR = 0xdffc8f - (write a character code) Draw it in the machine's font at
     IO_GR_BLIT_DX, DY, then move DX on to the next character's place
-IO_GR_CHAR_SCALE = 0x1bfc9a - 1-8 times the font's size
-IO_GR_CHAR_BG = 0x1bfc9b-0x1bfc9c - The background color; bit 15 set: none
+IO_GR_CHAR_SCALE = 0xdffc9a - 1-8 times the font's size
+IO_GR_CHAR_BG = 0xdffc9b-0xdffc9c - The background color; bit 15 set: none
 
 Clock (write IO_CLOCK_UPDATE, then read the others: they all describe the same moment,
 in local time; numbers are little endian):
 
-IO_CLOCK_EPOCH = 0x1bfca0-0x1bfca7 - Seconds since 1970-01-01 00:00 UTC (64 bits)
-IO_CLOCK_MS = 0x1bfca8-0x1bfca9 - Milliseconds within the second (0-999)
-IO_CLOCK_HOUR = 0x1bfcaa - Hour (0-23)
-IO_CLOCK_MINUTE = 0x1bfcab - Minute (0-59)
-IO_CLOCK_SECOND = 0x1bfcac - Second (0-59)
-IO_CLOCK_MONTH = 0x1bfcad - Month (0-11)
-IO_CLOCK_DOM = 0x1bfcae - Day of the month (1-31)
-IO_CLOCK_YEAR = 0x1bfcaf-0x1bfcb0 - Year (0-65535)
-IO_CLOCK_DOW = 0x1bfcb1 - Day of the week (0-6, Sunday = 0)
-IO_CLOCK_UPDATE = 0x1bfcb2 - (write any value) - Read the clock into the registers above
+IO_CLOCK_EPOCH = 0xdffca0-0xdffca7 - Seconds since 1970-01-01 00:00 UTC (64 bits)
+IO_CLOCK_MS = 0xdffca8-0xdffca9 - Milliseconds within the second (0-999)
+IO_CLOCK_HOUR = 0xdffcaa - Hour (0-23)
+IO_CLOCK_MINUTE = 0xdffcab - Minute (0-59)
+IO_CLOCK_SECOND = 0xdffcac - Second (0-59)
+IO_CLOCK_MONTH = 0xdffcad - Month (0-11)
+IO_CLOCK_DOM = 0xdffcae - Day of the month (1-31)
+IO_CLOCK_YEAR = 0xdffcaf-0xdffcb0 - Year (0-65535)
+IO_CLOCK_DOW = 0xdffcb1 - Day of the week (0-6, Sunday = 0)
+IO_CLOCK_UPDATE = 0xdffcb2 - (write any value) - Read the clock into the registers above
 
-Floating point: FACC (0x1bfce0) and FARG (0x1bfcf0) are the two registers, FPINT
-(0x1bfcd8) is a 64 bit integer (little endian), FPASCII (0x1bfcc0) is a text buffer
-and FPCOND (0x1bfcbf) reports results. Writing a command byte to one of these
+Floating point: FACC (0xdffce0) and FARG (0xdffcf0) are the two registers, FPINT
+(0xdffcd8) is a 64 bit integer (little endian), FPASCII (0xdffcc0) is a text buffer
+and FPCOND (0xdffcbf) reports results. Writing a command byte to one of these
 starts the operation: bit 7 = 0 float / 1 double, bit 5 = 1 Intel 80 bit (then
 bit 7 doesn't matter), bit 6 = 0 FACC / 1 FARG (the register used, or written back
 to), bits 0-4 = more data for the command.
 
-IO_FP_INIT_CONSTANT = 0x1bfc40 - load a constant (bits 0-4: 0-5, 10, 100, -1..-5, -10, pi, e, sqrt 2, phi)
-IO_FP_TO_ASCII = 0x1bfc41 - register to FPASCII, fixed point
-IO_FP_MULTIPLY/DIVIDE/ADD/SUBTRACT = 0x1bfc42-0x1bfc45 - FACC op FARG (divide by zero: FPCOND bit 7)
-IO_FP_LN = 0x1bfc46, IO_FP_EXP = 0x1bfc49 - natural log, e to the power, in place
-IO_FP_ILOAD = 0x1bfc47 - FPINT to the register
-IO_FP_ISAVE = 0x1bfc48 - the register's integer part to FPINT
-IO_FP_SIN/COS/TAN/ATN = 0x1bfc4a-0x1bfc4d - in place, radians
-IO_FP_POWER = 0x1bfc4e - FACC ^ FARG
-IO_FP_COMPARE = 0x1bfc4f - FACC vs FARG -> FPCOND: 1 equal, 2 less, 4 greater, 8 unordered
-IO_FP_FROM_ASCII = 0x1bfc50 - text at FPASCII (up to 31 characters) to the register; FPCOND bit 6 if it isn't a number
-IO_FP_TO_ASCII_G = 0x1bfc51 - the register to FPASCII in %g style (bits 0-4 = significant digits, 0 = 18), up to 32 bytes
-IO_FP_FUNC = 0x1bfc52 - in place, bits 0-4: 0 log10, 1 sqrt, 2 abs, 3 negate, 4 floor, 5 ceiling, 6 truncate, 7 round, 8 arcsin, 9 arccos
-IO_FP_CLASSIFY = 0x1bfc53 - the register -> FPCOND: 1 zero, 2 negative, $10 not a number, $20 infinite
-IO_FP_ISAVE_CHECKED = 0x1bfc54 - like ISAVE, but FPCOND bit 5 (and 0) if it doesn't fit in 64 bits
-IO_FP_TO_ASCII_F = 0x1bfc55 - the register to FPASCII in fixed point, bits 0-4 = digits after the point (too long for 32 bytes: "" and FPCOND bit 5)
-IO_FP_TO_ASCII_E = 0x1bfc56 - the same with an exponent (1.23E+03)
+IO_FP_INIT_CONSTANT = 0xdffc40 - load a constant (bits 0-4: 0-5, 10, 100, -1..-5, -10, pi, e, sqrt 2, phi)
+IO_FP_TO_ASCII = 0xdffc41 - register to FPASCII, fixed point
+IO_FP_MULTIPLY/DIVIDE/ADD/SUBTRACT = 0xdffc42-0xdffc45 - FACC op FARG (divide by zero: FPCOND bit 7)
+IO_FP_LN = 0xdffc46, IO_FP_EXP = 0xdffc49 - natural log, e to the power, in place
+IO_FP_ILOAD = 0xdffc47 - FPINT to the register
+IO_FP_ISAVE = 0xdffc48 - the register's integer part to FPINT
+IO_FP_SIN/COS/TAN/ATN = 0xdffc4a-0xdffc4d - in place, radians
+IO_FP_POWER = 0xdffc4e - FACC ^ FARG
+IO_FP_COMPARE = 0xdffc4f - FACC vs FARG -> FPCOND: 1 equal, 2 less, 4 greater, 8 unordered
+IO_FP_FROM_ASCII = 0xdffc50 - text at FPASCII (up to 31 characters) to the register; FPCOND bit 6 if it isn't a number
+IO_FP_TO_ASCII_G = 0xdffc51 - the register to FPASCII in %g style (bits 0-4 = significant digits, 0 = 18), up to 32 bytes
+IO_FP_FUNC = 0xdffc52 - in place, bits 0-4: 0 log10, 1 sqrt, 2 abs, 3 negate, 4 floor, 5 ceiling, 6 truncate, 7 round, 8 arcsin, 9 arccos
+IO_FP_CLASSIFY = 0xdffc53 - the register -> FPCOND: 1 zero, 2 negative, $10 not a number, $20 infinite
+IO_FP_ISAVE_CHECKED = 0xdffc54 - like ISAVE, but FPCOND bit 5 (and 0) if it doesn't fit in 64 bits
+IO_FP_TO_ASCII_F = 0xdffc55 - the register to FPASCII in fixed point, bits 0-4 = digits after the point (too long for 32 bytes: "" and FPCOND bit 5)
+IO_FP_TO_ASCII_E = 0xdffc56 - the same with an exponent (1.23E+03)
 
 Video modes:
 
 0 - 120x68 Low-res 16 colors (1 nibble per pixel)
 1 - 240x136 Medium-res 16 colors
 2 - 480x272 High-res 16 colors
-4 - 120x68 Low-res 4096 colors (2 bytes per pixel, low 12 bits of 16 bit word are significant)
+4 - 120x68 Low-res 4096 colors (2 bytes per pixel, low byte first: $0RGB, see fill mode)
 5 - 240x136 Medium-res 4096 colors
 6 - 480x272 High-res 4096 colors
 8 - 40x17 Text, 16 colors, 16 background colors
 9 - 80x34 Text, 16 colors, 16 background colors
+
+Every mode has 4 pages, at $E00000, $E40000, $E80000 and $EC0000. The consoles show
+the page in IO_VIEWPAGE; text output, the blitter and the character plotter draw on
+the page in IO_DRAWPAGE. The sprites and the tile layer are laid over the page shown.
+
+Fill mode (modes 4-6): a pixel with bit 12 set ($1RGB, e.g. $1FFF for white) is shown
+as $RGB, and so is every $0000 pixel after it on the same scan line, up to the right
+edge. A pixel that is neither $0000 nor a fill pixel ends the fill (it's shown as
+it is); another $1RGB pixel starts a new fill in its own color. Bits 13-15 are
+ignored. The video memory isn't changed: the consoles fill as they show the page (in
+video_compose, before the tile layer and the sprites go on top). So a filled shape
+needs only the edges of each row drawn: its left edge in $1RGB, and the first pixel
+past its right edge in any color but $0000.
+
+The character set: $20-$7E are ASCII; $08-$0B are arrows (left, up, down, right), $0D
+a bent arrow and $10-$15 double line box pieces; $80-$FF are the IBM PC's characters
+(code page 437: accented letters, box drawing, shades, Greek letters and math). The
+other codes show a checkerboard. tconsole and nconsole print $80-$FF as the matching
+Unicode characters.
 

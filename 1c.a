@@ -3,47 +3,49 @@
 
 	*= $0000
 
-IO_KEYQ_SIZE = $1bfc00
-IO_KEYQ_WAITING = $1bfc01
-IO_KEYQ_DEQUEUE = $1bfc02
-IO_KEYQ_CLEAR = $1bfc03
+IO_KEYQ_SIZE = $dffc00
+IO_KEYQ_WAITING = $dffc01
+IO_KEYQ_DEQUEUE = $dffc02
+IO_KEYQ_CLEAR = $dffc03
 
-IO_CON_CLS = $1bfc10
-IO_CON_COLOR = $1bfc11
-IO_CON_CHAROUT = $1bfc12
-IO_CON_REGISTER = $1bfc13
-IO_CON_CURSORH = $1bfc14;
-IO_CON_CURSORV = $1bfc15;
-IO_CON_CURSOR = $1bfc16;
-IO_CON_CR = $1bfc17
+IO_CON_CLS = $dffc10
+IO_CON_COLOR = $dffc11
+IO_CON_CHAROUT = $dffc12
+IO_CON_REGISTER = $dffc13
+IO_CON_CURSORH = $dffc14;
+IO_CON_CURSORV = $dffc15;
+IO_CON_CURSOR = $dffc16;
+IO_CON_CR = $dffc17
 
-IO_VIDMODE = $1bfc20
+IO_VIDMODE = $dffc20
+IO_VIEWPAGE = $dffc18		;the video page shown (0-3)
+IO_DRAWPAGE = $dffc19		;the video page drawn on (0-3)
 
-IO_FP_INIT_CONSTANT = $1bfc40
-IO_FP_TO_ASCII = $1bfc41
-IO_FP_MULTIPLY = $1bfc42
-IO_FP_DIVIDE = $1bfc43
-IO_FP_ADD = $1bfc44
-IO_FP_SUBTRACT = $1bfc45
-IO_FP_LN = $1bfc46
-IO_FP_EXP = $1bfc49
-IO_FP_ILOAD = $1bfc47
-IO_FP_ISAVE = $1bfc48
+IO_FP_INIT_CONSTANT = $dffc40
+IO_FP_TO_ASCII = $dffc41
+IO_FP_MULTIPLY = $dffc42
+IO_FP_DIVIDE = $dffc43
+IO_FP_ADD = $dffc44
+IO_FP_SUBTRACT = $dffc45
+IO_FP_LN = $dffc46
+IO_FP_EXP = $dffc49
+IO_FP_ILOAD = $dffc47
+IO_FP_ISAVE = $dffc48
 
-FPCOND = $1bfcbf
-FPASCII = $1bfcc0
+FPCOND = $dffcbf
+FPASCII = $dffcc0
 FPASCII_LO16 = $fcc0
-FPINT = $1bfcd8
-FPACCUMULATOR = $1bfce0
-FPARGUMENT = $1bfcf0
+FPINT = $dffcd8
+FPACCUMULATOR = $dffce0
+FPARGUMENT = $dffcf0
 
 promptchar = '*'
 
-l_getline = $1c0000 + getline
-l_prinbuff = $1c0000 + prinbuff
-l_prcdpla = $1c0000 + prcdpla
-l_prcoldpla = $1c0000 + prcoldpla
-l_ucline = $1c0000 + ucline
+l_getline = $fc0000 + getline
+l_prinbuff = $fc0000 + prinbuff
+l_prcdpla = $fc0000 + prcdpla
+l_prcoldpla = $fc0000 + prcoldpla
+l_ucline = $fc0000 + ucline
 
 gosave_s = $06			;G: the monitor's stack pointer
 gosave_a = $08			;G: the registers when the program returned
@@ -87,11 +89,11 @@ dpla = $3d
 dpla_m = $3e
 dpla_h = $3f
 
-inbuff = $170400
-EDTBL = $17cbe0			;X: the editor's table (docs/editor.md)
+inbuff = $000400			;the input line, $000400-$0007FF (bank 0, any DB: always long)
+EDTBL = $decbe0			;X: the editor's table (docs/editor.md)
 
-	jmp+2 x1crominit		;$1C0000: power on (from the E4 ROM)
-	jmp+2 monreenter		;$1C0003: back to the monitor (JML here from BASIC, any mode)
+	jmp+2 x1crominit		;$FC0000: power on (from the E4 ROM)
+	jmp+2 monreenter		;$FC0003: back to the monitor (JML here from BASIC, any mode)
 
 x1crominit
 	phk
@@ -107,7 +109,7 @@ x1crominit
 	jsr sysinstall			;the system ROM: interrupts and the mouse (docs/mouse.md)
 	ldx #initbanner
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcoldpla
 	ldx #initstring
@@ -118,7 +120,7 @@ x1crominit
 parse_setup
 	ldx #$0400
 	stx parseptr
-	lda #$17
+	lda #$00
 	sta parseptr_h
 	rts
 	
@@ -271,7 +273,7 @@ adjdumpaddr					;add 8 to dump address
 fphelp
 	ldx #fphelpmsg
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	jmp moncmd
@@ -511,7 +513,7 @@ fpinttxt
 fpdisp2
 	ldx #fpfacctxt			;print FACC: tag
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	ldx #9
@@ -535,14 +537,14 @@ fpdisp2
 	sta IO_CON_REGISTER
 	ldx #FPASCII_LO16
 	stx dpla
-	lda #$1b
+	lda #$df
 	sta dpla_h
 	jsl l_prcdpla
 	sta IO_CON_CR
 	
 	ldx #fpfargtxt			;print FARG: tag
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	ldx #9
@@ -567,14 +569,14 @@ fpdisp2
 	sta IO_CON_REGISTER
 	ldx #FPASCII_LO16
 	stx dpla
-	lda #$1b
+	lda #$df
 	sta dpla_h
 	jsl l_prcdpla
 	sta IO_CON_CR
 	
 	ldx #fpcondtxt			;print FPCOND: tag
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	lda #' '
@@ -586,7 +588,7 @@ fpdisp2
 	
 	ldx #fpinttxt			;print FPINT tab
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	lda #' '
@@ -611,7 +613,7 @@ bankcmd
 monerror
 	ldx #monsynerr
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	jmp moncmd
@@ -643,6 +645,18 @@ modecmd
 	sta IO_CON_CLS
 	jmp moncmd
 	
+pagezero				;video page 0 shown and drawn on, so the monitor's text shows
+	php				;(power on, back from BASIC, back from G). Keeps all
+	sep #$20
+	!as
+	pha
+	lda #$00
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	pla
+	plp
+	rts
+
 monstart				;main entry point for system monitor
 	phk
 	plb
@@ -650,9 +664,10 @@ monstart				;main entry point for system monitor
 	!rl
 	sep #$20
 	!as
+	jsr pagezero
 	ldx #$0000
 	stx mondump
-	lda #$1c
+	lda #$fc
 	sta mondump_h
 	lda #'D'
 	sta monlast
@@ -744,7 +759,7 @@ moncmd
 helpcmd
 	ldx #helpmsg
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	jmp moncmd
@@ -752,7 +767,7 @@ helpcmd
 haltcmd
 	ldx #haltmsg
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	stp
@@ -770,11 +785,11 @@ filercmd
 poweroff				;power off (IO_POWEROFF: the server stops, the console quits)
 	ldx #pomsg
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	lda #$01
-	sta+3 $1bfcbd
+	sta+3 $dffcbd
 	stp
 pomsg
 	!tx "Power off",$0d,0
@@ -801,7 +816,7 @@ editcmd					;X addr size: the screen editor (docs/editor.md) on the text at
 	!24 EDTBL
 	ldx #.lenmsg
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	lda+3 EDTBL+8
@@ -2360,7 +2375,7 @@ gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
 	lda asmval+2			;the program starts with its own bank as the data bank,
 	pha					;native mode, 8 bit A, 16 bit X/Y, direct page 0
 	plb
-	jsl $1c0000 + .tramp
+	jsl $fc0000 + .tramp
 	php					;back from the program (by RTL), in whatever mode it left
 	clc
 	xce					;native again
@@ -2383,6 +2398,7 @@ gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
 	cld
 	phk
 	plb
+	jsr pagezero			;(the program may have left another page showing)
 	lda #'A'
 	jsr preq
 	ldx gosave_a
@@ -2427,6 +2443,7 @@ monreenter				;back from BASIC: native, D = 0, the monitor's stack and banks
 	phk
 	plb
 	jsr mliinstall
+	jsr pagezero
 	jmp moncmd
 
 basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
@@ -2442,13 +2459,13 @@ basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
 	lda [parseptr]
 	cmp #'W'
 	beq .warm
-	jml $1c0000 + basicbase
+	jml $fc0000 + basicbase
 .warm
-	jml $1c0000 + basicbase + 4
+	jml $fc0000 + basicbase + 4
 .none
 	ldx #.nobasic
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	jmp moncmd
@@ -2462,14 +2479,14 @@ basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
 mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $001020)
 	php
 	jsr edinstall				;at the MLI: its header has "IMLPRDOS" at +8, on a $100 boundary
-	rep #$10			;between BASIC and the end of bank $1C; they're JML header+0, +4
-	sep #$20			;and +22. No MLI: they go to nomli/nofiler. DB = $1C, D = 0
+	rep #$10			;between BASIC and the end of bank $FC; they're JML header+0, +4
+	sep #$20			;and +22. No MLI: they go to nomli/nofiler. DB = $FC, D = 0
 	!as
 	!rl
 	stz scratch2
 	lda #>basicbase
 	sta scratch2_m
-	lda #$1c
+	lda #$fc
 	sta scratch2_h
 .look
 	ldy #$0008
@@ -2484,7 +2501,7 @@ mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $0010
 	sta+3 $001010
 	sta+3 $001018
 	sta+3 $001020
-	lda #$1c
+	lda #$fc
 	sta+3 $001013
 	sta+3 $00101b
 	sta+3 $001023
@@ -2507,7 +2524,7 @@ mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $0010
 	sta+3 $001010
 	sta+3 $001018
 	sta+3 $001020
-	lda #$1c
+	lda #$fc
 	sta+3 $001013
 	sta+3 $00101b
 	sta+3 $001023
@@ -2525,15 +2542,15 @@ mliinstall				;point the MLI, FILER and CATALOG vectors ($001010, $001018, $0010
 	!tx "IMLPRDOS"
 
 	!zone edinstall
-edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
-	php				;("IMLEDITR" at $1E0008), else JML noedit
+edinstall				;the EDIT vector ($001028): JML $FE0000 if the editor is there
+	php				;("IMLEDITR" at $FE0008), else JML noedit
 	rep #$10
 	sep #$20
 	!as
 	!rl
 	ldx #$0000
 .c
-	lda+3 $1e0008,x
+	lda+3 $fe0008,x
 	cmp .sig,x
 	bne .no
 	inx
@@ -2547,7 +2564,7 @@ edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
 	sta+3 $001029
 	sep #$20
 	!as
-	lda #$1e
+	lda #$fe
 	sta+3 $00102b
 	plp
 	rts
@@ -2560,7 +2577,7 @@ edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
 	sta+3 $001029
 	sep #$20
 	!as
-	lda #$1c
+	lda #$fc
 	sta+3 $00102b
 	plp
 	rts
@@ -2569,14 +2586,14 @@ edinstall				;the EDIT vector ($001028): JML $1E0000 if the editor is there
 
 	!zone sysinstall
 sysinstall				;the SYS, IRQ and emulation IRQ vectors ($001030, $001038,
-	php				;$001040): JML $1F0000, $1F0014, $1F0024 if the system ROM is
-	rep #$10			;there ("IMLSYSTM" at $1F0008), and JSL $1F001C (its reset);
+	php				;$001040): JML $FF0000, $FF0014, $FF0024 if the system ROM is
+	rep #$10			;there ("IMLSYSTM" at $FF0008), and JSL $FF001C (its reset);
 	sep #$20			;else JML nosys, noirq
 	!as
 	!rl
 	ldx #$0000
 .c
-	lda+3 $1f0008,x
+	lda+3 $ff0008,x
 	cmp .sig,x
 	bne .no
 	inx
@@ -2586,7 +2603,7 @@ sysinstall				;the SYS, IRQ and emulation IRQ vectors ($001030, $001038,
 	sta+3 $001030
 	sta+3 $001038
 	sta+3 $001040
-	lda #$1f
+	lda #$ff
 	sta+3 $001033
 	sta+3 $00103b
 	sta+3 $001043
@@ -2600,7 +2617,7 @@ sysinstall				;the SYS, IRQ and emulation IRQ vectors ($001030, $001038,
 	sta+3 $001041
 	sep #$20
 	!as
-	jsl $1f001c
+	jsl $ff001c
 	plp
 	rts
 .no
@@ -2608,7 +2625,7 @@ sysinstall				;the SYS, IRQ and emulation IRQ vectors ($001030, $001038,
 	sta+3 $001030
 	sta+3 $001038
 	sta+3 $001040
-	lda #$1c
+	lda #$fc
 	sta+3 $001033
 	sta+3 $00103b
 	sta+3 $001043
@@ -2634,13 +2651,13 @@ noirq					;the IRQ vectors without one: mouse interrupts off
 	!as
 	pha
 	lda #$00
-	sta+3 $1bfc07
+	sta+3 $dffc07
 	pla
 	rti
 noirqemu
 	pha
 	lda #$00
-	sta+3 $1bfc07
+	sta+3 $dffc07
 	pla
 	rti
 
@@ -2666,7 +2683,7 @@ noedit					;the EDIT vector without an editor (native mode, any widths; the
 	stx dpla
 	sep #$20
 	!as
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	rep #$30
@@ -2694,7 +2711,7 @@ nomli					;the MLI vector without an MLI (any mode): skip the 4 inline bytes,
 	adc #0
 	sta 3,s
 	plp
-	lda+3 $1c0000 + .one
+	lda+3 $fc0000 + .one
 	sec
 	rtl
 .one
@@ -2710,7 +2727,7 @@ nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
 	!as
 	ldx #$0000
 .pr
-	lda+3 $1c0000 + .msg,x
+	lda+3 $fc0000 + .msg,x
 	beq .done
 	sta IO_CON_CHAROUT
 	sta IO_CON_REGISTER
@@ -2721,7 +2738,7 @@ nofiler					;the FILER/CATALOG vectors without an MLI (native mode): "No MLI",
 	!al
 	plx
 	plp
-	lda+3 $1c0000 + .one
+	lda+3 $fc0000 + .one
 	sec
 	rtl
 	!as
@@ -2820,7 +2837,7 @@ asmcmd					;! [addr]: assemble a line at a time, an empty line ends
 	bcs .line
 	ldx #monsynerr
 	stx dpla
-	lda #$1c
+	lda #$fc
 	sta dpla_h
 	jsl l_prcdpla
 	bra .line
@@ -3164,7 +3181,7 @@ candlists
 .c12	!byte $16, $ff			;v,v
 	
 	!zone ucline
-ucline					;convert inbuff at $170400 to upper case
+ucline					;convert inbuff at $000400 to upper case
 	php
 	rep #$10
 	sep #$20
@@ -3172,7 +3189,7 @@ ucline					;convert inbuff at $170400 to upper case
 	!rl
 	ldx #$0000
 .local2
-	lda inbuff,x
+	lda+3 inbuff,x
 	beq .local4			;hit the zero, so bail
 	cmp #'a'
 	bcc .local3			;less then lowercase a, so ignore
@@ -3180,7 +3197,7 @@ ucline					;convert inbuff at $170400 to upper case
 	bcs .local3			;greater than or equal, so ignore
 	sec
 	sbc #('z' - 'Z')	;make upper case
-	sta inbuff,x
+	sta+3 inbuff,x
 .local3
 	inx
 	bra .local2
@@ -3207,7 +3224,7 @@ getline
 	beq .local4
 	cmp #$20 			;generally any control character besides what we're specifically looking for?
 	bcc .local2		 		;yes, so ignore it
-	sta inbuff,x 		;any other character, so register it and store it
+	sta+3 inbuff,x 		;any other character, so register it and store it
 	sta IO_CON_CHAROUT
 	sta IO_CON_REGISTER
 	inx
@@ -3215,11 +3232,11 @@ getline
 	cpx #$3fe			;overrun end of buffer yet?
 	bne .local2			;no, so get another char.. otherwise fall thru
 .local3
-	sta inbuff,x		;store CR
+	sta+3 inbuff,x		;store CR
 	sta IO_CON_CR
 	inx
 	lda #$00			;store zero to end it all
-	sta inbuff,x
+	sta+3 inbuff,x
 	plp
 	rtl
 .local4
@@ -3243,7 +3260,7 @@ prinbuff				;feed location of input buffer into dpla and then print
 	sep #$20
 	!as
 	!rl
-	lda #$17
+	lda #$00
 	sta dpla_h
 	lda #$04
 	sta dpla_m

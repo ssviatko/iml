@@ -14,7 +14,7 @@ cr_u		= $90			; 4: work
 
 ; ---------------------------------------------------------------- entry
 
-; from the monitor (JML $1D0000/$1D0004): native mode, 16 bit, D and DB set (S isn't)
+; from the monitor (JML $FD0000/$FD0004): native mode, 16 bit, D and DB set (S isn't)
 cr_enter:
 	clc
 	xce
@@ -35,6 +35,11 @@ cold:
 	jsr mliclose0			; (files left open before a reset)
 	jsr do_new
 	jsr sx_cold			; (the sprite area empty)
+	+A8
+	lda #0				; (video page 0 shown and drawn on)
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	+A16
 	jsr banner
 	jmp ready
 

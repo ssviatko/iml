@@ -60,12 +60,12 @@ void randvideo()
 	}
 	
 	printf("randomizing video... mode %d\n", mem[IOSTART + IO_VIDMODE]);
-	for (i = VIDSTART; i <= VIDEND; ++i) {
+	for (i = vid_view_base(mem); i < vid_view_base(mem) + VIDPAGESIZE; ++i) {	// the page shown
 		mem_driver_write(i, rand() & 0xff);
 	}
 	if (mem[IOSTART + IO_VIDMODE] >= 8) {
 		int j = 0;
-		for (i = VIDSTART; i < VIDSTART + 32; i+=2) {
+		for (i = vid_view_base(mem); i < vid_view_base(mem) + 32; i+=2) {
 			mem_driver_write(i, '*');
 			mem_driver_write(i + 1, j++);
 		}

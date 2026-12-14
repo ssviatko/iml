@@ -1,7 +1,7 @@
 ; Motorola 68000 monitor
 ;
 ; Assemble with vasm (Motorola syntax): vasmm68k_mot -Fbin -m68000 -o mrom.bin mrom.s
-; The image is loaded at $1c0000.
+; The image is loaded at $fc0000.
 ;
 ; Commands (all numbers are hex):
 ;   D [start [end]]       dump memory with ASCII
@@ -32,10 +32,11 @@
 ;   $001030-$0010ff  the SYS and IRQ vectors and the system ROM's RAM (docs/mouse.md)
 ;   $001100-$001fff  the MLI's and the ROM filer's RAM (docs/mli.md)
 ;   $002000-$00ffff  supervisor stack (the stack pointer starts at $010000)
-;   $010000-$17ffff  user RAM (BASIC uses $010000-$16ffff by default)
-;   $180000-$1bfbff  video buffer
-;   $1bfc00-$1bffff  soft switches
-;   $1c0000-$1fffff  ROM (write protected): this vector table, then the monitor at $1c0400,
+;   $010000-$cfffff  user RAM (BASIC uses $010000-$cfffff by default)
+;   $d00000-$dfefff  system RAM: assets, buffers ($de0000-$deffff)
+;   $dffc00-$dfffff  soft switches
+;   $e00000-$e3ffff  video buffer
+;   $fc0000-$ffffff  ROM (write protected; all of $f00000-$ffffff is): this vector table, then the monitor at $fc0400,
 ;                    then BASIC at the next $100 boundary after the monitor
 ;
 ; Any exception other than TRAP #15 prints the exception and the registers and
@@ -46,7 +47,7 @@
 ;   9 return to the monitor
 ; All other registers are preserved.
 
-IO		equ	$1bfc00
+IO		equ	$dffc00
 IO_KEYQ_SIZE	equ	IO+$00
 IO_KEYQ_WAITING	equ	IO+$01
 IO_KEYQ_DEQUEUE	equ	IO+$02
@@ -58,9 +59,11 @@ IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_CON_CURSOR	equ	IO+$16
 IO_VIDMODE	equ	IO+$20
+IO_VIEWPAGE	equ	IO+$18		; the video page shown (0-3)
+IO_DRAWPAGE	equ	IO+$19		; the video page drawn on (0-3)
 IO_POWEROFF	equ	IO+$bd
 
-ROMBASE		equ	$1c0000
+ROMBASE		equ	$fc0000
 STACK		equ	$10000		; supervisor stack top
 USERRAM		equ	$10000
 MLIVEC		equ	$1010		; JMP to the MLI (docs/mli.md)
@@ -69,7 +72,7 @@ MLIVEC_CAT	equ	$1020		; JMP to CATALOG
 EDVEC		equ	$1028		; JMP to the screen editor (docs/editor.md)
 SYSVEC		equ	$1030		; JMP to the system ROM's calls (docs/mouse.md)
 IRQVEC		equ	$1038		; JMP to the system ROM's interrupt handler
-SYSROM		equ	$1f0000		; the system ROM (sys68.s)
+SYSROM		equ	$ff0000		; the system ROM (sys68.s)
 MLIINIT		equ	$11fc		; the MLI's "set up" mark (mli68.s m_init)
 
 ; RAM variables
@@ -219,6 +222,7 @@ romstart:
 	clr.b r_valid
 	move.b #$80,IO_CON_CURSOR
 	move.b #7,IO_CON_COLOR		; light grey on black
+	bsr pagezero
 	moveq #9,d0
 	bsr setmode			; 80 column text mode
 	move.l #USERRAM,v_cur
@@ -675,7 +679,14 @@ cmd_g:
 	bsr gethex
 	bcs err
 	move.l d0,a0
-	jmp (a0)			; an RTS goes back to the main loop
+	jsr (a0)			; an RTS comes back here, then (pagezero) to the main loop
+
+; video page 0 shown and drawn on, so the monitor's text shows (power on, exceptions, back
+; from a program or BASIC). Keeps all
+pagezero:
+	clr.b IO_VIEWPAGE
+	clr.b IO_DRAWPAGE
+	rts
 
 cmd_r:
 	tst.b r_valid
@@ -909,6 +920,7 @@ exc_common:
 	st r_valid
 	lea STACK,sp
 	clr.b v_buf
+	bsr pagezero
 	tst.b IO_CON_CURSORH
 	beq.s .c
 	bsr crlf
@@ -1076,6 +1088,7 @@ t_exit:
 	move.w #$2700,sr
 	lea STACK,sp
 	bsr mlivec			; (back in the monitor: the vectors again, as the 65816's)
+	bsr pagezero
 	bra main
 
 ; ---------------------------------------------------------------- disassembler

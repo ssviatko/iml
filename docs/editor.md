@@ -252,7 +252,8 @@ text in one piece.
 
 So the whole buffer must be RAM that the editor may overwrite. It must not overlap the
 editor's own memory (below), video memory or the soft switches. For example, a buffer
-at $100000 may be up to $7B000 bytes long, ending below $17B000.
+at $100000 may be up to $CEB000 bytes long, ending below $DEB000 (but not over BASIC's
+memory or anything else that's in use there).
 
 From the 68000:
 
@@ -275,12 +276,15 @@ Memory the editor uses
 ----------------------
 
     $001028-$00102D  the EDIT vector
-    $17B000-$17CFFF  the I/O buffer of the file being read or written, the screen
+    $DEB000-$DECFFF  the I/O buffer of the file being read or written, the screen
                      as it was, the file name, the find text, the status bar, the
-                     MLI table, and the 68000 editor's variables ($17CC00)
+                     MLI table, and the 68000 editor's variables ($DECC00)
     $000E00-$000EFF  (65816) the editor's direct page
-    $17CBD0          1 while it edits a file (the second entry)
-    $17CBE0-$17CBE8  the parameter table of the monitors' X command
+    $DECBD0          1 while it edits a file (the second entry)
+    $DECBE0-$DECBE8  the parameter table of the monitors' X command
+
+It also saves IO_VIEWPAGE and IO_DRAWPAGE, works on video page 0 and puts them back when
+it quits (docs/advanced-graphics.md).
 
 While it reads or writes a file it calls the MLI, which uses its own memory as usual
 (docs/mli-asm.md).
@@ -290,7 +294,7 @@ Where it is
 
 On the 68000, edit68.bin sits at the next $100 boundary above the MLI (mli68.bin). The
 Makefile works out the address, and m68k loads the file there. The 65816 editor,
-edit816.bin, fills the start of bank $1E: bank $1D is nearly full with BASIC's code and
+edit816.bin, fills the start of bank $FE: bank $FD is nearly full with BASIC's code and
 the MLI. Each file has "IMLEDITR" at +8 and the address it was assembled for at +16, and
 the monitors look for that signature when they set the vector. The two are kept
 routine for routine the same: a change to one goes into the other.

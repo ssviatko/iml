@@ -27,6 +27,7 @@
 #include <sys/wait.h>
 
 #include "memio_driver.h"
+#include "cp437.h"
 
 struct option g_options[] = {
 	{ "exec", required_argument, NULL, 'e' },
@@ -122,8 +123,10 @@ static void put_con_char(uint8_t a_char)
 		default:
 			if ((a_char >= 0x20) && (a_char < 0x7f))
 				putchar(a_char);
+			else if (a_char >= 0x80)
+				fputs(g_cp437_utf8[a_char - 0x80], stdout);	// the IBM PC characters, as UTF-8
 			// other control codes (ctrl-I cursor up, ctrl-K cursor right) and the
-			// graphics characters above 0x7e have no stream equivalent
+			// graphics characters 0x7f and below 0x20 have no stream equivalent
 			break;
 	}
 }

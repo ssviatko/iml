@@ -2,7 +2,7 @@
 # b816gen.py - makes the parts of the 65816 BASIC that must match the 68000 BASIC exactly,
 # from basic.s (so there is only one copy of them):
 #   b816equ.a   the equates: hardware, the block layout (D_xxx), tokens, error numbers...
-#   b816help.a  the DRAWTEXT font (bank $1C)
+#   b816help.a  the DRAWTEXT font (bank $FC)
 #   b816man.bin HELP's table and the manual (BASIC_README), in segments (65816.c loads it)
 # The Makefile runs it whenever basic.s changes.
 
@@ -101,8 +101,8 @@ def dcb(args):
 # b816hlp.a looks for it (hp_seg). The first segment starts with a header: "IMLHELPD",
 # the manual's address, the table's address (longs, little endian).
 # b816man.bin is the segments one after another, each as its address and its length (longs,
-# little endian) then its bytes. The DRAWTEXT font goes to b816help.a (bank $1C, b816data.a).
-REGIONS = [(0x1f4000, 0x200000), (0x1c4000, 0x1d0000)]
+# little endian) then its bytes. The DRAWTEXT font goes to b816help.a (bank $FC, b816data.a).
+REGIONS = [(0xff4000, 0x1000000), (0xfc4000, 0xfd0000)]
 start = find('helptab:')
 tabend = find('; HELPTAB end')
 

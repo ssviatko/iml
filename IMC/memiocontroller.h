@@ -8,7 +8,7 @@
 #include <QMutex>
 #include <QMutexLocker>
 
-#define MEMSIZE     0x200000
+#define MEMSIZE     0x1000000
 
 class MemIOController : public QObject
 {
@@ -17,24 +17,24 @@ class MemIOController : public QObject
 
 public:
     // video space
-    const static quint32 VIDSTART = 0x180000;
-    const static quint32 VIDEND = 0x1bfbff;
+    const static quint32 VIDSTART = 0xe00000;
+    const static quint32 VIDEND = 0xe3ffff;
 
     // reserved memory spaces
     const static quint32 ZEROPAGESTART = 0x000000;
     const static quint32 ZEROPAGEEND = 0x0000ff;
     const static quint32 E400ROMSTART = 0x00e400;
     const static quint32 E400ROMEND = 0x00ffff;
-    const static quint32 X1CROMSTART = 0x1c0000;
-    const static quint32 X1CROMEND = 0x1fffff;
+    const static quint32 X1CROMSTART = 0xfc0000;
+    const static quint32 X1CROMEND = 0xffffff;
 
     // IO space
-    const static quint32 IOSTART = 0x1bfc00;
-    const static quint32 IOEND = 0x1bffff;
+    const static quint32 IOSTART = 0xdffc00;
+    const static quint32 IOEND = 0xdfffff;
     const static quint32 IOSHADOWSTART = 0x00e000;
     const static quint32 IOSHADOWEND = 0x00e3ff;
-    const static quint32 E4SHADOWSTART = 0x1fe400;
-    const static quint32 E4SHADOWEND = 0x1fffff;
+    const static quint32 E4SHADOWSTART = 0xffe400;
+    const static quint32 E4SHADOWEND = 0xffffff;
 
     // IO offsets into IO space
     const static quint32 KEYQ_SIZE = 0x00;

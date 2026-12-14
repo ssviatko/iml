@@ -36,32 +36,32 @@ MOUSE_CURSORS	equ	26
 SHAPE_ARROW	equ	0
 SHAPE_CROSS	equ	2
 
-IO_KEYQ_SIZE	equ	$1bfc00
-IO_KEYQ_WAITING	equ	$1bfc01
-IO_KEYQ_DEQUEUE	equ	$1bfc02
-IO_KEYQ_CLEAR	equ	$1bfc03
-IO_CON_CLS	equ	$1bfc10
-IO_CON_CHAROUT	equ	$1bfc12
-IO_CON_CURSORH	equ	$1bfc14
-IO_CON_CURSORV	equ	$1bfc15
-IO_VIDMODE	equ	$1bfc20
-IO_GR_BLIT	equ	$1bfc70
-IO_GR_BLIT_MODE	equ	$1bfc71
-IO_GR_BLIT_X1	equ	$1bfc72
-IO_GR_BLIT_Y1	equ	$1bfc74
-IO_GR_BLIT_X2	equ	$1bfc76
-IO_GR_BLIT_Y2	equ	$1bfc78
-IO_GR_BLIT_DX	equ	$1bfc7a
-IO_GR_BLIT_DY	equ	$1bfc7c
-IO_GR_SPRITES_ON equ	$1bfc7e
-IO_GR_SPRITE_TABLE equ	$1bfc80
-IO_GR_LAYER	equ	$1bfc84
-IO_GR_BLIT_SRC	equ	$1bfc88
-IO_GR_BLIT_STRIDE equ	$1bfc8b
-IO_GR_BLIT_COLOR equ	$1bfc8d
-IO_GR_CHAR	equ	$1bfc8f
-IO_GR_CHAR_SCALE equ	$1bfc9a
-IO_GR_CHAR_BG	equ	$1bfc9b
+IO_KEYQ_SIZE	equ	$dffc00
+IO_KEYQ_WAITING	equ	$dffc01
+IO_KEYQ_DEQUEUE	equ	$dffc02
+IO_KEYQ_CLEAR	equ	$dffc03
+IO_CON_CLS	equ	$dffc10
+IO_CON_CHAROUT	equ	$dffc12
+IO_CON_CURSORH	equ	$dffc14
+IO_CON_CURSORV	equ	$dffc15
+IO_VIDMODE	equ	$dffc20
+IO_GR_BLIT	equ	$dffc70
+IO_GR_BLIT_MODE	equ	$dffc71
+IO_GR_BLIT_X1	equ	$dffc72
+IO_GR_BLIT_Y1	equ	$dffc74
+IO_GR_BLIT_X2	equ	$dffc76
+IO_GR_BLIT_Y2	equ	$dffc78
+IO_GR_BLIT_DX	equ	$dffc7a
+IO_GR_BLIT_DY	equ	$dffc7c
+IO_GR_SPRITES_ON equ	$dffc7e
+IO_GR_SPRITE_TABLE equ	$dffc80
+IO_GR_LAYER	equ	$dffc84
+IO_GR_BLIT_SRC	equ	$dffc88
+IO_GR_BLIT_STRIDE equ	$dffc8b
+IO_GR_BLIT_COLOR equ	$dffc8d
+IO_GR_CHAR	equ	$dffc8f
+IO_GR_CHAR_SCALE equ	$dffc9a
+IO_GR_CHAR_BG	equ	$dffc9b
 
 SPRTAB		equ	$30000		; the screen's sprite table
 SLOTS		equ	$40000		; the sprites being edited
@@ -937,8 +937,8 @@ c_frommem:
 c_tomem:
 	bsr	askaddr
 	bcs	nothing
-	move.l	d0,d7		; (the biggest table fits: RAM below the video memory, not
-	cmp.l	#$180000-MAXTAB,d0	; over the editor at $20000-$9FFFF)
+	move.l	d0,d7		; (the biggest table fits: RAM below the system buffers at
+	cmp.l	#$de8000-MAXTAB,d0	; $DE8000, not over the editor at $20000-$9FFFF)
 	bhi	inuse
 	cmp.l	#EDEND,d0
 	bhi.s	.ok

@@ -3,8 +3,8 @@
 ; Parameter tables are the same bytes as on the 65816: little endian, 3 byte pointers.
 
 MLI	equ	$1010		; the MLI vector: D6.B = the call number, A6 = the table
-CHAROUT	equ	$1bfc12		; console: the character,
-CHARREG	equ	$1bfc13		; then a write here prints it
+CHAROUT	equ	$dffc12		; console: the character,
+CHARREG	equ	$dffc13		; then a write here prints it
 IOBUF	equ	$30000		; 1024 bytes for OPEN (any RAM not used by anyone else)
 
 ; a 3 byte little endian pointer

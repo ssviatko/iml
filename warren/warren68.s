@@ -14,7 +14,7 @@
 ; The sprite hardware and the blitter take their numbers low byte first, so the 68000
 ; swaps the bytes of every word it gives them (ror.w #8).
 
-VID		equ	$180000		; the video memory
+VID		equ	$e00000		; the video memory
 ROW		equ	960		; bytes a row (480 pixels)
 VIEWH		equ	256		; the playfield's height; the status bar is below it
 SPRTAB		equ	$30000		; the sprite table: a count, a pad byte, the sprites
@@ -29,38 +29,38 @@ SL_DRONE	equ	5		; 5-20
 SL_EFFECT	equ	21		; 21-36
 NSLOTS		equ	37
 
-IO_KEYQ_SIZE	equ	$1bfc00
-IO_KEYQ_WAITING	equ	$1bfc01
-IO_KEYQ_DEQUEUE	equ	$1bfc02
-IO_KEYQ_CLEAR	equ	$1bfc03
-IO_CON_CLS	equ	$1bfc10
-IO_CON_CHAROUT	equ	$1bfc12
-IO_CON_CURSORH	equ	$1bfc14
-IO_CON_CURSORV	equ	$1bfc15
-IO_VIDMODE	equ	$1bfc20
-IO_RANDBYTE	equ	$1bfc21
-IO_VIDBUSY	equ	$1bfc22		; $80 while the console draws a frame
-IO_VIDCONSOLE	equ	$1bfc23		; $80: the console draws the screen (sets IO_VIDBUSY)
-IO_TICKS	equ	$1bfc24		; 2 bytes: 60 a second
-IO_DMA		equ	$1bfc2e
-IO_GR_LAYER	equ	$1bfc84		; 4 bytes: the tile layer's parameter block
-IO_GR_BLIT_SRC	equ	$1bfc88		; 3 bytes
-IO_GR_BLIT_STRIDE equ	$1bfc8b		; 2 bytes
-IO_GR_BLIT_COLOR equ	$1bfc8d		; 2 bytes
-IO_GR_CHAR	equ	$1bfc8f
-IO_GR_CHAR_SCALE equ	$1bfc9a
-IO_GR_CHAR_BG	equ	$1bfc9b		; 2 bytes
-IO_DMA_TABLE	equ	$1bfc9d		; 3 bytes
-IO_GR_BLIT	equ	$1bfc70
-IO_GR_BLIT_MODE	equ	$1bfc71
-IO_GR_BLIT_X1	equ	$1bfc72		; then Y1, X2, Y2, DX, DY: words, low byte first
-IO_GR_BLIT_Y1	equ	$1bfc74
-IO_GR_BLIT_X2	equ	$1bfc76
-IO_GR_BLIT_Y2	equ	$1bfc78
-IO_GR_BLIT_DX	equ	$1bfc7a
-IO_GR_BLIT_DY	equ	$1bfc7c
-IO_GR_SPRITES_ON equ	$1bfc7e
-IO_GR_SPRITE_TABLE equ	$1bfc80
+IO_KEYQ_SIZE	equ	$dffc00
+IO_KEYQ_WAITING	equ	$dffc01
+IO_KEYQ_DEQUEUE	equ	$dffc02
+IO_KEYQ_CLEAR	equ	$dffc03
+IO_CON_CLS	equ	$dffc10
+IO_CON_CHAROUT	equ	$dffc12
+IO_CON_CURSORH	equ	$dffc14
+IO_CON_CURSORV	equ	$dffc15
+IO_VIDMODE	equ	$dffc20
+IO_RANDBYTE	equ	$dffc21
+IO_VIDBUSY	equ	$dffc22		; $80 while the console draws a frame
+IO_VIDCONSOLE	equ	$dffc23		; $80: the console draws the screen (sets IO_VIDBUSY)
+IO_TICKS	equ	$dffc24		; 2 bytes: 60 a second
+IO_DMA		equ	$dffc2e
+IO_GR_LAYER	equ	$dffc84		; 4 bytes: the tile layer's parameter block
+IO_GR_BLIT_SRC	equ	$dffc88		; 3 bytes
+IO_GR_BLIT_STRIDE equ	$dffc8b		; 2 bytes
+IO_GR_BLIT_COLOR equ	$dffc8d		; 2 bytes
+IO_GR_CHAR	equ	$dffc8f
+IO_GR_CHAR_SCALE equ	$dffc9a
+IO_GR_CHAR_BG	equ	$dffc9b		; 2 bytes
+IO_DMA_TABLE	equ	$dffc9d		; 3 bytes
+IO_GR_BLIT	equ	$dffc70
+IO_GR_BLIT_MODE	equ	$dffc71
+IO_GR_BLIT_X1	equ	$dffc72		; then Y1, X2, Y2, DX, DY: words, low byte first
+IO_GR_BLIT_Y1	equ	$dffc74
+IO_GR_BLIT_X2	equ	$dffc76
+IO_GR_BLIT_Y2	equ	$dffc78
+IO_GR_BLIT_DX	equ	$dffc7a
+IO_GR_BLIT_DY	equ	$dffc7c
+IO_GR_SPRITES_ON equ	$dffc7e
+IO_GR_SPRITE_TABLE equ	$dffc80
 
 ; the tiles (warrengen.py draws them in this order)
 T_FLOOR		equ	0

@@ -3,7 +3,7 @@ Sprites in IML BASIC: how they work
 
 This is the implementation reference for BASIC's sprite keywords, on the 68000
 (basic.s, the "sprites" section at the end of the file) and the 65816 (b816sx.a in
-bank $1D, b816spr.a in bank $1E; see docs/basic816.md, "The sprite worker"). How to use
+bank $FD, b816spr.a in bank $FE; see docs/basic816.md, "The sprite worker"). How to use
 the keywords is in the manual (BASIC_README, "Sprites", which is also HELP). The
 design discussion and the reasons behind it are in docs/basic-sprites-proposal.md.
 
@@ -19,9 +19,13 @@ The sprite area
 ---------------
 
 The sprite area is D_SPRLEN bytes at D_SPRAREA (internal variables at D+492 and D+496,
-so a warm start finds them). By default it is $170000-$177FFF, 32K between BASIC's
-default block and the file buffers at $178000 (MLI_FBUFS). SPRITEMEM address, length
-moves it. It must be 4K to 1M long, even, and end at or below $178000. spaddr checks
+so a warm start finds them). By default it is $DD8000-$DDFFFF, 32K at the top of the
+asset area ($D00000-$DDFFFF, between BASIC's default block and the system's bank $DE).
+SPRITEMEM address, length moves it; ASSETMEM address moves it so that its last byte is
+address (the length stays), and the function ASSETMEM gives its last byte ($DDFFFF by
+default). Shapes, tiles and sounds without an address are given out from the top of the
+area down, and the area can grow down to HIMEM + 1 (SH_FLOOR, below). It must be
+4K to 1M long, even, and end at or below $DE8000 (MLI_FBUFS, the file buffers). spaddr checks
 D_SPRAREA and D_SPRLEN each time and uses the default if they aren't sensible (for
 example in a block saved by an older BASIC).
 
@@ -131,20 +135,20 @@ put at an address that starts below SH_FREE raises SH_RAISE (and SH_FLOOR) past 
 end.
 
 The standard case is the biggest table the editor makes, 64 sprites of 32 × 32 (131,970
-bytes), loaded at $150000 with HIMEM at $14FFFF:
+bytes), loaded at $DB8000 with HIMEM at $DB7FFF:
 
-    $150000            the table                                  (LOADSHAPES at an address)
-    $170000            the area's start
-    $170381            the table's last byte
-    $170382            SH_FLOOR, raised past the table
+    $DB8000            the table                                  (LOADSHAPES at an address)
+    $DD8000            the area's start
+    $DD8381            the table's last byte
+    $DD8382            SH_FLOOR, raised past the table
        ...             free: 28,618 bytes, about 13 shapes of 32 x 32
     SH_FREE            shapes made by SHAPE and SHAPEGRAB, going down
-    $17734C            the header (E - $0CB4)
-    $17736C            the sprite table, the records, the directory, the tile layer
-    $177FFF            E - 1
+    $DDF34C            the header (E - $0CB4)
+    $DDF36C            the sprite table, the records, the directory, the tile layer
+    $DDFFFF            E - 1
 
-If shapes had already been handed out below $170382, the load would be refused with
-"?Protected memory error (the sprite area $lo-$177FFF)", and nothing read. SHAPECLEAR
+If shapes had already been handed out below $DD8382, the load would be refused with
+"?Protected memory error (the sprite area $lo-$DDFFFF)", and nothing read. SHAPECLEAR
 first, then the load works.
 
 The raised floor only goes up. It goes back down only on SHAPECLEAR, SPRITEMEM
@@ -172,7 +176,7 @@ reading its count and sizes. SPRITEMEM address, length checks the new area. The 
 | $000000-$00FFFF | the system's memory |
 | BASIC's block, LOMEM (A6) to HIMEM | BASIC's block |
 | the sprite area's used part, SH_FREE to E - 1 | the sprite area |
-| $178000 and up (MLI_FBUFS: the buffers, video, I/O and ROM) | buffers, video and ROM |
+| $DE8000 and up (MLI_FBUFS: the buffers, I/O, video and ROM) | buffers, video and ROM |
 
 For SPRITEMEM address, length the old area is left out of the check, because it is
 being given up.
@@ -215,7 +219,7 @@ LOADSHAPES on the 68000: getpath, the arguments, GET_FILE_INFO (it must be BIN, 
 $06), OPEN (D_LSREF holds the reference number, so an error closes the file),
 GET_EOF, then where the table goes (spfloor or sprotect and spforget, or handed out in
 the area), one READ, spcheck and spdefine. If spcheck fails after a load into the area,
-SH_FREE is put back. The 65816 does the file calls in bank $1D (sx_load) and calls the
+SH_FREE is put back. The 65816 does the file calls in bank $FD (sx_load) and calls the
 worker three times (SW_LOAD1-3). It reads in 32K pieces.
 
 SAVESHAPES builds the file at D_STRTOP (above the strings, as SAVE does). It writes
@@ -269,4 +273,4 @@ and compared:
 They also compared the old and new builds on programs that don't use sprites. Without
 b816spr.bin, the 65816 BASIC runs as before. The sprite keywords are then an Illegal
 function call, and HELP keyword finds nothing, since its table moved into the worker to
-free bank $1C for the manual.
+free bank $FC for the manual.

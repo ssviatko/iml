@@ -91,18 +91,18 @@ Leave these alone:
     $001010-$001027  the three vectors (and $001028-$00102D, the screen editor's
                      vector: docs/editor.md)
     $001100-$001FFF  the MLI's and the ROM filer's working memory
-    $178000-$17A7FF  BASIC's file buffers, the ROM filer's and LOAD/SAVE's I/O buffers
+    $DE8000-$DEB7FF  BASIC's file buffers, the ROM filer's and LOAD/SAVE's I/O buffers
                      (only matters when BASIC or the filer is in use)
-    $17B000-$17CFFF  the screen editor's memory, while it runs (docs/editor.md)
+    $DEB000-$DECFFF  the screen editor's memory, while it runs (docs/editor.md)
 
 plus, as usual, the monitor's and (if it's running) BASIC's memory: LOMEM-HIMEM,
-$10000-$16FFFF by default. On the 65816 also $000000-$0002FF (the monitor's and
-BASIC's direct pages, page 1), $000F00-$000FFF (BASIC's MLI parameter tables) and the
+$10000-$CFFFFF by default. On the 65816 also $000000-$0002FF (the monitor's and
+BASIC's direct pages, page 1), $000400-$0007FF (the monitor's input line), $000F00-$000FFF (BASIC's MLI parameter tables) and the
 stack; on the 68000 $000000-$0007FF (vectors and
 the monitor's variables) and the stack below $10000.
 
-Every buffer the MLI reads disk blocks into must be RAM below $1BFC00 and not in
-$00E400-$00FFFF (the 65816's bank 0 ROM). That means the I/O buffers given to OPEN and
+Every buffer the MLI reads disk blocks into must be RAM: not the soft switches
+($DFFC00-$DFFFFF), not ROM ($F00000 up) and not $00E400-$00FFFF (the 65816's bank 0 ROM). That means the I/O buffers given to OPEN and
 SET_BUF; data buffers for READ, WRITE and the others can be anywhere in memory (they're
 copied a byte at a time; writes to ROM are ignored).
 
@@ -308,9 +308,9 @@ Raw blocks
 The MLI's disks are block devices any program can use directly, through the soft
 switches (both CPUs, the same addresses; multi-byte fields little endian):
 
-    $1BFC92  device (bits 0-3)       $1BFC95  buffer address (4 bytes, 24 bits used)
-    $1BFC93  block (2 bytes)         $1BFC90  write any value: read the block
-    $1BFC99  error (after a read     $1BFC91  write any value: write the block
+    $DFFC92  device (bits 0-3)       $DFFC95  buffer address (4 bytes, 24 bits used)
+    $DFFC93  block (2 bytes)         $DFFC90  write any value: read the block
+    $DFFC99  error (after a read     $DFFC91  write any value: write the block
              or write): 0 done, $E9 no volume file, $EA can't use the file,
              $27 no such block or the buffer isn't RAM
 
@@ -329,8 +329,8 @@ Example: write a file and read it back (65816)
     ORG	= $021000		; where it's loaded
     BANK	= ORG & $ff0000		; its bank: BANK+label is a label's long address
     MLI	= $001010		; the MLI vector: JSL MLI, then the call number and the table
-    CHAROUT	= $1bfc12		; console: the character,
-    CHARREG	= $1bfc13		; then a write here prints it
+    CHAROUT	= $dffc12		; console: the character,
+    CHARREG	= $dffc13		; then a write here prints it
     IOBUF	= $030000		; 1024 bytes for OPEN (any RAM not used by anyone else)
 
     	* = ORG & $ffff		; (labels are 16 bits)
@@ -483,8 +483,8 @@ Example: the same on the 68000
     ; Parameter tables are the same bytes as on the 65816: little endian, 3 byte pointers.
 
     MLI	equ	$1010		; the MLI vector: D6.B = the call number, A6 = the table
-    CHAROUT	equ	$1bfc12		; console: the character,
-    CHARREG	equ	$1bfc13		; then a write here prints it
+    CHAROUT	equ	$dffc12		; console: the character,
+    CHARREG	equ	$dffc13		; then a write here prints it
     IOBUF	equ	$30000		; 1024 bytes for OPEN (any RAM not used by anyone else)
 
     ; a 3 byte little endian pointer

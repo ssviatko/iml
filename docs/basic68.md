@@ -6,7 +6,7 @@ The interpreter will be assembled in its own file (basic.s) and assembled to a s
 
 Interpreter will have two entry points, a warm start and a cold start entry point. The warm start will preserve the program and variables and the cold start will initialize the entire system. A command(s) will be added to the monitor to call the cold and/or warm start of the BASIC interpreter. The BASIC interpreter will have a BASIC keyword that exists the the monitor, preserving the program in memory.
 
-All memory between $10000 and $16ffff will be available to a basic program and its variables. The variable table will start at the top of memory and work down, while the program will start at the bottom and work up. A LOMEM and HIMEM command will be enabled which will take 24 bit address arguments.
+All memory between $10000 and $cfffff (with the 16MB memory map; $16ffff originally) will be available to a basic program and its variables. The variable table will start at the top of memory and work down, while the program will start at the bottom and work up. A LOMEM and HIMEM command will be enabled which will take 24 bit address arguments.
 
 Variable types: examples using the letter "A" for the variable name:
 

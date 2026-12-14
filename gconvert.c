@@ -3,7 +3,7 @@
 //
 // gconvert -i input.(bmp/tga/jpg/png) -o screen.scr -m (4/5/6) [-s]
 //
-// The output is the raw screen image, to be loaded at $180000: one 16 bit pixel per screen
+// The output is the raw screen image, to be loaded at $E00000 (video page 0): one 16 bit pixel per screen
 // position, left to right then top to bottom, with red in bits 8-11, green in bits 4-7 and blue
 // in bits 0-3. Each pixel is stored low byte first, which is how the consoles read video memory.
 //
@@ -1261,7 +1261,7 @@ static void usage(void)
 {
 	fprintf(stderr, "usage: gconvert -i input.(bmp/tga/jpg/png) -o screen.scr -m (4/5/6) [-s]\n"
 		"       -i, --input   BMP, Targa, JPEG or PNG image\n"
-		"       -o, --output  screen image, to load at 180000h\n"
+		"       -o, --output  screen image, to load at e00000h\n"
 		"       -m, --mode    4 = 120x68, 5 = 240x136, 6 = 480x272 (4096 colors)\n"
 		"       -s, --scale   scale the image to fit the screen\n");
 }
@@ -1404,7 +1404,7 @@ int main(int argc, char **argv)
 		unlink(output);
 		return 1;
 	}
-	printf("gconvert: %s %s (%dx%d) -> %s, mode %d (%dx%d, %zu bytes, load with bload -a 180000h)\n",
+	printf("gconvert: %s %s (%dx%d) -> %s, mode %d (%dx%d, %zu bytes, load with bload -a e00000h)\n",
 		kind, input, img.w, img.h, output, mode, sw, sh, outlen);
 	return 0;
 }

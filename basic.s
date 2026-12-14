@@ -9,7 +9,7 @@
 ; and the variables). The monitor's B and W commands call them, and MONITOR (or BYE) goes
 ; back to the monitor.
 ;
-; Memory: everything BASIC keeps is between LOMEM and HIMEM (default $10000-$16ffff), so
+; Memory: everything BASIC keeps is between LOMEM and HIMEM (default $10000-$cfffff), so
 ; that block can be saved with bsave and loaded back with bload:
 ;   LOMEM            BASIC's internal variables, buffers and FOR/GOSUB/WHILE/REPEAT stack
 ;   LOMEM+D_SIZE     the program, growing up
@@ -22,12 +22,12 @@
 ; Every other register is scratch: a routine can change D0-D7/A0-A4 unless it says it doesn't.
 
 	ifnd BASE
-BASE	equ	$1c2a00
+BASE	equ	$fc2a00
 	endif
 
 ; ---------------------------------------------------------------- hardware
 
-IO		equ	$1bfc00
+IO		equ	$dffc00
 IO_KEYQ_SIZE	equ	IO+$00
 IO_KEYQ_WAITING	equ	IO+$01
 IO_KEYQ_DEQUEUE	equ	IO+$02
@@ -40,6 +40,8 @@ IO_CON_REGISTER	equ	IO+$13
 IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_VIDMODE	equ	IO+$20
+IO_VIEWPAGE	equ	IO+$18		; the video page shown (0-3)
+IO_DRAWPAGE	equ	IO+$19		; the video page drawn on (0-3)
 IO_RANDBYTE	equ	IO+$21
 IO_VIDBUSY	equ	IO+$22		; $80 while the console draws a frame
 IO_VIDCON	equ	IO+$23		; $80 if a console that draws the screen is there
@@ -85,9 +87,9 @@ MLI_EBUF	equ	$1288		; free memory, here,
 MLI_ESIZE	equ	$128c		; this long
 MLI_CATALOG	equ	$1020		; print a catalog: A0 = counted path (0 = the prefix)
 EDVEC		equ	$1028		; the screen editor (docs/editor.md): JMP abs.l, A6 = its table
-MLI_FBUFS	equ	$178000		; the I/O buffers of files #1-#8, 1024 bytes each
-MLI_LSBUF	equ	$17a400		; the I/O buffer of LOAD and SAVE
-MLI_LTBUF	equ	$17a800		; LOADTEXT: a line of the file (2048 bytes)
+MLI_FBUFS	equ	$de8000		; the I/O buffers of files #1-#8, 1024 bytes each
+MLI_LSBUF	equ	$dea400		; the I/O buffer of LOAD and SAVE
+MLI_LTBUF	equ	$dea800		; LOADTEXT: a line of the file (2048 bytes)
 LTMAX		equ	2047		; (the longest line LOADTEXT takes)
 BASTOP		equ	MLI_FBUFS	; BASIC's memory (blocks, packs, listings) ends here: the
 					; file, filer and LOAD/SAVE buffers are above it
@@ -113,11 +115,11 @@ FP_CLASS	equ	IO+$53		; FPCOND: 1 zero, 2 negative, $10 NaN, $20 infinite
 FP_ISAVEC	equ	IO+$54		; to FPINT, FPCOND $20 if out of range
 FP_TOAF		equ	IO+$55		; fixed point text, low bits = decimals
 FP_TOAE		equ	IO+$56		; exponent text
-FPCOND		equ	$1bfcbf
-FPASCII		equ	$1bfcc0
-FPINT		equ	$1bfcd8
-FPACC		equ	$1bfce0
-FPARG		equ	$1bfcf0
+FPCOND		equ	$dffcbf
+FPASCII		equ	$dffcc0
+FPINT		equ	$dffcd8
+FPACC		equ	$dffce0
+FPARG		equ	$dffcf0
 X		equ	$20		; extended (80 bit) operation on FACC
 XA		equ	$60		; extended operation on FARG
 
@@ -126,9 +128,9 @@ BPTR		equ	$1000		; LOMEM of the BASIC in memory (for the warm start)
 STACKTOP	equ	$10000		; the 68000 stack (shared with the monitor)
 STKLIMIT	equ	$3000		; expressions nested deeper than this: FORMULA TOO COMPLEX
 DEF_LOMEM	equ	$10000
-DEF_HIMEM	equ	$16ffff
-RAMTOP		equ	$180000		; video memory starts here
-X1CEND		equ	$200000		; the end of memory (UNPACK can read the ROM too)
+DEF_HIMEM	equ	$cfffff
+RAMTOP		equ	$e00000		; video memory starts here
+X1CEND		equ	$1000000		; the end of memory (UNPACK can read the ROM too)
 MAGIC		equ	'IMLF'		; (changes when the layout of the block does)
 
 ; ---------------------------------------------------------------- internal variables (at LOMEM, A6)
@@ -248,7 +250,8 @@ D_SNDF		equ	1906		; .b ON SOUND is set,
 D_SNDIN		equ	1907		; .b its handler is running (no other event until it RETURNs)
 D_GSHIFT	equ	1908		; .w shift that brings the range under 65536
 D_GRNG16	equ	1910		; .w the range shifted
-D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue
+D_GC1		equ	1912		; 3 bytes: the start color's red, green, blue, then .b its
+				; bits 12-15 (fill mode), which every pixel gets
 D_GDR		equ	1916		; .w end - start: red
 D_GDG		equ	1918		; .w green
 D_GDB		equ	1920		; .w blue
@@ -385,7 +388,8 @@ E_DU		equ	42		; device unavailable
 E_PD		equ	43		; permission denied
 E_PN		equ	44		; path not found
 E_PM		equ	45		; protected memory (D_PMWHAT, D_PMLO, D_PMHI say what)
-E_LAST		equ	45		; the last error number
+E_DM		equ	46		; direct mode only (MAKEDATA in a program)
+E_LAST		equ	46		; the last error number
 
 ; ---------------------------------------------------------------- tokens
 
@@ -524,7 +528,12 @@ TX_SOUNDRATE	equ	75
 TX_VOICEREG	equ	86
 TX_SOUND	equ	91
 TX_SNDLAST	equ	97		; the last sound token
-TX_TYPE		equ	98		; a statement (the last two byte token)
+TX_TYPE		equ	98		; a statement
+TX_ASSETMEM	equ	99		; a statement, and a function
+TX_PAGE		equ	100		; a statement
+TX_VIEWPAGE	equ	101		; a statement, and a function
+TX_DRAWPAGE	equ	102		; a statement, and a function
+TX_MAKEDATA	equ	103		; a statement (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -575,6 +584,8 @@ cold:
 	bsr mliclose0			; (files left open before a reset)
 	bsr do_new
 	jsr spcold			; (the sprite area empty)
+	clr.b IO_VIEWPAGE		; (video page 0 shown and drawn on)
+	clr.b IO_DRAWPAGE
 	bsr banner
 	bra ready
 
@@ -1917,7 +1928,7 @@ kwtab2:
 	dc.b "VOICERATE",0,"VOICEVOL",0,"VOICEPAN",0,"VOICEFILTER",0,"VOICEREG",0,"VOICEMUTE",0
 	dc.b "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
 	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
-	dc.b "TYPE",0
+	dc.b "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
 	dc.b 0
 	even
 
@@ -2249,10 +2260,26 @@ newstmt:
 	bra after_stmt
 .sq:
 	cmp.b #TX_TYPE,d0
-	bne .sr
+	bne .sa
 	jsr st_type
 	bra after_stmt
+.sa:
+	cmp.b #TX_ASSETMEM,d0
+	bne .pg
+	jsr st_assetmem
+	bra after_stmt
+.pg:
+	cmp.b #TX_PAGE,d0
+	bcs .sr
+	cmp.b #TX_DRAWPAGE,d0
+	bhi .sr
+	jsr st_page			; PAGE, VIEWPAGE, DRAWPAGE (D0 = which)
+	bra after_stmt
 .sr:
+	cmp.b #TX_MAKEDATA,d0
+	bne .sm
+	jmp st_makedata
+.sm:
 	cmp.b #TX_SPRITE,d0
 	bcs ns_sn
 	cmp.b #TX_SNDLAST,d0
@@ -2515,14 +2542,14 @@ errmsgs:
 	dc.b "Bad file number",0,"File not found",0,"Bad file mode",0,"File already open",0
 	dc.b "Device I/O error",0,"File already exists",0,"Disk full",0,"Input past end",0
 	dc.b "Bad file name",0,"Too many files",0,"Device unavailable",0,"Permission denied",0
-	dc.b "Path not found",0,"Protected memory",0
+	dc.b "Path not found",0,"Protected memory",0,"Direct mode only",0
 	even
 
 ; the error numbers ERR gives (the GW-BASIC numbers where there is one), by error
 gwnum:
 	dc.b 2,7,8,13,6,11,5,1,3,4,9,10,15,17,16,30,31,29,32,33,23,18,20,0,12,8,35,36,37,38
 	dc.b 39,40
-	dc.b 52,53,54,55,57,58,61,62,64,67,68,70,76,41
+	dc.b 52,53,54,55,57,58,61,62,64,67,68,70,76,41,77
 	even
 
 ; Ctrl-Z: stop, remembering where for CONT
@@ -4882,6 +4909,18 @@ primary:
 	move.b (a5)+,d0
 	cmp.b #TX_TEXTWIDTH,d0
 	beq fn_textwidth
+	cmp.b #TX_ASSETMEM,d0
+	bne .x0
+	jmp fn_assetmem
+.x0:
+	cmp.b #TX_VIEWPAGE,d0
+	bne .x2
+	jmp fn_viewpage
+.x2:
+	cmp.b #TX_DRAWPAGE,d0
+	bne .x3
+	jmp fn_drawpage
+.x3:
 	cmp.b #TX_SHAPESIZE,d0
 	bcs .x1
 	cmp.b #TX_SNDLAST,d0
@@ -5060,7 +5099,7 @@ binop:
 
 ; ---------------------------------------------------------------- graphics
 
-VIDSTART	equ	$180000
+VIDSTART	equ	$e00000
 
 ; arguments for a statement, with or without parentheses: D0 = fewest, D1 = most.
 ; -> D_GARG (each a 32 bit integer), D_GCNT
@@ -5171,6 +5210,61 @@ gsetup:
 .fc:
 	ERROR E_FC
 
+; A0 = the start of the video page drawn on (IO_DRAWPAGE: VIDSTART + page * $40000).
+; Keeps all else
+vidbase:
+	move.l d0,-(sp)
+	moveq #3,d0
+	and.b IO_DRAWPAGE,d0
+	swap d0
+	lsl.l #2,d0
+	add.l #VIDSTART,d0
+	move.l d0,a0
+	move.l (sp)+,d0
+	rts
+; the same in A3. Keeps all else
+vidbase3:
+	move.l a0,-(sp)
+	bsr vidbase
+	move.l a0,a3
+	move.l (sp)+,a0
+	rts
+
+; PAGE n: video page n (0-3) viewed and drawn on. VIEWPAGE n: the page the console shows
+; (the sprites and the tile layer over it). DRAWPAGE n: the page the text console, the
+; graphics statements, the blitter and the character plotter draw on. D0 = the TX number
+st_page:
+	move.w d0,-(sp)
+	jsr evalint
+	tst.l d0
+	bne .fc
+	cmp.l #4,d1
+	bcc .fc
+	move.w (sp)+,d0
+	cmp.b #TX_DRAWPAGE,d0
+	beq .d
+	move.b d1,IO_VIEWPAGE
+	cmp.b #TX_VIEWPAGE,d0
+	beq .r
+.d:
+	move.b d1,IO_DRAWPAGE
+.r:
+	rts
+.fc:
+	ERROR E_FC
+
+; VIEWPAGE: the page shown. DRAWPAGE: the page drawn on
+fn_viewpage:
+	moveq #0,d1
+	move.b IO_VIEWPAGE,d1
+	moveq #0,d0
+	jmp setint
+fn_drawpage:
+	moveq #0,d1
+	move.b IO_DRAWPAGE,d1
+	moveq #0,d0
+	jmp setint
+
 ; GRCLS: clear the graphics screen to black
 st_grcls:
 	bsr gsetup
@@ -5178,7 +5272,7 @@ st_grcls:
 	mulu D_GROW(a6),d0
 	lsr.l #2,d0
 	subq.l #1,d0
-	lea VIDSTART,a0
+	bsr vidbase
 .c:
 	clr.l (a0)+
 	subq.l #1,d0
@@ -5260,7 +5354,7 @@ pset:
 	bcc .r
 	move.w d3,d0
 	mulu D_GROW(a6),d0
-	lea VIDSTART,a0
+	bsr vidbase
 	add.l d0,a0
 	moveq #0,d1
 	move.w d2,d1
@@ -6832,6 +6926,112 @@ unum:
 	bsr numtext
 	bra puts
 
+; ---------------------------------------------------------------- MAKEDATA
+
+; MAKEDATA line, addr, len: DATA statements for the len bytes at addr, 16 to a line, as
+; &Hxx, from line on in steps of 10 (as RENUM's), put in as if they had been typed (a line
+; with the same number is replaced). Direct mode only (in a program: Direct mode only).
+; Then back to Ready: the variables are cleared, as when a line is typed
+st_makedata:
+	move.l D_CURLIN(a6),a0
+	cmp.l #DIRECT,LNUM(a0)
+	bne .dm
+	bsr linenum
+	move.l d0,-(sp)			; the first line
+	EXPECT ','
+	jsr evalint
+	tst.l d0
+	bne .fc
+	move.l d1,-(sp)			; the address
+	EXPECT ','
+	jsr evalint
+	tst.l d0
+	bne .fc
+	tst.l d1
+	beq .fc				; (at least one byte)
+	move.l d1,d4			; the length
+	bsr peek
+	bne .sn				; (nothing after it)
+	move.l (sp)+,a3
+	move.l (sp)+,d7
+	move.l a3,d0			; it has to be in the 16MB
+	add.l d4,d0
+	bcs .fc
+	cmp.l #$1000000,d0
+	bhi .fc
+	move.l d4,d0			; and so does the last line number
+	subq.l #1,d0
+	lsr.l #4,d0			; lines - 1
+	move.l d0,d1
+	lsl.l #3,d0
+	add.l d1,d1
+	add.l d1,d0			; x 10
+	add.l d7,d0
+	bcs .fc
+	cmp.l #DIRECT,d0
+	beq .fc
+.line:
+	lea D_INBUF(a6),a1		; the line as it would be typed
+	move.b #'D',(a1)+
+	move.b #'A',(a1)+
+	move.b #'T',(a1)+
+	move.b #'A',(a1)+
+	move.b #' ',(a1)+
+	moveq #16,d3
+	cmp.l d3,d4
+	bcc .n
+	move.l d4,d3
+.n:
+	sub.l d3,d4
+	subq.w #1,d3
+.b:
+	move.b #'&',(a1)+
+	move.b #'H',(a1)+
+	move.b (a3)+,d0
+	move.b d0,d1
+	lsr.b #4,d1
+	bsr .hex
+	move.b d0,d1
+	bsr .hex
+	tst.w d3
+	beq .nc
+	move.b #',',(a1)+
+.nc:
+	dbra d3,.b
+	clr.b (a1)
+	movem.l d4/d7/a3,-(sp)
+	lea D_INBUF(a6),a5
+	lea D_CRUNCH(a6),a1
+	bsr crunch
+	lea D_CRUNCH(a6),a0
+	move.l a1,d6
+	sub.l a0,d6			; the length with the final zero
+	movem.l (sp),d4/d7/a3
+	bsr edit_line
+	movem.l (sp)+,d4/d7/a3
+	add.l #10,d7
+	tst.l d4
+	bne .line
+	bsr clear_all
+	clr.l D_CONTPTR(a6)
+	jmp ready
+; the low 4 bits of D1 as a hex digit at (A1)+
+.hex:
+	and.b #15,d1
+	add.b #'0',d1
+	cmp.b #'9'+1,d1
+	bcs .h
+	addq.b #7,d1
+.h:
+	move.b d1,(a1)+
+	rts
+.dm:
+	ERROR E_DM
+.fc:
+	ERROR E_FC
+.sn:
+	ERROR E_SN
+
 ; ---------------------------------------------------------------- RENUM
 
 ; RENUM [new [, from [, step]]]: renumber the lines from line "from" on (default: all),
@@ -8057,7 +8257,7 @@ grad:
 	bne .fc
 	cmp.w #4,d5
 	bcs .st				; a coordinate (checked by gcoords)
-	cmp.l #$1000,d1			; a color: 12 bits, $RGB
+	cmp.l #$10000,d1		; a color: 16 bits, $RGB and the fill bit
 	bcc .fc
 .st:
 	move.w d5,d0
@@ -8141,6 +8341,9 @@ grad:
 	move.w d1,(a2)+
 	subq.w #4,d3
 	bpl .cl
+	lsr.w #8,d4
+	and.b #$f0,d4
+	move.b d4,(a0)			; the start color's bits 12-15 (shifted down 8)
 	; the corners, in order
 	movem.l D_GARG(a6),d2-d5
 	bsr gorder
@@ -8405,6 +8608,10 @@ gradpix:
 	lsl.w #4,d0
 	or.w d2,d0
 	dbra d4,.ch
+	moveq #0,d1
+	move.b D_GC1+3(a6),d1		; the start color's bits 12-15
+	lsl.w #8,d1
+	or.w d1,d0
 	ror.w #8,d0			; video memory is low byte first
 	movem.l (sp)+,d1-d6/a0-a1
 	rts
@@ -12636,7 +12843,7 @@ helptab:
 	dc.b "Arrays: DIM first (up to 8 dimensions, indexes from 0, up to 16,777,215",10
 	dc.b "elements). Using an array without DIM is ",34,"Array not dimensioned",34,".",10
 	dc.b "RUN, CLEAR, NEW and editing the program clear all variables.",10
-	dc.b "Memory: everything is between LOMEM and HIMEM ($10000-$16FFFF), about 1.4MB.",10
+	dc.b "Memory: everything is between LOMEM and HIMEM ($10000-$CFFFFF), about 13MB.",10
 	dc.b "Strings and arrays share it; FRE(0) shows what's free. ARRAYS lists arrays.",10
 	dc.b 0
 	dc.b "OPERATORS",0,0
@@ -12825,15 +13032,36 @@ helptab:
 	dc.b "LOMEM address / HIMEM address",10
 	dc.b "LOMEM switches to (or makes) the BASIC memory block there; HIMEM sets its top",10
 	dc.b "(clears the variables). As functions they give the current values.",10
-	dc.b "Defaults: $10000-$16FFFF. The block can be saved with bsave and loaded with",10
+	dc.b "Defaults: $10000-$CFFFFF. The block can be saved with bsave and loaded with",10
 	dc.b "bload, then W in the monitor.",10
 	dc.b 0
 	dc.b "GR",0,"TEXT",0,0
 	dc.b "GR(mode): graphics, cleared. 0/1/2: 120x68, 240x136, 480x272 in 16 colors;",10
-	dc.b "4/5/6: the same sizes in 4096 colors ($RGB).",10
+	dc.b "4/5/6: the same sizes in 4096 colors ($RGB; $1RGB fills, see HELP FILL).",10
 	dc.b "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
 	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER, DRAWTEXT.",10
+	dc.b 0
+	dc.b "FILL",0,0
+	dc.b "Fill mode (modes 4-6): a color with bit 12 set, $1RGB (&H1F00 for red), is",10
+	dc.b "drawn as $RGB, and the display paints that color over every black ($0000)",10
+	dc.b "pixel after it on the same row, up to the right edge. Any other color ends",10
+	dc.b "the fill; another $1RGB pixel starts a new one in its color. So a row of a",10
+	dc.b "filled shape needs just its left edge (in $1RGB) and its right edge plus one",10
+	dc.b "(in any color but $0000) drawn. Every color argument takes 16 bits, 0-$FFFF",10
+	dc.b "(bits 13-15 are ignored). Shapes and tiles are 12 bit, 0-$FFF.",10
+	dc.b "  GR(4): PLOT(10, 5, &H100F): PLOT(50, 5, &HFFF)   a blue run, x 10-49",10
+	dc.b 0
+	dc.b "PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,0
+	dc.b "VIEWPAGE n   the video page (0-3) the console shows (the default: 0)",10
+	dc.b "DRAWPAGE n   the video page text and graphics go to (the default: 0)",10
+	dc.b "PAGE n       both at once.  VIEWPAGE, DRAWPAGE (functions): the pages now",10
+	dc.b "Every mode has 4 pages, at $E00000, $E40000, $E80000 and $EC0000. Text, the",10
+	dc.b "graphics statements, the blitter and DRAWTEXT go to DRAWPAGE; the sprites and",10
+	dc.b "tiles show over VIEWPAGE. For flicker free animation draw the next frame on",10
+	dc.b "the page not shown, then swap:",10
+	dc.b "  10 P = 1 - P: DRAWPAGE P: GRCLS: ... draw ...: VIEWPAGE P: GOTO 10",10
+	dc.b "PAGE 0 (or a cold start, or MONITOR) brings the text back into view.",10
 	dc.b 0
 	dc.b "GRCLS",0,0
 	dc.b "GRCLS",10
@@ -12860,7 +13088,7 @@ helptab:
 	dc.b "GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)",10
 	dc.b "GRADCIRCLE(x1, y1, x2, y2, start, end, angle)",10
 	dc.b "Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end",10
-	dc.b "color ($RGB, 0-$FFF). The angle (0-360, a compass bearing) is where the start",10
+	dc.b "color ($RGB or $1RGB, see HELP FILL). The angle (0-360, a compass bearing) is where the start",10
 	dc.b "color is, seen from the middle: 0 the top, 90 the right, 180 the bottom, 270",10
 	dc.b "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
 	dc.b "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
@@ -12915,7 +13143,7 @@ helptab:
 	dc.b "    HIMEM &H14FFFF: LOADSHAPES ",34,"GAME.SPR",34,", &H150000",10
 	dc.b "  No address (or 0): into the sprite area (see SPRITEMEM). If the table would",10
 	dc.b "  land on protected memory ($0-$FFFF, BASIC's block, shapes in use, the sprite",10
-	dc.b "  area's used part, $178000 up) it's a ?Protected memory error (ERR 41), and",10
+	dc.b "  area's used part, $DE8000 up) it's a ?Protected memory error (ERR 41), and",10
 	dc.b "  nothing is read. Shapes whose pixels it overwrites are forgotten first.",10
 	dc.b "SAVESHAPES path$ [, first [, count]]   shapes as a table the editor can open",10
 	dc.b "SHAPECLEAR   forget every shape, hide every sprite, empty the sprite area",10
@@ -12954,17 +13182,26 @@ helptab:
 	dc.b "                            by bload, FILER or the editor's TO MEM): its",10
 	dc.b "                            sprites become shapes 0, 1, ...",10
 	dc.b "SPRITEMEM address, length   move the sprite area (4K to 1M; a SHAPECLEAR)",10
-	dc.b "The sprite area (normally $170000-$177FFF) holds the hardware's sprite table",10
+	dc.b "The sprite area (normally $DD8000-$DDFFFF) holds the hardware's sprite table",10
 	dc.b "and the shapes of SHAPE, SHAPEGRAB and LOADSHAPES with no address. It fills",10
 	dc.b "from the top down (tile sets, maps and sounds without an address go there",10
 	dc.b "too); with HIMEM below it, it grows down to HIMEM. FRE(1)-FRE(5): its use.",10
 	dc.b "HIMEM and LOMEM won't take in the area, shapes in use, or a tile set or map.",10
+	dc.b "ASSETMEM moves the area's top (see ASSETMEM).",10
+	dc.b 0
+	dc.b "ASSETMEM",0,0
+	dc.b "ASSETMEM address   move the sprite area so that its last byte is address (its",10
+	dc.b "                   length stays; a SHAPECLEAR: its sounds and tiles go too)",10
+	dc.b "ASSETMEM           (a function) the area's last byte: normally $DDFFFF",10
+	dc.b "Shapes, tiles and sounds fill the memory from ASSETMEM down to HIMEM (when",10
+	dc.b "HIMEM is below the area): the gap between them is the room for them (FRE(4)).",10
+	dc.b "Above $DE7FFF are the file buffers, the soft switches, the video and the ROM.",10
 	dc.b 0
 	dc.b "TILES",0,"TILESET",0,"TILEKEY",0,0
 	dc.b "TILESET size, count [, address]   a tile set: count (1-256) black tiles of",10
 	dc.b "                    size x size pixels (8, 16, 32 or 64), in the sprite area",10
 	dc.b "                    or at an (even) address. It replaces the old tile set.",10
-	dc.b "                    A 16 x 16 tile is 512 bytes; the area has about 29K free",10
+	dc.b "                    A 16 x 16 tile is 512 bytes; the area has about 890K free",10
 	dc.b "                    (more: SPRITEMEM, or an address above HIMEM).",10
 	dc.b "TILES 1 / TILES 0   the tile layer on / off (on needs a tile set and a map).",10
 	dc.b "                    The hardware draws the map's tiles behind the picture",10
@@ -13078,6 +13315,13 @@ helptab:
 	dc.b "RENUM [new [, from [, step]]]",10
 	dc.b "Renumber the lines (defaults 10, all, 10) and the GOTO/GOSUB/THEN/ELSE/ON/",10
 	dc.b "RESTORE/RUN/RESUME line numbers that go with them. Labels don't change.",10
+	dc.b 0
+	dc.b "MAKEDATA",0,0
+	dc.b "MAKEDATA line, addr, len",10
+	dc.b "Make DATA statements for the len bytes at addr: 16 to a line, in hex (&H41,",10
+	dc.b "&H42, ...), numbered from line in steps of 10. A line with the same number is",10
+	dc.b "replaced, as when it's typed, and the variables are cleared. Direct mode only.",10
+	dc.b "  MAKEDATA 1000, &H20000, 256     16 lines, 1000-1150",10
 	dc.b 0
 	dc.b "RESUME",0,0
 	dc.b "RESUME / RESUME NEXT / RESUME line",10
@@ -13233,14 +13477,14 @@ helptab:
 	dc.b 0
 	dc.b "PACK",0,"UNPACK",0,0
 	dc.b "PACK address     write the program, packed, at address (any free RAM from",10
-	dc.b "                 $10000 to $177FFF outside BASIC's block; $170000 is free",10
-	dc.b "                 unless sprite shapes fill the sprite area down to it)",10
+	dc.b "                 $10000 to $DDFFFF outside BASIC's block; $D00000 is free",10
+	dc.b "                 unless shapes, tiles or sounds fill the area down to it)",10
 	dc.b "                 and say how many bytes it took",10
 	dc.b "UNPACK address   replace the program with one packed there (checked first;",10
 	dc.b "                 the variables are cleared)",10
 	dc.b "Save a pack with bsave and load it back with bload:",10
-	dc.b "  PACK &H170000   ...   bsave -a 170000h -l <bytes> prog.pak",10
-	dc.b "  bload -a 170000h prog.pak   ...   UNPACK &H170000",10
+	dc.b "  PACK &HD00000   ...   bsave -a D00000h -l <bytes> prog.pak",10
+	dc.b "  bload -a D00000h prog.pak   ...   UNPACK &HD00000",10
 	dc.b 0
 	dc.b "MLIST",0,"INGEST",0,0
 	dc.b "MLIST address    the listing (as LIST shows it, lines ending with a line",10
@@ -13248,8 +13492,8 @@ helptab:
 	dc.b "INGEST address   merge the text at address (up to a zero byte) into the",10
 	dc.b "                 program, as if typed: numbered lines go in, a number on its",10
 	dc.b "                 own deletes that line (variables are cleared afterwards)",10
-	dc.b "Edit a program as text with bsave/bload: MLIST &H170000, bsave it, edit it,",10
-	dc.b "end it with a zero byte, bload it back, then NEW: INGEST &H170000.",10
+	dc.b "Edit a program as text with bsave/bload: MLIST &HD00000, bsave it, edit it,",10
+	dc.b "end it with a zero byte, bload it back, then NEW: INGEST &HD00000.",10
 	dc.b 0
 	dc.b "FILES",0,"OPEN",0,"CLOSE",0,"WRITE",0,"EOF",0,"LOF",0,0
 	dc.b "OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n    n = 1-8; OUTPUT empties the file",10
@@ -13423,7 +13667,7 @@ fontend:
 
 ; Shapes (pictures, 0-255) and the hardware sprites (0-62), for modes 4-6
 ; (docs/basic-sprites.md). Everything lives in the sprite area (D_SPRAREA, D_SPRLEN; by
-; default $170000-$177FFF), whose fixed parts are at its top, counted back from its end E:
+; default $DD8000-$DDFFFF, ending at ASSETMEM), whose fixed parts are at its top, counted back from its end E:
 ;   E-SH_SIZE   the header (ours, big endian): "SHPS", the start, the length, the floor
 ;               (the lowest address the area may use) and the free end (shapes' pixels
 ;               are allocated downwards from here)
@@ -13439,7 +13683,7 @@ fontend:
 ; editor's files have them. A table loaded by LOADSHAPES (or taken by SPRITEMEM address)
 ; stays where it is, and its shapes point into it.
 
-SPR_AREA	equ	$170000		; the default sprite area
+SPR_AREA	equ	$dd8000		; the default sprite area
 SPR_LEN		equ	$8000
 SPMAGIC		equ	$53485055	; "SHPU" (SHPS before the tiles, SHPT before the sound: an
 					; old area is set up again)
@@ -13810,7 +14054,7 @@ sprotect:
 	bra pmerr
 .buf:
 	move.l #MLI_FBUFS,d3
-	move.l #$1fffff,d4
+	move.l #$ffffff,d4
 	lea pm_buf(pc),a0
 	bra pmerr
 pmerr0:
@@ -14461,7 +14705,7 @@ st_shapegrab:
 	mulu d1,d0
 	add.l d4,d0
 	add.l d0,d0
-	lea VIDSTART,a3
+	jsr vidbase3
 	move.w (a3,d0.l),d0
 	and.w #$ff0f,d0
 	bra .p
@@ -14863,6 +15107,7 @@ st_spritemem:
 	bcs spfc
 	cmp.l #$100001,d1
 	bcc spfc
+spmove:					; (ASSETMEM: D_GARG = the start, D1 = the length)
 	move.l d1,D_GARG+4(a6)
 	move.l D_GARG(a6),d0
 	add.l d0,d1
@@ -14887,6 +15132,31 @@ st_spritemem:
 	clr.b IO_SPRTAB+3
 .r:
 	rts
+
+; ASSETMEM address: move the sprite area (the shapes', tiles' and sounds' memory, which
+; fills from its top down) so that its last byte is address; its length stays the same.
+; As SPRITEMEM address, length, it starts empty
+st_assetmem:
+	jsr evaladdr
+	addq.l #1,d1			; the end (just past)
+	btst #0,d1
+	bne spfc
+	move.l d1,d2
+	bsr spaddr			; D1 = the length
+	sub.l d1,d2			; the start
+	bcs spfc
+	cmp.l #$10000,d2
+	bcs spfc
+	move.l d2,D_GARG(a6)
+	bra spmove
+
+; ASSETMEM: the sprite area's last byte (the top of the assets' memory)
+fn_assetmem:
+	bsr spaddr
+	add.l d0,d1
+	subq.l #1,d1
+	moveq #0,d0
+	jmp setint
 
 ; ---- the functions
 
@@ -15513,7 +15783,7 @@ st_tilegrab:
 	mulu d1,d0
 	add.l d4,d0
 	add.l d0,d0
-	lea VIDSTART,a3
+	jsr vidbase3
 	move.w (a3,d0.l),d0
 	and.w #$ff0f,d0
 	bra .p

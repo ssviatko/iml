@@ -130,21 +130,21 @@ int main(int argc, char **argv)
 			}
 		}
 	}
-	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $1F0000, where
+	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $FF0000, where
 	// the monitor looks for it
 	FILE *srom = fopen("sys68.bin", "r");
 	if (srom == NULL) {
 		fprintf(stderr, "m68k: no sys68.bin, so no mouse or interrupt support.\n");
 	} else {
-		uint8_t *l_s = mem + 0x1f0000;
+		uint8_t *l_s = mem + 0xff0000;
 		size_t l_ssize = fread(l_s, 1, 0x10000, srom);
 		fclose(srom);
 		uint32_t l_sorg = (l_s[16] << 24) | (l_s[17] << 16) | (l_s[18] << 8) | l_s[19];
-		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0x1f0000)) {
-			fprintf(stderr, "m68k: sys68.bin isn't a system ROM assembled for $1F0000 (rebuild it with make), not loaded.\n");
+		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0xff0000)) {
+			fprintf(stderr, "m68k: sys68.bin isn't a system ROM assembled for $FF0000 (rebuild it with make), not loaded.\n");
 			memset(l_s, 0, l_ssize);
 		} else {
-			printf("m68k: read $%lx bytes of system ROM at $1F0000.\n", l_ssize);
+			printf("m68k: read $%lx bytes of system ROM at $FF0000.\n", l_ssize);
 		}
 	}
 

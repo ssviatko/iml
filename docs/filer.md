@@ -2,12 +2,12 @@ File Manager/Filer Proposal
 
 We start with a bank of soft switches which emulate the Apple II "smartport" block devices. They consist of the following:
 
-IO_BLOCK_READ       $1bfc90
-IO_BLOCK_WRITE      $1bfc91
-IO_BLOCK_DEVICE     $1bfc92
-IO_BLOCK_BLOCK      $1bfc93 - $1bfc94
-IO_BLOCK_ADDRESS    $1bfc95 - $1bfc98
-IO_BLOCK_ERROR      $1bfc99
+IO_BLOCK_READ       $dffc90
+IO_BLOCK_WRITE      $dffc91
+IO_BLOCK_DEVICE     $dffc92
+IO_BLOCK_BLOCK      $dffc93 - $dffc94
+IO_BLOCK_ADDRESS    $dffc95 - $dffc98
+IO_BLOCK_ERROR      $dffc99
 
 The system allows for 16 devices, numbered 0-F, which are addressed by IO_BLOCK_DEVICE. To use a particular device, write the device ID to this address in the low 4 bits of the byte.
 
@@ -51,7 +51,7 @@ Filer must respect all the pointers and internal data structures of a ProDOS 8 v
 
 MLI (both 65816 and 68000 versions)
 
-A facsimile of the ProDOS 8 MLI will be written and will be placed in memory above the BASIC data area on the 65816 in bank 1C. It will be placed after the end of BASIC aligned $100 bytes on the 68000.
+A facsimile of the ProDOS 8 MLI will be written and will be placed in memory above the BASIC data area on the 65816 in bank 1C (bank FC since the 16MB memory map). It will be placed after the end of BASIC aligned $100 bytes on the 68000.
 
 A main entry point for the MLI will be placed on a vector table in bank 0, and the vector will be accessed by a JSL on the 65816 and a conventional subroutine call on the 68000. A program will invoke the MLI with a JSL to the vector on the 65816, followed by a define byte statement of the function call number (e.g. $c0 for Create), and then a 24 but address pointer to the parameter table. On the 68000, the MLI will be accessed by loading D6.B with the function call number and A6 with the address of the parameter table.
 

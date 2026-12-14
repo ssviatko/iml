@@ -14,11 +14,11 @@ few MHz:
 * DMA: memory copies and fills.
 
 They add to the blitter and the sprites of docs/advanced-graphics.md. The soft
-switches are all in the bank at $1BFC00 (the 65816 and the Z80 also see them at $E000).
+switches are all at $DFFC00-$DFFFFF (the 65816 and the Z80 also see them at $E000).
 The numbers in them, and in the parameter blocks in memory, are **little endian**, the
 low byte first, on the 68000 too. A 68000 program swaps a word's bytes before storing it
 (`ror.w #8,d0`). It also has to write a word at an odd address, such as
-IO_GR_BLIT_STRIDE at $1BFC8B, a byte at a time: a word access at an odd address is an
+IO_GR_BLIT_STRIDE at $DFFC8B, a byte at a time: a word access at an odd address is an
 address error on the 68000. Iron Warren (warren/) uses all of them, on both the 68000
 and the 65816.
 
@@ -27,22 +27,22 @@ sees the result. None of them costs the CPU any cycles, however much it does.
 
 | Address           | Name                | Use                                        |
 |-------------------|---------------------|--------------------------------------------|
-| $1BFC23           | IO_VIDCONSOLE       | (read) $80: a console that draws the screen |
-| $1BFC24-$1BFC25   | IO_TICKS            | (read) 60 a second                         |
-| $1BFC26-$1BFC29   | IO_MATH_A           | operand, then the result                   |
-| $1BFC2A-$1BFC2B   | IO_MATH_B           | operand, then the remainder                |
-| $1BFC2C           | IO_MATH_OP          | (write) the operation                      |
-| $1BFC2D           | IO_MATH_STATUS      | (read) $80: division by zero               |
-| $1BFC2E           | IO_DMA              | (write any value) do the DMA               |
-| $1BFC2F           | IO_DMA_STATUS       | (read) 0 done, $80 refused                 |
-| $1BFC84-$1BFC87   | IO_GR_LAYER         | the tile layer's parameter block (0: none) |
-| $1BFC88-$1BFC8A   | IO_GR_BLIT_SRC      | the blitter's source picture in memory     |
-| $1BFC8B-$1BFC8C   | IO_GR_BLIT_STRIDE   | bytes from one of its rows to the next     |
-| $1BFC8D-$1BFC8E   | IO_GR_BLIT_COLOR    | key color, fill color, character color     |
-| $1BFC8F           | IO_GR_CHAR          | (write a character code) draw it           |
-| $1BFC9A           | IO_GR_CHAR_SCALE    | 1-8                                        |
-| $1BFC9B-$1BFC9C   | IO_GR_CHAR_BG       | the character's background                 |
-| $1BFC9D-$1BFC9F   | IO_DMA_TABLE        | the DMA parameter block                    |
+| $DFFC23           | IO_VIDCONSOLE       | (read) $80: a console that draws the screen |
+| $DFFC24-$DFFC25   | IO_TICKS            | (read) 60 a second                         |
+| $DFFC26-$DFFC29   | IO_MATH_A           | operand, then the result                   |
+| $DFFC2A-$DFFC2B   | IO_MATH_B           | operand, then the remainder                |
+| $DFFC2C           | IO_MATH_OP          | (write) the operation                      |
+| $DFFC2D           | IO_MATH_STATUS      | (read) $80: division by zero               |
+| $DFFC2E           | IO_DMA              | (write any value) do the DMA               |
+| $DFFC2F           | IO_DMA_STATUS       | (read) 0 done, $80 refused                 |
+| $DFFC84-$DFFC87   | IO_GR_LAYER         | the tile layer's parameter block (0: none) |
+| $DFFC88-$DFFC8A   | IO_GR_BLIT_SRC      | the blitter's source picture in memory     |
+| $DFFC8B-$DFFC8C   | IO_GR_BLIT_STRIDE   | bytes from one of its rows to the next     |
+| $DFFC8D-$DFFC8E   | IO_GR_BLIT_COLOR    | key color, fill color, character color     |
+| $DFFC8F           | IO_GR_CHAR          | (write a character code) draw it           |
+| $DFFC9A           | IO_GR_CHAR_SCALE    | 1-8                                        |
+| $DFFC9B-$DFFC9C   | IO_GR_CHAR_BG       | the character's background                 |
+| $DFFC9D-$DFFC9F   | IO_DMA_TABLE        | the DMA parameter block                    |
 
 All of these are 0 when the server starts.
 
@@ -84,8 +84,12 @@ The block is 24 bytes:
   whole layer, then draws text, a map or a message there to show it over the tiles. It
   takes that away by filling with the overlay color again.
 * **Outside the map** (scrolled past its edges), the layer is black.
-* **The order:** the console shows the video memory, the layer under it, then the sprites
-  over both.
+* **The order:** the console shows the video memory (with fill mode applied, see
+  docs/advanced-graphics.md), the layer under it, then the sprites over both. The overlay
+  color is compared with the pixel after fill mode, so a filled run of the overlay color
+  shows the layer too.
+* **The page:** the layer and the sprites are shown over IO_VIEWPAGE, the video page the
+  console shows (docs/advanced-graphics.md).
 * **Other modes:** the layer is ignored in modes 0-2 and the text modes.
 
 Example: a 64 x 64 map of 16 x 16 tiles across rows 0-255, with the status bar in rows
@@ -104,16 +108,18 @@ docs/advanced-graphics.md), then write any value to IO_GR_BLIT.
 * **Mode 3: copy from memory.** The source is a picture in memory at IO_GR_BLIT_SRC
   (24 bits), IO_GR_BLIT_STRIDE bytes from one row to the next. Its region X1,Y1-X2,Y2
   (corners included) goes to DX,DY on the screen. Pixel x, y of the picture is at
-  SRC + y x STRIDE + x x 2 in the 4096 color modes (a word, $0RGB). In modes 0-2 it is
+  SRC + y x STRIDE + x x 2 in the 4096 color modes (a word, $0RGB, or $1RGB for a fill
+  mode pixel: bits 0-12 are copied). In modes 0-2 it is
   byte SRC + y x STRIDE + x / 2, the left pixel in the high 4 bits, as in the video
   memory.
 * **Mode 4: transparent copy.** The same, but source pixels of IO_GR_BLIT_COLOR aren't
-  drawn (12 bits; 4 bits in modes 0-2).
+  drawn (13 bits, the fill bit included; 4 bits in modes 0-2).
 * **Mode 5: fill.** The rectangle X1,Y1-X2,Y2 of the screen (corners included) is
-  filled with IO_GR_BLIT_COLOR. DX, DY and the source aren't used.
+  filled with IO_GR_BLIT_COLOR (13 bits in modes 4-6: bit 12 is the fill bit). DX, DY
+  and the source aren't used.
 
 What lands outside the screen is left out, in every mode. They work in modes 0, 1, 2,
-4, 5 and 6.
+4, 5 and 6, on the page IO_DRAWPAGE selects (docs/advanced-graphics.md).
 
 
 The character plotter
@@ -122,8 +128,10 @@ The character plotter
 It draws a character of the machine's own font (the one the text modes use, 6 x 8
 pixels) on a graphics screen. Writing a character code (0-255) to IO_GR_CHAR draws it:
 
-* **Where:** its top left corner is at IO_GR_BLIT_DX, IO_GR_BLIT_DY.
-* **Color:** IO_GR_BLIT_COLOR.
+* **Where:** its top left corner is at IO_GR_BLIT_DX, IO_GR_BLIT_DY, on the page
+  IO_DRAWPAGE selects.
+* **Color:** IO_GR_BLIT_COLOR (13 bits in modes 4-6, bit 12 the fill bit; the same for
+  the background).
 * **Size:** IO_GR_CHAR_SCALE times the font's size, 1 to 8 (0 counts as 1).
 * **Background:** IO_GR_CHAR_BG, the color of the character's other pixels. With bit 15
   set there is no background, and the screen shows through.
@@ -149,13 +157,13 @@ mixed in one table.
 IO_VIDCONSOLE and IO_TICKS
 --------------------------
 
-**IO_VIDCONSOLE** ($1BFC23) is $80 while a console that draws the screen is connected,
-fconsole or nconsole. Those are the consoles that set IO_VIDBUSY ($1BFC22, $80 while a
+**IO_VIDCONSOLE** ($DFFC23) is $80 while a console that draws the screen is connected,
+fconsole or nconsole. Those are the consoles that set IO_VIDBUSY ($DFFC22, $80 while a
 frame is being drawn). With tconsole, or with no console, it's $00. A program waiting
 for IO_VIDBUSY to avoid flicker should look at IO_VIDCONSOLE first: if it's $00,
 IO_VIDBUSY will never change, so there's nothing to wait for.
 
-**IO_TICKS** ($1BFC24, 2 bytes) counts 60 a second from when the server started, and
+**IO_TICKS** ($DFFC24, 2 bytes) counts 60 a second from when the server started, and
 wraps from 65535 to 0.
 * **Timing.** A program takes its timing from it, for example a frame every 2 ticks for
   30 frames a second. Subtract the last value from the new one, in 16 bits, so the wrap
@@ -206,10 +214,11 @@ Writing any value to IO_DMA does it, and IO_DMA_STATUS says how it went: 0 done,
 refused.
 * **Copies** may overlap; it copies as if through a separate buffer.
 * **Word fills** with an odd length end with the word's low byte.
-* **Addresses** are the physical ones of the 2 MB address space, not the Z80's windows.
+* **Addresses** are the physical ones of the 16 MB address space, not the Z80's windows.
 * **Refused, and nothing changes:** a mode other than 1-3; a range that runs past the end
-  of memory; or a destination that touches ROM ($00E400-$00FFFF, $1C0000-$1FFFFF) or the
-  soft switches ($1BFC00-$1BFFFF). The video memory can be written.
+  of memory ($FFFFFF); or a destination that touches ROM ($00E400-$00FFFF, $F00000-$FFFFFF)
+  or the soft switches ($DFFC00-$DFFFFF). The video memory ($E00000-$EFFFFF, all four
+  pages) can be written.
 
 
 How Iron Warren uses them

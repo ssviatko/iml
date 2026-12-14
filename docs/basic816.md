@@ -13,25 +13,25 @@ Files
                  b816help.a (the font) and b816man.bin (HELP's table and the manual, in
                  segments: see "HELP's text" below) from basic.s and BASIC_README, so
                  they can't drift apart. The Makefile runs it.
-    b816data.a   part 1, bank $1C at BASE (the next $100 boundary above the monitor):
+    b816data.a   part 1, bank $FC at BASE (the next $100 boundary above the monitor):
                  entry points (BASE+0 cold, BASE+4 warm), "IMLBASIC", the origin, the
                  version, then b816help.a. Built first; its labels go to b816data.sym as
                  long addresses (font, fontend).
-    b816.a       part 2, the code: all of bank $1D (origin 0, so labels are 16 bits).
-                 $1D0000 jmp cold, $1D0004 jmp warm, then the modules below.
+    b816.a       part 2, the code: all of bank $FD (origin 0, so labels are 16 bits).
+                 $FD0000 jmp cold, $FD0004 jmp warm, then the modules below.
     b816mac.a    the direct page map and the macros (read it: it's short)
     b816rt.a     multiply and divide (the 68000's MULU/MULS/DIVU/DIVS, 32 bit versions)
-    b816sx.a     in bank $1D: the glue to the sprite worker (sx_), and the fx_ stubs
+    b816sx.a     in bank $FD: the glue to the sprite worker (sx_), and the fx_ stubs
                  the worker calls BASIC through. The Makefile writes the fx_ labels'
                  long addresses to b816sx.sym for the worker.
-    b816spr.a    part 3, the sprite worker: bank $1E at $1E4000 (see "The sprite
+    b816spr.a    part 3, the sprite worker: bank $FE at $FE4000 (see "The sprite
                  worker" below), b816spr.bin. It includes b816snd.a, the sound.
-    65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $1D0000,
-                 b816spr.bin at $1E4000 (checking "IMLSPRWK" and the origin) and
+    65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $FD0000,
+                 b816spr.bin at $FE4000 (checking "IMLSPRWK" and the origin) and
                  b816man.bin's segments (checking each).
 
 The monitor's Z command cold starts BASIC, ZW warm starts it; MONITOR (or BYE) goes back
-to the monitor with JML $1C0003.
+to the monitor with JML $FC0003.
 
 Modules: each is a section of basic.s (line numbers as of this writing; the section
 headers are the "; ------" lines). Prefix: for NEW labels only (helpers that don't exist
@@ -52,9 +52,9 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816num.a     nm_     numbers, strings, evaluation helpers
     b816func.a    fu_     numeric functions, time, CALL, string functions
     b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls)
-    b816hlp.a     hp_     HELP (the code; the font is in bank $1C, the table and the
+    b816hlp.a     hp_     HELP (the code; the font is in bank $FC, the table and the
                           manual in b816man.bin's segments)
-    b816spr.a     (none)  sprites (the whole section, in bank $1E: see below)
+    b816spr.a     (none)  sprites (the whole section, in bank $FE: see below)
     b816snd.a     (none)  sound (the whole section, in the sprite worker: see below)
 
 Machine state
@@ -65,7 +65,7 @@ Machine state
   +A16. ACME tracks the width only from the !as/!al directives the macros emit, in the
   order they appear in the file, so a label inside an 8 bit stretch must only be reached
   from 8 bit code.
-* PBR = DB = $1D: tables in the code bank are read with absolute addressing
+* PBR = DB = $FD: tables in the code bank are read with absolute addressing
   (lda kwtab,x). Everything else is reached with long addresses.
 * D = BDP ($0200). S is the real stack, in bank 0 (STACKTOP $DFFF, shared with the
   monitor). STKLIMIT is $2000.
@@ -156,7 +156,7 @@ Translation notes
   V, or flip the sign bits: eor #$8000 on the high words before an unsigned compare).
 * (a0)+ -> lda [a0] then +INC32 a0, or better: keep the pointer and index with Y.
   [dp],y adds Y to the full 24 bit address (crossing banks is fine).
-* lea label(pc),a0 -> +LEAC label,a0 (a code bank label). Bank $1C data
+* lea label(pc),a0 -> +LEAC label,a0 (a code bank label). Bank $FC data
   (font, fontend) are long addresses already: +LDI32 font,a0. HELP's table and manual
   are in b816man.bin: jsr sx_htab gives the table's address in A2, jsr sx_hman the
   manual's (Z set if b816man.bin isn't loaded).
@@ -174,14 +174,14 @@ Translation notes
 * Soft switches: always 8 bit writes (a 16 bit store writes two switches). Reads: 8 bit,
   or and #$00ff. They are long addresses (lda IO_CON_CURSORH assembles as absolute long).
 * Branch range is -128..127: use brl, or bxx over a jmp, when ACME says it's too far.
-* Keep it compact: bank $1D holds all the code (64K), about 2.4 times the 68000 code.
+* Keep it compact: bank $FD holds all the code (64K), about 2.4 times the 68000 code.
   Make repeated sequences subroutines, prefer loops, index with Y.
 
 The 65816 specifics (the only behaviour that differs from the 68000 version)
 ---------------------------------------------------------------------------
 
 * The banner says "IML BASIC 65816 1.0".
-* MONITOR and BYE: back to the monitor with JML $1C0003 (it resets the stack, D and DB).
+* MONITOR and BYE: back to the monitor with JML $FC0003 (it resets the stack, D and DB).
 * CALL addr [, a [, x [, y]]] and CALL(addr [, a ...]): JSL to the 24 bit address in
   native mode with A, X and Y 16 bits wide and loaded with the values (0 if not given;
   more than three values is Illegal function call), D = $0000, DB = the routine's bank.
@@ -196,16 +196,17 @@ The 65816 specifics (the only behaviour that differs from the 68000 version)
 The sprite worker
 -----------------
 
-Bank $1D (the code) and bank $1C (the data) had no room for the sprites section of
+Bank $FD (the code) and bank $FC (the data) had no room for the sprites section of
 basic.s (docs/basic-sprites-proposal.md, BASIC_README's Sprites), so it is translated in
-b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded there by
+b816spr.a, assembled for $FE4000 (after the screen editor at $FE0000) and loaded there by
 65816.c as b816spr.bin. Its header:
 
     +8   "IMLSPRWK"          b816sx.a's sx_there and 65816.c look for it
-    +16  $001E4000           where it was assembled for
-    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_SNDLAST)
+    +16  $00FE4000           where it was assembled for
+    +20  jmp sw_stmt : nop   a statement (A = its TX number, TX_SPRITES..TX_SNDLAST,
+                             and TX_ASSETMEM)
     +24  jmp sw_fn           a function (TX_SHAPESIZE..TX_TICKS, TX_TILE, TX_TILEAT,
-                             SOUNDRATE, VOICEREG, TX_PLAYING..TX_SNDLAST)
+                             SOUNDRATE, VOICEREG, TX_PLAYING..TX_SNDLAST, TX_ASSETMEM)
     +28  jmp sw_clear        RUN, NEW, CLEAR: every sprite hidden, sprites and the
                              tile layer off
     +32  jmp sw_cold         a cold start: the default sprite area, empty
@@ -230,13 +231,13 @@ b816spr.a, assembled for $1E4000 (after the screen editor at $1E0000) and loaded
     +92  jmp sw_fre          FRE(1)-FRE(5): D1 the argument -> D0:D1 the value (spfre)
 
 Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
-stays $1D, so the worker reads its own tables with long addressing (or jmp (abs,x),
+stays $FD, so the worker reads its own tables with long addressing (or jmp (abs,x),
 which uses the program bank) and calls BASIC's routines through the fx_ stubs in
 b816sx.a (each a JSR and an RTL): fx_error, fx_evalint, fx_evaladdr, fx_peek and so on.
 An error in the worker is lda #e : jml fx_error, which unwinds as any BASIC error does.
 
 The file parts of LOADSHAPES and SAVESHAPES (and of LOADTILES, LOADMAP and SAVEMAP:
-sx_tload, sx_tsave; LOADSOUND and SAVESOUND: sx_sload, sx_ssave) stay in bank $1D
+sx_tload, sx_tsave; LOADSOUND and SAVESOUND: sx_sload, sx_ssave) stay in bank $FD
 (sx_load, sx_save), next to
 the MLI helpers they use (getpath, lsopen, lsxfer, savecommon and the FT table at
 $000F00); they call the worker for the rest. The worker's scratch is direct page
@@ -249,7 +250,7 @@ endian on both. Without b816spr.bin, BASIC runs as before, except that the sprit
 tile and sound keywords are an Illegal function call.
 
 The sound keywords (docs/basic-sound.md) are in the worker as well, in b816snd.a. What
-must work without it is in b816sx.a, in bank $1D: the voices stopping (sx_sndoff,
+must work without it is in b816sx.a, in bank $FD: the voices stopping (sx_sndoff,
 sx_halt: END, the program's end, an error that isn't trapped, Ctrl-Z, MONITOR), RUN /
 NEW / CLEAR (sx_sndclear), the cold start turning the sound off (sx_cold), and ON SOUND
 GOSUB (sx_onsound; newstmt calls sx_poll when D_SNDF is set). The sound directory is
@@ -260,14 +261,14 @@ HELP's text
 
 HELP's table and the manual (BASIC_README) are more than a bank and will grow, so
 b816gen.py writes them to b816man.bin in segments, each placed in a free part of memory
-(REGIONS in b816gen.py: $1F4000-$1FFFFF, then $1C4000-$1CFFFF, after BASIC's data; the
-Makefile checks that bank $1C's data ends below $1C4000). The first segment starts with
+(REGIONS in b816gen.py: $FF4000-$FFFFFF, then $FC4000-$FCFFFF, after BASIC's data; the
+Makefile checks that bank $FC's data ends below $FC4000). The first segment starts with
 a header: "IMLHELPD", the manual's address and the table's address (longs, little
 endian). A segment ends with $01 and a 3 byte address: the text goes on there. Cuts are
 only made between table entries and between manual lines, where b816hlp.a's hp_seg
 looks for them. b816man.bin is the segments one after another, each as its address and
 length (longs) then its bytes; 65816.c checks and loads each. The system ROM (sys816.bin)
-is limited to $1F0000-$1F3FFF. Without b816man.bin, HELP says the manual isn't loaded
+is limited to $FF0000-$FF3FFF. Without b816man.bin, HELP says the manual isn't loaded
 and HELP keyword finds nothing.
 
 Checking a module

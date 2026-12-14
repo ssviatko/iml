@@ -58,6 +58,7 @@
 #endif
 
 #include "memio_driver.h"
+#include "cp437.h"
 
 #define NC_COLS 80
 #define NC_ROWS 34
@@ -270,6 +271,8 @@ static const char *glyph(uint8_t a_c, char *a_buf)
 		return a_buf;
 	}
 	if (g_utf8) {
+		if (a_c >= 0x80)
+			return g_cp437_utf8[a_c - 0x80];	// the IBM PC characters (cp437.h)
 		switch (a_c) {
 			case 0x08: return "←";	// arrows: left
 			case 0x09: return "↑";	// up
@@ -282,7 +285,7 @@ static const char *glyph(uint8_t a_c, char *a_buf)
 			case 0x13: return "╗";	// top right
 			case 0x14: return "╝";	// bottom right
 			case 0x15: return "╚";	// bottom left
-			default:   return "▒";	// the checkerboard of every other one
+			default:   return "▒";	// the checkerboard of the other control codes
 		}
 	}
 	switch (a_c) {				// (not UTF-8: something close)
@@ -405,7 +408,7 @@ static void draw_text(int a_mode)
 	char l_buf[4];
 	for (int r = 0; r < l_h; ++r) {
 		for (int c = 0; c < l_w; ++c) {
-			uint32_t l_a = VIDSTART + (r * l_w + c) * 2;
+			uint32_t l_a = vid_view_base(mem) + (r * l_w + c) * 2;	// (the page shown)
 			uint8_t l_char = mem[l_a];
 			uint8_t l_attr = mem[l_a + 1];
 			int l_fg = l_attr & 0x0f, l_bg = l_attr >> 4;
@@ -438,7 +441,7 @@ static inline int pixel(const unsigned char *a_mem, int a_deep, int a_w, int a_x
 {
 	if (a_deep)
 		return key4096(g_compose[a_y * a_w + a_x]);
-	uint8_t l_b = a_mem[VIDSTART + (a_y * a_w + a_x) / 2];
+	uint8_t l_b = a_mem[vid_view_base(a_mem) + (a_y * a_w + a_x) / 2];
 	return key16((a_x & 1) ? (l_b & 0x0f) : (l_b >> 4));
 }
 

@@ -92,8 +92,8 @@ int main(int argc, char **argv)
 	}
 
 	// BASIC: its first part (entry points, help text, manual, font) goes at the next $100
-	// boundary above the monitor in bank $1C, where the monitor's Z command expects it, and
-	// its code fills bank $1D. b816data.bin says where it was assembled for, at offset 16
+	// boundary above the monitor in bank $FC, where the monitor's Z command expects it, and
+	// its code fills bank $FD. b816data.bin says where it was assembled for, at offset 16
 	uint32_t l_basic = X1CROMSTART + ((l_romsize + 0xff) & ~0xff);
 	FILE *bdata, *bcode;
 	if (((bdata = fopen("b816data.bin", "r")) == NULL) || ((bcode = fopen("b816code.bin", "r")) == NULL)) {
@@ -102,8 +102,8 @@ int main(int argc, char **argv)
 			fclose(bdata);
 	} else {
 		uint8_t *l_b = mem + l_basic;
-		size_t l_dsize = fread(l_b, 1, 0x1d0000 - l_basic, bdata);
-		size_t l_csize = fread(mem + 0x1d0000, 1, 0x10000, bcode);
+		size_t l_dsize = fread(l_b, 1, 0xfd0000 - l_basic, bdata);
+		size_t l_csize = fread(mem + 0xfd0000, 1, 0x10000, bcode);
 		fclose(bdata);
 		fclose(bcode);
 		uint32_t l_org = l_b[16] | (l_b[17] << 8) | (l_b[18] << 16) | (l_b[19] << 24);
@@ -111,19 +111,19 @@ int main(int argc, char **argv)
 			fprintf(stderr, "65816: b816data.bin isn't a BASIC assembled for $%06X (rebuild it with make), not loaded.\n", l_basic);
 			memset(l_b, 0, l_dsize);
 		} else {
-			printf("65816: read $%lx bytes of BASIC at $%06X and $%lx at $1D0000.\n", l_dsize, l_basic, l_csize);
+			printf("65816: read $%lx bytes of BASIC at $%06X and $%lx at $FD0000.\n", l_dsize, l_basic, l_csize);
 			// the MLI (docs/mli.md): its first part (header, ROM filer) at the next $100
-			// boundary above BASIC's data in bank $1C, where the monitor looks for it,
-			// and its core at the next $100 boundary above BASIC's code in bank $1D
+			// boundary above BASIC's data in bank $FC, where the monitor looks for it,
+			// and its core at the next $100 boundary above BASIC's code in bank $FD
 			uint32_t l_mli = l_basic + ((l_dsize + 0xff) & ~0xff);
-			uint32_t l_core = 0x1d0000 + ((l_csize + 0xff) & ~0xff);
+			uint32_t l_core = 0xfd0000 + ((l_csize + 0xff) & ~0xff);
 			FILE *ma = fopen("mli816.bin", "r"), *mc = fopen("mli816c.bin", "r");
 			if ((ma == NULL) || (mc == NULL)) {
 				fprintf(stderr, "65816: no mli816.bin/mli816c.bin, so no MLI.\n");
 			} else {
 				uint8_t *l_m = mem + l_mli;
-				size_t l_asize = fread(l_m, 1, 0x1d0000 - l_mli, ma);
-				size_t l_bsize2 = fread(mem + l_core, 1, 0x1e0000 - l_core, mc);
+				size_t l_asize = fread(l_m, 1, 0xfd0000 - l_mli, ma);
+				size_t l_bsize2 = fread(mem + l_core, 1, 0xfe0000 - l_core, mc);
 				uint32_t l_morg = l_m[16] | (l_m[17] << 8) | (l_m[18] << 16) | (l_m[19] << 24);
 				if ((l_asize < 26) || memcmp(l_m + 8, "IMLPRDOS", 8) || (l_morg != l_mli) || (l_bsize2 == 0)) {
 					fprintf(stderr, "65816: mli816.bin isn't an MLI assembled for $%06X (rebuild it with make), not loaded.\n", l_mli);
@@ -139,63 +139,63 @@ int main(int argc, char **argv)
 		}
 	}
 	
-	// the screen editor (docs/editor.md) at the start of bank $1E, where the monitor looks
+	// the screen editor (docs/editor.md) at the start of bank $FE, where the monitor looks
 	// for it
 	FILE *erom = fopen("edit816.bin", "r");
 	if (erom == NULL) {
 		fprintf(stderr, "65816: no edit816.bin, so no editor.\n");
 	} else {
-		uint8_t *l_e = mem + 0x1e0000;
+		uint8_t *l_e = mem + 0xfe0000;
 		size_t l_esize = fread(l_e, 1, 0x10000, erom);
 		fclose(erom);
 		uint32_t l_eorg = l_e[16] | (l_e[17] << 8) | (l_e[18] << 16) | (l_e[19] << 24);
-		if ((l_esize < 22) || memcmp(l_e + 8, "IMLEDITR", 8) || (l_eorg != 0x1e0000)) {
-			fprintf(stderr, "65816: edit816.bin isn't an editor assembled for $1E0000 (rebuild it with make), not loaded.\n");
+		if ((l_esize < 22) || memcmp(l_e + 8, "IMLEDITR", 8) || (l_eorg != 0xfe0000)) {
+			fprintf(stderr, "65816: edit816.bin isn't an editor assembled for $FE0000 (rebuild it with make), not loaded.\n");
 			memset(l_e, 0, l_esize);
 		} else {
-			printf("65816: read $%lx bytes of editor at $1E0000.\n", l_esize);
+			printf("65816: read $%lx bytes of editor at $FE0000.\n", l_esize);
 		}
 	}
 
-	// BASIC's sprite worker (b816spr.a, docs/basic-sprites.md) at $1E4000, where BASIC
+	// BASIC's sprite worker (b816spr.a, docs/basic-sprites.md) at $FE4000, where BASIC
 	// looks for it
 	FILE *wrom = fopen("b816spr.bin", "r");
 	if (wrom == NULL) {
 		fprintf(stderr, "65816: no b816spr.bin, so no sprites or HELP keyword in BASIC.\n");
 	} else {
-		uint8_t *l_w = mem + 0x1e4000;
+		uint8_t *l_w = mem + 0xfe4000;
 		size_t l_wsize = fread(l_w, 1, 0xc000, wrom);
 		fclose(wrom);
 		uint32_t l_worg = l_w[16] | (l_w[17] << 8) | (l_w[18] << 16) | (l_w[19] << 24);
-		if ((l_wsize < 64) || memcmp(l_w + 8, "IMLSPRWK", 8) || (l_worg != 0x1e4000)) {
-			fprintf(stderr, "65816: b816spr.bin isn't a sprite worker assembled for $1E4000 (rebuild it with make), not loaded.\n");
+		if ((l_wsize < 64) || memcmp(l_w + 8, "IMLSPRWK", 8) || (l_worg != 0xfe4000)) {
+			fprintf(stderr, "65816: b816spr.bin isn't a sprite worker assembled for $FE4000 (rebuild it with make), not loaded.\n");
 			memset(l_w, 0, l_wsize);
 		} else {
-			printf("65816: read $%lx bytes of BASIC's sprite worker at $1E4000.\n", l_wsize);
+			printf("65816: read $%lx bytes of BASIC's sprite worker at $FE4000.\n", l_wsize);
 		}
 	}
 
-	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $1F0000, where
+	// the system ROM (docs/mouse.md: interrupts, fatal errors, the mouse) at $FF0000, where
 	// the monitor looks for it
 	FILE *srom = fopen("sys816.bin", "r");
 	if (srom == NULL) {
 		fprintf(stderr, "65816: no sys816.bin, so no mouse or interrupt support.\n");
 	} else {
-		uint8_t *l_s = mem + 0x1f0000;
-		size_t l_ssize = fread(l_s, 1, 0x4000, srom);	// (up to $1F3FFF: HELP's text follows)
+		uint8_t *l_s = mem + 0xff0000;
+		size_t l_ssize = fread(l_s, 1, 0x4000, srom);	// (up to $FF3FFF: HELP's text follows)
 		fclose(srom);
 		uint32_t l_sorg = l_s[16] | (l_s[17] << 8) | (l_s[18] << 16) | (l_s[19] << 24);
-		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0x1f0000)) {
-			fprintf(stderr, "65816: sys816.bin isn't a system ROM assembled for $1F0000 (rebuild it with make), not loaded.\n");
+		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0xff0000)) {
+			fprintf(stderr, "65816: sys816.bin isn't a system ROM assembled for $FF0000 (rebuild it with make), not loaded.\n");
 			memset(l_s, 0, l_ssize);
 		} else {
-			printf("65816: read $%lx bytes of system ROM at $1F0000.\n", l_ssize);
+			printf("65816: read $%lx bytes of system ROM at $FF0000.\n", l_ssize);
 		}
 	}
 
 	// BASIC's HELP text (b816gen.py): segments, each its address and length (little endian
-	// longs) then its bytes, in the free parts of banks $1F and $1C. The first starts with
-	// "IMLHELPD", where BASIC looks for it ($1F4000)
+	// longs) then its bytes, in the free parts of banks $FF and $FC. The first starts with
+	// "IMLHELPD", where BASIC looks for it ($FF4000)
 	FILE *hrom = fopen("b816man.bin", "r");
 	if (hrom == NULL) {
 		fprintf(stderr, "65816: no b816man.bin, so no HELP text in BASIC.\n");
@@ -206,8 +206,8 @@ int main(int argc, char **argv)
 		while (fread(l_h, 1, 8, hrom) == 8) {
 			uint32_t l_a = l_h[0] | (l_h[1] << 8) | (l_h[2] << 16) | ((uint32_t)l_h[3] << 24);
 			uint32_t l_l = l_h[4] | (l_h[5] << 8) | (l_h[6] << 16) | ((uint32_t)l_h[7] << 24);
-			if ((l_a < 0x1c0000) || (l_a + l_l > 0x200000) || (fread(mem + l_a, 1, l_l, hrom) != l_l)
-			    || ((l_n == 0) && ((l_a != 0x1f4000) || (l_l < 16) || memcmp(mem + l_a, "IMLHELPD", 8)))) {
+			if ((l_a < 0xfc0000) || (l_a + l_l > 0x1000000) || (fread(mem + l_a, 1, l_l, hrom) != l_l)
+			    || ((l_n == 0) && ((l_a != 0xff4000) || (l_l < 16) || memcmp(mem + l_a, "IMLHELPD", 8)))) {
 				l_ok = 0;
 				break;
 			}
@@ -217,7 +217,7 @@ int main(int argc, char **argv)
 		fclose(hrom);
 		if (!l_ok || (l_n == 0)) {
 			fprintf(stderr, "65816: b816man.bin isn't BASIC's HELP text (rebuild it with make), not loaded.\n");
-			memset(mem + 0x1f4000, 0, 16);
+			memset(mem + 0xff4000, 0, 16);
 		} else {
 			printf("65816: read $%lx bytes of BASIC's HELP text in %d segments.\n", l_tot, l_n);
 		}

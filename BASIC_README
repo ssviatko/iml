@@ -9,8 +9,8 @@ CALL differs (see CALL).
 
 68000: it lives in ROM just above the 68000 monitor (basic.s, assembled to
 basic.bin and loaded by m68k).
-65816: it lives in ROM just above the 65816 monitor in bank $1C, with its code
-in bank $1D (b816*.a, assembled to b816data.bin and b816code.bin and loaded by
+65816: it lives in ROM just above the 65816 monitor in bank $FC, with its code
+in bank $FD (b816*.a, assembled to b816data.bin and b816code.bin and loaded by
 65816).
 
 
@@ -82,7 +82,7 @@ Memory, LOMEM and HIMEM
 -----------------------
 
 Everything BASIC keeps is in one block of memory from LOMEM to HIMEM (by
-default $010000-$16FFFF, 1.4 MB):
+default $010000-$CFFFFF, about 13 MB):
 
   LOMEM          BASIC's own variables, buffers, the FOR/GOSUB/WHILE/REPEAT
                  stack and the label cache (16K)
@@ -91,17 +91,17 @@ default $010000-$16FFFF, 1.4 MB):
   ...            free
   HIMEM          the variable table, growing down from HIMEM
 
-BASIC's memory ends below $178000, where the file, filer and LOAD/SAVE
+BASIC's memory ends below $DE8000, where the file, filer and LOAD/SAVE
 buffers start: a HIMEM (or a PACK, MLIST or INGEST range) at or past it is
 an Illegal function call.
 
 Because it is all in that block, the block can be saved and loaded back with
 the bsave and bload utilities (with a server running):
 
-  bsave --address 10000h --length 160000h myprog.img   (the whole block)
+  bsave --address 10000h --length cf0000h myprog.img   (the whole block)
   bload --address 10000h myprog.img                    (then W, or ZW)
 
-That saves everything, variables included, but it's 1.4MB with the default
+That saves everything, variables included, but it's 13MB with the default
 block. To keep just the program, PACK it first and save only the pack (see
 PACK and UNPACK); it can then be loaded into any BASIC block, on either
 machine. (A whole block only goes back into the same machine's BASIC: the
@@ -109,7 +109,7 @@ machine. (A whole block only goes back into the same machine's BASIC: the
 
 LOMEM address   Switch to the BASIC block at that address. If there isn't one
                 there, a new empty one is made, with the current HIMEM (or
-                $16FFFF if the current HIMEM is below the new block). This way
+                $CFFFFF if the current HIMEM is below the new block). This way
                 several programs can sit in memory at once. LOMEM must be even
                 and at least $10000.
 HIMEM address   Set the top of the current block (the last byte the variables
@@ -121,7 +121,7 @@ LOMEM so their variables don't overlap:
 
   HIMEM &H0FFFFF            (first program: $10000-$FFFFF)
   LOMEM &H100000            (a new block for the second program,
-                            $100000-$16FFFF)
+                            $100000-$CFFFFF)
   LOMEM &H10000             (back to the first one)
 
 FRE(0) gives the free memory. FRE(1) to FRE(5) are about the memory for shapes,
@@ -131,8 +131,8 @@ Speed: BASIC normally runs as fast as the emulator can go. To run it at the
 speed of a real machine, set the IO_SPEED soft switch to a number of MHz
 (1-255; 0 is as fast as possible again):
 
-  POKE &H1BFCBE, 8          (an 8 MHz CPU)
-  POKE &H1BFCBE, 0          (full speed)
+  POKE &HDFFCBE, 8          (an 8 MHz CPU)
+  POKE &HDFFCBE, 0          (full speed)
 
 
 Variables
@@ -359,18 +359,31 @@ LIST [from-to]
     List the program, or part of it (like DELETE). A long listing stops after
     each screenful with "-- press space for more --": space goes on, any other
     key stops. Ctrl-Z stops it too.
+MAKEDATA line, address, length
+    Make DATA statements holding the length bytes at address, 16 to a line, in
+    hex, numbered from line on in steps of 10 (as RENUM's). They go in as if
+    they had been typed: a line with the same number is replaced, and the
+    variables are cleared. Then BASIC goes back to Ready. Direct mode only: in
+    a program it's a "?Direct mode only" error (ERR 77). The range must be in
+    memory ($000000-$FFFFFF) and at least 1 byte; the last line number must
+    fit. A program can then READ the bytes back, e.g. to POKE machine code or
+    a picture into place:
+      MAKEDATA 1000, &H20000, 40
+      1000 DATA &H4E,&H75,&H00,...    (16 bytes)
+      1010 DATA ...                   (16 bytes)
+      1020 DATA ...                   (the last 8)
 MLIST address
     Write the program listing, exactly as LIST shows it, at address: one line
     per program line, each ending with a line feed (10), then a zero byte. It
     shows how many bytes that took, the zero included, in decimal and hex.
     The address rules are the same as PACK's. With bsave and bload a program
     can be edited as text outside the machine:
-      MLIST &H170000           Listed 1234 ($4D2) bytes at $170000
-      bsave -a 170000h -l 1233 prog.bas     (leave out the zero: plain text)
+      MLIST &HD00000           Listed 1234 ($4D2) bytes at $D00000
+      bsave -a d00000h -l 1233 prog.bas     (leave out the zero: plain text)
       ... edit prog.bas, then add the zero back at the end:
       printf '\0' >> prog.bas
-      bload -a 170000h prog.bas
-      NEW: INGEST &H170000     (or no NEW, to merge it into the program)
+      bload -a d00000h prog.bas
+      NEW: INGEST &HD00000     (or no NEW, to merge it into the program)
 MID$(var$, start [, n]) = string
     Replace characters in a string variable, from position start (1 = the
     first), n of them at most (or as many as the new string has). The
@@ -409,13 +422,13 @@ PACK address
     Write the program, packed, at address, and show how many bytes that took
     (in decimal and hex). The pack holds just the program lines, so it can be
     UNPACKed into any BASIC block later, or saved with bsave. The address can
-    be any RAM from $10000 to $177FFF that isn't inside BASIC's own block
-    (LOMEM to HIMEM); with the default block, $170000-$177FFF (32K) is
-    outside it. That is also the sprite area (see Sprites), which is used from
-    the top down: its bottom is free unless many shapes are in use, and PACK
-    doesn't check. With no shapes in use, all of it is free.
-      PACK &H170000                 Packed 1234 ($4D2) bytes at $170000
-      bsave -a 170000h -l 1234 myprog.pak         (from a shell)
+    be any RAM from $10000 to $DE7FFF that isn't inside BASIC's own block
+    (LOMEM to HIMEM); with the default block, $D00000-$DE7FFF is outside it.
+    $D00000-$DDFFFF is the asset memory (see Sprites), which is used from the
+    top down: its bottom is free unless many shapes, tiles or sounds are in
+    use, and PACK doesn't check. $DE0000-$DE7FFF is always free.
+      PACK &HD00000                 Packed 1234 ($4D2) bytes at $D00000
+      bsave -a d00000h -l 1234 myprog.pak         (from a shell)
 POKE addr, value
     Store a byte (0-255) at a 24 bit address.
 PRINT [items]
@@ -486,8 +499,8 @@ UNPACK address
     version that made it, a checksum and every line), so a damaged or wrong
     one leaves the program as it was ("?Not a packed program error"). An
     empty program packs (and SAVEs and LOADs) too: it unpacks as NEW leaves it.
-      bload -a 170000h myprog.pak                 (from a shell)
-      UNPACK &H170000               Unpacked 42 lines
+      bload -a d00000h myprog.pak                 (from a shell)
+      UNPACK &HD00000               Unpacked 42 lines
 TRON, TROFF
     Trace on and off: while it's on, each line number is printed in [brackets]
     as it runs.
@@ -528,7 +541,8 @@ Numbers:
 Strings:
 
   ASC(s$)            the code of the first character
-  CHR$(n)            the character with code n (0-255)
+  CHR$(n)            the character with code n (0-255; 128-255 are the IBM
+                     PC's: accented letters, box drawing, Greek and math)
   DEC(s$)            the value of a hex string, up to 64 bits: DEC("FF") = 255.
                      A $, 0x or &H in front or an h after are allowed but not
                      needed. Anything that isn't hex gives 0
@@ -574,7 +588,9 @@ Machine and memory:
                      it gives back X:A (X the high word)
   FRE(x)             free memory in bytes (FRE(1)-FRE(5): asset memory, see
                      Sprites)
+  ASSETMEM           the sprite area's last byte (see Sprites)
   HIMEM, LOMEM       the current HIMEM and LOMEM
+  VIEWPAGE, DRAWPAGE the video pages shown and drawn on (see Graphics)
   PEEK(addr)         the byte at a 24 bit address
   POS(x)             the column the cursor is in (0 is the first)
 
@@ -745,7 +761,7 @@ GRCLS
     Clear the graphics screen to black.
 GRCOLOR(c)
     The color used when a drawing command doesn't give one (at the start: $FFF,
-    white).
+    white). In modes 4-6 it takes 16 bits, 0-$FFFF (see fill mode below).
 PLOT(x, y [, c])
     Set one pixel.
 LINE(x1, y1, x2, y2 [, c])
@@ -760,8 +776,9 @@ FILLCIRCLE(x1, y1, x2, y2 [, c])
 GRADRECTANGLE(x1, y1, x2, y2, start, end, angle)
 GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
     Like FILLRECTANGLE and FILLCIRCLE, but the color blends evenly from the
-    start color to the end color (both $RGB, 0-$FFF; anything else is an
-    Illegal function call). The angle, 0 to 360 degrees, says where the start
+    start color to the end color (both $RGB, 0-$FFFF; anything over $FFFF is
+    an Illegal function call). Bits 12-15 of the start color (the fill bit)
+    go into every pixel; those of the end color are ignored. The angle, 0 to 360 degrees, says where the start
     color is, seen from the middle of the shape, measured like a compass
     bearing: 0 is the top, 90 the right edge, 180 the bottom and 270 the left
     (45 the top right corner, and so on); the end color is on the opposite
@@ -792,14 +809,41 @@ DITHER(0 or 1)
     levels per channel, so the gradient shows as plain bands. It stays as it is
     set until it's changed (a cold start sets it back to 1). The parentheses
     can be left out: DITHER 0.
+VIEWPAGE n
+DRAWPAGE n
+PAGE n
+    Every mode has 4 video pages, 0-3 (at $E00000, $E40000, $E80000 and
+    $EC0000). VIEWPAGE is the page the console shows, DRAWPAGE the page text
+    and every drawing command (GRCLS, PLOT, LINE, ..., DRAWTEXT, STAMP, the
+    grabs) go to; PAGE sets both. Both are 0 at the start, and a cold start
+    and MONITOR set them back to 0. As functions, VIEWPAGE and DRAWPAGE give
+    the pages now. Sprites and tiles show over VIEWPAGE. For flicker free
+    animation, draw each frame on the page that isn't shown, then show it:
+      10 GR(6): P = 0
+      20 P = 1 - P: DRAWPAGE P: GRCLS
+      30 ... draw the frame ...
+      40 VIEWPAGE P: GOTO 20
+    Use PAGE 0 to see the text again. GR and TEXT clear DRAWPAGE.
 
 Colors: 0-15 in modes 0-2 (the standard 16 color palette); in modes 4-6 a 12
 bit $RGB value, 4 bits each of red, green and blue ($F00 is red, $0F0 green,
-$00F blue, $FFF white). Coordinates start at 0,0 in the top left corner and
+$00F blue, $FFF white), and up to 16 bits in all: bit 12 is the fill bit.
+
+Fill mode (modes 4-6): a pixel drawn in $1RGB (e.g. &H1F00) shows as $RGB, and
+the display paints that color over every black ($0000) pixel after it on the
+same row, up to the right edge of the screen. Any other color ends the fill;
+another $1RGB pixel starts a new one in its own color. Bits 13-15 are ignored.
+The video memory isn't changed (PEEK shows the pixels as drawn); the console
+fills as it shows the page, under the tiles and sprites. So a filled shape
+needs just the edges of each row: its left edge in $1RGB and the pixel after
+its right edge in any color but $0000:
+      GR(4): PLOT(10, 5, &H100F): PLOT(50, 5, &HFFF)   (a blue run, x 10-49)
+Shapes, tiles and their key colors are 12 bit ($000-$FFF): fill mode only
+works on the video memory. Coordinates start at 0,0 in the top left corner and
 can be any 32 bit integer: a shape that's partly off the screen has just its
 visible part drawn, and one that's wholly off it draws nothing (PLOT 600,600 is
 fine). Drawing never touches memory outside the current mode's part of the
-video buffer. The
+draw page. The
 parentheses around the arguments can be left out (PLOT 10,20).
 
 Text doesn't show in a graphics mode. When a program ends normally the picture
@@ -874,16 +918,16 @@ LOADSHAPES path$ [, address [, first]]
     (even) it goes there, outside the sprite area, so it can be as big as the
     editor makes them (64 sprites of 32 x 32, 131,970 bytes). Make room for it
     by lowering HIMEM first:
-      10 HIMEM &H14FFFF
-      20 LOADSHAPES "/VOL0/GAME.SPR", &H150000
+      10 LOADSHAPES "/VOL0/GAME.SPR", &HD00000
+    (the default HIMEM, $CFFFFF, is already below it: see "The sprite area")
     With no address (or 0) it goes into the sprite area, which suits small
     tables. Before anything is read, the range the file will take is checked.
     If it would overwrite protected memory, that's a "?Protected memory" error
     (ERR 41), saying what's in the way:
-      ?Protected memory error (BASIC's block $010000-$16FFFF)
+      ?Protected memory error (BASIC's block $010000-$CFFFFF)
     Protected memory is: $000000-$00FFFF (the system's memory), BASIC's block
     (LOMEM to HIMEM), shapes in use, the used part of the sprite area, and
-    $178000 up (the buffers, video and ROM). Loading over a table loaded
+    $DE8000 up (the buffers, the soft switches, video and ROM). Loading over a table loaded
     before is fine: shapes whose pixels get overwritten are forgotten, and
     sprites showing them are hidden. A file that isn't BIN is a Bad file mode
     error. One that isn't a table of 8 x 8, 16 x 16 or 32 x 32 sprites, or runs
@@ -935,7 +979,7 @@ TICKS
 SPRITEMEM address
     Use a sprite table that is already in memory: its sprites become shapes 0,
     1, ..., in place, as if LOADSHAPES had just loaded it there. The table can
-    be put there by the bload utility (bload -a 150000h game.spr), the
+    be put there by the bload utility (bload -a d00000h game.spr), the
     filer's L command, the sprite editor's TO MEM, or POKEs. It must be in the
     editor's format, with its "next" fields either offsets (as in a file) or
     addresses (as TO MEM writes them). It is checked like a LOADSHAPES range;
@@ -943,11 +987,19 @@ SPRITEMEM address
 SPRITEMEM address, length
     Move the sprite area to address, length bytes (4K to 1M, even). This does
     a SHAPECLEAR. The new area may not take in protected memory.
+ASSETMEM address
+    Move the sprite area so that its last byte is at address (its length stays
+    the same), as SPRITEMEM address, length does: a SHAPECLEAR, and the new
+    area may not take in protected memory. The asset memory (shapes, tiles,
+    sounds) is the sprite area plus what it grows into below it, down to HIMEM
+    + 1, so ASSETMEM and HIMEM between them say how much there is.
+ASSETMEM
+    As a function: the sprite area's last byte ($DDFFFF at the start).
 
 When things happen:
 
   cold start (B, Z)  every sprite hidden, sprites off, every shape forgotten,
-                     the sprite area back to $170000-$177FFF
+                     the sprite area back to $DD8000-$DDFFFF
   RUN, NEW, CLEAR    every sprite hidden, sprites off; shapes kept
   MONITOR, BYE       sprites off; shapes and sprites kept
   warm start (W, ZW) as they were
@@ -960,8 +1012,9 @@ The sprite area. Shapes made by SHAPE, SHAPEGRAB and LOADSHAPES without an
 address, and the hardware's table of sprites, live in the sprite area, which
 is outside BASIC's block, so they never move (the hardware points at them)
 and strings can't run out of room because of them. It is normally
-$170000-$177FFF (32K), between BASIC's default block and the buffers.
-SPRITEMEM address, length moves it.
+$DD8000-$DDFFFF (32K), ending at ASSETMEM, at the top of the asset memory
+($D00000-$DDFFFF) between BASIC's default block and the system buffers.
+SPRITEMEM address, length and ASSETMEM address move it.
 
 The area is used from the top down. Its fixed parts are at the very top:
 
@@ -983,16 +1036,17 @@ The pixels of shapes (and tile sets, maps and sounds made without an address)
 are given out below that, going down, from the start of the free memory towards
 the area's floor. The floor is normally the area's start, but if HIMEM is below
 the area, the floor is just past HIMEM: the area grows down into the memory
-between HIMEM and its start. So lowering HIMEM gives shapes, tiles and sounds
-more room without any addresses:
+between HIMEM and its start. With the default HIMEM ($CFFFFF) it can grow all
+the way down to $D00000: 917,504 bytes for shapes, tiles and sounds without any
+addresses. Lowering HIMEM gives them more, raising it less:
 
-  10 HIMEM &H14FFFF: REM 160K for shapes, tiles and sounds
+  10 HIMEM &HBFFFFF: REM another 1M for shapes, tiles and sounds
 
 Anything put in that memory at an address (a table, a tile set, a map, a sound)
 raises the floor to just past its end, and a table loaded at an address just
-below the area can run on into it. That is how the biggest table (131,970
-bytes) fits at $150000 with HIMEM at $14FFFF: it ends at $170381, 898 bytes
-into the area, and the area still has about 28K for shapes. A load or shape
+below the area can run on into it. The biggest table (131,970 bytes) fits at
+$D00000 with the default HIMEM: it ends at $D20381, and the area can still
+grow down to there, with about 760K for shapes. A load or shape
 that would need memory below the floor, or a table that would reach the used
 part, is refused (Out of memory, or ?Protected memory). Memory between HIMEM
 and the area that a program fills itself (with bload or POKE) isn't known to
@@ -1000,16 +1054,18 @@ BASIC: put it at an address below the floor's reach, or keep HIMEM up.
 
 A shape replaced by one of the same size or smaller reuses its memory; a
 bigger one gets new memory, and the old is only given back by SHAPECLEAR,
-which empties the area and puts the floor back down. In a 32K area
-29,516 bytes are free for pixels: 57 shapes of 16 x 16, 14 of 32 x 32 or 230
-of 8 x 8, or a mix. Big sets don't need a bigger area: load them at an address.
+which empties the area and puts the floor back down. With the default HIMEM
+914,252 bytes are free for pixels: all 256 shapes at 32 x 32 take 524,288. If
+HIMEM is raised to just below the area, the 32K area alone has 29,516 bytes:
+57 shapes of 16 x 16, 14 of 32 x 32 or 230 of 8 x 8, or a mix. Big sets don't
+need a bigger area: load them at an address.
 
 The area and the tables loaded at addresses aren't part of BASIC's block, so
 bsave'ing the block doesn't save them; a program loads its shapes when it
 starts. HIMEM and LOMEM refuse (?Protected memory) to take in the sprite area
 (with what it has grown into below its start), a table that shapes are using,
-or a tile set, map or sound, so the HIMEM &H14FFFF above can't be undone by
-mistake while the table at $150000 is in use; SHAPECLEAR first.
+or a tile set, map or sound, so HIMEM can't be raised by mistake over the
+table at $D00000 while it is in use; SHAPECLEAR first.
 
 Asset memory. FRE tells how it's used (in bytes):
 
@@ -1018,7 +1074,7 @@ Asset memory. FRE tells how it's used (in bytes):
   FRE(3)   the sounds' samples and the sound directory
   FRE(4)   all the memory for them: from just past HIMEM (or the area's
            start, if HIMEM isn't below it) to the area's end, the area's
-           fixed 3,252 bytes included: 32768 to start with
+           fixed 3,252 bytes included: 917,504 to start with
   FRE(5)   how much of that the area can still give out (above the floor)
 
 FRE(1)-FRE(3) count things loaded at an address too. Memory freed by a shape,
@@ -1066,9 +1122,10 @@ TILESET size, count [, address]
     Make a tile set of count (1-256) tiles of size x size pixels (8, 16, 32
     or 64), all black. It replaces the tile set there was. It goes into the
     sprite area (see Sprites), or at the address (even), checked like a
-    LOADSHAPES address. A 16 x 16 tile is 512 bytes, and the area has 29,516
-    bytes free, so a big set goes at an address above HIMEM:
-      10 HIMEM &H14FFFF: TILESET 32, 64, &H150000
+    LOADSHAPES address. A 16 x 16 tile is 512 bytes, and with the default
+    HIMEM the area has 914,252 bytes free, so most sets fit there; a set can
+    also go at an address above HIMEM:
+      10 TILESET 32, 64, &HD00000
 TILEROW n, row, pixels$
     Set a row of tile n from 3 hex digits a pixel (size x 3 characters).
 TILEGRAB n, x, y
@@ -1150,12 +1207,12 @@ and to the left. Line 60 waits until the flute has finished.
 Sounds live where shapes do: in the sprite area (see Sprites), or at an
 address the program gives, so big ones go above HIMEM:
 
-  10 HIMEM &H14FFFF: SOUNDS 1: LOADSOUND "/VOL0/MUSIC.AIF", 0, &H150000
+  10 SOUNDS 1: LOADSOUND "/VOL0/MUSIC.AIF", 0, &HD00000
 
 The first sound made takes 5,120 bytes of the area for the sound directory
-(256 entries), so a 32K area has about 24K left for samples. Lowering HIMEM
-gives sounds without an address more room: the area grows down to it (see
-Sprites). FRE(3) is the memory sounds use. A sound replaced
+(256 entries). With the default HIMEM the area can grow down to $D00000, so
+sounds without an address have about 890K for samples; lowering HIMEM gives
+them more (see Sprites). FRE(3) is the memory sounds use. A sound replaced
 by one of the same length or shorter reuses its memory in the area.
 
 SOUNDS 1 / SOUNDS 0
@@ -1329,6 +1386,7 @@ Errors
    70  ?Permission denied             a locked file, writing a directory, or
                                       a read-only volume file
    76  ?Path not found
+   77  ?Direct mode only              MAKEDATA in a program
        ?Unprintable n error           ERROR n with a number BASIC doesn't use
 
 The numbers are GW-BASIC's where it has the same error. In a program, the line

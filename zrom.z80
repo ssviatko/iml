@@ -18,7 +18,7 @@
 ;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
-; The soft switch bank at $1bfc00-$1bffff is shadowed into $e000-$e3ff.
+; The soft switch bank at $dffc00-$dfffff is shadowed into $e000-$e3ff.
 
 	org $0
 
@@ -38,6 +38,8 @@ IO_CON_CURSORH: equ $e014
 IO_CON_CURSORV: equ $e015
 IO_CON_CURSOR: equ $e016
 IO_VIDMODE: equ $e020
+IO_VIEWPAGE: equ $e018	; the video page shown (0-3)
+IO_DRAWPAGE: equ $e019	; the video page drawn on (0-3)
 IO_POWEROFF: equ $e0bd
 
 ; RAM: the ROM image is $0000-$1fff (write protected), data starts at $2000
@@ -76,6 +78,7 @@ romstart:
 	ld (IO_CON_CURSOR),a
 	ld a,7
 	ld (IO_CON_COLOR),a	; light grey on black
+	call pagezero
 	ld a,8
 	call setmode		; 40 column text mode
 	ld hl,$0000
@@ -594,7 +597,16 @@ s6:
 cmd_g:
 	call gethex
 	jp c,err
+	ld hl,pagezero		; the program's RET comes back to pagezero, then the monitor
+	push hl
 	push de
+	ret
+
+; video page 0 shown and drawn on, so the monitor's text shows. Changes A
+pagezero:
+	xor a
+	ld (IO_VIEWPAGE),a
+	ld (IO_DRAWPAGE),a
 	ret
 
 cmd_i:

@@ -108,7 +108,7 @@ void load_server(char *path)
 void draw_text(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale)
 {
     unsigned char *mem = mem_driver_buffer();
-    uint32_t l_baseaddr = VIDSTART;
+    uint32_t l_baseaddr = vid_view_base(mem);  // (the page shown)
     for (unsigned int cur_row = 0; cur_row < a_rows; ++cur_row) {
         for (unsigned int cur_col = 0; cur_col < a_cols; ++cur_col) {
             uint32_t l_framebase = (cur_col * a_scale * 6) + (cur_row * a_scale * 8 * g_width);
@@ -164,7 +164,7 @@ void draw_gr(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale, int
                 l_color |= ((l_pixel_l & 0b11110000) << 8) | ((l_pixel_l & 0b11110000) << 4);
                 l_color |= ((l_pixel_l & 0b00001111) << 4) | (l_pixel_l & 0b00001111);
             } else {
-                l_pixel_l = mem[VIDSTART + (cur_col >> 1) + (cur_row * (a_cols >> 1))];
+                l_pixel_l = mem[vid_view_base(mem) + (cur_col >> 1) + (cur_row * (a_cols >> 1))];
                 (cur_col % 2) ? (l_pixel_l &= 0x0f) : (l_pixel_l >>= 4);
                 l_color = g_standard_colors[l_pixel_l];
             }

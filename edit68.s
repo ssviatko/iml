@@ -7,7 +7,7 @@
 ; file's name (counted), which is loaded (an empty text if it isn't there) and is the name
 ; ^O S offers; ^O X asks before changes that haven't been saved are lost
 ;   table +0  the buffer (3 bytes, little endian): all of it is used while the editor
-;             runs (the gap buffer), so it mustn't overlap $17B000-$17CFFF
+;             runs (the gap buffer), so it mustn't overlap $DEB000-$DECFFF
 ;         +3  its size (3 bytes): the most it can hold, the final zero included
 ;         +6  (returned) the length of the text (3 bytes)
 ; The text is lines ending with a return ($0D), then a zero byte. Every register is kept.
@@ -21,13 +21,13 @@
 ; The screen: mode 9 (80 x 34), rows 0-32 the text, row 33 the status bar. What was on the
 ; screen (and the video mode, the colors and the cursor) comes back when the editor ends.
 ;
-; RAM: $17B000-$17CFFF (the I/O buffer, the saved screen, names, variables)
+; RAM: $DEB000-$DECFFF (the I/O buffer, the saved screen, names, variables)
 
 	ifnd EDBASE
-EDBASE	equ	$1d8000
+EDBASE	equ	$fd8000
 	endif
 
-IO		equ	$1bfc00
+IO		equ	$dffc00
 IO_KEYQ_SIZE	equ	IO+$00
 IO_KEYQ_WAITING	equ	IO+$01
 IO_KEYQ_DEQUEUE	equ	IO+$02
@@ -42,7 +42,9 @@ IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_CON_CURSOR	equ	IO+$16
 IO_VIDMODE	equ	IO+$20
-VID		equ	$180000
+IO_VIEWPAGE	equ	IO+$18		; the video page shown
+IO_DRAWPAGE	equ	IO+$19		; the video page drawn on
+VID		equ	$e00000
 MLI		equ	$1010
 COLS		equ	80
 ROWS		equ	33		; text rows (the status bar is row 33)
@@ -51,17 +53,17 @@ MPURPLE		equ	3		; the mouse cursor's color (the background of its cell)
 CHUNK		equ	$8000		; READ and WRITE this much at a time
 
 ; RAM
-E_IOBUF		equ	$17b000		; OPEN's I/O buffer (1024)
-E_SCR		equ	$17b400		; the screen as it was (5440)
-E_FNAME		equ	$17ca00		; the file name (counted)
-E_FIND		equ	$17ca48		; the text to find (counted)
-E_INP		equ	$17ca90		; a prompt's input (counted)
-E_SBUF		equ	$17cae0		; the status bar being built (80)
-E_MBUF		equ	$17cb40		; a message being built (48)
-E_PARM		equ	$17cb80		; an MLI parameter table (32)
-E_FMODE		equ	$17cbd0		; 1: editing a file (started at +4)
-E_ROWS		equ	$17cd00		; (l x ROWS+1) where each row started in the text (render)
-EV		equ	$17cc00		; the variables (A5)
+E_IOBUF		equ	$deb000		; OPEN's I/O buffer (1024)
+E_SCR		equ	$deb400		; the screen as it was (5440)
+E_FNAME		equ	$deca00		; the file name (counted)
+E_FIND		equ	$deca48		; the text to find (counted)
+E_INP		equ	$deca90		; a prompt's input (counted)
+E_SBUF		equ	$decae0		; the status bar being built (80)
+E_MBUF		equ	$decb40		; a message being built (48)
+E_PARM		equ	$decb80		; an MLI parameter table (32)
+E_FMODE		equ	$decbd0		; 1: editing a file (started at +4)
+E_ROWS		equ	$decd00		; (l x ROWS+1) where each row started in the text (render)
+EV		equ	$decc00		; the variables (A5)
 
 ; variables (from A5). Positions in the text are offsets from the buffer's start
 e_size		equ	0		; (l) the buffer's size
@@ -115,6 +117,8 @@ e_rtop		equ	124		; (l) e_top when E_ROWS was made (-1: the screen is stale)
 e_rlcol		equ	128		; (l) e_lcol then
 e_plo		equ	132		; (l) a drag: the text that may have changed color, from
 e_phi		equ	136		; (l) here to here
+e_vpage		equ	140		; the video page shown, as it was (the editor uses page 0)
+e_dpage		equ	141		; the video page drawn on, as it was
 
 ; ---------------------------------------------------------------- macros
 
@@ -247,6 +251,10 @@ edstart:
 	move.b IO_CON_CURSORH,e_ch(a5)
 	move.b IO_CON_CURSORV,e_cv(a5)
 	move.b IO_CON_CURSOR,e_cflag(a5)
+	move.b IO_VIEWPAGE,e_vpage(a5)	; (page 0 while the editor runs)
+	move.b IO_DRAWPAGE,e_dpage(a5)
+	clr.b IO_VIEWPAGE
+	clr.b IO_DRAWPAGE
 	lea VID,a0
 	lea E_SCR,a1
 	move.w #SCRBYTES-1,d0
@@ -368,6 +376,8 @@ exit:
 	move.b e_ch(a5),IO_CON_CURSORH
 	move.b e_cv(a5),IO_CON_CURSORV
 	move.b e_cflag(a5),IO_CON_CURSOR
+	move.b e_vpage(a5),IO_VIEWPAGE
+	move.b e_dpage(a5),IO_DRAWPAGE
 	move.l e_len(a5),d0		; the text joined up again, and a zero after it
 	bsr gapto
 	clr.b (a4,d0.l)

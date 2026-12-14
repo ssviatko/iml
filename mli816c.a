@@ -1,4 +1,4 @@
-; IML MLI for the 65816 (see docs/mli.md), part 2: the MLI itself, in bank $1D above the
+; IML MLI for the 65816 (see docs/mli.md), part 2: the MLI itself, in bank $FD above the
 ; BASIC code (CORE, from the Makefile), and at its end the ROM filer and CATALOG (with
 ; their own conventions and RAM: see there). The MLI is a port of prodos.c, routine for routine: the same
 ; routine names (fullpath, lookup, alloc, release, mapblock, loaddata, flushfcb ...), the
@@ -21,7 +21,7 @@
 	!to "mli816c.bin", plain
 	!cpu 65816
 
-CBL		= $1d0000		; this bank: CBL+label is a label's long address
+CBL		= $fd0000		; this bank: CBL+label is a label's long address
 MLIDP		= $1100			; the direct page
 DPB		= MLIDP			; DPB+var: a direct page variable as an absolute address
 
@@ -36,17 +36,17 @@ OLD		= $1a88			; RENAME: the old full path (66)
 ENT		= $1acc			; the entry lookup found (39 bytes, to $1af2)
 
 ; the block device and the clock (memio_driver.h)
-IOB_READ	= $1bfc90
-IOB_WRITE	= $1bfc91
-IOB_DEVICE	= $1bfc92
-IOB_BLOCK	= $1bfc93
-IOB_ADDRESS	= $1bfc95
-IOB_ERROR	= $1bfc99
-IOC_HOUR	= $1bfcaa		; (and the minute after it)
-IOC_MONTH	= $1bfcad		; 0-11
-IOC_DOM		= $1bfcae
-IOC_YEAR	= $1bfcaf		; 2 bytes
-IOC_UPDATE	= $1bfcb2
+IOB_READ	= $dffc90
+IOB_WRITE	= $dffc91
+IOB_DEVICE	= $dffc92
+IOB_BLOCK	= $dffc93
+IOB_ADDRESS	= $dffc95
+IOB_ERROR	= $dffc99
+IOC_HOUR	= $dffcaa		; (and the minute after it)
+IOC_MONTH	= $dffcad		; 0-11
+IOC_DOM		= $dffcae
+IOC_YEAR	= $dffcaf		; 2 bytes
+IOC_UPDATE	= $dffcb2
 
 MAGIC		= $d5a7			; at mlimagic once the MLI has set itself up (the
 					; monitor clears it at power on and reset)
@@ -184,7 +184,7 @@ mlimagic	= $fe
 ; ---------------------------------------------------------------- the entry
 
 	!zone core_mli
-core_mli			; +0: the MLI. Entered by JML (from the header in bank $1C) with the
+core_mli			; +0: the MLI. Entered by JML (from the header in bank $FC) with the
 				; caller's JSL return address on the stack, in any mode
 	php			; the caller's P
 	clc
@@ -3114,14 +3114,14 @@ c_getbuf			; $D3: +1 ref_num, +2 io_buffer (r)
 	jmp out24
 
 ; ================================================================ the ROM filer and CATALOG
-; (moved here from bank $1C, which BASIC's data fills: mli816.a there has only the header)
+; (moved here from bank $FC, which BASIC's data fills: mli816.a there has only the header)
 ;
 ; The filer and CATALOG run in native mode with D = FIDP ($1200) and DB = $00, A, X and Y
 ; 16 bits wide at every JSR/RTS boundary, and call the MLI like any program (JSL core_mli
 ; with the inline call number and parameter table, FI_PARM but for GET_FILE_INFO's FI_INFO
 ; in CO, S, L and T). Their labels are named fi... RAM: $1200-$12FF (direct page),
-; $1C00-$1FFF (below), the I/O buffer at $17A000-$17A3FF, and for CO a second one at
-; $17A400-$17A7FF (BASIC's SAVE/LOAD one) and its data at $17A800-$17B7FF (TYPE and H
+; $1C00-$1FFF (below), the I/O buffer at $DEA000-$DEA3FF, and for CO a second one at
+; $DEA400-$DEA7FF (BASIC's SAVE/LOAD one) and its data at $DEA800-$DEB7FF (TYPE and H
 ; read 512 bytes at a time there).
 
 FIDP		= $1200
@@ -3136,18 +3136,18 @@ FI_VOLP		= $1d48			; "/VOL", counted (18)
 FI_ARG2		= $1d60			; R, CO: the second name; S, L, T: the path (counted, 70)
 FI_INFO		= $1db0			; CO, S, L, T: GET_FILE_INFO's table (19)
 FI_DIRBLK	= $1e00			; a directory block (512)
-FI_IOBUF	= $17a000		; the open directory's I/O buffer (1024); ON_LINE's buffer;
+FI_IOBUF	= $dea000		; the open directory's I/O buffer (1024); ON_LINE's buffer;
 					; the file's I/O buffer in CO (the source), S, L, TYPE and H
-FI_IOBUF2	= $17a400		; CO: the copy's I/O buffer (1024; BASIC's SAVE/LOAD one)
-FI_KBUF		= $17a800		; CO: the data, FIBUFSZ bytes at a time; TYPE, H: 512
+FI_IOBUF2	= $dea400		; CO: the copy's I/O buffer (1024; BASIC's SAVE/LOAD one)
+FI_KBUF		= $dea800		; CO: the data, FIBUFSZ bytes at a time; TYPE, H: 512
 FIBUFSZ		= 4096
 
-FI_KEYQ_SIZE	= $1bfc00
-FI_KEYQ_WAITING	= $1bfc01
-FI_KEYQ_DEQUEUE	= $1bfc02
-FI_CHAROUT	= $1bfc12
-FI_REGISTER	= $1bfc13
-FI_VIDMODE	= $1bfc20
+FI_KEYQ_SIZE	= $dffc00
+FI_KEYQ_WAITING	= $dffc01
+FI_KEYQ_DEQUEUE	= $dffc02
+FI_CHAROUT	= $dffc12
+FI_REGISTER	= $dffc13
+FI_VIDMODE	= $dffc20
 
 ; direct page ($1200)
 fisp		= $00			; (3+1) puts: the string
@@ -4019,7 +4019,7 @@ fihex24				; the 24 bit number at the direct page address X, in hex
 fibsave				; S: save filen bytes at fiaddr as the file FI_ARG2, of type
 	stz fikref1		; fitype (aux type: the address' low 16 bits). A file of that
 	stz fikref2		; name and type is replaced; a directory or another type: $4A.
-	jsr fiendchk		; Past $200000: $56
+	jsr fiendchk		; Past $1000000: $56
 	lda #$56
 	bcc +
 	rts
@@ -4088,7 +4088,7 @@ fiundo				; (S, CO) close what's open and delete the file FI_ARG2
 
 	!zone fibload
 fibload				; L: load the file FI_ARG2 at fiaddr (all of it): filen = its
-	stz fikref1		; length. Past $200000, or (some of it) into the MLI's and
+	stz fikref1		; length. Past $1000000, or (some of it) into the MLI's and
 	stz fikref2		; the filer's memory ($1000-$1FFF) or the I/O buffer: $56
 	ldx #FI_ARG2
 	jsr figetinfo
@@ -4133,7 +4133,7 @@ fibload				; L: load the file FI_ARG2 at fiaddr (all of it): filen = its
 	lda fitop+1
 	cmp #$0010
 	bcs .bad
-+	lda fiaddr+1		; [$17A000, $17A400)
++	lda fiaddr+1		; [$DEA000, $DEA400)
 	cmp #(FI_IOBUF + 1024) >> 8
 	bcs .rd
 	lda fitop+1
@@ -4297,7 +4297,7 @@ figetinfo			; GET_FILE_INFO of the path X (bank 0) into FI_INFO: carry set,
 	!24 FI_INFO
 	rts
 
-fiopen				; OPEN the path X (bank 0) with the I/O buffer $17:A -> A = the
+fiopen				; OPEN the path X (bank 0) with the I/O buffer $DE:A -> A = the
 	pha			; ref_num, or carry set and A = the error
 	lda #3
 	jsr fiparm
@@ -4333,7 +4333,7 @@ ficlose				; CLOSE the files fikref2 and fikref1 (those open): carry set and
 	sta fikerr
 +	rts
 
-fiendchk			; fitop = fiaddr + filen: carry set if it's past $200000
+fiendchk			; fitop = fiaddr + filen: carry set if it's past $1000000
 	lda fiaddr
 	clc
 	adc filen
@@ -4341,7 +4341,7 @@ fiendchk			; fitop = fiaddr + filen: carry set if it's past $200000
 	lda fiaddr+2
 	adc filen+2
 	sta fitop+2
-	cmp #$0020
+	cmp #$0100
 	bne +
 	lda fitop
 	cmp #1

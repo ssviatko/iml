@@ -1,5 +1,5 @@
 ; sys816.a - the 65816 system ROM: interrupts, fatal errors and the mouse (docs/mouse.md).
-; The same as the 68000's (sys68.s), routine for routine. It's loaded at $1F0000 (65816.c).
+; The same as the 68000's (sys68.s), routine for routine. It's loaded at $FF0000 (65816.c).
 ;
 ; The monitor checks for "IMLSYSTM" at +8 at power on and reset. If it's there it points
 ; the SYS vector ($001030) at +0, the IRQ vector ($001038) at +20 and the emulation mode
@@ -19,27 +19,29 @@
 	!to "sys816.bin", plain
 	!cpu 65816
 
-SYSBASE		= $1f0000
-SYSB		= $1f			; this bank
+SYSBASE		= $ff0000
+SYSB		= $ff			; this bank
 SYSDP		= $1000			; the direct page while it runs
 
-IO_MOUSEQ_INT	= $1bfc07
-IO_MOUSE_EVENT_X = $1bfc08
-IO_MOUSE_EVENT_Y = $1bfc0a
-IO_MOUSE_BUTTON	= $1bfc0c
-IO_MOUSE_STROBE	= $1bfc0d
-IO_MOUSEQ_CLEAR	= $1bfc0f
-IO_CON_CLS	= $1bfc10
-IO_CON_COLOR	= $1bfc11
-IO_CON_CHAROUT	= $1bfc12
-IO_CON_REGISTER	= $1bfc13
-IO_CON_CURSORH	= $1bfc14
-IO_CON_CURSORV	= $1bfc15
-IO_CON_CURSOR	= $1bfc16
-IO_VIDMODE	= $1bfc20
-IO_GR_SPRITES_ON = $1bfc7e
-IO_GR_SPRITE_TABLE = $1bfc80
-IO_GR_LAYER	= $1bfc84
+IO_MOUSEQ_INT	= $dffc07
+IO_MOUSE_EVENT_X = $dffc08
+IO_MOUSE_EVENT_Y = $dffc0a
+IO_MOUSE_BUTTON	= $dffc0c
+IO_MOUSE_STROBE	= $dffc0d
+IO_MOUSEQ_CLEAR	= $dffc0f
+IO_CON_CLS	= $dffc10
+IO_CON_COLOR	= $dffc11
+IO_CON_CHAROUT	= $dffc12
+IO_CON_REGISTER	= $dffc13
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_CON_CURSOR	= $dffc16
+IO_VIDMODE	= $dffc20
+IO_VIEWPAGE	= $dffc18		; the video page shown
+IO_DRAWPAGE	= $dffc19		; the video page drawn on
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_SPRITE_TABLE = $dffc80
+IO_GR_LAYER	= $dffc84
 
 ; the system's RAM, $001048-$0010ff (the vectors are at $001030-$001047). DB = 0 inside, so
 ; these are absolute addresses
@@ -363,6 +365,8 @@ fatal
 	sta IO_GR_LAYER+1
 	sta IO_GR_LAYER+2
 	sta IO_GR_LAYER+3
+	sta IO_VIEWPAGE			; page 0 shown and drawn on
+	sta IO_DRAWPAGE
 	lda #8
 	sta IO_VIDMODE
 	lda #0

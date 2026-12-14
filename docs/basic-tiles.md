@@ -3,12 +3,12 @@ Tiles in IML BASIC: how they work
 
 This is the implementation reference for BASIC's tile keywords, on the 68000 (basic.s,
 the end of the "sprites" section) and the 65816 (b816spr.a, the sprite worker in bank
-$1E, with the file parts in b816sx.a; see docs/basic816.md, "The sprite worker"). How to
+$FE, with the file parts in b816sx.a; see docs/basic816.md, "The sprite worker"). How to
 use the keywords is in the manual (BASIC_README, "Tiles", which is also HELP). The
 hardware is described in docs/accelerators.md, "The tile layer". The sprite editor's
 TILE MAP mode, which makes map files, is in docs/sprite-editor.md.
 
-The hardware draws one tile layer in modes 4-6: IO_GR_LAYER ($1BFC84) holds the address
+The hardware draws one tile layer in modes 4-6: IO_GR_LAYER ($DFFC84) holds the address
 of a 24 byte parameter block, which points at a map (a byte per cell) and a tile set
 (tile n at the set's address + n × size × size × 2). Where the video memory has the
 overlay color, the layer shows through. BASIC keeps the parameter block in the sprite
@@ -64,7 +64,7 @@ TILESET and TILEMAP (and LOADMAP) take their memory with tplace:
   shape's pixels (rounded up to even), and refused with Out of memory below SH_FLOOR.
 * **An address (even, else Illegal function call):** checked by sprotect like a
   LOADSHAPES address: not the system's memory ($0-$FFFF), not BASIC's block, not the
-  area's used part, not $178000 up (MLI_FBUFS), and not the other tile thing. If it runs
+  area's used part, not $DE8000 up (MLI_FBUFS), and not the other tile thing. If it runs
   into the area, spfloor raises the floor past its end.
 
 A new tile set replaces the old one; the old one's memory isn't reused (in the area it

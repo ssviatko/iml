@@ -2,7 +2,7 @@
 //
 // bsave --address <addr> --length <len> filename
 //
-// addr and len are 24 bit values, decimal, or hex with an h suffix (e.g. 1c0000h).
+// addr and len are 24 bit values, decimal, or hex with an h suffix (e.g. fc0000h).
 
 #include <getopt.h>
 #include <unistd.h>
@@ -19,7 +19,7 @@ static struct option g_options[] = {
 static void usage(void)
 {
 	fprintf(stderr, "usage: bsave --address <addr> --length <len> filename\n"
-		"       addr and len are decimal, or hex with an h suffix (e.g. 1c0000h)\n");
+		"       addr and len are decimal, or hex with an h suffix (e.g. fc0000h)\n");
 }
 
 int main(int argc, char **argv)

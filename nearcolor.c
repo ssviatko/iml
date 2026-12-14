@@ -46,7 +46,7 @@ void nearcolor()
 		}
 	}
 
-	for (i = VIDSTART; i <= VIDEND; i += 2) {
+	for (i = vid_view_base(mem); i < vid_view_base(mem) + VIDPAGESIZE; i += 2) {	// the page shown
 		int red = (curcolor & 0xf00) >> 8;
 		int green = (curcolor & 0xf0) >> 4;
 		int blue = curcolor & 0xf;
