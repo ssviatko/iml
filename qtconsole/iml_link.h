@@ -55,6 +55,10 @@ int iml_mouse_on(void);
 // a key (the machine's code: 13 Return, 8 Backspace/Left ...)
 void iml_key(uint8_t a_code);
 void iml_warm_reset(void);
+// IO_SPEED: the CPU held to 1-255 MHz, 0 full speed. The server reads it as it runs (a
+// program can change it too)
+int iml_get_speed(void);
+void iml_set_speed(int a_mhz);
 void iml_request_poweroff(void);
 // a mouse event at A_X, A_Y in the 480 x 272 picture (clamped to it), converted to the
 // current mode's units (pixels; the character cell in the text modes). A move to where the

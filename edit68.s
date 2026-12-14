@@ -60,6 +60,7 @@ E_SBUF		equ	$17cae0		; the status bar being built (80)
 E_MBUF		equ	$17cb40		; a message being built (48)
 E_PARM		equ	$17cb80		; an MLI parameter table (32)
 E_FMODE		equ	$17cbd0		; 1: editing a file (started at +4)
+E_ROWS		equ	$17cd00		; (l x ROWS+1) where each row started in the text (render)
 EV		equ	$17cc00		; the variables (A5)
 
 ; variables (from A5). Positions in the text are offsets from the buffer's start
@@ -109,6 +110,11 @@ e_mint		equ	116		; IO_MOUSEQ_INT as it was
 e_sup		equ	117		; started in supervisor mode (e_sr is kept)
 e_sr		equ	118		; (w) SR as it was
 e_mod		equ	120		; the text has changed since it was loaded or saved
+e_part		equ	121		; a drag changed only the block: redraw e_plo-e_phi's rows
+e_rtop		equ	124		; (l) e_top when E_ROWS was made (-1: the screen is stale)
+e_rlcol		equ	128		; (l) e_lcol then
+e_plo		equ	132		; (l) a drag: the text that may have changed color, from
+e_phi		equ	136		; (l) here to here
 
 ; ---------------------------------------------------------------- macros
 
@@ -279,6 +285,9 @@ edstart:
 .us:
 	move.b d0,IO_MOUSEQ_CLEAR
 	clr.b e_mod(a5)
+	clr.b e_part(a5)
+	moveq #-1,d0
+	move.l d0,e_rtop(a5)
 	tst.b E_FMODE			; a file to edit: loaded (its name at +9)
 	beq .main
 	move.l e_tbl(a5),a0
@@ -288,13 +297,24 @@ edstart:
 	bsr copyname
 	bsr loadfile
 
-; the main loop: show the text (unless more keys are waiting), then do a key
+; the main loop: show the text (unless more keys are waiting), then do a key. After a
+; drag only the rows whose colors changed are drawn again (prender)
 .main:
 	bsr visible
 	tst.b IO_KEYQ_SIZE
-	bne .k
+	bne .sk
+	tst.b e_part(a5)
+	beq .fr
+	bsr prender
+	bra .k
+.fr:
 	bsr render
+	bra .k
+.sk:
+	moveq #-1,d0			; (not drawn: the next time all of it)
+	move.l d0,e_rtop(a5)
 .k:
+	clr.b e_part(a5)
 	bsr getev
 	clr.l e_msg(a5)
 	clr.b e_vert(a5)
@@ -395,8 +415,24 @@ getev:
 	bne getev
 	tst.b e_drag(a5)		; a move: with the left button held?
 	beq getev
+	move.l e_cur(a5),e_plo(a5)	; (where the cursor was)
+.dm:
 	bsr mpos
 	move.l d0,e_cur(a5)
+	cmp.b #3,IO_MOUSE_STROBE	; more moves waiting: only the last counts (a slow
+	bne .dd				; CPU doesn't fall behind the mouse)
+	bsr mtake
+	bra .dm
+.dd:
+	move.l e_plo(a5),d1		; the colors change between the old and the new
+	cmp.l d1,d0			; cursor: those rows are drawn again
+	bcc .dl
+	exg d0,d1
+.dl:
+	move.l d1,e_plo(a5)
+	move.l d0,e_phi(a5)
+	st e_part(a5)
+	move.l e_cur(a5),d0
 	move.l e_manc(a5),d1
 	cmp.l d1,d0
 	bcc .o
@@ -1885,7 +1921,8 @@ visible:
 .r:
 	rts
 
-; draw the text, the status bar and the cursor
+; draw the text, the status bar and the cursor. Where each row starts in the text goes
+; in E_ROWS, for prender
 render:
 	movem.l d0-d7/a0-a3,-(sp)
 	clr.b e_mon(a5)			; (all of the screen is drawn again)
@@ -1895,9 +1932,71 @@ render:
 	move.l e_len(a5),d5
 	moveq #0,d7			; past the end of the text
 	moveq #0,d6			; the row
+	lea E_ROWS,a2
 .row:
+	move.l d2,(a2)+
 	cmp.w #ROWS,d6
 	bcc .stat
+	bsr drow
+	addq.w #1,d6
+	bra .row
+.stat:
+	move.l e_top(a5),e_rtop(a5)
+	move.l e_lcol(a5),e_rlcol(a5)
+	bsr rfin
+	movem.l (sp)+,d0-d7/a0-a3
+	rts
+
+; after a drag: only the rows with text from e_plo to e_phi drawn again (all of the
+; screen when it has moved since render, or wasn't drawn)
+prender:
+	move.l e_top(a5),d0
+	cmp.l e_rtop(a5),d0
+	bne render
+	move.l e_lcol(a5),d0
+	cmp.l e_rlcol(a5),d0
+	bne render
+	movem.l d0-d7/a0-a3,-(sp)
+	bsr mhide			; (its cell may be drawn again)
+	lea VID,a1
+	lea E_ROWS,a2
+	move.l e_len(a5),d5
+	moveq #0,d6
+.r:
+	cmp.w #ROWS,d6
+	bcc .f
+	move.l (a2)+,d2			; the row's start
+	cmp.l e_phi(a5),d2
+	bhi .f				; (this row and the rest are after it)
+	move.l (a2),d0			; the next row's
+	cmp.l e_plo(a5),d0
+	bls .s
+	PHYS d2,a3
+	moveq #0,d7
+	bsr drow
+	bra .n
+.s:
+	lea COLS*2(a1),a1
+.n:
+	addq.w #1,d6
+	bra .r
+.f:
+	bsr rfin
+	movem.l (sp)+,d0-d7/a0-a3
+	rts
+
+; the status bar, the cursor and the mouse cursor (render, prender)
+rfin:
+	bsr status
+	move.l e_col(a5),d0
+	sub.l e_lcol(a5),d0
+	move.b d0,IO_CON_CURSORH
+	move.b e_row+3(a5),IO_CON_CURSORV
+	bra mshow
+
+; draw a row at A1 (moved on to the next row): its text from D2 (A3 its address; both
+; moved on to the next row's start). D5 the text's length, D7 set: the text has ended
+drow:
 	moveq #0,d3			; the column on the screen
 	tst.b d7
 	bne .fill
@@ -1969,16 +2068,6 @@ render:
 .le:
 	st d7
 .next:
-	addq.w #1,d6
-	bra .row
-.stat:
-	bsr status
-	move.l e_col(a5),d0
-	sub.l e_lcol(a5),d0
-	move.b d0,IO_CON_CURSORH
-	move.b e_row+3(a5),IO_CON_CURSORV
-	bsr mshow
-	movem.l (sp)+,d0-d7/a0-a3
 	rts
 
 ; the status bar: a message, the ^O or ^Q menu, or where the cursor is

@@ -64,6 +64,7 @@ E_SBUF		= $17cae0		; the status bar being built (80)
 E_MBUF		= $17cb40		; a message being built (48)
 E_PARM		= $17cb80		; an MLI parameter table (32)
 E_FMODE		= $17cbd0		; 1: editing a file (started at +3)
+E_ROWS		= $17cd00		; (32 x ROWS+1) where each row started in the text (render)
 
 ; ---------------------------------------------------------------- direct page
 ; 32 bit: positions and counts
@@ -135,6 +136,12 @@ ey		= $c0			; its row,
 eb		= $c2			; its button,
 ek		= $c4			; and what it is (1 press, 2 release, 3 move)
 emod		= $c6			; the text has changed since it was loaded or saved
+part		= $c8			; a drag changed only the block: redraw plo-phi's rows
+rowp		= $ca			; render, prender: the row's offset in E_ROWS
+rtop		= $cc			; (32) top when E_ROWS was made ($FFFFFFFF: the screen is stale)
+rlcol		= $d0			; (32) lcol then
+plo		= $d4			; (32) a drag: the text that may have changed color, from
+phi		= $d8			; (32) here to here
 
 ; ---------------------------------------------------------------- macros
 
@@ -471,6 +478,10 @@ edmode:
 	and #$00ff
 	sta mint
 	stz emod
+	stz part
+	lda #$ffff
+	sta rtop
+	sta rtop+2
 	lda+3 E_FMODE			; a file to edit: loaded (its name at +9)
 	and #$00ff
 	beq .main
@@ -497,16 +508,28 @@ edmode:
 	bcc .cn
 	jsr loadfile
 
-; the main loop: show the text (unless more keys are waiting), then do a key
+; the main loop: show the text (unless more keys are waiting), then do a key. After a
+; drag only the rows whose colors changed are drawn again (prender)
 .main:
 	jsr visible
 	+A8
 	lda IO_KEYQ_SIZE
 	+A16
 	and #$00ff
-	bne .k
+	bne .sk
+	lda part
+	beq .fr
+	jsr prender
+	bra .k
+.fr:
 	jsr render
+	bra .k
+.sk:
+	lda #$ffff			; (not drawn: the next time all of it)
+	sta rtop
+	sta rtop+2
 .k:
+	stz part
 	jsr getev
 	+CLR32 msg
 	stz vert
@@ -644,13 +667,35 @@ getev:
 	jsr mtake
 	lda ek
 	cmp #1
-	beq .press
-	cmp #3
+	bne +
+	jmp .press
++	cmp #3
 	bne getev
 	lda drag			; a move: with the left button held?
 	beq getev
+	+LD32 cur, plo			; (where the cursor was)
+.dm:
 	jsr mpos
 	+LD32 t0, cur
+	+A8
+	lda IO_MOUSE_STROBE		; more moves waiting: only the last counts (a slow
+	+A16				; CPU doesn't fall behind the mouse)
+	and #$00ff
+	cmp #3
+	bne .dd
+	jsr mtake
+	bra .dm
+.dd:
+	+CMP32 t0, plo			; the colors change between the old and the new
+	bcs .dh				; cursor: those rows are drawn again
+	+LD32 plo, phi
+	+LD32 t0, plo
+	bra .dp
+.dh:
+	+LD32 t0, phi
+.dp:
+	lda #1
+	sta part
 	+CMP32 t0, manc
 	bcs .o
 	+LD32 t0, bks
@@ -2417,7 +2462,8 @@ visible:
 .r:
 	rts
 
-; draw the text, the status bar and the cursor
+; draw the text, the status bar and the cursor. Where each row starts in the text goes
+; in E_ROWS, for prender
 	!zone render
 render:
 	stz mon				; (all of the screen is drawn again)
@@ -2425,13 +2471,105 @@ render:
 	+LD32 top, t1			; where the row starts in the text
 	stz eot				; past the end of the text
 	stz vrow			; the row
+	stz rowp
 	ldx #0				; where it is in the video memory
 .row:
+	phx				; (its start in E_ROWS)
+	ldx rowp
+	lda t1
+	sta E_ROWS,x
+	lda t1+2
+	sta E_ROWS+2,x
+	inx
+	inx
+	inx
+	inx
+	stx rowp
+	plx
+	lda vrow
+	cmp #ROWS
+	bcs .stat
+	jsr drow
+	inc vrow
+	bra .row
+.stat:
+	+LD32 top, rtop
+	+LD32 lcol, rlcol
+	jmp rfin
+
+; after a drag: only the rows with text from plo to phi drawn again (all of the screen
+; when it has moved since render, or wasn't drawn)
+	!zone prender
+prender:
+	+CMP32 top, rtop
+	beq +
+	jmp render
++	+CMP32 lcol, rlcol
+	beq +
+	jmp render
++	jsr mhide			; (its cell may be drawn again)
+	stz vrow
+	stz rowp
+	ldx #0
+.r:
 	lda vrow
 	cmp #ROWS
 	bcc +
-	jmp .stat
-+	stz vx				; the column on the screen
+	jmp rfin
++	phx
+	ldx rowp
+	lda E_ROWS,x			; the row's start,
+	sta t1
+	lda E_ROWS+2,x
+	sta t1+2
+	lda E_ROWS+4,x			; and the next row's
+	sta t6
+	lda E_ROWS+6,x
+	sta t6+2
+	inx
+	inx
+	inx
+	inx
+	stx rowp
+	plx
+	+CMP32 phi, t1
+	bcs +
+	jmp rfin			; (this row and the rest are after it)
++	+CMP32 t6, plo
+	bcc .s
+	beq .s
+	+PHYS t1, ptr
+	stz eot
+	jsr drow
+	bra .n
+.s:
+	txa
+	clc
+	adc #COLS*2
+	tax
+.n:
+	inc vrow
+	jmp .r
+
+; the status bar, the cursor and the mouse cursor (render, prender)
+	!zone rfin
+rfin:
+	jsr status
+	+A8
+	lda col
+	sec
+	sbc lcol
+	sta IO_CON_CURSORH
+	lda row
+	sta IO_CON_CURSORV
+	+A16
+	jmp mshow
+
+; draw a row at X in the video memory (moved on to the next row): its text from t1 (ptr
+; its address; both moved on to the next row's start). eot set: the text has ended
+	!zone drow
+drow:
+	stz vx				; the column on the screen
 	lda eot
 	beq +
 	jmp .fill
@@ -2515,8 +2653,7 @@ render:
 	lda #1
 	sta eot
 .next:
-	inc vrow
-	jmp .row
+	rts
 .put:					; the character A in the color t3, at X
 	and #$00ff
 	sta t5
@@ -2529,17 +2666,6 @@ render:
 	inx
 	inc vx
 	rts
-.stat:
-	jsr status
-	+A8
-	lda col
-	sec
-	sbc lcol
-	sta IO_CON_CURSORH
-	lda row
-	sta IO_CON_CURSORV
-	+A16
-	jmp mshow
 
 ; the status bar: a message, the ^O or ^Q menu, or where the cursor is
 	!zone status

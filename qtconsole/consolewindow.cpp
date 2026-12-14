@@ -14,6 +14,7 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QInputDialog>
 #include <QLabel>
 #include <QMenuBar>
 #include <QMessageBox>
@@ -48,6 +49,28 @@ ConsoleWindow::ConsoleWindow(QWidget *a_parent) : QMainWindow(a_parent)
     l_m->addSeparator();
     m_actReset = l_m->addAction(tr("Warm reset (Ctrl-Alt-End)"), this, &ConsoleWindow::warmReset);
     m_actPowerOff = l_m->addAction(tr("Power off (Ctrl-Alt-Q)"), this, &ConsoleWindow::powerOff);
+    // the CPU's speed (IO_SPEED): shown as it is now each time the menu opens
+    m_speedMenu = l_m->addMenu(tr("Speed"));
+    m_speedGroup = new QActionGroup(this);
+    static const int s_speeds[] = { 0, 1, 2, 4, 8, 16, 32, 64, 128, 255 };
+    for (int l_mhz : s_speeds) {
+        QAction *l_a = m_speedMenu->addAction(l_mhz ? tr("%1 MHz").arg(l_mhz) : tr("Full speed"));
+        l_a->setCheckable(true);
+        l_a->setData(l_mhz);
+        m_speedGroup->addAction(l_a);
+        if (!l_mhz)
+            m_speedMenu->addSeparator();
+    }
+    m_speedMenu->addSeparator();
+    m_actOtherSpeed = m_speedMenu->addAction(tr("Other..."), this, &ConsoleWindow::otherSpeed);
+    m_actOtherSpeed->setCheckable(true);
+    connect(m_speedMenu, &QMenu::aboutToShow, this, &ConsoleWindow::showSpeedMenu);
+    connect(m_speedGroup, &QActionGroup::triggered, this, [this](QAction *a_a) {
+        if (m_state == Connected) {
+            iml_set_speed(a_a->data().toInt());
+            setStatus(a_a->data().toInt() ? tr("Speed: %1 MHz").arg(a_a->data().toInt()) : tr("Speed: full"));
+        }
+    });
     l_m->addSeparator();
     l_m->addAction(tr("Quit"), this, &QWidget::close);
 
@@ -170,6 +193,7 @@ void ConsoleWindow::updateActions()
     m_actDisconnect->setEnabled(m_state != Idle);
     m_actReset->setEnabled(m_state == Connected);
     m_actPowerOff->setEnabled(m_state == Connected);
+    m_speedMenu->setEnabled(m_state == Connected);
     setWindowTitle(m_state == Connected ? tr("IML Qt Console - %1").arg(QFileInfo(m_server).fileName())
                                         : tr("IML Qt Console"));
 }
@@ -413,6 +437,34 @@ void ConsoleWindow::processError(QProcess::ProcessError a_err)
         serverGone(tr("The server couldn't be started: %1").arg(m_process ? m_process->errorString() : QString()), false);
         stopProcess();
     }
+}
+
+// the Speed menu: the speed as it is now checked (Other... when it isn't on the list)
+void ConsoleWindow::showSpeedMenu()
+{
+    int l_now = iml_get_speed();
+    bool l_listed = false;
+    for (QAction *l_a : m_speedGroup->actions()) {
+        bool l_on = l_a->data().toInt() == l_now;
+        l_a->setChecked(l_on);
+        l_listed |= l_on;
+    }
+    m_actOtherSpeed->setChecked(!l_listed);
+    m_actOtherSpeed->setText(l_listed ? tr("Other...") : tr("Other... (now %1 MHz)").arg(l_now));
+}
+
+void ConsoleWindow::otherSpeed()
+{
+    if (m_state != Connected)
+        return;
+    bool l_ok = false;
+    int l_now = iml_get_speed();
+    int l_mhz = QInputDialog::getInt(this, tr("Speed"),
+        tr("The CPU's speed in MHz (1-255; 0 for full speed):"), l_now ? l_now : 8, 0, 255, 1, &l_ok);
+    if (!l_ok)
+        return;
+    iml_set_speed(l_mhz);
+    setStatus(l_mhz ? tr("Speed: %1 MHz").arg(l_mhz) : tr("Speed: full"));
 }
 
 void ConsoleWindow::toggleFullScreen(bool a_on)

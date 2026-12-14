@@ -13,6 +13,7 @@
 class QAction;
 class QActionGroup;
 class QLabel;
+class QMenu;
 class ScreenWidget;
 
 class ConsoleWindow : public QMainWindow
@@ -41,6 +42,8 @@ private slots:
     void processFinished();
     void processError(QProcess::ProcessError a_err);
     void toggleFullScreen(bool a_on);
+    void showSpeedMenu();
+    void otherSpeed();
     void fitWindowToScale();
 
 private:
@@ -66,6 +69,9 @@ private:
 
     QAction *m_actConnect, *m_actDisconnect, *m_actReset, *m_actPowerOff;
     QAction *m_actFull;
+    QMenu *m_speedMenu;
+    QActionGroup *m_speedGroup;
+    QAction *m_actOtherSpeed;
     QActionGroup *m_scaleGroup;
 };
 

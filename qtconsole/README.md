@@ -76,7 +76,10 @@ from. It stops when you choose Disconnect or close the window, as it does with f
 ### The menus
 
 - **Machine**: Connect, Disconnect, Warm reset (Ctrl-Alt-End), Power off (Ctrl-Alt-Q),
-  Quit. The menus have no keyboard shortcuts, because the Ctrl and Alt keys belong to
+  Speed, Quit.
+  - **Speed** holds the CPU to 1, 2, 4 ... 255 MHz, or lets it run at full speed. Other...
+    takes any number from 0 to 255. This is IO_SPEED, which a program can also set: the
+    menu shows the speed in effect each time it opens. The menus have no keyboard shortcuts, because the Ctrl and Alt keys belong to
   the machine.
 - **Edit > Preferences...**: the settings, a page each:
   - **Sound**: the output device, picked from ALSA's list: default, none, pipewire,

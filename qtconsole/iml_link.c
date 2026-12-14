@@ -207,6 +207,17 @@ void iml_warm_reset(void)
     io_driver_post_backchannel(IO_CMD_WARMRESET, 0);
 }
 
+int iml_get_speed(void)
+{
+    return g_started ? mem_driver_buffer()[IOSTART + IO_SPEED] : 0;
+}
+
+void iml_set_speed(int a_mhz)
+{
+    if (g_started && a_mhz >= 0 && a_mhz <= 255)
+        mem_driver_buffer()[IOSTART + IO_SPEED] = (uint8_t)a_mhz;
+}
+
 void iml_request_poweroff(void)
 {
     io_driver_post_backchannel(IO_CMD_POWEROFF, 0);
