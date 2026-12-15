@@ -31,8 +31,8 @@ open the X display.
 
 example: ./fconsole -s2 -e ./randvideo
 
-fconsole's window is 960 x 544 times the scale (-s 1-4, default 1): mode 10 at one
-window pixel a pixel, the other modes drawn 2, 4 or 8 times as big.
+fconsole's window is 960 x 544 times the scale (-s 1-4, default 1): modes 3 and 10
+at one window pixel a pixel, the other modes drawn 2, 4 or 8 times as big.
 
 fconsole reports the mouse: button presses and releases and moves in its window, in
 the current video mode's coordinates (pixels; the character cell in the text modes).
@@ -77,7 +77,7 @@ show. Modes 8 and 9 use 80 x 34 (mode 8 the top left 40 x 17 of it), mode 10
 graphics modes are shown pixel for pixel with the upper half block character
 (its foreground the upper pixel, its background the lower one: two pixels a
 character cell), so they need a bigger terminal (a smaller font): modes 0 and 4
-take 120 x 34, 1 and 5 240 x 68, 2 and 6 480 x 136. When the terminal is too
+take 120 x 34, 1 and 5 240 x 68, 2 and 6 480 x 136, 3 960 x 272. When the terminal is too
 small for the mode, nconsole says so and asks for a bigger window, and shows the
 screen, centered, as soon as the window is big enough (SIGWINCH). Colors are fconsole's 16, drawn with 24 bit ANSI color (or, on a terminal
 without it, the nearest colors of the 256 color palette), and the arrows,
@@ -293,8 +293,8 @@ the next $100 boundary above the monitor in bank $FC, and its code (b816code.bin
 fills bank $FD. b816gen.py makes the equates and help data from basic.s, so the
 two can't drift apart; make 65816 builds it all.
 
-randvideo - This cycles through the console's video modes and throws random
-information up on the screen, cycling every second.
+randvideo - This cycles through the console's video modes (0, 1, 2, 3, 4, 5, 6, 8,
+9, 10) and throws random information up on the screen, cycling every second.
 
 kbdecho - Demonstrates keyboard echo using the built in CON feature of the
 IO layer.
@@ -471,7 +471,7 @@ is little endian, on the 68000 too (it swaps the bytes of a word, e.g. ror.w #8)
 IO_GR_BLIT = 0xdffc70 - (write any value) - The blitter: copy the region X1,Y1-X2,Y2
     (corners included, pixels of the current mode) so its top left corner lands on
     DX,DY. The region is copied off the screen first, so the two may overlap (it
-    scrolls). Whatever lies outside the screen is left out. Modes 0, 1, 2 (4 bit
+    scrolls). Whatever lies outside the screen is left out. Modes 0, 1, 2, 3 (4 bit
     pixels) and 4, 5, 6 (16 bit pixels); in a text mode it does nothing.
 IO_GR_BLIT_MODE = 0xdffc71 - 0 nothing, 1 copy, 2 XOR the region onto the destination
 IO_GR_BLIT_X1, _Y1 = 0xdffc72, 0xdffc74 - (2 bytes each, signed) the top left corner
@@ -551,6 +551,7 @@ Video modes:
 0 - 120x68 Low-res 16 colors (1 nibble per pixel)
 1 - 240x136 Medium-res 16 colors
 2 - 480x272 High-res 16 colors
+3 - 960x544 Very high-res 16 colors (GR(3) in BASIC; 261,120 bytes, so it fits a page)
 4 - 120x68 Low-res 4096 colors (2 bytes per pixel, low byte first: $0RGB, see fill mode)
 5 - 240x136 Medium-res 4096 colors
 6 - 480x272 High-res 4096 colors

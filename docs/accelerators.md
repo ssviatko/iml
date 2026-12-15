@@ -90,7 +90,7 @@ The block is 24 bytes:
   shows the layer too.
 * **The page:** the layer and the sprites are shown over IO_VIEWPAGE, the video page the
   console shows (docs/advanced-graphics.md).
-* **Other modes:** the layer is ignored in modes 0-2 and the text modes.
+* **Other modes:** the layer is ignored in modes 0-3 and the text modes.
 
 Example: a 64 x 64 map of 16 x 16 tiles across rows 0-255, with the status bar in rows
 256-271 of plain video memory, is
@@ -109,17 +109,17 @@ docs/advanced-graphics.md), then write any value to IO_GR_BLIT.
   (24 bits), IO_GR_BLIT_STRIDE bytes from one row to the next. Its region X1,Y1-X2,Y2
   (corners included) goes to DX,DY on the screen. Pixel x, y of the picture is at
   SRC + y x STRIDE + x x 2 in the 4096 color modes (a word, $0RGB, or $1RGB for a fill
-  mode pixel: the whole word is copied). In modes 0-2 it is
+  mode pixel: the whole word is copied). In modes 0-3 it is
   byte SRC + y x STRIDE + x / 2, the left pixel in the high 4 bits, as in the video
   memory.
 * **Mode 4: transparent copy.** The same, but source pixels of IO_GR_BLIT_COLOR aren't
-  drawn (the whole 16 bit word in modes 4-6; 4 bits in modes 0-2).
+  drawn (the whole 16 bit word in modes 4-6; 4 bits in modes 0-3).
 * **Mode 5: fill.** The rectangle X1,Y1-X2,Y2 of the screen (corners included) is
   filled with IO_GR_BLIT_COLOR (all 16 bits in modes 4-6, as PLOT stores them; bit 12
   is the fill bit). BASIC's FILLRECTANGLE and FILLCIRCLE draw with it. DX, DY
   and the source aren't used.
 
-What lands outside the screen is left out, in every mode. They work in modes 0, 1, 2,
+What lands outside the screen is left out, in every mode. They work in modes 0, 1, 2, 3,
 4, 5 and 6, on the page IO_DRAWPAGE selects (docs/advanced-graphics.md).
 
 
@@ -140,7 +140,7 @@ pixels) on a graphics screen. Writing a character code (0-255) to IO_GR_CHAR dra
 
 Afterwards IO_GR_BLIT_DX has moved on 6 x scale pixels, to where the next character
 goes. So a line of text is the position, color and scale set once, then each
-character's code written to IO_GR_CHAR in turn. It works in modes 0, 1, 2 (colors 0-15)
+character's code written to IO_GR_CHAR in turn. It works in modes 0, 1, 2, 3 (colors 0-15)
 and 4, 5, 6.
 
 

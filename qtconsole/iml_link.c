@@ -177,6 +177,7 @@ void iml_render(uint32_t *a_pix)
         case 0: draw_gr(a_pix, 120, 68, 8, 0); break;
         case 1: draw_gr(a_pix, 240, 136, 4, 0); break;
         case 2: draw_gr(a_pix, 480, 272, 2, 0); break;
+        case 3: draw_gr(a_pix, 960, 544, 1, 0); break;
         case 4: draw_gr(a_pix, 120, 68, 8, 1); break;
         case 5: draw_gr(a_pix, 240, 136, 4, 1); break;
         case 6: draw_gr(a_pix, 480, 272, 2, 1); break;
@@ -233,6 +234,7 @@ void iml_mouse(int a_kind, int a_button, int a_x, int a_y)
         case 8: l_w = 40; l_h = 17; break;
         case 9: l_w = 80; l_h = 34; break;
         case 10: l_w = 160; l_h = 68; break;
+        case 3: l_w = 960; l_h = 544; break;
         default: l_w = 480; l_h = 272; break;
     }
     if (a_x < 0) a_x = 0;

@@ -10,8 +10,8 @@
 // (a terminal that big, or a small font). The graphics modes
 // are drawn pixel for pixel with the upper half block character: its foreground color is
 // the upper pixel, its background the lower one, so a character cell is two pixels and
-// modes 0/4 (120 x 68) take 120 x 34 cells, 1/5 (240 x 136) 240 x 68, and 2/6 (480 x 272)
-// 480 x 136 (a small font). When the terminal is too small for the mode it says so, and
+// modes 0/4 (120 x 68) take 120 x 34 cells, 1/5 (240 x 136) 240 x 68, 2/6 (480 x 272)
+// 480 x 136 (a small font), and 3 (960 x 544) 960 x 272 (a very small font). When the terminal is too small for the mode it says so, and
 // shows the screen once the window is made big enough (SIGWINCH).
 //
 // ncurses sets the terminal up (and reads the keys); the screen is drawn with ANSI 24 bit
@@ -114,8 +114,8 @@ static int g_pal[16];			// (256 colors) the palette entry for each color
 static uint8_t g_lut[4096];		// (256 colors) the palette entry for each 12 bit color
 
 // graphics: the upper and lower pixel's color key shown in each cell
-#define GFX_COLS 480
-#define GFX_ROWS 136
+#define GFX_COLS 960
+#define GFX_ROWS 272
 static int32_t g_gtop[GFX_ROWS][GFX_COLS];
 static int32_t g_gbot[GFX_ROWS][GFX_COLS];
 
@@ -347,7 +347,7 @@ static void move_to(int a_row, int a_col)
 // is the mode a graphics mode? Its size in pixels -> a_w, a_h
 static int gfx_mode(int a_mode, int *a_w, int *a_h)
 {
-	if ((a_mode < 0) || (a_mode == 3) || (a_mode > 6))
+	if ((a_mode < 0) || (a_mode > 6))
 		return 0;
 	*a_w = 120 << (a_mode & 3);
 	*a_h = 68 << (a_mode & 3);

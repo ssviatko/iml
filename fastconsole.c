@@ -192,6 +192,7 @@ void mouse_post(int a_kind, int a_button, int a_wx, int a_wy)
         case 8: l_w = 40; l_h = 17; break;
         case 9: l_w = 80; l_h = 34; break;
         case 10: l_w = 160; l_h = 68; break;
+        case 3: l_w = 960; l_h = 544; break;
         default: l_w = 480; l_h = 272; break;
     }
     l_cw = g_width / l_w;
@@ -223,6 +224,9 @@ void draw()
             break;
         case 2:
             draw_gr(480, 272, g_scale * 2, 0);
+            break;
+        case 3:
+            draw_gr(960, 544, g_scale, 0);
             break;
         case 4:
             draw_gr(120, 68, g_scale * 8, 1);

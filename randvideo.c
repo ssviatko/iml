@@ -39,6 +39,9 @@ void randvideo()
 				mem_driver_write(IOSTART + IO_VIDMODE, 2);
 				break;
 			case 2:
+				mem_driver_write(IOSTART + IO_VIDMODE, 3);
+				break;
+			case 3:
 				mem_driver_write(IOSTART + IO_VIDMODE, 4);
 				break;
 			case 4:
@@ -54,6 +57,9 @@ void randvideo()
 				mem_driver_write(IOSTART + IO_VIDMODE, 9);
 				break;
 			case 9:
+				mem_driver_write(IOSTART + IO_VIDMODE, 10);
+				break;
+			case 10:
 				mem_driver_write(IOSTART + IO_VIDMODE, 0);
 				break;
 		}

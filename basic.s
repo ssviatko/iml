@@ -5167,7 +5167,7 @@ textback:
 .r:
 	rts
 
-; GR(mode): 0, 1, 2 (16 colors) or 4, 5, 6 (4096 colors). Clears the screen
+; GR(mode): 0, 1, 2, 3 (16 colors) or 4, 5, 6 (4096 colors). Clears the screen
 st_gr:
 	moveq #1,d0
 	moveq #1,d1
@@ -5175,8 +5175,6 @@ st_gr:
 	move.l D_GARG(a6),d0
 	cmp.l #7,d0
 	bcc .fc
-	cmp.b #3,d0
-	beq .fc
 	move.b d0,IO_VIDMODE
 	bra st_grcls
 .fc:
@@ -5205,8 +5203,6 @@ gsetup:
 	move.b IO_VIDMODE,d0
 	cmp.w #7,d0
 	bcc .fc
-	cmp.w #3,d0
-	beq .fc
 	lsl.w #3,d0
 	lea .t(pc,d0.w),a0
 	move.w (a0)+,D_GW(a6)
@@ -5216,7 +5212,7 @@ gsetup:
 	move.b d0,D_GDEEP(a6)
 	rts
 .t:
-	dc.w 120,68,60,0, 240,136,120,0, 480,272,240,0, 0,0,0,0
+	dc.w 120,68,60,0, 240,136,120,0, 480,272,240,0, 960,544,480,0
 	dc.w 120,68,240,1, 240,136,480,1, 480,272,960,1
 .fc:
 	ERROR E_FC
@@ -13105,8 +13101,9 @@ helptab:
 	dc.b "bload, then W in the monitor.",10
 	dc.b 0
 	dc.b "GR",0,"TEXT",0,0
-	dc.b "GR(mode): graphics, cleared. 0/1/2: 120x68, 240x136, 480x272 in 16 colors;",10
-	dc.b "4/5/6: the same sizes in 4096 colors ($RGB; $1RGB fills, see HELP FILL).",10
+	dc.b "GR(mode): graphics, cleared. 0/1/2/3: 120x68, 240x136, 480x272, 960x544 in",10
+	dc.b "16 colors; 4/5/6: the first three sizes in 4096 colors ($RGB; $1RGB fills,",10
+	dc.b "see HELP FILL).",10
 	dc.b "TEXT(8), TEXT(9) or TEXT(10): back to 40, 80 or 160 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
 	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER, DRAWTEXT.",10
@@ -13159,7 +13156,7 @@ helptab:
 	dc.b "Like FILLRECTANGLE / FILLCIRCLE, blending from the start color to the end",10
 	dc.b "color ($RGB or $1RGB, see HELP FILL). The angle (0-360, a compass bearing) is where the start",10
 	dc.b "color is, seen from the middle: 0 the top, 90 the right, 180 the bottom, 270",10
-	dc.b "the left. Modes 4-6 only (modes 0-2: nothing is drawn).",10
+	dc.b "the left. Modes 4-6 only (modes 0-3: nothing is drawn).",10
 	dc.b "  GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)   red left, blue right",10
 	dc.b "The blend is dithered to look smooth (DITHER 0 turns that off).",10
 	dc.b 0

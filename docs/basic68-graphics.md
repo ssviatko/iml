@@ -1,6 +1,6 @@
 Proposal for graphics commands for 68k BASIC interpreter
 
-GR(x) command, where x specifies the graphics mode. 0, 1, 2, 4, 5, 6 are legal and any other number throws an error.
+GR(x) command, where x specifies the graphics mode. 0, 1, 2, 3, 4, 5, 6 are legal and any other number throws an error.
 TEXT(x) command, where x specifies 8, 9 or 10. Anything else throws an error.
 CLS - clear text screen and put cursor at home position
 LOCATE(x,y) - Move the text cursor to column x, row y

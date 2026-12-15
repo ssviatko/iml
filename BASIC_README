@@ -756,6 +756,7 @@ GR(mode)
       0  120 x 68,  16 colors      4  120 x 68,  4096 colors
       1  240 x 136, 16 colors      5  240 x 136, 4096 colors
       2  480 x 272, 16 colors      6  480 x 272, 4096 colors
+      3  960 x 544, 16 colors      (the consoles' whole picture, one pixel a pixel)
 TEXT(mode)
     Back to text: 8 = 40 x 17, 9 = 80 x 34 (the usual one), 10 = 160 x 68
     (the consoles' 960 x 544 picture, one pixel a pixel). Clears the screen.
@@ -788,7 +789,7 @@ GRADCIRCLE(x1, y1, x2, y2, start, end, angle)
     side. The blend is worked out at 8 bits a
     channel and dithered, so it looks smooth even with 16 levels per channel
     (DITHER 0 turns the dithering off).
-    These only draw in the 4096 color modes (4-6); in modes 0-2 they do
+    These only draw in the 4096 color modes (4-6); in modes 0-3 they do
     nothing.
       GRADRECTANGLE(0, 0, 479, 271, &HF00, &H00F, 270)  (red left, blue right)
       GRADCIRCLE(140, 40, 340, 240, &HFF0, &H00F, 315)   (yellow top left)
@@ -828,7 +829,7 @@ PAGE n
       40 VIEWPAGE P: GOTO 20
     Use PAGE 0 to see the text again. GR and TEXT clear DRAWPAGE.
 
-Colors: 0-15 in modes 0-2 (the standard 16 color palette); in modes 4-6 a 12
+Colors: 0-15 in modes 0-3 (the standard 16 color palette); in modes 4-6 a 12
 bit $RGB value, 4 bits each of red, green and blue ($F00 is red, $0F0 green,
 $00F blue, $FFF white), and up to 16 bits in all: bit 12 is the fill bit.
 
@@ -969,7 +970,7 @@ STAMP shape, x, y [, opaque]
     Draw the shape into the picture at x, y with the blitter. Its see-through
     pixels are left out, or drawn too if opaque is 1. Unlike a sprite, a
     stamp is part of the picture, as PLOT is: tiles and backgrounds are drawn
-    this way. Modes 4-6; in modes 0-2 it does nothing, as GRADRECTANGLE does.
+    this way. Modes 4-6; in modes 0-3 it does nothing, as GRADRECTANGLE does.
 FRAME
     Wait until the console has drawn the next frame, so changes made after it
     show together in the frame after (no tearing). With a console that

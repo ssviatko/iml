@@ -92,8 +92,8 @@ from. It stops when you choose Disconnect or close the window, as it does with f
 
 - **Fit to window** (the default) scales the picture to the window at any size,
   whole-number scales or not. Where the window's shape differs from the screen's
-  (960 x 544: mode 10's 160 x 68 characters of 6 x 8 pixels; the other modes are drawn
-  into it 2, 4 or 8 times as big), black bars fill the sides or the top and bottom.
+  (960 x 544: mode 3's pixels, or mode 10's 160 x 68 characters of 6 x 8 pixels; the
+  other modes are drawn into it 2, 4 or 8 times as big), black bars fill the sides or the top and bottom.
 - **1x ... 4x** draws each pixel of that picture as that many screen pixels, and sizes the
   window to fit. Maximized or full screen, the picture stays at that scale in the
   middle. A window too small for the scale gets the largest whole number that fits.

@@ -19,7 +19,7 @@ $7c-$7D IO_GR_BLIT_DEST_Y - Y coordinate
 
 Data is copied off screen and then copied back so regions can overlap with no consequences.
 
-Works in all modes (0, 1, 2, 4, 5, 6).
+Works in all modes (0, 1, 2, 3, 4, 5, 6).
 
 Sprites
 

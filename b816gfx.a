@@ -179,7 +179,7 @@ textback:
 @r:
 	rts
 
-; GR(mode): 0, 1, 2 (16 colors) or 4, 5, 6 (4096 colors). Clears the screen
+; GR(mode): 0, 1, 2, 3 (16 colors) or 4, 5, 6 (4096 colors). Clears the screen
 st_gr:
 	jsr gf_arg1
 	lda d0+2
@@ -187,8 +187,6 @@ st_gr:
 	lda d0
 	cmp #7
 	bcs @fc
-	cmp #3
-	beq @fc
 	jsr gf_setmode
 	jmp st_grcls
 @fc:
@@ -216,8 +214,6 @@ gsetup:
 	and #$00ff
 	cmp #7
 	bcs @fc
-	cmp #3
-	beq @fc
 	asl
 	asl
 	asl
@@ -241,7 +237,7 @@ gsetup:
 @fc:
 	jmp fcerr
 gf_modes:
-	!word 120,68,60,0, 240,136,120,0, 480,272,240,0, 0,0,0,0
+	!word 120,68,60,0, 240,136,120,0, 480,272,240,0, 960,544,480,0
 	!word 120,68,240,1, 240,136,480,1, 480,272,960,1
 
 ; GRCLS: clear the graphics screen to black

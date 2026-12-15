@@ -360,8 +360,8 @@ static int g_poweroff = 0;
 // isn't a graphics mode
 static int gr_size(int a_mode, int *a_w, int *a_h, int *a_deep)
 {
-	static const int l_w[3] = { 120, 240, 480 }, l_h[3] = { 68, 136, 272 };
-	if ((a_mode < 0) || (a_mode > 6) || (a_mode == 3))
+	static const int l_w[4] = { 120, 240, 480, 960 }, l_h[4] = { 68, 136, 272, 544 };
+	if ((a_mode < 0) || (a_mode > 6))
 		return 0;
 	*a_w = l_w[a_mode % 4];
 	*a_h = l_h[a_mode % 4];
@@ -379,7 +379,7 @@ static uint32_t le24(const unsigned char *a_p)
 	return a_p[0] | (a_p[1] << 8) | (a_p[2] << 16);
 }
 
-// a pixel of the screen (a color number in modes 0-2, the whole 16 bit word in modes 4-6)
+// a pixel of the screen (a color number in modes 0-3, the whole 16 bit word in modes 4-6)
 static unsigned gr_get(int a_deep, int a_w, int a_x, int a_y)
 {
 	unsigned char *l_v = (unsigned char *)g_shm_ptr + vid_draw_base((unsigned char *)g_shm_ptr);
@@ -410,7 +410,7 @@ static void gr_put(int a_deep, int a_w, int a_x, int a_y, unsigned a_c)
 // IO_GR_BLIT: copy (or XOR) the region X1,Y1-X2,Y2 to DX,DY
 static void gr_blit(void)
 {
-	static uint16_t l_tmp[480 * 272];
+	static uint16_t l_tmp[960 * 544];	// (mode 3 is the biggest)
 	unsigned char *l_io = (unsigned char *)g_shm_ptr + IOSTART;
 	int l_w, l_h, l_deep;
 	int l_op = l_io[IO_GR_BLIT_MODE];
