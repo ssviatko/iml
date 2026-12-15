@@ -1345,13 +1345,11 @@ st_type:
 	jsr lsopen
 	beq +
 	jmp ferr
-+	lda #80
-	sta d4
-	jsr hp_vm9
-	beq +
-	lda #40
-	sta d4
-+	stz d3
++	phy
+	jsr scrsize
+	stx d4				; (the width)
+	ply
+	stz d3
 	stz d6
 @rd:
 	lda #4				; READ up to 512 bytes

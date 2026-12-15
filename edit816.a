@@ -50,23 +50,23 @@ IO_VIDMODE	= $dffc20
 IO_VIEWPAGE	= $dffc18		; the video page shown
 IO_DRAWPAGE	= $dffc19		; the video page drawn on
 VID		= $e00000
-COLS		= 80
-ROWS		= 33			; text rows (the status bar is row 33)
-SCRBYTES	= 80*34*2
+; the screen: 80 x 34 (mode 9), or 160 x 68 if the editor was started in mode 10. cols
+; and rows say which; the text has rows rows, the status bar is the row after them
+SCRBYTES	= 160*68*2		; the most it uses of video page 0 (saved, put back)
 MPURPLE		= 3			; the mouse cursor's color (the background of its cell)
 CHUNK		= $8000			; READ and WRITE this much at a time
 
 ; RAM (bank $DE)
 E_IOBUF		= $deb000		; OPEN's I/O buffer (1024)
-E_SCR		= $deb400		; the screen as it was (5440)
+E_SCR		= $df0000		; the screen as it was (SCRBYTES: 21760)
 E_FNAME		= $deca00		; the file name (counted)
 E_FIND		= $deca48		; the text to find (counted)
 E_INP		= $deca90		; a prompt's input (counted)
-E_SBUF		= $decae0		; the status bar being built (80)
+E_SBUF		= $decae0		; the status bar being built (up to 160)
 E_MBUF		= $decb40		; a message being built (48)
 E_PARM		= $decb80		; an MLI parameter table (32)
 E_FMODE		= $decbd0		; 1: editing a file (started at +3)
-E_ROWS		= $decd00		; (32 x ROWS+1) where each row started in the text (render)
+E_ROWS		= $decd00		; (32 x rows+1) where each row started in the text (render)
 
 ; ---------------------------------------------------------------- direct page
 ; 32 bit: positions and counts
@@ -146,6 +146,10 @@ plo		= $d4			; (32) a drag: the text that may have changed color, from
 phi		= $d8			; (32) here to here
 vpage		= $dc			; the video page shown, as it was (the editor uses page 0)
 dpage		= $de			; the video page drawn on, as it was
+cols		= $e0			; the screen's columns (80 or 160)
+rows		= $e2			; the text's rows (33 or 67; the status bar below them)
+rowb		= $e4			; the bytes a row takes in the video memory (cols * 2)
+sbar		= $e6			; the status bar's offset in the video memory
 
 ; ---------------------------------------------------------------- macros
 
@@ -464,9 +468,33 @@ edmode:
 	ora t0
 	and #$00ff
 	sta inv
+	lda mode			; mode 10 stays (160 x 68); anything else is 9 (80 x 34)
+	cmp #10
+	beq .vm10
+	lda #80
+	sta cols
+	lda #33
+	sta rows
+	lda #160
+	sta rowb
+	lda #33*160
+	sta sbar
 	+A8
 	lda #9
 	sta IO_VIDMODE
+	+A16
+	bra .vmd
+.vm10:
+	lda #160
+	sta cols
+	lda #67
+	sta rows
+	lda #320
+	sta rowb
+	lda #67*320
+	sta sbar
+.vmd:
+	+A8
 	lda #$80
 	sta IO_CON_CURSOR
 	+A16
@@ -743,7 +771,7 @@ getev:
 	stz blk				; a click: no block
 	lda #0
 	ldx ey
-	cpx #ROWS
+	cpx rows
 	bcs .k				; (on the status bar)
 	jsr mpos
 	+LD32 t0, cur
@@ -761,7 +789,7 @@ getev:
 	!zone mtake
 mtake:
 	+A8
-	lda IO_MOUSE_EVENT_X		; (mode 9: under 256)
+	lda IO_MOUSE_EVENT_X		; (modes 9 and 10: under 256)
 	sta ex
 	lda IO_MOUSE_EVENT_Y
 	sta ey
@@ -784,15 +812,17 @@ mtake:
 	stz drag
 .p:
 	lda ex
-	cmp #COLS
+	cmp cols
 	bcc .x
-	lda #COLS-1
+	lda cols
+	dec
 	sta ex
 .x:
 	lda ey
-	cmp #ROWS+1
+	cmp rows
 	bcc .y
-	lda #ROWS
+	beq .y
+	lda rows
 	sta ey
 .y:
 	lda ex
@@ -834,7 +864,7 @@ mhide:
 mshow:
 	lda mx
 	bmi .r
-	lda my				; VID + my * 160 + mx * 2 + 1
+	lda my				; VID + my * rowb + mx * 2 + 1
 	asl
 	asl
 	asl
@@ -844,7 +874,13 @@ mshow:
 	asl
 	asl
 	clc
-	adc maddr
+	adc maddr			; (my * 160)
+	phx
+	ldx cols
+	cpx #160			; (carry clear either way: under 160, or under 32768)
+	bne +
+	asl
++	plx
 	adc mx
 	adc mx
 	adc #(VID & $ffff) + 1
@@ -873,9 +909,10 @@ mshow:
 	!zone mpos
 mpos:
 	lda ey
-	cmp #ROWS
+	cmp rows
 	bcc .a
-	lda #ROWS-1
+	lda rows
+	dec
 .a:
 	sta t1
 	+LD32 top, t0
@@ -1165,7 +1202,8 @@ k_wleft:
 ; ^R: a screen up (the text and the cursor move together)
 	!zone k_pgup
 k_pgup:
-	lda #ROWS-1
+	lda rows
+	dec
 	sta t6
 .l:
 	+ZERO32 top
@@ -1186,7 +1224,8 @@ k_pgup:
 k_pgdn:
 	lda #1
 	sta vert
-	lda #ROWS-1
+	lda rows
+	dec
 	sta t6
 .l:
 	+LD32 cur, t0
@@ -1218,7 +1257,7 @@ k_scrup:
 	+DEC32 topln
 	lda row
 	inc
-	cmp #ROWS
+	cmp rows
 	bcc .r
 	jmp k_up			; it was on the bottom row
 .r:
@@ -1877,13 +1916,13 @@ ask:
 	ldx #0
 	jsr sstr
 	stx vx
-	lda #COLS
+	lda cols
 	jsr spad
 	jsr srow
 	+A8
 	lda vx
 	sta IO_CON_CURSORH
-	lda #ROWS
+	lda rows
 	sta IO_CON_CURSORV
 	+A16
 	jsr getkey
@@ -2438,7 +2477,7 @@ visible:
 	lda t4+2			; below the bottom: the top comes down
 	bne .dn
 	lda t4
-	cmp #ROWS
+	cmp rows
 	bcc .h
 .dn:
 	+LD32 top, t0
@@ -2455,7 +2494,7 @@ visible:
 	bcc .x				; (to have the cursor 60 columns in)
 	clc
 	lda lcol
-	adc #COLS
+	adc cols
 	sta t5
 	lda lcol+2
 	adc #0
@@ -2502,7 +2541,7 @@ render:
 	stx rowp
 	plx
 	lda vrow
-	cmp #ROWS
+	cmp rows
 	bcs .stat
 	jsr drow
 	inc vrow
@@ -2528,7 +2567,7 @@ prender:
 	ldx #0
 .r:
 	lda vrow
-	cmp #ROWS
+	cmp rows
 	bcc +
 	jmp rfin
 +	phx
@@ -2560,7 +2599,7 @@ prender:
 .s:
 	txa
 	clc
-	adc #COLS*2
+	adc rowb
 	tax
 .n:
 	inc vrow
@@ -2604,7 +2643,7 @@ drow:
 	bra .sk
 .ch:
 	lda vx
-	cmp #COLS
+	cmp cols
 	bcc +
 	jmp .long
 +	+CMP32 t1, len
@@ -2645,7 +2684,7 @@ drow:
 	sta t3
 .f:
 	lda vx
-	cmp #COLS
+	cmp cols
 	bcs .next
 	lda #' '
 	jsr .put
@@ -2733,14 +2772,16 @@ status:
 	+TXT st_cr, ptr2
 	jsr sstr
 .nc:
-	lda #69
+	lda cols
+	sec
+	sbc #11				; (the menu hint at the right end)
 	jsr spad
 	+TXT st_mn, ptr2
 	jsr sstr
 .pad:
-	lda #COLS
+	lda cols
 	jsr spad
-; put the 80 characters of E_SBUF on the status row
+; put the cols characters of E_SBUF on the status row
 srow:
 	lda #E_SBUF & $ffff
 	sta ptr2
@@ -2751,7 +2792,7 @@ srow:
 	and #$ff00
 	sta t6
 	ldy #0
-	ldx #ROWS*COLS*2
+	ldx sbar
 -	lda [ptr2],y
 	and #$00ff
 	ora t6
@@ -2759,7 +2800,7 @@ srow:
 	inx
 	inx
 	iny
-	cpy #COLS
+	cpy cols
 	bcc -
 	rts
 
@@ -2925,13 +2966,13 @@ prompt:
 	bra .cl
 .ce:
 	stx vx				; the cursor
-	lda #COLS
+	lda cols
 	jsr spad
 	jsr srow
 	+A8
 	lda vx
 	sta IO_CON_CURSORH
-	lda #ROWS
+	lda rows
 	sta IO_CON_CURSORV
 	+A16
 	jsr getkey

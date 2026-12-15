@@ -374,16 +374,7 @@ st_locate:
 	+MOV32 d3, d2			; just a row: column 0
 	+CLR32 d3
 @chk:
-	ldx #80
-	ldy #34
-	+A8
-	lda IO_VIDMODE
-	cmp #9
-	+A16
-	beq @s
-	ldx #40
-	ldy #17
-@s:
+	jsr scrsize
 	stx t0
 	sty t1
 	lda d3+2

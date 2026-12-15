@@ -145,11 +145,15 @@ st_help:
 	rts
 +	jsr sx_htab			; A2 = the help table (b816man.bin)
 	stz d4				; column
-	ldx #66				; the last column a name can start in
-	jsr hp_vm9
-	beq +
-	ldx #26
-+	stx d7
+	pha
+	phy
+	jsr scrsize
+	txa
+	sec
+	sbc #14				; the last column a name can start in
+	sta d7
+	ply
+	pla
 @ll:
 	jsr hp_seg
 	jsr hp_a2b
@@ -239,12 +243,24 @@ hp_skip:
 	bne hp_skip
 	rts
 
-; Z set if IO_VIDMODE is 9 (80 columns)
-hp_vm9:
-	+A8
+; the text screen's size: X = the columns, Y = the rows (mode 9: 80 x 34, 10: 160 x 68,
+; anything else 40 x 17). Keeps A
+scrsize:
+	pha
 	lda IO_VIDMODE
+	and #$00ff
+	ldx #80
+	ldy #34
 	cmp #9
-	+A16
+	beq @r
+	ldx #160
+	ldy #68
+	cmp #10
+	beq @r
+	ldx #40
+	ldy #17
+@r:
+	pla
 	rts
 
 ; are the zero terminated strings at A0 and A1 the same? Z set if so. keeps A2
@@ -304,11 +320,11 @@ pgstart:
 ; space goes on, anything else stops
 pager:
 	+MOV32 a0, a2
-	ldx #79				; the width we fill (one less than the screen's)
-	jsr hp_vm9
-	beq +
-	ldx #39
-+	stx d5
+	phy
+	jsr scrsize
+	dex				; the width we fill (one less than the screen's)
+	stx d5
+	ply
 @line:
 	jsr hp_seg
 	jsr hp_a2b
@@ -438,11 +454,12 @@ pgrows:
 	clc
 	adc d0
 	sta [a6],y
-	ldx #33				; rows before a pause
-	jsr hp_vm9
-	beq +
-	ldx #16
-+	+LDD D_PGROW			; (doesn't change X)
+	phy
+	jsr scrsize
+	tyx
+	dex				; rows before a pause
+	ply
+	+LDD D_PGROW			; (doesn't change X)
 	stx d0
 	cmp d0
 	bcc pg_ok

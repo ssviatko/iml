@@ -16,7 +16,9 @@ Prefs Prefs::load()
     QSettings s;
     Prefs p;
     p.sound = s.value("sound", QString()).toString();
-    p.scale = qBound(0, s.value("scale", 0).toInt(), PREFS_SCALE_MAX);
+    // ("scale960": times 960 x 544. The old "scale" was times 480 x 272: half, rounded up)
+    int l_old = s.value("scale", 0).toInt();
+    p.scale = qBound(0, s.value("scale960", l_old > 0 ? (l_old + 1) / 2 : 0).toInt(), PREFS_SCALE_MAX);
     p.smooth = s.value("smooth", false).toBool();
     p.statusBar = s.value("statusbar", true).toBool();
     return p;
@@ -26,7 +28,7 @@ void Prefs::save() const
 {
     QSettings s;
     s.setValue("sound", sound);
-    s.setValue("scale", scale);
+    s.setValue("scale960", scale);
     s.setValue("smooth", smooth);
     s.setValue("statusbar", statusBar);
 }

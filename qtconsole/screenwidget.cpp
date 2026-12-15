@@ -13,7 +13,7 @@ ScreenWidget::ScreenWidget(QWidget *a_parent)
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);     // the moves without a button down too
     setAttribute(Qt::WA_OpaquePaintEvent);
-    setMinimumSize(IML_SCREEN_W / 2, IML_SCREEN_H / 2);
+    setMinimumSize(IML_SCREEN_W / 4, IML_SCREEN_H / 4);
 }
 
 void ScreenWidget::clear()
@@ -129,7 +129,7 @@ void ScreenWidget::keyPressEvent(QKeyEvent *a_e)
         emit keyCode(l_code);
 }
 
-// window position -> the 480 x 272 picture (false: not connected)
+// window position -> the 960 x 544 picture (false: not connected)
 bool ScreenWidget::toPicture(const QPointF &a_pos, int &a_x, int &a_y) const
 {
     if (!m_connected)

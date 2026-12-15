@@ -29,7 +29,10 @@ open the X display.
 -? (or --help): fconsole lists its switches, the sound ones too (--sound-device,
 --no-sound, --sound-dump, --list-sound-devices).
 
-example: ./fconsole -s3 -e ./randvideo
+example: ./fconsole -s2 -e ./randvideo
+
+fconsole's window is 960 x 544 times the scale (-s 1-4, default 1): mode 10 at one
+window pixel a pixel, the other modes drawn 2, 4 or 8 times as big.
 
 fconsole reports the mouse: button presses and releases and moves in its window, in
 the current video mode's coordinates (pixels; the character cell in the text modes).
@@ -69,7 +72,8 @@ nconsole - Text console for a terminal that shows the screen itself, in color
 stream, nconsole looks at the video memory 60 times a second and redraws what
 changed, in an area centered in the terminal: CLS, the cursor position, colors
 and programs that write to the video memory directly (the screen editor) all
-show. The text modes use 80 x 34 (mode 8 the top left 40 x 17 of it). The
+show. Modes 8 and 9 use 80 x 34 (mode 8 the top left 40 x 17 of it), mode 10
+160 x 68 (it asks for a window that big when the terminal is smaller). The
 graphics modes are shown pixel for pixel with the upper half block character
 (its foreground the upper pixel, its background the lower one: two pixels a
 character cell), so they need a bigger terminal (a smaller font): modes 0 and 4
@@ -270,7 +274,7 @@ bits within the bank set with B, except where noted; ? lists the commands:
             monitor goes back to native mode and shows A, X, Y and P.
   W [A|X 0|1]  show or set the A and X/Y widths that L and ! use (0 = 8 bit,
             1 = 16 bit). Both start at 8 bit; L and ! also follow REP and SEP.
-  B, C, M, F?, Q  bank, colors, video mode (8/9), floating point help, halt
+  B, C, M, F?, Q  bank, colors, video mode (8/9/10), floating point help, halt
   Z [W]     IML BASIC: Z cold starts it, ZW warm starts it (keeping the program)
   PO        power off (IO_POWEROFF: the server stops and the console quits)
   P         the ROM filer (volumes, prefix, catalog; see docs/mli.md)
@@ -399,7 +403,7 @@ IO_MOUSE_STROBE = 0xdffc0d - (read) - The event: 0 none, 1 press, 2 release, 3 m
     (write any value) - Next event
 IO_MOUSEQ_SIZE = 0xdffc0e - (read) - Events in the queue (255 = 255 or more)
 IO_MOUSEQ_CLEAR = 0xdffc0f - (write any value) - Empty the mouse queue
-IO_CON_CLS = 0xdffc10 - (write any value) - Clear the text screen (video modes 8/9) to CHAROUT using COLOR
+IO_CON_CLS = 0xdffc10 - (write any value) - Clear the text screen (video modes 8/9/10) to CHAROUT using COLOR
 IO_CON_COLOR = 0xdffc11 - (read/write) - Set color byte to be used on next CLS or REGISTER operation
 IO_CON_CHAROUT = 0xdffc12 - (read/write) - Character to use for next CLS or REGISTER operation
 IO_CON_REGISTER = 0xdffc13 - (write any value) - Writes CHAROUT to screen, advances cursors/scrolls screen if necessary
@@ -551,7 +555,8 @@ Video modes:
 5 - 240x136 Medium-res 4096 colors
 6 - 480x272 High-res 4096 colors
 8 - 40x17 Text, 16 colors, 16 background colors
-9 - 80x34 Text, 16 colors, 16 background colors
+9 - 80x34 Text, 16 colors, 16 background colors (the usual one)
+10 - 160x68 Text, 16 colors, 16 background colors (TEXT(10) in BASIC, M A in the monitors)
 
 Every mode has 4 pages, at $E00000, $E40000, $E80000 and $EC0000. The consoles show
 the page in IO_VIEWPAGE; text output, the blitter and the character plotter draw on

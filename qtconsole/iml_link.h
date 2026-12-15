@@ -11,9 +11,9 @@
 extern "C" {
 #endif
 
-// the picture the console draws every mode into: 480 x 272, 0xAARRGGBB
-#define IML_SCREEN_W 480
-#define IML_SCREEN_H 272
+// the picture the console draws every mode into: 960 x 544 (mode 10's size), 0xAARRGGBB
+#define IML_SCREEN_W 960
+#define IML_SCREEN_H 544
 
 // mouse events (as in memio_driver.h)
 #define IML_MOUSE_PRESS 1
@@ -60,7 +60,7 @@ void iml_warm_reset(void);
 int iml_get_speed(void);
 void iml_set_speed(int a_mhz);
 void iml_request_poweroff(void);
-// a mouse event at A_X, A_Y in the 480 x 272 picture (clamped to it), converted to the
+// a mouse event at A_X, A_Y in the 960 x 544 picture (clamped to it), converted to the
 // current mode's units (pixels; the character cell in the text modes). A move to where the
 // last event was isn't sent
 void iml_mouse(int a_kind, int a_button, int a_x, int a_y);

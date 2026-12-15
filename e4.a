@@ -31,7 +31,7 @@ romstart
 	txs
 	sep #$20
 	!as
-	lda #$08
+	lda #$09			;80 column text
 	sta IO_VIDMODE
 	lda #$00
 	sta IO_CON_CURSORH

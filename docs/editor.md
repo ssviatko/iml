@@ -21,8 +21,11 @@ The editor draws straight into the video memory, so it needs a console that show
 screen: fconsole (X11) or nconsole (a terminal with 24 bit color). tconsole only prints
 what's written through the console soft switches, so the editor doesn't show there.
 
-The editor switches to 80 column text (mode 9). Rows 0-32 show the text and row 33 is the
-status bar, in inverted colors:
+The editor works in 80 column text (mode 9), or in 160 column text (mode 10) if that's
+the mode it was started in: from mode 8 or a graphics mode it switches to mode 9, and when
+it quits the mode it found comes back. In mode 9 rows 0-32 show the text and row 33 is the
+status bar; in mode 10 rows 0-66 show it and row 67 is the status bar. The status bar is
+in inverted colors:
 
     Line 12  Col 5  Len 1234  Free 64301  Ins  CR                    ^O ^Q menus
 
@@ -276,9 +279,11 @@ Memory the editor uses
 ----------------------
 
     $001028-$00102D  the EDIT vector
-    $DEB000-$DECFFF  the I/O buffer of the file being read or written, the screen
-                     as it was, the file name, the find text, the status bar, the
-                     MLI table, and the 68000 editor's variables ($DECC00)
+    $DEB000-$DECFFF  the I/O buffer of the file being read or written, the file
+                     name, the find text, the status bar, the MLI table, and the
+                     68000 editor's variables ($DECC00)
+    $DF0000-$DF54FF  the screen as it was (the first 21,760 bytes of video page 0:
+                     enough for mode 10's 160 x 68)
     $000E00-$000EFF  (65816) the editor's direct page
     $DECBD0          1 while it edits a file (the second entry)
     $DECBE0-$DECBE8  the parameter table of the monitors' X command

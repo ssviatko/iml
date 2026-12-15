@@ -491,13 +491,10 @@ st_list:
 	bcc @done
 	jsr listline
 	jsr linelen			; the rows it took (a long line wraps)
-	ldx #80
-	lda IO_VIDMODE
-	and #$00ff
-	cmp #9
-	beq +
-	ldx #40
-+	stx t0
+	phy
+	jsr scrsize			; (X: the width)
+	ply
+	stx t0
 	ldx #1
 	lda d0
 -	cmp t0

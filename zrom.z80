@@ -5,7 +5,7 @@
 ;   E addr byte...        enter bytes
 ;   F start end byte      fill memory
 ;   T start end dest      transfer (move) memory
-;   M mode                set the video mode: 8 = 40 columns, 9 = 80 columns
+;   M mode                set the video mode: 8 = 40 columns, 9 = 80, A (or 10) = 160
 ;   C start end other     compare two ranges
 ;   S start end byte...   search for bytes
 ;   U [start [end]]       unassemble (disassemble), a screenful if no end is given
@@ -466,7 +466,8 @@ f1:
 	inc hl
 	jr f1
 
-; M mode: set the video mode (8 or 9) and clear the screen
+; M mode: set the video mode (8, 9 or A; 10 means A too, though the number is hex) and
+; clear the screen
 cmd_mode:
 	call gethex
 	jp c,err
@@ -474,9 +475,13 @@ cmd_mode:
 	or a
 	jp nz,err
 	ld a,e
+	cp $10
+	jr nz,cm1
+	ld a,10
+cm1:
 	cp 8
 	jp c,err
-	cp 10
+	cp 11
 	jp nc,err
 setmode:			; set video mode A, cursor to the top left, clear the screen
 	ld (IO_VIDMODE),a
@@ -685,7 +690,7 @@ cmd_help:
 	defm "E a b..    enter",13
 	defm "F s e b    fill",13
 	defm "T s e d    move",13
-	defm "M 8|9      video mode",13
+	defm "M 8|9|A    video mode",13
 	defm "C s e o    compare",13
 	defm "S s e b..  search",13
 	defm "U [s [e]]  unassemble",13
@@ -1150,8 +1155,10 @@ u2:
 	ld a,(IO_VIDMODE)
 	cp 9
 	ld b,15			; 40 columns: 17 rows
-	jr nz,u3
+	jr c,u3
 	ld b,32			; 80 columns: 34 rows
+	jr z,u3
+	ld b,66			; 160 columns: 68 rows
 u3:
 	ld hl,(v_cur)
 u4:

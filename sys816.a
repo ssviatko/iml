@@ -367,7 +367,7 @@ fatal
 	sta IO_GR_LAYER+3
 	sta IO_VIEWPAGE			; page 0 shown and drawn on
 	sta IO_DRAWPAGE
-	lda #8
+	lda #9				; 80 column text
 	sta IO_VIDMODE
 	lda #0
 	sta IO_CON_CURSOR

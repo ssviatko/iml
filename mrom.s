@@ -8,7 +8,7 @@
 ;   E addr byte...        enter bytes
 ;   F start end byte      fill memory
 ;   T start end dest      transfer (move) memory
-;   M mode                set the video mode: 8 = 40 columns, 9 = 80 columns
+;   M mode                set the video mode: 8 = 40 columns, 9 = 80, A (or 10) = 160
 ;   C start end other     compare two ranges
 ;   S start end byte...   search for bytes
 ;   U [start [end]]       unassemble (disassemble), a screenful if no end is given
@@ -596,14 +596,18 @@ cmd_t:
 	bne.s .b
 	rts
 
-; M mode: set the video mode (8 or 9) and clear the screen
+; M mode: set the video mode (8, 9 or 10) and clear the screen
 cmd_m:
 	bsr gethex
 	bcs err
+	cmp.l #$10,d0			; (M 10 means mode 10 too, though the number is hex)
+	bne.s .h
+	moveq #10,d0
+.h:
 	cmp.l #8,d0
-	beq.s setmode
-	cmp.l #9,d0
-	bne err
+	bcs err
+	cmp.l #10,d0
+	bhi err
 setmode:			; set video mode D0, cursor to the top left, clear the screen
 	move.b d0,IO_VIDMODE
 	move.b #0,IO_CON_CURSORH
@@ -875,7 +879,7 @@ cmd_help:
 	PUTS <"E a b..    enter",13>
 	PUTS <"F s e b    fill",13>
 	PUTS <"T s e d    move",13>
-	PUTS <"M 8|9      video mode",13>
+	PUTS <"M 8|9|A    video mode (A or 10: mode 10)",13>
 	PUTS <"C s e o    compare",13>
 	PUTS <"S s e b..  search",13>
 	PUTS <"U [s [e]]  unassemble",13>
@@ -1104,8 +1108,11 @@ cmd_u:
 	bcc.s .range
 	moveq #14,d3			; 40 columns: 17 rows
 	cmp.b #9,IO_VIDMODE
-	bne.s .f
+	bcs.s .f
 	moveq #31,d3			; 80 columns: 34 rows
+	cmp.b #10,IO_VIDMODE
+	bne.s .f
+	moveq #65,d3			; 160 columns: 68 rows
 .f:
 	move.l v_cur,a4
 .fl:

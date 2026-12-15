@@ -221,7 +221,7 @@ fatal:
 	clr.b IO_GR_LAYER+3
 	clr.b IO_VIEWPAGE		; page 0 shown and drawn on
 	clr.b IO_DRAWPAGE
-	move.b #8,IO_VIDMODE
+	move.b #9,IO_VIDMODE		; 80 column text
 	clr.b IO_CON_CURSOR
 	move.b #$01,IO_CON_COLOR	; red on black
 	move.b #' ',IO_CON_CHAROUT

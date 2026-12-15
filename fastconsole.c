@@ -14,8 +14,8 @@
 #include "char_rom.h"
 #include "sound.h"
 
-#define DEFAULTX 480
-#define DEFAULTY 272
+#define DEFAULTX 960   // the picture every mode is drawn into (mode 10's size)
+#define DEFAULTY 544
 
 struct option g_options[] = {
     { "scale", required_argument, NULL, 's' },
@@ -34,7 +34,7 @@ static void usage(FILE *a_f)
         "usage: fconsole -e SERVER [options]\n"
         "\n"
         "  -e, --exec SERVER          the server to start and show (./m68k, ./65816, ./z80 ...)\n"
-        "  -s, --scale N              the window's size: N times 480 x 272, N = 2-8 (default 2)\n"
+        "  -s, --scale N              the window's size: N times 960 x 544, N = 1-4 (default 1)\n"
         "  -d, --sound-device NAME    the ALSA device for the sound (default \"default\";\n"
         "                             pipewire or pulse for the desktop's output, Bluetooth too)\n"
         "  -n, --no-sound             no sound device: the sounds play in silence\n"
@@ -65,7 +65,7 @@ static int runnable(const char *a_path)
 
 unsigned int g_width = DEFAULTX;
 unsigned int g_height = DEFAULTY;
-unsigned int g_scale = 2;
+unsigned int g_scale = 1;
 int *framebuf;
 uint64_t g_frames = 0;
 
@@ -191,6 +191,7 @@ void mouse_post(int a_kind, int a_button, int a_wx, int a_wy)
         case 1: case 5: l_w = 240; l_h = 136; break;
         case 8: l_w = 40; l_h = 17; break;
         case 9: l_w = 80; l_h = 34; break;
+        case 10: l_w = 160; l_h = 68; break;
         default: l_w = 480; l_h = 272; break;
     }
     l_cw = g_width / l_w;
@@ -215,28 +216,31 @@ void draw()
     int l_video_mode = mem[IOSTART + IO_VIDMODE];
     switch(l_video_mode) {
         case 0:
-            draw_gr(120, 68, g_scale * 4, 0);
+            draw_gr(120, 68, g_scale * 8, 0);
             break;
         case 1:
-            draw_gr(240, 136, g_scale * 2, 0);
+            draw_gr(240, 136, g_scale * 4, 0);
             break;
         case 2:
-            draw_gr(480, 272, g_scale, 0);
+            draw_gr(480, 272, g_scale * 2, 0);
             break;
         case 4:
-            draw_gr(120, 68, g_scale * 4, 1);
+            draw_gr(120, 68, g_scale * 8, 1);
             break;
         case 5:
-            draw_gr(240, 136, g_scale * 2, 1);
+            draw_gr(240, 136, g_scale * 4, 1);
             break;
         case 6:
-            draw_gr(480, 272, g_scale, 1);
+            draw_gr(480, 272, g_scale * 2, 1);
             break;
         case 8:
-            draw_text(40, 17, g_scale * 2);
+            draw_text(40, 17, g_scale * 4);
             break;
         case 9:
-            draw_text(80, 34, g_scale * 1);
+            draw_text(80, 34, g_scale * 2);
+            break;
+        case 10:
+            draw_text(160, 68, g_scale);
             break;
         default:
             break;
@@ -311,8 +315,8 @@ int main(int argc, char **argv)
     }
 
     // sanity check the scale
-    if ((g_scale <2) || (g_scale > 8)) {
-        fprintf(stderr, "fconsole: the scale must be 2-8\n");
+    if ((g_scale < 1) || (g_scale > 4)) {
+        fprintf(stderr, "fconsole: the scale must be 1-4\n");
         exit(1);
     }
     {			// the display first: without one, no server is left behind waiting

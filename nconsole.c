@@ -6,7 +6,8 @@
 // (and the video mode and the cursor) and redraws whatever changed, in an area centered on
 // the terminal. So everything shows, however it got there: CLS, the cursor position,
 // colors, and programs that write to the video memory directly, such as the screen editor.
-// The text modes use an 80 x 34 area (mode 8, 40 x 17, its top left). The graphics modes
+// Modes 8 and 9 use an 80 x 34 area (mode 8, 40 x 17, its top left), mode 10 160 x 68
+// (a terminal that big, or a small font). The graphics modes
 // are drawn pixel for pixel with the upper half block character: its foreground color is
 // the upper pixel, its background the lower one, so a character cell is two pixels and
 // modes 0/4 (120 x 68) take 120 x 34 cells, 1/5 (240 x 136) 240 x 68, and 2/6 (480 x 272)
@@ -62,6 +63,8 @@
 
 #define NC_COLS 80
 #define NC_ROWS 34
+#define TX_COLS 160			// the biggest text mode (10)
+#define TX_ROWS 68
 #define FRAME_NS 16666667L		// 60 frames a second
 #define KEY_NC_RESET (KEY_MAX + 1)	// our code for Ctrl-Alt-End
 #define KEY_NC_POWEROFF (KEY_MAX + 2)	// our code for Ctrl-Alt-Q
@@ -100,8 +103,8 @@ static int g_layout_mode = -1;		// the mode the area is laid out for (-1: text, 
 
 // what's on the terminal now: a character and its color byte for each cell, and the
 // colors last set (-1: unknown)
-static uint8_t g_shown_ch[NC_ROWS][NC_COLS];
-static uint8_t g_shown_at[NC_ROWS][NC_COLS];
+static uint8_t g_shown_ch[TX_ROWS][TX_COLS];
+static uint8_t g_shown_at[TX_ROWS][TX_COLS];
 static int g_shown_valid = 0;		// 0: draw everything next time
 static int g_shown_mode = -1;
 static int g_last_fg = -1, g_last_bg = -1;	// the colors set last (color keys, -1: unknown)
@@ -358,6 +361,9 @@ static void area_size(int a_mode, int *a_w, int *a_h)
 	if (gfx_mode(a_mode, &w, &h)) {
 		*a_w = w;
 		*a_h = h / 2;
+	} else if (a_mode == 10) {
+		*a_w = TX_COLS;
+		*a_h = TX_ROWS;
 	} else {
 		*a_w = NC_COLS;
 		*a_h = NC_ROWS;
@@ -395,12 +401,12 @@ static void place_area(void)
 	out_str("\033[?2026l");
 }
 
-// draw the text screen's changes (mode 8 or 9)
+// draw the text screen's changes (mode 8, 9 or 10)
 static void draw_text(int a_mode)
 {
 	unsigned char *mem = mem_driver_buffer();
-	int l_w = (a_mode == 9) ? 80 : 40;
-	int l_h = (a_mode == 9) ? 34 : 17;
+	int l_w, l_h;
+	text_size(a_mode, &l_w, &l_h);
 	int l_cursor = (mem[IOSTART + IO_CON_CURSOR] & 0x80) != 0;
 	int l_ch = mem[IOSTART + IO_CON_CURSORH];
 	int l_cv = mem[IOSTART + IO_CON_CURSORV];
@@ -494,7 +500,7 @@ static void draw_frame(void)
 		g_layout_mode = l_mode;
 		g_shown_mode = l_mode;
 		place_area();
-		if (!g_too_small && (l_mode != 8) && (l_mode != 9) && !gfx_mode(l_mode, &l_w, &l_h)) {
+		if (!g_too_small && !text_size(l_mode, &l_w, &l_h) && !gfx_mode(l_mode, &l_w, &l_h)) {
 			char l_s[64];
 			snprintf(l_s, sizeof(l_s), "[video mode %d: not a mode the console shows]", l_mode);
 			move_to(NC_ROWS / 2, (NC_COLS - (int)strlen(l_s)) / 2);
@@ -507,7 +513,7 @@ static void draw_frame(void)
 	}
 	mem[IOSTART + IO_VIDBUSY] = 0x80;	// (IO_VIDBUSY: drawing a frame)
 	out_str("\033[?2026h");		// (terminals that know it show the frame all at once)
-	if ((l_mode == 8) || (l_mode == 9))
+	if (text_size(l_mode, &l_w, &l_h))
 		draw_text(l_mode);
 	else if (gfx_mode(l_mode, &l_w, &l_h))
 		draw_gfx(l_mode);

@@ -93,7 +93,8 @@ Leave these alone:
     $001100-$001FFF  the MLI's and the ROM filer's working memory
     $DE8000-$DEB7FF  BASIC's file buffers, the ROM filer's and LOAD/SAVE's I/O buffers
                      (only matters when BASIC or the filer is in use)
-    $DEB000-$DECFFF  the screen editor's memory, while it runs (docs/editor.md)
+    $DEB000-$DECFFF  the screen editor's memory, while it runs (docs/editor.md),
+    $DF0000-$DF54FF  and the screen it saves
 
 plus, as usual, the monitor's and (if it's running) BASIC's memory: LOMEM-HIMEM,
 $10000-$CFFFFF by default. On the 65816 also $000000-$0002FF (the monitor's and

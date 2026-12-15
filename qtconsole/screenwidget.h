@@ -1,4 +1,4 @@
-// The machine's screen: the 480 x 272 picture scaled to fit the widget, keeping its shape
+// The machine's screen: the 960 x 544 picture scaled to fit the widget, keeping its shape
 // (any scale, not only whole numbers), with black bars where the window's shape differs.
 // It takes the keyboard and the mouse for the machine.
 #ifndef SCREENWIDGET_H
@@ -16,7 +16,7 @@ public:
     QImage &image() { return m_image; }
     void clear();                       // a black picture
     void setConnected(bool a_on);       // off: the hint is drawn, the input goes nowhere
-    // the size: 0 fits the picture to the widget (any scale, bars to keep its shape), 1-8
+    // the size: 0 fits the picture to the widget (any scale, bars to keep its shape), 1-4
     // that many screen pixels a machine pixel (the largest that fits when it doesn't)
     void setScale(int a_scale);
     int scale() const { return m_scale; }

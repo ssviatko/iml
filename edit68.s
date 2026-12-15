@@ -46,23 +46,23 @@ IO_VIEWPAGE	equ	IO+$18		; the video page shown
 IO_DRAWPAGE	equ	IO+$19		; the video page drawn on
 VID		equ	$e00000
 MLI		equ	$1010
-COLS		equ	80
-ROWS		equ	33		; text rows (the status bar is row 33)
-SCRBYTES	equ	80*34*2
+; the screen: 80 x 34 (mode 9), or 160 x 68 if the editor was started in mode 10. e_cols
+; and e_rows say which; the text has e_rows rows, the status bar is the row after them
+SCRBYTES	equ	160*68*2	; the most it uses of video page 0 (saved, put back)
 MPURPLE		equ	3		; the mouse cursor's color (the background of its cell)
 CHUNK		equ	$8000		; READ and WRITE this much at a time
 
 ; RAM
 E_IOBUF		equ	$deb000		; OPEN's I/O buffer (1024)
-E_SCR		equ	$deb400		; the screen as it was (5440)
+E_SCR		equ	$df0000		; the screen as it was (SCRBYTES: 21760)
 E_FNAME		equ	$deca00		; the file name (counted)
 E_FIND		equ	$deca48		; the text to find (counted)
 E_INP		equ	$deca90		; a prompt's input (counted)
-E_SBUF		equ	$decae0		; the status bar being built (80)
+E_SBUF		equ	$decae0		; the status bar being built (up to 160)
 E_MBUF		equ	$decb40		; a message being built (48)
 E_PARM		equ	$decb80		; an MLI parameter table (32)
 E_FMODE		equ	$decbd0		; 1: editing a file (started at +4)
-E_ROWS		equ	$decd00		; (l x ROWS+1) where each row started in the text (render)
+E_ROWS		equ	$decd00		; (l x e_rows+1) where each row started in the text (render)
 EV		equ	$decc00		; the variables (A5)
 
 ; variables (from A5). Positions in the text are offsets from the buffer's start
@@ -119,6 +119,8 @@ e_plo		equ	132		; (l) a drag: the text that may have changed color, from
 e_phi		equ	136		; (l) here to here
 e_vpage		equ	140		; the video page shown, as it was (the editor uses page 0)
 e_dpage		equ	141		; the video page drawn on, as it was
+e_cols		equ	144		; (l) the screen's columns (80 or 160)
+e_rows		equ	148		; (l) the text's rows (33 or 67; the status bar below them)
 
 ; ---------------------------------------------------------------- macros
 
@@ -273,7 +275,19 @@ edstart:
 	move.b d0,e_norm(a5)
 	ror.b #4,d0
 	move.b d0,e_inv(a5)
+	moveq #80,d0			; mode 10 stays (160 x 68); anything else is 9 (80 x 34)
+	moveq #33,d1
+	cmp.b #10,IO_VIDMODE
+	bne .m9
+	move.l #160,d0
+	moveq #67,d1
+.m9:
+	move.l d0,e_cols(a5)
+	move.l d1,e_rows(a5)
+	cmp.b #10,IO_VIDMODE
+	beq .m10
 	move.b #9,IO_VIDMODE
+.m10:
 	move.b #$80,IO_CON_CURSOR
 	; the mouse: polled. In supervisor mode, interrupts are masked and IO_MOUSEQ_INT is
 	; $80 (so fconsole hides X's pointer over the window: the cursor is a purple cell)
@@ -467,7 +481,7 @@ getev:
 	bne getev
 	clr.b e_blk(a5)			; a click: no block
 	moveq #0,d0
-	cmp.w #ROWS,d2
+	cmp.w e_rows+2(a5),d2
 	bcc .r				; (on the status bar)
 	bsr mpos
 	move.l d0,e_cur(a5)
@@ -482,7 +496,7 @@ getev:
 ; moves; a release of the left button ends a drag. Keeps all but D0-D4
 mtake:
 	moveq #0,d1
-	move.b IO_MOUSE_EVENT_X,d1	; (mode 9: under 256)
+	move.b IO_MOUSE_EVENT_X,d1	; (modes 9 and 10: under 256)
 	moveq #0,d2
 	move.b IO_MOUSE_EVENT_Y,d2
 	moveq #0,d3
@@ -496,13 +510,14 @@ mtake:
 	bne .p
 	clr.b e_drag(a5)
 .p:
-	cmp.w #COLS,d1
+	cmp.w e_cols+2(a5),d1
 	bcs .x
-	moveq #COLS-1,d1
+	move.w e_cols+2(a5),d1
+	subq.w #1,d1
 .x:
-	cmp.w #ROWS+1,d2
-	bcs .y
-	moveq #ROWS,d2
+	cmp.w e_rows+2(a5),d2
+	bls .y
+	move.w e_rows+2(a5),d2
 .y:
 	cmp.w e_mx(a5),d1
 	bne .mv
@@ -539,7 +554,8 @@ mshow:
 	bmi .r
 	movem.l d0-d1/a0,-(sp)
 	move.w e_my(a5),d0
-	mulu #COLS*2,d0
+	mulu e_cols+2(a5),d0
+	add.l d0,d0
 	move.w e_mx(a5),d1
 	add.w d1,d1
 	add.w d1,d0
@@ -567,9 +583,10 @@ mshow:
 mpos:
 	movem.l d1-d4,-(sp)
 	move.l d1,d3
-	cmp.w #ROWS,d2
+	cmp.w e_rows+2(a5),d2
 	bcs .a
-	moveq #ROWS-1,d2
+	move.w e_rows+2(a5),d2
+	subq.w #1,d2
 .a:
 	move.l e_top(a5),d0
 .l:
@@ -829,7 +846,8 @@ k_wleft:
 
 ; ^R: a screen up (the text and the cursor move together)
 k_pgup:
-	moveq #ROWS-2,d7
+	move.l e_rows(a5),d7
+	subq.w #2,d7
 .l:
 	move.l e_top(a5),d0
 	beq .c
@@ -845,7 +863,8 @@ k_pgup:
 ; ^C: a screen down
 k_pgdn:
 	st e_vert(a5)
-	moveq #ROWS-2,d7
+	move.l e_rows(a5),d7
+	subq.w #2,d7
 .l:
 	move.l e_cur(a5),d0
 	bsr lineend
@@ -872,7 +891,7 @@ k_scrup:
 	subq.l #1,e_topln(a5)
 	move.l e_row(a5),d0
 	addq.l #1,d0
-	cmp.l #ROWS,d0
+	cmp.l e_rows(a5),d0
 	bcs .r
 	bra k_up			; it was on the bottom row
 .r:
@@ -1439,8 +1458,8 @@ ask:
 	move.l a2,d1
 	sub.l #E_SBUF,d1
 	move.b d1,IO_CON_CURSORH
-	move.b #ROWS,IO_CON_CURSORV
-	moveq #COLS,d1
+	move.b e_rows+3(a5),IO_CON_CURSORV
+	move.l e_cols(a5),d1
 	bsr spad
 	lea E_SBUF,a0
 	bsr srow
@@ -1901,7 +1920,7 @@ visible:
 	addq.l #1,d5
 	bra .c
 .s:
-	cmp.l #ROWS,d5			; below the bottom: the top comes down
+	cmp.l e_rows(a5),d5		; below the bottom: the top comes down
 	bcs .h
 	move.l e_top(a5),d0
 	bsr lineend
@@ -1918,7 +1937,7 @@ visible:
 	move.l e_lcol(a5),d1		; the column: on the screen, or the screen moves
 	cmp.l d1,d0			; (to have the cursor 60 columns in)
 	bcs .x
-	add.l #COLS,d1
+	add.l e_cols(a5),d1
 	cmp.l d1,d0
 	bcs .r
 .x:
@@ -1945,7 +1964,7 @@ render:
 	lea E_ROWS,a2
 .row:
 	move.l d2,(a2)+
-	cmp.w #ROWS,d6
+	cmp.w e_rows+2(a5),d6
 	bcc .stat
 	bsr drow
 	addq.w #1,d6
@@ -1973,7 +1992,7 @@ prender:
 	move.l e_len(a5),d5
 	moveq #0,d6
 .r:
-	cmp.w #ROWS,d6
+	cmp.w e_rows+2(a5),d6
 	bcc .f
 	move.l (a2)+,d2			; the row's start
 	cmp.l e_phi(a5),d2
@@ -1986,7 +2005,8 @@ prender:
 	bsr drow
 	bra .n
 .s:
-	lea COLS*2(a1),a1
+	adda.l e_cols(a5),a1
+	adda.l e_cols(a5),a1
 .n:
 	addq.w #1,d6
 	bra .r
@@ -2023,7 +2043,7 @@ drow:
 	subq.l #1,d1
 	bra .sk
 .ch:
-	cmp.w #COLS,d3
+	cmp.w e_cols+2(a5),d3
 	bcc .long
 	cmp.l d5,d2
 	bcc .eot
@@ -2057,7 +2077,7 @@ drow:
 .fill:
 	move.b e_norm(a5),d1
 .f:
-	cmp.w #COLS,d3
+	cmp.w e_cols+2(a5),d3
 	bcc .next
 	move.b #' ',(a1)+
 	move.b d1,(a1)+
@@ -2131,20 +2151,26 @@ status:
 	lea st_cr(pc),a0
 	bsr sstr
 .nc:
-	moveq #69,d1
+	move.l e_cols(a5),d1
+	sub.l #11,d1			; (the menu hint at the right end)
 	bsr spad
 	lea st_mn(pc),a0
 	bsr sstr
 .pad:
-	moveq #COLS,d1
+	move.l e_cols(a5),d1
 	bsr spad
 	lea E_SBUF,a0			; to the screen, inverted
-; put the 80 characters at A0 on the status row. Keeps all
+; put the e_cols characters at A0 on the status row. Keeps all
 srow:
 	movem.l d0-d1/a0-a1,-(sp)
-	lea VID+ROWS*COLS*2,a1
+	move.l e_rows(a5),d0
+	mulu e_cols+2(a5),d0
+	add.l d0,d0
+	lea VID,a1
+	adda.l d0,a1
 	move.b e_inv(a5),d1
-	moveq #COLS-1,d0
+	move.l e_cols(a5),d0
+	subq.w #1,d0
 .w:
 	move.b (a0)+,(a1)+
 	move.b d1,(a1)+
@@ -2247,12 +2273,12 @@ prompt:
 	dbra d1,.cl
 	move.l a2,d3
 	sub.l #E_SBUF,d3		; the cursor
-	moveq #COLS,d1
+	move.l e_cols(a5),d1
 	bsr spad
 	lea E_SBUF,a0
 	bsr srow
 	move.b d3,IO_CON_CURSORH
-	move.b #ROWS,IO_CON_CURSORV
+	move.b e_rows+3(a5),IO_CON_CURSORV
 	bsr getkey
 	cmp.b #13,d0
 	beq .ok

@@ -14,7 +14,7 @@ class QLabel;
 struct Prefs
 {
     QString sound;          // the ALSA device: "" the default, "none" no sound
-    int scale = 0;          // 0 fit to the window (any scale, bars at the sides), 1-8 times
+    int scale = 0;          // 0 fit to the window (any scale, bars at the sides), 1-4 times
     bool smooth = false;    // smooth (filtered) scaling instead of sharp pixels
     bool statusBar = true;
 
@@ -22,7 +22,7 @@ struct Prefs
     void save() const;
 };
 
-#define PREFS_SCALE_MAX 8
+#define PREFS_SCALE_MAX 4
 
 class PreferencesDialog : public QDialog
 {

@@ -194,17 +194,16 @@ st_gr:
 @fc:
 	jmp fcerr
 
-; TEXT(mode): 8 (40 columns) or 9 (80 columns). Clears the screen
+; TEXT(mode): 8 (40 columns), 9 (80 columns) or 10 (160 columns). Clears the screen
 st_text:
 	jsr gf_arg1
 	lda d0+2
 	bne @fc
 	lda d0
 	cmp #8
-	beq @ok
-	cmp #9
-	bne @fc
-@ok:
+	bcc @fc
+	cmp #11
+	bcs @fc
 	jsr gf_setmode
 	jmp st_cls
 @fc:

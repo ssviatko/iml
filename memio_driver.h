@@ -304,7 +304,7 @@ const static uint16_t IO_CMD_KEYPRESS = 0xF901;
 const static uint16_t IO_CMD_WARMRESET = 0xF902;
 // server -> client: a character written to the text console (IO_CON_REGISTER or IO_CON_CR).
 // Only sent to a client that connected with IO_CMD_CLIENTALIVE byte = IO_CLIENT_TEXTSTREAM,
-// and only in the text modes (8/9).
+// and only in the text modes (8, 9, 10).
 const static uint16_t IO_CMD_CONCHAR = 0xF903;
 const static uint8_t IO_CLIENT_TEXTSTREAM = 1;
 // server -> client: the machine was powered off (IO_POWEROFF). The client says so and
@@ -354,6 +354,19 @@ static inline uint32_t vid_view_base(const unsigned char *a_mem)
 static inline uint32_t vid_draw_base(const unsigned char *a_mem)
 {
 	return VIDSTART + (a_mem[IOSTART + IO_DRAWPAGE] & (VIDPAGES - 1)) * VIDPAGESIZE;
+}
+
+// the size of text mode A_MODE in characters (8: 40 x 17, 9: 80 x 34, 10: 160 x 68); 0 if
+// it isn't a text mode. A character is 2 bytes (the code, then the colors: foreground in
+// the low nibble, background in the high one), row by row from the page's start
+static inline int text_size(int a_mode, int *a_w, int *a_h)
+{
+	switch (a_mode) {
+	case 8: *a_w = 40; *a_h = 17; return 1;
+	case 9: *a_w = 80; *a_h = 34; return 1;
+	case 10: *a_w = 160; *a_h = 68; return 1;
+	default: *a_w = 0; *a_h = 0; return 0;
+	}
 }
 
 // memory driver

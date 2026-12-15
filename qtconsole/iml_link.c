@@ -1,5 +1,5 @@
 // The Qt console's link to the IML machine (see iml_link.h). The drawing is fastconsole.c's,
-// at scale 1: every mode fills the same 480 x 272 picture, which the window then scales.
+// at scale 1: every mode fills the same 960 x 544 picture, which the window then scales.
 #include "iml_link.h"
 #include "memio_driver.h"
 #include "char_rom.h"
@@ -174,14 +174,15 @@ void iml_render(uint32_t *a_pix)
     unsigned char *mem = mem_driver_buffer();
     mem[IOSTART + IO_VIDBUSY] = 0x80;  // (IO_VIDBUSY: drawing a frame)
     switch (mem[IOSTART + IO_VIDMODE]) {
-        case 0: draw_gr(a_pix, 120, 68, 4, 0); break;
-        case 1: draw_gr(a_pix, 240, 136, 2, 0); break;
-        case 2: draw_gr(a_pix, 480, 272, 1, 0); break;
-        case 4: draw_gr(a_pix, 120, 68, 4, 1); break;
-        case 5: draw_gr(a_pix, 240, 136, 2, 1); break;
-        case 6: draw_gr(a_pix, 480, 272, 1, 1); break;
-        case 8: draw_text(a_pix, 40, 17, 2); break;
-        case 9: draw_text(a_pix, 80, 34, 1); break;
+        case 0: draw_gr(a_pix, 120, 68, 8, 0); break;
+        case 1: draw_gr(a_pix, 240, 136, 4, 0); break;
+        case 2: draw_gr(a_pix, 480, 272, 2, 0); break;
+        case 4: draw_gr(a_pix, 120, 68, 8, 1); break;
+        case 5: draw_gr(a_pix, 240, 136, 4, 1); break;
+        case 6: draw_gr(a_pix, 480, 272, 2, 1); break;
+        case 8: draw_text(a_pix, 40, 17, 4); break;
+        case 9: draw_text(a_pix, 80, 34, 2); break;
+        case 10: draw_text(a_pix, 160, 68, 1); break;
         default: break;   // (an unknown mode: the last picture stays)
     }
 }
@@ -231,6 +232,7 @@ void iml_mouse(int a_kind, int a_button, int a_x, int a_y)
         case 1: case 5: l_w = 240; l_h = 136; break;
         case 8: l_w = 40; l_h = 17; break;
         case 9: l_w = 80; l_h = 34; break;
+        case 10: l_w = 160; l_h = 68; break;
         default: l_w = 480; l_h = 272; break;
     }
     if (a_x < 0) a_x = 0;

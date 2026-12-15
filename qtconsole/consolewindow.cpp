@@ -105,7 +105,7 @@ ConsoleWindow::ConsoleWindow(QWidget *a_parent) : QMainWindow(a_parent)
 
     QSettings l_s;
     if (!restoreGeometry(l_s.value("geometry").toByteArray()))
-        resize(IML_SCREEN_W * 2, IML_SCREEN_H * 2 + menuBar()->sizeHint().height()
+        resize(IML_SCREEN_W, IML_SCREEN_H + menuBar()->sizeHint().height()
             + statusBar()->sizeHint().height());
     QTimer::singleShot(0, this, &ConsoleWindow::fitWindowToScale);  // (once it's laid out)
 

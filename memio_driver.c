@@ -1185,53 +1185,38 @@ void kbd_clear()
 	g_shm_ptr[IOSTART + IO_KEYQ_WAITING] = 0;
 }
 
+// the text console's registers and screen, unsigned (columns and rows go past 127 in mode 10)
+#define G_U ((unsigned char *)g_shm_ptr)
+
 void con_cls()
 {
-	// clear the text screen
-	uint8_t l_w;
-	uint8_t l_h;
-	if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x08) {
-		l_w = 40;
-		l_h = 17;
-	} else if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x09) {
-		l_w = 80;
-		l_h = 34;
-	} else {
-		// not in either of the text modes, so do nothing
-		l_w = 0;
-		l_h = 0;
-	}
+	// clear the text screen (nothing in a graphics mode)
+	int l_w, l_h;
+	text_size(G_U[IOSTART + IO_VIDMODE], &l_w, &l_h);
 	uint32_t l_v = vid_draw_base((unsigned char *)g_shm_ptr);	// (the page drawn on)
-	for (unsigned int h = 0; h < l_h; ++h) {
-		for (unsigned int w = 0; w < l_w; ++w) {
-			g_shm_ptr[l_v + (h * l_w * 2) + (w * 2)] = g_shm_ptr[IOSTART + IO_CON_CHAROUT];
-			g_shm_ptr[l_v + (h * l_w * 2) + (w * 2) + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
+	for (int h = 0; h < l_h; ++h) {
+		for (int w = 0; w < l_w; ++w) {
+			G_U[l_v + (h * l_w * 2) + (w * 2)] = G_U[IOSTART + IO_CON_CHAROUT];
+			G_U[l_v + (h * l_w * 2) + (w * 2) + 1] = G_U[IOSTART + IO_CON_COLOR];
 		}
 	}
 }
 
 static void scrollup()
 {
-	uint8_t l_w = 0;
-	uint8_t l_h = 0;
-	if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x08) {
-		l_w = 40;
-		l_h = 17;
-	} else if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x09) {
-		l_w = 80;
-		l_h = 34;
-	}
-	if (g_shm_ptr[IOSTART + IO_CON_CURSORV] >= l_h) {
-		g_shm_ptr[IOSTART + IO_CON_CURSORV] = l_h - 1;
+	int l_w, l_h;
+	text_size(G_U[IOSTART + IO_VIDMODE], &l_w, &l_h);
+	if (G_U[IOSTART + IO_CON_CURSORV] >= l_h) {
+		G_U[IOSTART + IO_CON_CURSORV] = l_h - 1;
 		// scroll the screen (the page drawn on)
 		uint32_t l_v = vid_draw_base((unsigned char *)g_shm_ptr);
 		for (uint32_t d = l_v; d < l_v + (l_w * 2) * (l_h - 1); ++d) {
-			g_shm_ptr[d] = g_shm_ptr[d + (l_w * 2)];
+			G_U[d] = G_U[d + (l_w * 2)];
 		}
 		// blank out the last line
 		for (uint32_t d = l_v + (l_w * 2) * (l_h - 1); d < l_v + (l_w * 2) * l_h; d += 2) {
-			g_shm_ptr[d] = 0x20;
-			g_shm_ptr[d + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
+			G_U[d] = 0x20;
+			G_U[d + 1] = G_U[IOSTART + IO_CON_COLOR];
 		}
 	}
 }
@@ -1239,69 +1224,63 @@ static void scrollup()
 // send a console character to a text stream client (in the text modes only)
 static void con_stream(uint8_t a_char)
 {
-	uint8_t l_mode = g_shm_ptr[IOSTART + IO_VIDMODE];
+	int l_w, l_h;
 
-	if (g_con_stream && ((l_mode == 0x08) || (l_mode == 0x09)))
+	if (g_con_stream && text_size(G_U[IOSTART + IO_VIDMODE], &l_w, &l_h))
 		io_driver_post_forward(IO_CMD_CONCHAR, a_char);
 }
 
 void con_register()
 {
-	uint8_t l_w;
-	if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x08) {
-		l_w = 40;
-	} else if (g_shm_ptr[IOSTART + IO_VIDMODE] == 0x09) {
-		l_w = 80;
-	} else {
-		// not in either of the text modes, so print no character
-		return;
-	}
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] != 0x0d)
-		con_stream(g_shm_ptr[IOSTART + IO_CON_CHAROUT]); // (CR is sent by con_cr)
+	int l_w, l_h;
+	if (!text_size(G_U[IOSTART + IO_VIDMODE], &l_w, &l_h))
+		return;	// not a text mode, so print no character
+	if (G_U[IOSTART + IO_CON_CHAROUT] != 0x0d)
+		con_stream(G_U[IOSTART + IO_CON_CHAROUT]); // (CR is sent by con_cr)
 	// check for CR
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] == 0x0d) {
+	if (G_U[IOSTART + IO_CON_CHAROUT] == 0x0d) {
 		con_cr();
 		return;
 	}
 	// ctrl-H (0x08)
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] == 0x08) {
-		if (g_shm_ptr[IOSTART + IO_CON_CURSORH] != 0) {
-			g_shm_ptr[IOSTART + IO_CON_CURSORH]--;
+	if (G_U[IOSTART + IO_CON_CHAROUT] == 0x08) {
+		if (G_U[IOSTART + IO_CON_CURSORH] != 0) {
+			G_U[IOSTART + IO_CON_CURSORH]--;
 		} else {
-			if (g_shm_ptr[IOSTART + IO_CON_CURSORV] != 0) {
-				g_shm_ptr[IOSTART + IO_CON_CURSORV]--;
-				g_shm_ptr[IOSTART + IO_CON_CURSORH] = l_w - 1;
+			if (G_U[IOSTART + IO_CON_CURSORV] != 0) {
+				G_U[IOSTART + IO_CON_CURSORV]--;
+				G_U[IOSTART + IO_CON_CURSORH] = l_w - 1;
 			}
 		}
 		return;
 	}
 	// ctrl-I (0x09)
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] == 0x09) {
-		if (g_shm_ptr[IOSTART + IO_CON_CURSORV] != 0) {
-			g_shm_ptr[IOSTART + IO_CON_CURSORV]--;
+	if (G_U[IOSTART + IO_CON_CHAROUT] == 0x09) {
+		if (G_U[IOSTART + IO_CON_CURSORV] != 0) {
+			G_U[IOSTART + IO_CON_CURSORV]--;
 		}
 		return;
 	}
 	// ctrl-J (0x0a)
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] == 0x0a) {
-		g_shm_ptr[IOSTART + IO_CON_CURSORV] += 1;
+	if (G_U[IOSTART + IO_CON_CHAROUT] == 0x0a) {
+		G_U[IOSTART + IO_CON_CURSORV] += 1;
 		scrollup();
 		return;
 	}
 	// ctrl-k (0x0b)
-	if (g_shm_ptr[IOSTART + IO_CON_CHAROUT] == 0x0b) {
+	if (G_U[IOSTART + IO_CON_CHAROUT] == 0x0b) {
 		goto register_advance;
 	}
 	// place the character at the cursor position
-	uint32_t l_base = vid_draw_base((unsigned char *)g_shm_ptr) + (g_shm_ptr[IOSTART + IO_CON_CURSORH] * 2) + (l_w * g_shm_ptr[IOSTART + IO_CON_CURSORV] * 2);
-    g_shm_ptr[l_base] = g_shm_ptr[IOSTART + IO_CON_CHAROUT];
-    g_shm_ptr[l_base + 1] = g_shm_ptr[IOSTART + IO_CON_COLOR];
+	uint32_t l_base = vid_draw_base((unsigned char *)g_shm_ptr) + (G_U[IOSTART + IO_CON_CURSORH] * 2) + (l_w * G_U[IOSTART + IO_CON_CURSORV] * 2);
+    G_U[l_base] = G_U[IOSTART + IO_CON_CHAROUT];
+    G_U[l_base + 1] = G_U[IOSTART + IO_CON_COLOR];
 	// advance the cursor
 register_advance:
-	g_shm_ptr[IOSTART + IO_CON_CURSORH] += 1;
-	if (g_shm_ptr[IOSTART + IO_CON_CURSORH] >= l_w) {
-		g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
-		g_shm_ptr[IOSTART + IO_CON_CURSORV] += 1;
+	G_U[IOSTART + IO_CON_CURSORH] += 1;
+	if (G_U[IOSTART + IO_CON_CURSORH] >= l_w) {
+		G_U[IOSTART + IO_CON_CURSORH] = 0;
+		G_U[IOSTART + IO_CON_CURSORV] += 1;
 		scrollup();
 	}
 }
@@ -1309,8 +1288,8 @@ register_advance:
 void con_cr()
 {
 	con_stream(0x0d);
-	g_shm_ptr[IOSTART + IO_CON_CURSORH] = 0;
-	g_shm_ptr[IOSTART + IO_CON_CURSORV] += 1;
+	G_U[IOSTART + IO_CON_CURSORH] = 0;
+	G_U[IOSTART + IO_CON_CURSORV] += 1;
 	scrollup();
 }
 

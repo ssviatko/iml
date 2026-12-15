@@ -92,15 +92,17 @@ from. It stops when you choose Disconnect or close the window, as it does with f
 
 - **Fit to window** (the default) scales the picture to the window at any size,
   whole-number scales or not. Where the window's shape differs from the screen's
-  (480 x 272), black bars fill the sides or the top and bottom.
-- **1x ... 8x** draws each machine pixel as that many screen pixels, and sizes the
+  (960 x 544: mode 10's 160 x 68 characters of 6 x 8 pixels; the other modes are drawn
+  into it 2, 4 or 8 times as big), black bars fill the sides or the top and bottom.
+- **1x ... 4x** draws each pixel of that picture as that many screen pixels, and sizes the
   window to fit. Maximized or full screen, the picture stays at that scale in the
   middle. A window too small for the scale gets the largest whole number that fits.
 - **Smooth scaling** filters the picture. When it is off (the default), pixels stay
   sharp, though at scales that aren't whole numbers some are a screen pixel wider than
   others.
 
-The settings are kept in `~/.config/IML/qconsole.conf`. The `-d` and `-n` options choose
+The settings are kept in `~/.config/IML/qconsole.conf` (a scale saved by an older
+version, which counted in 480 x 272 pictures, is halved, rounded up). The `-d` and `-n` options choose
 the sound device for one run without changing the saved setting.
 
 ## Adding a setting

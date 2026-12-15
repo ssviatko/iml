@@ -1998,11 +1998,10 @@ st_list:
 	bhi .done
 	bsr listline
 	bsr linelen			; the rows it took (a long line wraps)
-	moveq #80,d1
-	cmp.b #9,IO_VIDMODE
-	beq .w
-	moveq #40,d1
-.w:
+	move.l d0,-(sp)
+	bsr scrsize
+	move.l d0,d1			; (the width)
+	move.l (sp)+,d0
 	divu d1,d0
 	and.l #$ffff,d0
 	addq.l #1,d0
@@ -2698,13 +2697,7 @@ st_locate:
 	move.l d3,d2			; just a row: column 0
 	moveq #0,d3
 .chk:
-	moveq #80,d0
-	moveq #34,d1
-	cmp.b #9,IO_VIDMODE
-	beq .s
-	moveq #40,d0
-	moveq #17,d1
-.s:
+	bsr scrsize
 	cmp.l d0,d3
 	bcc .fc
 	cmp.l d1,d2
@@ -5147,6 +5140,24 @@ gargs:
 .fc:
 	ERROR E_FC
 
+; the text screen's size: D0 = the columns, D1 = the rows (mode 9: 80 x 34, 10: 160 x 68,
+; anything else 40 x 17). Keeps D2-D7/A0-A6
+scrsize:
+	moveq #80,d0
+	moveq #34,d1
+	cmp.b #9,IO_VIDMODE
+	beq .r
+	cmp.b #10,IO_VIDMODE
+	beq .t
+	moveq #40,d0
+	moveq #17,d1
+.r:
+	rts
+.t:
+	move.l #160,d0
+	moveq #68,d1
+	rts
+
 ; after an error or Ctrl-Z in a graphics mode, go back to text so the message shows
 textback:
 	cmp.b #8,IO_VIDMODE
@@ -5171,17 +5182,17 @@ st_gr:
 .fc:
 	ERROR E_FC
 
-; TEXT(mode): 8 (40 columns) or 9 (80 columns). Clears the screen
+; TEXT(mode): 8 (40 columns), 9 (80 columns) or 10 (160 columns). Clears the screen
 st_text:
 	moveq #1,d0
 	moveq #1,d1
 	bsr gargs
 	move.l D_GARG(a6),d0
 	cmp.l #8,d0
-	beq .ok
-	cmp.l #9,d0
-	bne .fc
-.ok:
+	bcs .fc
+	cmp.l #10,d0
+	bhi .fc
+
 	move.b d0,IO_VIDMODE
 	bra st_cls
 .fc:
@@ -11816,11 +11827,10 @@ st_type:
 	jsr pgstart
 	bsr lsopen
 	bne ferr
-	moveq #80,d4
-	cmp.b #9,IO_VIDMODE
-	beq .w
-	moveq #40,d4
-.w:
+	movem.l d0-d1,-(sp)
+	bsr scrsize
+	move.l d0,d4			; (the width)
+	movem.l (sp)+,d0-d1
 	moveq #0,d3
 	moveq #0,d6
 .rd:
@@ -12647,10 +12657,9 @@ st_help:
 	bmi .lq
 	lea helptab(pc),a2
 	moveq #0,d4			; column
-	moveq #66,d7			; the last column a name can start in
-	cmp.b #9,IO_VIDMODE
-	beq .ll
-	moveq #26,d7
+	bsr scrsize
+	move.l d0,d7
+	sub.w #14,d7			; the last column a name can start in
 .ll:
 	tst.b (a2)
 	beq .le
@@ -12741,10 +12750,11 @@ pgstart:
 ; space goes on, anything else stops
 pager:
 	move.l a0,a2
-	moveq #79,d5			; the width we fill (one less than the screen's)
-	cmp.b #9,IO_VIDMODE
-	beq .line
-	moveq #39,d5
+	movem.l d0-d1,-(sp)
+	bsr scrsize
+	move.l d0,d5
+	subq.w #1,d5			; the width we fill (one less than the screen's)
+	movem.l (sp)+,d0-d1
 .line:
 	tst.b (a2)
 	beq .done
@@ -12848,11 +12858,11 @@ pager:
 ; the reader wants to stop. keeps D1-D7/A1-A6
 pgrows:
 	add.w d0,D_PGROW(a6)
-	moveq #33,d0			; rows before a pause
-	cmp.b #9,IO_VIDMODE
-	beq .h
-	moveq #16,d0
-.h:
+	move.l d1,-(sp)
+	bsr scrsize
+	move.l d1,d0
+	subq.w #1,d0			; rows before a pause
+	move.l (sp)+,d1
 	cmp.w D_PGROW(a6),d0
 	bhi pg_ok
 	clr.w D_PGROW(a6)
@@ -13034,7 +13044,8 @@ helptab:
 	dc.b 0
 	dc.b "LOCATE",0,0
 	dc.b "LOCATE(column, row)   or   LOCATE(row)",10
-	dc.b "Move the text cursor (from 0: columns 0-79, rows 0-33 in 80 columns).",10
+	dc.b "Move the text cursor (from 0: columns 0-79, rows 0-33 in 80 columns;",10
+	dc.b "0-159 and 0-67 in 160).",10
 	dc.b 0
 	dc.b "COLOR",0,0
 	dc.b "COLOR(foreground [, background])",10
@@ -13096,7 +13107,7 @@ helptab:
 	dc.b "GR",0,"TEXT",0,0
 	dc.b "GR(mode): graphics, cleared. 0/1/2: 120x68, 240x136, 480x272 in 16 colors;",10
 	dc.b "4/5/6: the same sizes in 4096 colors ($RGB; $1RGB fills, see HELP FILL).",10
-	dc.b "TEXT(8) or TEXT(9): back to 40 or 80 column text.",10
+	dc.b "TEXT(8), TEXT(9) or TEXT(10): back to 40, 80 or 160 column text.",10
 	dc.b "Drawing: GRCLS, GRCOLOR, PLOT, LINE, RECTANGLE, FILLRECTANGLE, CIRCLE,",10
 	dc.b "FILLCIRCLE, GRADRECTANGLE, GRADCIRCLE, DITHER, DRAWTEXT.",10
 	dc.b 0
@@ -13590,7 +13601,7 @@ helptab:
 	dc.b "  FOR I = 1 TO 5: PRINT I: SLEEP 1000: NEXT",10
 	dc.b 0
 	dc.b "EDIT",0,0
-	dc.b "EDIT   the program in the screen editor (80 columns; see docs/editor.md).",10
+	dc.b "EDIT   the program in the screen editor (80 or 160 columns; docs/editor.md).",10
 	dc.b "       ^O X ends it, and the text becomes the program again (a line with",10
 	dc.b "       an error is reported and skipped). Arrows or ^E ^X ^S ^D move,",10
 	dc.b "       Delete/^G delete, ^Y deletes a line, ^O and ^Q show their menus.",10
