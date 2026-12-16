@@ -1211,15 +1211,19 @@ MOUSEX, MOUSEY
 MOUSEB
     The button held now, numbered as X numbers them: 1 left, 2 middle, 3
     right (the lowest if more than one is held), or 0. A turn of the wheel
-    is a press and release at once, so it's never held: MOUSEB queues the
-    notches, 4 up or 5 down, and returns each one once, in order, before
-    any button held. Up to 7 wait (more are dropped), so a quick spin of
-    the wheel isn't lost between two looks.
+    is a press and release at once, so it's never held: MOUSEB returns a
+    notch, 4 up or 5 down, once, before any button held. In an ON MOUSE
+    handler, or after MOUSEEVENT took a press, that's the event's own
+    notch (as EVENTB); otherwise it's the latest notch. Nothing is queued
+    up, so MOUSEB never lags behind the wheel: for every notch of a fast
+    spin, use ON MOUSE GOSUB or MOUSEEVENT.
 MOUSEEVENT
     Takes the next event from the mouse's queue and returns what it was: 1 a
     button pressed, 2 released, 3 the mouse moved, or 0 if the queue is empty.
     The queue keeps up to 31 events while the program is busy (more are
-    dropped), so no click is missed between two looks.
+    dropped), so no click is missed between two looks. Moves don't pile up:
+    a move while the newest event waiting is a move only updates that one,
+    so once the mouse stops, MOUSEEVENT soon returns 0.
 EVENTX, EVENTY, EVENTB
     Where the last event MOUSEEVENT took happened, and its button (1 left, 2
     middle, 3 right, 4 and 5 the wheel; 0 for a move). They stay the same when
@@ -1232,14 +1236,17 @@ ON MOUSE GOSUB line
     From now on, when a button is pressed, the program GOSUBs line between two
     statements, and RETURN goes back to the statement it was about to run.
     EVENTX, EVENTY and EVENTB say where the press was and which button. While
-    the handler runs, the next press waits for it to RETURN (one press waits;
-    more are dropped). ON MOUSE GOSUB 0 turns it off; RUN, NEW and CLEAR do too.
-    Presses also go into MOUSEEVENT's queue, so a program uses one or the other.
+    the handler runs, the presses after it wait their turn: every press is
+    kept (up to 15 wait; more are dropped) and the handler gets them one at a
+    time, in order, one each time it's GOSUBbed, so every wheel notch of a
+    fast spin arrives. Presses from before ON MOUSE GOSUB was run don't count.
+    ON MOUSE GOSUB 0 turns it off; RUN, NEW and CLEAR do too. ON MOUSE has its
+    own queue: MOUSEEVENT still sees every event (presses too).
       10 GR(6): MOUSE ON: ON MOUSE GOSUB 100
       20 GOTO 20
       100 FILLCIRCLE(EVENTX - 5, EVENTY - 5, EVENTX + 5, EVENTY + 5, &HF00): RETURN
 
-BASIC keeps the queue at $DFEE00-$DFEF1F. The mouse's own soft switches
+BASIC keeps the queues at $DFEE00-$DFEF9F. The mouse's own soft switches
 (IO_MOUSE_*, $DFFC06-$DFFC0F) are in the README.
 
 

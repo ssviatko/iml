@@ -52,20 +52,20 @@ IO_MCELL	equ	IO+$06		; $80: the consoles show the text cell under the mouse in p
 SYSVEC		equ	$1030		; the system ROM's calls (docs/mouse.md): D0 = the function
 MRING		equ	$dfee00		; the mouse queue the ROM's callback (mcallback) fills, at
 					; interrupt time: a fixed place, so the callback needs no
-					; registers to find it ($DFEE00-$DFEF1F, system RAM)
+					; registers to find it ($DFEE00-$DFEF9F, system RAM)
 MR_HEAD		equ	0		; .w where the callback puts the next event (0-248, by 8)
 MR_TAIL		equ	2		; .w where MOUSEEVENT takes the next
-MR_PEND		equ	4		; .b nonzero: a press is waiting for ON MOUSE (the first one
-MR_PX		equ	6		; .w since the last was taken), at x,
-MR_PY		equ	8		; .w y,
-MR_PB		equ	10		; .w with this button
-MR_WHEAD	equ	12		; .w where the callback puts the next wheel notch (0-7)
-MR_WTAIL	equ	14		; .w where MOUSEB takes the next
+MR_PHEAD	equ	4		; .w where the callback puts the next press for ON MOUSE (by 8)
+MR_PTAIL	equ	6		; .w where ON MOUSE takes the next
+MR_WHEEL	equ	12		; .w the latest wheel notch (button 4 or up, pressed), until
+					; MOUSEB reads it or an event is taken (0: none)
+MR_EVW		equ	14		; .w the wheel notch of the event taken last (ON MOUSE's press,
+					; MOUSEEVENT's), until MOUSEB reads it (0: it wasn't one)
 MR_T0		equ	16		; 4 words of scratch for the 65816 callback (b816sx.a)
-MR_WQ		equ	24		; 8 bytes: the wheel notches (presses of button 4 or up) not
-					; read by MOUSEB yet, in order (up to 7 wait; more are dropped)
 MR_EV		equ	32		; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ		equ	256		; always left empty: up to 31 wait), to $DFEF1F
+MR_PQ		equ	288		; 16 presses of 8 bytes for ON MOUSE, one a GOSUB: .w button, x,
+MR_PQSZ		equ	128		; y (one is always left empty: up to 15 wait), to $DFEF9F
 IO_SPRTAB	equ	IO+$80		; 4 bytes: the sprite table's address
 IO_LAYER	equ	IO+$84		; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH	equ	IO+$a0		; 8 bytes, little endian: seconds since 1970 (UTC)
@@ -13480,11 +13480,11 @@ helptab:
 	dc.b "RUN, NEW, CLEAR, EDIT and MONITOR turn it off.",10
 	dc.b "MOUSESHAPE n   0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move",10
 	dc.b "MOUSEX, MOUSEY   where it is.  MOUSEB   the button held (1 left, 2 middle,",10
-	dc.b "3 right), or 0; wheel notches (4 up, 5 down) are queued and come first",10
+	dc.b "3 right), or 0; a wheel notch (4 up, 5 down) comes first, once",10
 	dc.b "MOUSEEVENT   the next event from the queue (up to 31 kept): 1 press, 2",10
 	dc.b "release, 3 move, 0 none. EVENTX, EVENTY, EVENTB: where it was, its button.",10
-	dc.b "ON MOUSE GOSUB line   a press GOSUBs line between statements (EVENTX, EVENTY,",10
-	dc.b "EVENTB: the press); RETURN goes back. ON MOUSE GOSUB 0: off.",10
+	dc.b "ON MOUSE GOSUB line   each press GOSUBs line between statements, one at a time",10
+	dc.b "(up to 15 wait; EVENTX, EVENTY, EVENTB: that press). ON MOUSE GOSUB 0: off.",10
 	dc.b "Positions are pixels in graphics modes, the column and row in text modes.",10
 	dc.b "  10 MOUSE ON: ON MOUSE GOSUB 100",10
 	dc.b "  20 GOTO 20",10
@@ -16610,8 +16610,8 @@ mouseon:
 	clr.l (a0)+			; the key, the pixels (not drawn)
 	clr.w (a0)
 	clr.l MRING+MR_HEAD		; the queue empty (and MR_TAIL)
-	clr.b MRING+MR_PEND
-	clr.l MRING+MR_WHEAD		; no wheel notches (and MR_WTAIL)
+	clr.l MRING+MR_PHEAD		; no presses for ON MOUSE (and MR_PTAIL)
+	clr.l MRING+MR_WHEEL		; no wheel notch (and MR_EVW)
 	clr.w D_EVK(a6)
 	st D_MON(a6)
 	bsr sprhw			; (the sprites on before MOUSE_ON: it leaves the table to us)
@@ -16656,6 +16656,20 @@ mouseclear:
 mcallback:
 	lea MRING,a0
 	move.w MR_HEAD(a0),d4
+	cmp.w #3,d0			; a move after a move still waiting: that one moves on (the
+	bne .n				; queue doesn't fill with moves, MOUSEEVENT doesn't lag)
+	cmp.w MR_TAIL(a0),d4
+	beq .n
+	move.w d4,d5
+	subq.w #8,d5
+	and.w #MR_EVSZ-1,d5
+	lea MR_EV(a0,d5.w),a1
+	cmp.w #3,(a1)
+	bne .n
+	move.w d1,4(a1)
+	move.w d2,6(a1)
+	rts
+.n:
 	move.w d4,d5
 	addq.w #8,d5
 	and.w #MR_EVSZ-1,d5
@@ -16670,23 +16684,22 @@ mcallback:
 .p:
 	cmp.w #1,d0
 	bne .r
-	cmp.w #4,d3			; the wheel (4 up, 5 down, 6 and 7 sideways): queued for
-	bcs .pp				; MOUSEB (dropped if it's full)
-	move.w MR_WHEAD(a0),d4
-	move.w d4,d5
-	addq.w #1,d5
-	and.w #7,d5
-	cmp.w MR_WTAIL(a0),d5
-	beq .pp
-	move.b d3,MR_WQ(a0,d4.w)
-	move.w d5,MR_WHEAD(a0)
+	cmp.w #4,d3			; the wheel (4 up, 5 down, 6 and 7 sideways): kept for
+	bcs .pp				; MOUSEB (the latest)
+	move.w d3,MR_WHEEL(a0)
 .pp:
-	tst.b MR_PEND(a0)
-	bne .r
-	move.w d1,MR_PX(a0)
-	move.w d2,MR_PY(a0)
-	move.w d3,MR_PB(a0)
-	st MR_PEND(a0)
+	move.w MR_PHEAD(a0),d4		; every press for ON MOUSE (dropped if it's full)
+	move.w d4,d5
+	addq.w #8,d5
+	and.w #MR_PQSZ-1,d5
+	cmp.w MR_PTAIL(a0),d5
+	beq .r
+	lea MR_PQ(a0),a1
+	add.w d4,a1
+	move.w d3,(a1)+			; button, x, y
+	move.w d1,(a1)+
+	move.w d2,(a1)
+	move.w d5,MR_PHEAD(a0)
 .r:
 	rts
 
@@ -16757,7 +16770,7 @@ st_onmouse:
 	tst.l d0
 	beq .off
 	move.l d0,D_MLINE(a6)
-	clr.b MRING+MR_PEND		; (presses before now don't count)
+	move.w MRING+MR_PHEAD,MRING+MR_PTAIL	; (presses before now don't count)
 	st D_MF(a6)
 	rts
 .off:
@@ -16775,13 +16788,19 @@ mpoll:
 	move.l D_CURLIN(a6),a0
 	cmp.l #DIRECT,LNUM(a0)
 	beq .r
-	tst.b MRING+MR_PEND
+	move.w MRING+MR_PTAIL,d0	; the next press, in order
+	cmp.w MRING+MR_PHEAD,d0
 	beq .r
+	lea MRING+MR_PQ,a0
+	add.w d0,a0
 	move.w #1,D_EVK(a6)
-	move.w MRING+MR_PB,D_EVB(a6)
-	move.w MRING+MR_PX,D_EVX(a6)
-	move.w MRING+MR_PY,D_EVY(a6)
-	clr.b MRING+MR_PEND		; (taken: the next press can wait)
+	move.w (a0)+,D_EVB(a6)
+	move.w (a0)+,D_EVX(a6)
+	move.w (a0),D_EVY(a6)
+	addq.w #8,d0
+	and.w #MR_PQSZ-1,d0
+	move.w d0,MRING+MR_PTAIL
+	bsr mtakew
 	st D_MIN(a6)
 	jsr gosubframe
 	move.w #2,FR_KIND(a0)		; (RETURN goes back to newstmt, not after_stmt)
@@ -16794,19 +16813,34 @@ mpoll:
 mfntab:
 	dc.l fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
 
+; an event was taken (D_EVK, D_EVB): MOUSEB's wheel notch is now its own (if it's a
+; wheel press), not the latest one, which the program sees as an event of its own
+mtakew:
+	moveq #0,d0
+	cmp.w #1,D_EVK(a6)
+	bne .s
+	cmp.w #4,D_EVB(a6)
+	bcs .s
+	move.w D_EVB(a6),d0
+.s:
+	move.w d0,MRING+MR_EVW
+	clr.w MRING+MR_WHEEL
+	rts
+
 ; MOUSEB: the button held, numbered as X does (1 left, 2 middle, 3 right; the lowest if
-; more than one), or 0. Wheel notches (4 up, 5 down) are never held, so they're queued
-; (MR_WQ) and come first, one each time, in order
+; more than one), or 0. A wheel notch (4 up, 5 down) is never held, so it comes first,
+; once: the notch of the event just taken (ON MOUSE's press, MOUSEEVENT's) if it was
+; one, else the latest notch
 fn_mouseb:
-	lea MRING,a0
-	move.w MR_WTAIL(a0),d0
-	cmp.w MR_WHEAD(a0),d0
-	beq .h
 	moveq #0,d1
-	move.b MR_WQ(a0,d0.w),d1
-	addq.w #1,d0
-	and.w #7,d0
-	move.w d0,MR_WTAIL(a0)
+	move.w MRING+MR_EVW,d1
+	beq .w
+	clr.w MRING+MR_EVW
+	bra .x
+.w:
+	move.w MRING+MR_WHEEL,d1
+	beq .h
+	clr.w MRING+MR_WHEEL
 	bra .x
 .h:
 	moveq #22,d0			; MOUSE_STATE: D3 = the buttons held, bit n-1 for button n
@@ -16872,6 +16906,7 @@ fn_mouseevent:
 	addq.w #8,d0
 	and.w #MR_EVSZ-1,d0
 	move.w d0,MR_TAIL(a0)
+	bsr mtakew
 .r:
 	moveq #0,d0
 	jmp setint

@@ -571,9 +571,10 @@ sx_mouseon:
 	lda #0				; the queue empty
 	sta MRING+MR_HEAD
 	sta MRING+MR_TAIL
-	sta MRING+MR_PEND
-	sta MRING+MR_WHEAD		; no wheel notches
-	sta MRING+MR_WTAIL
+	sta MRING+MR_PHEAD		; no presses for ON MOUSE
+	sta MRING+MR_PTAIL
+	sta MRING+MR_WHEEL		; no wheel notch
+	sta MRING+MR_EVW
 	+STD D_EVK
 	lda #$ff
 	+STDB D_MON
@@ -657,6 +658,26 @@ sx_mcallback:
 	sta MRING+MR_T0+2
 	tya
 	sta MRING+MR_T0+4
+	lda MRING+MR_T0			; a move after a move still waiting: that one moves on (the
+	and #$00ff			; queue doesn't fill with moves, MOUSEEVENT doesn't lag)
+	cmp #3
+	bne @n
+	lda MRING+MR_HEAD
+	cmp MRING+MR_TAIL
+	beq @n
+	sec
+	sbc #8
+	and #MR_EVSZ-1
+	tax
+	lda MRING+MR_EV,x
+	cmp #3
+	bne @n
+	lda MRING+MR_T0+2
+	sta MRING+MR_EV+4,x
+	lda MRING+MR_T0+4
+	sta MRING+MR_EV+6,x
+	rtl
+@n:
 	lda MRING+MR_HEAD
 	tax
 	clc
@@ -683,39 +704,31 @@ sx_mcallback:
 	and #$00ff
 	cmp #1
 	bne @r
-	lda MRING+MR_T0			; the wheel (4 up, 5 down, 6 and 7 sideways): queued for
-	xba				; MOUSEB (dropped if it's full)
+	lda MRING+MR_T0			; the wheel (4 up, 5 down, 6 and 7 sideways): kept for
+	xba				; MOUSEB (the latest)
 	and #$00ff
 	cmp #4
 	bcc +
+	sta MRING+MR_WHEEL
++	lda MRING+MR_PHEAD		; every press for ON MOUSE (dropped if it's full)
+	clc
+	adc #8
+	and #MR_PQSZ-1
+	cmp MRING+MR_PTAIL
+	beq @r
 	sta MRING+MR_T0+6
-	lda MRING+MR_WHEAD
-	inc
-	and #7
-	cmp MRING+MR_WTAIL
-	beq +
-	pha
-	lda MRING+MR_WHEAD
+	lda MRING+MR_PHEAD
 	tax
-	+A8
-	lda MRING+MR_T0+6
-	sta MRING+MR_WQ,x
-	+A16
-	pla
-	sta MRING+MR_WHEAD
-+	lda MRING+MR_PEND
-	and #$00ff
-	bne @r
-	lda MRING+MR_T0+2
-	sta MRING+MR_PX
-	lda MRING+MR_T0+4
-	sta MRING+MR_PY
-	lda MRING+MR_T0
+	lda MRING+MR_T0			; button, x, y
 	xba
 	and #$00ff
-	sta MRING+MR_PB
-	lda #$00ff
-	sta MRING+MR_PEND
+	sta MRING+MR_PQ,x
+	lda MRING+MR_T0+2
+	sta MRING+MR_PQ+2,x
+	lda MRING+MR_T0+4
+	sta MRING+MR_PQ+4,x
+	lda MRING+MR_T0+6
+	sta MRING+MR_PHEAD
 @r:
 	rtl
 
@@ -746,8 +759,8 @@ sx_onmouse:
 	+TST32 d0
 	beq @off
 	+STD32 d0,D_MLINE
-	lda #0				; (presses before now don't count)
-	sta MRING+MR_PEND
+	lda MRING+MR_PHEAD		; (presses before now don't count)
+	sta MRING+MR_PTAIL
 	lda #$ff
 	+STDB D_MF
 	rts
@@ -763,22 +776,28 @@ sx_onmouse:
 sx_mpoll:
 	+LDDB D_MIN
 	bne @r
-	lda MRING+MR_PEND
-	and #$00ff
+	lda MRING+MR_PTAIL		; the next press, in order
+	cmp MRING+MR_PHEAD
 	beq @r
 	+LDD32 D_CURLIN,a0
 	jsr tk_lnum
 	beq @r
 	lda #1
 	+STD D_EVK
-	lda MRING+MR_PB
+	lda MRING+MR_PTAIL
+	tax
+	lda MRING+MR_PQ,x
 	+STD D_EVB
-	lda MRING+MR_PX
+	lda MRING+MR_PQ+2,x
 	+STD D_EVX
-	lda MRING+MR_PY
+	lda MRING+MR_PQ+4,x
 	+STD D_EVY
-	lda #0				; (taken: the next press can wait)
-	sta MRING+MR_PEND
+	txa
+	clc
+	adc #8
+	and #MR_PQSZ-1
+	sta MRING+MR_PTAIL
+	jsr sx_mtakew
 	lda #$ff
 	+STDB D_MIN
 	jsr gosubframe
@@ -802,8 +821,9 @@ sx_mfntab:
 
 ; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the button held,
 ; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or 0.
-; Wheel notches (4 up, 5 down) are never held, so they're queued (MR_WQ) and come first,
-; one each time, in order. Without the system ROM, 0
+; A wheel notch (4 up, 5 down) is never held, so it comes first, once: the notch of the
+; event just taken (ON MOUSE's press, MOUSEEVENT's) if it was one, else the latest notch.
+; Without the system ROM, 0
 fn_mousex:
 	lda #22
 	jsl SYSVEC
@@ -817,15 +837,19 @@ fn_mousey:
 	tya
 	jmp fu_setw
 fn_mouseb:
-	lda MRING+MR_WTAIL		; the next wheel notch first, if any
-	cmp MRING+MR_WHEAD
+	lda MRING+MR_EVW		; the taken event's wheel notch first, then the latest
 	beq +
-	tax
-	inc
-	and #7
-	sta MRING+MR_WTAIL
-	lda MRING+MR_WQ,x
-	and #$00ff
+	pha
+	lda #0
+	sta MRING+MR_EVW
+	pla
+	jmp fu_setw
++	lda MRING+MR_WHEEL
+	beq +
+	pha
+	lda #0
+	sta MRING+MR_WHEEL
+	pla
 	jmp fu_setw
 +	lda #22				; MOUSE_STATE: A = the buttons held, bit n-1 for button n
 	jsl SYSVEC
@@ -864,8 +888,24 @@ fn_mouseevent:
 	adc #8
 	and #MR_EVSZ-1
 	sta MRING+MR_TAIL
+	jsr sx_mtakew
 	+LDD D_EVK
 	jmp fu_setw
+
+; an event was taken (D_EVK, D_EVB): MOUSEB's wheel notch is now its own (if it's a
+; wheel press), not the latest one, which the program sees as an event of its own
+sx_mtakew:
+	+LDD D_EVK
+	cmp #1
+	bne +
+	+LDD D_EVB
+	cmp #4
+	bcs ++
++	lda #0
+++	sta MRING+MR_EVW
+	lda #0
+	sta MRING+MR_WHEEL
+	rts
 
 fn_eventx:
 	+LDD D_EVX
