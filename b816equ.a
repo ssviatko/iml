@@ -33,11 +33,9 @@ IO_MCELL = IO+$06	; $80: the consoles show the text cell under the mouse in purp
 SYSVEC = $1030	; the system ROM's calls (docs/mouse.md): D0 = the function
 MRING = $dfee00	; the mouse queue the ROM's callback (mcallback) fills, at
 					; interrupt time: a fixed place, so the callback needs no
-					; registers to find it ($DFEE00-$DFEF9F, system RAM)
+					; registers to find it ($DFEE00-$DFEF1F, system RAM)
 MR_HEAD = 0	; .w where the callback puts the next event (0-248, by 8)
-MR_TAIL = 2	; .w where MOUSEEVENT takes the next
-MR_PHEAD = 4	; .w where the callback puts the next press for ON MOUSE (by 8)
-MR_PTAIL = 6	; .w where ON MOUSE takes the next
+MR_TAIL = 2	; .w where MOUSEEVENT (or ON MOUSE) takes the next
 MR_WHEEL = 12	; .w the latest wheel notch (button 4 or up, pressed), until
 					; MOUSEB reads it or an event is taken (0: none)
 MR_EVW = 14	; .w the wheel notch of the event taken last (ON MOUSE's press,
@@ -45,8 +43,6 @@ MR_EVW = 14	; .w the wheel notch of the event taken last (ON MOUSE's press,
 MR_T0 = 16	; 4 words of scratch for the 65816 callback (b816sx.a)
 MR_EV = 32	; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ = 256	; always left empty: up to 31 wait), to $DFEF1F
-MR_PQ = 288	; 16 presses of 8 bytes for ON MOUSE, one a GOSUB: .w button, x,
-MR_PQSZ = 128	; y (one is always left empty: up to 15 wait), to $DFEF9F
 IO_SPRTAB = IO+$80	; 4 bytes: the sprite table's address
 IO_LAYER = IO+$84	; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH = IO+$a0	; 8 bytes, little endian: seconds since 1970 (UTC)

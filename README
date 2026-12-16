@@ -370,7 +370,7 @@ DE/0000-DE/FFFF - System buffers: the BASIC file buffers at DE/8000, the LOAD/SA
                   and LOADTEXT buffers at DE/A400 and DE/A800, the ROM filer's and the
                   screen editor's buffers at DE/A000-DE/CFFF (DE/0000-DE/7FFF free)
 DF/0000-DF/EFFF - System use: the screen editors save the screen at DF/0000-DF/54FF;
-                  BASIC's mouse queue is at DF/EE00-DF/EF9F (the rest is free)
+                  BASIC's mouse queue is at DF/EE00-DF/EF1F (the rest is free)
 DF/F000-DF/FBFF - Reserved for more I/O
 DF/FC00-DF/FFFF - Soft switches (see guide below)
 E0/0000-EF/FFFF - Video memory: 4 pages of 256K, at E0/0000, E4/0000, E8/0000 and

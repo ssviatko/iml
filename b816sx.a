@@ -571,8 +571,6 @@ sx_mouseon:
 	lda #0				; the queue empty
 	sta MRING+MR_HEAD
 	sta MRING+MR_TAIL
-	sta MRING+MR_PHEAD		; no presses for ON MOUSE
-	sta MRING+MR_PTAIL
 	sta MRING+MR_WHEEL		; no wheel notch
 	sta MRING+MR_EVW
 	+STD D_EVK
@@ -710,25 +708,7 @@ sx_mcallback:
 	cmp #4
 	bcc +
 	sta MRING+MR_WHEEL
-+	lda MRING+MR_PHEAD		; every press for ON MOUSE (dropped if it's full)
-	clc
-	adc #8
-	and #MR_PQSZ-1
-	cmp MRING+MR_PTAIL
-	beq @r
-	sta MRING+MR_T0+6
-	lda MRING+MR_PHEAD
-	tax
-	lda MRING+MR_T0			; button, x, y
-	xba
-	and #$00ff
-	sta MRING+MR_PQ,x
-	lda MRING+MR_T0+2
-	sta MRING+MR_PQ+2,x
-	lda MRING+MR_T0+4
-	sta MRING+MR_PQ+4,x
-	lda MRING+MR_T0+6
-	sta MRING+MR_PHEAD
++
 @r:
 	rtl
 
@@ -759,8 +739,8 @@ sx_onmouse:
 	+TST32 d0
 	beq @off
 	+STD32 d0,D_MLINE
-	lda MRING+MR_PHEAD		; (presses before now don't count)
-	sta MRING+MR_PTAIL
+	lda MRING+MR_HEAD		; (events before now don't count)
+	sta MRING+MR_TAIL
 	lda #$ff
 	+STDB D_MF
 	rts
@@ -776,28 +756,13 @@ sx_onmouse:
 sx_mpoll:
 	+LDDB D_MIN
 	bne @r
-	lda MRING+MR_PTAIL		; the next press, in order
-	cmp MRING+MR_PHEAD
+	lda MRING+MR_TAIL		; an event waiting?
+	cmp MRING+MR_HEAD
 	beq @r
 	+LDD32 D_CURLIN,a0
 	jsr tk_lnum
 	beq @r
-	lda #1
-	+STD D_EVK
-	lda MRING+MR_PTAIL
-	tax
-	lda MRING+MR_PQ,x
-	+STD D_EVB
-	lda MRING+MR_PQ+2,x
-	+STD D_EVX
-	lda MRING+MR_PQ+4,x
-	+STD D_EVY
-	txa
-	clc
-	adc #8
-	and #MR_PQSZ-1
-	sta MRING+MR_PTAIL
-	jsr sx_mtakew
+	jsr sx_mtake			; the next event, in order
 	lda #$ff
 	+STDB D_MIN
 	jsr gosubframe
@@ -867,13 +832,24 @@ fm_zero:
 	jmp fu_setw
 
 ; MOUSEEVENT: take the next event from the queue: 1 press, 2 release, 3 move (EVENTX,
-; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay)
+; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay). In an
+; ON MOUSE handler: the kind of the event it was called for (it takes none)
 fn_mouseevent:
+	+LDDB D_MIN
+	bne +
+	jsr sx_mtake
+	jmp fu_setw
++	+LDD D_EVK
+	jmp fu_setw
+
+; take the next event from MRING into D_EVK, D_EVB, D_EVX, D_EVY: A = its kind, or 0 if
+; there's none (they stay)
+sx_mtake:
 	lda MRING+MR_TAIL
 	cmp MRING+MR_HEAD
 	bne +
 	lda #0
-	jmp fu_setw
+	rts
 +	tax
 	lda MRING+MR_EV,x
 	+STD D_EVK
@@ -890,7 +866,7 @@ fn_mouseevent:
 	sta MRING+MR_TAIL
 	jsr sx_mtakew
 	+LDD D_EVK
-	jmp fu_setw
+	rts
 
 ; an event was taken (D_EVK, D_EVB): MOUSEB's wheel notch is now its own (if it's a
 ; wheel press), not the latest one, which the program sees as an event of its own

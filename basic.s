@@ -52,11 +52,9 @@ IO_MCELL	equ	IO+$06		; $80: the consoles show the text cell under the mouse in p
 SYSVEC		equ	$1030		; the system ROM's calls (docs/mouse.md): D0 = the function
 MRING		equ	$dfee00		; the mouse queue the ROM's callback (mcallback) fills, at
 					; interrupt time: a fixed place, so the callback needs no
-					; registers to find it ($DFEE00-$DFEF9F, system RAM)
+					; registers to find it ($DFEE00-$DFEF1F, system RAM)
 MR_HEAD		equ	0		; .w where the callback puts the next event (0-248, by 8)
-MR_TAIL		equ	2		; .w where MOUSEEVENT takes the next
-MR_PHEAD	equ	4		; .w where the callback puts the next press for ON MOUSE (by 8)
-MR_PTAIL	equ	6		; .w where ON MOUSE takes the next
+MR_TAIL		equ	2		; .w where MOUSEEVENT (or ON MOUSE) takes the next
 MR_WHEEL	equ	12		; .w the latest wheel notch (button 4 or up, pressed), until
 					; MOUSEB reads it or an event is taken (0: none)
 MR_EVW		equ	14		; .w the wheel notch of the event taken last (ON MOUSE's press,
@@ -64,8 +62,6 @@ MR_EVW		equ	14		; .w the wheel notch of the event taken last (ON MOUSE's press,
 MR_T0		equ	16		; 4 words of scratch for the 65816 callback (b816sx.a)
 MR_EV		equ	32		; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ		equ	256		; always left empty: up to 31 wait), to $DFEF1F
-MR_PQ		equ	288		; 16 presses of 8 bytes for ON MOUSE, one a GOSUB: .w button, x,
-MR_PQSZ		equ	128		; y (one is always left empty: up to 15 wait), to $DFEF9F
 IO_SPRTAB	equ	IO+$80		; 4 bytes: the sprite table's address
 IO_LAYER	equ	IO+$84		; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH	equ	IO+$a0		; 8 bytes, little endian: seconds since 1970 (UTC)
@@ -13483,8 +13479,9 @@ helptab:
 	dc.b "3 right), or 0; a wheel notch (4 up, 5 down) comes first, once",10
 	dc.b "MOUSEEVENT   the next event from the queue (up to 31 kept): 1 press, 2",10
 	dc.b "release, 3 move, 0 none. EVENTX, EVENTY, EVENTB: where it was, its button.",10
-	dc.b "ON MOUSE GOSUB line   each press GOSUBs line between statements, one at a time",10
-	dc.b "(up to 15 wait; EVENTX, EVENTY, EVENTB: that press). ON MOUSE GOSUB 0: off.",10
+	dc.b "ON MOUSE GOSUB line   each event GOSUBs line between statements, one at a time;",10
+	dc.b "there MOUSEEVENT is its kind (1 press, 2 release, 3 move), EVENTX, EVENTY,",10
+	dc.b "EVENTB its place and button. ON MOUSE GOSUB 0: off.",10
 	dc.b "Positions are pixels in graphics modes, the column and row in text modes.",10
 	dc.b "  10 MOUSE ON: ON MOUSE GOSUB 100",10
 	dc.b "  20 GOTO 20",10
@@ -16610,7 +16607,6 @@ mouseon:
 	clr.l (a0)+			; the key, the pixels (not drawn)
 	clr.w (a0)
 	clr.l MRING+MR_HEAD		; the queue empty (and MR_TAIL)
-	clr.l MRING+MR_PHEAD		; no presses for ON MOUSE (and MR_PTAIL)
 	clr.l MRING+MR_WHEEL		; no wheel notch (and MR_EVW)
 	clr.w D_EVK(a6)
 	st D_MON(a6)
@@ -16688,18 +16684,6 @@ mcallback:
 	bcs .pp				; MOUSEB (the latest)
 	move.w d3,MR_WHEEL(a0)
 .pp:
-	move.w MR_PHEAD(a0),d4		; every press for ON MOUSE (dropped if it's full)
-	move.w d4,d5
-	addq.w #8,d5
-	and.w #MR_PQSZ-1,d5
-	cmp.w MR_PTAIL(a0),d5
-	beq .r
-	lea MR_PQ(a0),a1
-	add.w d4,a1
-	move.w d3,(a1)+			; button, x, y
-	move.w d1,(a1)+
-	move.w d2,(a1)
-	move.w d5,MR_PHEAD(a0)
 .r:
 	rts
 
@@ -16770,7 +16754,7 @@ st_onmouse:
 	tst.l d0
 	beq .off
 	move.l d0,D_MLINE(a6)
-	move.w MRING+MR_PHEAD,MRING+MR_PTAIL	; (presses before now don't count)
+	move.w MRING+MR_HEAD,MRING+MR_TAIL	; (events before now don't count)
 	st D_MF(a6)
 	rts
 .off:
@@ -16788,19 +16772,9 @@ mpoll:
 	move.l D_CURLIN(a6),a0
 	cmp.l #DIRECT,LNUM(a0)
 	beq .r
-	move.w MRING+MR_PTAIL,d0	; the next press, in order
-	cmp.w MRING+MR_PHEAD,d0
+	bsr mtake			; the next event, in order
+	tst.w d1
 	beq .r
-	lea MRING+MR_PQ,a0
-	add.w d0,a0
-	move.w #1,D_EVK(a6)
-	move.w (a0)+,D_EVB(a6)
-	move.w (a0)+,D_EVX(a6)
-	move.w (a0),D_EVY(a6)
-	addq.w #8,d0
-	and.w #MR_PQSZ-1,d0
-	move.w d0,MRING+MR_PTAIL
-	bsr mtakew
 	st D_MIN(a6)
 	jsr gosubframe
 	move.w #2,FR_KIND(a0)		; (RETURN goes back to newstmt, not after_stmt)
@@ -16890,26 +16864,38 @@ mstate:
 	jmp setint
 
 ; MOUSEEVENT: take the next event from the queue: 1 press, 2 release, 3 move (EVENTX,
-; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay)
+; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay). In an
+; ON MOUSE handler: the kind of the event it was called for (it takes none)
 fn_mouseevent:
-	lea MRING,a0
 	moveq #0,d1
-	move.w MR_TAIL(a0),d0
-	cmp.w MR_HEAD(a0),d0
-	beq .r
-	lea MR_EV(a0,d0.w),a1
-	move.w (a1)+,d1
-	move.w d1,D_EVK(a6)
-	move.w (a1)+,D_EVB(a6)
-	move.w (a1)+,D_EVX(a6)
-	move.w (a1),D_EVY(a6)
-	addq.w #8,d0
-	and.w #MR_EVSZ-1,d0
-	move.w d0,MR_TAIL(a0)
-	bsr mtakew
+	move.w D_EVK(a6),d1
+	tst.b D_MIN(a6)
+	bne .r
+	bsr mtake
 .r:
 	moveq #0,d0
 	jmp setint
+
+; take the next event from MRING into D_EVK, D_EVB, D_EVX, D_EVY: D1 = its kind, or 0 if
+; there's none (they stay). Uses D0, A0
+mtake:
+	moveq #0,d1
+	move.w MRING+MR_TAIL,d0
+	cmp.w MRING+MR_HEAD,d0
+	beq .r
+	lea MRING+MR_EV,a0
+	add.w d0,a0
+	move.w (a0)+,d1
+	move.w d1,D_EVK(a6)
+	move.w (a0)+,D_EVB(a6)
+	move.w (a0)+,D_EVX(a6)
+	move.w (a0),D_EVY(a6)
+	addq.w #8,d0
+	and.w #MR_EVSZ-1,d0
+	move.w d0,MRING+MR_TAIL
+	bsr mtakew
+.r:
+	rts
 
 fn_eventx:
 	move.w D_EVX(a6),d1

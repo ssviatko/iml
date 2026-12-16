@@ -459,12 +459,12 @@ Memory
 
 Leave this area alone.
 
-**$DFEE00-$DFEF9F:** BASIC's mouse queues, while BASIC has the mouse on: its callback puts
+**$DFEE00-$DFEF1F:** BASIC's mouse queue, while BASIC has the mouse on: its callback puts
 each event there at interrupt time (it's at a fixed place so the callback needs no
-registers to find it). A header (the queues' heads and tails, the wheel notches for
-MOUSEB, and the 65816 callback's scratch), then 32 events of 8 bytes for MOUSEEVENT (a
-move after a move still waiting updates that one), then 16 presses of 8 bytes for ON
-MOUSE GOSUB, one press each time it GOSUBs.
+registers to find it), and MOUSEEVENT or ON MOUSE GOSUB (one event each GOSUB) takes them
+out. A header (where the next event goes, where the next is taken, the wheel notches for
+MOUSEB, and the 65816 callback's scratch), then 32 events of 8 bytes (a move after a move
+still waiting updates that one).
 
 **$FF0000-$FF3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
 $FF4000 up holds HELP's text (b816man.bin, docs/basic816.md).
