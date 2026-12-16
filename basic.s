@@ -59,6 +59,8 @@ MR_PEND		equ	4		; .b nonzero: a press is waiting for ON MOUSE (the first one
 MR_PX		equ	6		; .w since the last was taken), at x,
 MR_PY		equ	8		; .w y,
 MR_PB		equ	10		; .w with this button
+MR_WHEEL	equ	12		; .w the last wheel notch (button 4 or up, pressed), until
+					; MOUSEB reads it (0: none)
 MR_T0		equ	16		; 4 words of scratch for the 65816 callback (b816sx.a)
 MR_EV		equ	32		; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ		equ	256		; always left empty: up to 31 wait), to $DFEF1F
@@ -13475,7 +13477,8 @@ helptab:
 	dc.b "cursor: the ROM's arrow in modes 4-6, the cell under it in purple in text.",10
 	dc.b "RUN, NEW, CLEAR, EDIT and MONITOR turn it off.",10
 	dc.b "MOUSESHAPE n   0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move",10
-	dc.b "MOUSEX, MOUSEY, MOUSEB   where it is, the buttons held (1 left, 2 mid, 4 right)",10
+	dc.b "MOUSEX, MOUSEY   where it is.  MOUSEB   the button held (1 left, 2 middle,",10
+	dc.b "3 right), or the last wheel notch once (4 up, 5 down), or 0",10
 	dc.b "MOUSEEVENT   the next event from the queue (up to 31 kept): 1 press, 2",10
 	dc.b "release, 3 move, 0 none. EVENTX, EVENTY, EVENTB: where it was, its button.",10
 	dc.b "ON MOUSE GOSUB line   a press GOSUBs line between statements (EVENTX, EVENTY,",10
@@ -16606,6 +16609,7 @@ mouseon:
 	clr.w (a0)
 	clr.l MRING+MR_HEAD		; the queue empty (and MR_TAIL)
 	clr.b MRING+MR_PEND
+	clr.w MRING+MR_WHEEL
 	clr.w D_EVK(a6)
 	st D_MON(a6)
 	bsr sprhw			; (the sprites on before MOUSE_ON: it leaves the table to us)
@@ -16664,6 +16668,10 @@ mcallback:
 .p:
 	cmp.w #1,d0
 	bne .r
+	cmp.w #4,d3			; the wheel (4 up, 5 down, 6 and 7 sideways): kept for MOUSEB
+	bcs .pp
+	move.w d3,MR_WHEEL(a0)
+.pp:
 	tst.b MR_PEND(a0)
 	bne .r
 	move.w d1,MR_PX(a0)
@@ -16777,16 +16785,40 @@ mpoll:
 mfntab:
 	dc.l fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
 
-; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the buttons held,
-; a bit each (1 left, 2 middle, 4 right)
+; MOUSEB: the button held, numbered as X does (1 left, 2 middle, 3 right; the lowest if
+; more than one), or a wheel notch since the last look (4 up, 5 down: it's never held, so
+; it's kept until MOUSEB reads it), or 0
+fn_mouseb:
+	moveq #0,d1
+	move.w MRING+MR_WHEEL,d1
+	beq .h
+	clr.w MRING+MR_WHEEL
+	bra .x
+.h:
+	moveq #22,d0			; MOUSE_STATE: D3 = the buttons held, bit n-1 for button n
+	jsr SYSVEC
+	bcs .x				; (no system ROM: 0)
+	moveq #0,d1
+.l:
+	btst d1,d3
+	bne .f
+	addq.w #1,d1
+	cmp.w #8,d1
+	bcs .l
+	moveq #0,d1			; none held
+	bra .x
+.f:
+	addq.w #1,d1
+.x:
+	moveq #0,d0
+	jmp setint
+
+; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE)
 fn_mousex:
 	moveq #1,d0
 	bra mstate
 fn_mousey:
 	moveq #2,d0
-	bra mstate
-fn_mouseb:
-	moveq #3,d0
 mstate:
 	move.w d0,-(sp)
 	moveq #22,d0			; MOUSE_STATE: D1 = x, D2 = y, D3 = the buttons

@@ -572,6 +572,7 @@ sx_mouseon:
 	sta MRING+MR_HEAD
 	sta MRING+MR_TAIL
 	sta MRING+MR_PEND
+	sta MRING+MR_WHEEL
 	+STD D_EVK
 	lda #$ff
 	+STDB D_MON
@@ -681,7 +682,13 @@ sx_mcallback:
 	and #$00ff
 	cmp #1
 	bne @r
-	lda MRING+MR_PEND
+	lda MRING+MR_T0			; the wheel (4 up, 5 down, 6 and 7 sideways): kept for
+	xba				; MOUSEB
+	and #$00ff
+	cmp #4
+	bcc +
+	sta MRING+MR_WHEEL
++	lda MRING+MR_PEND
 	and #$00ff
 	bne @r
 	lda MRING+MR_T0+2
@@ -778,8 +785,10 @@ sx_mfn:
 sx_mfntab:
 	!word fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
 
-; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the buttons held,
-; a bit each (1 left, 2 middle, 4 right). Without the system ROM, 0
+; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the button held,
+; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or a wheel
+; notch since the last look (4 up, 5 down: kept until MOUSEB reads it), or 0. Without the
+; system ROM, 0
 fn_mousex:
 	lda #22
 	jsl SYSVEC
@@ -793,9 +802,23 @@ fn_mousey:
 	tya
 	jmp fu_setw
 fn_mouseb:
-	lda #22
+	lda MRING+MR_WHEEL
+	beq +
+	pha
+	lda #0
+	sta MRING+MR_WHEEL
+	pla
+	jmp fu_setw
++	lda #22				; MOUSE_STATE: A = the buttons held, bit n-1 for button n
 	jsl SYSVEC
 	bcs fm_zero
+	and #$00ff
+	beq fm_zero
+	ldx #0
+-	inx
+	lsr
+	bcc -
+	txa
 	jmp fu_setw
 fm_zero:
 	lda #0
