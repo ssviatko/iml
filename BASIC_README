@@ -761,6 +761,11 @@ TEXT(mode)
     Back to text: 8 = 40 x 17, 9 = 80 x 34 (the usual one), 10 = 160 x 68
     (the consoles' 960 x 544 picture, one pixel a pixel). Clears the screen.
     LIST, HELP, CAT and the pager use the whole width and height of the mode.
+SCRW, SCRH
+    The width and height of the screen in the mode now in use, whatever it
+    is: pixels in a graphics mode (GR 2: 480 and 272), characters in a text
+    mode (TEXT 9: 80 and 34). The same units as PLOT, LOCATE and the mouse.
+      10 GR(1): LINE(0, 0, SCRW - 1, SCRH - 1)
 GRCLS
     Clear the graphics screen to black.
 GRCOLOR(c)
@@ -1210,13 +1215,14 @@ MOUSEX, MOUSEY
     Where the mouse is now.
 MOUSEB
     The button held now, numbered as X numbers them: 1 left, 2 middle, 3
-    right (the lowest if more than one is held), or 0. A turn of the wheel
-    is a press and release at once, so it's never held: MOUSEB returns a
-    notch, 4 up or 5 down, once, before any button held. In an ON MOUSE
-    handler, or after MOUSEEVENT took a press, that's the event's own
-    notch (as EVENTB); otherwise it's the latest notch. Nothing is queued
-    up, so MOUSEB never lags behind the wheel: for every notch of a fast
-    spin, use ON MOUSE GOSUB or MOUSEEVENT.
+    right (the lowest if more than one is held), or 0. In an ON MOUSE
+    handler, or after MOUSEEVENT took an event, a press or a release first
+    gives its own button, once (as EVENTB): so a release says which button
+    was let go, though it isn't held any more. A turn of the wheel is a
+    press and release at once, so it's never held: otherwise MOUSEB gives
+    the latest notch, 4 up or 5 down, once, before any button held.
+    Nothing is queued up, so MOUSEB never lags behind the wheel: for every
+    notch of a fast spin, use ON MOUSE GOSUB or MOUSEEVENT.
 MOUSEEVENT
     Takes the next event from the mouse's queue and returns what it was: 1 a
     button pressed, 2 released, 3 the mouse moved, or 0 if the queue is empty.

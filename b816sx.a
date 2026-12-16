@@ -783,11 +783,12 @@ sx_mfn:
 	jmp (sx_mfntab,x)
 sx_mfntab:
 	!word fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
+	!word fn_scrw,fn_scrh
 
 ; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the button held,
 ; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or 0.
-; A wheel notch (4 up, 5 down) is never held, so it comes first, once: the notch of the
-; event just taken (ON MOUSE's press, MOUSEEVENT's) if it was one, else the latest notch.
+; First, once: the button of the event just taken (ON MOUSE's, MOUSEEVENT's) if it's a
+; press or a release, else the latest wheel notch (4 up, 5 down: never held).
 ; Without the system ROM, 0
 fn_mousex:
 	lda #22
@@ -842,6 +843,34 @@ fn_mouseevent:
 +	+LDD D_EVK
 	jmp fu_setw
 
+; SCRW, SCRH: the screen's size in the mode now in use, in the units the mouse and the
+; drawing use: pixels in a graphics mode, characters in a text mode (0: no such mode)
+fn_scrw:
+	jsr scrmode
+	bcs +
+	lda scr_t,x
+	jmp fu_setw
+fn_scrh:
+	jsr scrmode
+	bcs +
+	lda scr_t+2,x
+	jmp fu_setw
++	jmp fm_zero
+scrmode:				; X = the mode x 4 (carry: not a mode)
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #11
+	bcs +
+	asl
+	asl
+	tax
+	clc
++	rts
+scr_t:
+	!word 120,68, 240,136, 480,272, 960,544		; 0-3: 16 colors
+	!word 120,68, 240,136, 480,272, 0,0		; 4-6: 4096 colors (7: none)
+	!word 40,17, 80,34, 160,68			; 8-10: text
+
 ; take the next event from MRING into D_EVK, D_EVB, D_EVX, D_EVY: A = its kind, or 0 if
 ; there's none (they stay)
 sx_mtake:
@@ -868,16 +897,16 @@ sx_mtake:
 	+LDD D_EVK
 	rts
 
-; an event was taken (D_EVK, D_EVB): MOUSEB's wheel notch is now its own (if it's a
-; wheel press), not the latest one, which the program sees as an event of its own
+; an event was taken (D_EVK, D_EVB): MOUSEB's next answer is its button if it's a press
+; or a release (a released button isn't held, a wheel notch never is), not the latest
+; wheel notch, which the program sees as an event of its own
 sx_mtakew:
 	+LDD D_EVK
-	cmp #1
-	bne +
-	+LDD D_EVB
-	cmp #4
-	bcs ++
-+	lda #0
+	cmp #3				; a press or a release: its button (a move: none)
+	bcc +
+	lda #0
+	bra ++
++	+LDD D_EVB
 ++	sta MRING+MR_EVW
 	lda #0
 	sta MRING+MR_WHEEL

@@ -57,8 +57,8 @@ MR_HEAD		equ	0		; .w where the callback puts the next event (0-248, by 8)
 MR_TAIL		equ	2		; .w where MOUSEEVENT (or ON MOUSE) takes the next
 MR_WHEEL	equ	12		; .w the latest wheel notch (button 4 or up, pressed), until
 					; MOUSEB reads it or an event is taken (0: none)
-MR_EVW		equ	14		; .w the wheel notch of the event taken last (ON MOUSE's press,
-					; MOUSEEVENT's), until MOUSEB reads it (0: it wasn't one)
+MR_EVW		equ	14		; .w the button of the event taken last (ON MOUSE's, MOUSEEVENT's:
+					; a press or release), until MOUSEB reads it (0: a move)
 MR_T0		equ	16		; 4 words of scratch for the 65816 callback (b816sx.a)
 MR_EV		equ	32		; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ		equ	256		; always left empty: up to 31 wait), to $DFEF1F
@@ -564,7 +564,9 @@ TX_MAKEDATA	equ	103		; a statement
 TX_MOUSE	equ	104		; a statement (MOUSE ON, MOUSE OFF; ON MOUSE GOSUB)
 TX_MOUSESHAPE	equ	105		; a statement
 TX_MOUSEX	equ	106		; functions, in the order of mfntab
-TX_EVENTB	equ	112		; (the last two byte token)
+TX_EVENTB	equ	112
+TX_SCRW		equ	113		; functions: the screen's size (in mfntab too)
+TX_SCRH		equ	114		; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1973,7 +1975,7 @@ kwtab2:
 	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	dc.b "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
 	dc.b "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
-	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0
+	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0
 	dc.b 0
 	even
 
@@ -4985,7 +4987,7 @@ primary:
 .x4:
 	cmp.b #TX_MOUSEX,d0
 	bcs .x3
-	cmp.b #TX_EVENTB,d0
+	cmp.b #TX_SCRH,d0
 	bhi .sn
 	sub.b #TX_MOUSEX,d0
 	add.w d0,d0
@@ -13476,7 +13478,8 @@ helptab:
 	dc.b "RUN, NEW, CLEAR, EDIT and MONITOR turn it off.",10
 	dc.b "MOUSESHAPE n   0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move",10
 	dc.b "MOUSEX, MOUSEY   where it is.  MOUSEB   the button held (1 left, 2 middle,",10
-	dc.b "3 right), or 0; a wheel notch (4 up, 5 down) comes first, once",10
+	dc.b "3 right), or 0; first, once, an event's button (a release's too) or the",10
+	dc.b "latest wheel notch (4 up, 5 down)",10
 	dc.b "MOUSEEVENT   the next event from the queue (up to 31 kept): 1 press, 2",10
 	dc.b "release, 3 move, 0 none. EVENTX, EVENTY, EVENTB: where it was, its button.",10
 	dc.b "ON MOUSE GOSUB line   each event GOSUBs line between statements, one at a time;",10
@@ -13485,7 +13488,14 @@ helptab:
 	dc.b "Positions are pixels in graphics modes, the column and row in text modes.",10
 	dc.b "  10 MOUSE ON: ON MOUSE GOSUB 100",10
 	dc.b "  20 GOTO 20",10
-	dc.b "  100 LOCATE(EVENTX, EVENTY): PRINT ",34,"*",34,";: RETURN",10
+	dc.b "  100 IF MOUSEEVENT = 1 THEN LOCATE(EVENTX, EVENTY): PRINT ",34,"*",34,";",10
+	dc.b "  110 RETURN",10
+	dc.b 0
+	dc.b "SCRW",0,"SCRH",0,0
+	dc.b "SCRW, SCRH",10
+	dc.b "The screen's width and height in the mode now in use: pixels in a graphics",10
+	dc.b "mode (GR 2: 480, 272), characters in a text mode (TEXT 9: 80, 34).",10
+	dc.b "  10 GR(1): LINE(0, 0, SCRW - 1, SCRH - 1)",10
 	dc.b 0
 	dc.b "RESUME",0,0
 	dc.b "RESUME / RESUME NEXT / RESUME line",10
@@ -16786,15 +16796,15 @@ mpoll:
 ; the functions, from TX_MOUSEX on
 mfntab:
 	dc.l fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
+	dc.l fn_scrw,fn_scrh
 
-; an event was taken (D_EVK, D_EVB): MOUSEB's wheel notch is now its own (if it's a
-; wheel press), not the latest one, which the program sees as an event of its own
+; an event was taken (D_EVK, D_EVB): MOUSEB's next answer is its button if it's a press
+; or a release (a released button isn't held, a wheel notch never is), not the latest
+; wheel notch, which the program sees as an event of its own
 mtakew:
 	moveq #0,d0
-	cmp.w #1,D_EVK(a6)
-	bne .s
-	cmp.w #4,D_EVB(a6)
-	bcs .s
+	cmp.w #3,D_EVK(a6)		; a press or a release: its button (a move: none)
+	bcc .s
 	move.w D_EVB(a6),d0
 .s:
 	move.w d0,MRING+MR_EVW
@@ -16802,9 +16812,9 @@ mtakew:
 	rts
 
 ; MOUSEB: the button held, numbered as X does (1 left, 2 middle, 3 right; the lowest if
-; more than one), or 0. A wheel notch (4 up, 5 down) is never held, so it comes first,
-; once: the notch of the event just taken (ON MOUSE's press, MOUSEEVENT's) if it was
-; one, else the latest notch
+; more than one), or 0. First, once: the button of the event just taken (ON MOUSE's,
+; MOUSEEVENT's) if it's a press or a release, else the latest wheel notch (4 up, 5
+; down: never held)
 fn_mouseb:
 	moveq #0,d1
 	move.w MRING+MR_EVW,d1
@@ -16875,6 +16885,33 @@ fn_mouseevent:
 .r:
 	moveq #0,d0
 	jmp setint
+
+; SCRW, SCRH: the screen's size in the mode now in use, in the units the mouse and the
+; drawing use: pixels in a graphics mode, characters in a text mode (0: no such mode)
+fn_scrw:
+	moveq #0,d0
+	bra fn_scrsz
+fn_scrh:
+	moveq #2,d0
+fn_scrsz:
+	moveq #0,d1
+	move.b IO_VIDMODE,d1
+	cmp.w #11,d1
+	bcc .z
+	lsl.w #2,d1
+	add.w d0,d1
+	lea .t(pc),a0
+	move.w (a0,d1.w),d1
+	bra .x
+.z:
+	moveq #0,d1
+.x:
+	moveq #0,d0
+	jmp setint
+.t:
+	dc.w 120,68, 240,136, 480,272, 960,544		; 0-3: 16 colors
+	dc.w 120,68, 240,136, 480,272, 0,0		; 4-6: 4096 colors (7: none)
+	dc.w 40,17, 80,34, 160,68			; 8-10: text
 
 ; take the next event from MRING into D_EVK, D_EVB, D_EVX, D_EVY: D1 = its kind, or 0 if
 ; there's none (they stay). Uses D0, A0

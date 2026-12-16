@@ -38,8 +38,8 @@ MR_HEAD = 0	; .w where the callback puts the next event (0-248, by 8)
 MR_TAIL = 2	; .w where MOUSEEVENT (or ON MOUSE) takes the next
 MR_WHEEL = 12	; .w the latest wheel notch (button 4 or up, pressed), until
 					; MOUSEB reads it or an event is taken (0: none)
-MR_EVW = 14	; .w the wheel notch of the event taken last (ON MOUSE's press,
-					; MOUSEEVENT's), until MOUSEB reads it (0: it wasn't one)
+MR_EVW = 14	; .w the button of the event taken last (ON MOUSE's, MOUSEEVENT's:
+					; a press or release), until MOUSEB reads it (0: a move)
 MR_T0 = 16	; 4 words of scratch for the 65816 callback (b816sx.a)
 MR_EV = 32	; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ = 256	; always left empty: up to 31 wait), to $DFEF1F
@@ -541,7 +541,9 @@ TX_MAKEDATA = 103	; a statement
 TX_MOUSE = 104	; a statement (MOUSE ON, MOUSE OFF; ON MOUSE GOSUB)
 TX_MOUSESHAPE = 105	; a statement
 TX_MOUSEX = 106	; functions, in the order of mfntab
-TX_EVENTB = 112	; (the last two byte token)
+TX_EVENTB = 112
+TX_SCRW = 113	; functions: the screen's size (in mfntab too)
+TX_SCRH = 114	; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
