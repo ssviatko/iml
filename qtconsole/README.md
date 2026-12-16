@@ -59,8 +59,8 @@ builds them, even in a Debug build: `memio_driver.c` only compiles when gcc opti
 ## Running
 
 ```sh
-./qconsole                                 # the same, through the link in the iml directory
 ./qtconsole/build/qconsole                 # an empty console: Machine > Connect to server...
+./qconsole                                 # the same, through the link in the iml directory
 ./qtconsole/build/qconsole -e ./m68k       # start the 68000 machine and show it, as fconsole -e
 ./qtconsole/build/qconsole -a ./m68k       # connect to a server started by hand
 ./qtconsole/build/qconsole -n -e ./65816   # no sound device, for this run only
@@ -76,6 +76,13 @@ instead of starting one.
 
 A server that qconsole starts writes its messages to the terminal qconsole was started
 from. It stops when you choose Disconnect or close the window, as it does with fconsole.
+Ctrl-C in that terminal (or SIGTERM, SIGHUP) closes the window the same way, so the server
+stops and its shared memory and queues go with it.
+
+Before it starts a server, qconsole takes away any shared memory and queues an earlier run
+left behind (a crash, `kill -9`): a stale message in a queue (the old server's goodbye)
+would otherwise end the new connection at once. It says so in the terminal. Connecting to
+a server already running (`-a`) leaves them alone, since they're that server's.
 
 ### The menus
 

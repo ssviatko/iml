@@ -4,7 +4,24 @@
 
 #include <QApplication>
 #include <QCommandLineParser>
+#include <QSocketNotifier>
 #include <QTimer>
+
+#include <csignal>
+#include <sys/socket.h>
+#include <unistd.h>
+
+// Ctrl-C (SIGINT), SIGTERM, SIGHUP: close the window as its close button does, so the server
+// is told to go and the shared memory and queues are taken away. (Qt's default is to die at
+// once, leaving the server running.) The handler only writes a byte; the loop does the rest
+static int g_sigfd[2] = { -1, -1 };
+
+static void on_signal(int)
+{
+    char l_c = 1;
+    if (write(g_sigfd[0], &l_c, 1) < 0) {
+    }
+}
 
 int main(int argc, char **argv)
 {
@@ -24,6 +41,23 @@ int main(int argc, char **argv)
 
     ConsoleWindow l_win;
     l_win.show();
+
+    if (socketpair(AF_UNIX, SOCK_STREAM, 0, g_sigfd) == 0) {
+        auto *l_sn = new QSocketNotifier(g_sigfd[1], QSocketNotifier::Read, &l_win);
+        QObject::connect(l_sn, &QSocketNotifier::activated, &l_win, [&l_win]() {
+            char l_c;
+            if (read(g_sigfd[1], &l_c, 1) < 0) {
+            }
+            l_win.close();
+        });
+        struct sigaction l_sa = {};
+        l_sa.sa_handler = on_signal;
+        sigemptyset(&l_sa.sa_mask);
+        l_sa.sa_flags = SA_RESTART;
+        sigaction(SIGINT, &l_sa, nullptr);
+        sigaction(SIGTERM, &l_sa, nullptr);
+        sigaction(SIGHUP, &l_sa, nullptr);
+    }
     if (l_p.isSet(l_none))
         l_win.setSoundOverride("none");
     else if (l_p.isSet(l_dev))

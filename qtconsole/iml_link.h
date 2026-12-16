@@ -31,6 +31,9 @@ extern "C" {
 // directory: be in the server's directory first). Sets the soft switches the way the
 // servers and fconsole do
 void iml_startup(void);
+// before starting a server: take away the shared memory and the two queues a machine left
+// behind (found through "token" in the current directory). Returns how many were removed
+int iml_clean_ipc(void);
 // the next message from the server, IML_EV_*. Sound messages go to the sound system
 int iml_poll(void);
 // after SERVERALIVE: tell the server we're here, start the sound (A_DEVICE: an ALSA device,

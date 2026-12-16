@@ -302,6 +302,9 @@ bool ConsoleWindow::connectTo(const QString &a_server, bool a_attach)
     m_server = l_fi.absoluteFilePath();
 
     if (!a_attach) {
+        // anything an earlier run left behind (a stale SERVERDEAD in the queue would end
+        // this connection at once): gone before the server makes them anew
+        iml_clean_ipc();
         m_process = new QProcess(this);
         m_process->setProgram(m_server);
         m_process->setWorkingDirectory(l_dir);
