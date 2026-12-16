@@ -53,7 +53,15 @@ SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio qtconsole
+
+# qtconsole (qtconsole/README.md): rebuilt from scratch on every make, so it never runs
+# with a stale build of memio_driver.c or the headers (CMake doesn't track them all)
+.PHONY: qtconsole
+qtconsole:
+	rm -rf qtconsole/build
+	cmake -S qtconsole -B qtconsole/build
+	cmake --build qtconsole/build -j
 
 # Iron Warren (docs/warren.md): the same game for the 68000 and the 65816, loaded at $20000.
 # warrengen.py draws the graphics for both, warrensnd.py makes the sounds (at $34000; the
@@ -288,6 +296,7 @@ clean:
 	rm -f $(GCONV_TARGET)
 	rm -f $(SCONV_TARGET)
 	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
+	rm -rf qtconsole/build
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
 	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr foundry/foundrysnd.bin foundry/foundrysnd.i foundry/foundrysnd.a

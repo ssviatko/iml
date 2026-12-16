@@ -43,7 +43,10 @@ ALSA headers.
 
 ## Building
 
-From this directory:
+`make` in the iml directory builds it with everything else, from scratch each time (it
+removes `qtconsole/build` first, so a change to `memio_driver.c` or a header is never
+missed). The iml directory has a link to it, `qconsole` (in git, so a fresh clone has it;
+it works once `make` has run). To build it by hand, from this directory:
 
 ```sh
 cmake -B build
@@ -56,6 +59,7 @@ builds them, even in a Debug build: `memio_driver.c` only compiles when gcc opti
 ## Running
 
 ```sh
+./qconsole                                 # the same, through the link in the iml directory
 ./qtconsole/build/qconsole                 # an empty console: Machine > Connect to server...
 ./qtconsole/build/qconsole -e ./m68k       # start the 68000 machine and show it, as fconsole -e
 ./qtconsole/build/qconsole -a ./m68k       # connect to a server started by hand
