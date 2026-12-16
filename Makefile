@@ -212,6 +212,7 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	acme -r b816.r -l b816.lbl b816.a
 	sed -n 's/^[[:space:]]*\(fx_[A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$fd0000 + $$\2/p' b816.lbl > b816sx.sym
 	acme -r b816spr.r b816spr.a
+	@test $$(( 0xfe4000 + $$(stat -c %s b816spr.bin) )) -le $$(( 0xfec000 )) || (echo "bank FE: the sprite worker runs into HELP's text at FEC000 (see REGIONS in b816gen.py)"; false)
 	acme -DCORE=$$(( 0xfd0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
 	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$fd0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
 	acme -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a

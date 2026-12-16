@@ -48,6 +48,20 @@ IO_VIDCON	equ	IO+$23		; $80 if a console that draws the screen is there
 IO_TICKS	equ	IO+$24		; 2 bytes: 60 a second
 IO_BLIT		equ	IO+$70		; the blitter (docs/accelerators.md): write to start it
 IO_SPRON	equ	IO+$7e		; $80: the sprites on
+IO_MCELL	equ	IO+$06		; $80: the consoles show the text cell under the mouse in purple
+SYSVEC		equ	$1030		; the system ROM's calls (docs/mouse.md): D0 = the function
+MRING		equ	$dfee00		; the mouse queue the ROM's callback (mcallback) fills, at
+					; interrupt time: a fixed place, so the callback needs no
+					; registers to find it ($DFEE00-$DFEF1F, system RAM)
+MR_HEAD		equ	0		; .w where the callback puts the next event (0-248, by 8)
+MR_TAIL		equ	2		; .w where MOUSEEVENT takes the next
+MR_PEND		equ	4		; .b nonzero: a press is waiting for ON MOUSE (the first one
+MR_PX		equ	6		; .w since the last was taken), at x,
+MR_PY		equ	8		; .w y,
+MR_PB		equ	10		; .w with this button
+MR_T0		equ	16		; 4 words of scratch for the 65816 callback (b816sx.a)
+MR_EV		equ	32		; 32 events of 8 bytes: .w kind, button, x, y (one is
+MR_EVSZ		equ	256		; always left empty: up to 31 wait), to $DFEF1F
 IO_SPRTAB	equ	IO+$80		; 4 bytes: the sprite table's address
 IO_LAYER	equ	IO+$84		; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH	equ	IO+$a0		; 8 bytes, little endian: seconds since 1970 (UTC)
@@ -259,7 +273,20 @@ D_NODITHER	equ	1922		; .b DITHER 0 (zero, the start: gradients are dithered)
 D_CRUNCH	equ	768		; 512 bytes: crunched program line
 D_DIRBUF	equ	1280		; a direct command as a line: length, $ffff, text, then a zero word
 D_CSTBOT	equ	2048		; control stack
-D_CSTTOP	equ	10240
+D_CSTTOP	equ	10176		; (the mouse's variables are above it)
+D_MLINE		equ	10176		; ON MOUSE GOSUB: the line,
+D_MF		equ	10180		; .b ON MOUSE is set,
+D_MIN		equ	10181		; .b its handler is running (no other press until it RETURNs)
+D_MON		equ	10182		; .b MOUSE ON
+D_SPRF		equ	10183		; .b SPRITES 1 (BASIC's table shown; the hardware's switch is
+					; on for the mouse cursor too)
+D_EVK		equ	10184		; .w the last event MOUSEEVENT took (or ON MOUSE's press): kind,
+D_EVB		equ	10186		; .w button,
+D_EVX		equ	10188		; .w x,
+D_EVY		equ	10190		; .w y
+D_MCUR		equ	10192		; .l the ROM's cursor sprite (MOUSE_SPRITE)
+D_MTAB		equ	10196		; 20 bytes: a sprite table of a hidden sprite, then the
+					; cursor's: what shows while the mouse is on and SPRITES 0
 D_LBLTAB	equ	10240		; label cache: LBLMAX entries of LB_SIZE
 D_SIZE		equ	16384		; the program starts here
 
@@ -533,7 +560,11 @@ TX_ASSETMEM	equ	99		; a statement, and a function
 TX_PAGE		equ	100		; a statement
 TX_VIEWPAGE	equ	101		; a statement, and a function
 TX_DRAWPAGE	equ	102		; a statement, and a function
-TX_MAKEDATA	equ	103		; a statement (the last two byte token)
+TX_MAKEDATA	equ	103		; a statement
+TX_MOUSE	equ	104		; a statement (MOUSE ON, MOUSE OFF; ON MOUSE GOSUB)
+TX_MOUSESHAPE	equ	105		; a statement
+TX_MOUSEX	equ	106		; functions, in the order of mfntab
+TX_EVENTB	equ	112		; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -599,6 +630,15 @@ warm:
 	bne cold
 .ok:
 	move.l a6,BPTR
+	clr.b D_MON(a6)			; (a reset turned the mouse off)
+	clr.b D_MF(a6)
+	clr.b D_MIN(a6)
+	clr.b IO_MCELL
+	clr.b D_SPRF(a6)		; SPRITES as the hardware has it
+	tst.b IO_SPRON
+	bpl .so
+	st D_SPRF(a6)
+.so:
 	tst.l D_EDP(a6)			; stopped while EDIT took its text in: memory as it was
 	beq .ne
 	clr.l D_EDP(a6)
@@ -689,6 +729,8 @@ setup:
 	move.l #SPR_AREA,D_SPRAREA(a6)	; the default sprite area
 	move.l #SPR_LEN,D_SPRLEN(a6)
 	clr.b D_NODITHER(a6)		; gradients dithered
+	clr.w D_MF(a6)			; ON MOUSE off (D_MF, D_MIN)
+	clr.w D_MON(a6)			; the mouse off, SPRITES 0 (D_MON, D_SPRF)
 	bsr nofiles
 	lea D_VZERO(a6),a0
 	clr.l (a0)+
@@ -1286,6 +1328,7 @@ do_new:
 ; CLEAR: forget the variables, strings, the control stack and the READ position, and
 ; close the files
 clear_all:
+	jsr mouseclear			; (the mouse off, ON MOUSE off)
 	jsr spclear			; (the sprites hidden and off)
 	jsr sndclear			; (the voices stopped, ON SOUND off)
 	bsr closeall
@@ -1929,6 +1972,8 @@ kwtab2:
 	dc.b "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
 	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	dc.b "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
+	dc.b "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
+	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0
 	dc.b 0
 	even
 
@@ -2169,6 +2214,10 @@ newstmt:
 	beq .nsd
 	jsr sndpoll
 .nsd:
+	tst.b D_MF(a6)			; ON MOUSE: a press calls its handler
+	beq .nmo
+	jsr mpoll
+.nmo:
 	move.l D_VARBOT(a6),d0		; temporaries start again (below the caller's, in a call)
 	move.l D_TMPBASE(a6),d1
 	beq .tb
@@ -2276,8 +2325,18 @@ newstmt:
 	bra after_stmt
 .sr:
 	cmp.b #TX_MAKEDATA,d0
-	bne .sm
+	bne .mo
 	jmp st_makedata
+.mo:
+	cmp.b #TX_MOUSE,d0
+	bne .ms
+	jsr st_mouse
+	bra after_stmt
+.ms:
+	cmp.b #TX_MOUSESHAPE,d0
+	bne .sm
+	jsr st_mouseshape
+	bra after_stmt
 .sm:
 	cmp.b #TX_SPRITE,d0
 	bcs ns_sn
@@ -2656,6 +2715,7 @@ st_data:
 	rts
 
 st_monitor:
+	jsr mouseclear			; (the mouse off)
 	jsr sndalloff			; (the voices stopped)
 	clr.b IO_SPRON			; (the sprites off)
 	jsr layoff			; (and the tile layer)
@@ -2786,7 +2846,7 @@ st_gosub:
 gosubframe:
 	bsr pushframe
 	move.w #F_GOSUB,FR_TYPE(a0)
-	clr.w FR_KIND(a0)		; (1: ON SOUND's)
+	clr.w FR_KIND(a0)		; (1: ON SOUND's, 2: ON MOUSE's)
 	move.l D_CURLIN(a6),FR_LINE(a0)
 	move.l a5,FR_TEXT(a0)
 	move.b D_SLIF(a6),FR_SLIF(a0)
@@ -2839,8 +2899,13 @@ st_return:
 	move.l a0,D_CSP(a6)
 	tst.w d0
 	beq after_stmt
+	cmp.w #2,d0
+	beq .mret
 	clr.b D_SNDIN(a6)		; the end of ON SOUND's handler: back to the statement it
 	bra newstmt			; came before
+.mret:
+	clr.b D_MIN(a6)			; the same for ON MOUSE's
+	bra newstmt
 .rg:
 	ERROR E_RG
 
@@ -2852,8 +2917,12 @@ st_on:
 	cmp.b #TK_EXT,d0		; ON SOUND GOSUB
 	bne .nsd
 	cmp.b #TX_SOUND,1(a5)
-	bne .nsd
+	bne .nmo
 	jmp st_onsound
+.nmo:
+	cmp.b #TX_MOUSE,1(a5)		; ON MOUSE GOSUB
+	bne .nsd
+	jmp st_onmouse
 .nsd:
 	cmp.b #TK_ERR,d0		; ON ERR GOTO line: the same as ON ERROR GOTO (ON (ERR)
 	bne .ne				; GOTO ... is the computed GOTO)
@@ -4911,8 +4980,19 @@ primary:
 	jmp fn_viewpage
 .x2:
 	cmp.b #TX_DRAWPAGE,d0
-	bne .x3
+	bne .x4
 	jmp fn_drawpage
+.x4:
+	cmp.b #TX_MOUSEX,d0
+	bcs .x3
+	cmp.b #TX_EVENTB,d0
+	bhi .sn
+	sub.b #TX_MOUSEX,d0
+	add.w d0,d0
+	add.w d0,d0
+	lea mfntab,a0
+	move.l (a0,d0.w),a0
+	jmp (a0)
 .x3:
 	cmp.b #TX_SHAPESIZE,d0
 	bcs .x1
@@ -13389,6 +13469,22 @@ helptab:
 	dc.b "replaced, as when it's typed, and the variables are cleared. Direct mode only.",10
 	dc.b "  MAKEDATA 1000, &H20000, 256     16 lines, 1000-1150",10
 	dc.b 0
+	dc.b "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
+	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0,0
+	dc.b "MOUSE ON / MOUSE OFF   follow the mouse (fconsole, qtconsole) and show its",10
+	dc.b "cursor: the ROM's arrow in modes 4-6, the cell under it in purple in text.",10
+	dc.b "RUN, NEW, CLEAR, EDIT and MONITOR turn it off.",10
+	dc.b "MOUSESHAPE n   0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move",10
+	dc.b "MOUSEX, MOUSEY, MOUSEB   where it is, the buttons held (1 left, 2 mid, 4 right)",10
+	dc.b "MOUSEEVENT   the next event from the queue (up to 31 kept): 1 press, 2",10
+	dc.b "release, 3 move, 0 none. EVENTX, EVENTY, EVENTB: where it was, its button.",10
+	dc.b "ON MOUSE GOSUB line   a press GOSUBs line between statements (EVENTX, EVENTY,",10
+	dc.b "EVENTB: the press); RETURN goes back. ON MOUSE GOSUB 0: off.",10
+	dc.b "Positions are pixels in graphics modes, the column and row in text modes.",10
+	dc.b "  10 MOUSE ON: ON MOUSE GOSUB 100",10
+	dc.b "  20 GOTO 20",10
+	dc.b "  100 LOCATE(EVENTX, EVENTY): PRINT ",34,"*",34,";: RETURN",10
+	dc.b 0
 	dc.b "RESUME",0,0
 	dc.b "RESUME / RESUME NEXT / RESUME line",10
 	dc.b "End an ON ERROR handler: retry the statement, go on after it, or go to a line.",10
@@ -13855,6 +13951,7 @@ spsetfl:
 
 ; a cold start: the sprites off, the sprite area empty
 spcold:
+	clr.b D_SPRF(a6)
 	clr.b IO_SPRON
 	move.b #0,IO_SND_ON		; (the sound off)
 	bsr spaddr
@@ -13899,11 +13996,12 @@ spinit:
 	move.w #$ff7f,SH_LAY+12(a4)	; the window: rows 0 to 32766 (the whole screen)
 	bsr layoff
 	movem.l (sp)+,d2/a0
-	rts
+	bra sprhw			; (the mouse cursor linked, the table shown if SPRITES 1)
 
 ; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps all
 spclear:
-	clr.b IO_SPRON
+	clr.b D_SPRF(a6)
+	bsr sprhw
 	bsr layoff
 	movem.l d0-d2/a0/a4,-(sp)
 	bsr spaddr
@@ -14424,19 +14522,11 @@ st_sprites:
 	tst.l d0
 	beq .off
 	bsr sparea
-	lea SH_TAB(a4),a0
-	move.l a0,d0
-	move.b d0,IO_SPRTAB
-	lsr.l #8,d0
-	move.b d0,IO_SPRTAB+1
-	lsr.l #8,d0
-	move.b d0,IO_SPRTAB+2
-	clr.b IO_SPRTAB+3
-	move.b #$80,IO_SPRON
-	rts
+	st D_SPRF(a6)
+	bra sprhw
 .off:
-	clr.b IO_SPRON
-	rts
+	clr.b D_SPRF(a6)
+	bra sprhw
 
 ; x D_GARG+4*D0, y the next -> the record A0's +4, +6 (little endian)
 spxy:
@@ -15186,18 +15276,7 @@ spmove:					; (ASSETMEM: D_GARG = the start, D1 = the length)
 	move.l D_GARG(a6),D_SPRAREA(a6)
 	move.l D_GARG+4(a6),D_SPRLEN(a6)
 	bsr sparea			; the new one, empty
-	tst.b IO_SPRON			; showing the old table: show the new one
-	bpl .r
-	lea SH_TAB(a4),a0
-	move.l a0,d0
-	move.b d0,IO_SPRTAB
-	lsr.l #8,d0
-	move.b d0,IO_SPRTAB+1
-	lsr.l #8,d0
-	move.b d0,IO_SPRTAB+2
-	clr.b IO_SPRTAB+3
-.r:
-	rts
+	bra sprhw			; (shown if SPRITES 1)
 
 ; ASSETMEM address: move the sprite area (the shapes', tiles' and sounds' memory, which
 ; fills from its top down) so that its last byte is address; its length stays the same.
@@ -16410,6 +16489,7 @@ sndalloff:
 sndhalt:
 	bsr sndalloff
 	clr.b D_SNDIN(a6)
+	clr.b D_MIN(a6)			; (and ON MOUSE's)
 	rts
 
 ; RUN, NEW, CLEAR: every voice stops, ON SOUND off. Keeps all
@@ -16482,6 +16562,286 @@ st_onsound:
 	bra sndmask0
 .sn:
 	ERROR E_SN
+
+; ---- the mouse (docs/mouse.md): MOUSE ON / MOUSE OFF, MOUSESHAPE, ON MOUSE GOSUB, and the
+; functions MOUSEX, MOUSEY, MOUSEB (the system ROM's MOUSE_STATE), MOUSEEVENT (the next
+; event from the queue the ROM's callback fills, MRING) and EVENTX, EVENTY, EVENTB
+
+; MOUSE ON / MOUSE OFF
+st_mouse:
+	jsr peek
+	cmp.b #TK_ON,d0
+	bne .of
+	addq.l #1,a5
+	bra mouseon
+.of:
+	cmp.b #'O',d0			; OFF (a word, not a keyword)
+	bne .sn
+	cmp.b #'F',1(a5)
+	bne .sn
+	cmp.b #'F',2(a5)
+	bne .sn
+	addq.l #3,a5
+	bra mouseoff
+.sn:
+	ERROR E_SN
+
+; the mouse on: the ROM's mouse API on, its callback ours (events into MRING), the cursor
+; linked into the sprites (sprhw) and the text screen's purple cell on
+mouseon:
+	tst.b D_MON(a6)
+	bne .r
+	moveq #25,d0			; MOUSE_SPRITE: the cursor's sprite (no system ROM: an
+	jsr SYSVEC			; Illegal function call)
+	bcs .fc
+	move.l a0,D_MCUR(a6)
+	lea D_MTAB(a6),a0		; a table for SPRITES 0: a hidden sprite, then the cursor
+	move.w #$0200,(a0)+		; (2 sprites)
+	move.l #$10000100,(a0)+		; 16 x 16, hidden, copy
+	clr.l (a0)+			; x, y
+	move.l D_MCUR(a6),d0
+	bsr lel
+	move.l d0,(a0)+			; the next: the cursor
+	clr.l (a0)+			; the key, the pixels (not drawn)
+	clr.w (a0)
+	clr.l MRING+MR_HEAD		; the queue empty (and MR_TAIL)
+	clr.b MRING+MR_PEND
+	clr.w D_EVK(a6)
+	st D_MON(a6)
+	bsr sprhw			; (the sprites on before MOUSE_ON: it leaves the table to us)
+	moveq #24,d0			; MOUSE_CALLBACK
+	lea mcallback(pc),a0
+	jsr SYSVEC
+	moveq #16,d0			; MOUSE_ON
+	jsr SYSVEC
+	move.b #$80,IO_MCELL
+.r:
+	rts
+.fc:
+	ERROR E_FC
+
+; the mouse off (MOUSE OFF): the ROM's mouse API off, no callback, the cursor unlinked
+mouseoff:
+	tst.b D_MON(a6)
+	beq .r
+	moveq #17,d0			; MOUSE_OFF
+	jsr SYSVEC
+	moveq #24,d0			; MOUSE_CALLBACK: none
+	sub.l a0,a0
+	jsr SYSVEC
+	clr.b IO_MCELL
+	clr.b D_MON(a6)
+	bsr sprhw
+.r:
+	rts
+
+; RUN, NEW, CLEAR, MONITOR: the mouse off and ON MOUSE off. Keeps all
+mouseclear:
+	movem.l d0-d3/a0,-(sp)
+	bsr mouseoff
+	clr.b D_MF(a6)
+	clr.b D_MIN(a6)
+	movem.l (sp)+,d0-d3/a0
+	rts
+
+; the ROM's mouse callback, at interrupt time: D0.W = the event (1 press, 2 release, 3
+; move), D1.W = x, D2.W = y, D3.W = the button. Into MRING (dropped if it's full), and a
+; press is ON MOUSE's if none is waiting. May change any register
+mcallback:
+	lea MRING,a0
+	move.w MR_HEAD(a0),d4
+	move.w d4,d5
+	addq.w #8,d5
+	and.w #MR_EVSZ-1,d5
+	cmp.w MR_TAIL(a0),d5
+	beq .p				; (full)
+	lea MR_EV(a0,d4.w),a1
+	move.w d0,(a1)+			; kind, button, x, y
+	move.w d3,(a1)+
+	move.w d1,(a1)+
+	move.w d2,(a1)
+	move.w d5,MR_HEAD(a0)
+.p:
+	cmp.w #1,d0
+	bne .r
+	tst.b MR_PEND(a0)
+	bne .r
+	move.w d1,MR_PX(a0)
+	move.w d2,MR_PY(a0)
+	move.w d3,MR_PB(a0)
+	st MR_PEND(a0)
+.r:
+	rts
+
+; the hardware sprites as BASIC has them: SPRITES 1 shows BASIC's table, and while the
+; mouse is on the cursor's sprite is linked after its 63 (the 64th); SPRITES 0 with the
+; mouse on shows D_MTAB (just the cursor). Keeps all
+sprhw:
+	movem.l d0-d1/a0/a4,-(sp)
+	bsr spaddr
+	bsr spvalid
+	bne .nt				; (no table yet: nothing to link)
+	moveq #0,d0
+	moveq #NSPR,d1
+	tst.b D_MON(a6)
+	beq .u
+	move.l D_MCUR(a6),d0
+	bsr lel
+	moveq #NSPR+1,d1
+.u:
+	move.b d1,SH_TAB(a4)
+	move.l d0,SH_REC+(NSPR-1)*SR_SIZE+8(a4)
+	tst.b D_SPRF(a6)
+	beq .nt
+	lea SH_TAB(a4),a0
+	bra .on
+.nt:
+	tst.b D_MON(a6)
+	beq .off
+	lea D_MTAB(a6),a0
+.on:
+	move.l a0,d0
+	move.b d0,IO_SPRTAB
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+1
+	lsr.l #8,d0
+	move.b d0,IO_SPRTAB+2
+	clr.b IO_SPRTAB+3
+	move.b #$80,IO_SPRON
+	bra .r
+.off:
+	clr.b IO_SPRON
+.r:
+	movem.l (sp)+,d0-d1/a0/a4
+	rts
+
+; MOUSESHAPE n: the ROM's cursor n (0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move)
+st_mouseshape:
+	jsr evalint
+	tst.l d0
+	bne .fc
+	cmp.l #6,d1
+	bcc .fc
+	moveq #20,d0			; MOUSE_SHAPE (D1 = the cursor)
+	jsr SYSVEC
+	bcs .fc
+	rts
+.fc:
+	ERROR E_FC
+
+; ON MOUSE GOSUB line (0: off). A5 is at MOUSE's TK_EXT
+st_onmouse:
+	addq.l #2,a5
+	jsr peek
+	cmp.b #TK_GOSUB,d0
+	bne .sn
+	addq.l #1,a5
+	jsr jumpline
+	tst.l d0
+	beq .off
+	move.l d0,D_MLINE(a6)
+	clr.b MRING+MR_PEND		; (presses before now don't count)
+	st D_MF(a6)
+	rts
+.off:
+	clr.b D_MF(a6)
+	rts
+.sn:
+	ERROR E_SN
+
+; between statements, with ON MOUSE set: a press waiting? Then it's the event (EVENTX,
+; EVENTY, EVENTB) and the handler is GOSUBbed (unless it's running), returning to this
+; statement. Only in a program
+mpoll:
+	tst.b D_MIN(a6)
+	bne .r
+	move.l D_CURLIN(a6),a0
+	cmp.l #DIRECT,LNUM(a0)
+	beq .r
+	tst.b MRING+MR_PEND
+	beq .r
+	move.w #1,D_EVK(a6)
+	move.w MRING+MR_PB,D_EVB(a6)
+	move.w MRING+MR_PX,D_EVX(a6)
+	move.w MRING+MR_PY,D_EVY(a6)
+	clr.b MRING+MR_PEND		; (taken: the next press can wait)
+	st D_MIN(a6)
+	jsr gosubframe
+	move.w #2,FR_KIND(a0)		; (RETURN goes back to newstmt, not after_stmt)
+	move.l D_MLINE(a6),d0
+	jmp goline
+.r:
+	rts
+
+; the functions, from TX_MOUSEX on
+mfntab:
+	dc.l fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
+
+; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the buttons held,
+; a bit each (1 left, 2 middle, 4 right)
+fn_mousex:
+	moveq #1,d0
+	bra mstate
+fn_mousey:
+	moveq #2,d0
+	bra mstate
+fn_mouseb:
+	moveq #3,d0
+mstate:
+	move.w d0,-(sp)
+	moveq #22,d0			; MOUSE_STATE: D1 = x, D2 = y, D3 = the buttons
+	jsr SYSVEC
+	bcc .ok
+	moveq #0,d1			; (no system ROM: all 0)
+	moveq #0,d2
+	moveq #0,d3
+.ok:
+	move.w (sp)+,d0
+	cmp.w #2,d0
+	bcs .x
+	beq .y
+	move.l d3,d1
+	bra .x
+.y:
+	move.l d2,d1
+.x:
+	and.l #$ffff,d1
+	moveq #0,d0
+	jmp setint
+
+; MOUSEEVENT: take the next event from the queue: 1 press, 2 release, 3 move (EVENTX,
+; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay)
+fn_mouseevent:
+	lea MRING,a0
+	moveq #0,d1
+	move.w MR_TAIL(a0),d0
+	cmp.w MR_HEAD(a0),d0
+	beq .r
+	lea MR_EV(a0,d0.w),a1
+	move.w (a1)+,d1
+	move.w d1,D_EVK(a6)
+	move.w (a1)+,D_EVB(a6)
+	move.w (a1)+,D_EVX(a6)
+	move.w (a1),D_EVY(a6)
+	addq.w #8,d0
+	and.w #MR_EVSZ-1,d0
+	move.w d0,MR_TAIL(a0)
+.r:
+	moveq #0,d0
+	jmp setint
+
+fn_eventx:
+	move.w D_EVX(a6),d1
+	bra evret
+fn_eventy:
+	move.w D_EVY(a6),d1
+	bra evret
+fn_eventb:
+	move.w D_EVB(a6),d1
+evret:
+	and.l #$ffff,d1
+	moveq #0,d0
+	jmp setint
 
 ; ---- the directory
 

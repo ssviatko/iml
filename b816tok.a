@@ -393,6 +393,8 @@ kwtab2:
 	!tx "VOICESOLO",0,"SOUNDVOL",0,"SOUNDMIX",0,"SOUND",0
 	!tx "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	!tx "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
+	!tx "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
+	!tx "EVENTX",0,"EVENTY",0,"EVENTB",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -731,6 +733,10 @@ newstmt:
 	beq @nsd
 	jsr sx_poll
 @nsd:
+	+LDDB D_MF			; ON MOUSE: a press calls its handler
+	beq @nmo
+	jsr sx_mpoll
+@nmo:
 	+LDD32 D_VARBOT,d0		; temporaries start again (below the caller's, in a call)
 	+LDD32 D_TMPBASE,d1
 	ora d1
@@ -892,7 +898,8 @@ tk_xst:
 	!word TX_TIMEGET,st_timeget,TX_SLEEP,st_sleep,TX_TYPE,st_type
 	!word TX_ASSETMEM,sx_stmt	; (ASSETMEM: the sprite worker)
 	!word TX_PAGE,st_page,TX_VIEWPAGE,st_page,TX_DRAWPAGE,st_page
-	!word TX_MAKEDATA,st_makedata,0
+	!word TX_MAKEDATA,st_makedata
+	!word TX_MOUSE,sx_mouse,TX_MOUSESHAPE,sx_mouseshape,0
 
 stmttab:
 	!word st_end,st_for,st_next,st_data,st_input,st_dim,st_read,st_let

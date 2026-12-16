@@ -1188,6 +1188,56 @@ both. HIMEM and LOMEM won't take in either. The technical details are in
 docs/basic-tiles.md.
 
 
+The mouse
+---------
+
+The mouse works with fconsole and qtconsole (docs/mouse.md). Positions are in
+the current video mode's units: pixels in the graphics modes (0-959 across in
+mode 3), the column and row in the text modes, so they go straight into PLOT
+or LOCATE.
+
+MOUSE ON / MOUSE OFF
+    Start or stop following the mouse. While it's on, the cursor shows: in
+    modes 4-6 the system ROM's cursor (a sprite, on top of BASIC's 63), and in
+    the text modes the cell under the mouse in purple (as EDIT shows it). Modes
+    0-3 show no cursor. The mouse stays on after the program ends; RUN, NEW,
+    CLEAR, EDIT and MONITOR turn it off. Without the system ROM, MOUSE ON is an
+    Illegal function call.
+MOUSESHAPE n
+    The cursor in modes 4-6: 0 arrow (the start), 1 I-beam, 2 cross, 3 watch,
+    4 hand, 5 move.
+MOUSEX, MOUSEY
+    Where the mouse is now.
+MOUSEB
+    The buttons held now, a bit each: 1 left, 2 middle, 4 right.
+MOUSEEVENT
+    Takes the next event from the mouse's queue and returns what it was: 1 a
+    button pressed, 2 released, 3 the mouse moved, or 0 if the queue is empty.
+    The queue keeps up to 31 events while the program is busy (more are
+    dropped), so no click is missed between two looks.
+EVENTX, EVENTY, EVENTB
+    Where the last event MOUSEEVENT took happened, and its button (1 left, 2
+    middle, 3 right, 4 and 5 the wheel; 0 for a move). They stay the same when
+    MOUSEEVENT returns 0.
+      10 MOUSE ON
+      20 E = MOUSEEVENT: IF E = 1 THEN LOCATE(EVENTX, EVENTY): PRINT "*";
+      30 IF INKEY$ = "" THEN 20
+      40 MOUSE OFF
+ON MOUSE GOSUB line
+    From now on, when a button is pressed, the program GOSUBs line between two
+    statements, and RETURN goes back to the statement it was about to run.
+    EVENTX, EVENTY and EVENTB say where the press was and which button. While
+    the handler runs, the next press waits for it to RETURN (one press waits;
+    more are dropped). ON MOUSE GOSUB 0 turns it off; RUN, NEW and CLEAR do too.
+    Presses also go into MOUSEEVENT's queue, so a program uses one or the other.
+      10 GR(6): MOUSE ON: ON MOUSE GOSUB 100
+      20 GOTO 20
+      100 FILLCIRCLE(EVENTX - 5, EVENTY - 5, EVENTX + 5, EVENTY + 5, &HF00): RETURN
+
+BASIC keeps the queue at $DFEE00-$DFEF1F. The mouse's own soft switches
+(IO_MOUSE_*, $DFFC06-$DFFC0F) are in the README.
+
+
 Sound
 -----
 

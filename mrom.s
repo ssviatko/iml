@@ -60,6 +60,7 @@ IO_CON_CURSORV	equ	IO+$15
 IO_CON_CURSOR	equ	IO+$16
 IO_VIDMODE	equ	IO+$20
 IO_VIEWPAGE	equ	IO+$18		; the video page shown (0-3)
+IO_MOUSE_CELL	equ	IO+$06		; $80: the purple mouse cell in text modes
 IO_DRAWPAGE	equ	IO+$19		; the video page drawn on (0-3)
 IO_POWEROFF	equ	IO+$bd
 
@@ -686,10 +687,11 @@ cmd_g:
 	jsr (a0)			; an RTS comes back here, then (pagezero) to the main loop
 
 ; video page 0 shown and drawn on, so the monitor's text shows (power on, exceptions, back
-; from a program or BASIC). Keeps all
+; from a program or BASIC), and no purple mouse cell. Keeps all
 pagezero:
 	clr.b IO_VIEWPAGE
 	clr.b IO_DRAWPAGE
+	clr.b IO_MOUSE_CELL
 	rts
 
 cmd_r:

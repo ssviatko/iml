@@ -14,7 +14,8 @@ The 68000 and the 65816 can now be interrupted, and both have a system ROM at $F
   sprite, six ROM cursor shapes, custom cursors and a callback for every event.
 
 Two programs use it, each in a 68000 and a 65816 version: the mouse demonstration and
-the sprite editor (docs/sprite-editor.md). The screen editor (docs/editor.md) polls the
+the sprite editor (docs/sprite-editor.md). Both BASICs use it too: MOUSE ON, ON MOUSE
+GOSUB, MOUSEX and the rest (BASIC_README, "The mouse"). The screen editor (docs/editor.md) polls the
 queue itself instead, in text mode 9. docs/mouse-proposal.md is the original
 proposal.
 
@@ -45,6 +46,7 @@ soft switches are.
 
 | Address  | Name             | Use |
 |----------|------------------|-----|
+| $DFFC06  | IO_MOUSE_CELL    | $80: in the text modes (8, 9, 10) the consoles show the cell under the mouse in purple, as the screen editor does. $00: not (the default). BASIC's MOUSE ON sets it. The video memory isn't changed. |
 | $DFFC07  | IO_MOUSEQ_INT    | $80: an IRQ while the queue isn't empty. $00: none (the default). Write $80 or $00; read it back. |
 | $DFFC08  | IO_MOUSE_EVENT_X | 2 bytes (read): where the event happened, across |
 | $DFFC0A  | IO_MOUSE_EVENT_Y | 2 bytes (read): where it happened, down |
@@ -69,8 +71,10 @@ the event happens:
 | 0, 4  | pixels       | 0-119 across, 0-67 down |
 | 1, 5  | pixels       | 0-239, 0-135        |
 | 2, 6  | pixels       | 0-479, 0-271        |
+| 3     | pixels       | 0-959, 0-543        |
 | 8     | text cells   | column 0-39, row 0-16 |
 | 9     | text cells   | column 0-79, row 0-33 |
+| 10    | text cells   | column 0-159, row 0-67 |
 
 **What fconsole reports:**
 
@@ -82,8 +86,14 @@ the event happens:
   window, so only the program's cursor shows. It comes back when IO_MOUSEQ_INT goes
   back to $00.
 
-**Other consoles.** Only fconsole has a mouse. With nconsole and tconsole the queue
-stays empty.
+**Other consoles.** fconsole and qtconsole have a mouse. With nconsole and tconsole the
+queue stays empty.
+
+**The purple cell.** While IO_MOUSE_CELL is $80, fconsole and qtconsole draw the text
+cell under the mouse with a purple background (and white letters where they were
+purple) as they show the screen. It's drawn over whatever is in the video memory, so it
+survives printing and scrolling, and the program has nothing to put back. It shows only
+in the text modes, at the last place the mouse was in the window.
 
 The console sends each event to the server as three messages on the back channel, in
 this order:
@@ -448,6 +458,12 @@ Memory
 | $001048-$0010FF | the system ROM's RAM: the IRQ chain, the mouse's state, and its sprite table and sprite at $001090-$0010A3 |
 
 Leave this area alone.
+
+**$DFEE00-$DFEF1F:** BASIC's mouse queue, while BASIC has the mouse on: its callback puts
+each event there at interrupt time (it's at a fixed place so the callback needs no
+registers to find it), and MOUSEEVENT takes them out. A header (where the next event
+goes, where the next is taken, the press waiting for ON MOUSE, and the 65816 callback's
+scratch), then 32 events of 8 bytes.
 
 **$FF0000-$FF3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
 $FF4000 up holds HELP's text (b816man.bin, docs/basic816.md).

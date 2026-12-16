@@ -102,7 +102,7 @@ def dcb(args):
 # the manual's address, the table's address (longs, little endian).
 # b816man.bin is the segments one after another, each as its address and its length (longs,
 # little endian) then its bytes. The DRAWTEXT font goes to b816help.a (bank $FC, b816data.a).
-REGIONS = [(0xff4000, 0x1000000), (0xfc4000, 0xfd0000)]
+REGIONS = [(0xff4000, 0x1000000), (0xfc4000, 0xfd0000), (0xfec000, 0xff0000)]	# (the last: bank $FE past the sprite worker, which the Makefile keeps below $FEC000)
 start = find('helptab:')
 tabend = find('; HELPTAB end')
 

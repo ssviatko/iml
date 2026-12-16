@@ -802,7 +802,7 @@ cmdtab:
 	!word c_prev,c_next,c_add,c_del
 	!word c_loadtbl,c_savetbl,c_loadspr,c_savespr
 	!word c_rom,c_frommem,c_tomem,c_quit
-	!word c_map
+	!word c_map,c_copy
 
 ; the current color becomes the see-through color: the see-through pixels change with it
 !zone c_setkey
@@ -1422,6 +1422,124 @@ c_quit:
 .no:
 	jsr flushevents
 	lda #s_empty
+	jmp message
+
+; this sprite to another (its number asked for, 1 to the number of sprites), or to a new
+; one at the end (nothing typed). Copying over a sprite asks first; the copy takes this
+; sprite's size, and U brings back the sprite it replaced. Then the copy is the current one
+!zone c_copy
+c_copy:
+	lda #s_askcopy
+	sta d0
+	lda #copytxt
+	sta d1
+	lda #2
+	sta d2
+	sta d3
+	jsr prompt
+	bcc +
+	jmp nothing
++	lda copytxt
+	and #$00ff
+	bne +
+	brl .new
++	ldx #copytxt
+	jsr getdec
+	bcs .bad0
+	tay
+	lda+2 0,x
+	and #$00ff
+	bne .bad0
+	tya
+	beq .bad0
+	cmp nslots
+	beq +
+	bcs .bad0
++	dec
+	cmp cur
+	bne +
+	brl .self
+.bad0:
+	brl .bad
++	sta copyto			; where it goes
+	lda #strbuf			; "SPRITE n ALREADY EXISTS. REPLACE IT? (Y/N)"
+	sta ra0
+	ldx #s_sprite
+	jsr strcpy
+	lda copyto
+	inc
+	jsr putdec
+	ldx #s_replace
+	jsr strcpy
+	lda #strbuf
+	jsr message
+.w:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	pha
+	jsr flushevents
+	pla
+	cmp #'Y'
+	bne .no
+	lda copyto			; the sprite replaced: the undo copy
+	jsr slotaddr0
+	lda #UNDOBUF & $ffff
+	sta pb
+	lda #UNDOBUF >> 16
+	sta pb+2
+	jsr copyslot
+	stz copyundo
+	bra .go
+.new:
+	lda nslots
+	cmp #NSLOTS
+	bcc +
+	jmp full
++	sta copyto
+	inc nslots
+	lda #$ffff			; (nothing replaced: no undo copy)
+	sta copyundo
+.go:
+	lda copyto			; this slot to slot copyto
+	jsr slotaddr0
+	lda pa
+	sta pb
+	lda pa+2
+	sta pb+2
+	jsr slotaddr
+	jsr copyslot
+	lda copyto
+	sta cur
+	jsr newslot			; (it forgets the undo copy:
+	lda copyundo			; the replaced sprite's is kept)
+	bne .msg
+	lda copyto
+	sta undoslot
+.msg:
+	lda #strbuf			; "COPIED TO SPRITE n"
+	sta ra0
+	ldx #s_copied
+	jsr strcpy
+	lda copyto
+	inc
+	jsr putdec
+	lda #strbuf
+	jmp message
+.no:
+	lda #s_empty
+	jmp message
+.bad:
+	lda #s_nosuch
+	jmp message
+.self:
+	lda #s_self
 	jmp message
 
 nothing:
@@ -4023,10 +4141,11 @@ buttons:
 	+btn 2,5,b_tomem
 	+btn 3,5,b_quit
 	+btn 0,6,b_map
+	+btn 1,6,b_copy
 	!word $ffff
 
 ; the keys, in the same order
-keys:	!tx "123456KCHVZU<>ADLWISRMPQT",0
+keys:	!tx "123456KCHVZU<>ADLWISRMPQTO",0
 
 ; the map's buttons (mapcmd): the order of mcmdtab
 mbuttons:
@@ -4072,6 +4191,7 @@ b_frommem:	!tx "FROM MEM",0
 b_tomem:	!tx "TO MEM",0
 b_quit:		!tx "QUIT",0
 b_map:		!tx "TILE MAP",0
+b_copy:		!tx "COPY TO",0
 b_newmap:	!tx "NEW MAP",0
 b_fillmap:	!tx "FILL MAP",0
 b_loadmap:	!tx "LOAD MAP",0
@@ -4099,6 +4219,11 @@ s_rom:		!tx "THE ROM'S MOUSE CURSORS",0
 s_put:		!tx "THE TABLE IS IN MEMORY",0
 s_quit:		!tx "QUIT THE SPRITE EDITOR? (Y/N)",0
 s_full:		!tx "THE TABLE IS FULL: 64 SPRITES",0
+s_askcopy:	!tx "COPY TO SPRITE (NOTHING: A NEW ONE AT THE END): ",0
+s_replace:	!tx " ALREADY EXISTS. REPLACE IT? (Y/N)",0
+s_nosuch:	!tx "NO SUCH SPRITE. GIVE ITS NUMBER, OR NOTHING FOR A NEW ONE",0
+s_self:		!tx "THAT'S THIS SPRITE",0
+s_copied:	!tx "COPIED TO SPRITE ",0
 s_inuse:	!tx "NOT THERE: THE EDITOR'S MEMORY, OR NOT RAM",0
 s_bad:		!tx "THAT ISN'T A TABLE OF 8 X 8, 16 X 16 OR 32 X 32 SPRITES",0
 s_mlierr:	!tx "MLI ERROR $",0
@@ -4144,6 +4269,8 @@ gridw:		!16 0			; and its width
 color:		!16 0			; the color painting with
 tool:		!16 0			; T_
 undoslot:	!16 0			; the slot UNDOBUF is a copy of (-1: none)
+copyto:		!16 0			; COPY TO: the slot copied to,
+copyundo:	!16 0			; and 0 if UNDOBUF holds the sprite it replaced
 stroke:		!16 0			; nonzero: a button is down on the grid
 strokec:	!16 0			; the stroke's color
 anchc:		!16 0			; where it began
@@ -4161,6 +4288,7 @@ path:		!fill 66, 0		; a counted pathname
 name:		!fill 42, 0		; the file name (as typed)
 addrtxt:	!fill 8, 0		; the address (as typed)
 sizetxt:	!tx "32,32",0,0,0	; the map's size (as typed)
+copytxt:	!fill 4, 0		; COPY TO's sprite number (as typed)
 mapmode:	!16 0			; nonzero: the tile map is on the screen
 mapw:		!16 0			; the map's size in tiles (0: no map yet)
 maph:		!16 0

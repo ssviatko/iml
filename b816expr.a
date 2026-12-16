@@ -1064,8 +1064,14 @@ xp_ptok:
 	jmp fn_viewpage
 @x3:
 	cmp #TX_DRAWPAGE
-	bne @x4
+	bne @x5
 	jmp fn_drawpage
+@x5:
+	cmp #TX_MOUSEX			; the mouse: b816sx.a
+	bcc @x4
+	cmp #TX_EVENTB+1
+	bcs @x4
+	jmp sx_mfn
 @x4:
 	cmp #TX_SHAPESIZE		; the sprites: b816sx.a
 	bcc @x1

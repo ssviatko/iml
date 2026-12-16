@@ -30,6 +30,7 @@ static const uint32_t g_colors[16] = {
 static int g_started = 0;
 static int g_sound = 0;
 static int g_last_x = -1, g_last_y = -1;
+static int g_mouse_px = -1, g_mouse_py = -1;    // where the mouse was last, in picture pixels (-1: not yet)
 
 void iml_startup(void)
 {
@@ -118,6 +119,11 @@ static void draw_text(uint32_t *a_pix, unsigned a_cols, unsigned a_rows, unsigne
     const unsigned char *mem = mem_driver_buffer();
     uint32_t l_addr = vid_view_base(mem);  // (the page shown)
     int l_cursor = mem[IOSTART + IO_CON_CURSOR] >= 0x80;
+    int l_mcol = -1, l_mrow = -1;   // the purple cell under the mouse (IO_MOUSE_CELL)
+    if ((mem[IOSTART + IO_MOUSE_CELL] & 0x80) && (g_mouse_px >= 0)) {
+        l_mcol = g_mouse_px / (int)(a_scale * 6);
+        l_mrow = g_mouse_py / (int)(a_scale * 8);
+    }
     for (unsigned row = 0; row < a_rows; ++row) {
         for (unsigned col = 0; col < a_cols; ++col) {
             uint8_t l_char = mem[l_addr];
@@ -129,6 +135,8 @@ static void draw_text(uint32_t *a_pix, unsigned a_cols, unsigned a_rows, unsigne
                 l_fg = l_bg;
                 l_bg = l_t;
             }
+            if ((int)col == l_mcol && (int)row == l_mrow)
+                mouse_cell_colors(&l_fg, &l_bg);
             for (unsigned iy = 0; iy < 8; ++iy) {
                 for (unsigned ix = 0; ix < 6; ++ix) {
                     uint32_t l_c = (((g_char_rom[l_char][iy] << (ix + 2)) & 0x80) ? g_colors[l_fg] : g_colors[l_bg]);
@@ -241,6 +249,8 @@ void iml_mouse(int a_kind, int a_button, int a_x, int a_y)
     if (a_y < 0) a_y = 0;
     if (a_x >= IML_SCREEN_W) a_x = IML_SCREEN_W - 1;
     if (a_y >= IML_SCREEN_H) a_y = IML_SCREEN_H - 1;
+    g_mouse_px = a_x;
+    g_mouse_py = a_y;
     int x = a_x * l_w / IML_SCREEN_W, y = a_y * l_h / IML_SCREEN_H;
     if (a_kind == IML_MOUSE_MOVE && x == g_last_x && y == g_last_y)
         return;

@@ -194,7 +194,7 @@ int main(int argc, char **argv)
 	}
 
 	// BASIC's HELP text (b816gen.py): segments, each its address and length (little endian
-	// longs) then its bytes, in the free parts of banks $FF and $FC. The first starts with
+	// longs) then its bytes, in the free parts of banks $FF, $FC and $FE. The first starts with
 	// "IMLHELPD", where BASIC looks for it ($FF4000)
 	FILE *hrom = fopen("b816man.bin", "r");
 	if (hrom == NULL) {

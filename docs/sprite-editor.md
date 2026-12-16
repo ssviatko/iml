@@ -117,6 +117,22 @@ Each button has a key; the keys work in upper or lower case.
 | NEXT >   | > | the sprite after |
 | ADD      | A | a new empty sprite after this one, the same size |
 | DELETE   | D | deletes this sprite (not the last one left) |
+| COPY TO  | O | copies this sprite to another one (see below) |
+
+**COPY TO** asks "COPY TO SPRITE": the number of a sprite in the table, or nothing for a
+new one at the end.
+
+* **A new one:** the copy goes after the last sprite. With 64 sprites already, it says
+  "THE TABLE IS FULL: 64 SPRITES" and copies nothing. Every slot has room for a 32 × 32
+  sprite, so the table can only run out of room by having 64 sprites.
+* **One that's there:** it asks "SPRITE n ALREADY EXISTS. REPLACE IT? (Y/N)". Y copies
+  over it, and the copy takes this sprite's size and see-through color, whatever size
+  the old one was. U then brings the old one back.
+* A number that isn't in the table is "NO SUCH SPRITE", and this sprite's own number is
+  "THAT'S THIS SPRITE".
+
+Afterwards the copy is the sprite you're on ("COPIED TO SPRITE n"), ready to change.
+Other sprites keep their numbers, so a tile map's cells don't change.
 
 **Files and memory:**
 

@@ -105,10 +105,17 @@ void load_server(char *path)
     }
 }
 
+static int g_mouse_wx = -1, g_mouse_wy = -1;  // where the mouse was last in the window (-1: not yet)
+
 void draw_text(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale)
 {
     unsigned char *mem = mem_driver_buffer();
     uint32_t l_baseaddr = vid_view_base(mem);  // (the page shown)
+    int l_mcol = -1, l_mrow = -1;   // the purple cell under the mouse (IO_MOUSE_CELL)
+    if ((mem[IOSTART + IO_MOUSE_CELL] & 0x80) && (g_mouse_wx >= 0)) {
+        l_mcol = g_mouse_wx / (int)(a_scale * 6);
+        l_mrow = g_mouse_wy / (int)(a_scale * 8);
+    }
     for (unsigned int cur_row = 0; cur_row < a_rows; ++cur_row) {
         for (unsigned int cur_col = 0; cur_col < a_cols; ++cur_col) {
             uint32_t l_framebase = (cur_col * a_scale * 6) + (cur_row * a_scale * 8 * g_width);
@@ -122,6 +129,8 @@ void draw_text(unsigned int a_cols, unsigned int a_rows, unsigned int a_scale)
                 l_color = l_backcolor;
                 l_backcolor = l_temp;
             }
+            if (((int)cur_col == l_mcol) && ((int)cur_row == l_mrow))
+                mouse_cell_colors(&l_color, &l_backcolor);
 //            printf("cur_row=%d cur_col=%d a_scale=%d l_framebase %d l_char=%02X\n", cur_row, cur_col, a_scale, l_framebase, l_char);
             for (unsigned int iy = 0; iy <= 7; ++iy) {
                 for (unsigned int ix = 0; ix <= 5; ++ix) {
@@ -195,6 +204,8 @@ void mouse_post(int a_kind, int a_button, int a_wx, int a_wy)
         case 3: l_w = 960; l_h = 544; break;
         default: l_w = 480; l_h = 272; break;
     }
+    g_mouse_wx = (a_wx < 0) ? 0 : (a_wx >= g_width) ? g_width - 1 : a_wx;
+    g_mouse_wy = (a_wy < 0) ? 0 : (a_wy >= g_height) ? g_height - 1 : a_wy;
     l_cw = g_width / l_w;
     l_ch = g_height / l_h;
     int x = a_wx / l_cw, y = a_wy / l_ch;

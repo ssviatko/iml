@@ -141,6 +141,8 @@ SLI		= $a4
 	nop
 	jmp sw_fre			; +92 FRE(D1), D1 = 1-5 -> D0:D1
 	nop
+	jmp sw_sprhw			; +96 the sprites as BASIC has them (SPRITES, the mouse)
+	nop
 
 sw_stmt:
 	cmp #TX_SPRITES
@@ -230,6 +232,9 @@ sw_ssave:
 	rtl
 sw_fre:
 	jsr spfre
+	rtl
+sw_sprhw:
+	jsr sprhw
 	rtl
 spsn:
 	+FERR E_SN
@@ -328,6 +333,7 @@ spsetfl:
 
 ; a cold start: the sprites off, the sprite area empty
 spcold:
+	+CLRDB D_SPRF
 	+A8
 	lda #0
 	sta IO_SPRON
@@ -409,15 +415,80 @@ spinit:
 	lda #$7fff			; the window: rows 0 to 32766 (the whole screen)
 	ldy #SH_LAY+12
 	sta [a4],y
-	jmp layoff
+	jsr layoff
+	jmp sprhw			; (the mouse cursor linked, the table shown if SPRITES 1)
 
-; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps the pseudo
-; registers
-spclear:
+; the hardware sprites as BASIC has them (basic.s sprhw): SPRITES 1 shows BASIC's table,
+; and while the mouse is on the cursor's sprite is linked after its 63 (the 64th);
+; SPRITES 0 with the mouse on shows D_MTAB (just the cursor). Keeps the pseudo registers
+sprhw:
+	+PUSH32 a4
+	+PUSH32 d0
+	+PUSH32 d1
+	+PUSH32 t0
+	jsr spaddr
+	jsr spvalid
+	bne @nt				; (no table yet: nothing to link)
+	+LDD32 D_MCUR,t0		; the last record's next: the cursor, or 0
+	+LDDB D_MON
+	bne +
+	stz t0
+	stz t0+2
++	ldy #SH_REC+(NSPR-1)*SR_SIZE+8
+	lda t0
+	sta [a4],y
+	iny
+	iny
+	lda t0+2
+	sta [a4],y
+	+LDDB D_MON			; the count: 63, or 64 with the cursor
+	beq +
+	lda #1
++	clc
+	adc #NSPR
+	ldy #SH_TAB
+	sta [a4],y
+	+LDDB D_SPRF
+	beq @nt
+	+SPON
+	bra @on
+@nt:
+	+LDDB D_MON
+	beq @off
+	+LEAD D_MTAB,t0
+	+A8
+	lda t0
+	sta IO_SPRTAB
+	lda t0+1
+	sta IO_SPRTAB+1
+	lda t0+2
+	sta IO_SPRTAB+2
+	lda #0
+	sta IO_SPRTAB+3
+	+A16
+@on:
+	+A8
+	lda #$80
+	sta IO_SPRON
+	+A16
+	bra @r
+@off:
 	+A8
 	lda #0
 	sta IO_SPRON
 	+A16
+@r:
+	+POP32 t0
+	+POP32 d1
+	+POP32 d0
+	+POP32 a4
+	rts
+
+; RUN, NEW, CLEAR (clear_all): every sprite hidden, the sprites off. Keeps the pseudo
+; registers
+spclear:
+	+CLRDB D_SPRF
+	jsr sprhw
 	jsr layoff
 	+PUSH32 d0
 	+PUSH32 d1
@@ -1235,18 +1306,12 @@ st_sprites:
 	cmp #0
 	beq @off
 	jsr sparea
-	+SPON
-	+A8
-	lda #$80
-	sta IO_SPRON
-	+A16
-	rts
+	lda #$ff
+	+STDB D_SPRF
+	jmp sprhw
 @off:
-	+A8
-	lda #0
-	sta IO_SPRON
-	+A16
-	rts
+	+CLRDB D_SPRF
+	jmp sprhw
 spfc3:
 	+FERR E_FC
 
@@ -2356,13 +2421,7 @@ spmove:					; (ASSETMEM: D_GARG = the start, D1 = the length)
 	+LDD32 D_GARG+4,t0
 	+STD32 t0,D_SPRLEN
 	jsr sparea			; the new one, empty
-	+A8
-	lda IO_SPRON			; showing the old table: show the new one
-	+A16
-	bpl @r
-	+SPON
-@r:
-	rts
+	jmp sprhw			; (shown if SPRITES 1)
 spfc8:
 	+FERR E_FC
 

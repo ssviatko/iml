@@ -23,6 +23,7 @@ SW_SL2		= SW+80
 SW_SL3		= SW+84
 SW_SSAVE	= SW+88
 SW_FRE		= SW+92
+SW_SPRHW	= SW+96
 
 ; is the worker there ("IMLSPRWK" at +8)? Z set if so
 sx_there:
@@ -423,6 +424,7 @@ sx_sndoff:
 sx_halt:
 	jsr sx_sndoff
 	+CLRDB D_SNDIN
+	+CLRDB D_MIN			; (and ON MOUSE's)
 	rts
 
 ; RUN, NEW, CLEAR: every voice stops, ON SOUND off
@@ -509,6 +511,330 @@ sx_onsound:
 	jmp sx_mask0
 @sn:
 	+ERROR E_SN
+
+; ---- the mouse (basic.s: st_mouse ...): MOUSE ON / OFF, MOUSESHAPE, ON MOUSE GOSUB,
+; MOUSEX, MOUSEY, MOUSEB, MOUSEEVENT, EVENTX, EVENTY, EVENTB
+
+; MOUSE ON / MOUSE OFF
+sx_mouse:
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #TK_ON
+	bne @of
+	+INC32 a5
+	jmp sx_mouseon
+@of:
+	cmp #'O'			; OFF (a word, not a keyword)
+	bne @sn
+	ldy #1
+	lda [a5],y
+	cmp #'F'+256*'F'
+	bne @sn
+	+ADDI32 3,a5
+	jmp sx_mouseoff
+@sn:
+	+ERROR E_SN
+
+; the mouse on: the ROM's mouse API on, its callback ours (events into MRING), the cursor
+; linked into the sprites (sx_sprhw) and the text screen's purple cell on
+sx_mouseon:
+	+LDDB D_MON
+	beq +
+	rts
++	lda #25				; MOUSE_SPRITE: X = the cursor's sprite, Y = its bank (no
+	jsl SYSVEC			; system ROM: an Illegal function call)
+	bcc +
+	+ERROR E_FC
++	stx t0
+	tya
+	and #$00ff
+	sta t0+2
+	+STD32 t0,D_MCUR
+	; a table for SPRITES 0: 2 sprites, a hidden one whose next is the cursor
+	lda #2				; the count, a pad byte
+	+STD D_MTAB
+	lda #16				; 16 x 16, hidden
+	+STD D_MTAB+2
+	lda #1				; copy
+	+STD D_MTAB+4
+	lda #0
+	+STD D_MTAB+6			; x, y
+	+STD D_MTAB+8
+	+STD D_MTAB+14			; the key, the pixels (not drawn)
+	+STD D_MTAB+16
+	+STD D_MTAB+18
+	lda t0				; the next: the cursor
+	+STD D_MTAB+10
+	lda t0+2
+	+STD D_MTAB+12
+	lda #0				; the queue empty
+	sta MRING+MR_HEAD
+	sta MRING+MR_TAIL
+	sta MRING+MR_PEND
+	+STD D_EVK
+	lda #$ff
+	+STDB D_MON
+	jsr sx_sprhw			; (the sprites on before MOUSE_ON: it leaves the table to us)
+	lda #24				; MOUSE_CALLBACK
+	ldx #sx_mcallback
+	ldy #$fd
+	jsl SYSVEC
+	lda #16				; MOUSE_ON
+	jsl SYSVEC
+	+A8
+	lda #$80
+	sta IO_MCELL
+	+A16
+	rts
+
+; the mouse off (MOUSE OFF): the ROM's mouse API off, no callback, the cursor unlinked
+sx_mouseoff:
+	+LDDB D_MON
+	bne +
+	rts
++	lda #17				; MOUSE_OFF
+	jsl SYSVEC
+	lda #24				; MOUSE_CALLBACK: none
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	+A8
+	lda #0
+	sta IO_MCELL
+	+A16
+	+CLRDB D_MON
+	jmp sx_sprhw
+
+; RUN, NEW, CLEAR, MONITOR: the mouse off and ON MOUSE off. Keeps the pseudo registers
+sx_mouseclear:
+	jsr sx_mouseoff
+	+CLRDB D_MF
+	+CLRDB D_MIN
+	rts
+
+; the sprites as BASIC has them (the worker's sprhw). Without the worker: just the
+; cursor (D_MTAB) while the mouse is on
+sx_sprhw:
+	jsr sx_there
+	bne +
+	jsl SW_SPRHW
+	rts
++	+LDDB D_MON
+	beq @off
+	+PUSH32 t0
+	+LEAD D_MTAB,t0
+	+A8
+	lda t0
+	sta IO_SPRTAB
+	lda t0+1
+	sta IO_SPRTAB+1
+	lda t0+2
+	sta IO_SPRTAB+2
+	lda #0
+	sta IO_SPRTAB+3
+	lda #$80
+	sta IO_SPRON
+	+A16
+	+POP32 t0
+	rts
+@off:
+	+A8
+	lda #0
+	sta IO_SPRON
+	+A16
+	rts
+
+; the ROM's mouse callback, at interrupt time (JSL, native, 16 bit): A = the event (1
+; press, 2 release, 3 move) + 256 x the button, X = x, Y = y. D and DB are whatever was
+; interrupted, so it uses long addresses only. Into MRING (dropped if it's full), and a
+; press is ON MOUSE's if none is waiting
+sx_mcallback:
+	sta MRING+MR_T0
+	txa
+	sta MRING+MR_T0+2
+	tya
+	sta MRING+MR_T0+4
+	lda MRING+MR_HEAD
+	tax
+	clc
+	adc #8
+	and #MR_EVSZ-1
+	cmp MRING+MR_TAIL
+	beq @p				; (full)
+	sta MRING+MR_T0+6
+	lda MRING+MR_T0			; kind, button, x, y
+	and #$00ff
+	sta MRING+MR_EV,x
+	lda MRING+MR_T0
+	xba
+	and #$00ff
+	sta MRING+MR_EV+2,x
+	lda MRING+MR_T0+2
+	sta MRING+MR_EV+4,x
+	lda MRING+MR_T0+4
+	sta MRING+MR_EV+6,x
+	lda MRING+MR_T0+6
+	sta MRING+MR_HEAD
+@p:
+	lda MRING+MR_T0
+	and #$00ff
+	cmp #1
+	bne @r
+	lda MRING+MR_PEND
+	and #$00ff
+	bne @r
+	lda MRING+MR_T0+2
+	sta MRING+MR_PX
+	lda MRING+MR_T0+4
+	sta MRING+MR_PY
+	lda MRING+MR_T0
+	xba
+	and #$00ff
+	sta MRING+MR_PB
+	lda #$00ff
+	sta MRING+MR_PEND
+@r:
+	rtl
+
+; MOUSESHAPE n: the ROM's cursor n (0 arrow, 1 I-beam, 2 cross, 3 watch, 4 hand, 5 move)
+sx_mouseshape:
+	jsr evalbyte
+	lda d1
+	cmp #6
+	bcs @fc
+	tax
+	lda #20				; MOUSE_SHAPE (X = the cursor)
+	jsl SYSVEC
+	bcs @fc
+	rts
+@fc:
+	+ERROR E_FC
+
+; ON MOUSE GOSUB line (0: off). A5 is at MOUSE's TK_EXT
+sx_onmouse:
+	+ADDI32 2,a5
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #TK_GOSUB
+	bne @sn
+	+INC32 a5
+	jsr jumpline
+	+TST32 d0
+	beq @off
+	+STD32 d0,D_MLINE
+	lda #0				; (presses before now don't count)
+	sta MRING+MR_PEND
+	lda #$ff
+	+STDB D_MF
+	rts
+@off:
+	+CLRDB D_MF
+	rts
+@sn:
+	+ERROR E_SN
+
+; between statements, with ON MOUSE set: a press waiting? Then it's the event (EVENTX,
+; EVENTY, EVENTB) and the handler is GOSUBbed (unless it's running), returning to this
+; statement. Only in a program
+sx_mpoll:
+	+LDDB D_MIN
+	bne @r
+	lda MRING+MR_PEND
+	and #$00ff
+	beq @r
+	+LDD32 D_CURLIN,a0
+	jsr tk_lnum
+	beq @r
+	lda #1
+	+STD D_EVK
+	lda MRING+MR_PB
+	+STD D_EVB
+	lda MRING+MR_PX
+	+STD D_EVX
+	lda MRING+MR_PY
+	+STD D_EVY
+	lda #0				; (taken: the next press can wait)
+	sta MRING+MR_PEND
+	lda #$ff
+	+STDB D_MIN
+	jsr gosubframe
+	ldy #FR_KIND			; (RETURN goes back to newstmt, not after_stmt)
+	lda #2
+	sta [a0],y
+	+LDD32 D_MLINE,d0
+	jmp goline
+@r:
+	rts
+
+; a mouse function: A = its TX number
+sx_mfn:
+	sec
+	sbc #TX_MOUSEX
+	asl
+	tax
+	jmp (sx_mfntab,x)
+sx_mfntab:
+	!word fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
+
+; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the buttons held,
+; a bit each (1 left, 2 middle, 4 right). Without the system ROM, 0
+fn_mousex:
+	lda #22
+	jsl SYSVEC
+	bcs fm_zero
+	txa
+	jmp fu_setw
+fn_mousey:
+	lda #22
+	jsl SYSVEC
+	bcs fm_zero
+	tya
+	jmp fu_setw
+fn_mouseb:
+	lda #22
+	jsl SYSVEC
+	bcs fm_zero
+	jmp fu_setw
+fm_zero:
+	lda #0
+	jmp fu_setw
+
+; MOUSEEVENT: take the next event from the queue: 1 press, 2 release, 3 move (EVENTX,
+; EVENTY, EVENTB say where and which button), or 0 if there's none (they stay)
+fn_mouseevent:
+	lda MRING+MR_TAIL
+	cmp MRING+MR_HEAD
+	bne +
+	lda #0
+	jmp fu_setw
++	tax
+	lda MRING+MR_EV,x
+	+STD D_EVK
+	lda MRING+MR_EV+2,x
+	+STD D_EVB
+	lda MRING+MR_EV+4,x
+	+STD D_EVX
+	lda MRING+MR_EV+6,x
+	+STD D_EVY
+	txa
+	clc
+	adc #8
+	and #MR_EVSZ-1
+	sta MRING+MR_TAIL
+	+LDD D_EVK
+	jmp fu_setw
+
+fn_eventx:
+	+LDD D_EVX
+	jmp fu_setw
+fn_eventy:
+	+LDD D_EVY
+	jmp fu_setw
+fn_eventb:
+	+LDD D_EVB
+	jmp fu_setw
 
 ; the worker's calls into this bank
 fx_error = error

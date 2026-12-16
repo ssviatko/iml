@@ -173,6 +173,7 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_GR_BLIT_MODE] = 0;
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 	g_shm_ptr[IOSTART + IO_MOUSEQ_INT] = 0; // no mouse interrupts, an empty mouse queue
+	g_shm_ptr[IOSTART + IO_MOUSE_CELL] = 0; // no purple mouse cell
 	mouse_clear();
 	snd_reset();
 }

@@ -221,6 +221,7 @@ fatal:
 	clr.b IO_GR_LAYER+3
 	clr.b IO_VIEWPAGE		; page 0 shown and drawn on
 	clr.b IO_DRAWPAGE
+	clr.b IO+$06			; no purple mouse cell (IO_MOUSE_CELL)
 	move.b #9,IO_VIDMODE		; 80 column text
 	clr.b IO_CON_CURSOR
 	move.b #$01,IO_CON_COLOR	; red on black

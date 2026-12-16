@@ -367,6 +367,7 @@ fatal
 	sta IO_GR_LAYER+3
 	sta IO_VIEWPAGE			; page 0 shown and drawn on
 	sta IO_DRAWPAGE
+	sta $dffc06			; no purple mouse cell (IO_MOUSE_CELL)
 	lda #9				; 80 column text
 	sta IO_VIDMODE
 	lda #0

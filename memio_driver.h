@@ -86,6 +86,8 @@ const static uint32_t IO_KEYQ_FOUND = 0x05; // (read) and this is 1 if it was th
 // the column and row of the character cell). The server keeps them in a queue of up to
 // MOUSEQ_MAX events (when it's full, new ones are dropped until it's read or cleared);
 // the first event in the queue is in IO_MOUSE_EVENT_X ... IO_MOUSE_STROBE.
+const static uint32_t IO_MOUSE_CELL = 0x06;	// $80: in the text modes the consoles show the cell
+						// under the mouse in purple (BASIC's MOUSE ON sets it)
 const static uint32_t IO_MOUSEQ_INT = 0x07;	// $80: an IRQ while the queue isn't empty,
 						// $00: none (the default). Write $80 or $00
 const static uint32_t IO_MOUSE_EVENT_X = 0x08;	// 2 bytes: where the event happened
@@ -354,6 +356,15 @@ static inline uint32_t vid_view_base(const unsigned char *a_mem)
 static inline uint32_t vid_draw_base(const unsigned char *a_mem)
 {
 	return VIDSTART + (a_mem[IOSTART + IO_DRAWPAGE] & (VIDPAGES - 1)) * VIDPAGESIZE;
+}
+
+// the colors of the text cell under the mouse while IO_MOUSE_CELL is $80: a purple
+// background, and white letters where they were purple (as the screen editor shows it)
+static inline void mouse_cell_colors(uint8_t *a_fg, uint8_t *a_bg)
+{
+	if (*a_fg == 3)
+		*a_fg = 15;
+	*a_bg = 3;
 }
 
 // the size of text mode A_MODE in characters (8: 40 x 17, 9: 80 x 34, 10: 160 x 68); 0 if

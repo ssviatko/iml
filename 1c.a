@@ -19,6 +19,7 @@ IO_CON_CR = $dffc17
 
 IO_VIDMODE = $dffc20
 IO_VIEWPAGE = $dffc18		;the video page shown (0-3)
+IO_MOUSE_CELL = $dffc06		;$80: the purple mouse cell in text modes
 IO_DRAWPAGE = $dffc19		;the video page drawn on (0-3)
 
 IO_FP_INIT_CONSTANT = $dffc40
@@ -657,6 +658,7 @@ pagezero				;video page 0 shown and drawn on, so the monitor's text shows
 	lda #$00
 	sta IO_VIEWPAGE
 	sta IO_DRAWPAGE
+	sta IO_MOUSE_CELL		;(and no purple mouse cell)
 	pla
 	plp
 	rts

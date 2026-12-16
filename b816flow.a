@@ -301,6 +301,7 @@ fl_seta5:
 	rts
 
 st_monitor:
+	jsr sx_mouseclear		; (the mouse off)
 	jsr sx_sndoff			; (the voices stopped)
 	+A8
 	lda #0
@@ -481,7 +482,7 @@ st_gosub:
 gosubframe:
 	lda #F_GOSUB
 	jsr fl_pushf
-	ldy #FR_KIND			; (1: ON SOUND's)
+	ldy #FR_KIND			; (1: ON SOUND's, 2: ON MOUSE's)
 	lda #0
 	sta [a0],y
 	rts
@@ -530,8 +531,12 @@ st_return:
 	pla
 	bne +
 	jmp after_stmt
-+	+CLRDB D_SNDIN			; the end of ON SOUND's handler: back to the statement it
++	cmp #2
+	beq +
+	+CLRDB D_SNDIN			; the end of ON SOUND's handler: back to the statement it
 	jmp newstmt			; came before
++	+CLRDB D_MIN			; the same for ON MOUSE's
+	jmp newstmt
 @rg:
 	+ERROR E_RG
 
@@ -546,6 +551,9 @@ st_on:
 	cmp #TX_SOUND
 	bne +
 	jmp sx_onsound
++	cmp #TX_MOUSE			; ON MOUSE GOSUB
+	bne +
+	jmp sx_onmouse
 +	lda #TK_EXT
 @ns:
 	cmp #TK_ERROR

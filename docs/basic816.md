@@ -261,8 +261,9 @@ HELP's text
 
 HELP's table and the manual (BASIC_README) are more than a bank and will grow, so
 b816gen.py writes them to b816man.bin in segments, each placed in a free part of memory
-(REGIONS in b816gen.py: $FF4000-$FFFFFF, then $FC4000-$FCFFFF, after BASIC's data; the
-Makefile checks that bank $FC's data ends below $FC4000). The first segment starts with
+(REGIONS in b816gen.py: $FF4000-$FFFFFF, then $FC4000-$FCFFFF, after BASIC's data, then
+$FEC000-$FEFFFF, after the sprite worker; the Makefile checks that bank $FC's data ends
+below $FC4000 and that the sprite worker ends below $FEC000). The first segment starts with
 a header: "IMLHELPD", the manual's address and the table's address (longs, little
 endian). A segment ends with $01 and a 3 byte address: the text goes on there. Cuts are
 only made between table entries and between manual lines, where b816hlp.a's hp_seg

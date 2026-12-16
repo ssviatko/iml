@@ -29,6 +29,20 @@ IO_VIDCON = IO+$23	; $80 if a console that draws the screen is there
 IO_TICKS = IO+$24	; 2 bytes: 60 a second
 IO_BLIT = IO+$70	; the blitter (docs/accelerators.md): write to start it
 IO_SPRON = IO+$7e	; $80: the sprites on
+IO_MCELL = IO+$06	; $80: the consoles show the text cell under the mouse in purple
+SYSVEC = $1030	; the system ROM's calls (docs/mouse.md): D0 = the function
+MRING = $dfee00	; the mouse queue the ROM's callback (mcallback) fills, at
+					; interrupt time: a fixed place, so the callback needs no
+					; registers to find it ($DFEE00-$DFEF1F, system RAM)
+MR_HEAD = 0	; .w where the callback puts the next event (0-248, by 8)
+MR_TAIL = 2	; .w where MOUSEEVENT takes the next
+MR_PEND = 4	; .b nonzero: a press is waiting for ON MOUSE (the first one
+MR_PX = 6	; .w since the last was taken), at x,
+MR_PY = 8	; .w y,
+MR_PB = 10	; .w with this button
+MR_T0 = 16	; 4 words of scratch for the 65816 callback (b816sx.a)
+MR_EV = 32	; 32 events of 8 bytes: .w kind, button, x, y (one is
+MR_EVSZ = 256	; always left empty: up to 31 wait), to $DFEF1F
 IO_SPRTAB = IO+$80	; 4 bytes: the sprite table's address
 IO_LAYER = IO+$84	; 4 bytes: the tile layer's parameter block (0: none)
 IO_CLOCK_EPOCH = IO+$a0	; 8 bytes, little endian: seconds since 1970 (UTC)
@@ -236,7 +250,20 @@ D_NODITHER = 1922	; .b DITHER 0 (zero, the start: gradients are dithered)
 D_CRUNCH = 768	; 512 bytes: crunched program line
 D_DIRBUF = 1280	; a direct command as a line: length, $ffff, text, then a zero word
 D_CSTBOT = 2048	; control stack
-D_CSTTOP = 10240
+D_CSTTOP = 10176	; (the mouse's variables are above it)
+D_MLINE = 10176	; ON MOUSE GOSUB: the line,
+D_MF = 10180	; .b ON MOUSE is set,
+D_MIN = 10181	; .b its handler is running (no other press until it RETURNs)
+D_MON = 10182	; .b MOUSE ON
+D_SPRF = 10183	; .b SPRITES 1 (BASIC's table shown; the hardware's switch is
+					; on for the mouse cursor too)
+D_EVK = 10184	; .w the last event MOUSEEVENT took (or ON MOUSE's press): kind,
+D_EVB = 10186	; .w button,
+D_EVX = 10188	; .w x,
+D_EVY = 10190	; .w y
+D_MCUR = 10192	; .l the ROM's cursor sprite (MOUSE_SPRITE)
+D_MTAB = 10196	; 20 bytes: a sprite table of a hidden sprite, then the
+					; cursor's: what shows while the mouse is on and SPRITES 0
 D_LBLTAB = 10240	; label cache: LBLMAX entries of LB_SIZE
 D_SIZE = 16384	; the program starts here
 
@@ -510,7 +537,11 @@ TX_ASSETMEM = 99	; a statement, and a function
 TX_PAGE = 100	; a statement
 TX_VIEWPAGE = 101	; a statement, and a function
 TX_DRAWPAGE = 102	; a statement, and a function
-TX_MAKEDATA = 103	; a statement (the last two byte token)
+TX_MAKEDATA = 103	; a statement
+TX_MOUSE = 104	; a statement (MOUSE ON, MOUSE OFF; ON MOUSE GOSUB)
+TX_MOUSESHAPE = 105	; a statement
+TX_MOUSEX = 106	; functions, in the order of mfntab
+TX_EVENTB = 112	; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
