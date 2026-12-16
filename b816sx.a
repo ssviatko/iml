@@ -572,7 +572,8 @@ sx_mouseon:
 	sta MRING+MR_HEAD
 	sta MRING+MR_TAIL
 	sta MRING+MR_PEND
-	sta MRING+MR_WHEEL
+	sta MRING+MR_WHEAD		; no wheel notches
+	sta MRING+MR_WTAIL
 	+STD D_EVK
 	lda #$ff
 	+STDB D_MON
@@ -682,12 +683,26 @@ sx_mcallback:
 	and #$00ff
 	cmp #1
 	bne @r
-	lda MRING+MR_T0			; the wheel (4 up, 5 down, 6 and 7 sideways): kept for
-	xba				; MOUSEB
+	lda MRING+MR_T0			; the wheel (4 up, 5 down, 6 and 7 sideways): queued for
+	xba				; MOUSEB (dropped if it's full)
 	and #$00ff
 	cmp #4
 	bcc +
-	sta MRING+MR_WHEEL
+	sta MRING+MR_T0+6
+	lda MRING+MR_WHEAD
+	inc
+	and #7
+	cmp MRING+MR_WTAIL
+	beq +
+	pha
+	lda MRING+MR_WHEAD
+	tax
+	+A8
+	lda MRING+MR_T0+6
+	sta MRING+MR_WQ,x
+	+A16
+	pla
+	sta MRING+MR_WHEAD
 +	lda MRING+MR_PEND
 	and #$00ff
 	bne @r
@@ -786,9 +801,9 @@ sx_mfntab:
 	!word fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
 
 ; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the button held,
-; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or a wheel
-; notch since the last look (4 up, 5 down: kept until MOUSEB reads it), or 0. Without the
-; system ROM, 0
+; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or 0.
+; Wheel notches (4 up, 5 down) are never held, so they're queued (MR_WQ) and come first,
+; one each time, in order. Without the system ROM, 0
 fn_mousex:
 	lda #22
 	jsl SYSVEC
@@ -802,12 +817,15 @@ fn_mousey:
 	tya
 	jmp fu_setw
 fn_mouseb:
-	lda MRING+MR_WHEEL
+	lda MRING+MR_WTAIL		; the next wheel notch first, if any
+	cmp MRING+MR_WHEAD
 	beq +
-	pha
-	lda #0
-	sta MRING+MR_WHEEL
-	pla
+	tax
+	inc
+	and #7
+	sta MRING+MR_WTAIL
+	lda MRING+MR_WQ,x
+	and #$00ff
 	jmp fu_setw
 +	lda #22				; MOUSE_STATE: A = the buttons held, bit n-1 for button n
 	jsl SYSVEC

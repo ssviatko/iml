@@ -1211,9 +1211,10 @@ MOUSEX, MOUSEY
 MOUSEB
     The button held now, numbered as X numbers them: 1 left, 2 middle, 3
     right (the lowest if more than one is held), or 0. A turn of the wheel
-    is a press and release at once, so it's never held: MOUSEB keeps the
-    last notch, 4 up or 5 down, and returns it once, the next time it's
-    read (before any button held).
+    is a press and release at once, so it's never held: MOUSEB queues the
+    notches, 4 up or 5 down, and returns each one once, in order, before
+    any button held. Up to 7 wait (more are dropped), so a quick spin of
+    the wheel isn't lost between two looks.
 MOUSEEVENT
     Takes the next event from the mouse's queue and returns what it was: 1 a
     button pressed, 2 released, 3 the mouse moved, or 0 if the queue is empty.

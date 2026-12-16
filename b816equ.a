@@ -40,9 +40,11 @@ MR_PEND = 4	; .b nonzero: a press is waiting for ON MOUSE (the first one
 MR_PX = 6	; .w since the last was taken), at x,
 MR_PY = 8	; .w y,
 MR_PB = 10	; .w with this button
-MR_WHEEL = 12	; .w the last wheel notch (button 4 or up, pressed), until
-					; MOUSEB reads it (0: none)
+MR_WHEAD = 12	; .w where the callback puts the next wheel notch (0-7)
+MR_WTAIL = 14	; .w where MOUSEB takes the next
 MR_T0 = 16	; 4 words of scratch for the 65816 callback (b816sx.a)
+MR_WQ = 24	; 8 bytes: the wheel notches (presses of button 4 or up) not
+					; read by MOUSEB yet, in order (up to 7 wait; more are dropped)
 MR_EV = 32	; 32 events of 8 bytes: .w kind, button, x, y (one is
 MR_EVSZ = 256	; always left empty: up to 31 wait), to $DFEF1F
 IO_SPRTAB = IO+$80	; 4 bytes: the sprite table's address
