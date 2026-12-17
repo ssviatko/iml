@@ -49,6 +49,16 @@ void ScreenWidget::setRelative(bool a_on)
     }
 }
 
+// relative mode: the pointer back to the middle (see mouseMoveEvent)
+void ScreenWidget::warpToMiddle(quint64 a_time)
+{
+    if (!m_relWarping)
+        m_relPre = m_relLast;
+    m_relWarping = true;
+    m_relSince = a_time;
+    QCursor::setPos(mapToGlobal(rect().center()));
+}
+
 void ScreenWidget::setScale(int a_scale)
 {
     m_scale = a_scale;
@@ -212,32 +222,34 @@ void ScreenWidget::mouseReleaseEvent(QMouseEvent *a_e)
 void ScreenWidget::mouseMoveEvent(QMouseEvent *a_e)
 {
     if (m_rel) {
-        // the motion since the last move; back to the middle when it strays
+        // the motion since the last move; back to the middle when it strays. After a warp,
+        // moves from before it can still arrive (late, under XWayland, whose warp may also
+        // land a pixel off the middle or be lost): each is measured from the nearer of
+        // where the pointer was before the warp and the middle. One still near the old
+        // place 100 ms on means the warp was lost: warp again
         QPoint l_p = a_e->position().toPoint();
         QPoint l_c = rect().center();
+        QPoint l_d;
         if (m_relWarping) {
-            // the warp itself: no motion. XWayland may put it a pixel or two off the
-            // middle, or not send it at all: then stop waiting after 100 ms
-            if ((qAbs(l_p.x() - l_c.x()) <= 2) && (qAbs(l_p.y() - l_c.y()) <= 2)) {
-                m_relWarping = false;
-                m_relLast = l_p;
+            QPoint l_fp = l_p - m_relPre, l_fc = l_p - l_c;
+            if (QPoint::dotProduct(l_fp, l_fp) < QPoint::dotProduct(l_fc, l_fc)) {
+                m_relPre = l_p;     // (from before the warp)
+                if (!l_fp.isNull())
+                    iml_mouse_motion(l_fp.x(), l_fp.y(), 0);
+                if (a_e->timestamp() - m_relSince > 100)
+                    warpToMiddle(a_e->timestamp());
                 return;
             }
-            if (m_relSince.elapsed() > 100) {
-                m_relWarping = false;
-                m_relLast = l_p;
-                return;
-            }
+            l_d = l_fc;             // (the first from after it)
+            m_relWarping = false;
+        } else {
+            l_d = l_p - m_relLast;
         }
-        QPoint l_d = l_p - m_relLast;
         m_relLast = l_p;
         if (!l_d.isNull())
             iml_mouse_motion(l_d.x(), l_d.y(), 0);
-        if (!m_relWarping && (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4)) {
-            QCursor::setPos(mapToGlobal(l_c));
-            m_relWarping = true;
-            m_relSince.start();
-        }
+        if (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4)
+            warpToMiddle(a_e->timestamp());
         return;
     }
     int x, y;

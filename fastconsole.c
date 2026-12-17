@@ -263,19 +263,73 @@ void draw()
     }
 }
 
-// relative mouse mode: put the pointer back in the middle of the window. XSync makes the
-// server do the warp, so every motion event from before it (and the warp's own, which
-// XWayland may put a pixel off the middle, or not send) is in the queue: they are
-// dropped, and the motion counts from the middle again
-static void rel_recenter(Display *a_dpy, Window a_win, int *a_x, int *a_y)
+// relative mouse mode: the pointer is kept in the window and put back in its middle when
+// it strays; the motion is measured from move to move. After a warp to the middle, moves
+// from before the warp can still arrive (XWayland sends them late, and may put the warp's
+// own a pixel off the middle, or not send it), so each move is measured from the nearer
+// of where the pointer was before the warp and the middle. One still near the old place
+// 100 ms on means the warp was lost: warp again
+static struct {
+    int x, y;           // the pointer, as last seen
+    int warping;        // a warp sent, no move from after it seen yet
+    int px, py;         // while warping: the last move from before it
+    Time since;         // when it was sent
+} g_rel;
+
+static void rel_warp(Display *a_dpy, Window a_win, Time a_time)
+{
+    XWarpPointer(a_dpy, None, a_win, 0, 0, 0, 0, (int)g_width / 2, (int)g_height / 2);
+    if (!g_rel.warping) {
+        g_rel.px = g_rel.x;
+        g_rel.py = g_rel.y;
+    }
+    g_rel.warping = 1;
+    g_rel.since = a_time;
+}
+
+// relative mode starts: the pointer in the middle, and nothing queued from before
+static void rel_start(Display *a_dpy, Window a_win)
 {
     XEvent l_ev;
-    *a_x = g_width / 2;
-    *a_y = g_height / 2;
-    XWarpPointer(a_dpy, None, a_win, 0, 0, 0, 0, *a_x, *a_y);
+    g_rel.x = (int)g_width / 2;
+    g_rel.y = (int)g_height / 2;
+    g_rel.warping = 0;
+    XWarpPointer(a_dpy, None, a_win, 0, 0, 0, 0, g_rel.x, g_rel.y);
     XSync(a_dpy, False);
     while (XCheckTypedWindowEvent(a_dpy, a_win, MotionNotify, &l_ev))
         ;
+}
+
+static void rel_motion(Display *a_dpy, Window a_win, int a_x, int a_y, Time a_time)
+{
+    int cx = (int)g_width / 2, cy = (int)g_height / 2, dx, dy;
+    if (g_rel.warping) {
+        long l_dp = (long)(a_x - g_rel.px) * (a_x - g_rel.px) + (long)(a_y - g_rel.py) * (a_y - g_rel.py);
+        long l_dc = (long)(a_x - cx) * (a_x - cx) + (long)(a_y - cy) * (a_y - cy);
+        if (l_dp < l_dc) {      // (from before the warp)
+            dx = a_x - g_rel.px;
+            dy = a_y - g_rel.py;
+            g_rel.px = a_x;
+            g_rel.py = a_y;
+            if (dx || dy)
+                con_mouse_motion(mem_driver_buffer(), dx, dy, 0);
+            if (a_time - g_rel.since > 100)
+                rel_warp(a_dpy, a_win, a_time);     // (lost: again)
+            return;
+        }
+        dx = a_x - cx;          // (the first from after it)
+        dy = a_y - cy;
+        g_rel.warping = 0;
+    } else {
+        dx = a_x - g_rel.x;
+        dy = a_y - g_rel.y;
+    }
+    g_rel.x = a_x;
+    g_rel.y = a_y;
+    if (dx || dy)
+        con_mouse_motion(mem_driver_buffer(), dx, dy, 0);
+    if ((abs(a_x - cx) > (int)g_width / 4) || (abs(a_y - cy) > (int)g_height / 4))
+        rel_warp(a_dpy, a_win, a_time);
 }
 
 int main(int argc, char **argv)
@@ -489,7 +543,7 @@ int main(int argc, char **argv)
     // back in the middle of the window after every move; the motion goes to the totals
     // (after a warp, the moves already queued still count from where the pointer was,
     // until the warp's own move, to the middle, arrives)
-    int l_rel = 0, l_rel_x = 0, l_rel_y = 0;
+    int l_rel = 0;
 
     // keep track of our FPS in case we're on a slow machine
     struct timeval start_time;
@@ -524,9 +578,7 @@ int main(int argc, char **argv)
             if (l_want_rel) {
                 if (XGrabPointer(dpy, win, True, PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
                                  GrabModeAsync, GrabModeAsync, win, l_nocursor, CurrentTime) == GrabSuccess) {
-                    l_rel_x = g_width / 2;
-                    l_rel_y = g_height / 2;
-                    rel_recenter(dpy, win, &l_rel_x, &l_rel_y);
+                    rel_start(dpy, win);
                     l_rel = 1;
                 } else {
                     mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;  // (no grab: refused)
@@ -671,14 +723,7 @@ int main(int argc, char **argv)
                 break;
             case MotionNotify:
                 if (l_rel) {
-                    // the motion since the last one; back to the middle when it strays
-                    int dx = event.xmotion.x - l_rel_x, dy = event.xmotion.y - l_rel_y;
-                    l_rel_x = event.xmotion.x;
-                    l_rel_y = event.xmotion.y;
-                    if (dx || dy)
-                        con_mouse_motion(mem_driver_buffer(), dx, dy, 0);
-                    if ((abs(l_rel_x - (int)g_width / 2) > (int)g_width / 4) || (abs(l_rel_y - (int)g_height / 2) > (int)g_height / 4))
-                        rel_recenter(dpy, win, &l_rel_x, &l_rel_y);
+                    rel_motion(dpy, win, event.xmotion.x, event.xmotion.y, event.xmotion.time);
                     break;
                 }
                 // (only the last of a run of moves: the ones right behind this one)

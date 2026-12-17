@@ -4,7 +4,6 @@
 #ifndef SCREENWIDGET_H
 #define SCREENWIDGET_H
 
-#include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
 
@@ -44,6 +43,7 @@ protected:
     bool focusNextPrevChild(bool) override { return false; }   // Tab is a key for the machine
 
 private:
+    void warpToMiddle(quint64 a_time);
     bool toPicture(const QPointF &a_pos, int &a_x, int &a_y) const;
     static int buttonNumber(Qt::MouseButton a_b);
 
@@ -55,10 +55,9 @@ private:
     int m_wheel = 0;    // the wheel's turn not yet sent (120 = one notch)
     bool m_rel = false; // relative mouse mode
     QPoint m_relLast;   // where the pointer was last, in it
-    bool m_relWarping = false;  // put back in the middle: until that move arrives (or
-                                // m_relSince passes 100 ms), the moves already queued
-                                // count from m_relLast
-    QElapsedTimer m_relSince;
+    bool m_relWarping = false;  // put back in the middle, no move from after it seen yet
+    QPoint m_relPre;    // while warping: the last move from before the warp
+    quint64 m_relSince = 0;     // when the warp was sent (the events' time, ms)
 };
 
 #endif // SCREENWIDGET_H
