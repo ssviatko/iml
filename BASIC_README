@@ -17,16 +17,16 @@ in bank $FD (b816*.a, assembled to b816data.bin and b816code.bin and loaded by
 Starting and stopping
 ---------------------
 
-From the monitor (68000 / 65816):
+From the monitor (the same on the 68000 and the 65816):
 
-  B / Z    cold start: a new, empty BASIC (also sets LOMEM/HIMEM back to their
+  B        cold start: a new, empty BASIC (also sets LOMEM/HIMEM back to their
            defaults)
-  W / ZW   warm start: back into BASIC with the program and variables as they
+  BW       warm start: back into BASIC with the program and variables as they
            were
 
 In BASIC, MONITOR (or BYE) goes back to the monitor, leaving everything in
-memory, so W (ZW) returns to it. After a Ctrl-Alt-End reset, W (ZW) also gets
-the program back.
+memory, so BW returns to it. After a Ctrl-Alt-End reset, BW also gets the
+program back.
 
 Ctrl-Z stops a running program ("Break in 120"); CONT carries on from there.
 (It's Ctrl-Z rather than Ctrl-C because Ctrl-C quits tconsole.)
@@ -99,7 +99,7 @@ Because it is all in that block, the block can be saved and loaded back with
 the bsave and bload utilities (with a server running):
 
   bsave --address 10000h --length cf0000h myprog.img   (the whole block)
-  bload --address 10000h myprog.img                    (then W, or ZW)
+  bload --address 10000h myprog.img                    (then BW)
 
 That saves everything, variables included, but it's 13MB with the default
 block. To keep just the program, PACK it first and save only the pack (see
@@ -399,7 +399,7 @@ LOCATE(row)
 LOMEM address, HIMEM address
     See "Memory, LOMEM and HIMEM".
 MONITOR, BYE
-    Go back to the monitor (W, or ZW on the 65816, comes back).
+    Go back to the monitor (BW there comes back).
 NEW
     Erase the program and the variables.
 ON expr GOTO line, line, ...
@@ -1007,11 +1007,11 @@ ASSETMEM
 
 When things happen:
 
-  cold start (B, Z)  every sprite hidden, sprites off, every shape forgotten,
+  cold start (B)     every sprite hidden, sprites off, every shape forgotten,
                      the sprite area back to $DD8000-$DDFFFF
   RUN, NEW, CLEAR    every sprite hidden, sprites off; shapes kept
   MONITOR, BYE       sprites off; shapes and sprites kept
-  warm start (W, ZW) as they were
+  warm start (BW)    as they were
   an error, Ctrl-Z   as they were (text mode 9 hides them)
 
 So a program being written doesn't have to load its shapes again on every
@@ -1383,7 +1383,7 @@ VOICEEND
 
 When things happen:
 
-  cold start (B, Z)    the sound off, every sound forgotten
+  cold start (B)       the sound off, every sound forgotten
   RUN, NEW, CLEAR      every voice stopped, ON SOUND off; sounds kept
   END, the end of the  every voice stopped (an error ON ERROR traps doesn't)
   program, an error,

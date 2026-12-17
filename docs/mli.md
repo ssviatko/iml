@@ -40,8 +40,8 @@ filer (the Linux utility): filer VOLFILE [options], see filer.c's header or file
 directory counts and links, blocks used, a directory's EOF against its blocks); every test of the
 MLIs ends with filer --check.
 
-Memory (both CPUs)
-------------------
+Memory (68000 and 65816; the Z80's is in "The Z80" below)
+---------------------------------------------------------
 
     $001000-$001003  BPTR (BASIC)
     $001010          MLI vector     65816: JML (4 bytes)   68000: JMP abs.l (6 bytes)
@@ -115,7 +115,8 @@ stack and the widths/mode are as they were. Uses the caller's stack: at most 40 
 Parameter tables
 ----------------
 
-The same bytes on both CPUs: the ProDOS 8 tables, little endian, with every pointer
+The same bytes on the 68000 and the 65816 (the Z80's are ProDOS 8's own, with 2 byte
+pointers: see "The Z80" below): the ProDOS 8 tables, little endian, with every pointer
 widened to 3 bytes (24 bits). (r) = filled in by the call. Pathnames are counted strings
 (a length byte, then up to 64 characters), full (/VOL/DIR/NAME) or partial (added to the
 prefix); lower case is taken as upper case. pcount must be as shown, or error $04.
@@ -230,7 +231,7 @@ CATALOG vector ($001020): print the catalog of a directory.
 The ROM filer
 -------------
 
-Called from the monitor (P on both) or BASIC (FILER) through the FILER vector (65816: JSL
+Called from the monitor (P on all three) or BASIC (FILER) through the FILER vector (Z80: CALL $0018; 65816: JSL
 in native mode; 68000: JSR), it returns when the user quits. A command line like the
 monitor's: the prompt is "FILER>", the first letter of the command decides (so whole
 words work too; CO... is COPY, C or CA... the catalog), anything after the first space
@@ -283,6 +284,89 @@ REL SYS.
 
 It starts with "IML Filer, ? for help" and errors print "Error $xx" plus the ProDOS
 message (the table in prodos.h's names, as filer.c's errname()).
+
+The Z80
+-------
+
+zmli.z80 (the MLI, a port of prodos.c like the others) and zfiler.z80 (the ROM filer and
+CATALOG, ports of the 65816's) are part of the Z80 ROM: zrom.z80 includes them after the
+monitor, so the ROM is $0000-$5FFF (24K, write protected; the Makefile checks it fits).
+They work like the 68000's and 65816's (the same calls, errors, messages and catalog), with
+these differences.
+
+Vectors (in the ROM, fixed: no header to look for):
+
+    $0010  MLI      RST 10h (or CALL $0010), then DEFB call, DEFW params
+    $0018  FILER    the ROM filer's command line (the monitor's P command)
+    $0020  CATALOG  HL = a counted pathname (0: the prefix); A = the error, Z and C as
+                    the MLI's
+
+Calling the MLI:
+
+        rst $10
+        defb call           ; the call number ($C0 ...)
+        defw params         ; the parameter table
+        ; back here: A = the error; Z set and carry clear if it's 0, carry set if it isn't
+
+BC, DE, HL, IX and IY are kept. The MLI uses the caller's stack (under 64 bytes).
+
+Parameter tables: ProDOS 8's own, every pointer 2 bytes (a Z80 address), positions (mark,
+EOF) 3 bytes:
+
+    $C0 CREATE          +0 7, +1 pathname(2), +3 access, +4 file_type, +5 aux_type(2),
+                        +7 storage_type, +8 create_date(2), +10 create_time(2)
+    $C1 DESTROY         +0 1, +1 pathname(2)
+    $C2 RENAME          +0 2, +1 pathname(2), +3 new_pathname(2)
+    $C3 SET_FILE_INFO   +0 7, +1 pathname(2), +3 access, +4 file_type, +5 aux_type(2),
+                        +7 null_field(3), +10 mod_date(2), +12 mod_time(2)
+    $C4 GET_FILE_INFO   +0 $0A, +1 pathname(2), +3 access, +4 file_type, +5 aux_type(2),
+                        +7 storage_type, +8 blocks_used(2), +10 mod_date(2),
+                        +12 mod_time(2), +14 create_date(2), +16 create_time(2)
+    $C5 ON_LINE         +0 2, +1 unit_num (0, or 1-16 as above), +2 data_buffer(2)
+    $C6 SET_PREFIX      +0 1, +1 pathname(2)
+    $C7 GET_PREFIX      +0 1, +1 data_buffer(2)
+    $C8 OPEN            +0 3, +1 pathname(2), +3 io_buffer(2), +5 ref_num(r)
+    $C9 NEWLINE         +0 3, +1 ref_num, +2 enable_mask, +3 newline_char
+    $CA READ            +0 4, +1 ref_num, +2 data_buffer(2), +4 request_count(2),
+                        +6 trans_count(r,2)
+    $CB WRITE           +0 4, the same
+    $CC CLOSE, $CD FLUSH  +0 1, +1 ref_num
+    $CE SET_MARK, $CF GET_MARK, $D0 SET_EOF, $D1 GET_EOF
+                        +0 2, +1 ref_num, +2 position(3)
+    $D2 SET_BUF, $D3 GET_BUF
+                        +0 2, +1 ref_num, +2 io_buffer(2)
+
+Buffers are Z80 addresses. One in a memory window ($6000-$DFFF) is used through the
+window as it is mapped during the call; the MLI gives the block device the physical
+address the window maps it to. A 1024 byte I/O buffer may cross from one window into
+another (each 512 byte half is looked at on its own); a half that runs over a window's
+end, or one in a window onto the ROM (sections 0-2), is moved through the MLI's own
+block by the Z80. Buffers in the ROM ($0000-$5FFF) can't be written.
+
+Memory (the Z80's system RAM, the only RAM outside the windows):
+
+    $E400-$E4FF  the monitor's variables
+    $E500-$E59F  the MLI's variables
+    $E5A0-$E5FF  the ROM filer's and CATALOG's variables (and the trampoline the filer
+                 calls the MLI through)
+    $E600-$E6FF  8 FCBs
+    $E700-$E7F2  the prefix, the path being worked on, RENAME's old path, an entry
+    $E800-$EDFF  the MLI's three work blocks
+    $EE00-$F1FF  the I/O buffer of the filer and CATALOG
+    $F200-$F5FF  the filer's second I/O buffer (COPY)
+    $F600-$F7FF  COPY's, TYPE's and HEXDUMP's buffer; CATALOG's directory block
+    $F800-$F9AB  the filer's command line, arguments and parameter tables
+    $FA00-$FEFF  free
+    $FF00-$FFFF  the monitor's stack (SP starts at $0000)
+
+The monitor clears the MLI's set-up mark at reset (not when a program returns with RET),
+so the first MLI call after a reset closes nothing and sets the boot prefix.
+
+The ROM filer: the same commands, except that addresses and lengths are 16 bits (hex up to
+FFFF): S saves any memory (up to $FFFF; past it: $56), L loads only into $6000-$DFFF (the
+windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". COPY moves 512 bytes at a
+time. E prints "No editor" (there's no screen editor on the Z80). The help (?) is short
+enough for 40 columns, the monitor's mode.
 
 BASIC
 -----

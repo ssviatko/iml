@@ -160,8 +160,9 @@ example: ./filer vol0 -c -f -n WORK
          ./filer vol0 -l
 
 Disks: 16 block devices, 0-F, are the files vol0 ... volf in the server's
-directory (soft switches $DFFC90-$DFFC99, see memio_driver.h). Both the 68000 and
-the 65816 have a ProDOS 8 MLI in ROM (mli68.s; mli816.a/mli816c.a), a ROM filer
+directory (soft switches $DFFC90-$DFFC99, see memio_driver.h). The 68000, the
+65816 and the Z80 have a ProDOS 8 MLI in ROM (mli68.s; mli816.a/mli816c.a;
+zmli.z80/zfiler.z80), a ROM filer
 (the monitors' P command, or FILER in BASIC: O lists the volumes, P sets the
 prefix, C catalogs, D deletes, R renames, M makes a directory, CO copies, S
 and L save and load memory, T sets a file's type, TY and H show a file as text
@@ -259,10 +260,12 @@ mono and the rate changed (default 11025):
 65816 - This is my 65816 emulator. It loads up a ROM file called "e4.o" at
 $00/E400 and this contains a mock ROM and all the ROM vectors up to $00/FFFF.
 It initiates a reset cycle, which prints a ROM splash message and jumps to the
-system monitor in "1c.o" (loaded at $FC/0000). The monitor's addresses are 16
-bits within the bank set with B, except where noted; ? lists the commands:
-  A, D <addr>[.<addr>]  dump ASCII / hex      E <addr> <byte>...  enter bytes
-  L [addr]  disassemble (a 6 digit address sets the bank too)
+system monitor in "1c.o" (loaded at $FC/0000). An address is 4 hex digits (in
+the bank the last 6 digit one used) or 6 digits (any bank: it sets the bank for
+the next ones too); ? lists the commands:
+  A, D <addr>[.<addr>]  dump ASCII / hex (the end: 4 digits, or 6 in the same bank)
+  E <addr> <byte>...  enter bytes (a 6 digit address doesn't change D's bank)
+  L [addr]  disassemble
   ! [addr]  mini assembler: type an instruction per line, in the same syntax L
             shows ("LDA ($12),Y", "MVN $01,$02", "BRA 1040", "ASL A"); each is
             listed as it goes in, "addr:" moves on to addr, an empty line ends.
@@ -274,8 +277,8 @@ bits within the bank set with B, except where noted; ? lists the commands:
             monitor goes back to native mode and shows A, X, Y and P.
   W [A|X 0|1]  show or set the A and X/Y widths that L and ! use (0 = 8 bit,
             1 = 16 bit). Both start at 8 bit; L and ! also follow REP and SEP.
-  B, C, M, F?, Q  bank, colors, video mode (8/9/10), floating point help, halt
-  Z [W]     IML BASIC: Z cold starts it, ZW warm starts it (keeping the program)
+  C, M, F?, Q  colors, video mode (8/9/10), floating point help, halt
+  B [W]     IML BASIC: B cold starts it, BW warm starts it (keeping the program)
   PO        power off (IO_POWEROFF: the server stops and the console quits)
   P         the ROM filer (volumes, prefix, catalog; see docs/mli.md)
   X <addr> <size>  the screen editor (docs/editor.md) on the text at addr (24 bits),
@@ -315,7 +318,7 @@ All numbers are hex, so a TRAP is "TRAP #$F" or "TRAP #0F".
 BASIC (basic.s, built into basic.bin by the same make) is loaded at the next $100
 boundary after the monitor ($FC2C00 at the moment); the Makefile works the address
 out from the size of mrom.bin, and m68k checks that basic.bin was built for it. In
-the monitor, B starts BASIC (cold start) and W goes back to it keeping the program
+the monitor, B starts BASIC (cold start) and BW goes back to it keeping the program
 (warm start); MONITOR in BASIC returns to the monitor. See BASIC_README for the
 language. P runs the ROM filer; the MLI and filer (mli68.bin) are loaded at the
 next $100 boundary above BASIC, and the screen editor (edit68.bin; X addr size in the
@@ -346,6 +349,24 @@ to the monitor. TRAP #15 is a system call with the function number in D0.B:
 0 putc D1.B, 1 getc -> D1.B, 2 puts (A1), 3/4/5 print D1 as a hex byte/word/
 long, 6 newline, 7 getline -> A1, 8 key waiting -> D1.B (0 = none), 9 return
 to the monitor.
+
+z80 - Zilog Z80 emulator. It loads zrom.bin (zrom.z80, assembled with z80asm) at
+$0000: the ROM is $0000-$5FFF (24K, write protected). It holds a machine language
+monitor with a disassembler and a mini-assembler (? lists its commands; numbers
+are hex), then the MLI and the ROM filer (zmli.z80, zfiler.z80). P runs the filer;
+PO powers the machine off. The Z80 sees a 64K window onto the 16MB space:
+
+0000-5FFF - ROM: vectors (0010 MLI, called with RST 10h; 0018 the filer; 0020
+            CATALOG), the monitor at 0100, the MLI, the filer
+6000-DFFF - Four 8K memory windows onto the lower 2MB (soft switches $DFFC30-
+            $DFFC33, the monitor's W command; memio_driver.h). They start out
+            mapped onto themselves: plain RAM for programs
+E000-E3FF - The soft switches ($DFFC00-$DFFFFF)
+E400-FFFF - System RAM: the monitor's variables (E400-E4FF), the MLI's and the
+            filer's (E500-F9FF), free (FA00-FEFF), the stack (FF00-FFFF)
+
+Programs started with G return to the monitor with RET. docs/mli.md describes
+calling the MLI from Z80 code.
 
 --- Technical details about IML environment ---
 
@@ -463,9 +484,8 @@ IO_SPEED = 0xdffcbe - (read/write) - CPU speed limit: 0 (the default) = as fast 
     as fast as it can. The server prints a line each time it changes ("65816:
     IO_SPEED is now 5 MHz"). When it exits, its "estimated emulation speed" is the
     speed since IO_SPEED was last set, and "average over the whole run" counts the
-    time at every speed (so after a change the two differ). From the 65816 monitor, set it
-    with "B DF" and then "E FCBE 05" (the monitor's addresses are 16 bits within
-    the current bank); from the 68000 monitor, "E DFFCBE 05"; from BASIC,
+    time at every speed (so after a change the two differ). From either monitor, set it
+    with "E DFFCBE 05"; from BASIC,
     POKE &HDFFCBE, 5.
 
 Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number here

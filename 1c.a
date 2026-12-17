@@ -605,12 +605,6 @@ fpdisp2
 	
 	jmp moncmd
 	
-bankcmd
-	jsr parse_addr
-	bcc monerror
-	tya
-	sta mondump_h
-	jmp moncmd
 monerror
 	ldx #monsynerr
 	stx dpla
@@ -711,7 +705,7 @@ moncmd
 .localb
 	cmp #'B'
 	bne .local5
-	jmp+2 bankcmd
+	jmp basiccmd
 .local5
 	cmp #'C'
 	bne .local6
@@ -745,9 +739,6 @@ moncmd
 	bne .local12
 	jmp widthcmd
 .local12
-	cmp #'Z'
-	bne .local13
-	jmp basiccmd
 .local13
 	cmp #'P'
 	bne .local15
@@ -842,24 +833,7 @@ editcmd					;X addr size: the screen editor (docs/editor.md) on the text at
 	!zone asciidumpcmd
 asciidumpcmd
 	sta monlast
-	jsr parse_addr
-	bcc .local3
-	sty mondump
-	sty rangehigh
-	bit monrange			;user asking for a range?
-	bpl .local3
-	jsr parse_addr			;get the remaining half of the range
-	sty rangehigh
-	lda #$80				;replace value in monrange since parse_addr will overwrite it
-	sta monrange
-	ldy rangehigh
-	bne .local6
-	jmp+2 monerror			;top of range can't be zero
-.local6
-	ldy mondump
-	cpy rangehigh
-	bcc .local3				;mondump must be less than rangehigh or it's a syntax error
-	jmp+2 monerror
+	jsr getrange			;[addr[.end]]: as D
 .local3
 	jsr prdumpaddr
 	ldy #$0000
@@ -912,27 +886,47 @@ asciidumpcmd
 	stz monrange
 	jmp moncmd
 	
+	!zone getrange
+getrange				;D and A: [addr[.end]]. The address as L takes it (up to 6 digits:
+	stz monrange			;more than 4 set the bank too) into mondump; .end (4 digits, or 6
+	jsr gethex24			;in the same bank) makes it a range up to end. Carry set if there
+	bcc .x				;was an address (clear: none, mondump stays)
+	jsr setaddr
+	ldx mondump
+	stx rangehigh
+	lda [parseptr]
+	cmp #'.'
+	bne .ok
+	jsr parse_getchar
+	jsr gethex24
+	bcc .err
+	lda asmdig
+	cmp #$05
+	bcc .e1
+	lda asmval+2			;a 6 digit end: in the same bank
+	cmp mondump_h
+	bne .err
+.e1
+	ldx asmval
+	beq .err			;top of range can't be zero
+	cpx mondump
+	beq .err
+	bcc .err			;mondump must be less than the end
+	stx rangehigh
+	lda #$80
+	sta monrange
+.ok
+	sec
+.x
+	rts
+.err
+	plx				;(not back to the command)
+	jmp monerror
+
 	!zone dumpcmd
 dumpcmd
 	sta monlast
-	jsr parse_addr
-	bcc .local3
-	sty mondump				;if address was specified, store 16 bit y at low 16 bits of mondump address
-	sty rangehigh
-	bit monrange			;user asking for a range?
-	bpl .local3
-	jsr parse_addr			;get the remaining half of the range
-	sty rangehigh
-	lda #$80				;replace value in monrange since parse_addr will overwrite it
-	sta monrange
-	ldy rangehigh
-	bne .local6
-	jmp+2 monerror			;top of range can't be zero
-.local6
-	ldy mondump
-	cpy rangehigh
-	bcc .local3				;mondump must be less than rangehigh or it's a syntax error
-	jmp+2 monerror
+	jsr getrange			;[addr[.end]]: 6 digits set the bank too, as L
 .local3
 	jsr prdumpaddr
 	ldy #$0000
@@ -1024,13 +1018,20 @@ prhexnofix
 .local1
 	jmp monerror
 entercmd
-	jsr parse_addr
+	jsr gethex24			;the address as L takes it: 6 digits set the bank, else D's bank
 	bcc .local1			;address is mandatory
-	bit monrange
-	bmi .local1			;ranges not allowed
-	sty enterbytes
+	lda [parseptr]
+	cmp #'.'
+	beq .local1			;ranges not allowed
+	ldx asmval
+	stx enterbytes
+	lda asmdig
+	cmp #$05
 	lda mondump_h
-	sta enterbytes_h	;retrieve bank from mondump
+	bcc .ebank
+	lda asmval+2
+.ebank
+	sta enterbytes_h
 .local2
 	jsr parse_addr		;start grabbing bytes
 	bcc .enterdone
@@ -2366,7 +2367,7 @@ setaddr					;mondump = asmval; the bank too if it has more than 4 digits
 	rts
 
 	!zone gocmd
-gocmd					;G addr: JSL to addr (in the B bank unless it has 6 digits)
+gocmd					;G addr: JSL to addr (in D's bank unless it has 6 digits)
 	jsr gethex24
 	bcs .g1
 	jmp monerror
@@ -2455,7 +2456,7 @@ monreenter				;back from BASIC: native, D = 0, the monitor's stack and banks
 	jsr pagezero
 	jmp moncmd
 
-basiccmd				;Z: BASIC cold start, ZW: warm start (keeps the program)
+basiccmd				;B: BASIC cold start, BW: warm start (keeps the program)
 	ldx #$0000
 .sig
 	lda basicbase+8,x		;is it there? "IMLBASIC" at +8
@@ -3365,7 +3366,7 @@ helpmsg
 	!byte $0d
 	!tx "A <addr>  Dump ASCII"
 	!byte $0d
-	!tx "B <bank>  Change bank"
+	!tx "B[W]      BASIC (BW: warm start)"
 	!byte $0d
 	!tx "C <color> Change terminal colors"
 	!byte $0d
@@ -3391,13 +3392,13 @@ helpmsg
 	!byte $0d
 	!tx "W[A|X 0|1] A, X/Y width: 0=8 1=16 bit"
 	!byte $0d
-	!tx "Z[W]      BASIC (ZW: warm start)"
-	!byte $0d
 	!tx "! <addr>  Assemble (empty line ends)"
 	!byte $0d
 	!tx "?         This menu"
 	!byte $0d
 	!tx "<enter>   Repeat last dump command"
+	!byte $0d
+	!tx "Addresses: 4 digits (this bank) or 6 (any)"
 	!byte $0d
 	!tx "To specify range, use <addr1.addr2>"
 	!byte $0d, 00

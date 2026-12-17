@@ -183,7 +183,7 @@ RUN, END, errors and the rest
 
 | When | What | Where |
 |------|------|-------|
-| cold start (B, Z) | IO_SND_ON = 0; the area is set up again, so every sound is forgotten | spcold, spinit (68000); sx_cold, spinit (65816) |
+| cold start (B) | IO_SND_ON = 0; the area is set up again, so every sound is forgotten | spcold, spinit (68000); sx_cold, spinit (65816) |
 | spinit (a new area) | every voice stops | spinit |
 | RUN, NEW, CLEAR | every voice stops, ON SOUND off, D_SNDV = -1 | clear_all: sndclear / sx_sndclear |
 | END, the program's end | every voice stops, D_SNDIN cleared | st_end, nextline: sndhalt / sx_halt |

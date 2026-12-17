@@ -13155,7 +13155,7 @@ helptab:
 	dc.b 0
 	dc.b "MONITOR",0,"BYE",0,0
 	dc.b "MONITOR (or BYE)",10
-	dc.b "Go back to the monitor; W there (ZW on the 65816) comes back with everything",10
+	dc.b "Go back to the monitor; BW there comes back with everything",10
 	dc.b "kept.",10
 	dc.b 0
 	dc.b "DELETE",0,0

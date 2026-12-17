@@ -1,0 +1,2065 @@
+; The ROM filer and CATALOG for the Z80 (included by zmli.z80): ports of the 65816's
+; (mli816c.a), with the same commands, messages and catalog format (docs/mli.md). They
+; call the MLI like any program (RST 10h, through fimli) and keep to their own RAM.
+
+; the filer's buffers
+FI_IOBUF:	equ $ee00	; the I/O buffer of the filer and CATALOG (1024)
+FI_IOBUF2:	equ $f200	; COPY's second I/O buffer (1024)
+FI_KBUF:	equ $f600	; COPY's, TYPE's and HEXDUMP's buffer; CATALOG's directory
+FI_DIRBLK:	equ FI_KBUF	; block (512)
+FIBUFSZ:	equ 512
+FI_LINE:	equ $f800	; the command line (72)
+FI_ARG:		equ $f848	; its argument (counted, 72)
+FI_ARG2:	equ $f890	; the second argument / the path (counted, 72)
+FI_FULL:	equ $f8d8	; a full path (66)
+FI_SAVEPFX:	equ $f91a	; CATALOG: the prefix as it was (66)
+FI_VOLP:	equ $f95c	; CATALOG: the volume's path (18)
+FI_INFO:	equ $f96e	; GET_FILE_INFO's parameters (18)
+FI_PARM:	equ $f980	; the other calls' parameters (16)
+fihl:		equ $f990	; HEXDUMP: a line's bytes (16)
+fidigs:		equ $f9a0	; fiputdec's digits (12)
+				; (to $f9ab)
+
+; the filer's variables
+fi_tramp:	equ $e5a0	; RST 10h, the call, the parameter table, RET (5)
+ficmd:		equ $e5a5
+ficmd2:		equ $e5a6
+fit0:		equ $e5a7
+fit1:		equ $e5a8
+fit2:		equ $e5a9
+fi_x:		equ $e5aa	; fipathnums: where it is in FI_ARG
+fi_tok:		equ $e5ab
+fiv:		equ $e5ac	; (2)
+fiaddr:		equ $e5ae	; S/L: the address (2),
+filen:		equ $e5b0	; and the length (2) (after fiaddr)
+finct:		equ $e5b2
+fitype:		equ $e5b3
+fihastype:	equ $e5b4
+fikref1:	equ $e5b5
+fikref2:	equ $e5b6
+fikerr:		equ $e5b7
+fiptr:		equ $e5b8	; (2)
+firest:		equ $e5ba	; (2)
+fishex:		equ $e5bc
+firow:		equ $e5bd
+ficol:		equ $e5be
+filastcr:	equ $e5bf
+fihn:		equ $e5c0
+fioff:		equ $e5c1	; (3)
+fiscrw:		equ $e5c4
+firows:		equ $e5c5
+fiidx:		equ $e5c6	; (2)
+fiend:		equ $e5c8	; (2)
+fishort:	equ $e5ca
+ficpath:	equ $e5cb	; (2)
+firef:		equ $e5cd
+fifirst:	equ $e5ce
+fie:		equ $e5cf
+fient:		equ $e5d0	; (2)
+fiet:		equ $e5d2
+fidate:		equ $e5d3	; (2)
+fitime:		equ $e5d5	; (2)
+finum:		equ $e5d7	; (4)
+fiwidth:	equ $e5db
+				; (to $e5db)
+
+; ---------------------------------------------------------------- the ROM filer
+
+filer:				; the vector at $0018: the filer's command line, until Q. Every
+	push af			; register is kept
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	call fistr
+	defm "IML Filer, ? for help",13,0
+fi_cmd:	call fistr
+	defm "FILER>",0
+	call figetline
+	ld hl,FI_LINE		; the command: its first letter, then the argument (anything
+fcm1:	ld a,(hl)		; after the first space)
+	cp ' '
+	jr nz,fcm2
+	inc hl
+	jr fcm1
+fcm2:	call fiup
+	ld (ficmd),a
+	inc hl			; the second letter: only O and Y matter
+	ld a,(hl)
+	dec hl
+	and $df
+	ld (ficmd2),a
+	ld a,(ficmd)
+	or a
+	jr z,fl_arg
+fcm3:	ld a,(hl)
+	or a
+	jr z,fl_arg
+	cp ' '
+	jr z,fcm4
+	inc hl
+	jr fcm3
+fcm4:	ld a,(hl)
+	cp ' '
+	jr nz,fl_arg
+	inc hl
+	jr fcm4
+fl_arg:	ld de,FI_ARG+1
+	ld c,0
+fcm5:	ld a,(hl)
+	or a
+	jr z,fcm6
+	ld (de),a
+	inc hl
+	inc de
+	inc c
+	jr fcm5
+fcm6:	ld a,c			; (trailing spaces off)
+	or a
+	jr z,fcm7
+	dec de
+	ld a,(de)
+	cp ' '
+	jr nz,fcm7
+	dec c
+	jr fcm6
+fcm7:	ld a,c
+	ld (FI_ARG),a
+	ld a,(ficmd)
+	or a
+	jr z,fi_cmd
+	ld hl,fi_cmd		; each command returns to the prompt
+	push hl
+	cp 'O'
+	jp z,fionline
+	cp 'P'
+	jp z,fiprefix
+	cp 'C'
+	jr nz,fcm8
+	ld a,(ficmd2)		; CO...: COPY; C, CA...: catalog
+	cp 'O'
+	jp z,ficopycmd
+	jp ficcmd
+fcm8:	cp 'D'
+	jp z,fidelete
+	cp 'R'
+	jp z,firename
+	cp 'S'
+	jp z,fisavecmd
+	cp 'L'
+	jp z,filoadcmd
+	cp 'T'
+	jr nz,fcm9
+	ld a,(ficmd2)		; TY...: TYPE (show a file); T: set its type
+	cp 'Y'
+	jp z,fityshow
+	jp fitypecmd
+fcm9:	cp 'H'
+	jp z,fihexcmd
+	cp 'M'
+	jp z,fimkdir
+	cp 'E'
+	jp z,fiedit
+	cp '?'
+	jp z,fihelpcmd
+	cp 'Q'
+	jr z,fi_quit
+	call fistr
+	defm "Unknown command, ? for help",13,0
+	ret
+fi_quit:
+	pop hl			; (the return to the prompt)
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	pop af
+	ret
+
+fihelpcmd:
+	call fistr
+	defm "O             volumes online",13
+	defm "P [path]      set the prefix (or show)",13
+	defm "C [path]      catalog",13
+	defm "D path        delete",13
+	defm "R old new     rename",13
+	defm "M path        make a directory",13
+	defm "CO from to    copy a file",13
+	defm "S path addr len [TYPE=xx]",13
+	defm "              save memory (hex; BIN)",13
+	defm "L path addr   load a file (hex)",13
+	defm "T path type   change a file's type",13
+	defm "TY path       show a file as text",13
+	defm "H path        show a file in hex",13
+	defm "Q             quit",13
+	defm "?             these commands",13,0
+	ret
+
+fiedit:				; E: there's no screen editor on the Z80
+	call fistr
+	defm "No editor",13,0
+	ret
+
+fimlip:				; the MLI call A with the parameter table HL: A = the error,
+	ld (fi_tramp+2),hl	; carry set if there is one (through a RAM trampoline: the call
+	ld (fi_tramp+1),a	; number and the table follow the RST)
+	ld a,$d7		; RST 10h
+	ld (fi_tramp),a
+	ld a,$c9		; RET
+	ld (fi_tramp+4),a
+	jp fi_tramp
+fimli:				; the MLI call A with FI_PARM. Changes HL
+	ld hl,FI_PARM
+	jr fimlip
+
+fionline:			; O: the volumes online
+	ld hl,FI_IOBUF		; (cleared: the list ends with a 0 byte, and a record for
+	ld bc,272		; device 0 with an error starts with one too)
+	call zeron
+	ld a,2
+	ld (FI_PARM),a
+	xor a
+	ld (FI_PARM+1),a
+	ld hl,FI_IOBUF
+	ld (FI_PARM+2),hl
+	ld a,$c5
+	call fimli
+	jp c,fierror
+	ld ix,FI_IOBUF
+	ld b,16
+fo1:	ld a,(ix+0)
+	or (ix+1)
+	ret z
+	push bc
+	ld a,(ix+0)
+	rrca
+	rrca
+	rrca
+	rrca
+	call fihexdig
+	ld a,' '
+	call fiputc
+	call fiputc
+	ld a,(ix+0)
+	and $0f
+	jr z,fo_err
+	ld b,a
+	ld a,'/'
+	call fiputc
+	push ix
+	pop hl
+fo2:	inc hl
+	ld a,(hl)
+	call fiputc
+	djnz fo2
+	jr fo_nl
+fo_err:	call fistr
+	defm "(error $",0
+	ld a,(ix+1)
+	call fihex8
+	ld a,')'
+	call fiputc
+fo_nl:	call ficr
+	ld de,16
+	add ix,de
+	pop bc
+	djnz fo1
+	ret
+
+fiprefix:			; P [path]: set the prefix, or show it
+	ld a,(FI_ARG)
+	or a
+	jr nz,fp_set
+	ld hl,FI_FULL
+	call figetpfx
+	ld a,(FI_FULL)
+	or a
+	jr nz,fpx1
+	call fistr
+	defm "No prefix",13,0
+	ret
+fpx1:	ld hl,FI_FULL
+	call fiputcs
+	jp ficr
+fp_set:	ld hl,FI_ARG
+	call fisetpfx
+	jp c,fierror
+	ret
+
+figetpfx:			; GET_PREFIX into the buffer HL
+	ld (FI_PARM+1),hl
+	ld a,1
+	ld (FI_PARM),a
+	ld a,$c7
+	jp fimli
+
+fisetpfx:			; SET_PREFIX to the path HL: carry set, A = the error
+	ld (FI_PARM+1),hl
+	ld a,1
+	ld (FI_PARM),a
+	ld a,$c6
+	jp fimli
+
+ficcmd:				; C [path]: catalog
+	ld hl,0
+	ld a,(FI_ARG)
+	or a
+	jr z,fcc1
+	ld hl,FI_ARG
+fcc1:	ld (ficpath),hl
+	call fidocat
+	or a
+	ret z
+	jp fierror
+
+fierror:			; "Error $xx: the message"
+	ld (fit0),a
+	call fistr
+	defm "Error $",0
+	ld a,(fit0)
+	call fihex8
+	ld a,':'
+	call fiputc
+	ld a,' '
+	call fiputc
+	ld hl,fierrtab		; (code, message, 0) ..., 0
+fe1:	ld a,(hl)
+	or a
+	jr z,fe_f		; (the end: "error")
+	ld b,a
+	ld a,(fit0)
+	cp b
+	jr z,fe_f
+fe2:	inc hl
+	ld a,(hl)
+	or a
+	jr nz,fe2
+	inc hl
+	jr fe1
+fe_f:	inc hl
+	call fiputs
+	jp ficr
+
+; ---------------------------------------------------------------- D, R, CO, S, L, T
+
+fimkdir:			; M path: make a directory
+	ld a,(FI_ARG)
+	or a
+	jp z,fibad
+	ld a,7			; CREATE
+	ld hl,FI_ARG
+	call fiparm
+	ld a,$c3		; access $C3, file type $0F (DIR)
+	ld (FI_PARM+3),a
+	ld a,$0f
+	ld (FI_PARM+4),a
+	ld hl,0			; aux type
+	ld (FI_PARM+5),hl
+	ld (FI_PARM+8),hl	; the date and time: now
+	ld (FI_PARM+10),hl
+	ld a,$0d		; storage type $0D
+	ld (FI_PARM+7),a
+	ld a,$c0
+	call fimli
+	jr fidone
+
+firename:			; R old new: rename (in the same directory)
+	call fisplit
+	jp c,fibad
+	ld a,2
+	ld hl,FI_ARG
+	call fiparm
+	ld hl,FI_ARG2
+	ld (FI_PARM+3),hl
+	ld a,$c2
+	call fimli
+	jr fidone
+
+ficopycmd:			; CO from to: copy a file
+	call fisplit
+	jp c,fibad
+	call ficopy
+	jr fidone
+
+fisavecmd:			; S path addr len [TYPE=xx]: save memory as a file (BIN)
+	call fipathnums
+	jp c,fibad
+	ld a,(finct)
+	cp 2
+	jp nz,fibad
+	call fibsave
+fidone:	ret nc			; carry set: print the error in A
+	jp fierror
+
+fibad:	call fistr		; the wrong arguments
+	defm "?",13,0
+	ret
+
+fitypecmd:			; T path type: set a file's type (type: xx or TYPE=xx)
+	call fipathnums
+	jp c,fibad
+	ld a,(fihastype)
+	or a
+	jr z,ft1
+	ld a,(finct)		; TYPE=xx, and no number
+	or a
+	jp nz,fibad
+	jr ft2
+ft1:	ld a,(finct)		; one number, $00-$FF
+	cp 1
+	jp nz,fibad
+	ld a,(fiaddr+1)
+	or a
+	jp nz,fibad
+	ld a,(fiaddr)
+	ld (fitype),a
+ft2:	call fisettype
+	jr fidone
+
+filoadcmd:			; L path addr: load a file into memory
+	call fipathnums
+	jp c,fibad
+	ld a,(finct)
+	cp 1
+	jp nz,fibad
+	call fibload
+	jr c,fidone
+	call fistr		; "Loaded $LLLL bytes at $AAAA"
+	defm "Loaded $",0
+	ld hl,(filen)
+	call fihex16
+	call fistr
+	defm " bytes at $",0
+	ld hl,(fiaddr)
+	call fihex16
+	jp ficr
+
+fidelete:			; D path: delete a file or an empty directory, after asking
+	ld a,(FI_ARG)
+	or a
+	jp z,fibad
+	call fistr
+	defm "Delete ",0
+	ld hl,FI_ARG
+	call fiputcs
+	call fistr
+	defm " (Y/N)? ",0
+	call figetline
+	ld hl,FI_LINE
+fd1:	ld a,(hl)
+	cp ' '
+	jr nz,fd2
+	inc hl
+	jr fd1
+fd2:	or $20			; (Y and y, and nothing else, OR $20 to y)
+	cp 'y'
+	ret nz
+	ld hl,FI_ARG
+	call fidestroy
+	jp fidone
+
+fisplit:			; split FI_ARG at its first space(s): FI_ARG = what's before,
+	ld a,(FI_ARG)		; FI_ARG2 = what's after. Carry set if there aren't two parts
+	ld c,a			; (the length)
+	ld hl,FI_ARG+1
+	ld b,0
+fs_1:	ld a,b
+	cp c
+	jr nc,fs_no		; no space: there's no second part
+	ld a,(hl)
+	cp ' '
+	jr z,fs_2
+	inc hl
+	inc b
+	jr fs_1
+fs_2:	ld a,b			; (the argument has no leading spaces: B isn't 0)
+	ld (FI_ARG),a
+fs_3:	inc hl			; (trailing spaces are gone: something follows)
+	inc b
+	ld a,(hl)
+	cp ' '
+	jr z,fs_3
+	ld a,c
+	sub b
+	ld (FI_ARG2),a
+	ld c,a
+	ld b,0
+	ld de,FI_ARG2+1
+	ldir
+	or a
+	ret
+fs_no:	scf
+	ret
+
+fichx:				; A = FI_ARG's character at fi_x (its first: 0). Keeps the rest
+	push hl
+	push de
+	ld a,(fi_x)
+	ld e,a
+	ld d,0
+	ld hl,FI_ARG+1
+	add hl,de
+	ld a,(hl)
+	pop de
+	pop hl
+	ret
+fiinx:				; fi_x + 1
+	push hl
+	ld hl,fi_x
+	inc (hl)
+	pop hl
+	ret
+fiatend:			; carry clear if fi_x is at (or past) FI_ARG's end
+	push bc
+	ld a,(fit0)
+	ld b,a
+	ld a,(fi_x)
+	cp b
+	pop bc
+	ret
+fiup:				; A upper case
+	cp 'a'
+	ret c
+	cp 'z'+1
+	ret nc
+	sub $20
+	ret
+
+finametype:			; a file type's name at fi_x: TXT, BIN, BAS, SYS ... (the catalog's
+	ld a,(fi_x)		; names, any case), a whole word -> A = the type, fi_x past it,
+	add a,3			; carry clear. Carry set (fi_x kept) if it isn't one
+	ld b,a
+	ld a,(fit0)
+	cp b
+	jr z,fn_w		; three characters left
+	jr c,fn_no
+	push hl			; a longer word?
+	ld a,(fi_x)
+	add a,3
+	ld e,a
+	ld d,0
+	ld hl,FI_ARG+1
+	add hl,de
+	ld a,(hl)
+	pop hl
+	cp ' '
+	jr nz,fn_no
+fn_w:	ld hl,fitypes
+	ld c,14
+fn_e:	push hl
+	inc hl
+	ld a,(fi_x)
+	ld e,a
+	ld d,0
+	push hl
+	ld hl,FI_ARG+1
+	add hl,de
+	ex de,hl
+	pop hl
+	ld b,3
+fn_c:	ld a,(de)
+	call fiup
+	cp (hl)
+	jr nz,fn_nx
+	inc hl
+	inc de
+	djnz fn_c
+	pop hl			; found
+	ld a,(fi_x)
+	add a,3
+	ld (fi_x),a
+	ld a,(hl)
+	or a
+	ret
+fn_nx:	pop hl
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	dec c
+	jr nz,fn_e
+fn_no:	scf
+	ret
+
+; FI_ARG as a path, then up to 2 hex numbers ($1234, 1234 or 1234h, up to $FFFF) and a
+; TYPE=xx (00-FF, the same forms, or a type's name), separated by spaces: the path ->
+; FI_ARG2, the numbers -> fiaddr, filen, finct = how many; the type -> fitype ($06 if none:
+; fihastype 0). Carry set if there's no path, a number isn't one, there are more than 2,
+; or more than one type
+fipathnums:
+	ld a,(FI_ARG)
+	ld (fit0),a
+	ld a,$06
+	ld (fitype),a
+	xor a
+	ld (fihastype),a
+	ld (finct),a
+	ld (fi_x),a
+	ld de,FI_ARG2+1
+fpn1:	call fiatend
+	jr nc,fpn2
+	call fichx
+	cp ' '
+	jr z,fpn2
+	ld (de),a
+	inc de
+	call fiinx
+	jr fpn1
+fpn2:	ld a,(fi_x)
+	ld (FI_ARG2),a
+	or a
+	scf
+	ret z			; no path
+fpn_n:	call fiatend		; spaces
+	ret nc
+	call fichx
+	cp ' '
+	jr nz,fpn_h
+	call fiinx
+	jr fpn_n
+fpn_h:	call finametype		; a type's name on its own: as TYPE=name
+	jr c,fpn_h2
+	ld b,a
+	ld a,(fihastype)
+	or a
+	scf
+	ret nz			; a second type
+	ld a,b
+	ld (fitype),a
+	ld a,1
+	ld (fihastype),a
+	jr fpn_n
+fpn_h2:	xor a			; fit2: 0 a number, 1 the type; fit1: its digits
+	ld (fit2),a
+	ld (fit1),a
+	ld hl,0
+	ld (fiv),hl
+	ld a,(fi_x)		; TYPE= (any case)?
+	add a,5
+	ld b,a
+	ld a,(fit0)
+	cp b
+	jr c,fpn_num
+	ld a,(fi_x)
+	ld (fi_tok),a
+	ld hl,fitypeeq
+	ld b,5
+fpn_t:	call fichx
+	and $df
+	ld c,a
+	ld a,(hl)
+	and $df
+	cp c
+	jr nz,fpn_nt
+	call fiinx
+	inc hl
+	djnz fpn_t
+	ld a,(fihastype)
+	or a
+	jr nz,fpn_no		; a second TYPE=
+	ld a,1
+	ld (fit2),a
+	call finametype		; TYPE=name
+	jr c,fpn_dol
+	ld (fitype),a
+	ld a,1
+	ld (fihastype),a
+	jr fpn_n
+fpn_nt:	ld a,(fi_tok)		; (a number: back to the token's start)
+	ld (fi_x),a
+fpn_num:
+	ld a,(finct)
+	cp 2
+	jr z,fpn_no		; a third number
+fpn_dol:
+	call fiatend
+	jr nc,fpn_de
+	call fichx
+	cp '$'
+	jr nz,fpn_d
+	call fiinx
+fpn_d:	call fiatend
+	jr nc,fpn_de
+	call fichx
+	cp ' '
+	jr z,fpn_de
+	call fiup
+	cp 'H'			; a final h
+	jr nz,fpn_dg
+	call fiinx
+	call fiatend
+	jr nc,fpn_de
+	call fichx
+	cp ' '
+	jr z,fpn_de
+fpn_no:	scf
+	ret
+fpn_dg:	sub '0'
+	jr c,fpn_no
+	cp 10
+	jr c,fpn_dv
+	sub 'A'-'0'-10
+	cp 10
+	jr c,fpn_no
+	cp 16
+	jr nc,fpn_no
+fpn_dv:	ld c,a
+	ld hl,(fiv)
+	ld a,h
+	and $f0
+	jr nz,fpn_no		; past $FFFF
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	ld a,l
+	or c
+	ld l,a
+	ld (fiv),hl
+	ld hl,fit1
+	inc (hl)
+	call fiinx
+	jr fpn_d
+fpn_de:	ld a,(fit1)
+	or a
+	jr z,fpn_no		; no digits
+	ld a,(fit2)
+	or a
+	jr z,fpn_nm
+	ld hl,(fiv)		; the type: $00-$FF
+	ld a,h
+	or a
+	jr nz,fpn_no
+	ld a,l
+	ld (fitype),a
+	ld hl,fihastype
+	inc (hl)
+	jp fpn_n
+fpn_nm:	ld a,(finct)
+	add a,a
+	ld e,a
+	ld d,0
+	ld hl,fiaddr
+	add hl,de
+	ld de,(fiv)
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	ld hl,finct
+	inc (hl)
+	jp fpn_n
+
+fibsave:			; S: save filen bytes at fiaddr as the file FI_ARG2, of type fitype
+	xor a			; (aux type: the address). A file of that name and type is
+	ld (fikref1),a		; replaced; a directory or another type: $4A. Past $FFFF: $56
+	ld (fikref2),a
+	ld hl,(fiaddr)
+	ld de,(filen)
+	add hl,de
+	jr nc,bs0
+	ld a,h
+	or l
+	jr z,bs0
+	ld a,$56
+	scf
+	ret
+bs0:	ld hl,FI_ARG2		; is it there?
+	call figetinfo
+	jr nc,bs_there
+	cp $46
+	jr z,bs_make
+	scf
+	ret
+bs_there:
+	ld a,(FI_INFO+7)
+	cp $0d
+	jr nc,bs_4a		; a directory or a volume
+	ld a,(FI_INFO+4)
+	ld b,a
+	ld a,(fitype)
+	cp b
+	jr z,bs1
+bs_4a:	ld a,$4a
+	scf
+	ret
+bs1:	ld hl,FI_ARG2		; DESTROY the old one
+	call fidestroy
+	ret c
+bs_make:
+	ld a,7			; CREATE it: aux type = the address, dated now
+	ld hl,FI_ARG2
+	call fiparm
+	ld a,$c3
+	ld (FI_PARM+3),a
+	ld a,(fitype)
+	ld (FI_PARM+4),a
+	ld hl,(fiaddr)
+	ld (FI_PARM+5),hl
+	ld a,1
+	ld (FI_PARM+7),a
+	ld hl,0
+	ld (FI_PARM+8),hl
+	ld (FI_PARM+10),hl
+	ld a,$c0
+	call fimli
+	ret c
+	ld hl,FI_ARG2
+	ld de,FI_IOBUF
+	call fiopen
+	jr c,fiundo
+	ld (fikref2),a
+	call fistart		; WRITE it, 32K at a time
+bs_w:	ld hl,(firest)
+	ld a,h
+	or l
+	jr z,bs_c
+	ld a,(fikref2)
+	call fipiece
+	ld a,$cb
+	call fimli
+	jr c,fiundo
+	call fiadvance
+	jr bs_w
+bs_c:	call ficlose
+	jr c,fiundo
+	ret
+
+fiundo:				; (S, CO) close what's open and delete the file FI_ARG2, with
+	push af			; carry set and A = the error (in A)
+	call ficlose
+	ld hl,FI_ARG2
+	call fidestroy
+	pop af
+	scf
+	ret
+
+fibload:			; L: load the file FI_ARG2 at fiaddr (all of it): filen = its
+	xor a			; length. Not all of it in $6000-$DFFF (the memory windows:
+	ld (fikref1),a		; below is the ROM, above the soft switches and the system's
+	ld (fikref2),a		; RAM): $56
+	ld hl,FI_ARG2
+	call figetinfo
+	ret c
+	ld a,(FI_INFO+7)
+	cp $0d
+	jr c,bl1
+	ld a,$4b		; a directory or a volume
+	scf
+	ret
+bl1:	ld hl,FI_ARG2
+	ld de,FI_IOBUF
+	call fiopen
+	ret c
+	ld (fikref1),a
+	ld a,2			; GET_EOF -> filen
+	ld (FI_PARM),a
+	ld a,(fikref1)
+	ld (FI_PARM+1),a
+	ld a,$d1
+	call fimli
+	jr c,bl_c
+	ld a,(FI_PARM+4)
+	or a
+	jr nz,bl_bad		; (64K or more)
+	ld hl,(FI_PARM+2)
+	ld (filen),hl
+	ld a,h
+	or l
+	jr z,bl_rd
+	ld hl,(fiaddr)		; where it goes: $6000 up,
+	ld de,$6000
+	or a
+	sbc hl,de
+	jr c,bl_bad
+	ld hl,(fiaddr)		; and up to $E000
+	ld de,(filen)
+	add hl,de
+	jr c,bl_bad
+	ld de,$e001
+	or a
+	sbc hl,de
+	jr nc,bl_bad
+bl_rd:	call fistart		; READ it, 32K at a time
+bl_l:	ld hl,(firest)
+	ld a,h
+	or l
+	jr z,bl_done
+	ld a,(fikref1)
+	call fipiece
+	ld a,$ca
+	call fimli
+	jr c,bl_c
+	call fiadvance
+	jr nz,bl_l
+	ld a,$4c		; (nothing came: it's shorter than it was)
+bl_c:	push af			; close it, keep the error
+	call ficlose
+	pop af
+	scf
+	ret
+bl_bad:	ld a,$56
+	jr bl_c
+bl_done:
+	jp ficlose
+
+ficopy:				; CO: copy the file FI_ARG to FI_ARG2 (which mustn't be there:
+	xor a			; $47) with the same contents, types, access and dates. A
+	ld (fikref1),a		; directory can't be copied ($4B). If anything goes wrong once
+	ld (fikref2),a		; the copy exists, it's closed and deleted again
+	ld hl,FI_ARG
+	call figetinfo
+	ret c
+	ld a,(FI_INFO+7)
+	cp $0d
+	jr c,cpy1
+	ld a,$4b		; a directory or a volume
+	scf
+	ret
+cpy1:	ld a,7			; CREATE the copy: unlocked, the source's types and creation
+	ld hl,FI_ARG2		; date
+	call fiparm
+	ld a,$c3
+	ld (FI_PARM+3),a
+	ld a,(FI_INFO+4)
+	ld (FI_PARM+4),a
+	ld hl,(FI_INFO+5)
+	ld (FI_PARM+5),hl
+	ld a,1
+	ld (FI_PARM+7),a
+	ld hl,(FI_INFO+14)
+	ld (FI_PARM+8),hl
+	ld hl,(FI_INFO+16)
+	ld (FI_PARM+10),hl
+	ld a,$c0
+	call fimli
+	ret c			; (nothing made yet: there's nothing to undo)
+	ld hl,FI_ARG		; OPEN both
+	ld de,FI_IOBUF
+	call fiopen
+	jr c,cpy_undo
+	ld (fikref1),a
+	ld hl,FI_ARG2
+	ld de,FI_IOBUF2
+	call fiopen
+	jr c,cpy_undo
+	ld (fikref2),a
+	ld hl,FI_KBUF
+	ld (fiptr),hl
+cpy_rd:	ld hl,FIBUFSZ		; READ a piece of the source,
+	ld (firest),hl
+	ld a,(fikref1)
+	call fipiece
+	ld a,$ca
+	call fimli
+	jr nc,cpy2
+	cp $4c
+	jr z,cpy_done
+	jr cpy_undo
+cpy2:	ld hl,(FI_PARM+6)	; and WRITE what came
+	ld (firest),hl
+	ld a,(fikref2)
+	call fipiece
+	ld a,$cb
+	call fimli
+	jr nc,cpy_rd
+cpy_undo:
+	jp fiundo
+cpy_done:
+	call ficlose
+	jr c,cpy_undo
+	ld a,7			; the source's access, types and modification date
+	ld hl,FI_ARG2
+	call fiparm
+	ld a,(FI_INFO+3)
+	ld (FI_PARM+3),a
+	call fiinfoset
+	ld a,$c3
+	call fimli
+	jr c,cpy_undo
+	ret
+
+fiinfoset:			; SET_FILE_INFO's +4 ... from FI_INFO (file type, aux type, no
+	ld a,(FI_INFO+4)	; null field, the modification date)
+	ld (FI_PARM+4),a
+fiinfoaux:
+	ld hl,(FI_INFO+5)
+	ld (FI_PARM+5),hl
+	ld hl,0
+	ld (FI_PARM+7),hl
+	ld (FI_PARM+9),hl	; (+9 only its first byte)
+	ld hl,(FI_INFO+10)
+	ld (FI_PARM+10),hl
+	ld hl,(FI_INFO+12)
+	ld (FI_PARM+12),hl
+	ret
+
+fisettype:			; T: the file FI_ARG2's type becomes fitype (its access, aux type
+	ld hl,FI_ARG2		; and modification date kept). A directory or a volume: $4B
+	call figetinfo
+	ret c
+	ld a,(FI_INFO+7)
+	cp $0d
+	jr c,stp1
+	ld a,$4b
+	scf
+	ret
+stp1:	ld a,7
+	ld hl,FI_ARG2
+	call fiparm
+	ld a,(FI_INFO+3)	; the access, the new type
+	ld (FI_PARM+3),a
+	ld a,(fitype)
+	ld (FI_PARM+4),a
+	call fiinfoaux
+	ld a,$c3
+	jp fimli
+
+fiparm:				; FI_PARM: the parameter count A, the pathname HL
+	ld (FI_PARM),a
+	ld (FI_PARM+1),hl
+	ret
+
+fidestroy:			; DESTROY the path HL: carry set, A = the error
+	ld a,1
+	call fiparm
+	ld a,$c1
+	jp fimli
+
+figetinfo:			; GET_FILE_INFO of the path HL into FI_INFO: carry set, A = the
+	ld a,$0a		; error
+	ld (FI_INFO),a
+	ld (FI_INFO+1),hl
+	ld a,$c4
+	ld hl,FI_INFO
+	jp fimlip
+
+fiopen:				; OPEN the path HL with the I/O buffer DE -> A = the ref_num, or
+	ld a,3			; carry set and A = the error
+	call fiparm
+	ld (FI_PARM+3),de
+	ld a,$c8
+	call fimli
+	ret c
+	ld a,(FI_PARM+5)
+	ret
+
+ficlose:			; CLOSE the files fikref2 and fikref1 (those open): carry set and
+	xor a			; A = the first error
+	ld (fikerr),a
+	ld a,(fikref2)
+	ld b,a
+	xor a
+	ld (fikref2),a
+	ld a,b
+	call fic_one
+	ld a,(fikref1)
+	ld b,a
+	xor a
+	ld (fikref1),a
+	ld a,b
+	call fic_one
+	ld a,(fikerr)
+	cp 1
+	ccf
+	ret
+fic_one:
+	or a
+	ret z
+	ld (FI_PARM+1),a
+	ld a,1
+	ld (FI_PARM),a
+	ld a,$cc
+	call fimli
+	ret nc
+	ld b,a
+	ld a,(fikerr)
+	or a
+	ret nz
+	ld a,b
+	ld (fikerr),a
+	ret
+
+fistart:			; fiptr = fiaddr, firest = filen
+	ld hl,(fiaddr)
+	ld (fiptr),hl
+	ld hl,(filen)
+	ld (firest),hl
+	ret
+
+fipiece:			; FI_PARM for a READ or WRITE of the ref_num A: the next piece
+	ld (FI_PARM+1),a	; (firest, up to 32K) at fiptr
+	ld a,4
+	ld (FI_PARM),a
+	ld hl,(fiptr)
+	ld (FI_PARM+2),hl
+	ld hl,(firest)
+	ld de,$8001
+	or a
+	sbc hl,de
+	ld hl,(firest)
+	jr c,fpc1
+	ld hl,$8000
+fpc1:	ld (FI_PARM+4),hl
+	ret
+
+fiadvance:			; past the piece moved: fiptr += the trans_count, firest -= it;
+	ld hl,(fiptr)		; Z if it's 0
+	ld de,(FI_PARM+6)
+	add hl,de
+	ld (fiptr),hl
+	ld hl,(firest)
+	or a
+	sbc hl,de
+	ld (firest),hl
+	ld a,d
+	or e
+	ret
+
+; ---------------------------------------------------------------- TYPE, HEXDUMP
+
+fityshow:			; TYPE path: show a file as text
+	xor a
+	jr fis0
+fihexcmd:			; H path (HEXDUMP): show a file in hex
+	ld a,1
+fis0:	ld (fishex),a
+	ld a,(FI_ARG)
+	or a
+	jp z,fibad
+	call fishowfile
+	jp fidone
+
+; TYPE (fishex 0) or HEXDUMP (fishex 1) the file FI_ARG, a screen at a time ("-- press
+; space to continue --": any other key stops). TYPE shows it as text (bit 7 ignored; a
+; return or a line feed starts a new line, a return then a line feed is one; other control
+; characters are dots); HEXDUMP as an offset, 16 bytes in hex and as text (8, no text, in
+; 40 columns). Carry set and A = the error
+fishowfile:
+	xor a
+	ld (fikref1),a
+	ld (fikref2),a
+	ld (firow),a
+	ld (ficol),a
+	ld (filastcr),a
+	ld (fihn),a
+	ld (fioff+2),a
+	ld hl,0
+	ld (fioff),hl
+	ld a,80
+	ld (fiscrw),a
+	ld a,33
+	ld (firows),a
+	ld a,(IO_VIDMODE)
+	cp 8
+	jr nz,sh1
+	ld a,40
+	ld (fiscrw),a
+	ld a,16
+	ld (firows),a
+sh1:	ld hl,FI_ARG
+	ld de,FI_IOBUF
+	call fiopen
+	ret c
+	ld (fikref1),a
+sh_rd:	ld hl,FI_KBUF		; READ 512 bytes
+	ld (fiptr),hl
+	ld hl,512
+	ld (firest),hl
+	ld a,(fikref1)
+	call fipiece
+	ld a,$ca
+	call fimli
+	jr nc,sh_got
+	cp $4c
+	jr nz,sh_c
+	ld a,(fishex)		; the end: the last part line, or a new line
+	or a
+	jr z,sh2
+	ld a,(fihn)
+	or a
+	jr z,sh_ok
+	call fihexline
+	jr sh_ok
+sh2:	ld a,(ficol)
+	or a
+	jr z,sh_ok
+	call fipnl
+	jr sh_ok
+sh_got:	ld hl,FI_KBUF
+	ld (fiidx),hl
+	ld de,(FI_PARM+6)
+	add hl,de
+	ld (fiend),hl
+sh_b:	ld hl,(fiidx)
+	ld de,(fiend)
+	or a
+	sbc hl,de
+	jr z,sh_rd
+	ld hl,(fiidx)
+	ld c,(hl)
+	inc hl
+	ld (fiidx),hl
+	ld a,(fishex)
+	or a
+	jr nz,sh_hx
+	ld a,c
+	call fitchar
+	jr c,sh_ok		; stopped
+	jr sh_b
+sh_hx:	ld a,(fihn)
+	ld e,a
+	ld d,0
+	ld hl,fihl
+	add hl,de
+	ld (hl),c
+	inc a
+	ld (fihn),a
+	ld b,16
+	ld a,(fiscrw)
+	cp 40
+	jr nz,sh3
+	ld b,8
+sh3:	ld a,(fihn)
+	cp b
+	jr nz,sh_b
+	call fihexline
+	jr nc,sh_b
+sh_ok:	jp ficlose		; (its error, if any)
+sh_c:	push af			; close it, keep the error
+	call ficlose
+	pop af
+	scf
+	ret
+
+fitchar:			; TYPE: show the byte A. Carry set if the reader stopped it
+	and $7f
+	cp 13
+	jr nz,tch1
+	ld (filastcr),a
+	jr fipnl
+tch1:	cp 10
+	jr nz,tch_c
+	ld a,(filastcr)
+	or a
+	jr z,fipnl
+	xor a			; (a return, then a line feed)
+	ld (filastcr),a
+	ret
+tch_c:	ld b,a
+	xor a
+	ld (filastcr),a
+	ld a,b
+	cp ' '
+	jr c,tch_dot
+	cp $7f
+	jr nz,tch2
+tch_dot:
+	ld a,'.'
+tch2:	call fiputc
+	ld hl,ficol
+	inc (hl)
+	ld a,(fiscrw)
+	ld b,a
+	ld a,(hl)
+	cp b
+	jr c,pr_ok
+	ld (hl),0		; the screen wrapped the line
+	jr fiprow
+
+fipnl:				; a new line, counted (and a pause when the screen is full).
+	call ficr		; Carry set if the reader stops
+	xor a
+	ld (ficol),a
+fiprow:				; one more row on the screen: at a full screen, "-- press space
+	ld hl,firow		; to continue --" and a key: space goes on (carry clear),
+	inc (hl)		; anything else stops (carry set)
+	ld a,(firows)
+	ld b,a
+	ld a,(hl)
+	cp b
+	jr c,pr_ok
+	ld (hl),0
+	ld hl,fimore
+	call fiputs
+	call figetkey
+	push af
+	ld hl,fimore		; rub the prompt out
+pr1:	ld a,(hl)
+	or a
+	jr z,pr2
+	ld a,8
+	call fiputc
+	ld a,' '
+	call fiputc
+	ld a,8
+	call fiputc
+	inc hl
+	jr pr1
+pr2:	pop af
+	cp ' '
+	jr z,pr_ok
+	scf
+	ret
+pr_ok:	or a
+	ret
+
+fihexline:			; HEXDUMP: the fihn bytes in fihl: "oooooo- hh hh ...  - text"
+	ld a,(fioff+2)		; and a counted new line; the offset moves on. Carry set if
+	call fihex8		; the reader stopped it
+	ld hl,(fioff)
+	call fihex16
+	call fistr
+	defm "- ",0
+	ld b,16			; the bytes on a line
+	ld a,(fiscrw)
+	cp 40
+	jr nz,hxl1
+	ld b,8
+hxl1:	ld a,b
+	ld (fit1),a
+	ld c,0
+hxl2:	ld a,(fihn)
+	ld d,a
+	ld a,c
+	cp d
+	jr nc,hxl_pad
+	ld hl,fihl
+	ld e,c
+	ld d,0
+	add hl,de
+	ld a,(hl)
+	call fihex8
+	jr hxl_sp
+hxl_pad:
+	ld a,' '		; (past the end of the file)
+	call fiputc
+	call fiputc
+hxl_sp:	ld a,' '
+	call fiputc
+	inc c
+	ld a,(fit1)
+	cp c
+	jr nz,hxl2
+	ld a,c			; 40 columns: no text
+	cp 8
+	jr z,hxl_e
+	call fistr
+	defm " - ",0
+	ld c,0
+hxl_t:	ld a,(fihn)
+	ld d,a
+	ld a,c
+	cp d
+	jr nc,hxl_e
+	ld hl,fihl
+	ld e,c
+	ld d,0
+	add hl,de
+	ld a,(hl)
+	cp ' '
+	jr c,hxl_dot
+	cp $7f
+	jr c,hxl_p
+hxl_dot:
+	ld a,'.'
+hxl_p:	call fiputc
+	inc c
+	jr hxl_t
+hxl_e:	ld a,(fihn)
+	ld e,a
+	ld d,0
+	ld hl,(fioff)
+	add hl,de
+	ld (fioff),hl
+	jr nc,hxl3
+	ld hl,fioff+2
+	inc (hl)
+hxl3:	xor a
+	ld (fihn),a
+	jp fipnl
+
+figetkey:			; wait for a key -> A
+	ld a,(IO_KEYQ_SIZE)
+	or a
+	jr z,figetkey
+	ld a,(IO_KEYQ_WAITING)
+	ld (IO_KEYQ_DEQUEUE),a
+	ret
+
+; ---------------------------------------------------------------- CATALOG
+
+catalog:			; the vector at $0020: HL = a counted pathname (0: the prefix).
+	push bc			; Returns like the MLI (A = the error, carry and Z); BC, DE,
+	push de			; HL, IX and IY kept
+	push hl
+	push ix
+	push iy
+	ld (ficpath),hl
+	call fidocat
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	or a
+	ret z
+	scf
+	ret
+
+; fidocat: catalog the directory ficpath (0: the prefix): A = the error. The format is
+; filer.c's catalog() (docs/mli.md); 40 column mode prints the short form
+fidocat:
+	xor a
+	ld (fishort),a
+	ld a,(IO_VIDMODE)
+	cp 8
+	jr nz,dc1
+	ld a,1
+	ld (fishort),a
+dc1:	ld hl,FI_SAVEPFX
+	call figetpfx
+	ld hl,(ficpath)
+	ld a,h
+	or l
+	jr nz,dc_path
+	ld hl,FI_SAVEPFX	; the prefix
+	ld de,FI_FULL
+	ld bc,66
+	ldir
+	ld a,(FI_FULL)
+	or a
+	jr nz,dc_go
+	ld a,$40		; (no prefix)
+	ret
+dc_path:			; the full path: set the prefix to it, read it back, and put
+	ld (FI_PARM+1),hl	; the old one back
+	ld a,1
+	ld (FI_PARM),a
+	ld a,$c6
+	call fimli
+	ret c
+	ld hl,FI_FULL
+	call figetpfx
+	ld hl,FI_SAVEPFX	; the prefix back as it was: copied straight into the MLI's
+	ld de,PREFIX		; (SET_PREFIX might refuse it)
+	ld bc,66
+	ldir
+dc_go:	ld a,(FI_FULL)		; the path, without its final /
+	dec a
+	ld b,a
+	ld hl,FI_FULL+1
+dc2:	ld a,b
+	or a
+	jr z,dc3
+	ld a,(hl)
+	call fiputc
+	inc hl
+	dec b
+	jr dc2
+dc3:	call ficr
+	call ficr
+	ld hl,fihdr80
+	ld a,(fishort)
+	or a
+	jr z,dc4
+	ld hl,fihdr40
+dc4:	call fiputs
+	call ficr
+	ld a,3			; OPEN
+	ld hl,FI_FULL
+	call fiparm
+	ld hl,FI_IOBUF
+	ld (FI_PARM+3),hl
+	ld a,$c8
+	call fimli
+	ret c
+	ld a,(FI_PARM+5)
+	ld (firef),a
+	ld a,1
+	ld (fifirst),a
+dc_rd:	ld a,4			; READ a block
+	ld (FI_PARM),a
+	ld a,(firef)
+	ld (FI_PARM+1),a
+	ld hl,FI_DIRBLK
+	ld (FI_PARM+2),hl
+	ld hl,512
+	ld (FI_PARM+4),hl
+	ld a,$ca
+	call fimli
+	jr nc,dc5
+	cp $4c			; the end; any other error is returned
+	jr z,dc_end
+	push af
+	call dc_close
+	pop af
+	ret
+dc5:	ld hl,(FI_PARM+6)
+	ld de,512
+	or a
+	sbc hl,de
+	jr nz,dc_end
+	ld a,1
+	ld (fie),a
+	ld hl,FI_DIRBLK+4
+	ld (fient),hl
+	ld a,(fifirst)
+	or a
+	jr z,dc_e
+	ld a,2
+	ld (fie),a
+	ld hl,FI_DIRBLK+4+39
+	ld (fient),hl
+dc_e:	ld hl,(fient)
+	ld a,(hl)
+	and $f0
+	call nz,ficatent
+	ld hl,(fient)
+	ld de,39
+	add hl,de
+	ld (fient),hl
+	ld hl,fie
+	inc (hl)
+	ld a,(hl)
+	cp 14
+	jr nz,dc_e
+	xor a
+	ld (fifirst),a
+	jr dc_rd
+dc_end:	call dc_close
+	ld c,1			; the volume: "/" and the first name of the path
+dv1:	ld b,0
+	ld hl,FI_FULL
+	add hl,bc
+	ld a,(hl)
+	ld hl,FI_VOLP
+	add hl,bc
+	ld (hl),a
+	inc c
+	ld a,c
+	cp 17
+	jr z,dv2
+	ld hl,FI_FULL
+	add hl,bc
+	ld a,(hl)
+	cp '/'
+	jr nz,dv1
+dv2:	dec c
+	ld a,c
+	ld (FI_VOLP),a
+	ld hl,FI_VOLP		; GET_FILE_INFO
+	call figetinfo
+	ret c
+	call ficr
+	ld a,(fishort)
+	or a
+	jr nz,dc_short
+	ld hl,fifree80
+	call fiputs
+	call dc_free
+	ld hl,fiused80
+	call fiputs
+	call dc_used
+	ld hl,fitotal80
+	call fiputs
+	call dc_total
+	jr dc_done
+dc_short:
+	ld hl,fifree40
+	call fiputs
+	call dc_free
+	ld hl,fiused40
+	call fiputs
+	call dc_used
+	ld hl,fitotal40
+	call fiputs
+	call dc_total
+dc_done:
+	call ficr
+	xor a
+	ret
+dc_free:			; total - used
+	ld hl,(FI_INFO+5)
+	ld de,(FI_INFO+8)
+	or a
+	sbc hl,de
+	jr dc_n5
+dc_used:
+	ld hl,(FI_INFO+8)
+	jr dc_n5
+dc_total:
+	ld hl,(FI_INFO+5)
+dc_n5:	call fin16
+	ld a,5
+	jp fiputdec
+dc_close:			; CLOSE
+	ld a,1
+	ld (FI_PARM),a
+	ld a,(firef)
+	ld (FI_PARM+1),a
+	ld a,$cc
+	jp fimli
+
+ficatent:			; one entry (at fient): "%c%-15s %-4s%6u  %-15s  %-15s %8u" and
+	ld iy,(fient)		; R= / A=, or the short form "%c%-15s %-4s%6u %-9s"
+	ld a,(iy+$1e)
+	and 2
+	ld a,'*'
+	jr z,ce1
+	ld a,' '
+ce1:	call fiputc
+	ld a,(iy+0)		; the name
+	and $0f
+	ld (fit0),a
+	jr z,ce2b
+	ld b,a
+	push iy
+	pop hl
+ce2:	inc hl
+	ld a,(hl)
+	call fiputc
+	djnz ce2
+ce2b:	ld a,(fit0)
+	ld b,a
+	ld a,16
+	sub b
+	ld b,a
+	call fispaces
+	ld a,(iy+$10)		; the type
+	ld (fiet),a
+	call fitypename
+	ld a,' '
+	call fiputc
+	ld l,(iy+$13)		; blocks
+	ld h,(iy+$14)
+	call fin16
+	ld a,6
+	call fiputdec
+	ld a,(fishort)
+	or a
+	jr z,ce3
+	ld a,' '
+	call fiputc
+	ld de,$21
+	call fidatetext
+	jp ficr
+ce3:	ld b,2
+	call fispaces
+	ld de,$21		; modified
+	call fidatetext
+	ld b,2
+	call fispaces
+	ld de,$18		; created
+	call fidatetext
+	ld a,' '
+	call fiputc
+	ld l,(iy+$15)		; the end of file
+	ld h,(iy+$16)
+	ld (finum),hl
+	ld l,(iy+$17)
+	ld h,0
+	ld (finum+2),hl
+	ld a,8
+	call fiputdec
+	ld a,(fiet)
+	cp $04
+	jr nz,ce4
+	call fistr
+	defm "  R=",0
+	ld l,(iy+$1f)
+	ld h,(iy+$20)
+	call fin16
+	ld a,5
+	call fiputdec
+	jr ce_nl
+ce4:	cp $06
+	jr nz,ce_nl
+	call fistr
+	defm "  A=$",0
+	ld a,(iy+$20)
+	call fihex8
+	ld a,(iy+$1f)
+	call fihex8
+ce_nl:	jp ficr
+
+fin16:				; finum = HL
+	ld (finum),hl
+	ld hl,0
+	ld (finum+2),hl
+	ret
+
+fitypename:			; the type fiet: its 3 letter name, or $hh
+	ld hl,fitypes
+	ld b,14
+tn1:	ld a,(fiet)
+	cp (hl)
+	jr z,tn_f
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	djnz tn1
+	ld a,'$'
+	call fiputc
+	ld a,(fiet)
+	jp fihex8
+tn_f:	ld b,3
+tn2:	inc hl
+	ld a,(hl)
+	call fiputc
+	djnz tn2
+	ret
+
+fidatetext:			; the date and time at IY+DE: "DD-MON-YY HH:MM" or "<NO DATE>"
+	push iy			; padded to 15 (the short form: the date only, 9)
+	pop hl
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld (fidate),de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (fitime),de
+	ld hl,(fidate)
+	ld a,h
+	or l
+	jr z,dt_none
+	ld a,l			; the month: (date >> 5) & 15
+	rlca
+	rlca
+	rlca
+	and 7
+	ld b,a
+	ld a,h
+	and 1
+	rlca
+	rlca
+	rlca
+	or b
+	jr z,dt_none
+	cp 13
+	jr nc,dt_none
+	ld (fit1),a
+	ld a,l
+	and $1f
+	call fidec2
+	ld a,'-'
+	call fiputc
+	ld a,(fit1)		; the month's name
+	dec a
+	ld b,a
+	add a,a
+	add a,b
+	ld e,a
+	ld d,0
+	ld hl,fimonths
+	add hl,de
+	ld b,3
+dt0:	ld a,(hl)
+	call fiputc
+	inc hl
+	djnz dt0
+	ld a,'-'
+	call fiputc
+	ld a,(fidate+1)
+	srl a
+	cp 100
+	jr c,dt1
+	sub 100
+dt1:	call fidec2
+	ld a,(fishort)
+	or a
+	ret nz
+	ld a,' '
+	call fiputc
+	ld a,(fitime+1)
+dt2:	cp 24
+	jr c,dt3
+	sub 24
+	jr dt2
+dt3:	call fidec2
+	ld a,':'
+	call fiputc
+	ld a,(fitime)
+dt4:	cp 60
+	jr c,dt5
+	sub 60
+	jr dt4
+dt5:	jp fidec2
+dt_none:
+	ld hl,finodate
+	call fiputs
+	ld a,(fishort)
+	or a
+	ret nz
+	ld b,6
+	jp fispaces
+
+; ---------------------------------------------------------------- output
+
+fiputc:				; print A. Keeps every register
+	ld (IO_CON_CHAROUT),a
+	ld (IO_CON_REGISTER),a
+	ret
+
+ficr:	ld a,13
+	jr fiputc
+
+fispaces:			; B spaces (none if B is 0 or negative)
+	ld a,b
+	or a
+	ret z
+	ret m
+fsp1:	ld a,' '
+	call fiputc
+	djnz fsp1
+	ret
+
+fiputs:				; print the string at HL (0 ended)
+	ld a,(hl)
+	or a
+	ret z
+	call fiputc
+	inc hl
+	jr fiputs
+
+fiputcs:			; print the counted string at HL
+	ld a,(hl)
+	or a
+	ret z
+	push bc
+	ld b,a
+fpcs1:	inc hl
+	ld a,(hl)
+	call fiputc
+	djnz fpcs1
+	pop bc
+	ret
+
+fistr:				; print the string (0 ended) after the call. Keeps HL
+	ex (sp),hl
+fst1:	ld a,(hl)
+	inc hl
+	or a
+	jr z,fst2
+	call fiputc
+	jr fst1
+fst2:	ex (sp),hl
+	ret
+
+fihex16:			; HL in hex
+	ld a,h
+	call fihex8
+	ld a,l
+fihex8:				; A in hex. Keeps the rest
+	push af
+	rrca
+	rrca
+	rrca
+	rrca
+	call fihexdig
+	pop af
+fihexdig:			; the hex digit for A's low 4 bits
+	and $0f
+	cp 10
+	jr c,hd1
+	add a,7
+hd1:	add a,'0'
+	jp fiputc
+
+fidec2:				; A (0-99) as two digits. Changes BC
+	ld c,'0'
+fdc1:	cp 10
+	jr c,fdc2
+	sub 10
+	inc c
+	jr fdc1
+fdc2:	ld b,a
+	ld a,c
+	call fiputc
+	ld a,b
+	add a,'0'
+	jp fiputc
+
+fiputdec:			; finum (32 bits) in decimal, right aligned to A characters
+	ld (fiwidth),a
+	ld c,0
+pd1:	call fidiv10
+	ld hl,fidigs
+	ld b,0
+	add hl,bc
+	ld (hl),a
+	inc c
+	ld hl,(finum)
+	ld a,h
+	or l
+	ld hl,(finum+2)
+	or h
+	or l
+	jr nz,pd1
+	ld a,(fiwidth)
+	sub c
+	ld b,a
+	push bc
+	call fispaces
+	pop bc
+pd2:	dec c
+	ld hl,fidigs
+	ld b,0
+	add hl,bc
+	ld a,(hl)
+	add a,'0'
+	call fiputc
+	ld a,c
+	or a
+	jr nz,pd2
+	ret
+
+fidiv10:			; finum /= 10, A = the remainder. Changes B, HL
+	ld b,32
+	xor a
+fdv1:	ld hl,finum
+	sla (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	rla
+	cp 10
+	jr c,fdv2
+	sub 10
+	ld hl,finum
+	inc (hl)
+fdv2:	djnz fdv1
+	ret
+
+; ---------------------------------------------------------------- input
+
+figetline:			; a line into FI_LINE (0 ended), echoed; Return ends it
+	ld hl,FI_LINE
+	ld c,0
+gtl1:	call figetkey
+	cp 13
+	jr z,gtl_cr
+	cp 8
+	jr z,gtl_bs
+	cp $20
+	jr c,gtl1
+	ld b,a
+	ld a,c
+	cp 70
+	jr nc,gtl1
+	ld a,b
+	ld (hl),a
+	call fiputc
+	inc hl
+	inc c
+	jr gtl1
+gtl_bs:	ld a,c
+	or a
+	jr z,gtl1
+	ld a,8
+	call fiputc
+	ld a,' '
+	call fiputc
+	ld a,8
+	call fiputc
+	dec hl
+	dec c
+	jr gtl1
+gtl_cr:	ld (hl),0
+	jp ficr
+
+; ---------------------------------------------------------------- text
+
+fitypeeq:	defm "TYPE="
+fimore:		defm "-- press space to continue --",0
+fihdr80:	defm " NAME            TYPE  BLOCKS  MODIFIED         CREATED          ENDFILE SUBTYPE",13,0
+fihdr40:	defm " NAME            TYPE BLOCKS MODIFIED",13,0
+fifree80:	defm "BLOCKS FREE:",0
+fiused80:	defm "     BLOCKS USED:",0
+fitotal80:	defm "     TOTAL BLOCKS:",0
+fifree40:	defm "FREE:",0
+fiused40:	defm " USED:",0
+fitotal40:	defm " TOTAL:",0
+finodate:	defm "<NO DATE>",0
+fimonths:	defm "JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC"
+fitypes:	defb $04
+		defm "TXT"
+		defb $06
+		defm "BIN"
+		defb $0f
+		defm "DIR"
+		defb $19
+		defm "ADB"
+		defb $1a
+		defm "AWP"
+		defb $1b
+		defm "ASP"
+		defb $ef
+		defm "PAS"
+		defb $f0
+		defm "CMD"
+		defb $fa
+		defm "INT"
+		defb $fb
+		defm "IVR"
+		defb $fc
+		defm "BAS"
+		defb $fd
+		defm "VAR"
+		defb $fe
+		defm "REL"
+		defb $ff
+		defm "SYS"
+fierrtab:	defb $27
+		defm "I/O error",0
+		defb $28
+		defm "no device",0
+		defb $2b
+		defm "write protected",0
+		defb $40
+		defm "invalid pathname",0
+		defb $42
+		defm "too many files open",0
+		defb $43
+		defm "invalid reference number",0
+		defb $44
+		defm "path not found",0
+		defb $45
+		defm "volume not found",0
+		defb $46
+		defm "file not found",0
+		defb $47
+		defm "duplicate file name",0
+		defb $48
+		defm "disk full",0
+		defb $49
+		defm "volume directory full",0
+		defb $4a
+		defm "file type mismatch",0
+		defb $4b
+		defm "unsupported storage type",0
+		defb $4c
+		defm "end of file",0
+		defb $4d
+		defm "position out of range",0
+		defb $4e
+		defm "access error",0
+		defb $50
+		defm "file is open",0
+		defb $52
+		defm "not a ProDOS volume",0
+		defb $56
+		defm "bad buffer address",0
+		defb $5a
+		defm "damaged volume",0
+		defb 0
+		defm "error",0

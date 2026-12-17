@@ -15,14 +15,30 @@
 ;   W [n sect]            show/set memory window n (6,8,A,C) to 8K section sect
 ;   ! [addr]              mini-assembler (empty line to leave, addr: to move)
 ;   H                     halt the processor
+;   P                     the ROM filer (docs/mli.md)
 ;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
 ; The soft switch bank at $dffc00-$dfffff is shadowed into $e000-$e3ff.
+;
+; Memory map (the Z80 machine):
+;   $0000-$5fff  ROM (write protected): this monitor from $0100, then the MLI and the ROM
+;                filer (zmli.z80). The vectors: $0010 MLI (RST 10h), $0018 filer, $0020
+;                CATALOG (the same offsets as $1010/$1018/$1020 on the 68000 and 65816)
+;   $6000-$dfff  the memory windows (8K each, docs: memio_driver.h): user RAM
+;   $e000-$e3ff  the soft switches
+;   $e400-$ffff  system RAM: the monitor's variables ($e400-$e4ff), the MLI's and the
+;                filer's ($e500-$f9ff), free ($fa00-$feff), the stack ($ff00-$ffff)
 
 	org $0
 
 	jp romstart
+pad10:	ds $10-pad10,$ff
+	jp mli			; $0010: the MLI (RST 10h, then DEFB call, DEFW params)
+pad18:	ds $18-pad18,$ff
+	jp filer		; $0018: the ROM filer
+pad20:	ds $20-pad20,$ff
+	jp catalog		; $0020: CATALOG (HL = a counted pathname, 0: the prefix)
 
 zpempty:
 	ds $100-zpempty,$ff
@@ -43,36 +59,37 @@ IO_MOUSE_CELL: equ $e006	; $80: the purple mouse cell in text modes
 IO_DRAWPAGE: equ $e019	; the video page drawn on (0-3)
 IO_POWEROFF: equ $e0bd
 
-; RAM: the ROM image is $0000-$1fff (write protected), data starts at $2000
-v_cur: equ $2000	; current address (dump, unassemble, enter)
-v_end: equ $2002	; end of range
-v_out: equ $2004	; output buffer pointer (when v_buf is set)
-v_start: equ $2006	; address of instruction being disassembled
-v_pfx: equ $2008	; DD/FD prefix of instruction being disassembled
-v_mem: equ $2009	; set if a (HL)/(IX+d) operand is also in the instruction
-v_op: equ $200a		; opcode being disassembled
-v_buf: equ $200b	; nonzero: putc stores into the output buffer instead of the screen
-patbuf: equ $2020	; search pattern
-linebuf: equ $2040	; input line
-outbuf: equ $2080	; disassembly text
-cbuf: equ $20a0		; assembler: candidate instruction bytes
-a_grp: equ $20a4	; assembler: candidate group (see gtab)
-a_op: equ $20a5		; assembler: candidate opcode
-a_pos: equ $20a6	; assembler: position of the opcode in cbuf
-a_len: equ $20a7	; assembler: length of the candidate
-a_sgn: equ $20a8	; assembler: 1 = +, 2 = - before a displacement
-a_nv: equ $20a9		; assembler: number of numbers matched
-a_rel: equ $20aa	; assembler: candidate is a relative branch
-a_cls0: equ $20ab	; assembler: digits in the first number (2 = 8 bit, 4 = 16 bit)
-a_cls1: equ $20ac	; assembler: digits in the second number
-a_val0: equ $20ae	; assembler: first number
-a_val1: equ $20b0	; assembler: second number
-inbuf: equ $2100	; assembler: normalized input line
+; RAM: the monitor's variables, $e400-$e4dd in the system RAM (the ROM is $0000-$5fff; the
+; MLI and the filer use $e500 up, docs/mli.md)
+v_cur: equ $e400	; current address (dump, unassemble, enter)
+v_end: equ $e402	; end of range
+v_out: equ $e404	; output buffer pointer (when v_buf is set)
+v_start: equ $e406	; address of instruction being disassembled
+v_pfx: equ $e408	; DD/FD prefix of instruction being disassembled
+v_mem: equ $e409	; set if a (HL)/(IX+d) operand is also in the instruction
+v_op: equ $e40a		; opcode being disassembled
+v_buf: equ $e40b	; nonzero: putc stores into the output buffer instead of the screen
+patbuf: equ $e40c	; search pattern
+linebuf: equ $e42c	; input line
+outbuf: equ $e46c	; disassembly text
+cbuf: equ $e48c		; assembler: candidate instruction bytes
+a_grp: equ $e490	; assembler: candidate group (see gtab)
+a_op: equ $e491		; assembler: candidate opcode
+a_pos: equ $e492	; assembler: position of the opcode in cbuf
+a_len: equ $e493	; assembler: length of the candidate
+a_sgn: equ $e494	; assembler: 1 = +, 2 = - before a displacement
+a_nv: equ $e495		; assembler: number of numbers matched
+a_rel: equ $e496	; assembler: candidate is a relative branch
+a_cls0: equ $e497	; assembler: digits in the first number (2 = 8 bit, 4 = 16 bit)
+a_cls1: equ $e498	; assembler: digits in the second number
+a_val0: equ $e499	; assembler: first number
+a_val1: equ $e49b	; assembler: second number
+inbuf: equ $e49d	; assembler: normalized input line (64, to $e4dc)
 
 	org $100
 
 romstart:
-	ld sp,$5fff		; stack in plain RAM, below the memory windows
+	ld sp,$0000		; the stack: $ff00-$ffff, the top of the system RAM
 	xor a
 	ld (v_buf),a
 	ld a,$80
@@ -80,6 +97,8 @@ romstart:
 	ld a,7
 	ld (IO_CON_COLOR),a	; light grey on black
 	call pagezero
+	ld (mlimagic),a		; (A = 0) the MLI sets itself up again at its next call:
+	ld (mlimagic+1),a	; nothing open, the boot prefix
 	ld a,8
 	call setmode		; 40 column text mode
 	ld hl,$0000
@@ -674,12 +693,13 @@ cmd_h:
 	halt
 	ret
 
-; PO: power off (IO_POWEROFF: the server stops, the console quits)
+; P: the ROM filer (through its vector). PO: power off (IO_POWEROFF: the server stops,
+; the console quits)
 cmd_p:
 	ld a,(hl)
 	and $df
 	cp 'O'
-	jp nz,err
+	jp nz,$0018
 	call pstr
 	defm "Power off",13,0
 	ld a,1
@@ -703,6 +723,7 @@ cmd_help:
 	defm "W [n s]    window 6/8/A/C",13
 	defm "! [a]      assemble",13
 	defm "H          halt",13
+	defm "P          filer",13
 	defm "PO         power off",13,0
 	ret
 
@@ -771,7 +792,7 @@ nm1:
 	or a
 	jr nz,nm1
 	ld a,e
-	or a
+	cp inbuf & $ff
 	jr z,nm1		; leading space
 	ld b,1
 	jr nm1
@@ -1954,5 +1975,7 @@ t_blk:
 	defm "LDIR",0,"CPIR",0,"INIR",0,"OTIR",0,"LDDR",0,"CPDR",0,"INDR",0,"OTDR",0
 t_ed7:
 	defm "LD I,A",0,"LD R,A",0,"LD A,I",0,"LD A,R",0,"RRD",0,"RLD",0,"NOP",0,"NOP",0
+
+	include "zmli.z80"	; the MLI, the ROM filer and CATALOG
 
 romend:

@@ -340,7 +340,7 @@ const static uint16_t IO_CMD_SND_SOLO = 0xFB2C;		// FB2C-FB2F: byte n of IO_SND_
 const static uint16_t IO_CMD_SND_END = 0xFB40;
 
 // Z80 constants
-const static uint16_t Z80_ROM_END = 0x1fff;
+const static uint16_t Z80_ROM_END = 0x5fff;	// the Z80 ROM: monitor, MLI, filer (24K)
 
 // Low memory that is subject to shadowing: 0x6000-0xdfff are the four 8K windows above, and
 // 0xe000-0xe3ff always shadows the soft switch bank at 0xdffc00-0xdfffff.

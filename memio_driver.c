@@ -239,6 +239,10 @@ void io_throttle(long a_cycles)
 	}
 }
 
+// $00E400-$00FFFF is the 65816's ROM (protected), except on the Z80 machine, where it's the
+// Z80's system RAM (z80_driver_startup sets this)
+static int g_e400_ram = 0;
+
 // IO_BLOCK_READ/IO_BLOCK_WRITE: move a 512 byte block between a volume file and memory.
 // The buffer must be RAM (below the video buffer's end and outside the ROM); a buffer that
 // isn't, or a block past the end of the file, is BLOCK_ERR_RANGE; a write to a file that
@@ -252,7 +256,7 @@ static void block_io(int a_write)
 	uint32_t l_addr = (l_io[IO_BLOCK_ADDRESS] | (l_io[IO_BLOCK_ADDRESS + 1] << 8) |
 		(l_io[IO_BLOCK_ADDRESS + 2] << 16)) & MEMTOP;
 	if (((l_addr + 512 > IOSTART) && (l_addr <= IOEND)) || (l_addr + 512 > ROMSTART)
-	    || ((l_addr < 0x10000) && (l_addr + 512 > 0xe400) && !a_write)) {
+	    || ((l_addr < 0x10000) && (l_addr + 512 > 0xe400) && !a_write && !g_e400_ram)) {
 		l_io[IO_BLOCK_ERROR] = BLOCK_ERR_RANGE; // (the 65816 ROM at E400 can't be read into)
 		return;
 	}
@@ -574,7 +578,7 @@ static int dma_writable(uint32_t a_a, uint32_t a_n)
 	uint32_t l_end = a_a + a_n;		// (just past)
 	if (l_end > MEMTOP + 1)
 		return 0;
-	if ((a_a < 0x10000) && (l_end > 0xe400))
+	if ((a_a < 0x10000) && (l_end > 0xe400) && !g_e400_ram)
 		return 0;			// the 65816's ROM
 	if ((l_end > IOSTART) && (a_a <= IOEND))
 		return 0;			// the soft switches
@@ -762,8 +766,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 {
 	// fast path: everything below the I/O area is plain RAM (or ROM that can't be written)
 	if (a_address < IOSTART) {
-		if ((a_address >= 0xe400) && (a_address <= 0xffff))
-			return; // no write to ROM
+		if ((a_address >= 0xe400) && (a_address <= 0xffff) && !g_e400_ram)
+			return; // no write to ROM (the 65816's; the Z80's RAM)
 		g_shm_ptr[a_address] = a_byte;
 		return;
 	}
@@ -1301,6 +1305,7 @@ void con_cr()
 
 void z80_driver_startup()
 {
+	g_e400_ram = 1; // $E400-$FFFF: the Z80's system RAM (the MLI's, the filer's, the stack)
 	window_defaults(); // memory windows start out unmapped
 }
 
@@ -1315,8 +1320,8 @@ uint8_t z80_mem_read(uint16_t a_address)
 
 void z80_mem_write(uint16_t a_address, uint8_t a_byte)
 {
-	// the conventional rules about writing to ROM areas also apply
-	// (0x00e400-0x00ffff and 0xf00000-0xffffff), and in Z80 mode the bottom 8K is ROM too,
+	// the conventional rules about writing to ROM areas also apply (0xf00000-0xffffff;
+	// 0x00e400-0x00ffff is RAM on the Z80), and in Z80 mode the bottom 24K is ROM too,
 	// whether it is reached directly or through a window.
 	uint32_t l_effadr = mem_driver_effadr(a_address);
 

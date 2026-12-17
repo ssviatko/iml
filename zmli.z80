@@ -1,0 +1,3046 @@
+; IML MLI and ROM filer for the Z80 (see docs/mli.md). Included at the end of zrom.z80,
+; after the monitor, so it's part of the Z80 ROM ($0000-$5fff).
+;
+; The MLI is a port of prodos.c, routine for routine, like the 68000 and 65816 MLIs: the
+; same routine names (fullpath, lookup, alloc, release, mapblock, loaddata, flushfcb ...),
+; the same logic, the same errors and the same blocks on the disk. The ROM filer and
+; CATALOG after it are ports of the 65816's (mli816c.a).
+;
+; Calling the MLI (the vector at $0010):
+;	rst $10
+;	defb call		; the call number ($C0 ...)
+;	defw params		; the parameter table (a Z80 address)
+;	; back here: A = the error; Z set and carry clear if it's 0, carry set if it isn't
+; BC, DE, HL, IX and IY are kept. The parameter tables are ProDOS 8's: 2 byte pointers,
+; 3 byte positions (docs/mli.md). Every pointer is a Z80 address: buffers in the memory
+; windows ($6000-$dfff) are read and written through the windows as they're mapped
+; when the call is made.
+;
+; Errors: the C routines return an error that every caller passes straight back; here a
+; routine that fails jumps to throw with the error in A, which unwinds the stack to the
+; innermost catch: the call dispatcher (mli_done), or trycall where the C code carries on
+; after an error (CLOSE of every file) or has something left to do (READ/WRITE store the
+; transfer count). Routines that C lets return an error to be looked at (lookup, the
+; _nt block I/O) return it in A, with Z set if it's 0.
+;
+; Inside the MLI, IX points at the FCB being worked on (the calls on open files), and is
+; otherwise free; IY points at the parameter table or an entry.
+
+; ---------------------------------------------------------------- RAM
+
+; The system RAM, $e400-$ffff, is all the RAM the Z80 has outside the memory windows:
+;   $e400-$e4ff  the monitor's variables
+;   $e500-$e59f  the MLI's variables, $e5a0-$e5ff the filer's
+;   $e600-$e7ff  the FCBs, the prefix, the path, the entry (below)
+;   $e800-$edff  the MLI's three work blocks (below)
+;   $ee00-$f9ff  the filer's and CATALOG's buffers (zfiler.z80)
+;   $fa00-$feff  free
+;   $ff00-$ffff  the monitor's stack
+
+; the work blocks and tables
+FCBT:	equ $e600		; 8 FCBs of 32 bytes
+PREFIX:	equ $e700		; g_prefix: counted, "/VOL/DIR/" or empty (66 bytes)
+PATH:	equ $e744		; g_path: the full path being worked on (66)
+OLD:	equ $e788		; RENAME: the old full path (66)
+ENT:	equ $e7cc		; the entry lookup found (39 bytes, to $e7f2)
+BLK:	equ $e800		; g_blk: directory and general work block
+BLK2:	equ $ea00		; g_blk2: the bitmap, a master index
+VBLK:	equ $ec00		; g_vblk: the volume directory key block (volinfo)
+BOUNCE:	equ BLK2		; blkio's buffer for a caller's buffer it can't give the block
+				; device (BLK2 holds nothing that's needed then: it's only
+				; worked on within alloc, release, freecount and mapblock, around
+				; and not across their I/O on a file's buffers)
+
+BLK_PG:	equ $e8			; (their pages)
+BLK2_PG: equ $ea
+
+; the block device and the clock (memio_driver.h; the soft switches at $e000)
+IOB_READ:	equ $e090
+IOB_WRITE:	equ $e091
+IOB_DEVICE:	equ $e092
+IOB_BLOCK:	equ $e093
+IOB_ADDRESS:	equ $e095
+IOB_ERROR:	equ $e099
+IOC_HOUR:	equ $e0aa
+IOC_MINUTE:	equ $e0ab
+IOC_MONTH:	equ $e0ad	; 0-11
+IOC_DOM:	equ $e0ae
+IOC_YEAR:	equ $e0af	; 2 bytes
+IOC_UPDATE:	equ $e0b2
+
+MAGIC:	equ $d5a7		; at mlimagic once the MLI has set itself up (the monitor
+				; clears it at reset)
+
+; errors (prodos.h)
+ERR_IO:		equ $27
+ERR_NODEV:	equ $28
+ERR_BADPATH:	equ $40
+ERR_FCBFULL:	equ $42
+ERR_BADREF:	equ $43
+ERR_PATHNF:	equ $44
+ERR_VOLNF:	equ $45
+ERR_FILENF:	equ $46
+ERR_DUPNAME:	equ $47
+ERR_DISKFULL:	equ $48
+ERR_VOLFULL:	equ $49
+ERR_BADSTYPE:	equ $4b
+ERR_EOF:		equ $4c
+ERR_RANGE:	equ $4d
+ERR_ACCESS:	equ $4e
+ERR_OPEN:		equ $50
+ERR_NOTPRODOS:	equ $52
+ERR_BADBLK:	equ $5a
+
+; an FCB (fcb_t)
+F_USED:		equ 0
+F_DEV:		equ 1
+F_STOR:		equ 2		; the storage type (1, 2, 3 or $0d)
+F_ACC:		equ 3
+F_NLM:		equ 4
+F_NLC:		equ 5
+F_DIRTY:	equ 6		; bit 0: data buffer, bit 1: index buffer, bit 2: entry
+F_ENTNO:	equ 7
+F_KEY:		equ 8
+F_BUSED:	equ 10
+F_DIRBLK:	equ 12
+F_EOF:		equ 14		; 3 bytes
+F_MARK:		equ 17		; 3 bytes
+F_IOBUF:	equ 20		; 1024 bytes: +0 the data block, +512 the index block
+F_DATAFB:	equ 22		; the file block in the data buffer ($ffff = none)
+F_DATABLK:	equ 24		; its disk block (0 = sparse, not allocated yet)
+F_IDXBLK:	equ 26		; the index block in the index buffer (0 = none)
+
+; the MLI's variables
+mlimagic:	equ $e500	; MAGIC once set up
+catchsp:	equ $e502	; SP for throw: the innermost catch frame
+callno:		equ $e504
+parm:		equ $e505	; the parameter table
+io_dev:		equ $e507	; the device the block I/O works on
+bk_wr:		equ $e508	; blkio: 1 for a write; bit 7: through BOUNCE
+				; ($e509-$e50a free)
+vb_bm:		equ $e50b	; volinfo: the bitmap's first block,
+vb_total:	equ $e50d	; the volume's size,
+vb_bmend:	equ $e50f	; and the block after the bitmap
+r_dev:		equ $e511	; lookup's result (look_t)
+r_isvol:	equ $e512
+r_dirkey:	equ $e513
+r_block:	equ $e515
+r_entno:	equ $e517
+r_name:		equ $e518	; (17)
+nbuf:		equ $e529	; nextname's name (17)
+pos:		equ $e53a	; nextname: where it is in PATH
+dr_prev:	equ $e53b	; dirread: the block the chain came from
+lk_b:		equ $e53d
+lk_e:		equ $e53f
+lk_found:	equ $e540
+al_bi:		equ $e541	; alloc: the bitmap block (0-15)
+al_blk:		equ $e542	; the bitmap block's number
+al_b:		equ $e544
+rl_b:		equ $e546
+fc_n:		equ $e548	; freecount
+fc_rest:	equ $e54a
+dc_d:		equ $e54c	; dircount
+dc_k:		equ $e54d
+fs_last:	equ $e54f	; freeslot
+fs_nb:		equ $e551
+fs_pb:		equ $e553
+fs_pent:	equ $e555
+cr_key:		equ $e556	; CREATE
+when:		equ $e558	; (4)
+ff_st:		equ $e55c	; freefile
+ff_key:		equ $e55d
+ff_next:	equ $e55f
+ff_nidx:	equ $e561
+ff_i:		equ $e562
+ff_ib:		equ $e563
+ff_j:		equ $e565
+rn_lo:		equ $e566	; RENAME
+rn_ln:		equ $e567
+rn_on:		equ $e568
+rn_inpfx:	equ $e569
+rn_plen:	equ $e56a
+rn_key:		equ $e56b
+newname:	equ $e56d	; (17)
+ol_unit:	equ $e57e	; ON_LINE
+ol_o:		equ $e57f
+ol_err:		equ $e581
+op_st:		equ $e582	; OPEN
+mb_fb:		equ $e583	; mapblock
+mb_alloc:	equ $e585
+mb_nb:		equ $e586
+mb_mi:		equ $e588
+mb_xp:		equ $e589
+mb_b:		equ $e58b
+ld_fb:		equ $e58d	; loaddata
+ld_alloc:	equ $e58f
+ld_b:		equ $e590
+rw_trans:	equ $e592	; READ, WRITE
+rw_req:		equ $e594
+rw_ptr:		equ $e596
+rw_off:		equ $e598
+rw_src:		equ $e59a
+cl_err:		equ $e59c	; CLOSE
+se_keep:	equ $e59d	; SET_EOF
+se_have:	equ $e59f
+				; (to $e5a0; the filer's from $e5a0)
+
+; ---------------------------------------------------------------- the entry
+
+mli:				; RST 10h (the vector at $0010)
+	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld ix,0
+	add ix,sp
+	ld l,(ix+10)		; the inline bytes: the call number, then the parameter table
+	ld h,(ix+11)
+	ld a,(hl)
+	ld (callno),a
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld (ix+10),l		; return past them
+	ld (ix+11),h
+	ld (parm),de
+	ld hl,(mlimagic)
+	ld de,MAGIC
+	or a
+	sbc hl,de
+	call nz,mliinit
+	ld a,(callno)
+	sub $c0
+	jr c,m_badcall
+	cp $14
+	jr nc,m_badcall
+	ld c,a
+	ld b,0
+	ld hl,pcounts
+	add hl,bc
+	ld a,(hl)
+	ld hl,(parm)
+	cp (hl)			; the parameter count
+	jr nz,m_badcount
+	ld hl,calltab
+	add hl,bc
+	add hl,bc
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ld de,mli_done		; the catch frame: a throw returns to mli_done
+	push de
+	ld (catchsp),sp
+	jp (hl)			; A = the error
+m_badcall:
+	ld a,$01
+	jr mli_done
+m_badcount:
+	ld a,$04
+mli_done:			; A = the error
+	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	or a			; Z and carry clear if it's 0,
+	ret z
+	scf			; else carry set (and Z clear)
+	ret
+
+calltab:
+	defw c_create, c_destroy, c_rename, c_setinfo, c_getinfo, c_online, c_setprefix
+	defw c_getprefix, c_open, c_newline, c_read, c_write, c_close, c_flush, c_setmark
+	defw c_getmark, c_seteof, c_geteof, c_setbuf, c_getbuf
+pcounts:
+	defb 7, 1, 2, 7, $0a, 2, 1, 1, 3, 3, 4, 4, 1, 1, 2, 2, 2, 2, 2, 2
+
+mliinit:			; the first call since reset: nothing open, the boot prefix
+	ld hl,FCBT
+	ld (hl),0
+	ld de,FCBT+1
+	ld bc,255
+	ldir
+	ld hl,MAGIC
+	ld (mlimagic),hl
+	; (falls into bootprefix)
+
+bootprefix:			; the prefix: the volume on the lowest numbered device that has a
+	xor a			; ProDOS volume, "/NAME/" (none if there's none: pd_boot_prefix)
+	ld (PREFIX),a
+bp1:	ld (io_dev),a
+	ld de,2
+	ld hl,BLK
+	call rdblk_nt
+	jr nz,bp2
+	ld hl,BLK
+	call isvolhdr
+	jr z,bp3
+bp2:	ld a,(io_dev)
+	inc a
+	cp 16
+	jr c,bp1
+	ret
+bp3:	ld a,(hl)		; (HL: the header)
+	and $0f
+	ld c,a
+	add a,2
+	ld (PREFIX),a
+	ld a,'/'
+	ld (PREFIX+1),a
+	inc hl
+	ld de,PREFIX+2
+	ld b,0
+	ldir
+	ld (de),a
+	ret
+
+throw:				; A = the error: back to the innermost catch (with A = the error)
+	ld sp,(catchsp)
+	ret
+
+trycall:			; run the routine HL, catching what it throws: A = its error (it
+	ld de,(catchsp)		; returns A = 0 or an error itself). Changes DE
+	push de
+	ld de,tc_back
+	push de
+	ld (catchsp),sp
+	jp (hl)
+tc_back:
+	pop de
+	ld (catchsp),de
+	ret
+
+badpath:
+	ld a,ERR_BADPATH
+	jp throw
+badblk:
+	ld a,ERR_BADBLK
+	jp throw
+
+; ---------------------------------------------------------------- block I/O
+
+; rdblk, wrblk: block DE of device (io_dev), to or from the buffer HL; an error is thrown.
+; rdblk_nt, wrblk_nt: the same, A = the error (Z set if it's 0). BC, DE and HL are kept.
+; The block device is given the buffer's physical address: a buffer at $e400 up as it is;
+; one in a memory window ($6000-$dfff) where the window maps it (as the windows are when
+; the call is made). A buffer the block device can't be given goes through BOUNCE, copied
+; by the Z80: one that runs over the end of its window, one in a window onto the Z80's
+; ROM (sections 0-2), below $6000 (the ROM) or in the soft switches
+rdblk:	call rdblk_nt
+	ret z
+	jp throw
+wrblk:	call wrblk_nt
+	ret z
+	jp throw
+rdblk_nt:
+	xor a
+	jr blkio
+wrblk_nt:
+	ld a,1
+blkio:	push bc
+	push de
+	push hl
+	ld (bk_wr),a
+	ld (IOB_BLOCK),de
+	ld a,(io_dev)
+	ld (IOB_DEVICE),a
+	xor a
+	ld (IOB_ADDRESS+2),a
+	ld (IOB_ADDRESS+3),a
+	ld a,h
+	cp $e4
+	jr nc,bk_direct		; the system RAM
+	cp $60
+	jr c,bk_bounce		; the ROM
+	cp $e0
+	jr nc,bk_bounce		; the soft switches
+	and $1f			; all 512 bytes in the window: (HL & $1fff) <= $1e00
+	cp $1e
+	jr c,bk_win
+	jr nz,bk_bounce
+	ld a,l
+	or a
+	jr nz,bk_bounce
+bk_win:	ld a,h			; the window's switch
+	sub $60
+	rlca
+	rlca
+	rlca
+	and 3
+	ld e,a
+	ld d,0
+	push hl
+	ld hl,bk_wintab
+	add hl,de
+	ld e,(hl)
+	ld d,$e0
+	pop hl
+	ld a,(de)		; its section
+	cp 3
+	jr c,bk_bounce
+	ld c,a			; the address: section << 13 | (HL & $1fff)
+	ld a,l
+	ld (IOB_ADDRESS),a
+	ld a,c
+	and 7
+	rrca
+	rrca
+	rrca
+	ld b,a
+	ld a,h
+	and $1f
+	or b
+	ld (IOB_ADDRESS+1),a
+	ld a,c
+	srl a
+	srl a
+	srl a
+	ld (IOB_ADDRESS+2),a
+	jr bk_go
+bk_bounce:
+	ld a,(bk_wr)
+	or a
+	jr z,bk_r
+	ld de,BOUNCE		; a write: the caller's block first
+	ld bc,512
+	ldir
+bk_r:	ld a,(bk_wr)
+	or $80
+	ld (bk_wr),a
+	ld hl,BOUNCE
+bk_direct:
+	ld (IOB_ADDRESS),hl
+bk_go:	ld a,(bk_wr)
+	and 1
+	jr nz,bk_w
+	ld (IOB_READ),a
+	jr bk_e
+bk_w:	ld (IOB_WRITE),a
+bk_e:	ld a,(IOB_ERROR)
+	cp $e9			; no volume file: no device connected
+	jr nz,bk1
+	ld a,ERR_NODEV
+bk1:	cp $ea			; the file couldn't be used: I/O error
+	jr nz,bk2
+	ld a,ERR_IO
+bk2:	or a
+	jr nz,bk_x
+	ld a,(bk_wr)		; a read through BOUNCE: to the caller's buffer
+	cp $80
+	jr nz,bk_ok
+	pop de
+	push de
+	ld hl,BOUNCE
+	ld bc,512
+	ldir
+bk_ok:	xor a
+bk_x:	pop hl
+	pop de
+	pop bc
+	or a
+	ret
+bk_wintab:			; the switches of the windows at $6000, $8000, $a000, $c000
+	defb $33, $30, $31, $32
+
+; ---------------------------------------------------------------- little helpers
+
+entry:				; HL = a directory block, A = an entry number (1-13) -> HL = the
+	push bc			; entry
+	ld bc,4-39
+	add hl,bc
+	ld bc,39
+en1:	add hl,bc
+	dec a
+	jr nz,en1
+	pop bc
+	ret
+
+zero512:			; clear the 512 bytes at HL
+	ld bc,512
+zeron:				; clear BC (at least 2) bytes at HL
+	ld (hl),0
+	ld d,h
+	ld e,l
+	inc de
+	dec bc
+	ldir
+	ret
+
+memmove:			; BC bytes from HL to DE (they may overlap)
+	ld a,b
+	or c
+	ret z
+	push hl
+	or a
+	sbc hl,de
+	pop hl
+	jr c,mm_back		; (the source below the destination: backwards)
+	ldir
+	ret
+mm_back:
+	add hl,bc
+	dec hl
+	ex de,hl
+	add hl,bc
+	dec hl
+	ex de,hl
+	lddr
+	ret
+
+goodname:			; is the counted name at HL valid (1-15 characters, a letter, then
+	ld a,(hl)		; letters, digits and dots)? Carry set if not
+	or a
+	scf
+	ret z
+	cp 16
+	ccf
+	ret c
+	ld b,a
+	ld c,0			; (0 for the first character)
+gn1:	inc hl
+	ld a,(hl)
+	cp 'A'
+	jr c,gn2
+	cp 'Z'+1
+	jr c,gn3
+gn2:	inc c
+	dec c
+	scf
+	ret z
+	cp '.'
+	jr z,gn3
+	cp '0'
+	ret c
+	cp '9'+1
+	ccf
+	ret c
+gn3:	ld c,1
+	djnz gn1
+	or a
+	ret
+
+samename:			; does the entry HL (storage/length byte, then the name) have the
+	ld a,(hl)		; counted name DE? Z if so. Changes B, DE, HL
+	and $0f
+	ex de,hl
+	cp (hl)
+	ex de,hl
+	ret nz
+	or a
+	ret z
+	ld b,a
+sn1:	inc hl
+	inc de
+	ld a,(de)
+	cp (hl)
+	ret nz
+	djnz sn1
+	ret
+
+stamp:				; the time stamp for "now" into the 4 bytes at HL (date, time).
+	ld (IOC_UPDATE),a	; Keeps IX and IY
+	push hl
+	ld hl,(IOC_YEAR)
+	ld de,100
+st1:	or a
+	sbc hl,de
+	jr nc,st1
+	add hl,de		; L = the year % 100
+	ld a,l
+	add a,a
+	ld d,a			; the date's high byte: year << 1, and the month's bit 3
+	ld a,(IOC_MONTH)
+	inc a			; 1-12
+	ld c,a
+	srl a
+	srl a
+	srl a
+	or d
+	ld d,a
+	ld a,c			; the low byte: the month's bits 0-2 at 5-7, the day
+	and 7
+	rrca
+	rrca
+	rrca
+	ld e,a
+	ld a,(IOC_DOM)
+	or e
+	ld e,a
+	pop hl
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	inc hl
+	ld a,(IOC_MINUTE)	; the time: hour << 8 | minute
+	ld (hl),a
+	inc hl
+	ld a,(IOC_HOUR)
+	ld (hl),a
+	ret
+
+; ---------------------------------------------------------------- paths
+
+getpath:			; fullpath of the pathname at +1 in the parameter table
+	ld iy,(parm)
+	ld l,(iy+1)
+	ld h,(iy+2)
+	; (falls into fullpath)
+
+fullpath:			; PATH = the full path for the counted path at HL: the prefix in
+	ld a,(hl)		; front of a partial path, upper case. Checks every name. $40
+	or a			; (thrown) if it's no good
+	jp z,badpath
+	ld b,a			; n
+	ld c,0			; len
+	inc hl
+	ld a,(hl)
+	dec hl
+	cp '/'
+	jr z,fp1
+	ld a,(PREFIX)
+	or a
+	jp z,badpath
+	push hl
+	push bc
+	ld c,a
+	ld b,0
+	ld hl,PREFIX+1
+	ld de,PATH+1
+	ldir
+	pop bc
+	pop hl
+	ld c,a
+fp1:	ld a,b			; len + n > 64?
+	add a,c
+	jp c,badpath
+	cp 65
+	jp nc,badpath
+	ld (PATH),a
+	ld e,c
+	ld d,0
+	push hl
+	ld hl,PATH+1
+	add hl,de
+	ex de,hl		; DE: where the path goes
+	pop hl
+fp2:	inc hl
+	ld a,(hl)
+	and $7f
+	cp 'a'
+	jr c,fp3
+	cp 'z'+1
+	jr nc,fp3
+	sub $20
+fp3:	ld (de),a
+	inc de
+	djnz fp2
+	ld a,(PATH)		; a final / is allowed
+	cp 2
+	jr c,fp4
+	ld e,a
+	ld d,0
+	ld hl,PATH
+	add hl,de
+	ld a,(hl)
+	cp '/'
+	jr nz,fp4
+	ld hl,PATH
+	dec (hl)
+fp4:	ld hl,PATH		; check the names: /NAME/NAME...
+	ld b,(hl)		; (characters left)
+fp5:	ld a,b
+	or a
+	ret z
+	inc hl
+	ld a,(hl)
+	cp '/'
+	jp nz,badpath
+	dec b
+	ld de,nbuf+1
+	ld c,0
+fp6:	ld a,b
+	or a
+	jr z,fp7
+	inc hl
+	ld a,(hl)
+	cp '/'
+	jr z,fp6x
+	ld (de),a
+	inc de
+	inc c
+	ld a,c
+	cp 16
+	jp nc,badpath
+	dec b
+	jr fp6
+fp6x:	dec hl
+fp7:	ld a,c
+	ld (nbuf),a
+	push hl
+	push bc
+	ld hl,nbuf
+	call goodname
+	pop bc
+	pop hl
+	jp c,badpath
+	jr fp5
+
+nextname:			; the next name of PATH from (pos) (at a '/') -> nbuf. Carry set
+	ld a,(pos)		; at the end
+	ld c,a
+	ld a,(PATH)
+	cp c
+	ret c
+	ld b,a			; len
+	ld e,c
+	ld d,0
+	ld hl,PATH
+	add hl,de		; at the '/'
+	xor a
+	ld (nbuf),a
+	ld de,nbuf+1
+	inc c
+	inc hl
+nn1:	ld a,b
+	cp c
+	jr c,nn2
+	ld a,(hl)
+	cp '/'
+	jr z,nn2
+	ld (de),a
+	inc de
+	inc hl
+	inc c
+	ld a,(nbuf)
+	inc a
+	ld (nbuf),a
+	jr nn1
+nn2:	ld a,c
+	ld (pos),a
+	or a
+	ret
+
+isvolhdr:			; is the volume directory key block at HL a ProDOS one? Z if so;
+	ld a,(hl)		; HL = its header (the first entry)
+	inc hl
+	or (hl)
+	inc hl
+	inc hl
+	inc hl
+	ret nz
+	ld a,(hl)
+	and $f0
+	cp $f0
+	ret nz
+	ld a,(hl)
+	and $0f
+	jr z,iv_not
+	push hl
+	ld de,$1f
+	add hl,de
+	ld a,(hl)
+	cp $27
+	inc hl
+	jr nz,iv1
+	ld a,(hl)
+	cp 13
+iv1:	pop hl
+	ret
+iv_not:	or 1
+	ret
+
+findvol:			; the device with the volume named nbuf -> A, carry clear (and
+	xor a			; io_dev); carry set if none. Reads block 2 into BLK
+fv1:	ld (io_dev),a
+	ld de,2
+	ld hl,BLK
+	call rdblk_nt
+	jr nz,fv2
+	ld hl,BLK
+	call isvolhdr
+	jr nz,fv2
+	ld de,nbuf
+	call samename
+	jr z,fv3
+fv2:	ld a,(io_dev)
+	inc a
+	cp 16
+	jr c,fv1
+	scf
+	ret
+fv3:	ld a,(io_dev)
+	or a
+	ret
+
+setbmend:			; vb_bmend = vb_bm + (vb_total + 4095) / 4096
+	ld hl,(vb_total)
+	ld de,4095
+	add hl,de
+	ld a,h
+	rra
+	srl a
+	srl a
+	srl a
+	ld e,a
+	ld d,0
+	ld hl,(vb_bm)
+	add hl,de
+	ld (vb_bmend),hl
+	ret
+
+blkchk:				; can block DE be used? A = the lowest allowed (2 for a directory's
+	ld c,a			; chain: dirblk_ok; 6 to allocate or free one). Carry set if not:
+	ld a,d			; below A, past the end of the volume, or a bitmap block. DE kept
+	or a
+	jr nz,bc1
+	ld a,e
+	cp c
+	ret c
+bc1:	ld hl,(vb_total)
+	scf
+	sbc hl,de
+	ret c
+	ld hl,(vb_bm)
+	scf
+	sbc hl,de
+	ret nc
+	ld hl,(vb_bmend)
+	scf
+	sbc hl,de
+	ccf
+	ret
+
+dirread:			; read block DE of a directory's chain, which comes after (dr_prev)
+	ld a,2			; (0: the key block), into BLK. $5A (thrown) for a damaged chain:
+	call blkchk		; a block that can't be a directory's, or one whose previous
+	jp c,badblk		; pointer isn't dr_prev (so a chain that loops back is caught at once)
+	ld hl,BLK
+	call rdblk
+	ld hl,(BLK)
+	ld de,(dr_prev)
+	or a
+	sbc hl,de
+	jp nz,badblk
+	ret
+
+; look PATH up -> A: 0: the entry was found (or the path is the volume: r_isvol); ENT is a
+; copy of it. ERR_FILENF: the last name isn't there, but its directory is: r_dirkey, r_name,
+; and r_block/r_entno is the first free slot (r_block 0 if the directory has none).
+; ERR_PATHNF, ERR_VOLNF. Other errors are thrown. io_dev = r_dev
+lookup:
+	xor a
+	ld (r_isvol),a
+	ld (r_entno),a
+	ld hl,0
+	ld (r_block),hl
+	ld hl,ENT
+	ld bc,39
+	call zeron
+	ld a,1
+	ld (pos),a
+	call nextname
+	call findvol
+	ld a,ERR_VOLNF
+	ret c
+	ld a,(io_dev)
+	ld (r_dev),a
+	ld hl,2
+	ld (r_dirkey),hl
+	ld hl,nbuf
+	ld de,r_name
+	ld bc,16
+	ldir
+	ld hl,(BLK+4+$23)
+	ld (vb_bm),hl
+	ld hl,(BLK+4+$25)
+	ld (vb_total),hl
+	call setbmend
+	call nextname
+	jr nc,lk_dir
+	ld a,1
+	ld (r_isvol),a
+	ld hl,BLK+4
+	ld de,ENT
+	ld bc,39
+	ldir
+	xor a
+	ret
+lk_dir:	ld hl,nbuf		; search the directory r_dirkey for nbuf
+	ld de,r_name
+	ld bc,16
+	ldir
+	ld hl,(r_dirkey)
+	ld (lk_b),hl
+	ld hl,0
+	ld (dr_prev),hl
+	ld (r_block),hl
+	ld a,2
+	ld (lk_e),a
+	xor a
+	ld (lk_found),a
+lk_blk:	ld de,(lk_b)
+	ld a,d
+	or e
+	jr z,lk_end
+	call dirread
+lk_ent:	ld a,(lk_e)
+	cp 14
+	jr nc,lk_next
+	ld hl,BLK
+	call entry
+	ld a,(hl)
+	and $f0
+	jr nz,lk_used
+	ld de,(r_block)		; a deleted entry: the first free slot
+	ld a,d
+	or e
+	jr nz,lk_inc
+	ld de,(lk_b)
+	ld (r_block),de
+	ld a,(lk_e)
+	ld (r_entno),a
+	jr lk_inc
+lk_used:
+	push hl
+	ld de,nbuf
+	call samename
+	pop hl
+	jr nz,lk_inc
+	ld de,(lk_b)		; found
+	ld (r_block),de
+	ld a,(lk_e)
+	ld (r_entno),a
+	ld de,ENT
+	ld bc,39
+	ldir
+	ld a,1
+	ld (lk_found),a
+	jr lk_end
+lk_inc:	ld hl,lk_e
+	inc (hl)
+	jr lk_ent
+lk_next:
+	ld hl,(lk_b)
+	ld (dr_prev),hl
+	ld hl,(BLK+2)
+	ld (lk_b),hl
+	ld a,1
+	ld (lk_e),a
+	jr lk_blk
+lk_end:	call nextname		; (carry: no more)
+	sbc a,a
+	ld b,a			; B = $ff: no more names
+	ld a,(lk_found)
+	or a
+	jr nz,lk_f
+	ld a,b
+	or a
+	ld a,ERR_PATHNF
+	ret z
+	ld a,ERR_FILENF
+	ret
+lk_f:	ld a,b
+	or a
+	ld a,0
+	ret nz
+	ld a,(ENT)
+	and $f0
+	cp $d0
+	ld a,ERR_PATHNF		; a file in the middle of the path
+	ret nz
+	ld hl,(ENT+$11)
+	ld (r_dirkey),hl
+	jp lk_dir
+
+isopen:				; is the entry r_dev, r_block, r_entno open? $50 (thrown) if so.
+	ld ix,FCBT		; Changes IX
+	ld b,8
+io1:	ld a,(ix+F_USED)
+	or a
+	jr z,io2
+	ld a,(r_dev)
+	cp (ix+F_DEV)
+	jr nz,io2
+	ld a,(r_entno)
+	cp (ix+F_ENTNO)
+	jr nz,io2
+	ld hl,(r_block)
+	ld e,(ix+F_DIRBLK)
+	ld d,(ix+F_DIRBLK+1)
+	or a
+	sbc hl,de
+	jr nz,io2
+	ld a,ERR_OPEN
+	jp throw
+io2:	ld de,32
+	add ix,de
+	djnz io1
+	ret
+
+; ---------------------------------------------------------------- the bitmap
+
+volinfo:			; the volume's bitmap and size (vb_bm, vb_total, vb_bmend) for
+	ld de,2			; device (io_dev): reads block 2 into VBLK (its own buffer: the
+	ld hl,VBLK		; bitmap is worked on while BLK holds a directory or an index block)
+	call rdblk
+	ld hl,VBLK
+	call isvolhdr
+	ld a,ERR_NOTPRODOS
+	jp nz,throw
+	ld hl,(VBLK+4+$23)
+	ld (vb_bm),hl
+	ld hl,(VBLK+4+$25)
+	ld (vb_total),hl
+	jp setbmend
+
+; allocate a block (zeroed on the disk) -> DE. $48 if there's none, $5A if the bitmap says
+; a block past the end of the volume, a boot block, a volume directory block (2-5) or a
+; bitmap block is free (so it never hands out block 0, which means "none" in an index)
+alloc:
+	call volinfo
+	xor a
+	ld (al_bi),a
+al1:	ld a,(al_bi)		; (the base, al_bi * 4096, is below the volume's size while
+	ld e,a			; the bitmap block is one of the bitmap's)
+	ld d,0
+	ld hl,(vb_bm)
+	add hl,de
+	ld (al_blk),hl
+	ld de,(vb_bmend)
+	or a
+	sbc hl,de
+	jr nc,al_full
+	ld de,(al_blk)
+	ld hl,BLK2
+	call rdblk
+	ld hl,BLK2
+	ld bc,0
+al2:	ld a,(hl)
+	or a
+	jr nz,al3
+	inc hl
+	inc bc
+	ld a,b
+	cp 2
+	jr c,al2
+	ld hl,al_bi
+	inc (hl)
+	jr al1
+al3:	ld d,$80		; the first free bit
+	ld e,0
+al4:	ld a,(hl)
+	and d
+	jr nz,al5
+	srl d
+	inc e
+	jr al4
+al5:	ld a,d
+	cpl
+	and (hl)
+	ld (hl),a
+	ld h,b			; the block: al_bi * 4096 + i * 8 + the bit
+	ld l,c
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	ld a,l
+	or e
+	ld l,a
+	ld a,(al_bi)
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	add a,h
+	ld h,a
+	ex de,hl
+	ld a,6
+	call blkchk		; a free bit past the end, or for a boot, volume directory or
+	jp c,badblk		; bitmap block: a damaged bitmap
+	ld (al_b),de
+	ld de,(al_blk)
+	ld hl,BLK2
+	call wrblk
+	ld hl,BLK2
+	call zero512
+	ld de,(al_b)
+	ld hl,BLK2
+	call wrblk
+	ld de,(al_b)
+	ret
+al_full:
+	ld a,ERR_DISKFULL
+	jp throw
+
+; free block DE (0 is ignored: a sparse pointer). $5A for a block past the end of the
+; volume, or one of the boot blocks, the volume directory (2-5) or the bitmap
+release:
+	ld a,d
+	or e
+	ret z
+	push de
+	call volinfo
+	pop de
+	ld a,6
+	call blkchk
+	jp c,badblk
+	ld (rl_b),de
+	ld a,d			; its bitmap block: vb_bm + DE / 4096
+	rrca
+	rrca
+	rrca
+	rrca
+	and $0f
+	ld l,a
+	ld h,0
+	ld bc,(vb_bm)
+	add hl,bc
+	ld (al_blk),hl
+	ex de,hl
+	ld hl,BLK2
+	call rdblk
+	ld hl,(rl_b)		; its byte: (DE % 4096) / 8, its bit: $80 >> (DE % 8)
+	ld a,l
+	and 7
+	ld b,a
+	ld a,h
+	and $0f
+	ld h,a
+	srl h
+	rr l
+	srl h
+	rr l
+	srl h
+	rr l
+	ld de,BLK2
+	add hl,de
+	ld c,$80
+	ld a,b
+	or a
+	jr z,rls2
+rls1:	srl c
+	djnz rls1
+rls2:	ld a,(hl)
+	or c
+	ld (hl),a
+	ld de,(al_blk)
+	ld hl,BLK2
+	jp wrblk
+
+freecount:			; the number of free blocks -> HL
+	call volinfo
+	ld hl,0
+	ld (fc_n),hl
+	ld hl,(vb_total)
+	ld (fc_rest),hl		; (the bits left)
+	ld hl,(vb_bm)
+	ld (al_blk),hl
+fc1:	ld hl,(fc_rest)
+	ld a,h
+	or l
+	jr z,fc_done
+	ld de,(al_blk)
+	ld hl,BLK2
+	call rdblk
+	inc de
+	ld (al_blk),de
+fc2:	ld de,(fc_rest)
+	ld a,d
+	or a
+	jr nz,fc3
+	ld a,e
+	or a
+	jr z,fc_done
+	cp 8
+	jr c,fc_part
+fc3:	ld a,(hl)		; a whole byte
+	call popcnt
+	call fc_add
+	ld de,(fc_rest)
+	ld a,e
+	sub 8
+	ld e,a
+	jr nc,fc4
+	dec d
+fc4:	ld (fc_rest),de
+	inc hl
+	ld a,h
+	cp BLK2_PG+2
+	jr nz,fc2
+	jr fc1
+fc_part:			; E (1-7) bits, from bit 7
+	ld b,e
+	ld c,(hl)
+	xor a
+fc5:	sla c
+	adc a,0
+	djnz fc5
+	call fc_add
+fc_done:
+	ld hl,(fc_n)
+	ret
+fc_add:				; fc_n += A
+	ld de,(fc_n)
+	add a,e
+	ld e,a
+	jr nc,fca1
+	inc d
+fca1:	ld (fc_n),de
+	ret
+
+popcnt:				; A -> the number of its bits that are set. HL kept
+	push hl
+	push de
+	ld e,a
+	and $0f
+	ld hl,nibtab
+	ld d,0
+	push de
+	ld e,a
+	add hl,de
+	pop de
+	ld d,(hl)
+	ld a,e
+	rrca
+	rrca
+	rrca
+	rrca
+	and $0f
+	ld e,a
+	ld a,d
+	ld d,0
+	ld hl,nibtab
+	add hl,de
+	add a,(hl)
+	pop de
+	pop hl
+	ret
+nibtab:	defb 0,1,1,2,1,2,2,3,1,2,2,3,2,3,3,4
+
+; ---------------------------------------------------------------- directories
+
+dircount:			; the file count in the header of the directory whose key block
+	ld (dc_d),a		; is DE, + A (1 or -1). Reads the key block into BLK
+	ld (dc_k),de
+	ld hl,BLK
+	call rdblk
+	ld hl,(BLK+4+$21)
+	ld a,(dc_d)
+	dec a
+	jr nz,dco1
+	inc hl
+	inc hl
+dco1:	dec hl
+	ld (BLK+4+$21),hl
+	ld de,(dc_k)
+	ld hl,BLK
+	jp wrblk
+
+freeslot:			; a free entry slot in directory r_dirkey, adding a block to it if
+	ld hl,(r_block)		; it's full (not the volume directory) -> r_block/r_entno
+	ld a,h
+	or l
+	ret nz
+	ld hl,(r_dirkey)
+	ld de,2
+	or a
+	sbc hl,de
+	ld a,ERR_VOLFULL
+	jp z,throw
+	call volinfo
+	ld hl,(r_dirkey)	; the last block of the directory
+	ld (fs_last),hl
+	ld hl,0
+	ld (dr_prev),hl
+fs1:	ld de,(fs_last)
+	call dirread
+	ld hl,(BLK+2)
+	ld a,h
+	or l
+	jr z,fs2
+	ld de,(fs_last)
+	ld (dr_prev),de
+	ld (fs_last),hl
+	jr fs1
+fs2:	call alloc
+	ld (fs_nb),de
+	ld de,(fs_last)
+	ld hl,BLK
+	call rdblk
+	ld hl,(fs_nb)
+	ld (BLK+2),hl
+	ld de,(fs_last)
+	ld hl,BLK
+	call wrblk
+	ld hl,BLK
+	call zero512
+	ld hl,(fs_last)
+	ld (BLK),hl
+	ld de,(fs_nb)
+	ld hl,BLK
+	call wrblk
+	ld de,(r_dirkey)	; the directory grew: its entry in its parent (the header says
+	ld hl,BLK		; where)
+	call rdblk
+	ld de,(BLK+4+$23)
+	ld (fs_pb),de
+	ld a,(BLK+4+$25)
+	ld (fs_pent),a
+	ld a,2
+	call blkchk
+	jp c,badblk
+	ld a,(fs_pent)
+	or a
+	jp z,badblk
+	cp 14
+	jp nc,badblk
+	ld de,(fs_pb)
+	ld hl,BLK
+	call rdblk
+	ld a,(fs_pent)
+	ld hl,BLK
+	call entry
+	ld de,$13		; blocks used + 1
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc de
+	ld (hl),d
+	dec hl
+	ld (hl),e
+	inc hl			; the EOF + 512
+	inc hl
+	inc hl
+	ld a,(hl)
+	add a,2
+	ld (hl),a
+	inc hl
+	jr nc,fs3
+	inc (hl)
+fs3:	ld de,(fs_pb)
+	ld hl,BLK
+	call wrblk
+	ld hl,(fs_nb)
+	ld (r_block),hl
+	ld a,1
+	ld (r_entno),a
+	ret
+
+; ---------------------------------------------------------------- CREATE, DESTROY, RENAME
+
+c_create:			; +1 pathname, +3 access, +4 file_type, +5 aux_type(2),
+	call getpath		; +7 storage_type, +8 create_date(2), +10 create_time(2)
+	call lookup
+	or a
+	jr nz,cc1
+	ld a,ERR_DUPNAME		; (the volume itself too)
+	ret
+cc1:	cp ERR_FILENF
+	ret nz
+	ld iy,(parm)
+	ld a,(iy+7)
+	cp 1
+	jr z,cc2
+	cp $0d
+	ld a,ERR_BADSTYPE
+	ret nz
+cc2:	call freeslot
+	call alloc
+	ld (cr_key),de
+	ld iy,(parm)
+	ld a,(iy+8)
+	or (iy+9)
+	jr nz,cc3
+	ld hl,when
+	call stamp
+	jr cc4
+cc3:	push iy
+	pop hl
+	ld de,8
+	add hl,de
+	ld de,when
+	ld bc,4
+	ldir
+cc4:	ld a,(iy+7)
+	cp $0d
+	jr nz,cc5
+	ld hl,BLK		; the new directory's key block: its header
+	call zero512
+	ld a,(r_name)
+	or $e0
+	ld (BLK+4),a
+	call crname
+	ld de,BLK+5
+	ldir
+	ld a,$75
+	ld (BLK+4+$10),a
+	ld hl,when
+	ld de,BLK+4+$18
+	ld bc,4
+	ldir
+	ld a,$c3
+	ld (BLK+4+$1e),a
+	ld a,$27
+	ld (BLK+4+$1f),a
+	ld (BLK+4+$26),a
+	ld a,13
+	ld (BLK+4+$20),a
+	ld hl,(r_block)
+	ld (BLK+4+$23),hl
+	ld a,(r_entno)
+	ld (BLK+4+$25),a
+	ld de,(cr_key)
+	ld hl,BLK
+	call wrblk
+cc5:	ld de,(r_block)		; the entry
+	ld hl,BLK
+	call rdblk
+	ld a,(r_entno)
+	ld hl,BLK
+	call entry
+	push hl
+	pop ix
+	ld bc,39
+	call zeron
+	ld iy,(parm)
+	ld a,(iy+7)
+	rlca
+	rlca
+	rlca
+	rlca
+	ld b,a
+	ld a,(r_name)
+	or b
+	ld (ix+0),a
+	push ix
+	pop de
+	inc de
+	call crname
+	ldir
+	ld a,(iy+4)
+	ld b,(iy+7)
+	ld (ix+$16),0
+	ld c,a
+	ld a,b
+	cp $0d
+	ld a,c
+	jr nz,cc6
+	ld a,$0f		; a directory: type DIR, its EOF one block
+	ld (ix+$16),2
+cc6:	ld (ix+$10),a
+	ld hl,(cr_key)
+	ld (ix+$11),l
+	ld (ix+$12),h
+	ld (ix+$13),1
+	ld hl,when
+	push ix
+	pop de
+	push de
+	ld bc,$18
+	ex de,hl
+	add hl,bc
+	ex de,hl
+	ld bc,4
+	ldir
+	ld a,(iy+3)
+	ld (ix+$1e),a
+	ld a,(iy+5)
+	ld (ix+$1f),a
+	ld a,(iy+6)
+	ld (ix+$20),a
+	pop de
+	ld hl,$21
+	add hl,de
+	ex de,hl
+	ld hl,when
+	ld bc,4
+	ldir
+	ld hl,(r_dirkey)
+	ld (ix+$25),l
+	ld (ix+$26),h
+	ld de,(r_block)
+	ld hl,BLK
+	call wrblk
+	ld de,(r_dirkey)
+	ld a,1
+	call dircount
+	xor a
+	ret
+crname:				; HL = r_name's characters, BC = its length
+	ld a,(r_name)
+	ld c,a
+	ld b,0
+	ld hl,r_name+1
+	ret
+
+freefile:			; free every block of the file (or directory) whose entry is ENT
+	ld a,(ENT)
+	and $f0
+	ld (ff_st),a
+	ld hl,(ENT+$11)
+	ld (ff_key),hl
+	call volinfo
+	ld a,(ff_st)
+	cp $d0
+	jr nz,ff_nd
+	ld hl,0			; a directory: its chain
+	ld (dr_prev),hl
+ff1:	ld de,(ff_key)
+	ld a,d
+	or e
+	ret z
+	call dirread
+	ld hl,(BLK+2)
+	ld (ff_next),hl
+	ld de,(ff_key)
+	call release
+	ld hl,(ff_key)
+	ld (dr_prev),hl
+	ld hl,(ff_next)
+	ld (ff_key),hl
+	jr ff1
+ff_nd:	cp $10
+	jr nz,ff_st2
+	ld de,(ff_key)		; a seedling
+	jp release
+ff_st2:	ld de,(ff_key)		; a sapling or a tree: the index blocks (just the one for
+	ld hl,(vb_total)	; a sapling)
+	scf
+	sbc hl,de
+	jp c,badblk
+	ld a,1
+	ld (ff_nidx),a
+	ld a,(ff_st)
+	cp $30
+	jr nz,ff_sap
+	ld a,128
+	ld (ff_nidx),a
+ff_sap:	xor a
+	ld (ff_i),a
+ff2:	ld a,(ff_nidx)
+	ld b,a
+	ld a,(ff_i)
+	cp b
+	jr nc,ff_end
+	ld a,(ff_st)
+	cp $30
+	jr z,ff_t
+	ld de,(ff_key)
+	jr ff3
+ff_t:	ld de,(ff_key)		; (the master index is read again for each: BLK holds the
+	ld hl,BLK		; index blocks, BLK2 and VBLK are release's)
+	call rdblk
+	ld a,(ff_i)
+	ld l,a
+	ld h,BLK_PG
+	ld e,(hl)
+	inc h
+	ld d,(hl)
+ff3:	ld a,d
+	or e
+	jr z,ff_nx
+	ld (ff_ib),de
+	ld hl,(vb_total)
+	scf
+	sbc hl,de
+	jp c,badblk
+	ld hl,BLK
+	call rdblk
+	xor a
+	ld (ff_j),a
+ff4:	ld a,(ff_j)
+	ld l,a
+	ld h,BLK_PG
+	ld e,(hl)
+	inc h
+	ld d,(hl)
+	call release
+	ld hl,ff_j
+	inc (hl)
+	jr nz,ff4
+	ld de,(ff_ib)
+	call release
+ff_nx:	ld hl,ff_i
+	inc (hl)
+	jr ff2
+ff_end:	ld a,(ff_st)
+	cp $30
+	ret nz
+	ld de,(ff_key)
+	jp release
+
+c_destroy:			; +1 pathname
+	call getpath
+	call lookup
+	or a
+	ret nz
+	ld a,(r_isvol)
+	or a
+	jr nz,cd_acc
+	ld a,(ENT+$1e)
+	and $80
+	jr z,cd_acc
+	call isopen
+	ld a,(ENT)
+	and $f0
+	cp $d0
+	jr nz,cd1
+	ld de,(ENT+$11)		; a directory: it must be empty
+	ld hl,BLK
+	call rdblk
+	ld hl,(BLK+4+$21)
+	ld a,h
+	or l
+	jr nz,cd_acc
+	jr cd2
+cd1:	cp $10
+	jr c,cd_bst
+	cp $40
+	jr nc,cd_bst
+cd2:	call freefile
+	ld de,(r_block)
+	ld hl,BLK
+	call rdblk
+	ld a,(r_entno)
+	ld hl,BLK
+	call entry
+	ld (hl),0
+	ld de,(r_block)
+	ld hl,BLK
+	call wrblk
+	ld de,(r_dirkey)
+	ld a,-1
+	call dircount
+	xor a
+	ret
+cd_acc:	ld a,ERR_ACCESS
+	ret
+cd_bst:	ld a,ERR_BADSTYPE
+	ret
+
+lastslash:			; A = where the last '/' of the counted path HL is
+	ld e,(hl)
+	ld d,0
+	add hl,de
+ls1:	ld a,(hl)
+	cp '/'
+	jr z,ls2
+	dec hl
+	dec e
+	jr ls1
+ls2:	ld a,e
+	ret
+
+c_rename:			; +1 pathname, +3 new_pathname
+	call getpath
+	ld hl,PATH
+	ld de,OLD
+	ld bc,66
+	ldir
+	ld iy,(parm)
+	ld l,(iy+3)
+	ld h,(iy+4)
+	call fullpath
+	ld hl,OLD		; the same directory: everything up to the last '/' must match
+	call lastslash
+	ld (rn_lo),a
+	ld hl,PATH
+	call lastslash
+	ld (rn_ln),a
+	ld b,a
+	ld a,(rn_lo)
+	cp b
+	jp nz,rn_bad
+	ld hl,OLD+1
+	ld de,PATH+1
+rn0:	ld a,(de)
+	cp (hl)
+	jp nz,rn_bad
+	inc hl
+	inc de
+	djnz rn0
+	call lookup
+	or a
+	jr nz,rn1
+	ld a,ERR_DUPNAME
+	ret
+rn1:	cp ERR_FILENF
+	jr z,rn2
+	cp ERR_VOLNF
+	ret nz
+	ld a,(rn_lo)
+	dec a
+	ld a,ERR_VOLNF
+	ret nz
+rn2:	ld a,(rn_ln)		; the new name
+	ld e,a
+	ld d,0
+	ld a,(PATH)
+	sub e
+	ld (newname),a
+	ld c,a
+	ld b,0
+	ld hl,PATH+1
+	add hl,de
+	ld de,newname+1
+	ldir
+	ld hl,OLD
+	ld de,PATH
+	ld bc,66
+	ldir
+	call lookup
+	or a
+	ret nz
+	ld a,(r_isvol)
+	or a
+	jp z,rn_file
+	; the volume's name. If the prefix is on this volume, it gets the new name ($40 if that
+	; would make it too long)
+	ld a,(OLD)
+	dec a
+	ld (rn_on),a
+	xor a
+	ld (rn_inpfx),a
+	ld a,(rn_on)
+	add a,2
+	ld b,a
+	ld a,(PREFIX)
+	cp b
+	jr c,rv1
+	ld a,(rn_on)
+	inc a
+	ld b,a
+	ld hl,PREFIX+1
+	ld de,OLD+1
+rv0:	ld a,(de)
+	cp (hl)
+	jr nz,rv1
+	inc hl
+	inc de
+	djnz rv0
+	ld a,(hl)
+	cp '/'
+	jr nz,rv1
+	ld a,1
+	ld (rn_inpfx),a
+	ld a,(rn_on)
+	ld b,a
+	ld a,(PREFIX)
+	sub b
+	ld b,a
+	ld a,(newname)
+	add a,b
+	ld (rn_plen),a
+	cp 65
+	jr nc,rn_bad
+rv1:	ld de,2
+	ld hl,BLK
+	call rdblk
+	ld hl,BLK+5
+	ld bc,15
+	call zeron
+	ld a,(newname)
+	or $f0
+	ld (BLK+4),a
+	call nnchars
+	ld de,BLK+5
+	ldir
+	ld de,2
+	ld hl,BLK
+	call wrblk
+	ld a,(rn_inpfx)
+	or a
+	jr z,rv_ok
+	ld a,(rn_on)		; memmove(PREFIX + 2 + nn, PREFIX + 2 + on, PREFIX[0] - on - 1)
+	ld e,a
+	ld d,0
+	ld hl,PREFIX+2
+	add hl,de
+	push hl
+	ld a,(newname)
+	ld e,a
+	ld hl,PREFIX+2
+	add hl,de
+	ex de,hl
+	ld a,(rn_on)
+	ld b,a
+	ld a,(PREFIX)
+	sub b
+	dec a
+	ld c,a
+	ld b,0
+	pop hl
+	call memmove
+	call nnchars
+	ld de,PREFIX+2
+	ldir
+	ld a,(rn_plen)
+	ld (PREFIX),a
+rv_ok:	xor a
+	ret
+rn_bad:	ld a,ERR_BADPATH
+	ret
+rn_file:
+	ld a,(ENT+$1e)
+	and $40
+	ld a,ERR_ACCESS
+	ret z
+	call isopen
+	ld de,(r_block)
+	ld hl,BLK
+	call rdblk
+	ld a,(r_entno)
+	ld hl,BLK
+	call entry
+	push hl
+	inc hl
+	ld bc,15
+	call zeron
+	pop hl
+	ld a,(hl)
+	and $f0
+	ld b,a
+	ld a,(newname)
+	or b
+	ld (hl),a
+	inc hl
+	ex de,hl
+	call nnchars
+	ldir
+	ld de,(r_block)
+	ld hl,BLK
+	call wrblk
+	ld a,(ENT)
+	and $f0
+	cp $d0
+	jr nz,rv_ok
+	ld de,(ENT+$11)		; a directory's header carries its name too
+	ld (rn_key),de
+	ld hl,BLK
+	call rdblk
+	ld hl,BLK+5
+	ld bc,15
+	call zeron
+	ld a,(newname)
+	or $e0
+	ld (BLK+4),a
+	call nnchars
+	ld de,BLK+5
+	ldir
+	ld de,(rn_key)
+	ld hl,BLK
+	call wrblk
+	xor a
+	ret
+nnchars:			; HL = the new name's characters, BC = its length
+	ld a,(newname)
+	ld c,a
+	ld b,0
+	ld hl,newname+1
+	ret
+
+; ---------------------------------------------------------------- file info
+
+c_getinfo:			; +1 pathname, +3 access, +4 file_type, +5 aux_type(2),
+	call getpath		; +7 storage_type, +8 blocks_used(2), +10 mod_date(2),
+	call lookup		; +12 mod_time(2), +14 create_date(2), +16 create_time(2)
+	or a
+	ret nz
+	ld hl,(parm)
+	ld de,3
+	add hl,de
+	ld bc,15
+	call zeron
+	ld iy,(parm)
+	ld a,(ENT+$1e)
+	ld (iy+3),a
+	ld a,(ENT)
+	rrca
+	rrca
+	rrca
+	rrca
+	and $0f
+	ld (iy+7),a
+	ld hl,(ENT+$18)
+	ld (iy+14),l
+	ld (iy+15),h
+	ld hl,(ENT+$1a)
+	ld (iy+16),l
+	ld (iy+17),h
+	ld a,(r_isvol)
+	or a
+	jr z,gi_file
+	call freecount		; the volume: aux = its size, blocks used = what's in use
+	ex de,hl
+	ld iy,(parm)
+	ld (iy+4),$0f
+	ld hl,(ENT+$25)
+	ld (iy+5),l
+	ld (iy+6),h
+	or a
+	sbc hl,de
+	ld (iy+8),l
+	ld (iy+9),h
+	xor a
+	ret
+gi_file:
+	ld a,(ENT+$10)
+	ld (iy+4),a
+	ld hl,(ENT+$1f)
+	ld (iy+5),l
+	ld (iy+6),h
+	ld hl,(ENT+$13)
+	ld (iy+8),l
+	ld (iy+9),h
+	ld hl,(ENT+$21)
+	ld (iy+10),l
+	ld (iy+11),h
+	ld hl,(ENT+$23)
+	ld (iy+12),l
+	ld (iy+13),h
+	xor a
+	ret
+
+c_setinfo:			; +1 pathname, +3 access, +4 file_type, +5 aux_type(2),
+	call getpath		; +7 null_field(3), +10 mod_date(2), +12 mod_time(2)
+	call lookup
+	or a
+	ret nz
+	ld a,(r_isvol)
+	or a
+	jr z,si1
+	ld de,2
+	ld hl,BLK
+	call rdblk
+	ld iy,(parm)
+	ld a,(iy+3)
+	ld (BLK+4+$1e),a
+	ld de,2
+	ld hl,BLK
+	call wrblk
+	xor a
+	ret
+si1:	ld de,(r_block)
+	ld hl,BLK
+	call rdblk
+	ld a,(r_entno)
+	ld hl,BLK
+	call entry
+	push hl
+	pop ix
+	ld iy,(parm)
+	ld a,(iy+3)
+	ld (ix+$1e),a
+	ld a,(iy+4)
+	ld (ix+$10),a
+	ld a,(iy+5)
+	ld (ix+$1f),a
+	ld a,(iy+6)
+	ld (ix+$20),a
+	push ix
+	pop hl
+	ld de,$21
+	add hl,de
+	ld a,(iy+10)
+	or (iy+11)
+	jr nz,si2
+	call stamp
+	jr si3
+si2:	ex de,hl
+	push iy
+	pop hl
+	ld bc,10
+	add hl,bc
+	ld bc,4
+	ldir
+si3:	ld de,(r_block)
+	ld hl,BLK
+	call wrblk
+	xor a
+	ret
+
+; ---------------------------------------------------------------- ON_LINE, prefix
+
+c_online:			; +1 unit_num (0: every device, 1-16: device 0-15), +2 data_buffer
+	ld iy,(parm)
+	ld a,(iy+1)
+	cp 17
+	jr c,ol1
+	ld a,ERR_NODEV
+	ret
+ol1:	ld (ol_unit),a
+	ld l,(iy+2)
+	ld h,(iy+3)
+	ld (ol_o),hl
+	ld b,0			; B = the device, C = the last
+	ld c,15
+	or a
+	jr z,ol2
+	dec a
+	ld b,a
+	ld c,a
+ol2:	push bc
+	ld a,b
+	ld (io_dev),a
+	ld de,2
+	ld hl,BLK
+	call rdblk_nt
+	ld (ol_err),a
+	ld hl,(ol_o)
+	ld bc,16
+	call zeron
+	ld hl,(ol_o)
+	ld a,(io_dev)
+	rlca
+	rlca
+	rlca
+	rlca
+	ld (hl),a
+	ld a,(ol_err)
+	or a
+	jr nz,ol_e
+	ld hl,BLK
+	call isvolhdr
+	jr z,ol_ok
+	ld a,ERR_NOTPRODOS
+ol_e:	ld b,a
+	ld a,(ol_unit)
+	or a
+	ld a,b
+	jr z,ol3
+	pop bc			; one device: its error
+	ret
+ol3:	cp ERR_NODEV
+	jr z,ol_nx		; no volume file: nothing to say
+	ld hl,(ol_o)
+	inc hl
+	ld (hl),a
+	jr ol_adv
+ol_ok:	ld a,(hl)		; (HL: the header)
+	and $0f
+	ld c,a
+	ld b,0
+	ld de,(ol_o)
+	ld a,(de)
+	or c
+	ld (de),a
+	inc de
+	inc hl
+	ldir
+ol_adv:	ld hl,(ol_o)
+	ld de,16
+	add hl,de
+	ld (ol_o),hl
+ol_nx:	pop bc
+	ld a,b
+	inc b
+	cp c
+	jr c,ol2
+	ld a,(ol_unit)
+	or a
+	jr nz,ol_x
+	ld hl,(ol_o)		; the end: a record with bytes 0 and 1 both 0 (a device 0
+	ld (hl),a		; error record has its error in byte 1)
+	inc hl
+	ld (hl),a
+ol_x:	xor a
+	ret
+
+c_setprefix:			; +1 pathname (length 0: no prefix)
+	ld iy,(parm)
+	ld l,(iy+1)
+	ld h,(iy+2)
+	ld a,(hl)
+	or a
+	jr nz,sp1
+	ld (PREFIX),a
+	ret
+sp1:	call fullpath
+	ld a,(PATH)
+	cp 64
+	ld a,ERR_BADPATH		; (with its final '/', too long)
+	ret nc
+	call lookup
+	or a
+	ret nz
+	ld a,(r_isvol)
+	or a
+	jr nz,sp2
+	ld a,(ENT)
+	and $f0
+	cp $d0
+	ld a,ERR_BADSTYPE
+	ret nz
+sp2:	ld hl,PATH
+	ld de,PREFIX
+	ld a,(hl)
+	inc a
+	ld c,a
+	ld b,0
+	ldir
+	ld hl,PREFIX
+	inc (hl)
+	ld e,(hl)
+	ld d,0
+	add hl,de
+	ld (hl),'/'
+	xor a
+	ret
+
+c_getprefix:			; +1 data_buffer
+	ld iy,(parm)
+	ld e,(iy+1)
+	ld d,(iy+2)
+	ld hl,PREFIX
+	ld a,(hl)
+	inc a
+	ld c,a
+	ld b,0
+	ldir
+	xor a
+	ret
+
+; ---------------------------------------------------------------- open files
+
+getref:				; the FCB of the ref_num at +1 in the parameter table -> IX
+	ld iy,(parm)
+	ld a,(iy+1)
+	; (falls into getfcb)
+getfcb:				; the FCB of ref_num A -> IX, io_dev = its device; $43 (thrown)
+	or a			; if it isn't open
+	jr z,gf_bad
+	cp 9
+	jr nc,gf_bad
+	dec a
+	rrca
+	rrca
+	rrca
+	ld e,a
+	ld d,0
+	ld ix,FCBT
+	add ix,de
+	ld a,(ix+F_USED)
+	or a
+	jr z,gf_bad
+	ld a,(ix+F_DEV)
+	ld (io_dev),a
+	ret
+gf_bad:	ld a,ERR_BADREF
+	jp throw
+
+c_open:				; +1 pathname, +3 io_buffer (1024 bytes), +5 ref_num (returned)
+	call getpath
+	call lookup
+	or a
+	ret nz
+	ld a,(ENT)
+	and $f0
+	ld (op_st),a
+	ld a,(r_isvol)
+	or a
+	jr z,op1
+	ld a,$d0		; the volume directory: read like a directory
+	ld (op_st),a
+	ld hl,0
+	ld (r_block),hl
+	xor a
+	ld (r_entno),a
+	jr op2
+op1:	ld a,(op_st)
+	cp $10
+	jr z,op2
+	cp $20
+	jr z,op2
+	cp $30
+	jr z,op2
+	cp $d0
+	jr z,op2
+	ld a,ERR_BADSTYPE
+	ret
+op2:	call isopen
+	ld ix,FCBT		; a free FCB
+	ld b,8
+	ld c,1
+op3:	ld a,(ix+F_USED)
+	or a
+	jr z,op4
+	ld de,32
+	add ix,de
+	inc c
+	djnz op3
+	ld a,ERR_FCBFULL
+	ret
+op4:	push bc
+	push ix
+	pop hl
+	ld bc,32
+	call zeron
+	ld (ix+F_USED),1
+	ld a,(r_dev)
+	ld (ix+F_DEV),a
+	ld a,(op_st)
+	rrca
+	rrca
+	rrca
+	rrca
+	ld (ix+F_STOR),a
+	ld a,(ENT+$1e)
+	ld (ix+F_ACC),a
+	ld hl,(r_block)
+	ld (ix+F_DIRBLK),l
+	ld (ix+F_DIRBLK+1),h
+	ld a,(r_entno)
+	ld (ix+F_ENTNO),a
+	ld a,(r_isvol)
+	or a
+	jr z,op5
+	ld (ix+F_KEY),2		; the volume directory: blocks 2-5, read only
+	ld (ix+F_EOF+1),8
+	ld (ix+F_ACC),1
+	jr op6
+op5:	ld hl,(ENT+$11)
+	ld (ix+F_KEY),l
+	ld (ix+F_KEY+1),h
+	ld hl,(ENT+$13)
+	ld (ix+F_BUSED),l
+	ld (ix+F_BUSED+1),h
+	ld hl,(ENT+$15)
+	ld (ix+F_EOF),l
+	ld (ix+F_EOF+1),h
+	ld a,(ENT+$17)
+	ld (ix+F_EOF+2),a
+	ld a,(op_st)
+	cp $d0
+	jr nz,op6
+	res 1,(ix+F_ACC)	; directories are read only
+op6:	ld iy,(parm)
+	ld a,(iy+3)
+	ld (ix+F_IOBUF),a
+	ld a,(iy+4)
+	ld (ix+F_IOBUF+1),a
+	ld (ix+F_DATAFB),$ff
+	ld (ix+F_DATAFB+1),$ff
+	pop bc
+	ld (iy+5),c
+	xor a
+	ret
+
+c_newline:			; +1 ref_num, +2 enable_mask, +3 newline_char
+	call getref
+	ld a,(iy+2)
+	ld (ix+F_NLM),a
+	ld a,(iy+3)
+	ld (ix+F_NLC),a
+	xor a
+	ret
+
+iobidx:				; HL = the FCB's index buffer (its I/O buffer + 512)
+	ld l,(ix+F_IOBUF)
+	ld h,(ix+F_IOBUF+1)
+	inc h
+	inc h
+	ret
+iobdata:			; HL = the FCB's data buffer
+	ld l,(ix+F_IOBUF)
+	ld h,(ix+F_IOBUF+1)
+	ret
+
+flushfcb:			; write the FCB's buffers and its directory entry back if they've
+	ld a,(ix+F_DEV)		; changed. A = 0. Changes IY
+	ld (io_dev),a
+	bit 0,(ix+F_DIRTY)
+	jr z,fl1
+	ld e,(ix+F_DATABLK)
+	ld d,(ix+F_DATABLK+1)
+	ld a,d
+	or e
+	jr z,fl1
+	call iobdata
+	call wrblk
+fl1:	res 0,(ix+F_DIRTY)
+	bit 1,(ix+F_DIRTY)
+	jr z,fl2
+	ld e,(ix+F_IDXBLK)
+	ld d,(ix+F_IDXBLK+1)
+	ld a,d
+	or e
+	jr z,fl2
+	call iobidx
+	call wrblk
+fl2:	res 1,(ix+F_DIRTY)
+	bit 2,(ix+F_DIRTY)
+	jr z,fl3
+	ld e,(ix+F_DIRBLK)
+	ld d,(ix+F_DIRBLK+1)
+	ld hl,BLK
+	call rdblk
+	ld a,(ix+F_ENTNO)
+	ld hl,BLK
+	call entry
+	push hl
+	pop iy
+	ld a,(ix+F_STOR)
+	rlca
+	rlca
+	rlca
+	rlca
+	ld b,a
+	ld a,(iy+0)
+	and $0f
+	or b
+	ld (iy+0),a
+	ld a,(ix+F_KEY)
+	ld (iy+$11),a
+	ld a,(ix+F_KEY+1)
+	ld (iy+$12),a
+	ld a,(ix+F_BUSED)
+	ld (iy+$13),a
+	ld a,(ix+F_BUSED+1)
+	ld (iy+$14),a
+	ld a,(ix+F_EOF)
+	ld (iy+$15),a
+	ld a,(ix+F_EOF+1)
+	ld (iy+$16),a
+	ld a,(ix+F_EOF+2)
+	ld (iy+$17),a
+	push iy
+	pop hl
+	ld de,$21
+	add hl,de
+	call stamp
+	ld e,(ix+F_DIRBLK)
+	ld d,(ix+F_DIRBLK+1)
+	ld hl,BLK
+	call wrblk
+fl3:	res 2,(ix+F_DIRTY)
+	xor a
+	ret
+
+loadidx:			; index block DE into the FCB's index buffer (writing the old one
+	ld l,(ix+F_IDXBLK)	; back first)
+	ld h,(ix+F_IDXBLK+1)
+	or a
+	sbc hl,de
+	ret z
+	push de
+	bit 1,(ix+F_DIRTY)
+	jr z,li1
+	ld e,(ix+F_IDXBLK)
+	ld d,(ix+F_IDXBLK+1)
+	ld a,d
+	or e
+	jr z,li1
+	call iobidx
+	call wrblk
+li1:	res 1,(ix+F_DIRTY)
+	pop de
+	call iobidx
+	call rdblk
+	ld (ix+F_IDXBLK),e
+	ld (ix+F_IDXBLK+1),d
+	ret
+
+fileblock:			; a new zeroed block for the file -> DE (counted in its blocks used)
+	call alloc
+	ld l,(ix+F_BUSED)
+	ld h,(ix+F_BUSED+1)
+	inc hl
+	ld (ix+F_BUSED),l
+	ld (ix+F_BUSED+1),h
+	set 2,(ix+F_DIRTY)
+	ret
+
+; the disk block of file block (mb_fb) -> DE (0 = sparse). (mb_alloc) nonzero: allocate it
+; (and any index blocks, growing the file's storage type) if it isn't there. A block
+; number past the end of the volume (in the entry or an index block) is $5A
+mapblock:
+	call volinfo
+	ld e,(ix+F_KEY)
+	ld d,(ix+F_KEY+1)
+	ld a,d
+	or e
+	jp z,badblk
+	ld hl,(vb_total)
+	scf
+	sbc hl,de
+	jp c,badblk
+	ld a,(ix+F_STOR)
+	cp $0d
+	jr nz,mb_file
+	ld a,2			; a directory: follow the chain
+	call blkchk
+	jp c,badblk
+	ld hl,0
+	ld (dr_prev),hl
+	ld (mb_b),de
+mb_d1:	ld hl,(mb_fb)
+	ld a,h
+	or l
+	jr z,mb_d2
+	dec hl
+	ld (mb_fb),hl
+	ld de,(mb_b)
+	ld a,d
+	or e
+	jr z,mb_d2
+	call dirread
+	ld de,(mb_b)
+	ld (dr_prev),de
+	ld de,(BLK+2)
+	ld (mb_b),de
+	ld a,d
+	or e
+	jr z,mb_d1
+	ld a,2
+	call blkchk
+	jp c,badblk
+	jr mb_d1
+mb_d2:	ld de,(mb_b)
+	ret
+mb_file:
+	ld a,(mb_fb+1)		; past 128 * 256 blocks
+	cp $80
+	ld a,ERR_RANGE
+	jp nc,throw
+	ld a,(ix+F_STOR)
+	cp 1
+	jr nz,mb_sap
+	ld hl,(mb_fb)		; a seedling
+	ld a,h
+	or l
+	ret z			; (DE: its key block)
+	ld a,(mb_alloc)
+	or a
+	jr nz,mb_s2
+	ld de,0
+	ret
+mb_s2:	call fileblock		; becomes a sapling: an index block with the old block first
+	ld (mb_nb),de
+	call loadidx
+	call iobidx
+	ld a,(ix+F_KEY)
+	ld (hl),a
+	inc h
+	ld a,(ix+F_KEY+1)
+	ld (hl),a
+	set 1,(ix+F_DIRTY)
+	ld de,(mb_nb)
+	ld (ix+F_KEY),e
+	ld (ix+F_KEY+1),d
+	ld (ix+F_STOR),2
+mb_sap:	ld a,(ix+F_STOR)
+	cp 2
+	jr nz,mb_idx
+	ld a,(mb_fb+1)
+	or a
+	jr z,mb_idx
+	ld a,(mb_alloc)		; past a sapling's 256 blocks
+	or a
+	jr nz,mb_s3
+	ld de,0
+	ret
+mb_s3:	call fileblock		; becomes a tree: a master index with the old index block first
+	ld (mb_nb),de
+	ld hl,BLK2
+	call rdblk
+	ld a,(ix+F_KEY)
+	ld (BLK2),a
+	ld a,(ix+F_KEY+1)
+	ld (BLK2+256),a
+	ld de,(mb_nb)
+	ld hl,BLK2
+	call wrblk
+	ld de,(mb_nb)
+	ld (ix+F_KEY),e
+	ld (ix+F_KEY+1),d
+	ld (ix+F_STOR),3
+mb_idx:	ld a,(ix+F_STOR)	; the index block: the key block, or a tree's from its master
+	cp 3
+	jr z,mb_t
+	ld e,(ix+F_KEY)
+	ld d,(ix+F_KEY+1)
+	jr mb_li
+mb_t:	ld a,(mb_fb+1)
+	ld (mb_mi),a
+	ld e,(ix+F_KEY)
+	ld d,(ix+F_KEY+1)
+	ld hl,BLK2
+	call rdblk
+	ld a,(mb_mi)
+	ld l,a
+	ld h,BLK2_PG
+	ld e,(hl)
+	inc h
+	ld d,(hl)
+	ld hl,(vb_total)
+	scf
+	sbc hl,de
+	jp c,badblk
+	ld a,d
+	or e
+	jr nz,mb_li
+	ld a,(mb_alloc)
+	or a
+	jr nz,mb_t2
+	ld de,0
+	ret
+mb_t2:	call fileblock
+	ld (mb_nb),de
+	ld e,(ix+F_KEY)
+	ld d,(ix+F_KEY+1)
+	ld hl,BLK2
+	call rdblk
+	ld a,(mb_mi)
+	ld l,a
+	ld h,BLK2_PG
+	ld de,(mb_nb)
+	ld (hl),e
+	inc h
+	ld (hl),d
+	ld e,(ix+F_KEY)
+	ld d,(ix+F_KEY+1)
+	ld hl,BLK2
+	call wrblk
+	ld de,(mb_nb)
+mb_li:	call loadidx
+	ld a,(mb_fb)
+	ld e,a
+	ld d,0
+	call iobidx
+	add hl,de
+	ld e,(hl)
+	inc h
+	ld d,(hl)
+	ld (mb_xp),hl		; (the pointer's high byte)
+	ld hl,(vb_total)
+	scf
+	sbc hl,de
+	jp c,badblk
+	ld a,d
+	or e
+	ret nz
+	ld a,(mb_alloc)
+	or a
+	ret z
+	call fileblock
+	ld hl,(mb_xp)
+	ld (hl),d
+	dec h
+	ld (hl),e
+	set 1,(ix+F_DIRTY)
+	ret
+
+loaddata:			; file block (ld_fb) into the data buffer ((ld_alloc): allocated,
+	ld l,(ix+F_DATAFB)	; for writing)
+	ld h,(ix+F_DATAFB+1)
+	ld de,(ld_fb)
+	or a
+	sbc hl,de
+	jr nz,ld1
+	ld a,(ix+F_DATABLK)
+	or (ix+F_DATABLK+1)
+	ret nz
+	ld a,(ld_alloc)
+	or a
+	ret z
+	jr ld2
+ld1:	bit 0,(ix+F_DIRTY)
+	jr z,ld1b
+	ld e,(ix+F_DATABLK)
+	ld d,(ix+F_DATABLK+1)
+	ld a,d
+	or e
+	jr z,ld1b
+	call iobdata
+	call wrblk
+ld1b:	res 0,(ix+F_DIRTY)
+ld2:	ld hl,(ld_fb)
+	ld (mb_fb),hl
+	ld a,(ld_alloc)
+	ld (mb_alloc),a
+	call mapblock
+	ld (ld_b),de
+	ld l,(ix+F_DATAFB)
+	ld h,(ix+F_DATAFB+1)
+	ld de,(ld_fb)
+	or a
+	sbc hl,de
+	jr z,ld4
+	ld de,(ld_b)
+	ld a,d
+	or e
+	jr z,ld3
+	call iobdata
+	call rdblk
+	jr ld4
+ld3:	call iobdata
+	call zero512
+ld4:	ld hl,(ld_fb)
+	ld (ix+F_DATAFB),l
+	ld (ix+F_DATAFB+1),h
+	ld hl,(ld_b)
+	ld (ix+F_DATABLK),l
+	ld (ix+F_DATABLK+1),h
+	ret
+
+cmpme:				; carry set if the mark is below the EOF
+	ld l,(ix+F_MARK)
+	ld h,(ix+F_MARK+1)
+	ld a,(ix+F_MARK+2)
+	ld e,(ix+F_EOF)
+	ld d,(ix+F_EOF+1)
+	or a
+	sbc hl,de
+	sbc a,(ix+F_EOF+2)
+	ret
+cmpem:				; carry set if the EOF is below the mark
+	ld l,(ix+F_EOF)
+	ld h,(ix+F_EOF+1)
+	ld a,(ix+F_EOF+2)
+	ld e,(ix+F_MARK)
+	ld d,(ix+F_MARK+1)
+	or a
+	sbc hl,de
+	sbc a,(ix+F_MARK+2)
+	ret
+addmark:			; mark += BC
+	ld l,(ix+F_MARK)
+	ld h,(ix+F_MARK+1)
+	add hl,bc
+	ld (ix+F_MARK),l
+	ld (ix+F_MARK+1),h
+	ret nc
+	inc (ix+F_MARK+2)
+	ret
+markfb:				; HL = the mark's file block (mark / 512)
+	ld l,(ix+F_MARK+1)
+	ld h,(ix+F_MARK+2)
+	srl h
+	rr l
+	ret
+blkoff:				; rw_off = the mark's place in its block, rw_src = there in the
+	ld a,(ix+F_MARK+1)	; data buffer
+	and 1
+	ld h,a
+	ld l,(ix+F_MARK)
+	ld (rw_off),hl
+	ld e,(ix+F_IOBUF)
+	ld d,(ix+F_IOBUF+1)
+	add hl,de
+	ld (rw_src),hl
+	ret
+minbc:				; BC = the smaller of BC and HL
+	or a
+	sbc hl,bc
+	add hl,bc
+	ret nc
+	ld b,h
+	ld c,l
+	ret
+chunk:				; BC = the bytes to move in this block: the smaller of what's
+	ld hl,512		; left in it and what's left to move
+	ld de,(rw_off)
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,(rw_req)
+	ld de,(rw_trans)
+	or a
+	sbc hl,de
+	jr minbc
+
+c_read:				; +1 ref_num, +2 data_buffer, +4 request_count(2),
+	ld iy,(parm)		; +6 trans_count (returned, 2)
+	ld (iy+6),0
+	ld (iy+7),0
+	ld a,(iy+1)
+	call getfcb
+	ld hl,0
+	ld (rw_trans),hl
+	ld hl,rd_body
+rw_try:	call trycall		; (the count goes back, even after an error)
+	ld iy,(parm)
+	ld hl,(rw_trans)
+	ld (iy+6),l
+	ld (iy+7),h
+	ret
+rw_set:				; rw_ptr, rw_req from the parameter table
+	ld iy,(parm)
+	ld l,(iy+2)
+	ld h,(iy+3)
+	ld (rw_ptr),hl
+	ld l,(iy+4)
+	ld h,(iy+5)
+	ld (rw_req),hl
+	ret
+rd_body:
+	bit 0,(ix+F_ACC)
+	ld a,ERR_ACCESS
+	ret z
+	call rw_set
+	call cmpme
+	jr c,rb1
+	ld hl,(rw_req)		; at the end: an error, unless nothing was asked for
+	ld a,h
+	or l
+	ret z
+	ld a,ERR_EOF
+	ret
+rb1:	ld hl,(rw_trans)
+	ld de,(rw_req)
+	or a
+	sbc hl,de
+	jr nc,rb_ok
+	call cmpme
+	jr nc,rb_ok
+	call markfb
+	ld (ld_fb),hl
+	xor a
+	ld (ld_alloc),a
+	call loaddata
+	call blkoff
+	ld a,(ix+F_NLM)
+	or a
+	jr nz,rb_nl
+	call chunk		; no NEWLINE: as much as there is in this block at once
+	ld l,(ix+F_EOF)		; (and before the EOF)
+	ld h,(ix+F_EOF+1)
+	ld a,(ix+F_EOF+2)
+	ld e,(ix+F_MARK)
+	ld d,(ix+F_MARK+1)
+	or a
+	sbc hl,de
+	sbc a,(ix+F_MARK+2)
+	jr z,rb2
+	ld hl,$ffff
+rb2:	call minbc
+	ld hl,(rw_src)
+	ld de,(rw_ptr)
+	push bc
+	ldir
+	ld (rw_ptr),de
+	pop bc
+	call addmark
+	ld hl,(rw_trans)
+	add hl,bc
+	ld (rw_trans),hl
+	jr rb1
+rb_nl:	ld hl,(rw_src)		; NEWLINE: a byte at a time
+	ld a,(hl)
+	ld hl,(rw_ptr)
+	ld (hl),a
+	inc hl
+	ld (rw_ptr),hl
+	push af
+	ld bc,1
+	call addmark
+	ld hl,(rw_trans)
+	inc hl
+	ld (rw_trans),hl
+	pop af
+	and (ix+F_NLM)
+	cp (ix+F_NLC)
+	jp nz,rb1
+rb_ok:	xor a
+	ret
+
+c_write:			; +1 ref_num, +2 data_buffer, +4 request_count(2),
+	ld iy,(parm)		; +6 trans_count (returned, 2)
+	ld (iy+6),0
+	ld (iy+7),0
+	ld a,(iy+1)
+	call getfcb
+	ld hl,0
+	ld (rw_trans),hl
+	ld hl,wr_body
+	jp rw_try
+wr_body:
+	bit 1,(ix+F_ACC)
+	ld a,ERR_ACCESS
+	ret z
+	call rw_set
+wb1:	ld hl,(rw_trans)
+	ld de,(rw_req)
+	or a
+	sbc hl,de
+	jr nc,wb_done
+	ld a,(ix+F_MARK)	; at $FFFFFF
+	and (ix+F_MARK+1)
+	and (ix+F_MARK+2)
+	inc a
+	ld a,ERR_RANGE
+	ret z
+	call markfb
+	ld (ld_fb),hl
+	ld a,1
+	ld (ld_alloc),a
+	call loaddata
+	call blkoff
+	call chunk
+	ld a,(ix+F_MARK)	; (and up to $FFFFFF)
+	cpl
+	ld l,a
+	ld a,(ix+F_MARK+1)
+	cpl
+	ld h,a
+	ld a,(ix+F_MARK+2)
+	cpl
+	or a
+	jr z,wb2
+	ld hl,$ffff
+wb2:	call minbc
+	ld hl,(rw_ptr)
+	ld de,(rw_src)
+	push bc
+	ldir
+	ld (rw_ptr),hl
+	pop bc
+	set 0,(ix+F_DIRTY)
+	call addmark
+	ld hl,(rw_trans)
+	add hl,bc
+	ld (rw_trans),hl
+	call cmpem		; past the EOF: it moves
+	jr nc,wb1
+	ld a,(ix+F_MARK)
+	ld (ix+F_EOF),a
+	ld a,(ix+F_MARK+1)
+	ld (ix+F_EOF+1),a
+	ld a,(ix+F_MARK+2)
+	ld (ix+F_EOF+2),a
+	set 2,(ix+F_DIRTY)
+	jr wb1
+wb_done:
+	ld hl,(rw_req)
+	ld a,h
+	or l
+	ret z
+	set 2,(ix+F_DIRTY)	; (the modification date)
+	xor a
+	ret
+
+c_flush:			; +1 ref_num (0 = all)
+	ld iy,(parm)
+	ld a,(iy+1)
+	or a
+	jr nz,cf1
+	ld ix,FCBT
+	ld b,8
+cf2:	ld a,(ix+F_USED)
+	or a
+	jr z,cf3
+	push bc
+	call flushfcb
+	pop bc
+cf3:	ld de,32
+	add ix,de
+	djnz cf2
+	xor a
+	ret
+cf1:	call getfcb
+	jp flushfcb
+
+c_close:			; +1 ref_num (0 = all)
+	ld iy,(parm)
+	ld a,(iy+1)
+	or a
+	jr nz,cl1
+	ld (cl_err),a
+	ld ix,FCBT
+	ld b,8
+cl2:	ld a,(ix+F_USED)
+	or a
+	jr z,cl4
+	push bc
+	ld hl,flushfcb
+	call trycall
+	pop bc
+	or a
+	jr z,cl3
+	ld c,a
+	ld a,(cl_err)
+	or a
+	jr nz,cl3
+	ld a,c
+	ld (cl_err),a
+cl3:	ld (ix+F_USED),0
+cl4:	ld de,32
+	add ix,de
+	djnz cl2
+	ld a,(cl_err)
+	ret
+cl1:	call getfcb
+	ld hl,flushfcb
+	call trycall
+	ld (ix+F_USED),0
+	ret
+
+c_setmark:			; +1 ref_num, +2 position(3)
+	call getref
+	ld l,(ix+F_EOF)
+	ld h,(ix+F_EOF+1)
+	ld e,(iy+2)
+	ld d,(iy+3)
+	or a
+	sbc hl,de
+	ld a,(ix+F_EOF+2)
+	sbc a,(iy+4)
+	ld a,ERR_RANGE
+	ret c
+	ld a,(iy+2)
+	ld (ix+F_MARK),a
+	ld a,(iy+3)
+	ld (ix+F_MARK+1),a
+	ld a,(iy+4)
+	ld (ix+F_MARK+2),a
+	xor a
+	ret
+
+c_getmark:			; +1 ref_num, +2 position (returned, 3)
+	call getref
+	ld a,(ix+F_MARK)
+	ld (iy+2),a
+	ld a,(ix+F_MARK+1)
+	ld (iy+3),a
+	ld a,(ix+F_MARK+2)
+	ld (iy+4),a
+	xor a
+	ret
+
+c_geteof:			; +1 ref_num, +2 eof (returned, 3)
+	call getref
+	ld a,(ix+F_EOF)
+	ld (iy+2),a
+	ld a,(ix+F_EOF+1)
+	ld (iy+3),a
+	ld a,(ix+F_EOF+2)
+	ld (iy+4),a
+	xor a
+	ret
+
+c_seteof:			; +1 ref_num, +2 eof(3)
+	call getref
+	bit 1,(ix+F_ACC)
+	ld a,ERR_ACCESS
+	ret z
+	ld l,(iy+2)		; shorter?
+	ld h,(iy+3)
+	ld e,(ix+F_EOF)
+	ld d,(ix+F_EOF+1)
+	or a
+	sbc hl,de
+	ld a,(iy+4)
+	sbc a,(ix+F_EOF+2)
+	jp nc,se_set
+	call flushfcb		; free the data blocks wholly past the new end (block 0 always
+	ld iy,(parm)		; stays)
+	ld l,(iy+2)		; keep = (eof + 511) / 512, at least 1
+	ld h,(iy+3)
+	ld a,(iy+4)
+	call se_blocks
+	ld a,h
+	or l
+	jr nz,se1
+	inc hl
+se1:	ld (se_keep),hl
+	ld l,(ix+F_EOF)		; have = (the old eof + 511) / 512
+	ld h,(ix+F_EOF+1)
+	ld a,(ix+F_EOF+2)
+	call se_blocks
+	ld (se_have),hl
+se2:	ld hl,(se_keep)
+	ld de,(se_have)
+	or a
+	sbc hl,de
+	jr nc,se_done
+	ld hl,(se_keep)
+	ld (mb_fb),hl
+	xor a
+	ld (mb_alloc),a
+	call mapblock
+	ld a,d
+	or e
+	jr z,se_nx
+	call release
+	ld a,(se_keep)
+	ld e,a
+	ld d,0
+	call iobidx
+	add hl,de
+	ld (hl),0
+	inc h
+	ld (hl),0
+	set 1,(ix+F_DIRTY)
+	ld l,(ix+F_BUSED)
+	ld h,(ix+F_BUSED+1)
+	dec hl
+	ld (ix+F_BUSED),l
+	ld (ix+F_BUSED+1),h
+se_nx:	ld hl,(se_keep)
+	inc hl
+	ld (se_keep),hl
+	jr se2
+se_done:
+	call flushfcb
+	ld (ix+F_DATAFB),$ff	; (the data buffer may hold a freed block)
+	ld (ix+F_DATAFB+1),$ff
+	ld (ix+F_DATABLK),0
+	ld (ix+F_DATABLK+1),0
+se_set:	ld iy,(parm)
+	ld a,(iy+2)
+	ld (ix+F_EOF),a
+	ld a,(iy+3)
+	ld (ix+F_EOF+1),a
+	ld a,(iy+4)
+	ld (ix+F_EOF+2),a
+	call cmpem
+	jr nc,se3
+	ld a,(ix+F_EOF)
+	ld (ix+F_MARK),a
+	ld a,(ix+F_EOF+1)
+	ld (ix+F_MARK+1),a
+	ld a,(ix+F_EOF+2)
+	ld (ix+F_MARK+2),a
+se3:	set 2,(ix+F_DIRTY)
+	xor a
+	ret
+se_blocks:			; HL = (A:HL + 511) / 512
+	ld de,511
+	add hl,de
+	adc a,0
+	ld l,h
+	ld h,a
+	srl h
+	rr l
+	ret
+
+c_setbuf:			; +1 ref_num, +2 io_buffer
+	call getref
+	call iobdata
+	ld e,(iy+2)
+	ld d,(iy+3)
+	ld bc,1024
+	call memmove
+	ld a,(iy+2)
+	ld (ix+F_IOBUF),a
+	ld a,(iy+3)
+	ld (ix+F_IOBUF+1),a
+	xor a
+	ret
+
+c_getbuf:			; +1 ref_num, +2 io_buffer (returned)
+	call getref
+	ld a,(ix+F_IOBUF)
+	ld (iy+2),a
+	ld a,(ix+F_IOBUF+1)
+	ld (iy+3),a
+	xor a
+	ret
+
+	include "zfiler.z80"	; the ROM filer and CATALOG

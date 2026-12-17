@@ -30,7 +30,7 @@ Files
                  b816spr.bin at $FE4000 (checking "IMLSPRWK" and the origin) and
                  b816man.bin's segments (checking each).
 
-The monitor's Z command cold starts BASIC, ZW warm starts it; MONITOR (or BYE) goes back
+The monitor's B command cold starts BASIC, BW warm starts it (as on the 68000); MONITOR (or BYE) goes back
 to the monitor with JML $FC0003.
 
 Modules: each is a section of basic.s (line numbers as of this writing; the section

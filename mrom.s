@@ -17,7 +17,7 @@
 ;   ! [addr]              mini-assembler (empty line to leave, addr: to move)
 ;   H                     halt the processor (STOP)
 ;   B                     BASIC, cold start (clears the BASIC program)
-;   W                     BASIC, warm start (keeps the program and variables)
+;   BW                    BASIC, warm start (keeps the program and variables)
 ;   P                     the ROM filer (docs/mli.md)
 ;   X addr size           the screen editor (docs/editor.md) on the text at addr
 ;   PO                    power off (the machine stops and the console quits)
@@ -282,8 +282,6 @@ cmdtab:
 	dc.l cmd_h
 	dc.w 'B'
 	dc.l cmd_b
-	dc.w 'W'
-	dc.l cmd_w
 	dc.w 'P'
 	dc.l cmd_p
 	dc.w 'X'
@@ -703,11 +701,15 @@ cmd_h:
 	stop #$2700
 	rts
 
-; B: BASIC, cold start (a new, empty program). W: BASIC, warm start (keeps the program)
+; B: BASIC, cold start (a new, empty program). BW: BASIC, warm start (keeps the program)
 cmd_b:
+	move.b (a0),d0
+	bsr upcase
+	cmp.b #'W',d0
+	beq.s .warm
 	moveq #0,d0
 	bra.s basic
-cmd_w:
+.warm:
 	moveq #4,d0
 basic:
 	lea BASIC+8,a0			; is it there?
@@ -890,7 +892,7 @@ cmd_help:
 	PUTS <"! [a]      assemble",13>
 	PUTS <"H          halt",13>
 	PUTS <"B          BASIC (cold start)",13>
-	PUTS <"W          BASIC (warm start)",13>
+	PUTS <"BW         BASIC (warm start)",13>
 	PUTS <"P          ROM filer",13>
 	PUTS <"PO         power off",13>
 	PUTS <"X a size   screen editor (docs/editor.md)",13>

@@ -227,9 +227,10 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfc4000 )) || (echo "bank FC: BASIC's data runs into HELP's text at FC4000 (see REGIONS in b816gen.py)"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS) zrom.z80
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80
 
 	z80asm zrom.z80 -o zrom.bin -l 2> zrom.lst
+	@test $$(stat -c %s zrom.bin) -le 24576 || (echo "zrom.bin is over 24K (the Z80 ROM is \$$0000-\$$5FFF)"; false)
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
 $(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin
