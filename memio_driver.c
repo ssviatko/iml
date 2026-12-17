@@ -778,6 +778,20 @@ void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h
 	}
 	layer_apply(a_mem, a_pix, a_w, a_h);
 	sprites_apply(a_mem, a_pix, a_w, a_h);
+	// the screen tint (docs/3d.md): every pixel blended toward IO_VID_TINT by
+	// IO_VID_TINT_AMT / 255
+	unsigned l_amt = a_mem[IOSTART + IO_VID_TINT_AMT];
+	if (l_amt) {
+		unsigned l_t = (a_mem[IOSTART + IO_VID_TINT] | (a_mem[IOSTART + IO_VID_TINT + 1] << 8)) & 0x0fff;
+		unsigned tr = (l_t >> 8) & 15, tg = (l_t >> 4) & 15, tb = l_t & 15, l_keep = 255 - l_amt;
+		for (int i = 0; i < a_w * a_h; ++i) {
+			unsigned c = a_pix[i];
+			unsigned r = (((c >> 8) & 15) * l_keep + tr * l_amt + 127) / 255;
+			unsigned g = (((c >> 4) & 15) * l_keep + tg * l_amt + 127) / 255;
+			unsigned b = ((c & 15) * l_keep + tb * l_amt + 127) / 255;
+			a_pix[i] = (r << 8) | (g << 4) | b;
+		}
+	}
 }	// IO_POWEROFF was written
 
 int mem_driver_poweroff()

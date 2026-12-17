@@ -1,0 +1,1067 @@
+; sector3d816.a - Sector3D, a walk through a small sector level (Doom style), for the
+; 65816: the same as the 68000's (sector3d68.s), routine for routine. The demonstration of
+; the 3D hardware's stage 2 (docs/3d.md).
+;
+; Load it at $20000 and run it: ./bload -a 20000h sector3d/sector3d816.bin, then G 020000.
+; Video mode 6. W A S D or the arrows walk and turn, Shift runs, Space opens and closes the
+; door, M turns mouse look on and off (up and down too), Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
+; The data (sector3dgfx.bin) is at $30000, so everything in it is reached with long
+; addresses, through A and X (the soft switches too). The 65816 is little endian like the
+; hardware, so the numbers go to and fro as they are.
+
+	!cpu 65816
+	!to "sector3d816c.bin", plain
+
+DATA		= $30000
+	!source "sector3dgfx.a"
+
+MYDP		= $d000
+MYSTACK		= $dfff
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_VIEWPAGE	= $dffc18
+IO_DRAWPAGE	= $dffc19
+IO_VIDMODE	= $dffc20
+IO_VIDCONSOLE	= $dffc23
+IO_TICKS	= $dffc24
+IO_MATH_A	= $dffc26
+IO_MATH_B	= $dffc2a
+IO_MATH_OP	= $dffc2c
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+IO_G3_LIST	= $dffe00
+IO_G3_GO	= $dffe03
+IO_G3_FULL	= $dffe05
+IO_FX_OP	= $dffe10
+IO_FX_A		= $dffe14
+IO_FX_B		= $dffe18
+IO_FX_R		= $dffe20
+IO_MOUSE_REL	= $dffe30
+IO_MOUSE_DX	= $dffe31
+IO_MOUSE_DY	= $dffe33
+IO_MOUSE_TAKE	= $dffe36
+IO_VID_FLIP	= $dffe3a
+IO_VID_TINT_AMT	= $dffe3b
+IO_VID_TINT	= $dffe3c
+IO_KEYMAP	= $dffe40
+IO_KEYMAP_OK	= $dffe60
+
+; keys in the key map (USB HID codes)
+K_A		= $04
+K_D		= $07
+K_M		= $10
+K_Q		= $14
+K_S		= $16
+K_W		= $1a
+K_SPACE		= $2c
+K_RIGHT		= $4f
+K_LEFT		= $50
+K_DOWN		= $51
+K_UP		= $52
+K_LSHIFT	= $e1
+K_RSHIFT	= $e5
+
+TURNRATE	= 300			; binary angle steps a tick (60 ticks a second)
+WALKRATE	= $0d00			; 16.16 units a tick: 3 a second
+RUNRATE		= $1a00			; and running, 6
+QTURN		= 2048			; a turn key without the key map: 1/32 of a turn
+MOUSETURN	= 12			; binary angle steps a mouse pixel
+MOUSEPITCH	= 12
+MAXPITCH	= 6000			; how far up and down the view looks (about 33 degrees)
+DOORX		= $84000		; the doorway's middle: 8.25, 9.75
+DOORY		= $9c000
+USEREACH	= $18000		; 1.5: how far Space reaches
+DOORRATE	= $b60			; the door's rise a tick: 2 units in 0.75 seconds
+POOLTINT	= $038			; the tint while in the pool
+POOLAMT		= 72
+GRAVITY		= 98			; the drops: 16.16 units a tick a tick
+SPOUTZ		= $8c00			; where they start: 0.55 up
+WATERZ		= -$6000		; where they end: the pool's surface, -0.375
+
+; the direct page
+t0 = $00
+t1 = $02
+t2 = $04
+t3 = $06
+sinv = $10				; 32 bit numbers
+cosv = $14
+vx = $18
+vy = $1c
+step = $20
+ad = $24				; absdiff's answer
+s1 = $28				; bspwalk's two products
+s2 = $2c
+pi = $30				; drops: the drop's offset in ppos / pvel, in PARTS
+pj = $32
+pn = $34				; and how many are left
+tk = $36				; the ticks left
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; Z clear while the key is held (A changed)
+!macro keydown .k {
+	+A8
+	lda IO_KEYMAP + (.k >> 3)
+	and #1 << (.k & 7)
+	+A16
+}
+; IO_G3_LIST = the list at .l
+!macro setlist .l {
+	lda #.l & $ffff
+	sta IO_G3_LIST
+	+A8
+	lda #.l >> 16
+	sta IO_G3_LIST + 2
+	+A16
+}
+; run the list at .l
+!macro run .l {
+	+setlist .l
+	+A8
+	sta IO_G3_GO
+	+A16
+}
+; .d += .s, .d -= .s (32 bits, on the direct page)
+!macro add32 .d, .s {
+	lda .d
+	clc
+	adc .s
+	sta .d
+	lda .d + 2
+	adc .s + 2
+	sta .d + 2
+}
+!macro sub32 .d, .s {
+	lda .d
+	sec
+	sbc .s
+	sta .d
+	lda .d + 2
+	sbc .s + 2
+	sta .d + 2
+}
+; .d = .s (32 bits)
+!macro mov32 .d, .s {
+	lda .s
+	sta .d
+	lda .s + 2
+	sta .d + 2
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	sta IO_VIEWPAGE
+	+A16
+	; where the walk starts: the camera sector3dgen.py put in the list
+	+mov32 posx, L_CAMERA+4
+	+mov32 posy, L_CAMERA+8
+	lda L_CAMERA+16
+	sta yaw
+	stz pitch
+	lda #START_SECTOR
+	sta sector
+	+mov32 feet, SECTORS+START_SECTOR*16	; the floor there
+	lda feet
+	clc
+	adc #EYE & $ffff
+	sta viewz
+	lda feet+2
+	adc #EYE >> 16
+	sta viewz+2
+	stz doorz
+	stz doorz+2
+	stz doordir
+	stz prevuse
+	stz prevm
+	lda #$1234
+	sta seed
+	ldx #0				; the drops: waiting under the floor
+.pp	stz ppos,x
+	stz ppos+2,x
+	stz ppos+4,x
+	stz ppos+6,x
+	stz ppos+8,x
+	lda #$fffe
+	sta ppos+10,x
+	txa
+	clc
+	adc #12
+	tax
+	cpx #NPART*12
+	bcc .pp
+	lda #1				; draw on page 1 while 0 is shown
+	sta back
+	lda IO_TICKS
+	sta lastticks
+
+!zone loop
+loop:
+	; the time since the last frame, in ticks (at most 8)
+	lda IO_TICKS
+	tax
+	sec
+	sbc lastticks
+	stx lastticks
+	cmp #9
+	bcc +
+	lda #8
++	sta dt
+	stz turn
+	stz fwd
+	stz strafe
+	stz use
+	stz togglem
+	stz run
+	+A8
+	lda IO_KEYMAP_OK
+	+A16
+	bmi +
+	jmp queue			; (no key map: tconsole, nconsole)
++	; the keys held
+	+keydown K_LEFT
+	beq .k1
+	inc turn
+.k1	+keydown K_RIGHT
+	beq .k2
+	dec turn
+.k2	+keydown K_W
+	bne .k3
+	+keydown K_UP
+	beq .k4
+.k3	inc fwd
+.k4	+keydown K_S
+	bne .k5
+	+keydown K_DOWN
+	beq .k6
+.k5	dec fwd
+.k6	+keydown K_D
+	beq .k7
+	inc strafe
+.k7	+keydown K_A
+	beq .k8
+	dec strafe
+.k8	+keydown K_LSHIFT
+	bne .k9
+	+keydown K_RSHIFT
+	beq .k10
+.k9	dec run
+.k10	ldx #0				; Space and M: the moment they go down
+	+keydown K_SPACE
+	beq +
+	dex
++	stx t0
+	lda prevuse
+	eor #$ffff
+	and t0
+	sta use
+	stx prevuse
+	ldx #0
+	+keydown K_M
+	beq +
+	dex
++	stx t0
+	lda prevm
+	eor #$ffff
+	and t0
+	sta togglem
+	stx prevm
+	+keydown K_Q
+	beq +
+	jmp quit
++	+A8
+	sta IO_KEYQ_CLEAR		; (the characters aren't wanted)
+	+A16
+	jmp inputdone
+
+; without a key map, each key in the queue is a tenth of a second's step
+!zone queue
+queue:
+	+A8
+	lda IO_KEYQ_SIZE
+	bne +
+	+A16
+	jmp inputdone
++	!as
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$ff
+	ldx #6
+	stx dt
+	cmp #'A'
+	bcc .q0
+	cmp #'Z'+1
+	bcs .q0
+	ora #$20			; (lower case)
+.q0	cmp #'w'
+	beq .qf
+	cmp #9				; (Up)
+	beq .qf
+	cmp #'s'
+	beq .qb
+	cmp #10				; (Down)
+	beq .qb
+	cmp #'a'
+	beq .ql
+	cmp #'d'
+	beq .qr
+	cmp #8				; (Left)
+	beq .qtl
+	cmp #','
+	beq .qtl
+	cmp #11				; (Right)
+	beq .qtr
+	cmp #'.'
+	beq .qtr
+	cmp #' '
+	beq .qu
+	cmp #'m'
+	beq .qm
+	cmp #'q'
+	bne +
+	jmp quit
++	jmp inputdone
+.qf	inc fwd
+	bra inputdone
+.qb	dec fwd
+	bra inputdone
+.ql	dec strafe
+	bra inputdone
+.qr	inc strafe
+	bra inputdone
+.qtl	lda yaw				; (exactly: 8 keys turn a quarter)
+	clc
+	adc #QTURN
+	sta yaw
+	bra inputdone
+.qtr	lda yaw
+	sec
+	sbc #QTURN
+	sta yaw
+	bra inputdone
+.qu	dec use
+	bra inputdone
+.qm	dec togglem
+
+!zone inputdone
+inputdone:
+	; mouse look: M turns it on and off; across turns, up and down looks
+	lda togglem
+	beq +
+	+A8
+	lda IO_MOUSE_REL
+	eor #$80
+	sta IO_MOUSE_REL
+	+A16
++	+A8
+	sta IO_MOUSE_TAKE
+	+A16
+	lda IO_MOUSE_DX
+	ldx #MOUSETURN
+	jsr smul
+	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+	lda IO_MOUSE_DY			; (at most 1000 either way: no overflow below)
+	bpl .dp
+	cmp #-1000
+	bcs .dok
+	lda #-1000
+	bra .dok
+.dp	cmp #1000
+	bcc .dok
+	lda #1000
+.dok	ldx #MOUSEPITCH
+	jsr smul
+	sta t0
+	lda pitch
+	sec
+	sbc t0
+	sta pitch
+	sec				; at most MAXPITCH (signed)
+	sbc #MAXPITCH
+	bvc +
+	eor #$8000
++	bmi +
+	lda #MAXPITCH
+	sta pitch
++	lda pitch
+	sec
+	sbc #-MAXPITCH
+	bvc +
+	eor #$8000
++	bpl +
+	lda #-MAXPITCH
+	sta pitch
++	lda turn
+	beq .nt
+	lda dt
+	ldx #TURNRATE
+	jsr smul
+	ldx turn
+	bmi .tr
+	clc
+	adc yaw
+	sta yaw
+	bra .nt
+.tr	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+.nt	jsr walk
+	lda use
+	beq +
+	jsr douse
++	jsr door_tick
+	jsr eyes
+	jsr drops
+	; the tint: blue in the pool
+	ldx #0
+	lda sector
+	cmp #S_POOL
+	bne +
+	lda #POOLTINT
+	sta IO_VID_TINT
+	ldx #POOLAMT
++	txa
+	+A8
+	sta IO_VID_TINT_AMT
+	+A16
+	; the camera into the list, and draw on the page that isn't shown
+	+mov32 L_CAMERA+4, posx
+	+mov32 L_CAMERA+8, posy
+	+mov32 L_CAMERA+12, viewz
+	lda yaw
+	sta L_CAMERA+16
+	lda pitch
+	sta L_CAMERA+18
+	+A8
+	lda back
+	sta IO_DRAWPAGE
+	+A16
+	+run FRAMELIST
+	jsr bspwalk
+	+run POSTLIST
+	jsr hud
+	; show it from the console's next frame; wait until it is shown
+	+A8
+	lda back
+	sta IO_VID_FLIP
+.fw	lda IO_VID_FLIP
+	bpl .fw1
+	lda IO_VIDCONSOLE
+	bmi .fw
+.fw1	lda back
+	eor #1
+	sta back
+	+A16
+	jmp loop
+
+!zone quit
+quit:
+	+A8
+	lda #0
+	sta IO_MOUSE_REL
+	sta IO_VID_TINT_AMT
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_KEYQ_CLEAR
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '			; (a clean text screen: page 0 held the pictures)
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; A = A x X, signed (the low 16 bits), with the multiplier
+!zone smul
+smul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #2
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	rts
+
+; step = A x X, unsigned (32 bits)
+!zone umul
+umul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #1
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	sta step
+	lda IO_MATH_A+2
+	sta step+2
+	rts
+
+; walk: fwd and strafe (-1, 0, 1) for dt ticks, through the level with SECTORMOVE
+!zone walk
+walk:
+	lda fwd
+	ora strafe
+	bne +
+	rts
++	lda yaw
+	sta IO_FX_A
+	lda #0
+	sta IO_FX_A+2
+	+A8
+	lda #6				; sin and cos of the yaw
+	sta IO_FX_OP
+	+A16
+	+mov32 sinv, IO_FX_R
+	+mov32 cosv, IO_FX_R+4
+	; forward is (cos, sin), right is (sin, -cos)
+	stz vx
+	stz vx+2
+	stz vy
+	stz vy+2
+	lda fwd
+	beq .f0
+	bmi .fm
+	+add32 vx, cosv
+	+add32 vy, sinv
+	bra .f0
+.fm	+sub32 vx, cosv
+	+sub32 vy, sinv
+.f0	lda strafe
+	beq .s0
+	bmi .sm
+	+add32 vx, sinv
+	+sub32 vy, cosv
+	bra .s0
+.sm	+sub32 vx, sinv
+	+add32 vy, cosv
+.s0	lda #WALKRATE
+	ldx run
+	beq +
+	lda #RUNRATE
++	ldx dt
+	jsr umul			; step = how far
+	+mov32 IO_FX_B, step
+	+mov32 IO_FX_A, vx
+	+A8
+	lda #2				; dx = the direction's x times how far
+	sta IO_FX_OP
+	+A16
+	+mov32 M_MOVE+16, IO_FX_R
+	+mov32 IO_FX_A, vy
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	+mov32 M_MOVE+20, IO_FX_R
+	+mov32 M_MOVE+4, posx
+	+mov32 M_MOVE+8, posy
+	+mov32 M_MOVE+12, feet
+	lda sector
+	sta M_MOVE+36
+	+run MOVELIST
+	+mov32 posx, MOVERES
+	+mov32 posy, MOVERES+4
+	+mov32 feet, MOVERES+8		; the floor where it ended: the feet go there
+	lda MOVERES+12
+	sta sector
+	rts
+
+; the eyes follow the feet, smoothly: an eighth of the way a tick
+!zone eyes
+eyes:
+	lda dt
+	sta tk
+.e0	lda tk
+	bne +
+	rts
++	dec tk
+	lda feet			; vx = where they go, less where they are
+	clc
+	adc #EYE & $ffff
+	sta vx
+	lda feet+2
+	adc #EYE >> 16
+	sta vx+2
+	+sub32 vx, viewz
+	ldx #3				; an eighth (signed)
+.sh	lda vx+2
+	cmp #$8000
+	ror vx+2
+	ror vx
+	dex
+	bne .sh
+	lda vx
+	ora vx+2
+	bne .add
+	lda feet			; (near enough)
+	clc
+	adc #EYE & $ffff
+	sta viewz
+	lda feet+2
+	adc #EYE >> 16
+	sta viewz+2
+	bra .e0
+.add	+add32 viewz, vx
+	bra .e0
+
+; ad = |vx - vy| (32 bits)
+!zone absdiff
+absdiff:
+	lda vx
+	sec
+	sbc vy
+	sta ad
+	lda vx+2
+	sbc vy+2
+	sta ad+2
+	bpl +
+	lda #0
+	sec
+	sbc ad
+	sta ad
+	lda #0
+	sbc ad+2
+	sta ad+2
++	rts
+
+; C clear if ad < the 32 bit constant .c
+!macro below .c {
+	lda ad+2
+	cmp #.c >> 16
+	bne +
+	lda ad
+	cmp #.c & $ffff
++
+}
+
+; Space: the door opens or closes if the player is near it
+!zone douse
+douse:
+	+mov32 vx, posx
+	lda #DOORX & $ffff
+	sta vy
+	lda #DOORX >> 16
+	sta vy+2
+	jsr absdiff
+	+below USEREACH
+	bcc +
+	rts
++	+mov32 sinv, ad			; (|dx|, for later)
+	+mov32 vx, posy
+	lda #DOORY & $ffff
+	sta vy
+	lda #DOORY >> 16
+	sta vy+2
+	jsr absdiff
+	+below USEREACH
+	bcc +
+	rts
++	lda doordir			; moving: turn it round
+	bmi .open
+	bne .close
+	lda doorz			; still: shut opens, open shuts
+	ora doorz+2
+	bne .close
+.open	lda #1
+	sta doordir
+	rts
+.close	lda sinv+2			; (not on the player: within 0.75 of the doorway)
+	bne .shut
+	lda sinv
+	cmp #$c000
+	bcs .shut
+	+below $c000
+	bcs .shut
+	rts
+.shut	lda #-1
+	sta doordir
+	rts
+
+; the door moving, dt ticks on: its sector's ceiling in the table
+!zone door_tick
+door_tick:
+	lda doordir
+	bne +
+	rts
++	lda dt
+	ldx #DOORRATE
+	jsr umul			; step = how far
+	lda doordir
+	bmi .down
+	+add32 doorz, step
+	lda doorz+2			; at DOOR_OPEN or past it: open
+	cmp #DOOR_OPEN >> 16
+	bne +
+	lda doorz
+	cmp #DOOR_OPEN & $ffff
++	bcc .set
+	lda #DOOR_OPEN & $ffff
+	sta doorz
+	lda #DOOR_OPEN >> 16
+	sta doorz+2
+	stz doordir
+	bra .set
+.down	+sub32 doorz, step
+	lda doorz+2
+	bmi .shut
+	ora doorz
+	bne .set
+.shut	stz doorz			; (shut)
+	stz doorz+2
+	stz doordir
+.set	+mov32 SECTORS+S_DOOR*16+4, doorz
+	rts
+
+; walk the BSP tree from ROOT, nearest first: each subsector's segs drawn by SEGLIST,
+; until every column is closed (IO_G3_FULL)
+!zone bspwalk
+bspwalk:
+	lda #ROOT
+	sta bspstack
+	lda #2
+	sta bsp_sp
+.next	lda bsp_sp
+	bne +
+	rts
++	+A8
+	lda IO_G3_FULL
+	+A16
+	bpl +
+	rts
++	ldx bsp_sp
+	dex
+	dex
+	stx bsp_sp
+	lda bspstack,x
+	bpl +
+	jmp .leaf			; (bit 15: a subsector)
++	asl				; x 20
+	asl
+	sta t0
+	asl
+	asl
+	clc
+	adc t0
+	tax
+	; which side of the partition the player is on: (x - px) dy against (y - py) dx
+	lda posx
+	sec
+	sbc NODES,x
+	sta IO_FX_A
+	lda posx+2
+	sbc NODES+2,x
+	sta IO_FX_A+2
+	lda NODES+12,x
+	sta IO_FX_B
+	lda NODES+14,x
+	sta IO_FX_B+2
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	+mov32 s1, IO_FX_R
+	lda posy
+	sec
+	sbc NODES+4,x
+	sta IO_FX_A
+	lda posy+2
+	sbc NODES+6,x
+	sta IO_FX_A+2
+	lda NODES+8,x
+	sta IO_FX_B
+	lda NODES+10,x
+	sta IO_FX_B+2
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	+mov32 s2, IO_FX_R
+	lda NODES+16,x			; the right child
+	sta t1
+	lda NODES+18,x			; the left
+	sta t2
+	ldx bsp_sp
+	+sub32 s1, s2			; s1 - s2 > 0: on the right
+	lda s1+2
+	bmi .left
+	ora s1
+	beq .left
+	lda t2				; on the right: it first (pushed last)
+	sta bspstack,x
+	lda t1
+	sta bspstack+2,x
+	bra .push
+.left	lda t1
+	sta bspstack,x
+	lda t2
+	sta bspstack+2,x
+.push	inx
+	inx
+	inx
+	inx
+	stx bsp_sp
+	jmp .next
+.leaf	and #$7fff
+	asl
+	asl
+	asl
+	tax
+	lda SUBSECTORS,x		; its first seg and how many
+	sta L_SEGS+8
+	lda SUBSECTORS+2,x
+	sta L_SEGS+10
+	+run SEGLIST
+	jmp .next
+
+; the fountain's drops, dt ticks on: each falls, and one that reaches the water is thrown
+; up again from the spout (one a tick, so they spread out)
+!zone drops
+drops:
+	lda dt
+	sta tk
+.t0	lda tk
+	bne +
+	jmp .copy
++	dec tk
+	stz spawned
+	ldx #0
+.p0	lda ppos+8,x			; z at the water or below?
+	sec
+	sbc #WATERZ & $ffff
+	lda ppos+10,x
+	sbc #WATERZ >> 16
+	bpl .fly
+	lda spawned
+	beq +
+	jmp .pn
++	dec spawned
+	stx pi
+	jsr rand			; vx, vy: -1/64 - 1/64 a tick
+	ldx pi
+	and #$7ff
+	sec
+	sbc #$400
+	sta pvel,x
+	lda #0
+	sbc #0
+	sta pvel+2,x
+	jsr rand
+	ldx pi
+	and #$7ff
+	sec
+	sbc #$400
+	sta pvel+4,x
+	lda #0
+	sbc #0
+	sta pvel+6,x
+	jsr rand
+	ldx pi
+	and #$3ff
+	clc
+	adc #$a00
+	sta pvel+8,x			; vz
+	stz pvel+10,x
+	stz ppos,x			; from the spout at 4, 4
+	lda #4
+	sta ppos+2,x
+	stz ppos+4,x
+	sta ppos+6,x
+	lda #SPOUTZ
+	sta ppos+8,x
+	stz ppos+10,x
+	bra .pn
+.fly	lda pvel+8,x
+	sec
+	sbc #GRAVITY
+	sta pvel+8,x
+	lda pvel+10,x
+	sbc #0
+	sta pvel+10,x
+	ldy #3				; x, y, z += their speeds
+.ad	lda ppos,x
+	clc
+	adc pvel,x
+	sta ppos,x
+	lda ppos+2,x
+	adc pvel+2,x
+	sta ppos+2,x
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .ad
+	txa
+	sec
+	sbc #12
+	tax
+.pn	txa
+	clc
+	adc #12
+	tax
+	cpx #NPART*12
+	bcs +
+	jmp .p0
++	jmp .t0
+	; into the list
+.copy	ldy #0
+	ldx #0
+.c0	lda ppos,y
+	sta PARTS,x
+	lda ppos+2,y
+	sta PARTS+2,x
+	lda ppos+4,y
+	sta PARTS+4,x
+	lda ppos+6,y
+	sta PARTS+6,x
+	lda ppos+8,y
+	sta PARTS+8,x
+	lda ppos+10,y
+	sta PARTS+10,x
+	tya
+	clc
+	adc #12
+	tay
+	txa
+	clc
+	adc #16
+	tax
+	cpy #NPART*12
+	bcc .c0
+	rts
+
+; A = a pseudo random number
+!zone rand
+rand:
+	lda seed
+	ldx #25173
+	jsr smul
+	clc
+	adc #13849
+	sta seed
+	xba
+	rts
+
+; the help line in the status bar, with the character plotter
+!zone hud
+hud:
+	lda #60
+	sta IO_GR_BLIT_DX
+	lda #252
+	sta IO_GR_BLIT_DY
+	lda #$0fff
+	sta IO_GR_BLIT_COLOR
+	lda #$8000			; (no background)
+	sta IO_GR_CHAR_BG
+	+A8
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	ldx #0
+.c	lda helptext,x
+	beq .d
+	sta IO_GR_CHAR
+	inx
+	bra .c
+.d	+A16
+	rts
+
+helptext:
+	!text "WASD/ARROWS WALK  SHIFT RUN  SPACE DOOR  M MOUSE LOOK  Q QUIT", 0
+
+oldsp:		!16 0
+posx:		!32 0			; where the player is (16.16)
+posy:		!32 0
+feet:		!32 0			; the floor under the player
+viewz:		!32 0			; the eyes' height
+doorz:		!32 0			; the door's ceiling: 0 shut, DOOR_OPEN open
+yaw:		!16 0
+pitch:		!16 0
+sector:		!16 0			; the sector the player is in
+doordir:	!16 0			; 1 opening, -1 shutting, 0 still
+seed:		!16 0
+dt:		!16 0			; ticks since the last frame
+lastticks:	!16 0
+turn:		!16 0			; this frame's: -1, 0, 1
+fwd:		!16 0
+strafe:		!16 0
+use:		!16 0			; this frame's: $FFFF Space, M pressed; Shift held
+togglem:	!16 0
+run:		!16 0
+prevuse:	!16 0			; Space and M as they were
+prevm:		!16 0
+back:		!16 0			; the page drawn on
+oldmode:	!16 0
+spawned:	!16 0			; a drop thrown this tick
+bsp_sp:		!16 0			; bspstack's depth, in bytes
+bspstack:	!fill 128, 0
+ppos:		!fill NPART*12, 0	; the drops: x, y, z
+pvel:		!fill NPART*12, 0	; and how they move a tick

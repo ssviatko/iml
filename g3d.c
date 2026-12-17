@@ -3,7 +3,8 @@
 // the soft switch is written, and costs the CPU no cycles.
 //
 // Stage 1 (the Wolfenstein style): TARGET, DEPTH, CAMERA, TEXTURES, LIGHT, CLEAR, COLUMNS,
-// SPRITE, BLITSCALE, OVERLAP, GRID, RAYCAST, RAYQUERY and GRIDMOVE. Numbers come and go as
+// SPRITE, BLITSCALE, OVERLAP, GRID, RAYCAST, RAYQUERY and GRIDMOVE. Stage 2 (the Doom
+// style): SPANS, PARTICLES, FRAMEBEGIN, SECTORS, SEGS, SKY and SECTORMOVE. Numbers come and go as
 // 16.16 fixed point; inside, the geometry is done in doubles.
 #include "memio_driver.h"
 #include "g3d.h"
@@ -1078,6 +1079,516 @@ static int c_overlap(int fl, uint32_t a, int len)
 	return 1;
 }
 
+// ---- stage 2: the sector renderer (FRAMEBEGIN, SECTORS, SKY, SEGS), SPANS, PARTICLES ----
+
+#define MAXCOL 1024			// the widest view FRAMEBEGIN takes
+#define NOTEX 0xffff			// a texture of $FFFF: none (a sector's ceiling: the sky)
+
+static struct {				// SECTORS
+	uint32_t tab;
+	int n;
+	double scale;			// texels per world unit
+} SC;
+static struct {				// SKY
+	int tex, rep;
+} SK;
+static struct {				// the frame FRAMEBEGIN started: each column's open rows
+	int on;
+	int l, t, r, b;			// its view
+	uint32_t tb;			// and target
+	int open;			// the columns still open
+	int16_t top[MAXCOL], bot[MAXCOL];
+} F;
+
+typedef struct {
+	double fz, cz;
+	int ft, ct, lev;
+} sec_t;
+
+static int sec_get(int a_n, sec_t *s)
+{
+	if ((a_n < 0) || (a_n >= SC.n))
+		return 0;
+	uint32_t e = SC.tab + (uint32_t)a_n * 16;
+	s->fz = fx16(e);
+	s->cz = fx16(e + 4);
+	s->ft = r16(e + 8);
+	s->ct = r16(e + 10);
+	s->lev = r8(e + 12);
+	return 1;
+}
+
+static inline int lim255(int v) { return (v < 0) ? 0 : (v > 255) ? 255 : v; }
+
+// FRAMEBEGIN (30): every column of the view open, IO_G3_FULL $00, the depth buffer cleared
+static int c_framebegin(void)
+{
+	if (!tgt_resolve() || (vr - vl > MAXCOL))
+		return 0;
+	F.l = vl;
+	F.t = vt;
+	F.r = vr;
+	F.b = vb;
+	F.tb = tb;
+	for (int x = 0; x < vr - vl; ++x) {
+		F.top[x] = vt;
+		F.bot[x] = vb;
+	}
+	F.open = (vb > vt) ? vr - vl : 0;
+	F.on = 1;
+	if (dok) {
+		uint32_t n = dpp ? (uint32_t)(vr - vl) * (vb - vt) : (uint32_t)(vr - vl);
+		for (uint32_t i = 0; i < n; ++i)
+			w32(db + i * 4, FAR);
+	}
+	IO[IO_G3_FULL] = F.open ? 0 : 0x80;
+	return 1;
+}
+
+// a floor or ceiling at height H over rows Y0 - Y1 of column X, whose ray is RDX, RDY: its
+// texture TN (the sky if a ceiling's is NOTEX), light A_LEV
+static int plane_col(int x, int y0, int y1, double h, int tn, int a_lev, double rdx, double rdy, int a_ceil)
+{
+	if (y0 >= y1)
+		return 1;
+	tex_t t;
+	if (tn == NOTEX) {
+		if (!a_ceil)
+			return 1;		// (a floor with no texture: not drawn)
+		if (!tex_get(SK.tex, &t))
+			return 0;
+		double ang = atan2(rdy, rdx) / (2 * M_PI);
+		int u = (int)floor(-ang * (SK.rep ? SK.rep : 1) * t.w) & (t.w - 1);
+		for (int y = y0; y < y1; ++y) {
+			if (dpp && dok && (s32(didx(x, y)) < FAR))
+				continue;	// (a masked wall in front)
+			int v = (int)floor(t.h + (y + 0.5 - chor) * t.h / C.f);
+			v = (v < 0) ? 0 : (v >= t.h) ? t.h - 1 : v;
+			put(x, y, texel(&t, u, v), 0);
+		}
+		return 1;
+	}
+	if (!tex_get(tn, &t))
+		return 0;
+	double l_h = a_ceil ? h - C.z : C.z - h;
+	if (l_h <= 0)
+		return 1;			// (the plane faces away)
+	for (int y = y0; y < y1; ++y) {
+		double den = a_ceil ? chor - (y + 0.5) : (y + 0.5) - chor;
+		if (den <= 0)
+			continue;
+		double dist = l_h * C.f / den;
+		int32_t dep = to16(dist);
+		if (dpp && !dtest(x, y, dep, 1))
+			continue;
+		double wx = C.x + rdx * dist, wy = C.y + rdy * dist;
+		unsigned c = texel(&t, (int)floor(wx * SC.scale) & (t.w - 1), (int)floor(-wy * SC.scale) & (t.h - 1));
+		put(x, y, shade(c, a_lev, dist, 0), 0);
+		if (dpp)
+			dwrite(x, y, dep, 2);
+	}
+	return 1;
+}
+
+// a piece of wall over rows Y0 - Y1 of column X at depth D: texture TN at u U (world
+// units), v VOFF + (VREF - z). A_MASKED: see-through texels are skipped
+static int wall_col(int x, int y0, int y1, double d, int tn, double u, double vref, double voff, int a_lev, int a_masked)
+{
+	if ((y0 >= y1) || (tn == NOTEX))
+		return 1;
+	tex_t t;
+	if (!tex_get(tn, &t))
+		return 0;
+	int tu = (int)floor(u * SC.scale) & (t.w - 1);
+	int32_t dep = to16(d);
+	double l_zpr = d / C.f;		// z per row
+	for (int y = y0; y < y1; ++y) {
+		if (dpp && !dtest(x, y, dep, 1))
+			continue;
+		double z = C.z + (chor - (y + 0.5)) * l_zpr;
+		unsigned c = texel(&t, tu, (int)floor((voff + vref - z) * SC.scale) & (t.h - 1));
+		if (a_masked && (c & 0x8000))
+			continue;
+		put(x, y, shade(c, a_lev, d, 0), 0);
+		if (dpp)
+			dwrite(x, y, dep, 2);
+	}
+	return 1;
+}
+
+static inline int rowof(double y) { return (int)ceil(y - 0.5); }
+
+// close column X (relative to the view) at depth D
+static void col_close(int i, double d)
+{
+	F.top[i] = F.bot[i];
+	--F.open;
+	if (dok && !dpp)
+		dwrite(F.l + i, 0, to16(d), 2);
+}
+
+// one wall of SEGS, its entry at E
+static int seg_draw(uint32_t e)
+{
+	double x1 = fx16(e), y1 = fx16(e + 4), x2 = fx16(e + 8), y2 = fx16(e + 12);
+	int fs = r16(e + 16), bs = r16(e + 18);
+	int t_up = r16(e + 20), t_mid = r16(e + 22), t_low = r16(e + 24);
+	double u0 = fx16(e + 28), voff = fx16(e + 32);
+	int fl = r8(e + 36), dlev = (int8_t)r8(e + 37);
+	double len = hypot(x2 - x1, y2 - y1);
+	if (len <= 0)
+		return 1;
+	// the front is on the right going from the first end to the second
+	if ((C.x - x1) * (y2 - y1) - (C.y - y1) * (x2 - x1) <= 0) {
+		if ((bs == NOTEX) || (fl & 16))
+			return 1;		// (a solid wall, or one seen from its front only, from behind)
+		double t;
+		t = x1; x1 = x2; x2 = t;
+		t = y1; y1 = y2; y2 = t;
+		int s = fs; fs = bs; bs = s;
+	}
+	int two = (bs != NOTEX);
+	sec_t Fs, Bs;
+	if (!sec_get(fs, &Fs) || (two && !sec_get(bs, &Bs)))
+		return 0;
+	// into view space: depth along the view, and across it (to the right)
+	double d1 = (x1 - C.x) * cdx + (y1 - C.y) * cdy, l1 = (x1 - C.x) * crx + (y1 - C.y) * cry;
+	double d2 = (x2 - C.x) * cdx + (y2 - C.y) * cdy, l2 = (x2 - C.x) * crx + (y2 - C.y) * cry;
+	double l_near = (C.nearp > 1.0 / 256) ? C.nearp : 1.0 / 256;
+	if ((d1 < l_near) && (d2 < l_near))
+		return 1;
+	double ta = 0, tz = 1;		// the part in front of the near plane
+	if (d1 < l_near)
+		ta = (l_near - d1) / (d2 - d1);
+	if (d2 < l_near)
+		tz = (l_near - d1) / (d2 - d1);
+	double dd = d2 - d1, dl = l2 - l1;
+	double sxa = C.sx + C.f * (l1 + ta * dl) / (d1 + ta * dd);
+	double sxz = C.sx + C.f * (l1 + tz * dl) / (d1 + tz * dd);
+	if (sxa >= sxz)
+		return 1;
+	int xa = rowof(sxa), xz = rowof(sxz);
+	if (xa < F.l) xa = F.l;
+	if (xz > F.r) xz = F.r;
+	int lev = lim255(Fs.lev + dlev);
+	int l_skyhack = two && (Fs.ct == NOTEX) && (Bs.ct == NOTEX);
+	for (int x = xa; x < xz; ++x) {
+		int i = x - F.l;
+		int top = F.top[i], bot = F.bot[i];
+		if (top >= bot)
+			continue;
+		double k = (x + 0.5 - C.sx) / C.f;
+		double den = dl - k * dd;
+		if (fabs(den) < 1e-12)
+			continue;
+		double t = (k * d1 - l1) / den;
+		t = (t < ta) ? ta : (t > tz) ? tz : t;
+		double d = d1 + t * dd;
+		if (d < l_near)
+			d = l_near;
+		double u = u0 + t * len;
+		double rdx = cdx + crx * k, rdy = cdy + cry * k;
+		double sc = C.f / d;
+		int wy0 = rowof(chor - (Fs.cz - C.z) * sc), wy1 = rowof(chor - (Fs.fz - C.z) * sc);
+		int by0 = 0, by1 = 0;
+		if (two) {
+			by0 = rowof(chor - (Bs.cz - C.z) * sc);
+			by1 = rowof(chor - (Bs.fz - C.z) * sc);
+		}
+		// the ceiling above the wall, the floor below it
+		int l_cend = (l_skyhack && (by0 > wy0)) ? by0 : wy0;
+		if (!plane_col(x, top, (l_cend < bot) ? l_cend : bot, Fs.cz, Fs.ct, Fs.lev, rdx, rdy, 1))
+			return 0;
+		if (!plane_col(x, (wy1 > top) ? wy1 : top, bot, Fs.fz, Fs.ft, Fs.lev, rdx, rdy, 0))
+			return 0;
+		int a0 = (wy0 > top) ? wy0 : top, a1 = (wy1 < bot) ? wy1 : bot;
+		if (!two) {
+			double vref = (fl & 1) ? Fs.fz : Fs.cz;
+			if (!wall_col(x, a0, a1, d, t_mid, u, vref, voff, lev, 0))
+				return 0;
+			col_close(i, d);
+			continue;
+		}
+		if ((Bs.cz < Fs.cz) && !l_skyhack) {
+			double vref = (fl & 2) ? Fs.cz : Bs.cz;
+			if (!wall_col(x, a0, (by0 < a1) ? by0 : a1, d, t_up, u, vref, voff, lev, 0))
+				return 0;
+		}
+		if (Bs.fz > Fs.fz) {
+			double vref = (fl & 1) ? Fs.fz : Bs.fz;
+			if (!wall_col(x, (by1 > a0) ? by1 : a0, a1, d, t_low, u, vref, voff, lev, 0))
+				return 0;
+		}
+		int o0 = (by0 > a0) ? by0 : a0, o1 = (by1 < a1) ? by1 : a1;	// the opening
+		if ((fl & 4) && (o0 < o1)) {
+			double vref = (fl & 1) ? ((Fs.fz > Bs.fz) ? Fs.fz : Bs.fz) : ((Fs.cz < Bs.cz) ? Fs.cz : Bs.cz);
+			if (!wall_col(x, o0, o1, d, t_mid, u, vref, voff, lev, 1))
+				return 0;
+		}
+		if (o0 > top)
+			F.top[i] = o0;
+		if (o1 < bot)
+			F.bot[i] = o1;
+		if (F.top[i] >= F.bot[i])
+			col_close(i, d);
+	}
+	return 1;
+}
+
+// SEGS (32): the seg table's address, the first seg, how many
+static int c_segs(uint32_t a)
+{
+	if (!F.on || !cam_resolve() || !tgt_resolve())
+		return 0;
+	if ((vl != F.l) || (vt != F.t) || (vr != F.r) || (vb != F.b) || (tb != F.tb))
+		return 0;			// (not the view FRAMEBEGIN started)
+	uint32_t l_tab = r32(a + 4) & MEMTOP;
+	int l_first = r16(a + 8), n = r16(a + 10);
+	for (int i = 0; (i < n) && F.open; ++i)
+		if (!seg_draw(l_tab + (uint32_t)(l_first + i) * 40))
+			return 0;
+	IO[IO_G3_FULL] = F.open ? 0 : 0x80;
+	return 1;
+}
+
+// SPANS (11): horizontal runs of texture
+static int c_spans(uint32_t a, int len)
+{
+	if (!tgt_resolve())
+		return 0;
+	int n = r16(a + 4);
+	if (6 + n * 32 > len)
+		return 0;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 6 + i * 32;
+		int y = s16(e), x0 = s16(e + 2), x1 = s16(e + 4);
+		tex_t t;
+		if (!tex_get(r16(e + 6), &t))
+			return 0;
+		int64_t u = s32(e + 8), v = s32(e + 12), du = s32(e + 16), dv = s32(e + 20);
+		int lev = r8(e + 24), fl = r8(e + 25);
+		int32_t dep = s32(e + 28);
+		if ((y < vt) || (y >= vb))
+			continue;
+		int a0 = (x0 < vl) ? vl : x0, a1 = (x1 > vr) ? vr : x1;
+		u += du * (a0 - x0);
+		v += dv * (a0 - x0);
+		double dd = dep / 65536.0;
+		for (int x = a0; x < a1; ++x, u += du, v += dv) {
+			if (!dtest(x, y, dep, fl))
+				continue;
+			unsigned c = texel(&t, (int)(u >> 16), (int)(v >> 16));
+			if ((fl & 4) && (c & 0x8000))
+				continue;
+			put(x, y, shade(c, lev, dd, fl), fl);
+			dwrite(x, y, dep, fl);
+		}
+	}
+	return 1;
+}
+
+// PARTICLES (13): squares in the world, the command's draw flags
+static int c_particles(int fl, uint32_t a, int len)
+{
+	if (!tgt_resolve() || !cam_resolve())
+		return 0;
+	int n = r16(a + 4);
+	if (6 + n * 16 > len)
+		return 0;
+	double l_near = (C.nearp > 1.0 / 65536) ? C.nearp : 1.0 / 65536;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 6 + i * 16;
+		double rx = fx16(e) - C.x, ry = fx16(e + 4) - C.y, z = fx16(e + 8);
+		unsigned col = r16(e + 12);
+		double size = r16(e + 14) / 256.0;
+		double d = rx * cdx + ry * cdy;
+		if (d < l_near)
+			continue;
+		double k = C.f / d;
+		double px = C.sx + (rx * crx + ry * cry) * k, py = chor - (z - C.z) * k;
+		double s = size * k;
+		if (s < 1)
+			s = 1;
+		int x0 = rowof(px - s / 2), x1 = rowof(px + s / 2), y0 = rowof(py - s / 2), y1 = rowof(py + s / 2);
+		if (x1 <= x0) x1 = x0 + 1;
+		if (y1 <= y0) y1 = y0 + 1;
+		if (x0 < vl) x0 = vl;
+		if (x1 > vr) x1 = vr;
+		if (y0 < vt) y0 = vt;
+		if (y1 > vb) y1 = vb;
+		int32_t dep = to16(d);
+		unsigned c = shade(col, 255, d, fl);
+		for (int y = y0; y < y1; ++y)
+			for (int x = x0; x < x1; ++x) {
+				if (!dtest(x, y, dep, fl))
+					continue;
+				put(x, y, c, fl);
+				if (dpp)
+					dwrite(x, y, dep, fl);
+			}
+		if (!dpp)
+			for (int x = x0; x < x1; ++x)
+				if ((y0 < y1) && dtest(x, 0, dep, fl))
+					dwrite(x, 0, dep, fl);
+	}
+	return 1;
+}
+
+// ---- SECTORMOVE (34) ----
+
+// the point of the segment A - B nearest P
+static void seg_near(double px, double py, double ax, double ay, double bx, double by, double *qx, double *qy)
+{
+	double vx = bx - ax, vy = by - ay, l2 = vx * vx + vy * vy;
+	double t = (l2 > 0) ? ((px - ax) * vx + (py - ay) * vy) / l2 : 0;
+	t = (t < 0) ? 0 : (t > 1) ? 1 : t;
+	*qx = ax + t * vx;
+	*qy = ay + t * vy;
+}
+
+static double seg_dist(double px, double py, uint32_t e)
+{
+	double qx, qy;
+	seg_near(px, py, fx16(e), fx16(e + 4), fx16(e + 8), fx16(e + 12), &qx, &qy);
+	return hypot(px - qx, py - qy);
+}
+
+// which side of seg E the point is on: > 0 the front (the right going from end 1 to 2)
+static double seg_side(double px, double py, uint32_t e)
+{
+	double x1 = fx16(e), y1 = fx16(e + 4);
+	return (px - x1) * (fx16(e + 12) - y1) - (py - y1) * (fx16(e + 8) - x1);
+}
+
+// does seg E stop a cylinder at PX, PY (feet Z, height H, climbing STEP)?
+static int sm_blocks(uint32_t e, double px, double py, double z, double h, double step)
+{
+	int bs = r16(e + 18);
+	if ((bs == NOTEX) || (r8(e + 36) & 8))
+		return 1;
+	sec_t o;
+	if (!sec_get((seg_side(px, py, e) > 0) ? bs : r16(e + 16), &o))
+		return 1;
+	if (o.fz > z + step)
+		return 1;
+	return o.cz - ((o.fz > z) ? o.fz : z) < h;
+}
+
+// the first seg (of N at SEGS) that stops a move from X, Y to NX, NY: -1 if none. A wall
+// only stops a cylinder that comes nearer to it, so one that starts touching can leave
+static int sm_hit(uint32_t segs, int n, double x, double y, double nx, double ny, double r, double z, double h, double step)
+{
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = segs + (uint32_t)i * 40;
+		double dn = seg_dist(nx, ny, e);
+		if ((dn < r) && (dn < seg_dist(x, y, e) - 1e-9) && sm_blocks(e, x, y, z, h, step))
+			return i;
+	}
+	return -1;
+}
+
+// the sector after a move from X, Y to NX, NY: the joined walls it crossed
+static int sm_cross(uint32_t segs, int n, double x, double y, double nx, double ny, int sect)
+{
+	double sx = nx - x, sy = ny - y;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = segs + (uint32_t)i * 40;
+		if (r16(e + 18) == NOTEX)
+			continue;
+		double o1 = seg_side(x, y, e), o2 = seg_side(nx, ny, e);
+		if ((o1 > 0) == (o2 > 0))
+			continue;
+		double ax = fx16(e), ay = fx16(e + 4), bx = fx16(e + 8), by = fx16(e + 12);
+		double p1 = (ax - x) * sy - (ay - y) * sx, p2 = (bx - x) * sy - (by - y) * sx;
+		if (((p1 > 0) == (p2 > 0)) && (p1 != 0) && (p2 != 0))
+			continue;		// (the wall's line, but beyond its ends)
+		sect = (o2 > 0) ? r16(e + 16) : r16(e + 18);
+	}
+	return sect;
+}
+
+static int c_sectormove(uint32_t a)
+{
+	double x = fx16(a + 4), y = fx16(a + 8), z = fx16(a + 12);
+	double mx = fx16(a + 16), my = fx16(a + 20), r = fx16(a + 24), h = fx16(a + 28), step = fx16(a + 32);
+	int sect = r16(a + 36), n = r16(a + 38);
+	uint32_t segs = r32(a + 40) & MEMTOP, res = r32(a + 44) & MEMTOP;
+	if (!mem_driver_writable(res, 18) || (r <= 0))
+		return 0;
+	sec_t s;
+	if (!sec_get(sect, &s))
+		return 0;
+	int l_stop = 0, l_hit = NOTEX;
+	for (int l_slides = 0;; ) {
+		double l_len = hypot(mx, my);
+		if (l_len < 1e-9)
+			break;
+		int steps = (int)ceil(l_len / (r * 0.5));
+		steps = (steps < 1) ? 1 : (steps > 4096) ? 4096 : steps;
+		double sx = mx / steps, sy = my / steps;
+		int l_coll = -1, st;
+		for (st = 0; st < steps; ++st) {
+			double nx = x + sx, ny = y + sy;
+			l_coll = sm_hit(segs, n, x, y, nx, ny, r, z, h, step);
+			if (l_coll >= 0) {
+				// as far as it goes into this step before it touches
+				double lo = 0, hi = 1;
+				for (int k = 0; k < 12; ++k) {
+					double mid = (lo + hi) / 2;
+					if (sm_hit(segs, n, x, y, x + sx * mid, y + sy * mid, r, z, h, step) >= 0)
+						hi = mid;
+					else
+						lo = mid;
+				}
+				nx = x + sx * lo;
+				ny = y + sy * lo;
+				sect = sm_cross(segs, n, x, y, nx, ny, sect);
+				x = nx;
+				y = ny;
+				sx *= 1 - lo;	// (what's left of this step)
+				sy *= 1 - lo;
+				break;
+			}
+			sect = sm_cross(segs, n, x, y, nx, ny, sect);
+			x = nx;
+			y = ny;
+		}
+		if (l_coll < 0)
+			break;
+		l_stop = 1;
+		l_hit = l_coll;
+		if (++l_slides > 3)
+			break;
+		// slide: what's left of the motion, without its part into the wall
+		double rx = sx + (mx / steps) * (steps - st - 1), ry = sy + (my / steps) * (steps - st - 1);
+		uint32_t e = segs + (uint32_t)l_coll * 40;
+		double qx, qy;
+		seg_near(x, y, fx16(e), fx16(e + 4), fx16(e + 8), fx16(e + 12), &qx, &qy);
+		double nxv = x - qx, nyv = y - qy, nl = hypot(nxv, nyv);
+		if (nl < 1e-12)
+			break;
+		nxv /= nl;
+		nyv /= nl;
+		double p = rx * nxv + ry * nyv;
+		if (p < 0) {
+			rx -= nxv * p;
+			ry -= nyv * p;
+		}
+		mx = rx;
+		my = ry;
+	}
+	if (!sec_get(sect, &s))
+		s.fz = z;
+	w32(res, to16(x));
+	w32(res + 4, to16(y));
+	w32(res + 8, to16(s.fz));
+	w16(res + 12, sect);
+	w16(res + 14, l_hit);
+	w8(res + 16, l_stop);
+	w8(res + 17, 0);
+	return 1;
+}
+
 // ---- the command processor ----
 
 // one command at A (its flags FL, its length LEN): 0 if it stops the list
@@ -1085,8 +1596,9 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 {
 	static const int l_min[47] = {
 		[1] = 22, [2] = 10, [3] = 34, [4] = 10, [5] = 16, [6] = 6,
-		[10] = 6, [12] = 6, [14] = 22, [15] = 40,
+		[10] = 6, [11] = 6, [12] = 6, [13] = 6, [14] = 22, [15] = 40,
 		[19] = 20, [20] = 30, [21] = 24, [22] = 28,
+		[30] = 4, [31] = 10, [32] = 12, [33] = 8, [34] = 48,
 	};
 	if ((a_cmd > 46) || !l_min[a_cmd] || (len < l_min[a_cmd]))
 		return 0;		// (unknown, not in this stage, or too short)
@@ -1149,6 +1661,25 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		return c_rayquery(fl, a);
 	case 22:
 		return c_gridmove(a);
+	case 11:
+		return c_spans(a, len);
+	case 13:
+		return c_particles(fl, a, len);
+	case 30:
+		return c_framebegin();
+	case 31:		// SECTORS
+		SC.tab = r32(a + 4) & MEMTOP;
+		SC.n = r16(a + 8);
+		SC.scale = ((len >= 12) && r16(a + 10)) ? r16(a + 10) : 64;
+		return 1;
+	case 32:
+		return c_segs(a);
+	case 33:		// SKY
+		SK.tex = r16(a + 4);
+		SK.rep = r16(a + 6);
+		return 1;
+	case 34:
+		return c_sectormove(a);
 	}
 	return 0;
 }
@@ -1305,6 +1836,9 @@ void g3d_reset(unsigned char *a_mem)
 	memset(&X, 0, sizeof(X));
 	memset(&L, 0, sizeof(L));
 	memset(&G, 0, sizeof(G));
+	memset(&SC, 0, sizeof(SC));
+	memset(&SK, 0, sizeof(SK));
+	F.on = 0;
 	g_lastx = tot(IO_MOUSE_TOTX);
 	g_lasty = tot(IO_MOUSE_TOTY);
 	g_lastw = tot(IO_MOUSE_TOTW);
