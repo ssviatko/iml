@@ -567,7 +567,13 @@ int main(int argc, char **argv)
 
             switch(event.type) {
             case FocusOut:
-                // every key counts as let go, and relative mode ends
+                // every key counts as let go, and relative mode ends. Not for a grab: the
+                // desktop or an input method (IBus takes Shift) grabs the keyboard for a
+                // moment when a modifier goes down, which X reports as the focus going
+                // (mode NotifyGrab) and coming back (NotifyUngrab), though it never left
+                if ((event.xfocus.mode == NotifyGrab) || (event.xfocus.mode == NotifyUngrab) ||
+                    (event.xfocus.detail == NotifyInferior))
+                    break;
                 con_keys_up(mem_driver_buffer());
                 mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;
                 break;
