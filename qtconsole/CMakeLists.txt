@@ -26,11 +26,12 @@ qt_add_executable(qconsole
     preferencesdialog.cpp preferencesdialog.h
     iml_link.c iml_link.h
     ${IML_DIR}/memio_driver.c
+    ${IML_DIR}/g3d.c
     ${IML_DIR}/sound.c
 )
 # memio_driver.c uses its const variables as case labels, which gcc only accepts when it
 # optimizes: the C files are always built -O3, as the Makefile builds them (Debug too)
-set_source_files_properties(iml_link.c ${IML_DIR}/memio_driver.c ${IML_DIR}/sound.c
+set_source_files_properties(iml_link.c ${IML_DIR}/memio_driver.c ${IML_DIR}/g3d.c ${IML_DIR}/sound.c
     PROPERTIES COMPILE_OPTIONS "-O3")
 target_include_directories(qconsole PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${IML_DIR})
 target_link_libraries(qconsole PRIVATE Qt6::Widgets Threads::Threads m)

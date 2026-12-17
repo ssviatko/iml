@@ -9,6 +9,7 @@
 
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
+#include <X11/XKBlib.h>
 
 #include "memio_driver.h"
 #include "char_rom.h"
@@ -418,7 +419,10 @@ int main(int argc, char **argv)
     XSync(dpy, True);
 
     // we want to get MapNotify events
-    XSelectInput(dpy, win, StructureNotifyMask | ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask | KeyReleaseMask | ButtonReleaseMask);
+    XSelectInput(dpy, win, StructureNotifyMask | ExposureMask | ButtonPressMask | PointerMotionMask | KeyPressMask | KeyReleaseMask | ButtonReleaseMask | FocusChangeMask);
+    // a key held down sends no releases while it repeats, so the key map (docs/3d.md)
+    // sees one press
+    XkbSetDetectableAutoRepeat(dpy, True, NULL);
 
     Atom wm_delete = XInternAtom(dpy, "WM_DELETE_WINDOW", 1);
     XSetWMProtocols(dpy, win, &wm_delete, 1);
@@ -444,6 +448,7 @@ int main(int argc, char **argv)
     // sound (docs/audio.md): the device (or none: --no-sound) and the sound thread
     sound_start(mem_driver_buffer(), l_snd_none ? "none" : l_snd_device, l_snd_dump);
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;  // (this console sets IO_VIDBUSY)
+    con_keymap_ok(mem_driver_buffer(), 1);  // (and keeps the key map)
 
     XGCValues gcv;
     unsigned long gcm;
@@ -464,6 +469,9 @@ int main(int argc, char **argv)
     Cursor l_nocursor = XCreatePixmapCursor(dpy, l_blank, l_blank, &l_black, &l_black, 0, 0);
     XFreePixmap(dpy, l_blank);
     int l_cursor_hidden = 0;
+    // relative mouse mode (IO_MOUSE_REL, docs/3d.md): the pointer grabbed and hidden, put
+    // back in the middle of the window after every move; the motion goes to the totals
+    int l_rel = 0, l_rel_x = 0, l_rel_y = 0;
 
     // keep track of our FPS in case we're on a slow machine
     struct timeval start_time;
@@ -483,12 +491,33 @@ int main(int argc, char **argv)
         l_frame_ts.tv_sec = 0;
         nanosleep(&l_frame_ts, NULL);
 
+        con_frame_begin(mem_driver_buffer());  // (a page flip asked for by IO_VID_FLIP)
         mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x80;  // (IO_VIDBUSY: drawing a frame)
         draw();
         XPutImage(dpy, win, NormalGC, ximage, 0, 0, 0, 0, g_width, g_height);
         XFlush(dpy);
         mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (it's on the screen)
+        con_frame_end(mem_driver_buffer());    // (IO_VID_FRAMES)
         g_frames++;
+
+        // relative mouse mode on or off
+        int l_want_rel = (mem_driver_buffer()[IOSTART + IO_MOUSE_REL] & 0x80) != 0;
+        if (l_want_rel != l_rel) {
+            if (l_want_rel) {
+                if (XGrabPointer(dpy, win, True, PointerMotionMask | ButtonPressMask | ButtonReleaseMask,
+                                 GrabModeAsync, GrabModeAsync, win, l_nocursor, CurrentTime) == GrabSuccess) {
+                    l_rel_x = g_width / 2;
+                    l_rel_y = g_height / 2;
+                    XWarpPointer(dpy, None, win, 0, 0, 0, 0, l_rel_x, l_rel_y);
+                    l_rel = 1;
+                } else {
+                    mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;  // (no grab: refused)
+                }
+            } else {
+                XUngrabPointer(dpy, CurrentTime);
+                l_rel = 0;
+            }
+        }
 
         // X's cursor: hidden over the window while the machine's mouse is on
         int l_mouse_on = (mem_driver_buffer()[IOSTART + IO_MOUSEQ_INT] & 0x80) != 0;
@@ -524,7 +553,20 @@ int main(int argc, char **argv)
             if ((event.type == KeyPress) || (event.type == KeyRelease))
                 XLookupString(&event.xkey, xlat, 10, &key_symbol, NULL);
 
+            if (event.type == KeyPress) {
+                con_key_event(mem_driver_buffer(), (int)event.xkey.keycode - 8, 1);
+                if (l_rel && (key_symbol == XK_Escape))
+                    mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;  // (Esc leaves relative mode)
+            } else if (event.type == KeyRelease) {
+                con_key_event(mem_driver_buffer(), (int)event.xkey.keycode - 8, 0);
+            }
+
             switch(event.type) {
+            case FocusOut:
+                // every key counts as let go, and relative mode ends
+                con_keys_up(mem_driver_buffer());
+                mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;
+                break;
             case Expose:
 //                printf("I have been exposed!\n");
                 XPutImage(dpy, win, NormalGC, ximage, 0, 0, 0, 0, g_width, g_height);
@@ -596,12 +638,28 @@ int main(int argc, char **argv)
                 }
                 break;
             case ButtonPress:
+                if (l_rel && ((event.xbutton.button == 4) || (event.xbutton.button == 5)))
+                    con_mouse_motion(mem_driver_buffer(), 0, 0, (event.xbutton.button == 4) ? 1 : -1);
                 mouse_post(MOUSE_PRESS, event.xbutton.button, event.xbutton.x, event.xbutton.y);
                 break;
             case ButtonRelease:
                 mouse_post(MOUSE_RELEASE, event.xbutton.button, event.xbutton.x, event.xbutton.y);
                 break;
             case MotionNotify:
+                if (l_rel) {
+                    // the motion since the last one; back to the middle when it strays
+                    int dx = event.xmotion.x - l_rel_x, dy = event.xmotion.y - l_rel_y;
+                    l_rel_x = event.xmotion.x;
+                    l_rel_y = event.xmotion.y;
+                    if (dx || dy)
+                        con_mouse_motion(mem_driver_buffer(), dx, dy, 0);
+                    if ((abs(l_rel_x - g_width / 2) > g_width / 4) || (abs(l_rel_y - g_height / 2) > g_height / 4)) {
+                        l_rel_x = g_width / 2;
+                        l_rel_y = g_height / 2;
+                        XWarpPointer(dpy, None, win, 0, 0, 0, 0, l_rel_x, l_rel_y);
+                    }
+                    break;
+                }
                 // (only the last of a run of moves: the ones right behind this one)
                 while (XPending(dpy)) {
                     XEvent l_next;
@@ -638,6 +696,7 @@ int main(int argc, char **argv)
     printf("fconsole: shutting down memory driver...\n");
     mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (no console drawing now)
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x00;
+    con_keymap_ok(mem_driver_buffer(), 0);
     mem_driver_shutdown();
     if (!server_gone) {
         ts.tv_sec = 0;

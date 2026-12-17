@@ -222,6 +222,39 @@ const static uint32_t IO_GR_CHAR_BG = 0x9b;	// 2 bytes: the background color; bi
 						// none (the screen shows through)
 const static uint32_t IO_DMA_TABLE = 0x9d;	// 3 bytes: the DMA parameter block's address
 
+// The 3D hardware (docs/3d.md): $200-$2FF. g3d.c does the command lists and the fixed
+// point unit; the consoles keep the key map, the mouse's motion and the frame counter
+const static uint32_t IO_G3_LIST = 0x200;	// 3 bytes: the command list's address
+const static uint32_t IO_G3_GO = 0x203;		// (write any value) run it
+const static uint32_t IO_G3_STATUS = 0x204;	// (read) 0 done, $80 refused, $40 stopped
+const static uint32_t IO_G3_FULL = 0x205;	// (read) the sector renderer's (stage 2)
+const static uint32_t IO_G3_WHERE = 0x206;	// (read) 2 bytes: the offset of the command that stopped it
+const static uint32_t IO_G3_PIXELS = 0x208;	// (read) 4 bytes: pixels drawn by the last run
+const static uint32_t IO_FX_OP = 0x210;		// (write) a fixed point operation
+const static uint32_t IO_FX_STATUS = 0x211;	// (read) $80 division by zero or overflow
+const static uint32_t IO_FX_A = 0x214;		// 4 bytes each: the operands
+const static uint32_t IO_FX_B = 0x218;
+const static uint32_t IO_FX_C = 0x21c;
+const static uint32_t IO_FX_R = 0x220;		// (read) 8 bytes: the result
+const static uint32_t IO_MOUSE_REL = 0x230;	// $80: relative mouse (the console grabs the pointer)
+const static uint32_t IO_MOUSE_DX = 0x231;	// (read) 2 bytes: motion up to the last IO_MOUSE_TAKE
+const static uint32_t IO_MOUSE_DY = 0x233;	// (read) 2 bytes
+const static uint32_t IO_MOUSE_DW = 0x235;	// (read) wheel notches
+const static uint32_t IO_MOUSE_TAKE = 0x236;	// (write any value) latch the motion since the last one
+const static uint32_t IO_VID_FRAMES = 0x238;	// (read) 2 bytes: frames the console has shown
+const static uint32_t IO_VID_FLIP = 0x23a;	// (write 0-3) show that page from the next frame; (read) bit 7 while waiting
+const static uint32_t IO_VID_TINT_AMT = 0x23b;	// the screen tint (stage 2)
+const static uint32_t IO_VID_TINT = 0x23c;	// 2 bytes
+const static uint32_t IO_KEYMAP = 0x240;	// (read) 32 bytes: the keys held, by USB HID code
+const static uint32_t IO_KEYMAP_OK = 0x260;	// (read) $80 while a console that keeps the key map is connected
+// written by the consoles only (the CPU can't): the mouse's motion in relative mode, added
+// up since the console connected (4 bytes each, wrapping); IO_MOUSE_TAKE takes the change
+const static uint32_t IO_MOUSE_TOTX = 0x270;
+const static uint32_t IO_MOUSE_TOTY = 0x274;
+const static uint32_t IO_MOUSE_TOTW = 0x278;
+#define IO_G3_FIRST 0x200
+#define IO_G3_LAST 0x2ff
+
 // Block devices (see docs/filer.md): 16 devices, 0-F, each backed by a file volN (N a lower
 // case hex digit) in the server's directory, of 512 byte blocks. Set the device, the block
 // and the address of a 512 byte buffer, then write any value to IO_BLOCK_READ or
@@ -396,6 +429,19 @@ int sprites_apply(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h)
 // with fill mode (bit 12 of a pixel) applied, then the tile layer and the sprites over it
 void video_compose(const unsigned char *a_mem, uint16_t *a_pix, int a_w, int a_h);
 void mem_driver_write(uint32_t a_address, uint8_t a_byte);
+// can the hardware write the bytes A to A + N - 1? (RAM and video memory: not the ROM, not
+// the soft switches)
+int mem_driver_writable(uint32_t a_a, uint32_t a_n);
+// the consoles that show the screen (docs/3d.md): at the start and the end of every frame
+// (a page flip asked for by IO_VID_FLIP; the frame counter), a key going down or up (A_CODE:
+// the Linux key code, the X key code - 8), every key up (the focus lost), motion in
+// relative mouse mode, and a console that keeps the key map connecting or leaving
+void con_frame_begin(unsigned char *a_mem);
+void con_frame_end(unsigned char *a_mem);
+void con_key_event(unsigned char *a_mem, int a_code, int a_down);
+void con_keys_up(unsigned char *a_mem);
+void con_mouse_motion(unsigned char *a_mem, int a_dx, int a_dy, int a_dw);
+void con_keymap_ok(unsigned char *a_mem, int a_ok);
 uint32_t mem_driver_effadr(uint32_t a_address); // translate an address through the shadow windows
 
 // io driver

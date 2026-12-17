@@ -1,0 +1,1346 @@
+// The 3D hardware (docs/3d.md): the command processor and the fixed point unit, at the
+// soft switches $DFFE00-$DFFEFF. Like every IML accelerator it is done at once, the moment
+// the soft switch is written, and costs the CPU no cycles.
+//
+// Stage 1 (the Wolfenstein style): TARGET, DEPTH, CAMERA, TEXTURES, LIGHT, CLEAR, COLUMNS,
+// SPRITE, BLITSCALE, OVERLAP, GRID, RAYCAST, RAYQUERY and GRIDMOVE. Numbers come and go as
+// 16.16 fixed point; inside, the geometry is done in doubles.
+#include "memio_driver.h"
+#include "g3d.h"
+
+static unsigned char *M;		// the shared memory
+#define IO (M + IOSTART)
+
+// ---- memory ----
+
+static inline uint8_t r8(uint32_t a) { return M[a & MEMTOP]; }
+static inline uint16_t r16(uint32_t a) { return r8(a) | (r8(a + 1) << 8); }
+static inline uint32_t r32(uint32_t a) { return r16(a) | ((uint32_t)r16(a + 2) << 16); }
+static inline int16_t s16(uint32_t a) { return (int16_t)r16(a); }
+static inline int32_t s32(uint32_t a) { return (int32_t)r32(a); }
+static inline double fx16(uint32_t a) { return s32(a) / 65536.0; }
+
+// writes: only to memory mem_driver_writable() has allowed
+static inline void w8(uint32_t a, uint8_t v) { M[a & MEMTOP] = v; }
+static inline void w16(uint32_t a, unsigned v) { w8(a, v & 0xff); w8(a + 1, (v >> 8) & 0xff); }
+static inline void w32(uint32_t a, uint32_t v) { w16(a, v & 0xffff); w16(a + 2, v >> 16); }
+
+static int32_t to16(double v)
+{
+	v *= 65536.0;
+	if (v >= 2147483647.0)
+		return INT32_MAX;
+	if (v <= -2147483648.0)
+		return INT32_MIN;
+	return (int32_t)floor(v + 0.5);
+}
+
+#define TURN (2.0 * M_PI / 65536.0)	// radians per binary angle step
+#define FAR 0x7fffffff			// the farthest depth
+
+// ---- the settings the commands make ----
+
+static struct {				// TARGET
+	uint32_t buf;
+	int w, h, stride;
+	int l, t, r, b;
+	int set;
+} T;
+static struct {				// DEPTH
+	uint32_t buf;
+	int perpixel;
+} D;
+static struct {				// CAMERA
+	double x, y, z;
+	int yaw, pitch, roll;
+	double f;
+	int sx, sy;
+	double nearp;
+	int set;
+} C;
+static struct {				// TEXTURES
+	uint32_t tab;
+	int n;
+} X;
+static struct {				// LIGHT
+	int mode;
+	unsigned fog;
+	double falloff;
+	uint32_t tab;
+} L;
+static struct {				// GRID (and RAYCAST)
+	uint32_t map, wt, slide;
+	int w, h;
+	int set;
+} G;
+
+static uint32_t g_pixels;		// IO_G3_PIXELS
+static uint32_t g_lastx, g_lasty, g_lastw;	// the mouse's totals at the last IO_MOUSE_TAKE
+
+// ---- the target and the depth buffer, worked out for each drawing command ----
+
+static uint32_t tb;			// the buffer's address
+static int tw, th, ts;			// its size and stride
+static int vl, vt, vr, vb;		// the view, clipped to it
+static uint32_t db;			// the depth buffer (when dok)
+static int dok, dpp;			// there is one; one entry per pixel
+
+static int tgt_resolve(void)
+{
+	if (T.buf == 0) {
+		static const int l_w[3] = { 120, 240, 480 }, l_h[3] = { 68, 136, 272 };
+		int l_mode = IO[IO_VIDMODE];
+		if ((l_mode < 4) || (l_mode > 6))
+			return 0;		// (the 4096 color modes only)
+		tb = vid_draw_base(M);
+		tw = l_w[l_mode - 4];
+		th = l_h[l_mode - 4];
+		ts = tw * 2;
+	} else {
+		tb = T.buf;
+		tw = T.w;
+		th = T.h;
+		ts = T.stride;
+		if ((tw <= 0) || (th <= 0) || (ts < tw * 2) || !mem_driver_writable(tb, (uint32_t)ts * (th - 1) + tw * 2))
+			return 0;
+	}
+	if (T.set) {
+		vl = (T.l < 0) ? 0 : T.l;
+		vt = (T.t < 0) ? 0 : T.t;
+		vr = (T.r > tw) ? tw : T.r;
+		vb = (T.b > th) ? th : T.b;
+	} else {
+		vl = vt = 0;
+		vr = tw;
+		vb = th;
+	}
+	if (vr < vl)
+		vr = vl;
+	if (vb < vt)
+		vb = vt;
+	// the depth buffer, for this view
+	dok = 0;
+	dpp = D.perpixel;
+	if (D.buf != 0) {
+		uint32_t n = dpp ? (uint32_t)(vr - vl) * (vb - vt) : (uint32_t)(vr - vl);
+		if (n > 0) {
+			if (!mem_driver_writable(D.buf, n * 4))
+				return 0;
+			db = D.buf;
+			dok = 1;
+		}
+	}
+	return 1;
+}
+
+static inline uint32_t didx(int x, int y)
+{
+	return db + 4 * (dpp ? (uint32_t)(y - vt) * (vr - vl) + (x - vl) : (uint32_t)(x - vl));
+}
+
+// draw flags: 1 depth test, 2 depth write, 4 transparent, 8 translucent, 16 additive,
+// 32 mirror, 64 no light
+static inline int dtest(int x, int y, int32_t d, int fl)
+{
+	return !dok || !(fl & 1) || (d < s32(didx(x, y)));
+}
+
+static inline void dwrite(int x, int y, int32_t d, int fl)
+{
+	if (dok && (fl & 2))
+		w32(didx(x, y), d);
+}
+
+static inline void put(int x, int y, unsigned c, int fl)
+{
+	uint32_t a = tb + (uint32_t)y * ts + x * 2;
+	c &= 0x0fff;
+	if (fl & 0x18) {
+		unsigned o = (M[a] | (M[a + 1] << 8)) & 0x0fff;
+		if (fl & 16) {			// additive, each of R, G, B clamped at 15
+			unsigned r = (o & 0xf00) + (c & 0xf00), g = (o & 0x0f0) + (c & 0x0f0), b = (o & 0x00f) + (c & 0x00f);
+			c = (r > 0xf00 ? 0xf00 : r) | (g > 0x0f0 ? 0x0f0 : g) | (b > 0x00f ? 0x00f : b);
+		} else {			// translucent: half and half
+			c = ((o >> 1) & 0x777) + ((c >> 1) & 0x777);
+		}
+	}
+	M[a] = c & 0xff;
+	M[a + 1] = c >> 8;
+	++g_pixels;
+}
+
+// ---- textures and light ----
+
+typedef struct {
+	uint32_t pix, pal;
+	int w, h, fmt, rep;
+} tex_t;
+
+static int tex_get(int a_n, tex_t *a_t)
+{
+	if ((a_n < 0) || (a_n >= X.n))
+		return 0;
+	uint32_t e = X.tab + a_n * 12;
+	int lw = r8(e + 4), lh = r8(e + 5);
+	a_t->fmt = r8(e + 6);
+	if ((lw < 1) || (lw > 10) || (lh < 1) || (lh > 10) || (a_t->fmt > 2))
+		return 0;
+	a_t->pix = r32(e) & MEMTOP;
+	a_t->w = 1 << lw;
+	a_t->h = 1 << lh;
+	a_t->rep = r8(e + 7) & 1;
+	a_t->pal = r32(e + 8) & MEMTOP;
+	return 1;
+}
+
+// texel U, V: its 16 bit value (bit 15 set: see-through)
+static inline unsigned texel(const tex_t *t, int u, int v)
+{
+	if (t->rep) {
+		u &= t->w - 1;
+		v &= t->h - 1;
+	} else {
+		u = (u < 0) ? 0 : (u >= t->w) ? t->w - 1 : u;
+		v = (v < 0) ? 0 : (v >= t->h) ? t->h - 1 : v;
+	}
+	uint32_t i = (uint32_t)v * t->w + u;
+	switch (t->fmt) {
+	case 0:
+		return r16(t->pix + i * 2);
+	case 1: {
+		int n = r8(t->pix + i);
+		return n ? (r16(t->pal + n * 2) & 0x0fff) : 0x8000;
+	}
+	default: {
+		unsigned b = r8(t->pix + i) >> 4;
+		return b * 0x111;
+	}
+	}
+}
+
+// color C at light level A_LEV and depth A_D (world units)
+static inline unsigned shade(unsigned c, int a_lev, double a_d, int fl)
+{
+	if ((L.mode == 0) || (fl & 64))
+		return c;
+	int l = a_lev - (int)(a_d * L.falloff);
+	l = (l < 0) ? 0 : (l > 255) ? 255 : l;
+	c &= 0x0fff;
+	if (L.mode == 1) {
+		if (l == 255)
+			return c;
+		unsigned r = (((c >> 8) & 15) * l + ((L.fog >> 8) & 15) * (255 - l) + 127) / 255;
+		unsigned g = (((c >> 4) & 15) * l + ((L.fog >> 4) & 15) * (255 - l) + 127) / 255;
+		unsigned b = ((c & 15) * l + (L.fog & 15) * (255 - l) + 127) / 255;
+		return (r << 8) | (g << 4) | b;
+	}
+	return r16(L.tab + ((uint32_t)(l >> 3) * 4096 + c) * 2) & 0x0fff;
+}
+
+// ---- the camera ----
+
+static double cdx, cdy, crx, cry, chor;	// the view direction, the right, the horizon row
+
+static int cam_resolve(void)
+{
+	if (!C.set || (C.f <= 0))
+		return 0;
+	cdx = cos(C.yaw * TURN);
+	cdy = sin(C.yaw * TURN);
+	crx = cdy;			// (the right of the view direction)
+	cry = -cdx;
+	int p = C.pitch;
+	if (p > 8192)
+		p = 8192;		// (45 degrees at most)
+	if (p < -8192)
+		p = -8192;
+	chor = C.sy + C.f * tan(p * TURN);
+	return 1;
+}
+
+// ---- drawing ----
+
+// a picture scaled to the rectangle A_L, A_T, A_W x A_H (pixel centers inside it drawn),
+// the texture's part TL, TT - TR, TB on it
+static void draw_scaled(double a_l, double a_t, double a_w, double a_h, int32_t a_dep, const tex_t *t,
+	int tl, int tt, int tr, int tbm, int a_lev, int fl)
+{
+	if ((a_w <= 0) || (a_h <= 0) || (tr <= tl) || (tbm <= tt))
+		return;
+	int x0 = (int)ceil(a_l - 0.5), x1 = (int)ceil(a_l + a_w - 0.5);
+	int y0 = (int)ceil(a_t - 0.5), y1 = (int)ceil(a_t + a_h - 0.5);
+	if (x0 < vl) x0 = vl;
+	if (x1 > vr) x1 = vr;
+	if (y0 < vt) y0 = vt;
+	if (y1 > vb) y1 = vb;
+	double dd = a_dep / 65536.0;
+	for (int x = x0; x < x1; ++x) {
+		if (!dpp && !dtest(x, 0, a_dep, fl))
+			continue;
+		int u = tl + (int)((x + 0.5 - a_l) / a_w * (tr - tl));
+		if (u >= tr)
+			u = tr - 1;
+		if (fl & 32)
+			u = tr - 1 - (u - tl);
+		int l_any = 0;
+		for (int y = y0; y < y1; ++y) {
+			int v = tt + (int)((y + 0.5 - a_t) / a_h * (tbm - tt));
+			if (v >= tbm)
+				v = tbm - 1;
+			unsigned c = texel(t, u, v);
+			if ((fl & 4) && (c & 0x8000))
+				continue;
+			if (dpp && !dtest(x, y, a_dep, fl))
+				continue;
+			put(x, y, shade(c, a_lev, dd, fl), fl);
+			if (dpp)
+				dwrite(x, y, a_dep, fl);
+			l_any = 1;
+		}
+		if (!dpp && l_any)
+			dwrite(x, 0, a_dep, fl);
+	}
+}
+
+// COLUMNS (10)
+static int c_columns(uint32_t a, int len)
+{
+	if (!tgt_resolve())
+		return 0;
+	int n = r16(a + 4);
+	if (6 + n * 24 > len)
+		return 0;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 6 + i * 24;
+		int x = s16(e), top = s16(e + 2), bot = s16(e + 4);
+		tex_t t;
+		if (!tex_get(r16(e + 6), &t))
+			return 0;
+		int u = r16(e + 8);
+		int64_t v = s32(e + 10), st = s32(e + 14);
+		int lev = r8(e + 18), fl = r8(e + 19);
+		int32_t dep = s32(e + 20);
+		if ((x < vl) || (x >= vr))
+			continue;
+		int y0 = (top < vt) ? vt : top, y1 = (bot > vb) ? vb : bot;
+		if (y0 >= y1)
+			continue;
+		if (!dpp && !dtest(x, 0, dep, fl))
+			continue;
+		v += st * (y0 - top);
+		double dd = dep / 65536.0;
+		for (int y = y0; y < y1; ++y, v += st) {
+			unsigned c = texel(&t, u, (int)(v >> 16));
+			if ((fl & 4) && (c & 0x8000))
+				continue;
+			if (dpp && !dtest(x, y, dep, fl))
+				continue;
+			put(x, y, shade(c, lev, dd, fl), fl);
+			if (dpp)
+				dwrite(x, y, dep, fl);
+		}
+		if (!dpp)
+			dwrite(x, 0, dep, fl);
+	}
+	return 1;
+}
+
+// SPRITE (12): flag bit 7 world sprites, else screen sprites
+static int c_sprite(int a_flags, uint32_t a, int len)
+{
+	if (!tgt_resolve())
+		return 0;
+	int l_world = a_flags & 0x80;
+	if (l_world && !cam_resolve())
+		return 0;
+	int n = r16(a + 4);
+	if (6 + n * 32 > len)
+		return 0;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 6 + i * 32;
+		tex_t t;
+		if (!tex_get(r16(e + 20), &t))
+			return 0;
+		int tl = s16(e + 22), tt = s16(e + 24), tr = s16(e + 26), tbm = s16(e + 28);
+		int lev = r8(e + 30), fl = r8(e + 31);
+		if (!l_world) {
+			draw_scaled(s16(e), s16(e + 2), s16(e + 4), s16(e + 6), s32(e + 8), &t, tl, tt, tr, tbm, lev, fl);
+			continue;
+		}
+		double rx = fx16(e) - C.x, ry = fx16(e + 4) - C.y, z = fx16(e + 8);
+		double d = rx * cdx + ry * cdy;
+		double l_near = (C.nearp > 1.0 / 65536) ? C.nearp : 1.0 / 65536;
+		if (d < l_near)
+			continue;
+		double lat = rx * crx + ry * cry;
+		double k = C.f / d;
+		double pw = fx16(e + 12) * k, ph = fx16(e + 16) * k;
+		double bottom = chor - (z - C.z) * k;
+		draw_scaled(C.sx + lat * k - pw / 2, bottom - ph, pw, ph, to16(d), &t, tl, tt, tr, tbm, lev, fl);
+	}
+	return 1;
+}
+
+// BLITSCALE (14): a picture of 16 bit pixels scaled to a rectangle of the target
+static int c_blitscale(int fl, uint32_t a)
+{
+	if (!tgt_resolve())
+		return 0;
+	uint32_t src = r32(a + 4) & MEMTOP;
+	int sw = s16(a + 8), sh = s16(a + 10), stride = r16(a + 12);
+	int dx = s16(a + 14), dy = s16(a + 16), dw = s16(a + 18), dh = s16(a + 20);
+	if ((sw <= 0) || (sh <= 0) || (dw <= 0) || (dh <= 0))
+		return 1;
+	int x0 = (dx < vl) ? vl : dx, x1 = (dx + dw > vr) ? vr : dx + dw;
+	int y0 = (dy < vt) ? vt : dy, y1 = (dy + dh > vb) ? vb : dy + dh;
+	for (int y = y0; y < y1; ++y) {
+		int sy = (int)((int64_t)(y - dy) * sh / dh);
+		for (int x = x0; x < x1; ++x) {
+			int sx = (int)((int64_t)(x - dx) * sw / dw);
+			if (fl & 32)
+				sx = sw - 1 - sx;
+			unsigned c = r16(src + (uint32_t)sy * stride + sx * 2);
+			if ((fl & 4) && (c & 0x8000))
+				continue;
+			put(x, y, c, fl);
+		}
+	}
+	return 1;
+}
+
+// CLEAR (6): flag bit 0 the view in a color, bit 1 the depth buffer
+static int c_clear(int fl, uint32_t a)
+{
+	if (!tgt_resolve())
+		return 0;
+	if (fl & 1) {
+		unsigned c = r16(a + 4);
+		for (int y = vt; y < vb; ++y) {
+			uint32_t p = tb + (uint32_t)y * ts + vl * 2;
+			for (int x = vl; x < vr; ++x, p += 2) {
+				M[p] = c & 0xff;
+				M[p + 1] = c >> 8;
+			}
+		}
+		g_pixels += (uint32_t)(vr - vl) * (vb - vt);
+	}
+	if ((fl & 2) && dok) {
+		uint32_t n = dpp ? (uint32_t)(vr - vl) * (vb - vt) : (uint32_t)(vr - vl);
+		for (uint32_t i = 0; i < n; ++i)
+			w32(db + i * 4, FAR);
+	}
+	return 1;
+}
+
+// ---- the grid ----
+
+static inline int cell(int x, int y) { return r8(G.map + (uint32_t)y * G.w + x); }
+static inline int inmap(int x, int y) { return (x >= 0) && (y >= 0) && (x < G.w) && (y < G.h); }
+static inline int slide(int x, int y) { return G.slide ? r8(G.slide + (uint32_t)y * G.w + x) : 0; }
+static inline uint32_t wtype(int t) { return G.wt + t * 8; }
+
+// GRID's parameters (also RAYCAST's first ones)
+static int grid_set(uint32_t a)
+{
+	G.map = r32(a + 4) & MEMTOP;
+	G.w = r8(a + 8) ? r8(a + 8) : 256;
+	G.h = r8(a + 9) ? r8(a + 9) : 256;
+	G.wt = r32(a + 12) & MEMTOP;
+	G.slide = r32(a + 16) & MEMTOP;
+	G.set = 1;
+	return 1;
+}
+
+// the push wall in cell X, Y: the corner of its block where its slide has moved it. 0 if
+// there's none there
+static int pushbox(int x, int y, double *a_x0, double *a_y0, int *a_dir)
+{
+	if (!inmap(x, y))
+		return 0;
+	int t = cell(x, y);
+	if (!t)
+		return 0;
+	int fl = r8(wtype(t) + 4);
+	if (!(fl & 4) || (fl & 1))
+		return 0;
+	double s = slide(x, y) / 256.0;
+	int d = (fl >> 3) & 3;
+	*a_dir = d;
+	*a_x0 = x + ((d == 0) ? s : (d == 2) ? -s : 0);
+	*a_y0 = y + ((d == 1) ? s : (d == 3) ? -s : 0);
+	return 1;
+}
+
+// where a ray enters the 1 x 1 block at BX, BY: its T and the face (0 north, 1 east,
+// 2 south, 3 west). 0 if it doesn't (or starts inside)
+static int raybox(double ox, double oy, double dx, double dy, double bx, double by, double *a_t, int *a_face)
+{
+	double tx0, tx1, ty0, ty1;
+	if (dx == 0) {
+		if ((ox < bx) || (ox > bx + 1))
+			return 0;
+		tx0 = -1e30;
+		tx1 = 1e30;
+	} else {
+		double t1 = (bx - ox) / dx, t2 = (bx + 1 - ox) / dx;
+		tx0 = (t1 < t2) ? t1 : t2;
+		tx1 = (t1 < t2) ? t2 : t1;
+	}
+	if (dy == 0) {
+		if ((oy < by) || (oy > by + 1))
+			return 0;
+		ty0 = -1e30;
+		ty1 = 1e30;
+	} else {
+		double t1 = (by - oy) / dy, t2 = (by + 1 - oy) / dy;
+		ty0 = (t1 < t2) ? t1 : t2;
+		ty1 = (t1 < t2) ? t2 : t1;
+	}
+	double tn = (tx0 > ty0) ? tx0 : ty0, tf = (tx1 < ty1) ? tx1 : ty1;
+	if ((tn > tf) || (tn < 0))
+		return 0;
+	*a_t = tn;
+	if (tx0 > ty0)
+		*a_face = (dx > 0) ? 3 : 1;
+	else
+		*a_face = (dy > 0) ? 2 : 0;
+	return 1;
+}
+
+// the texture's u (0-1) at a point FX, FY (0-1 across the block) of a face, so that no
+// face is seen mirrored
+static double faceu(int a_face, double fx, double fy)
+{
+	switch (a_face) {
+	case 0: return 1 - fx;
+	case 1: return fy;
+	case 2: return fx;
+	default: return 1 - fy;
+	}
+}
+
+typedef struct {
+	int hit;
+	double t;		// the ray's parameter there
+	int cx, cy, face, type;
+	double u;		// 0-1 across the face
+	int frame;		// a door's side wall: the door's wall type
+} rhit_t;
+
+// cast a ray from OX, OY along DX, DY through the grid (out to T = A_TMAX): the first
+// wall, door or push wall it meets. The cell it starts in only stops it with a door or a
+// push wall
+static void cast(double ox, double oy, double dx, double dy, double a_tmax, rhit_t *h)
+{
+	h->hit = 0;
+	int mx = (int)floor(ox), my = (int)floor(oy);
+	if (!inmap(mx, my))
+		return;
+	double ddx = (dx == 0) ? 1e30 : fabs(1 / dx), ddy = (dy == 0) ? 1e30 : fabs(1 / dy);
+	int sx = (dx < 0) ? -1 : 1, sy = (dy < 0) ? -1 : 1;
+	double sdx = (dx < 0) ? (ox - mx) * ddx : (mx + 1 - ox) * ddx;
+	double sdy = (dy < 0) ? (oy - my) * ddy : (my + 1 - oy) * ddy;
+	double te = 0;
+	int side = 0, first = 1, prevdoor = 0;
+	for (int guard = 0; guard < 2 * (G.w + G.h) + 8; ++guard) {
+		double tx = (sdx < sdy) ? sdx : sdy;	// where the ray leaves this cell
+		int t = cell(mx, my), fl = t ? r8(wtype(t) + 4) : 0;
+		if (t && (fl & 1)) {
+			// a door: a thin wall across the middle of the cell, slid open by its slide
+			double s = slide(mx, my) / 256.0, td, p;
+			int face;
+			if (fl & 2) {		// east to west: the line y = my + 0.5
+				td = (dy != 0) ? (my + 0.5 - oy) / dy : -1;
+				p = ox + dx * td - mx;
+				face = (dy > 0) ? 2 : 0;
+			} else {		// north to south: x = mx + 0.5
+				td = (dx != 0) ? (mx + 0.5 - ox) / dx : -1;
+				p = oy + dy * td - my;
+				face = (dx > 0) ? 3 : 1;
+			}
+			if ((td >= te) && (td <= tx) && (td >= 0) && (p >= s) && (td <= a_tmax)) {
+				h->hit = 1;
+				h->t = td;
+				h->cx = mx;
+				h->cy = my;
+				h->face = face;
+				h->type = t;
+				h->u = p - s;
+				h->frame = 0;
+				return;
+			}
+		} else if (t && !(fl & 4) && !first) {
+			h->hit = 1;
+			h->t = te;
+			h->cx = mx;
+			h->cy = my;
+			h->face = side ? ((sy > 0) ? 2 : 0) : ((sx > 0) ? 3 : 1);
+			h->type = t;
+			h->u = faceu(h->face, ox + dx * te - mx, oy + dy * te - my);
+			h->frame = prevdoor;
+			return;
+		}
+		// push walls: this cell's own, and one moving into it from next door
+		static const int l_nx[5] = { 0, -1, 0, 1, 0 }, l_ny[5] = { 0, 0, -1, 0, 1 };
+		double l_bt = 1e30;
+		for (int k = 0; k < 5; ++k) {
+			double bx, by, bt;
+			int d, face;
+			int px = mx + l_nx[k], py = my + l_ny[k];
+			if (!pushbox(px, py, &bx, &by, &d))
+				continue;
+			if ((k > 0) && ((d != k - 1) || !slide(px, py)))
+				continue;	// (not moving this way)
+			if (raybox(ox, oy, dx, dy, bx, by, &bt, &face) && (bt >= te - 1e-9) && (bt <= tx + 1e-9) && (bt < l_bt)) {
+				l_bt = bt;
+				h->hit = 1;
+				h->t = bt;
+				h->cx = px;
+				h->cy = py;
+				h->face = face;
+				h->type = cell(px, py);
+				h->u = faceu(face, ox + dx * bt - bx, oy + dy * bt - by);
+				h->frame = 0;
+			}
+		}
+		if (h->hit) {
+			if (h->t > a_tmax)
+				h->hit = 0;
+			return;
+		}
+		prevdoor = (t && (fl & 1)) ? t : 0;
+		if (sdx < sdy) {
+			te = sdx;
+			sdx += ddx;
+			mx += sx;
+			side = 0;
+		} else {
+			te = sdy;
+			sdy += ddy;
+			my += sy;
+			side = 1;
+		}
+		first = 0;
+		if ((te > a_tmax) || !inmap(mx, my))
+			return;
+	}
+}
+
+// RAYCAST (20)
+static int c_raycast(uint32_t a)
+{
+	grid_set(a);
+	if (!tgt_resolve() || !cam_resolve())
+		return 0;
+	int l_fc = r8(a + 20);
+	unsigned l_ceil = r16(a + 22), l_floor = r16(a + 24);
+	uint32_t l_hits = r32(a + 26) & MEMTOP;
+	if (l_fc > 2)
+		return 0;
+	if (l_hits && (vr > vl) && !mem_driver_writable(l_hits, (vr - vl) * 12))
+		return 0;
+	tex_t l_ct, l_ft;
+	if ((l_fc == 2) && (!tex_get(l_ceil, &l_ct) || !tex_get(l_floor, &l_ft)))
+		return 0;
+	for (int x = vl; x < vr; ++x) {
+		double k = (x + 0.5 - C.sx) / C.f;
+		double rdx = cdx + crx * k, rdy = cdy + cry * k;
+		rhit_t h;
+		cast(C.x, C.y, rdx, rdy, 1e9, &h);
+		int y0, y1;			// the wall's rows
+		int32_t dep = FAR;
+		int tu = 0;
+		if (h.hit && (h.t > 1e-6)) {
+			double d = h.t;	// (the ray's step along the view direction is 1: this is the depth)
+			dep = to16(d);
+			double top = chor - (1 - C.z) * C.f / d, bot = chor + C.z * C.f / d;
+			uint32_t e = wtype(h.type);
+			int tn = ((h.face & 1) == 0) ? r16(e) : r16(e + 2);
+			if (h.frame)
+				tn = r16(wtype(h.frame) + 6);
+			tex_t t;
+			if (!tex_get(tn, &t))
+				return 0;
+			tu = (int)(h.u * t.w);
+			if (tu >= t.w)
+				tu = t.w - 1;
+			if (tu < 0)
+				tu = 0;
+			int lev = r8(e + 5);
+			y0 = (int)ceil(top - 0.5);
+			y1 = (int)ceil(bot - 0.5);
+			int a0 = (y0 < vt) ? vt : y0, a1 = (y1 > vb) ? vb : y1;
+			for (int y = a0; y < a1; ++y) {
+				int tv = (int)((y + 0.5 - top) / (bot - top) * t.h);
+				put(x, y, shade(texel(&t, tu, tv), lev, d, 0), 0);
+				if (dpp)
+					dwrite(x, y, dep, 2);
+			}
+		} else {
+			y0 = y1 = (int)ceil(chor - 0.5);
+			h.hit = 0;
+		}
+		if (y0 < vt) y0 = vt;
+		if (y0 > vb) y0 = vb;
+		if (y1 > vb) y1 = vb;
+		if (y1 < vt) y1 = vt;
+		if (!dpp)
+			dwrite(x, 0, dep, 2);
+		// the ceiling above the wall and the floor below it
+		if (l_fc == 1) {
+			for (int y = vt; y < y0; ++y)
+				put(x, y, l_ceil, 0);
+			for (int y = y1; y < vb; ++y)
+				put(x, y, l_floor, 0);
+		} else if (l_fc == 2) {
+			for (int y = vt; y < y0; ++y) {
+				double den = chor - (y + 0.5);
+				if (den <= 0)
+					continue;
+				double dist = (1 - C.z) * C.f / den;
+				double wx = C.x + rdx * dist, wy = C.y + rdy * dist;
+				unsigned c = texel(&l_ct, (int)floor(wx * l_ct.w) & (l_ct.w - 1), (int)floor(wy * l_ct.h) & (l_ct.h - 1));
+				put(x, y, shade(c, 255, dist, 0), 0);
+				if (dpp)
+					dwrite(x, y, to16(dist), 2);
+			}
+			for (int y = y1; y < vb; ++y) {
+				double den = (y + 0.5) - chor;
+				if (den <= 0)
+					continue;
+				double dist = C.z * C.f / den;
+				double wx = C.x + rdx * dist, wy = C.y + rdy * dist;
+				unsigned c = texel(&l_ft, (int)floor(wx * l_ft.w) & (l_ft.w - 1), (int)floor(wy * l_ft.h) & (l_ft.h - 1));
+				put(x, y, shade(c, 255, dist, 0), 0);
+				if (dpp)
+					dwrite(x, y, to16(dist), 2);
+			}
+		}
+		if (l_hits) {
+			uint32_t p = l_hits + (x - vl) * 12;
+			w32(p, dep);
+			w8(p + 4, h.hit ? h.cx : 0);
+			w8(p + 5, h.hit ? h.cy : 0);
+			w8(p + 6, h.hit ? h.face : 0);
+			w8(p + 7, h.hit ? h.type : 0);
+			w16(p + 8, tu);
+			w16(p + 10, 0);
+		}
+	}
+	return 1;
+}
+
+// RAYQUERY (21): flag bit 0 a line of sight between two points, else a ray
+static int c_rayquery(int fl, uint32_t a)
+{
+	if (!G.set)
+		return 0;
+	double ox = fx16(a + 4), oy = fx16(a + 8), dx, dy, tmax, len;
+	uint32_t res = r32(a + 20) & MEMTOP;
+	if (!mem_driver_writable(res, 10))
+		return 0;
+	if (fl & 1) {
+		dx = fx16(a + 12) - ox;
+		dy = fx16(a + 16) - oy;
+		tmax = 1;
+		len = sqrt(dx * dx + dy * dy);
+	} else {
+		dx = cos(r16(a + 12) * TURN);
+		dy = sin(r16(a + 12) * TURN);
+		tmax = fx16(a + 16);
+		len = 1;
+	}
+	rhit_t h;
+	cast(ox, oy, dx, dy, tmax, &h);
+	w8(res, h.hit);
+	w8(res + 1, h.hit ? h.type : 0);
+	w8(res + 2, h.hit ? h.face : 0);
+	w8(res + 3, 0);
+	w32(res + 4, to16((h.hit ? h.t : tmax) * len));
+	w8(res + 8, h.hit ? h.cx : 0);
+	w8(res + 9, h.hit ? h.cy : 0);
+	return 1;
+}
+
+// ---- collision ----
+
+typedef struct {
+	double x0, y0;
+	int cx, cy, type;
+} gbox_t;
+
+// the blocks of the grid that a square of half size R at X, Y overlaps: walls, closed
+// doors (slid less than 224), push walls where they are, and everything outside the map
+static int gm_boxes(double x, double y, double r, gbox_t *a_b, int a_max)
+{
+	int n = 0;
+	for (int cy = (int)floor(y - r) - 1; cy <= (int)floor(y + r) + 1; ++cy) {
+		for (int cx = (int)floor(x - r) - 1; cx <= (int)floor(x + r) + 1; ++cx) {
+			double bx = cx, by = cy;
+			int t = 0, d;
+			if (inmap(cx, cy)) {
+				t = cell(cx, cy);
+				if (!t)
+					continue;
+				int fl = r8(wtype(t) + 4);
+				if ((fl & 1) && (slide(cx, cy) >= 224))
+					continue;	// (an open door)
+				if (!(fl & 1) && (fl & 4))
+					pushbox(cx, cy, &bx, &by, &d);
+			}
+			if ((x + r > bx) && (x - r < bx + 1) && (y + r > by) && (y - r < by + 1) && (n < a_max)) {
+				a_b[n].x0 = bx;
+				a_b[n].y0 = by;
+				a_b[n].cx = cx;
+				a_b[n].cy = cy;
+				a_b[n].type = t;
+				++n;
+			}
+		}
+	}
+	return n;
+}
+
+// GRIDMOVE (22)
+static int c_gridmove(uint32_t a)
+{
+	if (!G.set)
+		return 0;
+	double x = fx16(a + 4), y = fx16(a + 8), mx = fx16(a + 12), my = fx16(a + 16), r = fx16(a + 20);
+	uint32_t res = r32(a + 24) & MEMTOP;
+	if (!mem_driver_writable(res, 12) || (r <= 0) || (r >= 4))
+		return 0;
+	const double eps = 1.0 / 65536;
+	double l_most = (fabs(mx) > fabs(my)) ? fabs(mx) : fabs(my);
+	double l_step = (r < 0.5) ? r / 2 : 0.25;
+	int steps = (int)ceil(l_most / l_step);
+	if (steps < 1)
+		steps = 1;
+	if (steps > 4096)
+		steps = 4096;
+	int l_stop = 0, l_type = 0, l_cx = 0, l_cy = 0;
+	gbox_t b[64];
+	for (int s = 0; s < steps; ++s) {
+		double sx = mx / steps, sy = my / steps;
+		if (sx != 0) {
+			x += sx;
+			int n = gm_boxes(x, y, r, b, 64);
+			for (int i = 0; i < n; ++i) {
+				if (sx > 0) {
+					if (x > b[i].x0 - r - eps)
+						x = b[i].x0 - r - eps;
+				} else if (x < b[i].x0 + 1 + r + eps)
+					x = b[i].x0 + 1 + r + eps;
+				l_stop |= 1;
+				l_type = b[i].type;
+				l_cx = b[i].cx;
+				l_cy = b[i].cy;
+			}
+		}
+		if (sy != 0) {
+			y += sy;
+			int n = gm_boxes(x, y, r, b, 64);
+			for (int i = 0; i < n; ++i) {
+				if (sy > 0) {
+					if (y > b[i].y0 - r - eps)
+						y = b[i].y0 - r - eps;
+				} else if (y < b[i].y0 + 1 + r + eps)
+					y = b[i].y0 + 1 + r + eps;
+				l_stop |= 2;
+				l_type = b[i].type;
+				l_cx = b[i].cx;
+				l_cy = b[i].cy;
+			}
+		}
+	}
+	w32(res, to16(x));
+	w32(res + 4, to16(y));
+	w8(res + 8, l_stop);
+	w8(res + 9, l_type);
+	w8(res + 10, l_cx & 0xff);
+	w8(res + 11, l_cy & 0xff);
+	return 1;
+}
+
+// OVERLAP (15): which shapes touch, or what a ray passes through
+typedef struct {
+	double c[3], e[3];	// the center; the half sizes (a sphere: e[0] the radius; a cylinder: e[0] the radius, e[2] the half height)
+	int type, grp, react, idx;
+	double lo, hi;		// its extent along x
+} shp_t;
+
+static double sq(double v) { return v * v; }
+static double clampd(double v, double lo, double hi) { return (v < lo) ? lo : (v > hi) ? hi : v; }
+
+// the point of shape S nearest P
+static void nearest(const shp_t *s, const double *p, double *q)
+{
+	if (s->type == 0) {
+		for (int i = 0; i < 3; ++i)
+			q[i] = clampd(p[i], s->c[i] - s->e[i], s->c[i] + s->e[i]);
+	} else if (s->type == 1) {
+		double d = sqrt(sq(p[0] - s->c[0]) + sq(p[1] - s->c[1]) + sq(p[2] - s->c[2]));
+		for (int i = 0; i < 3; ++i)
+			q[i] = (d <= s->e[0]) ? p[i] : s->c[i] + (p[i] - s->c[i]) * s->e[0] / d;
+	} else {
+		double d = sqrt(sq(p[0] - s->c[0]) + sq(p[1] - s->c[1]));
+		for (int i = 0; i < 2; ++i)
+			q[i] = (d <= s->e[0]) ? p[i] : s->c[i] + (p[i] - s->c[i]) * s->e[0] / d;
+		q[2] = clampd(p[2], s->c[2] - s->e[2], s->c[2] + s->e[2]);
+	}
+}
+
+static int touch(const shp_t *a, const shp_t *b)
+{
+	if (a->type > b->type) {
+		const shp_t *t = a;
+		a = b;
+		b = t;
+	}
+	if (b->type == 1) {			// anything and a sphere: the nearest point
+		double q[3];
+		nearest(a, b->c, q);
+		return sq(q[0] - b->c[0]) + sq(q[1] - b->c[1]) + sq(q[2] - b->c[2]) <= sq(b->e[0]);
+	}
+	if (a->type == 0 && b->type == 0) {
+		for (int i = 0; i < 3; ++i)
+			if (fabs(a->c[i] - b->c[i]) > a->e[i] + b->e[i])
+				return 0;
+		return 1;
+	}
+	double az = a->e[2], bz = b->e[2];	// (a box's and a cylinder's half heights)
+	if (fabs(a->c[2] - b->c[2]) > az + bz)
+		return 0;
+	if (a->type == 2)			// two cylinders
+		return sq(a->c[0] - b->c[0]) + sq(a->c[1] - b->c[1]) <= sq(a->e[0] + b->e[0]);
+	// a box and a cylinder: the box's nearest point to the axis, across
+	double qx = clampd(b->c[0], a->c[0] - a->e[0], a->c[0] + a->e[0]);
+	double qy = clampd(b->c[1], a->c[1] - a->e[1], a->c[1] + a->e[1]);
+	return sq(qx - b->c[0]) + sq(qy - b->c[1]) <= sq(b->e[0]);
+}
+
+// the part of the segment P + t D (t 0-1) inside shape S: 0 if none
+static int seg_in(const shp_t *s, const double *p, const double *d, double *a_t0)
+{
+	double t0 = 0, t1 = 1;
+	// the slabs to clip to: a box's three, a cylinder's height
+	for (int i = 0; i < 3; ++i) {
+		if (s->type == 1)
+			break;
+		if ((s->type == 2) && (i != 2))
+			continue;
+		double lo = s->c[i] - s->e[i], hi = s->c[i] + s->e[i];
+		if (d[i] == 0) {
+			if ((p[i] < lo) || (p[i] > hi))
+				return 0;
+			continue;
+		}
+		double a = (lo - p[i]) / d[i], b = (hi - p[i]) / d[i];
+		if (a > b) {
+			double t = a;
+			a = b;
+			b = t;
+		}
+		if (a > t0) t0 = a;
+		if (b < t1) t1 = b;
+		if (t0 > t1)
+			return 0;
+	}
+	if (s->type != 0) {			// a sphere (3 axes) or a cylinder's circle (2)
+		int n = (s->type == 1) ? 3 : 2;
+		double A = 0, B = 0, Cc = -sq(s->e[0]);
+		for (int i = 0; i < n; ++i) {
+			double o = p[i] - s->c[i];
+			A += d[i] * d[i];
+			B += 2 * o * d[i];
+			Cc += o * o;
+		}
+		if (A == 0) {
+			if (Cc > 0)
+				return 0;
+		} else {
+			double disc = B * B - 4 * A * Cc;
+			if (disc < 0)
+				return 0;
+			double q = sqrt(disc);
+			double a = (-B - q) / (2 * A), b = (-B + q) / (2 * A);
+			if (a > t0) t0 = a;
+			if (b < t1) t1 = b;
+			if (t0 > t1)
+				return 0;
+		}
+	}
+	*a_t0 = t0;
+	return 1;
+}
+
+static int cmp_lo(const void *a, const void *b)
+{
+	double x = ((const shp_t *)a)->lo, y = ((const shp_t *)b)->lo;
+	return (x < y) ? -1 : (x > y) ? 1 : 0;
+}
+
+typedef struct {
+	double f;
+	int idx;
+} rayhit_t;
+
+static int cmp_f(const void *a, const void *b)
+{
+	const rayhit_t *x = a, *y = b;
+	if (x->f != y->f)
+		return (x->f < y->f) ? -1 : 1;
+	return x->idx - y->idx;
+}
+
+static int c_overlap(int fl, uint32_t a, int len)
+{
+	int n = r16(a + 4), l_max = r16(a + 6);
+	uint32_t res = r32(a + 8) & MEMTOP;
+	if (40 + n * 32 > len)
+		return 0;
+	int l_ray = fl & 1;
+	if (!mem_driver_writable(res, 2 + l_max * (l_ray ? 8 : 4)))
+		return 0;
+	shp_t *s = malloc(sizeof(shp_t) * (n ? n : 1));
+	if (!s)
+		return 0;
+	int m = 0;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 40 + i * 32;
+		shp_t *p = &s[m];
+		for (int k = 0; k < 3; ++k) {
+			p->c[k] = fx16(e + k * 4);
+			p->e[k] = fabs(fx16(e + 12 + k * 4));
+		}
+		p->type = r8(e + 24);
+		p->grp = r8(e + 25);
+		p->react = r8(e + 26);
+		p->idx = i;
+		if ((p->type > 2) || !r8(e + 27))
+			continue;		// (an unknown kind, or off)
+		if (p->type == 1)
+			p->e[1] = p->e[2] = p->e[0];
+		if (p->type == 2)
+			p->e[1] = p->e[0];
+		p->lo = p->c[0] - p->e[0];
+		p->hi = p->c[0] + p->e[0];
+		++m;
+	}
+	uint32_t l_count = 0;
+	if (!l_ray) {
+		qsort(s, m, sizeof(shp_t), cmp_lo);
+		for (int i = 0; i < m; ++i) {
+			for (int j = i + 1; (j < m) && (s[j].lo <= s[i].hi); ++j) {
+				if (!((s[i].react & s[j].grp) || (s[j].react & s[i].grp)) || !touch(&s[i], &s[j]))
+					continue;
+				if (l_count < (uint32_t)l_max) {
+					int x = s[i].idx, y = s[j].idx;
+					w16(res + 2 + l_count * 4, (x < y) ? x : y);
+					w16(res + 4 + l_count * 4, (x < y) ? y : x);
+				}
+				if (l_count < 65535)
+					++l_count;
+			}
+		}
+	} else {
+		double p[3], d[3];
+		for (int k = 0; k < 3; ++k) {
+			p[k] = fx16(a + 12 + k * 4);
+			d[k] = fx16(a + 24 + k * 4) - p[k];
+		}
+		int l_grp = r8(a + 36);
+		rayhit_t *h = malloc(sizeof(rayhit_t) * (m ? m : 1));
+		if (!h) {
+			free(s);
+			return 0;
+		}
+		for (int i = 0; i < m; ++i) {
+			double t0;
+			if ((s[i].grp & l_grp) && seg_in(&s[i], p, d, &t0)) {
+				h[l_count].f = t0;
+				h[l_count].idx = s[i].idx;
+				++l_count;
+			}
+		}
+		qsort(h, l_count, sizeof(rayhit_t), cmp_f);
+		for (uint32_t i = 0; (i < l_count) && (i < (uint32_t)l_max); ++i) {
+			w16(res + 2 + i * 8, h[i].idx);
+			w16(res + 4 + i * 8, 0);
+			w32(res + 6 + i * 8, to16(h[i].f));
+		}
+		if (l_count > 65535)
+			l_count = 65535;
+		free(h);
+	}
+	w16(res, l_count);
+	free(s);
+	return 1;
+}
+
+// ---- the command processor ----
+
+// one command at A (its flags FL, its length LEN): 0 if it stops the list
+static int command(int a_cmd, int fl, uint32_t a, int len)
+{
+	static const int l_min[47] = {
+		[1] = 22, [2] = 10, [3] = 34, [4] = 10, [5] = 16, [6] = 6,
+		[10] = 6, [12] = 6, [14] = 22, [15] = 40,
+		[19] = 20, [20] = 30, [21] = 24, [22] = 28,
+	};
+	if ((a_cmd > 46) || !l_min[a_cmd] || (len < l_min[a_cmd]))
+		return 0;		// (unknown, not in this stage, or too short)
+	switch (a_cmd) {
+	case 1:			// TARGET
+		T.buf = r32(a + 4) & MEMTOP;
+		T.w = s16(a + 8);
+		T.h = s16(a + 10);
+		T.stride = r16(a + 12);
+		T.l = s16(a + 14);
+		T.t = s16(a + 16);
+		T.r = s16(a + 18);
+		T.b = s16(a + 20);
+		T.set = 1;
+		return 1;
+	case 2:			// DEPTH
+		D.buf = r32(a + 4) & MEMTOP;
+		D.perpixel = r8(a + 8) & 1;
+		return 1;
+	case 3:			// CAMERA
+		C.x = fx16(a + 4);
+		C.y = fx16(a + 8);
+		C.z = fx16(a + 12);
+		C.yaw = r16(a + 16);
+		C.pitch = s16(a + 18);
+		C.roll = s16(a + 20);
+		C.f = fx16(a + 22);
+		C.sx = s16(a + 26);
+		C.sy = s16(a + 28);
+		C.nearp = fx16(a + 30);
+		C.set = 1;
+		return 1;
+	case 4:			// TEXTURES
+		X.tab = r32(a + 4) & MEMTOP;
+		X.n = r16(a + 8);
+		return 1;
+	case 5:			// LIGHT
+		if (r8(a + 4) > 2)
+			return 0;
+		L.mode = r8(a + 4);
+		L.fog = r16(a + 6) & 0x0fff;
+		L.falloff = fx16(a + 8);
+		L.tab = r32(a + 12) & MEMTOP;
+		return 1;
+	case 6:
+		return c_clear(fl, a);
+	case 10:
+		return c_columns(a, len);
+	case 12:
+		return c_sprite(fl, a, len);
+	case 14:
+		return c_blitscale(fl, a);
+	case 15:
+		return c_overlap(fl, a, len);
+	case 19:
+		return grid_set(a);
+	case 20:
+		return c_raycast(a);
+	case 21:
+		return c_rayquery(fl, a);
+	case 22:
+		return c_gridmove(a);
+	}
+	return 0;
+}
+
+static void go(void)
+{
+	uint32_t l_list = IO[IO_G3_LIST] | (IO[IO_G3_LIST + 1] << 8) | (IO[IO_G3_LIST + 2] << 16);
+	uint8_t l_status = 0;
+	uint32_t off = 0;
+	g_pixels = 0;
+	if (l_list + 4 > MEMTOP + 1) {
+		l_status = 0x80;		// (no room for a command there)
+	} else {
+		for (;;) {
+			uint32_t a = l_list + off;
+			if (a + 4 > MEMTOP + 1) {
+				l_status = 0x40;
+				break;
+			}
+			int l_cmd = M[a], fl = M[a + 1], len = r16(a + 2);
+			if (l_cmd == 0)
+				break;		// END
+			if ((len < 4) || (len & 1) || (a + len > MEMTOP + 1) || !command(l_cmd, fl, a, len)) {
+				l_status = 0x40;
+				break;
+			}
+			off += len;
+		}
+	}
+	IO[IO_G3_STATUS] = l_status;
+	IO[IO_G3_WHERE] = (l_status == 0x40) ? off & 0xff : 0;
+	IO[IO_G3_WHERE + 1] = (l_status == 0x40) ? (off >> 8) & 0xff : 0;
+	for (int i = 0; i < 4; ++i)
+		IO[IO_G3_PIXELS + i] = (g_pixels >> (i * 8)) & 0xff;
+}
+
+// ---- the fixed point unit ----
+
+static void fx_op(int a_op)
+{
+	int32_t A = (int32_t)(IO[IO_FX_A] | (IO[IO_FX_A + 1] << 8) | (IO[IO_FX_A + 2] << 16) | ((uint32_t)IO[IO_FX_A + 3] << 24));
+	int32_t B = (int32_t)(IO[IO_FX_B] | (IO[IO_FX_B + 1] << 8) | (IO[IO_FX_B + 2] << 16) | ((uint32_t)IO[IO_FX_B + 3] << 24));
+	int32_t Cv = (int32_t)(IO[IO_FX_C] | (IO[IO_FX_C + 1] << 8) | (IO[IO_FX_C + 2] << 16) | ((uint32_t)IO[IO_FX_C + 3] << 24));
+	int l_over = 0;
+	int64_t r = 0, r2 = 0;
+	int l_two = 0;			// two 32 bit results (R and R+4), else one, sign extended to 64 bits
+#define CLAMP(v) (((v) > INT32_MAX) ? (l_over = 1, (int64_t)INT32_MAX) : ((v) < INT32_MIN) ? (l_over = 1, (int64_t)INT32_MIN) : (int64_t)(v))
+	switch (a_op) {
+	case 1:			// A x B, all 64 bits
+		r = (int64_t)A * B;
+		break;
+	case 2:			// A x B >> 16
+		r = CLAMP(((int64_t)A * B) >> 16);
+		break;
+	case 3:			// (A << 16) / B
+		if (B == 0) {
+			IO[IO_FX_STATUS] = 0x80;
+			return;
+		}
+		r = CLAMP((((int64_t)A) * 65536) / B);
+		break;
+	case 4:			// $100000000 / A
+		if (A == 0) {
+			IO[IO_FX_STATUS] = 0x80;
+			return;
+		}
+		r = CLAMP(0x100000000LL / A);
+		break;
+	case 5:			// A x B / C
+		if (Cv == 0) {
+			IO[IO_FX_STATUS] = 0x80;
+			return;
+		}
+		r = CLAMP((__int128)A * B / Cv);
+		break;
+	case 6:			// sin and cos of a binary angle
+		r = to16(sin((A & 0xffff) * TURN));
+		r2 = to16(cos((A & 0xffff) * TURN));
+		l_two = 1;
+		break;
+	case 7:			// the angle of (A, B)
+		r = ((A == 0) && (B == 0)) ? 0 : ((int64_t)floor(atan2((double)B, (double)A) / TURN + 0.5)) & 0xffff;
+		break;
+	case 8:			// sqrt(A)
+		if (A < 0) {
+			l_over = 1;
+			r = 0;
+		} else
+			r = CLAMP((int64_t)floor(sqrt((double)A * 65536.0) + 0.5));
+		break;
+	case 9:			// sqrt(A x A + B x B)
+		r = CLAMP((int64_t)floor(sqrt((double)A * A + (double)B * B) + 0.5));
+		break;
+	case 10: {		// (A, B) turned by the angle C
+		double c = cos((Cv & 0xffff) * TURN), s = sin((Cv & 0xffff) * TURN);
+		r = CLAMP((int64_t)floor(A * c - B * s + 0.5));
+		r2 = CLAMP((int64_t)floor(A * s + B * c + 0.5));
+		l_two = 1;
+		break;
+	}
+	case 11: {		// the distance along the direction C
+		double c = cos((Cv & 0xffff) * TURN), s = sin((Cv & 0xffff) * TURN);
+		r = CLAMP((int64_t)floor(A * c + B * s + 0.5));
+		break;
+	}
+	case 12: {		// positional sound: the pan and the volume
+		double rel = atan2((double)B, (double)A) - (Cv & 0xffff) * TURN;
+		double dist = sqrt((double)A * A + (double)B * B) / 65536.0;
+		r = ((A == 0) && (B == 0)) ? 0 : (int64_t)floor(-sin(rel) * 32767 + 0.5);
+		r2 = (dist <= 1) ? 65535 : (int64_t)floor(65535 / dist + 0.5);
+		l_two = 1;
+		break;
+	}
+	default:
+		return;
+	}
+#undef CLAMP
+	uint64_t l_lo = l_two ? ((uint32_t)r | ((uint64_t)(uint32_t)r2 << 32)) : (uint64_t)r;
+	for (int i = 0; i < 8; ++i)
+		IO[IO_FX_R + i] = (l_lo >> (i * 8)) & 0xff;
+	IO[IO_FX_STATUS] = l_over ? 0x80 : 0;
+}
+
+// ---- the soft switches ----
+
+static uint32_t tot(uint32_t a_off)
+{
+	return IO[a_off] | (IO[a_off + 1] << 8) | (IO[a_off + 2] << 16) | ((uint32_t)IO[a_off + 3] << 24);
+}
+
+static void mouse_take(void)
+{
+	uint32_t x = tot(IO_MOUSE_TOTX), y = tot(IO_MOUSE_TOTY), w = tot(IO_MOUSE_TOTW);
+	int32_t dx = (int32_t)(x - g_lastx), dy = (int32_t)(y - g_lasty), dw = (int32_t)(w - g_lastw);
+	g_lastx = x;
+	g_lasty = y;
+	g_lastw = w;
+	dx = (dx > 32767) ? 32767 : (dx < -32768) ? -32768 : dx;
+	dy = (dy > 32767) ? 32767 : (dy < -32768) ? -32768 : dy;
+	dw = (dw > 127) ? 127 : (dw < -128) ? -128 : dw;
+	IO[IO_MOUSE_DX] = dx & 0xff;
+	IO[IO_MOUSE_DX + 1] = (dx >> 8) & 0xff;
+	IO[IO_MOUSE_DY] = dy & 0xff;
+	IO[IO_MOUSE_DY + 1] = (dy >> 8) & 0xff;
+	IO[IO_MOUSE_DW] = dw & 0xff;
+}
+
+void g3d_reset(unsigned char *a_mem)
+{
+	M = a_mem;
+	memset(&T, 0, sizeof(T));
+	memset(&D, 0, sizeof(D));
+	memset(&C, 0, sizeof(C));
+	memset(&X, 0, sizeof(X));
+	memset(&L, 0, sizeof(L));
+	memset(&G, 0, sizeof(G));
+	g_lastx = tot(IO_MOUSE_TOTX);
+	g_lasty = tot(IO_MOUSE_TOTY);
+	g_lastw = tot(IO_MOUSE_TOTW);
+}
+
+int g3d_write(uint32_t a_off, uint8_t a_byte)
+{
+	if ((a_off >= IO_G3_LIST) && (a_off < IO_G3_LIST + 3))
+		return 1;
+	if ((a_off >= IO_FX_A) && (a_off < IO_FX_R))
+		return 1;
+	if ((a_off >= IO_VID_TINT_AMT) && (a_off < IO_VID_TINT + 2))
+		return 1;
+	switch (a_off) {
+	case IO_G3_GO:
+		go();
+		break;
+	case IO_FX_OP:
+		fx_op(a_byte);
+		break;
+	case IO_MOUSE_REL:
+		IO[IO_MOUSE_REL] = a_byte & 0x80;
+		break;
+	case IO_MOUSE_TAKE:
+		mouse_take();
+		break;
+	case IO_VID_FLIP:
+		if (IO[IO_VIDCONSOLE] & 0x80) {
+			IO[IO_VID_FLIP] = 0x80 | (a_byte & (VIDPAGES - 1));	// (the console flips at its next frame)
+		} else {
+			IO[IO_VIEWPAGE] = a_byte & (VIDPAGES - 1);	// (no console showing frames: at once)
+			IO[IO_VID_FLIP] = a_byte & (VIDPAGES - 1);
+		}
+		break;
+	default:
+		break;		// (read only, or reserved)
+	}
+	return 0;
+}

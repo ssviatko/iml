@@ -23,6 +23,7 @@ public:
     void setSmooth(bool a_on);          // smooth (filtered) scaling instead of sharp pixels
     bool smooth() const { return m_smooth; }
     void setMouseHidden(bool a_hidden); // the program draws its own pointer
+    void setRelative(bool a_on);        // relative mouse mode (IO_MOUSE_REL): grabbed and hidden
     QRectF pictureRect() const;         // where the picture is drawn in the widget
 
 signals:
@@ -33,6 +34,8 @@ signals:
 protected:
     void paintEvent(QPaintEvent *) override;
     void keyPressEvent(QKeyEvent *a_e) override;
+    void keyReleaseEvent(QKeyEvent *a_e) override;
+    void focusOutEvent(QFocusEvent *a_e) override;
     void mousePressEvent(QMouseEvent *a_e) override;
     void mouseReleaseEvent(QMouseEvent *a_e) override;
     void mouseMoveEvent(QMouseEvent *a_e) override;
@@ -49,6 +52,8 @@ private:
     int m_scale = 0;
     bool m_mouseHidden = false;
     int m_wheel = 0;    // the wheel's turn not yet sent (120 = one notch)
+    bool m_rel = false; // relative mouse mode
+    QPoint m_relLast;   // where the pointer was last, in it
 };
 
 #endif // SCREENWIDGET_H

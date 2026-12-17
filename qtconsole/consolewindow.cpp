@@ -366,6 +366,7 @@ void ConsoleWindow::tick()
     m_screen->repaint();    // (at once: IO_VIDBUSY is $80 until the frame is on the screen)
     iml_frame_done();
     m_screen->setMouseHidden(iml_mouse_on());
+    m_screen->setRelative(iml_mouse_rel());
 }
 
 void ConsoleWindow::serverGone(const QString &a_why, bool a_tell_server)

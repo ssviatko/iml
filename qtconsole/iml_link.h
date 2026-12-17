@@ -68,6 +68,15 @@ void iml_request_poweroff(void);
 // last event was isn't sent
 void iml_mouse(int a_kind, int a_button, int a_x, int a_y);
 
+// the 3D hardware's input (docs/3d.md): a key going down or up (A_CODE: the X key code,
+// QKeyEvent::nativeScanCode()), every key up (the focus lost), relative mouse mode
+// (IO_MOUSE_REL: is it on; turn it off) and the motion in it
+void iml_key_event(int a_code, int a_down);
+void iml_keys_up(void);
+int iml_mouse_rel(void);
+void iml_mouse_rel_off(void);
+void iml_mouse_motion(int a_dx, int a_dy, int a_dw);
+
 #ifdef __cplusplus
 }
 #endif

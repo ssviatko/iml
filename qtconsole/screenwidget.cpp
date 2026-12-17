@@ -1,6 +1,8 @@
 #include "screenwidget.h"
 #include "iml_link.h"
 
+#include <QCursor>
+#include <QFocusEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QPainter>
@@ -25,9 +27,25 @@ void ScreenWidget::clear()
 void ScreenWidget::setConnected(bool a_on)
 {
     m_connected = a_on;
-    if (!a_on)
+    if (!a_on) {
+        setRelative(false);
         setMouseHidden(false);
+    }
     update();
+}
+
+void ScreenWidget::setRelative(bool a_on)
+{
+    if (a_on == m_rel)
+        return;
+    m_rel = a_on;
+    if (a_on) {
+        grabMouse(Qt::BlankCursor);
+        m_relLast = rect().center();
+        QCursor::setPos(mapToGlobal(m_relLast));
+    } else {
+        releaseMouse();
+    }
 }
 
 void ScreenWidget::setScale(int a_scale)
@@ -86,6 +104,11 @@ void ScreenWidget::keyPressEvent(QKeyEvent *a_e)
         QWidget::keyPressEvent(a_e);
         return;
     }
+    if (!a_e->isAutoRepeat()) {
+        iml_key_event(int(a_e->nativeScanCode()), 1);   // (the key map: one press per key held)
+        if (m_rel && a_e->key() == Qt::Key_Escape)
+            iml_mouse_rel_off();                        // (Esc leaves relative mode)
+    }
     Qt::KeyboardModifiers l_mod = a_e->modifiers();
     bool l_ctrl = l_mod & Qt::ControlModifier, l_alt = l_mod & Qt::AltModifier;
     int l_key = a_e->key();
@@ -129,6 +152,23 @@ void ScreenWidget::keyPressEvent(QKeyEvent *a_e)
         emit keyCode(l_code);
 }
 
+void ScreenWidget::keyReleaseEvent(QKeyEvent *a_e)
+{
+    if (m_connected && !a_e->isAutoRepeat())
+        iml_key_event(int(a_e->nativeScanCode()), 0);
+    QWidget::keyReleaseEvent(a_e);
+}
+
+void ScreenWidget::focusOutEvent(QFocusEvent *a_e)
+{
+    // every key counts as let go, and relative mode ends
+    if (m_connected) {
+        iml_keys_up();
+        iml_mouse_rel_off();
+    }
+    QWidget::focusOutEvent(a_e);
+}
+
 // window position -> the 960 x 544 picture (false: not connected)
 bool ScreenWidget::toPicture(const QPointF &a_pos, int &a_x, int &a_y) const
 {
@@ -170,6 +210,20 @@ void ScreenWidget::mouseReleaseEvent(QMouseEvent *a_e)
 
 void ScreenWidget::mouseMoveEvent(QMouseEvent *a_e)
 {
+    if (m_rel) {
+        // the motion since the last move; back to the middle when it strays
+        QPoint l_p = a_e->position().toPoint();
+        QPoint l_d = l_p - m_relLast;
+        m_relLast = l_p;
+        if (!l_d.isNull())
+            iml_mouse_motion(l_d.x(), l_d.y(), 0);
+        QPoint l_c = rect().center();
+        if (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4) {
+            m_relLast = l_c;
+            QCursor::setPos(mapToGlobal(l_c));
+        }
+        return;
+    }
     int x, y;
     if (toPicture(a_e->position(), x, y))
         iml_mouse(IML_MOUSE_MOVE, 0, x, y);
@@ -185,6 +239,8 @@ void ScreenWidget::wheelEvent(QWheelEvent *a_e)
     while (m_wheel >= 120 || m_wheel <= -120) {
         int b = m_wheel > 0 ? 4 : 5;
         m_wheel += m_wheel > 0 ? -120 : 120;
+        if (m_rel)
+            iml_mouse_motion(0, 0, b == 4 ? 1 : -1);
         iml_mouse(IML_MOUSE_PRESS, b, x, y);
         iml_mouse(IML_MOUSE_RELEASE, b, x, y);
     }

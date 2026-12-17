@@ -17,28 +17,30 @@ ifneq ($(shell test -e /etc/arch-release && echo y || grep -qsE '^(ID|ID_LIKE)="
 CFLAGS += -DARCH_LINUX
 endif
 
-65816_OBJS = 65816.o 65816_engine.o memio_driver.o speedreport.o
+# the memory and I/O driver, and the 3D hardware it calls (g3d.c)
+MEMIO_OBJS = memio_driver.o g3d.o
+65816_OBJS = 65816.o 65816_engine.o $(MEMIO_OBJS) speedreport.o
 65816_TARGET = 65816
-Z80_OBJS = z80.o z80_engine.o memio_driver.o speedreport.o
+Z80_OBJS = z80.o z80_engine.o $(MEMIO_OBJS) speedreport.o
 Z80_TARGET = z80
-M68K_OBJS = m68k.o m68k_engine.o memio_driver.o speedreport.o
+M68K_OBJS = m68k.o m68k_engine.o $(MEMIO_OBJS) speedreport.o
 M68K_TARGET = m68k
 # vasm (Motorola syntax, 68000 backend): vasmm68k_mot when built from source, vasm.vasmm68k-mot
 # from the snap package. /snap/bin is only on PATH after logging in again, so fall back to it.
 VASM ?= $(firstword $(shell which vasmm68k_mot vasm.vasmm68k-mot 2>/dev/null) /snap/bin/vasm.vasmm68k-mot)
-RV_OBJS = randvideo.o memio_driver.o
+RV_OBJS = randvideo.o $(MEMIO_OBJS)
 RV_TARGET = randvideo
-NC_OBJS = nearcolor.o memio_driver.o
+NC_OBJS = nearcolor.o $(MEMIO_OBJS)
 NC_TARGET = nearcolor
-KE_OBJS = kbdecho.o memio_driver.o
+KE_OBJS = kbdecho.o $(MEMIO_OBJS)
 KE_TARGET = kbdecho
 #CONS_OBJS = console.o memio_driver.o
 #CONS_TARGET = console
-FASTCONS_OBJS = fastconsole.o memio_driver.o sound.o
+FASTCONS_OBJS = fastconsole.o $(MEMIO_OBJS) sound.o
 FASTCONS_TARGET = fconsole
-TCONS_OBJS = tconsole.o memio_driver.o
+TCONS_OBJS = tconsole.o $(MEMIO_OBJS)
 TCONS_TARGET = tconsole
-NCONS_OBJS = nconsole.o memio_driver.o
+NCONS_OBJS = nconsole.o $(MEMIO_OBJS)
 NCONS_TARGET = nconsole
 BSAVE_OBJS = bsave.o
 BSAVE_TARGET = bsave
@@ -53,7 +55,7 @@ SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio qtconsole
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d qtconsole
 
 # qtconsole (qtconsole/README.md): rebuilt from scratch on every make, so it never runs
 # with a stale build of memio_driver.c or the headers (CMake doesn't track them all)
@@ -80,6 +82,22 @@ warren/warren68.bin: warren/warren68.s warren/warrengfx.i warren/warrensnd.bin w
 warren/warren816.bin: warren/warren816.a warren/warrengfx.a warren/warrensnd.bin warren/warrensnd.a audio/snddrv816.a
 	cd warren && acme -l warren816.lbl warren816.a
 	cd warren && cp warren816c.bin warren816.bin && truncate -s 81920 warren816.bin && cat warrensnd.bin >> warren816.bin
+
+# Walk3D (docs/walk3d.md): the 3D hardware's demonstration, for the 68000 and the 65816,
+# loaded at $20000. walk3dgen.py makes the textures, the map and the command lists
+# (walk3dgfx.bin, at $30000); the 68000's program takes it in itself (incbin), the
+# 65816's code (walk3d816c.bin) is padded to 64K and walk3dgfx.bin added after it
+walk3d: walk3d/walk3d68.bin walk3d/walk3d816.bin
+
+walk3d/walk3dgfx.bin walk3d/walk3dgfx.i walk3d/walk3dgfx.a &: walk3d/walk3dgen.py
+	cd walk3d && python3 walk3dgen.py .
+
+walk3d/walk3d68.bin: walk3d/walk3d68.s walk3d/walk3dgfx.bin walk3d/walk3dgfx.i
+	cd walk3d && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L walk3d68.lst -o walk3d68.bin walk3d68.s
+
+walk3d/walk3d816.bin: walk3d/walk3d816.a walk3d/walk3dgfx.bin walk3d/walk3dgfx.a
+	cd walk3d && acme -l walk3d816.lbl walk3d816.a
+	cd walk3d && cp walk3d816c.bin walk3d816.bin && truncate -s 65536 walk3d816.bin && cat walk3dgfx.bin >> walk3d816.bin
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
@@ -265,7 +283,8 @@ bsave.o bload.o: binio.h
 
 # everything that includes memio_driver.h (the memory map, the soft switches) is built again
 # when it changes
-65816.o 65816_engine.o z80.o z80_engine.o m68k.o m68k_engine.o memio_driver.o speedreport.o: memio_driver.h
+65816.o 65816_engine.o z80.o z80_engine.o m68k.o m68k_engine.o memio_driver.o g3d.o speedreport.o: memio_driver.h
+memio_driver.o g3d.o: g3d.h
 randvideo.o nearcolor.o kbdecho.o fastconsole.o tconsole.o nconsole.o: memio_driver.h
 # the font (and the code page 437 table for the text consoles)
 fastconsole.o memio_driver.o: char_rom.h
@@ -303,5 +322,6 @@ clean:
 	rm -f foundry/*.bin foundry/*.lst foundry/*.lbl foundry/foundrygfx.i foundry/foundrygfx.a foundry/foundry.spr foundry/foundrysnd.bin foundry/foundrysnd.i foundry/foundrysnd.a
 	rm -f abyssal/*.bin abyssal/*.lst abyssal/*.lbl abyssal/abyssalgfx.i abyssal/abyssalgfx.a abyssal/abyssal.spr abyssal/abyssalsnd.i abyssal/abyssalsnd.a
 	rm -rf abyssal/__pycache__
+	rm -f walk3d/*.bin walk3d/*.lst walk3d/*.lbl walk3d/walk3dgfx.i walk3d/walk3dgfx.a
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 

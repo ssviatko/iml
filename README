@@ -184,6 +184,16 @@ start it from the monitor:
 It needs fconsole or nconsole (nconsole: a terminal of at least 480 x 136; fconsole
 plays its music and sound effects, T switches them). See docs/warren.md for how to play.
 
+Walk3D (walk3d/): a walk through a small 3D maze of brick, stone and wood rooms, with
+sliding doors and a stone to push: the demonstration of the 3D hardware (docs/3d.md).
+The same for the 68000 and the 65816; make builds both (make walk3d). Load it at
+$20000 and start it from the monitor:
+
+    68000:  ./bload -a 20000h walk3d/walk3d68.bin    then  G 20000
+    65816:  ./bload -a 20000h walk3d/walk3d816.bin   then  G 020000
+
+It is best in fconsole or qconsole (held keys, mouse look with M). See docs/walk3d.md.
+
 Foundry Fall (foundry/): Clinkers, little foundry workers, drop out of a chute and walk
 on regardless: over lava pits, off ledges, into walls. Give them jobs with the mouse
 (climb, float, bomb, block, build, bash, mine, dig) to get enough of them to the exit.
@@ -487,6 +497,15 @@ IO_SPEED = 0xdffcbe - (read/write) - CPU speed limit: 0 (the default) = as fast 
     time at every speed (so after a change the two differ). From either monitor, set it
     with "E DFFCBE 05"; from BASIC,
     POKE &HDFFCBE, 5.
+
+The 3D hardware (docs/3d.md has the details; docs/3d-proposal.md the whole plan), at
+0xdffe00-0xdffeff: a command processor that draws textured walls, floors and scaled
+sprites into modes 4-6 (a grid ray caster, texture columns, world sprites with a depth
+buffer, a scaled blit), collision tests (moving through the grid, shapes that touch, rays
+through shapes), a 16.16 fixed point unit (multiply, divide, sine, atan2, square roots,
+positional sound), a key map of the keys held down (by USB HID code), relative mouse
+motion, and page flips done at the console's next frame (IO_VID_FLIP) with a frame
+counter. Like the other accelerators it is done at once and costs no CPU cycles.
 
 Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number here
 is little endian, on the 68000 too (it swaps the bytes of a word, e.g. ror.w #8):

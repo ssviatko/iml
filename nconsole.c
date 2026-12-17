@@ -507,8 +507,10 @@ static void draw_frame(void)
 			out_str(l_s);
 		}
 	}
+	con_frame_begin(mem);		// (a page flip asked for by IO_VID_FLIP: even when nothing's shown)
 	if (g_too_small) {
 		out_flush();
+		con_frame_end(mem);
 		return;
 	}
 	mem[IOSTART + IO_VIDBUSY] = 0x80;	// (IO_VIDBUSY: drawing a frame)
@@ -520,6 +522,7 @@ static void draw_frame(void)
 	out_str("\033[?2026l");
 	out_flush();
 	mem[IOSTART + IO_VIDBUSY] = 0x00;	// (it's on the screen)
+	con_frame_end(mem);		// (IO_VID_FRAMES)
 }
 
 // a key from ncurses to the server

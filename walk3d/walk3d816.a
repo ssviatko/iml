@@ -1,0 +1,995 @@
+; walk3d816.a - Walk3D, a walk through a small 3D maze, for the 65816: the same as the
+; 68000's (walk3d68.s), routine for routine. The demonstration of the 3D hardware's stage 1
+; (docs/3d.md).
+;
+; Load it at $20000 and run it: ./bload -a 20000h walk3d/walk3d816.bin, then G 020000.
+; Video mode 6. W A S D or the arrows walk and turn, Shift runs, Space opens and closes a
+; door or pushes a loose stone, M turns mouse look on and off, Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
+; The data (walk3dgfx.bin) is at $30000, so everything in it is reached with long
+; addresses, through A (the soft switches too). The 65816 is little endian like the
+; hardware, so the numbers go to and fro as they are.
+
+	!cpu 65816
+	!to "walk3d816c.bin", plain
+
+DATA		= $30000
+	!source "walk3dgfx.a"
+
+MYDP		= $d000
+MYSTACK		= $dfff
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_VIEWPAGE	= $dffc18
+IO_DRAWPAGE	= $dffc19
+IO_VIDMODE	= $dffc20
+IO_VIDCONSOLE	= $dffc23
+IO_TICKS	= $dffc24
+IO_MATH_A	= $dffc26
+IO_MATH_B	= $dffc2a
+IO_MATH_OP	= $dffc2c
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+IO_G3_LIST	= $dffe00
+IO_G3_GO	= $dffe03
+IO_FX_OP	= $dffe10
+IO_FX_A		= $dffe14
+IO_FX_B		= $dffe18
+IO_FX_R		= $dffe20
+IO_MOUSE_REL	= $dffe30
+IO_MOUSE_DX	= $dffe31
+IO_MOUSE_TAKE	= $dffe36
+IO_VID_FLIP	= $dffe3a
+IO_KEYMAP	= $dffe40
+IO_KEYMAP_OK	= $dffe60
+
+; keys in the key map (USB HID codes)
+K_A		= $04
+K_D		= $07
+K_M		= $10
+K_Q		= $14
+K_S		= $16
+K_W		= $1a
+K_SPACE		= $2c
+K_RIGHT		= $4f
+K_LEFT		= $50
+K_DOWN		= $51
+K_UP		= $52
+K_LSHIFT	= $e1
+K_RSHIFT	= $e5
+
+TURNRATE	= 300			; binary angle steps a tick (60 ticks a second)
+WALKRATE	= $0d00			; 16.16 cells a tick: 3 a second
+RUNRATE		= $1a00			; and running, 6
+QTURN		= 2048			; a turn key without the key map: 1/32 of a turn
+MOUSETURN	= 40			; binary angle steps a mouse pixel
+DOORRATE	= 8			; slide steps a tick: a door opens in half a second
+PUSHRATE	= 3			; a push wall moves a cell in 1.4 seconds
+NMOVERS		= 8			; doors and push walls moving at once
+MV_KIND		= 0			; a mover: 0 free, 1 a door, 2 a push wall
+MV_DIR		= 1			; a door: 1 opening, -1 closing; a push wall: 0-3
+MV_CELL		= 2			; the cell (y x MAPW + x)
+MV_PROG		= 4			; a push wall: how far it is into its move (0-255)
+MV_LEFT		= 6			; a push wall: the cells it still goes
+MV_SIZE		= 8
+MIDHIT		= HITS + 240 * 12	; what the middle column sees
+
+; the direct page
+t0 = $00
+t1 = $02
+t2 = $04
+sinv = $10				; 32 bit numbers
+cosv = $14
+vx = $18
+vy = $1c
+step = $20
+nc = $24				; nextcell's cell and direction
+nd = $26
+mv = $28				; the mover being worked on (its offset)
+cell = $2a				; the cell Space works on
+pdir = $2c
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; Z clear while the key is held (A changed)
+!macro keydown .k {
+	+A8
+	lda IO_KEYMAP + (.k >> 3)
+	and #1 << (.k & 7)
+	+A16
+}
+; IO_G3_LIST = the list at .l
+!macro setlist .l {
+	lda #.l & $ffff
+	sta IO_G3_LIST
+	+A8
+	lda #.l >> 16
+	sta IO_G3_LIST + 2
+	+A16
+}
+; .d += .s, .d -= .s (32 bits, on the direct page)
+!macro add32 .d, .s {
+	lda .d
+	clc
+	adc .s
+	sta .d
+	lda .d + 2
+	adc .s + 2
+	sta .d + 2
+}
+!macro sub32 .d, .s {
+	lda .d
+	sec
+	sbc .s
+	sta .d
+	lda .d + 2
+	sbc .s + 2
+	sta .d + 2
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	sta IO_VIEWPAGE
+	+A16
+	; where the walk starts: the camera walk3dgen.py put in the list
+	lda L_CAMERA+4
+	sta posx
+	lda L_CAMERA+6
+	sta posx+2
+	lda L_CAMERA+8
+	sta posy
+	lda L_CAMERA+10
+	sta posy+2
+	lda L_CAMERA+16
+	sta yaw
+	ldx #NMOVERS*MV_SIZE-2
+.c	stz movers,x
+	dex
+	dex
+	bpl .c
+	stz prevuse
+	stz prevm
+	lda #1				; draw on page 1 while 0 is shown
+	sta back
+	lda IO_TICKS
+	sta lastticks
+
+!zone loop
+loop:
+	; the time since the last frame, in ticks (at most 8)
+	lda IO_TICKS
+	tax
+	sec
+	sbc lastticks
+	stx lastticks
+	cmp #9
+	bcc +
+	lda #8
++	sta dt
+	stz turn
+	stz fwd
+	stz strafe
+	stz use
+	stz togglem
+	stz run
+	+A8
+	lda IO_KEYMAP_OK
+	+A16
+	bmi +
+	jmp queue			; (no key map: tconsole, nconsole)
++	; the keys held
+	+keydown K_LEFT
+	beq .k1
+	inc turn
+.k1	+keydown K_RIGHT
+	beq .k2
+	dec turn
+.k2	+keydown K_W
+	bne .k3
+	+keydown K_UP
+	beq .k4
+.k3	inc fwd
+.k4	+keydown K_S
+	bne .k5
+	+keydown K_DOWN
+	beq .k6
+.k5	dec fwd
+.k6	+keydown K_D
+	beq .k7
+	inc strafe
+.k7	+keydown K_A
+	beq .k8
+	dec strafe
+.k8	+keydown K_LSHIFT
+	bne .k9
+	+keydown K_RSHIFT
+	beq .k10
+.k9	dec run
+.k10	ldx #0				; Space and M: the moment they go down
+	+keydown K_SPACE
+	beq +
+	dex
++	stx t0
+	lda prevuse
+	eor #$ffff
+	and t0
+	sta use
+	stx prevuse
+	ldx #0
+	+keydown K_M
+	beq +
+	dex
++	stx t0
+	lda prevm
+	eor #$ffff
+	and t0
+	sta togglem
+	stx prevm
+	+keydown K_Q
+	beq +
+	jmp quit
++	+A8
+	sta IO_KEYQ_CLEAR		; (the characters aren't wanted)
+	+A16
+	jmp inputdone
+
+; without a key map, each key in the queue is a tenth of a second's step
+!zone queue
+queue:
+	+A8
+	lda IO_KEYQ_SIZE
+	bne +
+	+A16
+	jmp inputdone
++	!as
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$ff
+	ldx #6
+	stx dt
+	cmp #'A'
+	bcc .q0
+	cmp #'Z'+1
+	bcs .q0
+	ora #$20			; (lower case)
+.q0	cmp #'w'
+	beq .qf
+	cmp #9				; (Up)
+	beq .qf
+	cmp #'s'
+	beq .qb
+	cmp #10				; (Down)
+	beq .qb
+	cmp #'a'
+	beq .ql
+	cmp #'d'
+	beq .qr
+	cmp #8				; (Left)
+	beq .qtl
+	cmp #','
+	beq .qtl
+	cmp #11				; (Right)
+	beq .qtr
+	cmp #'.'
+	beq .qtr
+	cmp #' '
+	beq .qu
+	cmp #'m'
+	beq .qm
+	cmp #'q'
+	bne +
+	jmp quit
++	jmp inputdone
+.qf	inc fwd
+	bra inputdone
+.qb	dec fwd
+	bra inputdone
+.ql	dec strafe
+	bra inputdone
+.qr	inc strafe
+	bra inputdone
+.qtl	lda yaw				; (exactly: 8 keys turn a quarter)
+	clc
+	adc #QTURN
+	sta yaw
+	bra inputdone
+.qtr	lda yaw
+	sec
+	sbc #QTURN
+	sta yaw
+	bra inputdone
+.qu	dec use
+	bra inputdone
+.qm	dec togglem
+
+!zone inputdone
+inputdone:
+	; mouse look: M turns it on and off; the motion turns the view
+	lda togglem
+	beq +
+	+A8
+	lda IO_MOUSE_REL
+	eor #$80
+	sta IO_MOUSE_REL
+	+A16
++	+A8
+	sta IO_MOUSE_TAKE
+	+A16
+	lda IO_MOUSE_DX
+	ldx #MOUSETURN
+	jsr smul
+	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+	lda turn
+	beq .nt
+	lda dt
+	ldx #TURNRATE
+	jsr smul
+	ldx turn
+	bmi .tr
+	clc
+	adc yaw
+	sta yaw
+	bra .nt
+.tr	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+.nt	jsr walk
+	lda use
+	beq +
+	jsr douse
++	jsr movers_tick
+	; the camera into the list, and draw on the page that isn't shown
+	lda posx
+	sta L_CAMERA+4
+	lda posx+2
+	sta L_CAMERA+6
+	lda posy
+	sta L_CAMERA+8
+	lda posy+2
+	sta L_CAMERA+10
+	lda yaw
+	sta L_CAMERA+16
+	+A8
+	lda back
+	sta IO_DRAWPAGE
+	+A16
+	+setlist FRAMELIST
+	+A8
+	sta IO_G3_GO
+	+A16
+	jsr hud
+	; show it from the console's next frame; wait until it is shown
+	+A8
+	lda back
+	sta IO_VID_FLIP
+.fw	lda IO_VID_FLIP
+	bpl .fw1
+	lda IO_VIDCONSOLE
+	bmi .fw
+.fw1	lda back
+	eor #1
+	sta back
+	+A16
+	jmp loop
+
+!zone quit
+quit:
+	+A8
+	lda #0
+	sta IO_MOUSE_REL
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_KEYQ_CLEAR
+	lda oldmode
+	sta IO_VIDMODE
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; A = A x X, signed (the low 16 bits), with the multiplier
+!zone smul
+smul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #2
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	rts
+
+; step = A x X, unsigned (32 bits)
+!zone umul
+umul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #1
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	sta step
+	lda IO_MATH_A+2
+	sta step+2
+	rts
+
+; walk: fwd and strafe (-1, 0, 1) for dt ticks, through the grid with GRIDMOVE
+!zone walk
+walk:
+	lda fwd
+	ora strafe
+	bne +
+	rts
++	lda yaw
+	sta IO_FX_A
+	lda #0
+	sta IO_FX_A+2
+	+A8
+	lda #6				; sin and cos of the yaw
+	sta IO_FX_OP
+	+A16
+	lda IO_FX_R
+	sta sinv
+	lda IO_FX_R+2
+	sta sinv+2
+	lda IO_FX_R+4
+	sta cosv
+	lda IO_FX_R+6
+	sta cosv+2
+	; forward is (cos, sin), right is (sin, -cos)
+	stz vx
+	stz vx+2
+	stz vy
+	stz vy+2
+	lda fwd
+	beq .f0
+	bmi .fm
+	+add32 vx, cosv
+	+add32 vy, sinv
+	bra .f0
+.fm	+sub32 vx, cosv
+	+sub32 vy, sinv
+.f0	lda strafe
+	beq .s0
+	bmi .sm
+	+add32 vx, sinv
+	+sub32 vy, cosv
+	bra .s0
+.sm	+sub32 vx, sinv
+	+add32 vy, cosv
+.s0	lda #WALKRATE
+	ldx run
+	beq +
+	lda #RUNRATE
++	ldx dt
+	jsr umul			; step = how far
+	lda step
+	sta IO_FX_B
+	lda step+2
+	sta IO_FX_B+2
+	lda vx
+	sta IO_FX_A
+	lda vx+2
+	sta IO_FX_A+2
+	+A8
+	lda #2				; dx = the direction's x times how far
+	sta IO_FX_OP
+	+A16
+	lda IO_FX_R
+	sta M_MOVE+12
+	lda IO_FX_R+2
+	sta M_MOVE+14
+	lda vy
+	sta IO_FX_A
+	lda vy+2
+	sta IO_FX_A+2
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	lda IO_FX_R
+	sta M_MOVE+16
+	lda IO_FX_R+2
+	sta M_MOVE+18
+	lda posx
+	sta M_MOVE+4
+	lda posx+2
+	sta M_MOVE+6
+	lda posy
+	sta M_MOVE+8
+	lda posy+2
+	sta M_MOVE+10
+	+setlist MOVELIST
+	+A8
+	sta IO_G3_GO
+	+A16
+	lda MOVERES
+	sta posx
+	lda MOVERES+2
+	sta posx+2
+	lda MOVERES+4
+	sta posy
+	lda MOVERES+6
+	sta posy+2
+	rts
+
+; Space: what the middle of the view sees, if it's near: a door opens or closes, a loose
+; stone is pushed away from the player
+!zone douse
+douse:
+	lda MIDHIT+2			; nearer than 1.75 ($1C000)?
+	cmp #2
+	bcs .done
+	cmp #1
+	bne +
+	lda MIDHIT
+	cmp #$c001
+	bcs .done
++	lda MIDHIT+5			; the cell: y x 24 + x
+	and #$ff
+	asl
+	asl
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta t0
+	lda MIDHIT+4
+	and #$ff
+	clc
+	adc t0
+	sta cell
+	lda MIDHIT+7			; its wall type
+	and #$ff
+	cmp #4
+	beq .door
+	cmp #5
+	beq .door
+	cmp #10
+	bne .done
+	jmp .push
+.done	rts
+.door	jsr findmover			; X = its mover, or a free one (Z: none)
+	beq .done
+	stx mv
+	+A8
+	lda movers+MV_KIND,x
+	beq .idle
+	lda movers+MV_DIR,x		; moving: turn it round
+	bmi .open
+	bra .close
+.idle	ldx cell			; still: closed opens, open closes
+	lda SLIDE,x
+	bne .close
+.open	ldx mv
+	lda #1
+	sta movers+MV_KIND,x
+	sta movers+MV_DIR,x
+	+A16
+	lda cell
+	sta movers+MV_CELL,x
+	rts
+.close	+A16
+	jsr nearcell			; (not on the player)
+	beq .done
+	ldx mv
+	+A8
+	lda #1
+	sta movers+MV_KIND,x
+	lda #$ff
+	sta movers+MV_DIR,x
+	+A16
+	lda cell
+	sta movers+MV_CELL,x
+	rts
+.push	lda yaw				; away from the player: the axis nearest the yaw
+	clc
+	adc #8192
+	xba
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	and #3
+	sta pdir
+	sta nd
+	lda cell
+	sta nc
+	jsr nextcell
+	bmi .done
+	tax
+	+A8
+	lda MAP,x
+	+A16
+	bne .done			; (something in the way)
+	jsr findmover
+	beq .done
+	+A8
+	lda #2
+	sta movers+MV_KIND,x
+	sta movers+MV_LEFT,x		; two cells, as far as it can
+	lda pdir
+	sta movers+MV_DIR,x
+	+A16
+	lda cell
+	sta movers+MV_CELL,x
+	stz movers+MV_PROG,x
+	lda pdir
+	clc
+	adc #6
+	ldx cell
+	+A8
+	sta MAP,x			; (wall types 6-9: a push wall moving +x, +y, -x, -y)
+	+A16
+	rts
+
+; X = the mover of cell (cell), else a free one; Z set if there's neither
+!zone findmover
+findmover:
+	ldy #$ffff
+	ldx #0
+.f	lda movers+MV_KIND,x
+	and #$ff
+	bne .used
+	cpy #$ffff
+	bne .n
+	txy				; (the first free one)
+	bra .n
+.used	lda movers+MV_CELL,x
+	cmp cell
+	beq .found
+.n	txa
+	clc
+	adc #MV_SIZE
+	tax
+	cpx #NMOVERS*MV_SIZE
+	bcc .f
+	tyx
+	cpx #$ffff
+	rts
+.found	rep #$02			; (Z clear)
+	rts
+
+; Z clear if the player is clear of cell (cell): more than 0.75 from its middle, either way
+!zone nearcell
+nearcell:
+	lda cell
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #MAPW
+	sta IO_MATH_B
+	+A8
+	lda #3				; y = the quotient, x = the remainder
+	sta IO_MATH_OP
+	+A16
+	lda posy			; t1:t0 = posy - (y + 0.5)
+	sec
+	sbc #$8000
+	sta t0
+	lda posy+2
+	sbc IO_MATH_A
+	sta t1
+	jsr abs32
+	lda t1
+	bne .clear
+	lda t0
+	cmp #$c000
+	bcs .clear
+	lda posx
+	sec
+	sbc #$8000
+	sta t0
+	lda posx+2
+	sbc IO_MATH_B
+	sta t1
+	jsr abs32
+	lda t1
+	bne .clear
+	lda t0
+	cmp #$c000
+	bcs .clear
+	lda #0				; (Z set: the player is in the way)
+	rts
+.clear	lda #1
+	rts
+
+; t1:t0 = its absolute value
+!zone abs32
+abs32:
+	lda t1
+	bpl +
+	lda t0
+	eor #$ffff
+	clc
+	adc #1
+	sta t0
+	lda t1
+	eor #$ffff
+	adc #0
+	sta t1
++	rts
+
+; A = the cell next to cell nc in direction nd (0 +x, 1 +y, 2 -x, 3 -y); $FFFF (N set) if
+; that is off the map
+!zone nextcell
+nextcell:
+	lda nc
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #MAPW
+	sta IO_MATH_B
+	+A8
+	lda #3				; y = the quotient, x = the remainder
+	sta IO_MATH_OP
+	+A16
+	lda nd
+	and #3
+	cmp #1
+	beq .py
+	cmp #2
+	beq .mx
+	cmp #3
+	beq .my
+	lda IO_MATH_B			; +x
+	cmp #MAPW-1
+	bcs .off
+	lda nc
+	inc
+	rts
+.py	lda IO_MATH_A
+	cmp #MAPH-1
+	bcs .off
+	lda nc
+	clc
+	adc #MAPW
+	rts
+.mx	lda IO_MATH_B
+	beq .off
+	lda nc
+	dec
+	rts
+.my	lda IO_MATH_A
+	beq .off
+	lda nc
+	sec
+	sbc #MAPW
+	rts
+.off	lda #$ffff
+	rts
+
+; the doors and push walls that are moving, dt ticks on
+!zone movers_tick
+movers_tick:
+	ldx #0
+.m	stx mv
+	lda movers+MV_KIND,x
+	and #$ff
+	bne +
+	jmp .next
++	cmp #1
+	bne .pw
+	; a door
+	lda movers+MV_CELL,x
+	tax
+	lda SLIDE,x
+	and #$ff
+	sta t0
+	lda dt
+	asl
+	asl
+	asl				; (DOORRATE)
+	sta t1
+	ldx mv
+	lda movers+MV_DIR,x
+	and #$80
+	bne .cl
+	lda t0
+	clc
+	adc t1
+	cmp #255
+	bcc .dset
+	+A8
+	stz movers+MV_KIND,x		; (open)
+	+A16
+	lda #255
+	bra .dset
+.cl	lda t0
+	sec
+	sbc t1
+	beq .shut
+	bpl .dset
+.shut	+A8
+	stz movers+MV_KIND,x		; (shut)
+	+A16
+	lda #0
+.dset	pha
+	lda movers+MV_CELL,x
+	tax
+	pla
+	+A8
+	sta SLIDE,x
+	+A16
+	jmp .next
+	; a push wall
+.pw	lda dt
+	sta t1
+	asl
+	clc
+	adc t1				; (PUSHRATE)
+	clc
+	adc movers+MV_PROG,x
+	sta t0
+	cmp #256
+	bcc .pset
+	sec				; into the next cell
+	sbc #256
+	sta t0
+	lda movers+MV_CELL,x
+	sta nc
+	lda movers+MV_DIR,x
+	and #$ff
+	sta nd
+	jsr nextcell
+	sta t2
+	ldx nc
+	+A8
+	lda MAP,x
+	ldx t2
+	sta MAP,x
+	ldx nc
+	lda #0
+	sta MAP,x
+	sta SLIDE,x
+	+A16
+	ldx mv
+	lda t2
+	sta movers+MV_CELL,x
+	sta nc
+	+A8
+	dec movers+MV_LEFT,x
+	+A16
+	beq .stop
+	jsr nextcell			; on into the one after, if it's empty
+	bmi .stop
+	tax
+	+A8
+	lda MAP,x
+	+A16
+	bne .stop
+.pset	ldx mv
+	lda t0
+	sta movers+MV_PROG,x
+	lda movers+MV_CELL,x
+	tax
+	lda t0
+	+A8
+	sta SLIDE,x
+	+A16
+	bra .next
+.stop	ldx mv
+	lda movers+MV_CELL,x
+	tax
+	+A8
+	lda #2				; (it stays: plain stone)
+	sta MAP,x
+	lda #0
+	sta SLIDE,x
+	ldx mv
+	stz movers+MV_KIND,x
+	+A16
+.next	lda mv
+	clc
+	adc #MV_SIZE
+	tax
+	cpx #NMOVERS*MV_SIZE
+	bcs +
+	jmp .m
++	rts
+
+; the help line in the status bar, with the character plotter
+!zone hud
+hud:
+	lda #60
+	sta IO_GR_BLIT_DX
+	lda #252
+	sta IO_GR_BLIT_DY
+	lda #$0fff
+	sta IO_GR_BLIT_COLOR
+	lda #$8000			; (no background)
+	sta IO_GR_CHAR_BG
+	+A8
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	ldx #0
+.c	lda helptext,x
+	beq .d
+	sta IO_GR_CHAR
+	inx
+	bra .c
+.d	+A16
+	rts
+
+helptext:
+	!text "WASD/ARROWS WALK  SHIFT RUN  SPACE OPEN/PUSH  M MOUSE  Q QUIT", 0
+
+oldsp:		!16 0
+posx:		!32 0			; where the player is (16.16)
+posy:		!32 0
+yaw:		!16 0
+dt:		!16 0			; ticks since the last frame
+lastticks:	!16 0
+turn:		!16 0			; this frame's: -1, 0, 1
+fwd:		!16 0
+strafe:		!16 0
+use:		!16 0			; this frame's: $FFFF Space, M pressed; Shift held
+togglem:	!16 0
+run:		!16 0
+prevuse:	!16 0			; Space and M as they were
+prevm:		!16 0
+back:		!16 0			; the page drawn on
+oldmode:	!16 0
+movers:		!fill NMOVERS*MV_SIZE, 0

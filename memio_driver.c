@@ -1,4 +1,5 @@
 #include "memio_driver.h"
+#include "g3d.h"
 
 // the machine's font, for the character plotter (fastconsole.c has its own copy of the
 // table, so this one is renamed)
@@ -174,6 +175,10 @@ void mem_driver_startup()
 	g_shm_ptr[IOSTART + IO_SPEED] = 0; // full speed
 	g_shm_ptr[IOSTART + IO_MOUSEQ_INT] = 0; // no mouse interrupts, an empty mouse queue
 	g_shm_ptr[IOSTART + IO_MOUSE_CELL] = 0; // no purple mouse cell
+	// the 3D hardware (docs/3d.md), but the console's own (the key map and the motion
+	// totals: a console may be connected already)
+	memset(g_shm_ptr + IOSTART + IO_G3_FIRST, 0, IO_KEYMAP - IO_G3_FIRST);
+	g3d_reset((unsigned char *)g_shm_ptr);
 	mouse_clear();
 	snd_reset();
 }
@@ -587,6 +592,11 @@ static int dma_writable(uint32_t a_a, uint32_t a_n)
 	return 1;
 }
 
+int mem_driver_writable(uint32_t a_a, uint32_t a_n)
+{
+	return dma_writable(a_a, a_n);
+}
+
 // IO_DMA: do the parameter block at IO_DMA_TABLE
 static void dma(void)
 {
@@ -802,6 +812,13 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 	}
 	if ((a_address >= IOSTART + IO_SND_POSITION) && (a_address < IOSTART + IO_SND_POSITION + 3 * SND_VOICES))
 		return;
+
+	// the 3D hardware: $200-$2FF (g3d.c)
+	if ((a_address >= IOSTART + IO_G3_FIRST) && (a_address <= IOSTART + IO_G3_LAST)) {
+		if (g3d_write(a_address - IOSTART, a_byte))
+			g_shm_ptr[a_address] = a_byte;
+		return;
+	}
 
 	// soft switch functions
 	if (a_address == IOSTART + IO_KEYQ_DEQUEUE) {
@@ -1302,6 +1319,81 @@ void con_cr()
 
 // The Z80 sees the same 64K address space as bank 0 of the 65816, including the shadowed
 // windows (0x6000-0xdfff) and soft switch bank (0xe000-0xe3ff) handled by the memory driver.
+
+// ---- the consoles' part of the 3D hardware (docs/3d.md) ----
+
+static void put16(unsigned char *a_p, unsigned a_v)
+{
+	a_p[0] = a_v & 0xff;
+	a_p[1] = (a_v >> 8) & 0xff;
+}
+
+void con_frame_begin(unsigned char *a_mem)
+{
+	uint8_t l_f = a_mem[IOSTART + IO_VID_FLIP];
+	if (l_f & 0x80) {
+		a_mem[IOSTART + IO_VIEWPAGE] = l_f & (VIDPAGES - 1);
+		a_mem[IOSTART + IO_VID_FLIP] = l_f & (VIDPAGES - 1);
+	}
+}
+
+void con_frame_end(unsigned char *a_mem)
+{
+	unsigned char *p = a_mem + IOSTART + IO_VID_FRAMES;
+	put16(p, (p[0] | (p[1] << 8)) + 1);
+}
+
+// Linux key codes (evdev: the X key code - 8) to USB HID keyboard usages; 0: none
+static const uint8_t g_hid[128] = {
+	0x00, 0x29, 0x1e, 0x1f, 0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x2d, 0x2e, 0x2a, 0x2b,	// 0 Esc 1-0 - = BS Tab
+	0x14, 0x1a, 0x08, 0x15, 0x17, 0x1c, 0x18, 0x0c, 0x12, 0x13, 0x2f, 0x30, 0x28, 0xe0, 0x04, 0x16,	// Q-P [ ] Return LCtrl A S
+	0x07, 0x09, 0x0a, 0x0b, 0x0d, 0x0e, 0x0f, 0x33, 0x34, 0x35, 0xe1, 0x31, 0x1d, 0x1b, 0x06, 0x19,	// D-L ; ' ` LShift \ Z X C V
+	0x05, 0x11, 0x10, 0x36, 0x37, 0x38, 0xe5, 0x55, 0xe2, 0x2c, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e,	// B N M , . / RShift KP* LAlt Space Caps F1-F5
+	0x3f, 0x40, 0x41, 0x42, 0x43, 0x53, 0x47, 0x5f, 0x60, 0x61, 0x56, 0x5c, 0x5d, 0x5e, 0x57, 0x59,	// F6-F10 NumLock ScrLock KP7-9 KP- KP4-6 KP+ KP1
+	0x5a, 0x5b, 0x62, 0x63, 0x00, 0x00, 0x64, 0x44, 0x45, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,	// KP2 KP3 KP0 KP. - - 102nd F11 F12
+	0x58, 0xe4, 0x54, 0x46, 0xe6, 0x00, 0x4a, 0x52, 0x4b, 0x50, 0x4f, 0x4d, 0x51, 0x4e, 0x49, 0x4c,	// KPEnter RCtrl KP/ SysRq RAlt - Home Up PgUp Left Right End Down PgDn Ins Del
+	0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x48, 0x00, 0x00, 0x00, 0x00, 0x00, 0xe3, 0xe7, 0x65,	// Pause; LMeta RMeta Menu
+};
+
+void con_key_event(unsigned char *a_mem, int a_code, int a_down)
+{
+	if ((a_code < 0) || (a_code >= 128) || !g_hid[a_code])
+		return;
+	int n = g_hid[a_code];
+	unsigned char *p = a_mem + IOSTART + IO_KEYMAP + (n >> 3);
+	if (a_down)
+		*p |= 1 << (n & 7);
+	else
+		*p &= ~(1 << (n & 7));
+}
+
+void con_keys_up(unsigned char *a_mem)
+{
+	memset(a_mem + IOSTART + IO_KEYMAP, 0, 32);
+}
+
+static void add32(unsigned char *a_p, int a_d)
+{
+	uint32_t v = a_p[0] | (a_p[1] << 8) | (a_p[2] << 16) | ((uint32_t)a_p[3] << 24);
+	v += (uint32_t)a_d;
+	for (int i = 0; i < 4; ++i)
+		a_p[i] = (v >> (i * 8)) & 0xff;
+}
+
+void con_mouse_motion(unsigned char *a_mem, int a_dx, int a_dy, int a_dw)
+{
+	add32(a_mem + IOSTART + IO_MOUSE_TOTX, a_dx);
+	add32(a_mem + IOSTART + IO_MOUSE_TOTY, a_dy);
+	add32(a_mem + IOSTART + IO_MOUSE_TOTW, a_dw);
+}
+
+void con_keymap_ok(unsigned char *a_mem, int a_ok)
+{
+	con_keys_up(a_mem);
+	a_mem[IOSTART + IO_KEYMAP_OK] = a_ok ? 0x80 : 0x00;
+	if (!a_ok)
+		a_mem[IOSTART + IO_MOUSE_REL] = 0;
+}
 
 void z80_driver_startup()
 {

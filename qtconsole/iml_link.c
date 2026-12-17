@@ -88,6 +88,7 @@ void iml_client_alive(const char *a_sound_device)
     sound_start(mem_driver_buffer(), a_sound_device, NULL);
     g_sound = 1;
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;  // (this console sets IO_VIDBUSY)
+    con_keymap_ok(mem_driver_buffer(), 1);  // (and keeps the key map)
 }
 
 void iml_set_sound(const char *a_sound_device)
@@ -135,6 +136,7 @@ void iml_shutdown(int a_tell_server)
         io_driver_post_backchannel(IO_CMD_CLIENTDEAD, 0);
     mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (no console drawing now)
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x00;
+    con_keymap_ok(mem_driver_buffer(), 0);
     mem_driver_shutdown();
     g_started = 0;
 }
@@ -206,6 +208,7 @@ static void draw_gr(uint32_t *a_pix, unsigned a_cols, unsigned a_rows, unsigned 
 void iml_render(uint32_t *a_pix)
 {
     unsigned char *mem = mem_driver_buffer();
+    con_frame_begin(mem);              // (a page flip asked for by IO_VID_FLIP)
     mem[IOSTART + IO_VIDBUSY] = 0x80;  // (IO_VIDBUSY: drawing a frame)
     switch (mem[IOSTART + IO_VIDMODE]) {
         case 0: draw_gr(a_pix, 120, 68, 8, 0); break;
@@ -224,8 +227,10 @@ void iml_render(uint32_t *a_pix)
 
 void iml_frame_done(void)
 {
-    if (g_started)
+    if (g_started) {
         mem_driver_buffer()[IOSTART + IO_VIDBUSY] = 0x00;  // (it's on the screen)
+        con_frame_end(mem_driver_buffer());                // (IO_VID_FRAMES)
+    }
 }
 
 int iml_mouse_on(void)
@@ -285,4 +290,33 @@ void iml_mouse(int a_kind, int a_button, int a_x, int a_y)
     io_driver_post_backchannel(IO_CMD_MOUSE_X | ((x >> 8) & 0x0f), x & 0xff);
     io_driver_post_backchannel(IO_CMD_MOUSE_Y | ((y >> 8) & 0x0f), y & 0xff);
     io_driver_post_backchannel(IO_CMD_MOUSE_EVENT + a_kind, (a_kind == IML_MOUSE_MOVE) ? 0 : a_button);
+}
+
+void iml_key_event(int a_code, int a_down)
+{
+    if (g_started)
+        con_key_event(mem_driver_buffer(), a_code - 8, a_down);
+}
+
+void iml_keys_up(void)
+{
+    if (g_started)
+        con_keys_up(mem_driver_buffer());
+}
+
+int iml_mouse_rel(void)
+{
+    return g_started && (mem_driver_buffer()[IOSTART + IO_MOUSE_REL] & 0x80) != 0;
+}
+
+void iml_mouse_rel_off(void)
+{
+    if (g_started)
+        mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;
+}
+
+void iml_mouse_motion(int a_dx, int a_dy, int a_dw)
+{
+    if (g_started)
+        con_mouse_motion(mem_driver_buffer(), a_dx, a_dy, a_dw);
 }
