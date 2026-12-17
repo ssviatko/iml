@@ -42,6 +42,7 @@ void ScreenWidget::setRelative(bool a_on)
     if (a_on) {
         grabMouse(Qt::BlankCursor);
         m_relLast = rect().center();
+        m_relWarping = false;
         QCursor::setPos(mapToGlobal(m_relLast));
     } else {
         releaseMouse();
@@ -213,14 +214,19 @@ void ScreenWidget::mouseMoveEvent(QMouseEvent *a_e)
     if (m_rel) {
         // the motion since the last move; back to the middle when it strays
         QPoint l_p = a_e->position().toPoint();
+        QPoint l_c = rect().center();
+        if (m_relWarping && l_p == l_c) {
+            m_relWarping = false;   // (the warp itself: no motion)
+            m_relLast = l_c;
+            return;
+        }
         QPoint l_d = l_p - m_relLast;
         m_relLast = l_p;
         if (!l_d.isNull())
             iml_mouse_motion(l_d.x(), l_d.y(), 0);
-        QPoint l_c = rect().center();
-        if (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4) {
-            m_relLast = l_c;
+        if (!m_relWarping && (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4)) {
             QCursor::setPos(mapToGlobal(l_c));
+            m_relWarping = true;
         }
         return;
     }

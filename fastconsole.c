@@ -343,6 +343,7 @@ int main(int argc, char **argv)
         }
         XCloseDisplay(l_probe);
     }
+    ipc_clean_stale("fconsole");    // (what a killed or crashed machine left behind)
     load_server((char *)l_server);
 
     // set height/g_width
@@ -471,7 +472,9 @@ int main(int argc, char **argv)
     int l_cursor_hidden = 0;
     // relative mouse mode (IO_MOUSE_REL, docs/3d.md): the pointer grabbed and hidden, put
     // back in the middle of the window after every move; the motion goes to the totals
-    int l_rel = 0, l_rel_x = 0, l_rel_y = 0;
+    // (after a warp, the moves already queued still count from where the pointer was,
+    // until the warp's own move, to the middle, arrives)
+    int l_rel = 0, l_rel_x = 0, l_rel_y = 0, l_rel_warping = 0;
 
     // keep track of our FPS in case we're on a slow machine
     struct timeval start_time;
@@ -509,6 +512,7 @@ int main(int argc, char **argv)
                     l_rel_x = g_width / 2;
                     l_rel_y = g_height / 2;
                     XWarpPointer(dpy, None, win, 0, 0, 0, 0, l_rel_x, l_rel_y);
+                    l_rel_warping = 0;
                     l_rel = 1;
                 } else {
                     mem_driver_buffer()[IOSTART + IO_MOUSE_REL] = 0;  // (no grab: refused)
@@ -648,15 +652,21 @@ int main(int argc, char **argv)
             case MotionNotify:
                 if (l_rel) {
                     // the motion since the last one; back to the middle when it strays
+                    int l_cx = g_width / 2, l_cy = g_height / 2;
+                    if (l_rel_warping && (event.xmotion.x == l_cx) && (event.xmotion.y == l_cy)) {
+                        l_rel_warping = 0;      // (the warp itself: no motion)
+                        l_rel_x = l_cx;
+                        l_rel_y = l_cy;
+                        break;
+                    }
                     int dx = event.xmotion.x - l_rel_x, dy = event.xmotion.y - l_rel_y;
                     l_rel_x = event.xmotion.x;
                     l_rel_y = event.xmotion.y;
                     if (dx || dy)
                         con_mouse_motion(mem_driver_buffer(), dx, dy, 0);
-                    if ((abs(l_rel_x - g_width / 2) > g_width / 4) || (abs(l_rel_y - g_height / 2) > g_height / 4)) {
-                        l_rel_x = g_width / 2;
-                        l_rel_y = g_height / 2;
-                        XWarpPointer(dpy, None, win, 0, 0, 0, 0, l_rel_x, l_rel_y);
+                    if (!l_rel_warping && ((abs(l_rel_x - l_cx) > g_width / 4) || (abs(l_rel_y - l_cy) > g_height / 4))) {
+                        XWarpPointer(dpy, None, win, 0, 0, 0, 0, l_cx, l_cy);
+                        l_rel_warping = 1;
                     }
                     break;
                 }

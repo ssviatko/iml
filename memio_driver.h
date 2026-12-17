@@ -413,6 +413,10 @@ static inline int text_size(int a_mode, int *a_w, int *a_h)
 	}
 }
 
+// before a console starts a server: remove the shared memory and the queues a machine
+// left behind (A_WHO: the console's name, for its messages). Returns how many
+int ipc_clean_stale(const char *a_who);
+
 // memory driver
 void mem_driver_startup();
 void mem_driver_shutdown();

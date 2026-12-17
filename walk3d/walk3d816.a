@@ -24,6 +24,10 @@ IO_KEYQ_SIZE	= $dffc00
 IO_KEYQ_WAITING	= $dffc01
 IO_KEYQ_DEQUEUE	= $dffc02
 IO_KEYQ_CLEAR	= $dffc03
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
 IO_VIEWPAGE	= $dffc18
 IO_DRAWPAGE	= $dffc19
 IO_VIDMODE	= $dffc20
@@ -72,7 +76,7 @@ TURNRATE	= 300			; binary angle steps a tick (60 ticks a second)
 WALKRATE	= $0d00			; 16.16 cells a tick: 3 a second
 RUNRATE		= $1a00			; and running, 6
 QTURN		= 2048			; a turn key without the key map: 1/32 of a turn
-MOUSETURN	= 40			; binary angle steps a mouse pixel
+MOUSETURN	= 12			; binary angle steps a mouse pixel (about 0.07 degrees)
 DOORRATE	= 8			; slide steps a tick: a door opens in half a second
 PUSHRATE	= 3			; a push wall moves a cell in 1.4 seconds
 NMOVERS		= 8			; doors and push walls moving at once
@@ -435,6 +439,12 @@ quit:
 	sta IO_KEYQ_CLEAR
 	lda oldmode
 	sta IO_VIDMODE
+	lda #' '			; (a clean text screen: page 0 held the pictures)
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
 	+A16
 	lda oldsp
 	tcs

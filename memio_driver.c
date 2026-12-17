@@ -112,6 +112,36 @@ int io_driver_wait_backchannel(io_message_t *a_msg)
 	return 0;
 }
 
+// before a console starts a server: take away the shared memory and the two message
+// queues a machine left behind (a server that was killed, or crashed), found through
+// "token" in the current directory. A_WHO names the console in the messages. Returns how
+// many were removed
+int ipc_clean_stale(const char *a_who)
+{
+	int l_n = 0;
+	key_t l_ka = ftok("token", 'A'), l_kb = ftok("token", 'B');
+	if ((l_ka == -1) || (l_kb == -1))
+		return 0;
+	int l_id = shmget(l_ka, 0, 0);
+	if (l_id >= 0) {
+		struct shmid_ds l_ds;
+		if ((shmctl(l_id, IPC_STAT, &l_ds) == 0) && l_ds.shm_nattch)
+			fprintf(stderr, "%s: the old shared memory still has %lu attached (a server still running?)\n",
+				a_who, (unsigned long)l_ds.shm_nattch);
+		if (shmctl(l_id, IPC_RMID, NULL) == 0)
+			++l_n;
+	}
+	key_t l_keys[2] = { l_ka, l_kb };
+	for (int i = 0; i < 2; ++i) {
+		l_id = msgget(l_keys[i], 0);
+		if ((l_id >= 0) && (msgctl(l_id, IPC_RMID, NULL) == 0))
+			++l_n;
+	}
+	if (l_n)
+		fprintf(stderr, "%s: removed %d shared memory segment/queue(s) left from before\n", a_who, l_n);
+	return l_n;
+}
+
 // memory stuff
 
 static int g_shmid;

@@ -19,6 +19,10 @@ IO_KEYQ_SIZE	equ	$dffc00
 IO_KEYQ_WAITING	equ	$dffc01
 IO_KEYQ_DEQUEUE	equ	$dffc02
 IO_KEYQ_CLEAR	equ	$dffc03
+IO_CON_CLS	equ	$dffc10
+IO_CON_CHAROUT	equ	$dffc12
+IO_CON_CURSORH	equ	$dffc14
+IO_CON_CURSORV	equ	$dffc15
 IO_VIEWPAGE	equ	$dffc18
 IO_DRAWPAGE	equ	$dffc19
 IO_VIDMODE	equ	$dffc20
@@ -64,7 +68,7 @@ TURNRATE	equ	300		; binary angle steps a tick (60 ticks a second)
 WALKRATE	equ	$0d00		; 16.16 cells a tick: 3 a second
 RUNRATE		equ	$1a00		; and running, 6
 QTURN		equ	2048		; a turn key without the key map: 1/32 of a turn
-MOUSETURN	equ	40		; binary angle steps a mouse pixel
+MOUSETURN	equ	12		; binary angle steps a mouse pixel (about 0.07 degrees)
 USEREACH	equ	$1c000		; 1.75: how far Space reaches
 DOORRATE	equ	8		; slide steps a tick: a door opens in half a second
 PUSHRATE	equ	3		; a push wall moves a cell in 1.4 seconds
@@ -297,6 +301,10 @@ quit:
 	clr.b	IO_DRAWPAGE
 	move.b	d0,IO_KEYQ_CLEAR
 	move.b	oldmode,IO_VIDMODE
+	move.b	#' ',IO_CON_CHAROUT	; (a clean text screen: page 0 held the pictures)
+	move.b	d0,IO_CON_CLS
+	clr.b	IO_CON_CURSORH
+	clr.b	IO_CON_CURSORV
 	movem.l	(sp)+,d0-d7/a0-a6
 	rts
 
