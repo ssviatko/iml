@@ -1,0 +1,1110 @@
+; mesh3d816.a - Mesh3D, a walk round a room built of triangles (Quake style), for the
+; 65816: the same as the 68000's (mesh3d68.s), routine for routine. The demonstration of
+; the 3D hardware's stage 3 (docs/3d.md).
+;
+; Load it at $20000 and run it: ./bload -a 20000h mesh3d/mesh3d816.bin, then G 020000.
+; Video mode 6. W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims up,
+; and out of the pool), M turns mouse look on and off (up and down too), Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
+; The data (mesh3dgfx.bin) is at $30000, so everything in it is reached with long
+; addresses, through A and X (the soft switches too). The 65816 is little endian like the
+; hardware, so the numbers go to and fro as they are.
+
+	!cpu 65816
+	!to "mesh3d816c.bin", plain
+
+DATA		= $30000
+	!source "mesh3dgfx.a"
+
+MYDP		= $d000
+MYSTACK		= $dfff
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_VIEWPAGE	= $dffc18
+IO_DRAWPAGE	= $dffc19
+IO_VIDMODE	= $dffc20
+IO_VIDCONSOLE	= $dffc23
+IO_TICKS	= $dffc24
+IO_MATH_A	= $dffc26
+IO_MATH_B	= $dffc2a
+IO_MATH_OP	= $dffc2c
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+IO_G3_LIST	= $dffe00
+IO_G3_GO	= $dffe03
+IO_FX_OP	= $dffe10
+IO_FX_A		= $dffe14
+IO_FX_B		= $dffe18
+IO_FX_R		= $dffe20
+IO_MOUSE_REL	= $dffe30
+IO_MOUSE_DX	= $dffe31
+IO_MOUSE_DY	= $dffe33
+IO_MOUSE_TAKE	= $dffe36
+IO_VID_FLIP	= $dffe3a
+IO_VID_TINT_AMT	= $dffe3b
+IO_VID_TINT	= $dffe3c
+IO_KEYMAP	= $dffe40
+IO_KEYMAP_OK	= $dffe60
+
+; keys in the key map (USB HID codes)
+K_A		= $04
+K_D		= $07
+K_M		= $10
+K_Q		= $14
+K_S		= $16
+K_W		= $1a
+K_SPACE		= $2c
+K_RIGHT		= $4f
+K_LEFT		= $50
+K_DOWN		= $51
+K_UP		= $52
+K_LSHIFT	= $e1
+K_RSHIFT	= $e5
+
+TURNRATE	= 300			; binary angle steps a tick (60 ticks a second)
+WALKRATE	= $0d00			; 16.16 units a tick: 3 a second
+RUNRATE		= $1a00			; and running, 6
+QTURN		= 2048			; a turn key without the key map: 1/32 of a turn
+MOUSETURN	= 12			; binary angle steps a mouse pixel
+MOUSEPITCH	= 12
+MAXPITCH	= 14000			; how far up and down the view looks (77 degrees)
+GRAVITY		= $ff			; 16.16 units a tick a tick: 14 a second a second
+JUMP		= $1555			; a jump's speed up: 5 a second (0.9 high)
+SWIM		= $0aaa			; swimming up: 2.5 a second
+SINKMAX		= $0444			; sinking in the water: at most 1 a second
+SURFBAND	= $2800			; this near the water's surface, Space jumps out
+STEPDOWN	= $6666			; on the ground, each move reaches 0.4 down for it
+HALFZ		= $7333			; the player's box: half its height (0.45)
+LIFTX		= $f0000		; the lift's middle: 15, 3
+LIFTY		= $30000
+LIFTREACH	= $14000		; 1.25: the lift's half width and the box's
+LIFTRATE	= $0444			; 1 unit a second
+LIFTPAUSE	= 150			; ticks it waits at each end
+CRYSPIN		= 180			; the crystal's turn a tick
+ROLLAMT		= 600			; the view's lean while strafing
+POOLTINT	= $038			; the tint while the eyes are under water
+POOLAMT		= 80
+
+; the direct page
+t0 = $00
+t1 = $02
+sinv = $10				; 32 bit numbers
+cosv = $14
+vx = $18
+vy = $1c
+step = $20
+ad = $24				; absdiff's answer
+dd = $28				; diff's
+mdx = $2c				; the move
+mdy = $30
+mdz = $34
+hz = $38				; inpool's height
+lz0 = $3c				; the lift where it was
+tk = $40				; the ticks left
+is12 = $42				; the compass: 12 sin, 12 cos, 4 sin, 4 cos (whole)
+ic12 = $44
+is4 = $46
+ic4 = $48
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; Z clear while the key is held (A changed)
+!macro keydown .k {
+	+A8
+	lda IO_KEYMAP + (.k >> 3)
+	and #1 << (.k & 7)
+	+A16
+}
+; IO_G3_LIST = the list at .l
+!macro setlist .l {
+	lda #.l & $ffff
+	sta IO_G3_LIST
+	+A8
+	lda #.l >> 16
+	sta IO_G3_LIST + 2
+	+A16
+}
+; run the list at .l
+!macro run .l {
+	+setlist .l
+	+A8
+	sta IO_G3_GO
+	+A16
+}
+; .d += .s, .d -= .s (32 bits)
+!macro add32 .d, .s {
+	lda .d
+	clc
+	adc .s
+	sta .d
+	lda .d + 2
+	adc .s + 2
+	sta .d + 2
+}
+!macro sub32 .d, .s {
+	lda .d
+	sec
+	sbc .s
+	sta .d
+	lda .d + 2
+	sbc .s + 2
+	sta .d + 2
+}
+; .d = .s (32 bits)
+!macro mov32 .d, .s {
+	lda .s
+	sta .d
+	lda .s + 2
+	sta .d + 2
+}
+; .d = the constant .c (32 bits)
+!macro ldc32 .d, .c {
+	lda #(.c) & $ffff
+	sta .d
+	lda #((.c) >> 16) & $ffff
+	sta .d + 2
+}
+; .d += the constant .c (32 bits)
+!macro addc32 .d, .c {
+	lda .d
+	clc
+	adc #(.c) & $ffff
+	sta .d
+	lda .d + 2
+	adc #((.c) >> 16) & $ffff
+	sta .d + 2
+}
+; dd = .a less the constant .c (32 bits): the sign in dd+2's top bit
+!macro diffc .a, .c {
+	lda .a
+	sec
+	sbc #(.c) & $ffff
+	sta dd
+	lda .a + 2
+	sbc #((.c) >> 16) & $ffff
+	sta dd + 2
+}
+; dd = .a less .b (32 bits)
+!macro diff .a, .b {
+	lda .a
+	sec
+	sbc .b
+	sta dd
+	lda .a + 2
+	sbc .b + 2
+	sta dd + 2
+}
+; .d = -.d (32 bits, on the direct page)
+!macro neg32 .d {
+	lda #0
+	sec
+	sbc .d
+	sta .d
+	lda #0
+	sbc .d + 2
+	sta .d + 2
+}
+; .d = .d / 2, signed (32 bits, on the direct page)
+!macro asr32 .d {
+	lda .d + 2
+	cmp #$8000
+	ror .d + 2
+	ror .d
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	sta IO_VIEWPAGE
+	+A16
+	+run INITLIST			; the collision mesh
+	jsr reset
+	stz pitch
+	stz roll
+	+ldc32 liftz, LIFTLOW
+	stz liftdir
+	lda #LIFTPAUSE
+	sta ltimer
+	stz cryang
+	stz prevm
+	lda #1				; draw on page 1 while 0 is shown
+	sta back
+	lda IO_TICKS
+	sta lastticks
+
+!zone loop
+loop:
+	; the time since the last frame, in ticks (at most 8)
+	lda IO_TICKS
+	tax
+	sec
+	sbc lastticks
+	stx lastticks
+	cmp #9
+	bcc +
+	lda #8
++	sta dt
+	stz turn
+	stz fwd
+	stz strafe
+	stz jump
+	stz togglem
+	stz run
+	+A8
+	lda IO_KEYMAP_OK
+	+A16
+	bmi +
+	jmp queue			; (no key map: tconsole, nconsole)
++	; the keys held
+	+keydown K_LEFT
+	beq .k1
+	inc turn
+.k1	+keydown K_RIGHT
+	beq .k2
+	dec turn
+.k2	+keydown K_W
+	bne .k3
+	+keydown K_UP
+	beq .k4
+.k3	inc fwd
+.k4	+keydown K_S
+	bne .k5
+	+keydown K_DOWN
+	beq .k6
+.k5	dec fwd
+.k6	+keydown K_D
+	beq .k7
+	inc strafe
+.k7	+keydown K_A
+	beq .k8
+	dec strafe
+.k8	+keydown K_LSHIFT
+	bne .k9
+	+keydown K_RSHIFT
+	beq .k10
+.k9	dec run
+.k10	+keydown K_SPACE		; Space: while held
+	beq +
+	dec jump
++	ldx #0				; M: the moment it goes down
+	+keydown K_M
+	beq +
+	dex
++	stx t0
+	lda prevm
+	eor #$ffff
+	and t0
+	sta togglem
+	stx prevm
+	+keydown K_Q
+	beq +
+	jmp quit
++	+A8
+	sta IO_KEYQ_CLEAR		; (the characters aren't wanted)
+	+A16
+	jmp inputdone
+
+; without a key map, each key in the queue is a tenth of a second's step
+!zone queue
+queue:
+	+A8
+	lda IO_KEYQ_SIZE
+	bne +
+	+A16
+	jmp inputdone
++	!as
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$ff
+	ldx #6
+	stx dt
+	cmp #'A'
+	bcc .q0
+	cmp #'Z'+1
+	bcs .q0
+	ora #$20			; (lower case)
+.q0	cmp #'w'
+	beq .qf
+	cmp #9				; (Up)
+	beq .qf
+	cmp #'s'
+	beq .qb
+	cmp #10				; (Down)
+	beq .qb
+	cmp #'a'
+	beq .ql
+	cmp #'d'
+	beq .qr
+	cmp #8				; (Left)
+	beq .qtl
+	cmp #','
+	beq .qtl
+	cmp #11				; (Right)
+	beq .qtr
+	cmp #'.'
+	beq .qtr
+	cmp #' '
+	beq .qj
+	cmp #'m'
+	beq .qm
+	cmp #'q'
+	bne +
+	jmp quit
++	jmp inputdone
+.qf	inc fwd
+	bra inputdone
+.qb	dec fwd
+	bra inputdone
+.ql	dec strafe
+	bra inputdone
+.qr	inc strafe
+	bra inputdone
+.qtl	lda yaw				; (exactly: 8 keys turn a quarter)
+	clc
+	adc #QTURN
+	sta yaw
+	bra inputdone
+.qtr	lda yaw
+	sec
+	sbc #QTURN
+	sta yaw
+	bra inputdone
+.qj	dec jump
+	bra inputdone
+.qm	dec togglem
+
+!zone inputdone
+inputdone:
+	; mouse look: M turns it on and off; across turns, up and down looks
+	lda togglem
+	beq +
+	+A8
+	lda IO_MOUSE_REL
+	eor #$80
+	sta IO_MOUSE_REL
+	+A16
++	+A8
+	sta IO_MOUSE_TAKE
+	+A16
+	lda IO_MOUSE_DX
+	ldx #MOUSETURN
+	jsr smul
+	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+	lda IO_MOUSE_DY			; (at most 1000 either way: no overflow below)
+	bpl .dp
+	cmp #-1000
+	bcs .dok
+	lda #-1000
+	bra .dok
+.dp	cmp #1000
+	bcc .dok
+	lda #1000
+.dok	ldx #MOUSEPITCH
+	jsr smul
+	sta t0
+	lda pitch
+	sec
+	sbc t0
+	sta pitch
+	sec				; at most MAXPITCH (signed)
+	sbc #MAXPITCH
+	bvc +
+	eor #$8000
++	bmi +
+	lda #MAXPITCH
+	sta pitch
++	lda pitch
+	sec
+	sbc #-MAXPITCH
+	bvc +
+	eor #$8000
++	bpl +
+	lda #-MAXPITCH
+	sta pitch
++	lda turn
+	beq .nt
+	lda dt
+	ldx #TURNRATE
+	jsr smul
+	ldx turn
+	bmi .tr
+	clc
+	adc yaw
+	sta yaw
+	bra .nt
+.tr	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+.nt	jsr lift
+	jsr crystal
+	jsr move
+	jsr lean
+	; the tint: blue while the eyes are under water
+	+mov32 hz, pz
+	+addc32 hz, EYE
+	ldx #0
+	jsr inpool
+	beq +
+	lda #POOLTINT
+	sta IO_VID_TINT
+	ldx #POOLAMT
++	txa
+	+A8
+	sta IO_VID_TINT_AMT
+	+A16
+	; the camera into the list
+	+mov32 L_CAMERA+4, px
+	+mov32 L_CAMERA+8, py
+	+mov32 L_CAMERA+12, hz		; (pz + EYE)
+	lda yaw
+	sta L_CAMERA+16
+	lda pitch
+	sta L_CAMERA+18
+	lda roll
+	sta L_CAMERA+20
+	jsr compass
+	; draw on the page that isn't shown
+	+A8
+	lda back
+	sta IO_DRAWPAGE
+	+A16
+	+run FRAMELIST
+	jsr hud
+	; show it from the console's next frame; wait until it is shown
+	+A8
+	lda back
+	sta IO_VID_FLIP
+.fw	lda IO_VID_FLIP
+	bpl .fw1
+	lda IO_VIDCONSOLE
+	bmi .fw
+.fw1	lda back
+	eor #1
+	sta back
+	+A16
+	jmp loop
+
+!zone quit
+quit:
+	+A8
+	lda #0
+	sta IO_MOUSE_REL
+	sta IO_VID_TINT_AMT
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_KEYQ_CLEAR
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '			; (a clean text screen: page 0 held the pictures)
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; the player at the start, standing still
+!zone reset
+reset:
+	+ldc32 px, START_X
+	+ldc32 py, START_Y
+	+ldc32 pz, START_Z
+	lda #START_YAW
+	sta yaw
+	stz vz
+	stz vz+2
+	stz ground
+	stz riding
+	rts
+
+; A = A x X, signed (the low 16 bits), with the multiplier
+!zone smul
+smul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #2
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	rts
+
+; step = A x X, unsigned (32 bits)
+!zone umul
+umul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+A8
+	lda #1
+	sta IO_MATH_OP
+	+A16
+	lda IO_MATH_A
+	sta step
+	lda IO_MATH_A+2
+	sta step+2
+	rts
+
+; sinv, cosv = the sine and cosine of the binary angle A (16.16)
+!zone sincos
+sincos:
+	sta IO_FX_A
+	lda #0
+	sta IO_FX_A+2
+	+A8
+	lda #6
+	sta IO_FX_OP
+	+A16
+	+mov32 sinv, IO_FX_R
+	+mov32 cosv, IO_FX_R+4
+	rts
+
+; ad = |vx - vy| (32 bits)
+!zone absdiff
+absdiff:
+	lda vx
+	sec
+	sbc vy
+	sta ad
+	lda vx+2
+	sbc vy+2
+	sta ad+2
+	bpl +
+	lda #0
+	sec
+	sbc ad
+	sta ad
+	lda #0
+	sbc ad+2
+	sta ad+2
++	rts
+
+; C clear if ad < the 32 bit constant .c
+!macro below .c {
+	lda ad+2
+	cmp #.c >> 16
+	bne +
+	lda ad
+	cmp #.c & $ffff
++
+}
+
+; A = $FFFF (Z clear) if height hz is under the water's surface with px, py over the
+; pool, else 0
+!zone inpool
+inpool:
+	+diffc hz, WATERZ
+	lda dd+2
+	bpl .no
+	+diffc px, POOLX0
+	lda dd+2
+	bmi .no
+	+diffc px, POOLX1
+	lda dd+2
+	bpl .no
+	+diffc py, POOLY0
+	lda dd+2
+	bmi .no
+	+diffc py, POOLY1
+	lda dd+2
+	bpl .no
+	lda #$ffff
+	rts
+.no	lda #0
+	rts
+
+; the lift, dt ticks on: it waits LIFTPAUSE ticks at each end, then goes to the other (but
+; back up if it would come down on the player); its height into both matrices, and how far
+; it went in ldelta
+!zone lift
+lift:
+	+mov32 lz0, liftz		; where it was
+	lda liftdir
+	bne .go
+	lda ltimer
+	sec
+	sbc dt
+	sta ltimer
+	beq +
+	bmi +
+	jmp .set
++	lda #1				; (time to go: up from the bottom, down from the top)
+	ldx liftz
+	bne .dir
+	ldx liftz+2
+	cpx #LIFTTOP >> 16
+	bne .dir
+	lda #-1
+.dir	sta liftdir
+.go	lda dt
+	ldx #LIFTRATE
+	jsr umul			; step = how far
+	lda liftdir
+	bmi .down
+	+add32 liftz, step
+	lda liftz+2
+	cmp #LIFTTOP >> 16
+	bcs +
+	jmp .set
++	+ldc32 liftz, LIFTTOP
+	jmp .stop
+.down	; the player under it: it goes back up
+	+mov32 vx, px
+	+ldc32 vy, LIFTX
+	jsr absdiff
+	+below LIFTREACH
+	bcs .free
+	+mov32 vx, py
+	+ldc32 vy, LIFTY
+	jsr absdiff
+	+below LIFTREACH
+	bcs .free
+	+diff pz, liftz
+	lda dd+2
+	bpl .free			; (on it, not under it)
+	+addc32 dd, HALFZ+$5000		; the head, and a margin over the slab's 1/4
+	lda dd+2
+	bmi .free
+	lda #1
+	sta liftdir
+	bra .set
+.free	+sub32 liftz, step
+	+diffc liftz, LIFTLOW
+	lda dd+2
+	bmi +
+	ora dd
+	bne .set
++	+ldc32 liftz, LIFTLOW
+.stop	stz liftdir
+	lda #LIFTPAUSE
+	sta ltimer
+.set	lda liftz
+	sec
+	sbc lz0
+	sta ldelta
+	lda liftz+2
+	sbc lz0+2
+	sta ldelta+2
+	+mov32 L_MATLIFT+48, liftz	; (the matrix's z: its twelfth long)
+	+mov32 M_MOVERS+60, liftz
+	rts
+
+; the crystal, dt ticks on: turning, and bobbing up and down
+!zone crystal
+crystal:
+	lda dt
+	ldx #CRYSPIN
+	jsr umul
+	lda step
+	clc
+	adc cryang
+	sta cryang
+	jsr sincos			; its matrix: z round by the angle
+	+mov32 L_MATCRY+4, cosv
+	+mov32 L_MATCRY+24, cosv
+	+mov32 L_MATCRY+20, sinv
+	+neg32 sinv
+	+mov32 L_MATCRY+8, sinv
+	lda cryang			; up and down: an eighth of a unit
+	asl
+	clc
+	adc cryang
+	jsr sincos
+	+asr32 sinv
+	+asr32 sinv
+	+asr32 sinv
+	+addc32 sinv, CRYZ
+	+mov32 L_MATCRY+48, sinv
+	rts
+
+; the player's move, with TRACE: walking, gravity, jumping and swimming, carried by the lift
+!zone move
+move:
+	stz mdx				; mdx, mdy = the step across
+	stz mdx+2
+	stz mdy
+	stz mdy+2
+	lda fwd
+	ora strafe
+	bne +
+	jmp .still
++	lda yaw
+	jsr sincos
+	; forward is (cos, sin), right is (sin, -cos)
+	stz vx
+	stz vx+2
+	stz vy
+	stz vy+2
+	lda fwd
+	beq .f0
+	bmi .fm
+	+add32 vx, cosv
+	+add32 vy, sinv
+	bra .f0
+.fm	+sub32 vx, cosv
+	+sub32 vy, sinv
+.f0	lda strafe
+	beq .s0
+	bmi .sm
+	+add32 vx, sinv
+	+sub32 vy, cosv
+	bra .s0
+.sm	+sub32 vx, sinv
+	+add32 vy, cosv
+.s0	lda #WALKRATE
+	ldx run
+	beq +
+	lda #RUNRATE
++	ldx dt
+	jsr umul			; step = how far
+	+mov32 IO_FX_B, step
+	+mov32 IO_FX_A, vx
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	+mov32 mdx, IO_FX_R
+	+mov32 IO_FX_A, vy
+	+A8
+	lda #2
+	sta IO_FX_OP
+	+A16
+	+mov32 mdy, IO_FX_R
+.still	; on the lift: it carries the player
+	lda riding
+	beq +
+	+add32 pz, ldelta
++	+mov32 hz, pz			; in the water?
+	jsr inpool
+	sta wet
+	; Space: jumps from the ground; in the water swims up, and near the top jumps out
+	lda jump
+	beq .j9
+	lda ground
+	beq .j1
+	+ldc32 vz, JUMP
+	stz ground
+	bra .j9
+.j1	lda wet
+	beq .j9
+	+diffc pz, WATERZ-SURFBAND
+	lda dd+2
+	bmi .j2
+	+ldc32 vz, JUMP
+	bra .j9
+.j2	+diffc vz, SWIM
+	lda dd+2
+	bpl .j9
+	+ldc32 vz, SWIM
+.j9	; gravity (a quarter of it in the water, and slow sinking)
+	lda dt
+	ldx #GRAVITY
+	jsr umul
+	lda wet
+	beq +
+	lsr step
+	lsr step
++	+sub32 vz, step
+	lda wet
+	beq .g2
+	+diffc vz, -SINKMAX
+	lda dd+2
+	bpl .g2
+	+ldc32 vz, -SINKMAX
+.g2	; the step up and down: on the ground, reach down for it; else vz for dt ticks
+	lda ground
+	beq .z0
+	lda vz+2
+	bmi +
+	ora vz
+	bne .z0
++	stz vz
+	stz vz+2
+	+ldc32 mdz, -STEPDOWN
+	bra .z3
+.z0	stz mdz
+	stz mdz+2
+	lda dt
+	sta tk
+.z1	lda tk
+	beq .z3
+	dec tk
+	+add32 mdz, vz
+	bra .z1
+.z3	; TRACE from where the player is to there
+	+mov32 M_TRACE+4, px
+	+mov32 M_TRACE+8, py
+	+mov32 M_TRACE+12, pz
+	+add32 mdx, px
+	+mov32 M_TRACE+16, mdx
+	+add32 mdy, py
+	+mov32 M_TRACE+20, mdy
+	+add32 mdz, pz
+	+mov32 M_TRACE+24, mdz
+	+run MOVELIST			; (the lift where it is now, then the move)
+	+mov32 px, TRACERES+4
+	+mov32 py, TRACERES+8
+	+mov32 pz, TRACERES+12
+	lda TRACERES+34			; the flags
+	and #$ff
+	sta t1
+	and #2				; stuck in something: up a little, out of it
+	beq +
+	+addc32 pz, $1000
++	stz ground			; on the ground: on the lift?
+	stz riding
+	lda t1
+	and #4
+	beq .air
+	dec ground
+	lda TRACERES+32			; (the mover: 0 the lift, $FF none)
+	and #$ff
+	bne .fell
+	dec riding
+	bra .fell
+.air	lda t1				; a ceiling: the jump ends
+	and #1
+	beq .fell
+	+diffc TRACERES+24, -$8000	; (the normal's z)
+	lda dd+2
+	bmi +
+	ora dd
+	bne .fell
++	lda vz+2
+	bmi .fell
+	ora vz
+	beq .fell
+	stz vz
+	stz vz+2
+.fell	+diffc pz, -$40000		; out of the room somehow: back to the start
+	lda dd+2
+	bpl +
+	jsr reset
++	rts
+
+; the view leans a little while strafing: a quarter of the way a tick
+!zone lean
+lean:
+	lda strafe
+	ldx #ROLLAMT
+	jsr smul
+	sta t1				; t1 = where it goes
+	lda dt
+	sta tk
+.l1	lda tk
+	beq .l9
+	dec tk
+	lda t1
+	sec
+	sbc roll
+	cmp #$8000			; (a quarter, signed)
+	ror
+	cmp #$8000
+	ror
+	cmp #0
+	bne +
+	lda t1				; (near enough)
+	sta roll
+	bra .l1
++	clc
+	adc roll
+	sta roll
+	bra .l1
+.l9	rts
+
+; A = dd rounded to a whole number
+!zone rnd
+rnd:
+	lda dd
+	clc
+	adc #$8000
+	lda dd+2
+	adc #0
+	rts
+
+; the compass's needle, turned for the yaw: north (y) the crystal's color, south the metal's
+!zone compass
+compass:
+	lda #$4000
+	sec
+	sbc yaw				; north, against the way the player looks
+	jsr sincos
+	asl sinv			; 4 sin, 4 cos
+	rol sinv+2
+	asl sinv
+	rol sinv+2
+	asl cosv
+	rol cosv+2
+	asl cosv
+	rol cosv+2
+	+mov32 dd, sinv
+	jsr rnd
+	sta is4
+	+mov32 dd, cosv
+	jsr rnd
+	sta ic4
+	+add32 dd, cosv			; 12 cos
+	+add32 dd, cosv
+	jsr rnd
+	sta ic12
+	+mov32 dd, sinv
+	+add32 dd, sinv			; 12 sin
+	+add32 dd, sinv
+	jsr rnd
+	sta is12
+	; the tip: 12 along (-sin, -cos) from the middle; the tail the other way
+	lda #COMPX
+	sec
+	sbc is12
+	sta L_COMPASS+6
+	lda #COMPY
+	sec
+	sbc ic12
+	sta L_COMPASS+6+2
+	lda #COMPX
+	clc
+	adc is12
+	sta L_COMPASS+6+56
+	lda #COMPY
+	clc
+	adc ic12
+	sta L_COMPASS+6+56+2
+	; the sides: 4 along (cos, -sin), and the other way, in both triangles
+	lda #COMPX
+	clc
+	adc ic4
+	sta L_COMPASS+6+17
+	sta L_COMPASS+6+56+34
+	lda #COMPY
+	sec
+	sbc is4
+	sta L_COMPASS+6+17+2
+	sta L_COMPASS+6+56+34+2
+	lda #COMPX
+	sec
+	sbc ic4
+	sta L_COMPASS+6+34
+	sta L_COMPASS+6+56+17
+	lda #COMPY
+	clc
+	adc is4
+	sta L_COMPASS+6+34+2
+	sta L_COMPASS+6+56+17+2
+	rts
+
+; the help line in the status bar, with the character plotter
+!zone hud
+hud:
+	lda #24
+	sta IO_GR_BLIT_DX
+	lda #252
+	sta IO_GR_BLIT_DY
+	lda #$0fff
+	sta IO_GR_BLIT_COLOR
+	lda #$8000			; (no background)
+	sta IO_GR_CHAR_BG
+	+A8
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	ldx #0
+.c	lda helptext,x
+	beq .d
+	sta IO_GR_CHAR
+	inx
+	bra .c
+.d	+A16
+	rts
+
+helptext:
+	!text "WASD/ARROWS WALK  SHIFT RUN  SPACE JUMP/SWIM  M MOUSE  Q QUIT", 0
+
+oldsp:		!16 0
+px:		!32 0			; the player's box: its middle (16.16)
+py:		!32 0
+pz:		!32 0
+vz:		!32 0			; its speed up, a tick
+liftz:		!32 0			; the lift's top
+ldelta:		!32 0			; how far it went this frame
+yaw:		!16 0
+pitch:		!16 0
+roll:		!16 0
+liftdir:	!16 0			; 1 up, -1 down, 0 waiting
+ltimer:		!16 0			; ticks still to wait
+cryang:		!16 0			; the crystal's turn
+dt:		!16 0			; ticks since the last frame
+lastticks:	!16 0
+turn:		!16 0			; this frame's: -1, 0, 1
+fwd:		!16 0
+strafe:		!16 0
+jump:		!16 0			; this frame's: $FFFF Space held, M pressed, Shift held
+togglem:	!16 0
+run:		!16 0
+prevm:		!16 0			; M as it was
+back:		!16 0			; the page drawn on
+oldmode:	!16 0
+ground:		!16 0			; $FFFF standing on something
+riding:		!16 0			; $FFFF on the lift
+wet:		!16 0			; $FFFF in the water

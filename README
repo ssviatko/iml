@@ -207,6 +207,18 @@ It is best in fconsole or qconsole (held keys, mouse look with M). See docs/sect
 Its level is built by bspbuild.py, a tool that turns sector polygons into a BSP tree and
 the tables the hardware draws from.
 
+Mesh3D (mesh3d/): a walk round a room built of triangles, Quake style: baked light maps
+with shadows, a pool to swim in, steps and a ramp up to a platform, a lift to a ledge and
+a turning crystal, looked at in full 3D. The demonstration of the 3D hardware's triangle
+renderer and its collision against triangle meshes (docs/3d.md). The same for the 68000
+and the 65816; make builds both (make mesh3d; its generator needs numpy). Load it at
+$20000 and start it from the monitor:
+
+    68000:  ./bload -a 20000h mesh3d/mesh3d68.bin    then  G 20000
+    65816:  ./bload -a 20000h mesh3d/mesh3d816.bin   then  G 020000
+
+It is best in fconsole or qconsole (held keys, mouse look with M). See docs/mesh3d.md.
+
 Foundry Fall (foundry/): Clinkers, little foundry workers, drop out of a chute and walk
 on regardless: over lava pits, off ledges, into walls. Give them jobs with the mouse
 (climb, float, bomb, block, build, bash, mine, dig) to get enough of them to the exit.

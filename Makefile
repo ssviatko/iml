@@ -55,7 +55,7 @@ SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d sector3d qtconsole
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d sector3d mesh3d qtconsole
 
 # qtconsole (qtconsole/README.md): rebuilt from scratch on every make, so it never runs
 # with a stale build of memio_driver.c or the headers (CMake doesn't track them all)
@@ -114,6 +114,22 @@ sector3d/sector3d68.bin: sector3d/sector3d68.s sector3d/sector3dgfx.bin sector3d
 sector3d/sector3d816.bin: sector3d/sector3d816.a sector3d/sector3dgfx.bin sector3d/sector3dgfx.a
 	cd sector3d && acme -l sector3d816.lbl sector3d816.a
 	cd sector3d && cp sector3d816c.bin sector3d816.bin && truncate -s 65536 sector3d816.bin && cat sector3dgfx.bin >> sector3d816.bin
+
+# Mesh3D (docs/mesh3d.md): the 3D hardware's stage 3 demonstration (triangles, light maps
+# and collision), for the 68000 and the 65816, loaded at $20000. mesh3dgen.py (it needs
+# numpy) makes the textures, the room, its light maps and the command lists (mesh3dgfx.bin,
+# at $30000), put together as for Walk3D
+mesh3d: mesh3d/mesh3d68.bin mesh3d/mesh3d816.bin
+
+mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.i mesh3d/mesh3dgfx.a &: mesh3d/mesh3dgen.py
+	cd mesh3d && python3 mesh3dgen.py .
+
+mesh3d/mesh3d68.bin: mesh3d/mesh3d68.s mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.i
+	cd mesh3d && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L mesh3d68.lst -o mesh3d68.bin mesh3d68.s
+
+mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
+	cd mesh3d && acme -l mesh3d816.lbl mesh3d816.a
+	cd mesh3d && cp mesh3d816c.bin mesh3d816.bin && truncate -s 65536 mesh3d816.bin && cat mesh3dgfx.bin >> mesh3d816.bin
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
@@ -340,5 +356,6 @@ clean:
 	rm -rf abyssal/__pycache__
 	rm -f walk3d/*.bin walk3d/*.lst walk3d/*.lbl walk3d/walk3dgfx.i walk3d/walk3dgfx.a
 	rm -f sector3d/*.bin sector3d/*.lst sector3d/*.lbl sector3d/sector3dgfx.i sector3d/sector3dgfx.a
+	rm -f mesh3d/*.bin mesh3d/*.lst mesh3d/*.lbl mesh3d/mesh3dgfx.i mesh3d/mesh3dgfx.a
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 

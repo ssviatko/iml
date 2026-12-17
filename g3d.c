@@ -4,7 +4,9 @@
 //
 // Stage 1 (the Wolfenstein style): TARGET, DEPTH, CAMERA, TEXTURES, LIGHT, CLEAR, COLUMNS,
 // SPRITE, BLITSCALE, OVERLAP, GRID, RAYCAST, RAYQUERY and GRIDMOVE. Stage 2 (the Doom
-// style): SPANS, PARTICLES, FRAMEBEGIN, SECTORS, SEGS, SKY and SECTORMOVE. Numbers come and go as
+// style): SPANS, PARTICLES, FRAMEBEGIN, SECTORS, SEGS, SKY and SECTORMOVE. Stage 3 (the
+// Quake style): MATRIX, VERTICES, TRIANGLES, SCREENTRIS, COLLIDEMESH, MOVERS and TRACE.
+// Numbers come and go as
 // 16.16 fixed point; inside, the geometry is done in doubles.
 #include "memio_driver.h"
 #include "g3d.h"
@@ -57,6 +59,7 @@ static struct {				// CAMERA
 	double f;
 	int sx, sy;
 	double nearp;
+	int full;			// flag bit 0: pitch and roll turn the view (else it is sheared)
 	int set;
 } C;
 static struct {				// TEXTURES
@@ -241,6 +244,11 @@ static inline unsigned shade(unsigned c, int a_lev, double a_d, int fl)
 // ---- the camera ----
 
 static double cdx, cdy, crx, cry, chor;	// the view direction, the right, the horizon row
+// the view for the things projected one point at a time (SPRITE, PARTICLES, TRIANGLES):
+// its forward, right and up axes, and the screen row where its forward axis lands.
+// Sheared: forward and right level, up straight up, that row the horizon. Full: turned
+// by the pitch and the roll, that row the screen point's
+static double vF[3], vR[3], vU[3], vH;
 
 static int cam_resolve(void)
 {
@@ -251,12 +259,39 @@ static int cam_resolve(void)
 	crx = cdy;			// (the right of the view direction)
 	cry = -cdx;
 	int p = C.pitch;
-	if (p > 8192)
-		p = 8192;		// (45 degrees at most)
-	if (p < -8192)
-		p = -8192;
+	if (p > 12743)
+		p = 12743;		// (70 degrees at most)
+	if (p < -12743)
+		p = -12743;
 	chor = C.sy + C.f * tan(p * TURN);
+	if (!C.full) {
+		vF[0] = cdx; vF[1] = cdy; vF[2] = 0;
+		vR[0] = crx; vR[1] = cry; vR[2] = 0;
+		vU[0] = 0; vU[1] = 0; vU[2] = 1;
+		vH = chor;
+	} else {
+		int q = C.pitch;
+		q = (q > 16384) ? 16384 : (q < -16384) ? -16384 : q;	// (straight up at most)
+		double cp = cos(q * TURN), sp = sin(q * TURN), cr = cos(C.roll * TURN), sr = sin(C.roll * TURN);
+		double u0[3] = { -sp * cdx, -sp * cdy, cp };	// up, before the roll
+		double r0[3] = { crx, cry, 0 };
+		vF[0] = cp * cdx; vF[1] = cp * cdy; vF[2] = sp;
+		for (int i = 0; i < 3; ++i) {	// (roll: positive turns the view clockwise, the world counterclockwise)
+			vR[i] = cr * r0[i] + sr * u0[i];
+			vU[i] = -sr * r0[i] + cr * u0[i];
+		}
+		vH = C.sy;
+	}
 	return 1;
+}
+
+// a world point into view space: X right, Y up, Z the depth along the view
+static inline void to_view(double wx, double wy, double wz, double *a_x, double *a_y, double *a_z)
+{
+	double dx = wx - C.x, dy = wy - C.y, dz = wz - C.z;
+	*a_x = dx * vR[0] + dy * vR[1] + dz * vR[2];
+	*a_y = dx * vU[0] + dy * vU[1] + dz * vU[2];
+	*a_z = dx * vF[0] + dy * vF[1] + dz * vF[2];
 }
 
 // ---- drawing ----
@@ -368,15 +403,14 @@ static int c_sprite(int a_flags, uint32_t a, int len)
 			draw_scaled(s16(e), s16(e + 2), s16(e + 4), s16(e + 6), s32(e + 8), &t, tl, tt, tr, tbm, lev, fl);
 			continue;
 		}
-		double rx = fx16(e) - C.x, ry = fx16(e + 4) - C.y, z = fx16(e + 8);
-		double d = rx * cdx + ry * cdy;
+		double lat, up, d;
+		to_view(fx16(e), fx16(e + 4), fx16(e + 8), &lat, &up, &d);
 		double l_near = (C.nearp > 1.0 / 65536) ? C.nearp : 1.0 / 65536;
 		if (d < l_near)
 			continue;
-		double lat = rx * crx + ry * cry;
 		double k = C.f / d;
 		double pw = fx16(e + 12) * k, ph = fx16(e + 16) * k;
-		double bottom = chor - (z - C.z) * k;
+		double bottom = vH - up * k;
 		draw_scaled(C.sx + lat * k - pw / 2, bottom - ph, pw, ph, to16(d), &t, tl, tt, tr, tbm, lev, fl);
 	}
 	return 1;
@@ -1162,7 +1196,10 @@ static int plane_col(int x, int y0, int y1, double h, int tn, int a_lev, double 
 		for (int y = y0; y < y1; ++y) {
 			if (dpp && dok && (s32(didx(x, y)) < FAR))
 				continue;	// (a masked wall in front)
-			int v = (int)floor(t.h + (y + 0.5 - chor) * t.h / C.f);
+			// by the row's angle above the horizon: the bottom row at the horizon, the
+			// top straight up
+			double elev = atan((chor - (y + 0.5)) / C.f);
+			int v = (int)floor(t.h * (1 - elev / (M_PI / 2)));
 			v = (v < 0) ? 0 : (v >= t.h) ? t.h - 1 : v;
 			put(x, y, texel(&t, u, v), 0);
 		}
@@ -1398,14 +1435,14 @@ static int c_particles(int fl, uint32_t a, int len)
 	double l_near = (C.nearp > 1.0 / 65536) ? C.nearp : 1.0 / 65536;
 	for (int i = 0; i < n; ++i) {
 		uint32_t e = a + 6 + i * 16;
-		double rx = fx16(e) - C.x, ry = fx16(e + 4) - C.y, z = fx16(e + 8);
 		unsigned col = r16(e + 12);
 		double size = r16(e + 14) / 256.0;
-		double d = rx * cdx + ry * cdy;
+		double lat, up, d;
+		to_view(fx16(e), fx16(e + 4), fx16(e + 8), &lat, &up, &d);
 		if (d < l_near)
 			continue;
 		double k = C.f / d;
-		double px = C.sx + (rx * crx + ry * cry) * k, py = chor - (z - C.z) * k;
+		double px = C.sx + lat * k, py = vH - up * k;
 		double s = size * k;
 		if (s < 1)
 			s = 1;
@@ -1589,6 +1626,815 @@ static int c_sectormove(uint32_t a)
 	return 1;
 }
 
+// ---- stage 3: the triangle renderer (MATRIX, VERTICES, TRIANGLES, SCREENTRIS) ----
+
+static double MX[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };	// MATRIX: rows of 4
+static struct {				// VERTICES
+	uint32_t addr;
+	int n, stride, light;
+} VX;
+
+// a corner on the screen: x, y, 1 / depth, and u, v, the light and the light map's u, v,
+// each times 1 / depth (so they go straight across the screen)
+typedef struct {
+	double x, y, w, u, v, l, mu, mv;
+} sv_t;
+
+// a corner in view space, before it is projected
+typedef struct {
+	double x, y, z, u, v, l, mu, mv;
+} vv_t;
+
+typedef struct {
+	tex_t t;			// the texture
+	int lm;				// a light map
+	tex_t m;			// (its texture, format 2)
+	int gouraud;			// light from the corners, else FLAT
+	int flat;
+	int fl;				// draw flags
+} tdraw_t;
+
+// the light map's level at U, V (texels), filtered between its four nearest texels
+static int lm_sample(const tex_t *m, double u, double v)
+{
+	u -= 0.5;
+	v -= 0.5;
+	int u0 = (int)floor(u), v0 = (int)floor(v);
+	double fu = u - u0, fv = v - v0;
+	int l[4];
+	for (int k = 0; k < 4; ++k) {
+		int x = u0 + (k & 1), y = v0 + (k >> 1);
+		if (m->rep) {
+			x &= m->w - 1;
+			y &= m->h - 1;
+		} else {
+			x = (x < 0) ? 0 : (x >= m->w) ? m->w - 1 : x;
+			y = (y < 0) ? 0 : (y >= m->h) ? m->h - 1 : y;
+		}
+		l[k] = r8(m->pix + (uint32_t)y * m->w + x);
+	}
+	double a = l[0] + (l[1] - l[0]) * fu, b = l[2] + (l[3] - l[2]) * fu;
+	return (int)(a + (b - a) * fv + 0.5);
+}
+
+// one triangle already on the screen, clipped to the view
+static void raster(const sv_t *p0, const sv_t *p1, const sv_t *p2, const tdraw_t *d)
+{
+	double area = (p1->x - p0->x) * (p2->y - p0->y) - (p2->x - p0->x) * (p1->y - p0->y);
+	if (fabs(area) < 1e-9)
+		return;
+	if (area > 0) {			// (the other way round: swap two corners)
+		const sv_t *t = p1;
+		p1 = p2;
+		p2 = t;
+		area = -area;
+	}
+	double minx = fmin(p0->x, fmin(p1->x, p2->x)), maxx = fmax(p0->x, fmax(p1->x, p2->x));
+	double miny = fmin(p0->y, fmin(p1->y, p2->y)), maxy = fmax(p0->y, fmax(p1->y, p2->y));
+	int x0 = (int)ceil(minx - 0.5), x1 = (int)ceil(maxx - 0.5), y0 = (int)ceil(miny - 0.5), y1 = (int)ceil(maxy - 0.5);
+	if (x0 < vl) x0 = vl;
+	if (x1 > vr) x1 = vr;
+	if (y0 < vt) y0 = vt;
+	if (y1 > vb) y1 = vb;
+	if ((x0 >= x1) || (y0 >= y1))
+		return;
+	const sv_t *P[3] = { p0, p1, p2 };
+	// the edge functions (negative inside, area < 0), each with a tie rule: a pixel center
+	// exactly on an edge is drawn by one triangle of two
+	double A[3], B[3], Cc[3];
+	for (int i = 0; i < 3; ++i) {
+		const sv_t *a = P[(i + 1) % 3], *b = P[(i + 2) % 3];
+		A[i] = a->y - b->y;
+		B[i] = b->x - a->x;
+		Cc[i] = a->x * b->y - a->y * b->x;
+		int l_tl = (A[i] > 0) || ((A[i] == 0) && (B[i] < 0));
+		if (!l_tl)
+			Cc[i] += 1e-9;
+	}
+	double inv = 1.0 / area;
+	for (int y = y0; y < y1; ++y) {
+		double py = y + 0.5;
+		for (int x = x0; x < x1; ++x) {
+			double px = x + 0.5;
+			double e0 = A[0] * px + B[0] * py + Cc[0];
+			double e1 = A[1] * px + B[1] * py + Cc[1];
+			double e2 = A[2] * px + B[2] * py + Cc[2];
+			if ((e0 > 0) || (e1 > 0) || (e2 > 0))
+				continue;
+			double b0 = e0 * inv, b1 = e1 * inv, b2 = e2 * inv;	// (barycentric: they add up to 1)
+			double w = b0 * p0->w + b1 * p1->w + b2 * p2->w;
+			if (w <= 0)
+				continue;
+			double z = 1.0 / w;
+			int32_t dep = to16(z);
+			if (!dtest(x, y, dep, d->fl))
+				continue;
+			double u = (b0 * p0->u + b1 * p1->u + b2 * p2->u) * z;
+			double v = (b0 * p0->v + b1 * p1->v + b2 * p2->v) * z;
+			unsigned c = texel(&d->t, (int)floor(u), (int)floor(v));
+			if ((d->fl & 4) && (c & 0x8000))
+				continue;
+			int lev = d->flat;
+			if (d->lm)
+				lev = lm_sample(&d->m, (b0 * p0->mu + b1 * p1->mu + b2 * p2->mu) * z,
+						(b0 * p0->mv + b1 * p1->mv + b2 * p2->mv) * z);
+			else if (d->gouraud)
+				lev = (int)((b0 * p0->l + b1 * p1->l + b2 * p2->l) * z + 0.5);
+			lev = lim255(lev);
+			put(x, y, shade(c, lev, z, d->fl), d->fl);
+			dwrite(x, y, dep, d->fl);
+		}
+	}
+}
+
+static inline vv_t vlerp(const vv_t *a, const vv_t *b, double t)
+{
+	vv_t r;
+	r.x = a->x + (b->x - a->x) * t;
+	r.y = a->y + (b->y - a->y) * t;
+	r.z = a->z + (b->z - a->z) * t;
+	r.u = a->u + (b->u - a->u) * t;
+	r.v = a->v + (b->v - a->v) * t;
+	r.l = a->l + (b->l - a->l) * t;
+	r.mu = a->mu + (b->mu - a->mu) * t;
+	r.mv = a->mv + (b->mv - a->mv) * t;
+	return r;
+}
+
+// a triangle in view space: clipped at the near distance, culled if it faces away (unless
+// A_TWO), projected and drawn
+static void tri_view(const vv_t *in, int a_two, const tdraw_t *d)
+{
+	double l_near = (C.nearp > 1.0 / 256) ? C.nearp : 1.0 / 256;
+	vv_t p[4];
+	int n = 0;
+	for (int i = 0; i < 3; ++i) {
+		const vv_t *a = &in[i], *b = &in[(i + 1) % 3];
+		int ain = a->z >= l_near, bin = b->z >= l_near;
+		if (ain)
+			p[n++] = *a;
+		if (ain != bin)
+			p[n++] = vlerp(a, b, (l_near - a->z) / (b->z - a->z));
+	}
+	if (n < 3)
+		return;
+	sv_t s[4];
+	for (int i = 0; i < n; ++i) {
+		double w = 1.0 / p[i].z;
+		s[i].x = C.sx + C.f * p[i].x * w;
+		s[i].y = vH - C.f * p[i].y * w;
+		s[i].w = w;
+		s[i].u = p[i].u * w;
+		s[i].v = p[i].v * w;
+		s[i].l = p[i].l * w;
+		s[i].mu = p[i].mu * w;
+		s[i].mv = p[i].mv * w;
+	}
+	// facing: counterclockwise on the screen (whose y goes down) is a negative area
+	double area = 0;
+	for (int i = 0; i < n; ++i) {
+		const sv_t *a = &s[i], *b = &s[(i + 1) % n];
+		area += a->x * b->y - b->x * a->y;
+	}
+	if ((area >= 0) && !a_two)
+		return;
+	for (int i = 1; i + 1 < n; ++i)
+		raster(&s[0], &s[i], &s[i + 1], d);
+}
+
+// TRIANGLES (42)
+static int c_triangles(uint32_t a, int len)
+{
+	if (!tgt_resolve() || !cam_resolve())
+		return 0;
+	int n = r16(a + 4);
+	uint32_t e = a + 6, l_end = a + len;
+	for (int i = 0; i < n; ++i) {
+		if (e + 36 > l_end)
+			return 0;
+		int tf = r8(e + 33), l_size = (tf & 4) ? 64 : 36;
+		if (e + l_size > l_end)
+			return 0;
+		tdraw_t d;
+		if (!tex_get(r16(e + 6), &d.t))
+			return 0;
+		d.fl = r8(e + 32);
+		d.flat = r8(e + 34);
+		d.lm = (tf & 4) != 0;
+		d.gouraud = (tf & 2) && VX.light;
+		if (d.lm && (!tex_get(r16(e + 36), &d.m) || (d.m.fmt != 2)))
+			return 0;
+		vv_t v[3];
+		for (int k = 0; k < 3; ++k) {
+			int vi = r16(e + k * 2);
+			if (vi >= VX.n)
+				return 0;
+			uint32_t va = VX.addr + (uint32_t)vi * VX.stride;
+			double mx = fx16(va), my = fx16(va + 4), mz = fx16(va + 8);
+			double wx = MX[0] * mx + MX[1] * my + MX[2] * mz + MX[3];
+			double wy = MX[4] * mx + MX[5] * my + MX[6] * mz + MX[7];
+			double wz = MX[8] * mx + MX[9] * my + MX[10] * mz + MX[11];
+			to_view(wx, wy, wz, &v[k].x, &v[k].y, &v[k].z);
+			v[k].u = fx16(e + 8 + k * 8);
+			v[k].v = fx16(e + 12 + k * 8);
+			v[k].l = VX.light ? r8(va + 12) : d.flat;
+			v[k].mu = d.lm ? fx16(e + 40 + k * 8) : 0;
+			v[k].mv = d.lm ? fx16(e + 44 + k * 8) : 0;
+		}
+		tri_view(v, tf & 1, &d);
+		e += l_size;
+	}
+	return 1;
+}
+
+// SCREENTRIS (43): triangles already on the screen, 56 bytes each
+static int c_screentris(uint32_t a, int len)
+{
+	if (!tgt_resolve())
+		return 0;
+	int n = r16(a + 4);
+	if (6 + n * 56 > len)
+		return 0;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 6 + i * 56;
+		tdraw_t d;
+		if (!tex_get(r16(e + 51), &d.t))
+			return 0;
+		d.fl = r8(e + 53);
+		d.lm = 0;
+		d.gouraud = 1;
+		d.flat = 255;
+		sv_t s[3];
+		int ok = 1;
+		for (int k = 0; k < 3; ++k) {
+			uint32_t c = e + k * 17;
+			double dep = fx16(c + 4);
+			if (dep <= 0) {
+				ok = 0;
+				break;
+			}
+			double w = 1.0 / dep;
+			s[k].x = s16(c);
+			s[k].y = s16(c + 2);
+			s[k].w = w;
+			s[k].u = fx16(c + 8) * w;
+			s[k].v = fx16(c + 12) * w;
+			s[k].l = r8(c + 16) * w;
+			s[k].mu = s[k].mv = 0;
+		}
+		if (ok)
+			raster(&s[0], &s[1], &s[2], &d);
+	}
+	return 1;
+}
+
+// ---- stage 3: collision against triangles (COLLIDEMESH, MOVERS, TRACE) ----
+
+static struct {				// COLLIDEMESH: the hardware's own copy, and its index
+	double *v;			// x, y, z per vertex
+	int nv;
+	int *t;				// three vertex numbers per triangle
+	uint8_t *surf;
+	uint8_t *owner;			// 1 + the mover a triangle belongs to (MOVERS), else 0
+	int nt;
+	int pass;			// flag bit 0: surface bit 7 doesn't block
+	double o[3], cs;		// the grid: its corner and its cells' size
+	int g[3];
+	int *cstart, *clist;		// each cell's triangles: clist[cstart[c] .. cstart[c + 1]]
+	uint32_t *stamp;		// (a triangle already tested in this TRACE)
+	uint32_t stampn;
+} CM;
+
+#define NMOVERS 64
+static struct {				// MOVERS
+	int n;
+	uint32_t first[NMOVERS], count[NMOVERS];
+	double m[NMOVERS][12];
+} MV;
+
+static void cm_free(void)
+{
+	free(CM.v);
+	free(CM.t);
+	free(CM.surf);
+	free(CM.owner);
+	free(CM.cstart);
+	free(CM.clist);
+	free(CM.stamp);
+	memset(&CM, 0, sizeof(CM));
+}
+
+static void movers_own(void)
+{
+	if (!CM.owner)
+		return;
+	memset(CM.owner, 0, CM.nt);
+	for (int i = 0; i < MV.n; ++i)
+		for (uint32_t k = 0; k < MV.count[i]; ++k)
+			if (MV.first[i] + k < (uint32_t)CM.nt)
+				CM.owner[MV.first[i] + k] = i + 1;
+}
+
+static inline int cell_of(double v, int ax)
+{
+	int c = (int)floor((v - CM.o[ax]) / CM.cs);
+	return (c < 0) ? 0 : (c >= CM.g[ax]) ? CM.g[ax] - 1 : c;
+}
+
+// COLLIDEMESH (44)
+static int c_collidemesh(int fl, uint32_t a)
+{
+	uint32_t va = r32(a + 4) & MEMTOP, ta = r32(a + 12) & MEMTOP, sa = r32(a + 20) & MEMTOP;
+	int nv = r16(a + 8), stride = r16(a + 10);
+	uint32_t nt = r32(a + 16);
+	if ((stride < 12) || (nt > 1000000))
+		return 0;
+	cm_free();
+	CM.v = malloc(sizeof(double) * 3 * (nv ? nv : 1));
+	CM.t = malloc(sizeof(int) * 3 * (nt ? nt : 1));
+	CM.surf = calloc(nt ? nt : 1, 1);
+	CM.owner = calloc(nt ? nt : 1, 1);
+	CM.stamp = calloc(nt ? nt : 1, sizeof(uint32_t));
+	if (!CM.v || !CM.t || !CM.surf || !CM.owner || !CM.stamp) {
+		cm_free();
+		return 0;
+	}
+	CM.nv = nv;
+	CM.nt = nt;
+	CM.pass = fl & 1;
+	for (int i = 0; i < nv; ++i)
+		for (int k = 0; k < 3; ++k)
+			CM.v[i * 3 + k] = fx16(va + (uint32_t)i * stride + k * 4);
+	double lo[3] = { 1e30, 1e30, 1e30 }, hi[3] = { -1e30, -1e30, -1e30 };
+	for (uint32_t i = 0; i < nt; ++i) {
+		for (int k = 0; k < 3; ++k) {
+			int vi = r16(ta + i * 6 + k * 2);
+			if (vi >= nv) {
+				cm_free();
+				return 0;
+			}
+			CM.t[i * 3 + k] = vi;
+			for (int x = 0; x < 3; ++x) {
+				lo[x] = fmin(lo[x], CM.v[vi * 3 + x]);
+				hi[x] = fmax(hi[x], CM.v[vi * 3 + x]);
+			}
+		}
+		CM.surf[i] = sa ? r8(sa + i) : 0;
+	}
+	if (!nt) {
+		lo[0] = lo[1] = lo[2] = 0;
+		hi[0] = hi[1] = hi[2] = 1;
+	}
+	// the grid: cells about the size that holds a few triangles each, at most 64 a side
+	double ext = fmax(hi[0] - lo[0], fmax(hi[1] - lo[1], hi[2] - lo[2]));
+	double vol = fmax(hi[0] - lo[0], 1e-3) * fmax(hi[1] - lo[1], 1e-3) * fmax(hi[2] - lo[2], 1e-3);
+	CM.cs = cbrt(vol / (nt ? nt : 1)) * 1.5;
+	if (CM.cs < ext / 64)
+		CM.cs = ext / 64;
+	if (CM.cs <= 0)
+		CM.cs = 1;
+	for (int x = 0; x < 3; ++x) {
+		CM.o[x] = lo[x];
+		CM.g[x] = (int)floor((hi[x] - lo[x]) / CM.cs) + 1;
+		if (CM.g[x] > 64)
+			CM.g[x] = 64;
+	}
+	int ncell = CM.g[0] * CM.g[1] * CM.g[2];
+	CM.cstart = calloc(ncell + 1, sizeof(int));
+	if (!CM.cstart) {
+		cm_free();
+		return 0;
+	}
+	// two passes: count each cell's triangles, then list them
+	int *l_fill = NULL;
+	for (int pass = 0; pass < 2; ++pass) {
+		for (uint32_t i = 0; i < nt; ++i) {
+			int c0[3], c1[3];
+			for (int x = 0; x < 3; ++x) {
+				double a0 = 1e30, a1 = -1e30;
+				for (int k = 0; k < 3; ++k) {
+					double v = CM.v[CM.t[i * 3 + k] * 3 + x];
+					a0 = fmin(a0, v);
+					a1 = fmax(a1, v);
+				}
+				c0[x] = cell_of(a0, x);
+				c1[x] = cell_of(a1, x);
+			}
+			for (int z = c0[2]; z <= c1[2]; ++z)
+				for (int y = c0[1]; y <= c1[1]; ++y)
+					for (int x = c0[0]; x <= c1[0]; ++x) {
+						int c = (z * CM.g[1] + y) * CM.g[0] + x;
+						if (pass == 0)
+							++CM.cstart[c + 1];
+						else
+							CM.clist[l_fill[c]++] = i;
+					}
+		}
+		if (pass == 0) {
+			for (int c = 0; c < ncell; ++c)
+				CM.cstart[c + 1] += CM.cstart[c];
+			CM.clist = malloc(sizeof(int) * (CM.cstart[ncell] ? CM.cstart[ncell] : 1));
+			l_fill = malloc(sizeof(int) * ncell);
+			if (!CM.clist || !l_fill) {
+				free(l_fill);
+				cm_free();
+				return 0;
+			}
+			memcpy(l_fill, CM.cstart, sizeof(int) * ncell);
+		}
+	}
+	free(l_fill);
+	movers_own();
+	return 1;
+}
+
+// MOVERS (46)
+static int c_movers(uint32_t a, int len)
+{
+	int n = r16(a + 4);
+	if ((n > NMOVERS) || (8 + n * 64 > len))
+		return 0;
+	MV.n = n;
+	for (int i = 0; i < n; ++i) {
+		uint32_t e = a + 8 + i * 64;
+		MV.first[i] = r32(e);
+		MV.count[i] = r32(e + 4);
+		for (int k = 0; k < 12; ++k)
+			MV.m[i][k] = fx16(e + 8 + k * 4);
+	}
+	movers_own();
+	return 1;
+}
+
+static inline double dot3(const double *a, const double *b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
+static inline void cross3(const double *a, const double *b, double *r)
+{
+	r[0] = a[1] * b[2] - a[2] * b[1];
+	r[1] = a[2] * b[0] - a[0] * b[2];
+	r[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+// a box (half sizes H) moving from C0 by D against the triangle T: by separating axes,
+// the times (0 the start, 1 the end) between which they overlap. 1 if they do, with
+// *A_T the first and A_N the face it meets (against the motion)
+static int sweep_tri(const double *c0, const double *d, const double *h, const double t[3][3], double *a_t,
+	double *a_exit, double *a_n)
+{
+	double e[3][3], ax[13][3];
+	int na = 0;
+	for (int k = 0; k < 3; ++k)
+		for (int x = 0; x < 3; ++x)
+			e[k][x] = t[(k + 1) % 3][x] - t[k][x];
+	for (int x = 0; x < 3; ++x) {		// the box's axes
+		ax[na][0] = ax[na][1] = ax[na][2] = 0;
+		ax[na++][x] = 1;
+	}
+	cross3(e[0], e[1], ax[na++]);		// the triangle's normal
+	for (int x = 0; x < 3; ++x) {		// the box's axes across the edges
+		double b[3] = { 0, 0, 0 };
+		b[x] = 1;
+		for (int k = 0; k < 3; ++k)
+			cross3(b, e[k], ax[na++]);
+	}
+	double tin = -1e30, tout = 1e30;
+	double nbest[3] = { 0, 0, 1 };
+	// a ray (no box) along an edge or through a corner just touches both triangles
+	// there: with no size, touching counts, or it would slip between them
+	double tol = ((h[0] == 0) && (h[1] == 0) && (h[2] == 0)) ? 1e-9 : 0;
+	for (int i = 0; i < na; ++i) {
+		double *a = ax[i];
+		double l = sqrt(dot3(a, a));
+		if (l < 1e-9)
+			continue;
+		double u[3] = { a[0] / l, a[1] / l, a[2] / l };
+		double p0 = dot3(u, t[0]), p1 = dot3(u, t[1]), p2 = dot3(u, t[2]);
+		double lo = fmin(p0, fmin(p1, p2)), hi = fmax(p0, fmax(p1, p2));
+		double r = h[0] * fabs(u[0]) + h[1] * fabs(u[1]) + h[2] * fabs(u[2]);
+		lo -= r;
+		hi += r;
+		double c = dot3(u, c0), v = dot3(u, d);
+		if (fabs(v) < 1e-12) {
+			if ((c <= lo - tol) || (c >= hi + tol))
+				return 0;	// (apart all the way)
+			continue;
+		}
+		double t0 = (lo - c) / v, t1 = (hi - c) / v;
+		if (t0 > t1) {
+			double s = t0;
+			t0 = t1;
+			t1 = s;
+		}
+		if (t0 > tin) {
+			tin = t0;
+			double sg = (v > 0) ? -1 : 1;
+			nbest[0] = u[0] * sg;
+			nbest[1] = u[1] * sg;
+			nbest[2] = u[2] * sg;
+		}
+		if (t1 < tout)
+			tout = t1;
+		if (tin >= tout + tol)
+			return 0;
+	}
+	if ((tout <= 0) || (tin > 1))
+		return 0;
+	*a_t = tin;
+	*a_exit = tout;
+	a_n[0] = nbest[0];
+	a_n[1] = nbest[1];
+	a_n[2] = nbest[2];
+	return 1;
+}
+
+#define TR_EPS (1.0 / 256)		// how far a TRACE stops short of what it meets
+
+typedef struct {
+	double frac;			// how far (0-1)
+	double n[3];			// the face met
+	int tri, mover, surf;		// -1, -1 if none
+	int hit, stuck;
+	int passed, psurf;		// a surface that doesn't block, gone through
+	double pt;
+} trres_t;
+
+// the corners of triangle I where it is now (a mover's moved by its matrix)
+static void tri_corners(int i, double t[3][3])
+{
+	int m = CM.owner[i];
+	for (int k = 0; k < 3; ++k) {
+		const double *p = &CM.v[CM.t[i * 3 + k] * 3];
+		if (!m) {
+			t[k][0] = p[0];
+			t[k][1] = p[1];
+			t[k][2] = p[2];
+		} else {
+			const double *M = MV.m[m - 1];
+			for (int x = 0; x < 3; ++x)
+				t[k][x] = M[x * 4] * p[0] + M[x * 4 + 1] * p[1] + M[x * 4 + 2] * p[2] + M[x * 4 + 3];
+		}
+	}
+}
+
+static void tr_test(int i, const double *c0, const double *d, const double *h, trres_t *r)
+{
+	double t[3][3], tin, tout, n[3];
+	tri_corners(i, t);
+	if (!sweep_tri(c0, d, h, t, &tin, &tout, n))
+		return;
+	int nonblock = CM.pass && (CM.surf[i] & 0x80);
+	if (nonblock) {
+		if ((tin >= 0) && (tin <= 1) && (!r->passed || (tin > r->pt))) {
+			r->passed = 1;
+			r->psurf = CM.surf[i];
+			r->pt = tin;
+		}
+		return;
+	}
+	if (tin < 0) {				// (overlapping at the start)
+		// moving out of it (or along it) is allowed; only moving deeper is stuck
+		if (dot3(n, d) < 0) {
+			r->stuck = 1;
+			r->hit = 1;
+			r->frac = 0;
+			r->tri = i;
+			r->mover = CM.owner[i] - 1;
+			r->surf = CM.surf[i];
+			memcpy(r->n, n, sizeof(r->n));
+		}
+		return;
+	}
+	if (tin < r->frac) {
+		r->frac = tin;
+		r->hit = 1;
+		r->tri = i;
+		r->mover = CM.owner[i] - 1;
+		r->surf = CM.surf[i];
+		memcpy(r->n, n, sizeof(r->n));
+	}
+}
+
+// one straight sweep of a box from C0 by D through the mesh and the movers
+static void trace1(const double *c0, const double *d, const double *h, trres_t *r)
+{
+	memset(r, 0, sizeof(*r));
+	r->frac = 1;
+	r->tri = r->mover = -1;
+	if (!CM.nt)
+		return;
+	if (++CM.stampn == 0) {
+		memset(CM.stamp, 0, sizeof(uint32_t) * CM.nt);
+		CM.stampn = 1;
+	}
+	// the cells the swept box touches
+	int c0i[3], c1i[3];
+	for (int x = 0; x < 3; ++x) {
+		double a0 = fmin(c0[x], c0[x] + d[x]) - h[x] - TR_EPS, a1 = fmax(c0[x], c0[x] + d[x]) + h[x] + TR_EPS;
+		if ((a1 < CM.o[x]) || (a0 > CM.o[x] + CM.g[x] * CM.cs)) {
+			c0i[x] = 1;
+			c1i[x] = 0;		// (outside the grid along this axis)
+		} else {
+			c0i[x] = cell_of(a0, x);
+			c1i[x] = cell_of(a1, x);
+		}
+	}
+	for (int z = c0i[2]; z <= c1i[2]; ++z)
+		for (int y = c0i[1]; y <= c1i[1]; ++y)
+			for (int x = c0i[0]; x <= c1i[0]; ++x) {
+				int c = (z * CM.g[1] + y) * CM.g[0] + x;
+				for (int k = CM.cstart[c]; k < CM.cstart[c + 1]; ++k) {
+					int i = CM.clist[k];
+					if (CM.stamp[i] == CM.stampn || CM.owner[i])
+						continue;
+					CM.stamp[i] = CM.stampn;
+					tr_test(i, c0, d, h, r);
+				}
+			}
+	for (int m = 0; m < MV.n; ++m)
+		for (uint32_t k = 0; k < MV.count[m]; ++k) {
+			uint32_t i = MV.first[m] + k;
+			if (i < (uint32_t)CM.nt && CM.owner[i] == m + 1)
+				tr_test(i, c0, d, h, r);
+		}
+	if (r->passed && r->pt > r->frac)
+		r->passed = 0;
+	// stop short of what it met, so the box never touches it
+	if (r->hit && !r->stuck) {
+		double app = -dot3(r->n, d);
+		if (app > 1e-12)
+			r->frac -= TR_EPS / app;
+		if (r->frac < 0)
+			r->frac = 0;
+	}
+}
+
+static inline void madd(double *p, const double *d, double f)
+{
+	p[0] += d[0] * f;
+	p[1] += d[1] * f;
+	p[2] += d[2] * f;
+}
+
+// a Quake style slide: up to four sweeps, each keeping the motion along what it met
+static void slide_move(double *p, const double *d, const double *h, trres_t *a_first, trres_t *a_last, int *a_stuck,
+	int *a_passed, int *a_psurf)
+{
+	double rem[3] = { d[0], d[1], d[2] };
+	double planes[4][3];
+	int np = 0;
+	for (int bump = 0; bump < 4; ++bump) {
+		if (dot3(rem, rem) < 1e-18)
+			break;
+		trres_t r;
+		trace1(p, rem, h, &r);
+		if (bump == 0 && a_first)
+			*a_first = r;
+		if (r.passed) {
+			*a_passed = 1;
+			*a_psurf = r.psurf;
+		}
+		if (r.stuck) {
+			*a_stuck = 1;
+			*a_last = r;
+			return;
+		}
+		madd(p, rem, r.frac);
+		if (!r.hit)
+			break;
+		*a_last = r;
+		double left = 1 - r.frac;
+		rem[0] *= left;
+		rem[1] *= left;
+		rem[2] *= left;
+		if (np < 4)
+			memcpy(planes[np++], r.n, sizeof(r.n));
+		// keep the motion along every face met so far: along one, or the crease of two
+		int ok = 0;
+		for (int i = 0; i < np && !ok; ++i) {
+			double c[3] = { rem[0], rem[1], rem[2] };
+			double b = dot3(c, planes[i]);
+			if (b < 0)
+				madd(c, planes[i], -b);
+			int j;
+			for (j = 0; j < np; ++j)
+				if ((j != i) && (dot3(c, planes[j]) < -1e-12))
+					break;
+			if (j == np) {
+				memcpy(rem, c, sizeof(c));
+				ok = 1;
+			}
+		}
+		if (!ok) {
+			if (np == 2) {
+				double cr[3];
+				cross3(planes[0], planes[1], cr);
+				double l2 = dot3(cr, cr);
+				if (l2 < 1e-18)
+					break;
+				double k = dot3(cr, rem) / l2;
+				rem[0] = cr[0] * k;
+				rem[1] = cr[1] * k;
+				rem[2] = cr[2] * k;
+			} else
+				break;
+		}
+	}
+}
+
+// TRACE (45)
+static int c_trace(int fl, uint32_t a)
+{
+	double s[3], e[3], h[3];
+	for (int k = 0; k < 3; ++k) {
+		s[k] = fx16(a + 4 + k * 4);
+		e[k] = fx16(a + 16 + k * 4);
+		h[k] = fabs(fx16(a + 28 + k * 4));
+	}
+	double step = fx16(a + 40), minn = fx16(a + 44);
+	uint32_t res = r32(a + 48) & MEMTOP;
+	if (!mem_driver_writable(res, 40))
+		return 0;
+	double d[3] = { e[0] - s[0], e[1] - s[1], e[2] - s[2] };
+	double p[3] = { s[0], s[1], s[2] };
+	trres_t first, last;
+	memset(&first, 0, sizeof(first));
+	first.frac = 1;
+	first.tri = first.mover = -1;
+	last = first;
+	int stuck = 0, passed = 0, psurf = 0, ground = 0;
+	double gz = 0;
+	trres_t gr;			// (the ground's, in a move)
+	if (!(fl & 1)) {
+		trace1(p, d, h, &first);
+		last = first;
+		stuck = first.stuck;
+		passed = first.passed;
+		psurf = first.psurf;
+		madd(p, d, first.frac);
+	} else {
+		// the plain slide
+		double p1[3] = { s[0], s[1], s[2] };
+		trres_t f1, l1 = first;
+		int st1 = 0, pa1 = 0, ps1 = 0;
+		slide_move(p1, d, h, &f1, &l1, &st1, &pa1, &ps1);
+		// and if a wall stopped it, the same climbing a step first
+		int used_step = 0;
+		if (!st1 && (step > 0) && l1.hit && (l1.n[2] < minn) && ((d[0] != 0) || (d[1] != 0))) {
+			double p2[3] = { s[0], s[1], s[2] };
+			double up[3] = { 0, 0, step }, flat[3] = { d[0], d[1], 0 };
+			trres_t r, f2, l2 = first;
+			int st2 = 0, pa2 = 0, ps2 = 0;
+			trace1(p2, up, h, &r);
+			madd(p2, up, r.frac);
+			double climbed = step * r.frac;
+			slide_move(p2, flat, h, &f2, &l2, &st2, &pa2, &ps2);
+			double down[3] = { 0, 0, -climbed + ((d[2] < 0) ? d[2] : 0) };
+			trace1(p2, down, h, &r);
+			madd(p2, down, r.frac);
+			double h1 = hypot(p1[0] - s[0], p1[1] - s[1]), h2 = hypot(p2[0] - s[0], p2[1] - s[1]);
+			if (!st2 && r.hit && (r.n[2] >= minn) && (h2 > h1 + 1e-6)) {
+				memcpy(p1, p2, sizeof(p1));
+				l1 = r;
+				pa1 |= pa2;
+				if (pa2)
+					ps1 = ps2;
+				used_step = 1;
+			}
+		}
+		first = f1;
+		last = l1;
+		stuck = st1;
+		passed = pa1;
+		psurf = ps1;
+		(void)used_step;
+		memcpy(p, p1, sizeof(p));
+		// the ground under it
+		double down[3] = { 0, 0, -2 * TR_EPS - 1.0 / 64 };
+		trres_t g;
+		trace1(p, down, h, &g);
+		if (g.hit && !g.stuck && (g.n[2] >= minn)) {
+			ground = 1;
+			gz = g.n[2];
+			gr = g;
+		}
+	}
+	w32(res, to16(first.frac));
+	for (int k = 0; k < 3; ++k) {
+		w32(res + 4 + k * 4, to16(p[k]));
+		w32(res + 16 + k * 4, to16(last.hit ? last.n[k] : 0));
+	}
+	// the triangle, its mover and its surface: in a move standing on the ground, the
+	// ground's (a lift carries what stands on it); else the last one hit
+	const trres_t *l_t = ground ? &gr : &last;
+	int l_any = ground || last.hit;
+	w32(res + 28, l_any ? (uint32_t)l_t->tri : 0xffffffff);
+	w8(res + 32, (l_any && l_t->mover >= 0) ? l_t->mover : 0xff);
+	w8(res + 33, l_any ? l_t->surf : 0);
+	w8(res + 34, (last.hit || first.hit ? 1 : 0) | (stuck ? 2 : 0) | (ground ? 4 : 0) | (passed ? 8 : 0));
+	w8(res + 35, passed ? psurf : 0);
+	w32(res + 36, to16(gz));
+	return 1;
+}
+
 // ---- the command processor ----
 
 // one command at A (its flags FL, its length LEN): 0 if it stops the list
@@ -1599,6 +2445,7 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		[10] = 6, [11] = 6, [12] = 6, [13] = 6, [14] = 22, [15] = 40,
 		[19] = 20, [20] = 30, [21] = 24, [22] = 28,
 		[30] = 4, [31] = 10, [32] = 12, [33] = 8, [34] = 48,
+		[40] = 52, [41] = 12, [42] = 6, [43] = 6, [44] = 24, [45] = 52, [46] = 8,
 	};
 	if ((a_cmd > 46) || !l_min[a_cmd] || (len < l_min[a_cmd]))
 		return 0;		// (unknown, not in this stage, or too short)
@@ -1629,6 +2476,7 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		C.sx = s16(a + 26);
 		C.sy = s16(a + 28);
 		C.nearp = fx16(a + 30);
+		C.full = fl & 1;
 		C.set = 1;
 		return 1;
 	case 4:			// TEXTURES
@@ -1680,6 +2528,26 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		return 1;
 	case 34:
 		return c_sectormove(a);
+	case 40:		// MATRIX
+		for (int k = 0; k < 12; ++k)
+			MX[k] = fx16(a + 4 + k * 4);
+		return 1;
+	case 41:		// VERTICES
+		VX.addr = r32(a + 4) & MEMTOP;
+		VX.n = r16(a + 8);
+		VX.stride = r16(a + 10);
+		VX.light = fl & 1;
+		return VX.stride >= (VX.light ? 13 : 12);
+	case 42:
+		return c_triangles(a, len);
+	case 43:
+		return c_screentris(a, len);
+	case 44:
+		return c_collidemesh(fl, a);
+	case 45:
+		return c_trace(fl, a);
+	case 46:
+		return c_movers(a, len);
 	}
 	return 0;
 }
@@ -1839,6 +2707,11 @@ void g3d_reset(unsigned char *a_mem)
 	memset(&SC, 0, sizeof(SC));
 	memset(&SK, 0, sizeof(SK));
 	F.on = 0;
+	static const double l_id[12] = { 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0 };
+	memcpy(MX, l_id, sizeof(MX));
+	memset(&VX, 0, sizeof(VX));
+	cm_free();
+	memset(&MV, 0, sizeof(MV));
 	g_lastx = tot(IO_MOUSE_TOTX);
 	g_lasty = tot(IO_MOUSE_TOTY);
 	g_lastw = tot(IO_MOUSE_TOTW);

@@ -80,7 +80,7 @@ RUNRATE		equ	$1a00		; and running, 6
 QTURN		equ	2048		; a turn key without the key map: 1/32 of a turn
 MOUSETURN	equ	12		; binary angle steps a mouse pixel
 MOUSEPITCH	equ	12
-MAXPITCH	equ	6000		; how far up and down the view looks (about 33 degrees)
+MAXPITCH	equ	12743		; how far up and down the view looks (70 degrees)
 DOORX		equ	$84000		; the doorway's middle: 8.25, 9.75
 DOORY		equ	$9c000
 USEREACH	equ	$18000		; 1.5: how far Space reaches

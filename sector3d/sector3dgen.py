@@ -146,27 +146,32 @@ def t_planks():
 
 
 def t_sky():
-    # 256 x 64: clouds over hills; the bottom row is the horizon
+    # 256 x 256, the whole dome: row y is (256 - y) / 256 of the way from the horizon (the
+    # bottom row) to straight up (the top). Hills low down, clouds, deep blue overhead
     n = noise(17)
-    hill = [36 + 8 * math.sin(x * 2 * math.pi / 256 * 2) + 5 * math.sin(x * 2 * math.pi / 256 * 7 + 1) for x in range(256)]
-    cl = [[0.0] * 256 for _ in range(64)]
-    for _ in range(40):
-        cx, cy, r = n() * 256, n() * 30 + 4, n() * 12 + 6
-        for y in range(64):
-            for x in range(256):
-                d = min(abs(x - cx), 256 - abs(x - cx))
-                v = 1 - (d * d + (y - cy) ** 2 * 4) / (r * r)
+    H = 256
+    hill = [H - 10 - 7 * math.sin(x * 2 * math.pi / 256 * 2) - 4 * math.sin(x * 2 * math.pi / 256 * 7 + 1)
+            for x in range(256)]
+    cl = [[0.0] * 256 for _ in range(H)]
+    for _ in range(70):
+        cy = 90 + n() * 150                     # (between about 10 and 55 degrees up)
+        cx, r = n() * 256, n() * 14 + 8
+        ry = r * (0.25 + 0.6 * (H - cy) / H)    # (flatter toward the horizon)
+        for y in range(max(0, int(cy - ry)), min(H, int(cy + ry) + 1)):
+            for dxi in range(-int(r), int(r) + 1):
+                v = 1 - (dxi * dxi) / (r * r) - ((y - cy) / ry) ** 2
                 if v > 0:
-                    cl[y][x] = min(1, cl[y][x] + v * 0.6)
+                    x = int(cx + dxi) % 256
+                    cl[y][x] = min(1, cl[y][x] + v * 0.7)
     def f(x, y):
         if y > hill[x]:
-            k = 0.3 + 0.1 * ((y - hill[x]) / 20)
+            k = 0.3 + 0.12 * ((y - hill[x]) / 10)
             return rgb(0.2 * k, 0.45 * k, 0.25 * k)
-        t = y / 64
-        r, g, b = 0.35 + 0.3 * t, 0.5 + 0.3 * t, 0.95
+        t = y / H                               # 0 overhead, 1 at the horizon
+        r, g, b = 0.12 + 0.55 * t, 0.25 + 0.55 * t, 0.7 + 0.25 * t
         c = cl[y][x]
         return rgb(r + (1 - r) * c, g + (1 - g) * c, b + (1 - b) * c * 0.5)
-    return tex(256, 64, f)
+    return tex(256, H, f)
 
 
 def sprite(fn):

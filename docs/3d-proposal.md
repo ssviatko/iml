@@ -4,11 +4,14 @@ First person 3D games: hardware proposal
 What IML would need for first person games in the style of Wolfenstein 3D (a grid
 ray caster), Doom or Build (sectors and walls of any shape and height) and Quake
 (true 3D polygons). They should run well on all three CPUs, even with IO_SPEED holding
-them to a few MHz. This is the proposal. Stages 1 (the Wolfenstein style) and 2 (the
-Doom style) are built, and docs/3d.md describes them exactly; where the two differ,
-docs/3d.md is right. (Stage 2 differs here in a few places: SEGS takes a seg table, a
-first seg and a count rather than the entries themselves; SECTORS has texels per world
-unit; segs have a front only flag.)
+them to a few MHz. This is the proposal. Stages 1 (the Wolfenstein style), 2 (the Doom
+style) and 3 (the Quake style) are built, and docs/3d.md describes them exactly; where
+the two differ, docs/3d.md is right. (Stage 2 differs here in a few places: SEGS takes a
+seg table, a first seg and a count rather than the entries themselves; SECTORS has texels
+per world unit; segs have a front only flag. Stage 3 too: the pitch and the roll turn
+the view only with CAMERA's flag bit 0 (full 3D), else the view is sheared as before;
+TRACE's move, standing on the ground, gives the ground's triangle, mover and surface, so
+a lift can carry what stands on it.)
 
 
 Contents

@@ -52,7 +52,7 @@ How it works
 
 sector3dgen.py builds sector3dgfx.bin, loaded at $30000. It holds 15 textures (16 bit:
 walls 64 x 64, the door 64 x 128 so it is two units tall, the stair risers 64 x 16, the
-sky 256 x 64) and the level. The level is 14 sectors drawn as polygons, which
+sky 256 x 256, the whole dome) and the level. The level is 14 sectors drawn as polygons, which
 **bspbuild.py** turns into the sector table, 99 segs in 26 subsectors, a BSP tree of 25
 nodes, and the 64 walls for collision. The data also holds four command lists:
 
@@ -78,7 +78,7 @@ Each frame the program:
 
 1. reads the time since the last frame from IO_TICKS, and the keys from IO_KEYMAP;
 2. with mouse look on, writes IO_MOUSE_TAKE, turns by IO_MOUSE_DX and looks up or
-   down by IO_MOUSE_DY (the camera's pitch, at most about 33 degrees);
+   down by IO_MOUSE_DY (the camera's pitch, at most 70 degrees);
 3. works out the step with the fixed point unit, puts it, the feet's height and the
    sector in the move list and runs it. SECTORMOVE slides the player along walls,
    climbs the stairs, stops them at the shut door and the window sill, and says where
