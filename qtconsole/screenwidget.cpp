@@ -215,10 +215,19 @@ void ScreenWidget::mouseMoveEvent(QMouseEvent *a_e)
         // the motion since the last move; back to the middle when it strays
         QPoint l_p = a_e->position().toPoint();
         QPoint l_c = rect().center();
-        if (m_relWarping && l_p == l_c) {
-            m_relWarping = false;   // (the warp itself: no motion)
-            m_relLast = l_c;
-            return;
+        if (m_relWarping) {
+            // the warp itself: no motion. XWayland may put it a pixel or two off the
+            // middle, or not send it at all: then stop waiting after 100 ms
+            if ((qAbs(l_p.x() - l_c.x()) <= 2) && (qAbs(l_p.y() - l_c.y()) <= 2)) {
+                m_relWarping = false;
+                m_relLast = l_p;
+                return;
+            }
+            if (m_relSince.elapsed() > 100) {
+                m_relWarping = false;
+                m_relLast = l_p;
+                return;
+            }
         }
         QPoint l_d = l_p - m_relLast;
         m_relLast = l_p;
@@ -227,6 +236,7 @@ void ScreenWidget::mouseMoveEvent(QMouseEvent *a_e)
         if (!m_relWarping && (qAbs(l_p.x() - l_c.x()) > width() / 4 || qAbs(l_p.y() - l_c.y()) > height() / 4)) {
             QCursor::setPos(mapToGlobal(l_c));
             m_relWarping = true;
+            m_relSince.start();
         }
         return;
     }

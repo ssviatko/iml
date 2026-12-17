@@ -4,6 +4,7 @@
 #ifndef SCREENWIDGET_H
 #define SCREENWIDGET_H
 
+#include <QElapsedTimer>
 #include <QImage>
 #include <QWidget>
 
@@ -54,8 +55,10 @@ private:
     int m_wheel = 0;    // the wheel's turn not yet sent (120 = one notch)
     bool m_rel = false; // relative mouse mode
     QPoint m_relLast;   // where the pointer was last, in it
-    bool m_relWarping = false;  // put back in the middle: until that move arrives, the
-                                // moves already queued count from m_relLast
+    bool m_relWarping = false;  // put back in the middle: until that move arrives (or
+                                // m_relSince passes 100 ms), the moves already queued
+                                // count from m_relLast
+    QElapsedTimer m_relSince;
 };
 
 #endif // SCREENWIDGET_H

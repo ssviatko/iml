@@ -25,6 +25,12 @@ static void on_signal(int)
 
 int main(int argc, char **argv)
 {
+    // relative mouse mode (docs/3d.md) puts the pointer back in the middle of the window,
+    // which a Wayland client can't do: on a Wayland desktop, run under XWayland unless
+    // QT_QPA_PLATFORM says otherwise
+    if (qEnvironmentVariableIsEmpty("QT_QPA_PLATFORM") && !qEnvironmentVariableIsEmpty("WAYLAND_DISPLAY")
+        && !qEnvironmentVariableIsEmpty("DISPLAY"))
+        qputenv("QT_QPA_PLATFORM", "xcb");
     QApplication l_app(argc, argv);
     QCoreApplication::setOrganizationName("IML");
     QCoreApplication::setApplicationName("qconsole");
