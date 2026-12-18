@@ -222,8 +222,8 @@ It is best in fconsole or qconsole (held keys, mouse look with M). See docs/mesh
 Vinecrown (vinecrown/): a first person climb of an overgrown jungle ziggurat with a
 machete: cut through vine curtains, fight vipers, creepers and stone wardens, dodge darts,
 crushers and spike pits, ride the platforms, and find three jade idols to open the shrine
-at the top. Built on the 3D hardware's stage 3 (triangles, light maps, sprites and
-collision; docs/3d.md). The same for the 68000 and the 65816; make builds both (make
+at the top; with panned sound effects. Built on the 3D hardware's stage 3 (triangles,
+light maps, sprites and collision; docs/3d.md). The same for the 68000 and the 65816; make builds both (make
 vinecrown; its generator needs numpy). Load it at $20000 and start it from the monitor:
 
     68000:  ./bload -a 20000h vinecrown/vinecrown68.bin    then  G 20000

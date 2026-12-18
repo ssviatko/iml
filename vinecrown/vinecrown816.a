@@ -5,7 +5,8 @@
 ;
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
-; left mouse button swings the machete, M turns mouse look on and off, Q quits.
+; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
+; off, Q quits. The sound effects (vinesnd.py, at $118000) play through audio/snddrv816.a.
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
 ; The data (vinegfx.bin) is at $30000 and runs over many banks, so the tables in it are
@@ -73,6 +74,7 @@ K_D		= $07
 K_F		= $09
 K_M		= $10
 K_Q		= $14
+K_T		= $17
 K_S		= $16
 K_W		= $1a
 K_SPACE		= $2c
@@ -111,6 +113,9 @@ HURTT		= 14			; ticks an enemy reels
 DEADT		= 90			; ticks it lies dead
 ALERTT		= 180			; ticks it hunts after it last saw the player
 COOLDOWN	= 50			; ticks between an enemy's strikes
+SNDFAR		= 12			; sounds farther than this aren't heard (whole units)
+DARTFAR		= 5			; (the darts')
+LANDV		= $0d00			; landing faster than this (3 a second) thuds
 GATERATE	= $0444			; gates sink 1 a second
 CRUSHFALL	= $2222			; crushers fall 8 a second
 CRUSHRISE	= $0555			; and rise 1.25
@@ -217,6 +222,10 @@ macx = $88
 macy = $8a
 maca = $8c
 macl = $8e
+sfdx = $90				; the sounds: where one is (to the player), 32 bits
+sfdy = $94
+sfr = $98				; how far it's heard, its effect
+sft = $9a
 
 !macro A8 {
 	sep #$20
@@ -509,6 +518,7 @@ start:
 	sta IO_VIEWPAGE
 	+A16
 	+run INITLIST			; the collision mesh
+	jsr snd_init
 	stz pitch
 	stz prevm
 	stz prevatk
@@ -535,6 +545,13 @@ loop:
 	lda quitnow
 	beq +
 	jmp quit
++	lda togglet			; T: the sound on or off (the driver's modes: all, silent)
+	beq +
+	jsr snd_cycle
+	lda snd_mode
+	cmp #1
+	bne +
+	jsr snd_cycle
 +	; mouse look
 	lda togglem
 	beq .m1
@@ -650,6 +667,7 @@ loop:
 
 !zone quit
 quit:
+	jsr snd_quit
 	+A8
 	lda #0
 	sta IO_MOUSE_REL
@@ -687,6 +705,7 @@ input:
 	stz run
 	stz attack
 	stz quitnow
+	stz togglet
 	; the left mouse button: a press in the mouse queue swings
 	+A8
 .mq	lda IO_MOUSEQ_SIZE
@@ -771,6 +790,16 @@ input:
 	and t0
 	sta togglem
 	stx prevm
+	ldx #0				; T: the moment it goes down
+	+keydown K_T
+	beq +
+	dex
++	stx t0
+	lda prevt
+	eor #$ffff
+	and t0
+	sta togglet
+	stx prevt
 	+keydown K_Q
 	beq +
 	dec quitnow
@@ -827,6 +856,10 @@ queue:
 	beq .qm
 	cmp #'q'
 	beq .qq
+	cmp #'t'
+	beq .qt
+	rts
+.qt	dec togglet
 	rts
 .qf	inc fwd
 	rts
@@ -1133,8 +1166,13 @@ hurt:
 	sta flash
 	lda health
 	beq +
-	bpl .d
-+	stz health
+	bmi +
+	lda #SFX_HURT
+	jsr sfx
+	bra .d
++	lda #SFX_DEAD
+	jsr sfx
+	stz health
 	lda #1				; (1: fallen)
 	sta over
 	lda #m_dead
@@ -1149,6 +1187,112 @@ say:
 	sta msgptr
 	lda #200
 	sta msgtime
+	rts
+
+; ---- the sounds -------------------------------------------------------------------------------
+
+; effect A straight ahead. Keeps A, X, Y
+!zone sfx
+sfx:
+	phx
+	ldx #0
+	jsr sfx_play
+	plx
+	rts
+
+; effect A from sfdx, sfdy (x, y: 16.16, the caller's): panned by where it is from the way
+; the player looks, and not heard farther than SNDFAR (sfxnear: DARTFAR). Keeps A, X, Y
+!zone sfxat
+sfxnear:
+	pha
+	lda #DARTFAR
+	bra +
+sfxat:
+	pha
+	lda #SNDFAR
++	sta sfr
+	phx
+	phy
+	+sub32 sfdx, px
+	+sub32 sfdy, py
+	+mov32 IO_FX_A, sfdx
+	+mov32 IO_FX_B, sfdy
+	+fxop 9
+	lda IO_FX_R+2			; (whole units)
+	cmp sfr
+	bcs .x
+	+mov32 IO_FX_A, sfdx		; its angle, less the yaw: the sine says how far left
+	+mov32 IO_FX_B, sfdy
+	+fxop 7
+	lda IO_FX_R
+	sec
+	sbc yaw
+	sta IO_FX_A
+	lda #0
+	sta IO_FX_A+2
+	+fxop 6
+	+mov32 sfdx, IO_FX_R
+	+asr32 sfdx			; sin / 4
+	+asr32 sfdx
+	lda sfdx
+	sta sfr
+	cmp #$8000			; (3/8 of the sine: 3/4 of the way to the side at most)
+	ror
+	clc
+	adc sfr
+	eor #$ffff
+	inc
+	tax
+	lda 5, s			; (the effect)
+	jsr sfx_play
+.x	ply
+	plx
+	pla
+	rts
+
+; the enemy X makes its sound A (0 noticing, 1 striking, 2 hit, 3 dying). Keeps A, X, Y
+!zone esfx
+esfx:
+	pha
+	phy
+	sta sft
+	lda enram+E_TYPE, x
+	asl
+	asl
+	clc
+	adc sft
+	tay
+	lda esounds, y
+	and #$ff
+	sta sft
+	+ldx32 sfdx, enram+E_X
+	+ldx32 sfdy, enram+E_Y
+	lda sft
+	jsr sfxat
+	ply
+	pla
+	rts
+
+; the effect A of the mover whose table entry pa points to, at its place. Keeps A, X, Y
+!zone msfx
+msfx:
+	phy
+	sta sft
+	ldy #20
+	lda [pa], y
+	sta sfdx
+	ldy #22
+	lda [pa], y
+	sta sfdx+2
+	ldy #24
+	lda [pa], y
+	sta sfdy
+	ldy #26
+	lda [pa], y
+	sta sfdy+2
+	lda sft
+	jsr sfxat
+	ply
 	rts
 
 ; ---- the movers -------------------------------------------------------------------------------
@@ -1189,6 +1333,8 @@ movers:
 	bne .g1
 	lda #1
 	sta mvram+MV_STATE, x
+	lda #SFX_GRIND
+	jsr msfx
 	lda #m_gate
 	jsr say
 .g1	+umulc GATERATE
@@ -1204,7 +1350,9 @@ movers:
 +	lda msgtime
 	beq +
 	jmp .set
-+	lda #m_seal2
++	lda #SFX_THUNK
+	jsr sfx
+	lda #m_seal2
 	ldy t1
 	cpy #2
 	beq +
@@ -1241,12 +1389,16 @@ movers:
 	lda #3
 	sta mvram+MV_STATE, x
 	+mov32 r6, r5
+	lda #SFX_CRUSH
+	jsr msfx
 	lda #CRUSHDMG
 	jsr hurt
 	jmp .set
 .cf1	+diff r6, r3
 	+jgt .set
 	+mov32 r6, r3
+	lda #SFX_CRUSH			; (slammed down)
+	jsr msfx
 	lda #2
 	sta mvram+MV_STATE, x
 	lda #CRUSHDOWN
@@ -1479,7 +1631,13 @@ move:
 	sta pz+2
 .r0	+mov32 hz, pz			; in the water?
 	jsr inpool
-	sta wet
+	tay
+	beq +
+	lda wet
+	bne +
+	lda #SFX_SPLASH			; into it
+	jsr sfx
++	sty wet
 	; Space: jumps from the ground; in the water swims up, and near the top jumps out
 	lda over
 	bne .j9
@@ -1489,6 +1647,8 @@ move:
 	beq .j1
 	+ldc32 vz, JUMP
 	stz ground
+	lda #SFX_JUMP
+	jsr sfx
 	bra .j9
 .j1	lda wet
 	beq .j9
@@ -1574,8 +1734,13 @@ move:
 .nr	lda TRACERES+33
 	and #$ff
 	sta surf
-	lda t2				; landing hard hurts
-	bne .fell
+	lda t2				; landing: a thud, and landing hard hurts
+	beq +
+	jmp .fell
++	+diffc lastvz, -LANDV
+	+jgt .fell
+	lda #SFX_LAND
+	jsr sfx
 	lda #0
 	sec
 	sbc lastvz
@@ -1651,6 +1816,8 @@ checkwin:
 	bcs .d
 	lda #2				; (2: won)
 	sta over
+	lda #SFX_WIN
+	jsr sfx
 	lda #m_won
 	sta msgptr
 	lda #30000
@@ -1773,7 +1940,8 @@ machete:
 	beq .d
 	lda #SWINGT
 	sta swing
-	rts
+	lda #SFX_SWING
+	jmp sfx
 .sw	sta t1				; the tick it lands passes: hit
 	sec
 	sbc dt
@@ -1840,6 +2008,8 @@ hitenemies:
 	+stx32 enram+E_KBY, r0
 	lda #ALERTT
 	sta enram+E_ALERT, x
+	lda #2				; (its sound hit)
+	jsr esfx
 	dec enram+E_HP, x
 	beq +
 	bpl .reel
@@ -1847,6 +2017,8 @@ hitenemies:
 	sta enram+E_STATE, x
 	lda #DEADT
 	sta enram+E_TIMER, x
+	lda #3				; (and dying)
+	jsr esfx
 	bra .n
 .reel	lda #4
 	sta enram+E_STATE, x
@@ -1891,6 +2063,8 @@ cutvines:
 	beq .n
 	lda #1				; cut: out of the world
 	sta mvram+MV_STATE, x
+	lda #SFX_CUT
+	jsr msfx
 	+ldy32 r0, pa, 8
 	+stx32 mvram+MV_Z, r0
 	lda #m_vine
@@ -2138,7 +2312,12 @@ enemies:
 	sta enram+E_STATE, x
 	lda #ALERTT
 	sta enram+E_ALERT, x
-	lda #m_wake
+	lda msgptr			; (once, however many wake)
+	cmp #m_wake
+	beq +
+	lda #SFX_STIR
+	jsr sfx
++	lda #m_wake
 	jsr say
 .w1	+addx ESZ
 	dec cnt
@@ -2290,7 +2469,12 @@ think:
 	lda enram+E_ALERT, x
 	bne +
 	jmp .grav
-+	lda #2
++	lda enram+E_STATE, x		; (it has just seen the player: its sound)
+	cmp #1
+	bne .cd1
+	lda #0
+	jsr esfx
+.cd1	lda #2
 	sta enram+E_STATE, x
 	lda over
 	beq +
@@ -2341,6 +2525,8 @@ think:
 	sta enram+E_STATE, x
 	lda #COOLDOWN
 	sta enram+E_TIMER, x
+	lda #1
+	jsr esfx
 	+ldy32 r4, pc, ET_REACH
 	+addc32 r4, $6000
 	+ldx32 r5, enram+E_DIST
@@ -2576,10 +2762,10 @@ settle:
 	ldy #30
 	sta [pd], y
 	+A16
-	lda #5
+	lda #7			; (depth test and write, transparent)
 	ldy enram+E_MIRROR, x
 	beq +
-	lda #5+32
+	lda #7+32
 +	+A8
 	ldy #31
 	sta [pd], y
@@ -2652,12 +2838,16 @@ pickups:
 +	sta health
 	lda #$ffff
 	sta taken, x
+	lda #SFX_FRUIT
+	jsr sfx
 	lda #m_fruit
 	jsr say
 	bra .hid
 .idol	lda #$ffff
 	sta taken, x
 	inc idols
+	lda #SFX_IDOL
+	jsr sfx
 	lda idols
 	ldy #m_idol1
 	cmp #1
@@ -2698,6 +2888,20 @@ darts:
 	sta dartram+4, x
 	stz dartram, x			; thrown
 	stz dartram+2, x
+	ldy #0
+	lda [pa], y
+	sta sfdx
+	ldy #2
+	lda [pa], y
+	sta sfdx+2
+	ldy #4
+	lda [pa], y
+	sta sfdy
+	ldy #6
+	lda [pa], y
+	sta sfdy+2
+	lda #SFX_DART
+	jsr sfxnear
 .fly	+ldx32 r1, dartram
 	lda r1+2
 	bpl +
@@ -2848,7 +3052,7 @@ strlen:
 	tya
 	rts
 
-helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  Q QUIT", 0
+helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  T SOUND  Q QUIT", 0
 m_start:	!text "CLIMB TO THE SHRINE. FIND 3 IDOLS", 0
 m_gate:		!text "A GATE SINKS INTO THE STONE", 0
 m_seal2:	!text "SEALED: IT WANTS TWO IDOLS", 0
@@ -2895,6 +3099,8 @@ back:		!16 0			; the page drawn on
 prevm:		!16 0			; M, Space, F/Ctrl as they were
 prevjump:	!16 0
 prevatk:	!16 0
+prevt:		!16 0
+togglet:	!16 0
 jump:		!16 0			; this frame's: $FFFF Space held (and pressed), M pressed...
 jumpnew:	!16 0
 togglem:	!16 0
@@ -2909,4 +3115,12 @@ taken:		!fill NPICK*2, 0	; $FFFF: picked up
 mvram:		!fill MSZ*NMOVERS, 0
 enram:		!fill ESZ*NEN, 0
 dartram:	!fill 6*NDART, 0	; per dart: its flight so far (-1 none), the timer
+
+; each enemy type's sounds: noticing the player, striking, hit, dying
+esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
+		!8 SFX_RUSTLE, SFX_LASH, SFX_HIT, SFX_CREEPDIE
+		!8 SFX_GROAN, SFX_SLAM, SFX_CLANG, SFX_CRUMBLE
+
+	!source "../audio/snddrv816.a"
+	!source "vinesnd.a"
 codeend:

@@ -38,6 +38,7 @@ The keys
 | Space                  | jump; in water, swim up (near the surface, jump out); after the end, play again |
 | F, Ctrl, left button   | swing the machete |
 | M                      | mouse look on or off: across turns, up and down looks |
+| T                      | the sound on or off |
 | Q                      | quit |
 
 The keys are read from the key map, so several can be held at once. With tconsole or
@@ -71,6 +72,31 @@ through a curtain of vines across the entrance: cut them with the machete. Insid
 Fruit restores 30 health (it is only eaten when you are hurt). Falling a long way hurts.
 
 
+Sound
+-----
+
+Vinecrown has sound effects (no music: the temple is quiet but for what moves in it). They
+play in fconsole, through the games' sound driver (docs/game-sound.md). Each is panned by
+where it happens from the way you face; the crushers, gates and enemies are heard up to
+12 units away, the darts up to 5.
+
+| Sound | When |
+|-------|------|
+| a whoosh | the machete swings |
+| a thwack, a clang | it hits a viper or creeper, a warden |
+| a rustle and snap | it cuts a vine curtain |
+| a hiss, a rustle, a groan | a viper, creeper or warden sees you |
+| a lash, a slam | a viper or creeper strikes, a warden strikes |
+| a death hiss, a crunch, falling rubble | a viper, creeper or warden dies |
+| a grunt, a long fall | you are hurt, you fall |
+| a hop, a thud, a splash | you jump, land, go into the water |
+| a bloop, a chime | fruit, an idol |
+| stone grinding, a dull thunk | a gate sinks, a sealed gate turns you away |
+| a boom, a dart's hiss | a crusher slams down, a dart flies |
+| a deep rumble | the wardens wake |
+| a fanfare | the crown is yours |
+
+
 The enemies
 -----------
 
@@ -94,12 +120,13 @@ and within 60 degrees either side of straight ahead. The swing also cuts vines i
 How it works
 ------------
 
-vinegen.py builds vinegfx.bin, loaded at $30000. It holds:
+vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $118000, with sndlib.py
+(docs/game-sound.md). vinegen.py builds vinegfx.bin, loaded at $30000. It holds:
 
 * 27 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
   sky, vines, the sprites (trees, ferns, torches, fruit, the idols, a dart, spikes), the
   enemies' frame strips (64 texels wide a frame: walking, striking, reeling, dead,
-  asleep), the machete, the status bar's heart and bar, and a light map 1024 x 256;
+  asleep; each frame drawn alone and fitted into its 64, so none spills into the next), the machete, the status bar's heart and bar, and a light map 1024 x 256;
 * the level: a map 40 x 48 cells, each with open intervals of height. The generator
   turns them into merged floors, ceilings and walls: 518 triangles, light mapped (4
   texels a unit). The light is baked by ray marches through the cells: the sun, the
@@ -132,6 +159,7 @@ Each frame the program:
    TRACE in move mode each, so they slide round walls and climb steps), then sets each
    one's sprite: the frame, its mirror flag (facing left or right of you) and its light;
 8. picks up fruit and idols in reach, and moves the darts;
+   (the sounds are started where they happen, by sfx_play)
 9. puts the camera, the machete's corners and the health bar into the frame list, runs
    it, draws the messages, and flips the page.
 

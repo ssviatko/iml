@@ -1,11 +1,11 @@
 Sound in the games
 ==================
 
-Iron Warren and Foundry Fall have sound effects and music. They share one sound system
-on top of the sound hardware (docs/audio.md):
+Iron Warren and Foundry Fall have sound effects and music, and Vinecrown has sound
+effects. They share one sound system on top of the sound hardware (docs/audio.md):
 
 * **audio/sndlib.py** makes the sounds. Each game has a script that uses it:
-  warren/warrensnd.py and foundry/foundrysnd.py.
+  warren/warrensnd.py, foundry/foundrysnd.py and vinecrown/vinesnd.py.
 * **audio/snddrv68.i** and **audio/snddrv816.a** are the driver. There is one for each
   CPU, and they are the same routine for routine. Each game includes the one for its
   CPU.
@@ -179,4 +179,10 @@ Memory
   file is its program, the graphics at $10000, then padding to $68000 and
   foundrysnd.bin.
 
-Both 68000 files have the sounds at the same addresses, through org.
+* **Vinecrown:** the sounds are at $118000-$157185, after the 3D data. The 65816 file is
+  its program padded to $10000, the 3D data, then padding to $F8000 and vinesnd.bin. In
+  Vinecrown T turns the sound on and off (the driver's modes all and silent; there is no
+  music), and effects are panned by their direction from where the player faces (docs/vinecrown.md).
+
+The 68000 files have the sounds at the same addresses, through org (Vinecrown: dcb.b up
+to the address).

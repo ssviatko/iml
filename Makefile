@@ -134,18 +134,23 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 # Vinecrown (docs/vinecrown.md): a game on the 3D hardware's stage 3, an overgrown
 # ziggurat with enemies and a machete, for the 68000 and the 65816, loaded at $20000.
 # vinegen.py (it needs numpy) makes the textures, the sprites, the level, its light maps
-# and the command lists (vinegfx.bin, at $30000), put together as for Mesh3D
+# and the command lists (vinegfx.bin, at $30000), put together as for Mesh3D; vinesnd.py
+# makes the sound effects, at $118000 (the 65816's file padded to $F8000, then vinesnd.bin)
 vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin
 
 vinecrown/vinegfx.bin vinecrown/vinegfx.i vinecrown/vinegfx.a &: vinecrown/vinegen.py
 	cd vinecrown && python3 vinegen.py .
 
-vinecrown/vinecrown68.bin: vinecrown/vinecrown68.s vinecrown/vinegfx.bin vinecrown/vinegfx.i
+vinecrown/vinesnd.bin vinecrown/vinesnd.i vinecrown/vinesnd.a &: vinecrown/vinesnd.py audio/sndlib.py
+	cd vinecrown && python3 vinesnd.py .
+
+vinecrown/vinecrown68.bin: vinecrown/vinecrown68.s vinecrown/vinegfx.bin vinecrown/vinegfx.i vinecrown/vinesnd.bin vinecrown/vinesnd.i audio/snddrv68.i
 	cd vinecrown && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L vinecrown68.lst -o vinecrown68.bin vinecrown68.s
 
-vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinegfx.bin vinecrown/vinegfx.a
+vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinegfx.bin vinecrown/vinegfx.a vinecrown/vinesnd.bin vinecrown/vinesnd.a audio/snddrv816.a
 	cd vinecrown && acme -l vinecrown816.lbl vinecrown816.a
 	cd vinecrown && cp vinecrown816c.bin vinecrown816.bin && truncate -s 65536 vinecrown816.bin && cat vinegfx.bin >> vinecrown816.bin
+	cd vinecrown && truncate -s 1015808 vinecrown816.bin && cat vinesnd.bin >> vinecrown816.bin
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
@@ -373,7 +378,7 @@ clean:
 	rm -f walk3d/*.bin walk3d/*.lst walk3d/*.lbl walk3d/walk3dgfx.i walk3d/walk3dgfx.a
 	rm -f sector3d/*.bin sector3d/*.lst sector3d/*.lbl sector3d/sector3dgfx.i sector3d/sector3dgfx.a
 	rm -f mesh3d/*.bin mesh3d/*.lst mesh3d/*.lbl mesh3d/mesh3dgfx.i mesh3d/mesh3dgfx.a
-	rm -f vinecrown/*.bin vinecrown/*.lst vinecrown/*.lbl vinecrown/vinegfx.i vinecrown/vinegfx.a
+	rm -f vinecrown/*.bin vinecrown/*.lst vinecrown/*.lbl vinecrown/vinegfx.i vinecrown/vinegfx.a vinecrown/vinesnd.i vinecrown/vinesnd.a
 	rm -rf vinecrown/__pycache__
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 

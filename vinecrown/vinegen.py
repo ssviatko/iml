@@ -392,11 +392,21 @@ def viper_frame(cv, ox, f):
         cv.poly([(hx + 3, hy + 1), (hx + 9, hy + 4), (hx + 3, hy + 4)], (0.8, 0.15, 0.15))
 
 
+def strip(frame_fn, n, h, src_w=64):
+    # the frames side by side, 64 wide each: each drawn alone on a canvas src_w wide
+    # (centered) and squeezed into its 64, so none spills into the next
+    cv = Canvas(512, h)
+    for f in range(n):
+        one = Canvas(src_w, h)
+        frame_fn(one, src_w // 2 - 32, f)
+        cols = ((np.arange(64) + 0.5) * src_w / 64).astype(int)
+        cv.c[:, f * 64:f * 64 + 64] = one.c[:, cols]
+        cv.a[:, f * 64:f * 64 + 64] = one.a[:, cols]
+    return cv
+
+
 def s_viper():
-    cv = Canvas(512, 32)
-    for f in range(5):
-        viper_frame(cv, f * 64, f)
-    return canvas_tex(cv)
+    return canvas_tex(strip(viper_frame, 5, 32))
 
 
 def creeper_frame(cv, ox, f):
@@ -428,10 +438,7 @@ def creeper_frame(cv, ox, f):
 
 
 def s_creeper():
-    cv = Canvas(512, 128)
-    for f in range(5):
-        creeper_frame(cv, f * 64, f)
-    return canvas_tex(cv)
+    return canvas_tex(strip(creeper_frame, 5, 128))
 
 
 def warden_frame(cv, ox, f):
@@ -468,10 +475,7 @@ def warden_frame(cv, ox, f):
 
 
 def s_warden():
-    cv = Canvas(512, 128)
-    for f in range(6):
-        warden_frame(cv, f * 64, f)
-    return canvas_tex(cv)
+    return canvas_tex(strip(warden_frame, 6, 128, 92))     # (his fists reach 44 out)
 
 
 def s_machete():
@@ -1061,7 +1065,7 @@ ETYPES = [
          reach=1.05, windup=18, sight=12.0, walk=(0, 1), strike=2, hurt=3, dead=4, sleep=0),
     dict(tex='T_CREEPER', fw=64, fh=128, sw=0.8, sh=1.6, hxy=0.3, hz=0.8, speed=1.5 / 60, hp=3, dmg=10,
          reach=1.25, windup=28, sight=11.0, walk=(0, 1), strike=2, hurt=3, dead=4, sleep=0),
-    dict(tex='T_WARDEN', fw=64, fh=128, sw=1.3, sh=2.0, hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20,
+    dict(tex='T_WARDEN', fw=64, fh=128, sw=1.8, sh=2.0, hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20,
          reach=1.6, windup=36, sight=14.0, walk=(1, 2), strike=3, hurt=4, dead=5, sleep=0),
 ]
 # (x, y, z of the feet, type, flags: bit 0 asleep until 2 idols, bit 1 until 3)
@@ -1087,20 +1091,20 @@ DARTLEN = 1.85              # how far they fly before the far wall
 # the static sprites: trees, ferns, torches, spikes
 static = []
 for (tx, ty) in trees:
-    static.append((tx, ty, 0.0, 3.2, 6.4, 'T_TREE', 128, 256, light_here(tx, ty, 2), 5))
+    static.append((tx, ty, 0.0, 3.2, 6.4, 'T_TREE', 128, 256, light_here(tx, ty, 2), 7))
 for (tx, ty) in ((2.5, 3), (37, 3), (37.2, 8), (2.8, 26), (2.8, 41), (6, 45), (34, 45), (11, 2.6), (29, 2.6),
                  (4, 14.5), (35.5, 18), (8, 15), (32, 16), (11.5, 40.5), (29, 42), (34.5, 35),
                  (10.6, 36.2), (29.4, 19), (14.4, 35.4), (25.5, 22.5), (12, 19)):
     z = 0.0
     if ZX0 <= tx < ZX1 and ZY0 <= ty < ZY1:
         z = max(lo for (lo, hi, *_r) in M[int(tx)][int(ty)])
-    static.append((tx, ty, z, 1.1, 1.1, 'T_FERN', 64, 64, light_here(tx, ty, z + 0.5), 5))
+    static.append((tx, ty, z, 1.1, 1.1, 'T_FERN', 64, 64, light_here(tx, ty, z + 0.5), 7))
 for (tx, ty, tz) in torches:
-    static.append((tx, ty, tz - 0.25, 0.22, 0.45, 'T_TORCH', 16, 32, 255, 5 | 64))
+    static.append((tx, ty, tz - 0.25, 0.22, 0.45, 'T_TORCH', 16, 32, 255, 7 | 64))
 for x in list(range(14, 17)) + list(range(23, 26)):
     for y in (28, 29):
         for (ox, oy) in ((0.3, 0.3), (0.7, 0.7)):
-            static.append((x + ox, y + oy, 8.25, 0.5, 0.5, 'T_SPIKES', 32, 32, light_here(x, y, 8.6), 5))
+            static.append((x + ox, y + oy, 8.25, 0.5, 0.5, 'T_SPIKES', 32, 32, light_here(x, y, 8.6), 7))
 NSTATIC = len(static)
 
 # ---- the layout of vinegfx.bin ----------------------------------------------------------------
@@ -1181,14 +1185,14 @@ sprites = b''.join(sprite_entry(*s) for s in static)
 # the dynamic sprites, filled in by the program: enemies, pickups, darts (hidden: far below)
 for (x, y, z, ty, fl) in enemies:
     et = ETYPES[ty]
-    sprites += sprite_entry(x, y, -200, et['sw'], et['sh'], et['tex'], et['fw'], et['fh'], 200, 5)
+    sprites += sprite_entry(x, y, -200, et['sw'], et['sh'], et['tex'], et['fw'], et['fh'], 200, 7)
 for (ty, x, y, z) in pickups:
     if ty == 0:
-        sprites += sprite_entry(x, y, -200, 0.4, 0.4, 'T_FRUIT', 32, 32, 230, 5)
+        sprites += sprite_entry(x, y, -200, 0.4, 0.4, 'T_FRUIT', 32, 32, 230, 7)
     else:
-        sprites += sprite_entry(x, y, -200, 0.35, 0.7, 'T_IDOL', 32, 64, 255, 5 | 64)
+        sprites += sprite_entry(x, y, -200, 0.35, 0.7, 'T_IDOL', 32, 64, 255, 7 | 64)
 for d in darts:
-    sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 5)
+    sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 7)
 NSPR = NSTATIC + NEN + NPICK + NDART
 
 # the machete (SCREENTRIS: two triangles the program turns), the health bar and the idols

@@ -4,7 +4,8 @@
 ;
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
-; left mouse button swings the machete, M turns mouse look on and off, Q quits.
+; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
+; off, Q quits. The sound effects (vinesnd.py, at $118000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the ziggurat, its light maps, the pictures and the tables and command
 ; lists, in vinegfx.bin at $30000. Each frame the program reads the keys and the mouse,
@@ -15,6 +16,7 @@
 
 DATA		equ	$30000
 	include	"vinegfx.i"
+SOUNDS		equ	$118000		; vinesnd.bin
 
 IO_MOUSE_BUTTON	equ	$dffc0c
 IO_MOUSE_STROBE	equ	$dffc0d
@@ -64,6 +66,7 @@ K_D		equ	$07
 K_F		equ	$09
 K_M		equ	$10
 K_Q		equ	$14
+K_T		equ	$17
 K_S		equ	$16
 K_W		equ	$1a
 K_SPACE		equ	$2c
@@ -102,6 +105,9 @@ HURTT		equ	14		; ticks an enemy reels
 DEADT		equ	90		; ticks it lies dead
 ALERTT		equ	180		; ticks it hunts after it last saw the player
 COOLDOWN	equ	50		; ticks between an enemy's strikes
+SNDFAR		equ	$c0000		; sounds farther than 12 aren't heard
+DARTFAR		equ	$50000		; (the darts': 5)
+LANDV		equ	$0d00		; landing faster than this (3 a second) thuds
 GATERATE	equ	$0444		; gates sink 1 a second
 CRUSHFALL	equ	$2222		; crushers fall 8 a second
 CRUSHRISE	equ	$0555		; and rise 1.25
@@ -211,6 +217,7 @@ start:
 	move.b	d0,IO_KEYQ_CLEAR
 	move.b	d0,IO_MOUSEQ_CLEAR
 	RUN	INITLIST		; the collision mesh
+	bsr	snd_init
 	clr.w	pitch
 	clr.b	prevm
 	clr.b	prevatk
@@ -233,7 +240,13 @@ loop:
 	bsr	input
 	tst.b	quitnow
 	bne	quit
-	; mouse look
+	tst.b	togglet			; T: the sound on or off (the driver's modes: all, silent)
+	beq.s	.t1
+	bsr	snd_cycle
+	cmp.w	#1,snd_mode
+	bne.s	.t1
+	bsr	snd_cycle
+.t1	; mouse look
 	tst.b	togglem
 	beq.s	.m1
 	eor.b	#$80,IO_MOUSE_REL
@@ -299,6 +312,7 @@ loop:
 	bra	loop
 
 quit:
+	bsr	snd_quit
 	clr.b	IO_MOUSE_REL
 	clr.b	IO_VID_TINT_AMT
 	clr.b	IO_VIEWPAGE
@@ -325,6 +339,7 @@ input:
 	clr.b	run
 	clr.b	attack
 	clr.b	quitnow
+	clr.b	togglet
 	; the left mouse button: a press in the mouse queue swings
 .mq	tst.b	IO_MOUSEQ_SIZE
 	beq.s	.mq1
@@ -394,6 +409,13 @@ input:
 	not.b	d1
 	and.b	d1,d0
 	move.b	d0,togglem
+	KEYDOWN	K_T			; T: the moment it goes down
+	sne	d0
+	move.b	prevt,d1
+	move.b	d0,prevt
+	not.b	d1
+	and.b	d1,d0
+	move.b	d0,togglet
 	KEYDOWN	K_Q
 	sne	quitnow
 	move.b	d0,IO_KEYQ_CLEAR	; (the characters aren't wanted)
@@ -439,7 +461,11 @@ queue:
 	beq.s	.qm
 	cmp.b	#'q',d0
 	beq.s	.qq
+	cmp.b	#'t',d0
+	beq.s	.qt
 .qd	rts
+.qt	st	togglet
+	rts
 .qf	addq.w	#1,fwd
 	rts
 .qb	subq.w	#1,fwd
@@ -657,6 +683,11 @@ hurt:
 	bne.s	.d
 	sub.w	d0,health
 	move.w	#170,flash
+	moveq	#SFX_HURT,d0
+	tst.w	health
+	bgt.s	.h1
+	moveq	#SFX_DEAD,d0
+.h1	bsr	sfx
 	tst.w	health
 	bgt.s	.d
 	clr.w	health
@@ -669,6 +700,76 @@ hurt:
 say:
 	move.l	a0,msgptr
 	move.w	#200,msgtime
+	rts
+
+; ---- the sounds -------------------------------------------------------------------------------
+
+; effect d0 straight ahead. Keeps every register
+sfx:
+	move.l	d1,-(sp)
+	moveq	#0,d1
+	bsr	sfx_play
+	move.l	(sp)+,d1
+	rts
+
+; effect d0 from x d1, y d2 (16.16): panned by where it is from the way the player looks,
+; and not heard farther than SNDFAR (sfxnear: DARTFAR). Keeps every register
+sfxnear:
+	movem.l	d0-d4,-(sp)
+	move.l	#DARTFAR,d4
+	bra.s	sfxr
+sfxat:
+	movem.l	d0-d4,-(sp)
+	move.l	#SNDFAR,d4
+sfxr	move.w	d0,d3
+	move.l	d1,d0
+	sub.l	px,d0
+	move.l	d2,d1
+	sub.l	py,d1
+	movem.l	d0-d1,-(sp)
+	bsr	hypot
+	cmp.l	d4,d0
+	movem.l	(sp)+,d0-d1		; (the flags stay)
+	bhs.s	.x
+	bsr	atan2			; its angle, less the yaw: the sine says how far left
+	sub.w	yaw,d0
+	bsr	sincos
+	asr.l	#1,d0
+	move.l	d0,d1
+	asr.l	#2,d1
+	sub.l	d1,d0			; (3/4 of the way to the side at most)
+	neg.l	d0
+	move.l	d0,d1
+	moveq	#0,d0
+	move.w	d3,d0
+	bsr	sfx_play
+.x	movem.l	(sp)+,d0-d4
+	rts
+
+; the enemy at a1 makes its sound d0 (0 noticing, 1 striking, 2 hit, 3 dying). Keeps every
+; register
+esfx:
+	movem.l	d0-d2/a0,-(sp)
+	move.w	E_TYPE(a1),d1
+	lsl.w	#2,d1
+	add.w	d1,d0
+	lea	esounds,a0
+	moveq	#0,d1
+	move.b	(a0,d0.w),d1
+	move.l	d1,d0
+	move.l	E_X(a1),d1
+	move.l	E_Y(a1),d2
+	bsr	sfxat
+	movem.l	(sp)+,d0-d2/a0
+	rts
+
+; the effect of mover a0 at its place
+msfx:
+	movem.l	d1-d2,-(sp)
+	GETL	20(a0),d1
+	GETL	24(a0),d2
+	bsr	sfxat
+	movem.l	(sp)+,d1-d2
 	rts
 
 ; ---- the movers -------------------------------------------------------------------------------
@@ -700,6 +801,8 @@ movers:
 	tst.w	MV_STATE(a1)
 	bne.s	.g1
 	move.w	#1,MV_STATE(a1)
+	moveq	#SFX_GRIND,d0
+	bsr	msfx
 	move.l	a0,-(sp)
 	lea	m_gate,a0
 	bsr	say
@@ -715,6 +818,10 @@ movers:
 	bcc	.set
 	tst.w	msgtime
 	bne	.set
+	move.l	d0,-(sp)
+	moveq	#SFX_THUNK,d0
+	bsr	sfx
+	move.l	(sp)+,d0
 	move.l	a0,-(sp)
 	lea	m_seal2,a0
 	cmp.b	#2,d0
@@ -749,12 +856,16 @@ movers:
 	bcc.s	.cf1
 	move.w	#3,MV_STATE(a1)
 	move.l	d5,d6
+	moveq	#SFX_CRUSH,d0
+	bsr	msfx
 	move.w	#CRUSHDMG,d0
 	bsr	hurt
 	bra	.set
 .cf1	cmp.l	d3,d6
 	bgt	.set
 	move.l	d3,d6
+	moveq	#SFX_CRUSH,d0		; (slammed down)
+	bsr	msfx
 	move.w	#2,MV_STATE(a1)
 	move.w	#CRUSHDOWN,MV_TIMER(a1)
 	bra	.set
@@ -931,8 +1042,15 @@ move:
 	add.l	d0,pz
 .r0	move.l	pz,d0
 	bsr	inpool
-	sne	wet
-	tst.b	over
+	sne	d0
+	move.b	wet,d1
+	move.b	d0,wet
+	beq.s	.w0
+	tst.b	d1
+	bne.s	.w0
+	moveq	#SFX_SPLASH,d0		; into the water
+	bsr	sfx
+.w0	tst.b	over
 	bne.s	.j9
 	tst.b	jump
 	beq.s	.j9
@@ -940,6 +1058,8 @@ move:
 	beq.s	.j1
 	move.l	#JUMP,vz
 	clr.b	ground
+	moveq	#SFX_JUMP,d0
+	bsr	sfx
 	bra.s	.j9
 .j1	tst.b	wet
 	beq.s	.j9
@@ -1013,8 +1133,12 @@ move:
 	beq.s	.nr
 	move.w	d0,riding
 .nr	move.b	TRACERES+33,surf
-	tst.b	d3			; landing hard hurts
+	tst.b	d3			; landing: a thud, and landing hard hurts
 	bne.s	.fell
+	cmp.l	#-LANDV,lastvz
+	bgt.s	.fell
+	moveq	#SFX_LAND,d0
+	bsr	sfx
 	move.l	lastvz,d0
 	neg.l	d0
 	sub.l	#FALLV,d0
@@ -1070,6 +1194,8 @@ checkwin:
 	cmp.l	#$16666,d0
 	bhs.s	.d
 	move.b	#2,over			; (2: won)
+	moveq	#SFX_WIN,d0
+	bsr	sfx
 	move.l	#m_won,msgptr
 	move.w	#30000,msgtime
 .d	rts
@@ -1156,7 +1282,8 @@ machete:
 	tst.b	attack
 	beq.s	.d
 	move.w	#SWINGT,swing
-	rts
+	moveq	#SFX_SWING,d0
+	bra	sfx
 .sw	move.w	swing,d1		; the tick it lands passes: hit
 	move.w	d1,d0
 	sub.w	dt,d0
@@ -1216,10 +1343,14 @@ hitenemies:
 	bsr	fxmul
 	move.l	d0,E_KBY(a1)
 	move.w	#ALERTT,E_ALERT(a1)
+	moveq	#2,d0			; (its sound hit)
+	bsr	esfx
 	subq.w	#1,E_HP(a1)
 	bgt.s	.reel
 	move.w	#5,E_STATE(a1)
 	move.w	#DEADT,E_TIMER(a1)
+	moveq	#3,d0			; (and dying)
+	bsr	esfx
 	bra.s	.n
 .reel	move.w	#4,E_STATE(a1)
 	move.w	#HURTT,E_TIMER(a1)
@@ -1251,6 +1382,8 @@ cutvines:
 	tst.l	d0
 	ble.s	.n
 	move.w	#1,MV_STATE(a1)		; cut: out of the world
+	moveq	#SFX_CUT,d0
+	bsr	msfx
 	GETL	8(a0),d0
 	move.l	d0,MV_Z(a1)
 	move.l	a0,-(sp)
@@ -1411,7 +1544,11 @@ enemies:
 	move.w	#2,E_STATE(a1)
 	move.w	#ALERTT,E_ALERT(a1)
 	lea	m_wake,a0
-	bsr	say
+	cmp.l	msgptr,a0		; (once, however many wake)
+	beq.s	.w2
+	moveq	#SFX_STIR,d0
+	bsr	sfx
+.w2	bsr	say
 .w1	lea	ESZ(a1),a1
 	dbra	d7,.w
 	; the sight lines: from each awake enemy's eyes to the player's
@@ -1526,7 +1663,13 @@ think:
 	clr.w	E_TIMER(a1)
 .cd	tst.w	E_ALERT(a1)
 	beq	.grav
-	move.w	#2,E_STATE(a1)
+	cmp.w	#1,d2			; (it has just seen the player: its sound)
+	bne.s	.cd1
+	move.l	d0,-(sp)		; (d0, d1: to the player, for the walk)
+	moveq	#0,d0
+	bsr	esfx
+	move.l	(sp)+,d0
+.cd1	move.w	#2,E_STATE(a1)
 	tst.b	over
 	bne	.grav
 	GETL	ET_REACH(a2),d3		; near enough to strike?
@@ -1565,6 +1708,8 @@ think:
 	; the blow lands if the player is still in reach; then a pause
 	move.w	#2,E_STATE(a1)
 	move.w	#COOLDOWN,E_TIMER(a1)
+	moveq	#1,d0
+	bsr	esfx
 	GETL	ET_REACH(a2),d3
 	add.l	#$6000,d3
 	cmp.l	E_DIST(a1),d3
@@ -1725,10 +1870,10 @@ settle:
 	move.l	E_Z(a1),d2
 	bsr	lightat
 	move.b	d0,30(a4)
-	moveq	#5,d0
+	moveq	#7,d0			; (depth test and write, transparent)
 	tst.b	E_MIRROR(a1)
 	beq.s	.m0
-	moveq	#5+32,d0
+	moveq	#7+32,d0
 .m0	move.b	d0,31(a4)
 	rts
 .hide	move.l	#$000038ff,8(a4)	; (z -200: out of sight)
@@ -1779,6 +1924,8 @@ pickups:
 	ble.s	.f1
 	move.w	#MAXHEALTH,health
 .f1	st	(a1)
+	moveq	#SFX_FRUIT,d0
+	bsr	sfx
 	move.l	a0,-(sp)
 	lea	m_fruit,a0
 	bsr	say
@@ -1786,6 +1933,8 @@ pickups:
 	bra.s	.hid
 .idol	st	(a1)
 	addq.w	#1,idols
+	moveq	#SFX_IDOL,d0
+	bsr	sfx
 	move.l	a0,-(sp)
 	lea	m_idol1,a0
 	cmp.w	#1,idols
@@ -1817,6 +1966,12 @@ darts:
 	bgt.s	.fly
 	move.w	#DARTPERIOD,4(a1)
 	clr.l	(a1)			; thrown
+	movem.l	d1-d2,-(sp)
+	GETL	(a0),d1
+	GETL	4(a0),d2
+	moveq	#SFX_DART,d0
+	bsr	sfxnear
+	movem.l	(sp)+,d1-d2
 .fly	move.l	(a1),d1
 	bmi.s	.hid
 	move.w	dt,d0
@@ -1934,7 +2089,7 @@ strlen:
 	bra.s	.l
 .e	rts
 
-helptext:	dc.b	"WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  Q QUIT",0
+helptext:	dc.b	"WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  T SOUND  Q QUIT",0
 m_start:	dc.b	"CLIMB TO THE SHRINE. FIND 3 IDOLS",0
 m_gate:		dc.b	"A GATE SINKS INTO THE STONE",0
 m_seal2:	dc.b	"SEALED: IT WANTS TWO IDOLS",0
@@ -1948,6 +2103,15 @@ m_wake:		dc.b	"STONE STIRS SOMEWHERE ABOVE...",0
 m_dead:		dc.b	"YOU HAVE FALLEN",0
 m_won:		dc.b	"THE CROWN OF VINES IS YOURS",0
 m_again:	dc.b	"SPACE TO PLAY AGAIN",0
+	even
+
+; each enemy type's sounds: noticing the player, striking, hit, dying
+esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
+		dc.b	SFX_RUSTLE,SFX_LASH,SFX_HIT,SFX_CREEPDIE
+		dc.b	SFX_GROAN,SFX_SLAM,SFX_CLANG,SFX_CRUMBLE
+
+	include	"../audio/snddrv68.i"
+	include	"vinesnd.i"
 	even
 
 ; ---- the game's state ---------------------------------------------------------------------------
@@ -1985,6 +2149,8 @@ back:		ds.b	1
 prevm:		ds.b	1
 prevjump:	ds.b	1
 prevatk:	ds.b	1
+prevt:		ds.b	1
+togglet:	ds.b	1
 jump:		ds.b	1
 jumpnew:	ds.b	1
 togglem:	ds.b	1
@@ -2000,3 +2166,5 @@ taken:		ds.b	NPICK
 
 	dcb.b	DATA-*,0		; the data at $30000
 	incbin	"vinegfx.bin"
+	dcb.b	SOUNDS-*,0		; the sounds at $118000
+	incbin	"vinesnd.bin"

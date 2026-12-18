@@ -1,0 +1,73 @@
+#!/usr/bin/env python3
+# vinesnd.py - Vinecrown's sound effects (docs/game-sound.md, docs/vinecrown.md), made with
+# audio/sndlib.py: vinesnd.bin (the samples, loaded at $118000, after vinegfx.bin) and
+# the driver's tables, vinesnd.i (68000) and vinesnd.a (65816). No music: the jungle's
+# own sounds are the effects.
+#
+# usage: python3 vinesnd.py [outdir]
+
+import os, sys, random
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'audio'))
+from sndlib import *
+
+R = 22050
+Q = 11025                   # (the long, low ones)
+b = Bank('vinesnd', 0x118000)
+
+# ---- the machete
+b.effect('swing', noise(R, 0.16, 1500, 2.5, attack=0.35, cut_end=6000, vol=0.7), vol=0x9000)
+b.effect('hit', mix(noise(R, 0.12, 2500, 14, vol=0.9),
+                    sweep(R, 0.12, 180, 70, w_sine(), decay=10, vol=0.9)))
+b.effect('clang', tone(R, 0.3, [(1350, 0.7, 18), (2900, 0.4, 26), (4100, 0.2, 30)], vol=0.6), vol=0xa000)
+b.effect('cut', concat(noise(R, 0.05, 7000, 10, vol=0.8),
+                       noise(R, 0.3, 3500, 5, rnd=random.Random(3), cut_end=1200, vol=0.6)))
+
+# ---- the enemies: noticing you, striking, dying
+b.effect('hiss', noise(R, 0.45, 7500, 3, attack=0.15, cut_end=5000, vol=0.6), vol=0xa000)
+b.effect('rustle', mix(noise(R, 0.4, 2200, 4, attack=0.1, rnd=random.Random(11), vol=0.7),
+                       noise(R, 0.4, 600, 4, attack=0.2, rnd=random.Random(12), vol=0.4)))
+b.effect('groan', mix(sweep(Q, 0.7, 70, 52, w_saw(), curve=1, decay=2, vol=0.6),
+                      noise(Q, 0.7, 300, 2, attack=0.2, vol=0.4)), rate=Q)
+b.effect('lash', concat(noise(R, 0.12, 1200, 1, attack=0.8, cut_end=6000, vol=0.6),
+                        noise(R, 0.06, 5000, 12, vol=0.9)))
+b.effect('slam', mix(noise(Q, 0.5, 900, 6, vol=1.0), sweep(Q, 0.45, 90, 35, w_sine(), decay=5, vol=1.0)),
+         rate=Q)
+b.effect('viperdie', sweep(R, 0.4, 900, 200, w_saw(), curve=0.7, decay=4, vol=0.4), vol=0xa000)
+b.effect('creepdie', concat(noise(R, 0.08, 3000, 6, vol=0.9),
+                            noise(R, 0.5, 1200, 4, rnd=random.Random(5), cut_end=300, vol=0.7)))
+b.effect('crumble', mix(*[noise(Q, 1.1, 1200 - 250 * i, 3 + i, rnd=random.Random(20 + i), vol=0.6)
+                          for i in range(3)],
+                        sweep(Q, 0.6, 70, 30, w_sine(), decay=4, vol=0.7)), rate=Q)
+
+# ---- you
+b.effect('hurt', mix(sweep(R, 0.22, 210, 120, w_tri(), curve=0.8, decay=5, vol=0.8),
+                     noise(R, 0.1, 1800, 12, vol=0.5)))
+b.effect('dead', concat(sweep(R, 0.3, 300, 160, w_tri(), decay=2, vol=0.8),
+                        sweep(R, 0.9, 160, 55, w_tri(), curve=0.6, decay=3, vol=0.8)))
+b.effect('jump', sweep(R, 0.08, 160, 260, w_tri(), decay=4, vol=0.4), vol=0x8000)
+b.effect('land', mix(noise(R, 0.1, 700, 12, vol=0.8), sweep(R, 0.1, 110, 60, w_sine(), decay=10, vol=0.7)),
+         vol=0xb000)
+b.effect('splash', concat(noise(R, 0.08, 5000, 2, vol=1.0),
+                          noise(R, 0.5, 3000, 4, rnd=random.Random(9), cut_end=900, vol=0.7)))
+
+# ---- the temple
+b.effect('fruit', concat(sweep(R, 0.06, 500, 900, w_sine(), decay=1, vol=0.7),
+                         sweep(R, 0.12, 900, 1300, w_sine(), decay=4, vol=0.7)))
+b.effect('idol', concat(*[tone(R, d, [(f, 1, 5), (2 * f, 0.3, 9), (3 * f, 0.15, 12)], vol=0.7)
+                          for (f, d) in ((784, 0.1), (988, 0.1), (1175, 0.1), (1568, 0.6))]))
+b.effect('grind', mix(noise(Q, 2.4, 260, 0.6, attack=0.08, vol=0.8),
+                      noise(Q, 2.4, 1100, 1.2, attack=0.05, rnd=random.Random(4), vol=0.35),
+                      sweep(Q, 2.4, 48, 40, w_saw(), decay=1, vol=0.3)), rate=Q)
+b.effect('thunk', mix(sweep(R, 0.18, 140, 90, w_sine(), decay=8, vol=0.8), noise(R, 0.06, 900, 10, vol=0.5)),
+         vol=0xb000)
+b.effect('crush', mix(noise(Q, 0.7, 1400, 5, cut_end=200, vol=1.0),
+                      sweep(Q, 0.5, 100, 30, w_sine(), decay=4, vol=1.0)), rate=Q)
+b.effect('dart', mix(noise(R, 0.1, 6000, 6, cut_end=3000, vol=0.6),
+                     sweep(R, 0.04, 400, 200, w_square(), decay=8, vol=0.2)), vol=0x9000)
+b.effect('stir', mix(noise(Q, 1.6, 150, 1.5, attack=0.3, vol=0.9),
+                     sweep(Q, 1.6, 40, 32, w_saw(), decay=1.5, vol=0.4)), rate=Q)
+b.effect('win', concat(*[tone(R, d, [(f, 1, 3), (1.5 * f, 0.4, 5), (2 * f, 0.3, 6)], vol=0.7)
+                         for (f, d) in ((523, 0.14), (659, 0.14), (784, 0.14), (1047, 0.3),
+                                        (784, 0.12), (1047, 0.9))]))
+
+b.write(sys.argv[1] if len(sys.argv) > 1 else '.')
