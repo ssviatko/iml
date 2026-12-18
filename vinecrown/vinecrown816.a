@@ -6,7 +6,7 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $118000) play through audio/snddrv816.a.
+; off, Q quits. The sound effects (vinesnd.py, at $140000) play through audio/snddrv816.a.
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
 ; The data (vinegfx.bin) is at $30000 and runs over many banks, so the tables in it are
@@ -116,6 +116,7 @@ COOLDOWN	= 50			; ticks between an enemy's strikes
 SNDFAR		= 12			; sounds farther than this aren't heard (whole units)
 DARTFAR		= 5			; (the darts')
 LANDV		= $0d00			; landing faster than this (3 a second) thuds
+TITLETURN	= 40			; the title's view turns this much a tick
 GATERATE	= $0444			; gates sink 1 a second
 CRUSHFALL	= $2222			; crushers fall 8 a second
 CRUSHRISE	= $0555			; and rise 1.25
@@ -151,8 +152,10 @@ E_ALERT		= 44
 E_ANIM		= 46
 E_FLAGS		= 48
 E_GROUND	= 50			; ($FFFF on the ground)
-E_MIRROR	= 52			; ($FFFF mirrored)
-ESZ		= 54
+E_FACE		= 52			; the way it faces (binary angle)
+E_LIGHT		= 54			; the LMUL row its triangles are lit by ($FFFF: none yet)
+ESZ		= 56
+ETURN		= 500			; an enemy turns this much a tick (binary angle)
 
 ; a mover, in RAM (mvram, through X)
 MV_Z		= 0			; its height (the matrix's z)
@@ -162,8 +165,6 @@ MV_TIMER	= 10
 MSZ		= 12
 
 ; the enemy type table (vinegen.py)
-ET_FW		= 2
-ET_FH		= 4
 ET_HXY		= 16
 ET_HZ		= 20
 ET_SPEED	= 24
@@ -172,12 +173,12 @@ ET_HP		= 32
 ET_DMG		= 34
 ET_WINDUP	= 36
 ET_SIGHT	= 40
-ET_WALK0	= 44
-ET_WALK1	= 45
-ET_STRIKE	= 46
-ET_HURT		= 47
-ET_DEAD		= 48
-ET_SLEEP	= 49
+ET_POSE		= 44			; (bytes) its first pose's number in POSEADDR
+ET_WSH		= 45			; the walk's frames: ticks a frame (a shift)
+ET_ISH		= 46			; the idle frames' (a shift)
+ET_STRK		= 47			; the wind up's frames a tick (/256)
+ET_NTRI		= 48			; (words) its triangles
+ET_LBASE	= 52			; (long) its triangles' own light
 
 ; the direct page
 t0 = $00				; 16 bit scratch
@@ -526,6 +527,8 @@ start:
 	lda #1				; draw on page 1 while 0 is shown
 	sta back
 	jsr newgame
+	lda #$ffff			; the title first
+	sta title
 	lda IO_TICKS
 	sta lastticks
 
@@ -552,7 +555,39 @@ loop:
 	cmp #1
 	bne +
 	jsr snd_cycle
-+	; mouse look
++	lda title			; the title: the view turns slowly till the game begins
+	bne +
+	jmp .gm
++	lda togglem			; (M and T work here too)
+	beq .tm
+	+A8
+	lda IO_MOUSE_REL
+	eor #$80
+	sta IO_MOUSE_REL
+	+A16
+.tm	+A8
+	sta IO_MOUSE_TAKE		; (the mouse's motion isn't wanted yet)
+	+A16
+	lda dt
+	sta mulb
+	lda #TITLETURN
+	jsr umul
+	lda yaw
+	clc
+	adc step
+	sta yaw
+	lda jumpnew			; Space, F, Ctrl or a click: begin
+	ora attack
+	beq .td
+	stz title
+	jsr newgame
+	lda #$ffff			; (the Space that began isn't a jump)
+	sta nojump
+.td	jsr camera
+	jsr drawmachete
+	jsr hudbar
+	jmp .mt
+.gm	; mouse look
 	lda togglem
 	beq .m1
 	+A8
@@ -644,7 +679,7 @@ loop:
 	bpl +
 	lda #0
 +	sta msgtime
-	; draw on the page that isn't shown
+.mt	; draw on the page that isn't shown
 	+A8
 	lda back
 	sta IO_DRAWPAGE
@@ -763,6 +798,14 @@ input:
 	and jump
 	sta jumpnew
 	stx prevjump
+	lda nojump			; (held since the title: no jump till it's let go)
+	beq .nj
+	lda jump
+	bne +
+	stz nojump
++	stz jump
+	stz jumpnew
+.nj
 	ldx #0				; F or Ctrl: the moment one goes down
 	+keydown K_F
 	beq +
@@ -944,6 +987,7 @@ newgame:
 	ldx #0
 	lda #NEN
 	sta cnt
+	stz num
 .en	+ldy32 r0, pa, 0
 	+stx32 enram+E_X, r0
 	+ldy32 r0, pa, 4
@@ -975,9 +1019,17 @@ newgame:
 	sta enram+E_HP, x
 	stz enram+E_TIMER, x
 	stz enram+E_ALERT, x
-	stz enram+E_ANIM, x
+	lda num				; (each moves out of step with the others)
+	sta enram+E_ANIM, x
+	clc
+	adc #37
+	sta num
 	stz enram+E_GROUND, x
-	stz enram+E_MIRROR, x
+	ldy #14
+	lda [pa], y
+	sta enram+E_FACE, x
+	lda #$ffff
+	sta enram+E_LIGHT, x
 	+advp pa, 16
 	+addx ESZ
 	dec cnt
@@ -1273,6 +1325,48 @@ esfx:
 	pla
 	rts
 
+; the crusher's effect A (its table entry at pa): heard only in the ground floor's rooms
+; round it (HEARCRUSH: cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps A,
+; X, Y
+!zone csfx
+csfx:
+	pha
+	phx
+	phy
+	+diffc pz, HEARZ
+	lda dd+2
+	bpl .x
+	ldy #0
+.r	tya				; (the whole parts against the cells)
+	tax
+	lda px+2
+	bmi .x
+	+A8
+	cmp HEARCRUSH, x
+	bcc .n
+	cmp HEARCRUSH+2, x
+	bcs .n
+	lda py+2
+	cmp HEARCRUSH+1, x
+	bcc .n
+	cmp HEARCRUSH+3, x
+	bcs .n
+	+A16
+	lda 5, s
+	jsr msfx
+	bra .x
+.n	+A16
+	iny
+	iny
+	iny
+	iny
+	cpy #NHEAR*4
+	bcc .r
+.x	ply
+	plx
+	pla
+	rts
+
 ; the effect A of the mover whose table entry pa points to, at its place. Keeps A, X, Y
 !zone msfx
 msfx:
@@ -1390,7 +1484,7 @@ movers:
 	sta mvram+MV_STATE, x
 	+mov32 r6, r5
 	lda #SFX_CRUSH
-	jsr msfx
+	jsr csfx
 	lda #CRUSHDMG
 	jsr hurt
 	jmp .set
@@ -1398,7 +1492,7 @@ movers:
 	+jgt .set
 	+mov32 r6, r3
 	lda #SFX_CRUSH			; (slammed down)
-	jsr msfx
+	jsr csfx
 	lda #2
 	sta mvram+MV_STATE, x
 	lda #CRUSHDOWN
@@ -1895,6 +1989,9 @@ tint:
 ; the camera into the list (fallen: the eyes sink to the floor)
 !zone camera
 camera:
+	+mov32 L_SKYM+16, px		; the sky's dome goes with the player
+	+mov32 L_SKYM+32, py
+	+mov32 L_SKYM+48, pz
 	lda over
 	cmp #1
 	bne .c0
@@ -2371,12 +2468,12 @@ enemies:
 	; where they ended, and their pictures
 	ldx #0
 	+ldp pb, ERES
-	+ldp pd, SPR_EN
+	+ldp pd, ENMODEL
 	lda #NEN
 	sta cnt
 .r	jsr settle
 	+advp pb, 40
-	+advp pd, 32
+	+advp pd, 16
 	+addx ESZ
 	dec cnt
 	bne .r
@@ -2637,7 +2734,7 @@ think:
 	+sty32 pb, 24, r0
 	rts
 
-; the enemy at X takes its TRACE's result at pb; its sprite at pd
+; the enemy at X takes its TRACE's result at pb; its model's commands at pd (ENMODEL)
 !zone settle
 settle:
 	jsr etype
@@ -2663,115 +2760,235 @@ settle:
 	lda #6
 	sta enram+E_STATE, x
 	jmp .hide
-.in	; facing: mirrored when it moves to the view's left
-	+ldx32 r0, enram+E_MX
+.in	; facing: toward the player while it hunts, else the way it moves; it turns smoothly
+	lda enram+E_STATE, x
+	cmp #4
+	bcc +
+	jmp .fk				; (reeling or dead: no turn)
++	cmp #2
+	bcc .fm
+	lda px
+	sec
+	sbc enram+E_X, x
+	sta r0
+	lda px+2
+	sbc enram+E_X+2, x
+	sta r0+2
+	lda py
+	sec
+	sbc enram+E_Y, x
+	sta r1
+	lda py+2
+	sbc enram+E_Y+2, x
+	sta r1+2
+	bra .ft
+.fm	+ldx32 r0, enram+E_MX
 	+ldx32 r1, enram+E_MY
 	lda r0
 	ora r0+2
 	ora r1
 	ora r1+2
-	beq .f0
-	lda yaw
+	beq .fk
+.ft	jsr atan2
 	sec
-	sbc #$4000			; (along the view's right)
-	jsr along
-	lda r0+2
-	and #$8000
-	beq +
-	lda #$ffff
-+	sta enram+E_MIRROR, x
-.f0	; the sprite: where, which frame, how lit
+	sbc enram+E_FACE, x		; the turn wanted
+	sta t2
+	lda dt				; the most it turns this frame
+	cmp #61
+	bcc +
+	lda #60
++	sta IO_MATH_A
+	lda #ETURN
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	sta t3
+	lda t2
+	bmi .tn
+	cmp t3
+	bcc .tz
+	lda t3
+	bra .tz
+.tn	eor #$ffff
+	inc
+	cmp t3
+	bcc +
+	lda t3
++	eor #$ffff
+	inc
+.tz	clc
+	adc enram+E_FACE, x
+	sta enram+E_FACE, x
+.fk	; the matrix: turned by the facing, at its feet
+	+ldy32 pa, pd, 0
+	lda enram+E_FACE, x
+	jsr sincos
+	+sty32 pa, 4, cosv		; cos  -sin
+	+sty32 pa, 24, cosv		; sin   cos
+	+sty32 pa, 20, sinv
+	+mov32 r0, sinv
+	+neg32 r0
+	+sty32 pa, 8, r0
 	+ldx32 r0, enram+E_X
-	+sty32 pd, 0, r0
+	+sty32 pa, 16, r0
 	+ldx32 r0, enram+E_Y
-	+sty32 pd, 4, r0
+	+sty32 pa, 32, r0
 	+ldy32 r1, pc, ET_HZ
 	+ldx32 r0, enram+E_Z
 	+sub32 r0, r1
-	+sty32 pd, 8, r0
-	lda enram+E_STATE, x		; the frame
-	sta t2
-	ldy #ET_SLEEP
-	lda [pc], y
-	and #$ff
-	sta t3
-	lda t2
-	beq .fr
-	ldy #ET_HURT
-	lda [pc], y
-	and #$ff
-	sta t3
-	lda t2
-	cmp #4
-	beq .fr
-	ldy #ET_DEAD
-	lda [pc], y
-	and #$ff
-	sta t3
-	lda t2
-	cmp #5
-	beq .fr
-	ldy #ET_STRIKE
-	lda [pc], y
-	and #$ff
-	sta t3
-	lda t2
-	cmp #3
-	bne .fw
-	ldy #ET_WINDUP			; (striking: the strike frame in its second half)
-	lda [pc], y
+	+sty32 pa, 48, r0
+	; the pose (A: its number within the type's)
+	lda enram+E_STATE, x
+	bne +
+	lda #P_SLEEP
+	jmp .pz
++	cmp #4
+	bne +
+	lda #P_HURT
+	jmp .pz
++	cmp #5
+	bne .p1
+	lda #DEADT			; dead: falls over a frame each 4 ticks
+	sec
+	sbc enram+E_TIMER, x
 	lsr
-	cmp enram+E_TIMER, x
-	bcs .fr
-.fw	ldy #ET_WALK0
+	lsr
+	cmp #6
+	bcc +
+	lda #5
++	clc
+	adc #P_DEAD0
+	jmp .pz
+.p1	cmp #3
+	bne .p3
+	ldy #ET_WINDUP			; striking: the wind up's frames by the time so far
+	lda [pc], y
+	sec
+	sbc enram+E_TIMER, x
+	bpl +
+	lda #0
++	sta IO_MATH_A
+	ldy #ET_STRK
 	lda [pc], y
 	and #$ff
-	sta t3
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	xba
+	and #$ff
+	cmp #4
+	bcc +
+	lda #3
++	clc
+	adc #P_STRIKE0
+	jmp .pz
+.p3	cmp #2				; just after a blow: the blow, then its follow through
+	bne .p5
+	lda enram+E_TIMER, x
+	bmi .p5
+	cmp #COOLDOWN-11
+	bcc +
+	lda #P_STRIKE0+4
+	jmp .pz
++	cmp #COOLDOWN-23
+	bcc .p5
+	lda #P_STRIKE0+5
+	jmp .pz
+.p5	ldy #ET_ISH			; walking or standing
+	lda [pc], y
+	and #$ff
+	sta t4
+	stz t3				; (IDLE0)
 	lda enram+E_MX, x
 	ora enram+E_MX+2, x
 	ora enram+E_MY, x
 	ora enram+E_MY+2, x
-	beq .fr
-	lda enram+E_ANIM, x		; (walking: two frames, 16 ticks each)
-	and #$10
-	beq .fr
-	ldy #ET_WALK1
+	beq .p7
+	ldy #ET_WSH
 	lda [pc], y
 	and #$ff
-	sta t3
-.fr	ldy #ET_FW
-	lda [pc], y
 	sta t4
-	lda t3
-	sta IO_MATH_A
-	lda t4
-	sta IO_MATH_B
-	+mathop 1
-	lda IO_MATH_A
-	ldy #22				; left
-	sta [pd], y
+	lda #P_WALK0
+	sta t3
+.p7	lda enram+E_ANIM, x
+	ldy t4
+	beq .p8
+-	lsr
+	dey
+	bne -
+.p8	and #7
 	clc
-	adc t4
-	ldy #26				; right
-	sta [pd], y
+	adc t3
+.pz	sta t3
+	ldy #ET_POSE
+	lda [pc], y
+	and #$ff
+	clc
+	adc t3
+	asl
+	asl
+	sta t3
+	+ldp pe, POSEADDR
+	ldy t3
+	lda [pe], y
+	sta r0
+	iny
+	iny
+	lda [pe], y
+	sta r0+2
+	+ldy32 pe, pd, 4
+	+sty32 pe, 4, r0
+	; the light: the light grid's level here (or a flash while it reels), on each triangle's own
 	+ldx32 r0, enram+E_X
 	+ldx32 r1, enram+E_Y
 	+ldx32 r2, enram+E_Z
 	jsr lightat
+	lsr
+	lsr
+	lsr
+	lsr
+	sta t3
+	lda enram+E_STATE, x
+	cmp #4
+	bne +
+	lda #16
+	sta t3
++	lda t3
+	cmp enram+E_LIGHT, x
+	beq .l9
+	sta enram+E_LIGHT, x
+	xba				; (the row)
+	clc
+	adc #LMUL & $ffff
+	sta pe
+	lda #LMUL >> 16
+	adc #0
+	sta pe+2
+	+ldy32 pa, pc, ET_LBASE
+	+ldy32 r4, pd, 8
+	+advp r4, 40			; (the first triangle's light)
+	ldy #ET_NTRI
+	lda [pc], y
+	sta t4
+.l1	lda [pa]
+	and #$ff
+	tay
+	lda [pe], y
 	+A8
-	ldy #30
-	sta [pd], y
+	sta [r4]
 	+A16
-	lda #7			; (depth test and write, transparent)
-	ldy enram+E_MIRROR, x
-	beq +
-	lda #7+32
-+	+A8
-	ldy #31
-	sta [pd], y
-	+A16
-	rts
-.hide	+hide pd			; (z -200: out of sight)
+	+advp pa, 1
+	+advp r4, 36
+	dec t4
+	bne .l1
+.l9	rts
+.hide	+ldy32 pa, pd, 0		; (z -200: out of sight)
+	ldy #48
+	lda #HIDDENZ & $ffff
+	sta [pa], y
+	ldy #50
+	lda #HIDDENZ >> 16
+	sta [pa], y
 	rts
 
 ; ---- pickups and darts ---------------------------------------------------------------------------
@@ -2969,7 +3186,10 @@ text:
 	lda #helptext
 	sta pstr
 	jsr print
-	lda msgtime			; the message, in the bar
+	lda title
+	beq +
+	jmp ttext
++	lda msgtime			; the message, in the bar
 	beq .t1
 	lda over
 	bne .t1
@@ -3020,6 +3240,90 @@ text:
 	jsr print
 .d	rts
 
+; the title's words, over the view
+!zone ttext
+ttext:
+	+A8
+	lda #4
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$7d5
+	sta pcol
+	lda #36
+	sta pty
+	lda #t_name
+	ldx #24
+	jsr cprint
+	+A8
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #0				; (on black, to be read over the view)
+	sta IO_GR_CHAR_BG
+	lda #$dcb
+	sta pcol
+	lda #82
+	sta pty
+	lda #t_tag
+	ldx #6
+	jsr cprint
+	lda #$fff
+	sta pcol
+	lda #112
+	sta pty
+	+A8
+	lda IO_MOUSE_REL
+	+A16
+	and #$80
+	beq +
+	lda #t_mouse1
+	bra ++
++	lda #t_mouse0
+++	ldx #6
+	jsr cprint
+	lda #126
+	sta pty
+	lda snd_mode
+	beq +
+	lda #t_snd0
+	bra ++
++	lda #t_snd1
+++	ldx #6
+	jsr cprint
+	lda #$fe8
+	sta pcol
+	lda #156
+	sta pty
+	lda #t_begin
+	ldx #6
+	jsr cprint
+	lda #$aaa
+	sta pcol
+	lda #170
+	sta pty
+	lda #t_quit
+	ldx #6
+	jmp cprint
+
+; the string A across the middle of the view at pty, in color pcol, its characters X wide
+!zone cprint
+cprint:
+	sta pstr
+	stx t1
+	jsr strlen
+	sta IO_MATH_A
+	lda t1
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	lsr
+	sta t0
+	lda #240
+	sec
+	sbc t0
+	sta ptx
+	jmp print
+
 ; the string at pstr at ptx, pty, in color pcol
 !zone print
 print:
@@ -3065,6 +3369,14 @@ m_idol3:	!text "THE THIRD IDOL! TO THE SHRINE", 0
 m_wake:		!text "STONE STIRS SOMEWHERE ABOVE...", 0
 m_dead:		!text "YOU HAVE FALLEN", 0
 m_won:		!text "THE CROWN OF VINES IS YOURS", 0
+t_name:		!text "VINECROWN", 0
+t_tag:		!text " AN OVERGROWN ZIGGURAT. THREE JADE IDOLS. ONE MACHETE. ", 0
+t_mouse0:	!text " M  MOUSE LOOK: OFF ", 0
+t_mouse1:	!text " M  MOUSE LOOK: ON  ", 0
+t_snd0:		!text " T  SOUND: OFF      ", 0
+t_snd1:		!text " T  SOUND: ON       ", 0
+t_begin:	!text " SPACE, F OR A CLICK TO BEGIN ", 0
+t_quit:		!text " Q TO QUIT ", 0
 m_again:	!text "SPACE TO PLAY AGAIN", 0
 
 ; ---- the game's state ---------------------------------------------------------------------------
@@ -3101,6 +3413,8 @@ prevjump:	!16 0
 prevatk:	!16 0
 prevt:		!16 0
 togglet:	!16 0
+title:		!16 0			; $FFFF: the title is up
+nojump:		!16 0			; $FFFF: Space held since the title
 jump:		!16 0			; this frame's: $FFFF Space held (and pressed), M pressed...
 jumpnew:	!16 0
 togglem:	!16 0

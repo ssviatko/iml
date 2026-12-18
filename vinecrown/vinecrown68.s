@@ -5,7 +5,7 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $118000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $140000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the ziggurat, its light maps, the pictures and the tables and command
 ; lists, in vinegfx.bin at $30000. Each frame the program reads the keys and the mouse,
@@ -16,7 +16,7 @@
 
 DATA		equ	$30000
 	include	"vinegfx.i"
-SOUNDS		equ	$118000		; vinesnd.bin
+SOUNDS		equ	$140000		; vinesnd.bin
 
 IO_MOUSE_BUTTON	equ	$dffc0c
 IO_MOUSE_STROBE	equ	$dffc0d
@@ -108,6 +108,7 @@ COOLDOWN	equ	50		; ticks between an enemy's strikes
 SNDFAR		equ	$c0000		; sounds farther than 12 aren't heard
 DARTFAR		equ	$50000		; (the darts': 5)
 LANDV		equ	$0d00		; landing faster than this (3 a second) thuds
+TITLETURN	equ	40		; the title's view turns this much a tick
 GATERATE	equ	$0444		; gates sink 1 a second
 CRUSHFALL	equ	$2222		; crushers fall 8 a second
 CRUSHRISE	equ	$0555		; and rise 1.25
@@ -142,8 +143,10 @@ E_ALERT		equ	44
 E_ANIM		equ	46
 E_FLAGS		equ	48
 E_GROUND	equ	50		; (bytes)
-E_MIRROR	equ	51
-ESZ		equ	52
+E_FACE		equ	52		; (words) the way it faces (binary angle)
+E_LIGHT		equ	54		; the LMUL row its triangles are lit by (-1: none yet)
+ESZ		equ	56
+ETURN		equ	500		; an enemy turns this much a tick (binary angle)
 
 ; a mover, in RAM
 MV_Z		equ	0		; its height (the matrix's z)
@@ -161,14 +164,12 @@ ET_HP		equ	32
 ET_DMG		equ	34
 ET_WINDUP	equ	36
 ET_SIGHT	equ	40
-ET_WALK0	equ	44
-ET_WALK1	equ	45
-ET_STRIKE	equ	46
-ET_HURT		equ	47
-ET_DEAD		equ	48
-ET_SLEEP	equ	49
-ET_FW		equ	2
-ET_FH		equ	4
+ET_POSE		equ	44		; (bytes) its first pose's number in POSEADDR
+ET_WSH		equ	45		; the walk's frames: ticks a frame (a shift)
+ET_ISH		equ	46		; the idle frames' (a shift)
+ET_STRK		equ	47		; the wind up's frames a tick (/256)
+ET_NTRI		equ	48		; (words, little endian) its triangles
+ET_LBASE	equ	52		; (long, little endian) its triangles' own light
 
 ; a long between big endian (the 68000's) and little endian (the hardware's)
 	macro	LEL
@@ -200,6 +201,13 @@ ET_FH		equ	4
 	move.l	d0,\2
 	endm
 
+; the address register \2 = the little endian long at \1 (uses \3)
+	macro	GETA
+	move.l	\1,\3
+	LEL	\3
+	move.l	\3,\2
+	endm
+
 ; \2 = the little endian long at \1
 	macro	GETL
 	move.l	\1,\2
@@ -224,6 +232,7 @@ start:
 	move.b	#1,back			; draw on page 1 while 0 is shown
 	clr.b	IO_VIEWPAGE
 	bsr	newgame
+	st	title			; the title first
 	bsr	getticks
 	move.w	d0,lastticks
 
@@ -246,7 +255,27 @@ loop:
 	cmp.w	#1,snd_mode
 	bne.s	.t1
 	bsr	snd_cycle
-.t1	; mouse look
+.t1	tst.b	title			; the title: the view turns slowly till the game begins
+	beq.s	.gm
+	tst.b	togglem			; (M and T work here too)
+	beq.s	.tm
+	eor.b	#$80,IO_MOUSE_REL
+.tm	move.b	d0,IO_MOUSE_TAKE	; (the mouse's motion isn't wanted yet)
+	move.w	dt,d0
+	mulu	#TITLETURN,d0
+	add.w	d0,yaw
+	tst.b	jumpnew			; Space, F, Ctrl or a click: begin
+	bne.s	.go
+	tst.b	attack
+	beq.s	.td
+.go	clr.b	title
+	bsr	newgame
+	st	nojump			; (the Space that began isn't a jump)
+.td	bsr	camera
+	bsr	drawmachete
+	bsr	hudbar
+	bra	.mt
+.gm	; mouse look
 	tst.b	togglem
 	beq.s	.m1
 	eor.b	#$80,IO_MOUSE_REL
@@ -387,7 +416,14 @@ input:
 	not.b	d1
 	and.b	d1,d0
 	move.b	d0,jumpnew
-	moveq	#0,d0			; F or Ctrl: the moment one goes down
+	tst.b	nojump			; (held since the title: no jump till it's let go)
+	beq.s	.nj
+	tst.b	jump
+	bne.s	.nj1
+	clr.b	nojump
+.nj1	clr.b	jump
+	clr.b	jumpnew
+.nj	moveq	#0,d0			; F or Ctrl: the moment one goes down
 	KEYDOWN	K_F
 	beq.s	.a1
 	st	d0
@@ -551,9 +587,14 @@ newgame:
 	move.w	d0,E_HP(a1)
 	clr.w	E_TIMER(a1)
 	clr.w	E_ALERT(a1)
-	clr.w	E_ANIM(a1)
+	move.w	d7,d0			; (each moves out of step with the others)
+	mulu	#37,d0
+	move.w	d0,E_ANIM(a1)
 	clr.b	E_GROUND(a1)
-	clr.b	E_MIRROR(a1)
+	move.w	14(a0),d0
+	ror.w	#8,d0
+	move.w	d0,E_FACE(a1)
+	move.w	#-1,E_LIGHT(a1)
 	lea	16(a0),a0
 	lea	ESZ(a1),a1
 	dbra	d7,.en
@@ -763,6 +804,36 @@ esfx:
 	movem.l	(sp)+,d0-d2/a0
 	rts
 
+; the crusher a0's effect d0: heard only in the ground floor's rooms round it (HEARCRUSH:
+; cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps every register
+csfx:
+	movem.l	d1-d4/a1,-(sp)
+	cmp.l	#HEARZ,pz
+	bge.s	.x
+	move.w	px,d1			; (the cell: the whole parts)
+	move.w	py,d2
+	lea	HEARCRUSH,a1
+	moveq	#NHEAR-1,d3
+.r	moveq	#0,d4
+	move.b	(a1),d4
+	cmp.w	d4,d1
+	blt.s	.n
+	move.b	2(a1),d4
+	cmp.w	d4,d1
+	bge.s	.n
+	move.b	1(a1),d4
+	cmp.w	d4,d2
+	blt.s	.n
+	move.b	3(a1),d4
+	cmp.w	d4,d2
+	bge.s	.n
+	bsr	msfx
+	bra.s	.x
+.n	addq.l	#4,a1
+	dbra	d3,.r
+.x	movem.l	(sp)+,d1-d4/a1
+	rts
+
 ; the effect of mover a0 at its place
 msfx:
 	movem.l	d1-d2,-(sp)
@@ -857,7 +928,7 @@ movers:
 	move.w	#3,MV_STATE(a1)
 	move.l	d5,d6
 	moveq	#SFX_CRUSH,d0
-	bsr	msfx
+	bsr	csfx
 	move.w	#CRUSHDMG,d0
 	bsr	hurt
 	bra	.set
@@ -865,7 +936,7 @@ movers:
 	bgt	.set
 	move.l	d3,d6
 	moveq	#SFX_CRUSH,d0		; (slammed down)
-	bsr	msfx
+	bsr	csfx
 	move.w	#2,MV_STATE(a1)
 	move.w	#CRUSHDOWN,MV_TIMER(a1)
 	bra	.set
@@ -1244,6 +1315,9 @@ tint:
 
 ; the camera into the list (fallen: the eyes sink to the floor)
 camera:
+	PUTL	px,L_SKYM+16		; the sky's dome goes with the player
+	PUTL	py,L_SKYM+32
+	PUTL	pz,L_SKYM+48
 	cmp.b	#1,over
 	bne.s	.c0
 	cmp.l	#$5000,deadeye
@@ -1605,11 +1679,11 @@ enemies:
 	; where they ended, and their pictures
 	lea	enram,a1
 	lea	ERES,a3
-	move.l	#SPR_EN,a4
+	lea	ENMODEL,a4
 	moveq	#NEN-1,d7
 .r	bsr	settle
 	lea	40(a3),a3
-	lea	32(a4),a4
+	lea	16(a4),a4
 	lea	ESZ(a1),a1
 	dbra	d7,.r
 	rts
@@ -1788,7 +1862,7 @@ think:
 	move.l	d0,24(a3)
 	rts
 
-; the enemy at a1 takes its TRACE's result at a3; its sprite at a4
+; the enemy at a1 takes its TRACE's result at a3; its model's commands at a4 (ENMODEL)
 settle:
 	bsr	etype
 	move.w	E_STATE(a1),d0
@@ -1806,77 +1880,152 @@ settle:
 	bge.s	.in
 	move.w	#6,E_STATE(a1)
 	bra	.hide
-.in	; facing: mirrored when it moves to the view's left
-	move.l	E_MX(a1),d0
+.in	; facing: toward the player while it hunts, else the way it moves; it turns smoothly
+	move.w	E_STATE(a1),d0
+	cmp.w	#4,d0
+	bhs.s	.fk			; (reeling or dead: no turn)
+	cmp.w	#2,d0
+	blo.s	.fm
+	move.l	px,d0
+	sub.l	E_X(a1),d0
+	move.l	py,d1
+	sub.l	E_Y(a1),d1
+	bra.s	.ft
+.fm	move.l	E_MX(a1),d0
 	move.l	E_MY(a1),d1
 	move.l	d0,d2
 	or.l	d1,d2
-	beq.s	.f0
-	move.w	yaw,d2
-	sub.w	#$4000,d2		; (along the view's right)
-	bsr	along
-	tst.l	d0
-	smi	E_MIRROR(a1)
-.f0	; the sprite: where, which frame, how lit
-	move.l	E_X(a1),d0
+	beq.s	.fk
+.ft	bsr	atan2
+	sub.w	E_FACE(a1),d0		; the turn wanted
+	move.w	dt,d1
+	mulu	#ETURN,d1
+	cmp.w	#$7fff,d1
+	bls.s	.t0
+	move.w	#$7fff,d1
+.t0	cmp.w	d1,d0
+	ble.s	.t1
+	move.w	d1,d0
+.t1	neg.w	d1
+	cmp.w	d1,d0
+	bge.s	.t2
+	move.w	d1,d0
+.t2	add.w	d0,E_FACE(a1)
+.fk	; the matrix: turned by the facing, at its feet
+	GETA	(a4),a0,d0
+	move.w	E_FACE(a1),d0
+	bsr	sincos
+	LEL	d1
+	move.l	d1,4(a0)		; cos  -sin
+	move.l	d1,24(a0)		; sin   cos
 	LEL	d0
-	move.l	d0,(a4)
-	move.l	E_Y(a1),d0
+	move.l	d0,20(a0)
 	LEL	d0
-	move.l	d0,4(a4)
+	neg.l	d0
+	LEL	d0
+	move.l	d0,8(a0)
+	PUTL	E_X(a1),16(a0)
+	PUTL	E_Y(a1),32(a0)
 	GETL	ET_HZ(a2),d1
 	move.l	E_Z(a1),d0
 	sub.l	d1,d0
 	LEL	d0
-	move.l	d0,8(a4)
-	move.w	E_STATE(a1),d0		; the frame
-	moveq	#0,d1
-	move.b	ET_SLEEP(a2),d1
+	move.l	d0,48(a0)
+	; the pose (d1: its number within the type's)
+	move.w	E_STATE(a1),d0
+	moveq	#P_SLEEP,d1
 	tst.w	d0
-	beq.s	.fr
-	move.b	ET_HURT(a2),d1
+	beq	.pz
+	moveq	#P_HURT,d1
 	cmp.w	#4,d0
-	beq.s	.fr
-	move.b	ET_DEAD(a2),d1
+	beq	.pz
 	cmp.w	#5,d0
-	beq.s	.fr
-	move.b	ET_STRIKE(a2),d1
-	cmp.w	#3,d0
-	bne.s	.fw
-	move.w	ET_WINDUP(a2),d2	; (striking: the strike frame in its second half)
-	ror.w	#8,d2
-	lsr.w	#1,d2
-	cmp.w	E_TIMER(a1),d2
-	bge.s	.fr
-.fw	move.b	ET_WALK0(a2),d1
-	tst.l	E_MX(a1)
-	bne.s	.fw1
-	tst.l	E_MY(a1)
-	beq.s	.fr
-.fw1	btst	#4,E_ANIM+1(a1)		; (walking: two frames, 16 ticks each)
-	beq.s	.fr
-	move.b	ET_WALK1(a2),d1
-.fr	move.w	ET_FW(a2),d2
-	ror.w	#8,d2
-	mulu	d2,d1
-	move.w	d1,d3
-	ror.w	#8,d3
-	move.w	d3,22(a4)		; left
-	add.w	d2,d1
+	bne.s	.p1
+	move.w	#DEADT,d1		; dead: falls over a frame each 4 ticks
+	sub.w	E_TIMER(a1),d1
+	lsr.w	#2,d1
+	cmp.w	#5,d1
+	bls.s	.p0
+	moveq	#5,d1
+.p0	add.w	#P_DEAD0,d1
+	bra	.pz
+.p1	cmp.w	#3,d0
+	bne.s	.p3
+	move.w	ET_WINDUP(a2),d1	; striking: the wind up's frames by the time so far
 	ror.w	#8,d1
-	move.w	d1,26(a4)		; right
+	sub.w	E_TIMER(a1),d1
+	bpl.s	.p2
+	moveq	#0,d1
+.p2	moveq	#0,d2
+	move.b	ET_STRK(a2),d2
+	mulu	d2,d1
+	lsr.l	#8,d1
+	cmp.w	#3,d1
+	bls.s	.p2a
+	moveq	#3,d1
+.p2a	add.w	#P_STRIKE0,d1
+	bra.s	.pz
+.p3	cmp.w	#2,d0			; just after a blow: the blow, then its follow through
+	bne.s	.p5
+	move.w	E_TIMER(a1),d2
+	moveq	#P_STRIKE0+4,d1
+	cmp.w	#COOLDOWN-12,d2
+	bgt.s	.pz
+	moveq	#P_STRIKE0+5,d1
+	cmp.w	#COOLDOWN-24,d2
+	bgt.s	.pz
+.p5	moveq	#0,d2			; walking or standing
+	move.b	ET_ISH(a2),d2
+	moveq	#0,d1			; (IDLE0)
+	tst.l	E_MX(a1)
+	bne.s	.p6
+	tst.l	E_MY(a1)
+	beq.s	.p7
+.p6	move.b	ET_WSH(a2),d2
+	moveq	#P_WALK0,d1
+.p7	move.w	E_ANIM(a1),d3
+	lsr.w	d2,d3
+	and.w	#7,d3
+	add.w	d3,d1
+.pz	moveq	#0,d0
+	move.b	ET_POSE(a2),d0
+	add.w	d0,d1
+	lsl.w	#2,d1
+	lea	POSEADDR,a0
+	move.l	(a0,d1.w),d0		; (little endian both)
+	GETA	4(a4),a0,d1
+	move.l	d0,4(a0)
+	; the light: the light grid's level here (or a flash while it reels), on each triangle's own
 	move.l	E_X(a1),d0
 	move.l	E_Y(a1),d1
 	move.l	E_Z(a1),d2
 	bsr	lightat
-	move.b	d0,30(a4)
-	moveq	#7,d0			; (depth test and write, transparent)
-	tst.b	E_MIRROR(a1)
-	beq.s	.m0
-	moveq	#7+32,d0
-.m0	move.b	d0,31(a4)
-	rts
-.hide	move.l	#$000038ff,8(a4)	; (z -200: out of sight)
+	moveq	#0,d1
+	move.b	d0,d1
+	lsr.w	#4,d1
+	cmp.w	#4,E_STATE(a1)
+	bne.s	.l0
+	moveq	#16,d1
+.l0	cmp.w	E_LIGHT(a1),d1
+	beq.s	.l9
+	move.w	d1,E_LIGHT(a1)
+	lsl.w	#8,d1
+	lea	LMUL,a0
+	add.w	d1,a0			; (the row)
+	GETA	ET_LBASE(a2),a5,d2
+	GETA	8(a4),a6,d2
+	lea	40(a6),a6		; (the first triangle's light)
+	move.w	ET_NTRI(a2),d2
+	ror.w	#8,d2
+	subq.w	#1,d2
+	moveq	#0,d0
+.l1	move.b	(a5)+,d0
+	move.b	(a0,d0.w),(a6)
+	lea	36(a6),a6
+	dbra	d2,.l1
+.l9	rts
+.hide	GETA	(a4),a0,d0
+	move.l	#$000038ff,48(a0)	; (z -200: out of sight)
 	rts
 
 ; ---- pickups and darts ---------------------------------------------------------------------------
@@ -2033,6 +2182,8 @@ text:
 	move.w	#263,d2
 	lea	helptext,a0
 	bsr	print
+	tst.b	title
+	bne	ttext
 	tst.w	msgtime			; the message, in the bar
 	beq.s	.t1
 	tst.b	over
@@ -2064,6 +2215,57 @@ text:
 	lea	m_again,a0
 	bsr	print
 .d	rts
+
+; the title's words, over the view
+ttext:
+	move.b	#4,IO_GR_CHAR_SCALE
+	move.w	#$7d5,d0
+	move.w	#36,d2
+	lea	t_name,a0
+	moveq	#24,d3
+	bsr	cprint
+	move.b	#1,IO_GR_CHAR_SCALE
+	clr.b	IO_GR_CHAR_BG+1		; (on black, to be read over the view)
+	moveq	#6,d3
+	move.w	#$dcb,d0
+	move.w	#82,d2
+	lea	t_tag,a0
+	bsr	cprint
+	move.w	#$fff,d0
+	move.w	#112,d2
+	lea	t_mouse0,a0
+	btst	#7,IO_MOUSE_REL
+	beq.s	.m0
+	lea	t_mouse1,a0
+.m0	bsr	cprint
+	move.w	#126,d2
+	lea	t_snd1,a0
+	tst.w	snd_mode
+	beq.s	.s0
+	lea	t_snd0,a0
+.s0	bsr	cprint
+	move.w	#$fe8,d0
+	move.w	#156,d2
+	lea	t_begin,a0
+	bsr	cprint
+	move.w	#$aaa,d0
+	move.w	#170,d2
+	lea	t_quit,a0
+	bra	cprint
+
+; the string at a0 across the middle of the view at y d2, in color d0, its characters d3
+; wide
+cprint:
+	move.l	d0,-(sp)
+	bsr	strlen
+	mulu	d3,d0
+	lsr.w	#1,d0
+	move.w	#240,d1
+	sub.w	d0,d1
+	move.l	(sp),d0
+	bsr	print
+	move.l	(sp)+,d0		; (the color stays for the next)
+	rts
 
 ; the string at a0 at x d1, y d2, in color d0
 print:
@@ -2103,6 +2305,14 @@ m_wake:		dc.b	"STONE STIRS SOMEWHERE ABOVE...",0
 m_dead:		dc.b	"YOU HAVE FALLEN",0
 m_won:		dc.b	"THE CROWN OF VINES IS YOURS",0
 m_again:	dc.b	"SPACE TO PLAY AGAIN",0
+t_name:		dc.b	"VINECROWN",0
+t_tag:		dc.b	" AN OVERGROWN ZIGGURAT. THREE JADE IDOLS. ONE MACHETE. ",0
+t_mouse0:	dc.b	" M  MOUSE LOOK: OFF ",0
+t_mouse1:	dc.b	" M  MOUSE LOOK: ON  ",0
+t_snd0:		dc.b	" T  SOUND: OFF      ",0
+t_snd1:		dc.b	" T  SOUND: ON       ",0
+t_begin:	dc.b	" SPACE, F OR A CLICK TO BEGIN ",0
+t_quit:		dc.b	" Q TO QUIT ",0
 	even
 
 ; each enemy type's sounds: noticing the player, striking, hit, dying
@@ -2150,6 +2360,8 @@ prevm:		ds.b	1
 prevjump:	ds.b	1
 prevatk:	ds.b	1
 prevt:		ds.b	1
+title:		ds.b	1		; the title is up
+nojump:		ds.b	1		; Space held since the title
 togglet:	ds.b	1
 jump:		ds.b	1
 jumpnew:	ds.b	1
@@ -2166,5 +2378,5 @@ taken:		ds.b	NPICK
 
 	dcb.b	DATA-*,0		; the data at $30000
 	incbin	"vinegfx.bin"
-	dcb.b	SOUNDS-*,0		; the sounds at $118000
+	dcb.b	SOUNDS-*,0		; the sounds at $140000
 	incbin	"vinesnd.bin"

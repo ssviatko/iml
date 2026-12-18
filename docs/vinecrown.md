@@ -21,8 +21,10 @@ from the monitor:
     68000:   ./bload -a 20000h vinecrown/vinecrown68.bin     then   G 20000
     65816:   ./bload -a 20000h vinecrown/vinecrown816.bin    then   G 020000
 
-It runs in video mode 6. The status bar shows your health, the idols found, messages
-and a help line. Q goes back to the monitor.
+It runs in video mode 6, and opens on a title screen: the view turns slowly round the
+courtyard, the world waits, and M and T set mouse look and the sound before the first
+enemy can reach you. Space (or a swing) starts the game; Q goes back to the monitor. In
+the game the status bar shows your health, the idols found, messages and a help line.
 
 
 The keys
@@ -77,8 +79,10 @@ Sound
 
 Vinecrown has sound effects (no music: the temple is quiet but for what moves in it). They
 play in fconsole, through the games' sound driver (docs/game-sound.md). Each is panned by
-where it happens from the way you face; the crushers, gates and enemies are heard up to
-12 units away, the darts up to 5.
+where it happens from the way you face; the gates and enemies are heard up to 12 units
+away, the darts up to 5. The crushers are heard only on the temple's ground floor: in
+the entrance, the hall, the corridors and the idol room behind them (the HEARCRUSH
+table's cells, below 2.5 units up).
 
 | Sound | When |
 |-------|------|
@@ -106,6 +110,14 @@ The enemies
 | creeper  | 3      | 10     | a walking tangle of vines |
 | warden   | 6      | 20     | a stone guardian, slow and hard hitting, asleep until enough idols are taken |
 
+They are solid 3D models, posed: each has 30 poses (eight standing, eight walking, six
+striking, reeling, six falling dead, asleep), and the program picks one a frame. A viper
+(162 triangles) slithers in waves, rears up like a cobra to strike and flicks its tongue;
+a creeper (362) shambles with its arms out, raises both to slash, and crumples face down;
+a warden (264) stomps, lifts its fists and brings them down, and falls apart into a heap
+of stone blocks. They turn smoothly to face you while they hunt, glow white when hit, and
+are lit by where they stand.
+
 Each one waits until it sees you (a sight line through the level, from its eyes to
 yours), then hunts you, walking straight at you and sliding round what is in the way. In
 reach, it winds up and strikes; the blow lands only if you are still in reach when it
@@ -120,13 +132,22 @@ and within 60 degrees either side of straight ahead. The swing also cuts vines i
 How it works
 ------------
 
-vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $118000, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $140000, with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinegfx.bin, loaded at $30000. It holds:
 
-* 27 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
-  sky, vines, the sprites (trees, ferns, torches, fruit, the idols, a dart, spikes), the
-  enemies' frame strips (64 texels wide a frame: walking, striking, reeling, dead,
-  asleep; each frame drawn alone and fitted into its 64, so none spills into the next), the machete, the status bar's heart and bar, and a light map 1024 x 256;
+* 34 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
+  sky (clouds over a treeline), vines, the sprites (trees, ferns, torches, fruit, the
+  idols, a dart, spikes), the enemies' skins (scales, vine bark, leaves, carved stone,
+  glowing eyes, a tongue), the machete, the status bar's heart and bar, and a light map
+  1024 x 256;
+* the sky: a dome 60 units across, 16 sides and 9 rings from below the horizon to the
+  top, moved with you each frame so that it is always round you (the rim of cliffs round
+  the map is low enough to see the treeline over it from the upper terraces);
+* the enemies' models, made by vinemodels.py: jointed parts (tubes, boxes, lumps,
+  leaves) posed by angles at their joints. Every pose's vertices are stored (POSEVERTS,
+  POSEADDR), so a frame only points an enemy's VERTICES at the pose wanted. Each
+  triangle has its own light from its normal (LBASE0-2); LMUL scales it by the light
+  grid's level, or makes it a white flash;
 * the level: a map 40 x 48 cells, each with open intervals of height. The generator
   turns them into merged floors, ceilings and walls: 518 triangles, light mapped (4
   texels a unit). The light is baked by ray marches through the cells: the sun, the
@@ -134,10 +155,10 @@ vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $118000, with snd
 * the movers: three vine curtains, two gates, two crushers and two platforms, 78
   triangles each with its own MATRIX, named to MOVERS so that they collide where they are
   drawn;
-* a light grid (half a unit apart) to light the sprites and the movers where they are;
+* a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * tables: the enemy types, the enemies, the pickups, the dart throwers, the movers;
-* the command lists: the init list (COLLIDEMESH), the frame list (the sky box, the
-  level, the movers, the sprites, the water, the machete as two SCREENTRIS triangles,
+* the command lists: the init list (COLLIDEMESH), the frame list (the sky dome, the
+  level, the movers, each enemy's MATRIX, VERTICES and TRIANGLES, the sprites, the water, the machete as two SCREENTRIS triangles,
   the status bar), the move list (MOVERS and the player's TRACE in move mode), and the
   enemy and sight lists (a TRACE an enemy each).
 
@@ -157,7 +178,9 @@ Each frame the program:
 7. runs the enemies: wakes the sleeping ones when enough idols are taken, runs the sight
    list (a ray from each enemy to you), decides what each does, runs the enemy list (a
    TRACE in move mode each, so they slide round walls and climb steps), then sets each
-   one's sprite: the frame, its mirror flag (facing left or right of you) and its light;
+   one's model (ENMODEL gives its commands): the MATRIX from where its feet are and the
+   way it faces, the VERTICES from its pose, and, when the light where it stands
+   changes, its triangles' light;
 8. picks up fruit and idols in reach, and moves the darts;
    (the sounds are started where they happen, by sfx_play)
 9. puts the camera, the machete's corners and the health bar into the frame list, runs

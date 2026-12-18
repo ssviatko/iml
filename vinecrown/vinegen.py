@@ -244,17 +244,31 @@ def t_spikefloor():
 
 
 def t_sky():
-    # 256 x 128: the horizon at the bottom, clouds; it tiles across
+    # 256 x 128: a distant jungle's treeline at the bottom (the horizon), hazy sky above it,
+    # clouds thinning out to a clear deep blue at the top (the zenith); it tiles across
     n = vnoise(256, 128, 64, 81, 4)
+    n2 = vnoise(256, 128, 16, 82, 3)
+    tn = vnoise(256, 128, 8, 83, 3)
+    xs = np.arange(256)
+    tree = (4.5 + 1.6 * np.sin(xs * 2 * np.pi / 256 * 3) + 1.1 * np.sin(xs * 2 * np.pi / 256 * 7 + 1)
+            + 2.2 * tn[0] + 1.3 * np.abs(np.sin(xs * 2 * np.pi / 256 * 23)))      # its height, rows
     a = np.zeros((128, 256, 3))
     for y in range(128):
         t = y / 127               # 0 the top, 1 the horizon
-        base = np.array((0.25, 0.45, 0.85)) * (1 - t) + np.array((0.75, 0.85, 0.9)) * t
+        base = np.array((0.16, 0.34, 0.78)) * (1 - t) ** 0.8 + np.array((0.78, 0.86, 0.92)) * (1 - (1 - t) ** 0.8)
+        cover = np.clip((t - 0.12) * 3, 0, 1) * (1 - np.clip((t - 0.85) * 8, 0, 1) * 0.6)
         for x in range(256):
-            c = base
-            cl = n[y, x] - 0.48 + 0.1 * t
-            if cl > 0:
-                c = c * (1 - min(1, cl * 4)) + np.array((0.95, 0.95, 0.97)) * min(1, cl * 4)
+            up = 127 - y          # rows above the bottom
+            if up < tree[x]:      # the treeline: dark canopy, hazy at its top
+                k = 0.55 + 0.25 * tn[y, x] + 0.2 * (up / max(tree[x], 1))
+                c = np.array((0.16, 0.3, 0.17)) * k + np.array((0.55, 0.62, 0.66)) * (0.25 * up / max(tree[x], 1))
+            else:
+                c = base
+                cl = (n[y, x] * 0.75 + n2[y, x] * 0.25 - 0.5) * cover
+                if cl > 0:
+                    k = min(1, cl * 5)
+                    shade = 0.97 - 0.18 * np.clip(n2[y, x] - 0.4, 0, 1)
+                    c = c * (1 - k) + np.array((shade, shade, shade + 0.02)) * k
             a[y, x] = c
     return from_rgb(a, 256, 128)
 
@@ -367,115 +381,72 @@ def s_spikes():
     return canvas_tex(cv)
 
 
-def viper_frame(cv, ox, f):
-    # a coiled snake, its head raised to the right; f 0, 1 walk, 2 strike, 3 hurt, 4 dead
-    body = (0.3, 0.55, 0.15) if f != 3 else (0.75, 0.35, 0.2)
-    band = (0.85, 0.75, 0.2)
-    if f == 4:
-        for i in range(24):
-            x = ox + 6 + i * 2.2
-            cv.ellipse(x, 28 + math.sin(i * 0.5), 3.2, 2.2, (0.55, 0.55, 0.4))
-        return
-    ph = f * 1.6
-    for i in range(22):
-        t = i / 21
-        x = ox + 6 + t * 40
-        y = 25 - 4 * math.sin(t * 9 + ph) * (1 - t * 0.5)
-        r = 2.5 + 2.5 * t
-        cv.ellipse(x, y, r, r * 0.9, band if i % 4 == 0 else body)
-    # the neck up, and the head
-    hx, hy = (ox + 54, 10) if f != 2 else (ox + 58, 15)
-    cv.line(ox + 46, 22, hx - 2, hy + 3, 7, body)
-    cv.ellipse(hx, hy, 6, 4.5, body)
-    cv.ellipse(hx + 1.5, hy - 1.5, 1.4, 1.4, (1.0, 0.85, 0.1), light=False)
-    if f == 2:
-        cv.poly([(hx + 3, hy + 1), (hx + 9, hy + 4), (hx + 3, hy + 4)], (0.8, 0.15, 0.15))
+# the enemies' textures (their models: vinemodels.py)
+def t_scales():
+    # 64 x 64: round the viper (u: its back at 16, its belly at 48), along it (v)
+    n = vnoise(64, 64, 16, 131)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            cy, cx = y % 6, (x + (y // 6 % 2) * 4) % 8
+            k = 0.8 + 0.3 * (1 - (cx / 8 + cy / 6) / 2) + 0.12 * n[y, x]
+            if cx == 0 or cy == 0:
+                k *= 0.6
+            c = np.array((0.33, 0.43, 0.13)) * k
+            du = abs(((x - 16 + 32) % 64) - 32)
+            dv = abs(((y + 8) % 16) - 8)
+            if du / 9 + dv / 8 < 1:                     # the dark diamonds down its back
+                c = np.array((0.1, 0.13, 0.05)) * k
+            elif du / 12 + dv / 10 < 1:
+                c = np.array((0.55, 0.5, 0.2)) * k
+            if 40 <= x < 57:                            # the belly
+                c = np.array((0.72, 0.66, 0.42)) * (0.85 + 0.15 * n[y, x]) * (0.75 if y % 5 == 0 else 1)
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
 
 
-def strip(frame_fn, n, h, src_w=64):
-    # the frames side by side, 64 wide each: each drawn alone on a canvas src_w wide
-    # (centered) and squeezed into its 64, so none spills into the next
-    cv = Canvas(512, h)
-    for f in range(n):
-        one = Canvas(src_w, h)
-        frame_fn(one, src_w // 2 - 32, f)
-        cols = ((np.arange(64) + 0.5) * src_w / 64).astype(int)
-        cv.c[:, f * 64:f * 64 + 64] = one.c[:, cols]
-        cv.a[:, f * 64:f * 64 + 64] = one.a[:, cols]
-    return cv
+def t_vinebody():
+    # 64 x 64: twisted strands of vine, grooved, with bark and leaf buds
+    n = vnoise(64, 64, 16, 132)
+    m = vnoise(64, 64, 32, 133)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            st = (x + y * 0.5) % 11
+            k = 0.7 + 0.35 * math.sin(st / 11 * math.pi) + 0.15 * n[y, x]
+            c = np.array((0.3, 0.46, 0.15)) * k
+            if m[y, x] > 0.6:
+                c = np.array((0.46, 0.34, 0.17)) * k
+            if st < 1.2:
+                c = c * 0.45
+            if n[y, x] > 0.8 and st > 4:
+                c = np.array((0.45, 0.7, 0.2))
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
 
 
-def s_viper():
-    return canvas_tex(strip(viper_frame, 5, 32))
+def t_leafy():
+    # 64 x 64: a mass of leaves (the creeper's head)
+    cv = Canvas(64, 64)
+    cv.poly([(0, 0), (64, 0), (64, 64), (0, 64)], (0.08, 0.16, 0.05))
+    r = random.Random(134)
+    for i in range(70):
+        x, y = r.uniform(-4, 68), r.uniform(-4, 68)
+        g = r.uniform(0.6, 1.2)
+        cv.ellipse(x, y, r.uniform(3, 6), r.uniform(2, 4), (0.18 * g, 0.42 * g, 0.12 * g))
+    return canvas_tex(cv)
 
 
-def creeper_frame(cv, ox, f):
-    # a creature of twisted vines, a knot of leaves for a head; f 0, 1 walk, 2 lunge, 3 hurt, 4 dead
-    vine = (0.25, 0.42, 0.14) if f != 3 else (0.7, 0.35, 0.2)
-    dark = (0.16, 0.3, 0.1)
-    cx = ox + 32
-    if f == 4:
-        for i in range(14):
-            cv.ellipse(cx - 20 + i * 3, 120 - (i % 3) * 3, 6, 4, vine if i & 1 else dark)
-        return
-    lp = (1 if f == 0 else -1) * 6 if f < 2 else 0
-    cv.line(cx - 4, 82, cx - 8 + lp, 127, 7, dark)
-    cv.line(cx + 4, 82, cx + 8 - lp, 127, 7, dark)
-    for k in range(6):     # the twisted trunk
-        cv.line(cx - 8 + k * 3, 84, cx + 8 - k * 3, 40, 3.5, vine if k & 1 else dark)
-    if f == 2:
-        cv.line(cx - 10, 46, cx - 26, 22, 5, vine)
-        cv.line(cx + 10, 46, cx + 28, 20, 5, vine)
-    else:
-        cv.line(cx - 10, 46, cx - 22, 80 + lp, 5, vine)
-        cv.line(cx + 10, 46, cx + 22, 80 - lp, 5, vine)
-    r = random.Random(ox)
-    for i in range(16):
-        cv.ellipse(cx + r.uniform(-12, 12), 28 + r.uniform(-10, 10), r.uniform(5, 8), r.uniform(4, 6),
-                   (0.18, r.uniform(0.38, 0.6), 0.12))
-    cv.ellipse(cx - 5, 28, 2.5, 2, (1.0, 0.9, 0.2), light=False)
-    cv.ellipse(cx + 5, 28, 2.5, 2, (1.0, 0.9, 0.2), light=False)
-
-
-def s_creeper():
-    return canvas_tex(strip(creeper_frame, 5, 128))
-
-
-def warden_frame(cv, ox, f):
-    # a stone guardian: f 0 standing (asleep: dark eyes), 1, 2 walk, 3 smash, 4 hurt, 5 rubble
-    stone = (0.5, 0.52, 0.45) if f != 4 else (0.75, 0.45, 0.35)
-    dark = (0.32, 0.34, 0.3)
-    moss = (0.25, 0.45, 0.18)
-    cx = ox + 32
-    if f == 5:
-        r = random.Random(9)
-        for i in range(12):
-            cv.ellipse(cx + r.uniform(-22, 22), 118 + r.uniform(-6, 6), r.uniform(5, 9), r.uniform(4, 7), stone)
-        return
-    lp = {1: 5, 2: -5}.get(f, 0)
-    cv.poly([(cx - 16 + lp, 127), (cx - 4 + lp, 127), (cx - 4, 92), (cx - 16, 92)], dark)
-    cv.poly([(cx + 4 - lp, 127), (cx + 16 - lp, 127), (cx + 16, 92), (cx + 4, 92)], dark)
-    cv.poly([(cx - 22, 94), (cx + 22, 94), (cx + 26, 40), (cx - 26, 40)], stone)
-    cv.poly([(cx - 22, 70), (cx - 6, 74), (cx - 12, 90), (cx - 22, 88)], moss)
-    if f == 3:
-        cv.poly([(cx - 34, 44), (cx - 24, 44), (cx - 20, 8), (cx - 32, 8)], stone)
-        cv.poly([(cx + 24, 44), (cx + 34, 44), (cx + 32, 8), (cx + 20, 8)], stone)
-        cv.ellipse(cx - 26, 8, 8, 7, dark)
-        cv.ellipse(cx + 26, 8, 8, 7, dark)
-    else:
-        cv.poly([(cx - 34, 44), (cx - 24, 44), (cx - 26, 86), (cx - 36, 86)], stone)
-        cv.poly([(cx + 24, 44), (cx + 34, 44), (cx + 36, 86), (cx + 26, 86)], stone)
-        cv.ellipse(cx - 31, 90, 8, 7, dark)
-        cv.ellipse(cx + 31, 90, 8, 7, dark)
-    cv.poly([(cx - 14, 42), (cx + 14, 42), (cx + 12, 14), (cx - 12, 14)], stone)
-    eye = (0.25, 0.3, 0.25) if f == 0 else (0.4, 1.0, 0.6)
-    cv.poly([(cx - 10, 26), (cx - 3, 26), (cx - 4, 22), (cx - 10, 22)], eye)
-    cv.poly([(cx + 3, 26), (cx + 10, 26), (cx + 10, 22), (cx + 4, 22)], eye)
-    cv.line(cx - 7, 35, cx + 7, 35, 2, dark)
-
-
-def s_warden():
-    return canvas_tex(strip(warden_frame, 6, 128, 92))     # (his fists reach 44 out)
+def t_leaf():
+    # 32 x 32: one leaf, its stem at the bottom, the rest see-through
+    cv = Canvas(32, 32)
+    cv.poly([(16, 31), (6, 20), (5, 10), (16, 1), (27, 10), (26, 20)], (0.22, 0.5, 0.14),
+            shade=0.8 + 0.35 * np.clip((cv.xx - 6) / 20, 0, 1))
+    cv.line(16, 31, 16, 3, 1, (0.12, 0.3, 0.08))
+    for y in (9, 15, 21):
+        cv.line(16, y + 4, 9, y, 0.8, (0.14, 0.34, 0.09))
+        cv.line(16, y + 4, 23, y, 0.8, (0.14, 0.34, 0.09))
+    return canvas_tex(cv)
 
 
 def s_machete():
@@ -521,9 +492,16 @@ textures = [
     ('T_IDOL', s_idol()),
     ('T_DART', s_dart()),
     ('T_SPIKES', s_spikes()),
-    ('T_VIPER', s_viper()),
-    ('T_CREEPER', s_creeper()),
-    ('T_WARDEN', s_warden()),
+    ('T_SCALES', t_scales()),
+    ('T_VINEBODY', t_vinebody()),
+    ('T_LEAFY', t_leafy()),
+    ('T_LEAF', t_leaf()),
+    ('T_STONEBODY', t_blocks(121, (0.5, 0.52, 0.48), 0.45, 16, 16)),
+    ('T_STONEDARK', t_blocks(122, (0.33, 0.35, 0.33), 0.25, 32, 32)),
+    ('T_GLOWY', t_flat(rgb(1.0, 0.85, 0.15))),
+    ('T_GLOWG', t_flat(rgb(0.75, 1.0, 0.3))),
+    ('T_GLOWC', t_flat(rgb(0.35, 0.95, 1.0))),
+    ('T_TONGUE', t_flat(rgb(0.85, 0.12, 0.2))),
     ('T_MACHETE', s_machete()),
     ('T_HEART', s_heart()),
     ('T_BAR', t_flat(rgb(0.85, 0.15, 0.12))),
@@ -559,7 +537,7 @@ def set_material(x0, x1, y0, y1, t):
 
 
 # the ground round the ziggurat, the cliffs' tops
-open_box(0, W, 0, H, 8, ZTOP, CLIFFTOP)
+open_box(0, W, 0, H, 6.5, ZTOP, CLIFFTOP)
 for x in range(W):
     for y in range(H):
         if 2 <= x < W - 2 and 2 <= y < H - 2:
@@ -636,8 +614,8 @@ M = [[merged(x, y) for y in range(H)] for x in range(W)]
 
 
 def openings(x, y):
-    if x < 0 or y < 0 or x >= W or y >= H:
-        return []
+    # (beyond the map's edge: as the edge, so the cliffs' tops end there under the sky)
+    x, y = min(max(x, 0), W - 1), min(max(y, 0), H - 1)
     return [(lo, hi) for (lo, hi, _, _, _) in M[x][y]]
 
 
@@ -1035,38 +1013,50 @@ def tribytes(t, vbase, flags, dflags):
     return b
 
 
-# the sky: a box round everything, not lit, behind all
-# (two-sided, so which way round doesn't matter): the corners of a square at three
-# heights, the bottom, the horizon and the top. Above the horizon the texture's rows go
-# from its bottom (127) to its top; below it, its bottom row
-SKYC, SKYR = (20.0, 24.0, 4.0), 90.0
-cx_, cy_, cz_ = SKYC
-sq = [(-1, -1), (1, -1), (1, 1), (-1, 1)]
-sky_v = [(cx_ + sx * SKYR, cy_ + sy * SKYR, z) for z in (cz_ - SKYR, cz_, cz_ + SKYR) for (sx, sy) in sq]
-sky_t = []
-for i in range(4):
-    j = (i + 1) % 4
-    b0, b1, m0, m1, t0, t1 = i, j, 4 + i, 4 + j, 8 + i, 8 + j
-    up = {m0: (0, 127.5), m1: (256, 127.5), t1: (256, 0.5), t0: (0, 0.5)}
-    lo = {b0: (0, 127.5), b1: (256, 127.5), m1: (256, 127.5), m0: (0, 127.5)}
-    for (a, b, c) in ((m0, m1, t1), (m0, t1, t0)):
-        sky_t.append(((a, b, c), [up[a], up[b], up[c]], TX['T_SKY']))
-    for (a, b, c) in ((b0, b1, m1), (b0, m1, m0)):
-        sky_t.append(((a, b, c), [lo[a], lo[b], lo[c]], TX['T_SKY']))
-for (a, b, c) in ((8, 9, 10), (8, 10, 11)):
-    sky_t.append(((a, b, c), [(1, 1), (7, 1), (7, 7)], TX['T_SKYTOP']))
+# the sky: a dome round the player (the program moves it with them each frame), not lit,
+# behind everything; two-sided, so which way round doesn't matter. Rings of SKYN corners
+# from below the horizon up to a point overhead; the texture's rows run from its bottom
+# (127, the horizon) up to its top (the zenith, clear blue), and it goes round 4 times
+SKYR, SKYZ, SKYN = 60.0, 0.0, 16
+SKYE = [-25, 0, 6, 13, 21, 31, 43, 57, 72]          # the rings' heights, degrees
+sky_v, sky_t = [], []
+for e in SKYE:
+    for k in range(SKYN):
+        a_ = 2 * math.pi * k / SKYN
+        sky_v.append((SKYR * math.cos(math.radians(e)) * math.cos(a_),
+                      SKYR * math.cos(math.radians(e)) * math.sin(a_), SKYZ + SKYR * math.sin(math.radians(e))))
+sky_v.append((0.0, 0.0, SKYZ + SKYR))
+SKYTOP_V = len(sky_v) - 1
+
+
+def sky_vt(e):
+    return 127.5 if e <= 0 else 0.5 + 127 * (1 - e / 90.0) ** 1.2
+
+
+for r in range(len(SKYE) - 1):
+    for k in range(SKYN):
+        k1 = (k + 1) % SKYN
+        a0, a1 = r * SKYN + k, r * SKYN + k1
+        b0, b1 = (r + 1) * SKYN + k, (r + 1) * SKYN + k1
+        u0, u1 = 1024.0 * k / SKYN, 1024.0 * (k + 1) / SKYN
+        v0, v1 = sky_vt(SKYE[r]), sky_vt(SKYE[r + 1])
+        sky_t.append(((a0, a1, b1), [(u0, v0), (u1, v0), (u1, v1)], TX['T_SKY']))
+        sky_t.append(((a0, b1, b0), [(u0, v0), (u1, v1), (u0, v1)], TX['T_SKY']))
+r = len(SKYE) - 1
+for k in range(SKYN):
+    k1 = (k + 1) % SKYN
+    u0, u1 = 1024.0 * k / SKYN, 1024.0 * (k + 1) / SKYN
+    v0 = sky_vt(SKYE[r])
+    sky_t.append(((r * SKYN + k, r * SKYN + k1, SKYTOP_V), [(u0, v0), (u1, v0), ((u0 + u1) / 2, 0.5)], TX['T_SKY']))
 
 # ---- the things: enemies, pickups, darts, the static sprites -----------------------------------
 # enemy types: 0 viper, 1 creeper, 2 warden
 ETYPES = [
-    # tex, frame w, h (texels), sprite w, h (units), box half xy, half z, speed (/tick), hp,
-    # damage, reach, windup ticks, sight, walk frames (0, 1), strike, hurt, dead, sleep frame
-    dict(tex='T_VIPER', fw=64, fh=32, sw=1.0, sh=0.5, hxy=0.3, hz=0.25, speed=3.2 / 60, hp=2, dmg=6,
-         reach=1.05, windup=18, sight=12.0, walk=(0, 1), strike=2, hurt=3, dead=4, sleep=0),
-    dict(tex='T_CREEPER', fw=64, fh=128, sw=0.8, sh=1.6, hxy=0.3, hz=0.8, speed=1.5 / 60, hp=3, dmg=10,
-         reach=1.25, windup=28, sight=11.0, walk=(0, 1), strike=2, hurt=3, dead=4, sleep=0),
-    dict(tex='T_WARDEN', fw=64, fh=128, sw=1.8, sh=2.0, hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20,
-         reach=1.6, windup=36, sight=14.0, walk=(1, 2), strike=3, hurt=4, dead=5, sleep=0),
+    # box half xy, half z, speed (/tick), hp, damage, reach, windup ticks, sight; the model's
+    # animation: ticks a walking and an idle frame (as shifts)
+    dict(hxy=0.3, hz=0.25, speed=3.2 / 60, hp=2, dmg=6, reach=1.05, windup=18, sight=12.0, wsh=2, ish=3),
+    dict(hxy=0.3, hz=0.8, speed=1.5 / 60, hp=3, dmg=10, reach=1.25, windup=28, sight=11.0, wsh=3, ish=4),
+    dict(hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20, reach=1.6, windup=36, sight=14.0, wsh=3, ish=4),
 ]
 # (x, y, z of the feet, type, flags: bit 0 asleep until 2 idols, bit 1 until 3)
 enemies = [
@@ -1087,6 +1077,9 @@ NPICK = len(pickups)
 # dart throwers: in the dart corridor's north wall, firing south across it
 darts = [(25.5, 21.9, 0.7, 0), (26.5, 21.9, 0.7, 25), (27.5, 21.9, 0.7, 50), (28.5, 21.9, 0.55, 12)]
 NDART = len(darts)
+HEAR = [(19, 14, 22, 18), (15, 18, 25, 24), (25, 20, 29, 22), (27, 22, 29, 30), (24, 30, 30, 35)]
+NHEAR = len(HEAR)
+HEARZ = 2.5
 DARTLEN = 1.85              # how far they fly before the far wall
 # the static sprites: trees, ferns, torches, spikes
 static = []
@@ -1133,6 +1126,48 @@ for i, (n, (w, h, fmt, px)) in enumerate(textures):
         out.extend(struct.pack('<%dH' % len(px), *px))
 place('VERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in verts))
 place('SKYVERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in sky_v))
+
+# the enemies' models (vinemodels.py): every pose's vertices (POSEVERTS), the poses'
+# addresses (POSEADDR: each type's NPOSES in turn), each type's triangles' own light
+# (LBASE0-2), and LMUL: a triangle's light in a place (row: the light grid's level / 16; row
+# 16: a flash), by its own (column)
+import vinemodels as VM
+MODELS = VM.build_all()
+pv_b, pose_off = b'', []
+for (poses, tris) in MODELS:
+    for pv in poses:
+        pose_off.append(len(pv_b))
+        pv_b += b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in pv)
+place('POSEVERTS', pv_b)
+POSEADDR = [sym['POSEVERTS'] + o for o in pose_off]
+place('POSEADDR', b''.join(struct.pack('<I', a) for a in POSEADDR))
+for ti, (poses, tris) in enumerate(MODELS):
+    place('LBASE%d' % ti, bytes(t[4] for t in tris))
+
+
+def lmul(level, base):
+    return 255 if level >= 16 else min(255, base * (level * 16 + 8) // 255)
+
+
+place('LMUL', bytes(lmul(l, b) for l in range(17) for b in range(256)))
+
+
+def model_matrix(face, x, y, z):
+    c, s_ = math.cos(face * 2 * math.pi / 65536), math.sin(face * 2 * math.pi / 65536)
+    return struct.pack('<12I', *[fx(v) for v in (c, -s_, 0, x, s_, c, 0, y, 0, 0, 1, z)])
+
+
+def model_tri(t, level):
+    (v, tex, uv, df, lt) = t
+    b = struct.pack('<HHHH', v[0], v[1], v[2], TX[tex])
+    for (u, vv) in uv:
+        b += struct.pack('<II', fx(u), fx(vv))
+    return b + struct.pack('<BBBB', df, 1, lmul(level, lt), 0)
+
+
+def enemy_face(x, y):
+    # at first each faces the way in (the player's start)
+    return int(round(math.atan2(START[1] - y, START[0] - x) / (2 * math.pi) * 65536)) & 0xffff
 place('COLLTRIS', b''.join(struct.pack('<HHH', a, b, c) for (a, b, c, s) in coll))
 place('COLLSURF', bytes(s for (a, b, c, s) in coll))
 place('LIGHTGRID', lightgrid)
@@ -1183,9 +1218,6 @@ def sprite_entry(x, y, z, w, h, t, tw, th, light, fl):
 
 sprites = b''.join(sprite_entry(*s) for s in static)
 # the dynamic sprites, filled in by the program: enemies, pickups, darts (hidden: far below)
-for (x, y, z, ty, fl) in enemies:
-    et = ETYPES[ty]
-    sprites += sprite_entry(x, y, -200, et['sw'], et['sh'], et['tex'], et['fw'], et['fh'], 200, 7)
 for (ty, x, y, z) in pickups:
     if ty == 0:
         sprites += sprite_entry(x, y, -200, 0.4, 0.4, 'T_FRUIT', 32, 32, 230, 7)
@@ -1193,7 +1225,7 @@ for (ty, x, y, z) in pickups:
         sprites += sprite_entry(x, y, -200, 0.35, 0.7, 'T_IDOL', 32, 64, 255, 7 | 64)
 for d in darts:
     sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 7)
-NSPR = NSTATIC + NEN + NPICK + NDART
+NSPR = NSTATIC + NPICK + NDART
 
 # the machete (SCREENTRIS: two triangles the program turns), the health bar and the idols
 def stri(tex, fl, corners):
@@ -1224,10 +1256,11 @@ items = [
     ('L_TEXTURES', cmd(4, 0, struct.pack('<IH', sym['TEXTAB'], len(textures)))),
     ('L_NOLIGHT', cmd(5, 0, struct.pack('<BBHII', 0, 0, 0, 0, 0))),
     ('L_CLEAR', cmd(6, 3, struct.pack('<H', 0))),
-    ('_skym', cmd(40, 0, matrix(0))),
+    ('L_SKYM', cmd(40, 0, matrix(0))),      # (the program moves it with the player)
     ('_skyv', cmd(41, 0, struct.pack('<IHH', sym['SKYVERTS'], len(sky_v), 12))),
     ('_skyt', cmd(42, 0, sky)),
     ('L_LIGHT', cmd(5, 0, light_cmd)),
+    ('_lvlm', cmd(40, 0, matrix(0))),       # (the level: where it is)
     ('_lvlv', cmd(41, 0, struct.pack('<IHH', sym['VERTS'], nlevel_verts, 12))),
     ('L_TRILEVEL', cmd(42, 0, lvl)),
 ]
@@ -1239,6 +1272,26 @@ for i, mv in enumerate(movers):
     items.append(('_movv%d' % i, cmd(41, 0, struct.pack('<IHH', sym['VERTS'] + mv['v0'] * 12, mv['nv'], 12))))
     items.append(('_movt%d' % i, cmd(42, 0, struct.pack('<H', len(tl)) +
                                       b''.join(tribytes(t, mv['v0'], two, df) for t in tl))))
+# the enemies: each its model's MATRIX (the program turns and places it), VERTICES (the
+# pose) and its own TRIANGLES (their light set where it is)
+import os
+DEMO = os.environ.get('POSEDEMO')        # (a test: 'type:pose,pose,...', 7 in a row for a picture)
+for i, (x, y, z, ty, fl) in enumerate(enemies):
+    face = enemy_face(x, y)
+    p0 = VM.SLEEP0 if fl else VM.IDLE0
+    if DEMO:
+        dt_, dp = DEMO.split(':')
+        dp = [int(v) for v in dp.split(',')]
+        ty, fl = int(dt_), 0
+        if i < len(dp):
+            x, y, z, p0, face = 15.95 + 1.35 * i, 7.0, 0.0, dp[i], 49152 + 7000
+        else:
+            z = -200.0
+    poses, tris = MODELS[ty]
+    lev = light_here(x, y, max(0, z) + 0.5) >> 4
+    items.append(('L_ENM%d' % i, cmd(40, 0, model_matrix(face, x, y, z))))
+    items.append(('L_ENV%d' % i, cmd(41, 0, struct.pack('<IHH', POSEADDR[ty * VM.NPOSES + p0], len(poses[0]), 12))))
+    items.append(('L_ENT%d' % i, cmd(42, 0, struct.pack('<H', len(tris)) + b''.join(model_tri(t, lev) for t in tris))))
 items += [
     ('_idm', cmd(40, 0, matrix(0))),
     ('L_SPRITES', cmd(12, 0x80, struct.pack('<H', NSPR) + sprites)),
@@ -1252,6 +1305,9 @@ items += [
     ('L_END', cmd(0, 0, b'')),
 ]
 offs = make_list('FRAMELIST', items)
+# each enemy's model in the frame list, 16 bytes: its MATRIX, VERTICES and TRIANGLES
+place('ENMODEL', b''.join(struct.pack('<IIII', sym['FRAMELIST'] + offs['L_ENM%d' % i], sym['FRAMELIST'] + offs['L_ENV%d' % i],
+                                      sym['FRAMELIST'] + offs['L_ENT%d' % i], 0) for i in range(NEN)))
 mover_mat = [sym['FRAMELIST'] + offs['L_MOVM%d' % i] for i in range(len(movers))]
 
 make_list('INITLIST', [
@@ -1286,21 +1342,27 @@ o2 = make_list('SIGHTLIST', sitems + [('_se', cmd(0, 0, b''))])
 # the tables the program reads
 # enemy types, 64 bytes each
 et_b = b''
-for et in ETYPES:
-    b = struct.pack('<HHHHIIIIIIHHHH', TX[et['tex']], et['fw'], et['fh'], 0, fx(et['sw']), fx(et['sh']),
+for ti, et in enumerate(ETYPES):
+    poses, tris = MODELS[ti]
+    b = struct.pack('<HHHHIIIIIIHHHH', 0, 0, 0, 0, 0, 0,
                     fx(et['hxy']), fx(et['hz']), fx(et['speed']), fx(et['reach']), et['hp'], et['dmg'],
                     et['windup'], 0)
-    b += struct.pack('<IBBBBBBBB', fx(et['sight']), et['walk'][0], et['walk'][1], et['strike'], et['hurt'],
-                     et['dead'], et['sleep'], 0, 0)
+    # +40 sight; +44 the first pose's number, the walking and idle frames' ticks (shifts),
+    # the strike's wind up frames a tick (/256); +48 triangles, +50 vertices; +52 LBASE
+    b += struct.pack('<IBBBBHHI', fx(et['sight']), ti * VM.NPOSES, et['wsh'], et['ish'],
+                     int(round(256 * 4 / et['windup'])), len(tris), len(poses[0]), sym['LBASE%d' % ti])
     et_b += b + bytes(64 - len(b))
 place('ETYPES', et_b)
-# enemies, 16 bytes: x, y, z of the box's center, type, flags, (0) (0)
-place('ENEMIES', b''.join(struct.pack('<IIIBBBB', fx(x), fx(y), fx(z + ETYPES[ty]['hz'] + 1 / 128), ty, fl, 0, 0)
-                          for (x, y, z, ty, fl) in enemies))
+# enemies, 16 bytes: x, y, z of the box's center, type, flags, the way it faces
+place('ENEMIES', b''.join(struct.pack('<IIIBBH', fx(x), fx(y), fx(z + ETYPES[ty]['hz'] + 1 / 128), ty, fl,
+                                      enemy_face(x, y)) for (x, y, z, ty, fl) in enemies))
 # pickups, 16 bytes: x, y, z, type, (0) x 3
 place('PICKUPS', b''.join(struct.pack('<IIIBBBB', fx(x), fx(y), fx(z), ty, 0, 0, 0) for (ty, x, y, z) in pickups))
 # darts, 16 bytes: x, y, z, the phase (ticks), (0)
 place('DARTS', b''.join(struct.pack('<IIIHH', fx(x), fx(y), fx(z), ph, 0) for (x, y, z, ph) in darts))
+# where the crushers are heard: the ground floor's entrance, hall, corridors and idol room
+# (cells x0 <= x < x1, y0 <= y < y1, below HEARZ)
+place('HEARCRUSH', b''.join(struct.pack('<BBBB', *r) for r in HEAR))
 # movers, 32 bytes: kind, need, phase (2), the matrix's address in FRAMELIST (4), the low
 # and high z (4, 4), the z it starts at (4), x, y (4, 4), (0) (4)
 mt = b''
@@ -1315,10 +1377,10 @@ sym.update({
     'DEPTHBUF': DEPTHBUF, 'START_X': fx(START[0]), 'START_Y': fx(START[1]), 'START_Z': fx(START[2]),
     'START_YAW': START[3], 'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'WATERZ': fx(WATERZ),
     'POOLX0': fx(POOL[0]), 'POOLX1': fx(POOL[1]), 'POOLY0': fx(POOL[2]), 'POOLY1': fx(POOL[3]),
-    'NEN': NEN, 'NPICK': NPICK, 'NDART': NDART, 'NSTATIC': NSTATIC, 'NSPR': NSPR,
-    'SPR_EN': sym['L_SPRITES'] + 6 + 32 * NSTATIC,
-    'SPR_PICK': sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NEN),
-    'SPR_DART': sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NEN + NPICK),
+    'NEN': NEN, 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0, 'P_HURT': VM.HURT0,
+    'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'NPICK': NPICK, 'NDART': NDART, 'NHEAR': NHEAR, 'HEARZ': fx(HEARZ), 'NSTATIC': NSTATIC, 'NSPR': NSPR,
+    'SPR_PICK': sym['L_SPRITES'] + 6 + 32 * NSTATIC,
+    'SPR_DART': sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NPICK),
     'ENEMYTR': sym['ENEMYLIST'], 'SIGHTTR': sym['SIGHTLIST'],
     'ALTARX': fx(ALTAR[0]), 'ALTARY': fx(ALTAR[1]), 'ALTARZ': fx(9.0),
     'DARTLEN': fx(DARTLEN), 'BARX': BARX, 'BARW': BARW,
