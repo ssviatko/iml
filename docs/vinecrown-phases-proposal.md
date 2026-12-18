@@ -3,7 +3,7 @@ Vinecrown: the journey (a proposal)
 
 This proposal grows Vinecrown from one level into a journey of seven phases. Each phase
 is a place on the way to the ziggurat, more dangerous than the one before: more and
-fiercer creatures, and more traps and natural dangers (pits, falling rocks, fire). In
+fiercer creatures, and more traps and natural dangers (pits, punji sticks, booby traps, falling rocks, fire). In
 each you gather a quota of treasure (gold coins, talismans, gems and so on) to open the
 way to the next. The ziggurat, as it is now, becomes the last phase: the final test. It will be
 made harder later, with a guardian of its own at the shrine.
@@ -30,6 +30,9 @@ bridges, a river below), and its waterfall hides the caves' mouth, so phases 3 a
 join up. The lost city is the ruined outskirts of the ziggurat's old kingdom, so the
 journey arrives at the temple through what is left of its world.
 
+- Editors note: The additional phases should have a diversity of foliage, not just trees, coconut trees, and ferns.
+We need to have those plus at least 15-20 different other plants/types of foliage throughout the phases.
+
 
 Rules every phase shares
 ------------------------
@@ -53,6 +56,14 @@ Rules every phase shares
   your health full. The title screen offers "continue" from the furthest phase reached
   this session, so a long journey isn't lost to one bad jump.
 * **The machete** is the only weapon, as now.
+  - editors note: Add antique pistols, they hold 6 shots and do the damage of 2 machete hits. they can be found in TBD
+  places around the scenarios.
+  - Add a crossbow (found along the way) which does 2 machete hits worth of damage
+  - Arrows for crossbow (rare find, placed along the way)
+  - Flaming arrows, must light them with a torch (both items found along the way), does 3 machete hits damage
+  - Open to suggestions for other jungle-themed weapon types
+  - Inventory capable of holding these items, ability to switch weapon in dominant hand, light sources in offhand
+  - "Use" items in inventory (arrows, medicines, etc)
 
 Nothing in this proposal changes the ziggurat's own play. It becomes phase 7, still
 needing its three idols, and is reached only by the journey (or straight from a debug
@@ -138,6 +149,8 @@ from the movers, the TRACE results and the surface bytes the game already has.
 | 6 Lost City | dart and spear walls, flame jets, spike pits, swinging blades, collapsing ruins, falling masonry, a bottomless chasm across a broken street |
 | 7 Ziggurat | as now: darts, crushers, spikes, the platforms' drops (more later) |
 
+- editors note: The title screen will give the player the option to select which phase to start at. This may or may
+not be removed at my discretion when the game is finished but it is necessary now for debug purposes.
 
 Phase 1: The Abandoned Village
 ------------------------------
@@ -163,6 +176,8 @@ everywhere. There are no people; the jungle has moved in.
   frogs that hop off as you pass, carp in the pond, butterflies.
 * **Way out:** the village gate at the jungle path; its bar lifts when the quota is met.
 
+- editor's note: Player should be able to find a hidden lantern here somewhere that can
+be used in dark areas of the game to avoid pits and hazards.
 
 Phase 2: The Deep Jungle
 ------------------------
@@ -212,6 +227,8 @@ below, mist rising (fog, white), and a great waterfall at the gorge's end.
 * **Harmless:** eagles circling overhead, fish in the pools, egrets on the rocks.
 * **Way out:** a ledge path behind the waterfall, into the dark.
 
+- Editors note: Phase 3 should offer the player the ability to find a portable light source like a torch to
+be used in phase 4
 
 Phase 4: The Caves
 ------------------
@@ -240,6 +257,8 @@ crystals and mushrooms.
   right way out.
 * **Way out:** a long climb up a shaft to daylight, coming out in the swamp.
 
+- Editor's note: Phase 4 should be playable but extremely difficult without a light source. A light source should
+make navigating bottomless pits and other hazards easier but still difficult.
 
 Phase 5: The Swamp
 ------------------
@@ -275,6 +294,7 @@ roots.
 * **Harmless:** egrets (only in shallow water), frogs, dragonflies, fireflies at dusk.
 * **Way out:** the old causeway, a raised stone road out of the swamp toward the city.
 
+- Note: Fire is a 3D object, using 3D flames and/or particle effects
 
 Phase 6: The Lost City
 ----------------------
@@ -433,10 +453,20 @@ Questions to settle
 -------------------
 
 1. **Dying:** restart the phase with full health (as proposed), or a number of lives?
+- Editors note: Limit of 3 lives, gain a life at the end of every phase
+- "Totem of undying" can be found and place in player inventory, which will last the duration of the phase.
+- When the player dies, the toten is used up and the player continues from the same point as if he
+- defeated the enemy or whatever caused the death.
 2. **The quota:** a quota from a larger hoard (as proposed), or every item in the phase?
+ - Player has an inventory of 8 items
 3. **Harmless creatures:** untouchable (as proposed), or can they be hurt, with some
    cost for doing it?
+   - can't be hurt, player stands down currently held weapon if use is attempted (animation for this)
 4. **Saving:** is "continue" within a session enough, or should the furthest phase be
    saved to the volume so the journey survives quitting?
+   - Save points, when the player reaches them the game is saved. Game loads from last save point.
+   - There should be at least 3 save points on each phase.
 5. **The order:** village, jungle, gorge, caves, swamp, lost city, ziggurat. Is that
    right, or should the swamp come before the caves?
+   - Order is fine
+   
