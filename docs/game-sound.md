@@ -179,10 +179,10 @@ Memory
   file is its program, the graphics at $10000, then padding to $68000 and
   foundrysnd.bin.
 
-* **Vinecrown:** the sounds are at $220000-$25F185, after the 3D data. The 65816 file is
-  its program padded to $10000, the 3D data, then padding to $200000 and vinesnd.bin. In
+* **Vinecrown:** the sounds are at $200000-$23F185, after the common 3D data. They are
+  their own file, VINESND on the GAMES volume, which the game loads when it starts. In
   Vinecrown T turns the sound on and off (the driver's modes all and silent; there is no
   music), and effects are panned by their direction from where the player faces (docs/vinecrown.md).
 
-The 68000 files have the sounds at the same addresses, through org (Vinecrown: dcb.b up
-to the address).
+The 68000 files have the sounds at the same addresses, through org (Vinecrown loads them
+from the GAMES volume instead).

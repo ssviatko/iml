@@ -5,18 +5,26 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $220000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $200000) play through audio/snddrv68.i.
 ;
-; vinegen.py built the ziggurat, its light maps, the pictures and the tables and command
-; lists, in vinegfx.bin at $30000. Each frame the program reads the keys and the mouse,
+; vinegen.py built the data: the common part (VINECOMMON, at $30000: the textures, the
+; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
+; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
+; header at its start). The program loads them, and the sounds (VINESND, at $200000), from
+; /GAMES/VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
 ; ENEMYLIST, one TRACE an enemy), picks things up, throws the darts, and draws the frame
-; (FRAMELIST), the status bar and the messages.
+; (PRELIST, the phase's world list, POSTLIST), the status bar and the messages.
 
-DATA		equ	$30000
-	include	"vinegfx.i"
-SOUNDS		equ	$220000		; vinesnd.bin
+	include	"vinecommon.i"
+SOUNDS		equ	$200000		; vinesnd.bin
+MLI		equ	$1010		; the MLI's vector (docs/mli-asm.md)
+MLI_OPEN	equ	$c8
+MLI_READ	equ	$ca
+MLI_CLOSE	equ	$cc
+E_EOF		equ	$4c		; the MLI's end of file
+E_BADDATA	equ	$ff		; (ours: not a Vinecrown phase)
 
 IO_MOUSE_BUTTON	equ	$dffc0c
 IO_MOUSE_STROBE	equ	$dffc0d
@@ -28,6 +36,7 @@ IO_KEYQ_DEQUEUE	equ	$dffc02
 IO_KEYQ_CLEAR	equ	$dffc03
 IO_CON_CLS	equ	$dffc10
 IO_CON_CHAROUT	equ	$dffc12
+IO_CON_REGISTER	equ	$dffc13		; (prints IO_CON_CHAROUT)
 IO_CON_CURSORH	equ	$dffc14
 IO_CON_CURSORV	equ	$dffc15
 IO_VIEWPAGE	equ	$dffc18
@@ -194,6 +203,24 @@ ET_LBASE	equ	52		; (long, little endian) its triangles' own light
 	move.b	d0,IO_G3_GO
 	endm
 
+; run the list whose address is in the long \1 (uses d0)
+	macro	RUNV
+	move.l	\1,d0
+	move.b	d0,IO_G3_LIST
+	lsr.l	#8,d0
+	move.b	d0,IO_G3_LIST+1
+	lsr.l	#8,d0
+	move.b	d0,IO_G3_LIST+2
+	move.b	d0,IO_G3_GO
+	endm
+
+; \2 = the count in the word \1, less one, for dbra; to \3 if there are none
+	macro	COUNT
+	move.w	\1,\2
+	subq.w	#1,\2
+	bmi	\3
+	endm
+
 ; the long \1 into \2, little endian (uses d0)
 	macro	PUTL
 	move.l	\1,d0
@@ -218,13 +245,18 @@ ET_LBASE	equ	52		; (long, little endian) its triangles' own light
 
 start:
 	movem.l	d0-d7/a0-a6,-(sp)
-	move.b	IO_VIDMODE,oldmode
+	bsr	loadall			; the data, the sounds and the phase, from /GAMES/VC
+	beq.s	.ok
+	bsr	loadfail		; (couldn't: say why, back to the monitor)
+	movem.l	(sp)+,d0-d7/a0-a6
+	rts
+.ok	move.b	IO_VIDMODE,oldmode
 	move.b	#6,IO_VIDMODE
 	clr.b	IO_GR_SPRITES_ON
 	clr.l	IO_GR_LAYER
 	move.b	d0,IO_KEYQ_CLEAR
 	move.b	d0,IO_MOUSEQ_CLEAR
-	RUN	INITLIST		; the collision mesh
+	RUNV	ph_init			; the collision mesh
 	bsr	snd_init
 	clr.w	pitch
 	clr.b	prevm
@@ -332,7 +364,9 @@ loop:
 	clr.w	msgtime
 .mt	; draw on the page that isn't shown
 	move.b	back,IO_DRAWPAGE
-	RUN	FRAMELIST
+	RUN	PRELIST			; where it draws, the camera, clear
+	RUNV	ph_world		; the phase's world
+	RUN	POSTLIST		; the machete, the status bar
 	bsr	text
 	; show it from the console's next frame; wait until it is shown
 	move.b	back,IO_VID_FLIP
@@ -532,10 +566,10 @@ queue:
 ; ---- a new game: everything as it starts ---------------------------------------------------------
 
 newgame:
-	move.l	#START_X,px
-	move.l	#START_Y,py
-	move.l	#START_Z,pz
-	move.w	#START_YAW,yaw
+	move.l	ph_startx,px
+	move.l	ph_starty,py
+	move.l	ph_startz,pz
+	move.w	ph_yaw,yaw
 	clr.w	pitch
 	clr.w	roll
 	clr.l	vz
@@ -551,9 +585,9 @@ newgame:
 	move.w	#300,msgtime
 	move.l	#m_start,msgptr
 	; the movers where they start
-	lea	MOVERTAB,a0
+	move.l	ph_movertab,a0
 	lea	mvram,a1
-	moveq	#NMOVERS-1,d7
+	COUNT	ph_nmovers,d7,.mv9
 .mv	GETL	16(a0),d0
 	move.l	d0,MV_Z(a1)
 	clr.l	MV_DZ(a1)
@@ -564,10 +598,10 @@ newgame:
 	lea	32(a0),a0
 	lea	MSZ(a1),a1
 	dbra	d7,.mv
-	; the enemies
-	lea	ENEMIES,a0
+.mv9	; the enemies
+	move.l	ph_enemies,a0
 	lea	enram,a1
-	moveq	#NEN-1,d7
+	COUNT	ph_nen,d7,.en9
 .en	GETL	(a0),d0
 	move.l	d0,E_X(a1)
 	GETL	4(a0),d0
@@ -603,14 +637,14 @@ newgame:
 	lea	16(a0),a0
 	lea	ESZ(a1),a1
 	dbra	d7,.en
-	; the pickups, the darts, the idols in the status bar
+.en9	; the pickups, the darts, the idols in the status bar
 	lea	taken,a0
-	moveq	#NPICK-1,d7
+	COUNT	ph_npick,d7,.pk9
 .pk	clr.b	(a0)+
 	dbra	d7,.pk
-	lea	dartram,a0
-	lea	DARTS,a1
-	moveq	#NDART-1,d7
+.pk9	lea	dartram,a0
+	move.l	ph_darts,a1
+	COUNT	ph_ndart,d7,.dr9
 .dr	clr.l	(a0)+			; the flight so far (-1: none)
 	subq.l	#1,-4(a0)
 	move.w	12(a1),d0
@@ -618,7 +652,7 @@ newgame:
 	move.w	d0,(a0)+		; the timer
 	lea	16(a1),a1
 	dbra	d7,.dr
-	rts
+.dr9	rts
 
 ; a2 = the type table entry of the enemy at a1
 etype:
@@ -626,6 +660,154 @@ etype:
 	lsl.w	#6,d0
 	lea	ETYPES,a2
 	add.w	d0,a2
+	rts
+
+; ---- loading: the common data, the sounds and the phase, from /GAMES/VC ----------------------
+
+; Z set if all three loaded; else d0 = the error (the MLI's, or E_BADDATA) and a0 = the
+; failing file's path
+loadall:
+	lea	f_common,a0
+	move.l	#COMMON,d1
+	bsr	loadfile
+	bne.s	.x
+	lea	f_sound,a0
+	move.l	#SOUNDS,d1
+	bsr	loadfile
+	bne.s	.x
+	lea	f_phase7,a0
+	move.l	#PHASE,d1
+	bsr	loadfile
+	bne.s	.x
+	bsr	phaseset
+.x	rts
+
+; load the file whose path (a counted string) is at a0 into memory at d1, 32K a READ until
+; its end: Z set if it worked, else d0 = the MLI's error (every register but d0 is kept)
+loadfile:
+	movem.l	d1-d2/d6/a0-a1/a6,-(sp)
+	lea	mli_open+1,a1
+	move.l	a0,d0
+	bsr	put24
+	lea	mli_open+4,a1
+	move.l	#iobuf,d0
+	bsr	put24
+	move.b	#MLI_OPEN,d6
+	lea	mli_open,a6
+	jsr	MLI
+	bne.s	.x
+	move.b	mli_open+7,mli_read+1	; (its ref_num)
+	move.b	mli_open+7,mli_close+1
+.r	lea	mli_read+2,a1		; READ 32K more, to d1
+	move.l	d1,d0
+	bsr	put24
+	move.b	#MLI_READ,d6
+	lea	mli_read,a6
+	jsr	MLI
+	bne.s	.e
+	moveq	#0,d0			; d1 += how many it read
+	move.b	mli_read+8,d0
+	lsl.w	#8,d0
+	move.b	mli_read+7,d0
+	add.l	d0,d1
+	bra.s	.r
+.e	moveq	#0,d2			; the end of the file: done
+	cmp.b	#E_EOF,d0
+	beq.s	.c
+	move.l	d0,d2			; (another error)
+.c	move.b	#MLI_CLOSE,d6
+	lea	mli_close,a6
+	jsr	MLI
+	move.l	d2,d0			; Z set if it worked
+.x	movem.l	(sp)+,d1-d2/d6/a0-a1/a6	; (movem keeps the flags)
+	rts
+
+; the low 24 bits of d0 at a1, little endian (d0 kept)
+put24:
+	move.b	d0,(a1)
+	ror.l	#8,d0
+	move.b	d0,1(a1)
+	ror.l	#8,d0
+	move.b	d0,2(a1)
+	rol.l	#8,d0
+	rol.l	#8,d0
+	rts
+
+; the phase just loaded at PHASE: check its header, and copy it into ph_world... (big
+; endian). Z set if it is good; else d0 = E_BADDATA and a0 = its path
+phaseset:
+	GETL	PHASE+PH_MAGIC,d0
+	cmp.l	#PH_MAGICV,d0
+	bne.s	.bad
+	lea	PHASE+PH_WORLD,a0
+	lea	ph_world,a1
+	moveq	#19-1,d2		; 19 addresses
+.a	GETL	(a0)+,d0
+	move.l	d0,(a1)+
+	dbra	d2,.a
+	moveq	#8-1,d2			; 8 words
+.w	move.w	(a0)+,d0
+	ror.w	#8,d0
+	move.w	d0,(a1)+
+	dbra	d2,.w
+	moveq	#13-1,d2		; 13 longs
+.l	GETL	(a0)+,d0
+	move.l	d0,(a1)+
+	dbra	d2,.l
+	cmp.w	#MAXEN,ph_nen		; (no more of anything than the tables hold)
+	bhi.s	.bad
+	cmp.w	#MAXPICK,ph_npick
+	bhi.s	.bad
+	cmp.w	#MAXDART,ph_ndart
+	bhi.s	.bad
+	cmp.w	#MAXMOV,ph_nmovers
+	bhi.s	.bad
+	moveq	#0,d0
+	rts
+.bad	lea	f_phase7,a0
+	move.l	#E_BADDATA,d0
+	rts
+
+; couldn't load: "VINECROWN: CAN'T LOAD path (ERROR $xx)" on the text screen (d0 = the
+; error, a0 = the path)
+loadfail:
+	move.l	d0,d2
+	lea	t_cant,a1
+	bsr	conprint
+	moveq	#0,d1			; the path: a counted string
+	move.b	(a0)+,d1
+	bra.s	.p1
+.p	move.b	(a0)+,IO_CON_CHAROUT
+	move.b	d0,IO_CON_REGISTER
+.p1	dbra	d1,.p
+	lea	t_err,a1
+	bsr	conprint
+	move.b	d2,d0			; the error in hex
+	lsr.b	#4,d0
+	bsr	conhex
+	move.b	d2,d0
+	bsr	conhex
+	lea	t_err2,a1
+	bra	conprint
+
+; the zero-ended string at a1 to the text screen
+conprint:
+	move.b	(a1)+,d0
+	beq.s	.x
+	move.b	d0,IO_CON_CHAROUT
+	move.b	d0,IO_CON_REGISTER
+	bra.s	conprint
+.x	rts
+
+; the low 4 bits of d0 as a hex digit to the text screen
+conhex:
+	and.b	#15,d0
+	add.b	#'0',d0
+	cmp.b	#'9',d0
+	bls.s	.d
+	addq.b	#7,d0
+.d	move.b	d0,IO_CON_CHAROUT
+	move.b	d0,IO_CON_REGISTER
 	rts
 
 ; ---- little helpers ----------------------------------------------------------------------------
@@ -693,7 +875,7 @@ along:
 
 ; d0.b = the light at d0, d1, d2 (x, y, z: 16.16), from the light grid
 lightat:
-	sub.l	#GRIDZ0,d2
+	sub.l	ph_gridz0,d2
 	asr.l	#8,d2			; half units of height
 	asr.l	#7,d2
 	bpl.s	.z0
@@ -705,21 +887,27 @@ lightat:
 	ext.l	d0
 	bpl.s	.x0
 	moveq	#0,d0
-.x0	cmp.l	#GRIDW-1,d0
+.x0	moveq	#0,d3
+	move.w	ph_gridw,d3
+	subq.l	#1,d3
+	cmp.l	d3,d0
 	ble.s	.x1
-	moveq	#GRIDW-1,d0
+	move.l	d3,d0
 .x1	swap	d1
 	ext.l	d1
 	bpl.s	.y0
 	moveq	#0,d1
-.y0	cmp.l	#GRIDH-1,d1
+.y0	moveq	#0,d3
+	move.w	ph_gridh,d3
+	subq.l	#1,d3
+	cmp.l	d3,d1
 	ble.s	.y1
-	moveq	#GRIDH-1,d1
-.y1	mulu	#GRIDH,d2
+	move.l	d3,d1
+.y1	mulu	ph_gridh,d2
 	add.l	d1,d2
-	mulu	#GRIDW,d2
+	mulu	ph_gridw,d2
 	add.l	d0,d2
-	lea	LIGHTGRID,a0
+	move.l	ph_lgrid,a0
 	move.b	(a0,d2.l),d0
 	rts
 
@@ -821,12 +1009,13 @@ csfx:
 ; register
 onground:
 	movem.l	d1-d4/a1,-(sp)
-	cmp.l	#HEARZ,pz
+	move.l	pz,d1
+	cmp.l	ph_hearz,d1
 	bge.s	.no
 	move.w	px,d1			; (the cell: the whole parts)
 	move.w	py,d2
-	lea	HEARCRUSH,a1
-	moveq	#NHEAR-1,d3
+	move.l	ph_hear,a1
+	COUNT	ph_nhear,d3,.no
 .r	moveq	#0,d4
 	move.b	(a1),d4
 	cmp.w	d4,d1
@@ -860,9 +1049,11 @@ msfx:
 ; ---- the movers -------------------------------------------------------------------------------
 
 movers:
-	lea	MOVERTAB,a0
+	move.l	ph_movertab,a0
 	lea	mvram,a1
 	moveq	#0,d7			; (the mover's number)
+	tst.w	ph_nmovers
+	beq	.end
 .next	move.l	MV_Z(a1),d6		; d6 = where it is
 	move.l	d6,d5			; d5 = where it was
 	GETL	8(a0),d3		; d3, d4 = its low and high
@@ -986,21 +1177,22 @@ movers:
 .set	move.l	d6,MV_Z(a1)
 	sub.l	d5,d6
 	move.l	d6,MV_DZ(a1)
-	move.l	MV_Z(a1),d0		; into its matrix in FRAMELIST and in MOVERS
+	move.l	MV_Z(a1),d0		; into its matrix in the world list and in MOVERS
 	LEL	d0
 	GETL	4(a0),d1
 	move.l	d1,a2
 	move.l	d0,48(a2)
 	move.w	d7,d1
 	lsl.w	#6,d1
-	lea	M_MOVERS+60,a2
+	move.l	ph_mmovers,a2
+	add.w	#60,a2
 	move.l	d0,(a2,d1.w)
 	lea	32(a0),a0
 	lea	MSZ(a1),a1
 	addq.w	#1,d7
-	cmp.w	#NMOVERS,d7
+	cmp.w	ph_nmovers,d7
 	blt	.next
-	rts
+.end	rts
 
 ; C set if the player is within 1.8 of the mover at a0 across, and level with it (d6: its z)
 nearmover:
@@ -1058,17 +1250,17 @@ under:
 
 ; Z clear if height d0 is under the water's surface with px, py over the pool
 inpool:
-	cmp.l	#WATERZ,d0
+	cmp.l	ph_waterz,d0
 	bge.s	.no
 	move.l	px,d0
-	cmp.l	#POOLX0,d0
+	cmp.l	ph_poolx0,d0
 	blt.s	.no
-	cmp.l	#POOLX1,d0
+	cmp.l	ph_poolx1,d0
 	bgt.s	.no
 	move.l	py,d0
-	cmp.l	#POOLY0,d0
+	cmp.l	ph_pooly0,d0
 	blt.s	.no
-	cmp.l	#POOLY1,d0
+	cmp.l	ph_pooly1,d0
 	bgt.s	.no
 	moveq	#1,d0
 	rts
@@ -1148,8 +1340,10 @@ move:
 	bra.s	.j9
 .j1	tst.b	wet
 	beq.s	.j9
-	cmp.l	#WATERZ-SURFBAND,pz
-	blt.s	.j2
+	move.l	ph_waterz,d0
+	sub.l	#SURFBAND,d0
+	cmp.l	pz,d0
+	bgt.s	.j2
 	move.l	#JUMP,vz
 	bra.s	.j9
 .j2	cmp.l	#SWIM,vz
@@ -1180,22 +1374,23 @@ move:
 	bra.s	.z2
 .z1	add.l	d0,d5
 .z2	dbra	d1,.z1
-.z3	PUTL	px,M_TRACE+4
-	PUTL	py,M_TRACE+8
-	PUTL	pz,M_TRACE+12
+.z3	move.l	ph_mtrace,a0		; the player's TRACE in the move list
+	PUTL	px,4(a0)
+	PUTL	py,8(a0)
+	PUTL	pz,12(a0)
 	move.l	px,d0
 	add.l	d6,d0
 	LEL	d0
-	move.l	d0,M_TRACE+16
+	move.l	d0,16(a0)
 	move.l	py,d0
 	add.l	d7,d0
 	LEL	d0
-	move.l	d0,M_TRACE+20
+	move.l	d0,20(a0)
 	move.l	pz,d0
 	add.l	d5,d0
 	LEL	d0
-	move.l	d0,M_TRACE+24
-	RUN	MOVELIST		; (the movers where they are now, then the move)
+	move.l	d0,24(a0)
+	RUNV	ph_move			; (the movers where they are now, then the move)
 	GETL	TRACERES+4,d0
 	move.l	d0,px
 	GETL	TRACERES+8,d0
@@ -1242,9 +1437,9 @@ move:
 	clr.l	vz
 .fell	cmp.l	#-$a0000,pz		; out of the world somehow: back to the start
 	bge.s	.done
-	move.l	#START_X,px
-	move.l	#START_Y,py
-	move.l	#START_Z,pz
+	move.l	ph_startx,px
+	move.l	ph_starty,py
+	move.l	ph_startz,pz
 	clr.l	vz
 .done	rts
 
@@ -1271,9 +1466,9 @@ checkwin:
 	blt.s	.d
 	cmp.l	#$80000,pz
 	blt.s	.d
-	move.l	#ALTARX,d0
+	move.l	ph_altarx,d0
 	sub.l	px,d0
-	move.l	#ALTARY,d1
+	move.l	ph_altary,d1
 	sub.l	py,d1
 	bsr	hypot
 	cmp.l	#$16666,d0
@@ -1329,10 +1524,13 @@ tint:
 
 ; the camera into the list (fallen: the eyes sink to the floor)
 camera:
-	PUTL	px,L_SKYM+16		; the sky's dome goes with the player
-	PUTL	py,L_SKYM+32
-	PUTL	pz,L_SKYM+48
-	cmp.b	#1,over
+	move.l	ph_skym,d0		; the sky's dome goes with the player (if there is one)
+	beq.s	.c9
+	move.l	d0,a0
+	PUTL	px,16(a0)
+	PUTL	py,32(a0)
+	PUTL	pz,48(a0)
+.c9	cmp.b	#1,over
 	bne.s	.c0
 	cmp.l	#$5000,deadeye
 	bge.s	.c0
@@ -1389,7 +1587,7 @@ machete:
 ; every enemy in front of the player within reach takes a blow
 hitenemies:
 	lea	enram,a1
-	moveq	#NEN-1,d7
+	COUNT	ph_nen,d7,.x
 .e	move.w	E_STATE(a1),d0
 	cmp.w	#5,d0
 	bge	.n			; (dead, gone)
@@ -1444,13 +1642,13 @@ hitenemies:
 	move.w	#HURTT,E_TIMER(a1)
 .n	lea	ESZ(a1),a1
 	dbra	d7,.e
-	rts
+.x	rts
 
 ; a vine curtain in front within reach is cut
 cutvines:
-	lea	MOVERTAB,a0
+	move.l	ph_movertab,a0
 	lea	mvram,a1
-	moveq	#NMOVERS-1,d7
+	COUNT	ph_nmovers,d7,.x
 .v	cmp.b	#3,(a0)
 	bne.s	.n
 	tst.w	MV_STATE(a1)
@@ -1481,7 +1679,7 @@ cutvines:
 .n	lea	32(a0),a0
 	lea	MSZ(a1),a1
 	dbra	d7,.v
-	rts
+.x	rts
 
 ; the machete's two triangles on the screen: turned about its grip, swinging, bobbing
 MPX		equ	418		; the grip
@@ -1619,7 +1817,7 @@ hudbar:
 enemies:
 	; wake the sleepers once enough idols are found
 	lea	enram,a1
-	moveq	#NEN-1,d7
+	COUNT	ph_nen,d7,.x
 .w	tst.w	E_STATE(a1)
 	bne.s	.w1
 	move.w	E_FLAGS(a1),d0
@@ -1641,8 +1839,9 @@ enemies:
 	dbra	d7,.w
 	; the sight lines: from each awake enemy's eyes to the player's
 	lea	enram,a1
-	move.l	#SIGHTTR,a3
-	moveq	#NEN-1,d7
+	move.l	ph_sight,a3
+	move.w	ph_nen,d7
+	subq.w	#1,d7
 .s	bsr	etype
 	move.l	E_X(a1),d0
 	move.l	E_Y(a1),d1
@@ -1676,31 +1875,32 @@ enemies:
 .s1	lea	52(a3),a3
 	lea	ESZ(a1),a1
 	dbra	d7,.s
-	RUN	SIGHTLIST
+	RUNV	ph_sight
 	; each one's mind, and its move
 	lea	enram,a1
-	move.l	#ENEMYTR,a3
-	lea	SRES,a4
+	move.l	ph_enlist,a3
+	move.l	ph_sres,a4
 	moveq	#0,d7
 .e	bsr	think
 	lea	52(a3),a3
 	lea	40(a4),a4
 	lea	ESZ(a1),a1
 	addq.w	#1,d7
-	cmp.w	#NEN,d7
+	cmp.w	ph_nen,d7
 	blt.s	.e
-	RUN	ENEMYLIST
+	RUNV	ph_enlist
 	; where they ended, and their pictures
 	lea	enram,a1
-	lea	ERES,a3
-	lea	ENMODEL,a4
-	moveq	#NEN-1,d7
+	move.l	ph_eres,a3
+	move.l	ph_enmodel,a4
+	move.w	ph_nen,d7
+	subq.w	#1,d7
 .r	bsr	settle
 	lea	40(a3),a3
 	lea	16(a4),a4
 	lea	ESZ(a1),a1
 	dbra	d7,.r
-	rts
+.x	rts
 
 ; the enemy at a1 decides, and its TRACE at a3 is filled in (its sight line's result at a4)
 think:
@@ -2045,10 +2245,10 @@ settle:
 ; ---- pickups and darts ---------------------------------------------------------------------------
 
 pickups:
-	lea	PICKUPS,a0
+	move.l	ph_pickups,a0
 	lea	taken,a1
-	move.l	#SPR_PICK,a4
-	moveq	#NPICK-1,d7
+	move.l	ph_sprpick,a4
+	COUNT	ph_npick,d7,.x
 .p	tst.b	(a1)
 	bne	.hid
 	GETL	8(a0),d4		; the bottom
@@ -2113,17 +2313,17 @@ pickups:
 	addq.l	#1,a1
 	lea	32(a4),a4
 	dbra	d7,.p
-	move.w	dt,d0
+.x	move.w	dt,d0
 	add.w	d0,ticksum
 	rts
 
 ; the dart throwers: each throws a dart every DARTPERIOD ticks, which flies south across the
 ; corridor and hurts the player it meets
 darts:
-	lea	DARTS,a0
+	move.l	ph_darts,a0
 	lea	dartram,a1
-	move.l	#SPR_DART,a4
-	moveq	#NDART-1,d7
+	move.l	ph_sprdart,a4
+	COUNT	ph_ndart,d7,.x
 .d	move.w	dt,d0
 	sub.w	d0,4(a1)
 	bgt.s	.fly
@@ -2142,7 +2342,7 @@ darts:
 	move.w	dt,d0
 	mulu	#DARTRATE,d0
 	add.l	d0,d1
-	cmp.l	#DARTLEN,d1
+	cmp.l	ph_dartlen,d1
 	bge.s	.gone
 	move.l	d1,(a1)
 	GETL	4(a0),d2		; y = the start's less the flight
@@ -2185,7 +2385,7 @@ darts:
 	addq.l	#6,a1
 	lea	32(a4),a4
 	dbra	d7,.d
-	rts
+.x	rts
 
 ; ---- the words on the screen ------------------------------------------------------------------
 
@@ -2331,6 +2531,19 @@ t_begin:	dc.b	" SPACE, F OR A CLICK TO BEGIN ",0
 t_quit:		dc.b	" Q TO QUIT ",0
 	even
 
+f_common:	dc.b	20,"/GAMES/VC/VINECOMMON"
+f_sound:	dc.b	17,"/GAMES/VC/VINESND"
+f_phase7:	dc.b	16,"/GAMES/VC/PHASE7"
+t_cant:		dc.b	13,"VINECROWN: CAN'T LOAD ",0
+t_err:		dc.b	" (ERROR $",0
+t_err2:		dc.b	")",13,0
+	even
+; the MLI's parameter tables (little endian, 24 bit pointers: filled in as they are used)
+mli_open:	dc.b	3,0,0,0,0,0,0,0		; OPEN: path, I/O buffer, ref_num
+mli_read:	dc.b	4,0,0,0,0,0,$80,0,0	; READ: ref_num, buffer, request ($8000), got
+mli_close:	dc.b	1,0			; CLOSE: ref_num
+	even
+
 ; each enemy type's sounds: noticing the player, striking, hit, dying
 esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_RUSTLE,SFX_LASH,SFX_HIT,SFX_CREEPDIE
@@ -2349,10 +2562,10 @@ vz:		ds.l	1		; its speed up, a tick
 lastvz:		ds.l	1
 deadeye:	ds.l	1		; how far the eyes have sunk (fallen)
 msgptr:		ds.l	1
-mvram:		ds.b	MSZ*NMOVERS
+mvram:		ds.b	MSZ*MAXMOV
 	even
-enram:		ds.b	ESZ*NEN
-dartram:	ds.b	6*NDART		; per dart: its flight so far (-1 none), the timer
+enram:		ds.b	ESZ*MAXEN
+dartram:	ds.b	6*MAXDART	; per dart: its flight so far (-1 none), the timer
 yaw:		ds.w	1
 pitch:		ds.w	1
 roll:		ds.w	1
@@ -2390,10 +2603,48 @@ ground:		ds.b	1
 wet:		ds.b	1
 surf:		ds.b	1		; the ground's surface byte
 over:		ds.b	1		; 0 playing, 1 fallen, 2 won
-taken:		ds.b	NPICK
+taken:		ds.b	MAXPICK
 	even
-
-	dcb.b	DATA-*,0		; the data at $30000
-	incbin	"vinegfx.bin"
-	dcb.b	SOUNDS-*,0		; the sounds at $220000
-	incbin	"vinesnd.bin"
+; the phase's header, as the program uses it (big endian; the same order as the header's
+; fields from PH_WORLD on: 19 addresses, 8 words, 13 longs)
+ph_world:	ds.l	1		; its world list
+ph_init:	ds.l	1		; the init list (COLLIDEMESH)
+ph_move:	ds.l	1		; the move list (MOVERS, the player's TRACE)
+ph_enlist:	ds.l	1		; the enemies' TRACEs
+ph_sight:	ds.l	1		; their sight lines
+ph_mtrace:	ds.l	1		; the player's TRACE
+ph_mmovers:	ds.l	1		; MOVERS
+ph_skym:	ds.l	1		; the sky's MATRIX (0: no sky)
+ph_enmodel:	ds.l	1		; each enemy's model's commands
+ph_eres:	ds.l	1		; the enemies' TRACE results
+ph_sres:	ds.l	1		; their sight lines' results
+ph_enemies:	ds.l	1		; the tables: the enemies
+ph_pickups:	ds.l	1		; the pickups
+ph_darts:	ds.l	1		; the dart throwers
+ph_movertab:	ds.l	1		; the movers
+ph_hear:	ds.l	1		; where the crushers and darts are heard
+ph_lgrid:	ds.l	1		; the light grid
+ph_sprpick:	ds.l	1		; the pickups' sprites
+ph_sprdart:	ds.l	1		; the darts' sprites
+ph_nen:		ds.w	1		; how many enemies
+ph_npick:	ds.w	1		; pickups
+ph_ndart:	ds.w	1		; dart throwers
+ph_nmovers:	ds.w	1		; movers
+ph_nhear:	ds.w	1		; hearing zones
+ph_gridw:	ds.w	1		; the light grid's width, height (cells)
+ph_gridh:	ds.w	1
+ph_yaw:		ds.w	1		; the way you face at the start
+ph_startx:	ds.l	1		; where you start (16.16)
+ph_starty:	ds.l	1
+ph_startz:	ds.l	1
+ph_altarx:	ds.l	1		; the altar
+ph_altary:	ds.l	1
+ph_poolx0:	ds.l	1		; the pool
+ph_poolx1:	ds.l	1
+ph_pooly0:	ds.l	1
+ph_pooly1:	ds.l	1
+ph_waterz:	ds.l	1		; its surface
+ph_hearz:	ds.l	1		; the crushers are heard below this
+ph_gridz0:	ds.l	1		; the light grid's bottom
+ph_dartlen:	ds.l	1		; how far a dart flies
+iobuf:		ds.b	1024		; the MLI's buffer for an open file

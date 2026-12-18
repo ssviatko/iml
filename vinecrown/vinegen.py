@@ -2,9 +2,10 @@
 # Vinecrown's data (docs/vinecrown.md): an overgrown jungle ziggurat built of textured
 # triangles with baked light maps, its moving stones and vines, its enemies' pictures and
 # the tables and command lists the game runs on, for both versions (vinecrown68.s and
-# vinecrown816.a). Writes vinegfx.bin (loaded at DATA, $30000: every address in it is
-# absolute) and where things are in it, vinegfx.i (vasm, 68000) and vinegfx.a (ACME,
-# 65816). Needs numpy.
+# vinecrown816.a). Writes the common data, vinecommon.bin (at $30000), and phase 7, the
+# ziggurat, vinephase7.bin (at $400000, its header first): every address in them is
+# absolute. vinecommon.i (vasm, 68000) and vinecommon.a (ACME, 65816) name what the
+# programs may use; vinephase7.i lists the phase's own names, only to look at. Needs numpy.
 #
 # usage: vinegen.py outdir
 #
@@ -17,7 +18,14 @@
 import math, random, struct, sys
 import numpy as np
 
-DATA = 0x30000
+COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $200000
+COMMONEND = 0x200000
+PHASE = 0x400000            # the phase window: one phase's data (PHASEn), 4MB
+PHASEEND = 0x800000
+PHDRSIZE = 256              # the phase's header, at PHASE
+PHASENUM = 7                # this script's phase: the ziggurat
+# the most of each thing a phase may have (the programs' tables are this big)
+MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 32, 64, 16, 32, 16
 DEPTHBUF = 0x300000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
@@ -1374,30 +1382,59 @@ for i, (tx, ty, tz) in enumerate(ferns):
 _fl = light_at(np.array(FV), np.array(FN)) * np.array(FDARK) + np.array(FADD)
 FLIGHT = np.clip(_fl * 220 + 20, 30, 255).astype(np.uint8)
 
-# ---- the layout of vinegfx.bin ----------------------------------------------------------------
+# ---- the layout of the two files ----------------------------------------------------------------
 
 out = bytearray()
 sym = {}
 
 
+# Two files: the common data (VINECOMMON, at $30000: what every phase shares: the textures,
+# the creatures' models, the lists drawn before and after the world, the player's TRACE
+# result) and the phase's (PHASE7 for the ziggurat, at $400000: its header, level, light
+# map, foliage, things, tables and lists). place() puts into the bank chosen by bank().
+BANKS = {'C': [COMMON, bytearray()], 'P': [PHASE, bytearray()]}
+PLACED = {}
+CUR = ['C']
+
+
+def bank(b):
+    CUR[0] = b
+
+
 def place(name, data, align=4):
-    while len(out) % align:
-        out.append(0)
-    sym[name] = DATA + len(out)
-    out.extend(data)
+    base, buf = BANKS[CUR[0]]
+    while len(buf) % align:
+        buf.append(0)
+    sym[name] = base + len(buf)
+    PLACED[name] = CUR[0]
+    buf.extend(data)
 
 
+def patch(name, off, data):
+    base, buf = BANKS[PLACED[name]]
+    a = sym[name] - base + off
+    buf[a:a + len(data)] = data
+
+
+# the phase's header (filled in at the end), its texture table (every texture: the common
+# ones, the same in every phase, then its own: the light map), and the common table
+# (the common textures alone, for the status bar and the machete)
+assert textures[-1][0] == 'T_LIGHTMAP'
+NCOMTEX = len(textures) - 1
+bank('P')
+place('PHDR', bytes(PHDRSIZE))
 place('TEXTAB', bytes(12 * len(textures)))
+bank('C')
+place('COMMONTEX', bytes(12 * NCOMTEX))
 for i, (n, (w, h, fmt, px)) in enumerate(textures):
-    while len(out) % 4:
-        out.append(0)
-    addr = DATA + len(out)
-    struct.pack_into('<IBBBBI', out, sym['TEXTAB'] - DATA + i * 12, addr, w.bit_length() - 1,
-                     h.bit_length() - 1, fmt, 0 if fmt == 2 else 1, 0)
-    if fmt == 2:
-        out.extend(bytes(px))
-    else:
-        out.extend(struct.pack('<%dH' % len(px), *px))
+    bank('P' if i >= NCOMTEX else 'C')
+    place('_tx%d' % i, bytes(px) if fmt == 2 else struct.pack('<%dH' % len(px), *px))
+    e = struct.pack('<IBBBBI', sym['_tx%d' % i], w.bit_length() - 1, h.bit_length() - 1, fmt,
+                    0 if fmt == 2 else 1, 0)
+    patch('TEXTAB', i * 12, e)
+    if i < NCOMTEX:
+        patch('COMMONTEX', i * 12, e)
+bank('P')
 place('VERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in verts))
 place('SKYVERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in sky_v))
 # the trees' and ferns' vertices: x, y, z, the light, (0) x 3
@@ -1425,6 +1462,7 @@ for (poses, tris) in MODELS:
     for pv in poses:
         pose_off.append(len(pv_b))
         pv_b += b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in pv)
+bank('C')
 place('POSEVERTS', pv_b)
 POSEADDR = [sym['POSEVERTS'] + o for o in pose_off]
 place('POSEADDR', b''.join(struct.pack('<I', a) for a in POSEADDR))
@@ -1455,10 +1493,11 @@ def model_tri(t, level):
 def enemy_face(x, y):
     # at first each faces the way in (the player's start)
     return int(round(math.atan2(START[1] - y, START[0] - x) / (2 * math.pi) * 65536)) & 0xffff
+place('TRACERES', bytes(40))
+bank('P')
 place('COLLTRIS', b''.join(struct.pack('<HHH', a, b, c) for (a, b, c, s) in coll))
 place('COLLSURF', bytes(s for (a, b, c, s) in coll))
 place('LIGHTGRID', lightgrid)
-place('TRACERES', bytes(40))
 
 
 def cmd(code, flags, params):
@@ -1478,6 +1517,7 @@ def make_list(name, items):
     for n in offs:
         if not n.startswith('_'):
             sym[n] = sym[name] + offs[n]
+            PLACED[n] = PLACED[name]
     return offs
 
 
@@ -1535,14 +1575,30 @@ for i in range(3):
                        50, 4)
 light_cmd = struct.pack('<BBHII', 1, 0, 0, fx(0.8), 0)
 
-items = [
+# A frame runs three lists: PRELIST (common: where it draws, the camera, clear), the
+# phase's WORLDLIST, then POSTLIST (common: the machete and the status bar)
+bank('C')
+make_list('PRELIST', [
     ('L_TARGET', cmd(1, 0, struct.pack('<IhhHhhhh', 0, 0, 0, 0, 0, 0, VIEW_W, VIEW_H))),
     ('L_DEPTH', cmd(2, 0, struct.pack('<IBB', DEPTHBUF, 1, 0))),
     ('L_CAMERA', cmd(3, 1, struct.pack('<IIIhhhIhhI', fx(START[0]), fx(START[1]), fx(START[2] + EYE), START[3], 0,
                                          0, fx(VIEW_W / 2), VIEW_W // 2, VIEW_H // 2, fx(0.05)))),
-    ('L_TEXTURES', cmd(4, 0, struct.pack('<IH', sym['TEXTAB'], len(textures)))),
     ('L_NOLIGHT', cmd(5, 0, struct.pack('<BBHII', 0, 0, 0, 0, 0))),
     ('L_CLEAR', cmd(6, 3, struct.pack('<H', 0))),
+    ('_pe', cmd(0, 0, b'')),
+])
+make_list('POSTLIST', [
+    ('_ptx', cmd(4, 0, struct.pack('<IH', sym['COMMONTEX'], NCOMTEX))),
+    ('L_MACHETE', cmd(43, 0, mach)),
+    ('L_TARGETBAR', cmd(1, 0, struct.pack('<IhhHhhhh', 0, 0, 0, 0, 0, VIEW_H, VIEW_W, 272))),
+    ('L_CLEARBAR', cmd(6, 1, struct.pack('<H', 0x121))),
+    ('L_HBAR', cmd(43, 0, hbar)),
+    ('L_HUD', cmd(12, 0, hud)),
+    ('_po', cmd(0, 0, b'')),
+])
+bank('P')
+items = [
+    ('L_TEXTURES', cmd(4, 0, struct.pack('<IH', sym['TEXTAB'], len(textures)))),
     ('L_SKYM', cmd(40, 0, matrix(0))),      # (the program moves it with the player)
     ('_skyv', cmd(41, 0, struct.pack('<IHH', sym['SKYVERTS'], len(sky_v), 12))),
     ('_skyt', cmd(42, 0, sky)),
@@ -1585,18 +1641,13 @@ items += [
     ('L_SPRITES', cmd(12, 0x80, struct.pack('<H', NSPR) + sprites)),
     ('_watv', cmd(41, 0, struct.pack('<IHH', sym['VERTS'], nlevel_verts, 12))),
     ('L_TRIWATER', cmd(42, 0, water)),
-    ('L_MACHETE', cmd(43, 0, mach)),
-    ('L_TARGETBAR', cmd(1, 0, struct.pack('<IhhHhhhh', 0, 0, 0, 0, 0, VIEW_H, VIEW_W, 272))),
-    ('L_CLEARBAR', cmd(6, 1, struct.pack('<H', 0x121))),
-    ('L_HBAR', cmd(43, 0, hbar)),
-    ('L_HUD', cmd(12, 0, hud)),
     ('L_END', cmd(0, 0, b'')),
 ]
-offs = make_list('FRAMELIST', items)
+offs = make_list('WORLDLIST', items)
 # each enemy's model in the frame list, 16 bytes: its MATRIX, VERTICES and TRIANGLES
-place('ENMODEL', b''.join(struct.pack('<IIII', sym['FRAMELIST'] + offs['L_ENM%d' % i], sym['FRAMELIST'] + offs['L_ENV%d' % i],
-                                      sym['FRAMELIST'] + offs['L_ENT%d' % i], 0) for i in range(NEN)))
-mover_mat = [sym['FRAMELIST'] + offs['L_MOVM%d' % i] for i in range(len(movers))]
+place('ENMODEL', b''.join(struct.pack('<IIII', sym['WORLDLIST'] + offs['L_ENM%d' % i], sym['WORLDLIST'] + offs['L_ENV%d' % i],
+                                      sym['WORLDLIST'] + offs['L_ENT%d' % i], 0) for i in range(NEN)))
+mover_mat = [sym['WORLDLIST'] + offs['L_MOVM%d' % i] for i in range(len(movers))]
 
 make_list('INITLIST', [
     ('I_MESH', cmd(44, 1, struct.pack('<IHHIII', sym['VERTS'], len(verts), 12, sym['COLLTRIS'], len(coll),
@@ -1640,7 +1691,9 @@ for ti, et in enumerate(ETYPES):
     b += struct.pack('<IBBBBHHI', fx(et['sight']), ti * VM.NPOSES, et['wsh'], et['ish'],
                      int(round(256 * 4 / et['windup'])), len(tris), len(poses[0]), sym['LBASE%d' % ti])
     et_b += b + bytes(64 - len(b))
+bank('C')
 place('ETYPES', et_b)
+bank('P')
 # enemies, 16 bytes: x, y, z of the box's center, type, flags, the way it faces
 place('ENEMIES', b''.join(struct.pack('<IIIBBH', fx(x), fx(y), fx(z + ETYPES[ty]['hz'] + 1 / 128), ty, fl,
                                       enemy_face(x, y)) for (x, y, z, ty, fl) in enemies))
@@ -1658,41 +1711,67 @@ for i, mv in enumerate(movers):
     mt += struct.pack('<BBHIIIIIII', mv['kind'], mv['need'], mv['phase'], mover_mat[i], fx(mv['zlo']), fx(mv['zhi']),
                       fx(mv['z']), fx(mv['x']), fx(mv['y']), 0)
 place('MOVERTAB', mt)
-sym['NMOVERS'] = len(movers)
-sym['DATAEND'] = DATA + len(out)
+# the phase's header: where its lists and tables are, how many of each thing, where you
+# start, the pool, the altar, the light grid (little endian; PH_name = a field's offset)
+assert NEN <= MAXEN and NPICK <= MAXPICK and NDART <= MAXDART and len(movers) <= MAXMOV and NHEAR <= MAXHEAR
+PH_FIELDS = [
+    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 1),
+    ('WORLD', 'I', sym['WORLDLIST']), ('INIT', 'I', sym['INITLIST']), ('MOVE', 'I', sym['MOVELIST']),
+    ('ENLIST', 'I', sym['ENEMYLIST']), ('SIGHT', 'I', sym['SIGHTLIST']), ('MTRACE', 'I', sym['M_TRACE']),
+    ('MMOVERS', 'I', sym['M_MOVERS']), ('SKYM', 'I', sym['L_SKYM']), ('ENMODEL', 'I', sym['ENMODEL']),
+    ('ERES', 'I', sym['ERES']), ('SRES', 'I', sym['SRES']), ('ENEMIES', 'I', sym['ENEMIES']),
+    ('PICKUPS', 'I', sym['PICKUPS']), ('DARTS', 'I', sym['DARTS']), ('MOVERTAB', 'I', sym['MOVERTAB']),
+    ('HEAR', 'I', sym['HEARCRUSH']), ('LGRID', 'I', sym['LIGHTGRID']),
+    ('SPRPICK', 'I', sym['L_SPRITES'] + 6 + 32 * NSTATIC), ('SPRDART', 'I', sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NPICK)),
+    ('NEN', 'H', NEN), ('NPICK', 'H', NPICK), ('NDART', 'H', NDART), ('NMOVERS', 'H', len(movers)),
+    ('NHEAR', 'H', NHEAR), ('GRIDW', 'H', W), ('GRIDH', 'H', H), ('YAW', 'H', START[3]),
+    ('STARTX', 'I', fx(START[0])), ('STARTY', 'I', fx(START[1])), ('STARTZ', 'I', fx(START[2])),
+    ('ALTARX', 'I', fx(ALTAR[0])), ('ALTARY', 'I', fx(ALTAR[1])),
+    ('POOLX0', 'I', fx(POOL[0])), ('POOLX1', 'I', fx(POOL[1])), ('POOLY0', 'I', fx(POOL[2])), ('POOLY1', 'I', fx(POOL[3])),
+    ('WATERZ', 'I', fx(WATERZ)), ('HEARZ', 'I', fx(HEARZ)), ('GRIDZ0', 'I', fx(GZ0)), ('DARTLEN', 'I', fx(DARTLEN)),
+]
+hdr = b''
+phoff = {}
+for (n, f, v) in PH_FIELDS:
+    phoff['PH_' + n] = len(hdr)
+    hdr += struct.pack('<' + f, v)
+assert len(hdr) <= PHDRSIZE
+patch('PHDR', 0, hdr)
 
-sym.update({
-    'DEPTHBUF': DEPTHBUF, 'START_X': fx(START[0]), 'START_Y': fx(START[1]), 'START_Z': fx(START[2]),
-    'START_YAW': START[3], 'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'WATERZ': fx(WATERZ),
-    'POOLX0': fx(POOL[0]), 'POOLX1': fx(POOL[1]), 'POOLY0': fx(POOL[2]), 'POOLY1': fx(POOL[3]),
-    'NEN': NEN, 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0, 'P_HURT': VM.HURT0,
-    'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'NPICK': NPICK, 'NDART': NDART, 'NHEAR': NHEAR, 'HEARZ': fx(HEARZ), 'NSTATIC': NSTATIC, 'NSPR': NSPR,
-    'SPR_PICK': sym['L_SPRITES'] + 6 + 32 * NSTATIC,
-    'SPR_DART': sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NPICK),
-    'ENEMYTR': sym['ENEMYLIST'], 'SIGHTTR': sym['SIGHTLIST'],
-    'ALTARX': fx(ALTAR[0]), 'ALTARY': fx(ALTAR[1]), 'ALTARZ': fx(9.0),
-    'DARTLEN': fx(DARTLEN), 'BARX': BARX, 'BARW': BARW,
-    'GRIDW': W, 'GRIDH': H, 'GRIDZ0': fx(GZ0),
-    'MAPW': fx(W), 'MAPH': fx(H),
+# what the programs may use: the common data's names and the constants every phase shares,
+# the header's offsets, the texture numbers (vinecommon.i, .a). The phase's own names go to
+# vinephase7.i, only to look at.
+common = {k: v for k, v in sym.items() if PLACED.get(k) == 'C' and not k.startswith('_')}
+common.update(phoff)
+common.update({
+    'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
+    'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
+    'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
+    'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
 })
 for n, i in TX.items():
-    sym[n] = i
-if DATA + len(out) > DEPTHBUF:
-    raise SystemExit('the data runs into the depth buffer')
+    common[n] = i
+phase = {k: v for k, v in sym.items() if PLACED.get(k) == 'P' and not k.startswith('_')}
+phase.update({'NEN': NEN, 'NPICK': NPICK, 'NDART': NDART, 'NMOVERS': len(movers), 'NSTATIC': NSTATIC, 'NSPR': NSPR})
+cbuf, pbuf = BANKS['C'][1], BANKS['P'][1]
+if COMMON + len(cbuf) > COMMONEND:
+    raise SystemExit('the common data runs past $%X' % COMMONEND)
+if PHASE + len(pbuf) > PHASEEND:
+    raise SystemExit('the phase runs past $%X' % PHASEEND)
 
 outdir = sys.argv[1] if len(sys.argv) > 1 else '.'
-open(outdir + '/vinegfx.bin', 'wb').write(out)
-names = sorted(sym, key=lambda k: (sym[k], k))
-with open(outdir + '/vinegfx.i', 'w') as f:
-    f.write('; vinegfx.i - made by vinegen.py: where things are in vinegfx.bin (at $%X)\n' % DATA)
-    for k in names:
-        f.write('%-16s equ\t$%X\n' % (k, sym[k] & 0xffffffff))
-with open(outdir + '/vinegfx.a', 'w') as f:
-    f.write('; vinegfx.a - made by vinegen.py: where things are in vinegfx.bin (at $%X)\n' % DATA)
-    for k in names:
-        f.write('%-16s = $%X\n' % (k, sym[k] & 0xffffffff))
-print('vinegen: %d bytes, $%X-$%X, %d textures, %d vertices, %d level + %d mover triangles, %d collision, '
+open(outdir + '/vinecommon.bin', 'wb').write(cbuf)
+open(outdir + '/vinephase%d.bin' % PHASENUM, 'wb').write(pbuf)
+for (fn, d, title, fmt) in (('vinecommon.i', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s equ\t$%X\n'),
+                            ('vinecommon.a', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s = $%X\n'),
+                            ('vinephase%d.i' % PHASENUM, phase, 'phase %d (PHASE%d, at $%X): to look at only'
+                             % (PHASENUM, PHASENUM, PHASE), '%-16s equ\t$%X\n')):
+    with open(outdir + '/' + fn, 'w') as f:
+        f.write('; %s - made by vinegen.py: %s\n' % (fn, title))
+        for k in sorted(d, key=lambda k: (d[k], k)):
+            f.write(fmt % (k, d[k] & 0xffffffff))
+print('vinegen: common $%X-$%X, phase %d $%X-$%X, %d textures, %d vertices, %d level + %d mover triangles, %d collision, '
       'light map %d x %d, %d enemies, %d sprites, %d trees + %d palms + %d ferns (%d vertices, %d triangles)' %
-      (len(out), DATA, DATA + len(out) - 1, len(textures), len(verts), len(lvl_tris),
+      (COMMON, COMMON + len(cbuf) - 1, PHASENUM, PHASE, PHASE + len(pbuf) - 1, len(textures), len(verts), len(lvl_tris),
        sum(len(t) for t in mov_tris), len(coll), LMW, lmh, NEN, NSPR, len(trees), len(palms), len(ferns),
        len(FV), len(FT)))

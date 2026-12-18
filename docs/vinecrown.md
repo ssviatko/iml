@@ -15,11 +15,17 @@ Starting it
 -----------
 
 `make` builds both (`make vinecrown` builds just these; the generator needs Python's
-numpy). Start a server and fconsole or qconsole, then load the game at $20000 and run it
-from the monitor:
+numpy) and the GAMES volume, games.vol, which holds the game's data. The servers mount it
+as device 1 through the link vol1 -> games.vol, which make also makes. Start a server and
+fconsole or qconsole, then load the game at $20000 and run it from the monitor:
 
     68000:   ./bload -a 20000h vinecrown/vinecrown68.bin     then   G 20000
     65816:   ./bload -a 20000h vinecrown/vinecrown816.bin    then   G 020000
+
+The programs are code alone. When it starts, the game loads its data from /GAMES/VC (see
+"The data and loading" below). If it can't, it prints, for example, "VINECROWN: CAN'T
+LOAD /GAMES/VC/PHASE7 (ERROR $46)" and goes back to the monitor ($46 is the MLI's "file
+not found": check that vol1 points at games.vol).
 
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
@@ -134,8 +140,41 @@ and within 60 degrees either side of straight ahead. The swing also cuts vines i
 How it works
 ------------
 
-vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $220000, with sndlib.py
-(docs/game-sound.md). vinegen.py builds vinegfx.bin, loaded at $30000. It holds:
+### The data and loading
+
+The game is built to have many phases (docs/vinecrown-phases-proposal.md). Today's
+ziggurat is phase 7. The data is in three files in /GAMES/VC on the GAMES volume, and
+the program loads each with the MLI (OPEN, then READs of 32K until the end of the file,
+then CLOSE) when it starts:
+
+| File | Loaded at | What |
+|------|-----------|------|
+| VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
+| VINESND | $200000 | the sound effects |
+| PHASE7 | $400000 | the phase: its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the tables and the lists |
+
+The memory from $300000 holds the depth buffer, and the phase window runs from $400000
+to $7FFFFF (4MB a phase). The program itself, at $20000, must stay below $30000.
+
+The **phase header** is the phase's first 256 bytes, little endian: the magic "VCPH"
+(PH_MAGICV), the phase's number and version, then the addresses of its lists (the world,
+init, move, enemy and sight lists), the places in them the program writes to (the
+player's TRACE, MOVERS, the sky's MATRIX, the enemies' models), its tables and sprites,
+then the counts (enemies, pickups, dart throwers, movers, hearing zones, the light grid's
+size), the start, the altar, the pool, the water's surface and the other numbers that
+differ from phase to phase. vinegen.py writes the field offsets (PH_...) into
+vinecommon.i and .a. After loading, the program checks the magic and copies the header
+into its own variables (ph_world ... ph_dartlen; the 68000 turns each number round to
+big endian), and refuses a phase with more of anything than its tables hold (MAXEN 32
+enemies, MAXPICK 64 pickups, MAXDART 16 dart throwers, MAXMOV 32 movers). A frame runs
+three lists in a row: PRELIST, the phase's world list and POSTLIST. Hardware state (the
+target, the camera, the light) carries from one list to the next.
+
+### What is in the data
+
+vinesnd.py builds vinesnd.bin, the 25 sound effects, with sndlib.py
+(docs/game-sound.md). vinegen.py builds vinecommon.bin and vinephase7.bin. Between them
+they hold:
 
 * 38 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
@@ -168,9 +207,10 @@ vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $220000, with snd
   drawn;
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * tables: the enemy types, the enemies, the pickups, the dart throwers, the movers;
-* the command lists: the init list (COLLIDEMESH), the frame list (the sky dome, the
-  level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and TRIANGLES, the sprites, the water, the machete as two SCREENTRIS triangles,
-  the status bar), the move list (MOVERS and the player's TRACE in move mode), and the
+* the command lists: the init list (COLLIDEMESH), the world list (the sky dome, the
+  level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and
+  TRIANGLES, the sprites, the water), PRELIST and POSTLIST (the machete as two
+  SCREENTRIS triangles, the status bar), the move list (MOVERS and the player's TRACE in move mode), and the
   enemy and sight lists (a TRACE an enemy each).
 
 Each frame the program:
@@ -194,8 +234,8 @@ Each frame the program:
    changes, its triangles' light;
 8. picks up fruit and idols in reach, and moves the darts;
    (the sounds are started where they happen, by sfx_play)
-9. puts the camera, the machete's corners and the health bar into the frame list, runs
-   it, draws the messages, and flips the page.
+9. puts the camera, the machete's corners and the health bar into the lists, runs
+   PRELIST, the world list and POSTLIST, draws the messages, and flips the page.
 
 The hardware draws everything and does all the collision, so the program's own work in a
 frame is small, whatever is on the screen.

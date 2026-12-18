@@ -436,7 +436,9 @@ Building it in stages
 
 1. **The engine:** the phase header, the common/phase split and the loader. Today's
    ziggurat runs as phase 7, unchanged, loaded from /GAMES/VC (the volume build is
-   already in the Makefile).
+   already in the Makefile). *Done:* the programs are code alone (about 14K and 17K) and
+   load VINECOMMON ($30000), VINESND ($200000) and PHASE7 ($400000) when they start; they
+   read the phase through its header (docs/vinecrown.md, "The data and loading").
 2. **The journey's rules:** the quota, the exit, the intermission, health carrying over,
    restarting a phase, "continue", the treasure score, and a debug phase select.
 2. **The creature and hazard systems:** the new behaviours, with one test creature

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # vinesnd.py - Vinecrown's sound effects (docs/game-sound.md, docs/vinecrown.md), made with
-# audio/sndlib.py: vinesnd.bin (the samples, loaded at $220000, after vinegfx.bin) and
+# audio/sndlib.py: vinesnd.bin (the samples, loaded at $200000, after the common data) and
 # the driver's tables, vinesnd.i (68000) and vinesnd.a (65816). No music: the jungle's
 # own sounds are the effects.
 #
@@ -12,7 +12,7 @@ from sndlib import *
 
 R = 22050
 Q = 11025                   # (the long, low ones)
-b = Bank('vinesnd', 0x220000)
+b = Bank('vinesnd', 0x200000)
 
 # ---- the machete
 b.effect('swing', noise(R, 0.16, 1500, 2.5, attack=0.35, cut_end=6000, vol=0.7), vol=0x9000)

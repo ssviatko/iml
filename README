@@ -229,7 +229,9 @@ vinecrown; its generator needs numpy). Load it at $20000 and start it from the m
     68000:  ./bload -a 20000h vinecrown/vinecrown68.bin    then  G 20000
     65816:  ./bload -a 20000h vinecrown/vinecrown816.bin   then  G 020000
 
-It is best in fconsole or qconsole (held keys, mouse look with M). See docs/vinecrown.md.
+The game loads its data (VINECOMMON, VINESND, PHASE7) from /GAMES/VC on the GAMES volume,
+games.vol, which make builds afresh each time and links as vol1. It is best in fconsole
+or qconsole (held keys, mouse look with M). See docs/vinecrown.md.
 
 Foundry Fall (foundry/): Clinkers, little foundry workers, drop out of a chute and walk
 on regardless: over lava pits, off ledges, into walls. Give them jobs with the mouse
