@@ -1,0 +1,2912 @@
+; vinecrown816.a - Vinecrown, a first person climb of an overgrown jungle ziggurat, for the
+; 65816: the same as the 68000's (vinecrown68.s), routine for routine. It runs on the 3D
+; hardware's stage 3 (docs/3d.md): textured triangles with light maps, and collision
+; against them.
+;
+; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
+; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
+; left mouse button swings the machete, M turns mouse look on and off, Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
+; The data (vinegfx.bin) is at $30000 and runs over many banks, so the tables in it are
+; reached through long pointers on the direct page ([p],y) and long addresses. The game's
+; state is in this bank after the code: an enemy's or a mover's through X. The 65816 is
+; little endian like the hardware, so the numbers go to and fro as they are.
+
+	!cpu 65816
+	!to "vinecrown816c.bin", plain
+
+DATA		= $30000
+	!source "vinegfx.a"
+
+MYDP		= $d000
+MYSTACK		= $dfff
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_MOUSE_BUTTON	= $dffc0c
+IO_MOUSE_STROBE	= $dffc0d
+IO_MOUSEQ_SIZE	= $dffc0e
+IO_MOUSEQ_CLEAR	= $dffc0f
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_VIEWPAGE	= $dffc18
+IO_DRAWPAGE	= $dffc19
+IO_VIDMODE	= $dffc20
+IO_VIDCONSOLE	= $dffc23
+IO_TICKS	= $dffc24
+IO_MATH_A	= $dffc26
+IO_MATH_B	= $dffc2a
+IO_MATH_OP	= $dffc2c
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+IO_G3_LIST	= $dffe00
+IO_G3_GO	= $dffe03
+IO_FX_OP	= $dffe10
+IO_FX_A		= $dffe14
+IO_FX_B		= $dffe18
+IO_FX_C		= $dffe1c
+IO_FX_R		= $dffe20
+IO_MOUSE_REL	= $dffe30
+IO_MOUSE_DX	= $dffe31
+IO_MOUSE_DY	= $dffe33
+IO_MOUSE_TAKE	= $dffe36
+IO_VID_FLIP	= $dffe3a
+IO_VID_TINT_AMT	= $dffe3b
+IO_VID_TINT	= $dffe3c
+IO_KEYMAP	= $dffe40
+IO_KEYMAP_OK	= $dffe60
+
+; keys in the key map (USB HID codes)
+K_A		= $04
+K_D		= $07
+K_F		= $09
+K_M		= $10
+K_Q		= $14
+K_S		= $16
+K_W		= $1a
+K_SPACE		= $2c
+K_RIGHT		= $4f
+K_LEFT		= $50
+K_DOWN		= $51
+K_UP		= $52
+K_LCTRL		= $e0
+K_LSHIFT	= $e1
+K_RCTRL		= $e4
+K_RSHIFT	= $e5
+
+TURNRATE	= 300			; binary angle steps a tick (60 ticks a second)
+WALKRATE	= $0d00			; 16.16 units a tick: 3 a second
+RUNRATE		= $1a00			; and running, 6
+QTURN		= 2048			; a turn key without the key map: 1/32 of a turn
+MOUSETURN	= 12			; binary angle steps a mouse pixel
+MOUSEPITCH	= 12
+MAXPITCH	= 14000			; how far up and down the view looks (77 degrees)
+GRAVITY		= $ff			; 16.16 units a tick a tick: 14 a second a second
+JUMP		= $1555			; a jump's speed up: 5 a second
+SWIM		= $0aaa			; swimming up: 2.5 a second
+SINKMAX		= $0444			; sinking in the water: at most 1 a second
+SURFBAND	= $2800			; this near the water's surface, Space jumps out
+STEPDOWN	= $8ccc			; on the ground, each move reaches 0.55 down for it
+FALLV		= $2400			; landing faster than this (8.4 a second) hurts
+ROLLAMT		= 600			; the view's lean while strafing
+MAXHEALTH	= 100
+FRUITHP		= 30
+SWINGT		= 18			; the machete's swing, ticks
+SWINGHIT	= 7			; the tick it lands
+REACH		= $1b333		; 1.7: the machete's reach
+VINEREACH	= $1d99a		; 1.85: and for cutting vines
+KNOCK		= $1800			; an enemy's knock back, a tick
+HURTT		= 14			; ticks an enemy reels
+DEADT		= 90			; ticks it lies dead
+ALERTT		= 180			; ticks it hunts after it last saw the player
+COOLDOWN	= 50			; ticks between an enemy's strikes
+GATERATE	= $0444			; gates sink 1 a second
+CRUSHFALL	= $2222			; crushers fall 8 a second
+CRUSHRISE	= $0555			; and rise 1.25
+CRUSHUP		= 70			; ticks up
+CRUSHDOWN	= 40			; ticks down
+CRUSHDMG	= 30
+PLATRATE	= $0444			; platforms: 1 a second
+PLATWAIT	= 150
+DARTRATE	= $2000			; darts fly 8 a second
+DARTPERIOD	= 75
+DARTDMG		= 10
+SPIKEDMG	= 6
+TINTRED		= $f00
+POOLTINT	= $038
+POOLAMT		= 80
+HIDDENZ		= $ff380000		; a sprite's z out of sight (-200)
+
+; an enemy, in RAM (enram, through X)
+E_X		= 0			; the box's center (16.16)
+E_Y		= 4
+E_Z		= 8
+E_VZ		= 12
+E_KBX		= 16			; knock back, a tick
+E_KBY		= 20
+E_MX		= 24			; this frame's move
+E_MY		= 28
+E_DIST		= 32			; the distance to the player (across)
+E_TYPE		= 36			; (words)
+E_STATE		= 38			; 0 asleep, 1 waiting, 2 hunting, 3 striking, 4 reeling, 5 dead, 6 gone
+E_HP		= 40
+E_TIMER		= 42
+E_ALERT		= 44
+E_ANIM		= 46
+E_FLAGS		= 48
+E_GROUND	= 50			; ($FFFF on the ground)
+E_MIRROR	= 52			; ($FFFF mirrored)
+ESZ		= 54
+
+; a mover, in RAM (mvram, through X)
+MV_Z		= 0			; its height (the matrix's z)
+MV_DZ		= 4			; how far it moved this frame
+MV_STATE	= 8
+MV_TIMER	= 10
+MSZ		= 12
+
+; the enemy type table (vinegen.py)
+ET_FW		= 2
+ET_FH		= 4
+ET_HXY		= 16
+ET_HZ		= 20
+ET_SPEED	= 24
+ET_REACH	= 28
+ET_HP		= 32
+ET_DMG		= 34
+ET_WINDUP	= 36
+ET_SIGHT	= 40
+ET_WALK0	= 44
+ET_WALK1	= 45
+ET_STRIKE	= 46
+ET_HURT		= 47
+ET_DEAD		= 48
+ET_SLEEP	= 49
+
+; the direct page
+t0 = $00				; 16 bit scratch
+t1 = $02
+t2 = $04
+t3 = $06
+t4 = $08
+mulb = $0a				; umul's multiplier
+tk = $0c				; ticks left in a loop
+cnt = $0e				; a loop's count
+num = $10				; a mover's number
+ptx = $12				; print: x, y, color, the string (in this bank)
+pty = $14
+pcol = $16
+pstr = $18
+sinv = $20				; 32 bit numbers
+cosv = $24
+r0 = $28				; 32 bit scratch (the 68000's d0-d7)
+r1 = $2c
+r2 = $30
+r3 = $34
+r4 = $38
+r5 = $3c
+r6 = $40
+r7 = $44
+dd = $48				; diff's
+step = $4c				; umul's
+hz = $50				; inpool's height
+mdx = $54				; the player's move
+mdy = $58
+mdz = $5c
+vx = $60
+vy = $64
+pa = $70				; long pointers into the data (3 bytes and a spare)
+pb = $74
+pc = $78
+pd = $7c
+pe = $80
+macs = $84				; the machete: sin/4, cos/4, the grip, a corner's across, along
+macc = $86
+macx = $88
+macy = $8a
+maca = $8c
+macl = $8e
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+; Z clear while the key is held (A changed)
+!macro keydown .k {
+	+A8
+	lda IO_KEYMAP + (.k >> 3)
+	and #1 << (.k & 7)
+	+A16
+}
+; IO_G3_LIST = the list at .l
+!macro setlist .l {
+	lda #.l & $ffff
+	sta IO_G3_LIST
+	+A8
+	lda #.l >> 16
+	sta IO_G3_LIST + 2
+	+A16
+}
+; run the list at .l
+!macro run .l {
+	+setlist .l
+	+A8
+	sta IO_G3_GO
+	+A16
+}
+; an FX unit operation
+!macro fxop .o {
+	+A8
+	lda #.o
+	sta IO_FX_OP
+	+A16
+}
+; a math unit operation
+!macro mathop .o {
+	+A8
+	lda #.o
+	sta IO_MATH_OP
+	+A16
+}
+; .d += .s, .d -= .s (32 bits)
+!macro add32 .d, .s {
+	lda .d
+	clc
+	adc .s
+	sta .d
+	lda .d + 2
+	adc .s + 2
+	sta .d + 2
+}
+!macro sub32 .d, .s {
+	lda .d
+	sec
+	sbc .s
+	sta .d
+	lda .d + 2
+	sbc .s + 2
+	sta .d + 2
+}
+; .d = .s (32 bits)
+!macro mov32 .d, .s {
+	lda .s
+	sta .d
+	lda .s + 2
+	sta .d + 2
+}
+; .d = the constant .c (32 bits)
+!macro ldc32 .d, .c {
+	lda #(.c) & $ffff
+	sta .d
+	lda #((.c) >> 16) & $ffff
+	sta .d + 2
+}
+; .d += the constant .c (32 bits)
+!macro addc32 .d, .c {
+	lda .d
+	clc
+	adc #(.c) & $ffff
+	sta .d
+	lda .d + 2
+	adc #((.c) >> 16) & $ffff
+	sta .d + 2
+}
+; dd = .a less the constant .c (32 bits): the sign in dd+2's top bit
+!macro diffc .a, .c {
+	lda .a
+	sec
+	sbc #(.c) & $ffff
+	sta dd
+	lda .a + 2
+	sbc #((.c) >> 16) & $ffff
+	sta dd + 2
+}
+; dd = .a less .b (32 bits)
+!macro diff .a, .b {
+	lda .a
+	sec
+	sbc .b
+	sta dd
+	lda .a + 2
+	sbc .b + 2
+	sta dd + 2
+}
+; .d = -.d (32 bits, on the direct page)
+!macro neg32 .d {
+	lda #0
+	sec
+	sbc .d
+	sta .d
+	lda #0
+	sbc .d + 2
+	sta .d + 2
+}
+; .d = |.d| (32 bits, on the direct page)
+!macro abs32 .d {
+	lda .d + 2
+	bpl .pos
+	+neg32 .d
+.pos
+}
+; .d = .d / 2, signed (32 bits, on the direct page)
+!macro asr32 .d {
+	lda .d + 2
+	cmp #$8000
+	ror .d + 2
+	ror .d
+}
+; C clear if .a < the constant .c (32 bits, unsigned)
+!macro cmpu32c .a, .c {
+	lda .a + 2
+	cmp #((.c) >> 16) & $ffff
+	bne .ne
+	lda .a
+	cmp #(.c) & $ffff
+.ne
+}
+; jumps on dd: less than 0, at least 0, at most 0, more than 0
+!macro jlt .to {
+	lda dd + 2
+	bpl .no
+	jmp .to
+.no
+}
+!macro jge .to {
+	lda dd + 2
+	bmi .no
+	jmp .to
+.no
+}
+!macro jle .to {
+	lda dd + 2
+	bmi .yes
+	ora dd
+	bne .no
+.yes	jmp .to
+.no
+}
+!macro jgt .to {
+	lda dd + 2
+	bmi .no
+	ora dd
+	beq .no
+	jmp .to
+.no
+}
+; the long pointer .p = the address .a
+!macro ldp .p, .a {
+	lda #(.a) & $ffff
+	sta .p
+	lda #(.a) >> 16
+	sta .p + 2
+}
+; the long pointer .p += .n
+!macro advp .p, .n {
+	lda .p
+	clc
+	adc #.n
+	sta .p
+	lda .p + 2
+	adc #0
+	sta .p + 2
+}
+; .d = the 32 bits at .s,X; the 32 bits at .d,X = .s
+!macro ldx32 .d, .s {
+	lda .s, x
+	sta .d
+	lda .s + 2, x
+	sta .d + 2
+}
+!macro stx32 .d, .s {
+	lda .s
+	sta .d, x
+	lda .s + 2
+	sta .d + 2, x
+}
+; .d = the 32 bits at [.p] + .o; the 32 bits at [.p] + .o = .s (Y changed)
+!macro ldy32 .d, .p, .o {
+	ldy #.o
+	lda [.p], y
+	sta .d
+	ldy #.o + 2
+	lda [.p], y
+	sta .d + 2
+}
+!macro sty32 .p, .o, .s {
+	ldy #.o
+	lda .s
+	sta [.p], y
+	ldy #.o + 2
+	lda .s + 2
+	sta [.p], y
+}
+; the sprite at [.p]: out of sight
+!macro hide .p {
+	ldy #8
+	lda #HIDDENZ & $ffff
+	sta [.p], y
+	ldy #10
+	lda #HIDDENZ >> 16
+	sta [.p], y
+}
+; the word at .a,X -= dt
+!macro subdtx .a {
+	lda .a, x
+	sec
+	sbc dt
+	sta .a, x
+}
+; X += .n
+!macro addx .n {
+	txa
+	clc
+	adc #.n
+	tax
+}
+; step = dt x the constant .c
+!macro umulc .c {
+	lda #.c
+	sta mulb
+	lda dt
+	jsr umul
+}
+; the word at .a -= dt
+!macro subdt .a {
+	lda .a
+	sec
+	sbc dt
+	sta .a
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	sta IO_MOUSEQ_CLEAR
+	sta IO_VIEWPAGE
+	+A16
+	+run INITLIST			; the collision mesh
+	stz pitch
+	stz prevm
+	stz prevatk
+	stz prevjump
+	lda #1				; draw on page 1 while 0 is shown
+	sta back
+	jsr newgame
+	lda IO_TICKS
+	sta lastticks
+
+!zone loop
+loop:
+	; the time since the last frame, in ticks (at most 8)
+	lda IO_TICKS
+	tax
+	sec
+	sbc lastticks
+	stx lastticks
+	cmp #9
+	bcc +
+	lda #8
++	sta dt
+	jsr input
+	lda quitnow
+	beq +
+	jmp quit
++	; mouse look
+	lda togglem
+	beq .m1
+	+A8
+	lda IO_MOUSE_REL
+	eor #$80
+	sta IO_MOUSE_REL
+	+A16
+.m1	+A8
+	sta IO_MOUSE_TAKE
+	+A16
+	lda IO_MOUSE_DX
+	ldx #MOUSETURN
+	jsr smul
+	sta t0
+	lda IO_MOUSE_DY			; (at most 1000 either way: no overflow below)
+	bpl .dp
+	cmp #-1000
+	bcs .dok
+	lda #-1000
+	bra .dok
+.dp	cmp #1000
+	bcc .dok
+	lda #1000
+.dok	ldx #MOUSEPITCH
+	jsr smul
+	sta t1
+	lda over			; (dead or won: the view holds still)
+	bne .p2
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+	lda pitch
+	sec
+	sbc t1
+	sta pitch
+	sec				; at most MAXPITCH (signed)
+	sbc #MAXPITCH
+	bvc +
+	eor #$8000
++	bmi +
+	lda #MAXPITCH
+	sta pitch
++	lda pitch
+	sec
+	sbc #-MAXPITCH
+	bvc +
+	eor #$8000
++	bpl +
+	lda #-MAXPITCH
+	sta pitch
++	lda turn
+	beq .p2
+	lda dt
+	ldx #TURNRATE
+	jsr smul
+	ldx turn
+	bmi .tr
+	clc
+	adc yaw
+	sta yaw
+	bra .p2
+.tr	sta t0
+	lda yaw
+	sec
+	sbc t0
+	sta yaw
+.p2	lda over			; Space after the end: again
+	beq .play
+	lda jumpnew
+	beq .play
+	jsr newgame
+.play	jsr movers
+	jsr move
+	jsr machete
+	jsr enemies
+	jsr pickups
+	jsr darts
+	jsr spikes
+	jsr checkwin
+	jsr lean
+	jsr tint
+	jsr camera
+	jsr drawmachete
+	jsr hudbar
+	lda msgtime			; the message fades
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta msgtime
+	; draw on the page that isn't shown
+	+A8
+	lda back
+	sta IO_DRAWPAGE
+	+A16
+	+run FRAMELIST
+	jsr text
+	; show it from the console's next frame; wait until it is shown
+	+A8
+	lda back
+	sta IO_VID_FLIP
+.fw	lda IO_VID_FLIP
+	bpl .fw1
+	lda IO_VIDCONSOLE
+	bmi .fw
+.fw1	lda back
+	eor #1
+	sta back
+	+A16
+	jmp loop
+
+!zone quit
+quit:
+	+A8
+	lda #0
+	sta IO_MOUSE_REL
+	sta IO_VID_TINT_AMT
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_KEYQ_CLEAR
+	sta IO_MOUSEQ_CLEAR
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '			; (a clean text screen: page 0 held the pictures)
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; ---- input ---------------------------------------------------------------------------------
+
+!zone input
+input:
+	stz turn
+	stz fwd
+	stz strafe
+	stz jump
+	stz jumpnew
+	stz togglem
+	stz run
+	stz attack
+	stz quitnow
+	; the left mouse button: a press in the mouse queue swings
+	+A8
+.mq	lda IO_MOUSEQ_SIZE
+	beq .mq1
+	lda IO_MOUSE_STROBE
+	cmp #1
+	bne .mq0
+	lda IO_MOUSE_BUTTON
+	cmp #1
+	bne .mq0
+	+A16
+	lda #$ffff
+	sta attack
+	+A8
+.mq0	sta IO_MOUSE_STROBE
+	bra .mq
+.mq1	lda IO_KEYMAP_OK
+	+A16
+	bmi +
+	jmp queue			; (no key map: tconsole, nconsole)
++	+keydown K_LEFT
+	beq .k1
+	inc turn
+.k1	+keydown K_RIGHT
+	beq .k2
+	dec turn
+.k2	+keydown K_W
+	bne .k3
+	+keydown K_UP
+	beq .k4
+.k3	inc fwd
+.k4	+keydown K_S
+	bne .k5
+	+keydown K_DOWN
+	beq .k6
+.k5	dec fwd
+.k6	+keydown K_D
+	beq .k7
+	inc strafe
+.k7	+keydown K_A
+	beq .k8
+	dec strafe
+.k8	+keydown K_LSHIFT
+	bne .k9
+	+keydown K_RSHIFT
+	beq .k10
+.k9	dec run
+.k10	ldx #0				; Space: held, and the moment it goes down
+	+keydown K_SPACE
+	beq +
+	dex
++	stx jump
+	lda prevjump
+	eor #$ffff
+	and jump
+	sta jumpnew
+	stx prevjump
+	ldx #0				; F or Ctrl: the moment one goes down
+	+keydown K_F
+	beq +
+	ldx #$ffff
++	+keydown K_LCTRL
+	beq +
+	ldx #$ffff
++	+keydown K_RCTRL
+	beq +
+	ldx #$ffff
++	stx t0
+	lda prevatk
+	eor #$ffff
+	and t0
+	ora attack
+	sta attack
+	stx prevatk
+	ldx #0				; M: the moment it goes down
+	+keydown K_M
+	beq +
+	dex
++	stx t0
+	lda prevm
+	eor #$ffff
+	and t0
+	sta togglem
+	stx prevm
+	+keydown K_Q
+	beq +
+	dec quitnow
++	+A8
+	sta IO_KEYQ_CLEAR		; (the characters aren't wanted)
+	+A16
+	rts
+
+; without a key map, each key in the queue is a tenth of a second's step
+!zone queue
+queue:
+	+A8
+	lda IO_KEYQ_SIZE
+	bne +
+	+A16
+	rts
++	!as
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	and #$ff
+	ldx #6
+	stx dt
+	cmp #'A'
+	bcc .q0
+	cmp #'Z'+1
+	bcs .q0
+	ora #$20			; (lower case)
+.q0	cmp #'w'
+	beq .qf
+	cmp #9				; (Up)
+	beq .qf
+	cmp #'s'
+	beq .qb
+	cmp #10				; (Down)
+	beq .qb
+	cmp #'a'
+	beq .ql
+	cmp #'d'
+	beq .qr
+	cmp #8				; (Left)
+	beq .qtl
+	cmp #','
+	beq .qtl
+	cmp #11				; (Right)
+	beq .qtr
+	cmp #'.'
+	beq .qtr
+	cmp #' '
+	beq .qj
+	cmp #'f'
+	beq .qa
+	cmp #'m'
+	beq .qm
+	cmp #'q'
+	beq .qq
+	rts
+.qf	inc fwd
+	rts
+.qb	dec fwd
+	rts
+.ql	dec strafe
+	rts
+.qr	inc strafe
+	rts
+.qtl	lda yaw				; (exactly: 8 keys turn a quarter)
+	clc
+	adc #QTURN
+	sta yaw
+	rts
+.qtr	lda yaw
+	sec
+	sbc #QTURN
+	sta yaw
+	rts
+.qj	dec jump
+	dec jumpnew
+	rts
+.qa	dec attack
+	rts
+.qm	dec togglem
+	rts
+.qq	dec quitnow
+	rts
+
+; ---- a new game: everything as it starts ---------------------------------------------------------
+
+!zone newgame
+newgame:
+	+ldc32 px, START_X
+	+ldc32 py, START_Y
+	+ldc32 pz, START_Z
+	lda #START_YAW
+	sta yaw
+	stz pitch
+	stz roll
+	stz vz
+	stz vz+2
+	stz ground
+	lda #$ffff
+	sta riding
+	lda #MAXHEALTH
+	sta health
+	stz idols
+	stz flash
+	stz swing
+	stz spiketime
+	stz over
+	stz deadeye
+	stz deadeye+2
+	lda #300
+	sta msgtime
+	lda #m_start
+	sta msgptr
+	; the movers where they start
+	+ldp pa, MOVERTAB
+	ldx #0
+	lda #NMOVERS
+	sta cnt
+.mv	ldy #16
+	lda [pa], y
+	sta mvram+MV_Z, x
+	ldy #18
+	lda [pa], y
+	sta mvram+MV_Z+2, x
+	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	stz mvram+MV_STATE, x
+	ldy #2				; (the phase: the first wait)
+	lda [pa], y
+	sta mvram+MV_TIMER, x
+	+advp pa, 32
+	+addx MSZ
+	dec cnt
+	bne .mv
+	; the enemies
+	+ldp pa, ENEMIES
+	ldx #0
+	lda #NEN
+	sta cnt
+.en	+ldy32 r0, pa, 0
+	+stx32 enram+E_X, r0
+	+ldy32 r0, pa, 4
+	+stx32 enram+E_Y, r0
+	+ldy32 r0, pa, 8
+	+stx32 enram+E_Z, r0
+	stz enram+E_VZ, x
+	stz enram+E_VZ+2, x
+	stz enram+E_KBX, x
+	stz enram+E_KBX+2, x
+	stz enram+E_KBY, x
+	stz enram+E_KBY+2, x
+	ldy #12
+	lda [pa], y
+	and #$ff
+	sta enram+E_TYPE, x
+	lda [pa], y
+	xba
+	and #$ff
+	sta enram+E_FLAGS, x
+	beq +				; asleep if it waits for idols, else waiting
+	lda #0
+	bra ++
++	lda #1
+++	sta enram+E_STATE, x
+	jsr etype			; pc = its type
+	ldy #ET_HP
+	lda [pc], y
+	sta enram+E_HP, x
+	stz enram+E_TIMER, x
+	stz enram+E_ALERT, x
+	stz enram+E_ANIM, x
+	stz enram+E_GROUND, x
+	stz enram+E_MIRROR, x
+	+advp pa, 16
+	+addx ESZ
+	dec cnt
+	beq +
+	jmp .en
++	; the pickups, the darts
+	ldx #0
+.pk	stz taken, x
+	inx
+	inx
+	cpx #NPICK*2
+	bcc .pk
+	+ldp pa, DARTS
+	ldx #0
+	lda #NDART
+	sta cnt
+.dr	lda #$ffff			; the flight so far (-1: none)
+	sta dartram, x
+	sta dartram+2, x
+	ldy #12				; the timer
+	lda [pa], y
+	sta dartram+4, x
+	+advp pa, 16
+	+addx 6
+	dec cnt
+	bne .dr
+	rts
+
+; pc = the type table entry of the enemy at X
+!zone etype
+etype:
+	lda enram+E_TYPE, x
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #ETYPES & $ffff
+	sta pc
+	lda #ETYPES >> 16
+	adc #0
+	sta pc+2
+	rts
+
+; ---- little helpers (they keep X and Y) -----------------------------------------------------------
+
+; A = A x X, signed (the low 16 bits), with the multiplier
+!zone smul
+smul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	+mathop 2
+	lda IO_MATH_A
+	rts
+
+; step = A x mulb, unsigned (32 bits)
+!zone umul
+umul:
+	sta IO_MATH_A
+	lda mulb
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	sta step
+	lda IO_MATH_A+2
+	sta step+2
+	rts
+
+; r0 = r0 times r1 (16.16)
+!zone fxmul
+fxmul:
+	+mov32 IO_FX_A, r0
+	+mov32 IO_FX_B, r1
+	+fxop 2
+	+mov32 r0, IO_FX_R
+	rts
+
+; sinv, cosv = the sine and cosine of the binary angle A (16.16)
+!zone sincos
+sincos:
+	sta IO_FX_A
+	lda #0
+	sta IO_FX_A+2
+	+fxop 6
+	+mov32 sinv, IO_FX_R
+	+mov32 cosv, IO_FX_R+4
+	rts
+
+; A = the binary angle of the vector r0, r1
+!zone atan2
+atan2:
+	+mov32 IO_FX_A, r0
+	+mov32 IO_FX_B, r1
+	+fxop 7
+	lda IO_FX_R
+	rts
+
+; r0 = the length of the vector r0, r1
+!zone hypot
+hypot:
+	+mov32 IO_FX_A, r0
+	+mov32 IO_FX_B, r1
+	+fxop 9
+	+mov32 r0, IO_FX_R
+	rts
+
+; r0 = r0 cos A + r1 sin A: how far the vector r0, r1 goes along the angle A
+!zone along
+along:
+	sta IO_FX_C
+	lda #0
+	sta IO_FX_C+2
+	+mov32 IO_FX_A, r0
+	+mov32 IO_FX_B, r1
+	+fxop 11
+	+mov32 r0, IO_FX_R
+	rts
+
+; A = the light at r0, r1, r2 (x, y, z: 16.16), from the light grid (r2 changed)
+!zone lightat
+lightat:
+	+addc32 r2, -GRIDZ0		; half units of height: (z - GRIDZ0) >> 15
+	lda r2+2
+	bpl +
+	lda #0
+	bra .z1
++	asl r2
+	rol
+	cmp #38
+	bcc .z1
+	lda #37
+.z1	sta t2
+	lda r0+2			; across
+	bpl +
+	lda #0
++	cmp #GRIDW
+	bcc +
+	lda #GRIDW-1
++	sta t3
+	lda r1+2
+	bpl +
+	lda #0
++	cmp #GRIDH
+	bcc +
+	lda #GRIDH-1
++	sta t4
+	lda t2				; ((z GRIDH + y) GRIDW + x)
+	sta IO_MATH_A
+	lda #GRIDH
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	clc
+	adc t4
+	sta IO_MATH_A
+	lda #GRIDW
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	clc
+	adc t3
+	sta pe
+	lda IO_MATH_A+2
+	adc #0
+	sta pe+2
+	+add32 pe, .grid
+	lda [pe]
+	and #$ff
+	rts
+.grid	!32 LIGHTGRID
+
+; the player takes A damage
+!zone hurt
+hurt:
+	sta t0
+	lda over
+	bne .d
+	lda health
+	sec
+	sbc t0
+	sta health
+	lda #170
+	sta flash
+	lda health
+	beq +
+	bpl .d
++	stz health
+	lda #1				; (1: fallen)
+	sta over
+	lda #m_dead
+	sta msgptr
+	lda #30000
+	sta msgtime
+.d	rts
+
+; a message: A
+!zone say
+say:
+	sta msgptr
+	lda #200
+	sta msgtime
+	rts
+
+; ---- the movers -------------------------------------------------------------------------------
+
+; pa = the mover's table entry, X its RAM; r6 = where it is, r5 = where it was, r3, r4 = its
+; low and high
+!zone movers
+movers:
+	+ldp pa, MOVERTAB
+	ldx #0
+	stz num
+.next	+ldx32 r6, mvram+MV_Z
+	+mov32 r5, r6
+	+ldy32 r3, pa, 8
+	+ldy32 r4, pa, 12
+	lda [pa]
+	and #$ff
+	bne +
+	jmp .gate
++	cmp #1
+	bne +
+	jmp .crush
++	cmp #2
+	bne +
+	jmp .plat
++	jmp .set			; (vines: cut by the machete)
+.gate	; it sinks once the idols it wants are found
+	lda [pa]
+	xba
+	and #$ff
+	sta t1
+	cmp idols
+	beq +
+	bcs .sealed
++	+diff r6, r3
+	+jle .set
+	lda mvram+MV_STATE, x
+	bne .g1
+	lda #1
+	sta mvram+MV_STATE, x
+	lda #m_gate
+	jsr say
+.g1	+umulc GATERATE
+	+sub32 r6, step
+	+diff r6, r3
+	+jge .set
+	+mov32 r6, r3
+	jmp .set
+.sealed	; near it, sealed: say what it wants
+	jsr nearmover
+	bcs +
+	jmp .set
++	lda msgtime
+	beq +
+	jmp .set
++	lda #m_seal2
+	ldy t1
+	cpy #2
+	beq +
+	lda #m_seal3
++	jsr say
+	jmp .set
+.crush	lda mvram+MV_STATE, x
+	beq .cwait			; 0 up, waiting
+	cmp #1
+	beq .cfall
+	cmp #2
+	beq .cwait			; 2 down, waiting
+	; 3 rising
+	+umulc CRUSHRISE
+	+add32 r6, step
+	+diff r6, r4
+	+jlt .set
+	+mov32 r6, r4
+	stz mvram+MV_STATE, x
+	lda #CRUSHUP
+	sta mvram+MV_TIMER, x
+	jmp .set
+.cwait	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	jmp .set
++	inc mvram+MV_STATE, x
+	jmp .set
+.cfall	+umulc CRUSHFALL
+	+sub32 r6, step
+	; the player under it: hurt, and it goes back up
+	jsr under
+	bcc .cf1
+	lda #3
+	sta mvram+MV_STATE, x
+	+mov32 r6, r5
+	lda #CRUSHDMG
+	jsr hurt
+	jmp .set
+.cf1	+diff r6, r3
+	+jgt .set
+	+mov32 r6, r3
+	lda #2
+	sta mvram+MV_STATE, x
+	lda #CRUSHDOWN
+	sta mvram+MV_TIMER, x
+	jmp .set
+.plat	lda mvram+MV_STATE, x
+	bne .p1
+	; 0 waiting
+	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	jmp .set
++	lda #1				; up from the bottom, down from the top
+	sta mvram+MV_STATE, x
+	+diff r6, r3
+	lda dd
+	ora dd+2
+	bne +
+	jmp .set
++	lda #2
+	sta mvram+MV_STATE, x
+	jmp .set
+.p1	sta t1
+	+umulc PLATRATE
+	lda t1
+	cmp #1
+	bne .pdown
+	+add32 r6, step
+	+diff r6, r4
+	+jlt .set
+	+mov32 r6, r4
+	bra .pstop
+.pdown	+sub32 r6, step
+	jsr under			; (on the player: back up)
+	bcc .pd1
+	lda #1
+	sta mvram+MV_STATE, x
+	+mov32 r6, r5
+	bra .set
+.pd1	+diff r6, r3
+	+jgt .set
+	+mov32 r6, r3
+.pstop	stz mvram+MV_STATE, x
+	lda #PLATWAIT
+	sta mvram+MV_TIMER, x
+.set	+stx32 mvram+MV_Z, r6
+	+sub32 r6, r5
+	+stx32 mvram+MV_DZ, r6
+	; into its matrix in FRAMELIST and in MOVERS
+	+ldy32 pb, pa, 4
+	ldy #48
+	lda mvram+MV_Z, x
+	sta [pb], y
+	ldy #50
+	lda mvram+MV_Z+2, x
+	sta [pb], y
+	lda num
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #(M_MOVERS+60) & $ffff
+	sta pb
+	lda #(M_MOVERS+60) >> 16
+	adc #0
+	sta pb+2
+	ldy #0
+	lda mvram+MV_Z, x
+	sta [pb], y
+	ldy #2
+	lda mvram+MV_Z+2, x
+	sta [pb], y
+	+advp pa, 32
+	+addx MSZ
+	inc num
+	lda num
+	cmp #NMOVERS
+	bcs +
+	jmp .next
++	rts
+
+; C set if the player is within 1.8 of the mover at pa across, and level with it (r6: its z)
+!zone nearmover
+nearmover:
+	+ldy32 r0, pa, 20
+	+sub32 r0, px
+	+ldy32 r1, pa, 24
+	+sub32 r1, py
+	jsr hypot
+	+cmpu32c r0, $1cccc
+	bcs .no
+	+diff pz, r6			; and level with it (r6, its bottom: 2.5 high)
+	lda dd+2
+	bpl .up
+	cmp #$ffff			; (at least -1)
+	bne .no
+	sec
+	rts
+.up	+cmpu32c dd, $38001
+	bcs .no
+	sec
+	rts
+.no	clc
+	rts
+
+; C set if the block of the mover at pa (2 x 2, its bottom at r6) is coming down on the
+; player: over the player's square, its bottom below the head, and the player not on it
+!zone under
+under:
+	+ldy32 r0, pa, 20
+	+sub32 r0, px
+	+abs32 r0
+	+cmpu32c r0, $14000		; (1 + the box's 1/4)
+	bcs .no
+	+ldy32 r0, pa, 24
+	+sub32 r0, py
+	+abs32 r0
+	+cmpu32c r0, $14000
+	bcs .no
+	+diff pz, r6
+	lda dd+2
+	bpl .no				; (on it)
+	+mov32 r0, pz
+	+addc32 r0, HALFZ
+	+diff r0, r6
+	lda dd+2
+	bmi .no
+	sec
+	rts
+.no	clc
+	rts
+
+; ---- the player ---------------------------------------------------------------------------------
+
+; A = $FFFF (Z clear) if height hz is under the water's surface with px, py over the pool,
+; else 0
+!zone inpool
+inpool:
+	+diffc hz, WATERZ
+	lda dd+2
+	bpl .no
+	+diffc px, POOLX0
+	lda dd+2
+	bmi .no
+	+diffc px, POOLX1
+	+jgt .no
+	+diffc py, POOLY0
+	lda dd+2
+	bmi .no
+	+diffc py, POOLY1
+	+jgt .no
+	lda #$ffff
+	rts
+.no	lda #0
+	rts
+
+!zone move
+move:
+	stz mdx				; mdx, mdy = the step across
+	stz mdx+2
+	stz mdy
+	stz mdy+2
+	lda over
+	beq +
+	jmp .still
++	lda fwd
+	ora strafe
+	bne +
+	jmp .still
++	lda yaw
+	jsr sincos
+	; forward is (cos, sin), right is (sin, -cos)
+	stz vx
+	stz vx+2
+	stz vy
+	stz vy+2
+	lda fwd
+	beq .f0
+	bmi .fm
+	+add32 vx, cosv
+	+add32 vy, sinv
+	bra .f0
+.fm	+sub32 vx, cosv
+	+sub32 vy, sinv
+.f0	lda strafe
+	beq .s0
+	bmi .sm
+	+add32 vx, sinv
+	+sub32 vy, cosv
+	bra .s0
+.sm	+sub32 vx, sinv
+	+add32 vy, cosv
+.s0	lda #WALKRATE
+	ldx run
+	beq +
+	lda #RUNRATE
++	sta mulb
+	lda dt
+	jsr umul			; step = how far
+	+mov32 r1, step
+	+mov32 r0, vx
+	jsr fxmul
+	+mov32 mdx, r0
+	+mov32 r0, vy
+	jsr fxmul
+	+mov32 mdy, r0
+	lda bob				; (the machete bobs while walking)
+	clc
+	adc dt
+	sta bob
+.still	; on a mover: it carries the player
+	lda riding
+	bmi .r0
+	asl
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	tax
+	lda pz
+	clc
+	adc mvram+MV_DZ, x
+	sta pz
+	lda pz+2
+	adc mvram+MV_DZ+2, x
+	sta pz+2
+.r0	+mov32 hz, pz			; in the water?
+	jsr inpool
+	sta wet
+	; Space: jumps from the ground; in the water swims up, and near the top jumps out
+	lda over
+	bne .j9
+	lda jump
+	beq .j9
+	lda ground
+	beq .j1
+	+ldc32 vz, JUMP
+	stz ground
+	bra .j9
+.j1	lda wet
+	beq .j9
+	+diffc pz, WATERZ-SURFBAND
+	lda dd+2
+	bmi .j2
+	+ldc32 vz, JUMP
+	bra .j9
+.j2	+diffc vz, SWIM
+	lda dd+2
+	bpl .j9
+	+ldc32 vz, SWIM
+.j9	+mov32 lastvz, vz
+	; gravity (a quarter of it in the water, and slow sinking)
+	+umulc GRAVITY
+	lda wet
+	beq +
+	lsr step
+	lsr step
++	+sub32 vz, step
+	lda wet
+	beq .g2
+	+diffc vz, -SINKMAX
+	lda dd+2
+	bpl .g2
+	+ldc32 vz, -SINKMAX
+.g2	; the step up and down: on the ground, reach down for it; else vz for dt ticks
+	lda ground
+	beq .z0
+	lda vz+2
+	bmi +
+	ora vz
+	bne .z0
++	stz vz
+	stz vz+2
+	+ldc32 mdz, -STEPDOWN
+	bra .z3
+.z0	stz mdz
+	stz mdz+2
+	lda dt
+	sta tk
+.z1	lda tk
+	beq .z3
+	dec tk
+	+add32 mdz, vz
+	bra .z1
+.z3	; TRACE from where the player is to there
+	+mov32 M_TRACE+4, px
+	+mov32 M_TRACE+8, py
+	+mov32 M_TRACE+12, pz
+	+add32 mdx, px
+	+mov32 M_TRACE+16, mdx
+	+add32 mdy, py
+	+mov32 M_TRACE+20, mdy
+	+add32 mdz, pz
+	+mov32 M_TRACE+24, mdz
+	+run MOVELIST			; (the movers where they are now, then the move)
+	+mov32 px, TRACERES+4
+	+mov32 py, TRACERES+8
+	+mov32 pz, TRACERES+12
+	lda TRACERES+34			; the flags
+	and #$ff
+	sta t1
+	and #2				; stuck: up a little
+	beq +
+	+addc32 pz, $1000
++	lda ground			; (on the ground before)
+	sta t2
+	stz ground
+	lda t1
+	and #4
+	beq +
+	dec ground
++	lda #$ffff
+	sta riding
+	lda ground
+	beq .air
+	lda TRACERES+32			; on a mover?
+	and #$ff
+	cmp #$ff
+	beq .nr
+	sta riding
+.nr	lda TRACERES+33
+	and #$ff
+	sta surf
+	lda t2				; landing hard hurts
+	bne .fell
+	lda #0
+	sec
+	sbc lastvz
+	sta r0
+	lda #0
+	sbc lastvz+2
+	sta r0+2
+	+addc32 r0, -FALLV
+	lda r0+2
+	bmi .fell
+	ora r0
+	beq .fell
+	lda r0+1			; (>> 8)
+	jsr hurt
+	bra .fell
+.air	stz surf
+	lda t1				; a ceiling: the jump ends
+	and #1
+	beq .fell
+	+diffc TRACERES+24, -$8000
+	+jgt .fell
+	lda vz+2
+	bmi .fell
+	ora vz
+	beq .fell
+	stz vz
+	stz vz+2
+.fell	+diffc pz, -$a0000		; out of the world somehow: back to the start
+	lda dd+2
+	bpl .done
+	+ldc32 px, START_X
+	+ldc32 py, START_Y
+	+ldc32 pz, START_Z
+	stz vz
+	stz vz+2
+.done	rts
+
+; standing in a spike pit hurts
+!zone spikes
+spikes:
+	lda ground
+	beq .no
+	lda surf
+	cmp #2
+	bne .no
+	+subdt spiketime
+	beq +
+	bpl .d
++	lda #20
+	sta spiketime
+	lda #SPIKEDMG
+	jmp hurt
+.no	stz spiketime
+.d	rts
+
+; at the altar with the three idols: the end
+!zone checkwin
+checkwin:
+	lda over
+	bne .d
+	lda idols
+	cmp #3
+	bcc .d
+	+diffc pz, $80000
+	lda dd+2
+	bmi .d
+	+ldc32 r0, ALTARX
+	+sub32 r0, px
+	+ldc32 r1, ALTARY
+	+sub32 r1, py
+	jsr hypot
+	+cmpu32c r0, $16666
+	bcs .d
+	lda #2				; (2: won)
+	sta over
+	lda #m_won
+	sta msgptr
+	lda #30000
+	sta msgtime
+.d	rts
+
+; the view leans a little while strafing: a quarter of the way a tick
+!zone lean
+lean:
+	lda strafe
+	ldx #ROLLAMT
+	jsr smul
+	sta t1				; t1 = where it goes
+	lda dt
+	sta tk
+.l1	lda tk
+	beq .l9
+	dec tk
+	lda t1
+	sec
+	sbc roll
+	cmp #$8000			; (a quarter, signed)
+	ror
+	cmp #$8000
+	ror
+	cmp #0
+	bne +
+	lda t1				; (near enough)
+	sta roll
+	bra .l1
++	clc
+	adc roll
+	sta roll
+	bra .l1
+.l9	rts
+
+; the screen tint: red when hurt (fading), blue under water
+!zone tint
+tint:
+	lda dt
+	asl
+	asl
+	sta t0
+	lda flash
+	sec
+	sbc t0
+	bpl +
+	lda #0
++	sta flash
+	beq .t1
+	lda #TINTRED
+	sta IO_VID_TINT
+	lda flash
+	+A8
+	sta IO_VID_TINT_AMT
+	+A16
+	rts
+.t1	+mov32 hz, pz
+	+addc32 hz, EYE
+	jsr inpool
+	beq .t2
+	lda #POOLTINT
+	sta IO_VID_TINT
+	+A8
+	lda #POOLAMT
+	sta IO_VID_TINT_AMT
+	+A16
+	rts
+.t2	+A8
+	lda #0
+	sta IO_VID_TINT_AMT
+	+A16
+	rts
+
+; the camera into the list (fallen: the eyes sink to the floor)
+!zone camera
+camera:
+	lda over
+	cmp #1
+	bne .c0
+	+diffc deadeye, $5000
+	lda dd+2
+	bpl .c0
+	lda dt
+	xba
+	and #$ff00
+	clc
+	adc deadeye
+	sta deadeye
+	lda deadeye+2
+	adc #0
+	sta deadeye+2
+.c0	+mov32 L_CAMERA+4, px
+	+mov32 L_CAMERA+8, py
+	+mov32 r0, pz
+	+addc32 r0, EYE
+	+sub32 r0, deadeye
+	+mov32 L_CAMERA+12, r0
+	lda yaw
+	sta L_CAMERA+16
+	lda pitch
+	sta L_CAMERA+18
+	lda roll
+	ldx over
+	cpx #1
+	bne +
+	lda #3000			; (fallen: the view on its side)
++	sta L_CAMERA+20
+	rts
+
+; ---- the machete --------------------------------------------------------------------------------
+
+!zone machete
+machete:
+	lda swing
+	bne .sw
+	lda over
+	bne .d
+	lda attack
+	beq .d
+	lda #SWINGT
+	sta swing
+	rts
+.sw	sta t1				; the tick it lands passes: hit
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta swing
+	lda t1
+	cmp #SWINGT-SWINGHIT+1
+	bcc .d
+	lda swing
+	cmp #SWINGT-SWINGHIT+1
+	bcs .d
+	jsr hitenemies
+	jsr cutvines
+.d	rts
+
+; every enemy in front of the player within reach takes a blow
+!zone hitenemies
+hitenemies:
+	ldx #0
+	lda #NEN
+	sta cnt
+.e	lda enram+E_STATE, x
+	cmp #5
+	bcc +
+	jmp .n				; (dead, gone)
++	jsr etype
+	+ldx32 r0, enram+E_Z		; near enough in height
+	+sub32 r0, pz
+	+abs32 r0
+	+cmpu32c r0, $14000
+	bcc +
+	jmp .n
++	+ldx32 r0, enram+E_X
+	+sub32 r0, px
+	+ldx32 r1, enram+E_Y
+	+sub32 r1, py
+	+mov32 r2, r0
+	+mov32 r3, r1
+	jsr hypot
+	+mov32 r4, r0			; r4 = the distance
+	+ldy32 r5, pc, ET_HXY
+	+addc32 r5, REACH
+	+diff r4, r5
+	+jge .n
+	+mov32 r0, r2
+	+mov32 r1, r3
+	lda yaw
+	jsr along			; r0 = how far ahead
+	+mov32 r1, r4
+	lsr r1+2			; ahead at least half the distance (60 degrees each way)
+	ror r1
+	+diff r0, r1
+	+jlt .n
+	; a hit: it reels back, and dies at no health left
+	lda yaw
+	jsr sincos
+	+mov32 r0, cosv
+	+ldc32 r1, KNOCK
+	jsr fxmul
+	+stx32 enram+E_KBX, r0
+	+mov32 r0, sinv
+	jsr fxmul
+	+stx32 enram+E_KBY, r0
+	lda #ALERTT
+	sta enram+E_ALERT, x
+	dec enram+E_HP, x
+	beq +
+	bpl .reel
++	lda #5
+	sta enram+E_STATE, x
+	lda #DEADT
+	sta enram+E_TIMER, x
+	bra .n
+.reel	lda #4
+	sta enram+E_STATE, x
+	lda #HURTT
+	sta enram+E_TIMER, x
+.n	+addx ESZ
+	dec cnt
+	beq +
+	jmp .e
++	rts
+
+; a vine curtain in front within reach is cut
+!zone cutvines
+cutvines:
+	+ldp pa, MOVERTAB
+	ldx #0
+	lda #NMOVERS
+	sta cnt
+.v	lda [pa]
+	and #$ff
+	cmp #3
+	bne .nn
+	lda mvram+MV_STATE, x
+	beq +
+.nn	jmp .n
++	+ldy32 r0, pa, 20
+	+sub32 r0, px
+	+ldy32 r1, pa, 24
+	+sub32 r1, py
+	+mov32 r2, r0
+	+mov32 r3, r1
+	jsr hypot
+	+diffc r0, VINEREACH
+	+jge .n
+	+mov32 r0, r2
+	+mov32 r1, r3
+	lda yaw
+	jsr along
+	lda r0+2
+	bmi .n
+	ora r0
+	beq .n
+	lda #1				; cut: out of the world
+	sta mvram+MV_STATE, x
+	+ldy32 r0, pa, 8
+	+stx32 mvram+MV_Z, r0
+	lda #m_vine
+	jsr say
+.n	+advp pa, 32
+	+addx MSZ
+	dec cnt
+	beq +
+	jmp .v
++	rts
+
+; the machete's two triangles on the screen: turned about its grip, swinging, bobbing
+MPX		= 418			; the grip
+MPY		= 262
+MLEN		= 170
+MHW		= 17
+AIDLE		= -2200
+ARAISE		= 6500
+AEND		= -11500
+!zone drawmachete
+drawmachete:
+	lda #SWINGT			; t1 = the ticks since the swing began
+	sec
+	sbc swing
+	sta t1
+	lda swing
+	bne .a0
+	lda #AIDLE			; idle
+	jmp .a3
+.a0	lda t1
+	cmp #4
+	bcs .a1
+	ldx #ARAISE-AIDLE		; raising: 4 ticks
+	jsr smul
+	cmp #$8000
+	ror
+	cmp #$8000
+	ror
+	clc
+	adc #AIDLE
+	bra .a3
+.a1	cmp #10
+	bcs .a2
+	sec				; the cut: 6 ticks
+	sbc #4
+	sta IO_MATH_A
+	lda #AEND-ARAISE
+	sta IO_MATH_B
+	+mathop 2
+	lda #6
+	sta IO_MATH_B
+	+mathop 4
+	lda IO_MATH_A
+	clc
+	adc #ARAISE
+	bra .a3
+.a2	sec				; back: 8 ticks
+	sbc #10
+	sta IO_MATH_A
+	lda #AIDLE-AEND
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	sta t0
+	lda IO_MATH_A+2
+	lsr
+	ror t0
+	lsr
+	ror t0
+	lsr
+	ror t0
+	lda t0
+	clc
+	adc #AEND
+.a3	jsr sincos			; sin, cos (16.16) / 4 to fit a word
+	+asr32 sinv
+	+asr32 sinv
+	+asr32 cosv
+	+asr32 cosv
+	lda sinv
+	sta macs
+	lda cosv
+	sta macc
+	; the grip bobs while walking
+	lda bob
+	ldx #700
+	jsr smul
+	jsr sincos
+	lda sinv+1			; (>> 8, then >> 6: +-4 pixels)
+	ldx #6
+-	cmp #$8000
+	ror
+	dex
+	bne -
+	clc
+	adc #MPX
+	sta macx
+	lda cosv+1			; (>> 8, then >> 7)
+	ldx #7
+-	cmp #$8000
+	ror
+	dex
+	bne -
+	cmp #0
+	bpl +
+	eor #$ffff
+	inc
++	clc
+	adc #MPY
+	sta macy			; macx, macy = the grip
+	; d = (sin, -cos) along the blade, p = (cos, sin) across it
+	+ldp pd, L_MACHETE+6
+	lda #-MHW			; c0 = P - p hw + d L
+	sta maca
+	lda #MLEN
+	sta macl
+	ldy #0
+	jsr .corner
+	ldy #56
+	jsr .corner
+	lda #MHW			; c1 = P + p hw + d L
+	sta maca
+	ldy #17
+	jsr .corner
+	stz macl			; c2 = P + p hw
+	ldy #34
+	jsr .corner
+	ldy #56+17
+	jsr .corner
+	lda #-MHW			; c3 = P - p hw
+	sta maca
+	ldy #56+34
+	; the corner at [pd],y: P + p maca + d macl
+.corner	lda maca			; x: maca cos + macl sin
+	sta IO_MATH_A
+	lda macc
+	sta IO_MATH_B
+	+mathop 2
+	+mov32 r0, IO_MATH_A
+	lda macl
+	sta IO_MATH_A
+	lda macs
+	sta IO_MATH_B
+	+mathop 2
+	+add32 r0, IO_MATH_A
+	asl r0				; (>> 14)
+	rol r0+2
+	asl r0
+	rol r0+2
+	lda r0+2
+	clc
+	adc macx
+	sta [pd], y
+	lda maca			; y: maca sin - macl cos
+	sta IO_MATH_A
+	lda macs
+	sta IO_MATH_B
+	+mathop 2
+	+mov32 r0, IO_MATH_A
+	lda macl
+	sta IO_MATH_A
+	lda macc
+	sta IO_MATH_B
+	+mathop 2
+	+sub32 r0, IO_MATH_A
+	asl r0
+	rol r0+2
+	asl r0
+	rol r0+2
+	lda r0+2
+	clc
+	adc macy
+	iny
+	iny
+	sta [pd], y
+	dey
+	dey
+	rts
+
+; the health bar's length and the idols in the status bar
+!zone hudbar
+hudbar:
+	lda health
+	sta IO_MATH_A
+	lda #BARW
+	sta IO_MATH_B
+	+mathop 1
+	lda #MAXHEALTH
+	sta IO_MATH_B
+	+mathop 3
+	lda IO_MATH_A
+	clc
+	adc #BARX
+	sta L_HBAR+6+17
+	sta L_HBAR+6+34
+	sta L_HBAR+6+56+17
+	ldx #50				; the idols: bright once found
+	lda idols
+	beq +
+	ldx #255
++	txa
+	+A8
+	sta L_HUD+6+32+30
+	+A16
+	ldx #50
+	lda idols
+	cmp #2
+	bcc +
+	ldx #255
++	txa
+	+A8
+	sta L_HUD+6+32+30+32
+	+A16
+	ldx #50
+	lda idols
+	cmp #3
+	bcc +
+	ldx #255
++	txa
+	+A8
+	sta L_HUD+6+32+30+64
+	+A16
+	rts
+
+; ---- the enemies ----------------------------------------------------------------------------------
+
+!zone enemies
+enemies:
+	; wake the sleepers once enough idols are found
+	ldx #0
+	lda #NEN
+	sta cnt
+.w	lda enram+E_STATE, x
+	bne .w1
+	lda enram+E_FLAGS, x
+	ldy #2
+	lsr
+	bcs +
+	ldy #3
++	tya
+	cmp idols
+	beq +
+	bcs .w1
++	lda #2
+	sta enram+E_STATE, x
+	lda #ALERTT
+	sta enram+E_ALERT, x
+	lda #m_wake
+	jsr say
+.w1	+addx ESZ
+	dec cnt
+	bne .w
+	; the sight lines: from each awake enemy's eyes to the player's
+	ldx #0
+	+ldp pb, SIGHTTR
+	lda #NEN
+	sta cnt
+.s	jsr etype
+	+ldx32 r0, enram+E_X
+	+ldx32 r1, enram+E_Y
+	+ldx32 r2, enram+E_Z
+	+ldy32 r3, pc, ET_HZ
+	+asr32 r3
+	+add32 r2, r3
+	+sty32 pb, 4, r0
+	+sty32 pb, 8, r1
+	+sty32 pb, 12, r2
+	lda enram+E_STATE, x
+	beq .s1
+	cmp #5
+	bcs .s1
+	+mov32 r0, px
+	+mov32 r1, py
+	+mov32 r2, pz
+	+addc32 r2, EYE
+.s1	+sty32 pb, 16, r0		; (the end: the start, unless it looks)
+	+sty32 pb, 20, r1
+	+sty32 pb, 24, r2
+	+advp pb, 52
+	+addx ESZ
+	dec cnt
+	beq +
+	jmp .s
++	+run SIGHTLIST
+	; each one's mind, and its move
+	ldx #0
+	+ldp pb, ENEMYTR
+	+ldp pd, SRES
+	stz num
+.e	jsr think
+	+advp pb, 52
+	+advp pd, 40
+	+addx ESZ
+	inc num
+	lda num
+	cmp #NEN
+	bcc .e
+	+run ENEMYLIST
+	; where they ended, and their pictures
+	ldx #0
+	+ldp pb, ERES
+	+ldp pd, SPR_EN
+	lda #NEN
+	sta cnt
+.r	jsr settle
+	+advp pb, 40
+	+advp pd, 32
+	+addx ESZ
+	dec cnt
+	bne .r
+	rts
+
+; the enemy at X decides, and its TRACE at pb is filled in (its sight line's result at pd)
+!zone think
+think:
+	jsr etype
+	stz enram+E_MX, x
+	stz enram+E_MX+2, x
+	stz enram+E_MY, x
+	stz enram+E_MY+2, x
+	+mov32 r0, px			; r0, r1 = to the player
+	lda r0
+	sec
+	sbc enram+E_X, x
+	sta r0
+	lda r0+2
+	sbc enram+E_X+2, x
+	sta r0+2
+	+mov32 r1, py
+	lda r1
+	sec
+	sbc enram+E_Y, x
+	sta r1
+	lda r1+2
+	sbc enram+E_Y+2, x
+	sta r1+2
+	+mov32 r6, r0
+	+mov32 r7, r1
+	jsr hypot
+	+stx32 enram+E_DIST, r0
+	+mov32 r0, r6
+	+mov32 r1, r7
+	lda enram+E_STATE, x
+	sta t2
+	bne +
+	jmp .grav			; asleep
++	cmp #5
+	bcc .alive
+	cmp #6
+	bne +
+	jmp .none			; gone
++	+subdtx enram+E_TIMER		; dead: lies there a while
+	beq +
+	bmi +
+	jmp .grav
++	lda #6
+	sta enram+E_STATE, x
+	jmp .none
+.alive	; sees the player (no wall between, near enough, the player alive)?
+	lda over
+	bne .nosee
+	ldy #34
+	lda [pd], y
+	and #1
+	bne .nosee
+	+ldy32 r4, pc, ET_SIGHT
+	+ldx32 r5, enram+E_DIST
+	+diff r4, r5
+	lda dd+2
+	bmi .nosee
+	lda #ALERTT
+	sta enram+E_ALERT, x
+.nosee	lda enram+E_ALERT, x
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta enram+E_ALERT, x
+	lda enram+E_ANIM, x
+	clc
+	adc dt
+	sta enram+E_ANIM, x
+	lda t2
+	cmp #4
+	bne +
+	jmp .reel
++	cmp #3
+	bne +
+	jmp .strike
++	; waiting or hunting (E_TIMER: the pause after a strike)
+	lda enram+E_TIMER, x
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta enram+E_TIMER, x
+	lda enram+E_ALERT, x
+	bne +
+	jmp .grav
++	lda #2
+	sta enram+E_STATE, x
+	lda over
+	beq +
+	jmp .grav
++	+ldy32 r4, pc, ET_REACH		; near enough to strike?
+	+ldx32 r5, enram+E_DIST
+	+diff r4, r5
+	lda dd+2
+	bmi .walk
+	lda enram+E_TIMER, x
+	beq +
+	jmp .grav
++	+ldx32 r4, enram+E_Z
+	+sub32 r4, pz
+	+abs32 r4
+	+cmpu32c r4, $18000
+	bcs .walk
+	lda #3
+	sta enram+E_STATE, x
+	ldy #ET_WINDUP
+	lda [pc], y
+	sta enram+E_TIMER, x
+	jmp .grav
+.walk	+ldx32 r5, enram+E_DIST		; (not into the player)
+	+diffc r5, $c000
+	+jlt .grav
+	jsr atan2			; toward the player
+	jsr sincos
+	+ldy32 r1, pc, ET_SPEED
+	lda dt
+	sta mulb
+	lda r1
+	jsr umul
+	+mov32 r1, step
+	+mov32 r0, cosv
+	jsr fxmul
+	+stx32 enram+E_MX, r0
+	+mov32 r0, sinv
+	jsr fxmul
+	+stx32 enram+E_MY, r0
+	jmp .grav
+.strike	+subdtx enram+E_TIMER
+	beq +
+	bmi +
+	jmp .grav
++	; the blow lands if the player is still in reach; then a pause
+	lda #2
+	sta enram+E_STATE, x
+	lda #COOLDOWN
+	sta enram+E_TIMER, x
+	+ldy32 r4, pc, ET_REACH
+	+addc32 r4, $6000
+	+ldx32 r5, enram+E_DIST
+	+diff r4, r5
+	+jlt .grav
+	+ldx32 r4, enram+E_Z
+	+sub32 r4, pz
+	+abs32 r4
+	+cmpu32c r4, $18000
+	bcc +
+	jmp .grav
++	ldy #ET_DMG
+	lda [pc], y
+	jsr hurt
+	bra .grav
+.reel	lda dt				; knock back: kbx, kby a tick
+	sta tk
+.k0	lda tk
+	beq .k1
+	dec tk
+	lda enram+E_MX, x
+	clc
+	adc enram+E_KBX, x
+	sta enram+E_MX, x
+	lda enram+E_MX+2, x
+	adc enram+E_KBX+2, x
+	sta enram+E_MX+2, x
+	lda enram+E_MY, x
+	clc
+	adc enram+E_KBY, x
+	sta enram+E_MY, x
+	lda enram+E_MY+2, x
+	adc enram+E_KBY+2, x
+	sta enram+E_MY+2, x
+	bra .k0
+.k1	+subdtx enram+E_TIMER
+	beq +
+	bpl .grav
++	lda #2
+	sta enram+E_STATE, x
+.grav	; gravity, and its TRACE: from where it is by the move
+	+umulc GRAVITY
+	lda enram+E_VZ, x
+	sec
+	sbc step
+	sta enram+E_VZ, x
+	lda enram+E_VZ+2, x
+	sbc step+2
+	sta enram+E_VZ+2, x
+	lda enram+E_GROUND, x
+	beq .g1
+	lda enram+E_VZ+2, x
+	bmi +
+	ora enram+E_VZ, x
+	bne .g1
++	stz enram+E_VZ, x
+	stz enram+E_VZ+2, x
+	+ldc32 r5, -STEPDOWN
+	bra .g3
+.g1	stz r5
+	stz r5+2
+	lda dt
+	sta tk
+.gl	lda tk
+	beq .g3
+	dec tk
+	lda r5
+	clc
+	adc enram+E_VZ, x
+	sta r5
+	lda r5+2
+	adc enram+E_VZ+2, x
+	sta r5+2
+	bra .gl
+.g3	+ldx32 r0, enram+E_X
+	+sty32 pb, 4, r0
+	lda r0
+	clc
+	adc enram+E_MX, x
+	sta r0
+	lda r0+2
+	adc enram+E_MX+2, x
+	sta r0+2
+	+sty32 pb, 16, r0
+	+ldx32 r0, enram+E_Y
+	+sty32 pb, 8, r0
+	lda r0
+	clc
+	adc enram+E_MY, x
+	sta r0
+	lda r0+2
+	adc enram+E_MY+2, x
+	sta r0+2
+	+sty32 pb, 20, r0
+	+ldx32 r0, enram+E_Z
+	+sty32 pb, 12, r0
+	+add32 r0, r5
+	+sty32 pb, 24, r0
+	rts
+.none	+ldx32 r0, enram+E_X		; (no move)
+	+sty32 pb, 4, r0
+	+sty32 pb, 16, r0
+	+ldx32 r0, enram+E_Y
+	+sty32 pb, 8, r0
+	+sty32 pb, 20, r0
+	+ldc32 r0, $fff60000		; (out of the way, far below)
+	+sty32 pb, 12, r0
+	+sty32 pb, 24, r0
+	rts
+
+; the enemy at X takes its TRACE's result at pb; its sprite at pd
+!zone settle
+settle:
+	jsr etype
+	lda enram+E_STATE, x
+	cmp #6
+	bne +
+	jmp .hide
++	+ldy32 r0, pb, 4
+	+stx32 enram+E_X, r0
+	+ldy32 r0, pb, 8
+	+stx32 enram+E_Y, r0
+	+ldy32 r0, pb, 12
+	+stx32 enram+E_Z, r0
+	ldy #34
+	lda [pb], y
+	and #4
+	beq +
+	lda #$ffff
++	sta enram+E_GROUND, x
+	+diffc r0, -$a0000		; (fell out of the world)
+	lda dd+2
+	bpl .in
+	lda #6
+	sta enram+E_STATE, x
+	jmp .hide
+.in	; facing: mirrored when it moves to the view's left
+	+ldx32 r0, enram+E_MX
+	+ldx32 r1, enram+E_MY
+	lda r0
+	ora r0+2
+	ora r1
+	ora r1+2
+	beq .f0
+	lda yaw
+	sec
+	sbc #$4000			; (along the view's right)
+	jsr along
+	lda r0+2
+	and #$8000
+	beq +
+	lda #$ffff
++	sta enram+E_MIRROR, x
+.f0	; the sprite: where, which frame, how lit
+	+ldx32 r0, enram+E_X
+	+sty32 pd, 0, r0
+	+ldx32 r0, enram+E_Y
+	+sty32 pd, 4, r0
+	+ldy32 r1, pc, ET_HZ
+	+ldx32 r0, enram+E_Z
+	+sub32 r0, r1
+	+sty32 pd, 8, r0
+	lda enram+E_STATE, x		; the frame
+	sta t2
+	ldy #ET_SLEEP
+	lda [pc], y
+	and #$ff
+	sta t3
+	lda t2
+	beq .fr
+	ldy #ET_HURT
+	lda [pc], y
+	and #$ff
+	sta t3
+	lda t2
+	cmp #4
+	beq .fr
+	ldy #ET_DEAD
+	lda [pc], y
+	and #$ff
+	sta t3
+	lda t2
+	cmp #5
+	beq .fr
+	ldy #ET_STRIKE
+	lda [pc], y
+	and #$ff
+	sta t3
+	lda t2
+	cmp #3
+	bne .fw
+	ldy #ET_WINDUP			; (striking: the strike frame in its second half)
+	lda [pc], y
+	lsr
+	cmp enram+E_TIMER, x
+	bcs .fr
+.fw	ldy #ET_WALK0
+	lda [pc], y
+	and #$ff
+	sta t3
+	lda enram+E_MX, x
+	ora enram+E_MX+2, x
+	ora enram+E_MY, x
+	ora enram+E_MY+2, x
+	beq .fr
+	lda enram+E_ANIM, x		; (walking: two frames, 16 ticks each)
+	and #$10
+	beq .fr
+	ldy #ET_WALK1
+	lda [pc], y
+	and #$ff
+	sta t3
+.fr	ldy #ET_FW
+	lda [pc], y
+	sta t4
+	lda t3
+	sta IO_MATH_A
+	lda t4
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	ldy #22				; left
+	sta [pd], y
+	clc
+	adc t4
+	ldy #26				; right
+	sta [pd], y
+	+ldx32 r0, enram+E_X
+	+ldx32 r1, enram+E_Y
+	+ldx32 r2, enram+E_Z
+	jsr lightat
+	+A8
+	ldy #30
+	sta [pd], y
+	+A16
+	lda #5
+	ldy enram+E_MIRROR, x
+	beq +
+	lda #5+32
++	+A8
+	ldy #31
+	sta [pd], y
+	+A16
+	rts
+.hide	+hide pd			; (z -200: out of sight)
+	rts
+
+; ---- pickups and darts ---------------------------------------------------------------------------
+
+!zone pickups
+pickups:
+	+ldp pa, PICKUPS
+	+ldp pd, SPR_PICK
+	ldx #0
+	lda #NPICK
+	sta cnt
+.p	lda taken, x
+	beq +
+	jmp .hid
++	+ldy32 r4, pa, 8		; the bottom
+	+sty32 pd, 8, r4
+	ldy #12
+	lda [pa], y
+	and #$ff
+	beq .p0
+	lda ticksum			; (idols bob)
+	sta IO_MATH_A
+	lda #500
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	jsr sincos
+	+asr32 sinv
+	+asr32 sinv
+	+asr32 sinv
+	+asr32 sinv
+	+add32 r4, sinv
+	+addc32 r4, $4000
+	+sty32 pd, 8, r4
+.p0	lda over
+	beq +
+	jmp .n
++	+ldy32 r0, pa, 0
+	+sub32 r0, px
+	+ldy32 r1, pa, 4
+	+sub32 r1, py
+	jsr hypot
+	+diffc r0, $c000
+	+jge .n
+	+diff pz, r4
+	+jlt .n
+	+diffc dd, $18000
+	+jge .n
+	ldy #12
+	lda [pa], y
+	and #$ff
+	bne .idol
+	lda health			; fruit: only when hurt
+	sec
+	sbc #MAXHEALTH
+	bmi +
+	jmp .n
++	lda health
+	clc
+	adc #FRUITHP
+	cmp #MAXHEALTH+1
+	bcc +
+	lda #MAXHEALTH
++	sta health
+	lda #$ffff
+	sta taken, x
+	lda #m_fruit
+	jsr say
+	bra .hid
+.idol	lda #$ffff
+	sta taken, x
+	inc idols
+	lda idols
+	ldy #m_idol1
+	cmp #1
+	beq +
+	ldy #m_idol2
+	cmp #2
+	beq +
+	ldy #m_idol3
++	tya
+	jsr say
+.hid	+hide pd
+.n	+advp pa, 16
+	inx
+	inx
+	+advp pd, 32
+	dec cnt
+	beq +
+	jmp .p
++	lda ticksum
+	clc
+	adc dt
+	sta ticksum
+	rts
+
+; the dart throwers: each throws a dart every DARTPERIOD ticks, which flies south across the
+; corridor and hurts the player it meets
+!zone darts
+darts:
+	+ldp pa, DARTS
+	+ldp pd, SPR_DART
+	ldx #0
+	lda #NDART
+	sta cnt
+.d	+subdtx dartram+4
+	beq +
+	bpl .fly
++	lda #DARTPERIOD
+	sta dartram+4, x
+	stz dartram, x			; thrown
+	stz dartram+2, x
+.fly	+ldx32 r1, dartram
+	lda r1+2
+	bpl +
+	jmp .hid
++	+umulc DARTRATE
+	+add32 r1, step
+	+diffc r1, DARTLEN
+	+jge .gone
+	+stx32 dartram, r1
+	+ldy32 r2, pa, 4		; y = the start's less the flight
+	+sub32 r2, r1
+	+ldy32 r3, pa, 0
+	+ldy32 r4, pa, 8
+	+mov32 r0, r3			; meets the player?
+	+sub32 r0, px
+	+abs32 r0
+	+cmpu32c r0, $5800
+	bcc +
+	jmp .show
++	+mov32 r0, r2
+	+sub32 r0, py
+	+abs32 r0
+	+cmpu32c r0, $5800
+	bcs .show
+	+mov32 r0, r4
+	+sub32 r0, pz
+	+abs32 r0
+	+cmpu32c r0, HALFZ
+	bcs .show
+	lda #DARTDMG
+	jsr hurt
+.gone	lda #$ffff
+	sta dartram, x
+	sta dartram+2, x
+.hid	+hide pd
+	bra .n
+.show	+sty32 pd, 0, r3
+	+sty32 pd, 4, r2
+	+addc32 r4, -$3000
+	+sty32 pd, 8, r4
+.n	+advp pa, 16
+	+addx 6
+	+advp pd, 32
+	dec cnt
+	beq +
+	jmp .d
++	rts
+
+; ---- the words on the screen ------------------------------------------------------------------
+
+!zone text
+text:
+	+A8
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000			; (no background)
+	sta IO_GR_CHAR_BG
+	lda #$aaa
+	sta pcol
+	lda #8
+	sta ptx
+	lda #263
+	sta pty
+	lda #helptext
+	sta pstr
+	jsr print
+	lda msgtime			; the message, in the bar
+	beq .t1
+	lda over
+	bne .t1
+	lda #$fe8
+	sta pcol
+	lda #256
+	sta ptx
+	lda #247
+	sta pty
+	lda msgptr
+	sta pstr
+	jsr print
+.t1	lda over			; the end: big, in the middle of the view
+	beq .d
+	+A8
+	lda #2
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda msgptr
+	sta pstr
+	jsr strlen
+	sta t0				; 240 - 6 length
+	asl
+	adc t0
+	asl
+	sta t0
+	lda #240
+	sec
+	sbc t0
+	sta ptx
+	lda #$fd6
+	ldx over
+	cpx #1
+	bne +
+	lda #$f44
++	sta pcol
+	lda #96
+	sta pty
+	jsr print
+	lda #$fff
+	sta pcol
+	lda #240-19*6
+	sta ptx
+	lda #128
+	sta pty
+	lda #m_again
+	sta pstr
+	jsr print
+.d	rts
+
+; the string at pstr at ptx, pty, in color pcol
+!zone print
+print:
+	lda ptx
+	sta IO_GR_BLIT_DX
+	lda pty
+	sta IO_GR_BLIT_DY
+	lda pcol
+	sta IO_GR_BLIT_COLOR
+	ldy #0
+	+A8
+.c	lda (pstr), y
+	beq .e
+	sta IO_GR_CHAR
+	iny
+	bra .c
+.e	+A16
+	rts
+
+; A = the length of the string at pstr
+!zone strlen
+strlen:
+	ldy #0
+	+A8
+.l	lda (pstr), y
+	beq .e
+	iny
+	bra .l
+.e	+A16
+	tya
+	rts
+
+helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  Q QUIT", 0
+m_start:	!text "CLIMB TO THE SHRINE. FIND 3 IDOLS", 0
+m_gate:		!text "A GATE SINKS INTO THE STONE", 0
+m_seal2:	!text "SEALED: IT WANTS TWO IDOLS", 0
+m_seal3:	!text "SEALED: IT WANTS THREE IDOLS", 0
+m_vine:		!text "YOU CUT THROUGH THE VINES", 0
+m_fruit:	!text "SWEET FRUIT RESTORES YOU", 0
+m_idol1:	!text "A JADE IDOL! (1 OF 3)", 0
+m_idol2:	!text "A JADE IDOL! (2 OF 3)", 0
+m_idol3:	!text "THE THIRD IDOL! TO THE SHRINE", 0
+m_wake:		!text "STONE STIRS SOMEWHERE ABOVE...", 0
+m_dead:		!text "YOU HAVE FALLEN", 0
+m_won:		!text "THE CROWN OF VINES IS YOURS", 0
+m_again:	!text "SPACE TO PLAY AGAIN", 0
+
+; ---- the game's state ---------------------------------------------------------------------------
+
+oldsp:		!16 0
+px:		!32 0			; the player's box: its middle (16.16)
+py:		!32 0
+pz:		!32 0
+vz:		!32 0			; its speed up, a tick
+lastvz:		!32 0
+deadeye:	!32 0			; how far the eyes have sunk (fallen)
+msgptr:		!16 0			; the message (in this bank)
+yaw:		!16 0
+pitch:		!16 0
+roll:		!16 0
+riding:		!16 0			; the mover stood on (-1 none)
+health:		!16 0
+idols:		!16 0
+flash:		!16 0			; the red tint's strength
+swing:		!16 0			; ticks left of the machete's swing
+spiketime:	!16 0
+msgtime:	!16 0
+bob:		!16 0
+ticksum:	!16 0
+dt:		!16 0			; ticks since the last frame
+lastticks:	!16 0
+turn:		!16 0			; this frame's: -1, 0, 1
+fwd:		!16 0
+strafe:		!16 0
+oldmode:	!16 0
+back:		!16 0			; the page drawn on
+prevm:		!16 0			; M, Space, F/Ctrl as they were
+prevjump:	!16 0
+prevatk:	!16 0
+jump:		!16 0			; this frame's: $FFFF Space held (and pressed), M pressed...
+jumpnew:	!16 0
+togglem:	!16 0
+run:		!16 0
+attack:		!16 0
+quitnow:	!16 0
+ground:		!16 0			; $FFFF standing on something
+wet:		!16 0			; $FFFF in the water
+surf:		!16 0			; the ground's surface byte
+over:		!16 0			; 0 playing, 1 fallen, 2 won
+taken:		!fill NPICK*2, 0	; $FFFF: picked up
+mvram:		!fill MSZ*NMOVERS, 0
+enram:		!fill ESZ*NEN, 0
+dartram:	!fill 6*NDART, 0	; per dart: its flight so far (-1 none), the timer
+codeend:
