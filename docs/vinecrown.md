@@ -23,8 +23,9 @@ from the monitor:
 
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
-enemy can reach you. Space (or a swing) starts the game; Q goes back to the monitor. In
-the game the status bar shows your health, the idols found, messages and a help line.
+enemy can reach you. Space, F or Ctrl starts the game; a mouse click starts it with mouse
+look on. Q goes back to the monitor. In the game the status bar shows your health, the
+idols found, messages and a help line.
 
 
 The keys

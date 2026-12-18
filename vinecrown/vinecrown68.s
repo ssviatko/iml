@@ -268,7 +268,10 @@ loop:
 	bne.s	.go
 	tst.b	attack
 	beq.s	.td
-.go	clr.b	title
+.go	tst.b	clicked			; (begun by a click: mouse look on)
+	beq.s	.go1
+	or.b	#$80,IO_MOUSE_REL
+.go1	clr.b	title
 	bsr	newgame
 	st	nojump			; (the Space that began isn't a jump)
 .td	bsr	camera
@@ -369,6 +372,7 @@ input:
 	clr.b	attack
 	clr.b	quitnow
 	clr.b	togglet
+	clr.b	clicked
 	; the left mouse button: a press in the mouse queue swings
 .mq	tst.b	IO_MOUSEQ_SIZE
 	beq.s	.mq1
@@ -377,6 +381,7 @@ input:
 	cmp.b	#1,IO_MOUSE_BUTTON
 	bne.s	.mq0
 	st	attack
+	st	clicked
 .mq0	move.b	d0,IO_MOUSE_STROBE
 	bra.s	.mq
 .mq1	tst.b	IO_KEYMAP_OK
@@ -2379,6 +2384,7 @@ jumpnew:	ds.b	1
 togglem:	ds.b	1
 run:		ds.b	1
 attack:		ds.b	1
+clicked:	ds.b	1		; a mouse button press this frame
 quitnow:	ds.b	1
 ground:		ds.b	1
 wet:		ds.b	1

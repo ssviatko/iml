@@ -579,7 +579,14 @@ loop:
 	lda jumpnew			; Space, F, Ctrl or a click: begin
 	ora attack
 	beq .td
-	stz title
+	lda clicked			; (begun by a click: mouse look on)
+	beq +
+	+A8
+	lda IO_MOUSE_REL
+	ora #$80
+	sta IO_MOUSE_REL
+	+A16
++	stz title
 	jsr newgame
 	lda #$ffff			; (the Space that began isn't a jump)
 	sta nojump
@@ -739,6 +746,7 @@ input:
 	stz togglem
 	stz run
 	stz attack
+	stz clicked
 	stz quitnow
 	stz togglet
 	; the left mouse button: a press in the mouse queue swings
@@ -754,6 +762,7 @@ input:
 	+A16
 	lda #$ffff
 	sta attack
+	sta clicked
 	+A8
 .mq0	sta IO_MOUSE_STROBE
 	bra .mq
@@ -3432,6 +3441,7 @@ jumpnew:	!16 0
 togglem:	!16 0
 run:		!16 0
 attack:		!16 0
+clicked:	!16 0			; a mouse button press this frame
 quitnow:	!16 0
 ground:		!16 0			; $FFFF standing on something
 wet:		!16 0			; $FFFF in the water
