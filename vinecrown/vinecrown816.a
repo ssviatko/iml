@@ -6,7 +6,7 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $140000) play through audio/snddrv816.a.
+; off, Q quits. The sound effects (vinesnd.py, at $220000) play through audio/snddrv816.a.
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
 ; The data (vinegfx.bin) is at $30000 and runs over many banks, so the tables in it are

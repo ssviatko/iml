@@ -52,7 +52,8 @@ and Right, or , and .) turn a fixed amount, and Space gives one jump.
 The temple
 ----------
 
-You start in the courtyard, north of the ziggurat, among trees and ferns. The way in is
+You start in the courtyard, north of the ziggurat, among jungle trees, coconut palms and
+ferns. The way in is
 through a curtain of vines across the entrance: cut them with the machete. Inside:
 
 * **the hall**, lit by torches, with the stairwell's gate at its south end. The gate is
@@ -133,17 +134,26 @@ and within 60 degrees either side of straight ahead. The swing also cuts vines i
 How it works
 ------------
 
-vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $140000, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $220000, with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinegfx.bin, loaded at $30000. It holds:
 
-* 34 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
-  sky (clouds over a treeline), vines, the sprites (trees, ferns, torches, fruit, the
+* 38 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
+  sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
+  fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, a dart, spikes), the enemies' skins (scales, vine bark, leaves, carved stone,
   glowing eyes, a tongue), the machete, the status bar's heart and bar, and a light map
   1024 x 256;
-* the sky: a dome 60 units across, 16 sides and 9 rings from below the horizon to the
+* the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
   the map is low enough to see the treeline over it from the upper terraces);
+* the trees, palms and ferns: solid models standing in the level (about 20,000
+  triangles in all). A jungle tree has a leaning trunk flaring at its roots, roots,
+  three branches and a crown of leafy lumps with leaves sticking out of it; a coconut
+  palm a tall, ringed trunk bowing as it leans, a crown of long fronds folded in a V with
+  their leaflets hanging down, and coconuts; a fern arching fronds. Each is made from its
+  own seed, so no two are the same. They are lit by Gouraud shading, the light baked at
+  each vertex as the level's is (the sun, the sky, the torches, the level's shadows),
+  the trunks darker under their crowns. The trunks collide;
 * the enemies' models, made by vinemodels.py: jointed parts (tubes, boxes, lumps,
   leaves) posed by angles at their joints. Every pose's vertices are stored (POSEVERTS,
   POSEADDR), so a frame only points an enemy's VERTICES at the pose wanted. Each
@@ -159,7 +169,7 @@ vinesnd.py builds vinesnd.bin, the 25 sound effects, loaded at $140000, with snd
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * tables: the enemy types, the enemies, the pickups, the dart throwers, the movers;
 * the command lists: the init list (COLLIDEMESH), the frame list (the sky dome, the
-  level, the movers, each enemy's MATRIX, VERTICES and TRIANGLES, the sprites, the water, the machete as two SCREENTRIS triangles,
+  level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and TRIANGLES, the sprites, the water, the machete as two SCREENTRIS triangles,
   the status bar), the move list (MOVERS and the player's TRACE in move mode), and the
   enemy and sight lists (a TRACE an enemy each).
 

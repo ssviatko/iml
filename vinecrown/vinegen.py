@@ -250,8 +250,19 @@ def t_sky():
     n2 = vnoise(256, 128, 16, 82, 3)
     tn = vnoise(256, 128, 8, 83, 3)
     xs = np.arange(256)
-    tree = (4.5 + 1.6 * np.sin(xs * 2 * np.pi / 256 * 3) + 1.1 * np.sin(xs * 2 * np.pi / 256 * 7 + 1)
-            + 2.2 * tn[0] + 1.3 * np.abs(np.sin(xs * 2 * np.pi / 256 * 23)))      # its height, rows
+    # its height (rows): rounded crowns side by side, some standing taller (it tiles)
+    ground = 3.5 + 1.2 * np.sin(xs * 2 * np.pi / 256 * 3) + 0.8 * np.sin(xs * 2 * np.pi / 256 * 7 + 1)
+    tree = ground.copy()
+    cr = random.Random(84)
+    x = 0.0
+    while x < 256:
+        rad = cr.uniform(2.5, 5.5) * (1.6 if cr.random() < 0.12 else 1)
+        h = ground[int(x) % 256] + cr.uniform(0.5, 3.0) + (3 if rad > 6 else 0)
+        for dx in range(-int(rad) - 1, int(rad) + 2):
+            if abs(dx) < rad:
+                xx = int(x + dx) % 256
+                tree[xx] = max(tree[xx], h + 0.75 * math.sqrt(rad * rad - dx * dx) - rad * 0.3)
+        x += rad * cr.uniform(0.9, 1.4)
     a = np.zeros((128, 256, 3))
     for y in range(128):
         t = y / 127               # 0 the top, 1 the horizon
@@ -299,38 +310,73 @@ def t_vines():
 
 # ---- sprites ----------------------------------------------------------------------------------
 
-def s_tree():
-    cv = Canvas(128, 256)
-    cv.poly([(56, 256), (72, 256), (70, 110), (66, 60), (62, 60), (58, 110)], (0.38, 0.27, 0.16))
-    for y in range(100, 256, 9):
-        cv.line(58, y, 70, y + 4, 1.2, (0.26, 0.18, 0.1))
-    cv.line(62, 120, 36, 92, 6, (0.36, 0.25, 0.15))
-    cv.line(66, 110, 96, 86, 6, (0.36, 0.25, 0.15))
-    r = random.Random(3)
-    for i in range(60):
-        a = r.uniform(0, 2 * math.pi)
-        d = r.uniform(0, 1) ** 0.6
-        cx, cy = 64 + math.cos(a) * 52 * d, 62 + math.sin(a) * 40 * d
-        g = r.uniform(0.32, 0.58)
-        cv.ellipse(cx, cy, r.uniform(9, 16), r.uniform(7, 12), (0.14, g, 0.1))
+def t_bark():
+    # 64 x 64: a jungle tree's bark, grooves running up it (u around, v up)
+    n = vnoise(64, 64, 8, 141, 3)
+    g = vnoise(64, 64, 16, 142, 2)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            gr = 0.5 + 0.5 * math.sin((x + 6 * g[y, x]) * 2 * math.pi / 8)
+            k = 0.62 + 0.3 * n[y, x] + 0.22 * gr
+            c = np.array((0.36, 0.26, 0.16)) * k
+            if n[y, x] > 0.72:          # moss on it
+                c = c * 0.4 + np.array((0.2, 0.36, 0.12)) * 0.6 * k
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
+
+
+def t_frond():
+    # 64 x 32: a fern's frond, along u (its base at 0, its tip at 63), across v; see-through
+    # between the leaflets
+    cv = Canvas(64, 32)
+    for k in range(15):
+        x = 3 + k * 4.1
+        ln = 14 * (1 - x / 76)
+        g = 0.42 + 0.18 * (k % 3) / 2
+        for sgn in (-1, 1):
+            cv.line(x, 16, x + 5, 16 + sgn * ln, 2.6, (0.17, g, 0.11))
+    cv.line(0, 16, 63, 16, 1.4, (0.24, 0.38, 0.12))
     return canvas_tex(cv)
 
 
-def s_fern():
+def t_palmbark():
+    # 64 x 64: a coconut palm's trunk, rings round it (u around, v up)
+    n = vnoise(64, 64, 8, 144, 3)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        ring = (y % 16) / 16
+        for x in range(64):
+            k = 0.7 + 0.25 * n[y, x] - (0.32 if ring < 0.14 else 0) + 0.1 * ring
+            a[y, x] = np.array((0.46, 0.4, 0.31)) * k
+    return from_rgb(a, 64, 64)
+
+
+def t_palmleaf():
+    # 64 x 32: a palm frond, along u (its base at 0), its midrib at v 16, long thin leaflets
+    # out to both edges; see-through between them
+    cv = Canvas(64, 32)
+    r = random.Random(145)
+    for k in range(26):
+        x = 1 + k * 2.45
+        g = r.uniform(0.38, 0.6)
+        for sgn in (-1, 1):
+            cv.line(x, 16, x + 7, 16 + sgn * 15.5, 1.6, (0.2 + 0.1 * (g - 0.38), g, 0.1))
+    cv.line(0, 16, 63, 16, 1.6, (0.42, 0.42, 0.18))
+    return canvas_tex(cv)
+
+
+def t_canopy():
+    # 64 x 64: a tree's crown, a mass of leaves lit and shaded
     cv = Canvas(64, 64)
-    r = random.Random(5)
-    for i in range(9):
-        a = math.pi * (0.1 + 0.8 * i / 8)
-        L = r.uniform(26, 34)
-        x1, y1 = 32 + math.cos(a) * L, 64 - math.sin(a) * L
-        cv.line(32, 64, x1, y1, 1.5, (0.2, 0.42, 0.12))
-        for k in range(1, 9):
-            t = k / 9
-            px, py = 32 + (x1 - 32) * t, 64 + (y1 - 64) * t
-            ln = 6 * (1 - t) + 2
-            for s in (-1, 1):
-                cv.line(px, py, px + s * ln * math.sin(a), py + s * ln * math.cos(a) * 0.6 - 1, 2,
-                        (0.2, 0.5 + 0.15 * t, 0.14))
+    cv.poly([(0, 0), (64, 0), (64, 64), (0, 64)], (0.07, 0.17, 0.05))
+    r = random.Random(143)
+    for i in range(120):
+        x, y = r.uniform(-4, 68), r.uniform(-4, 68)
+        g = r.uniform(0.55, 1.25)
+        for dx in (-64, 0, 64):
+            for dy in (-64, 0, 64):
+                cv.ellipse(x + dx, y + dy, r.uniform(2.5, 5), r.uniform(1.8, 3.2), (0.16 * g, 0.4 * g, 0.1 * g))
     return canvas_tex(cv)
 
 
@@ -485,8 +531,12 @@ textures = [
     ('T_SKY', t_sky()),
     ('T_SKYTOP', t_flat(rgb(0.25, 0.45, 0.85))),
     ('T_VINES', t_vines()),
-    ('T_TREE', s_tree()),
-    ('T_FERN', s_fern()),
+    ('T_BARK', t_bark()),
+    ('T_FROND', t_frond()),
+    ('T_CANOPY', t_canopy()),
+    ('T_PALMBARK', t_palmbark()),
+    ('T_PALMLEAF', t_palmleaf()),
+    ('T_COCONUT', t_flat(rgb(0.36, 0.42, 0.12))),
     ('T_TORCH', s_torch()),
     ('T_FRUIT', s_fruit()),
     ('T_IDOL', s_idol()),
@@ -983,7 +1033,12 @@ for t in water_tris:
 # the trees' trunks: collision only (drawn as sprites)
 trees = [(4, 4), (9, 3), (14, 5), (26, 4), (33, 3), (36, 7), (3, 11), (36, 12), (4, 21), (36, 25), (3, 34),
          (36, 40), (10, 45), (30, 45), (21, 45), (16, 12), (25, 11)]
-for (tx, ty) in trees:
+# coconut palms, as they grow in Viet Nam: tall, slender, leaning
+palms = [(11.5, 7.5), (28.5, 7.5), (6.5, 10.5), (33.5, 10.5), (2.5, 17), (37.2, 21), (2.6, 29), (37.2, 33),
+         (4.5, 38), (34, 42.5), (16, 44.8), (25.5, 44.8)]
+for (tx, ty) in palms:
+    assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
+for (tx, ty) in trees + palms:
     base = len(verts)
     r = 0.22
     for (dx, dy) in ((-r, -r), (r, -r), (r, r), (-r, r)):
@@ -1083,15 +1138,14 @@ HEARZ = 2.5
 DARTLEN = 1.85              # how far they fly before the far wall
 # the static sprites: trees, ferns, torches, spikes
 static = []
-for (tx, ty) in trees:
-    static.append((tx, ty, 0.0, 3.2, 6.4, 'T_TREE', 128, 256, light_here(tx, ty, 2), 7))
+ferns = []
 for (tx, ty) in ((2.5, 3), (37, 3), (37.2, 8), (2.8, 26), (2.8, 41), (6, 45), (34, 45), (11, 2.6), (29, 2.6),
                  (4, 14.5), (35.5, 18), (8, 15), (32, 16), (11.5, 40.5), (29, 42), (34.5, 35),
                  (10.6, 36.2), (29.4, 19), (14.4, 35.4), (25.5, 22.5), (12, 19)):
     z = 0.0
     if ZX0 <= tx < ZX1 and ZY0 <= ty < ZY1:
         z = max(lo for (lo, hi, *_r) in M[int(tx)][int(ty)])
-    static.append((tx, ty, z, 1.1, 1.1, 'T_FERN', 64, 64, light_here(tx, ty, z + 0.5), 7))
+    ferns.append((tx, ty, z))
 for (tx, ty, tz) in torches:
     static.append((tx, ty, tz - 0.25, 0.22, 0.45, 'T_TORCH', 16, 32, 255, 7 | 64))
 for x in list(range(14, 17)) + list(range(23, 26)):
@@ -1099,6 +1153,226 @@ for x in list(range(14, 17)) + list(range(23, 26)):
         for (ox, oy) in ((0.3, 0.3), (0.7, 0.7)):
             static.append((x + ox, y + oy, 8.25, 0.5, 0.5, 'T_SPIKES', 32, 32, light_here(x, y, 8.6), 7))
 NSTATIC = len(static)
+
+# ---- the trees and ferns: solid models standing in the level -----------------------------------
+# One array of vertices (x, y, z, then the light baked at it, for Gouraud shading) and one list
+# of triangles, drawn with the level. Each tree: a leaning trunk flaring at its roots, roots,
+# branches, and a crown of leafy lumps with leaves sticking out of it; each fern: arching
+# fronds. The light at each vertex comes from light_at (the sun, the sky, the torches, the
+# level's shadows) by its normal, the trunks darker under their crowns.
+FV, FN, FT, FDARK, FADD = [], [], [], [], []   # positions, normals, triangles, shade under a crown,
+# light through the leaves
+
+
+def f_add(vs, ns, ts, dark=1.0, add=0.0):
+    b = len(FV)
+    FADD.extend([add] * len(vs))
+    FV.extend(np.array(v, float) for v in vs)
+    FN.extend(np.array(n, float) / max(1e-9, np.linalg.norm(n)) for n in ns)
+    FDARK.extend([dark] * len(vs))
+    for (a, b2, c, tex, uv, df, two) in ts:
+        FT.append((a + b, b2 + b, c + b, TX[tex], uv, df, two))
+
+
+def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0):
+    # a tube along the points path, its radius at each; facing out
+    path = [np.array(p, float) for p in path]
+    vs, ns, ts = [], [], []
+    vlen = 0.0
+    vrow = []
+    for i, (p, rad) in enumerate(zip(path, radii)):
+        d = path[min(i + 1, len(path) - 1)] - path[max(i - 1, 0)]
+        d /= np.linalg.norm(d)
+        u = np.cross(d, (0.3, 0.2, 1.0) if abs(d[2]) < 0.95 else (1.0, 0, 0))
+        u /= np.linalg.norm(u)
+        w = np.cross(d, u)
+        if i:
+            vlen += np.linalg.norm(p - path[i - 1]) * TPU
+        vrow.append(vlen)
+        for k in range(sides):
+            a = 2 * math.pi * k / sides
+            nr = math.cos(a) * u + math.sin(a) * w
+            vs.append(p + rad * (1 + rough * r.uniform(-1, 1)) * nr)
+            ns.append(nr)
+    tw = 64 * uscale
+    for i in range(len(path) - 1):
+        for k in range(sides):
+            k1 = (k + 1) % sides
+            a, b, c, d = i * sides + k, i * sides + k1, (i + 1) * sides + k1, (i + 1) * sides + k
+            u0, u1 = tw * k / sides, tw * (k + 1) / sides
+            v0, v1 = -vrow[i], -vrow[i + 1]
+            ts.append((a, b, c, tex, [(u0, v0), (u1, v0), (u1, v1)], 3, 0))
+            ts.append((a, c, d, tex, [(u0, v0), (u1, v1), (u0, v1)], 3, 0))
+    f_add(vs, ns, ts, dark)
+
+
+def f_blob(c, rad, tex, r, lat=4, lon=8, rough=0.2):
+    # a lumpy ellipsoid, facing out
+    c, rad = np.array(c, float), np.array(rad, float)
+    vs, ns = [c - (0, 0, rad[2])], [(0, 0, -1)]
+    for i in range(1, lat):
+        th = math.pi * i / lat - math.pi / 2
+        for j in range(lon):
+            ph = 2 * math.pi * (j + 0.5 * (i & 1)) / lon
+            dn = np.array((math.cos(th) * math.cos(ph), math.cos(th) * math.sin(ph), math.sin(th)))
+            vs.append(c + rad * dn * (1 + rough * r.uniform(-1, 1)))
+            ns.append(dn / rad)
+    vs.append(c + (0, 0, rad[2]))
+    ns.append((0, 0, 1))
+    top = len(vs) - 1
+    ts = []
+    sz = 2 * math.pi * rad.max() * TPU / 2
+    for j in range(lon):
+        j1 = (j + 1) % lon
+        u0, u1 = sz * j / lon, sz * (j + 1) / lon
+        ts.append((0, 1 + j1, 1 + j, tex, [(u0, 0), (u1, 12), (u0, 12)], 3, 0))
+        for i in range(lat - 2):
+            a, b = 1 + i * lon + j, 1 + i * lon + j1
+            a2, b2 = a + lon, b + lon
+            v0, v1 = 12 + i * 20, 32 + i * 20
+            ts.append((a, b, b2, tex, [(u0, v0), (u1, v0), (u1, v1)], 3, 0))
+            ts.append((a, b2, a2, tex, [(u0, v0), (u1, v1), (u0, v1)], 3, 0))
+        a, b = 1 + (lat - 2) * lon + j, 1 + (lat - 2) * lon + j1
+        ts.append((a, b, top, tex, [(u0, 60), (u1, 60), (u0, 72)], 3, 0))
+    f_add(vs, ns, ts, add=0.14)
+
+
+def f_card(c, along, side, nrm, tex, tw, th):
+    # a two-sided see-through card (a leaf, a frond's piece)
+    c, along, side = (np.array(v, float) for v in (c, along, side))
+    vs = [c - side / 2, c + side / 2, c + side / 2 + along, c - side / 2 + along]
+    s, t = tw - 0.5, th - 0.5
+    ts = [(0, 1, 2, tex, [(0.5, t), (s, t), (s, 0.5)], 3 | 4, 1),
+          (0, 2, 3, tex, [(0.5, t), (s, 0.5), (0.5, 0.5)], 3 | 4, 1)]
+    f_add(vs, [nrm] * 4, ts, add=0.18)
+
+
+def f_tree(tx, ty, seed):
+    r = random.Random(seed)
+    lean = np.array((math.cos(r.uniform(0, 6.3)), math.sin(r.uniform(0, 6.3)), 0)) * r.uniform(0.08, 0.2)
+    top = r.uniform(3.7, 4.3)
+    zs = [0.0, 0.35, 1.2, 2.2, 3.1, top]
+    path = [np.array((tx, ty, z)) + lean * (z / top) ** 1.5 for z in zs]
+    f_tube(path, [0.36, 0.25, 0.21, 0.19, 0.16, 0.12], 8, 'T_BARK', r, dark=0.8)
+    for k in range(4):                  # roots
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / 4
+        d = np.array((math.cos(a), math.sin(a), 0))
+        b = np.array((tx, ty, 0.3))
+        f_tube([b, b + d * 0.3 + (0, 0, -0.18), b + d * 0.6 + (0, 0, -0.34)], [0.1, 0.07, 0.03], 5, 'T_BARK', r)
+    crown = path[-1] + (0, 0, 0.9)
+    lumps = [(crown, (1.15, 1.15, 0.85))]
+    for k in range(3):                  # branches, each ending in a lump of leaves
+        a = 2 * math.pi * (k + r.uniform(-0.25, 0.25)) / 3
+        d = np.array((math.cos(a), math.sin(a), 0))
+        z0 = r.uniform(2.5, 3.3)
+        b = np.array((tx, ty, z0)) + lean * (z0 / top) ** 1.5
+        e = b + d * r.uniform(0.9, 1.2) + (0, 0, r.uniform(0.8, 1.2))
+        f_tube([b, b + (e - b) * 0.5 + (0, 0, 0.12), e], [0.08, 0.06, 0.04], 5, 'T_BARK', r, dark=0.75)
+        lumps.append((e + (0, 0, 0.25), (r.uniform(0.7, 0.85),) * 2 + (r.uniform(0.5, 0.6),)))
+    for k in range(3):                  # more round the top
+        a = 2 * math.pi * (k + 0.5 + r.uniform(-0.2, 0.2)) / 3
+        d = np.array((math.cos(a), math.sin(a), 0))
+        lumps.append((crown + d * r.uniform(0.75, 0.95) + (0, 0, r.uniform(0.1, 0.45)),
+                      (r.uniform(0.6, 0.75),) * 2 + (r.uniform(0.45, 0.55),)))
+    for (c, rad) in lumps:
+        f_blob(c, rad, 'T_CANOPY', r)
+    for i in range(26):                 # leaves sticking out of the crown
+        c, rad = lumps[r.randrange(len(lumps))]
+        th, ph = r.uniform(-0.5, 1.1), r.uniform(0, 6.3)
+        dn = np.array((math.cos(th) * math.cos(ph), math.cos(th) * math.sin(ph), math.sin(th)))
+        p = np.array(c) + np.array(rad) * dn * 0.88
+        side = np.cross(dn, (0, 0, 1.0))
+        if np.linalg.norm(side) < 0.1:
+            side = np.array((1.0, 0, 0))
+        side = side / np.linalg.norm(side) * 0.32
+        f_card(p, dn * 0.36 + (0, 0, -0.06), side, dn, 'T_LEAF', 32, 32)
+
+
+def f_fern(fx_, fy_, fz_, seed):
+    r = random.Random(seed)
+    nf = 11
+    base = np.array((fx_, fy_, fz_ + 0.02))
+    for k in range(nf):
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / nf
+        d = np.array((math.cos(a), math.sin(a), 0))
+        sd = np.array((-d[1], d[0], 0))
+        L = r.uniform(0.75, 1.05)
+        rise = r.uniform(1.4, 2.3)
+        roll = r.uniform(-0.25, 0.25)
+        vs, ns, ts = [], [], []
+        NS = 5
+        for i in range(NS + 1):
+            t = i / NS
+            p = base + d * (L * 0.85 * t) + (0, 0, L * (rise * t - 0.78 * rise * t * t))
+            w = 0.2 * (1 - 0.75 * t) + 0.01
+            s2 = sd * math.cos(roll) + np.array((0, 0, math.sin(roll)))
+            vs += [p - s2 * w, p + s2 * w]
+            tang = d * 0.85 + (0, 0, rise - 1.56 * rise * t)
+            nn = np.cross(tang, s2)
+            if nn[2] < 0:
+                nn = -nn
+            ns += [nn, nn]
+        for i in range(NS):
+            a0, b0, a1, b1 = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3
+            u0, u1 = 63.5 * i / NS, 63.5 * (i + 1) / NS
+            ts.append((a0, b0, b1, 'T_FROND', [(u0, 31.5), (u0, 0.5), (u1, 0.5)], 3 | 4, 1))
+            ts.append((a0, b1, a1, 'T_FROND', [(u0, 31.5), (u1, 0.5), (u1, 31.5)], 3 | 4, 1))
+        f_add(vs, ns, ts, add=0.2)
+
+
+def f_palm(tx, ty, seed):
+    r = random.Random(seed)
+    a = r.uniform(0, 2 * math.pi)
+    lean = np.array((math.cos(a), math.sin(a), 0))
+    ht, bow = r.uniform(5.6, 7.0), r.uniform(0.7, 1.5)
+    N = 10
+    path = [np.array((tx, ty, 0.0)) + lean * bow * (t / N) ** 1.7 + (0, 0, ht * t / N) for t in range(N + 1)]
+    radii = [0.3, 0.22, 0.2] + [0.19 - 0.06 * t / N for t in range(3, N + 1)]
+    f_tube(path, radii, 7, 'T_PALMBARK', r, rough=0.03)
+    top = path[-1]
+    f_blob(top + (0, 0, 0.08), (0.2, 0.2, 0.22), 'T_PALMBARK', r, lat=3, lon=6, rough=0.1)
+    for k in range(5):                  # coconuts under the crown
+        b = 2 * math.pi * k / 5 + r.uniform(-0.3, 0.3)
+        c = top + np.array((math.cos(b), math.sin(b), 0)) * 0.2 + (0, 0, -0.18 + r.uniform(-0.06, 0.06))
+        f_blob(c, (0.12, 0.12, 0.13), 'T_COCONUT', r, lat=3, lon=5, rough=0.05)
+    nf = 13
+    for k in range(nf):                 # the fronds: arching out and drooping, folded in a V
+        b = 2 * math.pi * (k + r.uniform(-0.25, 0.25)) / nf
+        d = np.array((math.cos(b), math.sin(b), 0))
+        sd = np.array((-d[1], d[0], 0))
+        L = r.uniform(2.0, 2.7)
+        el = r.uniform(0.25, 0.95)      # how steeply it starts up
+        vs, ns, ts = [], [], []
+        NS = 7
+        for i in range(NS + 1):
+            t = i / NS
+            p = top + d * (L * 0.92 * t) + (0, 0, L * (math.sin(el) * 0.75 * t - 0.62 * t * t))
+            w = 0.42 * math.sin(math.pi * min(1.0, 0.12 + t * 0.95)) + 0.03
+            fold = w * 0.55             # the leaflets hang down both sides
+            vs += [p + sd * w - (0, 0, fold), p, p - sd * w - (0, 0, fold)]
+            tang = d * 0.92 + (0, 0, math.sin(el) * 0.75 - 1.24 * t)
+            nn = np.cross(tang, sd)
+            if nn[2] < 0:
+                nn = -nn
+            ns += [nn, nn, nn]
+        for i in range(NS):
+            u0, u1 = 63.5 * i / NS, 63.5 * (i + 1) / NS
+            l0, c0, r0, l1, c1, r1 = 3 * i, 3 * i + 1, 3 * i + 2, 3 * i + 3, 3 * i + 4, 3 * i + 5
+            ts.append((l0, c0, c1, 'T_PALMLEAF', [(u0, 0.5), (u0, 16), (u1, 16)], 3 | 4, 1))
+            ts.append((l0, c1, l1, 'T_PALMLEAF', [(u0, 0.5), (u1, 16), (u1, 0.5)], 3 | 4, 1))
+            ts.append((c0, r0, r1, 'T_PALMLEAF', [(u0, 16), (u0, 31.5), (u1, 31.5)], 3 | 4, 1))
+            ts.append((c0, r1, c1, 'T_PALMLEAF', [(u0, 16), (u1, 31.5), (u1, 16)], 3 | 4, 1))
+        f_add(vs, ns, ts, add=0.2)
+
+
+for i, (tx, ty) in enumerate(trees):
+    f_tree(tx, ty, 500 + i)
+for i, (tx, ty) in enumerate(palms):
+    f_palm(tx, ty, 600 + i)
+for i, (tx, ty, tz) in enumerate(ferns):
+    f_fern(tx, ty, tz, 700 + i)
+_fl = light_at(np.array(FV), np.array(FN)) * np.array(FDARK) + np.array(FADD)
+FLIGHT = np.clip(_fl * 220 + 20, 30, 255).astype(np.uint8)
 
 # ---- the layout of vinegfx.bin ----------------------------------------------------------------
 
@@ -1126,6 +1400,19 @@ for i, (n, (w, h, fmt, px)) in enumerate(textures):
         out.extend(struct.pack('<%dH' % len(px), *px))
 place('VERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in verts))
 place('SKYVERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in sky_v))
+# the trees' and ferns' vertices: x, y, z, the light, (0) x 3
+place('FOLVERTS', b''.join(struct.pack('<IIIBBBB', fx(v[0]), fx(v[1]), fx(v[2]), int(l), 0, 0, 0)
+                           for v, l in zip(FV, FLIGHT)))
+fol = []                    # (TRIANGLES commands of up to 1800: a command's length is 16 bits)
+for k in range(0, len(FT), 1800):
+    part = FT[k:k + 1800]
+    b_ = struct.pack('<H', len(part))
+    for (a, b, c, t, uv, df, two) in part:
+        b_ += struct.pack('<HHHH', a, b, c, t)
+        for (u, vv) in uv:
+            b_ += struct.pack('<II', fx(u), fx(vv))
+        b_ += struct.pack('<BBBB', df, 2 | two, 0, 0)  # (Gouraud)
+    fol.append(b_)
 
 # the enemies' models (vinemodels.py): every pose's vertices (POSEVERTS), the poses'
 # addresses (POSEADDR: each type's NPOSES in turn), each type's triangles' own light
@@ -1263,7 +1550,8 @@ items = [
     ('_lvlm', cmd(40, 0, matrix(0))),       # (the level: where it is)
     ('_lvlv', cmd(41, 0, struct.pack('<IHH', sym['VERTS'], nlevel_verts, 12))),
     ('L_TRILEVEL', cmd(42, 0, lvl)),
-]
+    ('_folv', cmd(41, 1, struct.pack('<IHH', sym['FOLVERTS'], len(FV), 16))),   # (with their light)
+] + [('_folt%d' % k, cmd(42, 0, f)) for k, f in enumerate(fol)]
 for i, mv in enumerate(movers):
     tl = mov_tris[i]
     two = 1 if mv['kind'] == 3 else 0
@@ -1404,6 +1692,7 @@ with open(outdir + '/vinegfx.a', 'w') as f:
     for k in names:
         f.write('%-16s = $%X\n' % (k, sym[k] & 0xffffffff))
 print('vinegen: %d bytes, $%X-$%X, %d textures, %d vertices, %d level + %d mover triangles, %d collision, '
-      'light map %d x %d, %d enemies, %d sprites' %
+      'light map %d x %d, %d enemies, %d sprites, %d trees + %d palms + %d ferns (%d vertices, %d triangles)' %
       (len(out), DATA, DATA + len(out) - 1, len(textures), len(verts), len(lvl_tris),
-       sum(len(t) for t in mov_tris), len(coll), LMW, lmh, NEN, NSPR))
+       sum(len(t) for t in mov_tris), len(coll), LMW, lmh, NEN, NSPR, len(trees), len(palms), len(ferns),
+       len(FV), len(FT)))

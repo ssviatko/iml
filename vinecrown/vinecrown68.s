@@ -5,7 +5,7 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $140000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $220000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the ziggurat, its light maps, the pictures and the tables and command
 ; lists, in vinegfx.bin at $30000. Each frame the program reads the keys and the mouse,
@@ -16,7 +16,7 @@
 
 DATA		equ	$30000
 	include	"vinegfx.i"
-SOUNDS		equ	$140000		; vinesnd.bin
+SOUNDS		equ	$220000		; vinesnd.bin
 
 IO_MOUSE_BUTTON	equ	$dffc0c
 IO_MOUSE_STROBE	equ	$dffc0d
@@ -2395,5 +2395,5 @@ taken:		ds.b	NPICK
 
 	dcb.b	DATA-*,0		; the data at $30000
 	incbin	"vinegfx.bin"
-	dcb.b	SOUNDS-*,0		; the sounds at $140000
+	dcb.b	SOUNDS-*,0		; the sounds at $220000
 	incbin	"vinesnd.bin"

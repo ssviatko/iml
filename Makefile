@@ -135,7 +135,7 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 # ziggurat with enemies and a machete, for the 68000 and the 65816, loaded at $20000.
 # vinegen.py (it needs numpy) makes the textures, the sprites, the level, its light maps
 # and the command lists (vinegfx.bin, at $30000), put together as for Mesh3D; vinesnd.py
-# makes the sound effects, at $140000 (the 65816's file padded to $120000, then vinesnd.bin)
+# makes the sound effects, at $220000 (the 65816's file padded to $200000 bytes, then vinesnd.bin)
 vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin
 
 vinecrown/vinegfx.bin vinecrown/vinegfx.i vinecrown/vinegfx.a &: vinecrown/vinegen.py vinecrown/vinemodels.py
@@ -150,7 +150,7 @@ vinecrown/vinecrown68.bin: vinecrown/vinecrown68.s vinecrown/vinegfx.bin vinecro
 vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinegfx.bin vinecrown/vinegfx.a vinecrown/vinesnd.bin vinecrown/vinesnd.a audio/snddrv816.a
 	cd vinecrown && acme -l vinecrown816.lbl vinecrown816.a
 	cd vinecrown && cp vinecrown816c.bin vinecrown816.bin && truncate -s 65536 vinecrown816.bin && cat vinegfx.bin >> vinecrown816.bin
-	cd vinecrown && truncate -s 1179648 vinecrown816.bin && cat vinesnd.bin >> vinecrown816.bin
+	cd vinecrown && truncate -s 2097152 vinecrown816.bin && cat vinesnd.bin >> vinecrown816.bin
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin
