@@ -1325,22 +1325,32 @@ esfx:
 	pla
 	rts
 
-; the crusher's effect A (its table entry at pa): heard only in the ground floor's rooms
-; round it (HEARCRUSH: cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps A,
-; X, Y
+; the crusher's effect A (its table entry at pa): heard only in the ground floor's rooms.
+; Keeps A, X, Y
 !zone csfx
 csfx:
+	jsr onground
+	bcc +
+	jsr msfx
++	rts
+
+; carry set if the player is in the temple's ground floor rooms, where the crushers and
+; darts are heard (HEARCRUSH: cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ).
+; Keeps A, X, Y
+!zone onground
+onground:
 	pha
 	phx
 	phy
 	+diffc pz, HEARZ
 	lda dd+2
-	bpl .x
+	bpl .no
+	lda px+2
+	bmi .no
 	ldy #0
 .r	tya				; (the whole parts against the cells)
 	tax
 	lda px+2
-	bmi .x
 	+A8
 	cmp HEARCRUSH, x
 	bcc .n
@@ -1352,8 +1362,7 @@ csfx:
 	cmp HEARCRUSH+3, x
 	bcs .n
 	+A16
-	lda 5, s
-	jsr msfx
+	sec				; (the pulls keep the carry)
 	bra .x
 .n	+A16
 	iny
@@ -1362,6 +1371,7 @@ csfx:
 	iny
 	cpy #NHEAR*4
 	bcc .r
+.no	clc
 .x	ply
 	plx
 	pla
@@ -3105,6 +3115,8 @@ darts:
 	sta dartram+4, x
 	stz dartram, x			; thrown
 	stz dartram+2, x
+	jsr onground			; (heard only on the ground floor, like the crushers)
+	bcc .fly
 	ldy #0
 	lda [pa], y
 	sta sfdx

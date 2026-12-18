@@ -80,9 +80,9 @@ Sound
 Vinecrown has sound effects (no music: the temple is quiet but for what moves in it). They
 play in fconsole, through the games' sound driver (docs/game-sound.md). Each is panned by
 where it happens from the way you face; the gates and enemies are heard up to 12 units
-away, the darts up to 5. The crushers are heard only on the temple's ground floor: in
-the entrance, the hall, the corridors and the idol room behind them (the HEARCRUSH
-table's cells, below 2.5 units up).
+away, the darts up to 5. The crushers and the darts are heard only on the temple's
+ground floor: in the entrance, the hall, the corridors and the idol room behind them (the
+HEARCRUSH table's cells, below 2.5 units up).
 
 | Sound | When |
 |-------|------|

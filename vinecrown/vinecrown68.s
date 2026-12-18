@@ -804,12 +804,20 @@ esfx:
 	movem.l	(sp)+,d0-d2/a0
 	rts
 
-; the crusher a0's effect d0: heard only in the ground floor's rooms round it (HEARCRUSH:
-; cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps every register
+; the crusher a0's effect d0: heard only in the ground floor's rooms. Keeps every register
 csfx:
+	bsr	onground
+	beq.s	.x
+	bsr	msfx
+.x	rts
+
+; NE if the player is in the temple's ground floor rooms, where the crushers and darts are
+; heard (HEARCRUSH: cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps every
+; register
+onground:
 	movem.l	d1-d4/a1,-(sp)
 	cmp.l	#HEARZ,pz
-	bge.s	.x
+	bge.s	.no
 	move.w	px,d1			; (the cell: the whole parts)
 	move.w	py,d2
 	lea	HEARCRUSH,a1
@@ -827,10 +835,11 @@ csfx:
 	move.b	3(a1),d4
 	cmp.w	d4,d2
 	bge.s	.n
-	bsr	msfx
+	moveq	#1,d4			; (NE; movem keeps the flags)
 	bra.s	.x
 .n	addq.l	#4,a1
 	dbra	d3,.r
+.no	moveq	#0,d4			; (EQ)
 .x	movem.l	(sp)+,d1-d4/a1
 	rts
 
@@ -2115,6 +2124,8 @@ darts:
 	bgt.s	.fly
 	move.w	#DARTPERIOD,4(a1)
 	clr.l	(a1)			; thrown
+	bsr	onground		; (heard only on the ground floor, like the crushers)
+	beq.s	.fly
 	movem.l	d1-d2,-(sp)
 	GETL	(a0),d1
 	GETL	4(a0),d2
