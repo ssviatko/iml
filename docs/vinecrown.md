@@ -7,6 +7,11 @@ triangle meshes. You have a machete. Somewhere in the temple are three jade idol
 all three, climb to the shrine at the top and stand at its altar to claim the crown of
 vines.
 
+The ziggurat is the last phase of a journey through the jungle
+(docs/vinecrown-phases-proposal.md). Each phase is a file on the GAMES volume; today the
+volume holds phase 7, the ziggurat, and phase 0, the proving ground, a small clearing for
+testing that leads on to the ziggurat. The phases between them are still to be built.
+
 The game is in the vinecrown directory, in two versions that play exactly the same:
 vinecrown68.s for the 68000 and vinecrown816.a for the 65816.
 
@@ -29,9 +34,12 @@ not found": check that vol1 points at games.vol).
 
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
-enemy can reach you. Space, F or Ctrl starts the game; a mouse click starts it with mouse
-look on. Q goes back to the monitor. In the game the status bar shows your health, the
-idols found, messages and a help line.
+enemy can reach you. Space, F or Ctrl starts a new journey at the first phase on the
+volume; a mouse click starts it with mouse look on. C continues from the last save (the
+title shows its phase), and 0-7 start at that phase, for testing. Q goes back to the
+monitor. In the game the status bar shows your health, the pack, the treasure found
+against the quota ("IDOLS 1/3", green once met), your lives, "RELIC" once the phase's
+relic is found, and a line for messages or help.
 
 
 The keys
@@ -44,8 +52,11 @@ The keys
 | A, D                   | step left, right |
 | Left, Right            | turn |
 | Shift                  | run |
-| Space                  | jump; in water, swim up (near the surface, jump out); after the end, play again |
+| Space                  | jump; in water, swim up (near the surface, jump out); fallen, rise again at the last waystone; between phases, go on |
 | F, Ctrl, left button   | swing the machete |
+| 1-8                    | use what is in that place in the pack (a herb heals 40) |
+| C                      | on the title: continue from the last save |
+| 0-7                    | on the title: start at that phase (for testing) |
 | M                      | mouse look on or off: across turns, up and down looks |
 | T                      | the sound on or off |
 | Q                      | quit |
@@ -53,6 +64,44 @@ The keys
 The keys are read from the key map, so several can be held at once. With tconsole or
 nconsole there is no key map: each key press is then a short step, the turn keys (Left
 and Right, or , and .) turn a fixed amount, and Space gives one jump.
+
+
+The journey
+-----------
+
+* **Lives:** a journey starts with 3. Falling costs one; Space then puts you back at the
+  last waystone you reached (or the phase's start) with full health, the phase as it was
+  then. With none left, the jungle claims you and Space goes back to the title. Each phase
+  finished gives one more (up to 9).
+* **The quota:** each phase has treasure (idols, coins ...) and needs some of it, its
+  quota. The status bar counts it. Once the quota is found, the way out opens (a gate
+  sinks, and a glow shows where it is); walk into it to finish the phase.
+* **The score:** each treasure found beyond the quota scores its value (500 an idol, 100
+  a coin), and each phase hides a relic, worth more (1000 in the proving ground, 2500 in
+  the ziggurat).
+* **The pack** holds 8 things, shown as the status bar's slots. A **totem of undying**
+  saves you once: when your health runs out it crumbles instead, you get full health, and
+  every enemy within 3 units falls dead. Totems last only the phase they are found in. A
+  **healing herb** is kept until you press its number (1-8) and heals 40. With the pack
+  full, they are left where they lie.
+* **Waystones:** each phase has at least three, carved stones that light up when you
+  reach them. Reaching one saves the journey, as does starting a phase. Reaching it again
+  does nothing until you have reached another.
+* **Between phases** a screen shows the phase done: the treasure found and needed, the
+  relic, the phase's time, the score and your lives. It loads the next phase, names it,
+  and Space begins it, with 25 more health (up to 100). At the journey's end the last
+  screen shows the treasure score, the relics and the time in all.
+* **Saves** are kept on the GAMES volume, in /GAMES/VC/SAVE68 or SAVE816 (each program has
+  its own, as the two keep their state differently). The game reads it when it starts, so
+  "continue" survives quitting. Building with make makes games.vol anew, which wipes
+  them.
+
+### The proving ground (phase 0)
+
+A clearing walled by cliffs, for trying out the journey's rules: seven gold coins (five
+open the gate in the north passage, the way out), a relic in a stone chamber behind a vine
+curtain, a totem on a block, two herbs, fruit, a pool, a viper and a creeper, and three
+waystones. Its way out leads to the ziggurat.
 
 
 The temple
@@ -80,6 +129,8 @@ through a curtain of vines across the entrance: cut them with the machete. Insid
   with the third idol.
 
 Fruit restores 30 health (it is only eaten when you are hurt). Falling a long way hurts.
+The relic lies in the shrine; the totem and herbs are about the temple, and its waystones
+are by the hall's gate, by the platforms and in the shrine.
 
 
 Sound
@@ -103,6 +154,12 @@ HEARCRUSH table's cells, below 2.5 units up).
 | a grunt, a long fall | you are hurt, you fall |
 | a hop, a thud, a splash | you jump, land, go into the water |
 | a bloop, a chime | fruit, an idol |
+| a ringing ting | a coin |
+| a rising arpeggio | the relic |
+| a soft bell chord | a waystone keeps your journey |
+| a low rumble, then a chord | the way out opens |
+| a rushing whoosh rising | a totem saves you |
+| a rustle and a rising tone | a herb heals you |
 | stone grinding, a dull thunk | a gate sinks, a sealed gate turns you away |
 | a boom, a dart's hiss | a crusher slams down, a dart flies |
 | a deep rumble | the wardens wake |
@@ -143,15 +200,18 @@ How it works
 ### The data and loading
 
 The game is built to have many phases (docs/vinecrown-phases-proposal.md). Today's
-ziggurat is phase 7. The data is in three files in /GAMES/VC on the GAMES volume, and
-the program loads each with the MLI (OPEN, then READs of 32K until the end of the file,
-then CLOSE) when it starts:
+ziggurat is phase 7 and the proving ground phase 0. The data is in files in /GAMES/VC on
+the GAMES volume, and the program loads each with the MLI (OPEN, then READs of 32K until
+the end of the file, then CLOSE). When it starts it loads the common data, the sounds and
+the journey's first phase (PHASE1, else PHASE2 ..., today PHASE7); then each phase as the
+journey reaches it:
 
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
 | VINESND | $200000 | the sound effects |
-| PHASE7 | $400000 | the phase: its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the tables and the lists |
+| PHASEn | $400000 | the phase: its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
+| SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
 The memory from $300000 holds the depth buffer, and the phase window runs from $400000
 to $7FFFFF (4MB a phase). The program itself, at $20000, must stay below $30000.
@@ -162,26 +222,38 @@ init, move, enemy and sight lists), the places in them the program writes to (th
 player's TRACE, MOVERS, the sky's MATRIX, the enemies' models), its tables and sprites,
 then the counts (enemies, pickups, dart throwers, movers, hearing zones, the light grid's
 size), the start, the altar, the pool, the water's surface and the other numbers that
-differ from phase to phase. vinegen.py writes the field offsets (PH_...) into
-vinecommon.i and .a. After loading, the program checks the magic and copies the header
-into its own variables (ph_world ... ph_dartlen; the 68000 turns each number round to
-big endian), and refuses a phase with more of anything than its tables hold (MAXEN 32
-enemies, MAXPICK 64 pickups, MAXDART 16 dart throwers, MAXMOV 32 movers). A frame runs
+differ from phase to phase. Version 2 adds the phase's words (its name, a line about it,
+the treasure's name, the messages at the start, on finding one, at the quota), the
+waystones' table and sprites, the way out's glow and box, the quota, the treasure there
+is, the next phase (0: the journey ends), the treasure's and relic's values, the number
+of waystones and the treasure's sound. vinegen.py writes the field offsets (PH_...) into
+vinecommon.i and .a. After loading, the program checks the magic and the version, copies
+the header into its own variables (ph_world ... ph_tsound; the 68000 turns each number
+round to big endian, and the 65816 copies the words into its own bank), and refuses a
+phase with more of anything than its tables hold (MAXEN 32 enemies, MAXPICK 64 pickups,
+MAXDART 16 dart throwers, MAXMOV 32 movers, MAXSAVE 8 waystones).
+
+Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py): its words,
+quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1 treasure, 2 the
+relic, 3 a totem, 4 a herb), waystones, the way out and its foliage. `vinegen.py . file
+--common` also writes vinecommon (the textures, models and lists every phase shares);
+without --common it checks that vinecommon.bin is the same as it would make. A frame runs
 three lists in a row: PRELIST, the phase's world list and POSTLIST. Hardware state (the
 target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 25 sound effects, with sndlib.py
-(docs/game-sound.md). vinegen.py builds vinecommon.bin and vinephase7.bin. Between them
-they hold:
+vinesnd.py builds vinesnd.bin, the 31 sound effects, with sndlib.py
+(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin and vinephase0.bin.
+Between them they hold:
 
-* 38 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
+* 45 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
-  idols, a dart, spikes), the enemies' skins (scales, vine bark, leaves, carved stone,
-  glowing eyes, a tongue), the machete, the status bar's heart and bar, and a light map
-  1024 x 256;
+  idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
+  spikes), the enemies' skins (scales, vine bark, leaves, carved stone, glowing eyes, a
+  tongue), the machete, the status bar's heart, bar and pack slot, and a phase's light
+  map 1024 x 256;
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
   the map is low enough to see the treeline over it from the upper terraces);
@@ -223,7 +295,8 @@ Each frame the program:
    first);
 4. moves you, as in Mesh3D: gravity, jumping, swimming, riding a platform, a TRACE that
    slides along walls and climbs steps; landing too fast hurts;
-5. hurts you on spikes; checks for the win at the altar;
+5. hurts you on spikes; lights the waystones and saves at a new one; uses what is in the
+   pack; checks for the way out (with the quota found);
 6. swings the machete: at the swing's middle it tests each enemy (distance and angle)
    and each vine curtain;
 7. runs the enemies: wakes the sleeping ones when enough idols are taken, runs the sight
@@ -232,7 +305,7 @@ Each frame the program:
    one's model (ENMODEL gives its commands): the MATRIX from where its feet are and the
    way it faces, the VERTICES from its pose, and, when the light where it stands
    changes, its triangles' light;
-8. picks up fruit and idols in reach, and moves the darts;
+8. picks up fruit, treasure, the relic, totems and herbs in reach, and moves the darts;
    (the sounds are started where they happen, by sfx_play)
 9. puts the camera, the machete's corners and the health bar into the lists, runs
    PRELIST, the world list and POSTLIST, draws the messages, and flips the page.

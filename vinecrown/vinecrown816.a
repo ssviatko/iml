@@ -29,7 +29,10 @@ MLI		= $001010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	= $c8
 MLI_READ	= $ca
 MLI_CLOSE	= $cc
+MLI_CREATE	= $c0
+MLI_WRITE	= $cb
 E_EOF		= $4c			; the MLI's end of file
+E_DUP		= $47			; (CREATE: the file is there already)
 E_BADDATA	= $ff			; (ours: not a Vinecrown phase)
 
 MYDP		= $d000
@@ -83,6 +86,8 @@ IO_KEYMAP_OK	= $dffe60
 
 ; keys in the key map (USB HID codes)
 K_A		= $04
+K_C		= $06
+K_1		= $1e			; (1-9, then 0 at $27: bits 6-15 of the key map's bytes 3, 4)
 K_D		= $07
 K_F		= $09
 K_M		= $10
@@ -117,6 +122,11 @@ FALLV		= $2400			; landing faster than this (8.4 a second) hurts
 ROLLAMT		= 600			; the view's lean while strafing
 MAXHEALTH	= 100
 FRUITHP		= 30
+HERBHP		= 40			; a healing herb
+PHASEHP		= 25			; health restored at a phase's start
+STARTLIVES	= 3
+MAXLIVES	= 9
+SVMAGIC		= $56435356		; "VCSV" (little endian): the save file's first bytes
 SWINGT		= 18			; the machete's swing, ticks
 SWINGHIT	= 7			; the tick it lands
 REACH		= $1b333		; 1.7: the machete's reach
@@ -241,6 +251,8 @@ sfdy = $94
 sfr = $98				; how far it's heard, its effect
 sft = $9a
 pf = $9c				; a long pointer (onground, move, camera)
+sbp = $a0				; building strings: where the next character goes (this bank)
+snum = $a4				; a number to write (32 bits)
 
 !macro A8 {
 	sep #$20
@@ -559,7 +571,6 @@ start:
 	sta IO_MOUSEQ_CLEAR
 	sta IO_VIEWPAGE
 	+A16
-	+runv ph_init			; the collision mesh
 	jsr snd_init
 	stz pitch
 	stz prevm
@@ -568,6 +579,7 @@ start:
 	lda #1				; draw on page 1 while 0 is shown
 	sta back
 	jsr newgame
+	stz msgtime			; (no message on the title)
 	lda #$ffff			; the title first
 	sta title
 	lda IO_TICKS
@@ -596,7 +608,11 @@ loop:
 	cmp #1
 	bne +
 	jsr snd_cycle
-+	lda title			; the title: the view turns slowly till the game begins
++	lda inter			; between phases: the intermission's screen
+	beq .ti
+	jsr interframe
+	jmp .mt
+.ti	lda title			; the title: the view turns slowly till the game begins
 	bne +
 	jmp .gm
 +	lda togglem			; (M and T work here too)
@@ -617,10 +633,31 @@ loop:
 	clc
 	adc step
 	sta yaw
-	lda jumpnew			; Space, F, Ctrl or a click: begin
+	lda msgtime			; (a message here fades too)
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta msgtime
+	lda jumpnew			; Space, F, Ctrl or a click: a new journey
 	ora attack
+	bne .go
+	lda keyc			; C: go on from the last waystone
+	bne .cont
+	lda numkey			; 0-7: start at that phase (for testing)
 	beq .td
-	lda clicked			; (begun by a click: mouse look on)
+	cmp #10
+	bne +
+	lda #0
++	cmp #8
+	bcs .td
+	bra .ld
+.go	lda firstph
+.ld	cmp loaded
+	beq .go0
+	jsr loadphase
+	bcs .nf
+.go0	lda clicked			; (begun by a click: mouse look on)
 	beq +
 	+A8
 	lda IO_MOUSE_REL
@@ -628,9 +665,24 @@ loop:
 	sta IO_MOUSE_REL
 	+A16
 +	stz title
-	jsr newgame
+	jsr newjourney
 	lda #$ffff			; (the Space that began isn't a jump)
 	sta nojump
+	bra .td
+.cont	lda hassave
+	beq .td
+	lda snapbuf+phasenum-sv_begin
+	cmp loaded
+	beq +
+	jsr loadphase
+	bcs .nf
++	stz title
+	jsr snaprestore
+	lda #m_cont
+	jsr say
+	bra .td
+.nf	lda #m_noph			; (no such phase on the volume)
+	jsr say
 .td	jsr camera
 	jsr drawmachete
 	jsr hudbar
@@ -703,19 +755,49 @@ loop:
 	sec
 	sbc t0
 	sta yaw
-.p2	lda over			; Space after the end: again
+.p2	lda over			; Space after the end: rise again, or the title
 	beq .play
 	lda jumpnew
 	beq .play
+	lda over
+	cmp #1
+	bne .tt
+	lda lives
+	beq .tt
+	jsr rise
+	bra .play
+.tt	lda #$ffff
+	sta title
 	jsr newgame
+	stz msgtime
+	jmp .td
 .play	jsr movers
 	jsr move
 	jsr machete
 	jsr enemies
 	jsr pickups
+	jsr waystones
+	jsr useitem
 	jsr darts
 	jsr spikes
-	jsr checkwin
+	jsr checkexit
+	lda over			; the clocks
+	bne +
+	lda dt
+	clc
+	adc phticks
+	sta phticks
+	lda phticks+2
+	adc #0
+	sta phticks+2
+	lda dt
+	clc
+	adc totticks
+	sta totticks
+	lda totticks+2
+	adc #0
+	sta totticks+2
++
 	jsr lean
 	jsr tint
 	jsr camera
@@ -732,10 +814,14 @@ loop:
 	lda back
 	sta IO_DRAWPAGE
 	+A16
-	+run PRELIST			; where it draws, the camera, clear
+	lda inter
+	beq .mw
+	+run BLANKLIST			; (between phases: black)
+	bra .tx
+.mw	+run PRELIST			; where it draws, the camera, clear
 	+runv ph_world			; the phase's world
 	+run POSTLIST			; the machete, the status bar
-	jsr text
+.tx	jsr text
 	; show it from the console's next frame; wait until it is shown
 	+A8
 	lda back
@@ -792,6 +878,8 @@ input:
 	stz clicked
 	stz quitnow
 	stz togglet
+	stz numkey
+	stz keyc
 	; the left mouse button: a press in the mouse queue swings
 	+A8
 .mq	lda IO_MOUSEQ_SIZE
@@ -895,7 +983,38 @@ input:
 	and t0
 	sta togglet
 	stx prevt
-	+keydown K_Q
+	ldx #0				; C: the moment it goes down
+	+keydown K_C
+	beq +
+	dex
++	stx t0
+	lda prevc
+	eor #$ffff
+	and t0
+	sta keyc
+	stx prevc
+	lda IO_KEYMAP+3			; 1-9 and 0 (bits 6-15): the moment one goes down
+	lsr				; (numkey 1-9, 10 for 0)
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	and #$3ff
+	tax
+	lda prevnum
+	eor #$ffff
+	stx prevnum
+	sta t0
+	txa
+	and t0
+	beq .nk3
+	ldx #0
+-	inx
+	lsr
+	bcc -
+	stx numkey
+.nk3	+keydown K_Q
 	beq +
 	dec quitnow
 +	+A8
@@ -953,6 +1072,19 @@ queue:
 	beq .qq
 	cmp #'t'
 	beq .qt
+	cmp #'c'
+	beq .qc
+	cmp #'0'			; 1-9, 0
+	bcc +
+	cmp #'9'+1
+	bcs +
+	sec
+	sbc #'0'
+	bne .qn
+	lda #10
+.qn	sta numkey
++	rts
+.qc	dec keyc
 	rts
 .qt	dec togglet
 	rts
@@ -987,31 +1119,34 @@ queue:
 ; ---- a new game: everything as it starts ---------------------------------------------------------
 
 !zone newgame
+; the phase as it starts, with full health (the title, a new journey)
 newgame:
+	lda #MAXHEALTH
+	sta health
+; the phase as it starts (health as it is)
+newphase:
 	+mov32 px, ph_startx
 	+mov32 py, ph_starty
 	+mov32 pz, ph_startz
 	lda ph_yaw
 	sta yaw
-	stz pitch
-	stz roll
-	stz vz
-	stz vz+2
-	stz ground
-	lda #$ffff
-	sta riding
-	lda #MAXHEALTH
-	sta health
+	jsr playerfresh
 	stz idols
-	stz flash
-	stz swing
-	stz spiketime
-	stz over
-	stz deadeye
-	stz deadeye+2
+	stz relicnow
+	stz phticks
+	stz phticks+2
+	stz savemask
+	lda #$ffff
+	sta cursave
+	stz opened
+	lda loaded
+	sta phasenum
+	lda #s_name			; (its name, for the title's "continue")
+	ldx #sv_name
+	jsr strcpy
 	lda #300
 	sta msgtime
-	lda #m_start
+	lda #s_mstart
 	sta msgptr
 	; the movers where they start
 	+mov32 pa, ph_movertab
@@ -1108,6 +1243,79 @@ newgame:
 	bne .dr
 .dr9	rts
 
+; a new journey, in the phase loaded: 3 lives, nothing found, an empty pack; the phase's
+; start is saved
+!zone newjourney
+newjourney:
+	lda #STARTLIVES
+	sta lives
+	stz score
+	stz score+2
+	stz relics
+	stz totticks
+	stz totticks+2
+	ldx #NSLOT-2
+-	stz inv, x
+	dex
+	dex
+	bpl -
+	jsr newgame
+	jmp snapsave
+
+; the player as after a fall or a load: still, unhurt this moment, the view level
+!zone playerfresh
+playerfresh:
+	stz pitch
+	stz roll
+	stz vz
+	stz vz+2
+	stz ground
+	lda #$ffff
+	sta riding
+	stz flash
+	stz swing
+	stz spiketime
+	stz over
+	stz deadeye
+	stz deadeye+2
+	rts
+
+; copy the zero ended string at A to X (both in this bank; at most 63 characters and the
+; zero)
+!zone strcpy
+strcpy:
+	sta t3
+	stx t4
+	ldy #0
+	+A8
+-	lda (t3), y
+	sta (t4), y
+	beq +
+	iny
+	cpy #63
+	bcc -
+	lda #0
+	sta (t4), y
++	+A16
+	rts
+
+; the same from the long address in pa (the phase's words) to X
+!zone lstrcpy
+lstrcpy:
+	stx t4
+	ldy #0
+	+A8
+-	lda [pa], y
+	sta (t4), y
+	beq +
+	iny
+	cpy #63
+	bcc -
+	lda #0
+	sta (t4), y
++	+A16
+	rts
+
 ; pc = the type table entry of the enemy at X
 !zone etype
 etype:
@@ -1140,11 +1348,42 @@ loadall:
 	lda #f_sound
 	jsr loadfile
 	bcs .x
+	lda #1				; the journey's first phase on the volume (1, else 2 ...)
+	sta firstph
+.p	lda firstph
+	jsr loadphase
+	bcc .ok
+	pha
+	inc firstph
+	lda firstph
+	cmp #8
+	bcs .no
+	pla
+	bra .p
+.no	pla				; (none: PHASE7's error)
+	sec
+	rts
+.ok	jsr loadsave			; (the save file, if there is one)
+	clc
+.x	rts
+
+; load phase A (PHASEn) and set it up (its header, its collision mesh): carry clear if it
+; worked, else A = the error and lpath = its path
+!zone loadphase
+loadphase:
+	clc
+	adc #'0'
+	+A8
+	sta f_phase+16
+	+A16
 	+ldc32 r0, PHASE
-	lda #f_phase7
+	lda #f_phase
 	jsr loadfile
 	bcs .x
 	jsr phaseset
+	bcs .x
+	+runv ph_init			; its collision mesh
+	clc
 .x	rts
 
 ; load the file whose path (a counted string in this bank) is at A into memory at r0, 32K a
@@ -1204,36 +1443,226 @@ loadfile:
 phaseset:
 	lda PHASE+PH_MAGIC
 	cmp #PH_MAGICV & $ffff
-	bne .bad
+	beq +
+	jmp .bad
++
 	lda PHASE+PH_MAGIC+2
 	cmp #PH_MAGICV >> 16
-	bne .bad
+	beq +
+	jmp .bad
++
+	lda PHASE+PH_VERSION
+	cmp #PH_VERSIONV
+	beq +
+	jmp .bad
++
+	lda PHASE+PH_NUMBER
+	sta loaded
 	ldx #0
 .c	lda PHASE+PH_WORLD, x
 	sta ph_world, x
 	inx
 	inx
-	cpx #PH_DARTLEN+4-PH_WORLD
+	cpx #PH_TSOUND+2-PH_WORLD
 	bcc .c
 	lda ph_nen			; (no more of anything than the tables hold)
 	cmp #MAXEN+1
-	bcs .bad
+	bcc +
+	jmp .bad
++
 	lda ph_npick
 	cmp #MAXPICK+1
-	bcs .bad
+	bcc +
+	jmp .bad
++
 	lda ph_ndart
 	cmp #MAXDART+1
-	bcs .bad
+	bcc +
+	jmp .bad
++
 	lda ph_nmovers
 	cmp #MAXMOV+1
+	bcc +
+	jmp .bad
++
+	lda ph_nsave
+	cmp #MAXSAVE+1
 	bcs .bad
+	+mov32 pa, ph_sprexit		; the way out's light: where it shows
+	+ldy32 glowz, pa, 8
+	+mov32 pa, ph_sname		; the phase's words, into this bank
+	ldx #s_name
+	jsr lstrcpy
+	+mov32 pa, ph_sdesc
+	ldx #s_desc
+	jsr lstrcpy
+	+mov32 pa, ph_stname
+	ldx #s_tname
+	jsr lstrcpy
+	+mov32 pa, ph_smstart
+	ldx #s_mstart
+	jsr lstrcpy
+	+mov32 pa, ph_smfound
+	ldx #s_mfound
+	jsr lstrcpy
+	+mov32 pa, ph_smopen
+	ldx #s_mopen
+	jsr lstrcpy
 	clc
 	rts
-.bad	lda #f_phase7
+.bad	lda #f_phase
 	sta lpath
 	lda #E_BADDATA
 	sec
 	rts
+
+; ---- saving: the journey's state (sv_begin-sv_end) at a waystone, in snapbuf and SAVE816 -----
+
+; the journey's state into snapbuf and onto the volume (keeps A, X, Y)
+!zone snapsave
+snapsave:
+	pha
+	phx
+	phy
+	lda #SVMAGIC & $ffff
+	sta sv_magic
+	lda #SVMAGIC >> 16
+	sta sv_magic+2
+	lda #SVSIZE
+	sta sv_size
+	ldx #sv_begin
+	ldy #snapbuf
+	lda #SVSIZE-1
+	mvn BANK, BANK
+	lda #$ffff
+	sta hassave
+	jsr savefile
+	ply
+	plx
+	pla
+	rts
+
+; snapbuf back into the journey's state (the player as after a fall)
+!zone snaprestore
+snaprestore:
+	ldx #snapbuf
+	ldy #sv_begin
+	lda #SVSIZE-1
+	mvn BANK, BANK
+	jsr playerfresh
+	ldy ph_nen			; (each enemy's light set again)
+	beq .x
+	ldx #0
+-	lda #$ffff
+	sta enram+E_LIGHT, x
+	+addx ESZ
+	dey
+	bne -
+.x	rts
+
+; fallen, with lives left: back to the last waystone (or the phase's start), healed
+!zone rise
+rise:
+	lda lives
+	pha
+	jsr snaprestore
+	pla
+	sta lives
+	sta snapbuf+lives-sv_begin	; (the save knows the life is gone)
+	lda #MAXHEALTH
+	sta health
+	sta snapbuf+health-sv_begin
+	jsr savefile
+	lda #m_rise
+	jmp say
+
+; snapbuf into SAVE816 (made if it isn't there): carry clear if it worked
+!zone savefile
+savefile:
+	lda #f_save
+	sta mli_create+1
+	+A8
+	lda #BANK
+	sta mli_create+3
+	+A16
+	jsl MLI
+	!8 MLI_CREATE
+	!24 BANK << 16 | mli_create
+	bcc +
+	cmp #E_DUP
+	bne .err
++	jsr opensave
+	bcs .x
+	jsl MLI
+	!8 MLI_WRITE
+	!24 BANK << 16 | mli_sv
+	sta lerr
+	jsl MLI
+	!8 MLI_CLOSE
+	!24 BANK << 16 | mli_close
+	lda lerr
+	cmp #1				; carry set if there was an error
+.x	rts
+.err	sec
+	rts
+
+; SAVE816 into snapbuf: hassave set if it is a good one (this program's, the right size)
+!zone loadsave
+loadsave:
+	stz hassave
+	jsr opensave
+	bcs .x
+	jsl MLI
+	!8 MLI_READ
+	!24 BANK << 16 | mli_sv
+	sta lerr
+	jsl MLI
+	!8 MLI_CLOSE
+	!24 BANK << 16 | mli_close
+	lda lerr
+	bne .x
+	lda snapbuf
+	cmp #SVMAGIC & $ffff
+	bne .x
+	lda snapbuf+2
+	cmp #SVMAGIC >> 16
+	bne .x
+	lda snapbuf+4
+	cmp #SVSIZE
+	bne .x
+	lda #$ffff
+	sta hassave
+.x	rts
+
+; OPEN SAVE816, and mli_sv and mli_close set for it: carry clear if it opened
+!zone opensave
+opensave:
+	lda #f_save
+	sta mli_open+1
+	lda #iobuf
+	sta mli_open+4
+	+A8
+	lda #BANK
+	sta mli_open+3
+	sta mli_open+6
+	+A16
+	jsl MLI
+	!8 MLI_OPEN
+	!24 BANK << 16 | mli_open
+	bcs .x
+	+A8
+	lda mli_open+7
+	sta mli_sv+1
+	sta mli_close+1
+	lda #BANK
+	sta mli_sv+4
+	+A16
+	lda #snapbuf
+	sta mli_sv+2
+	lda #SVSIZE
+	sta mli_sv+5
+	clc
+.x	rts
 
 ; couldn't load: "VINECROWN: CAN'T LOAD path (ERROR $xx)" on the text screen (A = the
 ; error, lpath = the path)
@@ -1446,21 +1875,91 @@ hurt:
 	lda #170
 	sta flash
 	lda health
-	beq +
-	bmi +
+	beq .no
+	bmi .no
 	lda #SFX_HURT
 	jsr sfx
 	bra .d
-+	lda #SFX_DEAD
+.no	phx				; (hurt keeps X and Y)
+	phy
+	jsr .nh
+	ply
+	plx
+	rts
+.nh	ldx #0				; no health left: a totem of undying in the pack saves you, once
+	+A8
+-	lda inv, x
+	cmp #3
+	beq .tot
+	inx
+	cpx #NSLOT
+	bcc -
+	+A16
+	lda #SFX_DEAD
 	jsr sfx
 	stz health
 	lda #1				; (1: fallen)
 	sta over
-	lda #m_dead
+	lda lives
+	beq +
+	dec lives
++	lda #m_dead
 	sta msgptr
 	lda #30000
 	sta msgtime
 .d	rts
+.tot	!as
+	lda #0
+	sta inv, x
+	+A16
+	lda #MAXHEALTH
+	sta health
+	lda #SFX_TOTEM
+	jsr sfx
+	lda #m_totem
+	jsr say
+	jmp totemblast
+
+; the totem's blast: every enemy within 3 across (and 2 in height) falls dead
+!zone totemblast
+totemblast:
+	ldx #0
+	ldy ph_nen
+	bne +
+	jmp .x
++
+.e	lda enram+E_STATE, x
+	cmp #5
+	bcc +
+	jmp .n
++
+	+ldx32 r0, enram+E_Z
+	+sub32 r0, pz
+	+abs32 r0
+	+cmpu32c r0, $20000
+	bcs .n
+	+ldx32 r0, enram+E_X
+	+sub32 r0, px
+	+ldx32 r1, enram+E_Y
+	+sub32 r1, py
+	phy
+	jsr hypot
+	ply
+	+cmpu32c r0, $30000
+	bcs .n
+	stz enram+E_HP, x
+	lda #5
+	sta enram+E_STATE, x
+	lda #DEADT
+	sta enram+E_TIMER, x
+	lda #3
+	jsr esfx
+.n	+addx ESZ
+	dey
+	beq +
+	jmp .e
++
+.x	rts
 
 ; a message: A
 !zone say
@@ -1704,12 +2203,19 @@ movers:
 	jmp .set
 +	lda #SFX_THUNK
 	jsr sfx
-	lda #m_seal2
-	ldy t1
-	cpy #2
-	beq +
-	lda #m_seal3
-+	jsr say
+	lda #msgbuf			; "SEALED: IT WANTS n IDOLS"
+	sta sbp
+	lda #t_sealed
+	jsr sb_str
+	lda t1
+	jsr sb_numa
+	lda #t_sp
+	jsr sb_str
+	lda #s_tname
+	jsr sb_str
+	jsr sb_end
+	lda #msgbuf
+	jsr say
 	jmp .set
 .crush	lda mvram+MV_STATE, x
 	beq .cwait			; 0 up, waiting
@@ -2152,33 +2658,263 @@ spikes:
 .no	stz spiketime
 .d	rts
 
-; at the altar with the three idols: the end
-!zone checkwin
-checkwin:
+; with the quota found, in the way out: the phase is done
+!zone checkexit
+checkexit:
 	lda over
-	bne .d
+	beq +
+	jmp .d
++
 	lda idols
-	cmp #3
-	bcc .d
-	+diffc pz, $80000
+	cmp ph_quota
+	bcs +
+	jmp .d
++
+	+diff px, ph_exitx0
 	lda dd+2
 	bmi .d
-	+mov32 r0, ph_altarx
-	+sub32 r0, px
-	+mov32 r1, ph_altary
-	+sub32 r1, py
-	jsr hypot
-	+cmpu32c r0, $16666
-	bcs .d
-	lda #2				; (2: won)
-	sta over
+	+diff ph_exitx1, px
+	lda dd+2
+	bmi .d
+	+diff py, ph_exity0
+	lda dd+2
+	bmi .d
+	+diff ph_exity1, py
+	lda dd+2
+	bmi .d
+	+mov32 r0, pz			; (the feet)
+	+addc32 r0, -HALFZ
+	+diff r0, ph_exitz
+	lda dd+2
+	bmi .d
+	jmp phasedone
+.d	rts
+
+; the phase is done: the score for the treasure beyond the quota and the relic; then the
+; intermission, or at the journey's end the crown
+!zone phasedone
+phasedone:
 	lda #SFX_WIN
 	jsr sfx
+	lda idols
+	sec
+	sbc ph_quota
+	beq .s1
+	bmi .s1
+	sta IO_MATH_A
+	lda ph_tvalue
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	clc
+	adc score
+	sta score
+	lda IO_MATH_A+2
+	adc score+2
+	sta score+2
+.s1	lda relicnow
+	beq .s2
+	lda ph_rvalue
+	clc
+	adc score
+	sta score
+	lda score+2
+	adc #0
+	sta score+2
+.s2	lda ph_next
+	bne .i
+	lda #2				; (2: won)
+	sta over
 	lda #m_won
 	sta msgptr
 	lda #30000
 	sta msgtime
-.d	rts
+	rts
+.i	lda #s_name			; the phase's numbers for the intermission (the next phase's
+	ldx #lastname			; load overwrites its header)
+	jsr strcpy
+	lda #s_tname
+	ldx #lasttname
+	jsr strcpy
+	lda idols
+	sta lastfound
+	lda ph_ntreas
+	sta lastntreas
+	lda ph_quota
+	sta lastquota
+	lda relicnow
+	sta lastrelic
+	+mov32 lastphticks, phticks
+	lda lives			; a life for the phase
+	cmp #MAXLIVES
+	bcs +
+	inc lives
++	ldx #0				; the totems last the phase alone
+	+A8
+-	lda inv, x
+	cmp #3
+	bne +
+	lda #0
+	sta inv, x
++	inx
+	cpx #NSLOT
+	bcc -
+	+A16
+	stz msgtime
+	lda #1
+	sta inter
+	rts
+
+; a frame between phases: 1 shows "loading", 2 loads the next phase, 3 waits for Space
+; (then the phase begins), 4 couldn't load it (Space: the title)
+!zone interframe
+interframe:
+-	lda IO_TICKS			; (a frame a tick: it draws little)
+	cmp lastticks
+	beq -
+	lda inter
+	cmp #1
+	bne .i2
+	lda #2
+	sta inter
+	rts
+.i2	cmp #2
+	bne .i3
+	lda ph_next
+	jsr loadphase
+	bcs .no
+	lda #3
+	sta inter
+	rts
+.no	lda #4
+	sta inter
+	rts
+.i3	lda jumpnew
+	ora attack
+	beq .x
+	lda inter
+	cmp #3
+	bne .tt
+	stz inter
+	lda health			; (some health back)
+	clc
+	adc #PHASEHP
+	cmp #MAXHEALTH+1
+	bcc +
+	lda #MAXHEALTH
++	sta health
+	jsr newphase
+	jsr snapsave			; (the phase's start is saved)
+	lda #$ffff
+	sta nojump
+	rts
+.tt	stz inter
+	lda #$ffff
+	sta title
+	jsr newgame
+	stz msgtime
+.x	rts
+
+; the waystones: each lit once reached; reaching one (not the last one) saves the journey
+!zone waystones
+waystones:
+	+mov32 pa, ph_saves
+	+mov32 pd, ph_sprsave
+	ldx #0				; (the waystone's number, times 2)
+	lda ph_nsave
+	bne .w
+	rts
+.w	lda savemask
+	and bitw, x
+	beq +
+	lda #255
+	bra ++
++	lda #110
+++	ldy #30
+	+A8
+	sta [pd], y
+	+A16
+	lda over
+	beq +
+	jmp .n
++	txa
+	lsr
+	cmp cursave
+	bne +
+	jmp .n
++	+ldy32 r0, pa, 0
+	+sub32 r0, px
+	+ldy32 r1, pa, 4
+	+sub32 r1, py
+	jsr hypot
+	+cmpu32c r0, $c000
+	bcs .n
+	+mov32 r0, pz			; (the feet, against its floor: -0.25 to 1.25)
+	+addc32 r0, $4000-HALFZ
+	+ldy32 r1, pa, 8
+	+sub32 r0, r1
+	+cmpu32c r0, $18000
+	bcs .n
+	txa
+	lsr
+	sta cursave
+	lda savemask
+	ora bitw, x
+	sta savemask
+	jsr snapsave
+	lda #SFX_SAVE
+	jsr sfx
+	lda #m_saved
+	jsr say
+.n	+advp pa, 16
+	+advp pd, 32
+	inx
+	inx
+	txa
+	lsr
+	cmp ph_nsave
+	bcs +
+	jmp .w
++	rts
+bitw:	!16 1, 2, 4, 8, 16, 32, 64, 128
+
+; 1-8: use what is in that place in the pack
+!zone useitem
+useitem:
+	lda numkey
+	beq .x
+	cmp #NSLOT+1
+	bcs .x
+	lda over
+	bne .x
+	ldx numkey
+	dex
+	lda inv, x
+	and #$ff
+	beq .x
+	cmp #4
+	bne .t
+	lda health			; a herb heals
+	cmp #MAXHEALTH
+	bcc .h
+	lda #m_nothurt
+	jmp say
+.h	adc #HERBHP
+	cmp #MAXHEALTH+1
+	bcc +
+	lda #MAXHEALTH
++	sta health
+	+A8
+	lda #0
+	sta inv, x
+	+A16
+	lda #SFX_HERB
+	jsr sfx
+	lda #m_useherb
+	jmp say
+.t	lda #m_totemuse			; (a totem works by itself)
+	jmp say
+.x	rts
 
 ; the view leans a little while strafing: a quarter of the way a tick
 !zone lean
@@ -2607,7 +3343,7 @@ drawmachete:
 	dey
 	rts
 
-; the health bar's length and the idols in the status bar
+; the health bar's length, the pack's pictures, the way out's light
 !zone hudbar
 hudbar:
 	lda health
@@ -2624,32 +3360,30 @@ hudbar:
 	sta L_HBAR+6+17
 	sta L_HBAR+6+34
 	sta L_HBAR+6+56+17
-	ldx #50				; the idols: bright once found
+	ldy #0				; the pack: each place's picture
+	ldx #0
+-	lda inv, y
+	and #$ff
+	asl
+	phx
+	tax
+	lda itemtex, x
+	plx
+	sta L_HUD+6+32+20, x
+	txa
+	clc
+	adc #32
+	tax
+	iny
+	cpy #NSLOT
+	bcc -
+	+mov32 pa, ph_sprexit		; the way out's light, once it is open
 	lda idols
-	beq +
-	ldx #255
-+	txa
-	+A8
-	sta L_HUD+6+32+30
-	+A16
-	ldx #50
-	lda idols
-	cmp #2
+	cmp ph_quota
 	bcc +
-	ldx #255
-+	txa
-	+A8
-	sta L_HUD+6+32+30+32
-	+A16
-	ldx #50
-	lda idols
-	cmp #3
-	bcc +
-	ldx #255
-+	txa
-	+A8
-	sta L_HUD+6+32+30+64
-	+A16
+	+sty32 pa, 8, glowz
+	rts
++	+hide pa
 	rts
 
 ; ---- the enemies ----------------------------------------------------------------------------------
@@ -3269,11 +4003,13 @@ pickups:
 	jmp .hid
 +	+ldy32 r4, pa, 8		; the bottom
 	+sty32 pd, 8, r4
-	ldy #12
+	ldy #12				; (the treasure, the relic and totems bob)
 	lda [pa], y
 	and #$ff
 	beq .p0
-	lda ticksum			; (idols bob)
+	cmp #4
+	bcs .p0
+	lda ticksum
 	sta IO_MATH_A
 	lda #500
 	sta IO_MATH_B
@@ -3304,8 +4040,15 @@ pickups:
 	ldy #12
 	lda [pa], y
 	and #$ff
-	bne .idol
-	lda health			; fruit: only when hurt
+	beq .fruit
+	cmp #1
+	bne +
+	jmp .treas
++	cmp #2
+	bne +
+	jmp .relic
++	jmp .item
+.fruit	lda health			; fruit: only when hurt
 	sec
 	sbc #MAXHEALTH
 	bmi +
@@ -3323,22 +4066,85 @@ pickups:
 	jsr sfx
 	lda #m_fruit
 	jsr say
-	bra .hid
-.idol	lda #$ffff
+	jmp .hid
+.treas	lda #$ffff			; the treasure: "A JADE IDOL! 2 OF 3"
 	sta taken, x
 	inc idols
+	lda #SFX_COIN
+	ldy ph_tsound
+	beq +
 	lda #SFX_IDOL
-	jsr sfx
++	jsr sfx
+	lda #msgbuf
+	sta sbp
+	lda #s_mfound
+	jsr sb_str
 	lda idols
-	ldy #m_idol1
-	cmp #1
+	cmp ph_quota
 	beq +
-	ldy #m_idol2
-	cmp #2
-	beq +
-	ldy #m_idol3
-+	tya
+	bcs .ex
++	lda #t_sp
+	jsr sb_str
+	lda idols
+	jsr sb_numa
+	lda #t_of
+	jsr sb_str
+	lda ph_quota
+	jsr sb_numa
+	bra .ex1
+.ex	lda #t_extra
+	jsr sb_str
+.ex1	jsr sb_end
+	lda #msgbuf
 	jsr say
+	lda idols			; the quota: the way out opens
+	cmp ph_quota
+	bne .ex2
+	lda opened
+	bne .ex2
+	lda #1
+	sta opened
+	lda #s_mopen
+	jsr say
+	lda #SFX_OPEN
+	jsr sfx
+.ex2	jmp .hid
+.relic	lda #$ffff
+	sta taken, x
+	lda #1
+	sta relicnow
+	inc relics
+	lda #SFX_RELIC
+	jsr sfx
+	lda #m_relic
+	jsr say
+	jmp .hid
+.item	sta t1				; a totem or a herb: into the pack's first empty place
+	ldy #0
+	+A8
+-	lda inv, y
+	beq .it1
+	iny
+	cpy #NSLOT
+	bcc -
+	+A16
+	lda #m_full			; (full: it stays)
+	jsr say
+	jmp .n
+.it1	!as
+	lda t1
+	sta inv, y
+	+A16
+	lda #$ffff
+	sta taken, x
+	lda #SFX_FRUIT
+	jsr sfx
+	lda #m_gettotem
+	ldy t1
+	cpy #3
+	beq +
+	lda #m_getherb
++	jsr say
 .hid	+hide pd
 .n	+advp pa, 16
 	inx
@@ -3438,82 +4244,292 @@ darts:
 
 !zone text
 text:
-	+A8
 	lda #1
-	sta IO_GR_CHAR_SCALE
-	+A16
+	jsr setscale
 	lda #$8000			; (no background)
 	sta IO_GR_CHAR_BG
-	lda #$aaa
+	lda inter
+	beq +
+	jmp itext
++	lda title
+	beq +
+	jmp ttext
++	lda #$aaa			; the bar's second line: the message, or the help
 	sta pcol
 	lda #8
 	sta ptx
 	lda #263
 	sta pty
 	lda #helptext
-	sta pstr
+	ldx msgtime
+	beq .h
+	ldx over
+	bne .h
+	ldx #$fe8
+	stx pcol
+	lda msgptr
+.h	sta pstr
 	jsr print
-	lda title
-	beq +
-	jmp ttext
-+	lda msgtime			; the message, in the bar
-	beq .t1
-	lda over
-	bne .t1
-	lda #$fe8
-	sta pcol
-	lda #256
+	lda #msgbuf2			; its first: "IDOLS 1/3", the lives, the relic
+	sta sbp
+	lda #s_tname
+	jsr sb_str
+	lda #t_sp
+	jsr sb_str
+	lda idols
+	jsr sb_numa
+	lda #'/'
+	jsr sb_char
+	lda ph_quota
+	jsr sb_numa
+	jsr sb_end
+	ldx #$dcb
+	lda idols
+	cmp ph_quota
+	bcc +
+	ldx #$8f8
++	stx pcol
+	lda #160
 	sta ptx
 	lda #247
 	sta pty
-	lda msgptr
+	lda #msgbuf2
+	sta pstr
+	jsr print
+	lda #msgbuf2
+	sta sbp
+	lda #t_lives2
+	jsr sb_str
+	lda lives
+	jsr sb_numa
+	jsr sb_end
+	lda #$dcb
+	sta pcol
+	lda #262
+	sta ptx
+	lda #msgbuf2
+	sta pstr
+	jsr print
+	lda relicnow
+	beq .t1
+	lda #$fc4
+	sta pcol
+	lda #308
+	sta ptx
+	lda #t_relicbar
 	sta pstr
 	jsr print
 .t1	lda over			; the end: big, in the middle of the view
-	beq .d
-	+A8
-	lda #2
-	sta IO_GR_CHAR_SCALE
-	+A16
-	lda msgptr
-	sta pstr
-	jsr strlen
-	sta t0				; 240 - 6 length
-	asl
-	adc t0
-	asl
-	sta t0
-	lda #240
-	sec
-	sbc t0
-	sta ptx
-	lda #$fd6
-	ldx over
-	cpx #1
 	bne +
+	jmp .d
++	lda #2
+	jsr setscale
+	lda #$fd6
+	sta pcol
+	ldy msgptr
+	lda over
+	cmp #1
+	bne .t2
 	lda #$f44
-+	sta pcol
-	lda #96
+	sta pcol
+	lda lives
+	bne .t2
+	ldy #m_over
+.t2	lda #96
 	sta pty
-	jsr print
+	tya
+	ldx #12
+	jsr cprint
+	lda #1
+	jsr setscale
 	lda #$fff
 	sta pcol
-	lda #240-19*6
-	sta ptx
 	lda #128
 	sta pty
-	lda #m_again
-	sta pstr
-	jsr print
+	ldy #m_againr
+	lda over
+	cmp #1
+	bne .t3
+	lda lives
+	bne .t4
+.t3	ldy #m_againt
+.t4	tya
+	ldx #6
+	jsr cprint
+	lda over			; the journey's end: what it took
+	cmp #2
+	bne .d
+	lda #msgbuf2
+	sta sbp
+	lda #t_treas+3
+	jsr sb_str
+	+mov32 snum, score
+	jsr sb_num
+	lda #t_relics
+	jsr sb_str
+	lda relics
+	jsr sb_numa
+	lda #t_time3
+	jsr sb_str
+	+mov32 snum, totticks
+	jsr sb_time
+	jsr sb_end
+	lda #$fd6
+	sta pcol
+	lda #146
+	sta pty
+	lda #msgbuf2
+	ldx #6
+	jmp cprint
 .d	rts
+
+; the characters' scale: A
+setscale:
+	+A8
+	sta IO_GR_CHAR_SCALE
+	+A16
+	rts
+
+; between phases: the phase done (its treasure, the relic, the time), then the next one
+!zone itext
+itext:
+	lda #2
+	jsr setscale
+	lda #$7d5
+	sta pcol
+	lda #36
+	sta pty
+	lda #lastname
+	ldx #12
+	jsr cprint
+	lda #1
+	jsr setscale
+	lda #$dcb
+	sta pcol
+	lda #62
+	sta pty
+	lda #t_complete
+	ldx #6
+	jsr cprint
+	lda #msgbuf2			; "COINS 6 OF 7 (5 NEEDED)"
+	sta sbp
+	lda #lasttname
+	jsr sb_str
+	lda #t_sp
+	jsr sb_str
+	lda lastfound
+	jsr sb_numa
+	lda #t_of
+	jsr sb_str
+	lda lastntreas
+	jsr sb_numa
+	lda #t_needed
+	jsr sb_str
+	lda lastquota
+	jsr sb_numa
+	lda #t_needed2
+	jsr sb_str
+	jsr sb_end
+	lda #$fff
+	sta pcol
+	lda #86
+	sta pty
+	lda #msgbuf2
+	ldx #6
+	jsr cprint
+	lda #100
+	sta pty
+	lda #t_relicn
+	ldy lastrelic
+	beq +
+	lda #t_relicy
++	ldx #6
+	jsr cprint
+	lda #msgbuf2			; "TIME 3:12   TREASURE 1200   LIVES 4"
+	sta sbp
+	lda #t_time
+	jsr sb_str
+	+mov32 snum, lastphticks
+	jsr sb_time
+	lda #t_treas
+	jsr sb_str
+	+mov32 snum, score
+	jsr sb_num
+	lda #t_lives
+	jsr sb_str
+	lda lives
+	jsr sb_numa
+	jsr sb_end
+	lda #114
+	sta pty
+	lda #msgbuf2
+	ldx #6
+	jsr cprint
+	lda inter
+	cmp #4
+	beq .no
+	lda #$aaa
+	sta pcol
+	lda #150
+	sta pty
+	lda #t_next
+	ldx #6
+	jsr cprint
+	lda inter
+	cmp #3
+	beq .nx
+	lda #$fe8			; (1, 2: loading it)
+	sta pcol
+	lda #172
+	sta pty
+	lda #t_loading
+	ldx #6
+	jmp cprint
+.nx	lda #2
+	jsr setscale
+	lda #$7d5
+	sta pcol
+	lda #166
+	sta pty
+	lda #s_name
+	ldx #12
+	jsr cprint
+	lda #1
+	jsr setscale
+	lda #$dcb
+	sta pcol
+	lda #194
+	sta pty
+	lda #s_desc
+	ldx #6
+	jsr cprint
+	lda #$fe8
+	sta pcol
+	lda #222
+	sta pty
+	lda #t_goon
+	ldx #6
+	jmp cprint
+.no	lda #$f44			; (4: it isn't on the volume)
+	sta pcol
+	lda #166
+	sta pty
+	lda #t_noload
+	ldx #6
+	jsr cprint
+	lda #$fff
+	sta pcol
+	lda #190
+	sta pty
+	lda #m_againt
+	ldx #6
+	jmp cprint
 
 ; the title's words, over the view
 !zone ttext
 ttext:
-	+A8
 	lda #4
-	sta IO_GR_CHAR_SCALE
-	+A16
+	jsr setscale
 	lda #$7d5
 	sta pcol
 	lda #36
@@ -3521,10 +4537,8 @@ ttext:
 	lda #t_name
 	ldx #24
 	jsr cprint
-	+A8
 	lda #1
-	sta IO_GR_CHAR_SCALE
-	+A16
+	jsr setscale
 	lda #0				; (on black, to be read over the view)
 	sta IO_GR_CHAR_BG
 	lda #$dcb
@@ -3559,18 +4573,49 @@ ttext:
 	jsr cprint
 	lda #$fe8
 	sta pcol
-	lda #156
+	lda #150
 	sta pty
 	lda #t_begin
 	ldx #6
 	jsr cprint
-	lda #$aaa
+	lda hassave			; "C  CONTINUE: THE ZIGGURAT"
+	beq .c
+	lda #msgbuf2
+	sta sbp
+	lda #t_cont
+	jsr sb_str
+	lda #snapbuf+sv_name-sv_begin
+	jsr sb_str
+	lda #' '
+	jsr sb_char
+	jsr sb_end
+	lda #164
+	sta pty
+	lda #msgbuf2
+	ldx #6
+	jsr cprint
+.c	lda #$aaa
 	sta pcol
-	lda #170
+	lda #180
+	sta pty
+	lda #t_select
+	ldx #6
+	jsr cprint
+	lda #194
 	sta pty
 	lda #t_quit
 	ldx #6
+	jsr cprint
+	lda msgtime			; (a message: the phase isn't there)
+	beq .x
+	lda #$f44
+	sta pcol
+	lda #216
+	sta pty
+	lda msgptr
+	ldx #6
 	jmp cprint
+.x	rts
 
 ; the string A across the middle of the view at pty, in color pcol, its characters X wide
 !zone cprint
@@ -3623,34 +4668,183 @@ strlen:
 	tya
 	rts
 
-helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  M MOUSE  T SOUND  Q QUIT", 0
-m_start:	!text "CLIMB TO THE SHRINE. FIND 3 IDOLS", 0
+; ---- building strings: sbp is where the next character goes ----
+
+; the zero ended string at A (sbp moves on)
+!zone sb_str
+sb_str:
+	sta t3
+	ldy #0
+	+A8
+-	lda (t3), y
+	beq +
+	sta (sbp), y
+	iny
+	bra -
++	+A16
+	tya
+	clc
+	adc sbp
+	sta sbp
+	rts
+
+; the character A
+sb_char:
+	+A8
+	sta (sbp)
+	+A16
+	inc sbp
+	rts
+
+; the zero at the end
+sb_end:
+	+A8
+	lda #0
+	sta (sbp)
+	+A16
+	rts
+
+; A (16 bits) in decimal
+sb_numa:
+	sta snum
+	stz snum+2
+; snum (32 bits) in decimal (snum is used up; keeps X, Y)
+!zone sb_num
+sb_num:
+	phx
+	phy
+	lda #10
+	sta dvs
+	ldy #0				; (the digits, on the stack)
+-	jsr divn
+	pha
+	iny
+	lda snum
+	ora snum+2
+	bne -
+-	pla
+	clc
+	adc #'0'
+	jsr sb_char
+	dey
+	bne -
+	ply
+	plx
+	rts
+
+; snum ticks (60 a second) as M:SS, or H:MM:SS
+!zone sb_time
+sb_time:
+	lda #60
+	sta dvs
+	jsr divn			; (seconds)
+	jsr divn
+	sta tsec
+	jsr divn
+	sta tmin			; (snum: hours)
+	lda snum
+	ora snum+2
+	beq .m
+	jsr sb_num
+	lda #':'
+	jsr sb_char
+	lda tmin
+	jsr sb_2
+	bra .s
+.m	lda tmin
+	jsr sb_numa
+.s	lda #':'
+	jsr sb_char
+	lda tsec
+; A (0-99) as two digits
+sb_2:
+	cmp #10
+	bcs sb_numa
+	pha
+	lda #'0'
+	jsr sb_char
+	pla
+	jmp sb_numa
+
+; snum /= dvs (under 32768), A = the remainder (keeps Y)
+!zone divn
+divn:
+	phx
+	lda #0
+	ldx #32
+-	asl snum
+	rol snum+2
+	rol
+	cmp dvs
+	bcc +
+	sbc dvs
+	inc snum
++	dex
+	bne -
+	plx
+	rts
+
+helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  1-8 USE  M MOUSE  T SOUND  Q QUIT", 0
 m_gate:		!text "A GATE SINKS INTO THE STONE", 0
-m_seal2:	!text "SEALED: IT WANTS TWO IDOLS", 0
-m_seal3:	!text "SEALED: IT WANTS THREE IDOLS", 0
 m_vine:		!text "YOU CUT THROUGH THE VINES", 0
 m_fruit:	!text "SWEET FRUIT RESTORES YOU", 0
-m_idol1:	!text "A JADE IDOL! (1 OF 3)", 0
-m_idol2:	!text "A JADE IDOL! (2 OF 3)", 0
-m_idol3:	!text "THE THIRD IDOL! TO THE SHRINE", 0
 m_wake:		!text "STONE STIRS SOMEWHERE ABOVE...", 0
 m_dead:		!text "YOU HAVE FALLEN", 0
+m_over:		!text "THE JUNGLE CLAIMS YOU", 0
 m_won:		!text "THE CROWN OF VINES IS YOURS", 0
+m_againr:	!text "SPACE TO RISE AGAIN", 0
+m_againt:	!text "SPACE FOR THE TITLE", 0
+m_rise:		!text "YOU RISE AGAIN AT THE LAST WAYSTONE", 0
+m_cont:		!text "YOUR JOURNEY GOES ON", 0
+m_saved:	!text "THE WAYSTONE KEEPS YOUR JOURNEY", 0
+m_relic:	!text "THE RELIC OF THIS PLACE IS YOURS!", 0
+m_full:		!text "YOUR PACK IS FULL", 0
+m_gettotem:	!text "A TOTEM OF UNDYING: IT WILL SAVE YOU ONCE", 0
+m_getherb:	!text "A HEALING HERB: PRESS ITS NUMBER TO USE IT", 0
+m_useherb:	!text "THE HERB HEALS YOU", 0
+m_nothurt:	!text "YOU ARE NOT HURT", 0
+m_totemuse:	!text "THE TOTEM WILL SAVE YOU WHEN YOU FALL", 0
+m_totem:	!text "THE TOTEM CRUMBLES. YOU LIVE ON!", 0
+m_noph:		!text "THAT PHASE ISN'T ON THE VOLUME", 0
+t_sp:		!text " ", 0
+t_of:		!text " OF ", 0
+t_extra:	!text " (EXTRA)", 0
+t_sealed:	!text "SEALED: IT WANTS ", 0
+t_lives2:	!text "LIVES ", 0
+t_relicbar:	!text "RELIC", 0
+t_complete:	!text "PHASE COMPLETE", 0
+t_needed:	!text " (", 0
+t_needed2:	!text " NEEDED)", 0
+t_relicy:	!text "THE RELIC: FOUND", 0
+t_relicn:	!text "THE RELIC: NOT FOUND", 0
+t_time:		!text "TIME ", 0
+t_time3:	!text "   TIME ", 0
+t_treas:	!text "   TREASURE ", 0
+t_relics:	!text "   RELICS ", 0
+t_lives:	!text "   LIVES ", 0
+t_next:		!text "NEXT", 0
+t_loading:	!text "LOADING...", 0
+t_goon:		!text "SPACE TO GO ON", 0
+t_noload:	!text "THE NEXT PHASE ISN'T ON THE VOLUME", 0
+t_cont:		!text " C  CONTINUE: ", 0
+t_select:	!text " 0-7  PHASE SELECT (FOR TESTING) ", 0
 t_name:		!text "VINECROWN", 0
-t_tag:		!text " AN OVERGROWN ZIGGURAT. THREE JADE IDOLS. ONE MACHETE. ", 0
+t_tag:		!text " THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ", 0
 t_mouse0:	!text " M  MOUSE LOOK: OFF ", 0
 t_mouse1:	!text " M  MOUSE LOOK: ON  ", 0
 t_snd0:		!text " T  SOUND: OFF      ", 0
 t_snd1:		!text " T  SOUND: ON       ", 0
-t_begin:	!text " SPACE, F OR A CLICK TO BEGIN ", 0
+t_begin:	!text " SPACE, F OR A CLICK: A NEW JOURNEY ", 0
 t_quit:		!text " Q TO QUIT ", 0
 
 f_common:	!8 20
 		!text "/GAMES/VC/VINECOMMON"
 f_sound:	!8 17
 		!text "/GAMES/VC/VINESND"
-f_phase7:	!8 16
-		!text "/GAMES/VC/PHASE7"
+f_phase:	!8 16
+		!text "/GAMES/VC/PHASE7"		; (the digit: loadphase's)
+f_save:		!8 17
+		!text "/GAMES/VC/SAVE816"
 t_cant:		!8 13
 		!text "VINECROWN: CAN'T LOAD ", 0
 t_err:		!text " (ERROR $", 0
@@ -3659,24 +4853,77 @@ t_err2:		!text ")", 13, 0
 mli_open:	!8 3, 0, 0, 0, 0, 0, 0, 0	; OPEN: path, I/O buffer, ref_num
 mli_read:	!8 4, 0, 0, 0, 0, 0, $80, 0, 0	; READ: ref_num, buffer, request ($8000), got
 mli_close:	!8 1, 0				; CLOSE: ref_num
-m_again:	!text "SPACE TO PLAY AGAIN", 0
+mli_create:	!8 7, 0, 0, 0, $c3, $06, 0, 0, $01, 0, 0, 0, 0	; CREATE: path, access, BIN, a file
+mli_sv:		!8 4, 0, 0, 0, 0, 0, 0, 0, 0	; READ/WRITE the save: ref_num, snapbuf, its size
+; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb
+itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB
 
 ; ---- the game's state ---------------------------------------------------------------------------
 
-oldsp:		!16 0
+; the journey's state: what a waystone saves (snapbuf, the save file), all together
+sv_begin:
+sv_magic:	!32 0			; SVMAGIC
+sv_size:	!16 0			; SVSIZE
+phasenum:	!16 0			; the phase it is in
 px:		!32 0			; the player's box: its middle (16.16)
 py:		!32 0
 pz:		!32 0
+score:		!32 0			; the treasure score
+phticks:	!32 0			; the time in this phase, and in all (ticks)
+totticks:	!32 0
+yaw:		!16 0
+health:		!16 0
+idols:		!16 0			; the phase's treasure found (idols, coins ...)
+lives:		!16 0
+relics:		!16 0			; relics found on the journey
+relicnow:	!16 0			; this phase's relic found
+savemask:	!16 0			; the waystones reached (bits)
+cursave:	!16 0			; the last one reached (-1: none since the phase began)
+opened:		!16 0			; the way out has opened
+inv:		!fill NSLOT, 0		; the pack: 0 empty, 3 a totem, 4 a herb
+sv_name:	!fill 64, 0		; the phase's name
+taken:		!fill MAXPICK*2, 0	; $FFFF: picked up
+mvram:		!fill MSZ*MAXMOV, 0
+enram:		!fill ESZ*MAXEN, 0
+dartram:	!fill 6*MAXDART, 0	; per dart: its flight so far (-1 none), the timer
+sv_end:
+SVSIZE		= sv_end-sv_begin
+snapbuf:	!fill SVSIZE, 0		; the last save
+lastname:	!fill 64, 0		; the phase just done, for the intermission
+lasttname:	!fill 64, 0
+s_name:		!fill 64, 0		; the phase's words (copied from its header into this bank)
+s_desc:		!fill 64, 0
+s_tname:	!fill 64, 0
+s_mstart:	!fill 64, 0
+s_mfound:	!fill 64, 0
+s_mopen:	!fill 64, 0
+msgbuf:		!fill 96, 0		; messages built (sb_)
+msgbuf2:	!fill 96, 0		; and the status bar's and screens' lines
+lastphticks:	!32 0
+glowz:		!32 0			; the way out's light's z
+lastfound:	!16 0
+lastntreas:	!16 0
+lastquota:	!16 0
+lastrelic:	!16 0
+firstph:	!16 0			; the journey's first phase on the volume
+loaded:		!16 $ffff		; the phase in memory
+numkey:		!16 0			; 1-9, 10 (0): the number key just pressed
+prevnum:	!16 0
+hassave:	!16 0			; $FFFF: snapbuf holds a save
+inter:		!16 0			; between phases (interframe)
+keyc:		!16 0
+prevc:		!16 0
+dvs:		!16 0			; divn's divisor
+tsec:		!16 0			; sb_time's
+tmin:		!16 0
+oldsp:		!16 0
 vz:		!32 0			; its speed up, a tick
 lastvz:		!32 0
 deadeye:	!32 0			; how far the eyes have sunk (fallen)
 msgptr:		!16 0			; the message (in this bank)
-yaw:		!16 0
 pitch:		!16 0
 roll:		!16 0
 riding:		!16 0			; the mover stood on (-1 none)
-health:		!16 0
-idols:		!16 0
 flash:		!16 0			; the red tint's strength
 swing:		!16 0			; ticks left of the machete's swing
 spiketime:	!16 0
@@ -3708,10 +4955,6 @@ ground:		!16 0			; $FFFF standing on something
 wet:		!16 0			; $FFFF in the water
 surf:		!16 0			; the ground's surface byte
 over:		!16 0			; 0 playing, 1 fallen, 2 won
-taken:		!fill MAXPICK*2, 0	; $FFFF: picked up
-mvram:		!fill MSZ*MAXMOV, 0
-enram:		!fill ESZ*MAXEN, 0
-dartram:	!fill 6*MAXDART, 0	; per dart: its flight so far (-1 none), the timer
 lpath:		!16 0			; loading: the file's path
 lerr:		!16 0			; and the error
 hearend:	!16 0			; onground: the hearing zones' end
@@ -3757,6 +5000,27 @@ ph_waterz:	!32 0			; its surface
 ph_hearz:	!32 0			; the crushers are heard below this
 ph_gridz0:	!32 0			; the light grid's bottom
 ph_dartlen:	!32 0			; how far a dart flies
+ph_sname:	!32 0			; (version 2) its words: its name, a line about it, the treasure's
+ph_sdesc:	!32 0			; name, the message at the start, on finding one, at the quota
+ph_stname:	!32 0
+ph_smstart:	!32 0
+ph_smfound:	!32 0
+ph_smopen:	!32 0
+ph_saves:	!32 0			; the waystones' table
+ph_sprsave:	!32 0			; their sprites
+ph_sprexit:	!32 0			; the way out's light's sprite
+ph_exitx0:	!32 0			; the way out: x0, x1, y0, y1, the lowest z
+ph_exitx1:	!32 0
+ph_exity0:	!32 0
+ph_exity1:	!32 0
+ph_exitz:	!32 0
+ph_quota:	!16 0			; the treasure needed
+ph_ntreas:	!16 0			; the treasure there is
+ph_next:	!16 0			; the next phase (0: the journey ends)
+ph_tvalue:	!16 0			; the score: a treasure beyond the quota, the relic
+ph_rvalue:	!16 0
+ph_nsave:	!16 0			; how many waystones
+ph_tsound:	!16 0			; the treasure's sound: 0 a coin's, 1 an idol's
 iobuf:		!fill 1024, 0		; the MLI's buffer for an open file
 
 ; each enemy type's sounds: noticing the player, striking, hit, dying

@@ -70,4 +70,18 @@ b.effect('win', concat(*[tone(R, d, [(f, 1, 3), (1.5 * f, 0.4, 5), (2 * f, 0.3, 
                          for (f, d) in ((523, 0.14), (659, 0.14), (784, 0.14), (1047, 0.3),
                                         (784, 0.12), (1047, 0.9))]))
 
+# ---- the journey
+b.effect('coin', concat(tone(R, 0.06, [(1976, 1, 14), (3951, 0.4, 20)], vol=0.6),
+                        tone(R, 0.35, [(2637, 1, 7), (5274, 0.35, 11)], vol=0.6)), vol=0xa000)
+b.effect('relic', concat(*[tone(R, d, [(f, 1, 3), (2 * f, 0.4, 5), (3 * f, 0.2, 7)], vol=0.6)
+                           for (f, d) in ((659, 0.12), (831, 0.12), (988, 0.12), (1319, 0.12), (1661, 0.7))]))
+b.effect('save', mix(tone(R, 1.2, [(523, 1, 2), (784, 0.6, 2.5), (1047, 0.4, 3)], vol=0.5),
+                     sweep(R, 1.2, 1500, 3000, w_sine(), decay=3, vol=0.15)))
+b.effect('open', concat(sweep(Q, 0.5, 60, 90, w_saw(), decay=1, vol=0.5),
+                        tone(Q, 1.0, [(392, 1, 2), (587, 0.7, 2), (784, 0.5, 2.5)], vol=0.6)), rate=Q)
+b.effect('totem', concat(noise(R, 0.4, 3000, 2, attack=0.5, vol=0.6),
+                         sweep(R, 0.9, 200, 900, w_tri(), curve=0.6, decay=2, vol=0.7)))
+b.effect('herb', concat(noise(R, 0.12, 4000, 8, vol=0.5),
+                        sweep(R, 0.3, 400, 700, w_sine(), decay=3, vol=0.6)))
+
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')

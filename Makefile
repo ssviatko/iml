@@ -133,15 +133,20 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 
 # Vinecrown (docs/vinecrown.md): a game on the 3D hardware's stage 3, an overgrown
 # ziggurat with enemies and a machete, for the 68000 and the 65816, loaded at $20000.
-# vinegen.py (it needs numpy) makes the data in two files: the common part (vinecommon.bin,
-# at $30000: the textures, the creatures' models, the lists drawn before and after the
-# world) and phase 7, the ziggurat (vinephase7.bin, at $400000: its level, light maps,
-# things and lists, with a header the programs read). vinesnd.py makes the sound effects
-# (at $200000). The programs are code alone: they load the rest from /GAMES/VC (games.vol).
-vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin
+# vinegen.py (it needs numpy) makes the data: the common part (vinecommon.bin, at $30000:
+# the textures, the creatures' models, the lists drawn before and after the world) and one
+# file a phase (vinephaseN.bin, at $400000: its level, light maps, things and lists, with
+# a header the programs read), each from its own file: phase 7, the ziggurat (ziggurat.py,
+# which also writes the common part) and phase 0, the proving ground (proving.py, a test
+# phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
+# they load the rest from /GAMES/VC (games.vol).
+vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin
 
-vinecrown/vinecommon.bin vinecrown/vinecommon.i vinecrown/vinecommon.a vinecrown/vinephase7.bin &: vinecrown/vinegen.py vinecrown/vinemodels.py
-	cd vinecrown && python3 vinegen.py .
+vinecrown/vinecommon.bin vinecrown/vinecommon.i vinecrown/vinecommon.a vinecrown/vinephase7.bin &: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/ziggurat.py
+	cd vinecrown && python3 vinegen.py . ziggurat.py --common
+
+vinecrown/vinephase0.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/proving.py vinecrown/vinecommon.bin
+	cd vinecrown && python3 vinegen.py . proving.py
 
 vinecrown/vinesnd.bin vinecrown/vinesnd.i vinecrown/vinesnd.a &: vinecrown/vinesnd.py audio/sndlib.py
 	cd vinecrown && python3 vinesnd.py .
@@ -159,7 +164,8 @@ vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinecommon.a vine
 # whole volume is replaced. /GAMES/VC holds Vinecrown: the two programs and their data
 # files, as NAME=file (NAME is the ProDOS name on the volume)
 VC_FILES = VINECROWN68=vinecrown/vinecrown68.bin VINECROWN816=vinecrown/vinecrown816.bin \
-	VINECOMMON=vinecrown/vinecommon.bin VINESND=vinecrown/vinesnd.bin PHASE7=vinecrown/vinephase7.bin
+	VINECOMMON=vinecrown/vinecommon.bin VINESND=vinecrown/vinesnd.bin PHASE7=vinecrown/vinephase7.bin \
+	PHASE0=vinecrown/vinephase0.bin
 .PHONY: games.vol
 games.vol: $(foreach f,$(VC_FILES),$(word 2,$(subst =, ,$(f)))) $(FILER_TARGET)
 	./filer games.vol --create --format --name GAMES

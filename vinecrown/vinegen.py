@@ -2,12 +2,16 @@
 # Vinecrown's data (docs/vinecrown.md): an overgrown jungle ziggurat built of textured
 # triangles with baked light maps, its moving stones and vines, its enemies' pictures and
 # the tables and command lists the game runs on, for both versions (vinecrown68.s and
-# vinecrown816.a). Writes the common data, vinecommon.bin (at $30000), and phase 7, the
-# ziggurat, vinephase7.bin (at $400000, its header first): every address in them is
+# vinecrown816.a). Builds one phase from its own file (ziggurat.py is phase 7, proving.py
+# the test phase 0; each describes its cells, light, movers, trees, things and waystones,
+# and runs inside this script) into vinephaseN.bin (at $400000, its header first), and the
+# common data every phase shares into vinecommon.bin (at $30000): every address in them is
 # absolute. vinecommon.i (vasm, 68000) and vinecommon.a (ACME, 65816) name what the
-# programs may use; vinephase7.i lists the phase's own names, only to look at. Needs numpy.
+# programs may use; vinephaseN.i lists the phase's own names, only to look at. Needs numpy.
 #
-# usage: vinegen.py outdir
+# usage: vinegen.py outdir phase.py [--common]
+#   --common: write vinecommon.bin/.i/.a too; without it, check that the vinecommon.bin
+#   already there is the same as this run's (it is the same for every phase)
 #
 # The level is a grid of cells, 1 unit square. Each cell's column is solid but for its
 # open intervals (floor to ceiling); open_box() adds them. The faces are where an open
@@ -23,7 +27,6 @@ COMMONEND = 0x200000
 PHASE = 0x400000            # the phase window: one phase's data (PHASEn), 4MB
 PHASEEND = 0x800000
 PHDRSIZE = 256              # the phase's header, at PHASE
-PHASENUM = 7                # this script's phase: the ziggurat
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 32, 64, 16, 32, 16
 DEPTHBUF = 0x300000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
@@ -31,9 +34,18 @@ SEE = 0x8000
 TPU = 64                    # texels per world unit
 LMD = 4                     # light map texels per world unit
 LMW = 1024                  # the light map atlas's width
-W, H = 40, 48               # the map, in cells (x east, y north)
 ZTOP = 16.0                 # open to the sky up to here
 VIEW_W, VIEW_H = 480, 240
+MAXSAVE = 8                 # the most waystones a phase may have
+MAXHEALTH = 100
+
+# the phase: its file defines PHASENUM, W and H (the map, in cells: x east, y north), the
+# journey's words and numbers (PH_...), and its level, light, movers, trees and things
+if len(sys.argv) < 3:
+    raise SystemExit('usage: vinegen.py outdir phase.py [--common]')
+PHASEFILE = sys.argv[2]
+WRITECOMMON = '--common' in sys.argv[3:]
+exec(compile(open(PHASEFILE).read(), PHASEFILE, 'exec'), globals())
 
 
 def rgb(r, g, b):
@@ -419,6 +431,89 @@ def s_idol():
     return canvas_tex(cv)
 
 
+def s_coin():
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 13, 13, (0.95, 0.75, 0.2))
+    cv.ellipse(16, 16, 9.5, 9.5, (0.85, 0.62, 0.12))
+    cv.poly([(16, 9), (21, 16), (16, 23), (11, 16)], (1.0, 0.9, 0.45))
+    cv.ellipse(11, 10, 3, 2, (1.0, 0.97, 0.75), light=False)
+    return canvas_tex(cv)
+
+
+def s_relic():
+    # a golden mask
+    cv = Canvas(32, 32)
+    gold = (1.0, 0.78, 0.2)
+    cv.poly([(4, 6), (28, 6), (27, 18), (21, 29), (11, 29), (5, 18)], gold)
+    cv.poly([(2, 4), (30, 4), (28, 8), (4, 8)], (0.95, 0.5, 0.15))
+    cv.ellipse(11, 14, 3.5, 2, (0.12, 0.05, 0.02), light=False)
+    cv.ellipse(21, 14, 3.5, 2, (0.12, 0.05, 0.02), light=False)
+    cv.poly([(16, 15), (18, 21), (14, 21)], (0.85, 0.6, 0.12))
+    cv.line(12, 25, 20, 25, 2, (0.55, 0.3, 0.08))
+    cv.ellipse(6, 12, 1.5, 1.5, (0.2, 0.85, 0.6), light=False)
+    cv.ellipse(26, 12, 1.5, 1.5, (0.2, 0.85, 0.6), light=False)
+    return canvas_tex(cv)
+
+
+def s_totem():
+    # a totem of undying: a little carved figure with glowing eyes
+    cv = Canvas(32, 32)
+    wood = (0.55, 0.35, 0.18)
+    cv.poly([(10, 31), (22, 31), (21, 20), (11, 20)], (0.45, 0.28, 0.14))
+    cv.ellipse(16, 13, 8, 9, wood)
+    cv.poly([(5, 18), (11, 15), (11, 21)], (0.7, 0.2, 0.15))
+    cv.poly([(27, 18), (21, 15), (21, 21)], (0.7, 0.2, 0.15))
+    cv.poly([(8, 6), (24, 6), (20, 1), (12, 1)], (0.25, 0.65, 0.35))
+    cv.ellipse(13, 12, 2, 1.6, (0.4, 1.0, 0.7), light=False)
+    cv.ellipse(19, 12, 2, 1.6, (0.4, 1.0, 0.7), light=False)
+    cv.line(12, 17, 20, 17, 1.5, (0.2, 0.1, 0.05))
+    return canvas_tex(cv)
+
+
+def s_herb():
+    # a healing herb: a bundle of leaves tied with grass
+    cv = Canvas(32, 32)
+    for (x0, y0, x1, y1, c) in ((16, 30, 7, 6, (0.2, 0.55, 0.15)), (16, 30, 25, 6, (0.25, 0.6, 0.2)),
+                                (16, 30, 16, 2, (0.3, 0.7, 0.25)), (16, 30, 4, 14, (0.18, 0.5, 0.14)),
+                                (16, 30, 28, 14, (0.22, 0.52, 0.16))):
+        mx, my = (x0 + x1) / 2, (y0 + y1) / 2
+        dx, dy = (y1 - y0) * 0.18, -(x1 - x0) * 0.18
+        cv.poly([(x0, y0), (mx + dx, my + dy), (x1, y1), (mx - dx, my - dy)], c)
+    cv.line(13, 24, 19, 24, 2.5, (0.75, 0.65, 0.35))
+    cv.ellipse(16, 9, 2, 2, (0.9, 0.3, 0.6), light=False)
+    return canvas_tex(cv)
+
+
+def s_waystone():
+    # a waystone (a save point): a carved standing stone with a glyph
+    cv = Canvas(32, 64)
+    cv.poly([(6, 63), (26, 63), (24, 10), (20, 3), (12, 3), (8, 10)], (0.55, 0.55, 0.5),
+            shade=1.1 - 0.5 * np.clip((cv.xx - 6) / 20, 0, 1))
+    cv.ellipse(16, 22, 6, 6, (0.35, 0.8, 1.0), light=False)
+    cv.ellipse(16, 22, 3.5, 3.5, (0.85, 1.0, 1.0), light=False)
+    cv.line(16, 32, 16, 52, 2.5, (0.35, 0.8, 1.0))
+    cv.line(10, 40, 22, 40, 2.5, (0.35, 0.8, 1.0))
+    cv.poly([(6, 63), (12, 54), (14, 63)], (0.25, 0.5, 0.2))
+    return canvas_tex(cv)
+
+
+def s_slot():
+    # an empty place in the pack (the status bar)
+    cv = Canvas(32, 32)
+    cv.poly([(1, 1), (31, 1), (31, 31), (1, 31)], (0.4, 0.33, 0.25))
+    cv.poly([(4, 4), (28, 4), (28, 28), (4, 28)], (0.16, 0.13, 0.1))
+    return canvas_tex(cv)
+
+
+def s_beam():
+    # the way out's light: a soft column
+    cv = Canvas(16, 64)
+    cv.ellipse(8, 40, 7, 30, (0.7, 1.0, 0.75), light=False)
+    cv.ellipse(8, 42, 4, 26, (0.9, 1.0, 0.85), light=False)
+    cv.ellipse(8, 44, 2, 20, (1.0, 1.0, 1.0), light=False)
+    return canvas_tex(cv)
+
+
 def s_dart():
     cv = Canvas(16, 16)
     cv.line(2, 8, 13, 8, 1.6, (0.3, 0.22, 0.12))
@@ -563,6 +658,13 @@ textures = [
     ('T_MACHETE', s_machete()),
     ('T_HEART', s_heart()),
     ('T_BAR', t_flat(rgb(0.85, 0.15, 0.12))),
+    ('T_COIN', s_coin()),
+    ('T_RELIC', s_relic()),
+    ('T_TOTEM', s_totem()),
+    ('T_HERB', s_herb()),
+    ('T_WAYSTONE', s_waystone()),
+    ('T_SLOT', s_slot()),
+    ('T_BEAM', s_beam()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -594,63 +696,8 @@ def set_material(x0, x1, y0, y1, t):
             material[x][y] = TX[t]
 
 
-# the ground round the ziggurat, the cliffs' tops
-open_box(0, W, 0, H, 6.5, ZTOP, CLIFFTOP)
-for x in range(W):
-    for y in range(H):
-        if 2 <= x < W - 2 and 2 <= y < H - 2:
-            cells[x][y] = []
-ZX0, ZX1, ZY0, ZY1 = 6, 34, 14, 44              # the ziggurat's footprint
-T2 = (10, 30, 18, 40)
-T3 = (14, 26, 22, 36)
-SH = (17, 23, 26, 32)                           # the shrine (its walls the outer ring)
-for x in range(2, W - 2):
-    for y in range(2, H - 2):
-        if ZX0 <= x < ZX1 and ZY0 <= y < ZY1:
-            material[x][y] = TX['T_ZIGWALL']
-            if T3[0] <= x < T3[1] and T3[2] <= y < T3[3]:
-                if SH[0] <= x < SH[1] and SH[2] <= y < SH[3]:
-                    material[x][y] = TX['T_CARVED']
-                    cells[x][y].append((12, ZTOP, TERR))
-                else:
-                    cells[x][y].append((9, ZTOP, TERR))
-            elif T2[0] <= x < T2[1] and T2[2] <= y < T2[3]:
-                cells[x][y].append((6, ZTOP, TERR))
-            else:
-                cells[x][y].append((3, ZTOP, TERR))
-        else:
-            cells[x][y].append((0, ZTOP, OUT))
-# the grand stairs up the south face to the first terrace
-for sx in (7, 31):
-    for y in range(8, 14):
-        h = 0.5 * (y - 7)
-        for x in (sx, sx + 1):
-            cells[x][y] = [(h, ZTOP, TERR)]
-            material[x][y] = TX['T_ZIGWALL']
-# inside: the entrance, the hall, the flooded chamber, the darts, the crushers, the idol
-# room, the stairwell up to the second terrace
-open_box(19, 21, 14, 18, 0, 2.5, HALL)          # the entrance (a vine curtain across it)
-open_box(15, 25, 18, 24, 0, 2.5, HALL)          # the hall
-open_box(11, 15, 20, 22, 0, 2.5, HALL)          # the west passage
-open_box(7, 11, 17, 25, -2.5, 2.5, POOLA)       # the flooded chamber
-open_box(25, 29, 20, 22, 0, 2.5, HALL)          # the dart corridor
-open_box(27, 29, 22, 30, 0, 5.0, HALL)          # the crusher corridor
-open_box(24, 30, 30, 35, 0, 2.5, HALL)          # the idol room
-open_box(19, 21, 24, 25, -2.5, 2.5, HALL)       # the first gate (it sinks into the floor)
-for y in range(25, 37):                         # the stairwell
-    f = 0.5 * (y - 24)
-    open_box(19, 21, y, y + 1, f, f + 2.5, HALL)
-# the third terrace: spike pits across both paths round the shrine
-for (x0, x1) in ((14, 17), (23, 26)):
-    for x in range(x0, x1):
-        for y in (28, 29):
-            cells[x][y] = [(8.25, ZTOP, SPIKE)]
-# the shrine: its room, its door (the last gate, sinking into the floor), the roof over all
-open_box(18, 22, 27, 31, 9, 11.5, SHR)
-open_box(19, 21, 26, 27, 6.5, 11.5, SHR)
-
-WATERZ = -0.3
-POOL = (7, 11, 17, 25)
+# the phase's level (ziggurat.py, ...): its cells, its materials, the pool
+build_level()
 
 
 def merged(x, y):
@@ -797,9 +844,8 @@ for (dx, dy) in DIRS:
                 face(1, -dy, line, (a, b), (s0, s1), t, lm=lm, light=170)
             i = j + 1
 
-# the altar in the shrine
-ALTAR = (20.0, 29.0)
-box(19.4, 20.6, 28.6, 29.4, 9, 9.85, 'T_CARVED', faces='+x -x +y -y +z')
+# the phase's own boxes (the altar)
+build_props()
 nlevel_quads = len(quads)
 
 # ---- the light -----------------------------------------------------------------------------------
@@ -836,12 +882,7 @@ def blocked(pts, dirs, dist, step=0.15):
     return b
 
 
-SUN = np.array((0.45, -0.55, 0.7))
-SUN /= np.linalg.norm(SUN)
-torches = [(15.15, 18.8, 1.7), (24.85, 18.8, 1.7), (17.0, 23.85, 1.7), (13.0, 21.85, 1.7), (8.5, 24.85, 1.8),
-           (27.0, 21.85, 1.7), (28.85, 23.0, 2.2), (28.85, 28.5, 2.2), (24.15, 34.0, 1.7), (29.85, 31.0, 1.7),
-           (19.15, 28.0, 3.6), (20.85, 33.0, 5.6), (18.15, 30.0, 10.6), (21.85, 30.0, 10.6), (19.15, 16.8, 1.7)]
-AMB = 0.1
+# (the sun, the torches, the ambient light: the phase's SUN, torches, AMB)
 
 
 def light_at(pts, nrm):
@@ -977,21 +1018,7 @@ def vine_quads(x0, x1, y, z0, z1):
                         uvmode='local')
 
 
-# vines: closed at z offset 0, cut: far below
-mover(3, vine_quads(19, 21, 15.5, 0, 2.5), 20, 15.5, -100, 0, 0)
-mover(3, lambda: face(0, 1, 13.0, (20, 22), (0, 2.5), 'T_VINES', kind='vine', lm=False, light=255,
-                      uvmode='local'), 13.0, 21, -100, 0, 0)
-mover(3, lambda: face(1, -1, 30.0, (0, 2.5), (27, 29), 'T_VINES', kind='vine', lm=False, light=255,
-                      uvmode='local'), 28, 30.0, -100, 0, 0)
-# the gates: the stairwell's (2 idols), the shrine's (3)
-mover(0, gate_quads(19, 21, 24, 25, 2.5), 20, 24.5, -2.5, 0, 0, need=2)
-mover(0, gate_quads(19, 21, 26, 27, 2.5), 20, 26.5, 6.5, 9, 9, need=3)
-# the crushers
-mover(1, block_quads(27, 29, 23, 25, 2.45), 28, 24, 0.0, 2.55, 2.55, phase=0)
-mover(1, block_quads(27, 29, 26, 28, 2.45), 28, 27, 0.0, 2.55, 2.55, phase=90)
-# the platforms up to the third terrace
-mover(2, block_quads(23, 25, 36, 38, 0.3, 'T_CARVED'), 24, 37, 5.72, 8.72, 5.72, phase=0)
-mover(2, block_quads(15, 17, 36, 38, 0.3, 'T_CARVED'), 16, 37, 5.72, 8.72, 8.72, phase=200)
+build_movers()
 for mv in movers:
     if mv['kind'] == 2:
         mv['light'] = light_here(mv['x'], mv['y'], 7.5)
@@ -1023,8 +1050,11 @@ def emit(q, out):
 for q in quads[:nlevel_quads]:
     emit(q, lvl_tris)
 # the water: two-sided, translucent; in the collision mesh as a surface that doesn't block
-face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=200)
-emit(quads[-1], water_tris)
+if POOL:
+    face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=200)
+    emit(quads[-1], water_tris)
+else:
+    POOL, WATERZ = (0, 0, 0, 0), -1000.0         # (no pool: nowhere is under water)
 nlevel_verts = len(verts)
 for mv in movers:
     mv['v0'] = len(verts)
@@ -1038,12 +1068,7 @@ for t in lvl_tris:
     coll.append(t['v'] + (t['surf'],))
 for t in water_tris:
     coll.append(t['v'] + (0x81,))
-# the trees' trunks: collision only (drawn as sprites)
-trees = [(4, 4), (9, 3), (14, 5), (26, 4), (33, 3), (36, 7), (3, 11), (36, 12), (4, 21), (36, 25), (3, 34),
-         (36, 40), (10, 45), (30, 45), (21, 45), (16, 12), (25, 11)]
-# coconut palms, as they grow in Viet Nam: tall, slender, leaning
-palms = [(11.5, 7.5), (28.5, 7.5), (6.5, 10.5), (33.5, 10.5), (2.5, 17), (37.2, 21), (2.6, 29), (37.2, 33),
-         (4.5, 38), (34, 42.5), (16, 44.8), (25.5, 44.8)]
+# the trees' and palms' trunks: collision only (the phase's trees, palms)
 for (tx, ty) in palms:
     assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
 for (tx, ty) in trees + palms:
@@ -1121,45 +1146,18 @@ ETYPES = [
     dict(hxy=0.3, hz=0.8, speed=1.5 / 60, hp=3, dmg=10, reach=1.25, windup=28, sight=11.0, wsh=3, ish=4),
     dict(hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20, reach=1.6, windup=36, sight=14.0, wsh=3, ish=4),
 ]
-# (x, y, z of the feet, type, flags: bit 0 asleep until 2 idols, bit 1 until 3)
-enemies = [
-    (30, 11, 0, 0, 0), (35, 30, 0, 0, 0), (17, 12.5, 0, 1, 0),
-    (8, 31, 3, 0, 0), (31, 20, 3, 0, 0),
-    (17, 21, 0, 1, 0), (22.5, 19.5, 0, 1, 0), (26, 32.5, 0, 1, 0), (28.5, 31, 0, 0, 0),
-    (13, 38, 6, 2, 1), (26.5, 38.5, 6, 2, 1),
-    (15, 33, 9, 1, 0), (24.5, 24, 9, 1, 0), (20, 23.5, 9, 2, 2),
-]
+# the phase's enemies, pickups, darts (ziggurat.py, ...)
 NEN = len(enemies)
-# pickups: type 0 fruit, 1 idol (x, y, z of the bottom)
-pickups = [
-    (0, 5, 12, 0), (0, 34, 12.5, 0), (0, 31, 41, 3), (0, 24, 23.3, 0), (0, 29.4, 34.4, 0), (0, 11, 36.5, 6),
-    (0, 24.6, 34.6, 9), (0, 3, 44, 0),
-    (1, 7.6, 24.4, -2.5), (1, 26.5, 33.3, 0), (1, 14.5, 22.5, 9),
-]
 NPICK = len(pickups)
-# dart throwers: in the dart corridor's north wall, firing south across it
-darts = [(25.5, 21.9, 0.7, 0), (26.5, 21.9, 0.7, 25), (27.5, 21.9, 0.7, 50), (28.5, 21.9, 0.55, 12)]
 NDART = len(darts)
-HEAR = [(19, 14, 22, 18), (15, 18, 25, 24), (25, 20, 29, 22), (27, 22, 29, 30), (24, 30, 30, 35)]
 NHEAR = len(HEAR)
-HEARZ = 2.5
-DARTLEN = 1.85              # how far they fly before the far wall
-# the static sprites: trees, ferns, torches, spikes
+NSAVE = len(SAVES)
+# the static sprites: torches, and the phase's own (spikes)
 static = []
-ferns = []
-for (tx, ty) in ((2.5, 3), (37, 3), (37.2, 8), (2.8, 26), (2.8, 41), (6, 45), (34, 45), (11, 2.6), (29, 2.6),
-                 (4, 14.5), (35.5, 18), (8, 15), (32, 16), (11.5, 40.5), (29, 42), (34.5, 35),
-                 (10.6, 36.2), (29.4, 19), (14.4, 35.4), (25.5, 22.5), (12, 19)):
-    z = 0.0
-    if ZX0 <= tx < ZX1 and ZY0 <= ty < ZY1:
-        z = max(lo for (lo, hi, *_r) in M[int(tx)][int(ty)])
-    ferns.append((tx, ty, z))
+ferns = ferns_list()
 for (tx, ty, tz) in torches:
     static.append((tx, ty, tz - 0.25, 0.22, 0.45, 'T_TORCH', 16, 32, 255, 7 | 64))
-for x in list(range(14, 17)) + list(range(23, 26)):
-    for y in (28, 29):
-        for (ox, oy) in ((0.3, 0.3), (0.7, 0.7)):
-            static.append((x + ox, y + oy, 8.25, 0.5, 0.5, 'T_SPIKES', 32, 32, light_here(x, y, 8.6), 7))
+static += static_extra()
 NSTATIC = len(static)
 
 # ---- the trees and ferns: solid models standing in the level -----------------------------------
@@ -1525,7 +1523,6 @@ def matrix(tz):
     return struct.pack('<12I', *[fx(v) for v in (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, tz)])
 
 
-START = (20.0, 3.5, 0.45 + 1 / 128, 16384)
 HALF = (0.25, 0.25, 0.45)
 EYE = 0.32
 
@@ -1545,14 +1542,21 @@ def sprite_entry(x, y, z, w, h, t, tw, th, light, fl):
 
 sprites = b''.join(sprite_entry(*s) for s in static)
 # the dynamic sprites, filled in by the program: enemies, pickups, darts (hidden: far below)
+PICKSPR = {0: ('T_FRUIT', 0.4, 0.4, 32, 32, 230, 7), 1: PH_TTEX + (255, 7 | 64),
+           2: ('T_RELIC', 0.45, 0.45, 32, 32, 255, 7 | 64), 3: ('T_TOTEM', 0.4, 0.4, 32, 32, 255, 7 | 64),
+           4: ('T_HERB', 0.4, 0.4, 32, 32, 230, 7)}
 for (ty, x, y, z) in pickups:
-    if ty == 0:
-        sprites += sprite_entry(x, y, -200, 0.4, 0.4, 'T_FRUIT', 32, 32, 230, 7)
-    else:
-        sprites += sprite_entry(x, y, -200, 0.35, 0.7, 'T_IDOL', 32, 64, 255, 7 | 64)
+    t, w, h, tw, th, li, fl = PICKSPR[ty]
+    sprites += sprite_entry(x, y, -200, w, h, t, tw, th, li, fl)
 for d in darts:
     sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 7)
-NSPR = NSTATIC + NPICK + NDART
+# the waystones (dim until reached: the program sets their light) and the way out's light
+# (hidden until it opens)
+for (x, y, z, yaw) in SAVES:
+    sprites += sprite_entry(x, y, z, 0.45, 0.9, 'T_WAYSTONE', 32, 64, 110, 7)
+eg = EXITGLOW or (0, 0, -200)            # (the program reads its z, then hides it)
+sprites += sprite_entry(eg[0], eg[1], eg[2], 0.6, 2.4, 'T_BEAM', 16, 64, 255, 7 | 64)
+NSPR = NSTATIC + NPICK + NDART + NSAVE + 1
 
 # the machete (SCREENTRIS: two triangles the program turns), the health bar and the idols
 def stri(tex, fl, corners):
@@ -1568,11 +1572,14 @@ BARX, BARY, BARW, BARH = 32, 247, 120, 9
 hbar = struct.pack('<H', 2) + stri('T_BAR', 64, [(BARX, BARY, 1, 1), (BARX + BARW, BARY, 1, 1),
                                                  (BARX + BARW, BARY + BARH, 1, 1)]) + \
     stri('T_BAR', 64, [(BARX, BARY, 1, 1), (BARX + BARW, BARY + BARH, 1, 1), (BARX, BARY + BARH, 1, 1)])
-hud = struct.pack('<H', 4)
+# the status bar's pictures: the heart, the pack's 8 places (the program sets each one's
+# picture: SLOTX + 16 i across, 12 x 12)
+SLOTX, SLOTY, NSLOT = 344, 243, 8
+hud = struct.pack('<H', 1 + NSLOT)
 hud += struct.pack('<hhhhIIIHhhhhBB', 14, 245, 12, 12, fx(1), 0, 0, TX['T_HEART'], 0, 0, 16, 16, 255, 4 | 64)
-for i in range(3):
-    hud += struct.pack('<hhhhIIIHhhhhBB', 170 + i * 14, 244, 8, 16, fx(1), 0, 0, TX['T_IDOL'], 0, 0, 32, 64,
-                       50, 4)
+for i in range(NSLOT):
+    hud += struct.pack('<hhhhIIIHhhhhBB', SLOTX + i * 16, SLOTY, 12, 12, fx(1), 0, 0, TX['T_SLOT'], 0, 0, 32, 32,
+                       255, 4)
 light_cmd = struct.pack('<BBHII', 1, 0, 0, fx(0.8), 0)
 
 # A frame runs three lists: PRELIST (common: where it draws, the camera, clear), the
@@ -1581,11 +1588,17 @@ bank('C')
 make_list('PRELIST', [
     ('L_TARGET', cmd(1, 0, struct.pack('<IhhHhhhh', 0, 0, 0, 0, 0, 0, VIEW_W, VIEW_H))),
     ('L_DEPTH', cmd(2, 0, struct.pack('<IBB', DEPTHBUF, 1, 0))),
-    ('L_CAMERA', cmd(3, 1, struct.pack('<IIIhhhIhhI', fx(START[0]), fx(START[1]), fx(START[2] + EYE), START[3], 0,
+    ('L_CAMERA', cmd(3, 1, struct.pack('<IIIhhhIhhI', 0, 0, 0, 0, 0,     # (the program sets where)
                                          0, fx(VIEW_W / 2), VIEW_W // 2, VIEW_H // 2, fx(0.05)))),
     ('L_NOLIGHT', cmd(5, 0, struct.pack('<BBHII', 0, 0, 0, 0, 0))),
     ('L_CLEAR', cmd(6, 3, struct.pack('<H', 0))),
     ('_pe', cmd(0, 0, b'')),
+])
+# between phases: the whole screen black (the intermission's words go over it)
+make_list('BLANKLIST', [
+    ('_bt', cmd(1, 0, struct.pack('<IhhHhhhh', 0, 0, 0, 0, 0, 0, VIEW_W, 272))),
+    ('_bc', cmd(6, 1, struct.pack('<H', 0))),
+    ('_be', cmd(0, 0, b'')),
 ])
 make_list('POSTLIST', [
     ('_ptx', cmd(4, 0, struct.pack('<IH', sym['COMMONTEX'], NCOMTEX))),
@@ -1703,7 +1716,14 @@ place('PICKUPS', b''.join(struct.pack('<IIIBBBB', fx(x), fx(y), fx(z), ty, 0, 0,
 place('DARTS', b''.join(struct.pack('<IIIHH', fx(x), fx(y), fx(z), ph, 0) for (x, y, z, ph) in darts))
 # where the crushers are heard: the ground floor's entrance, hall, corridors and idol room
 # (cells x0 <= x < x1, y0 <= y < y1, below HEARZ)
-place('HEARCRUSH', b''.join(struct.pack('<BBBB', *r) for r in HEAR))
+place('HEARCRUSH', b''.join(struct.pack('<BBBB', *r) for r in HEAR) or bytes(4))
+# the waystones, 16 bytes: x, y, z (the floor), the way you face there, (0)
+place('SAVES', b''.join(struct.pack('<IIIHH', fx(x), fx(y), fx(z), yaw, 0) for (x, y, z, yaw) in SAVES) or bytes(16))
+# the words the program shows: zero ended, at most 63 characters (the 65816 copies them)
+for n in ('NAME', 'DESC', 'TNAME', 'MSTART', 'MFOUND', 'MOPEN'):
+    t = globals()['PH_' + n]
+    assert len(t) <= 63 and t == t.upper(), (n, t)
+    place('S_' + n, t.encode('ascii') + b'\0')
 # movers, 32 bytes: kind, need, phase (2), the matrix's address in FRAMELIST (4), the low
 # and high z (4, 4), the z it starts at (4), x, y (4, 4), (0) (4)
 mt = b''
@@ -1714,21 +1734,33 @@ place('MOVERTAB', mt)
 # the phase's header: where its lists and tables are, how many of each thing, where you
 # start, the pool, the altar, the light grid (little endian; PH_name = a field's offset)
 assert NEN <= MAXEN and NPICK <= MAXPICK and NDART <= MAXDART and len(movers) <= MAXMOV and NHEAR <= MAXHEAR
+assert NSAVE <= MAXSAVE and sum(1 for p_ in pickups if p_[0] == 1) >= PH_QUOTA
+SPR0 = sym['L_SPRITES'] + 6             # (the sprites: the static ones, the pickups, the darts,
+                                        # the waystones, the way out's light)
 PH_FIELDS = [
-    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 1),
+    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 2),
     ('WORLD', 'I', sym['WORLDLIST']), ('INIT', 'I', sym['INITLIST']), ('MOVE', 'I', sym['MOVELIST']),
     ('ENLIST', 'I', sym['ENEMYLIST']), ('SIGHT', 'I', sym['SIGHTLIST']), ('MTRACE', 'I', sym['M_TRACE']),
     ('MMOVERS', 'I', sym['M_MOVERS']), ('SKYM', 'I', sym['L_SKYM']), ('ENMODEL', 'I', sym['ENMODEL']),
     ('ERES', 'I', sym['ERES']), ('SRES', 'I', sym['SRES']), ('ENEMIES', 'I', sym['ENEMIES']),
     ('PICKUPS', 'I', sym['PICKUPS']), ('DARTS', 'I', sym['DARTS']), ('MOVERTAB', 'I', sym['MOVERTAB']),
     ('HEAR', 'I', sym['HEARCRUSH']), ('LGRID', 'I', sym['LIGHTGRID']),
-    ('SPRPICK', 'I', sym['L_SPRITES'] + 6 + 32 * NSTATIC), ('SPRDART', 'I', sym['L_SPRITES'] + 6 + 32 * (NSTATIC + NPICK)),
+    ('SPRPICK', 'I', SPR0 + 32 * NSTATIC), ('SPRDART', 'I', SPR0 + 32 * (NSTATIC + NPICK)),
     ('NEN', 'H', NEN), ('NPICK', 'H', NPICK), ('NDART', 'H', NDART), ('NMOVERS', 'H', len(movers)),
     ('NHEAR', 'H', NHEAR), ('GRIDW', 'H', W), ('GRIDH', 'H', H), ('YAW', 'H', START[3]),
     ('STARTX', 'I', fx(START[0])), ('STARTY', 'I', fx(START[1])), ('STARTZ', 'I', fx(START[2])),
     ('ALTARX', 'I', fx(ALTAR[0])), ('ALTARY', 'I', fx(ALTAR[1])),
     ('POOLX0', 'I', fx(POOL[0])), ('POOLX1', 'I', fx(POOL[1])), ('POOLY0', 'I', fx(POOL[2])), ('POOLY1', 'I', fx(POOL[3])),
     ('WATERZ', 'I', fx(WATERZ)), ('HEARZ', 'I', fx(HEARZ)), ('GRIDZ0', 'I', fx(GZ0)), ('DARTLEN', 'I', fx(DARTLEN)),
+    # (version 2: the journey) the words, the waystones, the way out
+    ('SNAME', 'I', sym['S_NAME']), ('SDESC', 'I', sym['S_DESC']), ('STNAME', 'I', sym['S_TNAME']),
+    ('SMSTART', 'I', sym['S_MSTART']), ('SMFOUND', 'I', sym['S_MFOUND']), ('SMOPEN', 'I', sym['S_MOPEN']),
+    ('SAVES', 'I', sym['SAVES']), ('SPRSAVE', 'I', SPR0 + 32 * (NSTATIC + NPICK + NDART)),
+    ('SPREXIT', 'I', SPR0 + 32 * (NSTATIC + NPICK + NDART + NSAVE)),
+    ('EXITX0', 'I', fx(EXIT[0])), ('EXITX1', 'I', fx(EXIT[1])), ('EXITY0', 'I', fx(EXIT[2])),
+    ('EXITY1', 'I', fx(EXIT[3])), ('EXITZ', 'I', fx(EXIT[4])),
+    ('QUOTA', 'H', PH_QUOTA), ('NTREAS', 'H', sum(1 for p_ in pickups if p_[0] == 1)), ('NEXT', 'H', PH_NEXT),
+    ('TVALUE', 'H', PH_TVALUE), ('RVALUE', 'H', PH_RVALUE), ('NSAVE', 'H', NSAVE), ('TSOUND', 'H', PH_TSOUND),
 ]
 hdr = b''
 phoff = {}
@@ -1746,6 +1778,7 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 2,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
 })
@@ -1759,13 +1792,23 @@ if COMMON + len(cbuf) > COMMONEND:
 if PHASE + len(pbuf) > PHASEEND:
     raise SystemExit('the phase runs past $%X' % PHASEEND)
 
-outdir = sys.argv[1] if len(sys.argv) > 1 else '.'
-open(outdir + '/vinecommon.bin', 'wb').write(cbuf)
+outdir = sys.argv[1]
 open(outdir + '/vinephase%d.bin' % PHASENUM, 'wb').write(pbuf)
-for (fn, d, title, fmt) in (('vinecommon.i', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s equ\t$%X\n'),
-                            ('vinecommon.a', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s = $%X\n'),
-                            ('vinephase%d.i' % PHASENUM, phase, 'phase %d (PHASE%d, at $%X): to look at only'
-                             % (PHASENUM, PHASENUM, PHASE), '%-16s equ\t$%X\n')):
+outs = [('vinephase%d.i' % PHASENUM, phase, 'phase %d (PHASE%d, at $%X): to look at only'
+         % (PHASENUM, PHASENUM, PHASE), '%-16s equ\t$%X\n')]
+if WRITECOMMON:
+    open(outdir + '/vinecommon.bin', 'wb').write(cbuf)
+    outs += [('vinecommon.i', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s equ\t$%X\n'),
+             ('vinecommon.a', common, 'the common data (VINECOMMON, at $%X)' % COMMON, '%-16s = $%X\n')]
+else:
+    try:
+        same = open(outdir + '/vinecommon.bin', 'rb').read() == bytes(cbuf)
+    except OSError:
+        same = False
+    if not same:
+        raise SystemExit('vinegen: %s/vinecommon.bin is missing or not this run\'s: build it with --common first'
+                         % outdir)
+for (fn, d, title, fmt) in outs:
     with open(outdir + '/' + fn, 'w') as f:
         f.write('; %s - made by vinegen.py: %s\n' % (fn, title))
         for k in sorted(d, key=lambda k: (d[k], k)):

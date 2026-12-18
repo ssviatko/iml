@@ -440,7 +440,12 @@ Building it in stages
    load VINECOMMON ($30000), VINESND ($200000) and PHASE7 ($400000) when they start; they
    read the phase through its header (docs/vinecrown.md, "The data and loading").
 2. **The journey's rules:** the quota, the exit, the intermission, health carrying over,
-   restarting a phase, "continue", the treasure score, and a debug phase select.
+   restarting a phase, "continue", the treasure score, and a debug phase select. *Done:*
+   3 lives (one more a phase), totems of undying and herbs in an 8-place pack, waystones
+   that save the journey to /GAMES/VC/SAVE68 or SAVE816, the header's version 2 (the
+   phase's words, quota, way out, next phase, values, waystones), the intermission and
+   the final screen, C to continue and 0-7 to pick a phase on the title, and phase 0,
+   the proving ground, to test them in (docs/vinecrown.md, "The journey").
 2. **The creature and hazard systems:** the new behaviours, with one test creature
    each, and the harmless ones; the new hazards (falling, rolling, swinging, fire, vents,
    mud, pits with checkpoints), each tried in a test room.
