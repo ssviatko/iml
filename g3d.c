@@ -2376,9 +2376,11 @@ static int c_trace(int fl, uint32_t a)
 		trres_t f1, l1 = first;
 		int st1 = 0, pa1 = 0, ps1 = 0;
 		slide_move(p1, d, h, &f1, &l1, &st1, &pa1, &ps1);
-		// and if a wall stopped it, the same climbing a step first
+		// and if something cut it short across (a riser: the last thing touched may be
+		// the floor it slid down onto), the same climbing a step first
 		int used_step = 0;
-		if (!st1 && (step > 0) && l1.hit && (l1.n[2] < minn) && ((d[0] != 0) || (d[1] != 0))) {
+		double want = hypot(d[0], d[1]), got = hypot(p1[0] - s[0], p1[1] - s[1]);
+		if (!st1 && (step > 0) && l1.hit && (want > 0) && (got < want - 1e-6)) {
 			double p2[3] = { s[0], s[1], s[2] };
 			double up[3] = { 0, 0, step }, flat[3] = { d[0], d[1], 0 };
 			trres_t r, f2, l2 = first;
