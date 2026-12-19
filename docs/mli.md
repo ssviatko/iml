@@ -175,6 +175,17 @@ Any other call number: error $01. Up to 8 files open; ref_num 1-8. A file can be
 only once at a time ($50). Directories (and the volume directory, opened by its name)
 can be opened and READ (the raw directory blocks), not written.
 
+How READ and WRITE move the data (all three MLIs): a piece of a block at a time, and never
+byte by byte. A whole block (512 bytes from a block's start) that isn't the one in the
+file's I/O buffer goes straight between the disk and the caller's buffer: the block device
+reads it into, or writes it from, the caller's buffer itself (a sparse block read is
+cleared there by the DMA, a new block written is allocated first). The rest (the part
+blocks at either end of a request, and NEWLINE reads) goes through the file's I/O buffer,
+copied by the DMA (IO_DMA, $DFFC2E; docs/accelerators.md). Clearing a block (a new one, a sparse
+one) is a DMA fill too. A copy is done by the CPU only if the DMA refuses it (a buffer in
+the ROM or the soft switches). NEWLINE's search for the character is the only per-byte work
+left, and only over the piece being read.
+
 Errors (ProDOS 8): $00 none, $01 bad call number, $04 bad parameter count, $27 I/O error,
 $28 no device connected, $2B write protected, $40 invalid pathname, $42 too many files
 open, $43 invalid reference number, $44 path not found, $45 volume not found, $46 file
@@ -341,7 +352,13 @@ window as it is mapped during the call; the MLI gives the block device the physi
 address the window maps it to. A 1024 byte I/O buffer may cross from one window into
 another (each 512 byte half is looked at on its own); a half that runs over a window's
 end, or one in a window onto the ROM (sections 0-2), is moved through the MLI's own
-block by the Z80. Buffers in the ROM ($0000-$5FFF) can't be written.
+block (BLK2). Buffers in the ROM ($0000-$5FFF) can't be written.
+
+Copies (to and from the I/O buffers, the caller's buffers and that block) and clears are
+done by the DMA, given the physical addresses as the windows map them: a copy that runs
+from one window into the next (or from a window into the system RAM) is split at the
+window's end into a DMA piece each. Only a piece the DMA can't reach (the ROM, a window
+onto the ROM, the soft switches) is moved by LDIR.
 
 Memory (the Z80's system RAM, the only RAM outside the windows):
 
@@ -349,6 +366,7 @@ Memory (the Z80's system RAM, the only RAM outside the windows):
     $E500-$E59F  the MLI's variables
     $E5A0-$E5FF  the ROM filer's and CATALOG's variables (and the trampoline the filer
                  calls the MLI through)
+    $E5F0-$E5FF  the MLI's DMA parameter block
     $E600-$E6FF  8 FCBs
     $E700-$E7F2  the prefix, the path being worked on, RENAME's old path, an entry
     $E800-$EDFF  the MLI's three work blocks

@@ -30,7 +30,8 @@
 
 ; The system RAM, $e400-$ffff, is all the RAM the Z80 has outside the memory windows:
 ;   $e400-$e4ff  the monitor's variables
-;   $e500-$e59f  the MLI's variables, $e5a0-$e5ff the filer's
+;   $e500-$e59f  the MLI's variables, $e5a0-$e5ef the filer's
+;   $e5f0-$e5ff  the MLI's DMA parameter block (dmacp, dmafill)
 ;   $e600-$e7ff  the FCBs, the prefix, the path, the entry (below)
 ;   $e800-$edff  the MLI's three work blocks (below)
 ;   $ee00-$f9ff  the filer's and CATALOG's buffers (zfiler.z80)
@@ -51,6 +52,9 @@ BOUNCE:	equ BLK2		; blkio's buffer for a caller's buffer it can't give the block
 				; worked on within alloc, release, freecount and mapblock, around
 				; and not across their I/O on a file's buffers)
 
+DMAT:	equ $e5f0		; the DMA's parameter block (16): mode, 0, source (4),
+				; destination (4), length (4), the fill value (2)
+
 BLK_PG:	equ $e8			; (their pages)
 BLK2_PG: equ $ea
 
@@ -61,6 +65,9 @@ IOB_DEVICE:	equ $e092
 IOB_BLOCK:	equ $e093
 IOB_ADDRESS:	equ $e095
 IOB_ERROR:	equ $e099
+IO_DMA:		equ $e02e	; (write) do the DMA
+IO_DMA_STATUS:	equ $e02f	; 0 done, $80 refused
+IO_DMA_TABLE:	equ $e09d	; the DMA's parameter block (3 bytes)
 IOC_HOUR:	equ $e0aa
 IOC_MINUTE:	equ $e0ab
 IOC_MONTH:	equ $e0ad	; 0-11
@@ -328,7 +335,7 @@ badblk:
 ; The block device is given the buffer's physical address: a buffer at $e400 up as it is;
 ; one in a memory window ($6000-$dfff) where the window maps it (as the windows are when
 ; the call is made). A buffer the block device can't be given goes through BOUNCE, copied
-; by the Z80: one that runs over the end of its window, one in a window onto the Z80's
+; by DMA: one that runs over the end of its window, one in a window onto the Z80's
 ; ROM (sections 0-2), below $6000 (the ROM) or in the soft switches
 rdblk:	call rdblk_nt
 	ret z
@@ -407,7 +414,7 @@ bk_bounce:
 	jr z,bk_r
 	ld de,BOUNCE		; a write: the caller's block first
 	ld bc,512
-	ldir
+	call dmacp
 bk_r:	ld a,(bk_wr)
 	or $80
 	ld (bk_wr),a
@@ -436,7 +443,7 @@ bk2:	or a
 	push de
 	ld hl,BOUNCE
 	ld bc,512
-	ldir
+	call dmacp
 bk_ok:	xor a
 bk_x:	pop hl
 	pop de
@@ -461,13 +468,235 @@ en1:	add hl,bc
 
 zero512:			; clear the 512 bytes at HL
 	ld bc,512
-zeron:				; clear BC (at least 2) bytes at HL
+zeron:				; clear BC bytes at HL (BC, DE and HL are kept): by DMA, a
+	push bc			; piece for each region they run into (zseg); a piece the
+	push de			; DMA can't do by hand
+	push hl
+zr1:	ld a,b
+	or c
+	jr z,zr_x
+	push bc
+	push hl
+	call zseg
+	call minbc
+	pop hl
+	ex (sp),hl
+	or a
+	sbc hl,bc
+	ex (sp),hl
+	call dmafill
+	jr z,zr2
+	push bc
+	push hl
 	ld (hl),0
+	dec bc
+	ld a,b
+	or c
+	jr z,zr3
 	ld d,h
 	ld e,l
 	inc de
-	dec bc
 	ldir
+zr3:	pop hl
+	pop bc
+zr2:	add hl,bc
+	pop bc
+	jr zr1
+zr_x:	pop hl
+	pop de
+	pop bc
+	ret
+
+; ---------------------------------------------------------------- the DMA
+
+zphys:				; the physical address of the BC bytes (1-$2000) at HL: A:HL,
+	ld a,h			; carry clear; carry set if the DMA can't reach them all
+	cp $e4
+	jr nc,zp_sys
+	cp $60
+	ret c			; (the ROM)
+	cp $e0
+	ccf
+	ret c			; (the soft switches)
+	push de			; a window: all of them in it, (HL & $1fff) + BC <= $2000,
+	push hl
+	ld a,h
+	and $1f
+	ld h,a
+	add hl,bc
+	ld de,$2001
+	or a
+	sbc hl,de
+	pop hl
+	jr nc,zp_no
+	ld a,h			; and the window's section not the ROM (0-2)
+	sub $60
+	rlca
+	rlca
+	rlca
+	and 3
+	ld e,a
+	ld d,0
+	push hl
+	ld hl,bk_wintab
+	add hl,de
+	ld e,(hl)
+	ld d,$e0
+	pop hl
+	ld a,(de)
+	cp 3
+	jr c,zp_no
+	ld e,a			; section << 13 | (HL & $1fff)
+	and 7
+	rrca
+	rrca
+	rrca
+	ld d,a
+	ld a,h
+	and $1f
+	or d
+	ld h,a
+	ld a,e
+	srl a
+	srl a
+	srl a
+	pop de
+	or a
+	ret
+zp_no:	pop de
+	scf
+	ret
+zp_sys:	push hl			; the system RAM: as it is, if they don't run past $ffff
+	add hl,bc
+	jr nc,zp_s1
+	ld a,h
+	or l
+	jr z,zp_s1
+	pop hl
+	scf
+	ret
+zp_s1:	pop hl
+	xor a
+	ret
+
+dmago:				; do the DMA set up at DMAT: Z set if it was done
+	push hl
+	ld hl,DMAT
+	ld (IO_DMA_TABLE),hl
+	xor a
+	ld (IO_DMA_TABLE+2),a
+	ld (IO_DMA),a
+	ld a,(IO_DMA_STATUS)
+	or a
+	pop hl
+	ret
+
+dmacp:				; BC bytes from HL to DE, as LDIR does (HL and DE past them, BC
+	ld a,b			; 0): by DMA, a piece for each memory window (or the system
+	or c			; RAM) either runs into; a piece the DMA can't do by LDIR
+	ret z
+	push bc			; (the total)
+	push hl
+	call zseg		; BC = the smaller of it, what's left of the source's region
+	call minbc
+	ld h,d
+	ld l,e
+	call zseg		; and of the destination's
+	call minbc
+	pop hl
+	ex (sp),hl		; (what's left after this piece, on the stack)
+	or a
+	sbc hl,bc
+	ex (sp),hl
+	call dcp1
+	pop bc
+	jr dmacp
+
+zseg:				; HL = the bytes from HL to the end of its region: the ROM
+	push de			; ($6000), its memory window, the soft switches ($e400), the
+	ld a,h			; system RAM ($10000). BC and DE are kept
+	ld de,$6000
+	cp $60
+	jr c,zs1
+	ld de,$e400
+	cp $e0
+	jr nc,zs0
+	and $e0
+	add a,$20
+	ld d,a
+	ld e,0
+	jr zs1
+zs0:	cp $e4
+	jr c,zs1
+	ld de,0
+zs1:	ex de,hl
+	or a
+	sbc hl,de
+	pop de
+	ret
+
+dcp1:				; dmacp's piece: BC bytes (1-$2000) in one region each
+	push hl
+	push de
+	push bc
+	call zphys
+	jr c,dc_no
+	ld (DMAT+2),hl
+	ld (DMAT+4),a
+	pop bc
+	pop hl			; (the destination)
+	push hl
+	push bc
+	call zphys
+	jr c,dc_no
+	ld (DMAT+6),hl
+	ld (DMAT+8),a
+	ld (DMAT+10),bc
+	xor a
+	ld (DMAT+5),a
+	ld (DMAT+9),a
+	ld (DMAT+12),a
+	ld (DMAT+13),a
+	ld (DMAT+1),a
+	inc a
+	ld (DMAT),a
+	call dmago
+	jr nz,dc_no
+	pop bc
+	pop de
+	pop hl
+	add hl,bc
+	ex de,hl
+	add hl,bc
+	ex de,hl
+	ld bc,0
+	ret
+dc_no:	pop bc
+	pop de
+	pop hl
+	ldir
+	ret
+
+dmafill:			; clear the BC bytes (1-$2000) at HL by DMA: Z set if it did.
+	push hl			; BC and HL are kept
+	call zphys
+	jr c,df_no
+	ld (DMAT+6),hl
+	ld (DMAT+8),a
+	ld (DMAT+10),bc
+	xor a
+	ld (DMAT+9),a
+	ld (DMAT+12),a
+	ld (DMAT+13),a
+	ld (DMAT+1),a
+	ld (DMAT+14),a
+	ld a,2
+	ld (DMAT),a
+	call dmago
+	pop hl
+	ret
+df_no:	pop hl
+	or 1			; (Z clear)
 	ret
 
 memmove:			; BC bytes from HL to DE (they may overlap)
@@ -2692,24 +2921,77 @@ rd_body:
 	ret z
 	ld a,ERR_EOF
 	ret
-rb1:	ld hl,(rw_trans)
-	ld de,(rw_req)
-	or a
-	sbc hl,de
-	jr nc,rb_ok
+rb1:	ld hl,(rw_trans)	; a piece of a block at a time: a whole block not in the
+	ld de,(rw_req)		; data buffer straight from the disk to the caller's buffer
+	or a			; (a sparse one cleared there), the rest copied out of the
+	sbc hl,de		; data buffer
+	jp nc,rb_ok
 	call cmpme
-	jr nc,rb_ok
+	jp nc,rb_ok
 	call markfb
 	ld (ld_fb),hl
+	ld a,(ix+F_NLM)		; a whole block? (no NEWLINE, at a block's start, 512 bytes
+	or a			; still wanted, 512 left in the file, not in the buffer)
+	jr nz,rb_ld
+	ld a,(ix+F_MARK)
+	or a
+	jr nz,rb_ld
+	bit 0,(ix+F_MARK+1)
+	jr nz,rb_ld
+	ld hl,(rw_req)
+	ld de,(rw_trans)
+	or a
+	sbc hl,de
+	ld de,512
+	sbc hl,de
+	jr c,rb_ld
+	ld l,(ix+F_EOF)
+	ld h,(ix+F_EOF+1)
+	ld a,(ix+F_EOF+2)
+	ld e,(ix+F_MARK)
+	ld d,(ix+F_MARK+1)
+	or a
+	sbc hl,de
+	sbc a,(ix+F_MARK+2)
+	jr nz,rb_w
+	ld de,512
+	sbc hl,de
+	jr c,rb_ld
+rb_w:	ld hl,(ld_fb)
+	ld e,(ix+F_DATAFB)
+	ld d,(ix+F_DATAFB+1)
+	or a
+	sbc hl,de
+	jr z,rb_ld
+	ld hl,(ld_fb)
+	ld (mb_fb),hl
 	xor a
+	ld (mb_alloc),a
+	call mapblock
+	ld a,(ix+F_DEV)
+	ld (io_dev),a
+	ld hl,(rw_ptr)
+	ld a,d
+	or e
+	jr z,rb_sp
+	call rdblk_nt
+	jr nz,rb_ld		; (an error: as a piece, through the buffer)
+	jr rb_wd
+rb_sp:	ld bc,512		; (sparse: zeros)
+	call zeron
+rb_wd:	ld bc,512
+	ld hl,(rw_ptr)
+	add hl,bc
+	ld (rw_ptr),hl
+	xor a
+	push af
+	jr rb_adv
+rb_ld:	xor a
 	ld (ld_alloc),a
 	call loaddata
 	call blkoff
-	ld a,(ix+F_NLM)
-	or a
-	jr nz,rb_nl
-	call chunk		; no NEWLINE: as much as there is in this block at once
-	ld l,(ix+F_EOF)		; (and before the EOF)
+	call chunk		; as much as there is in this block (and before the EOF)
+	ld l,(ix+F_EOF)
 	ld h,(ix+F_EOF+1)
 	ld a,(ix+F_EOF+2)
 	ld e,(ix+F_MARK)
@@ -2720,33 +3002,44 @@ rb1:	ld hl,(rw_trans)
 	jr z,rb2
 	ld hl,$ffff
 rb2:	call minbc
+	ld a,(ix+F_NLM)		; NEWLINE: up to and with the first character it matches
+	or a
+	jr z,rb_cp
+	ld hl,(rw_src)
+	ld de,0
+	push bc
+rb_n1:	ld a,(hl)
+	and (ix+F_NLM)
+	cp (ix+F_NLC)
+	jr z,rb_n2
+	inc hl
+	inc de
+	dec bc
+	ld a,b
+	or c
+	jr nz,rb_n1
+	pop bc
+	xor a
+	jr rb_cp
+rb_n2:	pop bc
+	inc de
+	ld b,d
+	ld c,e
+	ld a,1
+rb_cp:	push af			; (A: the NEWLINE character came)
 	ld hl,(rw_src)
 	ld de,(rw_ptr)
 	push bc
-	ldir
+	call dmacp
 	ld (rw_ptr),de
 	pop bc
-	call addmark
+rb_adv:	call addmark
 	ld hl,(rw_trans)
 	add hl,bc
 	ld (rw_trans),hl
-	jr rb1
-rb_nl:	ld hl,(rw_src)		; NEWLINE: a byte at a time
-	ld a,(hl)
-	ld hl,(rw_ptr)
-	ld (hl),a
-	inc hl
-	ld (rw_ptr),hl
-	push af
-	ld bc,1
-	call addmark
-	ld hl,(rw_trans)
-	inc hl
-	ld (rw_trans),hl
 	pop af
-	and (ix+F_NLM)
-	cp (ix+F_NLC)
-	jp nz,rb1
+	or a
+	jp z,rb1
 rb_ok:	xor a
 	ret
 
@@ -2769,7 +3062,7 @@ wb1:	ld hl,(rw_trans)
 	ld de,(rw_req)
 	or a
 	sbc hl,de
-	jr nc,wb_done
+	jp nc,wb_done
 	ld a,(ix+F_MARK)	; at $FFFFFF
 	and (ix+F_MARK+1)
 	and (ix+F_MARK+2)
@@ -2778,7 +3071,43 @@ wb1:	ld hl,(rw_trans)
 	ret z
 	call markfb
 	ld (ld_fb),hl
+	ld a,(ix+F_MARK)	; a whole block? (at a block's start, below $FFFE00, 512
+	or a			; bytes still to write, not in the buffer): straight from the
+	jr nz,wb_ld		; caller's buffer to the disk
+	ld a,(ix+F_MARK+1)
+	bit 0,a
+	jr nz,wb_ld
+	and (ix+F_MARK+2)
+	cp $fe
+	jr z,wb_ld
+	ld hl,(rw_req)
+	ld de,(rw_trans)
+	or a
+	sbc hl,de
+	ld de,512
+	sbc hl,de
+	jr c,wb_ld
+	ld hl,(ld_fb)
+	ld e,(ix+F_DATAFB)
+	ld d,(ix+F_DATAFB+1)
+	or a
+	sbc hl,de
+	jr z,wb_ld
+	ld hl,(ld_fb)
+	ld (mb_fb),hl
 	ld a,1
+	ld (mb_alloc),a
+	call mapblock
+	ld a,(ix+F_DEV)
+	ld (io_dev),a
+	ld hl,(rw_ptr)
+	call wrblk_nt
+	jr nz,wb_ld		; (an error: as a piece, through the buffer)
+	ld bc,512
+	add hl,bc
+	ld (rw_ptr),hl
+	jr wb_adv
+wb_ld:	ld a,1
 	ld (ld_alloc),a
 	call loaddata
 	call blkoff
@@ -2798,16 +3127,16 @@ wb2:	call minbc
 	ld hl,(rw_ptr)
 	ld de,(rw_src)
 	push bc
-	ldir
+	call dmacp
 	ld (rw_ptr),hl
 	pop bc
 	set 0,(ix+F_DIRTY)
-	call addmark
+wb_adv:	call addmark
 	ld hl,(rw_trans)
 	add hl,bc
 	ld (rw_trans),hl
 	call cmpem		; past the EOF: it moves
-	jr nc,wb1
+	jp nc,wb1
 	ld a,(ix+F_MARK)
 	ld (ix+F_EOF),a
 	ld a,(ix+F_MARK+1)
@@ -2815,7 +3144,7 @@ wb2:	call minbc
 	ld a,(ix+F_MARK+2)
 	ld (ix+F_EOF+2),a
 	set 2,(ix+F_DIRTY)
-	jr wb1
+	jp wb1
 wb_done:
 	ld hl,(rw_req)
 	ld a,h

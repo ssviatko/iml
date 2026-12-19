@@ -1312,6 +1312,229 @@ def firefly_pose(kind, i):
     return p
 
 
+# ---- the village's harmless creatures (phase 1) ------------------------------------------------
+
+def build_buffalo_rig():
+    # a water buffalo: a heavy barrel of a body, short thick legs, the head low with great
+    # horns swept back
+    m = Model()
+    m.joint('body', None, (0, 0, 0.95))
+    m.joint('neck', 'body', (0.55, 0, 0.05))
+    m.joint('head', 'neck', (0.22, 0, -0.05))
+    m.joint('tail', 'body', (-0.6, 0, 0.12))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'body', (0.38, 0.2 * s, -0.12))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.32))
+        m.joint('hip' + n, 'body', (-0.42, 0.2 * s, -0.1))
+        m.joint('kn' + n, 'hip' + n, (0.02, 0, -0.34))
+    B, H, K = 'T_BUFFALO', 'T_HORN', 'T_STONEDARK'
+    m.part('body', *tube((-0.62, 0, 0.02), (0.5, 0, 0.06), 0.3, 0.33, 9, B, seed=131))
+    m.part('body', *blob((0.38, 0, 0.12), (0.26, 0.3, 0.25), B, lat=4, lon=8, seed=132))      # (the hump)
+    m.part('body', *blob((-0.5, 0, 0.0), (0.2, 0.29, 0.28), B, lat=4, lon=8, seed=133))
+    m.part('neck', *tube((-0.05, 0, 0.0), (0.24, 0, -0.06), 0.2, 0.15, 7, B, seed=134))
+    m.part('head', *blob((0.08, 0, -0.04), (0.18, 0.13, 0.13), B, lat=4, lon=7, seed=135))
+    m.part('head', *box((0.27, 0, -0.1), (0.14, 0.15, 0.12), B))                         # (the muzzle)
+    m.part('head', *box((0.34, 0, -0.1), (0.02, 0.13, 0.09), K))                         # (the nose)
+    for s in (1, -1):
+        m.part('head', *box((0.13, 0.12 * s, 0.0), (0.03, 0.02, 0.03), K))               # (the eyes)
+        m.part('head', *tube((0.02, 0.1 * s, -0.01), (-0.02, 0.22 * s, -0.04), 0.05, 0.015, 4, B, caps=False))
+        # (the horns: out, back and up, in three bends)
+        pts = [(0.03, 0.06 * s, 0.08), (0.0, 0.25 * s, 0.13), (-0.14, 0.42 * s, 0.14), (-0.3, 0.42 * s, 0.24)]
+        rads = [0.055, 0.045, 0.03, 0.01]
+        for k in range(3):
+            m.part('head', *tube(pts[k], pts[k + 1], rads[k], rads[k + 1], 5, H, caps=False))
+    m.part('tail', *tube((0, 0, 0), (-0.06, 0, -0.5), 0.035, 0.02, 4, B, seed=136))
+    m.part('tail', *blob((-0.06, 0, -0.52), (0.04, 0.04, 0.07), K, lat=3, lon=5))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.1), (0, 0, -0.32), 0.12, 0.08, 6, B, seed=137))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.4), 0.075, 0.06, 5, B, seed=138))
+        m.part('el' + n, *box((0.02, 0, -0.43), (0.12, 0.1, 0.06), K))
+        m.part('hip' + n, *tube((0, 0, 0.12), (0.02, 0, -0.34), 0.15, 0.08, 6, B, seed=139))
+        m.part('kn' + n, *tube((0, 0, 0), (-0.03, 0, -0.38), 0.075, 0.06, 5, B, seed=140))
+        m.part('kn' + n, *box((-0.01, 0, -0.41), (0.12, 0.1, 0.06), K))
+    return m
+
+
+def buffalo_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    a['tail'] = (0, -8, 0)
+    if kind == 'walk':          # a slow plod
+        ph = 2 * math.pi * i / NWALK
+        sw, cw = math.sin(ph), math.cos(ph)
+        for n, k in (('L', 1), ('R', -1)):
+            a['sh' + n] = (0, -18 * sw * k, 0)
+            a['el' + n] = (0, -25 * max(0, cw * k), 0)
+            a['hip' + n] = (0, 18 * sw * k, 0)
+            a['kn' + n] = (0, 22 * max(0, -cw * k), 0)
+        a['neck'] = (4 * sw, 10 + 3 * cw, 0)
+        a['tail'] = (10 * sw, -5, 0)
+        p['m']['body'] = (0, 0, 0.015 * abs(cw))
+    elif kind == 'idle':        # grazing: the head down in the grass, chewing, now and then up
+        ph = i / NIDLE
+        down = (0.7, 1, 1, 1, 1, 1, 0.6, 0.2)[i]
+        a['neck'] = (0, 55 * down, 0)
+        a['head'] = (8 * math.sin(2 * math.pi * ph) * (1 - down), 10 * down + 5 * math.sin(6 * math.pi * ph) * down, 0)
+        a['tail'] = (30 * math.sin(2 * math.pi * ph * 2), -10, 0)
+    elif kind == 'dead' or kind == 'sleep':     # (lying down)
+        p['m']['body'] = (0, 0, -0.5)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -80, 0)
+            a['el' + n] = (0, 150, 0)
+            a['hip' + n] = (0, -70, 0)
+            a['kn' + n] = (0, 140, 0)
+    else:
+        a['neck'] = (0, -5, 0)
+    return p
+
+
+def build_chicken_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.13))
+    m.joint('head', 'body', (0.07, 0, 0.1))
+    m.joint('tail', 'body', (-0.08, 0, 0.04))
+    for s, n in SIDES:
+        m.joint('leg' + n, 'body', (0.0, 0.035 * s, -0.03))
+        m.joint('w' + n, 'body', (0.0, 0.06 * s, 0.03))
+    C, Y, R, K = 'T_HEN', 'T_BEAK', 'T_COMB', 'T_STONEDARK'
+    m.part('body', *blob((0, 0, 0.0), (0.1, 0.065, 0.075), C, lat=4, lon=7, seed=141))
+    m.part('body', *tube((0.04, 0, 0.02), (0.07, 0, 0.1), 0.04, 0.03, 5, C, caps=False))
+    m.part('head', *blob((0.01, 0, 0.02), (0.035, 0.03, 0.035), C, lat=3, lon=6, seed=142))
+    m.part('head', *box((0.045, 0, 0.01), (0.03, 0.012, 0.012), Y))                 # (the beak)
+    m.part('head', *box((0.0, 0, 0.06), (0.05, 0.008, 0.025), R))                   # (the comb)
+    m.part('head', *box((0.03, 0, -0.015), (0.015, 0.008, 0.025), R))               # (the wattle)
+    for s in (1, -1):
+        m.part('head', *box((0.025, 0.027 * s, 0.025), (0.008, 0.005, 0.008), K))
+    m.part('tail', *tube((0, 0, 0), (-0.05, 0, 0.1), 0.035, 0.01, 4, C))
+    m.part('tail', *tube((0, 0, 0), (-0.08, 0, 0.06), 0.03, 0.008, 4, K))
+    for s, n in SIDES:
+        m.part('leg' + n, *tube((0, 0, 0), (0, 0, -0.1), 0.008, 0.006, 3, Y, caps=False))
+        m.part('leg' + n, *box((0.02, 0, -0.1), (0.05, 0.03, 0.006), Y))
+        m.part('w' + n, *blob((-0.01, 0, 0), (0.07, 0.012, 0.045), C, lat=3, lon=5, seed=143))
+    return m
+
+
+def chicken_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind == 'walk':          # (a quick strut, the head bobbing)
+        ph = 2 * math.pi * i / NWALK
+        a['legL'] = (0, -35 * math.sin(ph), 0)
+        a['legR'] = (0, 35 * math.sin(ph), 0)
+        p['m']['head'] = (0.02 * math.cos(2 * ph), 0, 0)
+        a['body'] = (0, 8, 0)
+        a['wL'] = (0, 0, -15 * abs(math.sin(ph)))
+        a['wR'] = (0, 0, 15 * abs(math.sin(ph)))
+    else:                       # pecking at the ground and looking about
+        peck = (0, 0, 1, 0, 0.6, 1, 0, 0)[i % 8]
+        a['body'] = (0, 45 * peck, 0)
+        a['head'] = (25 * math.sin(i * 1.7) * (1 - peck), 40 * peck, 0)
+        for s, n in SIDES:
+            a['leg' + n] = (0, -45 * peck, 0)
+    return p
+
+
+def build_frog_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.05))
+    m.joint('throat', 'body', (0.04, 0, -0.02))
+    for s, n in SIDES:
+        m.joint('th' + n, 'body', (-0.04, 0.035 * s, -0.01))
+        m.joint('sh' + n, 'th' + n, (0.05, 0.02 * s, 0))
+        m.joint('arm' + n, 'body', (0.04, 0.03 * s, -0.01))
+    F, P, K = 'T_FROG', 'T_FROGB', 'T_STONEDARK'
+    m.part('body', *blob((0, 0, 0), (0.07, 0.05, 0.035), F, lat=4, lon=7, seed=151))
+    m.part('body', *blob((0.05, 0, 0.005), (0.035, 0.045, 0.025), F, lat=3, lon=6, seed=152))
+    m.part('throat', *blob((0, 0, 0), (0.025, 0.03, 0.015), P, lat=3, lon=5, seed=153))
+    for s in (1, -1):
+        m.part('body', *blob((0.05, 0.03 * s, 0.03), (0.014, 0.014, 0.014), 'T_GLOWY', lat=3, lon=5))
+        m.part('body', *box((0.062, 0.032 * s, 0.032), (0.006, 0.008, 0.008), K))
+    for s, n in SIDES:
+        m.part('th' + n, *tube((0, 0, 0), (0.05, 0.02 * s, 0), 0.02, 0.012, 4, F))
+        m.part('sh' + n, *tube((0, 0, 0), (-0.06, 0.005 * s, -0.025), 0.012, 0.008, 4, F))
+        m.part('sh' + n, *box((-0.04, 0.01 * s, -0.03), (0.06, 0.03, 0.004), P))
+        m.part('arm' + n, *tube((0, 0, 0), (0.025, 0.01 * s, -0.04), 0.008, 0.006, 3, F, caps=False))
+    return m
+
+
+def frog_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind == 'walk':          # a hop: the hind legs straighten, up and down again
+        t = i / NWALK
+        up = math.sin(math.pi * t)
+        ext = math.sin(math.pi * min(1, t * 2))
+        p['root_t'] = (0, 0, 0.12 * up)
+        a['body'] = (0, -25 * ext + 10 * (1 - up), 0)
+        for s, n in SIDES:
+            a['th' + n] = (0, 30 * ext, 0)
+            a['sh' + n] = (0, -60 * ext, 0)
+            a['arm' + n] = (0, -30 * ext, 0)
+    else:                       # sitting, the throat puffing
+        a['body'] = (0, -12, 0)
+        p['m']['throat'] = (0, 0, -0.008 * (1 + math.sin(2 * math.pi * i / NIDLE * 2)))
+    return p
+
+
+def build_carp_rig():
+    # a pond carp: the fish, larger, orange and white
+    m = Model()
+    m.joint('body', None, (0, 0, 0.07))
+    m.joint('tail', 'body', (-0.13, 0, 0))
+    F = 'T_CARP'
+    m.part('body', *blob((0, 0, 0), (0.16, 0.04, 0.06), F, lat=4, lon=6, seed=161))
+    for s in (1, -1):
+        m.part('body', *box((0.1, 0.035 * s, 0.012), (0.016, 0.008, 0.016), 'T_STONEDARK'))
+        m.part('body', *tube((0.14, 0.02 * s, -0.02), (0.18, 0.04 * s, -0.05), 0.004, 0.002, 3, F, caps=False))
+    fin = [((0.06, 0, 0.055), (-0.07, 0, 0.05), (-0.04, 0, 0.1))]
+    tl = [((0.0, 0, 0.0), (-0.13, 0, 0.07), (-0.1, 0, 0.0)), ((0.0, 0, 0.0), (-0.1, 0, 0.0), (-0.13, 0, -0.07))]
+
+    def flat(tris):
+        vs, ts = [], []
+        for t in tris:
+            k = len(vs)
+            vs += [np.array(v) for v in t]
+            ts.append((k, k + 1, k + 2, F, [(2, 2), (30, 4), (16, 30)], 3 | 4, None))
+        return vs, ts
+    m.part('body', *flat(fin))
+    m.part('tail', *tube((0.03, 0, 0), (-0.04, 0, 0), 0.03, 0.016, 5, F, caps=False))
+    m.part('tail', *flat(tl))
+    return m
+
+
+NBFLY = 5
+BFLYPOS = [(0.45 * math.cos(k * 2.5), 0.45 * math.sin(k * 2.5), 0.45 + 0.25 * math.sin(k * 1.9)) for k in range(NBFLY)]
+
+
+def build_butterfly_rig():
+    # a few butterflies round a middle, each with its two wings on their own joints
+    m = Model()
+    for k in range(NBFLY):
+        m.joint('b%d' % k, None, BFLYPOS[k])
+        m.part('b%d' % k, *box((0, 0, 0), (0.05, 0.008, 0.008), 'T_STONEDARK'))
+        for s, n in SIDES:
+            m.joint('w%s%d' % (n, k), 'b%d' % k, (0, 0.004 * s, 0))
+            pts = [(0.03, 0, 0), (0.035, 0.07 * s, 0), (-0.005, 0.075 * s, 0), (-0.03, 0.05 * s, 0), (-0.03, 0, 0)]
+            vs = [np.array(v) for v in pts]
+            ts = [(0, j, j + 1, 'T_BFLY', [(2, 2), (30, 4), (16, 30)], 3 | 4, 230) for j in range(1, 4)]
+            m.part('w%s%d' % (n, k), vs, ts)
+    return m
+
+
+def butterfly_pose(kind, i):
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    for k in range(NBFLY):
+        q = ph + k * 1.1
+        p['m']['b%d' % k] = (0.12 * math.sin(q), 0.12 * math.cos(q + k), 0.08 * math.sin(2 * q))
+        p['a']['b%d' % k] = (math.degrees(q) % 360, 0, 0)
+        f = 70 * abs(math.sin(2 * ph + k * 0.9))
+        p['a']['wL%d' % k] = (0, 0, f)
+        p['a']['wR%d' % k] = (0, 0, -f)
+    return p
+
+
 def pose_list():
     out = []
     for kind, n in (('idle', NIDLE), ('walk', NWALK), ('strike', NSTRIKE), ('hurt', 1), ('dead', NDEAD),
@@ -1355,7 +1578,8 @@ def light_tris(poses, tris, part_centroid=None):
 
 
 def build_all():
-    # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies]: (poses: a vertex array each, triangles: (corners, texture,
+    # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies,
+    # buffalo, chicken, frog, carp, butterflies]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -1368,7 +1592,9 @@ def build_all():
                         (build_macaque_rig, macaque_pose), (build_guardian_rig, guardian_pose),
                         (build_leech_rig, leech_pose), (build_deer_rig, deer_pose),
                         (build_parrot_rig, parrot_pose), (build_fish_rig, fish_pose),
-                        (build_firefly_rig, firefly_pose)):
+                        (build_firefly_rig, firefly_pose), (build_buffalo_rig, buffalo_pose),
+                        (build_chicken_rig, chicken_pose), (build_frog_rig, frog_pose),
+                        (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

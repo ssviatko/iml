@@ -836,6 +836,193 @@ def t_leech():
             a[y, x] = c
     return from_rgb(a, 64, 64)
 
+# ---- the village's textures (phase 1) ----------------------------------------------------------
+
+def t_spots(seed, base, spot, w=64, h=64, cell=6, thresh=0.62):
+    # a hide with blotches (the carp, the frog)
+    n = vnoise(w, h, cell, seed)
+    m = vnoise(w, h, 16, seed + 1)
+    a = np.zeros((h, w, 3))
+    for y in range(h):
+        for x in range(w):
+            k = 0.8 + 0.25 * m[y, x]
+            a[y, x] = (np.array(spot) if n[y, x] > thresh else np.array(base)) * k
+    return from_rgb(a, w, h)
+
+
+def t_thatch():
+    # 64 x 64: a roof of dry palm thatch, in rows, straw streaked down it (v down the slope)
+    n = vnoise(64, 64, 4, 201)
+    m = vnoise(64, 64, 16, 202)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        row = (y % 16) / 16
+        for x in range(64):
+            k = 0.62 + 0.4 * n[(y // 4) % 64, x] + 0.12 * m[y, x] - 0.3 * (row > 0.85)
+            c = np.array((0.58, 0.47, 0.27)) * k
+            if m[y, x] > 0.66:          # (moss and rot on the old thatch)
+                c = c * 0.5 + np.array((0.22, 0.3, 0.12)) * 0.5 * k
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_rooftile():
+    # 64 x 64: curved clay tiles, mossy
+    n = vnoise(64, 64, 8, 203)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            u = (x % 16) / 16
+            k = 0.65 + 0.35 * math.sin(math.pi * u) + 0.2 * n[y, x] - (0.35 if y % 16 < 2 else 0)
+            c = np.array((0.62, 0.32, 0.2)) * k
+            if n[y, x] > 0.68:
+                c = c * 0.4 + np.array((0.2, 0.32, 0.12)) * 0.6
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_boards():
+    # 64 x 64: weathered grey wall boards, upright, a gap between each
+    n = vnoise(64, 64, 8, 205)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            grain = 0.75 + 0.15 * math.sin(y * 0.7 + n[y, x] * 9) + 0.2 * n[y, x]
+            c = np.array((0.46, 0.42, 0.35)) * grain
+            if x % 16 == 0:
+                c = c * 0.3
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_dirt():
+    # 64 x 64: the village's packed earth, a little grass in it
+    n = vnoise(64, 64, 16, 207)
+    r = np.random.RandomState(208)
+    g = vnoise(64, 64, 8, 209)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.7 + 0.35 * n[y, x] + 0.12 * r.rand()
+            c = np.array((0.45, 0.36, 0.24)) * k
+            if g[y, x] > 0.6:
+                c = np.array((0.24, 0.42, 0.13)) * k
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
+
+
+def t_crate():
+    # 64 x 64: an old crate, planks inside a frame and a cross brace
+    n = vnoise(64, 64, 8, 211)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            grain = 0.75 + 0.15 * math.sin(x * 0.8 + n[y, x] * 8) + 0.2 * n[y, x]
+            c = np.array((0.5, 0.36, 0.2)) * grain
+            if y % 16 == 0:
+                c = c * 0.4
+            if x < 5 or x > 58 or y < 5 or y > 58 or abs(x - y) < 4:
+                c = np.array((0.38, 0.26, 0.14)) * grain
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_banana():
+    # 64 x 32: a banana leaf, along u (its base at 0), its midrib at v 16: wide, torn into
+    # strips here and there; see-through where it is torn
+    cv = Canvas(64, 32)
+    r = random.Random(213)
+    for x in range(64):
+        t = x / 63
+        w = 15 * math.sin(math.pi * min(1, 0.08 + t * 0.95)) + 0.5
+        tear = r.random() < 0.18
+        for sgn in (-1, 1):
+            if tear and r.random() < 0.6:
+                continue
+            g = 0.5 + 0.1 * math.sin(x * 0.9)
+            cv.line(x, 16, x + 0.8, 16 + sgn * w, 1.4, (0.25, g, 0.12))
+    cv.line(0, 16, 63, 16, 1.6, (0.55, 0.6, 0.25))
+    return canvas_tex(cv)
+
+
+def t_taro():
+    # 32 x 32: a taro (elephant ear) leaf: a broad heart, pale veins; its stalk at u 0, v 16
+    cv = Canvas(32, 32)
+    pts = []
+    for k in range(25):
+        a = math.pi * (k / 24) * 2
+        rr = 15 * (0.6 + 0.4 * math.cos(a / 2) ** 2) if abs(math.sin(a)) > 0.05 or math.cos(a) > 0 else 9
+        pts.append((15 + rr * math.cos(a), 16 + rr * math.sin(a) * 0.95))
+    cv.poly(pts, (0.16, 0.42, 0.14), shade=0.85 + 0.3 * np.clip(cv.xx / 32, 0, 1))
+    for k in range(-3, 4):
+        cv.line(2, 16, 30, 16 + k * 4.5, 0.9, (0.4, 0.62, 0.3))
+    return canvas_tex(cv)
+
+
+def t_bamboo():
+    # 32 x 64: a bamboo stalk, green, its joints every 32 texels (u around, v up)
+    a = np.zeros((64, 32, 3))
+    n = vnoise(32, 64, 8, 215)
+    for y in range(64):
+        for x in range(32):
+            k = 0.72 + 0.3 * n[y, x] + 0.12 * math.sin(x * math.pi / 16)
+            c = np.array((0.42, 0.55, 0.18)) * k
+            if y % 32 < 2:
+                c = np.array((0.3, 0.32, 0.12)) * k
+            a[y, x] = c
+    return from_rgb(a, 32, 64)
+
+
+def t_bambooleaf():
+    # 32 x 16: a spray of narrow bamboo leaves, along u from the stem; see-through between
+    cv = Canvas(32, 16)
+    r = random.Random(217)
+    for k in range(7):
+        x = 2 + k * 4
+        for sgn in (-1, 1):
+            g = r.uniform(0.45, 0.65)
+            cv.line(x, 8, x + 8, 8 + sgn * 7, 1.6, (0.3, g, 0.12))
+    cv.line(0, 8, 31, 8, 1.0, (0.35, 0.4, 0.15))
+    return canvas_tex(cv)
+
+
+def t_bfly():
+    # 32 x 32: a butterfly's wing, blue with a dark edge and pale spots
+    cv = Canvas(32, 32)
+    cv.poly([(0, 0), (32, 0), (32, 32), (0, 32)], (0.05, 0.05, 0.08))
+    cv.ellipse(16, 16, 13, 13, (0.15, 0.45, 1.0), light=False)
+    for (x, y) in ((10, 10), (22, 12), (14, 22)):
+        cv.ellipse(x, y, 2.5, 2.5, (0.95, 0.95, 0.75), light=False)
+    return canvas_tex(cv)
+
+
+def s_buddha():
+    # the village's relic: a little gold figure sitting cross-legged
+    cv = Canvas(32, 32)
+    gold, dark = (1.0, 0.8, 0.25), (0.75, 0.5, 0.1)
+    cv.ellipse(16, 27, 13, 4.5, dark)                       # (the legs, crossed)
+    cv.poly([(8, 27), (24, 27), (22, 13), (10, 13)], gold)  # (the body)
+    cv.ellipse(16, 21, 4, 2.5, dark)                        # (the hands in the lap)
+    cv.ellipse(16, 9, 5, 5.5, gold)                         # (the head)
+    cv.ellipse(16, 3.5, 2.5, 2.5, dark)                     # (the topknot)
+    cv.line(13, 9, 15, 9, 1, (0.5, 0.3, 0.05))
+    cv.line(17, 9, 19, 9, 1, (0.5, 0.3, 0.05))
+    cv.ellipse(12, 6, 1.8, 1.5, (1.0, 0.97, 0.75), light=False)
+    return canvas_tex(cv)
+
+
+def s_lantern():
+    # a brass lantern with a glass chimney and a wire handle
+    cv = Canvas(32, 32)
+    brass = (0.75, 0.58, 0.25)
+    cv.ellipse(16, 5, 6, 4, (0.3, 0.25, 0.15), light=False)
+    cv.ellipse(16, 5, 4.5, 2.6, (0, 0, 0), light=False)     # (the handle's loop)
+    cv.a[cv.c.sum(axis=2) == 0] = False
+    cv.poly([(10, 9), (22, 9), (20, 12), (12, 12)], brass)
+    cv.poly([(11, 12), (21, 12), (22, 23), (10, 23)], (0.85, 0.85, 0.65))
+    cv.ellipse(16, 18, 3, 4, (1.0, 0.85, 0.35), light=False)
+    cv.poly([(8, 23), (24, 23), (25, 29), (7, 29)], brass)
+    return canvas_tex(cv)
 
 
 
@@ -910,6 +1097,26 @@ textures = [
     ('T_PARROTW', t_fur(149, (0.15, 0.4, 0.9), (0.95, 0.8, 0.15))),
     ('T_BEAK', t_flat(rgb(0.88, 0.84, 0.72))),
     ('T_FISH', t_fish()),
+    ('T_BUFFALO', t_fur(219, (0.3, 0.29, 0.28), (0.22, 0.21, 0.2))),
+    ('T_HORN', t_fur(220, (0.62, 0.58, 0.5), (0.45, 0.42, 0.36))),
+    ('T_HEN', t_fur(221, (0.62, 0.36, 0.16), (0.45, 0.24, 0.1))),
+    ('T_COMB', t_flat(rgb(0.85, 0.1, 0.08))),
+    ('T_FROG', t_spots(222, (0.3, 0.55, 0.15), (0.12, 0.25, 0.08))),
+    ('T_FROGB', t_flat(rgb(0.85, 0.82, 0.55))),
+    ('T_CARP', t_spots(223, (0.95, 0.95, 0.88), (1.0, 0.45, 0.08), cell=8, thresh=0.5)),
+    ('T_BFLY', t_bfly()),
+    ('T_THATCH', t_thatch()),
+    ('T_ROOFTILE', t_rooftile()),
+    ('T_BOARDS', t_boards()),
+    ('T_DIRT', t_dirt()),
+    ('T_CRATE', t_crate()),
+    ('T_BANANA', t_banana()),
+    ('T_TARO', t_taro()),
+    ('T_BAMBOO', t_bamboo()),
+    ('T_BAMBOOLEAF', t_bambooleaf()),
+    ('T_BSTEM', t_fur(225, (0.36, 0.48, 0.18), (0.42, 0.34, 0.18))),
+    ('T_BUDDHA', s_buddha()),
+    ('T_LANTERN', s_lantern()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -940,6 +1147,10 @@ def set_material(x0, x1, y0, y1, t):
         for y in range(y0, y1):
             material[x][y] = TX[t]
 
+
+# boxes the phase's props add that block the light as the solid cells do (a house's thin
+# walls: wall() in village.py): x0, x1, y0, y1, z0, z1
+OCC = []
 
 # the phase's level (ziggurat.py, ...): its cells, its materials, the pool
 build_level()
@@ -1143,6 +1354,20 @@ for x in range(W):
             lo_a[k, x, y], hi_a[k, x, y] = lo, (hi if hi < ZTOP - 1e-6 else 1e9)
 
 
+# the occluders, in a grid of tenths of a unit (each padded a twentieth all round, so a ray's
+# steps can't pass through a thin wall)
+OCCR, OCCZ0 = 10, -1.0
+occg = None
+if OCC:
+    OCCNZ = int((max(b[5] for b in OCC) + 0.2 - OCCZ0) * OCCR) + 1
+    occg = np.zeros((W * OCCR, H * OCCR, OCCNZ), bool)
+    for (x0, x1, y0, y1, z0, z1) in OCC:
+        i0, i1 = int(math.floor((x0 - 0.05) * OCCR)), int(math.ceil((x1 + 0.05) * OCCR))
+        j0, j1 = int(math.floor((y0 - 0.05) * OCCR)), int(math.ceil((y1 + 0.05) * OCCR))
+        k0, k1 = int(math.floor((z0 - OCCZ0) * OCCR)), int(math.ceil((z1 - OCCZ0) * OCCR))
+        occg[max(0, i0):i1, max(0, j0):j1, max(0, k0):k1] = True
+
+
 def solid(p):
     x, y, z = p[:, 0], p[:, 1], p[:, 2]
     cx, cy = np.floor(x).astype(int), np.floor(y).astype(int)
@@ -1151,6 +1376,12 @@ def solid(p):
     op = np.zeros(len(p), bool)
     for k in range(4):
         op |= (lo_a[k, cx, cy] <= z) & (z < hi_a[k, cx, cy])
+    if occg is not None:
+        ox = np.clip((x * OCCR).astype(int), 0, W * OCCR - 1)
+        oy = np.clip((y * OCCR).astype(int), 0, H * OCCR - 1)
+        oz = ((z - OCCZ0) * OCCR).astype(int)
+        inz = (oz >= 0) & (oz < occg.shape[2])
+        op &= ~(inz & occg[ox, oy, np.clip(oz, 0, occg.shape[2] - 1)])
     return inb & ~op & (z < ZTOP + 50)
 
 
@@ -1251,7 +1482,7 @@ for q in lmq:
         t = min(max((j - 1 + 0.5) / LMD, 0.02), l2 - 0.02)
         for i in range(q['lw']):
             s = min(max((i - 1 + 0.5) / LMD, 0.02), l1 - 0.02)
-            pts.append(q['p0'] + u1 * s + u2 * t + n * 0.03)
+            pts.append(q['p0'] + u1 * s + u2 * t + n * (0.08 if occg is not None else 0.03))
             nrm.append(n)
             where.append((q['ly'] + j, q['lx'] + i))
 pts, nrm = np.array(pts), np.array(nrm)
@@ -1363,6 +1594,11 @@ if POOL:
     emit(quads[-1], water_tris)
 else:
     POOL, WATERZ = (0, 0, 0, 0), -1000.0         # (no pool: nowhere is under water)
+# the shallows (the phase's SHALLOWS: x0, x1, y0, y1, z): knee-deep water over a wading floor
+# (its surface byte 4), drawn as the pool's is; you walk in it, not swim
+for (x0, x1, y0, y1, z) in globals().get('SHALLOWS', []):
+    face(2, 1, z, (x0, x1), (y0, y1), 'T_WATER', kind='water', lm=False, light=190)
+    emit(quads[-1], water_tris)
 nlevel_verts = len(verts)
 for mv in movers:
     mv['v0'] = len(verts)
@@ -1379,12 +1615,13 @@ for t in water_tris:
 # the trees' and palms' trunks: collision only (the phase's trees, palms)
 for (tx, ty) in palms:
     assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
-for (tx, ty) in trees + palms:
+for (tx, ty, tz, r) in [(a, b, 0.0, 0.22) for (a, b) in trees + palms] + \
+        [(a, b, c, 0.4) for (a, b, c) in globals().get('BAMBOO', [])] + \
+        [(a, b, c, 0.12) for (a, b, c) in globals().get('BANANAS', [])]:
     base = len(verts)
-    r = 0.22
     for (dx, dy) in ((-r, -r), (r, -r), (r, r), (-r, r)):
-        verts.append(np.array((tx + dx, ty + dy, 0.0)))
-        verts.append(np.array((tx + dx, ty + dy, 4.0)))
+        verts.append(np.array((tx + dx, ty + dy, tz)))
+        verts.append(np.array((tx + dx, ty + dy, tz + 4.0)))
     for i in range(4):
         a, b = base + 2 * i, base + 2 * ((i + 1) % 4)
         coll.append((a, b, b + 1, 0))
@@ -1466,7 +1703,13 @@ ETYPES = [
     dict(hxy=0.3, hz=0.55, speed=4.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=4, beh=7),
     dict(hxy=0.12, hz=0.15, speed=4.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=0, ish=4, beh=8),
     dict(hxy=0.1, hz=0.06, speed=2.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
-    dict(hxy=0.3, hz=0.35, speed=0.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=3, beh=10),
+    dict(hxy=0.3, hz=0.35, speed=0.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=3, beh=10, fl=1),
+    # the village's: a water buffalo (solid, calm), a chicken, a frog, a carp, butterflies
+    dict(hxy=0.55, hz=0.75, speed=1.2 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=4, beh=7, fl=6),
+    dict(hxy=0.12, hz=0.15, speed=3.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=7),
+    dict(hxy=0.08, hz=0.06, speed=2.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=7),
+    dict(hxy=0.14, hz=0.07, speed=1.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
+    dict(hxy=0.3, hz=0.45, speed=0.8 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=2, beh=10),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -1649,6 +1892,103 @@ def f_fern(fx_, fy_, fz_, seed):
         f_add(vs, ns, ts, add=0.2)
 
 
+def f_strip(base, d, L, wmax, el, droop, tex, tw, th, r, fold=0.15, NS=6):
+    # a long leaf from base along d (across), rising at el and drooping: two strips either
+    # side of its midrib, folded a little (the banana's leaves, the bamboo's sprays)
+    sd = np.array((-d[1], d[0], 0))
+    vs, ns, ts = [], [], []
+    for i in range(NS + 1):
+        t = i / NS
+        p = base + d * (L * 0.92 * t) + (0, 0, L * (math.sin(el) * t - droop * t * t))
+        w = wmax * math.sin(math.pi * min(1.0, 0.1 + t * 0.95)) + 0.02
+        f = w * fold
+        vs += [p + sd * w - (0, 0, f), p, p - sd * w - (0, 0, f)]
+        tang = d * 0.92 + (0, 0, math.sin(el) - 2 * droop * t)
+        nn = np.cross(tang, sd)
+        if nn[2] < 0:
+            nn = -nn
+        ns += [nn, nn, nn]
+    hv = th / 2
+    for i in range(NS):
+        u0, u1 = (tw - 0.5) * i / NS, (tw - 0.5) * (i + 1) / NS
+        l0, c0, r0, l1, c1, r1 = 3 * i, 3 * i + 1, 3 * i + 2, 3 * i + 3, 3 * i + 4, 3 * i + 5
+        ts.append((l0, c0, c1, tex, [(u0, 0.5), (u0, hv), (u1, hv)], 3 | 4, 1))
+        ts.append((l0, c1, l1, tex, [(u0, 0.5), (u1, hv), (u1, 0.5)], 3 | 4, 1))
+        ts.append((c0, r0, r1, tex, [(u0, hv), (u0, th - 0.5), (u1, th - 0.5)], 3 | 4, 1))
+        ts.append((c0, r1, c1, tex, [(u0, hv), (u1, th - 0.5), (u1, hv)], 3 | 4, 1))
+    f_add(vs, ns, ts, add=0.2)
+
+
+def f_banana(tx, ty, tz, seed):
+    # a banana plant: a green stem, a crown of broad torn leaves, a hanging bunch
+    r = random.Random(seed)
+    ht = r.uniform(1.9, 2.6)
+    a0 = r.uniform(0, 6.3)
+    lean = np.array((math.cos(a0), math.sin(a0), 0)) * r.uniform(0.05, 0.2)
+    path = [np.array((tx, ty, tz)) + lean * (k / 4) ** 1.5 + (0, 0, ht * k / 4) for k in range(5)]
+    f_tube(path, [0.15, 0.13, 0.11, 0.1, 0.09], 6, 'T_BSTEM', r, rough=0.04)
+    top = path[-1]
+    nl = r.randint(7, 9)
+    for k in range(nl):
+        b = 2 * math.pi * (k + r.uniform(-0.25, 0.25)) / nl
+        d = np.array((math.cos(b), math.sin(b), 0))
+        f_strip(top + d * 0.05, d, r.uniform(1.4, 2.0), r.uniform(0.28, 0.36), r.uniform(0.5, 1.2),
+                r.uniform(0.55, 0.9), 'T_BANANA', 64, 32, r, fold=0.1)
+    if r.random() < 0.6:                # a bunch hanging under the leaves
+        b = r.uniform(0, 6.3)
+        d = np.array((math.cos(b), math.sin(b), 0))
+        s0 = top + d * 0.1 - (0, 0, 0.1)
+        s1 = s0 + d * 0.35 - (0, 0, 0.35)
+        f_tube([s0, s1], [0.03, 0.025], 4, 'T_BSTEM', r)
+        f_blob(s1 - (0, 0, 0.2), (0.14, 0.14, 0.22), 'T_COCONUT', r, lat=3, lon=6, rough=0.15)
+        f_blob(s1 - (0, 0, 0.5), (0.06, 0.06, 0.1), 'T_COMB', r, lat=3, lon=5, rough=0.1)
+
+
+def f_bamboo(tx, ty, tz, seed):
+    # a clump of bamboo: tall thin stalks leaning out, sprays of narrow leaves up them
+    r = random.Random(seed)
+    n = r.randint(8, 12)
+    for k in range(n):
+        a = r.uniform(0, 6.3)
+        rr = r.uniform(0.05, 0.4)
+        bx, by = tx + rr * math.cos(a), ty + rr * math.sin(a)
+        d = np.array((math.cos(a), math.sin(a), 0))
+        ht = r.uniform(4.2, 6.5)
+        bend = r.uniform(0.3, 1.2)
+        path = [np.array((bx, by, tz - 0.05)) + d * bend * (j / 5) ** 2 + (0, 0, ht * j / 5) for j in range(6)]
+        rad = r.uniform(0.045, 0.07)
+        f_tube(path, [rad] * 5 + [rad * 0.6], 5, 'T_BAMBOO', r, rough=0.0, uscale=0.5)
+        for j in range(r.randint(4, 7)):
+            t = r.uniform(0.45, 1.0)
+            p = path[0] + (path[-1] - path[0]) * t + d * bend * (t * t - t)
+            b = a + r.uniform(-1.4, 1.4)
+            dd = np.array((math.cos(b), math.sin(b), 0))
+            f_strip(p, dd, r.uniform(0.5, 0.8), 0.12, r.uniform(-0.1, 0.4), 0.3, 'T_BAMBOOLEAF', 32, 16, r,
+                    fold=0.0, NS=3)
+
+
+def f_taro(tx, ty, tz, seed):
+    # taro (elephant ears): broad heart-shaped leaves on long stalks
+    r = random.Random(seed)
+    nl = r.randint(4, 7)
+    base = np.array((tx, ty, tz))
+    for k in range(nl):
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / nl
+        d = np.array((math.cos(a), math.sin(a), 0))
+        h = r.uniform(0.55, 1.1)
+        tip = base + d * r.uniform(0.15, 0.4) + (0, 0, h)
+        f_tube([base + d * 0.03, base + d * 0.08 + (0, 0, h * 0.6), tip], [0.03, 0.022, 0.015], 4, 'T_BSTEM', r,
+               rough=0.0)
+        sz = r.uniform(0.45, 0.7)
+        tilt = r.uniform(0.3, 0.8)          # (the leaf hangs out and down from the stalk's top)
+        along = (d * math.cos(tilt) - np.array((0, 0, math.sin(tilt)))) * sz
+        side = np.array((-d[1], d[0], 0)) * sz * 0.9
+        nrm = np.cross(along, side)
+        if nrm[2] < 0:
+            nrm = -nrm
+        f_card(tip, along, side, nrm, 'T_TARO', 32, 32)
+
+
 def f_palm(tx, ty, seed):
     r = random.Random(seed)
     a = r.uniform(0, 2 * math.pi)
@@ -1700,6 +2040,13 @@ for i, (tx, ty) in enumerate(palms):
     f_palm(tx, ty, 600 + i)
 for i, (tx, ty, tz) in enumerate(ferns):
     f_fern(tx, ty, tz, 700 + i)
+# the phase's other plants (BANANAS, BAMBOO, TAROS: x, y, z each)
+for i, (tx, ty, tz) in enumerate(globals().get('BANANAS', [])):
+    f_banana(tx, ty, tz, 800 + i)
+for i, (tx, ty, tz) in enumerate(globals().get('BAMBOO', [])):
+    f_bamboo(tx, ty, tz, 900 + i)
+for i, (tx, ty, tz) in enumerate(globals().get('TAROS', [])):
+    f_taro(tx, ty, tz, 1000 + i)
 _fl = light_at(np.array(FV), np.array(FN)) * np.array(FDARK) + np.array(FADD)
 FLIGHT = np.clip(_fl * 220 + 20, 30, 255).astype(np.uint8)
 
@@ -1861,7 +2208,10 @@ def matrix12(m):
 HALF = (0.25, 0.25, 0.45)
 EYE = 0.32
 
-lvl = struct.pack('<H', len(lvl_tris)) + b''.join(tribytes(t, 0, 0, 3) for t in lvl_tris)
+lvls = []                   # (TRIANGLES commands of up to 1000: a command's length is 16 bits)
+for k in range(0, len(lvl_tris), 1000):
+    part = lvl_tris[k:k + 1000]
+    lvls.append(struct.pack('<H', len(part)) + b''.join(tribytes(t, 0, 0, 3) for t in part))
 water = struct.pack('<H', len(water_tris)) + b''.join(tribytes(t, 0, 1, 1 | 8) for t in water_tris)
 sky = struct.pack('<H', len(sky_t))
 for (v, uv, t) in sky_t:
@@ -1878,8 +2228,9 @@ def sprite_entry(x, y, z, w, h, t, tw, th, light, fl):
 sprites = b''.join(sprite_entry(*s) for s in static)
 # the dynamic sprites, filled in by the program: enemies, pickups, darts (hidden: far below)
 PICKSPR = {0: ('T_FRUIT', 0.4, 0.4, 32, 32, 230, 7), 1: PH_TTEX + (255, 7 | 64),
-           2: ('T_RELIC', 0.45, 0.45, 32, 32, 255, 7 | 64), 3: ('T_TOTEM', 0.4, 0.4, 32, 32, 255, 7 | 64),
-           4: ('T_HERB', 0.4, 0.4, 32, 32, 230, 7)}
+           2: globals().get('PH_RTEX', ('T_RELIC', 0.45, 0.45, 32, 32)) + (255, 7 | 64),
+           3: ('T_TOTEM', 0.4, 0.4, 32, 32, 255, 7 | 64), 4: ('T_HERB', 0.4, 0.4, 32, 32, 230, 7),
+           5: ('T_LANTERN', 0.4, 0.4, 32, 32, 230, 7)}
 for (ty, x, y, z) in pickups:
     t, w, h, tw, th, li, fl = PICKSPR[ty]
     sprites += sprite_entry(x, y, -200, w, h, t, tw, th, li, fl)
@@ -1956,7 +2307,7 @@ items = [
     ('L_LIGHT', cmd(5, 0, light_cmd)),
     ('_lvlm', cmd(40, 0, matrix(0))),       # (the level: where it is)
     ('_lvlv', cmd(41, 0, struct.pack('<IHH', sym['VERTS'], nlevel_verts, 12))),
-    ('L_TRILEVEL', cmd(42, 0, lvl)),
+] + [('L_TRILEVEL' if k == 0 else '_lvlt%d' % k, cmd(42, 0, b_)) for k, b_ in enumerate(lvls)] + [
     ('_folv', cmd(41, 1, struct.pack('<IHH', sym['FOLVERTS'], len(FV), 16))),   # (with their light)
 ] + [('_folt%d' % k, cmd(42, 0, f)) for k, f in enumerate(fol)]
 for i, mv in enumerate(movers):
@@ -2099,7 +2450,9 @@ for ti, et in enumerate(ETYPES):
     # the strike's wind up frames a tick (/256); +48 triangles, +50 vertices; +52 LBASE
     b += struct.pack('<IBBBBHHI', fx(et['sight']), (ti * VM.NPOSES) & 0xff, et['wsh'], et['ish'],
                      min(255, int(round(256 * 4 / et['windup']))) if et['dmg'] else 0, len(tris), len(poses[0]), sym['LBASE%d' % ti])
-    b += struct.pack('<BBH', et.get('beh', 0), 0, ti * VM.NPOSES)    # +56 its behaviour; +58 its first pose (a word)
+    # +56 its behaviour; +57 its flags (bit 0 it glows: its own light; bit 1 solid: the player
+    # can't walk through it; bit 2 calm: it never runs off); +58 its first pose (a word)
+    b += struct.pack('<BBH', et.get('beh', 0), et.get('fl', 0), ti * VM.NPOSES)
     et_b += b + bytes(64 - len(b))
 bank('C')
 place('ETYPES', et_b)
@@ -2227,7 +2580,7 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
-    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56, 'ET_POSEW': 58,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56, 'ET_FLG': 57, 'ET_POSEW': 58,
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,

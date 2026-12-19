@@ -856,6 +856,7 @@ loop:
 .play	jsr movers
 	jsr hazards
 	jsr move
+	jsr bodies
 	jsr machete
 	jsr enemies
 	jsr projectiles
@@ -864,6 +865,7 @@ loop:
 	jsr useitem
 	jsr darts
 	jsr spikes
+	jsr wade
 	jsr checkexit
 	lda over			; the clocks
 	bne +
@@ -2822,7 +2824,8 @@ movers:
 .sw9	stz mvram+MV_DZ, x
 	stz mvram+MV_DZ+2, x
 	jmp .nx
-.gate	; it sinks once the idols it wants are found (and once sinking, goes on)
+.gate	; it sinks (or, its way 1, lifts) once the idols it wants are found (and once
+	; moving, goes on)
 	lda mvram+MV_STATE, x
 	bne .g0
 	lda [pa]
@@ -2831,23 +2834,39 @@ movers:
 	sta t1
 	cmp idols
 	beq .g0
-	bcs .sealed
-.g0	+diff r6, r3
+	bcc .g0
+	jmp .sealed
+.g0	ldy #56
+	lda [pa], y
+	and #$ff
+	bne .gu
+	+diff r6, r3
 	+jle .set
-	lda mvram+MV_STATE, x
-	bne .g1
+	jsr .gs
+	+umulc GATERATE
+	+sub32 r6, step
+	+diff r6, r3
+	+jge .set
+	+mov32 r6, r3
+	jmp .set
+.gu	+diff r6, r4			; (lifting: up to its high)
+	+jge .set
+	jsr .gs
+	+umulc GATERATE
+	+add32 r6, step
+	+diff r6, r4
+	+jle .set
+	+mov32 r6, r4
+	jmp .set
+.gs	lda mvram+MV_STATE, x		; (it begins: its sound, the message)
+	bne .gs1
 	lda #1
 	sta mvram+MV_STATE, x
 	lda #SFX_GRIND
 	jsr msfx
 	lda #m_gate
 	jsr say
-.g1	+umulc GATERATE
-	+sub32 r6, step
-	+diff r6, r3
-	+jge .set
-	+mov32 r6, r3
-	jmp .set
+.gs1	rts
 .sealed	; near it, sealed: say what it wants
 	jsr nearmover
 	bcs +
@@ -3911,7 +3930,17 @@ move:
 	+asr32 r0
 	+asr32 r0
 	+sub32 mdy, r0
-.mu	lda bob				; (the machete bobs while walking)
+.mu	lda inwade			; (wading: 3/4 as fast)
+	beq .mu1
+	+mov32 r0, mdx
+	+asr32 r0
+	+asr32 r0
+	+sub32 mdx, r0
+	+mov32 r0, mdy
+	+asr32 r0
+	+asr32 r0
+	+sub32 mdy, r0
+.mu1	lda bob				; (the machete bobs while walking)
 	clc
 	adc dt
 	sta bob
@@ -4110,6 +4139,89 @@ move:
 	jsr hurt
 .done	rts
 
+; wading in the shallows (the ground's surface byte 4: a paddy): slower, a splash going in
+!zone wade
+wade:
+	lda ground
+	beq .no
+	lda surf
+	cmp #4
+	bne .no
+	lda inwade
+	bne .x
+	lda #1
+	sta inwade
+	lda #SFX_SPLASH
+	jmp sfx
+.no	stz inwade
+.x	rts
+
+; the solid creatures (the type's flag bit 1: the water buffalo): the player can't walk into
+; one, and is put back out of it by the side they are least far in
+!zone bodies
+bodies:
+	lda over
+	beq +
+	rts
++	ldx #0
+	+count ph_nen, .x
+.e	lda enram+E_STATE, x
+	cmp #5
+	bcc +
+	jmp .n
++	jsr etype
+	ldy #ET_FLG
+	lda [pc], y
+	and #2
+	bne +
+	jmp .n
++	+ldy32 r2, pc, ET_HZ		; the heights overlap? (and the player's half height)
+	+addc32 r2, $7333
+	+mov32 r0, pz
+	+ldx32 r1, enram+E_Z
+	+sub32 r0, r1
+	+abs32 r0
+	+diff r0, r2
+	+jge .n
+	+ldy32 r2, pc, ET_HXY		; across, the sizes added (the player's half width 0.25)
+	+addc32 r2, $4000
+	+mov32 r0, px			; r0, r1 = the player less it, r3, r4 their sizes
+	+ldx32 r1, enram+E_X
+	+sub32 r0, r1
+	+mov32 r3, r0
+	+abs32 r3
+	+diff r3, r2
+	+jge .n
+	+mov32 r1, py
+	+ldx32 r4, enram+E_Y
+	+sub32 r1, r4
+	+mov32 r4, r1
+	+abs32 r4
+	+diff r4, r2
+	+jge .n
+	+diff r3, r4			; (out across x if it is farther across x than y)
+	+jlt .oy
+	+mov32 r3, r2
+	lda r0+2
+	bpl +
+	+neg32 r3
++	+ldx32 r5, enram+E_X
+	+add32 r3, r5
+	+mov32 px, r3
+	jmp .n
+.oy	+mov32 r4, r2
+	lda r1+2
+	bpl +
+	+neg32 r4
++	+ldx32 r5, enram+E_Y
+	+add32 r4, r5
+	+mov32 py, r4
+.n	+addx ESZ
+	dec cnt
+	beq .x
+	jmp .e
+.x	rts
+
 ; standing in a spike pit hurts
 !zone spikes
 spikes:
@@ -4250,10 +4362,17 @@ interframe:
 	rts
 .i2	cmp #2
 	bne .i3
-	lda ph_next
+	lda ph_next			; (a phase not on the volume yet: the next after it)
+	sta ldnext
+.ld	lda ldnext
 	jsr loadphase
-	bcs .no
-	lda #3
+	bcc .ok
+	inc ldnext
+	lda ldnext
+	cmp #8
+	bcc .ld
+	bra .no
+.ok	lda #3
 	sta inter
 	rts
 .no	lda #4
@@ -4382,7 +4501,11 @@ useitem:
 	jsr sfx
 	lda #m_useherb
 	jmp say
-.t	lda #m_totemuse			; (a totem works by itself)
+.t	cmp #3
+	bne +
+	lda #m_totemuse			; (a totem works by itself)
+	jmp say
++	lda #m_uselamp			; (the lantern: for the dark places ahead)
 	jmp say
 .x	rts
 
@@ -5854,8 +5977,16 @@ think:
 	bne +
 	jmp .glow
 +	; a wanderer: grazes (mode 0), ambles to a place near where it started (2), and flees
-	; from the player (1) while they are near, and a while after
-	lda over
+	; from the player (1) while they are near, and a while after; a calm one (flag bit 2)
+	; grazes on where it is
+	jsr etype
+	ldy #ET_FLG
+	lda [pc], y
+	and #4
+	beq .wd0
+	stz enram+E_MODE, x
+	jmp .grav
+.wd0	lda over
 	beq +
 	jmp .wd2
 +	+ldx32 r4, enram+E_DIST
@@ -6791,11 +6922,10 @@ settle:
 	bne +
 	lda #16
 	sta t3
-+	ldy #ET_BEH			; (fireflies: their own light)
++	ldy #ET_FLG			; (fireflies: their own light)
 	lda [pc], y
-	and #$ff
-	cmp #B_GLOW
-	bne +
+	and #1
+	beq +
 	lda #15
 	sta t3
 +	lda t3
@@ -6990,6 +7120,9 @@ pickups:
 	cpy #3
 	beq +
 	lda #m_getherb
+	cpy #4
+	beq +
+	lda #m_getlamp
 +	jsr say
 .hid	+hide pd
 .n	+advp pa, 16
@@ -7690,6 +7823,8 @@ m_getherb:	!text "A HEALING HERB: PRESS ITS NUMBER TO USE IT", 0
 m_useherb:	!text "THE HERB HEALS YOU", 0
 m_nothurt:	!text "YOU ARE NOT HURT", 0
 m_totemuse:	!text "THE TOTEM WILL SAVE YOU WHEN YOU FALL", 0
+m_getlamp:	!text "A LANTERN! IT WILL LIGHT THE DARK PLACES", 0
+m_uselamp:	!text "KEEP THE LANTERN FOR THE DARK PLACES AHEAD", 0
 m_totem:	!text "THE TOTEM CRUMBLES. YOU LIVE ON!", 0
 m_noph:		!text "THAT PHASE ISN'T ON THE VOLUME", 0
 t_sp:		!text " ", 0
@@ -7745,7 +7880,7 @@ mli_close:	!8 1, 0				; CLOSE: ref_num
 mli_create:	!8 7, 0, 0, 0, $c3, $06, 0, 0, $01, 0, 0, 0, 0	; CREATE: path, access, BIN, a file
 mli_sv:		!8 4, 0, 0, 0, 0, 0, 0, 0, 0	; READ/WRITE the save: ref_num, snapbuf, its size
 ; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb
-itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB
+itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB, T_LANTERN
 
 ; ---- the game's state ---------------------------------------------------------------------------
 
@@ -7829,6 +7964,8 @@ hztime:		!16 0			; till a hazard can hurt again
 mudtime:	!16 0
 platest:	!fill MAXPLATE*2, 0	; each plate stood on last frame
 inmud:		!16 0
+inwade:		!16 0			; wading in the shallows
+ldnext:		!16 0			; interframe: the phase it tries to load
 ebeh:		!16 0			; think: the enemy's behaviour
 ftx:		!32 0			; flyto: where to
 fty:		!32 0
@@ -7970,6 +8107,11 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_SQUAWK, SFX_FLUTTER, SFX_HIT, SFX_SQUAWK	; parrot (1: landing)
 		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; fish
 		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; fireflies (silent)
+		!8 SFX_MOO, SFX_MOO, SFX_HIT, SFX_MOO			; water buffalo
+		!8 SFX_CLUCK, SFX_CLUCK, SFX_HIT, SFX_CLUCK		; chicken
+		!8 SFX_CROAK, SFX_CROAK, SFX_HIT, SFX_CROAK		; frog
+		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; carp
+		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; butterflies
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"

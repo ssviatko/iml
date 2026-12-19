@@ -36,6 +36,9 @@ IO_CON_REGISTER	equ	IO+$13
 IO_VIDMODE	equ	IO+$20
 IO_BLK		equ	IO+$90		; +0 read, +1 write, +2 device, +3 block (2), +5 address
 					; (4), +9 error: all little endian
+IO_DMA		equ	IO+$2e		; (write) do the DMA
+IO_DMA_STATUS	equ	IO+$2f		; 0 done, $80 refused
+IO_DMA_TABLE	equ	IO+$9d		; the DMA's parameter block (3 bytes, little endian)
 CLK_HOUR	equ	$aa		; the clock, from IO
 CLK_MINUTE	equ	$ab
 CLK_MONTH	equ	$ad		; 0-11
@@ -90,6 +93,7 @@ v_bm		equ	$1146		; (w) volinfo: the bitmap's first block
 v_total		equ	$1148		; (w) volinfo: the volume's size
 m_trans		equ	$114a		; (w) READ/WRITE: bytes moved so far
 m_istrans	equ	$114c		; nonzero: put m_trans into the parameter table
+m_dma		equ	$1150		; the DMA's parameter block (16)
 m_init		equ	$11fc		; (l) INITSIG once the MLI's RAM is set up
 INITSIG		equ	$4d36384d	; "M68M"
 
@@ -2325,25 +2329,77 @@ entry:
 	move.l (sp)+,d0
 	rts
 
+; the DMA: D1.B 1 copies D0.L bytes from A0 to A1, 2 fills D0.L bytes at A1 with the byte
+; D2. Z set if it was done (clear: refused, nothing changed). keeps all registers
+dmago:
+	movem.l d0/a2,-(sp)
+	lea m_dma,a2
+	move.b d1,(a2)
+	clr.b 1(a2)
+	bsr .le
+	move.l d0,10(a2)
+	move.l a0,d0
+	bsr .le
+	move.l d0,2(a2)
+	move.l a1,d0
+	bsr .le
+	move.l d0,6(a2)
+	move.b d2,14(a2)
+	move.l a2,d0
+	move.b d0,IO_DMA_TABLE
+	lsr.l #8,d0
+	move.b d0,IO_DMA_TABLE+1
+	lsr.l #8,d0
+	move.b d0,IO_DMA_TABLE+2
+	move.b d0,IO_DMA
+	tst.b IO_DMA_STATUS
+	movem.l (sp)+,d0/a2		; (the flags stay)
+	rts
+.le:					; D0.L with its bytes the other way round
+	ror.w #8,d0
+	swap d0
+	ror.w #8,d0
+	rts
+
 ; clear the 512 bytes at A0. keeps all registers
 clr512:
-	movem.l d0/a0,-(sp)
-	move.w #511,d0
+	movem.l d0-d2/a0-a1,-(sp)
+	move.l a0,a1
+	move.l #512,d0
+	moveq #2,d1
+	moveq #0,d2
+	bsr dmago
+	beq .x
+	move.w #511,d0			; (refused: by hand)
 .l:
 	clr.b (a0)+
 	dbra d0,.l
-	movem.l (sp)+,d0/a0
+.x:
+	movem.l (sp)+,d0-d2/a0-a1
 	rts
 
 ; copy D0.W bytes from A0 to A1. keeps all registers
 copy:
-	movem.l d0/a0-a1,-(sp)
-	bra .n
+	move.l d0,-(sp)
+	and.l #$ffff,d0
+	bsr xfer
+	move.l (sp)+,d0
+	rts
+
+; copy D0.L bytes from A0 to A1 (by DMA; refused, by hand). keeps all registers
+xfer:
+	movem.l d0-d1/a0-a1,-(sp)
+	tst.l d0
+	beq .x
+	moveq #1,d1
+	bsr dmago
+	beq .x
 .l:
 	move.b (a0)+,(a1)+
-.n:
-	dbra d0,.l
-	movem.l (sp)+,d0/a0-a1
+	subq.l #1,d0
+	bne .l
+.x:
+	movem.l (sp)+,d0-d1/a0-a1
 	rts
 
 ; is the counted name at A1 the entry's (A0: the storage/length byte, then the name)? Z
@@ -4155,7 +4211,9 @@ loaddata:
 	movem.l (sp)+,d0-d5/a0
 	rts
 
-; $CA READ: +1 ref_num, +2 data_buffer, +5 request_count, +7 trans_count (r)
+; $CA READ: +1 ref_num, +2 data_buffer, +5 request_count, +7 trans_count (r). A piece of a
+; block at a time: a whole block not in the file's buffer straight from the disk into the
+; caller's buffer (a sparse one cleared there), the rest copied out of the file's buffer
 pd_read:
 	clr.w m_trans
 	st m_istrans
@@ -4175,27 +4233,88 @@ pd_read:
 	moveq #E_EOF,d0
 	bra throw
 .l:
-	cmp.w m_trans,d5
+	moveq #0,d6			; d6 = the bytes this time: what's still wanted,
+	move.w d5,d6
+	sub.w m_trans,d6
 	bls .ok
 	move.l F_MARK(a5),d0
-	cmp.l F_EOF(a5),d0
-	bcc .ok
+	move.l F_EOF(a5),d1		; what's left in the file,
+	sub.l d0,d1
+	bls .ok
+	cmp.l d1,d6
+	bls .c1
+	move.l d1,d6
+.c1:
+	move.l d0,d7			; and what's left in the block (d7 = where in it)
+	and.l #$1ff,d7
+	move.l #512,d1
+	sub.l d7,d1
+	cmp.l d1,d6
+	bls .c2
+	move.l d1,d6
+.c2:
 	lsr.l #8,d0
-	lsr.l #1,d0
+	lsr.l #1,d0			; d0 = the file block
+	tst.b F_NLM(a5)
+	bne .buf
+	cmp.l #512,d6
+	bne .buf
+	cmp.l F_DATAFB(a5),d0
+	beq .buf
+	move.l d0,d4			; a whole block, not in the buffer
+	moveq #0,d1
+	bsr mapblock
+	tst.w d0
+	beq .sp
+	move.w d0,d1
+	move.b F_DEV(a5),d0
+	move.l a3,a0
+	bsr rdnt
+	beq .adv
+	move.l d4,d0			; (the block device can't put it there: as a piece)
+	bra .buf
+.sp:
+	movem.l d1-d2/a1,-(sp)		; (sparse: zeros)
+	move.l a3,a1
+	move.l d6,d0
+	moveq #2,d1
+	moveq #0,d2
+	bsr dmago
+	movem.l (sp)+,d1-d2/a1
+	beq .adv
+	move.l d4,d0
+.buf:
 	moveq #0,d1
 	bsr loaddata
-	move.l F_MARK(a5),d0
-	and.w #$1ff,d0
 	move.l F_IOBUF(a5),a0
-	move.b (a0,d0.w),d2
-	move.b d2,(a3)+
-	addq.w #1,m_trans
-	addq.l #1,F_MARK(a5)
-	move.b F_NLM(a5),d0
+	add.l d7,a0			; a0 = the piece in the buffer
+	moveq #0,d7			; (d7: a NEWLINE character ends the READ)
+	move.b F_NLM(a5),d1
+	beq .cp
+	moveq #0,d2			; NEWLINE: up to and with the first it matches
+.nl:
+	move.b (a0,d2.l),d3
+	and.b d1,d3
+	cmp.b F_NLC(a5),d3
+	beq .nf
+	addq.l #1,d2
+	cmp.l d6,d2
+	blo .nl
+	bra .cp
+.nf:
+	addq.l #1,d2
+	move.l d2,d6
+	moveq #1,d7
+.cp:
+	move.l a3,a1
+	move.l d6,d0
+	bsr xfer
+.adv:
+	add.l d6,a3
+	add.w d6,m_trans
+	add.l d6,F_MARK(a5)
+	tst.l d7
 	beq .l
-	and.b d2,d0
-	cmp.b F_NLC(a5),d0
-	bne .l
 .ok:
 	moveq #0,d0
 	rts
@@ -4203,7 +4322,9 @@ pd_read:
 	moveq #E_ACCESS,d0
 	bra throw
 
-; $CB WRITE: +1 ref_num, +2 data_buffer, +5 request_count, +7 trans_count (r)
+; $CB WRITE: +1 ref_num, +2 data_buffer, +5 request_count, +7 trans_count (r). A piece of
+; a block at a time: a whole block not in the file's buffer straight from the caller's
+; buffer to the disk, the rest copied into the file's buffer
 pd_write:
 	clr.w m_trans
 	st m_istrans
@@ -4215,23 +4336,56 @@ pd_write:
 	bsr pptr
 	move.l a1,a3
 	RD16 5,a6,d5
-.l:
-	cmp.w m_trans,d5
+.l:					; a piece of a block at a time, into the file's buffer
+	moveq #0,d6			; d6 = the bytes this time: what's still to write,
+	move.w d5,d6
+	sub.w m_trans,d6
 	bls .e
 	move.l F_MARK(a5),d0
 	cmp.l #$ffffff,d0
 	bcc .rg
+	move.l #$ffffff,d1		; up to the largest mark,
+	sub.l d0,d1
+	cmp.l d1,d6
+	bls .c1
+	move.l d1,d6
+.c1:
+	move.l d0,d7			; and what's left in the block (d7 = where in it)
+	and.l #$1ff,d7
+	move.l #512,d1
+	sub.l d7,d1
+	cmp.l d1,d6
+	bls .c2
+	move.l d1,d6
+.c2:
 	lsr.l #8,d0
 	lsr.l #1,d0
+	cmp.l #512,d6
+	bne .buf
+	cmp.l F_DATAFB(a5),d0
+	beq .buf
+	move.l d0,d4			; a whole block, not in the buffer: straight from
+	moveq #1,d1			; the caller's buffer to the disk
+	bsr mapblock
+	move.w d0,d1
+	move.b F_DEV(a5),d0
+	move.l a3,a0
+	bsr wrnt
+	beq .adv
+	move.l d4,d0			; (the block device can't take it from there: as a piece)
+.buf:
 	moveq #1,d1
 	bsr loaddata
-	move.l F_MARK(a5),d0
-	and.w #$1ff,d0
-	move.l F_IOBUF(a5),a0
-	move.b (a3)+,(a0,d0.w)
-	addq.w #1,m_trans
+	move.l F_IOBUF(a5),a1
+	add.l d7,a1
+	move.l a3,a0
+	move.l d6,d0
+	bsr xfer
 	bset #0,F_DIRTY(a5)
-	addq.l #1,F_MARK(a5)
+.adv:
+	add.l d6,a3
+	add.w d6,m_trans
+	add.l d6,F_MARK(a5)
 	move.l F_MARK(a5),d0
 	cmp.l F_EOF(a5),d0
 	bls .l

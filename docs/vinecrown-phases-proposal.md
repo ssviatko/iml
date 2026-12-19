@@ -470,6 +470,14 @@ Building it in stages
 3. **The phases, in order:** village, jungle, gorge, caves, swamp, lost city. Each is a
    stage of its own to play-test before the next. Each adds its creatures, sounds and
    textures.
+   *Village done:* phase 1 (village.py), where the journey now starts: the paddies (wading,
+   surface 4), the square and its dry well with the drain under the pond, the pond and its
+   rotten bridge, the shrine, seven stilt houses and the hut; 16 coins (12 lift the gate's
+   bar: a gate's way 1 lifts), the Buddha relic, the lantern (kept in the pack; its light
+   comes with the caves); vipers and macaques; a water buffalo (solid, calm), chickens,
+   frogs, carp and butterflies (the type's flags byte, ET_FLG); bananas, bamboo and taro;
+   3 new sounds and 20 textures (docs/vinecrown.md, "The abandoned village"). Phases not
+   built yet are passed over, so its way out leads to the ziggurat for now.
 4. **Balance and polish:** tuning the danger curve, the final screen, the docs.
 5. **Later:** the harder ziggurat and its guardian.
 

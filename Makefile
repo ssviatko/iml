@@ -137,16 +137,19 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 # the textures, the creatures' models, the lists drawn before and after the world) and one
 # file a phase (vinephaseN.bin, at $400000: its level, light maps, things and lists, with
 # a header the programs read), each from its own file: phase 7, the ziggurat (ziggurat.py,
-# which also writes the common part) and phase 0, the proving ground (proving.py, a test
-# phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
+# which also writes the common part), phase 1, the abandoned village (village.py, the
+# journey's first) and phase 0, the proving ground (proving.py, a test phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
 # they load the rest from /GAMES/VC (games.vol).
-vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin
+vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin vinecrown/vinephase1.bin
 
 vinecrown/vinecommon.bin vinecrown/vinecommon.i vinecrown/vinecommon.a vinecrown/vinephase7.bin &: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/ziggurat.py
 	cd vinecrown && python3 vinegen.py . ziggurat.py --common
 
 vinecrown/vinephase0.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/proving.py vinecrown/vinecommon.bin
 	cd vinecrown && python3 vinegen.py . proving.py
+
+vinecrown/vinephase1.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/village.py vinecrown/vinecommon.bin
+	cd vinecrown && python3 vinegen.py . village.py
 
 vinecrown/vinesnd.bin vinecrown/vinesnd.i vinecrown/vinesnd.a &: vinecrown/vinesnd.py audio/sndlib.py
 	cd vinecrown && python3 vinesnd.py .
@@ -165,7 +168,7 @@ vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinecommon.a vine
 # files, as NAME=file (NAME is the ProDOS name on the volume)
 VC_FILES = VINECROWN68=vinecrown/vinecrown68.bin VINECROWN816=vinecrown/vinecrown816.bin \
 	VINECOMMON=vinecrown/vinecommon.bin VINESND=vinecrown/vinesnd.bin PHASE7=vinecrown/vinephase7.bin \
-	PHASE0=vinecrown/vinephase0.bin
+	PHASE0=vinecrown/vinephase0.bin PHASE1=vinecrown/vinephase1.bin
 .PHONY: games.vol
 games.vol: $(foreach f,$(VC_FILES),$(word 2,$(subst =, ,$(f)))) $(FILER_TARGET)
 	./filer games.vol --create --format --name GAMES

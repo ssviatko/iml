@@ -75,21 +75,24 @@ The journey
   finished gives one more (up to 9).
 * **The quota:** each phase has treasure (idols, coins ...) and needs some of it, its
   quota. The status bar counts it. Once the quota is found, the way out opens (a gate
-  sinks, and a glow shows where it is); walk into it to finish the phase.
+  sinks or its bar lifts, and a glow shows where it is); walk into it to finish the phase.
 * **The score:** each treasure found beyond the quota scores its value (500 an idol, 100
   a coin), and each phase hides a relic, worth more (1000 in the proving ground, 2500 in
   the ziggurat).
 * **The pack** holds 8 things, shown as the status bar's slots. A **totem of undying**
   saves you once: when your health runs out it crumbles instead, you get full health, and
   every enemy within 3 units falls dead. Totems last only the phase they are found in. A
-  **healing herb** is kept until you press its number (1-8) and heals 40. With the pack
-  full, they are left where they lie.
+  **healing herb** is kept until you press its number (1-8) and heals 40. The **lantern**
+  (found in the village) is kept for the dark places ahead: its light comes with the caves
+  (pressing its number says so). With the pack full, they are left where they lie.
 * **Waystones:** each phase has at least three, carved stones that light up when you
   reach them. Reaching one saves the journey, as does starting a phase. Reaching it again
   does nothing until you have reached another.
 * **Between phases** a screen shows the phase done: the treasure found and needed, the
   relic, the phase's time, the score and your lives. It loads the next phase, names it,
-  and Space begins it, with 25 more health (up to 100). At the journey's end the last
+  and Space begins it, with 25 more health (up to 100). The journey begins at the
+  village (phase 1); a phase not built yet (not on the volume) is passed over, so today
+  the village leads to the ziggurat. At the journey's end the last
   screen shows the treasure score, the relics and the time in all.
 * **Saves** are kept on the GAMES volume, in /GAMES/VC/SAVE68 or SAVE816 (each program has
   its own, as the two keep their state differently). The game reads it when it starts, so
@@ -130,6 +133,35 @@ The harmless creatures (stage 3c) live there too: a deer grazing in the glade, a
 on a fallen block by the glade's west side, a shoal of five fish in the pool, and two
 clouds of fireflies, one in the hall and one in the clearing's northwest corner.
 
+### The abandoned village (phase 1)
+
+The journey's first phase (stage 4 of the proposal), a stilt-house village at the jungle's
+edge, long left to the green, 50 x 47 cells. Sixteen gold coins are hidden round it;
+twelve lift the bar of the gate in the north hedge, the way out to the jungle path. You
+start at the village's south end.
+
+* **The paddies**, west: twelve, gone to marsh, with dikes between them. Their water is
+  knee-deep: wading slows you to 3/4 (a splash as you step in). Vipers lie in them, frogs
+  sit on the dikes, and taro grows in the water.
+* **The square**, in the middle, with the dry well: a long drop (it hurts). At its bottom
+  a drain runs east, rising a step at a time, and comes out under the pond; the lantern
+  lies in it.
+* **The pond**, east, with carp in it and a plank bridge across it: the bridge's middle
+  planks are rotten and give way. Beyond it **the shrine**, a spirit house between two
+  torches on a carved platform, with a totem.
+* **Seven stilt houses**: the headman's (tiled, with steps up to it, and a back room
+  behind a vine curtain where the relic, a Buddha statue, is kept; roof tiles fall as
+  you climb the steps), the lane house (crates by its south wall climb to its roof, where
+  a coin lies), the pondside house, the east house, the fallen house (its porch planks
+  rotten, its roof fallen in), the southeast and the north houses. Coins lie in them,
+  under them between the stilts, and on the roofs.
+* **The hut**, northwest, on the ground: it smoulders, and flares up when you come in.
+* Coconuts drop from four palms as you pass under them.
+
+Macaques steal coins; a water buffalo grazes in a lane (it is solid: you can't walk
+through it), and chickens, frogs, carp and two clouds of butterflies live there. There
+are three herbs, fruit and four waystones.
+
 ### Hazards
 
 What hurts you besides the enemies (stage 3 of the proposal):
@@ -152,6 +184,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Sinking mud** slows you to 3/8, pulls you down (the view sinks), stops you jumping
   when deep and hurts when deeper. You come back up out of it.
 * **Currents** in the water carry you along.
+* **Shallows** (the village's paddies, the floor's surface byte 4) slow you to 3/4 while
+  you wade, with a splash as you step in. They don't hurt.
 
 
 The temple
@@ -312,6 +346,15 @@ The **harmless creatures** (stage 3c) can't be hurt, and they never hurt you:
 | parrot | percher | sits still; within 3.5 units it squawks, flies up and away, then glides down ahead and lands somewhere further on |
 | fish | shoal | swim round together in the water, and dart off when you swim close |
 | fireflies | glow | a cloud of glowing specks, blinking, drifting round where it started; it drifts off when you come close. Lit by its own light |
+| water buffalo | wanderer, calm | grazes where it stands, never startled; solid, so you go round it |
+| chicken | wanderer | pecks about, and runs off clucking when you come near |
+| frog | wanderer | sits on the dikes, and hops away (croaking) when you come near |
+| carp | shoal | as the fish, in the village's pond |
+| butterflies | glow | a cloud of five, their wings flapping, drifting round where it started (lit as the rest are, not by their own light) |
+
+The type's flags (ET_FLG, the byte at +57): bit 0 glows (lit by its own light), bit 1
+solid (you can't walk into it: the program puts you back out by the nearer side), bit 2
+calm (a wanderer that never flees).
 
 Swing at one with nothing hostile in reach and you **stand the machete down** instead: the
 blade lowers and tips over for a moment, with a soft slide, and "IT MEANS YOU NO HARM".
@@ -330,11 +373,13 @@ The game is built to have many phases (docs/vinecrown-phases-proposal.md). Today
 ziggurat is phase 7 and the proving ground phase 0. The data is in files in /GAMES/VC on
 the GAMES volume, and the program loads each with the MLI (OPEN, then READs of 32K until
 the end of the file, then CLOSE). When it starts it loads the common data, the sounds and
-the journey's first phase (PHASE1, else PHASE2 ..., today PHASE7); then each phase as the
-journey reaches it. A load that takes longer than 3 seconds says so: "VINECROWN:
+the journey's first phase (the first of PHASE1 ... PHASE7 on the volume, today PHASE1);
+then each phase as the journey reaches it (one not on the volume is passed over, the next
+after it loaded). A load that takes longer than 3 seconds says so: "VINECROWN:
 LOADING, PLEASE WAIT" and a dot each 128K on the text screen while the game starts, or
 "LOADING" with growing dots on the status bar's message line in the game (at 16 MHz the
-start takes about 25 seconds on the 65816).
+start takes about 5 seconds on the 65816, 4 on the 68000: the MLI reads whole blocks
+straight into the program's buffer, docs/mli.md).
 
 | File | Loaded at | What |
 |------|-----------|------|
@@ -373,7 +418,8 @@ The **tables** for stage 3:
   falling stone, 5 a boulder, 6 a swing, 7 a collapsing plank, 8 a leaf cover), the idols
   it needs, its first wait, its MATRIX command's address, its low, high and starting z,
   where it is, its trigger (x, y, radius), its half size, its path or arm, its speed, its
-  spin or amplitude, its way, its damage, its delay and its rate. Boulders and swings are
+  spin or amplitude, its way (the byte at +56; a gate's: 0 it sinks to its low, 1 it lifts
+  to its high, as the village gate's bar), its damage, its delay and its rate. Boulders and swings are
   built round (0, 0, 0), and the program writes their whole MATRIX each frame.
 * **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns), flags
   (fire: 1 lit when you come near), damage, where it is, its size (radius and height, or
@@ -386,9 +432,12 @@ The **tables** for stage 3:
   way (0 -y, 1 +y, 2 +x, 3 -x; +$80 a spear) and byte 15 its plate (0: thrown every
   DARTPERIOD ticks).
 
-Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py): its words,
-quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1 treasure, 2 the
-relic, 3 a totem, 4 a herb), waystones, the way out and its foliage. `vinegen.py . file
+Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py, village.py):
+its words, quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1
+treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern), waystones, the way out and its
+foliage. A phase can also give: PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
+water drawn over wading floors), BANANAS, BAMBOO and TAROS (more plants), and OCC
+(occluder boxes: the walls and roofs that shade the light map but aren't level cells). `vinegen.py . file
 --common` also writes vinecommon (the textures, models and lists every phase shares);
 without --common it checks that vinecommon.bin is the same as it would make. A frame runs
 three lists in a row: PRELIST, the phase's world list and POSTLIST. Hardware state (the
@@ -396,11 +445,12 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 63 sound effects, with sndlib.py
-(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin and vinephase0.bin.
+vinesnd.py builds vinesnd.bin, the 66 sound effects, with sndlib.py
+(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin and
+vinephase1.bin.
 Between them they hold:
 
-* 71 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
+* 91 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
@@ -408,8 +458,11 @@ Between them they hold:
   tongue; a jaguar's spotted fur, a bat's fur and wings, a spider's, a macaque's fur and
   face, a guardian's skin, cloth, mask and feathers, a leech's back and mouth, red eyes, a
   web thread; a deer's fur and white, a parrot's red and blue feathers and beak, a fish's
-  scales), the machete, the status bar's heart, bar and pack slot, and a phase's light
-  map 1024 x 256;
+  scales; the village's: a buffalo's hide and horn, a hen's feathers and comb, a frog's
+  back and belly, a carp's scales, a butterfly's wings), the village's thatch, roof tiles,
+  boards, dirt, crates, banana leaves, taro, bamboo and its leaves, a banana stem, the
+  Buddha and the lantern, the machete, the status bar's heart, bar and pack slot, and a
+  phase's light map 1024 x 256;
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
   the map is low enough to see the treeline over it from the upper terraces);
@@ -429,14 +482,15 @@ Between them they hold:
 * the level: a map 40 x 48 cells, each with open intervals of height. The generator
   turns them into merged floors, ceilings and walls: 518 triangles, light mapped (4
   texels a unit). The light is baked by ray marches through the cells: the sun, the
-  sky's light, and 15 torches;
+  sky's light, and 15 torches. A level's triangles are split into TRIANGLES commands of
+  up to 1000 (a command's length is 16 bits): the village's level is several;
 * the movers: three vine curtains, two gates, two crushers and two platforms, 78
   triangles each with its own MATRIX, named to MOVERS so that they collide where they are
   drawn;
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * the thrown spear: one model in the common data (SPEARV, SPEART), drawn up to four times
   in a phase's world list, each with its own MATRIX (PROJTAB);
-* tables: the enemy types (64 bytes each: the behaviour at +56, the first pose's number
+* tables: the enemy types (64 bytes each: the behaviour at +56, the flags at +57, the first pose's number
   in POSEADDR as a word at +58, since 13 types of 30 poses overflow +44's byte), the
   enemies, the pickups, the dart throwers, the movers;
 * the command lists: the init list (COLLIDEMESH), the world list (the sky dome, the
@@ -450,14 +504,15 @@ Each frame the program:
 1. reads the time since the last frame from IO_TICKS, the keys from IO_KEYMAP and the
    mouse button from the mouse queue;
 2. with mouse look on, turns and looks by the mouse's motion;
-3. moves the gates (sinking once enough idols are found), the crushers and the
+3. moves the gates (sinking, or lifting, once enough idols are found), the crushers and the
    platforms; a crusher or platform coming down on you goes back up (a crusher hurts
    first); drops the stones and planks, rolls the boulders and swings the logs; then runs
    the hazards: the fires (their flames flicker, their MATRIX scaled each frame), the
    vents, the currents, the thorns, the particles, the plates, the mud and the safe
    place;
-4. moves you, as in Mesh3D: gravity, jumping, swimming, riding a platform, a TRACE that
-   slides along walls and climbs steps; landing too fast hurts;
+4. moves you, as in Mesh3D: gravity, jumping, swimming, wading, riding a platform, a
+   TRACE that slides along walls and climbs steps; landing too fast hurts; then puts you
+   back out of a solid creature;
 5. hurts you on spikes; lights the waystones and saves at a new one; uses what is in the
    pack; checks for the way out (with the quota found);
 6. swings the machete: at the swing's middle it tests each enemy (distance and angle)

@@ -42,6 +42,9 @@ IOB_DEVICE	= $dffc92
 IOB_BLOCK	= $dffc93
 IOB_ADDRESS	= $dffc95
 IOB_ERROR	= $dffc99
+IO_DMA		= $dffc2e		; (write) do the DMA
+IO_DMA_STATUS	= $dffc2f		; 0 done, $80 refused
+IO_DMA_TABLE	= $dffc9d		; the DMA's parameter block (3 bytes)
 IOC_HOUR	= $dffcaa		; (and the minute after it)
 IOC_MONTH	= $dffcad		; 0-11
 IOC_DOM		= $dffcae
@@ -151,6 +154,8 @@ dv0		= $d0			; div512
 dv1		= $d2
 s0		= $d4			; stamp
 s1		= $d6
+dmt		= $e0			; (16) the DMA's parameter block: mode, 0, source (4),
+					; destination (4), length (4), the fill value (2)
 mlimagic	= $fe
 
 ; ---------------------------------------------------------------- width macros
@@ -2671,7 +2676,20 @@ loaddata
 	jsr fbuf_data
 	jsr rdb
 	bra .set
-.zero	ldy #510
+.zero	lda #2			; (DMA: fill with 0)
+	sta dmt
+	lda f_iobuf
+	sta dmt+6
+	lda f_iobuf+2
+	and #$00ff
+	sta dmt+8
+	lda #512
+	sta dmt+10
+	stz dmt+12
+	stz dmt+14
+	jsr dmago
+	beq .set
+	ldy #510		; (refused: by hand)
 	lda #0
 -	sta [f_iobuf],y
 	dey
@@ -2681,6 +2699,79 @@ loaddata
 	sta f_datafb
 	lda mb
 	sta f_datablk
+	rts
+
+	!zone dmago
+dmago				; do the DMA set up at dmt: Z set if it was done
+	+A8
+	lda #<(DPB+dmt)
+	sta IO_DMA_TABLE
+	lda #>(DPB+dmt)
+	sta IO_DMA_TABLE+1
+	lda #0
+	sta IO_DMA_TABLE+2
+	sta IO_DMA
+	lda IO_DMA_STATUS
+	+A16
+	and #$00ff
+	rts
+
+	!zone dmaub
+dmaub				; dmt's address A (+6: the destination, +2: the source) = the
+	tax			; caller's buffer + trans
+	clc
+	lda ubuf
+	adc trans
+	sta dmt,x
+	lda ubuf+2
+	adc #0
+	and #$00ff
+	sta dmt+2,x
+	rts
+
+	!zone dmafb
+dmafb				; dmt's address A = f's data buffer + v2
+	tax
+	clc
+	lda f_iobuf
+	adc v2
+	sta dmt,x
+	lda f_iobuf+2
+	adc #0
+	and #$00ff
+	sta dmt+2,x
+	rts
+
+	!zone piece
+piece				; v0 = the bytes this time: A (what's wanted) and what's left
+	sta v0			; in the block from the mark (v2 = where in it); fb = the block
+	lda f_mark
+	and #$01ff
+	sta v2
+	lda #512
+	sec
+	sbc v2
+	cmp v0
+	bcs +
+	sta v0
++	lda f_mark+1
+	lsr
+	sta fb
+	rts
+
+	!zone advance
+advance				; trans and the mark on by v0
+	clc
+	lda trans
+	adc v0
+	sta trans
+	clc
+	lda f_mark
+	adc v0
+	sta f_mark
+	lda f_mark+2
+	adc #0
+	sta f_mark+2
 	rts
 
 	!zone markgeeof
@@ -2728,41 +2819,128 @@ transout			; (A = the error) the transfer count into the table
 	pla
 	rts
 	!zone readloop
-readloop
-	lda trans
-	cmp count
-	bcs .done
-	jsr markgeeof
-	bcs .done
-	lda f_mark+1
-	lsr
-	sta fb
+.done	lda #0
+	rts
+readloop			; a piece of a block at a time: a whole block not in f's buffer
+	lda count		; straight from the disk into the caller's buffer (a sparse
+	sec			; one cleared there), the rest copied out of f's buffer
+	sbc trans
+	beq .done
+	bcc .done
+	sta v0			; v0 = what's still wanted,
+	sec
+	lda f_eof		; what's left in the file,
+	sbc f_mark
+	sta v1
+	lda f_eof+2
+	sbc f_mark+2
+	bcc .done
+	bne +
+	lda v1
+	beq .done
+	cmp v0
+	bcs +
+	sta v0
++	lda v0			; and what's left in the block
+	jsr piece
 	stz alloc_f
-	jsr loaddata
-	lda f_mark
-	and #$01ff
+	stz v3			; (v3: a NEWLINE character ends the READ)
+	lda f_nlm
+	and #$00ff
+	bne .buf
+	lda v0
+	cmp #512
+	bne .buf
+	lda fb
+	cmp f_datafb
+	beq .buf
+	jsr mapblock		; a whole block, not in the buffer
+	lda mb
+	beq .sp
+	sta io_blk
+	lda f_dev
+	and #$00ff
+	sta io_dev
+	lda #(io_buf-dmt) & $ffff
+	jsr dmaub
+	jsr blkread
+	bne .buf		; (the block device can't put it there: as a piece)
+	jmp .adv
+.sp	lda #2			; (sparse: zeros)
+	sta dmt
+	lda #6
+	jsr dmaub
+	lda #512
+	sta dmt+10
+	stz dmt+12
+	stz dmt+14
+	jsr dmago
+	beq .adv
+.buf	jsr loaddata
+	lda f_nlm
+	and #$00ff
+	beq .cp
+	ldy v2			; NEWLINE: up to and with the first it matches
+	ldx v0
+	+A8
+-	lda [f_iobuf],y
+	and f_nlm
+	cmp f_nlc
+	beq +
+	iny
+	dex
+	bne -
+	+A16
+	bra .cp
++	+A16
+	iny
+	tya
+	sec
+	sbc v2
+	sta v0
+	inc v3
+.cp	lda #1			; copied out by DMA
+	sta dmt
+	lda #2
+	jsr dmafb
+	lda #6
+	jsr dmaub
+	lda v0
+	sta dmt+10
+	stz dmt+12
+	jsr dmago
+	beq .adv
+	ldx v0			; (refused: by hand)
+	ldy #0
+-	phy
+	tya
+	clc
+	adc v2
 	tay
 	+A8
 	lda [f_iobuf],y
-	ldy trans
-	sta [ubuf],y
 	sta ch
 	+A16
-	inc trans
-	inc f_mark
-	bne +
-	inc f_mark+2
-+	lda f_nlm
-	and #$00ff
-	beq readloop
+	ply
+	phy
+	tya
+	clc
+	adc trans
+	tay
 	+A8
 	lda ch
-	and f_nlm
-	cmp f_nlc
+	sta [ubuf],y
 	+A16
-	bne readloop
-.done	lda #0
+	ply
+	iny
+	dex
+	bne -
+.adv	jsr advance
+	lda v3
+	beq +
+	lda #0
 	rts
++	jmp readloop
 
 	!zone c_write
 c_write				; $CB: +1 ref_num, +2 data_buffer, +5 request_count,
@@ -2790,8 +2968,9 @@ c_write				; $CB: +1 ref_num, +2 data_buffer, +5 request_count,
 writeloop
 	lda trans
 	cmp count
-	bcs .done
-	lda f_mark+2		; mark = $FFFFFF: no further
+	bcc +
+	jmp .done
++	lda f_mark+2		; mark = $FFFFFF: no further
 	cmp #$00ff
 	bne +
 	lda f_mark
@@ -2799,43 +2978,95 @@ writeloop
 	bne +
 	lda #$4d
 	rts
-+	lda f_mark+1
-	lsr
-	sta fb
++	lda count		; a piece of a block at a time (a whole block not in f's
+	sec			; buffer straight to the disk, the rest into f's buffer): what's
+				; still to write,
+	sbc trans
+	sta v0
+	lda f_mark+2		; up to the largest mark ($FFFFFF),
+	cmp #$00ff
+	bne +
+	lda #$ffff
+	sec
+	sbc f_mark
+	cmp v0
+	bcs +
+	sta v0
++	lda v0			; and what's left in the block
+	jsr piece
 	lda #1
 	sta alloc_f
-	jsr loaddata
-	ldy trans
+	lda v0
+	cmp #512
+	bne .buf
+	lda fb
+	cmp f_datafb
+	beq .buf
+	jsr mapblock		; a whole block, not in the buffer: straight from the
+	lda mb			; caller's buffer to the disk
+	sta io_blk
+	lda f_dev
+	and #$00ff
+	sta io_dev
+	lda #(io_buf-dmt) & $ffff
+	jsr dmaub
+	jsr blkwrite
+	bne .buf		; (the block device can't take it from there: as a piece)
+	bra .adv
+.buf	jsr loaddata
+	lda #1			; copied in by DMA
+	sta dmt
+	lda #2
+	jsr dmaub
+	lda #6
+	jsr dmafb
+	lda v0
+	sta dmt+10
+	stz dmt+12
+	jsr dmago
+	beq .dn
+	ldx v0			; (refused: by hand)
+	ldy #0
+-	phy
+	tya
+	clc
+	adc trans
+	tay
 	+A8
 	lda [ubuf],y
 	sta ch
 	+A16
-	lda f_mark
-	and #$01ff
+	ply
+	phy
+	tya
+	clc
+	adc v2
 	tay
 	+A8
 	lda ch
 	sta [f_iobuf],y
 	+A16
-	lda #$01
+	ply
+	iny
+	dex
+	bne -
+.dn	lda #$01
 	jsr dirtyor
-	inc trans
-	inc f_mark
-	bne +
-	inc f_mark+2
-+	lda f_eof+2		; past the end: the end moves
+.adv	jsr advance
+	lda f_eof+2		; past the end: the end moves
 	cmp f_mark+2
 	bne +
 	lda f_eof
 	cmp f_mark
-+	bcs writeloop
-	lda f_mark
++	bcc ++
+	jmp writeloop
+++	lda f_mark
 	sta f_eof
 	lda f_mark+2
 	sta f_eof+2
 	lda #$04
 	jsr dirtyor
-	bra writeloop
+	jmp writeloop
 .done	lda count
 	beq +
 	lda #$04		; (the modification date)
