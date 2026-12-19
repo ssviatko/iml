@@ -115,16 +115,20 @@ East of the clearing, **the gallery** tries out every hazard in turn, along four
 * **lane D** (south from lane C): a boulder at its far end rolls down it at you once you
   pass the alcove near its start. Step back into the alcove.
 
-South of the clearing, through a passage by the sixth waystone, **the wilds** try out the
+North of the gallery, through a passage north from lane C by the sixth waystone, **the wilds** try out the
 creatures (stage 3b of the proposal), one of each kind:
 
-* **the glade**, open to the sky, with a jaguar in its south end and a macaque by its
+* **the glade**, open to the sky, with a jaguar in its north end and a macaque by its
   east side; a coin lies under its trees;
 * **the court**, east of the glade, paved and walled, with four pillars: a masked
   guardian keeps its distance and throws spears across it;
-* **the hall**, south of the court, roofed: a bat circles in it, and a cave spider hangs
-  from its ceiling in the southwest corner. Another coin is at its far end;
+* **the hall**, north of the court, roofed: a bat circles in it, and a cave spider hangs
+  from its ceiling in the northwest corner. Another coin is at its far end;
 * the clearing's **pool** has a leech in it.
+
+The harmless creatures (stage 3c) live there too: a deer grazing in the glade, a parrot
+on a fallen block by the glade's west side, a shoal of five fish in the pool, and two
+clouds of fireflies, one in the hall and one in the clearing's northwest corner.
 
 ### Hazards
 
@@ -228,6 +232,9 @@ HEARCRUSH table's cells, below 2.5 units up).
 | a war cry, a throw | a masked guardian sees you, throws; it dies with a groan |
 | a slurp, a squelch | a leech latches on, dies |
 | a snatch | a thief takes your treasure |
+| a snort, a squawk, a flutter | a deer bolts, a parrot takes off, lands |
+| a bloop | a fish darts off |
+| a soft slide | the machete is stood down |
 
 The hazards' sounds are heard within a range each, up or down as well as across (a fire's
 crackle 6 units, a steam blast 10).
@@ -256,7 +263,10 @@ a warden (264) stomps, lifts its fists and brings them down, and falls apart int
 of stone blocks. The creatures of stage 3b: a jaguar (576 triangles, spotted, with a long
 tail) crouches before it leaps; a bat (172) beats its wings; a cave spider (454) hangs on
 a thread, curled, until it drops; a macaque (442) scampers; a masked guardian (408) wears
-a carved mask and feathers; a leech (120) ripples. They turn smoothly to face you while they hunt, glow white when hit, and
+a carved mask and feathers; a leech (120) ripples. The harmless: a deer (426) with small
+antlers lowers its head to graze; a red parrot (190) folds its blue wings and spreads them
+to fly; a fish (73) swishes its tail; a cloud of fireflies (144, a dozen glowing specks)
+drifts and blinks. They turn smoothly to face you while they hunt, glow white when hit, and
 are lit by where they stand.
 
 Each one waits until it sees you (a sight line through the level, from its eyes to
@@ -294,6 +304,19 @@ The creatures of stage 3b each behave their own way (the type's behaviour byte, 
 A machete hit makes a thief drop its loot and run, a clinger let go, a lurker drop and a
 pouncer's leap end.
 
+The **harmless creatures** (stage 3c) can't be hurt, and they never hurt you:
+
+| Creature | Behaviour | |
+|----------|-----------|-|
+| deer | wanderer | grazes, ambles to another spot near where it started, and bounds away (snorting) when you come within 4 units |
+| parrot | percher | sits still; within 3.5 units it squawks, flies up and away, then glides down ahead and lands somewhere further on |
+| fish | shoal | swim round together in the water, and dart off when you swim close |
+| fireflies | glow | a cloud of glowing specks, blinking, drifting round where it started; it drifts off when you come close. Lit by its own light |
+
+Swing at one with nothing hostile in reach and you **stand the machete down** instead: the
+blade lowers and tips over for a moment, with a soft slide, and "IT MEANS YOU NO HARM".
+The machete passes through them, and a totem's blast spares them.
+
 The machete reaches 1.7 units past an enemy's edge, and hits every enemy in that reach
 and within 60 degrees either side of straight ahead. The swing also cuts vines in reach.
 
@@ -308,7 +331,10 @@ ziggurat is phase 7 and the proving ground phase 0. The data is in files in /GAM
 the GAMES volume, and the program loads each with the MLI (OPEN, then READs of 32K until
 the end of the file, then CLOSE). When it starts it loads the common data, the sounds and
 the journey's first phase (PHASE1, else PHASE2 ..., today PHASE7); then each phase as the
-journey reaches it:
+journey reaches it. A load that takes longer than 3 seconds says so: "VINECROWN:
+LOADING, PLEASE WAIT" and a dot each 128K on the text screen while the game starts, or
+"LOADING" with growing dots on the status bar's message line in the game (at 16 MHz the
+start takes about 25 seconds on the 65816).
 
 | File | Loaded at | What |
 |------|-----------|------|
@@ -370,18 +396,19 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 58 sound effects, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 63 sound effects, with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin and vinephase0.bin.
 Between them they hold:
 
-* 65 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
+* 71 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
   spikes), the enemies' skins (scales, vine bark, leaves, carved stone, glowing eyes, a
   tongue; a jaguar's spotted fur, a bat's fur and wings, a spider's, a macaque's fur and
   face, a guardian's skin, cloth, mask and feathers, a leech's back and mouth, red eyes, a
-  web thread), the machete, the status bar's heart, bar and pack slot, and a phase's light
+  web thread; a deer's fur and white, a parrot's red and blue feathers and beak, a fish's
+  scales), the machete, the status bar's heart, bar and pack slot, and a phase's light
   map 1024 x 256;
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
@@ -409,7 +436,9 @@ Between them they hold:
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * the thrown spear: one model in the common data (SPEARV, SPEART), drawn up to four times
   in a phase's world list, each with its own MATRIX (PROJTAB);
-* tables: the enemy types (64 bytes each, the behaviour at +56), the enemies, the pickups, the dart throwers, the movers;
+* tables: the enemy types (64 bytes each: the behaviour at +56, the first pose's number
+  in POSEADDR as a word at +58, since 13 types of 30 poses overflow +44's byte), the
+  enemies, the pickups, the dart throwers, the movers;
 * the command lists: the init list (COLLIDEMESH), the world list (the sky dome, the
   level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and
   TRIANGLES, the sprites, the water), PRELIST and POSTLIST (the machete as two

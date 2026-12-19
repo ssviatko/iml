@@ -137,4 +137,16 @@ b.effect('steal', concat(sweep(R, 0.06, 1200, 1800, w_tri(), decay=6, vol=0.5),
                          sweep(R, 0.06, 1500, 2300, w_tri(), decay=6, vol=0.5),
                          tone(R, 0.15, [(1976, 1, 14), (3951, 0.4, 20)], vol=0.5)))
 
+# ---- stage 3c: the harmless creatures startled, and the machete stood down
+b.effect('snort', concat(noise(R, 0.12, 700, 5, attack=0.1, rnd=random.Random(80), vol=0.8),
+                         noise(R, 0.18, 500, 4, rnd=random.Random(81), vol=0.6)))
+b.effect('squawk', concat(sweep(R, 0.12, 1300, 1900, w_saw(), decay=2, vol=0.45),
+                          sweep(R, 0.18, 1900, 1100, w_saw(), curve=0.8, decay=3, vol=0.45)), vol=0x9000)
+b.effect('flutter', concat(*[noise(R, 0.04, 1800, 12, rnd=random.Random(82 + i), vol=0.7) + [0] * 500
+                             for i in range(8)]), vol=0x9000)
+b.effect('blub', concat(sweep(R, 0.06, 500, 1200, w_sine(), decay=6, vol=0.6),
+                        sweep(R, 0.06, 700, 1500, w_sine(), decay=6, vol=0.5)), vol=0x9000)
+b.effect('sheathe', mix(noise(R, 0.35, 5000, 3, attack=0.3, cut_end=3000, rnd=random.Random(86), vol=0.4),
+                        tone(R, 0.35, [(1320, 0.4, 6), (2640, 0.2, 9)], vol=0.25)))
+
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')

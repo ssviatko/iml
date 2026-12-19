@@ -12,7 +12,9 @@
 # waystones. North of lane C, the wilds, a creature of each kind: a jaguar (it pounces) and a
 # macaque (it steals coins) in a glade, a masked guardian (it throws spears) in a ruined
 # court, a bat (it flies) and a cave spider (it drops from the ceiling) in a dark hall; and a
-# leech (it clings) in the pool; one more waystone, two more coins. Run inside vinegen.py: its names (open_box, cells, box, mover, ...) are this
+# leech (it clings) in the pool; one more waystone, two more coins. And the harmless
+# creatures: a deer grazing in the glade, a parrot on a fallen block there, a shoal of five
+# fish in the pool, and fireflies in the hall and the clearing's corner. Run inside vinegen.py: its names (open_box, cells, box, mover, ...) are this
 # file's too.
 
 PHASENUM = 0
@@ -72,6 +74,8 @@ def build_level():
     for (x, y) in ((41, 30), (41, 34), (47, 30), (47, 34)):
         material[x][y] = TX['T_ZIGWALL']
         cells[x][y] = [(3.0, ZTOP, TERR)]
+    material[28][36] = TX['T_ZIGWALL']                  # a fallen block in the glade (the parrot's perch)
+    cells[28][36] = [(1.4, ZTOP, TERR)]
     for x in range(38, 51):
         for y in range(37, 44):
             cells[x][y] = [(0, 3.2, HALL), (6.5, ZTOP, CLIFFTOP)]
@@ -170,10 +174,15 @@ trees = [(4, 4), (20, 4), (3, 20.5), (20.5, 20.5), (26.5, 42.5), (36.5, 29.5)]
 palms = [(8.5, 7.5), (21, 10), (26, 30)]
 
 # the enemies: x, y, z (its feet), type (0 viper, 1 creeper, 3 jaguar, 4 bat, 5 cave spider, 6
-# macaque, 7 masked guardian, 8 leech), flags
+# macaque, 7 masked guardian, 8 leech; the harmless: 9 deer, 10 parrot, 11 fish, 12 fireflies),
+# flags
 enemies = [(20, 7, 0, 0, 0), (8, 20, 0, 1, 0),
            (30, 40, 0, 3, 0), (35, 33, 0, 6, 0), (48.5, 32, 0, 7, 0), (45, 41, 1.4, 4, 0), (41.5, 41.5, 2.2, 5, 0),
-           (5.5, 13.5, -1.45, 8, 0)]
+           (5.5, 13.5, -1.45, 8, 0),
+           (33, 38, 0, 9, 0), (28.5, 36.5, 1.4, 10, 0),
+           (5.6, 15.6, -1.1, 11, 0), (6.2, 15.1, -1.1, 11, 0), (6.6, 15.9, -1.0, 11, 0), (5.9, 16.3, -1.05, 11, 0),
+           (6.4, 14.6, -1.1, 11, 0),
+           (44, 38.5, 0.3, 12, 0), (4.5, 19.5, 0.3, 12, 0)]
 pickups = [
     (1, 6, 6, 0), (1, 18, 6, 0), (1, 17, 15, 2.0), (1, 6, 14.5, -1.5), (1, 3, 20, 0), (1, 21, 21, 0), (1, 21, 3, 0),
     (1, 27, 41, 0), (1, 49.5, 42.5, 0),

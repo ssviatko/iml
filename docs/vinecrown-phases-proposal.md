@@ -461,6 +461,12 @@ Building it in stages
    version 4 (the spears), 15 new sounds and 14 textures (docs/vinecrown.md, "The
    enemies"). The crocodile's water lurk waits for the swamp; the spider tries out the
    lurker.
+   *3c done:* the four harmless behaviours, one creature each in the proving ground: a
+   deer (wanderer), a parrot (percher), a shoal of fish and a cloud of fireflies (glow);
+   they can't be hurt, and swinging at one stands the machete down with an animation
+   ("IT MEANS YOU NO HARM"); 5 new sounds and 6 textures. The clues (birds bursting from
+   the trees near a jaguar, egrets in the shallows, fireflies along the caves' way) come
+   with their phases.
 3. **The phases, in order:** village, jungle, gorge, caves, swamp, lost city. Each is a
    stage of its own to play-test before the next. Each adds its creatures, sounds and
    textures.

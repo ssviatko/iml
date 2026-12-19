@@ -799,6 +799,25 @@ def t_feather():
     return canvas_tex(cv)
 
 
+def t_fish():
+    # 64 x 64: a fish's scales, dark olive along the back (v near 0 and 64: round its top),
+    # golden orange on its sides, pale under it
+    n = vnoise(64, 64, 8, 181)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.8 + 0.3 * n[y, x] + (0.12 if (x // 3 + y // 3) % 2 == 0 else 0)
+            h = abs(((y + 32) % 64) - 32) / 32       # (0 at the top, 1 under it)
+            if h < 0.3:
+                c = (0.25, 0.3, 0.15)
+            elif h < 0.75:
+                c = (0.9, 0.55, 0.2)
+            else:
+                c = (0.85, 0.82, 0.7)
+            a[y, x] = np.array(c) * k
+    return from_rgb(a, 64, 64)
+
+
 def t_leech():
     # 64 x 64: slimy olive, a dark stripe down its back and orange spots along it
     n = vnoise(64, 64, 8, 171)
@@ -885,6 +904,12 @@ textures = [
     ('T_LEECHM', t_flat(rgb(0.55, 0.15, 0.12))),
     ('T_GLOWR', t_flat(rgb(1.0, 0.2, 0.1))),
     ('T_WEB', t_flat(rgb(0.85, 0.85, 0.8))),
+    ('T_DEER', t_fur(147, (0.62, 0.42, 0.24), (0.5, 0.33, 0.18))),
+    ('T_DEERW', t_flat(rgb(0.9, 0.87, 0.8))),
+    ('T_PARROT', t_fur(148, (0.88, 0.14, 0.08), (0.75, 0.1, 0.06))),
+    ('T_PARROTW', t_fur(149, (0.15, 0.4, 0.9), (0.95, 0.8, 0.15))),
+    ('T_BEAK', t_flat(rgb(0.88, 0.84, 0.72))),
+    ('T_FISH', t_fish()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1422,7 +1447,10 @@ for k in range(SKYN):
 
 # ---- the things: enemies, pickups, darts, the static sprites -----------------------------------
 # enemy types: 0 viper, 1 creeper, 2 warden, 3 jaguar, 4 bat, 5 cave spider, 6 macaque, 7 masked
-# guardian, 8 leech; each its behaviour (beh: vinemodels.BEHAVIOURS, 0 a walker)
+# guardian, 8 leech, 9 deer, 10 parrot, 11 fish, 12 fireflies; each its behaviour (beh: 0 a
+# walker, 1 pouncer, 2 flier, 3 lurker, 4 thief, 5 thrower, 6 clinger; the harmless: 7 wanderer,
+# 8 percher, 9 shoal, 10 glow). The harmless can't be hurt: no damage, reach or sight
+
 ETYPES = [
     # box half xy, half z, speed (/tick), hp, damage, reach, windup ticks, sight; the model's
     # animation: ticks a walking and an idle frame (as shifts)
@@ -1435,6 +1463,10 @@ ETYPES = [
     dict(hxy=0.25, hz=0.3, speed=4.0 / 60, hp=2, dmg=3, reach=0.9, windup=12, sight=12.0, wsh=1, ish=3, beh=4),
     dict(hxy=0.3, hz=0.9, speed=1.6 / 60, hp=4, dmg=12, reach=1.3, windup=40, sight=16.0, wsh=3, ish=4, beh=5),
     dict(hxy=0.2, hz=0.1, speed=1.6 / 60, hp=2, dmg=2, reach=0.6, windup=30, sight=6.0, wsh=2, ish=3, beh=6),
+    dict(hxy=0.3, hz=0.55, speed=4.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=4, beh=7),
+    dict(hxy=0.12, hz=0.15, speed=4.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=0, ish=4, beh=8),
+    dict(hxy=0.1, hz=0.06, speed=2.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
+    dict(hxy=0.3, hz=0.35, speed=0.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=3, beh=10),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -2065,9 +2097,9 @@ for ti, et in enumerate(ETYPES):
                     et['windup'], 0)
     # +40 sight; +44 the first pose's number, the walking and idle frames' ticks (shifts),
     # the strike's wind up frames a tick (/256); +48 triangles, +50 vertices; +52 LBASE
-    b += struct.pack('<IBBBBHHI', fx(et['sight']), ti * VM.NPOSES, et['wsh'], et['ish'],
-                     int(round(256 * 4 / et['windup'])), len(tris), len(poses[0]), sym['LBASE%d' % ti])
-    b += struct.pack('<B', et.get('beh', 0))       # +56 its behaviour
+    b += struct.pack('<IBBBBHHI', fx(et['sight']), (ti * VM.NPOSES) & 0xff, et['wsh'], et['ish'],
+                     min(255, int(round(256 * 4 / et['windup']))) if et['dmg'] else 0, len(tris), len(poses[0]), sym['LBASE%d' % ti])
+    b += struct.pack('<BBH', et.get('beh', 0), 0, ti * VM.NPOSES)    # +56 its behaviour; +58 its first pose (a word)
     et_b += b + bytes(64 - len(b))
 bank('C')
 place('ETYPES', et_b)
@@ -2195,7 +2227,7 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
-    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56, 'ET_POSEW': 58,
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,

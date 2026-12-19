@@ -190,6 +190,16 @@ B_LURK		equ	3		; hangs still till you come under it, then drops
 B_THIEF		equ	4		; snatches some treasure and runs; strike it to get it back
 B_THROW		equ	5		; keeps its distance and throws spears
 B_CLING		equ	6		; swims at you in the water, clings on and drains you till struck
+B_WANDER	equ	7		; (the harmless, from here on) grazes, ambles, flees from you
+B_PERCH		equ	8		; sits, flies off when you come near, lands again further on
+B_SHOAL		equ	9		; swims round with its shoal, darts off from you
+B_GLOW		equ	10		; fireflies: drift round where they started
+FLEER		equ	$40000		; a wanderer flees when you come within 4
+PERCHR		equ	$38000		; a percher flies off within 3.5
+STANDT		equ	50		; ticks the machete is stood down
+ASTAND		equ	-6500		; its angle, stood down (the blade tipped over, toward the middle)
+SDROP		equ	5		; pixels the grip drops a step (12 steps)
+LOADWAIT	equ	180		; ticks of loading before it says so (3 seconds)
 LEAPMIN		equ	$28000		; a pouncer leaps from 2.5 to 6.5 away
 LEAPMAX		equ	$68000
 CROUCHT		equ	28		; ticks it crouches first
@@ -234,7 +244,7 @@ ET_HP		equ	32
 ET_DMG		equ	34
 ET_WINDUP	equ	36
 ET_SIGHT	equ	40
-ET_POSE		equ	44		; (bytes) its first pose's number in POSEADDR
+ET_POSE		equ	44		; (bytes) its first pose's number in POSEADDR (the low byte: ET_POSEW)
 ET_WSH		equ	45		; the walk's frames: ticks a frame (a shift)
 ET_ISH		equ	46		; the idle frames' (a shift)
 ET_STRK		equ	47		; the wind up's frames a tick (/256)
@@ -306,6 +316,8 @@ ET_LBASE	equ	52		; (long, little endian) its triangles' own light
 
 start:
 	movem.l	d0-d7/a0-a6,-(sp)
+	clr.b	vidup
+	bsr	loadstart
 	bsr	loadall			; the data, the sounds and the phase, from /GAMES/VC
 	beq.s	.ok
 	bsr	loadfail		; (couldn't: say why, back to the monitor)
@@ -313,6 +325,7 @@ start:
 	rts
 .ok	move.b	IO_VIDMODE,oldmode
 	move.b	#6,IO_VIDMODE
+	st	vidup			; (loading from now on says so on the screen)
 	clr.b	IO_GR_SPRITES_ON
 	clr.l	IO_GR_LAYER
 	move.b	d0,IO_KEYQ_CLEAR
@@ -944,7 +957,10 @@ loadall:
 ; worked, else d0 = the error and a0 = its path
 loadphase:
 	movem.l	d1-d2/a1,-(sp)
-	add.b	#'0',d0
+	tst.b	vidup			; (in the game: its own clock for the loading line)
+	beq.s	.l0
+	bsr	loadstart
+.l0	add.b	#'0',d0
 	move.b	d0,f_phase+16
 	lea	f_phase,a0
 	move.l	#PHASE,d1
@@ -985,6 +1001,7 @@ loadfile:
 	lsl.w	#8,d0
 	move.b	mli_read+7,d0
 	add.l	d0,d1
+	bsr	loadtick
 	bra.s	.r
 .e	moveq	#0,d2			; the end of the file: done
 	cmp.b	#E_EOF,d0
@@ -995,6 +1012,66 @@ loadfile:
 	jsr	MLI
 	move.l	d2,d0			; Z set if it worked
 .x	movem.l	(sp)+,d1-d2/d6/a0-a1/a6	; (movem keeps the flags)
+	rts
+
+; a load begins: its time, no dots yet
+loadstart:
+	move.l	d0,-(sp)
+	bsr	getticks
+	move.w	d0,loadt0
+	clr.w	loadn
+	move.l	(sp)+,d0
+	rts
+
+; after each READ: once a load has taken LOADWAIT ticks, it says so, with a dot each 4 READs
+; (128K) - on the text screen while the game starts, on the page shown afterwards
+loadtick:
+	movem.l	d0-d2/a0-a2,-(sp)
+	bsr	getticks
+	sub.w	loadt0,d0
+	cmp.w	#LOADWAIT,d0
+	blo	.x
+	addq.w	#1,loadn
+	move.w	loadn,d0
+	tst.b	vidup
+	bne.s	.g
+	cmp.w	#1,d0			; the text screen: the words once, then the dots
+	bne.s	.t1
+	lea	t_loadcon,a1
+	bsr	conprint
+	bra	.x
+.t1	and.w	#3,d0
+	bne	.x
+	move.b	#'.',IO_CON_CHAROUT
+	move.b	d0,IO_CON_REGISTER
+	bra	.x
+.g	lea	msgbuf2,a2		; the page shown: "LOADING" and up to 24 dots, on black
+	lea	t_load2,a0
+	bsr	sb_str
+	move.w	loadn,d1
+	lsr.w	#2,d1
+	and.w	#31,d1
+	cmp.w	#24,d1
+	bls.s	.g1
+	moveq	#24,d1
+.g1	moveq	#'.',d0
+	bra.s	.g3
+.g2	move.b	d0,(a2)+
+.g3	dbra	d1,.g2
+	moveq	#3,d1			; (spaces after: over the last frame's words)
+.g4	move.b	#' ',(a2)+
+	dbra	d1,.g4
+	clr.b	(a2)
+	move.b	IO_VIEWPAGE,IO_DRAWPAGE
+	move.b	#1,IO_GR_CHAR_SCALE
+	clr.b	IO_GR_CHAR_BG		; (black behind it)
+	clr.b	IO_GR_CHAR_BG+1
+	move.w	#$fe8,d0
+	move.w	#8,d1
+	move.w	#263,d2
+	lea	msgbuf2,a0
+	bsr	print
+.x	movem.l	(sp)+,d0-d2/a0-a2
 	rts
 
 ; the low 24 bits of d0 at a1, little endian (d0 kept)
@@ -1382,11 +1459,14 @@ hurt:
 
 ; the totem's blast: every enemy within 3 across (and 2 in height) falls dead
 totemblast:
-	movem.l	d0-d1/d7/a1,-(sp)
+	movem.l	d0-d1/d7/a1-a2,-(sp)
 	lea	enram,a1
 	COUNT	ph_nen,d7,.x
 .e	cmp.w	#5,E_STATE(a1)
 	bge.s	.n
+	bsr	etype			; (not the harmless)
+	cmp.b	#B_WANDER,ET_BEH(a2)
+	bhs.s	.n
 	move.l	E_Z(a1),d0
 	sub.l	pz,d0
 	bpl.s	.z
@@ -1407,7 +1487,7 @@ totemblast:
 	bsr	esfx
 .n	lea	ESZ(a1),a1
 	dbra	d7,.e
-.x	movem.l	(sp)+,d0-d1/d7/a1
+.x	movem.l	(sp)+,d0-d1/d7/a1-a2
 	rts
 
 ; a message: a0
@@ -3163,13 +3243,28 @@ camera:
 ; ---- the machete --------------------------------------------------------------------------------
 
 machete:
-	tst.w	swing
+	tst.w	standdown		; (stood down: nothing till it is back up)
+	beq.s	.m0
+	move.w	standdown,d0
+	sub.w	dt,d0
+	bpl.s	.m1
+	moveq	#0,d0
+.m1	move.w	d0,standdown
+	rts
+.m0	tst.w	swing
 	bne.s	.sw
 	tst.b	over
 	bne.s	.d
 	tst.b	attack
 	beq.s	.d
-	move.w	#SWINGT,swing
+	bsr	harmnear		; only a harmless creature in reach: the blade lowered
+	beq.s	.m2
+	move.w	#STANDT,standdown
+	moveq	#SFX_SHEATHE,d0
+	bsr	sfx
+	lea	m_harmless,a0
+	bra	say
+.m2	move.w	#SWINGT,swing
 	moveq	#SFX_SWING,d0
 	bra	sfx
 .sw	move.w	swing,d1		; the tick it lands passes: hit
@@ -3194,30 +3289,10 @@ hitenemies:
 	cmp.w	#5,d0
 	bge	.n			; (dead, gone)
 	bsr	etype
-	move.l	E_Z(a1),d0		; near enough in height
-	sub.l	pz,d0
-	bpl.s	.h0
-	neg.l	d0
-.h0	cmp.l	#$14000,d0
+	cmp.b	#B_WANDER,ET_BEH(a2)	; (the harmless: the blade passes through)
 	bhs	.n
-	move.l	E_X(a1),d0
-	sub.l	px,d0
-	move.l	E_Y(a1),d1
-	sub.l	py,d1
-	movem.l	d0-d1,-(sp)
-	bsr	hypot
-	move.l	d0,d4			; d4 = the distance
-	movem.l	(sp)+,d0-d1
-	GETL	ET_HXY(a2),d3
-	add.l	#REACH,d3
-	cmp.l	d3,d4
-	bge	.n
-	move.w	yaw,d2
-	bsr	along			; d0 = how far ahead
-	move.l	d4,d1
-	lsr.l	#1,d1			; ahead at least half the distance (60 degrees each way)
-	cmp.l	d1,d0
-	blt	.n
+	bsr	inreach
+	beq	.n
 	; a hit: it reels back, and dies at no health left
 	move.w	yaw,d0
 	bsr	sincos
@@ -3246,6 +3321,64 @@ hitenemies:
 .n	lea	ESZ(a1),a1
 	dbra	d7,.e
 .x	rts
+
+; d0 = 1 (Z clear) if the enemy a1 (type a2) is in the machete's reach: near enough in height,
+; within its edge plus REACH across, and ahead (60 degrees either way); else 0 (Z set)
+inreach:
+	movem.l	d1-d4,-(sp)
+	move.l	E_Z(a1),d0
+	sub.l	pz,d0
+	bpl.s	.h0
+	neg.l	d0
+.h0	cmp.l	#$14000,d0
+	bhs.s	.no
+	move.l	E_X(a1),d0
+	sub.l	px,d0
+	move.l	E_Y(a1),d1
+	sub.l	py,d1
+	movem.l	d0-d1,-(sp)
+	bsr	hypot
+	move.l	d0,d4			; d4 = the distance
+	movem.l	(sp)+,d0-d1
+	GETL	ET_HXY(a2),d3
+	add.l	#REACH,d3
+	cmp.l	d3,d4
+	bge.s	.no
+	move.w	yaw,d2
+	bsr	along			; d0 = how far ahead
+	move.l	d4,d1
+	lsr.l	#1,d1			; ahead at least half the distance
+	cmp.l	d1,d0
+	blt.s	.no
+	moveq	#1,d0
+	bra.s	.x
+.no	moveq	#0,d0
+.x	movem.l	(sp)+,d1-d4
+	tst.l	d0
+	rts
+
+; d0 = 1 (Z clear) if a harmless creature is in the machete's reach and nothing else is
+harmnear:
+	movem.l	d1-d7/a1-a2,-(sp)
+	moveq	#0,d6
+	lea	enram,a1
+	COUNT	ph_nen,d7,.x
+.e	cmp.w	#5,E_STATE(a1)
+	bge.s	.n
+	bsr	etype
+	bsr	inreach
+	beq.s	.n
+	cmp.b	#B_WANDER,ET_BEH(a2)
+	blo.s	.no			; (something to strike: a swing)
+	moveq	#1,d6
+.n	lea	ESZ(a1),a1
+	dbra	d7,.e
+.x	move.l	d6,d0
+	movem.l	(sp)+,d1-d7/a1-a2
+	tst.l	d0
+	rts
+.no	moveq	#0,d6
+	bra.s	.x
 
 ; the enemy a1 (type a2) is struck: a thief drops what it stole and runs, a clinger lets go,
 ; a lurker drops, a pouncer's leap ends
@@ -3314,7 +3447,25 @@ AIDLE		equ	-2200
 ARAISE		equ	6500
 AEND		equ	-11500
 drawmachete:
-	moveq	#SWINGT,d1		; d1 = the ticks since the swing began
+	clr.w	sdf
+	tst.w	standdown
+	beq.s	.n0
+	moveq	#STANDT,d1		; stood down: 12 ticks lowering, held, 12 raising
+	sub.w	standdown,d1
+	bmi.s	.sd0			; (more than STANDT left: held)
+	cmp.w	#12,d1
+	blt.s	.sd1
+.sd0	move.w	standdown,d1
+	cmp.w	#12,d1
+	blt.s	.sd1
+	moveq	#12,d1
+.sd1	move.w	d1,sdf
+	move.w	#ASTAND-AIDLE,d0
+	muls	d1,d0
+	divs	#12,d0
+	add.w	#AIDLE,d0
+	bra	.a3
+.n0	moveq	#SWINGT,d1		; d1 = the ticks since the swing began
 	sub.w	swing,d1
 	tst.w	swing
 	bne.s	.a0
@@ -3359,6 +3510,11 @@ drawmachete:
 	neg.l	d1
 .b0	move.w	#MPY,d7
 	add.w	d1,d7			; d6, d7 = the grip
+	move.w	sdf,d0			; (stood down: lower, and a little to the right)
+	mulu	#SDROP,d0
+	add.w	d0,d7
+	lsr.w	#2,d0
+	add.w	d0,d6
 	; d = (sin, -cos) along the blade, p = (cos, sin) across it
 	lea	L_MACHETE+6,a0
 	move.w	#-MHW,d0		; c0 = P - p hw + d L
@@ -3564,7 +3720,9 @@ think:
 	bgt	.grav
 	move.w	#6,E_STATE(a1)
 	bra	.none
-.alive	; sees the player (no wall between, near enough, the player alive)?
+.alive	cmp.w	#B_WANDER,ebeh		; (the harmless: their own ways)
+	bhs	.harm
+	; sees the player (no wall between, near enough, the player alive)?
 	tst.b	over
 	bne.s	.nosee
 	btst	#0,34(a4)
@@ -4018,7 +4176,7 @@ think:
 	move.l	py,fty
 	move.l	pz,ftz
 	bsr	flyto
-	move.l	ph_waterz,d3		; (not out of the water)
+.sw2	move.l	ph_waterz,d3		; (not out of the water)
 	sub.l	#$1800,d3
 	sub.l	E_Z(a1),d3
 	cmp.l	E_MZ(a1),d3
@@ -4087,6 +4245,204 @@ think:
 	move.l	d0,12(a3)
 	move.l	d0,24(a3)
 	rts
+.harm	move.w	dt,d3			; the harmless: each its own way (T2 its timer)
+	add.w	d3,E_ANIM(a1)
+	sub.w	d3,E_T2(a1)
+	bpl.s	.hm0
+	clr.w	E_T2(a1)
+.hm0	move.w	ebeh,d3
+	cmp.w	#B_PERCH,d3
+	beq	.perch
+	cmp.w	#B_SHOAL,d3
+	beq	.shoal
+	cmp.w	#B_GLOW,d3
+	beq	.glow
+	; a wanderer: grazes (mode 0), ambles to a place near where it started (2), and flees
+	; from the player (1) while they are near, and a while after
+	tst.b	over
+	bne.s	.wd2
+	cmp.l	#FLEER,E_DIST(a1)
+	bgt.s	.wd2
+	cmp.w	#1,E_MODE(a1)
+	beq.s	.wd1
+	move.w	#1,E_MODE(a1)		; (startled: its sound)
+	move.l	d0,-(sp)
+	moveq	#0,d0
+	bsr	esfx
+	move.l	(sp)+,d0
+.wd1	move.w	#FLEET,E_T2(a1)
+.wd2	move.w	E_MODE(a1),d3
+	cmp.w	#1,d3
+	bne.s	.wd3
+	tst.w	E_T2(a1)		; fleeing
+	beq	.wd5
+	neg.l	d0
+	neg.l	d1
+	move.l	#$10000,d2
+	bsr	emove
+	bra	.grav
+.wd3	cmp.w	#2,d3
+	bne.s	.wd4
+	tst.w	E_T2(a1)		; ambling there (E_KBX, E_KBY: the place)
+	beq	.wd5
+	move.l	E_KBX(a1),d0
+	sub.l	E_X(a1),d0
+	move.l	E_KBY(a1),d1
+	sub.l	E_Y(a1),d1
+	movem.l	d0-d1,-(sp)
+	bsr	hypot
+	cmp.l	#$4000,d0
+	movem.l	(sp)+,d0-d1		; (the flags stay)
+	blt	.wd5
+	move.l	#$5000,d2
+	bsr	emove
+	bra	.grav
+.wd4	tst.w	E_T2(a1)		; grazing: then off to another place within 2.5
+	bne	.grav
+	move.w	#2,E_MODE(a1)
+	move.w	#240,E_T2(a1)
+	move.w	E_ANIM(a1),d0
+	mulu	#40503,d0
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	move.l	#$28000,d1
+	bsr	fxmul
+	add.l	E_HOMEX(a1),d0
+	move.l	d0,E_KBX(a1)
+	move.l	d4,d0
+	move.l	#$28000,d1
+	bsr	fxmul
+	add.l	E_HOMEY(a1),d0
+	move.l	d0,E_KBY(a1)
+	bra	.grav
+.wd5	clr.w	E_MODE(a1)		; grazes a while
+	move.w	E_ANIM(a1),d3
+	and.w	#127,d3
+	add.w	#150,d3
+	move.w	d3,E_T2(a1)
+	bra	.grav
+.perch	; a percher: sits still (mode 0); the player near, it flies off up and away (1), then
+	; glides down ahead till it lands (2)
+	tst.b	over
+	bne.s	.pe2
+	cmp.l	#PERCHR,E_DIST(a1)
+	bgt.s	.pe2
+	move.l	E_Z(a1),d3
+	sub.l	pz,d3
+	bpl.s	.pe0
+	neg.l	d3
+.pe0	cmp.l	#$30000,d3
+	bhs.s	.pe2
+	cmp.w	#1,E_MODE(a1)
+	beq.s	.pe1
+	move.w	#1,E_MODE(a1)		; (startled: its sound)
+	move.l	d0,-(sp)
+	moveq	#0,d0
+	bsr	esfx
+	move.l	(sp)+,d0
+.pe1	move.w	#100,E_T2(a1)
+.pe2	move.w	E_MODE(a1),d3
+	beq	.still
+	cmp.w	#1,d3
+	bne.s	.pe5
+	tst.w	E_T2(a1)
+	bne.s	.pe3
+	move.w	#2,E_MODE(a1)		; (far enough: down to land)
+	move.w	#300,E_T2(a1)
+.pe3	move.l	E_X(a1),d3		; away from the player, and up
+	add.l	d3,d3
+	sub.l	px,d3
+	move.l	d3,ftx
+	move.l	E_Y(a1),d3
+	add.l	d3,d3
+	sub.l	py,d3
+	move.l	d3,fty
+	move.l	E_HOMEZ(a1),d3
+	cmp.l	pz,d3
+	bge.s	.pe4
+	move.l	pz,d3
+.pe4	add.l	#$18000,d3
+	move.l	d3,ftz
+	bsr	flyto
+	bra	.grav
+.pe5	tst.b	E_GROUND(a1)		; gliding down ahead (the way it faces)
+	bne.s	.pe6
+	tst.w	E_T2(a1)
+	beq.s	.pe6
+	move.w	E_FACE(a1),d0
+	bsr	sincos
+	add.l	E_X(a1),d1
+	move.l	d1,ftx
+	add.l	E_Y(a1),d0
+	move.l	d0,fty
+	move.l	E_Z(a1),d3
+	sub.l	#$10000,d3
+	move.l	d3,ftz
+	bsr	flyto
+	bra	.grav
+.pe6	clr.w	E_MODE(a1)		; landed (or tired of looking): sits
+	moveq	#1,d0
+	bsr	esfx
+	bra	.still
+.shoal	; a fish: swims round where it started with its shoal; darts off from the player
+	; swimming near it
+	tst.b	wet
+	beq.s	.sh2
+	cmp.l	#$18000,E_DIST(a1)
+	bgt.s	.sh2
+	tst.w	E_T2(a1)
+	bne.s	.sh1
+	move.l	d0,-(sp)
+	moveq	#0,d0
+	bsr	esfx
+	move.l	(sp)+,d0
+.sh1	move.w	#40,E_T2(a1)
+.sh2	tst.w	E_T2(a1)
+	beq.s	.sh3
+	move.l	E_X(a1),d3		; darting away, at its depth
+	add.l	d3,d3
+	sub.l	px,d3
+	move.l	d3,ftx
+	move.l	E_Y(a1),d3
+	add.l	d3,d3
+	sub.l	py,d3
+	move.l	d3,fty
+	move.l	E_Z(a1),ftz
+	bra.s	.sh4
+.sh3	move.l	#$c000,d2		; round where it started, 0.75 out
+	move.w	#120,d3
+	bsr	circle
+	move.l	E_HOMEZ(a1),ftz
+.sh4	bsr	flyto
+	bra	.sw2
+.glow	; fireflies: drift round where they started, bobbing; drift off from the player near
+	cmp.l	#$18000,E_DIST(a1)
+	bgt.s	.gw1
+	move.w	#60,E_T2(a1)
+.gw1	tst.w	E_T2(a1)
+	beq.s	.gw2
+	move.l	E_X(a1),d3
+	add.l	d3,d3
+	sub.l	px,d3
+	move.l	d3,ftx
+	move.l	E_Y(a1),d3
+	add.l	d3,d3
+	sub.l	py,d3
+	move.l	d3,fty
+	move.l	E_HOMEZ(a1),ftz
+	bra.s	.gw3
+.gw2	move.l	#$8000,d2		; round, half a unit out
+	moveq	#60,d3
+	bsr	circle
+	move.w	E_ANIM(a1),d0		; bobbing a quarter up and down
+	mulu	#90,d0
+	bsr	sincos
+	asr.l	#2,d0
+	add.l	E_HOMEZ(a1),d0
+	move.l	d0,ftz
+.gw3	bsr	flyto
+	bra	.grav
 .none	move.l	E_X(a1),d0		; (no move)
 	LEL	d0
 	move.l	d0,4(a3)
@@ -4110,6 +4466,8 @@ floats:
 	bhs.s	.no
 	cmp.w	#B_FLY,ebeh
 	beq.s	.yes
+	cmp.w	#B_PERCH,ebeh		; (the percher, the shoal, the glow)
+	bhs.s	.yes
 	cmp.w	#B_CLING,ebeh
 	bne.s	.no
 	tst.w	E_MODE(a1)
@@ -4187,6 +4545,50 @@ flyto:
 	bge.s	.z2
 	move.l	d4,d0
 .z2	move.l	d0,E_MZ(a1)
+	movem.l	(sp)+,d0-d4
+	rts
+
+; the enemy a1 (type a2) moves the way of the vector d0, d1 at its speed times d2 (16.16)
+emove:
+	movem.l	d0-d4,-(sp)
+	bsr	atan2
+	bsr	sincos
+	move.l	d0,d3			; sin
+	move.l	d1,d4			; cos
+	GETL	ET_SPEED(a2),d0
+	move.l	d2,d1
+	bsr	fxmul
+	mulu	dt,d0			; (under 1: a word)
+	move.l	d0,d2
+	move.l	d4,d0
+	move.l	d2,d1
+	bsr	fxmul
+	move.l	d0,E_MX(a1)
+	move.l	d3,d0
+	move.l	d2,d1
+	bsr	fxmul
+	move.l	d0,E_MY(a1)
+	movem.l	(sp)+,d0-d4
+	rts
+
+; ftx, fty = a point d2 (16.16) from where the enemy a1 started, going round as its E_ANIM
+; times d3.w
+circle:
+	movem.l	d0-d4,-(sp)
+	move.w	E_ANIM(a1),d0
+	mulu	d3,d0
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	move.l	d2,d1
+	bsr	fxmul
+	add.l	E_HOMEX(a1),d0
+	move.l	d0,ftx
+	move.l	d4,d0
+	move.l	d2,d1
+	bsr	fxmul
+	add.l	E_HOMEY(a1),d0
+	move.l	d0,fty
 	movem.l	(sp)+,d0-d4
 	rts
 
@@ -4485,8 +4887,8 @@ settle:
 	lsr.w	d2,d3
 	and.w	#7,d3
 	add.w	d3,d1
-.pz	moveq	#0,d0
-	move.b	ET_POSE(a2),d0
+.pz	move.w	ET_POSEW(a2),d0
+	ror.w	#8,d0
 	add.w	d0,d1
 	lsl.w	#2,d1
 	lea	POSEADDR,a0
@@ -4504,7 +4906,10 @@ settle:
 	cmp.w	#4,E_STATE(a1)
 	bne.s	.l0
 	moveq	#16,d1
-.l0	cmp.w	E_LIGHT(a1),d1
+.l0	cmp.b	#B_GLOW,ET_BEH(a2)	; (fireflies: their own light)
+	bne.s	.l2
+	moveq	#15,d1
+.l2	cmp.w	E_LIGHT(a1),d1
 	beq.s	.l9
 	move.w	d1,E_LIGHT(a1)
 	lsl.w	#8,d1
@@ -5178,6 +5583,7 @@ m_pit:		dc.b	"YOU FALL INTO THE DARK",0
 m_steal:	dc.b	"A THIEF! IT RUNS OFF WITH YOUR TREASURE",0
 m_gotback:	dc.b	"YOU GET YOUR TREASURE BACK",0
 m_leech:	dc.b	"A LEECH! STRIKE IT TO GET IT OFF",0
+m_harmless:	dc.b	"IT MEANS YOU NO HARM",0
 m_mud:		dc.b	"SINKING MUD! GET OUT OF IT",0
 t_sp:		dc.b	" ",0
 t_of:		dc.b	" OF ",0
@@ -5216,6 +5622,8 @@ f_sound:	dc.b	17,"/GAMES/VC/VINESND"
 f_phase:	dc.b	16,"/GAMES/VC/PHASE7"		; (the digit: loadphase's)
 f_save:		dc.b	16,"/GAMES/VC/SAVE68"
 t_cant:		dc.b	13,"VINECROWN: CAN'T LOAD ",0
+t_loadcon:	dc.b	13,"VINECROWN: LOADING, PLEASE WAIT ",0
+t_load2:	dc.b	"LOADING",0
 t_err:		dc.b	" (ERROR $",0
 t_err2:		dc.b	")",13,0
 	even
@@ -5239,6 +5647,10 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_CHATTER,SFX_CHATTER,SFX_HIT,SFX_SHRIEK	; macaque
 		dc.b	SFX_WARCRY,SFX_THROW,SFX_HIT,SFX_GUARDDIE	; masked guardian
 		dc.b	SFX_SLURP,SFX_SLURP,SFX_HIT,SFX_SQUELCH		; leech
+		dc.b	SFX_SNORT,SFX_SNORT,SFX_HIT,SFX_SNORT		; deer
+		dc.b	SFX_SQUAWK,SFX_FLUTTER,SFX_HIT,SFX_SQUAWK	; parrot (1: landing)
+		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; fish
+		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; fireflies (silent)
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"
@@ -5330,6 +5742,8 @@ roll:		ds.w	1
 riding:		ds.w	1		; the mover stood on (-1 none)
 flash:		ds.w	1		; the red tint's strength
 swing:		ds.w	1		; ticks left of the machete's swing
+standdown:	ds.w	1		; ticks left of its stand-down
+sdf:		ds.w	1		; drawmachete: how far down (0-12)
 spiketime:	ds.w	1
 msgtime:	ds.w	1
 bob:		ds.w	1
@@ -5340,6 +5754,10 @@ turn:		ds.w	1
 fwd:		ds.w	1
 strafe:		ds.w	1
 oldmode:	ds.b	1
+vidup:		ds.b	1		; the game's screen is up (loading says so there)
+	even
+loadt0:		ds.w	1		; when the load began (ticks)
+loadn:		ds.w	1		; READs since it began saying so
 back:		ds.b	1
 prevm:		ds.b	1
 prevjump:	ds.b	1

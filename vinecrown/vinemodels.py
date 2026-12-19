@@ -1,5 +1,5 @@
 # vinemodels.py - Vinecrown's creatures as triangle models (vinegen.py uses it): a viper, a
-# creeper, a warden, a jaguar, a bat, a cave spider, a macaque, a masked guardian and a leech, each a mesh whose triangles stay the same and whose vertices are
+# creeper, a warden, a jaguar, a bat, a cave spider, a macaque, a masked guardian, a leech, a deer, a parrot, a fish and a cloud of fireflies, each a mesh whose triangles stay the same and whose vertices are
 # baked for every pose (keyframes): idle, walking, the strike (wind up, the blow, the
 # recovery), reeling, dying and asleep. The program picks the pose each frame by pointing
 # the enemy's VERTICES at it, and turns and places the model with its MATRIX.
@@ -66,6 +66,8 @@ class Model:
                 v2 = v2 + np.array((-0.06, 0, 0))          # (back inside the head: dark)
             if tag == 'tongue' and not pose.get('tongue'):
                 v2 = v2 * np.array((0.05, 1, 1))           # (in the mouth)
+            if tag and tag in pose.get('hide', ()):
+                v2 = v2 * 0.05                             # (a firefly dark: shrunk to a point)
             if tag == 'thread' and not pose.get('thread'):
                 v2 = v2 * np.array((1, 1, 0)) + np.array((0, 0, 0.12))   # (drawn in)
             M = W[j]
@@ -1122,6 +1124,194 @@ def leech_pose(kind, i):
 
 
 
+# ---- the harmless creatures (stage 3c): a deer (a wanderer), a parrot (a percher), a fish (a
+# shoal's) and a cloud of fireflies (a glow) -------------------------------------------------------
+
+def build_deer_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.75))
+    m.joint('neck', 'body', (0.28, 0, 0.06))
+    m.joint('head', 'neck', (0.1, 0, 0.3))
+    m.joint('tail', 'body', (-0.33, 0, 0.07))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'body', (0.22, 0.085 * s, -0.05))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.3))
+        m.joint('hip' + n, 'body', (-0.25, 0.085 * s, -0.03))
+        m.joint('kn' + n, 'hip' + n, (0.02, 0, -0.32))
+    D, W, K = 'T_DEER', 'T_DEERW', 'T_STONEDARK'
+    m.part('body', *tube((-0.35, 0, 0), (0.3, 0, 0.03), 0.13, 0.14, 8, D, seed=101))
+    m.part('body', *blob((-0.02, 0, -0.06), (0.27, 0.1, 0.07), W, lat=3, lon=8, seed=102))
+    m.part('neck', *tube((-0.02, 0, -0.02), (0.1, 0, 0.31), 0.075, 0.055, 6, D, seed=103))
+    m.part('head', *blob((0.03, 0, 0.02), (0.095, 0.06, 0.065), D, lat=4, lon=7, seed=104))
+    m.part('head', *box((0.13, 0, -0.015), (0.1, 0.055, 0.055), D))                 # (the muzzle)
+    m.part('head', *box((0.18, 0, -0.01), (0.015, 0.04, 0.03), K))                  # (the nose)
+    for s in (1, -1):
+        m.part('head', *box((0.07, 0.05 * s, 0.035), (0.025, 0.012, 0.02), K))      # (the eyes)
+        m.part('head', *tube((-0.01, 0.04 * s, 0.06), (-0.05, 0.13 * s, 0.11), 0.03, 0.006, 4, D, caps=False))
+        m.part('head', *tube((0.0, 0.025 * s, 0.07), (-0.03, 0.07 * s, 0.24), 0.012, 0.006, 3, 'T_BARK', caps=False))
+        m.part('head', *tube((-0.015, 0.05 * s, 0.16), (0.04, 0.08 * s, 0.22), 0.008, 0.004, 3, 'T_BARK', caps=False))
+    m.part('tail', *tube((0, 0, 0), (-0.07, 0, -0.07), 0.035, 0.02, 4, W, seed=105))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.05), (0, 0, -0.3), 0.055, 0.032, 5, D, seed=106))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.36), 0.03, 0.02, 4, D, seed=107))
+        m.part('el' + n, *box((0.01, 0, -0.36), (0.04, 0.035, 0.03), K))
+        m.part('hip' + n, *tube((0, 0, 0.05), (0.02, 0, -0.32), 0.08, 0.04, 5, D, seed=108))
+        m.part('kn' + n, *tube((0, 0, 0), (-0.03, 0, -0.36), 0.03, 0.02, 4, D, seed=109))
+        m.part('kn' + n, *box((-0.02, 0, -0.36), (0.04, 0.035, 0.03), K))
+    return m
+
+
+def deer_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    a['tail'] = (0, -20, 0)
+    if kind == 'walk':          # (walking or bounding off: the program plays it faster)
+        ph = 2 * math.pi * i / NWALK
+        sw, cw = math.sin(ph), math.cos(ph)
+        for n, k in (('L', 1), ('R', -1)):
+            a['sh' + n] = (0, -28 * sw * k, 0)
+            a['el' + n] = (0, -40 * max(0, cw * k), 0)
+            a['hip' + n] = (0, 28 * sw * k, 0)
+            a['kn' + n] = (0, 35 * max(0, -cw * k), 0)
+        a['neck'] = (0, -5 + 4 * cw, 0)
+        a['head'] = (0, 8, 0)
+        a['tail'] = (0, -50, 0)
+        p['m']['body'] = (0, 0, 0.02 * abs(cw))
+    elif kind == 'idle':        # grazing: the head goes down, nibbles, comes up and looks round
+        ph = i / NIDLE
+        down = (0, 0.6, 1, 1, 1, 0.7, 0.2, 0)[i]
+        a['neck'] = (0, 105 * down, 0)
+        a['head'] = (10 * math.sin(2 * math.pi * ph) * (1 - down), 25 * down + 6 * math.sin(4 * math.pi * ph) * down, 0)
+        a['tail'] = (15 * math.sin(2 * math.pi * ph * 3), -15, 0)
+        for n in ('L', 'R'):
+            a['sh' + n] = (0, -6 * down, 0)
+    elif kind == 'dead' or kind == 'sleep':     # (never used: a harmless creature lies down)
+        p['m']['body'] = (0, 0, -0.55)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -80, 0)
+            a['el' + n] = (0, 150, 0)
+            a['hip' + n] = (0, -70, 0)
+            a['kn' + n] = (0, 140, 0)
+    else:                       # (alert: the head up high, the ears up)
+        a['neck'] = (0, -15, 0)
+        a['head'] = (0, 10, 0)
+    return p
+
+
+def build_parrot_rig():
+    # upright, sitting on its perch; flying, the body leans forward and the wings spread
+    m = Model()
+    m.joint('body', None, (0, 0, 0.06))
+    m.joint('head', 'body', (0.03, 0, 0.17))
+    m.joint('tail', 'body', (-0.03, 0, 0.01))
+    for s, n in SIDES:
+        m.joint('w' + n, 'body', (0.0, 0.045 * s, 0.13))
+    R, B, Y = 'T_PARROT', 'T_PARROTW', 'T_BEAK'
+    m.part('body', *blob((0, 0, 0.08), (0.06, 0.05, 0.095), R, lat=4, lon=7, seed=111))
+    m.part('head', *blob((0.015, 0, 0.02), (0.05, 0.042, 0.048), R, lat=4, lon=7, seed=112))
+    m.part('head', *box((0.06, 0, 0.0), (0.04, 0.022, 0.04), Y))                    # (the beak)
+    m.part('head', *box((0.075, 0, -0.025), (0.02, 0.014, 0.03), 'T_STONEDARK'))
+    for s in (1, -1):
+        m.part('head', *box((0.035, 0.036 * s, 0.03), (0.022, 0.012, 0.022), 'T_DEERW'))  # (white round the eye)
+        m.part('head', *box((0.04, 0.042 * s, 0.03), (0.01, 0.006, 0.01), 'T_STONEDARK'))
+    m.part('tail', *tube((0, 0, 0), (-0.07, 0, -0.24), 0.028, 0.008, 4, B, seed=113))
+    for s in (1, -1):                       # the feet, gripping
+        m.part('body', *tube((0.0, 0.022 * s, 0.0), (0.02, 0.022 * s, -0.06), 0.008, 0.006, 3, Y, caps=False))
+
+    def wing(s):
+        pts = [(0.03, 0, 0), (0.0, 0.22, 0.0), (-0.09, 0.2, -0.005), (-0.1, 0.05, -0.01), (-0.06, 0, 0)]
+        vs = [np.array((x, y * s, z)) for (x, y, z) in pts]
+        ts = [(0, k, k + 1, B, [(2, 2), (30, 4), (16, 30)], 3 | 4, None) for k in range(1, len(vs) - 1)]
+        return vs, ts
+    for s, n in SIDES:
+        m.part('w' + n, *wing(s))
+    return m
+
+
+def parrot_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind == 'walk':          # flying: leaning forward, the wings beating
+        ph = 2 * math.pi * i / NWALK
+        c = 50 * math.sin(ph) + 5
+        a['body'] = (0, 70, 0)
+        a['head'] = (0, -60, 0)
+        a['tail'] = (0, -10, 0)
+        a['wL'] = (0, -70, c)
+        a['wR'] = (0, -70, -c)
+        p['m']['body'] = (0, 0, 0.08 - 0.02 * math.sin(ph))
+    else:                       # sitting: the wings folded down its sides, the head looking round
+        ph = 2 * math.pi * i / NIDLE
+        a['wL'] = (0, 35, -84)
+        a['wR'] = (0, 35, 84)
+        a['head'] = (35 * math.sin(ph) if i % 4 < 2 else -25, 10 * math.sin(2 * ph), 0)
+        a['tail'] = (0, 0, 0)
+    return p
+
+
+def build_fish_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.05))
+    m.joint('tail', 'body', (-0.08, 0, 0))
+    F = 'T_FISH'
+    m.part('body', *blob((0, 0, 0), (0.1, 0.025, 0.045), F, lat=4, lon=6, seed=121))
+    m.part('body', *box((0.06, 0.022, 0.008), (0.012, 0.006, 0.012), 'T_STONEDARK'))
+    m.part('body', *box((0.06, -0.022, 0.008), (0.012, 0.006, 0.012), 'T_STONEDARK'))
+    fin = [((0.04, 0, 0.04), (-0.04, 0, 0.04), (-0.03, 0, 0.075))]                      # (the back fin)
+    tl = [((0.0, 0, 0.0), (-0.09, 0, 0.05), (-0.07, 0, 0.0)), ((0.0, 0, 0.0), (-0.07, 0, 0.0), (-0.09, 0, -0.05))]
+
+    def flat(tris):
+        vs, ts = [], []
+        for t in tris:
+            k = len(vs)
+            vs += [np.array(v) for v in t]
+            ts.append((k, k + 1, k + 2, F, [(2, 2), (30, 4), (16, 30)], 3 | 4, None))
+        return vs, ts
+    m.part('body', *flat(fin))
+    m.part('tail', *tube((0.02, 0, 0), (-0.03, 0, 0), 0.022, 0.012, 5, F, caps=False))
+    m.part('tail', *flat(tl))
+    return m
+
+
+def fish_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    amp = 35 if kind == 'walk' else 18
+    ph = 2 * math.pi * i / n
+    a['body'] = (-0.25 * amp * math.sin(ph), 0, 0)
+    a['tail'] = (amp * math.sin(ph - 1.2), 0, 0)
+    return p
+
+
+NFLY = 12
+FLYPOS = [(0.32 * math.cos(k * 2.4), 0.32 * math.sin(k * 2.4), 0.3 + 0.18 * math.sin(k * 1.7)) for k in range(NFLY)]
+
+
+def build_firefly_rig():
+    # a dozen glowing specks round a middle half a unit up, each on its own joint
+    m = Model()
+    for k in range(NFLY):
+        m.joint('f%d' % k, None, FLYPOS[k])
+        m.part('f%d' % k, *glowbox((0, 0, 0), (0.03, 0.03, 0.03), 'T_GLOWG'), 'f%d' % k)
+    return m
+
+
+def firefly_pose(kind, i):
+    # each speck wanders round its place, and some blink off
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    hide = []
+    for k in range(NFLY):
+        q = ph + k * 1.3
+        p['m']['f%d' % k] = (0.1 * math.sin(q), 0.1 * math.cos(q * 1.0 + k), 0.06 * math.sin(2 * q))
+        if (i + k * 3) % 8 in (0, 1):
+            hide.append('f%d' % k)
+    p['hide'] = hide
+    return p
+
+
 def pose_list():
     out = []
     for kind, n in (('idle', NIDLE), ('walk', NWALK), ('strike', NSTRIKE), ('hurt', 1), ('dead', NDEAD),
@@ -1165,7 +1355,7 @@ def light_tris(poses, tris, part_centroid=None):
 
 
 def build_all():
-    # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech]: (poses: a vertex array each, triangles: (corners, texture,
+    # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -1176,7 +1366,9 @@ def build_all():
     out.append((pw, light_tris(pw, tw)))
     for rig, posefn in ((build_jaguar_rig, jaguar_pose), (build_bat_rig, bat_pose), (build_spider_rig, spider_pose),
                         (build_macaque_rig, macaque_pose), (build_guardian_rig, guardian_pose),
-                        (build_leech_rig, leech_pose)):
+                        (build_leech_rig, leech_pose), (build_deer_rig, deer_pose),
+                        (build_parrot_rig, parrot_pose), (build_fish_rig, fish_pose),
+                        (build_firefly_rig, firefly_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

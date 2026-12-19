@@ -203,6 +203,14 @@ B_LURK		= 3			; hangs still till you come under it, then drops
 B_THIEF		= 4			; snatches some treasure and runs; strike it to get it back
 B_THROW		= 5			; keeps its distance and throws spears
 B_CLING		= 6			; swims at you in the water, clings on and drains you till struck
+B_WANDER	= 7			; (the harmless, from here on) grazes, ambles, flees from you
+B_PERCH		= 8			; sits, flies off when you come near, lands again further on
+B_SHOAL		= 9			; swims round with its shoal, darts off from you
+B_GLOW		= 10			; fireflies: drift round where they started
+FLEER		= $40000		; a wanderer flees when you come within 4
+PERCHR		= $38000		; a percher flies off within 3.5
+STANDT		= 50			; ticks the machete is stood down
+ASTAND		= -6500			; its angle, stood down (the blade tipped over, toward the middle)
 LEAPMIN		= $28000		; a pouncer leaps from 2.5 to 6.5 away
 LEAPMAX		= $68000
 CROUCHT		= 28			; ticks it crouches first
@@ -216,6 +224,7 @@ KEEPFAR		= $90000
 THROWGAP	= 100			; ticks between its throws
 SPEARSPD	= $2aaa			; a thrown spear flies 10 a second
 DRAINT		= 45			; a clinger drains its damage this often
+LOADWAIT	= 180			; ticks of loading before it says so (3 seconds)
 ; a thrown spear, in RAM (projram, through X)
 PR_X		= 0
 PR_Y		= 4
@@ -247,7 +256,7 @@ ET_HP		= 32
 ET_DMG		= 34
 ET_WINDUP	= 36
 ET_SIGHT	= 40
-ET_POSE		= 44			; (bytes) its first pose's number in POSEADDR
+ET_POSE		= 44			; (bytes) its first pose's number in POSEADDR (the low byte: ET_POSEW)
 ET_WSH		= 45			; the walk's frames: ticks a frame (a shift)
 ET_ISH		= 46			; the idle frames' (a shift)
 ET_STRK		= 47			; the wind up's frames a tick (/256)
@@ -616,6 +625,8 @@ start:
 	tcs
 	lda #MYDP
 	tcd
+	stz vidup
+	jsr loadstart
 	jsr loadall			; the data, the sounds and the phase, from /GAMES/VC
 	bcc .ok
 	jsr loadfail			; (couldn't: say why, back to the monitor)
@@ -640,6 +651,8 @@ start:
 	sta IO_MOUSEQ_CLEAR
 	sta IO_VIEWPAGE
 	+A16
+	lda #$ffff			; (loading from now on says so on the screen)
+	sta vidup
 	jsr snd_init
 	stz pitch
 	stz prevm
@@ -1510,7 +1523,10 @@ loadall:
 ; worked, else A = the error and lpath = its path
 !zone loadphase
 loadphase:
-	clc
+	ldx vidup			; (in the game: its own clock for the loading line)
+	beq +
+	jsr loadstart
++	clc
 	adc #'0'
 	+A8
 	sta f_phase+16
@@ -1564,6 +1580,7 @@ loadfile:
 	lda r0+2
 	adc #0
 	sta r0+2
+	jsr loadtick
 	bra .r
 .e	cmp #E_EOF			; the end of the file: done
 	bne +
@@ -1575,6 +1592,91 @@ loadfile:
 	lda lerr
 	cmp #1				; carry set if there was an error
 .x	rts
+
+; a load begins: its time, no dots yet. Keeps A
+!zone loadstart
+loadstart:
+	pha
+	lda IO_TICKS
+	sta loadt0
+	stz loadn
+	pla
+	rts
+
+; after each READ: once a load has taken LOADWAIT ticks, it says so, with a dot each 4 READs
+; (128K) - on the text screen while the game starts, on the page shown afterwards
+!zone loadtick
+loadtick:
+	lda IO_TICKS
+	sec
+	sbc loadt0
+	cmp #LOADWAIT
+	bcs +
+	rts
++	inc loadn
+	lda vidup
+	bne .g
+	lda loadn			; the text screen: the words once, then the dots
+	cmp #1
+	bne +
+	lda #t_loadcon
+	jmp conprint
++	and #3
+	bne .x
+	+A8
+	lda #'.'
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	+A16
+.x	rts
+.g	lda #msgbuf2			; the page shown: "LOADING" and up to 24 dots, on black
+	sta sbp
+	lda #t_load2
+	jsr sb_str
+	lda loadn
+	lsr
+	lsr
+	and #31
+	cmp #25
+	bcc +
+	lda #24
++	sta t4
+	ldy #0
+	+A8
+	lda #'.'
+-	cpy t4
+	beq +
+	sta (sbp), y
+	iny
+	bra -
++	lda #' '			; (spaces after: over the last frame's words)
+	sta (sbp), y
+	iny
+	sta (sbp), y
+	iny
+	sta (sbp), y
+	iny
+	sta (sbp), y
+	iny
+	lda #0
+	sta (sbp), y
+	lda IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	lda #1
+	sta IO_GR_CHAR_SCALE
+	lda #0				; (black behind it)
+	sta IO_GR_CHAR_BG
+	sta IO_GR_CHAR_BG+1
+	+A16
+	lda #$fe8
+	sta pcol
+	lda #8
+	sta ptx
+	lda #263
+	sta pty
+	lda #msgbuf2
+	sta pstr
+	jmp print
 
 ; the phase just loaded at PHASE: check its header and copy it into ph_world... (little
 ; endian, as it is). Carry clear if it is good; else A = E_BADDATA and lpath = its path
@@ -2089,6 +2191,26 @@ totemblast:
 +
 .e	lda enram+E_STATE, x
 	cmp #5
+	bcc +
+	jmp .n
++
+	phy				; (not the harmless: Y, pc kept)
+	lda pc
+	pha
+	lda pc+2
+	pha
+	jsr etype
+	ldy #ET_BEH
+	lda [pc], y
+	and #$ff
+	sta t1
+	pla
+	sta pc+2
+	pla
+	sta pc
+	ply
+	lda t1
+	cmp #B_WANDER
 	bcc +
 	jmp .n
 +
@@ -4380,13 +4502,29 @@ camera:
 
 !zone machete
 machete:
-	lda swing
+	lda standdown			; (stood down: nothing till it is back up)
+	beq .m0
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta standdown
+	rts
+.m0	lda swing
 	bne .sw
 	lda over
 	bne .d
 	lda attack
 	beq .d
-	lda #SWINGT
+	jsr harmnear			; only a harmless creature in reach: the blade lowered
+	beq .m2
+	lda #STANDT
+	sta standdown
+	lda #SFX_SHEATHE
+	jsr sfx
+	lda #m_harmless
+	jmp say
+.m2	lda #SWINGT
 	sta swing
 	lda #SFX_SWING
 	jmp sfx
@@ -4416,34 +4554,16 @@ hitenemies:
 	bcc +
 	jmp .n				; (dead, gone)
 +	jsr etype
-	+ldx32 r0, enram+E_Z		; near enough in height
-	+sub32 r0, pz
-	+abs32 r0
-	+cmpu32c r0, $14000
+	ldy #ET_BEH			; (the harmless: the blade passes through)
+	lda [pc], y
+	and #$ff
+	cmp #B_WANDER
 	bcc +
 	jmp .n
-+	+ldx32 r0, enram+E_X
-	+sub32 r0, px
-	+ldx32 r1, enram+E_Y
-	+sub32 r1, py
-	+mov32 r2, r0
-	+mov32 r3, r1
-	jsr hypot
-	+mov32 r4, r0			; r4 = the distance
-	+ldy32 r5, pc, ET_HXY
-	+addc32 r5, REACH
-	+diff r4, r5
-	+jge .n
-	+mov32 r0, r2
-	+mov32 r1, r3
-	lda yaw
-	jsr along			; r0 = how far ahead
-	+mov32 r1, r4
-	lsr r1+2			; ahead at least half the distance (60 degrees each way)
-	ror r1
-	+diff r0, r1
-	+jlt .n
-	; a hit: it reels back, and dies at no health left
++	jsr inreach
+	bne +
+	jmp .n
++	; a hit: it reels back, and dies at no health left
 	lda yaw
 	jsr sincos
 	+mov32 r0, cosv
@@ -4478,6 +4598,70 @@ hitenemies:
 	jmp .e
 +
 .x	rts
+
+; A = 1 (Z clear) if the enemy X (type at pc) is in the machete's reach: near enough in
+; height, within its edge plus REACH across, and ahead (60 degrees either way); else 0 (Z set).
+; r0-r5 changed
+!zone inreach
+inreach:
+	+ldx32 r0, enram+E_Z
+	+sub32 r0, pz
+	+abs32 r0
+	+cmpu32c r0, $14000
+	bcc +
+	jmp .no
++	+ldx32 r0, enram+E_X
+	+sub32 r0, px
+	+ldx32 r1, enram+E_Y
+	+sub32 r1, py
+	+mov32 r2, r0
+	+mov32 r3, r1
+	jsr hypot
+	+mov32 r4, r0			; r4 = the distance
+	+ldy32 r5, pc, ET_HXY
+	+addc32 r5, REACH
+	+diff r4, r5
+	+jge .no
+	+mov32 r0, r2
+	+mov32 r1, r3
+	lda yaw
+	jsr along			; r0 = how far ahead
+	+mov32 r1, r4
+	lsr r1+2			; ahead at least half the distance
+	ror r1
+	+diff r0, r1
+	+jlt .no
+	lda #1
+	rts
+.no	lda #0
+	rts
+
+; A = 1 (Z clear) if a harmless creature is in the machete's reach and nothing else is
+!zone harmnear
+harmnear:
+	stz hfound
+	ldx #0
+	+count ph_nen, .x
+.e	lda enram+E_STATE, x
+	cmp #5
+	bcs .n
+	jsr etype
+	jsr inreach
+	beq .n
+	ldy #ET_BEH
+	lda [pc], y
+	and #$ff
+	cmp #B_WANDER
+	bcc .no				; (something to strike: a swing)
+	lda #1
+	sta hfound
+.n	+addx ESZ
+	dec cnt
+	bne .e
+.x	lda hfound
+	rts
+.no	stz hfound
+	bra .x
 
 ; the enemy X (type at pc) is struck: a thief drops what it stole and runs, a clinger lets
 ; go, a lurker drops, a pouncer's leap ends. Keeps A, X, Y
@@ -4564,7 +4748,32 @@ ARAISE		= 6500
 AEND		= -11500
 !zone drawmachete
 drawmachete:
-	lda #SWINGT			; t1 = the ticks since the swing began
+	stz sdf
+	lda standdown
+	beq .n0
+	lda #STANDT			; stood down: 12 ticks lowering, held, 12 raising
+	sec
+	sbc standdown
+	bmi .sd0			; (more than STANDT left: held)
+	cmp #12
+	bcc .sd1
+.sd0	lda standdown
+	cmp #12
+	bcc .sd1
+	lda #12
+.sd1	sta sdf
+	sta IO_MATH_A
+	lda #ASTAND-AIDLE
+	sta IO_MATH_B
+	+mathop 2
+	lda #12
+	sta IO_MATH_B
+	+mathop 4
+	lda IO_MATH_A
+	clc
+	adc #AIDLE
+	jmp .a3
+.n0	lda #SWINGT			; t1 = the ticks since the swing began
 	sec
 	sbc swing
 	sta t1
@@ -4653,6 +4862,21 @@ drawmachete:
 +	clc
 	adc #MPY
 	sta macy			; macx, macy = the grip
+	lda sdf				; (stood down: lower, 5 a step, and a little to the right)
+	asl
+	asl
+	clc
+	adc sdf
+	pha
+	clc
+	adc macy
+	sta macy
+	pla
+	lsr
+	lsr
+	clc
+	adc macx
+	sta macx
 	; d = (sin, -cos) along the blade, p = (cos, sin) across it
 	+ldp pd, L_MACHETE+6
 	lda #-MHW			; c0 = P - p hw + d L
@@ -4909,7 +5133,11 @@ think:
 +	lda #6
 	sta enram+E_STATE, x
 	jmp .none
-.alive	; sees the player (no wall between, near enough, the player alive)?
+.alive	lda ebeh			; (the harmless: their own ways)
+	cmp #B_WANDER
+	bcc +
+	jmp .harm
++	; sees the player (no wall between, near enough, the player alive)?
 	lda over
 	bne .nosee
 	ldy #34
@@ -5531,7 +5759,7 @@ think:
 	+mov32 fty, py
 	+mov32 ftz, pz
 	jsr flyto
-	+mov32 r4, ph_waterz		; (not out of the water)
+.sw2	+mov32 r4, ph_waterz		; (not out of the water)
 	+addc32 r4, -$1800
 	lda r4
 	sec
@@ -5605,6 +5833,254 @@ think:
 	+sty32 pb, 12, r0
 	+sty32 pb, 24, r0
 	rts
+.harm	lda enram+E_ANIM, x		; the harmless: each its own way (T2 its timer)
+	clc
+	adc dt
+	sta enram+E_ANIM, x
+	lda enram+E_T2, x
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta enram+E_T2, x
+	lda ebeh
+	cmp #B_PERCH
+	bne +
+	jmp .perch
++	cmp #B_SHOAL
+	bne +
+	jmp .shoal
++	cmp #B_GLOW
+	bne +
+	jmp .glow
++	; a wanderer: grazes (mode 0), ambles to a place near where it started (2), and flees
+	; from the player (1) while they are near, and a while after
+	lda over
+	beq +
+	jmp .wd2
++	+ldx32 r4, enram+E_DIST
+	+diffc r4, FLEER
+	+jgt .wd2
+	lda enram+E_MODE, x
+	cmp #1
+	beq .wd1
+	lda #1				; (startled: its sound)
+	sta enram+E_MODE, x
+	lda #0
+	jsr esfx
+.wd1	lda #FLEET
+	sta enram+E_T2, x
+.wd2	lda enram+E_MODE, x
+	cmp #1
+	beq +
+	jmp .wd3
++	lda enram+E_T2, x		; fleeing
+	bne +
+	jmp .wd5
++	+neg32 r0
+	+neg32 r1
+	+ldc32 r2, $10000
+	jsr emove
+	jmp .grav
+.wd3	cmp #2
+	beq +
+	jmp .wd4
++	lda enram+E_T2, x		; ambling there (E_KBX, E_KBY: the place)
+	bne +
+	jmp .wd5
++	lda enram+E_KBX, x
+	sec
+	sbc enram+E_X, x
+	sta r0
+	lda enram+E_KBX+2, x
+	sbc enram+E_X+2, x
+	sta r0+2
+	lda enram+E_KBY, x
+	sec
+	sbc enram+E_Y, x
+	sta r1
+	lda enram+E_KBY+2, x
+	sbc enram+E_Y+2, x
+	sta r1+2
+	+mov32 r2, r0
+	+mov32 r3, r1
+	jsr hypot
+	+diffc r0, $4000
+	+jlt .wd5
+	+mov32 r0, r2
+	+mov32 r1, r3
+	+ldc32 r2, $5000
+	jsr emove
+	jmp .grav
+.wd4	lda enram+E_T2, x		; grazing: then off to another place within 2.5
+	beq +
+	jmp .grav
++	lda #2
+	sta enram+E_MODE, x
+	lda #240
+	sta enram+E_T2, x
+	lda enram+E_ANIM, x
+	sta IO_MATH_A
+	lda #40503
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	jsr sincos
+	+mov32 r0, cosv
+	+ldc32 r1, $28000
+	jsr fxmul
+	lda r0
+	clc
+	adc enram+E_HOMEX, x
+	sta enram+E_KBX, x
+	lda r0+2
+	adc enram+E_HOMEX+2, x
+	sta enram+E_KBX+2, x
+	+mov32 r0, sinv
+	jsr fxmul
+	lda r0
+	clc
+	adc enram+E_HOMEY, x
+	sta enram+E_KBY, x
+	lda r0+2
+	adc enram+E_HOMEY+2, x
+	sta enram+E_KBY+2, x
+	jmp .grav
+.wd5	stz enram+E_MODE, x		; grazes a while
+	lda enram+E_ANIM, x
+	and #127
+	clc
+	adc #150
+	sta enram+E_T2, x
+	jmp .grav
+.perch	; a percher: sits still (mode 0); the player near, it flies off up and away (1), then
+	; glides down ahead till it lands (2)
+	lda over
+	beq +
+	jmp .pe2
++	+ldx32 r4, enram+E_DIST
+	+diffc r4, PERCHR
+	+jgt .pe2
+	+ldx32 r4, enram+E_Z
+	+sub32 r4, pz
+	+abs32 r4
+	+cmpu32c r4, $30000
+	bcc +
+	jmp .pe2
++	lda enram+E_MODE, x
+	cmp #1
+	beq .pe1
+	lda #1				; (startled: its sound)
+	sta enram+E_MODE, x
+	lda #0
+	jsr esfx
+.pe1	lda #100
+	sta enram+E_T2, x
+.pe2	lda enram+E_MODE, x
+	bne +
+	jmp .still
++	cmp #1
+	beq +
+	jmp .pe5
++	lda enram+E_T2, x
+	bne .pe3
+	lda #2				; (far enough: down to land)
+	sta enram+E_MODE, x
+	lda #300
+	sta enram+E_T2, x
+.pe3	jsr awayfrom			; away from the player, and up
+	+ldx32 ftz, enram+E_HOMEZ
+	+diff ftz, pz
+	+jge .pe4
+	+mov32 ftz, pz
+.pe4	+addc32 ftz, $18000
+	jsr flyto
+	jmp .grav
+.pe5	lda enram+E_GROUND, x		; gliding down ahead (the way it faces)
+	bne .pe6
+	lda enram+E_T2, x
+	beq .pe6
+	lda enram+E_FACE, x
+	jsr sincos
+	lda cosv
+	clc
+	adc enram+E_X, x
+	sta ftx
+	lda cosv+2
+	adc enram+E_X+2, x
+	sta ftx+2
+	lda sinv
+	clc
+	adc enram+E_Y, x
+	sta fty
+	lda sinv+2
+	adc enram+E_Y+2, x
+	sta fty+2
+	+ldx32 ftz, enram+E_Z
+	+addc32 ftz, -$10000
+	jsr flyto
+	jmp .grav
+.pe6	stz enram+E_MODE, x		; landed (or tired of looking): sits
+	lda #1
+	jsr esfx
+	jmp .still
+.shoal	; a fish: swims round where it started with its shoal; darts off from the player
+	; swimming near it
+	lda wet
+	beq .sh2
+	+ldx32 r4, enram+E_DIST
+	+diffc r4, $18000
+	+jgt .sh2
+	lda enram+E_T2, x
+	bne .sh1
+	lda #0
+	jsr esfx
+.sh1	lda #40
+	sta enram+E_T2, x
+.sh2	lda enram+E_T2, x
+	beq .sh3
+	jsr awayfrom			; darting away, at its depth
+	+ldx32 ftz, enram+E_Z
+	bra .sh4
+.sh3	+ldc32 r2, $c000		; round where it started, 0.75 out
+	lda #120
+	jsr circle
+	+ldx32 ftz, enram+E_HOMEZ
+.sh4	jsr flyto
+	jmp .sw2
+.glow	; fireflies: drift round where they started, bobbing; drift off from the player near
+	+ldx32 r4, enram+E_DIST
+	+diffc r4, $18000
+	+jgt .gw1
+	lda #60
+	sta enram+E_T2, x
+.gw1	lda enram+E_T2, x
+	beq .gw2
+	jsr awayfrom
+	+ldx32 ftz, enram+E_HOMEZ
+	jmp .gw3
+.gw2	+ldc32 r2, $8000		; round, half a unit out
+	lda #60
+	jsr circle
+	lda enram+E_ANIM, x		; bobbing a quarter up and down
+	sta IO_MATH_A
+	lda #90
+	sta IO_MATH_B
+	+mathop 1
+	lda IO_MATH_A
+	jsr sincos
+	+mov32 r0, sinv
+	+asr32 r0
+	+asr32 r0
+	lda r0
+	clc
+	adc enram+E_HOMEZ, x
+	sta ftz
+	lda r0+2
+	adc enram+E_HOMEZ+2, x
+	sta ftz+2
+.gw3	jsr flyto
+	jmp .grav
 .none	+ldx32 r0, enram+E_X		; (no move)
 	+sty32 pb, 4, r0
 	+sty32 pb, 16, r0
@@ -5627,6 +6103,8 @@ floats:
 	lda ebeh
 	cmp #B_FLY
 	beq .yes
+	cmp #B_PERCH			; (the percher, the shoal, the glow)
+	bcs .yes
 	cmp #B_CLING
 	bne .no
 	lda enram+E_MODE, x
@@ -5749,6 +6227,78 @@ flyto:
 	+jge .z2
 	+mov32 r0, r4
 .z2	+stx32 enram+E_MZ, r0
+	rts
+
+; the enemy X (type at pc) moves the way of the vector r0, r1 at its speed times r2 (16.16).
+; r0-r2 changed
+!zone emove
+emove:
+	jsr atan2
+	jsr sincos
+	+ldy32 r0, pc, ET_SPEED
+	+mov32 r1, r2
+	jsr fxmul
+	lda dt				; (under 1: a word)
+	sta mulb
+	lda r0
+	jsr umul
+	+mov32 r1, step
+	+mov32 r0, cosv
+	jsr fxmul
+	+stx32 enram+E_MX, r0
+	+mov32 r0, sinv
+	jsr fxmul
+	+stx32 enram+E_MY, r0
+	rts
+
+; ftx, fty = a point r2 (16.16) from where the enemy X started, going round as its E_ANIM
+; times A. r0, r1 changed
+!zone circle
+circle:
+	sta IO_MATH_B
+	lda enram+E_ANIM, x
+	sta IO_MATH_A
+	+mathop 1
+	lda IO_MATH_A
+	jsr sincos
+	+mov32 r0, cosv
+	+mov32 r1, r2
+	jsr fxmul
+	lda r0
+	clc
+	adc enram+E_HOMEX, x
+	sta ftx
+	lda r0+2
+	adc enram+E_HOMEX+2, x
+	sta ftx+2
+	+mov32 r0, sinv
+	jsr fxmul
+	lda r0
+	clc
+	adc enram+E_HOMEY, x
+	sta fty
+	lda r0+2
+	adc enram+E_HOMEY+2, x
+	sta fty+2
+	rts
+
+; ftx, fty = the enemy X's place, as far again from the player (away from them)
+!zone awayfrom
+awayfrom:
+	lda enram+E_X, x
+	asl
+	sta ftx
+	lda enram+E_X+2, x
+	rol
+	sta ftx+2
+	+sub32 ftx, px
+	lda enram+E_Y, x
+	asl
+	sta fty
+	lda enram+E_Y+2, x
+	rol
+	sta fty+2
+	+sub32 fty, py
 	rts
 
 ; the player knocked on the way the pouncer X leaps (the more of its kbx, kby). Keeps A, X, Y
@@ -6209,9 +6759,8 @@ settle:
 	clc
 	adc t3
 .pz	sta t3
-	ldy #ET_POSE
+	ldy #ET_POSEW
 	lda [pc], y
-	and #$ff
 	clc
 	adc t3
 	asl
@@ -6241,6 +6790,13 @@ settle:
 	cmp #4
 	bne +
 	lda #16
+	sta t3
++	ldy #ET_BEH			; (fireflies: their own light)
+	lda [pc], y
+	and #$ff
+	cmp #B_GLOW
+	bne +
+	lda #15
 	sta t3
 +	lda t3
 	cmp enram+E_LIGHT, x
@@ -7119,6 +7675,7 @@ m_mud:		!text "SINKING MUD! GET OUT OF IT", 0
 m_steal:	!text "A THIEF! IT RUNS OFF WITH YOUR TREASURE", 0
 m_gotback:	!text "YOU GET YOUR TREASURE BACK", 0
 m_leech:	!text "A LEECH! STRIKE IT TO GET IT OFF", 0
+m_harmless:	!text "IT MEANS YOU NO HARM", 0
 m_over:		!text "THE JUNGLE CLAIMS YOU", 0
 m_won:		!text "THE CROWN OF VINES IS YOURS", 0
 m_againr:	!text "SPACE TO RISE AGAIN", 0
@@ -7176,6 +7733,9 @@ f_save:		!8 17
 		!text "/GAMES/VC/SAVE816"
 t_cant:		!8 13
 		!text "VINECROWN: CAN'T LOAD ", 0
+t_loadcon:	!8 13
+		!text "VINECROWN: LOADING, PLEASE WAIT ", 0
+t_load2:	!text "LOADING", 0
 t_err:		!text " (ERROR $", 0
 t_err2:		!text ")", 13, 0
 ; the MLI's parameter tables (24 bit pointers: filled in as they are used)
@@ -7284,6 +7844,9 @@ roll:		!16 0
 riding:		!16 0			; the mover stood on (-1 none)
 flash:		!16 0			; the red tint's strength
 swing:		!16 0			; ticks left of the machete's swing
+standdown:	!16 0			; ticks left of its stand-down
+sdf:		!16 0			; drawmachete: how far down (0-12)
+hfound:		!16 0			; harmnear's
 spiketime:	!16 0
 msgtime:	!16 0
 bob:		!16 0
@@ -7294,6 +7857,9 @@ turn:		!16 0			; this frame's: -1, 0, 1
 fwd:		!16 0
 strafe:		!16 0
 oldmode:	!16 0
+vidup:		!16 0			; $FFFF: the game's screen is up (loading says so there)
+loadt0:		!16 0			; when the load began (ticks)
+loadn:		!16 0			; READs since it began saying so
 back:		!16 0			; the page drawn on
 prevm:		!16 0			; M, Space, F/Ctrl as they were
 prevjump:	!16 0
@@ -7400,6 +7966,10 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_CHATTER, SFX_CHATTER, SFX_HIT, SFX_SHRIEK	; macaque
 		!8 SFX_WARCRY, SFX_THROW, SFX_HIT, SFX_GUARDDIE	; masked guardian
 		!8 SFX_SLURP, SFX_SLURP, SFX_HIT, SFX_SQUELCH		; leech
+		!8 SFX_SNORT, SFX_SNORT, SFX_HIT, SFX_SNORT		; deer
+		!8 SFX_SQUAWK, SFX_FLUTTER, SFX_HIT, SFX_SQUAWK	; parrot (1: landing)
+		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; fish
+		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; fireflies (silent)
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"
