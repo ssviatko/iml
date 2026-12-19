@@ -9,12 +9,16 @@
 # bushes, sinking mud, steam vents; lane B north: a swinging log, a swinging blade, a brazier
 # and a heap of brush that flares up; lane C west: planks over a bottomless pit, a stake pit
 # under leaves; lane D south: a rolling boulder, with an alcove to dodge into), two more
-# waystones. Run inside vinegen.py: its names (open_box, cells, box, mover, ...) are this
+# waystones. North of lane C, the wilds, a creature of each kind: a jaguar (it pounces) and a
+# macaque (it steals coins) in a glade, a masked guardian (it throws spears) in a ruined
+# court, a bat (it flies) and a cave spider (it drops from the ceiling) in a dark hall; and a
+# leech (it clings) in the pool; one more waystone, two more coins. Run inside vinegen.py: its names (open_box, cells, box, mover, ...) are this
 # file's too.
 
 PHASENUM = 0
-W, H = 54, 28               # the map, in cells: the clearing is 2-22 both ways, the way out
-                            # runs north into the cliff (y 22-24); the gallery is east of it
+W, H = 54, 46               # the map, in cells: the clearing is 2-22 both ways, the way out
+                            # runs north into the cliff (y 22-24); the gallery is east of it,
+                            # the wilds north of the gallery (y 28-44)
 
 PH_NAME = 'THE PROVING GROUND'
 PH_DESC = 'A CLEARING AND A GALLERY OF TRAPS, TO TRY THE JOURNEY'
@@ -60,6 +64,17 @@ def build_level():
                 cells[x][y] = [(0, ZTOP, OUT)]
     open_box(27, 29, 11, 22, 0, ZTOP, OUT)              # lane D, south (the boulder's)
     open_box(29, 31, 19, 21, 0, ZTOP, OUT)              # its alcove
+    # the wilds: a passage north from lane C to the glade; the ruined court east of it, with
+    # four pillars; the dark hall north of the court, roofed
+    open_box(30, 32, 25, 28, 0, ZTOP, OUT)
+    open_box(25, 38, 28, 44, 0, ZTOP, OUT)
+    open_box(38, 51, 28, 37, 0, ZTOP, TERR)
+    for (x, y) in ((41, 30), (41, 34), (47, 30), (47, 34)):
+        material[x][y] = TX['T_ZIGWALL']
+        cells[x][y] = [(3.0, ZTOP, TERR)]
+    for x in range(38, 51):
+        for y in range(37, 44):
+            cells[x][y] = [(0, 3.2, HALL), (6.5, ZTOP, CLIFFTOP)]
     # the stone block, and steps up its south face
     for x in range(BLK[0], BLK[1]):
         for y in range(BLK[2], BLK[3]):
@@ -151,12 +166,17 @@ hazards = [
 plates = [(31.0, 33.0, 8.0, 11.0, 0.0)]
 
 
-trees = [(4, 4), (20, 4), (3, 20.5), (20.5, 20.5)]
-palms = [(8.5, 7.5), (21, 10)]
+trees = [(4, 4), (20, 4), (3, 20.5), (20.5, 20.5), (26.5, 42.5), (36.5, 29.5)]
+palms = [(8.5, 7.5), (21, 10), (26, 30)]
 
-enemies = [(20, 7, 0, 0, 0), (8, 20, 0, 1, 0)]
+# the enemies: x, y, z (its feet), type (0 viper, 1 creeper, 3 jaguar, 4 bat, 5 cave spider, 6
+# macaque, 7 masked guardian, 8 leech), flags
+enemies = [(20, 7, 0, 0, 0), (8, 20, 0, 1, 0),
+           (30, 40, 0, 3, 0), (35, 33, 0, 6, 0), (48.5, 32, 0, 7, 0), (45, 41, 1.4, 4, 0), (41.5, 41.5, 2.2, 5, 0),
+           (5.5, 13.5, -1.45, 8, 0)]
 pickups = [
     (1, 6, 6, 0), (1, 18, 6, 0), (1, 17, 15, 2.0), (1, 6, 14.5, -1.5), (1, 3, 20, 0), (1, 21, 21, 0), (1, 21, 3, 0),
+    (1, 27, 41, 0), (1, 49.5, 42.5, 0),
     (2, 17.5, 15, 0),               # the relic, in the chamber
     (3, 15, 13, 2.0),               # a totem, on the block
     (4, 10, 10, 0), (4, 20.6, 13, 0),
@@ -169,7 +189,7 @@ DARTLEN = 2.9
 
 
 def ferns_list():
-    return [(6, 5, 0.0), (10, 20.5, 0.0), (21, 16, 0.0), (3, 12, 0.0)]
+    return [(6, 5, 0.0), (10, 20.5, 0.0), (21, 16, 0.0), (3, 12, 0.0), (33, 43, 0.0), (28, 34, 0.0)]
 
 
 def static_extra():
@@ -178,4 +198,4 @@ def static_extra():
 
 START = (12.0, 3.5, 0.45 + 1 / 128, 16384)
 SAVES = [(12.0, 6.5, 0.0, 16384), (10.5, 16.5, 0.0, 49152), (16.5, 16.5, 2.0, 16384), (49.0, 11.5, 0.0, 16384),
-         (46.0, 23.5, 0.0, 32768)]
+         (46.0, 23.5, 0.0, 32768), (31.0, 29.5, 0.0, 16384)]

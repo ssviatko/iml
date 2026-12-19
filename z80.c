@@ -49,7 +49,7 @@ int main(int argc, char **argv)
 	printf("started up io driver, qid_forward = %d qid_backchannel = %d\n", io_driver_qid_forward(), io_driver_qid_backchannel());
 	unsigned char *mem = mem_driver_buffer();
 	// wait for client to connect
-	io_driver_post_forward(IO_CMD_SERVERALIVE, 0);
+	io_driver_post_forward(IO_CMD_SERVERALIVE, IO_SERVER_Z80);
 	printf("waiting for client to connect...\n");
 	io_message_t msg;
 	while (io_driver_wait_backchannel(&msg) == -1) {

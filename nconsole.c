@@ -680,7 +680,9 @@ int main(int argc, char **argv)
 		io_driver_shutdown();
 		return 0;
 	}
-	// connect: the screen comes from the video memory, so no character stream
+	// the CPU at its default speed; connect: the screen comes from the video memory, so no
+	// character stream
+	mem_driver_default_speed(msg.byte);
 	io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
 	mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;	// (this console sets IO_VIDBUSY)
 	place_area();

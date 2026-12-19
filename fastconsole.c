@@ -513,7 +513,8 @@ int main(int argc, char **argv)
         fprintf(stderr, "fconsole: expected IO_CMD_SERVERALIVE from server!\n");
         exit(-1);
     }
-    // send CLIENTALIVE
+    // the CPU at its default speed, then CLIENTALIVE
+    mem_driver_default_speed(msg.byte);
     io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
     // sound (docs/audio.md): the device (or none: --no-sound) and the sound thread
     sound_start(mem_driver_buffer(), l_snd_none ? "none" : l_snd_device, l_snd_dump);

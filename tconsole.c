@@ -253,7 +253,8 @@ int main(int argc, char **argv)
 		fprintf(stderr, "tconsole: expected IO_CMD_SERVERALIVE from server!\n");
 		exit(-1);
 	}
-	// connect, asking for the console as a character stream
+	// the CPU at its default speed; connect, asking for the console as a character stream
+	mem_driver_default_speed(msg.byte);
 	io_driver_post_backchannel(IO_CMD_CLIENTALIVE, IO_CLIENT_TEXTSTREAM);
 	fprintf(stderr, "tconsole: connected. Ctrl-C quits, Ctrl-Alt-End resets.\n");
 

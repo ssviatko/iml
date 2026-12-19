@@ -1,5 +1,5 @@
-# vinemodels.py - Vinecrown's enemies as triangle models (vinegen.py uses it): a viper, a
-# creeper and a warden, each a mesh whose triangles stay the same and whose vertices are
+# vinemodels.py - Vinecrown's creatures as triangle models (vinegen.py uses it): a viper, a
+# creeper, a warden, a jaguar, a bat, a cave spider, a macaque, a masked guardian and a leech, each a mesh whose triangles stay the same and whose vertices are
 # baked for every pose (keyframes): idle, walking, the strike (wind up, the blow, the
 # recovery), reeling, dying and asleep. The program picks the pose each frame by pointing
 # the enemy's VERTICES at it, and turns and places the model with its MATRIX.
@@ -66,6 +66,8 @@ class Model:
                 v2 = v2 + np.array((-0.06, 0, 0))          # (back inside the head: dark)
             if tag == 'tongue' and not pose.get('tongue'):
                 v2 = v2 * np.array((0.05, 1, 1))           # (in the mouth)
+            if tag == 'thread' and not pose.get('thread'):
+                v2 = v2 * np.array((1, 1, 0)) + np.array((0, 0, 0.12))   # (drawn in)
             M = W[j]
             p = v2 @ M[:3, :3].T + M[:3, 3]
             cr = pose.get('crumble', 0)
@@ -553,6 +555,573 @@ def warden_pose(kind, i):
     return p
 
 
+
+# ---- stage 3b: the jaguar (a pouncer), a bat (a flier), a cave spider (a lurker), a macaque
+# (a thief), a masked guardian (a thrower) and a leech (a clinger) -------------------------------
+
+SIDES = ((1, 'L'), (-1, 'R'))
+
+
+def glowbox(c, s, tex):
+    # a glowing part (eyes): its own full light
+    ev, et = box(c, s, tex, df=3 | 64)
+    return ev, [(a, b, cc, t, uv, df, 255) for (a, b, cc, t, uv, df, _) in et]
+
+
+def build_jaguar_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.52))
+    m.joint('chest', 'body', (0.3, 0, 0.02))
+    m.joint('neck', 'chest', (0.12, 0, 0.08))
+    m.joint('head', 'neck', (0.13, 0, 0.06))
+    m.joint('tail1', 'body', (-0.42, 0, 0.02))
+    m.joint('tail2', 'tail1', (-0.3, 0, -0.04))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'chest', (0.03, 0.1 * s, -0.05))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.24))
+        m.joint('hip' + n, 'body', (-0.34, 0.1 * s, -0.02))
+        m.joint('kn' + n, 'hip' + n, (0.03, 0, -0.24))
+    J, D = 'T_JAGUAR', 'T_STONEDARK'
+    m.part('body', *tube((-0.44, 0, 0), (0.32, 0, 0.03), 0.15, 0.165, 8, J, seed=31))
+    m.part('body', *blob((-0.05, 0, -0.04), (0.3, 0.13, 0.12), J, lat=4, lon=8, seed=32))
+    m.part('chest', *blob((0.03, 0, 0.0), (0.17, 0.15, 0.18), J, lat=4, lon=8, seed=33))
+    m.part('neck', *tube((-0.02, 0, 0), (0.13, 0, 0.06), 0.11, 0.09, 6, J, seed=34))
+    m.part('head', *blob((0.03, 0, 0.01), (0.13, 0.115, 0.1), J, lat=4, lon=8, seed=35))
+    m.part('head', *box((0.15, 0, -0.03), (0.1, 0.1, 0.08), J))                   # (the muzzle)
+    m.part('head', *box((0.205, 0, -0.005), (0.02, 0.05, 0.03), D))               # (the nose)
+    for s in (1, -1):
+        m.part('head', *tube((-0.01, 0.06 * s, 0.07), (-0.02, 0.085 * s, 0.13), 0.035, 0.006, 4, J, caps=False))
+        m.part('head', *glowbox((0.115, 0.05 * s, 0.04), (0.02, 0.035, 0.022), 'T_GLOWY'), 'eye')
+    m.part('tail1', *tube((0, 0, 0), (-0.3, 0, -0.04), 0.05, 0.04, 5, J, seed=36))
+    m.part('tail2', *tube((0, 0, 0), (-0.3, 0, -0.06), 0.04, 0.025, 5, J, seed=37))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.04), (0, 0, -0.24), 0.07, 0.05, 6, J, seed=38))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.23), 0.048, 0.042, 5, J, seed=39))
+        m.part('el' + n, *blob((0.03, 0, -0.245), (0.065, 0.048, 0.03), J, lat=3, lon=6))
+        m.part('hip' + n, *tube((0, 0, 0.03), (0.03, 0, -0.24), 0.09, 0.06, 6, J, seed=40))
+        m.part('kn' + n, *tube((0, 0, 0), (-0.05, 0, -0.22), 0.05, 0.04, 5, J, seed=41))
+        m.part('kn' + n, *blob((-0.02, 0, -0.245), (0.065, 0.048, 0.03), J, lat=3, lon=6))
+    return m
+
+
+def jaguar_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    a['tail1'] = (0, -25, 0)
+    a['tail2'] = (0, 30, 0)
+    if kind == 'idle':
+        ph = 2 * math.pi * i / NIDLE
+        a['chest'] = (0, 2 * math.sin(ph), 0)
+        a['head'] = (20 * math.sin(ph * 0.5), 4 * math.sin(ph), 0)
+        a['tail1'] = (25 * math.sin(ph), -20, 0)
+        a['tail2'] = (25 * math.sin(ph - 1), 35, 0)
+        p['m']['body'] = (0, 0, 0.008 * math.sin(ph))
+    elif kind == 'walk':
+        ph = 2 * math.pi * i / NWALK
+        sw, cw = math.sin(ph), math.cos(ph)
+        for n, k in (('L', 1), ('R', -1)):
+            a['sh' + n] = (0, -26 * sw * k, 0)
+            a['el' + n] = (0, 35 * max(0, cw * k), 0)
+            a['hip' + n] = (0, 26 * sw * k, 0)
+            a['kn' + n] = (0, -10 + 30 * max(0, -cw * k), 0)
+        a['chest'] = (4 * sw, 0, 0)
+        a['head'] = (-4 * sw, 3 * cw, 0)
+        a['tail1'] = (20 * sw, -20, 0)
+        a['tail2'] = (20 * math.sin(ph - 1), 30, 0)
+        p['m']['body'] = (0, 0, 0.015 * abs(cw))
+    elif kind == 'strike':
+        if i < 4:       # crouching, gathering to leap
+            q = (i + 1) / 4
+            p['m']['body'] = (-0.04 * q, 0, -0.13 * q)
+            a['chest'] = (0, 6 * q, 0)
+            a['neck'] = (0, 14 * q, 0)
+            a['head'] = (0, -18 * q, 0)
+            for s, n in SIDES:
+                a['sh' + n] = (0, -22 * q, 0)
+                a['el' + n] = (0, 45 * q, 0)
+                a['hip' + n] = (0, -30 * q, 0)
+                a['kn' + n] = (0, 40 * q, 0)
+            a['tail1'] = (10 * math.sin(i * 2.1), -10 + 15 * q, 0)
+        elif i == 4:    # the leap: stretched out
+            p['root_r'] = (0, -12, 0)
+            p['m']['body'] = (0, 0, 0.04)
+            for s, n in SIDES:
+                a['sh' + n] = (0, -75, 0)
+                a['el' + n] = (0, -15, 0)
+                a['hip' + n] = (0, 65, 0)
+                a['kn' + n] = (0, 10, 0)
+            a['neck'] = (0, -10, 0)
+            a['head'] = (0, 10, 0)
+            a['tail1'] = (0, -5, 0)
+            a['tail2'] = (0, 5, 0)
+        else:           # landing
+            p['m']['body'] = (0, 0, -0.07)
+            for s, n in SIDES:
+                a['sh' + n] = (0, -30, 0)
+                a['el' + n] = (0, 30, 0)
+                a['hip' + n] = (0, -15, 0)
+                a['kn' + n] = (0, 30, 0)
+    elif kind == 'hurt':
+        a['chest'] = (12, 0, 10)
+        a['head'] = (25, -15, 15)
+        p['m']['body'] = (-0.04, 0, -0.04)
+        for s, n in SIDES:
+            a['el' + n] = (0, 20, 0)
+            a['kn' + n] = (0, 20, 0)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        p['root_r'] = (0, 0, 88 * q ** 1.3)
+        p['root_t'] = (0, 0.3 * q, 0.16 * q)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -20 * q, 0)
+            a['el' + n] = (0, 30 * q, 0)
+            a['hip' + n] = (0, 15 * q, 0)
+            a['kn' + n] = (0, 20 * q, 0)
+        a['head'] = (0, 20 * q, 25 * q)
+        a['tail1'] = (0, 0, 0)
+        p['eyes_off'] = q > 0.8
+    else:   # asleep: lying down, the head on its paws
+        p['m']['body'] = (0, 0, -0.32)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -80, 0)
+            a['el' + n] = (0, 0, 0)
+            a['hip' + n] = (0, -70, 0)
+            a['kn' + n] = (0, 125, 0)
+        a['neck'] = (0, 25, 0)
+        a['head'] = (0, -10, 0)
+        a['tail1'] = (60, -5, 0)
+        a['tail2'] = (60, 0, 0)
+        p['eyes_off'] = True
+    return p
+
+
+def build_bat_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.2))
+    m.joint('head', 'body', (0.08, 0, 0.02))
+    for s, n in SIDES:
+        m.joint('w' + n, 'body', (0.0, 0.055 * s, 0.025))
+        m.joint('t' + n, 'w' + n, (0.0, 0.2 * s, 0.0))
+    F, W = 'T_BATFUR', 'T_BATWING'
+    m.part('body', *blob((0, 0, 0), (0.095, 0.065, 0.07), F, lat=4, lon=7, rough=0.1, seed=50))
+    m.part('body', *tube((-0.08, 0.02, -0.04), (-0.12, 0.03, -0.09), 0.012, 0.006, 3, F, caps=False))
+    m.part('body', *tube((-0.08, -0.02, -0.04), (-0.12, -0.03, -0.09), 0.012, 0.006, 3, F, caps=False))
+    m.part('head', *blob((0.03, 0, 0.0), (0.05, 0.045, 0.045), F, lat=4, lon=6, seed=51))
+    m.part('head', *box((0.08, 0, -0.012), (0.03, 0.03, 0.025), 'T_STONEDARK'))
+    for s in (1, -1):
+        m.part('head', *tube((0.01, 0.025 * s, 0.03), (-0.005, 0.045 * s, 0.1), 0.018, 0.003, 3, F, caps=False))
+        m.part('head', *glowbox((0.07, 0.02 * s, 0.012), (0.012, 0.015, 0.012), 'T_GLOWR'), 'eye')
+
+    def membrane(pts, s):
+        # a flat wing piece: a fan of see-through triangles from its first corner
+        vs = [np.array((x, y * s, z)) for (x, y, z) in pts]
+        ts = [(0, k, k + 1, W, [(2, 2), (30, 4), (16, 30)], 3 | 4, None) for k in range(1, len(vs) - 1)]
+        return vs, ts
+    for s, n in SIDES:
+        m.part('w' + n, *membrane([(0.03, 0, 0), (0.04, 0.2, 0), (-0.06, 0.2, -0.01), (-0.11, 0.08, -0.01),
+                                   (-0.07, 0, 0)], s))
+        m.part('w' + n, *tube((0.03, 0, 0), (0.04, 0.2 * s, 0), 0.01, 0.008, 3, F, caps=False))
+        m.part('t' + n, *membrane([(0.04, 0, 0), (0.0, 0.22, 0.01), (-0.07, 0.15, 0), (-0.06, 0, -0.01)], s))
+        m.part('t' + n, *tube((0.04, 0, 0), (0.0, 0.22 * s, 0.01), 0.008, 0.004, 3, F, caps=False))
+    return m
+
+
+def bat_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+
+    def flap(ph, amp=55, lift=10):
+        c = amp * math.sin(ph) + lift
+        a['wL'] = (0, 0, c)
+        a['wR'] = (0, 0, -c)
+        a['tL'] = (0, 0, 0.5 * amp * math.sin(ph - 0.7))
+        a['tR'] = (0, 0, -0.5 * amp * math.sin(ph - 0.7))
+        p['m']['body'] = (0, 0, -0.025 * math.sin(ph))
+    if kind in ('idle', 'walk'):
+        n = NIDLE if kind == 'idle' else NWALK
+        flap(2 * math.pi * i / n, 50 if kind == 'idle' else 62)
+        a['head'] = (8 * math.sin(2 * math.pi * i / n), 0, 0)
+    elif kind == 'strike':
+        if i < 4:
+            q = (i + 1) / 4
+            a['wL'] = (-25 * q, 0, 70 * q)
+            a['wR'] = (25 * q, 0, -70 * q)
+            a['tL'] = (0, 0, 30 * q)
+            a['tR'] = (0, 0, -30 * q)
+            a['head'] = (0, -25 * q, 0)
+            p['m']['body'] = (-0.04 * q, 0, 0.03 * q)
+        elif i == 4:
+            a['wL'] = (20, 0, -45)
+            a['wR'] = (-20, 0, 45)
+            a['head'] = (0, 15, 0)
+            p['m']['body'] = (0.12, 0, -0.03)
+        else:
+            flap(1.0)
+    elif kind == 'hurt':
+        flap(-1.2, 30)
+        p['root_r'] = (20, 0, 35)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        a['wL'] = (70 * q, 0, -20 * q)
+        a['wR'] = (-70 * q, 0, 20 * q)
+        a['tL'] = (0, 0, -60 * q)
+        a['tR'] = (0, 0, 60 * q)
+        p['root_r'] = (0, 0, 160 * q)
+        p['root_t'] = (0, 0, 0.3 * q)
+        p['eyes_off'] = q > 0.5
+    else:   # roosting: hanging head down, the wings wrapped round it
+        a['wL'] = (75, 0, -30)
+        a['wR'] = (-75, 0, 30)
+        a['tL'] = (0, 0, -70)
+        a['tR'] = (0, 0, 70)
+        p['root_r'] = (0, 0, 180)
+        p['root_t'] = (0, 0, 0.4)
+        p['eyes_off'] = True
+    return p
+
+
+SPLEGX = (0.13, 0.06, -0.01, -0.08)
+SPLEGYAW = (-50, -18, 15, 45)
+
+
+def build_spider_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.26))
+    m.joint('abd', 'body', (-0.06, 0, 0.02))
+    for k in range(4):
+        for s, n in SIDES:
+            m.joint('l%d%s' % (k, n), 'body', (SPLEGX[k], 0.075 * s, 0))
+            m.joint('k%d%s' % (k, n), 'l%d%s' % (k, n), (0, 0.27 * s, 0.17))
+    S = 'T_SPIDER'
+    m.part('body', *blob((0.07, 0, 0), (0.13, 0.105, 0.075), S, lat=4, lon=8, rough=0.08, seed=60))
+    m.part('abd', *blob((-0.2, 0, 0.04), (0.21, 0.165, 0.15), S, lat=5, lon=9, rough=0.06, seed=61))
+    for s in (1, -1):
+        m.part('body', *tube((0.18, 0.03 * s, -0.01), (0.22, 0.02 * s, -0.09), 0.022, 0.005, 3, 'T_STONEDARK'))
+        for (ex, ey, ez) in ((0.19, 0.025, 0.035), (0.175, 0.055, 0.05)):
+            m.part('body', *glowbox((ex, ey * s, ez), (0.015, 0.02, 0.018), 'T_GLOWR'), 'eye')
+    for k in range(4):
+        for s, n in SIDES:
+            m.part('l%d%s' % (k, n), *tube((0, 0, 0), (0, 0.27 * s, 0.17), 0.028, 0.022, 4, S, seed=62 + k))
+            m.part('k%d%s' % (k, n), *tube((0, 0, 0), (0, 0.2 * s, -0.43), 0.022, 0.008, 4, S, seed=66 + k))
+    # its thread, shown only while it hangs (the sleep pose)
+    tv, tt = tube((-0.12, 0, 0.12), (-0.12, 0, 4.0), 0.008, 0.008, 3, 'T_WEB', caps=False)
+    m.part('body', tv, [(a, b, c, t, uv, df, 230) for (a, b, c, t, uv, df, _) in tt], 'thread')
+    return m
+
+
+def spider_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    for k in range(4):
+        a['l%dL' % k] = (SPLEGYAW[k], 0, 0)
+        a['l%dR' % k] = (-SPLEGYAW[k], 0, 0)
+    if kind in ('idle', 'walk'):
+        n = NIDLE if kind == 'idle' else NWALK
+        ph = 2 * math.pi * i / n
+        amp = 4 if kind == 'idle' else 18
+        for k in range(4):
+            for s, nm in SIDES:
+                g = (k + (0 if s > 0 else 1)) % 2                 # (two groups of four, in turn)
+                phk = ph + math.pi * g
+                a['l%d%s' % (k, nm)] = (s * (SPLEGYAW[k] + amp * math.sin(phk)), 0,
+                                        s * (amp * 0.9 * max(0, math.cos(phk))))
+        a['abd'] = (0, 4 * math.sin(ph), 3 * math.sin(ph))
+        p['m']['body'] = (0, 0, 0.01 * math.sin(2 * ph))
+    elif kind == 'strike':
+        if i < 4:
+            q = (i + 1) / 4
+            a['body'] = (0, -22 * q, 0)
+            for k in (0, 1):
+                a['l%dL' % k] = (SPLEGYAW[k] - 10 * q, 0, 55 * q)
+                a['l%dR' % k] = (-SPLEGYAW[k] + 10 * q, 0, -55 * q)
+            p['m']['body'] = (-0.04 * q, 0, 0.04 * q)
+        elif i == 4:
+            a['body'] = (0, 15, 0)
+            p['m']['body'] = (0.13, 0, -0.04)
+            for k in (0, 1):
+                a['l%dL' % k] = (SPLEGYAW[k] - 15, 0, -10)
+                a['l%dR' % k] = (-SPLEGYAW[k] + 15, 0, 10)
+        else:
+            a['body'] = (0, 5, 0)
+    elif kind == 'hurt':
+        a['body'] = (15, -10, 12)
+        for k in range(4):
+            a['k%dL' % k] = (0, 0, -25)
+            a['k%dR' % k] = (0, 0, 25)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        p['m']['body'] = (0, 0, -0.17 * q)
+        for k in range(4):
+            a['l%dL' % k] = (SPLEGYAW[k], 0, 35 * q)
+            a['l%dR' % k] = (-SPLEGYAW[k], 0, -35 * q)
+            a['k%dL' % k] = (0, 0, -100 * q)
+            a['k%dR' % k] = (0, 0, 100 * q)
+        p['eyes_off'] = q > 0.6
+    else:   # hanging on its thread, the legs drawn in
+        for k in range(4):
+            a['l%dL' % k] = (SPLEGYAW[k] * 0.6, 0, -15)
+            a['l%dR' % k] = (-SPLEGYAW[k] * 0.6, 0, 15)
+            a['k%dL' % k] = (0, 0, -55)
+            a['k%dR' % k] = (0, 0, 55)
+        p['thread'] = True
+    return p
+
+
+def build_macaque_rig():
+    m = Model()
+    m.joint('body', None, (0, 0, 0.42))
+    m.joint('head', 'body', (0.24, 0, 0.12))
+    m.joint('tail', 'body', (-0.22, 0, 0.03))
+    m.joint('tail2', 'tail', (-0.14, 0, 0.1))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'body', (0.16, 0.085 * s, 0.03))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.22))
+        m.joint('hip' + n, 'body', (-0.19, 0.075 * s, -0.02))
+        m.joint('kn' + n, 'hip' + n, (0.05, 0, -0.2))
+    F, K = 'T_MFUR', 'T_MFACE'
+    m.part('body', *tube((-0.23, 0, 0), (0.2, 0, 0.07), 0.115, 0.125, 7, F, rough=0.06, seed=70))
+    m.part('head', *blob((0.02, 0, 0.02), (0.1, 0.09, 0.095), F, lat=4, lon=7, rough=0.06, seed=71))
+    m.part('head', *blob((0.085, 0, -0.005), (0.04, 0.062, 0.062), K, lat=3, lon=6, seed=72))
+    m.part('head', *box((0.125, 0, -0.035), (0.03, 0.04, 0.03), K))
+    for s in (1, -1):
+        m.part('head', *blob((0.0, 0.088 * s, 0.035), (0.02, 0.025, 0.028), K, lat=3, lon=5))
+        ev, et = box((0.118, 0.026 * s, 0.015), (0.012, 0.018, 0.016), 'T_STONEDARK')
+        m.part('head', ev, [(a, b, c, t, uv, df, 50) for (a, b, c, t, uv, df, _) in et], 'eye')
+    m.part('tail', *tube((0, 0, 0), (-0.14, 0, 0.1), 0.03, 0.025, 4, F))
+    m.part('tail2', *tube((0, 0, 0), (-0.06, 0, 0.12), 0.025, 0.012, 4, F))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.03), (0, 0, -0.22), 0.045, 0.036, 5, F, seed=73))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.2), 0.036, 0.03, 5, F, seed=74))
+        m.part('el' + n, *blob((0.02, 0, -0.205), (0.035, 0.03, 0.02), K, lat=3, lon=5))
+        m.part('hip' + n, *tube((0, 0, 0.02), (0.05, 0, -0.2), 0.06, 0.045, 5, F, seed=75))
+        m.part('kn' + n, *tube((0, 0, 0), (-0.05, 0, -0.19), 0.04, 0.032, 5, F, seed=76))
+        m.part('kn' + n, *blob((-0.01, 0, -0.2), (0.05, 0.03, 0.02), K, lat=3, lon=5))
+    return m
+
+
+def macaque_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    a['tail'] = (0, 0, 0)
+    if kind == 'idle':      # sitting up, looking about
+        ph = 2 * math.pi * i / NIDLE
+        p['root_r'] = (0, -38, 0)
+        p['root_t'] = (0.12, 0, -0.1)
+        a['head'] = (35 * math.sin(ph * 0.5), 30 + 5 * math.sin(ph), 0)
+        for s, n in SIDES:
+            a['sh' + n] = (0, 45, 0)
+            a['el' + n] = (0, -30, 0)
+            a['hip' + n] = (0, -40, 0)
+            a['kn' + n] = (0, 70, 0)
+        a['shL'] = (0, 20 + 25 * max(0, math.sin(ph)), 0)        # (scratching)
+        a['tail'] = (0, 50, 0)
+    elif kind == 'walk':    # bounding on all fours
+        ph = 2 * math.pi * i / NWALK
+        sw, cw = math.sin(ph), math.cos(ph)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -35 * sw, 0)
+            a['el' + n] = (0, 25 * max(0, cw), 0)
+            a['hip' + n] = (0, 35 * sw, 0)
+            a['kn' + n] = (0, 25 * max(0, -cw), 0)
+        p['root_r'] = (0, 8 * cw, 0)
+        p['m']['body'] = (0, 0, 0.03 * abs(sw))
+        a['head'] = (0, -8 * cw, 0)
+        a['tail'] = (0, -15 * cw, 0)
+    elif kind == 'strike':  # reaching up and snatching
+        if i < 4:
+            q = (i + 1) / 4
+            p['root_r'] = (0, -40 * q, 0)
+            p['root_t'] = (0.1 * q, 0, -0.06 * q)
+            for s, n in SIDES:
+                a['sh' + n] = (0, -100 * q, -10 * s * q)
+                a['el' + n] = (0, -20 * q, 0)
+                a['hip' + n] = (0, -35 * q, 0)
+                a['kn' + n] = (0, 50 * q, 0)
+            a['head'] = (0, 25 * q, 0)
+        elif i == 4:
+            p['root_r'] = (0, -10, 0)
+            p['m']['body'] = (0.1, 0, 0)
+            for s, n in SIDES:
+                a['sh' + n] = (0, -60, 15 * s)
+                a['el' + n] = (0, -5, 0)
+        else:
+            for s, n in SIDES:
+                a['sh' + n] = (0, -20, 0)
+                a['el' + n] = (0, 20, 0)
+    elif kind == 'hurt':
+        p['root_r'] = (15, -20, 15)
+        a['head'] = (20, 10, 20)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -40, 40 * s)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        p['root_r'] = (0, 0, 85 * q ** 1.3)
+        p['root_t'] = (0, 0.25 * q, 0.12 * q)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -30 * q, 0)
+            a['hip' + n] = (0, 20 * q, 0)
+        a['head'] = (0, 25 * q, 0)
+    else:   # curled up
+        p['m']['body'] = (0, 0, -0.25)
+        for s, n in SIDES:
+            a['sh' + n] = (0, -70, 0)
+            a['el' + n] = (0, 90, 0)
+            a['hip' + n] = (0, -80, 0)
+            a['kn' + n] = (0, 140, 0)
+        a['head'] = (0, 35, 0)
+    return p
+
+
+def build_guardian_rig():
+    m = Model()
+    m.joint('pelvis', None, (0, 0, 0.9))
+    m.joint('spine', 'pelvis', (0, 0, 0.05))
+    m.joint('head', 'spine', (0.02, 0, 0.52))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'spine', (0, 0.2 * s, 0.44))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.3))
+        m.joint('hip' + n, 'pelvis', (0, 0.1 * s, -0.02))
+        m.joint('kn' + n, 'hip' + n, (0, 0, -0.44))
+    K, C, M = 'T_SKIN', 'T_CLOTH', 'T_MASK'
+    m.part('pelvis', *box((0, 0, -0.06), (0.26, 0.34, 0.2), C))
+    m.part('pelvis', *box((0.13, 0, -0.26), (0.02, 0.2, 0.36), C))                # (the apron)
+    m.part('spine', *tube((0, 0, 0), (0.02, 0, 0.46), 0.14, 0.18, 7, K, seed=80))
+    m.part('spine', *box((0.0, 0, 0.3), (0.3, 0.38, 0.06), C))                    # (a band of cloth)
+    m.part('head', *blob((0.0, 0, 0.1), (0.11, 0.1, 0.13), K, lat=4, lon=7, seed=81))
+    m.part('head', *box((0.115, 0, 0.11), (0.04, 0.27, 0.36), 'T_BARK'))          # (the mask: wood,
+    m.part('head', [(0.136, -0.135, 0.29), (0.136, 0.135, 0.29), (0.136, 0.135, -0.07), (0.136, -0.135, -0.07)],
+           [(0, 1, 2, M, [(0.5, 0.5), (63.5, 0.5), (63.5, 63.5)], 3, None),          # its painted face)
+            (0, 2, 3, M, [(0.5, 0.5), (63.5, 63.5), (0.5, 63.5)], 3, None)])
+    for (ly, lz) in ((0.0, 0.34), (0.14, 0.3), (-0.14, 0.3), (0.24, 0.2), (-0.24, 0.2)):
+        m.part('head', *leaf((0.02, 0.4 * ly, 0.24), (-0.05, ly, lz), (0.11, 0, 0), 'T_FEATHER'))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.03), (0, 0, -0.3), 0.065, 0.055, 6, K, seed=82))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.28), 0.055, 0.04, 6, K, seed=83))
+        m.part('el' + n, *blob((0.01, 0, -0.31), (0.045, 0.035, 0.05), K, lat=3, lon=5))
+        m.part('hip' + n, *tube((0, 0, 0.02), (0, 0, -0.44), 0.085, 0.065, 6, K, seed=84))
+        m.part('kn' + n, *tube((0, 0, 0), (0, 0, -0.42), 0.065, 0.045, 6, K, seed=85))
+        m.part('kn' + n, *box((0.05, 0, -0.44), (0.2, 0.09, 0.05), K))
+    # its spear, in the right hand
+    m.part('elR', *tube((-0.75, 0, -0.31), (0.6, 0, -0.31), 0.018, 0.018, 4, 'T_BARK', caps=False))
+    m.part('elR', *tube((0.6, 0, -0.31), (0.82, 0, -0.31), 0.035, 0.002, 4, 'T_METAL'))
+    return m
+
+
+def guardian_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    a['shR'] = (0, -10, 0)
+    a['elR'] = (0, -75, 0)                  # (the spear held level, ready)
+    if kind == 'idle':
+        ph = 2 * math.pi * i / NIDLE
+        a['spine'] = (3 * math.sin(ph * 0.5), 2, 0)
+        a['head'] = (25 * math.sin(ph * 0.5), 3 * math.sin(ph), 0)
+        a['shL'] = (0, 5 + 3 * math.sin(ph), 8)
+        a['elL'] = (0, -15, 0)
+        p['m']['pelvis'] = (0, 0, 0.008 * math.sin(ph))
+    elif kind == 'walk':
+        ph = 2 * math.pi * i / NWALK
+        sw = math.sin(ph)
+        a['spine'] = (5 * sw, 6, 0)
+        a['hipL'] = (0, -25 * sw, 0)
+        a['hipR'] = (0, 25 * sw, 0)
+        a['knL'] = (0, 8 + 30 * max(0, math.cos(ph)), 0)
+        a['knR'] = (0, 8 + 30 * max(0, -math.cos(ph)), 0)
+        a['shL'] = (0, 20 * sw, 8)
+        a['elL'] = (0, -20, 0)
+        p['m']['pelvis'] = (0, 0, -0.02 + 0.025 * abs(math.cos(ph)))
+    elif kind == 'strike':  # the throw: the spear drawn back over the shoulder, then hurled
+        if i < 4:
+            q = (i + 1) / 4
+            a['spine'] = (-20 * q, -8 * q, 0)
+            a['shR'] = (0, -10 + 160 * q, -40 * q)
+            a['elR'] = (0, -75 - 50 * q, 0)
+            a['shL'] = (0, -60 * q, 15 * q)
+            a['hipL'] = (0, -20 * q, 0)
+            a['hipR'] = (0, 15 * q, 0)
+            a['knR'] = (0, 15 * q, 0)
+        elif i == 4:
+            a['spine'] = (20, 18, 0)
+            a['shR'] = (0, -70, -15)
+            a['elR'] = (0, -10, 0)
+            a['shL'] = (0, 20, 15)
+            a['hipL'] = (0, -30, 0)
+            a['knL'] = (0, 25, 0)
+            a['hipR'] = (0, 20, 0)
+            p['m']['pelvis'] = (0.06, 0, -0.04)
+        else:
+            a['spine'] = (8, 8, 0)
+            a['shR'] = (0, -30, 0)
+            a['elR'] = (0, -50, 0)
+    elif kind == 'hurt':
+        a['spine'] = (12, -20, 8)
+        a['head'] = (15, -25, 12)
+        a['shL'] = (0, -30, 40)
+        a['knL'] = (0, 15, 0)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        a['spine'] = (0, -15 * q, 0)
+        a['head'] = (20 * q, -20 * q, 0)
+        a['shL'] = (0, -40 * q, 40 * q)
+        a['shR'] = (0, -40 * q, -40 * q)
+        a['elR'] = (0, -40 * q, 0)
+        for s, n in SIDES:
+            a['hip' + n] = (0, -20 * q, 5 * s * q)
+            a['kn' + n] = (0, 30 * q, 0)
+        p['root_r'] = (0, -85 * q ** 1.4, 0)
+        p['root_t'] = (0.15 * q, 0, 0.06 * q)
+    else:   # kneeling, the head bowed
+        a['spine'] = (0, 15, 0)
+        a['head'] = (0, 25, 0)
+        a['hipL'] = (0, -90, 0)
+        a['knL'] = (0, 90, 0)
+        a['knR'] = (0, 90, 0)
+        p['m']['pelvis'] = (0, 0, -0.42)
+    return p
+
+
+NLSEG = 6
+
+
+def build_leech_rig():
+    m = Model()
+    m.joint('s0', None, (0.24, 0, 0.09))
+    for k in range(1, NLSEG):
+        m.joint('s%d' % k, 's%d' % (k - 1), (-0.09, 0, 0))
+    rads = (0.035, 0.05, 0.06, 0.062, 0.055, 0.042, 0.03)
+    for k in range(NLSEG):
+        m.part('s%d' % k, *tube((0.005, 0, 0), (-0.095, 0, 0), rads[k], rads[k + 1], 6, 'T_LEECH',
+                                caps=(k in (0, NLSEG - 1)), seed=90 + k))
+    m.part('s0', *blob((0.02, 0, 0), (0.03, 0.04, 0.04), 'T_LEECHM', lat=3, lon=6))
+    return m
+
+
+def leech_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind in ('idle', 'walk'):
+        n = NIDLE if kind == 'idle' else NWALK
+        amp = 8 if kind == 'idle' else 22
+        ph = 2 * math.pi * i / n
+        for k in range(NLSEG):
+            a['s%d' % k] = (0, amp * math.sin(ph + k * 1.0) * (0.5 if k == 0 else 1), 0)
+    elif kind == 'strike':
+        q = (i + 1) / 4 if i < 4 else 1.0
+        a['s0'] = (0, -40 * q if i < 4 else 15, 0)
+        a['s1'] = (0, 20 * q, 0)
+        p['m']['s0'] = (0.08 if i >= 4 else 0, 0, 0)
+    elif kind == 'hurt':
+        for k in range(NLSEG):
+            a['s%d' % k] = (18, 15, 0)
+    elif kind == 'dead':
+        q = (i + 1) / NDEAD
+        for k in range(NLSEG):
+            a['s%d' % k] = (30 * q, 0, 0)
+        p['root_r'] = (0, 0, 70 * q)
+    return p
+
+
+
 def pose_list():
     out = []
     for kind, n in (('idle', NIDLE), ('walk', NWALK), ('strike', NSTRIKE), ('hurt', 1), ('dead', NDEAD),
@@ -596,7 +1165,7 @@ def light_tris(poses, tris, part_centroid=None):
 
 
 def build_all():
-    # [viper, creeper, warden]: (poses: a vertex array each, triangles: (corners, texture,
+    # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -605,4 +1174,9 @@ def build_all():
     out.append((pc, light_tris(pc, tc)))
     pw, tw = build_rigged(build_warden_rig(), warden_pose)
     out.append((pw, light_tris(pw, tw)))
+    for rig, posefn in ((build_jaguar_rig, jaguar_pose), (build_bat_rig, bat_pose), (build_spider_rig, spider_pose),
+                        (build_macaque_rig, macaque_pose), (build_guardian_rig, guardian_pose),
+                        (build_leech_rig, leech_pose)):
+        pp, tt = build_rigged(rig(), posefn)
+        out.append((pp, light_tris(pp, tt)))
     return out

@@ -455,6 +455,12 @@ Building it in stages
    pressure plate with spears, fires (lit, or catching as you come near) with flames and
    embers, steam vents, thorns, sinking mud and a current, in the proving ground's
    gallery; the header's version 3 and 12 new sounds (docs/vinecrown.md, "Hazards").
+   *3b done:* the six hostile behaviours, one creature each, in the proving ground's
+   wilds and pool: a jaguar (pouncer), a bat (flier), a cave spider (lurker), a macaque
+   (thief), a masked guardian (thrower, with spears) and a leech (clinger); the header's
+   version 4 (the spears), 15 new sounds and 14 textures (docs/vinecrown.md, "The
+   enemies"). The crocodile's water lurk waits for the swamp; the spider tries out the
+   lurker.
 3. **The phases, in order:** village, jungle, gorge, caves, swamp, lost city. Each is a
    stage of its own to play-test before the next. Each adds its creatures, sounds and
    textures.

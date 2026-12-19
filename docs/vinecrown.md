@@ -108,12 +108,23 @@ East of the clearing, **the gallery** tries out every hazard in turn, along four
 * **lane A** (east): a roofed stretch whose three loose ceiling stones fall one after
   another once you walk in; a pressure plate that sets off two spears from the south
   wall; two thorn bushes; a strip of sinking mud; three steam vents blowing in turn;
-* **lane B** (south): a log and a blade swinging across it on ropes, a burning brazier,
+* **lane B** (north): a log and a blade swinging across it on ropes, a burning brazier,
   and dry brush that catches fire as you come near;
 * **lane C** (west): a pit crossed on four planks that give way, and a stake pit hidden
   under a cover of leaves;
-* **lane D** (north from lane C): a boulder at its far end rolls down it at you once you
+* **lane D** (south from lane C): a boulder at its far end rolls down it at you once you
   pass the alcove near its start. Step back into the alcove.
+
+South of the clearing, through a passage by the sixth waystone, **the wilds** try out the
+creatures (stage 3b of the proposal), one of each kind:
+
+* **the glade**, open to the sky, with a jaguar in its south end and a macaque by its
+  east side; a coin lies under its trees;
+* **the court**, east of the glade, paved and walled, with four pillars: a masked
+  guardian keeps its distance and throws spears across it;
+* **the hall**, south of the court, roofed: a bat circles in it, and a cave spider hangs
+  from its ceiling in the southwest corner. Another coin is at its far end;
+* the clearing's **pool** has a leech in it.
 
 ### Hazards
 
@@ -210,6 +221,14 @@ HEARCRUSH table's cells, below 2.5 units up).
 | a scream | you fall into a pit |
 | a rustle of leaves | a cover falls in |
 
+| a growl, a roar, a yowl | a jaguar sees you, leaps, dies |
+| a squeak, a bite | a bat sees you, bites; it dies with a thin shriek |
+| a skitter, a chitter | a cave spider drops, dies |
+| chattering, a shriek | a macaque sees you or snatches, dies |
+| a war cry, a throw | a masked guardian sees you, throws; it dies with a groan |
+| a slurp, a squelch | a leech latches on, dies |
+| a snatch | a thief takes your treasure |
+
 The hazards' sounds are heard within a range each, up or down as well as across (a fire's
 crackle 6 units, a steam blast 10).
 
@@ -222,13 +241,22 @@ The enemies
 | viper    | 2      | 6      | a snake, low and fast |
 | creeper  | 3      | 10     | a walking tangle of vines |
 | warden   | 6      | 20     | a stone guardian, slow and hard hitting, asleep until enough idols are taken |
+| jaguar   | 4      | 12     | a pouncer: it stalks, crouches and leaps at you from 2.5 to 6.5 units away |
+| bat      | 1      | 4      | a flier: it circles where it roosts, swoops to bite, then flies up and off |
+| cave spider | 3   | 8      | a lurker: it hangs still from the ceiling until you come under it, then drops |
+| macaque  | 2      | 3      | a thief: it snatches a treasure and runs; strike it to get the treasure back |
+| masked guardian | 4 | 12   | a thrower: it keeps 3.5 to 9 units away and throws spears |
+| leech    | 2      | 2      | a clinger: in the water it swims at you, clings on and drains you until struck |
 
 They are solid 3D models, posed: each has 30 poses (eight standing, eight walking, six
 striking, reeling, six falling dead, asleep), and the program picks one a frame. A viper
 (162 triangles) slithers in waves, rears up like a cobra to strike and flicks its tongue;
 a creeper (362) shambles with its arms out, raises both to slash, and crumples face down;
 a warden (264) stomps, lifts its fists and brings them down, and falls apart into a heap
-of stone blocks. They turn smoothly to face you while they hunt, glow white when hit, and
+of stone blocks. The creatures of stage 3b: a jaguar (576 triangles, spotted, with a long
+tail) crouches before it leaps; a bat (172) beats its wings; a cave spider (454) hangs on
+a thread, curled, until it drops; a macaque (442) scampers; a masked guardian (408) wears
+a carved mask and feathers; a leech (120) ripples. They turn smoothly to face you while they hunt, glow white when hit, and
 are lit by where they stand.
 
 Each one waits until it sees you (a sight line through the level, from its eyes to
@@ -237,6 +265,34 @@ reach, it winds up and strikes; the blow lands only if you are still in reach wh
 comes down, so step back. After a strike it pauses before the next. A machete hit
 knocks it back and makes it reel; when its health is gone it falls and stays dead.
 Enemies that lose sight of you keep hunting for three seconds.
+
+The creatures of stage 3b each behave their own way (the type's behaviour byte, ET_BEH):
+
+* **pouncer** (the jaguar): it walks at you, but between 2.5 and 6.5 units away, on the
+  ground and seeing you, it crouches for half a second and leaps, 9 units a second. The
+  leap hurts once if it meets you and knocks you along; it then waits two seconds before
+  it can leap again. Step aside while it crouches.
+* **flier** (the bat): it flies, weaving, at your middle and bites in reach, then flies up
+  and away for a while and comes again. Before it sees you it circles where it started.
+* **lurker** (the cave spider): it hangs still, curled on its thread, until you come
+  within 2.25 units across and below it; then it drops and hunts you as a walker does.
+* **thief** (the macaque): it runs in and snatches one treasure (the quota counts one
+  less: "A THIEF! IT RUNS OFF WITH YOUR TREASURE"), then runs off a quarter faster than
+  it came for five seconds, and rests with its loot, running again if you come within 4
+  units. Strike it and it drops the treasure (it comes back to you). With nothing to take
+  it bites and runs. A gate that has begun to sink goes on sinking even if a treasure is
+  stolen.
+* **thrower** (the masked guardian): nearer than 3.5 units it backs off (or strikes, in
+  reach); further than 9 it comes closer; between, seeing you, it winds up and throws a
+  spear at your middle every 100 ticks or so. A spear flies straight at 10 units a second
+  and hurts 12 if it meets you; dodge it. Up to MAXPROJ (4) spears fly at once.
+* **clinger** (the leech): it lives in the water. While you are in the water too it swims
+  at you; in reach it clings on, in front of you and low ("A LEECH! STRIKE IT TO GET IT
+  OFF"), and drains 2 health every 3/4 second until struck. Out of the water it lies
+  stranded.
+
+A machete hit makes a thief drop its loot and run, a clinger let go, a lurker drop and a
+pouncer's leap end.
 
 The machete reaches 1.7 units past an enemy's edge, and hits every enemy in that reach
 and within 60 degrees either side of straight ahead. The swing also cuts vines in reach.
@@ -274,15 +330,16 @@ differ from phase to phase. Version 2 adds the phase's words (its name, a line a
 the treasure's name, the messages at the start, on finding one, at the quota), the
 waystones' table and sprites, the way out's glow and box, the quota, the treasure there
 is, the next phase (0: the journey ends), the treasure's and relic's values, the number
-of waystones and the treasure's sound. Version 3 (today's) adds the hazards' table, the
+of waystones and the treasure's sound. Version 3 adds the hazards' table, the
 particles' table, the plates' table, VOIDZ (the height below which you have fallen into a
-pit) and their counts. vinegen.py writes the field offsets (PH_...) into
+pit) and their counts. Version 4 (today's) adds PROJTAB, the thrown spears' MATRIX
+commands (4 longs), and their count. vinegen.py writes the field offsets (PH_...) into
 vinecommon.i and .a. After loading, the program checks the magic and the version, copies
-the header into its own variables (ph_world ... ph_nplate; the 68000 turns each number
+the header into its own variables (ph_world ... ph_nproj; the 68000 turns each number
 round to big endian, and the 65816 copies the words into its own bank), and refuses a
 phase with more of anything than its tables hold (MAXEN 32 enemies, MAXPICK 64 pickups,
 MAXDART 16 dart throwers, MAXMOV 32 movers, MAXSAVE 8 waystones, MAXHAZ 32 hazards,
-MAXPART 160 particles, MAXPLATE 8 plates).
+MAXPART 160 particles, MAXPLATE 8 plates, MAXPROJ 4 spears).
 
 The **tables** for stage 3:
 
@@ -313,16 +370,18 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 43 sound effects, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 58 sound effects, with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin and vinephase0.bin.
 Between them they hold:
 
-* 51 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
+* 65 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
   spikes), the enemies' skins (scales, vine bark, leaves, carved stone, glowing eyes, a
-  tongue), the machete, the status bar's heart, bar and pack slot, and a phase's light
+  tongue; a jaguar's spotted fur, a bat's fur and wings, a spider's, a macaque's fur and
+  face, a guardian's skin, cloth, mask and feathers, a leech's back and mouth, red eyes, a
+  web thread), the machete, the status bar's heart, bar and pack slot, and a phase's light
   map 1024 x 256;
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
@@ -348,7 +407,9 @@ Between them they hold:
   triangles each with its own MATRIX, named to MOVERS so that they collide where they are
   drawn;
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
-* tables: the enemy types, the enemies, the pickups, the dart throwers, the movers;
+* the thrown spear: one model in the common data (SPEARV, SPEART), drawn up to four times
+  in a phase's world list, each with its own MATRIX (PROJTAB);
+* tables: the enemy types (64 bytes each, the behaviour at +56), the enemies, the pickups, the dart throwers, the movers;
 * the command lists: the init list (COLLIDEMESH), the world list (the sky dome, the
   level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and
   TRIANGLES, the sprites, the water), PRELIST and POSTLIST (the machete as two
@@ -377,7 +438,8 @@ Each frame the program:
    TRACE in move mode each, so they slide round walls and climb steps), then sets each
    one's model (ENMODEL gives its commands): the MATRIX from where its feet are and the
    way it faces, the VERTICES from its pose, and, when the light where it stands
-   changes, its triangles' light;
+   changes, its triangles' light; then moves the thrown spears, hurts you with one that
+   meets you, and points each spear's MATRIX the way it flies (or hides it);
 8. picks up fruit, treasure, the relic, totems and herbs in reach, and moves the darts;
    (the sounds are started where they happen, by sfx_play)
 9. puts the camera, the machete's corners and the health bar into the lists, runs

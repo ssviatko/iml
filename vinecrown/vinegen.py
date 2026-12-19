@@ -682,6 +682,144 @@ def s_heart():
     return canvas_tex(cv)
 
 
+
+# the stage 3b creatures' textures
+def t_jaguar():
+    # 64 x 64: tawny fur with black rosettes, paler underneath (v 40-63)
+    n = vnoise(64, 64, 8, 141)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.85 + 0.25 * n[y, x]
+            c = np.array((0.78, 0.55, 0.22)) * k
+            if y >= 44:
+                c = np.array((0.85, 0.78, 0.6)) * k
+            a[y, x] = c
+    r = random.Random(142)
+    for i in range(26):
+        cx, cy, rr = r.uniform(0, 64), r.uniform(0, 44), r.uniform(3, 5)
+        for y in range(int(cy - rr - 1), int(cy + rr + 2)):
+            for x in range(int(cx - rr - 1), int(cx + rr + 2)):
+                d = math.hypot(x - cx, y - cy)
+                xx, yy = x % 64, y % 64
+                if rr - 1.4 < d < rr:
+                    a[yy, xx] = (0.08, 0.06, 0.04)
+                elif d < rr - 1.4:
+                    a[yy, xx] *= 0.82
+    return from_rgb(a, 64, 64)
+
+
+def t_fur(seed, col, dark):
+    # 64 x 64: fur, streaked along v
+    n = vnoise(64, 64, 4, seed)
+    m = vnoise(64, 64, 16, seed + 1)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.7 + 0.35 * n[(y // 3) % 64, x] + 0.15 * m[y, x]
+            a[y, x] = np.array(col) * k if n[y, x] > 0.2 else np.array(dark) * k
+    return from_rgb(a, 64, 64)
+
+
+def t_batwing():
+    # 32 x 32: a thin, dark membrane with finger bones across it
+    cv = Canvas(32, 32)
+    cv.poly([(0, 0), (32, 0), (32, 32), (0, 32)], (0.22, 0.15, 0.13),
+            shade=0.8 + 0.4 * np.clip(cv.yy / 32, 0, 1))
+    for (x0, y0, x1, y1) in ((2, 2, 30, 6), (2, 2, 24, 18), (2, 2, 14, 30)):
+        cv.line(x0, y0, x1, y1, 1, (0.1, 0.07, 0.06))
+    return canvas_tex(cv)
+
+
+def t_spider():
+    # 64 x 64: dark, hairy, with pale bands
+    n = vnoise(64, 64, 4, 151)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.6 + 0.5 * n[y, x]
+            c = np.array((0.17, 0.12, 0.08)) * k
+            if (y // 6) % 4 == 1:
+                c = np.array((0.42, 0.33, 0.2)) * k
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
+
+
+def t_skin():
+    n = vnoise(64, 64, 16, 161)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            a[y, x] = np.array((0.42, 0.27, 0.17)) * (0.85 + 0.25 * n[y, x])
+    return from_rgb(a, 64, 64)
+
+
+def t_cloth():
+    # 64 x 64: woven cloth, red with a pattern of dark and pale bands
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            c = np.array((0.62, 0.16, 0.1))
+            band = (y // 4) % 6
+            if band == 2:
+                c = np.array((0.85, 0.7, 0.35)) if (x // 4 + y // 4) % 2 else np.array((0.1, 0.08, 0.06))
+            elif band == 4:
+                c = np.array((0.1, 0.08, 0.06))
+            k = 0.85 + 0.2 * (((x + y) % 2) if True else 0)
+            a[y, x] = c * k
+    return from_rgb(a, 64, 64)
+
+
+def t_mask():
+    # 32 x 64 painted onto the mask's front (the box's face across y is 0.27 x 0.36): a
+    # carved wooden face, white and red paint, staring eyes, a grimace
+    cv = Canvas(64, 64)
+    cv.poly([(0, 0), (64, 0), (64, 64), (0, 64)], (0.45, 0.28, 0.14))
+    cv.ellipse(32, 30, 28, 30, (0.82, 0.78, 0.68))
+    for s in (-1, 1):
+        cv.ellipse(32 + 13 * s, 24, 9, 6, (0.75, 0.12, 0.1))
+        cv.ellipse(32 + 13 * s, 24, 5, 4, (0.05, 0.04, 0.03))
+        cv.line(32 + 4 * s, 14, 32 + 22 * s, 10, 2, (0.05, 0.04, 0.03))
+    cv.poly([(28, 30), (36, 30), (34, 42), (30, 42)], (0.55, 0.36, 0.2))
+    cv.poly([(16, 48), (48, 48), (44, 56), (20, 56)], (0.05, 0.04, 0.03))
+    for x in range(19, 46, 5):
+        cv.poly([(x, 48), (x + 3, 48), (x + 1.5, 52)], (0.9, 0.88, 0.8))
+    cv.line(10, 36, 22, 44, 2, (0.75, 0.12, 0.1))
+    cv.line(54, 36, 42, 44, 2, (0.75, 0.12, 0.1))
+    return canvas_tex(cv)
+
+
+def t_feather():
+    # 32 x 32: a long feather, red and yellow, its quill at the bottom
+    cv = Canvas(32, 32)
+    cv.poly([(16, 31), (9, 18), (11, 5), (16, 0), (21, 5), (23, 18)], (0.85, 0.2, 0.1),
+            shade=0.8 + 0.4 * np.clip((cv.xx - 9) / 14, 0, 1))
+    cv.poly([(16, 9), (12, 4), (16, 0), (20, 4)], (0.95, 0.8, 0.2))
+    cv.line(16, 31, 16, 2, 1, (0.95, 0.9, 0.75))
+    return canvas_tex(cv)
+
+
+def t_leech():
+    # 64 x 64: slimy olive, a dark stripe down its back and orange spots along it
+    n = vnoise(64, 64, 8, 171)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.75 + 0.35 * n[y, x]
+            c = np.array((0.2, 0.24, 0.1)) * k
+            du = abs(((x - 16 + 32) % 64) - 32)
+            if du < 4:
+                c = np.array((0.06, 0.07, 0.03))
+            elif du < 9 and (y // 5) % 2 == 0:
+                c = np.array((0.75, 0.42, 0.1)) * k
+            if y % 6 == 0:
+                c = c * 0.7
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
+
+
+
+
 textures = [
     ('T_ZIGWALL', t_blocks(101, (0.6, 0.56, 0.46), 1.0)),
     ('T_BRICK', t_blocks(102, (0.5, 0.45, 0.38), 0.7, 16, 16)),
@@ -733,6 +871,20 @@ textures = [
     ('T_METAL', t_blocks(131, (0.55, 0.57, 0.6), 0.05, 64, 64)),
     ('T_PLANK', t_plank()),
     ('T_SPEAR', s_spear()),
+    ('T_JAGUAR', t_jaguar()),
+    ('T_BATFUR', t_fur(143, (0.3, 0.2, 0.14), (0.18, 0.12, 0.08))),
+    ('T_BATWING', t_batwing()),
+    ('T_SPIDER', t_spider()),
+    ('T_MFUR', t_fur(145, (0.5, 0.45, 0.36), (0.36, 0.3, 0.22))),
+    ('T_MFACE', t_flat(rgb(0.85, 0.55, 0.5))),
+    ('T_SKIN', t_skin()),
+    ('T_CLOTH', t_cloth()),
+    ('T_MASK', t_mask()),
+    ('T_FEATHER', t_feather()),
+    ('T_LEECH', t_leech()),
+    ('T_LEECHM', t_flat(rgb(0.55, 0.15, 0.12))),
+    ('T_GLOWR', t_flat(rgb(1.0, 0.2, 0.1))),
+    ('T_WEB', t_flat(rgb(0.85, 0.85, 0.8))),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1269,14 +1421,22 @@ for k in range(SKYN):
     sky_t.append(((r * SKYN + k, r * SKYN + k1, SKYTOP_V), [(u0, v0), (u1, v0), ((u0 + u1) / 2, 0.5)], TX['T_SKY']))
 
 # ---- the things: enemies, pickups, darts, the static sprites -----------------------------------
-# enemy types: 0 viper, 1 creeper, 2 warden
+# enemy types: 0 viper, 1 creeper, 2 warden, 3 jaguar, 4 bat, 5 cave spider, 6 macaque, 7 masked
+# guardian, 8 leech; each its behaviour (beh: vinemodels.BEHAVIOURS, 0 a walker)
 ETYPES = [
     # box half xy, half z, speed (/tick), hp, damage, reach, windup ticks, sight; the model's
     # animation: ticks a walking and an idle frame (as shifts)
     dict(hxy=0.3, hz=0.25, speed=3.2 / 60, hp=2, dmg=6, reach=1.05, windup=18, sight=12.0, wsh=2, ish=3),
     dict(hxy=0.3, hz=0.8, speed=1.5 / 60, hp=3, dmg=10, reach=1.25, windup=28, sight=11.0, wsh=3, ish=4),
     dict(hxy=0.4, hz=1.0, speed=1.25 / 60, hp=6, dmg=20, reach=1.6, windup=36, sight=14.0, wsh=3, ish=4),
+    dict(hxy=0.35, hz=0.4, speed=2.6 / 60, hp=4, dmg=12, reach=1.3, windup=20, sight=14.0, wsh=2, ish=3, beh=1),
+    dict(hxy=0.22, hz=0.2, speed=3.4 / 60, hp=1, dmg=4, reach=0.8, windup=10, sight=10.0, wsh=1, ish=1, beh=2),
+    dict(hxy=0.4, hz=0.28, speed=2.4 / 60, hp=3, dmg=8, reach=1.15, windup=16, sight=10.0, wsh=1, ish=3, beh=3),
+    dict(hxy=0.25, hz=0.3, speed=4.0 / 60, hp=2, dmg=3, reach=0.9, windup=12, sight=12.0, wsh=1, ish=3, beh=4),
+    dict(hxy=0.3, hz=0.9, speed=1.6 / 60, hp=4, dmg=12, reach=1.3, windup=40, sight=16.0, wsh=3, ish=4, beh=5),
+    dict(hxy=0.2, hz=0.1, speed=1.6 / 60, hp=2, dmg=2, reach=0.6, windup=30, sight=6.0, wsh=2, ish=3, beh=6),
 ]
+NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
 NEN = len(enemies)
 NPICK = len(pickups)
@@ -1604,6 +1764,14 @@ def lmul(level, base):
 
 
 place('LMUL', bytes(lmul(l, b) for l in range(17) for b in range(256)))
+# a thrown spear: a shaft along x, its point forward (+x), round (0, 0, 0)
+_sv1, _st1 = VM.tube((-0.7, 0, 0), (0.55, 0, 0), 0.022, 0.022, 4, 'T_BARK', caps=False)
+_sv2, _st2 = VM.tube((0.55, 0, 0), (0.78, 0, 0), 0.04, 0.002, 4, 'T_METAL')
+SPEARV = _sv1 + _sv2
+_n1 = len(_sv1)
+SPEART = [((a, b_, c), t, uv, df, 210) for (a, b_, c, t, uv, df, lt) in _st1] + \
+         [((a + _n1, b_ + _n1, c + _n1), t, uv, df, 230) for (a, b_, c, t, uv, df, lt) in _st2]
+place('SPEARV', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in SPEARV))
 
 
 def model_matrix(face, x, y, z):
@@ -1787,6 +1955,12 @@ for i, (x, y, z, ty, fl) in enumerate(enemies):
     items.append(('L_ENM%d' % i, cmd(40, 0, model_matrix(face, x, y, z))))
     items.append(('L_ENV%d' % i, cmd(41, 0, struct.pack('<IHH', POSEADDR[ty * VM.NPOSES + p0], len(poses[0]), 12))))
     items.append(('L_ENT%d' % i, cmd(42, 0, struct.pack('<H', len(tris)) + b''.join(model_tri(t, lev) for t in tris))))
+# the thrown spears: each a MATRIX (the program turns it the way it flies and moves it; out of
+# sight at first), the spear's VERTICES and its TRIANGLES
+for k in range(NPROJ):
+    items.append(('L_PRJM%d' % k, cmd(40, 0, model_matrix(0, 0, 0, -200))))
+    items.append(('_prjv%d' % k, cmd(41, 0, struct.pack('<IHH', sym['SPEARV'], len(SPEARV), 12))))
+    items.append(('_prjt%d' % k, cmd(42, 0, struct.pack('<H', len(SPEART)) + b''.join(model_tri(t, 12) for t in SPEART))))
 # the fires: each a flame model (3D tongues of flame, round (0, 0, 0), 1 across and 1 high:
 # its MATRIX scales it and puts it in place, flickering, or hides it while it isn't lit)
 fires = [i for i, hz in enumerate(hazards) if hz['kind'] == 'fire']
@@ -1845,6 +2019,7 @@ offs = make_list('WORLDLIST', items)
 place('ENMODEL', b''.join(struct.pack('<IIII', sym['WORLDLIST'] + offs['L_ENM%d' % i], sym['WORLDLIST'] + offs['L_ENV%d' % i],
                                       sym['WORLDLIST'] + offs['L_ENT%d' % i], 0) for i in range(NEN)))
 mover_mat = [sym['WORLDLIST'] + offs['L_MOVM%d' % i] for i in range(len(movers))]
+place('PROJTAB', b''.join(struct.pack('<I', sym['WORLDLIST'] + offs['L_PRJM%d' % k]) for k in range(NPROJ)))
 for name, plist in (('L_EMBERS', embers), ('L_STEAM', steam)):
     for k, p_ in enumerate(plist):           # (its entry: the list, its 4 byte header, its count)
         ptab_l.append(struct.pack('<IHHH6xII', sym['WORLDLIST'] + offs[name] + 6 + 16 * k, p_[4], p_[5], p_[6],
@@ -1892,6 +2067,7 @@ for ti, et in enumerate(ETYPES):
     # the strike's wind up frames a tick (/256); +48 triangles, +50 vertices; +52 LBASE
     b += struct.pack('<IBBBBHHI', fx(et['sight']), ti * VM.NPOSES, et['wsh'], et['ish'],
                      int(round(256 * 4 / et['windup'])), len(tris), len(poses[0]), sym['LBASE%d' % ti])
+    b += struct.pack('<B', et.get('beh', 0))       # +56 its behaviour
     et_b += b + bytes(64 - len(b))
 bank('C')
 place('ETYPES', et_b)
@@ -1974,7 +2150,7 @@ assert NSAVE <= MAXSAVE and sum(1 for p_ in pickups if p_[0] == 1) >= PH_QUOTA
 SPR0 = sym['L_SPRITES'] + 6             # (the sprites: the static ones, the pickups, the darts,
                                         # the waystones, the way out's light)
 PH_FIELDS = [
-    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 3),
+    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 4),
     ('WORLD', 'I', sym['WORLDLIST']), ('INIT', 'I', sym['INITLIST']), ('MOVE', 'I', sym['MOVELIST']),
     ('ENLIST', 'I', sym['ENEMYLIST']), ('SIGHT', 'I', sym['SIGHTLIST']), ('MTRACE', 'I', sym['M_TRACE']),
     ('MMOVERS', 'I', sym['M_MOVERS']), ('SKYM', 'I', sym['L_SKYM']), ('ENMODEL', 'I', sym['ENMODEL']),
@@ -2000,6 +2176,8 @@ PH_FIELDS = [
     # (version 3: the hazards) their table, the particles' table, the plates, the pits' depth
     ('HAZARDS', 'I', sym['HAZARDS']), ('PTAB', 'I', sym['PTAB']), ('PLATES', 'I', sym['PLATES']),
     ('VOIDZ', 'I', fx(VOIDZ)), ('NHAZ', 'H', len(hazards)), ('NPART', 'H', NPART), ('NPLATE', 'H', len(plates)),
+    # (version 4: the creatures) the thrown spears' MATRIX commands
+    ('PROJ', 'I', sym['PROJTAB']), ('NPROJ', 'H', NPROJ),
 ]
 hdr = b''
 phoff = {}
@@ -2017,7 +2195,7 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
-    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 3,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56,
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,

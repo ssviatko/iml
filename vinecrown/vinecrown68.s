@@ -175,7 +175,45 @@ E_FLAGS		equ	48
 E_GROUND	equ	50		; (bytes)
 E_FACE		equ	52		; (words) the way it faces (binary angle)
 E_LIGHT		equ	54		; the LMUL row its triangles are lit by (-1: none yet)
-ESZ		equ	56
+E_MODE		equ	56		; (words) its behaviour's own state (0: as a walker)
+E_T2		equ	58		; and its timer
+E_HOMEX		equ	60		; (longs) where it started (a flier circles it)
+E_HOMEY		equ	64
+E_HOMEZ		equ	68
+E_MZ		equ	72		; a flier's or swimmer's move up, this frame
+E_CARRY		equ	76		; (word) a thief: 1 carrying what it stole; a pouncer: its leap hit
+ESZ		equ	80
+; the behaviours (the type's ET_BEH)
+B_POUNCE	equ	1		; stalks, crouches, leaps at you
+B_FLY		equ	2		; flies at you, bites, flies off; circles where it started
+B_LURK		equ	3		; hangs still till you come under it, then drops
+B_THIEF		equ	4		; snatches some treasure and runs; strike it to get it back
+B_THROW		equ	5		; keeps its distance and throws spears
+B_CLING		equ	6		; swims at you in the water, clings on and drains you till struck
+LEAPMIN		equ	$28000		; a pouncer leaps from 2.5 to 6.5 away
+LEAPMAX		equ	$68000
+CROUCHT		equ	28		; ticks it crouches first
+LEAPV		equ	$2666		; the leap: 9 a second across, 3.75 up
+LEAPVZ		equ	$1000
+LEAPGAP		equ	120		; ticks before it leaps again
+FLEET		equ	150		; ticks a thief runs off
+LURKR		equ	$24000		; a lurker drops when you are within 2.25 across, below it
+KEEPNEAR	equ	$38000		; a thrower backs off nearer than 3.5, comes closer past 9
+KEEPFAR		equ	$90000
+THROWGAP	equ	100		; ticks between its throws
+SPEARSPD		equ	$2aaa		; a thrown spear flies 10 a second
+DRAINT		equ	45		; a clinger drains its damage this often
+; a thrown spear, in RAM (projram)
+PR_X		equ	0
+PR_Y		equ	4
+PR_Z		equ	8
+PR_VX		equ	12
+PR_VY		equ	16
+PR_VZ		equ	20
+PR_LIFE		equ	24		; (words) ticks it flies on (0: none)
+PR_DMG		equ	26
+PR_YAW		equ	28
+PRSZ		equ	32
 ETURN		equ	500		; an enemy turns this much a tick (binary angle)
 
 ; a mover, in RAM
@@ -420,6 +458,7 @@ loop:
 	bsr	move
 	bsr	machete
 	bsr	enemies
+	bsr	projectiles
 	bsr	pickups
 	bsr	waystones
 	bsr	useitem
@@ -781,9 +820,24 @@ newphase:
 	ror.w	#8,d0
 	move.w	d0,E_FACE(a1)
 	move.w	#-1,E_LIGHT(a1)
+	clr.w	E_MODE(a1)		; (a lurker starts hidden: mode 1)
+	cmp.b	#B_LURK,ET_BEH(a2)
+	bne.s	.en1
+	move.w	#1,E_MODE(a1)
+.en1	clr.w	E_T2(a1)
+	clr.w	E_CARRY(a1)
+	clr.l	E_MZ(a1)
+	move.l	E_X(a1),E_HOMEX(a1)
+	move.l	E_Y(a1),E_HOMEY(a1)
+	move.l	E_Z(a1),E_HOMEZ(a1)
 	lea	16(a0),a0
 	lea	ESZ(a1),a1
 	dbra	d7,.en
+	lea	projram,a0		; no spears in flight
+	moveq	#MAXPROJ-1,d0
+.pr	clr.w	PR_LIFE(a0)
+	lea	PRSZ(a0),a0
+	dbra	d0,.pr
 .en9	; the pickups, the darts, the idols in the status bar
 	lea	taken,a0
 	COUNT	ph_npick,d7,.pk9
@@ -996,6 +1050,13 @@ phaseset:
 	ror.w	#8,d0
 	move.w	d0,(a1)+
 	dbra	d2,.w3
+	GETL	(a0)+,d0		; (version 4) 1 long, 1 word
+	move.l	d0,(a1)+
+	move.w	(a0)+,d0
+	ror.w	#8,d0
+	move.w	d0,(a1)+
+	cmp.w	#MAXPROJ,ph_nproj
+	bhi	.bad
 	cmp.w	#MAXEN,ph_nen		; (no more of anything than the tables hold)
 	bhi.s	.bad
 	cmp.w	#MAXPICK,ph_npick
@@ -1791,12 +1852,14 @@ movers:
 .sw9	addq.l	#4,sp
 	clr.l	MV_DZ(a1)
 	bra	.nx
-.gate	; it sinks once the idols it wants are found
+.gate	; it sinks once the idols it wants are found (and once sinking, goes on)
+	tst.w	MV_STATE(a1)
+	bne.s	.g0
 	moveq	#0,d0
 	move.b	1(a0),d0
 	cmp.w	idols,d0
 	bgt.s	.sealed
-	cmp.l	d3,d6
+.g0	cmp.l	d3,d6
 	ble	.set
 	tst.w	MV_STATE(a1)
 	bne.s	.g1
@@ -3170,6 +3233,7 @@ hitenemies:
 	move.w	#ALERTT,E_ALERT(a1)
 	moveq	#2,d0			; (its sound hit)
 	bsr	esfx
+	bsr	hitbeh
 	subq.w	#1,E_HP(a1)
 	bgt.s	.reel
 	move.w	#5,E_STATE(a1)
@@ -3182,6 +3246,27 @@ hitenemies:
 .n	lea	ESZ(a1),a1
 	dbra	d7,.e
 .x	rts
+
+; the enemy a1 (type a2) is struck: a thief drops what it stole and runs, a clinger lets go,
+; a lurker drops, a pouncer's leap ends
+hitbeh:
+	movem.l	d0/a0,-(sp)
+	cmp.b	#B_THIEF,ET_BEH(a2)
+	bne.s	.o
+	move.w	#1,E_MODE(a1)
+	move.w	#FLEET,E_T2(a1)
+	tst.w	E_CARRY(a1)
+	beq.s	.x
+	clr.w	E_CARRY(a1)
+	addq.w	#1,idols
+	moveq	#SFX_COIN,d0
+	bsr	sfx
+	lea	m_gotback,a0
+	bsr	say
+	bra.s	.x
+.o	clr.w	E_MODE(a1)
+.x	movem.l	(sp)+,d0/a0
+	rts
 
 ; a vine curtain in front within reach is cut
 cutvines:
@@ -3456,6 +3541,10 @@ think:
 	bsr	etype
 	clr.l	E_MX(a1)
 	clr.l	E_MY(a1)
+	clr.l	E_MZ(a1)
+	moveq	#0,d2
+	move.b	ET_BEH(a2),d2
+	move.w	d2,ebeh
 	move.l	px,d0			; d0, d1 = to the player
 	sub.l	E_X(a1),d0
 	move.l	py,d1
@@ -3489,7 +3578,15 @@ think:
 	bpl.s	.al
 	clr.w	E_ALERT(a1)
 .al	add.w	d3,E_ANIM(a1)
-	cmp.w	#4,d2
+	cmp.w	#B_LURK,ebeh		; (a lurker hiding, a clinger holding on)
+	bne.s	.al1
+	tst.w	E_MODE(a1)
+	bne	.lurk
+.al1	cmp.w	#B_CLING,ebeh
+	bne.s	.al2
+	tst.w	E_MODE(a1)
+	bne	.latch
+.al2	cmp.w	#4,d2
 	beq	.reel
 	cmp.w	#3,d2
 	beq	.strike
@@ -3499,7 +3596,7 @@ think:
 	bpl.s	.cd
 	clr.w	E_TIMER(a1)
 .cd	tst.w	E_ALERT(a1)
-	beq	.grav
+	beq	.idle
 	cmp.w	#1,d2			; (it has just seen the player: its sound)
 	bne.s	.cd1
 	move.l	d0,-(sp)		; (d0, d1: to the player, for the walk)
@@ -3509,6 +3606,18 @@ think:
 .cd1	move.w	#2,E_STATE(a1)
 	tst.b	over
 	bne	.grav
+	move.w	ebeh,d3			; (each behaviour its own way)
+	cmp.w	#B_POUNCE,d3
+	beq	.pounce
+	cmp.w	#B_FLY,d3
+	beq	.fly
+	cmp.w	#B_THIEF,d3
+	beq	.thief
+	cmp.w	#B_THROW,d3
+	beq	.throw
+	cmp.w	#B_CLING,d3
+	beq	.swim
+.reachck
 	GETL	ET_REACH(a2),d3		; near enough to strike?
 	cmp.l	E_DIST(a1),d3
 	blt.s	.walk
@@ -3547,20 +3656,59 @@ think:
 	move.w	#COOLDOWN,E_TIMER(a1)
 	moveq	#1,d0
 	bsr	esfx
-	GETL	ET_REACH(a2),d3
+	cmp.w	#B_THROW,ebeh		; (a thrower's throw: a spear)
+	bne.s	.sk1
+	tst.w	E_MODE(a1)
+	beq.s	.sk1
+	clr.w	E_MODE(a1)
+	move.w	#THROWGAP,E_T2(a1)
+	bsr	throwspear
+	bra	.grav
+.sk1	GETL	ET_REACH(a2),d3
 	add.l	#$6000,d3
 	cmp.l	E_DIST(a1),d3
-	blt	.grav
+	blt	.sk8
 	move.l	E_Z(a1),d3
 	sub.l	pz,d3
 	bpl.s	.z2
 	neg.l	d3
 .z2	cmp.l	#$18000,d3
-	bhs	.grav
+	bhs	.sk8
+	cmp.w	#B_THIEF,ebeh
+	beq	.steal
+	cmp.w	#B_CLING,ebeh
+	beq	.clamp
 	move.w	ET_DMG(a2),d0
 	ror.w	#8,d0
 	bsr	hurt
-	bra.s	.grav
+.sk8	cmp.w	#B_FLY,ebeh		; (a flier, hit or miss: off, to come again)
+	bne	.grav
+	move.w	#1,E_MODE(a1)
+	move.w	#50,E_T2(a1)
+	bra	.grav
+.steal	; a thief: snatches one treasure and runs (none: a bite, and it runs)
+	move.w	#1,E_MODE(a1)
+	move.w	#FLEET,E_T2(a1)
+	tst.w	idols
+	beq.s	.st1
+	subq.w	#1,idols
+	move.w	#1,E_CARRY(a1)
+	move.w	#FLEET*2,E_T2(a1)
+	moveq	#SFX_STEAL,d0
+	bsr	sfx
+	lea	m_steal,a0
+	bsr	say
+	bra	.grav
+.st1	move.w	ET_DMG(a2),d0
+	ror.w	#8,d0
+	bsr	hurt
+	bra	.grav
+.clamp	; a clinger: holds on
+	move.w	#1,E_MODE(a1)
+	move.w	#DRAINT,E_T2(a1)
+	lea	m_leech,a0
+	bsr	say
+	bra	.grav
 .reel	move.w	dt,d4			; knock back: kbx, kby a tick
 	bra.s	.k1
 .k0	move.l	E_KBX(a1),d3
@@ -3572,8 +3720,14 @@ think:
 	sub.w	d3,E_TIMER(a1)
 	bgt.s	.grav
 	move.w	#2,E_STATE(a1)
-.grav	; gravity, and its TRACE: from where it is by the move
-	move.w	dt,d0
+.grav	; gravity, and its TRACE: from where it is by the move (a flier, a swimmer: its own
+	; move up instead)
+	bsr	floats
+	beq.s	.gr0
+	clr.l	E_VZ(a1)
+	move.l	E_MZ(a1),d5
+	bra.s	.g3
+.gr0	move.w	dt,d0
 	mulu	#GRAVITY,d0
 	sub.l	d0,E_VZ(a1)
 	tst.b	E_GROUND(a1)
@@ -3611,6 +3765,328 @@ think:
 	LEL	d0
 	move.l	d0,24(a3)
 	rts
+.idle	; not hunting: a flier circles where it started, a swimmer drifts there; the rest wait
+	move.w	ebeh,d3
+	cmp.w	#B_FLY,d3
+	beq.s	.id1
+	cmp.w	#B_CLING,d3
+	bne	.grav
+	bsr	einwater
+	beq	.grav
+.id1	move.w	E_ANIM(a1),d0
+	mulu	#150,d0
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	move.l	#$13333,d1		; (1.2 round)
+	bsr	fxmul
+	add.l	E_HOMEX(a1),d0
+	move.l	d0,ftx
+	move.l	d4,d0
+	move.l	#$13333,d1
+	bsr	fxmul
+	add.l	E_HOMEY(a1),d0
+	move.l	d0,fty
+	move.l	E_HOMEZ(a1),ftz
+	bsr	flyto
+	bra	.grav
+.pounce	; a pouncer: crouches, then leaps at the player
+	move.w	E_MODE(a1),d3
+	cmp.w	#1,d3
+	beq	.pcr
+	cmp.w	#2,d3
+	beq	.plp
+	move.w	dt,d3			; (its wait between leaps)
+	sub.w	d3,E_T2(a1)
+	bpl.s	.pc0
+	clr.w	E_T2(a1)
+.pc0	tst.w	E_T2(a1)
+	bne	.reachck
+	tst.w	E_TIMER(a1)
+	bne	.reachck
+	btst	#0,34(a4)		; (it sees the player)
+	bne	.reachck
+	move.l	E_DIST(a1),d3
+	cmp.l	#LEAPMIN,d3
+	blt	.reachck
+	cmp.l	#LEAPMAX,d3
+	bgt	.reachck
+	move.l	E_Z(a1),d3
+	sub.l	pz,d3
+	bpl.s	.pc1
+	neg.l	d3
+.pc1	cmp.l	#$10000,d3
+	bhs	.reachck
+	tst.b	E_GROUND(a1)
+	beq	.reachck
+	move.w	#1,E_MODE(a1)
+	move.w	#CROUCHT,E_T2(a1)
+	bra	.grav
+.pcr	move.w	dt,d3			; crouching
+	sub.w	d3,E_T2(a1)
+	bgt	.grav
+	move.w	#2,E_MODE(a1)		; the leap: at the player, and up
+	clr.w	E_T2(a1)
+	clr.w	E_CARRY(a1)
+	bsr	atan2
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	move.l	#LEAPV,d1
+	bsr	fxmul
+	move.l	d0,E_KBX(a1)
+	move.l	d4,d0
+	move.l	#LEAPV,d1
+	bsr	fxmul
+	move.l	d0,E_KBY(a1)
+	move.l	#LEAPVZ,E_VZ(a1)
+	clr.b	E_GROUND(a1)
+	moveq	#1,d0
+	bsr	esfx
+	bra	.grav
+.plp	move.w	dt,d3			; in the air: on along the leap
+	add.w	d3,E_T2(a1)
+	move.w	dt,d4
+	bra.s	.pl1
+.pl0	move.l	E_KBX(a1),d3
+	add.l	d3,E_MX(a1)
+	move.l	E_KBY(a1),d3
+	add.l	d3,E_MY(a1)
+.pl1	dbra	d4,.pl0
+	tst.w	E_CARRY(a1)		; it meets the player: hurts (once), knocks them on
+	bne.s	.pl2
+	GETL	ET_HXY(a2),d3
+	add.l	#$8000,d3
+	cmp.l	E_DIST(a1),d3
+	blt.s	.pl2
+	move.l	E_Z(a1),d3
+	sub.l	pz,d3
+	bpl.s	.pl3
+	neg.l	d3
+.pl3	cmp.l	#$10000,d3
+	bhs.s	.pl2
+	move.w	#1,E_CARRY(a1)
+	move.w	ET_DMG(a2),d0
+	ror.w	#8,d0
+	bsr	hurt
+	bsr	kbpush
+.pl2	cmp.w	#8,E_T2(a1)		; landed: a pause, and a while before the next
+	blt	.grav
+	tst.b	E_GROUND(a1)
+	beq	.grav
+	clr.w	E_MODE(a1)
+	move.w	#COOLDOWN,E_TIMER(a1)
+	move.w	#LEAPGAP,E_T2(a1)
+	clr.l	E_KBX(a1)
+	clr.l	E_KBY(a1)
+	bra	.grav
+.fly	; a flier: at the player's middle, a bite in reach; after it, off and up a while
+	tst.w	E_MODE(a1)
+	bne	.fr
+	tst.w	E_TIMER(a1)
+	bne.s	.fl1
+	GETL	ET_REACH(a2),d3
+	cmp.l	E_DIST(a1),d3
+	blt.s	.fl1
+	move.l	E_Z(a1),d3
+	sub.l	pz,d3
+	bpl.s	.fl0
+	neg.l	d3
+.fl0	cmp.l	#$c000,d3
+	bhs.s	.fl1
+	move.w	#3,E_STATE(a1)
+	move.w	ET_WINDUP(a2),d3
+	ror.w	#8,d3
+	move.w	d3,E_TIMER(a1)
+	bra	.grav
+.fl1	move.l	px,ftx
+	move.l	py,fty
+	move.l	pz,d3
+	add.l	#$3000,d3
+	move.l	d3,ftz
+	bsr	flyto
+	bra	.grav
+.fr	move.w	dt,d3
+	sub.w	d3,E_T2(a1)
+	bgt.s	.fr1
+	clr.w	E_MODE(a1)
+.fr1	move.l	E_X(a1),d3		; (away from the player, up)
+	add.l	d3,d3
+	sub.l	px,d3
+	move.l	d3,ftx
+	move.l	E_Y(a1),d3
+	add.l	d3,d3
+	sub.l	py,d3
+	move.l	d3,fty
+	move.l	pz,d3
+	add.l	#$18000,d3
+	move.l	d3,ftz
+	bsr	flyto
+	bra	.grav
+.thief	; a thief: comes to snatch (mode 0), runs off (1), keeps away with its loot (2)
+	move.w	E_MODE(a1),d3
+	beq	.reachck
+	cmp.w	#1,d3
+	bne.s	.tr
+	move.w	dt,d3
+	sub.w	d3,E_T2(a1)
+	bgt.s	.tf
+	move.w	#2,E_MODE(a1)		; (run far enough: it rests, or with nothing, comes again)
+	tst.w	E_CARRY(a1)
+	bne	.grav
+	clr.w	E_MODE(a1)
+	move.w	#COOLDOWN*3,E_TIMER(a1)
+	bra	.grav
+.tf	neg.l	d0			; away from the player, a quarter faster
+	neg.l	d1
+	bsr	atan2
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	GETL	ET_SPEED(a2),d1
+	move.l	d1,d3
+	asr.l	#2,d3
+	add.l	d3,d1
+	mulu	dt,d1
+	move.l	d1,d3
+	bsr	fxmul
+	move.l	d0,E_MX(a1)
+	move.l	d4,d0
+	move.l	d3,d1
+	bsr	fxmul
+	move.l	d0,E_MY(a1)
+	bra	.grav
+.tr	cmp.l	#$40000,E_DIST(a1)	; resting: off again when the player comes within 4
+	bgt	.grav
+	move.w	#1,E_MODE(a1)
+	move.w	#FLEET,E_T2(a1)
+	moveq	#0,d0
+	bsr	esfx
+	bra	.grav
+.throw	; a thrower: too near, it backs off (or strikes in reach); too far, it comes; between,
+	; it throws a spear when it sees the player
+	move.w	dt,d3
+	sub.w	d3,E_T2(a1)
+	bpl.s	.tw0
+	clr.w	E_T2(a1)
+.tw0	move.l	E_DIST(a1),d3
+	cmp.l	#KEEPNEAR,d3
+	bge.s	.tw1
+	GETL	ET_REACH(a2),d4
+	cmp.l	d4,d3
+	ble	.reachck
+	neg.l	d0
+	neg.l	d1
+	bra	.walk
+.tw1	cmp.l	#KEEPFAR,d3
+	bgt	.walk
+	btst	#0,34(a4)
+	bne	.walk
+	tst.w	E_T2(a1)
+	bne	.grav
+	tst.w	E_TIMER(a1)
+	bne	.grav
+	move.w	#3,E_STATE(a1)
+	move.w	#1,E_MODE(a1)
+	move.w	ET_WINDUP(a2),d3
+	ror.w	#8,d3
+	move.w	d3,E_TIMER(a1)
+	bra	.grav
+.swim	; a clinger: in the water, swims at the player when they are in it too, and clings;
+	; out of it, stranded
+	bsr	einwater
+	beq	.grav
+	tst.b	wet
+	beq	.id1
+	tst.w	E_TIMER(a1)
+	bne.s	.sw1
+	GETL	ET_REACH(a2),d3
+	cmp.l	E_DIST(a1),d3
+	blt.s	.sw1
+	move.l	E_Z(a1),d3
+	sub.l	pz,d3
+	bpl.s	.sw0
+	neg.l	d3
+.sw0	cmp.l	#$e000,d3
+	bhs.s	.sw1
+	move.w	#3,E_STATE(a1)
+	move.w	ET_WINDUP(a2),d3
+	ror.w	#8,d3
+	move.w	d3,E_TIMER(a1)
+	bra	.grav
+.sw1	move.l	px,ftx
+	move.l	py,fty
+	move.l	pz,ftz
+	bsr	flyto
+	move.l	ph_waterz,d3		; (not out of the water)
+	sub.l	#$1800,d3
+	sub.l	E_Z(a1),d3
+	cmp.l	E_MZ(a1),d3
+	bge	.grav
+	move.l	d3,E_MZ(a1)
+	bra	.grav
+.lurk	; a lurker hiding: still, till the player comes under it; then it drops and hunts
+	tst.b	over
+	bne	.still
+	cmp.l	#LURKR,E_DIST(a1)
+	bgt	.still
+	move.l	pz,d3
+	cmp.l	E_Z(a1),d3
+	bge	.still
+	clr.w	E_MODE(a1)
+	move.w	#2,E_STATE(a1)
+	move.w	#ALERTT,E_ALERT(a1)
+	clr.l	E_VZ(a1)
+	clr.b	E_GROUND(a1)
+	moveq	#0,d0
+	bsr	esfx
+	bra	.grav
+.latch	; a clinger holding on: in front of the player, low, draining them
+	move.w	dt,d3
+	sub.w	d3,E_T2(a1)
+	bgt.s	.la1
+	move.w	#DRAINT,E_T2(a1)
+	tst.b	over
+	bne.s	.la1
+	move.w	ET_DMG(a2),d0
+	ror.w	#8,d0
+	bsr	hurt
+.la1	move.w	yaw,d0
+	bsr	sincos
+	move.l	d0,d4
+	move.l	d1,d0
+	move.l	#$7333,d1		; (0.45 in front)
+	bsr	fxmul
+	add.l	px,d0
+	LEL	d0
+	move.l	d0,4(a3)
+	move.l	d0,16(a3)
+	move.l	d4,d0
+	move.l	#$7333,d1
+	bsr	fxmul
+	add.l	py,d0
+	LEL	d0
+	move.l	d0,8(a3)
+	move.l	d0,20(a3)
+	move.l	pz,d0
+	sub.l	#$6000,d0
+	LEL	d0
+	move.l	d0,12(a3)
+	move.l	d0,24(a3)
+	rts
+.still	move.l	E_X(a1),d0		; (no move, no fall)
+	LEL	d0
+	move.l	d0,4(a3)
+	move.l	d0,16(a3)
+	move.l	E_Y(a1),d0
+	LEL	d0
+	move.l	d0,8(a3)
+	move.l	d0,20(a3)
+	move.l	E_Z(a1),d0
+	LEL	d0
+	move.l	d0,12(a3)
+	move.l	d0,24(a3)
+	rts
 .none	move.l	E_X(a1),d0		; (no move)
 	LEL	d0
 	move.l	d0,4(a3)
@@ -3624,6 +4100,236 @@ think:
 	move.l	d0,12(a3)
 	move.l	d0,24(a3)
 	rts
+
+; d0 = 1 (Z clear) if the enemy a1 floats this frame: a flier alive, a clinger alive in the
+; water or holding on; else 0 (Z set)
+floats:
+	move.w	E_STATE(a1),d0
+	beq.s	.no
+	cmp.w	#5,d0
+	bhs.s	.no
+	cmp.w	#B_FLY,ebeh
+	beq.s	.yes
+	cmp.w	#B_CLING,ebeh
+	bne.s	.no
+	tst.w	E_MODE(a1)
+	bne.s	.yes
+	bra	einwater
+.yes	moveq	#1,d0
+	rts
+.no	moveq	#0,d0
+	rts
+
+; d0 = 1 (Z clear) if the enemy a1 is in the pool's water, else 0 (Z set)
+einwater:
+	move.l	E_Z(a1),d0
+	cmp.l	ph_waterz,d0
+	bge.s	.no
+	move.l	E_X(a1),d0
+	cmp.l	ph_poolx0,d0
+	blt.s	.no
+	cmp.l	ph_poolx1,d0
+	bgt.s	.no
+	move.l	E_Y(a1),d0
+	cmp.l	ph_pooly0,d0
+	blt.s	.no
+	cmp.l	ph_pooly1,d0
+	bgt.s	.no
+	moveq	#1,d0
+	rts
+.no	moveq	#0,d0
+	rts
+
+; the enemy a1 (type a2) flies or swims toward ftx, fty, ftz at its speed, weaving: its move
+; across (E_MX, E_MY) and up (E_MZ)
+flyto:
+	movem.l	d0-d4,-(sp)
+	GETL	ET_SPEED(a2),d4
+	mulu	dt,d4			; d4: how far this frame
+	move.l	ftx,d0
+	sub.l	E_X(a1),d0
+	move.l	fty,d1
+	sub.l	E_Y(a1),d1
+	movem.l	d0-d1,-(sp)
+	bsr	hypot
+	move.l	d0,d2
+	movem.l	(sp)+,d0-d1
+	cmp.l	d4,d2			; (near: right there)
+	bgt.s	.f1
+	move.l	d0,E_MX(a1)
+	move.l	d1,E_MY(a1)
+	bra.s	.z
+.f1	bsr	atan2			; (the way, weaving either side)
+	move.w	d0,d3
+	move.w	E_ANIM(a1),d0
+	mulu	#700,d0
+	bsr	sincos
+	asr.l	#4,d0
+	add.w	d0,d3
+	move.w	d3,d0
+	bsr	sincos
+	move.l	d0,d2
+	move.l	d1,d0
+	move.l	d4,d1
+	bsr	fxmul
+	move.l	d0,E_MX(a1)
+	move.l	d2,d0
+	move.l	d4,d1
+	bsr	fxmul
+	move.l	d0,E_MY(a1)
+.z	move.l	ftz,d0			; up or down, at most as far
+	sub.l	E_Z(a1),d0
+	cmp.l	d4,d0
+	ble.s	.z1
+	move.l	d4,d0
+.z1	neg.l	d4
+	cmp.l	d4,d0
+	bge.s	.z2
+	move.l	d4,d0
+.z2	move.l	d0,E_MZ(a1)
+	movem.l	(sp)+,d0-d4
+	rts
+
+; the player knocked on the way the pouncer a1 leaps (the more of its kbx, kby)
+kbpush:
+	movem.l	d0-d3,-(sp)
+	move.l	E_KBX(a1),d1
+	move.l	d1,d0
+	bpl.s	.k1
+	neg.l	d0
+.k1	move.l	E_KBY(a1),d2
+	move.l	d2,d3
+	bpl.s	.k2
+	neg.l	d3
+.k2	cmp.l	d3,d0
+	blt.s	.ky
+	moveq	#0,d0
+	tst.l	d1
+	bpl.s	.k3
+	moveq	#1,d0
+	bra.s	.k3
+.ky	moveq	#2,d0
+	tst.l	d2
+	bpl.s	.k3
+	moveq	#3,d0
+.k3	bsr	pushdir
+	movem.l	(sp)+,d0-d3
+	rts
+
+; the thrower a1 throws a spear at the player (if one is free): from its shoulder, at the
+; player's middle, flying straight at SPEARSPD
+throwspear:
+	movem.l	d0-d4/a0,-(sp)
+	lea	projram,a0
+	moveq	#MAXPROJ-1,d4
+.f	tst.w	PR_LIFE(a0)
+	beq.s	.got
+	lea	PRSZ(a0),a0
+	dbra	d4,.f
+	bra	.x
+.got	move.l	E_X(a1),PR_X(a0)
+	move.l	E_Y(a1),PR_Y(a0)
+	move.l	E_Z(a1),d0
+	add.l	#$4000,d0
+	move.l	d0,PR_Z(a0)
+	move.l	px,d0
+	sub.l	E_X(a1),d0
+	move.l	py,d1
+	sub.l	E_Y(a1),d1
+	bsr	atan2
+	move.w	d0,PR_YAW(a0)
+	bsr	sincos
+	move.l	d0,d2
+	move.l	d1,d0
+	move.l	#SPEARSPD,d1
+	bsr	fxmul
+	move.l	d0,PR_VX(a0)
+	move.l	d2,d0
+	move.l	#SPEARSPD,d1
+	bsr	fxmul
+	move.l	d0,PR_VY(a0)
+	move.l	E_DIST(a1),d0		; its time: the distance / SPEARSPD (ticks)
+	divu	#SPEARSPD,d0
+	and.l	#$ffff,d0
+	bne.s	.t1
+	moveq	#1,d0
+.t1	move.l	pz,d1			; up or down by the difference over that time
+	sub.l	PR_Z(a0),d1
+	divs	d0,d1
+	ext.l	d1
+	move.l	d1,PR_VZ(a0)
+	add.w	#12,d0
+	move.w	d0,PR_LIFE(a0)
+	move.w	ET_DMG(a2),d0
+	ror.w	#8,d0
+	move.w	d0,PR_DMG(a0)
+.x	movem.l	(sp)+,d0-d4/a0
+	rts
+
+; the thrown spears: each flies on, hurts the player it meets, and its MATRIX follows it
+projectiles:
+	lea	projram,a1
+	move.l	ph_proj,a0
+	COUNT	ph_nproj,d7,.x
+.p	GETA	(a0),a2,d0
+	tst.w	PR_LIFE(a1)
+	beq	.hide
+	move.w	dt,d0
+	sub.w	d0,PR_LIFE(a1)
+	bgt.s	.m
+	clr.w	PR_LIFE(a1)
+	bra	.hide
+.m	move.w	dt,d1
+	bra.s	.m1
+.m0	move.l	PR_VX(a1),d0
+	add.l	d0,PR_X(a1)
+	move.l	PR_VY(a1),d0
+	add.l	d0,PR_Y(a1)
+	move.l	PR_VZ(a1),d0
+	add.l	d0,PR_Z(a1)
+.m1	dbra	d1,.m0
+	move.l	PR_X(a1),d0		; meets the player?
+	sub.l	px,d0
+	bpl.s	.a0
+	neg.l	d0
+.a0	cmp.l	#$6000,d0
+	bhs.s	.show
+	move.l	PR_Y(a1),d0
+	sub.l	py,d0
+	bpl.s	.a1
+	neg.l	d0
+.a1	cmp.l	#$6000,d0
+	bhs.s	.show
+	move.l	PR_Z(a1),d0
+	sub.l	pz,d0
+	bpl.s	.a2
+	neg.l	d0
+.a2	cmp.l	#HALFZ,d0
+	bhs.s	.show
+	move.w	PR_DMG(a1),d0
+	bsr	hurt
+	clr.w	PR_LIFE(a1)
+	bra.s	.hide
+.show	move.w	PR_YAW(a1),d0		; its MATRIX: turned the way it flies, where it is
+	bsr	sincos
+	LEL	d1
+	move.l	d1,4(a2)
+	move.l	d1,24(a2)
+	LEL	d0
+	move.l	d0,20(a2)
+	LEL	d0
+	neg.l	d0
+	LEL	d0
+	move.l	d0,8(a2)
+	PUTL	PR_X(a1),16(a2)
+	PUTL	PR_Y(a1),32(a2)
+	PUTL	PR_Z(a1),48(a2)
+	bra.s	.n
+.hide	move.l	#$000038ff,48(a2)	; (z -200: out of sight)
+.n	lea	PRSZ(a1),a1
+	addq.l	#4,a0
+	dbra	d7,.p
+.x	rts
 
 ; the enemy at a1 takes its TRACE's result at a3; its model's commands at a4 (ENMODEL)
 settle:
@@ -3649,7 +4355,11 @@ settle:
 	bhs.s	.fk			; (reeling or dead: no turn)
 	cmp.w	#2,d0
 	blo.s	.fm
-	move.l	px,d0
+	cmp.b	#B_THIEF,ET_BEH(a2)	; (a thief running off: the way it runs)
+	bne.s	.fp
+	tst.w	E_MODE(a1)
+	bne.s	.fm
+.fp	move.l	px,d0
 	sub.l	E_X(a1),d0
 	move.l	py,d1
 	sub.l	E_Y(a1),d1
@@ -3699,7 +4409,30 @@ settle:
 	moveq	#P_SLEEP,d1
 	tst.w	d0
 	beq	.pz
-	moveq	#P_HURT,d1
+	cmp.w	#4,d0			; (alive, not reeling: the behaviours' own)
+	bhs.s	.b9
+	cmp.b	#B_LURK,ET_BEH(a2)	; a lurker hiding: hanging, curled
+	bne.s	.b1
+	tst.w	E_MODE(a1)
+	bne	.pz
+.b1	cmp.b	#B_POUNCE,ET_BEH(a2)
+	bne.s	.b9
+	move.w	E_MODE(a1),d2
+	beq.s	.b9
+	moveq	#P_STRIKE0+4,d1		; leaping
+	cmp.w	#2,d2
+	beq	.pz
+	moveq	#CROUCHT,d1		; crouching: the wind up's frames
+	sub.w	E_T2(a1),d1
+	lsl.w	#2,d1
+	ext.l	d1
+	divu	#CROUCHT,d1
+	cmp.w	#3,d1
+	bls.s	.b2
+	moveq	#3,d1
+.b2	add.w	#P_STRIKE0,d1
+	bra	.pz
+.b9	moveq	#P_HURT,d1
 	cmp.w	#4,d0
 	beq	.pz
 	cmp.w	#5,d0
@@ -3731,6 +4464,8 @@ settle:
 .p3	cmp.w	#2,d0			; just after a blow: the blow, then its follow through
 	bne.s	.p5
 	move.w	E_TIMER(a1),d2
+	cmp.w	#COOLDOWN,d2
+	bhi.s	.p5
 	moveq	#P_STRIKE0+4,d1
 	cmp.w	#COOLDOWN-12,d2
 	bgt.s	.pz
@@ -4440,6 +5175,9 @@ m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
 m_pit:		dc.b	"YOU FALL INTO THE DARK",0
+m_steal:	dc.b	"A THIEF! IT RUNS OFF WITH YOUR TREASURE",0
+m_gotback:	dc.b	"YOU GET YOUR TREASURE BACK",0
+m_leech:	dc.b	"A LEECH! STRIKE IT TO GET IT OFF",0
 m_mud:		dc.b	"SINKING MUD! GET OUT OF IT",0
 t_sp:		dc.b	" ",0
 t_of:		dc.b	" OF ",0
@@ -4495,6 +5233,12 @@ itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB
 esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_RUSTLE,SFX_LASH,SFX_HIT,SFX_CREEPDIE
 		dc.b	SFX_GROAN,SFX_SLAM,SFX_CLANG,SFX_CRUMBLE
+		dc.b	SFX_GROWL,SFX_ROAR,SFX_HIT,SFX_YOWL		; jaguar
+		dc.b	SFX_SQUEAK,SFX_BITE,SFX_HIT,SFX_BATDIE		; bat
+		dc.b	SFX_SKITTER,SFX_BITE,SFX_HIT,SFX_CHITTER	; cave spider
+		dc.b	SFX_CHATTER,SFX_CHATTER,SFX_HIT,SFX_SHRIEK	; macaque
+		dc.b	SFX_WARCRY,SFX_THROW,SFX_HIT,SFX_GUARDDIE	; masked guardian
+		dc.b	SFX_SLURP,SFX_SLURP,SFX_HIT,SFX_SQUELCH		; leech
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"
@@ -4531,6 +5275,7 @@ enram:		ds.b	ESZ*MAXEN
 dartram:	ds.b	6*MAXDART	; per dart: its flight so far (-1 none), the timer
 	even
 hzram:		ds.w	2*MAXHAZ	; per hazard: its state, its timer
+projram:	ds.b	PRSZ*MAXPROJ	; the thrown spears
 sv_end:
 SVSIZE		equ	sv_end-sv_begin
 snapbuf:	ds.b	SVSIZE		; the last save
@@ -4557,6 +5302,11 @@ hztime:		ds.w	1		; till a hazard can hurt again
 mudtime:	ds.w	1
 platest:	ds.b	MAXPLATE	; each plate stood on last frame
 inmud:		ds.b	1
+	even
+ebeh:		ds.w	1		; think: the enemy's behaviour
+ftx:		ds.l	1		; flyto: where to
+fty:		ds.l	1
+ftz:		ds.l	1
 	even
 glowz:		ds.l	1		; the way out's light's z
 lastfound:	ds.w	1
@@ -4680,4 +5430,6 @@ ph_voidz:	ds.l	1		; below this: fallen into a pit
 ph_nhaz:	ds.w	1
 ph_npart:	ds.w	1
 ph_nplate:	ds.w	1
+ph_proj:	ds.l	1		; (version 4) the thrown spears' MATRIX commands
+ph_nproj:	ds.w	1
 iobuf:		ds.b	1024		; the MLI's buffer for an open file

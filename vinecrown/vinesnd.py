@@ -109,4 +109,32 @@ b.effect('thud', mix(noise(Q, 0.4, 600, 8, vol=1.0), sweep(Q, 0.35, 80, 35, w_si
 b.effect('leaves', mix(noise(R, 0.5, 3000, 3, attack=0.05, rnd=random.Random(45), vol=0.7),
                        noise(R, 0.5, 900, 4, rnd=random.Random(46), vol=0.5)))
 
+# ---- stage 3b: the new creatures (noticing you, striking, dying) and the thief
+b.effect('growl', mix(sweep(Q, 0.8, 95, 70, w_saw(), curve=1, decay=1.5, vol=0.55),
+                      noise(Q, 0.8, 400, 2, attack=0.15, rnd=random.Random(51), vol=0.5)), rate=Q)
+b.effect('roar', mix(sweep(Q, 0.6, 180, 90, w_saw(), curve=0.8, decay=2, vol=0.6),
+                     noise(Q, 0.6, 900, 3, attack=0.05, rnd=random.Random(52), vol=0.6)), rate=Q)
+b.effect('yowl', sweep(R, 0.7, 520, 160, w_saw(), curve=0.6, decay=2.5, vol=0.45), vol=0xa000)
+b.effect('squeak', concat(sweep(R, 0.05, 3800, 4600, w_tri(), decay=6, vol=0.5),
+                          sweep(R, 0.06, 4200, 3600, w_tri(), decay=8, vol=0.5)), vol=0x9000)
+b.effect('bite', mix(noise(R, 0.07, 3500, 18, vol=0.9), sweep(R, 0.06, 400, 200, w_square(), decay=14, vol=0.3)))
+b.effect('batdie', sweep(R, 0.35, 4200, 1500, w_tri(), curve=0.7, decay=4, vol=0.45), vol=0x9000)
+b.effect('skitter', concat(*[noise(R, 0.025, 5000, 30, rnd=random.Random(60 + i), vol=0.7) +
+                             [0] * 300 for i in range(7)]), vol=0x9000)
+b.effect('chitter', concat(*[sweep(R, 0.04, 1800 + 200 * i, 1200, w_square(), decay=10, vol=0.3)
+                             for i in range(5)]), vol=0x9000)
+b.effect('chatter', concat(*[sweep(R, 0.07, 900 + 150 * (i % 3), 1500, w_tri(), decay=6, vol=0.5)
+                             for i in range(6)]))
+b.effect('shriek', sweep(R, 0.5, 1400, 2200, w_tri(), curve=1.3, decay=3, vol=0.5), vol=0xa000)
+b.effect('warcry', concat(sweep(Q, 0.25, 160, 240, w_saw(), decay=0.5, vol=0.5),
+                          sweep(Q, 0.5, 240, 200, w_saw(), decay=2.5, vol=0.5)), rate=Q)
+b.effect('throw', noise(R, 0.3, 2000, 3, attack=0.5, cut_end=4000, rnd=random.Random(70), vol=0.7))
+b.effect('guarddie', concat(sweep(Q, 0.2, 220, 180, w_saw(), decay=1, vol=0.5),
+                            sweep(Q, 0.7, 180, 70, w_saw(), curve=0.7, decay=3, vol=0.5)), rate=Q)
+b.effect('slurp', concat(sweep(R, 0.12, 300, 700, w_sine(), decay=3, vol=0.6),
+                         noise(R, 0.1, 900, 8, rnd=random.Random(71), vol=0.5)))
+b.effect('steal', concat(sweep(R, 0.06, 1200, 1800, w_tri(), decay=6, vol=0.5),
+                         sweep(R, 0.06, 1500, 2300, w_tri(), decay=6, vol=0.5),
+                         tone(R, 0.15, [(1976, 1, 14), (3951, 0.4, 20)], vol=0.5)))
+
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')

@@ -329,10 +329,16 @@ const static uint16_t IO_FP_ISAVE_CHECKED = 0x54; // ISAVE with an out of range 
 const static uint16_t IO_FP_TO_ASCII_F = 0x55;   // register -> FPASCII, fixed point, bits 0-4 = decimals
 const static uint16_t IO_FP_TO_ASCII_E = 0x56;   // register -> FPASCII, exponent form, bits 0-4 = decimals
 
-const static uint16_t IO_CMD_SERVERALIVE = 0xF800;
+const static uint16_t IO_CMD_SERVERALIVE = 0xF800;	// byte: the server's CPU (IO_SERVER_*)
 const static uint16_t IO_CMD_SERVERDEAD = 0xF801;
 const static uint16_t IO_CMD_CLIENTALIVE = 0xF802;
 const static uint16_t IO_CMD_CLIENTDEAD = 0xF803;
+// what a server says it is in SERVERALIVE's byte: the consoles start the CPU at its default
+// speed by it (mem_driver_default_speed)
+const static uint8_t IO_SERVER_OTHER = 0;	// (no CPU: randvideo, kbdecho ...: left at full speed)
+const static uint8_t IO_SERVER_M68K = 1;	// 16 MHz
+const static uint8_t IO_SERVER_65816 = 2;	// 16 MHz
+const static uint8_t IO_SERVER_Z80 = 3;		// 8 MHz
 
 const static uint16_t IO_CMD_VIDEODIRTY = 0xF900;
 const static uint16_t IO_CMD_KEYPRESS = 0xF901;
@@ -421,6 +427,7 @@ int ipc_clean_stale(const char *a_who);
 void mem_driver_startup();
 void mem_driver_shutdown();
 void mem_driver_dispose_shared();
+void mem_driver_default_speed(uint8_t a_server); // IO_SPEED = the CPU's default (SERVERALIVE's byte)
 int mem_driver_poweroff();	// 1 once IO_POWEROFF has been written: the server should stop
 void mem_driver_request_poweroff(); // as if IO_POWEROFF had been written (IO_CMD_POWEROFF)
 int mem_driver_shmid();

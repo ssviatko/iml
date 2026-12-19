@@ -90,7 +90,9 @@ a server already running (`-a`) leaves them alone, since they're that server's.
   Speed, Quit.
   - **Speed** holds the CPU to 1, 2, 4 ... 255 MHz, or lets it run at full speed. Other...
     takes any number from 0 to 255. This is IO_SPEED, which a program can also set: the
-    menu shows the speed in effect each time it opens. The menus have no keyboard shortcuts, because the Ctrl and Alt keys belong to
+    menu shows the speed in effect each time it opens. A machine starts at its CPU's default:
+    16 MHz for the 68000 and the 65816, 8 MHz for the Z80 (every console sets it when it
+    connects; the server names its CPU in SERVERALIVE's byte). The menus have no keyboard shortcuts, because the Ctrl and Alt keys belong to
   the machine.
 - **Edit > Preferences...**: the settings, a page each:
   - **Sound**: the output device, picked from ALSA's list: default, none, pipewire,

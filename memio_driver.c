@@ -355,6 +355,17 @@ void mem_driver_dispose_shared()
 	shmctl(g_shmid, IPC_RMID, NULL);
 }
 
+// a console, once a server has said it is there (SERVERALIVE: its byte says which CPU): the
+// CPU starts at its default speed, 16 MHz for the 68000 and the 65816, 8 MHz for the Z80.
+// Other servers stay at full speed
+void mem_driver_default_speed(uint8_t a_server)
+{
+	if ((a_server == IO_SERVER_M68K) || (a_server == IO_SERVER_65816))
+		g_shm_ptr[IOSTART + IO_SPEED] = 16;
+	else if (a_server == IO_SERVER_Z80)
+		g_shm_ptr[IOSTART + IO_SPEED] = 8;
+}
+
 int mem_driver_shmid()
 {
 	return g_shmid;

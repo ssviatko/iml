@@ -31,6 +31,7 @@ static int g_started = 0;
 static int g_sound = 0;
 static int g_last_x = -1, g_last_y = -1;
 static int g_mouse_px = -1, g_mouse_py = -1;    // where the mouse was last, in picture pixels (-1: not yet)
+static uint8_t g_server_cpu = 0;                // SERVERALIVE's byte: the server's CPU (IO_SERVER_*)
 
 void iml_startup(void)
 {
@@ -50,8 +51,10 @@ int iml_poll(void)
     io_message_t l_msg;
     if (!g_started || io_driver_wait_forward(&l_msg) != 0)
         return IML_EV_NONE;
-    if (l_msg.address == IO_CMD_SERVERALIVE)
+    if (l_msg.address == IO_CMD_SERVERALIVE) {
+        g_server_cpu = l_msg.byte;
         return IML_EV_SERVERALIVE;
+    }
     if (l_msg.address == IO_CMD_SERVERDEAD)
         return IML_EV_SERVERDEAD;
     if (l_msg.address == IO_CMD_POWEROFF)
@@ -63,6 +66,7 @@ int iml_poll(void)
 
 void iml_client_alive(const char *a_sound_device)
 {
+    mem_driver_default_speed(g_server_cpu);    // (the CPU at its default speed)
     io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
     sound_start(mem_driver_buffer(), a_sound_device, NULL);
     g_sound = 1;
