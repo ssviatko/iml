@@ -156,6 +156,17 @@ TINTRED		= $f00
 POOLTINT	= $038
 POOLAMT		= 80
 HIDDENZ		= $ff380000		; a sprite's z out of sight (-200)
+DROPG		= $ff			; things that fall: the gravity (16.16 a tick a tick)
+PUSHV		= $1800			; a blow's push: 16.16 units a tick (5.6 a second)
+PUSHT		= 18			; for this many ticks
+SPEARDMG	= 18
+PITDMG		= 25			; a fall into a pit
+MUDDMG		= 5
+SINKRATE	= $e0			; sinking in mud: 16.16 units a tick
+MUDMAX		= $c000			; as deep as it pulls you
+MUDDEEP		= $8000			; this deep it hurts
+MUDNOJUMP	= $6000			; and this deep you can't jump
+HZWAIT		= 30			; ticks between hurts by fire, steam or thorns
 
 ; an enemy, in RAM (enram, through X)
 E_X		= 0			; the box's center (16.16)
@@ -185,7 +196,9 @@ MV_Z		= 0			; its height (the matrix's z)
 MV_DZ		= 4			; how far it moved this frame
 MV_STATE	= 8
 MV_TIMER	= 10
-MSZ		= 12
+MV_T		= 12			; a falling one's speed, a boulder's distance (16.16)
+MV_HIT		= 16			; (a word) ticks till it can hurt again
+MSZ		= 20
 
 ; the enemy type table (vinegen.py)
 ET_HXY		= 16
@@ -498,6 +511,24 @@ snum = $a4				; a number to write (32 bits)
 	lda #HIDDENZ >> 16
 	sta [.p], y
 }
+; the 32 bits at [pb] + .d = those at [pa] + .s; = 0 (Y changed)
+!macro cpl .s, .d {
+	ldy #.s
+	lda [pa], y
+	ldy #.d
+	sta [pb], y
+	ldy #.s + 2
+	lda [pa], y
+	ldy #.d + 2
+	sta [pb], y
+}
+!macro zl .d {
+	lda #0
+	ldy #.d
+	sta [pb], y
+	ldy #.d + 2
+	sta [pb], y
+}
 ; the word at .a,X -= dt
 !macro subdtx .a {
 	lda .a, x
@@ -772,6 +803,7 @@ loop:
 	stz msgtime
 	jmp .td
 .play	jsr movers
+	jsr hazards
 	jsr move
 	jsr machete
 	jsr enemies
@@ -1161,10 +1193,13 @@ newphase:
 	stz mvram+MV_DZ, x
 	stz mvram+MV_DZ+2, x
 	stz mvram+MV_STATE, x
-	ldy #2				; (the phase: the first wait)
+	ldy #2				; (the phase: the first wait; a swing's clock)
 	lda [pa], y
 	sta mvram+MV_TIMER, x
-	+advp pa, 32
+	stz mvram+MV_T, x
+	stz mvram+MV_T+2, x
+	stz mvram+MV_HIT, x
+	+advp pa, 64
 	+addx MSZ
 	dec cnt
 	bne .mv
@@ -1234,14 +1269,48 @@ newphase:
 .dr	lda #$ffff			; the flight so far (-1: none)
 	sta dartram, x
 	sta dartram+2, x
-	ldy #12				; the timer
+	ldy #14				; (set off by a plate: waiting for it, -1)
 	lda [pa], y
-	sta dartram+4, x
+	and #$ff00
+	beq +
+	lda #$ffff
+	bra ++
++	ldy #12				; the timer
+	lda [pa], y
+++	sta dartram+4, x
 	+advp pa, 16
 	+addx 6
 	dec cnt
 	bne .dr
-.dr9	rts
+.dr9	; the hazards: each idle (a vent: its first wait)
+	+mov32 pa, ph_hazards
+	ldx #0
+	+count ph_nhaz, .hz9
+.hz	stz hzram, x
+	lda #0
+	tay
+	lda [pa]
+	and #$ff
+	cmp #1
+	bne +
+	ldy #28
+	lda [pa], y
+	tay
++	tya
+	sta hzram+2, x
+	+advp pa, 32
+	inx
+	inx
+	inx
+	inx
+	dec cnt
+	bne .hz
+.hz9	ldx #MAXPLATE*2-2
+-	stz platest, x
+	dex
+	dex
+	bpl -
+	rts
 
 ; a new journey, in the phase loaded: 3 lives, nothing found, an empty pack; the phase's
 ; start is saved
@@ -1278,6 +1347,14 @@ playerfresh:
 	stz over
 	stz deadeye
 	stz deadeye+2
+	stz pusht
+	stz sink
+	stz sink+2
+	stz inmud
+	stz hztime
+	+mov32 safex, px		; (the safe place: here)
+	+mov32 safey, py
+	+mov32 safez, pz
 	rts
 
 ; copy the zero ended string at A to X (both in this bank; at most 63 characters and the
@@ -1463,7 +1540,7 @@ phaseset:
 	sta ph_world, x
 	inx
 	inx
-	cpx #PH_TSOUND+2-PH_WORLD
+	cpx #PH_NPLATE+2-PH_WORLD
 	bcc .c
 	lda ph_nen			; (no more of anything than the tables hold)
 	cmp #MAXEN+1
@@ -1482,6 +1559,21 @@ phaseset:
 +
 	lda ph_nmovers
 	cmp #MAXMOV+1
+	bcc +
+	jmp .bad
++
+	lda ph_nhaz
+	cmp #MAXHAZ+1
+	bcc +
+	jmp .bad
++
+	lda ph_npart
+	cmp #MAXPART+1
+	bcc +
+	jmp .bad
++
+	lda ph_nplate
+	cmp #MAXPLATE+1
 	bcc +
 	jmp .bad
 +
@@ -1991,7 +2083,7 @@ sfxat:
 	pha
 	lda #SNDFAR
 +	sta sfr
-	phx
+.r	phx
 	phy
 	+sub32 sfdx, px
 	+sub32 sfdy, py
@@ -2028,6 +2120,25 @@ sfxat:
 .x	ply
 	plx
 	pla
+	rts
+; the same, heard within sfr (whole units)
+sfxr:
+	pha
+	jmp .r
+
+; effect A from sfdx, sfdy, sfz (16.16), heard within sfr whole units across and up or
+; down. Keeps A, X, Y
+!zone hsfx
+hsfx:
+	pha
+	+diff sfz, pz
+	+abs32 dd
+	lda dd+2
+	cmp sfr
+	bcs +
+	pla
+	jmp sfxr
++	pla
 	rts
 
 ; the enemy X makes its sound A (0 noticing, 1 striking, 2 hit, 3 dying). Keeps A, X, Y
@@ -2169,7 +2280,359 @@ movers:
 +	cmp #2
 	bne +
 	jmp .plat
++	cmp #4
+	bne +
+	jmp .drop
++	cmp #5
+	bne +
+	jmp .roll
++	cmp #6
+	bne +
+	jmp .swing
++	cmp #7
+	bne +
+	jmp .clps
++	cmp #8
+	bne +
+	jmp .cover
 +	jmp .set			; (vines: cut by the machete)
+.drop	; a falling thing: set off, it creaks, waits, falls; it hurts the player it meets
+	lda mvram+MV_STATE, x
+	beq .dr0
+	cmp #1
+	beq .dr1
+	cmp #2
+	bne +
+	jmp .dr2
++	jmp .set			; (3 down, 4 broken)
+.dr0	jsr mtrig
+	bcs +
+	jmp .set
++	lda #1
+	sta mvram+MV_STATE, x
+	ldy #60
+	lda [pa], y
+	sta mvram+MV_TIMER, x
+	lda #SFX_CREAK
+	jsr msfx
+	jmp .set
+.dr1	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	jmp .set
++	lda #2
+	sta mvram+MV_STATE, x
+	stz mvram+MV_T, x
+	stz mvram+MV_T+2, x
+	jmp .set
+.dr2	jsr mfall
+	jsr under
+	bcc .dr3
+	ldy #58
+	lda [pa], y
+	jsr hurt
+	lda #SFX_CRUSH
+	jsr msfx
+	lda #4				; (it breaks on you)
+	sta mvram+MV_STATE, x
+	+ldc32 r6, HIDDENZ
+	jmp .set
+.dr3	+diff r6, r3
+	+jgt .set
+	+mov32 r6, r3
+	lda #3
+	sta mvram+MV_STATE, x
+	lda #SFX_THUD
+	jsr msfx
+	jmp .set
+.clps	; a plank: stepped on, it creaks, then gives way
+	lda mvram+MV_STATE, x
+	beq .cl0
+	cmp #1
+	beq .cl1
+	cmp #2
+	bne +
+	jmp .cl2
++	jmp .set
+.cl0	lda riding
+	cmp num
+	beq +
+	jmp .set
++	lda #1
+	sta mvram+MV_STATE, x
+	ldy #60
+	lda [pa], y
+	sta mvram+MV_TIMER, x
+	lda #SFX_CREAK
+	jsr msfx
+	jmp .set
+.cl1	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	jmp .set
++	lda #2
+	sta mvram+MV_STATE, x
+	stz mvram+MV_T, x
+	stz mvram+MV_T+2, x
+	lda #SFX_CRACK
+	jsr msfx
+	jmp .set
+.cl2	jsr mfall			; (faster than the player falls: it doesn't carry them)
+	jsr mfall
+	+diff r6, r3
+	+jgt .setnd
+	+mov32 r6, r3
+	lda #3
+	sta mvram+MV_STATE, x
+	jmp .setnd
+.cover	; leaves over a pit: they fall in under the player
+	lda mvram+MV_STATE, x
+	beq +
+	jmp .cv1
++	+ldy32 r0, pa, 20
+	+sub32 r0, px
+	+abs32 r0
+	+ldy32 r1, pa, 40
+	+diff r0, r1
+	+jge .set
+	+ldy32 r0, pa, 24
+	+sub32 r0, py
+	+abs32 r0
+	+ldy32 r1, pa, 44
+	+diff r0, r1
+	+jge .set
+	+mov32 r0, pz
+	+addc32 r0, -HALFZ
+	+sub32 r0, r6
+	+diffc r0, $1800
+	+jgt .set
+	lda #1
+	sta mvram+MV_STATE, x
+	stz mvram+MV_T, x
+	stz mvram+MV_T+2, x
+	lda #SFX_LEAVES
+	jsr msfx
+	jmp .set
+.cv1	cmp #1
+	beq +
+	jmp .set
++	jsr mfall
+	+diff r6, r3
+	+jgt .set
+	+mov32 r6, r3
+	lda #2
+	sta mvram+MV_STATE, x
+	jmp .set
+.roll	; a boulder: set off, it rolls its way, turning, and stops at the end; it hurts and
+	; pushes the player it meets
+	jsr hitwait
+	lda mvram+MV_STATE, x
+	beq .ro0
+	cmp #1
+	beq .ro1
+	cmp #2
+	bne +
+	jmp .ro2
++	jmp .rom
+.ro0	jsr mtrig
+	bcs +
+	jmp .rom
++	lda #1
+	sta mvram+MV_STATE, x
+	ldy #60
+	lda [pa], y
+	sta mvram+MV_TIMER, x
+	jmp .rom
+.ro1	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	jmp .rom
++	lda #2
+	sta mvram+MV_STATE, x
+	stz mvram+MV_TIMER, x
+	jmp .rom
+.ro2	+ldy32 r0, pa, 48		; its speed, dt times
+	lda dt
+	sta tk
+	beq .ro4
+.ro3	lda mvram+MV_T, x
+	clc
+	adc r0
+	sta mvram+MV_T, x
+	lda mvram+MV_T+2, x
+	adc r0+2
+	sta mvram+MV_T+2, x
+	dec tk
+	bne .ro3
+.ro4	+ldy32 r0, pa, 44		; at the end of its way?
+	lda r0
+	sec
+	sbc mvram+MV_T, x
+	sta dd
+	lda r0+2
+	sbc mvram+MV_T+2, x
+	sta dd+2
+	+jgt .ro5
+	+stx32 mvram+MV_T, r0
+	lda #3
+	sta mvram+MV_STATE, x
+	lda #SFX_THUD
+	jsr rollsfx
+	jmp .rom
+.ro5	+subdtx mvram+MV_TIMER		; (its rumble)
+	beq +
+	bpl .rom
++	lda #26
+	sta mvram+MV_TIMER, x
+	lda #SFX_RUMBLE
+	jsr rollsfx
+.rom	jsr rollpos			; where it is now
+	lda mvram+MV_STATE, x
+	cmp #2
+	beq +
+	jmp .ro9
++	+mov32 r0, mtx
+	+sub32 r0, px
+	+mov32 r1, mty
+	+sub32 r1, py
+	jsr hypot
+	+ldy32 r1, pa, 40		; (from 0.45 off: pushed before it reaches the box)
+	+addc32 r1, $7333
+	+diff r0, r1
+	+jge .ro9
+	+mov32 r0, pz
+	+sub32 r0, mtz
+	+abs32 r0
+	+ldy32 r1, pa, 40
+	+addc32 r1, HALFZ
+	+diff r0, r1
+	+jge .ro9
+	ldy #56				; (pushed ahead of it while it touches)
+	lda [pa], y
+	jsr pushdir
+	lda mvram+MV_HIT, x		; (it hurts once while it touches)
+	pha
+	lda #90
+	sta mvram+MV_HIT, x
+	pla
+	bne .ro9
+	ldy #58
+	lda [pa], y
+	jsr hurt
+.ro9	+ldy32 r1, pa, 52		; turned by how far it has rolled
+	+ldx32 r0, mvram+MV_T
+	jsr fxmul
+	ldy #56
+	lda [pa], y
+	lsr				; (along x: about y; along y: about x)
+	sta t2
+	lda r0
+	jsr rotmat
+	jsr putmat
+	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	jmp .nx
+.swing	; a log or blade on a rope: its clock goes round, its angle the amplitude times the
+	; clock's sine; it hurts and knocks back the player it meets
+	jsr hitwait
+	ldy #62
+	lda [pa], y
+	sta mulb
+	lda dt
+	jsr umul
+	lda mvram+MV_TIMER, x
+	sta t1
+	clc
+	adc step
+	sta mvram+MV_TIMER, x
+	eor t1				; (past the middle either way: a whoosh)
+	bpl .sw1
+	+ldy32 sfdx, pa, 20
+	+ldy32 sfdy, pa, 24
+	lda #SFX_SWISH
+	jsr sfxnear
+.sw1	lda mvram+MV_TIMER, x
+	jsr sincos
+	lda cosv+2			; (the cosine: the way it swings now)
+	sta swcos
+	+mov32 r0, sinv
+	+ldy32 r1, pa, 52
+	jsr fxmul			; its angle
+	lda r0
+	sta swang
+	+ldy32 mtx, pa, 20
+	+ldy32 mty, pa, 24
+	+ldy32 mtz, pa, 16
+	ldy #56
+	lda [pa], y
+	sta t2
+	lda swang
+	jsr rotmat
+	jsr putmat
+	lda swang			; where the part that hits is: r7 = arm sin, r2 = its z
+	jsr sincos
+	+mov32 r0, sinv
+	+ldy32 r1, pa, 44
+	jsr fxmul
+	+mov32 r7, r0
+	+mov32 r0, cosv
+	+ldy32 r1, pa, 44
+	jsr fxmul
+	+mov32 r2, mtz
+	+sub32 r2, r0
+	ldy #56
+	lda [pa], y
+	bne .sw2
+	+mov32 r0, mtx			; (across x: its x the pivot's less arm sin)
+	+sub32 r0, r7
+	+sub32 r0, px
+	+mov32 r1, mty
+	+sub32 r1, py
+	bra .sw3
+.sw2	+mov32 r0, mty			; (across y: its y the pivot's plus arm sin)
+	+add32 r0, r7
+	+sub32 r0, py
+	+mov32 r1, mtx
+	+sub32 r1, px
+.sw3	+abs32 r0			; r0: how far along its swing, r1: across it
+	+abs32 r1
+	+ldy32 r7, pa, 40
+	+addc32 r7, $4000
+	+diff r0, r7
+	+jge .sw9
+	+ldy32 r7, pa, 28
+	+addc32 r7, $4000
+	+diff r1, r7
+	+jge .sw9
+	+mov32 r0, pz
+	+sub32 r0, r2
+	+abs32 r0
+	+diffc r0, HALFZ+$3333
+	+jge .sw9
+	lda mvram+MV_HIT, x
+	bne .sw9
+	lda #40
+	sta mvram+MV_HIT, x
+	ldy #58
+	lda [pa], y
+	jsr hurt
+	ldy #56				; knocked the way it swings
+	lda [pa], y
+	asl				; (0 across x: 0 +x, 1 -x; 1 across y: 2 +y, 3 -y)
+	sta t2
+	lda swcos
+	bmi .sw7
+	lda t2
+	bne .sw8
+	lda #1				; (across x, the angle growing: towards -x)
+	bra .sw8
+.sw7	lda t2
+	beq .sw8
+	lda #3
+.sw8	jsr pushdir
+.sw9	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	jmp .nx
 .gate	; it sinks once the idols it wants are found
 	lda [pa]
 	xba
@@ -2302,10 +2765,14 @@ movers:
 .pstop	stz mvram+MV_STATE, x
 	lda #PLATWAIT
 	sta mvram+MV_TIMER, x
+.setnd	+stx32 mvram+MV_Z, r6		; (moved, but carrying nothing)
+	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	bra .wz
 .set	+stx32 mvram+MV_Z, r6
 	+sub32 r6, r5
 	+stx32 mvram+MV_DZ, r6
-	; into its matrix in the world list and in MOVERS
+.wz	; into its matrix in the world list and in MOVERS
 	+ldy32 pb, pa, 4
 	ldy #48
 	lda mvram+MV_Z, x
@@ -2334,7 +2801,7 @@ movers:
 	ldy #2
 	lda mvram+MV_Z+2, x
 	sta [pb], y
-	+advp pa, 32
+.nx	+advp pa, 64
 	+addx MSZ
 	inc num
 	lda num
@@ -2371,16 +2838,22 @@ nearmover:
 ; player: over the player's square, its bottom below the head, and the player not on it
 !zone under
 under:
+	+ldy32 r1, pa, 40		; (its half size + the box's 1/4)
+	+addc32 r1, $4000
 	+ldy32 r0, pa, 20
 	+sub32 r0, px
 	+abs32 r0
-	+cmpu32c r0, $14000		; (1 + the box's 1/4)
-	bcs .no
+	+diff r0, r1
+	lda dd+2
+	bmi +
+	jmp .no
++
 	+ldy32 r0, pa, 24
 	+sub32 r0, py
 	+abs32 r0
-	+cmpu32c r0, $14000
-	bcs .no
+	+diff r0, r1
+	lda dd+2
+	bpl .no
 	+diff pz, r6
 	lda dd+2
 	bpl .no				; (on it)
@@ -2393,6 +2866,773 @@ under:
 	rts
 .no	clc
 	rts
+
+; C set if the player is in the trigger of the mover at pa: within its radius across, and
+; within 4 up or down of where the mover starts (r0, r1, Y changed)
+!zone mtrig
+mtrig:
+	+ldy32 r1, pa, 36
+	lda r1
+	ora r1+2
+	bne +
+	jmp .no
++
+	+ldy32 r0, pa, 28
+	+sub32 r0, px
+	+ldy32 r1, pa, 32
+	+sub32 r1, py
+	jsr hypot
+	+ldy32 r1, pa, 36
+	+diff r0, r1
+	lda dd+2
+	bpl .no
+	+ldy32 r0, pa, 16
+	+sub32 r0, pz
+	+abs32 r0
+	+cmpu32c r0, $40000
+	bcs .no
+	sec
+	rts
+.no	clc
+	rts
+
+; a falling mover (X): faster by the gravity each tick, r6 lower by its speed
+!zone mfall
+mfall:
+	lda dt
+	sta tk
+	beq .x
+.f	lda mvram+MV_T, x
+	clc
+	adc #DROPG
+	sta mvram+MV_T, x
+	lda mvram+MV_T+2, x
+	adc #0
+	sta mvram+MV_T+2, x
+	lda r6
+	sec
+	sbc mvram+MV_T, x
+	sta r6
+	lda r6+2
+	sbc mvram+MV_T+2, x
+	sta r6+2
+	dec tk
+	bne .f
+.x	rts
+
+; the mover X's wait till it can hurt again, less dt
+!zone hitwait
+hitwait:
+	lda mvram+MV_HIT, x
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta mvram+MV_HIT, x
+	rts
+
+; mtx, mty, mtz = where the boulder pa (X) is: its start, moved along its way (r0, Y changed)
+!zone rollpos
+rollpos:
+	+ldy32 mtx, pa, 20
+	+ldy32 mty, pa, 24
+	+ldy32 mtz, pa, 16
+	+ldx32 r0, mvram+MV_T
+	ldy #56
+	lda [pa], y
+	lsr
+	bcc +
+	+neg32 r0
++	ldy #56
+	lda [pa], y
+	and #2
+	bne .y
+	+add32 mtx, r0
+	rts
+.y	+add32 mty, r0
+	rts
+
+; the boulder pa's effect A, where it is now. Keeps A, X
+!zone rollsfx
+rollsfx:
+	pha
+	jsr rollpos
+	+mov32 sfdx, mtx
+	+mov32 sfdy, mty
+	pla
+	jmp sfxat
+
+; the player pushed the way A (0 +x, 1 -x, 2 +y, 3 -y) for PUSHT ticks. Keeps A, X, Y
+!zone pushdir
+pushdir:
+	pha
+	stz pushx
+	stz pushx+2
+	stz pushy
+	stz pushy+2
+	and #2
+	bne .y
+	lda 1, s
+	lsr
+	bcs +
+	lda #PUSHV
+	sta pushx
+	bra .t
++	lda #-PUSHV & $ffff
+	sta pushx
+	lda #$ffff
+	sta pushx+2
+	bra .t
+.y	lda 1, s
+	lsr
+	bcs +
+	lda #PUSHV
+	sta pushy
+	bra .t
++	lda #-PUSHV & $ffff
+	sta pushy
+	lda #$ffff
+	sta pushy+2
+.t	lda #PUSHT
+	sta pusht
+	pla
+	rts
+
+; mat = a matrix turning by the binary angle A about y (t2 = 0) or x (t2 = 1), then moving
+; to mtx, mty, mtz. Keeps X, Y
+!zone rotmat
+rotmat:
+	phx
+	jsr sincos
+	ldx #44
+-	stz mat, x
+	dex
+	dex
+	bpl -
+	lda t2
+	bne .ax
+	+mov32 mat, cosv		; about y: c 0 s, 0 1 0, -s 0 c
+	+mov32 mat+8, sinv
+	lda #1
+	sta mat+22
+	+mov32 mat+40, cosv
+	+neg32 sinv
+	+mov32 mat+32, sinv
+	bra .t
+.ax	lda #1				; about x: 1 0 0, 0 c -s, 0 s c
+	sta mat+2
+	+mov32 mat+20, cosv
+	+mov32 mat+36, sinv
+	+mov32 mat+40, cosv
+	+neg32 sinv
+	+mov32 mat+24, sinv
+.t	+mov32 mat+12, mtx
+	+mov32 mat+28, mty
+	+mov32 mat+44, mtz
+	plx
+	rts
+
+; mat into the matrix of mover pa (number num) in the world list and in MOVERS. Keeps X
+!zone putmat
+putmat:
+	phx
+	+ldy32 pb, pa, 4
+	+advp pb, 4
+	lda num
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc #16
+	clc
+	adc ph_mmovers
+	sta pc
+	lda ph_mmovers+2
+	adc #0
+	sta pc+2
+	ldx #0
+	ldy #0
+.c	lda mat, x
+	sta [pb], y
+	sta [pc], y
+	inx
+	inx
+	iny
+	iny
+	cpy #48
+	bcc .c
+	plx
+	rts
+
+; ---- the hazards: fire, steam vents, currents, thorns, the particles, the plates, the mud,
+; the safe place ---------------------------------------------------------------------------------
+
+; pa = the hazard's table entry, X its RAM (hzram: its state, its timer), num its number
+!zone hazards
+hazards:
+	stz driftx
+	stz driftx+2
+	stz drifty
+	stz drifty+2
+	lda hztime
+	sec
+	sbc dt
+	bpl +
+	lda #0
++	sta hztime
+	+mov32 pa, ph_hazards
+	ldx #0
+	stz num
+	lda ph_nhaz
+	bne .h
+	jmp .parts
+.h	lda [pa]
+	and #$ff
+	bne +
+	jmp .fire
++	cmp #1
+	bne +
+	jmp .vent
++	cmp #2
+	bne +
+	jmp .curr
++	jmp .thorn
+.next	+advp pa, 32
+	inx
+	inx
+	inx
+	inx
+	inc num
+	lda num
+	cmp ph_nhaz
+	bcs .parts
+	jmp .h
+.parts	jsr particles
+	jsr plates
+	jsr mud
+	jmp safeplace
+.fire	lda hzram, x			; 1: alight
+	beq +
+	jmp .f1
++	lda [pa]			; (lit from the start, or when you come near)
+	xba
+	and #1
+	beq .f0
+	jsr hzdist
+	+abs32 r1
+	+cmpu32c r1, $30000
+	bcc +
+	jmp .fout
++	ldy #24				; (its trigger radius: 8.8)
+	lda [pa], y
+	jsr r1w88
+	+diff r0, r1
+	+jge .fout
+	lda #12
+	sta sfr
+	lda #SFX_IGNITE
+	jsr hzsnd
+.f0	lda #1
+	sta hzram, x
+.f1	lda #1500			; it flickers: its height h (1 + sin / 8)
+	sta mulb
+	lda ticksum
+	jsr umul
+	lda step
+	sta t1
+	lda #9973
+	sta mulb
+	lda num
+	jsr umul
+	lda step
+	clc
+	adc t1
+	jsr sincos
+	+mov32 r0, sinv
+	+asr32 r0
+	+asr32 r0
+	+asr32 r0
+	+addc32 r0, $10000
+	+ldy32 r1, pa, 20
+	jsr fxmul
+	+ldy32 pb, pa, 28		; its MATRIX: r, r, the height; where it is
+	+cpl 16, 4
+	+zl 8
+	+zl 12
+	+cpl 4, 16
+	+zl 20
+	+cpl 16, 24
+	+zl 28
+	+cpl 8, 32
+	+zl 36
+	+zl 40
+	+sty32 pb, 44, r0
+	+cpl 12, 48
+	jsr hzdist			; in it: hurts
+	+ldy32 r2, pa, 16
+	+addc32 r2, $4000
+	+diff r0, r2
+	+jge .f3
+	+diffc r1, -HALFZ
+	+jle .f3
+	+ldy32 r2, pa, 20
+	+addc32 r2, HALFZ
+	+diff r1, r2
+	+jge .f3
+	jsr hzhurt
+.f3	+subdtx hzram+2			; the crackle
+	beq +
+	bmi +
+	jmp .next
++	lda #50
+	sta hzram+2, x
+	lda #6
+	sta sfr
+	lda #SFX_CRACKLE
+	jsr hzsnd
+	jmp .next
+.fout	+ldy32 pb, pa, 28		; (not alight: hidden)
+	ldy #48
+	lda #HIDDENZ & $ffff
+	sta [pb], y
+	ldy #50
+	lda #HIDDENZ >> 16
+	sta [pb], y
+	jmp .next
+.vent	+subdtx hzram+2			; 0 waiting, 1 warning (a hiss), 2 the blast
+	beq +
+	bmi +
+	jmp .v1
++	lda hzram, x
+	inc
+	cmp #3
+	bcc +
+	lda #0
++	sta hzram, x
+	cmp #1
+	bne .va
+	lda #40
+	sta hzram+2, x
+	lda #6
+	sta sfr
+	lda #SFX_HISS
+	jsr hzsnd
+	bra .v1
+.va	cmp #2
+	bne .vb
+	ldy #26
+	lda [pa], y
+	sta hzram+2, x
+	lda #10
+	sta sfr
+	lda #SFX_STEAM
+	jsr hzsnd
+	bra .v1
+.vb	ldy #26				; (waits its period less the warning and the blast)
+	lda [pa], y
+	sta t1
+	ldy #24
+	lda [pa], y
+	sec
+	sbc t1
+	sec
+	sbc #40
+	sta hzram+2, x
+.v1	lda hzram, x
+	cmp #2
+	beq +
+	jmp .next
++	jsr hzdist			; in the blast: thrown up and scalded
+	+ldy32 r2, pa, 16
+	+addc32 r2, $3333
+	+diff r0, r2
+	+jge .next
+	+addc32 r1, -HALFZ
+	+diffc r1, -$4ccc
+	+jlt .next
+	+ldy32 r2, pa, 20
+	+diff r1, r2
+	+jge .next
+	+diffc r1, $9999		; (near the floor: thrown up)
+	+jge .v2
+	ldy #30
+	lda [pa], y
+	sta r0
+	stz r0+2
+	+diff r0, vz
+	+jle .v2
+	+mov32 vz, r0
+	stz ground
+.v2	jsr hzhurt
+	jmp .next
+.curr	lda wet				; in the water there: carried along
+	bne +
+	jmp .next
++	+ldy32 r0, pa, 4
+	+sub32 r0, px
+	+abs32 r0
+	+ldy32 r1, pa, 16
+	+diff r0, r1
+	+jge .next
+	+ldy32 r0, pa, 8
+	+sub32 r0, py
+	+abs32 r0
+	+ldy32 r1, pa, 20
+	+diff r0, r1
+	+jge .next
+	ldy #24				; (signed 0.16 a tick, dt times)
+	lda [pa], y
+	sta r0
+	and #$8000
+	beq +
+	lda #$ffff
++	sta r0+2
+	ldy #26
+	lda [pa], y
+	sta r1
+	and #$8000
+	beq +
+	lda #$ffff
++	sta r1+2
+	lda dt
+	sta tk
+	beq .c9
+-	+add32 driftx, r0
+	+add32 drifty, r1
+	dec tk
+	bne -
+.c9	jmp .next
+.thorn	+ldy32 r0, pa, 12		; touching it (level with it): hurts, and pushed out
+	+mov32 r1, pz
+	+addc32 r1, HALFZ
+	+diff r1, r0
+	+jle .next
+	ldy #24
+	lda [pa], y
+	jsr r1w88
+	+mov32 r2, r1
+	+add32 r2, r0
+	+mov32 r1, pz
+	+addc32 r1, -HALFZ
+	+diff r1, r2
+	+jge .next
+	+ldy32 r5, pa, 4		; r5, r6: from the player to it
+	+sub32 r5, px
+	+mov32 r0, r5
+	+abs32 r0
+	+ldy32 r1, pa, 16		; r1, r2: how far into it (with the box)
+	+addc32 r1, $4f5c
+	+sub32 r1, r0
+	+mov32 dd, r1
+	+jle .next
+	+ldy32 r6, pa, 8
+	+sub32 r6, py
+	+mov32 r0, r6
+	+abs32 r0
+	+ldy32 r2, pa, 20
+	+addc32 r2, $4f5c
+	+sub32 r2, r0
+	+mov32 dd, r2
+	+jle .next
+	jsr hzhurt
+	+diff r1, r2			; (out the shorter way)
+	+jgt .th4
+	lda #0
+	tay
+	+mov32 dd, r5
+	+jle .th5
+	ldy #1
+	bra .th5
+.th4	ldy #2
+	+mov32 dd, r6
+	+jle .th5
+	ldy #3
+.th5	tya
+	jsr pushdir
+	lda #8
+	sta pusht
+	jmp .next
+
+; r1 = A (8.8) as 16.16
+!zone r1w88
+r1w88:
+	sta t1
+	xba
+	and #$ff
+	sta r1+2
+	lda t1
+	xba
+	and #$ff00
+	sta r1
+	rts
+
+; r0 = how far the player is across from the hazard pa, r1 = how far above it (Y changed)
+!zone hzdist
+hzdist:
+	+ldy32 r0, pa, 4
+	+sub32 r0, px
+	+ldy32 r1, pa, 8
+	+sub32 r1, py
+	jsr hypot
+	+ldy32 r1, pa, 12
+	lda pz
+	sec
+	sbc r1
+	sta r1
+	lda pz+2
+	sbc r1+2
+	sta r1+2
+	rts
+
+; the hazard pa hurts the player its damage (not again for HZWAIT ticks)
+!zone hzhurt
+hzhurt:
+	lda hztime
+	bne .x
+	lda over
+	bne .x
+	lda #HZWAIT
+	sta hztime
+	ldy #2
+	lda [pa], y
+	jmp hurt
+.x	rts
+
+; the hazard pa's effect A, heard within sfr. Keeps A, X
+!zone hzsnd
+hzsnd:
+	pha
+	+ldy32 sfdx, pa, 4
+	+ldy32 sfdy, pa, 8
+	+ldy32 sfz, pa, 12
+	pla
+	jmp hsfx
+
+; each particle's height: rising through its cycle while its hazard is alight or blowing
+; (a vent warning: low), else hidden
+!zone particles
+particles:
+	+mov32 pa, ph_ptab
+	+count ph_npart, .x
+.p	+ldy32 pb, pa, 0
+	ldy #4
+	lda [pa], y
+	sta t1
+	asl
+	asl
+	tax
+	lda hzram, x			; its hazard's state
+	sta t2
+	lda t1
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc ph_hazards
+	sta pc
+	lda ph_hazards+2
+	adc #0
+	sta pc+2
+	+ldy32 r1, pa, 20		; how far it rises
+	lda [pc]			; and kind
+	and #$ff
+	bne .v
+	lda t2
+	cmp #1
+	bne .hide
+	bra .go
+.v	lda t2
+	cmp #2
+	beq .go
+	cmp #1
+	bne .hide
+	+asr32 r1
+	+asr32 r1
+.go	ldy #6
+	lda [pa], y
+	sta mulb
+	lda ticksum
+	jsr umul
+	ldy #8
+	lda [pa], y
+	clc
+	adc step
+	sta r0
+	stz r0+2
+	jsr fxmul
+	+ldy32 r1, pa, 16
+	+add32 r0, r1
+	+sty32 pb, 8, r0
+	bra .n
+.hide	+hide pb
+.n	+advp pa, 24
+	dec cnt
+	beq .x
+	jmp .p
+.x	rts
+
+; the pressure plates: stepping on one clicks and sets off its darts (num: its number)
+!zone plates
+plates:
+	+mov32 pa, ph_plates
+	ldx #0
+	stz num
+	lda ph_nplate
+	bne .p
+	rts
+.p	stz onplate
+	lda ground
+	bne +
+	jmp .s
++	+ldy32 r0, pa, 0
+	+diff r0, px
+	+jgt .s
+	+ldy32 r0, pa, 4
+	+diff r0, px
+	+jlt .s
+	+ldy32 r0, pa, 8
+	+diff r0, py
+	+jgt .s
+	+ldy32 r0, pa, 12
+	+diff r0, py
+	+jlt .s
+	+mov32 r0, pz
+	+addc32 r0, -HALFZ
+	+ldy32 r1, pa, 16
+	+sub32 r0, r1
+	+abs32 r0
+	+cmpu32c r0, $3000
+	bcs .s
+	lda #1
+	sta onplate
+.s	lda onplate
+	beq .w
+	lda platest, x
+	bne .w
+	lda #SFX_CLICK
+	jsr sfx
+	jsr platedarts
+.w	lda onplate
+	sta platest, x
+	+advp pa, 24
+	inx
+	inx
+	inc num
+	lda num
+	cmp ph_nplate
+	bcs +
+	jmp .p
++	rts
+
+; the darts of plate num (+1) set off, each after its delay. Keeps X
+!zone platedarts
+platedarts:
+	phx
+	+mov32 pb, ph_darts
+	lda num
+	inc
+	sta t1
+	ldx #0
+	lda ph_ndart
+	beq .x
+	sta t3
+.d	ldy #14
+	lda [pb], y
+	xba
+	and #$ff
+	cmp t1
+	bne .n
+	lda dartram+4, x
+	bpl .n
+	ldy #12
+	lda [pb], y
+	inc
+	sta dartram+4, x
+.n	+advp pb, 16
+	+addx 6
+	dec t3
+	bne .d
+.x	plx
+	rts
+
+; sinking mud (the ground's surface byte 3): it slows you, pulls you down, and deep, hurts
+!zone mud
+mud:
+	stz mudnow
+	lda over
+	bne .m0
+	lda ground
+	beq .m0
+	lda surf
+	cmp #3
+	bne .m0
+	lda #1
+	sta mudnow
+.m0	lda mudnow
+	bne +
+	jmp .out
++
+	lda inmud
+	bne .in
+	lda #SFX_SQUELCH
+	jsr sfx
+	lda #m_mud
+	jsr say
+.in	+umulc SINKRATE
+	+add32 sink, step
+	+diffc sink, MUDMAX
+	+jle .m1
+	+ldc32 sink, MUDMAX
+.m1	+diffc sink, MUDDEEP
+	+jlt .m2
+	+subdt mudtime
+	beq +
+	bpl .m2
++	lda #45
+	sta mudtime
+	lda #SFX_SQUELCH
+	jsr sfx
+	lda #MUDDMG
+	jsr hurt
+	bra .m2
+.out	+umulc SINKRATE*4
+	+sub32 sink, step
+	lda sink+2
+	bpl .m2
+	stz sink
+	stz sink+2
+.m2	lda mudnow
+	sta inmud
+	rts
+
+; the last safe place: where the player stood still on plain ground, not on a mover or in
+; the water, a third of a second ago or less
+!zone safeplace
+safeplace:
+	lda ground
+	beq .x
+	lda riding
+	bpl .x
+	lda surf
+	bne .x
+	lda wet
+	bne .x
+	lda over
+	bne .x
+	+subdt safetime
+	beq +
+	bpl .x
++	lda #20
+	sta safetime
+	+mov32 safex, px
+	+mov32 safey, py
+	+mov32 safez, pz
+.x	rts
 
 ; ---- the player ---------------------------------------------------------------------------------
 
@@ -2468,16 +3708,43 @@ move:
 	+mov32 r0, vy
 	jsr fxmul
 	+mov32 mdy, r0
-	lda bob				; (the machete bobs while walking)
+	lda inmud			; (in mud: 3/8 as fast)
+	beq .mu
+	+asr32 mdx
+	+mov32 r0, mdx
+	+asr32 r0
+	+asr32 r0
+	+sub32 mdx, r0
+	+asr32 mdy
+	+mov32 r0, mdy
+	+asr32 r0
+	+asr32 r0
+	+sub32 mdy, r0
+.mu	lda bob				; (the machete bobs while walking)
 	clc
 	adc dt
 	sta bob
-.still	; on a mover: it carries the player
+.still	lda pusht			; a blow's push, a current's drift
+	beq .pu0
+	+subdt pusht
+	bpl +
+	stz pusht
++	lda dt
+	sta tk
+	beq .pu0
+-	+add32 mdx, pushx
+	+add32 mdy, pushy
+	dec tk
+	bne -
+.pu0	+add32 mdx, driftx
+	+add32 mdy, drifty
+	; on a mover: it carries the player
 	lda riding
 	bmi .r0
 	asl
 	asl
 	sta t0
+	asl
 	asl
 	clc
 	adc t0
@@ -2500,11 +3767,17 @@ move:
 +	sty wet
 	; Space: jumps from the ground; in the water swims up, and near the top jumps out
 	lda over
-	bne .j9
+	beq +
+	jmp .j9
++
 	lda jump
-	beq .j9
+	bne +
+	jmp .j9
++
 	lda ground
 	beq .j1
+	+diffc sink, MUDNOJUMP		; (too deep in mud to jump)
+	+jge .j9
 	+ldc32 vz, JUMP
 	stz ground
 	lda #SFX_JUMP
@@ -2630,14 +3903,20 @@ move:
 	beq .fell
 	stz vz
 	stz vz+2
-.fell	+diffc pz, -$a0000		; out of the world somehow: back to the start
-	lda dd+2
+.fell	+diff pz, ph_voidz		; into a pit (or out of the world): back to the
+	lda dd+2			; last safe place, hurt
 	bpl .done
-	+mov32 px, ph_startx
-	+mov32 py, ph_starty
-	+mov32 pz, ph_startz
+	lda #SFX_SCREAM
+	jsr sfx
+	+mov32 px, safex
+	+mov32 py, safey
+	+mov32 pz, safez
 	stz vz
 	stz vz+2
+	lda #m_pit
+	jsr say
+	lda #PITDMG
+	jsr hurt
 .done	rts
 
 ; standing in a spike pit hurts
@@ -3014,6 +4293,7 @@ camera:
 	+mov32 r0, pz
 	+addc32 r0, EYE
 	+sub32 r0, deadeye
+	+sub32 r0, sink			; (sunk in mud)
 	+mov32 L_CAMERA+12, r0
 	lda yaw
 	sta L_CAMERA+16
@@ -3167,7 +4447,7 @@ cutvines:
 	+stx32 mvram+MV_Z, r0
 	lda #m_vine
 	jsr say
-.n	+advp pa, 32
+.n	+advp pa, 64
 	+addx MSZ
 	dec cnt
 	beq +
@@ -4168,7 +5448,21 @@ darts:
 	+mov32 pd, ph_sprdart
 	ldx #0
 	+count ph_ndart, .x
-.d	+subdtx dartram+4
+.d	ldy #14				; set off by a plate: waiting (-1), or its delay
+	lda [pa], y
+	and #$ff00
+	beq .tm
+	lda dartram+4, x
+	bmi .fly
+	+subdtx dartram+4
+	beq +
+	bpl .fly
++	lda #$ffff
+	sta dartram+4, x
+	stz dartram, x
+	stz dartram+2, x
+	bra .snd
+.tm	+subdtx dartram+4
 	beq +
 	bpl .fly
 +	lda #DARTPERIOD
@@ -4177,7 +5471,7 @@ darts:
 	stz dartram+2, x
 	jsr onground			; (heard only on the ground floor, like the crushers)
 	bcc .fly
-	ldy #0
+.snd	ldy #0
 	lda [pa], y
 	sta sfdx
 	ldy #2
@@ -4200,10 +5494,24 @@ darts:
 	+diff r1, ph_dartlen
 	+jge .gone
 	+stx32 dartram, r1
-	+ldy32 r2, pa, 4		; y = the start's less the flight
-	+sub32 r2, r1
+	+ldy32 r2, pa, 4		; where it is: the start, moved along its way by its flight
 	+ldy32 r3, pa, 0
-	+ldy32 r4, pa, 8
+	ldy #14
+	lda [pa], y
+	and #3
+	beq .w0
+	cmp #1
+	beq .w1
+	cmp #2
+	beq .w2
+	+sub32 r3, r1
+	bra .w3
+.w0	+sub32 r2, r1
+	bra .w3
+.w1	+add32 r2, r1
+	bra .w3
+.w2	+add32 r3, r1
+.w3	+ldy32 r4, pa, 8
 	+mov32 r0, r3			; meets the player?
 	+sub32 r0, px
 	+abs32 r0
@@ -4220,8 +5528,14 @@ darts:
 	+abs32 r0
 	+cmpu32c r0, HALFZ
 	bcs .show
-	lda #DARTDMG
-	jsr hurt
+	ldy #14
+	lda [pa], y
+	and #$80
+	beq +
+	lda #SPEARDMG
+	bra ++
++	lda #DARTDMG
+++	jsr hurt
 .gone	lda #$ffff
 	sta dartram, x
 	sta dartram+2, x
@@ -4790,6 +6104,8 @@ m_vine:		!text "YOU CUT THROUGH THE VINES", 0
 m_fruit:	!text "SWEET FRUIT RESTORES YOU", 0
 m_wake:		!text "STONE STIRS SOMEWHERE ABOVE...", 0
 m_dead:		!text "YOU HAVE FALLEN", 0
+m_pit:		!text "YOU FALL INTO THE DARK", 0
+m_mud:		!text "SINKING MUD! GET OUT OF IT", 0
 m_over:		!text "THE JUNGLE CLAIMS YOU", 0
 m_won:		!text "THE CROWN OF VINES IS YOURS", 0
 m_againr:	!text "SPACE TO RISE AGAIN", 0
@@ -4886,6 +6202,7 @@ taken:		!fill MAXPICK*2, 0	; $FFFF: picked up
 mvram:		!fill MSZ*MAXMOV, 0
 enram:		!fill ESZ*MAXEN, 0
 dartram:	!fill 6*MAXDART, 0	; per dart: its flight so far (-1 none), the timer
+hzram:		!fill 4*MAXHAZ, 0	; per hazard: its state, its timer
 sv_end:
 SVSIZE		= sv_end-sv_begin
 snapbuf:	!fill SVSIZE, 0		; the last save
@@ -4919,6 +6236,29 @@ tmin:		!16 0
 oldsp:		!16 0
 vz:		!32 0			; its speed up, a tick
 lastvz:		!32 0
+safex:		!32 0			; the last safe place (a fall into a pit comes back here)
+safey:		!32 0
+safez:		!32 0
+pushx:		!32 0			; a blow's push, a tick (pusht ticks)
+pushy:		!32 0
+driftx:		!32 0			; a current's, this frame
+drifty:		!32 0
+sink:		!32 0			; how far sunk in mud
+mtx:		!32 0			; a mover's matrix: where it goes, its numbers (rotmat)
+mty:		!32 0
+mtz:		!32 0
+mat:		!fill 48, 0
+sfz:		!32 0			; hsfx's z
+pusht:		!16 0
+safetime:	!16 0
+hztime:		!16 0			; till a hazard can hurt again
+mudtime:	!16 0
+platest:	!fill MAXPLATE*2, 0	; each plate stood on last frame
+inmud:		!16 0
+mudnow:		!16 0
+onplate:	!16 0
+swcos:		!16 0			; a swing's cosine's top word, its angle
+swang:		!16 0
 deadeye:	!32 0			; how far the eyes have sunk (fallen)
 msgptr:		!16 0			; the message (in this bank)
 pitch:		!16 0
@@ -5021,6 +6361,13 @@ ph_tvalue:	!16 0			; the score: a treasure beyond the quota, the relic
 ph_rvalue:	!16 0
 ph_nsave:	!16 0			; how many waystones
 ph_tsound:	!16 0			; the treasure's sound: 0 a coin's, 1 an idol's
+ph_hazards:	!32 0			; (version 3) the hazards' table
+ph_ptab:	!32 0			; the particles' table
+ph_plates:	!32 0			; the plates'
+ph_voidz:	!32 0			; below this: fallen into a pit
+ph_nhaz:	!16 0
+ph_npart:	!16 0
+ph_nplate:	!16 0
 iobuf:		!fill 1024, 0		; the MLI's buffer for an open file
 
 ; each enemy type's sounds: noticing the player, striking, hit, dying

@@ -448,7 +448,13 @@ Building it in stages
    the proving ground, to test them in (docs/vinecrown.md, "The journey").
 2. **The creature and hazard systems:** the new behaviours, with one test creature
    each, and the harmless ones; the new hazards (falling, rolling, swinging, fire, vents,
-   mud, pits with checkpoints), each tried in a test room.
+   mud, pits with checkpoints), each tried in a test room. Built in three parts: 3a the
+   hazards, 3b the hostile behaviours, 3c the harmless creatures and the stand-down.
+   *3a done:* falling stones, a rolling boulder, a swinging log and blade, collapsing
+   planks, a leaf-covered stake pit, pits that return you to the last safe place, a
+   pressure plate with spears, fires (lit, or catching as you come near) with flames and
+   embers, steam vents, thorns, sinking mud and a current, in the proving ground's
+   gallery; the header's version 3 and 12 new sounds (docs/vinecrown.md, "Hazards").
 3. **The phases, in order:** village, jungle, gorge, caves, swamp, lost city. Each is a
    stage of its own to play-test before the next. Each adds its creatures, sounds and
    textures.

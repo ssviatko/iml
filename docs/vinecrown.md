@@ -100,8 +100,43 @@ The journey
 
 A clearing walled by cliffs, for trying out the journey's rules: seven gold coins (five
 open the gate in the north passage, the way out), a relic in a stone chamber behind a vine
-curtain, a totem on a block, two herbs, fruit, a pool, a viper and a creeper, and three
-waystones. Its way out leads to the ziggurat.
+curtain, a totem on a block, two herbs, fruit, a pool with a current in it, a viper and a
+creeper, and five waystones. Its way out leads to the ziggurat.
+
+East of the clearing, **the gallery** tries out every hazard in turn, along four lanes:
+
+* **lane A** (east): a roofed stretch whose three loose ceiling stones fall one after
+  another once you walk in; a pressure plate that sets off two spears from the south
+  wall; two thorn bushes; a strip of sinking mud; three steam vents blowing in turn;
+* **lane B** (south): a log and a blade swinging across it on ropes, a burning brazier,
+  and dry brush that catches fire as you come near;
+* **lane C** (west): a pit crossed on four planks that give way, and a stake pit hidden
+  under a cover of leaves;
+* **lane D** (north from lane C): a boulder at its far end rolls down it at you once you
+  pass the alcove near its start. Step back into the alcove.
+
+### Hazards
+
+What hurts you besides the enemies (stage 3 of the proposal):
+
+* **Falling stones** creak, wait a moment and drop when you walk under them, and break on
+  you if you are still there. They stay where they land.
+* **Swinging logs and blades** hurt and knock you back the way they swing; listen for the
+  whoosh at the bottom of each swing.
+* **A boulder**, set off by walking past its trigger, rolls its way and stops at the end.
+  It pushes you ahead of it and hurts once while it touches you.
+* **Planks** creak when you step on them and give way soon after; **a leaf cover** falls
+  into the pit under it.
+* **Pits:** falling below a phase's VOIDZ is a scream, 25 damage and a return to the last
+  safe place (where you last stood still on plain ground, not on a mover or in the water).
+* **Pressure plates** click and set off their darts or spears (a spear hurts 18).
+* **Fire** hurts while you are in it; some burn from the start, others catch when you
+  come near. **Steam vents** hiss, then blow: in the blast you are scalded and thrown up.
+  Fire, steam and thorns hurt at most every half second.
+* **Thorns** hurt and push you out of them.
+* **Sinking mud** slows you to 3/8, pulls you down (the view sinks), stops you jumping
+  when deep and hurts when deeper. You come back up out of it.
+* **Currents** in the water carry you along.
 
 
 The temple
@@ -164,6 +199,19 @@ HEARCRUSH table's cells, below 2.5 units up).
 | a boom, a dart's hiss | a crusher slams down, a dart flies |
 | a deep rumble | the wardens wake |
 | a fanfare | the crown is yours |
+| a creak, a crack | a stone or plank is about to go, a plank breaks |
+| a thud | a stone lands, a boulder stops |
+| a low rumble | a boulder rolls |
+| a swish | a log or blade swings past its middle |
+| a whoomp, a crackle | a fire catches, burns |
+| a hiss, a roar of steam | a vent warns, blows |
+| a click | a pressure plate |
+| a squelch | mud |
+| a scream | you fall into a pit |
+| a rustle of leaves | a cover falls in |
+
+The hazards' sounds are heard within a range each, up or down as well as across (a fire's
+crackle 6 units, a steam blast 10).
 
 
 The enemies
@@ -226,12 +274,34 @@ differ from phase to phase. Version 2 adds the phase's words (its name, a line a
 the treasure's name, the messages at the start, on finding one, at the quota), the
 waystones' table and sprites, the way out's glow and box, the quota, the treasure there
 is, the next phase (0: the journey ends), the treasure's and relic's values, the number
-of waystones and the treasure's sound. vinegen.py writes the field offsets (PH_...) into
+of waystones and the treasure's sound. Version 3 (today's) adds the hazards' table, the
+particles' table, the plates' table, VOIDZ (the height below which you have fallen into a
+pit) and their counts. vinegen.py writes the field offsets (PH_...) into
 vinecommon.i and .a. After loading, the program checks the magic and the version, copies
-the header into its own variables (ph_world ... ph_tsound; the 68000 turns each number
+the header into its own variables (ph_world ... ph_nplate; the 68000 turns each number
 round to big endian, and the 65816 copies the words into its own bank), and refuses a
 phase with more of anything than its tables hold (MAXEN 32 enemies, MAXPICK 64 pickups,
-MAXDART 16 dart throwers, MAXMOV 32 movers, MAXSAVE 8 waystones).
+MAXDART 16 dart throwers, MAXMOV 32 movers, MAXSAVE 8 waystones, MAXHAZ 32 hazards,
+MAXPART 160 particles, MAXPLATE 8 plates).
+
+The **tables** for stage 3:
+
+* **MOVERTAB**, 64 bytes a mover: its kind (0 gate, 1 crusher, 2 platform, 3 vines, 4 a
+  falling stone, 5 a boulder, 6 a swing, 7 a collapsing plank, 8 a leaf cover), the idols
+  it needs, its first wait, its MATRIX command's address, its low, high and starting z,
+  where it is, its trigger (x, y, radius), its half size, its path or arm, its speed, its
+  spin or amplitude, its way, its damage, its delay and its rate. Boulders and swings are
+  built round (0, 0, 0), and the program writes their whole MATRIX each frame.
+* **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns), flags
+  (fire: 1 lit when you come near), damage, where it is, its size (radius and height, or
+  half widths) and three numbers that depend on the kind (a fire's trigger and its flame's
+  MATRIX; a vent's period, blast and start; a current's drift a tick; the thorns' height).
+* **PTAB**, 24 bytes a particle: its sprite, its hazard, its rate and offset through the
+  cycle, its lowest z and how far it rises. Embers rise from fires while they burn, steam
+  from vents (low while one hisses, high in the blast).
+* **PLATES**, 24 bytes each: x0, x1, y0, y1 and the plate's top. A dart's byte 14 is its
+  way (0 -y, 1 +y, 2 +x, 3 -x; +$80 a spear) and byte 15 its plate (0: thrown every
+  DARTPERIOD ticks).
 
 Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py): its words,
 quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1 treasure, 2 the
@@ -243,11 +313,11 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 31 sound effects, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 43 sound effects, with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin and vinephase0.bin.
 Between them they hold:
 
-* 45 textures (16 bit): stone, brick, floor and carved tiles, grass, cliff, water, the
+* 51 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
@@ -292,7 +362,10 @@ Each frame the program:
 2. with mouse look on, turns and looks by the mouse's motion;
 3. moves the gates (sinking once enough idols are found), the crushers and the
    platforms; a crusher or platform coming down on you goes back up (a crusher hurts
-   first);
+   first); drops the stones and planks, rolls the boulders and swings the logs; then runs
+   the hazards: the fires (their flames flicker, their MATRIX scaled each frame), the
+   vents, the currents, the thorns, the particles, the plates, the mud and the safe
+   place;
 4. moves you, as in Mesh3D: gravity, jumping, swimming, riding a platform, a TRACE that
    slides along walls and climbs steps; landing too fast hurts;
 5. hurts you on spikes; lights the waystones and saves at a new one; uses what is in the

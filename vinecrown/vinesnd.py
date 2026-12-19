@@ -84,4 +84,29 @@ b.effect('totem', concat(noise(R, 0.4, 3000, 2, attack=0.5, vol=0.6),
 b.effect('herb', concat(noise(R, 0.12, 4000, 8, vol=0.5),
                         sweep(R, 0.3, 400, 700, w_sine(), decay=3, vol=0.6)))
 
+# ---- the hazards
+b.effect('creak', concat(*[sweep(Q, 0.18, f, f * 0.8, w_saw(), curve=1, decay=1.5, vol=0.45)
+                           for f in (210, 180, 240)]), rate=Q)
+b.effect('rumble', mix(noise(Q, 0.5, 180, 0.8, attack=0.2, vol=0.9),
+                       noise(Q, 0.5, 600, 1.5, attack=0.1, rnd=random.Random(31), vol=0.4),
+                       sweep(Q, 0.5, 38, 34, w_saw(), decay=0.5, vol=0.35)), rate=Q)
+b.effect('swish', noise(R, 0.35, 900, 3, attack=0.45, cut_end=3000, vol=0.7), vol=0xa000)
+b.effect('crack', concat(noise(R, 0.04, 6000, 20, vol=1.0),
+                         mix(noise(R, 0.35, 1500, 6, rnd=random.Random(33), vol=0.6),
+                             sweep(R, 0.3, 160, 70, w_saw(), decay=6, vol=0.4))))
+b.effect('ignite', mix(noise(Q, 0.9, 700, 2.5, attack=0.15, vol=1.0),
+                       sweep(Q, 0.9, 60, 140, w_saw(), curve=0.7, decay=2, vol=0.4)), rate=Q)
+b.effect('crackle', concat(*[mix(noise(R, 0.025, 5000, 30, rnd=random.Random(40 + i), vol=0.6 + 0.08 * (i % 3)),
+                                 silence(R, 0.025)) for i in range(14)]), vol=0x9000)
+b.effect('steam', noise(R, 1.1, 6000, 2, attack=0.08, cut_end=2500, vol=0.8))
+b.effect('click', mix(noise(R, 0.03, 4000, 30, vol=0.9), sweep(R, 0.05, 900, 600, w_square(), decay=20, vol=0.3)))
+b.effect('squelch', concat(noise(R, 0.08, 500, 6, vol=0.8),
+                           sweep(R, 0.15, 220, 120, w_sine(), curve=0.8, decay=5, vol=0.7)))
+b.effect('scream', concat(sweep(R, 0.5, 700, 450, w_tri(), curve=0.8, decay=0.5, vol=0.6),
+                          sweep(R, 0.8, 450, 150, w_tri(), curve=0.7, decay=2.5, vol=0.6)))
+b.effect('thud', mix(noise(Q, 0.4, 600, 8, vol=1.0), sweep(Q, 0.35, 80, 35, w_sine(), decay=6, vol=1.0)),
+         rate=Q)
+b.effect('leaves', mix(noise(R, 0.5, 3000, 3, attack=0.05, rnd=random.Random(45), vol=0.7),
+                       noise(R, 0.5, 900, 4, rnd=random.Random(46), vol=0.5)))
+
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')

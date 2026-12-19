@@ -140,6 +140,17 @@ DARTRATE	equ	$2000		; darts fly 8 a second
 DARTPERIOD	equ	75
 DARTDMG		equ	10
 SPIKEDMG	equ	6
+DROPG		equ	$ff		; things that fall: the gravity (16.16 a tick a tick)
+PUSHV		equ	$1800		; a blow's push: 16.16 units a tick (5.6 a second)
+PUSHT		equ	18		; for this many ticks
+SPEARDMG	equ	18
+PITDMG		equ	25		; a fall into a pit
+MUDDMG		equ	5
+SINKRATE	equ	$e0		; sinking in mud: 16.16 units a tick
+MUDMAX		equ	$c000		; as deep as it pulls you
+MUDDEEP		equ	$8000		; this deep it hurts
+MUDNOJUMP	equ	$6000		; and this deep you can't jump
+HZWAIT		equ	30		; ticks between hurts by fire, steam or thorns
 TINTRED		equ	$f00
 POOLTINT	equ	$038
 POOLAMT		equ	80
@@ -172,7 +183,9 @@ MV_Z		equ	0		; its height (the matrix's z)
 MV_DZ		equ	4		; how far it moved this frame
 MV_STATE	equ	8
 MV_TIMER	equ	10
-MSZ		equ	12
+MV_T		equ	12		; a falling one's speed, a boulder's distance (16.16)
+MV_HIT		equ	16		; (a word) ticks till it can hurt again
+MSZ		equ	20
 
 ; the enemy type table (vinegen.py; little endian)
 ET_HXY		equ	16
@@ -403,6 +416,7 @@ loop:
 	clr.w	msgtime
 	bra	.td
 .play	bsr	movers
+	bsr	hazards
 	bsr	move
 	bsr	machete
 	bsr	enemies
@@ -723,10 +737,12 @@ newphase:
 	move.l	d0,MV_Z(a1)
 	clr.l	MV_DZ(a1)
 	clr.w	MV_STATE(a1)
-	move.w	2(a0),d0		; (the phase: the first wait)
+	move.w	2(a0),d0		; (the phase: the first wait; a swing's clock)
 	ror.w	#8,d0
 	move.w	d0,MV_TIMER(a1)
-	lea	32(a0),a0
+	clr.l	MV_T(a1)
+	clr.w	MV_HIT(a1)
+	lea	64(a0),a0
 	lea	MSZ(a1),a1
 	dbra	d7,.mv
 .mv9	; the enemies
@@ -780,10 +796,30 @@ newphase:
 	subq.l	#1,-4(a0)
 	move.w	12(a1),d0
 	ror.w	#8,d0
-	move.w	d0,(a0)+		; the timer
+	tst.b	15(a1)			; (set off by a plate: waiting for it, -1)
+	beq.s	.dr1
+	moveq	#-1,d0
+.dr1	move.w	d0,(a0)+		; the timer
 	lea	16(a1),a1
 	dbra	d7,.dr
-.dr9	rts
+.dr9	; the hazards: each idle (a vent: its first wait)
+	lea	hzram,a0
+	move.l	ph_hazards,a1
+	COUNT	ph_nhaz,d7,.hz9
+.hz	clr.w	(a0)+
+	moveq	#0,d0
+	cmp.b	#1,(a1)
+	bne.s	.hz1
+	move.w	28(a1),d0
+	ror.w	#8,d0
+.hz1	move.w	d0,(a0)+
+	lea	32(a1),a1
+	dbra	d7,.hz
+.hz9	lea	platest,a0
+	moveq	#MAXPLATE-1,d0
+.pl	clr.b	(a0)+
+	dbra	d0,.pl
+	rts
 
 ; the player as after a fall or a load: still, unhurt this moment, the view level
 playerfresh:
@@ -797,6 +833,13 @@ playerfresh:
 	clr.w	spiketime
 	clr.b	over
 	clr.l	deadeye
+	clr.w	pusht
+	clr.l	sink
+	clr.b	inmud
+	clr.w	hztime
+	move.l	px,safex		; (the safe place: here)
+	move.l	py,safey
+	move.l	pz,safez
 	rts
 
 ; copy the zero ended string at a0 to a1 (at most 63 characters and the zero)
@@ -944,6 +987,15 @@ phaseset:
 	ror.w	#8,d0
 	move.w	d0,(a1)+
 	dbra	d2,.w2
+	moveq	#4-1,d2			; (version 3) 4 longs
+.l3	GETL	(a0)+,d0
+	move.l	d0,(a1)+
+	dbra	d2,.l3
+	moveq	#3-1,d2			; 3 words
+.w3	move.w	(a0)+,d0
+	ror.w	#8,d0
+	move.w	d0,(a1)+
+	dbra	d2,.w3
 	cmp.w	#MAXEN,ph_nen		; (no more of anything than the tables hold)
 	bhi.s	.bad
 	cmp.w	#MAXPICK,ph_npick
@@ -953,6 +1005,12 @@ phaseset:
 	cmp.w	#MAXMOV,ph_nmovers
 	bhi.s	.bad
 	cmp.w	#MAXSAVE,ph_nsave
+	bhi.s	.bad
+	cmp.w	#MAXHAZ,ph_nhaz
+	bhi.s	.bad
+	cmp.w	#MAXPART,ph_npart
+	bhi.s	.bad
+	cmp.w	#MAXPLATE,ph_nplate
 	bhi.s	.bad
 	move.l	ph_sprexit,a0		; (the way out's light: where it shows)
 	GETL	8(a0),d0
@@ -1398,6 +1456,18 @@ onground:
 .x	movem.l	(sp)+,d1-d4/a1
 	rts
 
+; effect d0 from x d1, y d2, z d3 (16.16), heard within d4 across and up or down. Keeps
+; every register
+hsfx:
+	movem.l	d0-d4,-(sp)
+	sub.l	pz,d3
+	bpl.s	.z
+	neg.l	d3
+.z	cmp.l	d4,d3
+	blo	sfxr
+	movem.l	(sp)+,d0-d4
+	rts
+
 ; the effect of mover a0 at its place
 msfx:
 	movem.l	d1-d2,-(sp)
@@ -1427,7 +1497,300 @@ movers:
 	beq	.crush
 	cmp.b	#2,d0
 	beq	.plat
+	cmp.b	#4,d0
+	beq	.drop
+	cmp.b	#5,d0
+	beq	.roll
+	cmp.b	#6,d0
+	beq	.swing
+	cmp.b	#7,d0
+	beq	.clps
+	cmp.b	#8,d0
+	beq	.cover
 	bra	.set			; (vines: cut by the machete)
+.drop	; a falling thing: set off, it creaks, waits, falls; it hurts the player it meets
+	move.w	MV_STATE(a1),d0
+	beq	.dr0
+	cmp.w	#1,d0
+	beq	.dr1
+	cmp.w	#2,d0
+	beq	.dr2
+	bra	.set			; (3 down, 4 broken)
+.dr0	bsr	mtrig
+	bcc	.set
+	move.w	#1,MV_STATE(a1)
+	move.w	60(a0),d0
+	ror.w	#8,d0
+	move.w	d0,MV_TIMER(a1)
+	moveq	#SFX_CREAK,d0
+	bsr	msfx
+	bra	.set
+.dr1	sub.w	d2,MV_TIMER(a1)
+	bgt	.set
+	move.w	#2,MV_STATE(a1)
+	clr.l	MV_T(a1)
+	bra	.set
+.dr2	bsr	mfall
+	bsr	under
+	bcc	.dr3
+	move.w	58(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
+	moveq	#SFX_CRUSH,d0
+	bsr	msfx
+	move.w	#4,MV_STATE(a1)		; (it breaks on you)
+	move.l	#-200<<16,d6
+	bra	.set
+.dr3	cmp.l	d3,d6
+	bgt	.set
+	move.l	d3,d6
+	move.w	#3,MV_STATE(a1)
+	moveq	#SFX_THUD,d0
+	bsr	msfx
+	bra	.set
+.clps	; a plank: stepped on, it creaks, then gives way
+	move.w	MV_STATE(a1),d0
+	beq	.cl0
+	cmp.w	#1,d0
+	beq	.cl1
+	cmp.w	#2,d0
+	beq	.cl2
+	bra	.set
+.cl0	cmp.w	riding,d7
+	bne	.set
+	move.w	#1,MV_STATE(a1)
+	move.w	60(a0),d0
+	ror.w	#8,d0
+	move.w	d0,MV_TIMER(a1)
+	moveq	#SFX_CREAK,d0
+	bsr	msfx
+	bra	.set
+.cl1	sub.w	d2,MV_TIMER(a1)
+	bgt	.set
+	move.w	#2,MV_STATE(a1)
+	clr.l	MV_T(a1)
+	moveq	#SFX_CRACK,d0
+	bsr	msfx
+	bra	.set
+.cl2	bsr	mfall			; (faster than the player falls: it doesn't carry them)
+	bsr	mfall
+	cmp.l	d3,d6
+	bgt	.setnd
+	move.l	d3,d6
+	move.w	#3,MV_STATE(a1)
+	bra	.setnd
+.cover	; leaves over a pit: they fall in under the player
+	tst.w	MV_STATE(a1)
+	bne	.cv1
+	GETL	20(a0),d0
+	sub.l	px,d0
+	bpl	.cv2
+	neg.l	d0
+.cv2	GETL	40(a0),d1
+	cmp.l	d1,d0
+	bhs	.set
+	GETL	24(a0),d0
+	sub.l	py,d0
+	bpl	.cv3
+	neg.l	d0
+.cv3	GETL	44(a0),d1
+	cmp.l	d1,d0
+	bhs	.set
+	move.l	pz,d0
+	sub.l	#HALFZ,d0
+	sub.l	d6,d0
+	cmp.l	#$1800,d0
+	bgt	.set
+	move.w	#1,MV_STATE(a1)
+	clr.l	MV_T(a1)
+	moveq	#SFX_LEAVES,d0
+	bsr	msfx
+	bra	.set
+.cv1	cmp.w	#1,MV_STATE(a1)
+	bne	.set
+	bsr	mfall
+	cmp.l	d3,d6
+	bgt	.set
+	move.l	d3,d6
+	move.w	#2,MV_STATE(a1)
+	bra	.set
+.roll	; a boulder: set off, it rolls its way, turning, and stops at the end; it hurts and
+	; pushes the player it meets
+	bsr	hitwait
+	move.w	MV_STATE(a1),d0
+	beq	.ro0
+	cmp.w	#1,d0
+	beq	.ro1
+	cmp.w	#2,d0
+	beq	.ro2
+	bra	.rom
+.ro0	bsr	mtrig
+	bcc	.rom
+	move.w	#1,MV_STATE(a1)
+	move.w	60(a0),d0
+	ror.w	#8,d0
+	move.w	d0,MV_TIMER(a1)
+	bra	.rom
+.ro1	sub.w	d2,MV_TIMER(a1)
+	bgt	.rom
+	move.w	#2,MV_STATE(a1)
+	clr.w	MV_TIMER(a1)
+	bra	.rom
+.ro2	GETL	48(a0),d0
+	move.w	d2,d1
+	bra	.ro4
+.ro3	add.l	d0,MV_T(a1)
+.ro4	dbra	d1,.ro3
+	GETL	44(a0),d0
+	cmp.l	MV_T(a1),d0
+	bgt	.ro5
+	move.l	d0,MV_T(a1)
+	move.w	#3,MV_STATE(a1)
+	moveq	#SFX_THUD,d0
+	bsr	rollsfx
+	bra	.rom
+.ro5	sub.w	d2,MV_TIMER(a1)		; (its rumble)
+	bgt	.rom
+	move.w	#26,MV_TIMER(a1)
+	moveq	#SFX_RUMBLE,d0
+	bsr	rollsfx
+.rom	bsr	rollpos			; where it is now
+	cmp.w	#2,MV_STATE(a1)
+	bne	.ro9
+	move.l	mtx,d0
+	sub.l	px,d0
+	move.l	mty,d1
+	sub.l	py,d1
+	bsr	hypot
+	GETL	40(a0),d1		; (from 0.45 off: pushed before it reaches the box)
+	add.l	#$7333,d1
+	cmp.l	d1,d0
+	bhs	.ro9
+	move.l	pz,d0
+	sub.l	mtz,d0
+	bpl	.ro6
+	neg.l	d0
+.ro6	GETL	40(a0),d1
+	add.l	#HALFZ,d1
+	cmp.l	d1,d0
+	bhs	.ro9
+	move.w	56(a0),d0		; (pushed ahead of it while it touches)
+	ror.w	#8,d0
+	bsr	pushdir
+	move.w	MV_HIT(a1),d0		; (it hurts once while it touches)
+	move.w	#90,MV_HIT(a1)
+	tst.w	d0
+	bne	.ro9
+	move.w	58(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
+.ro9	GETL	52(a0),d1		; turned by how far it has rolled
+	move.l	MV_T(a1),d0
+	bsr	fxmul
+	move.w	56(a0),d1
+	ror.w	#8,d1
+	lsr.w	#1,d1			; (along x: about y; along y: about x)
+	bsr	rotmat
+	bsr	putmat
+	clr.l	MV_DZ(a1)
+	bra	.nx
+.swing	; a log or blade on a rope: its clock goes round, its angle the amplitude times the
+	; clock's sine; it hurts and knocks back the player it meets
+	bsr	hitwait
+	move.w	MV_TIMER(a1),d1
+	move.w	62(a0),d0
+	ror.w	#8,d0
+	mulu	d2,d0
+	add.w	d1,d0
+	move.w	d0,MV_TIMER(a1)
+	eor.w	d0,d1			; (past the middle either way: a whoosh)
+	bpl	.sw1
+	movem.l	d0-d2,-(sp)
+	moveq	#SFX_SWISH,d0
+	GETL	20(a0),d1
+	GETL	24(a0),d2
+	bsr	sfxnear
+	movem.l	(sp)+,d0-d2
+.sw1	bsr	sincos
+	move.l	d1,-(sp)		; (the cosine: the way it swings now)
+	GETL	52(a0),d1
+	bsr	fxmul			; d0: its angle
+	GETL	20(a0),d1
+	move.l	d1,mtx
+	GETL	24(a0),d1
+	move.l	d1,mty
+	GETL	16(a0),d1
+	move.l	d1,mtz
+	move.w	56(a0),d1
+	ror.w	#8,d1
+	bsr	rotmat
+	bsr	putmat
+	bsr	sincos			; where the part that hits is: d4 = arm sin, d3 = its z
+	move.l	d1,d3
+	GETL	44(a0),d1
+	bsr	fxmul
+	move.l	d0,d4
+	move.l	d3,d0
+	bsr	fxmul
+	move.l	mtz,d3
+	sub.l	d0,d3
+	move.w	56(a0),d0
+	ror.w	#8,d0
+	tst.w	d0
+	bne	.sw2
+	move.l	mtx,d0			; (across x: its x the pivot's less arm sin)
+	sub.l	d4,d0
+	sub.l	px,d0
+	move.l	mty,d1
+	sub.l	py,d1
+	bra	.sw3
+.sw2	move.l	mty,d0			; (across y: its y the pivot's plus arm sin)
+	add.l	d4,d0
+	sub.l	py,d0
+	move.l	mtx,d1
+	sub.l	px,d1
+.sw3	tst.l	d0			; d0: how far along its swing, d1: across it
+	bpl	.sw4
+	neg.l	d0
+.sw4	tst.l	d1
+	bpl	.sw5
+	neg.l	d1
+.sw5	GETL	40(a0),d4
+	add.l	#$4000,d4
+	cmp.l	d4,d0
+	bhs	.sw9
+	GETL	28(a0),d4
+	add.l	#$4000,d4
+	cmp.l	d4,d1
+	bhs	.sw9
+	move.l	pz,d0
+	sub.l	d3,d0
+	bpl	.sw6
+	neg.l	d0
+.sw6	cmp.l	#HALFZ+$3333,d0
+	bhs	.sw9
+	tst.w	MV_HIT(a1)
+	bne	.sw9
+	move.w	#40,MV_HIT(a1)
+	move.w	58(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
+	move.w	56(a0),d0		; knocked the way it swings
+	ror.w	#8,d0
+	add.w	d0,d0			; (0 across x: 0 +x, 1 -x; 1 across y: 2 +y, 3 -y)
+	tst.l	(sp)
+	bmi	.sw7
+	tst.w	d0
+	bne	.sw8
+	moveq	#1,d0			; (across x, the angle growing: towards -x)
+	bra	.sw8
+.sw7	tst.w	d0
+	beq	.sw8
+	moveq	#3,d0
+.sw8	bsr	pushdir
+.sw9	addq.l	#4,sp
+	clr.l	MV_DZ(a1)
+	bra	.nx
 .gate	; it sinks once the idols it wants are found
 	moveq	#0,d0
 	move.b	1(a0),d0
@@ -1542,10 +1905,13 @@ movers:
 	move.l	d3,d6
 .pstop	clr.w	MV_STATE(a1)
 	move.w	#PLATWAIT,MV_TIMER(a1)
+.setnd	move.l	d6,MV_Z(a1)		; (moved, but carrying nothing)
+	clr.l	MV_DZ(a1)
+	bra.s	.wz
 .set	move.l	d6,MV_Z(a1)
 	sub.l	d5,d6
 	move.l	d6,MV_DZ(a1)
-	move.l	MV_Z(a1),d0		; into its matrix in the world list and in MOVERS
+.wz	move.l	MV_Z(a1),d0		; into its matrix in the world list and in MOVERS
 	LEL	d0
 	GETL	4(a0),d1
 	move.l	d1,a2
@@ -1555,7 +1921,7 @@ movers:
 	move.l	ph_mmovers,a2
 	add.w	#60,a2
 	move.l	d0,(a2,d1.w)
-	lea	32(a0),a0
+.nx	lea	64(a0),a0
 	lea	MSZ(a1),a1
 	addq.w	#1,d7
 	cmp.w	ph_nmovers,d7
@@ -1589,17 +1955,19 @@ nearmover:
 ; player: over the player's square, its bottom below the head, and the player not on it
 under:
 	movem.l	d0-d1,-(sp)
+	GETL	40(a0),d1		; (its half size + the box's 1/4)
+	add.l	#$4000,d1
 	GETL	20(a0),d0
 	sub.l	px,d0
 	bpl.s	.u1
 	neg.l	d0
-.u1	cmp.l	#$14000,d0		; (1 + the box's 1/4)
+.u1	cmp.l	d1,d0
 	bhs.s	.no
 	GETL	24(a0),d0
 	sub.l	py,d0
 	bpl.s	.u2
 	neg.l	d0
-.u2	cmp.l	#$14000,d0
+.u2	cmp.l	d1,d0
 	bhs.s	.no
 	move.l	pz,d0
 	cmp.l	d6,d0
@@ -1613,6 +1981,608 @@ under:
 .no	movem.l	(sp)+,d0-d1
 	andi.b	#$fe,ccr
 	rts
+
+; C set if the player is in the trigger of the mover at a0: within its radius across, and
+; within 4 up or down of where the mover starts
+mtrig:
+	movem.l	d0-d1,-(sp)
+	GETL	36(a0),d0
+	tst.l	d0
+	beq.s	.no
+	GETL	28(a0),d0
+	sub.l	px,d0
+	GETL	32(a0),d1
+	sub.l	py,d1
+	bsr	hypot
+	GETL	36(a0),d1
+	cmp.l	d1,d0
+	bhs.s	.no
+	GETL	16(a0),d0
+	sub.l	pz,d0
+	bpl.s	.t1
+	neg.l	d0
+.t1	cmp.l	#$40000,d0
+	bhs.s	.no
+	movem.l	(sp)+,d0-d1
+	ori.b	#1,ccr
+	rts
+.no	movem.l	(sp)+,d0-d1
+	andi.b	#$fe,ccr
+	rts
+
+; a falling mover (a1): faster by the gravity each tick, d6 lower by its speed (d2 = dt)
+mfall:
+	move.l	d1,-(sp)
+	move.w	d2,d1
+	bra.s	.f2
+.f1	add.l	#DROPG,MV_T(a1)
+	sub.l	MV_T(a1),d6
+.f2	dbra	d1,.f1
+	move.l	(sp)+,d1
+	rts
+
+; the mover a1's wait till it can hurt again, less d2 ticks
+hitwait:
+	move.l	d0,-(sp)
+	move.w	MV_HIT(a1),d0
+	sub.w	d2,d0
+	bpl.s	.h
+	moveq	#0,d0
+.h	move.w	d0,MV_HIT(a1)
+	move.l	(sp)+,d0
+	rts
+
+; mtx, mty, mtz = where the boulder a0 (a1) is: its start, moved along its way
+rollpos:
+	movem.l	d0-d1,-(sp)
+	GETL	20(a0),d0
+	move.l	d0,mtx
+	GETL	24(a0),d0
+	move.l	d0,mty
+	GETL	16(a0),d0
+	move.l	d0,mtz
+	move.w	56(a0),d0
+	ror.w	#8,d0
+	move.l	MV_T(a1),d1
+	btst	#0,d0
+	beq.s	.p
+	neg.l	d1
+.p	btst	#1,d0
+	bne.s	.y
+	add.l	d1,mtx
+	bra.s	.x
+.y	add.l	d1,mty
+.x	movem.l	(sp)+,d0-d1
+	rts
+
+; the boulder a0's effect d0, where it is now
+rollsfx:
+	movem.l	d1-d2,-(sp)
+	bsr	rollpos
+	move.l	mtx,d1
+	move.l	mty,d2
+	bsr	sfxat
+	movem.l	(sp)+,d1-d2
+	rts
+
+; the player pushed the way d0 (0 +x, 1 -x, 2 +y, 3 -y) for PUSHT ticks. Keeps every register
+pushdir:
+	movem.l	d0-d1,-(sp)
+	clr.l	pushx
+	clr.l	pushy
+	move.l	#PUSHV,d1
+	btst	#0,d0
+	beq.s	.p
+	neg.l	d1
+.p	btst	#1,d0
+	bne.s	.y
+	move.l	d1,pushx
+	bra.s	.x
+.y	move.l	d1,pushy
+.x	move.w	#PUSHT,pusht
+	movem.l	(sp)+,d0-d1
+	rts
+
+; mat = a matrix turning by the binary angle d0.w about y (d1 = 0) or x (d1 = 1), then
+; moving to mtx, mty, mtz. Keeps every register
+rotmat:
+	movem.l	d0-d4/a2,-(sp)
+	move.w	d1,d4
+	bsr	sincos			; d0 sin, d1 cos
+	lea	mat,a2
+	move.l	#$10000,d2
+	moveq	#0,d3
+	tst.w	d4
+	bne.s	.ax
+	move.l	d1,(a2)			; about y: c 0 s, 0 1 0, -s 0 c
+	move.l	d3,4(a2)
+	move.l	d0,8(a2)
+	move.l	d3,16(a2)
+	move.l	d2,20(a2)
+	move.l	d3,24(a2)
+	move.l	d3,36(a2)
+	move.l	d1,40(a2)
+	neg.l	d0
+	move.l	d0,32(a2)
+	bra.s	.t
+.ax	move.l	d2,(a2)			; about x: 1 0 0, 0 c -s, 0 s c
+	move.l	d3,4(a2)
+	move.l	d3,8(a2)
+	move.l	d3,16(a2)
+	move.l	d1,20(a2)
+	move.l	d3,32(a2)
+	move.l	d0,36(a2)
+	move.l	d1,40(a2)
+	neg.l	d0
+	move.l	d0,24(a2)
+.t	move.l	mtx,12(a2)
+	move.l	mty,28(a2)
+	move.l	mtz,44(a2)
+	movem.l	(sp)+,d0-d4/a2
+	rts
+
+; mat into the matrix of mover a0 (number d7) in the world list and in MOVERS. Keeps every
+; register
+putmat:
+	movem.l	d0-d2/a2-a4,-(sp)
+	GETA	4(a0),a2,d0
+	addq.l	#4,a2
+	move.l	ph_mmovers,a3
+	move.w	d7,d0
+	lsl.w	#6,d0
+	lea	16(a3,d0.w),a3
+	lea	mat,a4
+	moveq	#12-1,d2
+.c	move.l	(a4)+,d0
+	LEL	d0
+	move.l	d0,(a2)+
+	move.l	d0,(a3)+
+	dbra	d2,.c
+	movem.l	(sp)+,d0-d2/a2-a4
+	rts
+
+; ---- the hazards: fire, steam vents, currents, thorns, the particles, the plates, the mud,
+; the safe place -------------------------------------------------------------------------------
+
+hazards:
+	clr.l	driftx
+	clr.l	drifty
+	move.w	hztime,d0
+	sub.w	dt,d0
+	bpl.s	.t0
+	moveq	#0,d0
+.t0	move.w	d0,hztime
+	move.l	ph_hazards,a0
+	lea	hzram,a1		; (each: its state, its timer)
+	moveq	#0,d7
+	tst.w	ph_nhaz
+	beq	.parts
+.h	moveq	#0,d0
+	move.b	(a0),d0
+	beq	.fire
+	cmp.b	#1,d0
+	beq	.vent
+	cmp.b	#2,d0
+	beq	.curr
+	bra	.thorn
+.next	lea	32(a0),a0
+	addq.l	#4,a1
+	addq.w	#1,d7
+	cmp.w	ph_nhaz,d7
+	blt	.h
+.parts	bsr	particles
+	bsr	plates
+	bsr	mud
+	bra	safeplace
+.fire	tst.w	(a1)			; 1: alight
+	bne	.f1
+	btst	#0,1(a0)		; (lit from the start, or when you come near)
+	beq	.f0
+	bsr	hzdist
+	tst.l	d1
+	bpl	.f9
+	neg.l	d1
+.f9	cmp.l	#$30000,d1
+	bhs	.fout
+	move.w	24(a0),d1
+	ror.w	#8,d1
+	and.l	#$ffff,d1
+	lsl.l	#8,d1
+	cmp.l	d1,d0
+	bhs	.fout
+	moveq	#SFX_IGNITE,d0
+	move.l	#$c0000,d4
+	bsr	hzsnd
+.f0	move.w	#1,(a1)
+.f1	move.w	ticksum,d0		; it flickers: its height h (1 + sin / 8)
+	mulu	#1500,d0
+	move.w	d7,d1
+	mulu	#9973,d1
+	add.w	d1,d0
+	bsr	sincos
+	asr.l	#3,d0
+	add.l	#$10000,d0
+	GETL	20(a0),d1
+	bsr	fxmul
+	LEL	d0
+	GETA	28(a0),a2,d1		; its MATRIX: r, r, the height; where it is
+	move.l	16(a0),4(a2)
+	clr.l	8(a2)
+	clr.l	12(a2)
+	move.l	4(a0),16(a2)
+	clr.l	20(a2)
+	move.l	16(a0),24(a2)
+	clr.l	28(a2)
+	move.l	8(a0),32(a2)
+	clr.l	36(a2)
+	clr.l	40(a2)
+	move.l	d0,44(a2)
+	move.l	12(a0),48(a2)
+	bsr	hzdist			; in it: hurts
+	GETL	16(a0),d2
+	add.l	#$4000,d2
+	cmp.l	d2,d0
+	bhs	.f3
+	cmp.l	#-HALFZ,d1
+	ble	.f3
+	GETL	20(a0),d2
+	add.l	#HALFZ,d2
+	cmp.l	d2,d1
+	bge	.f3
+	bsr	hzhurt
+.f3	move.w	dt,d0			; the crackle
+	sub.w	d0,2(a1)
+	bgt	.next
+	move.w	#50,2(a1)
+	moveq	#SFX_CRACKLE,d0
+	move.l	#$60000,d4
+	bsr	hzsnd
+	bra	.next
+.fout	GETA	28(a0),a2,d1		; (not alight: hidden)
+	move.l	#$000038ff,48(a2)
+	bra	.next
+.vent	move.w	dt,d0			; 0 waiting, 1 warning (a hiss), 2 the blast
+	sub.w	d0,2(a1)
+	bgt	.v1
+	move.w	(a1),d0
+	addq.w	#1,d0
+	cmp.w	#3,d0
+	blo.s	.v0
+	moveq	#0,d0
+.v0	move.w	d0,(a1)
+	cmp.w	#1,d0
+	bne.s	.va
+	move.w	#40,2(a1)
+	moveq	#SFX_HISS,d0
+	move.l	#$60000,d4
+	bsr	hzsnd
+	bra.s	.v1
+.va	cmp.w	#2,d0
+	bne.s	.vb
+	move.w	26(a0),d0
+	ror.w	#8,d0
+	move.w	d0,2(a1)
+	moveq	#SFX_STEAM,d0
+	move.l	#$a0000,d4
+	bsr	hzsnd
+	bra.s	.v1
+.vb	move.w	24(a0),d0		; (waits its period less the warning and the blast)
+	ror.w	#8,d0
+	move.w	26(a0),d1
+	ror.w	#8,d1
+	sub.w	d1,d0
+	sub.w	#40,d0
+	move.w	d0,2(a1)
+.v1	cmp.w	#2,(a1)
+	bne	.next
+	bsr	hzdist			; in the blast: thrown up and scalded
+	GETL	16(a0),d2
+	add.l	#$3333,d2
+	cmp.l	d2,d0
+	bhs	.next
+	sub.l	#HALFZ,d1
+	cmp.l	#-$4ccc,d1
+	blt	.next
+	GETL	20(a0),d2
+	cmp.l	d2,d1
+	bge	.next
+	cmp.l	#$9999,d1		; (near the floor: thrown up)
+	bge.s	.v2
+	moveq	#0,d0
+	move.w	30(a0),d0
+	ror.w	#8,d0
+	cmp.l	vz,d0
+	ble.s	.v2
+	move.l	d0,vz
+	clr.b	ground
+.v2	bsr	hzhurt
+	bra	.next
+.curr	tst.b	wet			; in the water there: carried along
+	beq	.next
+	GETL	4(a0),d0
+	sub.l	px,d0
+	bpl.s	.c1
+	neg.l	d0
+.c1	GETL	16(a0),d1
+	cmp.l	d1,d0
+	bhs	.next
+	GETL	8(a0),d0
+	sub.l	py,d0
+	bpl.s	.c2
+	neg.l	d0
+.c2	GETL	20(a0),d1
+	cmp.l	d1,d0
+	bhs	.next
+	move.w	24(a0),d0
+	ror.w	#8,d0
+	muls	dt,d0
+	add.l	d0,driftx
+	move.w	26(a0),d0
+	ror.w	#8,d0
+	muls	dt,d0
+	add.l	d0,drifty
+	bra	.next
+.thorn	GETL	12(a0),d0		; touching it (level with it): hurts, and pushed out
+	move.l	pz,d1
+	add.l	#HALFZ,d1
+	cmp.l	d0,d1
+	ble	.next
+	move.w	24(a0),d2
+	ror.w	#8,d2
+	and.l	#$ffff,d2
+	lsl.l	#8,d2
+	add.l	d0,d2
+	move.l	pz,d1
+	sub.l	#HALFZ,d1
+	cmp.l	d2,d1
+	bge	.next
+	GETL	4(a0),d5		; d5, d6: from the player to it
+	sub.l	px,d5
+	move.l	d5,d0
+	bpl.s	.th1
+	neg.l	d0
+.th1	GETL	16(a0),d1		; d1, d2: how far into it (with the box)
+	add.l	#$4f5c,d1
+	sub.l	d0,d1
+	ble	.next
+	GETL	8(a0),d6
+	sub.l	py,d6
+	move.l	d6,d0
+	bpl.s	.th2
+	neg.l	d0
+.th2	GETL	20(a0),d2
+	add.l	#$4f5c,d2
+	sub.l	d0,d2
+	ble	.next
+	bsr	hzhurt
+	cmp.l	d2,d1			; (out the shorter way)
+	bgt.s	.th4
+	moveq	#0,d0
+	tst.l	d5
+	ble.s	.th5
+	moveq	#1,d0
+	bra.s	.th5
+.th4	moveq	#2,d0
+	tst.l	d6
+	ble.s	.th5
+	moveq	#3,d0
+.th5	bsr	pushdir
+	move.w	#8,pusht
+	bra	.next
+
+; d0 = how far the player is across from the hazard a0, d1 = how far above it
+hzdist:
+	GETL	4(a0),d0
+	sub.l	px,d0
+	GETL	8(a0),d1
+	sub.l	py,d1
+	bsr	hypot
+	move.l	d0,-(sp)
+	move.l	pz,d1
+	GETL	12(a0),d0
+	sub.l	d0,d1
+	move.l	(sp)+,d0
+	rts
+
+; the hazard a0 hurts the player its damage (not again for HZWAIT ticks)
+hzhurt:
+	tst.w	hztime
+	bne.s	.x
+	tst.b	over
+	bne.s	.x
+	move.w	#HZWAIT,hztime
+	move.w	2(a0),d0
+	ror.w	#8,d0
+	bra	hurt
+.x	rts
+
+; the hazard a0's effect d0, heard within d4. Keeps every register
+hzsnd:
+	movem.l	d1-d3,-(sp)
+	GETL	4(a0),d1
+	GETL	8(a0),d2
+	GETL	12(a0),d3
+	bsr	hsfx
+	movem.l	(sp)+,d1-d3
+	rts
+
+; each particle's height: rising through its cycle while its hazard is alight or blowing
+; (a vent warning: low), else hidden
+particles:
+	move.l	ph_ptab,a0
+	COUNT	ph_npart,d7,.x
+.p	GETA	(a0),a2,d0
+	move.w	4(a0),d0
+	ror.w	#8,d0
+	move.w	d0,d1
+	lsl.w	#2,d1
+	lea	hzram,a1
+	move.w	(a1,d1.w),d2		; its hazard's state
+	lsl.w	#5,d0
+	move.l	ph_hazards,a1
+	move.b	(a1,d0.w),d0		; and kind
+	GETL	20(a0),d1		; how far it rises
+	tst.b	d0
+	bne.s	.v
+	cmp.w	#1,d2
+	bne.s	.hide
+	bra.s	.go
+.v	cmp.w	#2,d2
+	beq.s	.go
+	cmp.w	#1,d2
+	bne.s	.hide
+	asr.l	#2,d1
+.go	move.w	ticksum,d0
+	move.w	6(a0),d3
+	ror.w	#8,d3
+	mulu	d3,d0
+	move.w	8(a0),d3
+	ror.w	#8,d3
+	add.w	d3,d0
+	and.l	#$ffff,d0
+	bsr	fxmul
+	GETL	16(a0),d1
+	add.l	d1,d0
+	LEL	d0
+	move.l	d0,8(a2)
+	bra.s	.n
+.hide	move.l	#$000038ff,8(a2)
+.n	lea	24(a0),a0
+	dbra	d7,.p
+.x	rts
+
+; the pressure plates: stepping on one clicks and sets off its darts
+plates:
+	move.l	ph_plates,a0
+	lea	platest,a1
+	moveq	#0,d7
+	tst.w	ph_nplate
+	beq	.x
+.p	moveq	#0,d1			; d1: standing on it
+	tst.b	ground
+	beq.s	.s
+	GETL	(a0),d0
+	cmp.l	px,d0
+	bgt.s	.s
+	GETL	4(a0),d0
+	cmp.l	px,d0
+	blt.s	.s
+	GETL	8(a0),d0
+	cmp.l	py,d0
+	bgt.s	.s
+	GETL	12(a0),d0
+	cmp.l	py,d0
+	blt.s	.s
+	move.l	pz,d0
+	sub.l	#HALFZ,d0
+	GETL	16(a0),d2
+	sub.l	d2,d0
+	bpl.s	.a
+	neg.l	d0
+.a	cmp.l	#$3000,d0
+	bhs.s	.s
+	moveq	#1,d1
+.s	tst.b	d1
+	beq.s	.w
+	tst.b	(a1,d7.w)
+	bne.s	.w
+	moveq	#SFX_CLICK,d0
+	bsr	sfx
+	bsr	platedarts
+.w	move.b	d1,(a1,d7.w)
+	lea	24(a0),a0
+	addq.w	#1,d7
+	cmp.w	ph_nplate,d7
+	blt	.p
+.x	rts
+
+; the darts of plate d7 (+1) set off, each after its delay. Keeps every register
+platedarts:
+	movem.l	d0-d2/a0-a1,-(sp)
+	move.l	ph_darts,a0
+	lea	dartram,a1
+	move.w	d7,d2
+	addq.w	#1,d2
+	COUNT	ph_ndart,d1,.x
+.d	move.b	15(a0),d0
+	cmp.b	d2,d0
+	bne.s	.n
+	tst.w	4(a1)
+	bpl.s	.n
+	move.w	12(a0),d0
+	ror.w	#8,d0
+	addq.w	#1,d0
+	move.w	d0,4(a1)
+.n	lea	16(a0),a0
+	addq.l	#6,a1
+	dbra	d1,.d
+.x	movem.l	(sp)+,d0-d2/a0-a1
+	rts
+
+; sinking mud (the ground's surface byte 3): it slows you, pulls you down, and deep, hurts
+mud:
+	moveq	#0,d1
+	tst.b	over
+	bne.s	.m0
+	tst.b	ground
+	beq.s	.m0
+	cmp.b	#3,surf
+	bne.s	.m0
+	moveq	#1,d1
+.m0	tst.b	d1
+	beq.s	.out
+	tst.b	inmud
+	bne.s	.in
+	moveq	#SFX_SQUELCH,d0
+	bsr	sfx
+	lea	m_mud,a0
+	bsr	say
+.in	move.w	dt,d0
+	mulu	#SINKRATE,d0
+	add.l	d0,sink
+	cmp.l	#MUDMAX,sink
+	ble.s	.m1
+	move.l	#MUDMAX,sink
+.m1	cmp.l	#MUDDEEP,sink
+	blt.s	.m2
+	move.w	dt,d0
+	sub.w	d0,mudtime
+	bgt.s	.m2
+	move.w	#45,mudtime
+	moveq	#SFX_SQUELCH,d0
+	bsr	sfx
+	move.w	#MUDDMG,d0
+	bsr	hurt
+	bra.s	.m2
+.out	move.w	dt,d0
+	mulu	#SINKRATE*4,d0
+	sub.l	d0,sink
+	bpl.s	.m2
+	clr.l	sink
+.m2	move.b	d1,inmud
+	rts
+
+; the last safe place: where the player stood still on plain ground, not on a mover or in
+; the water, a third of a second ago or less
+safeplace:
+	tst.b	ground
+	beq.s	.x
+	tst.w	riding
+	bpl.s	.x
+	tst.b	surf
+	bne.s	.x
+	tst.b	wet
+	bne.s	.x
+	tst.b	over
+	bne.s	.x
+	move.w	dt,d0
+	sub.w	d0,safetime
+	bgt.s	.x
+	move.w	#20,safetime
+	move.l	px,safex
+	move.l	py,safey
+	move.l	pz,safez
+.x	rts
 
 ; ---- the player ---------------------------------------------------------------------------------
 
@@ -1676,9 +2646,32 @@ move:
 	move.l	d5,d0
 	bsr	fxmul
 	move.l	d0,d7
-	move.w	dt,d0			; (the machete bobs while walking)
+	tst.b	inmud			; (in mud: 3/8 as fast)
+	beq.s	.mu
+	asr.l	#1,d6
+	move.l	d6,d0
+	asr.l	#2,d0
+	sub.l	d0,d6
+	asr.l	#1,d7
+	move.l	d7,d0
+	asr.l	#2,d0
+	sub.l	d0,d7
+.mu	move.w	dt,d0			; (the machete bobs while walking)
 	add.w	d0,bob
-.still	; on a mover: it carries the player
+.still	tst.w	pusht			; a blow's push, a current's drift
+	beq.s	.pu0
+	move.w	dt,d0
+	sub.w	d0,pusht
+	bpl.s	.pu1
+	clr.w	pusht
+.pu1	move.w	dt,d0
+	bra.s	.pu3
+.pu2	add.l	pushx,d6
+	add.l	pushy,d7
+.pu3	dbra	d0,.pu2
+.pu0	add.l	driftx,d6
+	add.l	drifty,d7
+	; on a mover: it carries the player
 	move.w	riding,d0
 	bmi.s	.r0
 	mulu	#MSZ,d0
@@ -1701,6 +2694,8 @@ move:
 	beq.s	.j9
 	tst.b	ground
 	beq.s	.j1
+	cmp.l	#MUDNOJUMP,sink		; (too deep in mud to jump)
+	bge.s	.j9
 	move.l	#JUMP,vz
 	clr.b	ground
 	moveq	#SFX_JUMP,d0
@@ -1803,12 +2798,19 @@ move:
 	tst.l	vz
 	ble.s	.fell
 	clr.l	vz
-.fell	cmp.l	#-$a0000,pz		; out of the world somehow: back to the start
-	bge.s	.done
-	move.l	ph_startx,px
-	move.l	ph_starty,py
-	move.l	ph_startz,pz
+.fell	move.l	ph_voidz,d0		; into a pit (or out of the world): back to the
+	cmp.l	pz,d0			; last safe place, hurt
+	ble.s	.done
+	moveq	#SFX_SCREAM,d0
+	bsr	sfx
+	move.l	safex,px
+	move.l	safey,py
+	move.l	safez,pz
 	clr.l	vz
+	lea	m_pit,a0
+	bsr	say
+	move.w	#PITDMG,d0
+	bsr	hurt
 .done	rts
 
 ; standing in a spike pit hurts
@@ -2078,6 +3080,7 @@ camera:
 	move.l	pz,d0
 	add.l	#EYE,d0
 	sub.l	deadeye,d0
+	sub.l	sink,d0			; (sunk in mud)
 	LEL	d0
 	move.l	d0,L_CAMERA+12
 	move.w	yaw,d0
@@ -2212,7 +3215,7 @@ cutvines:
 	lea	m_vine,a0
 	bsr	say
 	move.l	(sp)+,a0
-.n	lea	32(a0),a0
+.n	lea	64(a0),a0
 	lea	MSZ(a1),a1
 	dbra	d7,.v
 .x	rts
@@ -2937,7 +3940,22 @@ darts:
 	move.l	ph_sprdart,a4
 	COUNT	ph_ndart,d7,.x
 .d	move.w	dt,d0
+	tst.b	15(a0)			; set off by a plate: waiting (-1), or its delay
+	beq.s	.tm
+	tst.w	4(a1)
+	bmi	.fly
 	sub.w	d0,4(a1)
+	bgt	.fly
+	move.w	#-1,4(a1)
+	clr.l	(a1)
+	movem.l	d1-d2,-(sp)
+	GETL	(a0),d1
+	GETL	4(a0),d2
+	moveq	#SFX_DART,d0
+	bsr	sfxnear
+	movem.l	(sp)+,d1-d2
+	bra.s	.fly
+.tm	sub.w	d0,4(a1)
 	bgt.s	.fly
 	move.w	#DARTPERIOD,4(a1)
 	clr.l	(a1)			; thrown
@@ -2950,17 +3968,30 @@ darts:
 	bsr	sfxnear
 	movem.l	(sp)+,d1-d2
 .fly	move.l	(a1),d1
-	bmi.s	.hid
+	bmi	.hid
 	move.w	dt,d0
 	mulu	#DARTRATE,d0
 	add.l	d0,d1
 	cmp.l	ph_dartlen,d1
-	bge.s	.gone
+	bge	.gone
 	move.l	d1,(a1)
-	GETL	4(a0),d2		; y = the start's less the flight
-	sub.l	d1,d2
+	GETL	4(a0),d2		; where it is: the start, moved along its way by its flight
 	GETL	(a0),d3
-	GETL	8(a0),d4
+	move.b	14(a0),d0
+	and.b	#3,d0
+	beq.s	.w0
+	cmp.b	#1,d0
+	beq.s	.w1
+	cmp.b	#2,d0
+	beq.s	.w2
+	sub.l	d1,d3
+	bra.s	.w3
+.w0	sub.l	d1,d2
+	bra.s	.w3
+.w1	add.l	d1,d2
+	bra.s	.w3
+.w2	add.l	d1,d3
+.w3	GETL	8(a0),d4
 	move.l	d3,d0			; meets the player?
 	sub.l	px,d0
 	bpl.s	.a0
@@ -2980,7 +4011,10 @@ darts:
 .a2	cmp.l	#HALFZ,d0
 	bhs.s	.show
 	move.w	#DARTDMG,d0
-	bsr	hurt
+	tst.b	14(a0)
+	bpl.s	.a3
+	move.w	#SPEARDMG,d0
+.a3	bsr	hurt
 .gone	move.l	#-1,(a1)
 .hid	move.l	#$000038ff,8(a4)
 	bra.s	.n
@@ -3405,6 +4439,8 @@ m_nothurt:	dc.b	"YOU ARE NOT HURT",0
 m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
+m_pit:		dc.b	"YOU FALL INTO THE DARK",0
+m_mud:		dc.b	"SINKING MUD! GET OUT OF IT",0
 t_sp:		dc.b	" ",0
 t_of:		dc.b	" OF ",0
 t_extra:	dc.b	" (EXTRA)",0
@@ -3494,6 +4530,7 @@ mvram:		ds.b	MSZ*MAXMOV
 enram:		ds.b	ESZ*MAXEN
 dartram:	ds.b	6*MAXDART	; per dart: its flight so far (-1 none), the timer
 	even
+hzram:		ds.w	2*MAXHAZ	; per hazard: its state, its timer
 sv_end:
 SVSIZE		equ	sv_end-sv_begin
 snapbuf:	ds.b	SVSIZE		; the last save
@@ -3502,6 +4539,25 @@ lasttname:	ds.b	64
 msgbuf:		ds.b	96		; messages built (sb_)
 msgbuf2:	ds.b	96		; and the status bar's and screens' lines
 lastphticks:	ds.l	1
+safex:		ds.l	1		; the last safe place (a fall into a pit comes back here)
+safey:		ds.l	1
+safez:		ds.l	1
+pushx:		ds.l	1		; a blow's push, a tick (pusht ticks)
+pushy:		ds.l	1
+driftx:		ds.l	1		; a current's, this frame
+drifty:		ds.l	1
+sink:		ds.l	1		; how far sunk in mud
+mtx:		ds.l	1		; a mover's matrix: where it goes, its numbers (rotmat)
+mty:		ds.l	1
+mtz:		ds.l	1
+mat:		ds.l	12
+pusht:		ds.w	1
+safetime:	ds.w	1
+hztime:		ds.w	1		; till a hazard can hurt again
+mudtime:	ds.w	1
+platest:	ds.b	MAXPLATE	; each plate stood on last frame
+inmud:		ds.b	1
+	even
 glowz:		ds.l	1		; the way out's light's z
 lastfound:	ds.w	1
 lastntreas:	ds.w	1
@@ -3617,4 +4673,11 @@ ph_tvalue:	ds.w	1		; the score: a treasure beyond the quota, the relic
 ph_rvalue:	ds.w	1
 ph_nsave:	ds.w	1		; how many waystones
 ph_tsound:	ds.w	1		; the treasure's sound: 0 a coin's, 1 an idol's
+ph_hazards:	ds.l	1		; (version 3) the hazards' table
+ph_ptab:	ds.l	1		; the particles' table
+ph_plates:	ds.l	1		; the plates'
+ph_voidz:	ds.l	1		; below this: fallen into a pit
+ph_nhaz:	ds.w	1
+ph_npart:	ds.w	1
+ph_nplate:	ds.w	1
 iobuf:		ds.b	1024		; the MLI's buffer for an open file

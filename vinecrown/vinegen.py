@@ -29,6 +29,7 @@ PHASEEND = 0x800000
 PHDRSIZE = 256              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 32, 64, 16, 32, 16
+MAXHAZ, MAXPLATE, MAXPART = 32, 8, 160
 DEPTHBUF = 0x300000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
@@ -514,6 +515,67 @@ def s_beam():
     return canvas_tex(cv)
 
 
+def t_mud():
+    n = vnoise(64, 64, 16, 61)
+    n2 = vnoise(64, 64, 4, 62, 2)
+    arr = np.zeros((64, 64, 3))
+    k = 0.55 + 0.35 * n + 0.15 * n2
+    arr[..., 0], arr[..., 1], arr[..., 2] = 0.36 * k, 0.26 * k, 0.14 * k
+    wet = (n2 > 0.62)                       # (wet shine)
+    arr[wet] = np.clip(arr[wet] * 1.5 + 0.06, 0, 1)
+    return from_rgb(arr, 64, 64)
+
+
+def t_thorn():
+    # a thorn bush's tangle: dark stems, small leaves, pale thorns
+    cv = Canvas(64, 64)
+    r = random.Random(63)
+    cv.put(np.ones((64, 64), bool), (0.1, 0.18, 0.07), 0.8 + 0.4 * vnoise(64, 64, 8, 64))
+    for i in range(26):
+        x0, y0 = r.uniform(0, 64), r.uniform(0, 64)
+        x1, y1 = x0 + r.uniform(-24, 24), y0 + r.uniform(-24, 24)
+        cv.line(x0, y0, x1, y1, 1.6, (0.28, 0.2, 0.12))
+        for k in range(3):
+            t = r.uniform(0.1, 0.9)
+            tx, ty = x0 + (x1 - x0) * t, y0 + (y1 - y0) * t
+            cv.poly([(tx - 1, ty), (tx + 1, ty), (tx + r.uniform(-3, 3), ty - r.uniform(2.5, 4))], (0.85, 0.8, 0.6))
+    for i in range(30):
+        cv.ellipse(r.uniform(0, 64), r.uniform(0, 64), 2.2, 1.4, (0.2, 0.42, 0.12))
+    return canvas_tex(cv)
+
+
+def s_flame():
+    # a tongue of flame: white at its heart, then yellow, orange and red; clear round it
+    cv = Canvas(32, 64)
+    for (w, col, top) in ((15, (0.75, 0.14, 0.02), 1), (11.5, (1.0, 0.42, 0.05), 12), (7.5, (1.0, 0.75, 0.15), 26),
+                          (3.5, (1.0, 0.97, 0.65), 40)):
+        side = []
+        for u in np.linspace(0, 1, 18):
+            half = w * math.sin(math.pi * min(1, u * 1.6 + 0.2)) ** 0.7 * (1 - u) ** 0.6 if u < 1 else 0
+            side.append((16 + half, 62 - (62 - top) * u))
+        cv.poly(side + [(32 - x, y) for (x, y) in reversed(side)], col)
+    return canvas_tex(cv)
+
+
+def t_plank():
+    n = vnoise(64, 64, 8, 66)
+    arr = np.zeros((64, 64, 3))
+    ys, xs = np.mgrid[0:64, 0:64]
+    grain = 0.75 + 0.15 * np.sin(xs * 0.9 + n * 9) + 0.2 * n
+    seam = (ys % 16) < 1
+    arr[..., 0], arr[..., 1], arr[..., 2] = 0.45 * grain, 0.32 * grain, 0.18 * grain
+    arr[seam] *= 0.35
+    return from_rgb(np.clip(arr, 0, 1), 64, 64)
+
+
+def s_spear():
+    cv = Canvas(64, 16)
+    cv.line(2, 8, 50, 8, 1.8, (0.38, 0.26, 0.13))
+    cv.poly([(50, 4), (63, 8), (50, 12)], (0.72, 0.72, 0.68))
+    cv.poly([(1, 4), (8, 8), (1, 12)], (0.2, 0.55, 0.2))
+    return canvas_tex(cv)
+
+
 def s_dart():
     cv = Canvas(16, 16)
     cv.line(2, 8, 13, 8, 1.6, (0.3, 0.22, 0.12))
@@ -665,6 +727,12 @@ textures = [
     ('T_WAYSTONE', s_waystone()),
     ('T_SLOT', s_slot()),
     ('T_BEAM', s_beam()),
+    ('T_MUD', t_mud()),
+    ('T_THORN', t_thorn()),
+    ('T_FLAME', s_flame()),
+    ('T_METAL', t_blocks(131, (0.55, 0.57, 0.6), 0.05, 64, 64)),
+    ('T_PLANK', t_plank()),
+    ('T_SPEAR', s_spear()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -746,10 +814,32 @@ def subtract(a, b, iv):
 quads = []                  # dict(p0, e1, e2, tex, light, lm, kind, surf)
 
 
-def quad(p0, e1, e2, t, kind='level', lm=True, light=255, surf=0, uvmode='world'):
+def quad(p0, e1, e2, t, kind='level', lm=True, light=255, surf=0, uvmode='world', tri=False):
+    # (tri: the triangle p0, p0 + e1, p0 + e2 alone)
     quads.append({'p0': np.array(p0, float), 'e1': np.array(e1, float), 'e2': np.array(e2, float),
                   'tex': t if isinstance(t, int) else TX[t], 'kind': kind, 'lm': lm, 'light': light,
-                  'surf': surf, 'uvmode': uvmode})
+                  'surf': surf, 'uvmode': uvmode, 'tri': tri})
+
+
+def ball(r, t, **k):
+    # a rough ball round (0, 0, 0): an icosahedron, each face cut in 4, pushed out to r and a
+    # little lumpy
+    ph = (1 + 5 ** 0.5) / 2
+    v = [np.array(a, float) for a in ((-1, ph, 0), (1, ph, 0), (-1, -ph, 0), (1, -ph, 0), (0, -1, ph), (0, 1, ph),
+                                      (0, -1, -ph), (0, 1, -ph), (ph, 0, -1), (ph, 0, 1), (-ph, 0, -1), (-ph, 0, 1))]
+    f = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6),
+         (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10),
+         (8, 6, 7), (9, 8, 1)]
+    lr = random.Random(91)
+    out = lambda p: p / np.linalg.norm(p) * r * lr.uniform(0.92, 1.05)
+    for (a, b, c) in f:
+        A, B, C = v[a], v[b], v[c]
+        AB, BC, CA = (A + B) / 2, (B + C) / 2, (C + A) / 2
+        for (p, q_, w) in ((A, AB, CA), (AB, B, BC), (CA, BC, C), (AB, BC, CA)):
+            p, q_, w = out(p), out(q_), out(w)
+            if np.dot(np.cross(q_ - p, w - p), p + q_ + w) < 0:
+                q_, w = w, q_
+            quad(p, q_ - p, w - p, t, tri=True, **k)
 
 
 def face(axis, sign, c, r1, r2, t, **k):
@@ -846,6 +936,24 @@ for (dx, dy) in DIRS:
 
 # the phase's own boxes (the altar)
 build_props()
+# the hazards (the phase's hazards list): fire, steam vents, currents, thorn bushes; and the
+# pressure plates (plates: x0, x1, y0, y1, z). A thorn bush is a box of thorns in the level,
+# a vent a dark patch on the floor, a plate a slab a little above it
+hazards = globals().get('hazards', [])
+plates = globals().get('plates', [])
+VOIDZ = globals().get('VOIDZ', -10.0)       # below this: fallen out of the world (a pit)
+for hz in hazards:
+    if hz['kind'] == 'thorns':
+        box(hz['x'] - hz['rx'], hz['x'] + hz['rx'], hz['y'] - hz['ry'], hz['y'] + hz['ry'], hz['z'],
+            hz['z'] + hz['h'], 'T_THORN', faces='+x -x +y -y +z', light=170)
+    elif hz['kind'] == 'vent':
+        face(2, 1, hz['z'] + 0.02, (hz['x'] - 0.35, hz['x'] + 0.35), (hz['y'] - 0.35, hz['y'] + 0.35),
+             'T_STONEDARK', light=120)
+for (x0, x1, y0, y1, z) in plates:
+    box(x0, x1, y0, y1, z, z + 0.04, 'T_CARVED', faces='+x -x +y -y +z', light=200)
+# fires that burn from the start light the level, as the torches do
+firelights = [(hz['x'], hz['y'], hz['z'] + hz.get('h', 1.0) * 0.6) for hz in hazards
+              if hz['kind'] == 'fire' and not hz.get('trig')]
 nlevel_quads = len(quads)
 
 # ---- the light -----------------------------------------------------------------------------------
@@ -902,7 +1010,7 @@ def light_at(pts, nrm):
         idx = np.nonzero(m)[0]
         sunlit[idx] = ~blocked(pts[idx], sd[idx], np.full(len(idx), 30.0), 0.2)
     L += np.where(sunlit, 0.85 * lam_s, 0)
-    for tp in torches:
+    for tp in torches + firelights:
         tp = np.array(tp)
         dv = tp - pts
         dist = np.linalg.norm(dv, axis=1)
@@ -993,15 +1101,38 @@ def light_here(x, y, z):
 
 
 # ---- the movers -------------------------------------------------------------------------------
-# kind 0 a gate (sinks when the idols are found), 1 a crusher, 2 a platform, 3 vines (cut)
+# kind 0 a gate (sinks when the idols are found), 1 a crusher, 2 a platform, 3 vines (cut),
+# 4 a falling thing (a rock, a coconut: set off by the trigger, falls once), 5 a rolling
+# boulder (set off, rolls along x or y), 6 a swinging log or blade (about a pivot), 7 a
+# collapsing plank or floor (gives way after you step on it), 8 a cover of leaves over a pit
+# (you fall through it; it falls in). Kinds 5 and 6 are made round (0, 0, 0): their matrix
+# puts them in place (x, y, z, the pivot for a swing); the rest are made where they are and
+# move up and down. trig: x, y, radius (set off within it); size: half its size across (a
+# boulder's radius; a swing: along its swing, and trig's x across it); length: a boulder's
+# path, a swing's arm (pivot to the part that hits); speed: a boulder's (a second); spin: a
+# swing's amplitude (degrees); dirn: a boulder's way (0 +x, 1 -x, 2 +y, 3 -y), a swing's (0
+# across x, 1 across y); delay (ticks) after the trigger; rate: a swing's period (seconds)
 movers = []
 
 
-def mover(kind, quads_fn, x, y, zlo, zhi, closed, need=0, phase=0, slots=None):
+def mover(kind, quads_fn, x, y, zlo, zhi, closed, need=0, phase=0, slots=None, trig=(0, 0, 0), size=1.0,
+          length=0.0, speed=0.0, spin=0.0, dirn=0, dmg=0, delay=0, rate=0.0, surf=0):
     first = len(quads)
     quads_fn()
+    local = kind in (5, 6)
+    m = [1, 0, 0, x if local else 0, 0, 1, 0, y if local else 0, 0, 0, 1, closed]
+    spinv, ratev = 0, 0
+    if kind == 5:                       # (a binary angle a unit rolled, signed by the way)
+        spinv = int(round(65536 / (2 * math.pi * size))) * (1, -1, -1, 1)[dirn]
+        speed = speed / 60
+    elif kind == 6:
+        spinv = int(round(spin * 65536 / 360))
+        ratev = int(round(65536 / (rate * 60)))
     movers.append(dict(kind=kind, q0=first, q1=len(quads), x=x, y=y, zlo=zlo, zhi=zhi, z=closed,
-                       need=need, phase=phase, light=light_here(x, y, closed + 1)))
+                       need=need, phase=phase, light=light_here(x, y, (zlo if kind == 4 else closed) + 1), mat=m,
+                       trig=trig, size=size,
+                       length=length, speed=speed, spin=spinv, dirn=dirn, dmg=dmg, delay=delay, rate=ratev,
+                       surf=surf))
 
 
 def gate_quads(x0, x1, y0, y1, h):
@@ -1037,7 +1168,7 @@ def emit(q, out):
     verts.extend(cs)
     l1, l2 = np.linalg.norm(q['e1']), np.linalg.norm(q['e2'])
     st = [(0, 0), (l1, 0), (l1, l2), (0, l2)]
-    for (i, j, k) in [(0, 1, 2), (0, 2, 3)]:
+    for (i, j, k) in ([(0, 1, 3)] if q.get('tri') else [(0, 1, 2), (0, 2, 3)]):
         e = {'v': (base + i, base + j, base + k), 'tex': q['tex'], 'light': q['light'], 'lm': q['lm'],
              'surf': q['surf'], 'uv': [uv_of(q, cs[m]) for m in (i, j, k)]}
         if q['uvmode'] == 'local':
@@ -1084,7 +1215,7 @@ for (tx, ty) in trees + palms:
 for i, mv in enumerate(movers):
     mv['c0'] = len(coll)
     for t in mov_tris[i]:
-        coll.append(t['v'] + (0,))
+        coll.append(t['v'] + (mv['surf'],))
     mv['cn'] = len(coll) - mv['c0']
 
 
@@ -1523,6 +1654,10 @@ def matrix(tz):
     return struct.pack('<12I', *[fx(v) for v in (1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, tz)])
 
 
+def matrix12(m):
+    return struct.pack('<12I', *[fx(v) for v in m])
+
+
 HALF = (0.25, 0.25, 0.45)
 EYE = 0.32
 
@@ -1549,7 +1684,10 @@ for (ty, x, y, z) in pickups:
     t, w, h, tw, th, li, fl = PICKSPR[ty]
     sprites += sprite_entry(x, y, -200, w, h, t, tw, th, li, fl)
 for d in darts:
-    sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 7)
+    if len(d) > 6 and d[6]:
+        sprites += sprite_entry(d[0], d[1], -200, 0.9, 0.22, 'T_SPEAR', 64, 16, 200, 7)
+    else:
+        sprites += sprite_entry(d[0], d[1], -200, 0.4, 0.4, 'T_DART', 16, 16, 200, 7)
 # the waystones (dim until reached: the program sets their light) and the way out's light
 # (hidden until it opens)
 for (x, y, z, yaw) in SAVES:
@@ -1625,7 +1763,7 @@ for i, mv in enumerate(movers):
     tl = mov_tris[i]
     two = 1 if mv['kind'] == 3 else 0
     df = 3 | 4 if mv['kind'] == 3 else 3
-    items.append(('L_MOVM%d' % i, cmd(40, 0, matrix(mv['z']))))
+    items.append(('L_MOVM%d' % i, cmd(40, 0, matrix12(mv['mat']))))
     items.append(('_movv%d' % i, cmd(41, 0, struct.pack('<IHH', sym['VERTS'] + mv['v0'] * 12, mv['nv'], 12))))
     items.append(('_movt%d' % i, cmd(42, 0, struct.pack('<H', len(tl)) +
                                       b''.join(tribytes(t, mv['v0'], two, df) for t in tl))))
@@ -1649,6 +1787,52 @@ for i, (x, y, z, ty, fl) in enumerate(enemies):
     items.append(('L_ENM%d' % i, cmd(40, 0, model_matrix(face, x, y, z))))
     items.append(('L_ENV%d' % i, cmd(41, 0, struct.pack('<IHH', POSEADDR[ty * VM.NPOSES + p0], len(poses[0]), 12))))
     items.append(('L_ENT%d' % i, cmd(42, 0, struct.pack('<H', len(tris)) + b''.join(model_tri(t, lev) for t in tris))))
+# the fires: each a flame model (3D tongues of flame, round (0, 0, 0), 1 across and 1 high:
+# its MATRIX scales it and puts it in place, flickering, or hides it while it isn't lit)
+fires = [i for i, hz in enumerate(hazards) if hz['kind'] == 'fire']
+FLV, flt = [], []
+for k, (ang, sc) in enumerate([(0, 1.0), (60, 1.0), (120, 1.0), (30, 0.62), (90, 0.62), (150, 0.62)]):
+    ca, sa = math.cos(math.radians(ang)) * sc, math.sin(math.radians(ang)) * sc
+    b0 = len(FLV)
+    FLV += [(-ca, -sa, 0), (ca, sa, 0), (ca, sa, sc), (-ca, -sa, sc)]
+    for (i, j, kk, uv) in ((0, 1, 2, ((0, 64), (32, 64), (32, 0))), (0, 2, 3, ((0, 64), (32, 0), (0, 0)))):
+        flt.append(struct.pack('<HHHH', b0 + i, b0 + j, b0 + kk, TX['T_FLAME']) +
+                   b''.join(struct.pack('<II', fx(u), fx(v)) for (u, v) in uv) +
+                   struct.pack('<BBBB', 1 | 4 | 16 | 64, 1, 255, 0))
+if fires:
+    place('FLAMEV', b''.join(struct.pack('<III', fx(a), fx(b), fx(c)) for (a, b, c) in FLV))
+for i in fires:
+    hz = hazards[i]
+    items.append(('L_FLM%d' % i, cmd(40, 0, matrix12([hz['r'], 0, 0, hz['x'], 0, hz['r'], 0, hz['y'], 0, 0,
+                                                      hz['h'], -200]))))
+    items.append(('_flv%d' % i, cmd(41, 0, struct.pack('<IHH', sym['FLAMEV'], len(FLV), 12))))
+    items.append(('_flt%d' % i, cmd(42, 0, struct.pack('<H', len(flt)) + b''.join(flt))))
+# the particles: embers over the fires (added to what is there), steam over the vents (half
+# see-through). PTAB says for each where it is in its list, its hazard, how fast it rises
+# (a part of its height a tick: 1/65536s), its start in the cycle, (6 bytes 0), its lowest z
+# and how far it rises (24 bytes each); the program sets each one's z every frame
+prnd = random.Random(71)
+embers, steam, ptab_l = [], [], []
+for i, hz in enumerate(hazards):
+    if hz['kind'] == 'fire':
+        for k in range(12):
+            a_, d_ = prnd.uniform(0, 2 * math.pi), prnd.uniform(0, 0.7) * hz['r']
+            embers.append((hz['x'] + d_ * math.cos(a_), hz['y'] + d_ * math.sin(a_), prnd.choice((0xf92, 0xfb3, 0xf61)),
+                           prnd.uniform(0.03, 0.06), i, int(65536 / prnd.uniform(40, 80)), prnd.randrange(65536),
+                           hz['z'] + 0.2 * hz['h'], hz['h'] * prnd.uniform(1.2, 1.8)))
+    elif hz['kind'] == 'vent':
+        for k in range(16):
+            a_, d_ = prnd.uniform(0, 2 * math.pi), prnd.uniform(0, 0.35) * hz['r']
+            steam.append((hz['x'] + d_ * math.cos(a_), hz['y'] + d_ * math.sin(a_), prnd.choice((0xccd, 0xdde, 0xbbc)),
+                          prnd.uniform(0.15, 0.28), i, int(65536 / prnd.uniform(25, 40)), prnd.randrange(65536),
+                          hz['z'] + 0.05, hz['ry'] * prnd.uniform(0.8, 1.0)))
+NPART = len(embers) + len(steam)
+assert NPART <= MAXPART
+for name, plist, dfl in (('L_EMBERS', embers, 1 | 16), ('L_STEAM', steam, 1 | 8)):
+    if plist:
+        items.append((name, cmd(13, dfl, struct.pack('<H', len(plist)) +
+                               b''.join(struct.pack('<IIIHH', fx(p_[0]), fx(p_[1]), fx(-200), p_[2],
+                                                    int(p_[3] * 256)) for p_ in plist))))
 items += [
     ('_idm', cmd(40, 0, matrix(0))),
     ('L_SPRITES', cmd(12, 0x80, struct.pack('<H', NSPR) + sprites)),
@@ -1661,6 +1845,11 @@ offs = make_list('WORLDLIST', items)
 place('ENMODEL', b''.join(struct.pack('<IIII', sym['WORLDLIST'] + offs['L_ENM%d' % i], sym['WORLDLIST'] + offs['L_ENV%d' % i],
                                       sym['WORLDLIST'] + offs['L_ENT%d' % i], 0) for i in range(NEN)))
 mover_mat = [sym['WORLDLIST'] + offs['L_MOVM%d' % i] for i in range(len(movers))]
+for name, plist in (('L_EMBERS', embers), ('L_STEAM', steam)):
+    for k, p_ in enumerate(plist):           # (its entry: the list, its 4 byte header, its count)
+        ptab_l.append(struct.pack('<IHHH6xII', sym['WORLDLIST'] + offs[name] + 6 + 16 * k, p_[4], p_[5], p_[6],
+                                  fx(p_[7]), fx(p_[8])))
+assert len(b''.join(ptab_l)) == 24 * NPART
 
 make_list('INITLIST', [
     ('I_MESH', cmd(44, 1, struct.pack('<IHHIII', sym['VERTS'], len(verts), 12, sym['COLLTRIS'], len(coll),
@@ -1669,7 +1858,7 @@ make_list('INITLIST', [
 ])
 mvent = struct.pack('<HH', len(movers), 0)
 for mv in movers:
-    mvent += struct.pack('<II', mv['c0'], mv['cn']) + matrix(mv['z']) + bytes(8)
+    mvent += struct.pack('<II', mv['c0'], mv['cn']) + matrix12(mv['mat']) + bytes(8)
 make_list('MOVELIST', [
     ('M_MOVERS', cmd(46, 0, mvent)),
     ('M_TRACE', cmd(45, 1, struct.pack('<IIIIIIIIIIII', fx(START[0]), fx(START[1]), fx(START[2]), 0, 0, 0,
@@ -1712,8 +1901,48 @@ place('ENEMIES', b''.join(struct.pack('<IIIBBH', fx(x), fx(y), fx(z + ETYPES[ty]
                                       enemy_face(x, y)) for (x, y, z, ty, fl) in enemies))
 # pickups, 16 bytes: x, y, z, type, (0) x 3
 place('PICKUPS', b''.join(struct.pack('<IIIBBBB', fx(x), fx(y), fx(z), ty, 0, 0, 0) for (ty, x, y, z) in pickups))
-# darts, 16 bytes: x, y, z, the phase (ticks), (0)
-place('DARTS', b''.join(struct.pack('<IIIHH', fx(x), fx(y), fx(z), ph, 0) for (x, y, z, ph) in darts))
+# darts, 16 bytes: x, y, z, the phase (ticks; set off by a plate: the delay), its way (0 -y,
+# 1 +y, 2 +x, 3 -x; +$80 a spear), its plate (0: thrown every DARTPERIOD; n: when plate n is
+# stepped on)
+def dart_b(d):
+    x, y, z, ph = d[:4]
+    dirn = d[4] if len(d) > 4 else 0
+    plate = d[5] if len(d) > 5 else 0
+    spear = d[6] if len(d) > 6 else 0
+    return struct.pack('<IIIHBB', fx(x), fx(y), fx(z), ph, dirn | (0x80 if spear else 0), plate)
+
+
+place('DARTS', b''.join(dart_b(d) for d in darts) or bytes(16))
+# the hazards, 32 bytes: kind (0 fire, 1 a steam vent, 2 a current, 3 thorns), flags (a
+# fire: 1 set alight when you come near), damage, x, y, z (a current: the water's surface; a
+# thorn bush: its foot), half sizes x, y (a fire, a vent: its radius and height), then a, b
+# (a fire: the trigger's radius (8.8); a vent: its period and blast (ticks); a current: its
+# push x, y a tick (1/65536s, signed); thorns: the height (8.8)) and c (a fire: its flame
+# model's MATRIX; a vent: its first wait (ticks) and its lift (16.16 a tick, in the high word))
+hz_b = b''
+for i, hz in enumerate(hazards):
+    k = ('fire', 'vent', 'current', 'thorns').index(hz['kind'])
+    if k == 0:
+        a_, b_, c_ = int(hz.get('trig', 0) * 256), 0, sym['WORLDLIST'] + offs['L_FLM%d' % i]
+        rx, ry = hz['r'], hz['h']
+    elif k == 1:
+        a_, b_ = hz['period'], hz['blast']
+        c_ = hz.get('start', 0) | (int(round(hz['lift'] / 60 * 65536)) << 16)
+        rx, ry = hz['r'], hz['ry']
+    elif k == 2:
+        a_, b_, c_ = int(round(hz['dx'] / 60 * 65536)) & 0xffff, int(round(hz['dy'] / 60 * 65536)) & 0xffff, 0
+        rx, ry = hz['rx'], hz['ry']
+    else:
+        a_, b_, c_ = int(hz['h'] * 256), 0, 0
+        rx, ry = hz['rx'], hz['ry']
+    hz_b += struct.pack('<BBHIIIIIHHI', k, 1 if (k == 0 and hz.get('trig')) else 0, hz.get('dmg', 0), fx(hz['x']),
+                        fx(hz['y']), fx(hz['z']), fx(rx), fx(ry), a_, b_, c_)
+assert len(hazards) <= MAXHAZ and len(plates) <= MAXPLATE
+place('HAZARDS', hz_b or bytes(32))
+place('PTAB', b''.join(ptab_l) or bytes(24))
+# the pressure plates, 24 bytes: x0, x1, y0, y1, z (its top), (0)
+place('PLATES', b''.join(struct.pack('<IIIIII', fx(x0), fx(x1), fx(y0), fx(y1), fx(z + 0.04), 0)
+                         for (x0, x1, y0, y1, z) in plates) or bytes(24))
 # where the crushers are heard: the ground floor's entrance, hall, corridors and idol room
 # (cells x0 <= x < x1, y0 <= y < y1, below HEARZ)
 place('HEARCRUSH', b''.join(struct.pack('<BBBB', *r) for r in HEAR) or bytes(4))
@@ -1724,12 +1953,19 @@ for n in ('NAME', 'DESC', 'TNAME', 'MSTART', 'MFOUND', 'MOPEN'):
     t = globals()['PH_' + n]
     assert len(t) <= 63 and t == t.upper(), (n, t)
     place('S_' + n, t.encode('ascii') + b'\0')
-# movers, 32 bytes: kind, need, phase (2), the matrix's address in FRAMELIST (4), the low
-# and high z (4, 4), the z it starts at (4), x, y (4, 4), (0) (4)
+# movers, 64 bytes: kind, need, phase (2), the matrix's address in WORLDLIST (4), the low
+# and high z (4, 4), the z it starts at (4), x, y (4, 4); the trigger's x, y, radius (4, 4,
+# 4); size, length, speed (4, 4, 4: 16.16; speed a tick); spin (4: a boulder's binary angle
+# a unit rolled, a swing's amplitude); its way, damage, delay, rate (2 each: a swing's
+# binary angle a tick)
 mt = b''
 for i, mv in enumerate(movers):
-    mt += struct.pack('<BBHIIIIIII', mv['kind'], mv['need'], mv['phase'], mover_mat[i], fx(mv['zlo']), fx(mv['zhi']),
-                      fx(mv['z']), fx(mv['x']), fx(mv['y']), 0)
+    tg = mv['trig']
+    mt += struct.pack('<BBHIIIIIIIIIIIIiHHHH', mv['kind'], mv['need'], mv['phase'], mover_mat[i], fx(mv['zlo']),
+                      fx(mv['zhi']), fx(mv['z']), fx(mv['x']), fx(mv['y']), fx(tg[0]), fx(tg[1]), fx(tg[2]),
+                      fx(mv['size']), fx(mv['length']), fx(mv['speed']), mv['spin'], mv['dirn'], mv['dmg'],
+                      mv['delay'], mv['rate'])
+assert len(mt) == 64 * len(movers)
 place('MOVERTAB', mt)
 # the phase's header: where its lists and tables are, how many of each thing, where you
 # start, the pool, the altar, the light grid (little endian; PH_name = a field's offset)
@@ -1738,7 +1974,7 @@ assert NSAVE <= MAXSAVE and sum(1 for p_ in pickups if p_[0] == 1) >= PH_QUOTA
 SPR0 = sym['L_SPRITES'] + 6             # (the sprites: the static ones, the pickups, the darts,
                                         # the waystones, the way out's light)
 PH_FIELDS = [
-    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 2),
+    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 3),
     ('WORLD', 'I', sym['WORLDLIST']), ('INIT', 'I', sym['INITLIST']), ('MOVE', 'I', sym['MOVELIST']),
     ('ENLIST', 'I', sym['ENEMYLIST']), ('SIGHT', 'I', sym['SIGHTLIST']), ('MTRACE', 'I', sym['M_TRACE']),
     ('MMOVERS', 'I', sym['M_MOVERS']), ('SKYM', 'I', sym['L_SKYM']), ('ENMODEL', 'I', sym['ENMODEL']),
@@ -1761,6 +1997,9 @@ PH_FIELDS = [
     ('EXITY1', 'I', fx(EXIT[3])), ('EXITZ', 'I', fx(EXIT[4])),
     ('QUOTA', 'H', PH_QUOTA), ('NTREAS', 'H', sum(1 for p_ in pickups if p_[0] == 1)), ('NEXT', 'H', PH_NEXT),
     ('TVALUE', 'H', PH_TVALUE), ('RVALUE', 'H', PH_RVALUE), ('NSAVE', 'H', NSAVE), ('TSOUND', 'H', PH_TSOUND),
+    # (version 3: the hazards) their table, the particles' table, the plates, the pits' depth
+    ('HAZARDS', 'I', sym['HAZARDS']), ('PTAB', 'I', sym['PTAB']), ('PLATES', 'I', sym['PLATES']),
+    ('VOIDZ', 'I', fx(VOIDZ)), ('NHAZ', 'H', len(hazards)), ('NPART', 'H', NPART), ('NPLATE', 'H', len(plates)),
 ]
 hdr = b''
 phoff = {}
@@ -1778,7 +2017,8 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
-    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 2,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 3,
+    'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
 })
