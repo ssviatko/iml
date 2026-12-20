@@ -1226,10 +1226,11 @@ def t_strata():
     return from_rgb(a, 64, 64)
 
 
-def t_wetrock():
-    # 64 x 64: rock by the water: dark, slick, a few pale glints, green slime low down
+def t_wetrock(f=0):
+    # 64 x 64: rock by the water: dark, slick, a few pale glints (the mist's drops: frame f
+    # has its own, so they twinkle as the frames go round), green slime low down
     n = vnoise(64, 64, 8, 244)
-    r = np.random.RandomState(245)
+    r = np.random.RandomState(245 + 17 * f)
     a = np.zeros((64, 64, 3))
     for y in range(64):
         for x in range(64):
@@ -1367,6 +1368,7 @@ textures = [
     ('T_MOSS', t_moss()),
     ('T_STRATA', t_strata()),
     ('T_WETROCK', t_wetrock()),
+] + [('T_WETROCKF%d' % _f, t_wetrock(_f)) for _f in range(1, NWATERF)] + [
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -2725,11 +2727,15 @@ for i, (n, (w, h, fmt, px)) in enumerate(textures):
     patch('TEXTAB', i * 12, e)
     if i < NCOMTEX:
         patch('COMMONTEX', i * 12, e)
-# the water's frames' texels, for the programs to swap into the water's texture entry
-# (WATERENT: in the phase's table, at the same place in every phase)
+# the animated textures (the water, the wet rock's glints): for each, its entry in the
+# phase's texture table (at the same place in every phase), then its NWATERF frames' texels,
+# for the programs to swap into the entry (36 bytes each, NANIM of them)
+ANIMTEX = ['T_WATER', 'T_WETROCK']
 bank('C')
-place('WATERFRAMES', b''.join(struct.pack('<I', sym['_tx%d' % TX[n_]])
-                              for n_ in ['T_WATER'] + ['T_WATERF%d' % _f for _f in range(1, NWATERF)]))
+place('ANIMTAB', b''.join(struct.pack('<I', PHASE + PHDRSIZE + 12 * TX[a_]) +
+                          b''.join(struct.pack('<I', sym['_tx%d' % TX[n_]])
+                                   for n_ in [a_] + ['%sF%d' % (a_, _f) for _f in range(1, NWATERF)])
+                          for a_ in ANIMTEX))
 assert sym['TEXTAB'] == PHASE + PHDRSIZE
 bank('P')
 place('VERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in verts))
@@ -3259,7 +3265,7 @@ common.update({
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
-    'NWATERF': NWATERF, 'WATERENT': PHASE + PHDRSIZE + 12 * TX['T_WATER'],
+    'NWATERF': NWATERF, 'NANIM': len(ANIMTEX),
 })
 for n, i in TX.items():
     common[n] = i

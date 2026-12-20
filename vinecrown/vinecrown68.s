@@ -1522,13 +1522,22 @@ conhex:
 
 ; ---- little helpers ----------------------------------------------------------------------------
 
-; the water flows: its texture entry takes the next of its frames every 8 ticks
+; the water flows, the wet rock glints: each animated texture's entry takes the next of its
+; frames every 8 ticks (ANIMTAB: the entry, then the frames, 36 bytes each)
 waterflow:
 	bsr	getticks
 	lsr.w	#1,d0
 	and.w	#(NWATERF-1)<<2,d0
-	lea	WATERFRAMES,a0
-	move.l	(a0,d0.w),WATERENT
+	lea	ANIMTAB,a0
+	moveq	#NANIM-1,d1
+.next	move.l	(a0),d2			; (little-endian: the entry's address)
+	ror.w	#8,d2
+	swap	d2
+	ror.w	#8,d2
+	move.l	d2,a1
+	move.l	4(a0,d0.w),(a1)		; (copied as it is: little-endian both)
+	lea	4+4*NWATERF(a0),a0
+	dbra	d1,.next
 	rts
 
 getticks:

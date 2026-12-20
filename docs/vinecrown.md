@@ -236,10 +236,12 @@ shadows stay dark). Find 6 of the 8 sun stones; the way on is behind the falls.
 * The falls (vinegen's FALLS: a sheet of water drawn as the pool is, not in the
   collision mesh) pour from the rim into the pool; behind them a ledge and the cleft,
   shut by a slab until six stones are found; the phase ends at the cleft's end.
-* All water, in every phase, flows: vinegen makes NWATERF (8) frames of T_WATER, each one's
-  pattern moved on and glinting, and lists their texel addresses at WATERFRAMES (common);
-  every frame the programs copy the one for (IO_TICKS / 8) mod 8 into the phase's texture
-  entry for T_WATER (WATERENT), so the frame changes 7.5 times a second.
+* All water, in every phase, flows, and the wet rock's pale glints (the mist's drops)
+  twinkle: vinegen makes NWATERF (8) frames of T_WATER (its pattern moved on, glinting) and
+  of T_WETROCK (its glints elsewhere in each), and lists them at ANIMTAB (common: for each
+  of the NANIM textures its entry in the phase's texture table, then its frames' texels, 36
+  bytes). Every frame the programs copy frame (IO_TICKS / 8) mod 8 of each into its entry,
+  7.5 changes a second, whether or not the view moves.
 * Fallen logs (f_fallen) are closed at their ends with cut wood (f_tube's caps).
 * Falling rocks by the walls, boulders rolling along the rim, thorn bushes on the rim.
 * Sounds from places (hazard kind 5: every so often, heard within a range, a near effect

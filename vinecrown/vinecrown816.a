@@ -2866,16 +2866,40 @@ msfx:
 ; pa = the mover's table entry, X its RAM; r6 = where it is, r5 = where it was, r3, r4 = its
 ; low and high
 !zone movers
-; the water flows: its texture entry takes the next of its frames every 8 ticks
+; the water flows, the wet rock glints: each animated texture's entry takes the next of its
+; frames every 8 ticks (ANIMTAB: the entry, then the frames, 36 bytes each)
 waterflow:
 	lda IO_TICKS
 	lsr
 	and #(NWATERF-1)<<2
-	tax
-	lda WATERFRAMES,x
-	sta WATERENT
-	lda WATERFRAMES+2,x
-	sta WATERENT+2
+	clc
+	adc #4
+	sta t0
+	lda #ANIMTAB & $ffff		; (pa: this texture's row)
+	sta pa
+	lda #ANIMTAB >> 16
+	sta pa+2
+	lda #NANIM
+	sta cnt
+waterflow_next	lda [pa]			; (pb: its entry)
+	sta pb
+	ldy #2
+	lda [pa],y
+	sta pb+2
+	ldy t0
+	lda [pa],y
+	sta [pb]
+	iny
+	iny
+	lda [pa],y
+	ldy #2
+	sta [pb],y
+	lda pa
+	clc
+	adc #4+4*NWATERF
+	sta pa
+	dec cnt
+	bne waterflow_next
 	rts
 
 movers:
