@@ -217,8 +217,10 @@ all), under a pale mist (FOG, the 3D hardware's LIGHT mode 3: far things fade, n
 shadows stay dark). Find 6 of the 8 sun stones; the way on is behind the falls.
 
 * Six tiers step down both walls from the rim (0) to the riverbed (-17; the water at
-  -14), joined by ramps that climb north; stretches of the middle tiers are broken off
-  or walled up. You start on the east rim, on the path in from the jungle.
+  -14), joined by ramps that climb north along each ledge's inner edge (a walkway beside
+  them), so every ledge joins every other and the rim, both sides (checked by a search
+  over the cells: steps of 0.55 up, any drop). You start on the east rim, on the path in
+  from the jungle.
 * Four rope bridges cross at -9. Their ends sway (mover kind 9: the picture rocks a few
   degrees about the deck's length; you stand on a still copy that isn't drawn, quad kind
   'hidden'); their three middle planks give way (kind 7).

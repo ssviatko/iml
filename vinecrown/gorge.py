@@ -75,7 +75,11 @@ NICHEC = (max(x for x in range(X0, 50) if tier_of(x, 100) == 4), 100)    # the n
 
 
 def ramp_at(x, y, side, t):
-    # the ramp's floor if (x, y) is in the band of tier t + 1 on this side within its rows
+    # the ramp's floor if (x, y) is in the band of tier t + 1 on this side within its rows, in
+    # its two cells nearest the river (the rest of the band stays a walkway at its height:
+    # a ramp across the whole band walled the ledge off)
+    if tier_of(x - side, y) >= t and tier_of(x - 2 * side, y) >= t:
+        return None
     for (s, lo, y0) in RAMPS:
         if s == side and lo + 1 == t and y0 <= y < y0 + 10:
             z0, z1 = TIERS[lo][1], TIERS[lo + 1][1]
@@ -85,8 +89,9 @@ def ramp_at(x, y, side, t):
 
 def broken(side, t, y):
     # a tier's stretch of eight rows: 0 as it is, 1 walled up (the tier above's height), 2 broken
-    # off (the tier below's): never near a ramp or a bridge
-    if t in (0, 1, 5):
+    # off (the tier below's): never near a ramp or a bridge. (Not used now: each cut the ledge
+    # in two, and the ledges must all join up, every way, to the rim)
+    if True or t in (0, 1, 5):
         return 0
     seg = (y - Y0) // 8
     for (s, lo, y0) in RAMPS:
@@ -122,9 +127,9 @@ def build_level():
     # the pillar in the river (a sun stone on it)
     px, py = int(xr(90.5)), 90
     cells[px][py] = [(-12.5, ZTOP, ROCK)]
-    for x in range(px + 1, px + 5):         # (stones out to it from the east, just above the water)
-        if cells[x][py][0][0] < -13.6:
-            cells[x][py] = [(-13.6 if x % 2 else -13.3, ZTOP, ROCK)]
+    for x in range(px + 1, px + 5):         # (stones out to it from the east, just above the water,
+        if cells[x][py][0][0] < -13.4:      # rising to it a step at a time)
+            cells[x][py] = [(-12.5 - 0.25 * (x - px), ZTOP, ROCK)]
     # the ravines: bottomless, into the mist; a pillar in each
     for (xa, y0, y1), side in ((RAVW, -1), (RAVE, 1)):
         for y in range(y0, y1):
@@ -243,7 +248,7 @@ def build_movers():
               trig=(x, y, 1.0), size=0.35, dmg=12, delay=d)
     # rockslides: boulders rolling south along the high ledges
     for (x, y, z) in SLIDES:
-        mover(5, lambda: ball(0.6, 'T_STONEBODY', kind='mover', lm=False, light=255, uvmode='local'),
+        mover(5, lambda: ball(0.6, 'T_CLIFF', kind='mover', lm=False, light=255, uvmode='local'),
               x, y, 0, 0, z + 0.6, trig=(x, y - 6.0, 1.0), size=0.6, length=11.0, speed=4.0, dirn=3, dmg=20,
               delay=10)
 
@@ -284,13 +289,31 @@ def place_things():
     global trees, palms, TREEFERNS, HELICONIAS, BROMELIADS, LIANAS, FERNSPOTS, ROCKS, SLIDES
     # the heights of the things on the ledges, from the floor where they are (a ledge may be
     # broken off or walled up there)
+    # (and moved off a wall: a thing against a higher neighbour is nudged away from it, so no
+    # creature starts in the rock)
+    def settle(x, y, r=0.45):
+        z = floor_at(x, y)
+        for _ in range(6):
+            mx = my = 0
+            for dx in (-r, 0, r):
+                for dy in (-r, 0, r):
+                    fz = floor_at(x + dx, y + dy)
+                    if fz is None or fz > z + 0.3:
+                        mx -= dx
+                        my -= dy
+            if not (mx or my):
+                break
+            x += 0.25 * (mx > 0) - 0.25 * (mx < 0)
+            y += 0.25 * (my > 0) - 0.25 * (my < 0)
+            z = floor_at(x, y)
+        return x, y, z
     for i, e in enumerate(enemies):
         if e[3] not in (10, 11, 20):
-            enemies[i] = (e[0], e[1], floor_at(e[0], e[1])) + tuple(e[3:])
+            enemies[i] = settle(e[0], e[1]) + tuple(e[3:])
     for i, p_ in enumerate(pickups):
-        pickups[i] = (p_[0], p_[1], p_[2], floor_at(p_[1], p_[2]))
+        pickups[i] = (p_[0],) + settle(p_[1], p_[2], 0.25)
     for i, s_ in enumerate(SAVES):
-        SAVES[i] = (s_[0], s_[1], floor_at(s_[0], s_[1]), s_[3])
+        SAVES[i] = settle(s_[0], s_[1], 0.35) + (s_[3],)
     avoid = [(p[1], p[2]) for p in pickups] + [(s[0], s[1]) for s in SAVES] + [(START[0], START[1])]
 
     def spot(n, tiers, sep, seed, wall=False):

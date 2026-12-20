@@ -1554,8 +1554,16 @@ def ball(r, t, **k):
     f = [(0, 11, 5), (0, 5, 1), (0, 1, 7), (0, 7, 10), (0, 10, 11), (1, 5, 9), (5, 11, 4), (11, 10, 2), (10, 7, 6),
          (7, 1, 8), (3, 9, 4), (3, 4, 2), (3, 2, 6), (3, 6, 8), (3, 8, 9), (4, 9, 5), (2, 4, 11), (6, 2, 10),
          (8, 6, 7), (9, 8, 1)]
-    lr = random.Random(91)
-    out = lambda p: p / np.linalg.norm(p) * r * lr.uniform(0.92, 1.05)
+    # (the lumps: one per corner, the same for every triangle that shares it, by its way out;
+    # drawn afresh for each triangle they had left cracks you could see through)
+    lumps = {}
+
+    def out(p):
+        n = p / np.linalg.norm(p)
+        key = tuple(np.round(n, 5))
+        if key not in lumps:
+            lumps[key] = random.Random(hash(key) & 0xffffffff ^ 91).uniform(0.92, 1.05)
+        return n * r * lumps[key]
     for (a, b, c) in f:
         A, B, C = v[a], v[b], v[c]
         AB, BC, CA = (A + B) / 2, (B + C) / 2, (C + A) / 2

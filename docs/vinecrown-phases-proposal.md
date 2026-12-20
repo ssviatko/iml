@@ -344,6 +344,12 @@ the lantern are the light you carry (the torch brighter, the lantern lasting).
    had vanished; and a thorn bush in the jungle thicket's doorway kept everyone from the
    relic (the way in is kept clear now). Tested on both: the relic reached, a swarm cut
    down, the egrets and fish there, the slippery log.
+   Then, from play: the ledges didn't join (random broken-off and walled-up stretches cut
+   them, and ramps as wide as their ledge walled it off); now no breaks, ramps two cells
+   wide on the inner edge, and a search over the cells shows every ledge reaches the rim
+   and the start, both sides. The river pillar's stones rise to it; things placed against
+   a wall are nudged off it (a creeper had started in the rock); the boulders' lumps are
+   shared at each corner (they had cracks) and plain rock.
 7. Balance, the docs (docs/vinecrown.md: "The waterfall gorge"), the proposal's notes.
    *Done 2026-12-19* (the docs); balance: by playing.
 

@@ -151,7 +151,7 @@ def build_movers():
     mover(8, lambda: face(2, 1, 0.0, (34, 36), (22, 25), 'T_LEAFY', kind='mover', lm=False, light=200,
                           uvmode='local'), 35, 23.5, -1.3, 0, 0, size=1.0, length=1.5, surf=0x83)
     # lane D: the boulder, at its south end; it rolls north when you pass the alcove
-    mover(5, lambda: ball(0.85, 'T_STONEBODY', kind='mover', lm=False, light=255, uvmode='local'),
+    mover(5, lambda: ball(0.85, 'T_CLIFF', kind='mover', lm=False, light=255, uvmode='local'),
           28, 12.2, 0, 0, 0.85, trig=(28, 18.4, 0.9), size=0.85, length=11.0, speed=4.5, dirn=2, dmg=25, delay=12)
 
 
