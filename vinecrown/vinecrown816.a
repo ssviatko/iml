@@ -6,11 +6,11 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $200000) play through audio/snddrv816.a.
+; off, Q quits. The sound effects (vinesnd.py, at $240000) play through audio/snddrv816.a.
 ;
 ; It loads its data from /VC with the MLI when it starts: the common part (VINECOMMON,
 ; at $30000: the textures, the creatures' models, the lists drawn before and after the
-; world), the sounds (VINESND, at $200000) and the phase (PHASE7, the ziggurat, at $400000:
+; world), the sounds (VINESND, at $240000) and the phase (PHASE7, the ziggurat, at $400000:
 ; its level, light maps, things, tables and lists, found through the header at its start).
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
@@ -23,7 +23,7 @@
 	!to "vinecrown816c.bin", plain
 
 	!source "vinecommon.a"
-SOUNDS		= $200000		; vinesnd.bin
+SOUNDS		= $240000		; vinesnd.bin
 BANK		= $02			; this program's bank ($20000)
 MLI		= $001010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	= $c8
@@ -2669,6 +2669,9 @@ sfxat:
 	pha
 	lda #SNDFAR
 +	sta sfr
+	bra .r
+sfxrng:					; (heard within sfr, whole units, the caller's)
+	pha
 .r	phx
 	phy
 	+sub32 sfdx, px
@@ -2881,7 +2884,39 @@ movers:
 +	cmp #8
 	bne +
 	jmp .cover
++	cmp #9
+	bne +
+	jmp .sway
 +	jmp .set			; (vines: cut by the machete)
+.sway	; a rope bridge: it rocks about its long axis, a few degrees (the swing's matrix,
+	; without the blow; you stand on its still copy, which can't be seen)
+	ldy #62
+	lda [pa], y
+	sta mulb
+	lda dt
+	jsr umul
+	lda mvram+MV_TIMER, x
+	clc
+	adc step
+	sta mvram+MV_TIMER, x
+	jsr sincos
+	+mov32 r0, sinv
+	+ldy32 r1, pa, 52
+	jsr fxmul			; its angle
+	lda r0
+	sta swang
+	+ldy32 mtx, pa, 20
+	+ldy32 mty, pa, 24
+	+ldy32 mtz, pa, 16
+	ldy #56
+	lda [pa], y
+	sta t2
+	lda swang
+	jsr rotmat
+	jsr putmat
+	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	jmp .nx
 .drop	; a falling thing: set off, it creaks, waits, falls; it hurts the player it meets
 	lda mvram+MV_STATE, x
 	beq .dr0
@@ -3707,7 +3742,55 @@ hazards:
 +	cmp #4
 	bne +
 	jmp .sweep
++	cmp #5
+	bne +
+	jmp .snd
 +	jmp .thorn
+.snd	lda hzram+2, x			; a sound from a place: every b ticks, heard within rx of it
+	sec				; (and within rx up or down): its near effect a within ry,
+	sbc dt				; its far one (c less 1; 0: none) beyond
+	bmi +
+	sta hzram+2, x
+	jmp .next
++	ldy #26
+	lda [pa], y
+	sta hzram+2, x
+	+ldy32 r0, pa, 12
+	+sub32 r0, pz
+	+abs32 r0
+	+ldy32 r1, pa, 16
+	+diff r0, r1
+	+jge .next
+	+ldy32 sfdx, pa, 4
+	+sub32 sfdx, px
+	+ldy32 sfdy, pa, 8
+	+sub32 sfdy, py
+	+mov32 IO_FX_A, sfdx
+	+mov32 IO_FX_B, sfdy
+	+fxop 9
+	+mov32 r0, IO_FX_R
+	+diff r0, r1
+	+jge .next
+	+ldy32 r1, pa, 20
+	+diff r0, r1
+	bcs .sd2
+	ldy #24
+	lda [pa], y
+	bra .sd3
+.sd2	ldy #28
+	lda [pa], y
+	dec
+	bpl .sd3
+	jmp .next
+.sd3	sta t1
+	ldy #18				; (the range: whole units)
+	lda [pa], y
+	sta sfr
+	+ldy32 sfdx, pa, 4
+	+ldy32 sfdy, pa, 8
+	lda t1
+	jsr sfxrng
+	jmp .next
 .next	+advp pa, 32
 	inx
 	inx
@@ -5106,7 +5189,11 @@ useitem:
 	bne +
 	lda #m_totemuse			; (a totem works by itself)
 	jmp say
-+	lda #m_uselamp			; (the lantern: for the dark places ahead)
++	cmp #5
+	bne +
+	lda #m_uselamp			; (the lantern: for the dark places ahead)
+	jmp say
++	lda #m_usetorch			; (the torch: so too)
 	jmp say
 .x	rts
 
@@ -7299,7 +7386,7 @@ settle:
 	beq +
 	lda #$ffff
 +	sta enram+E_GROUND, x
-	+diffc r0, -$a0000		; (fell out of the world)
+	+diff r0, ph_voidz		; (fell out of the world: below the phase's VOIDZ)
 	lda dd+2
 	bpl .in
 	lda #6
@@ -7747,6 +7834,9 @@ pickups:
 	cpy #4
 	beq +
 	lda #m_getlamp
+	cpy #5
+	beq +
+	lda #m_gettorch
 +	jsr say
 .hid	+hide pd
 .n	+advp pa, 16
@@ -8454,6 +8544,8 @@ m_useherb:	!text "THE HERB HEALS YOU", 0
 m_nothurt:	!text "YOU ARE NOT HURT", 0
 m_totemuse:	!text "THE TOTEM WILL SAVE YOU WHEN YOU FALL", 0
 m_getlamp:	!text "A LANTERN! IT WILL LIGHT THE DARK PLACES", 0
+m_gettorch:	!text "A TORCH! BRIGHTER THAN THE LANTERN, IF NOT FOR AS LONG", 0
+m_usetorch:	!text "KEEP THE TORCH FOR THE CAVES AHEAD", 0
 m_uselamp:	!text "KEEP THE LANTERN FOR THE DARK PLACES AHEAD", 0
 m_totem:	!text "THE TOTEM CRUMBLES. YOU LIVE ON!", 0
 m_noph:		!text "THAT PHASE ISN'T ON THE VOLUME", 0
@@ -8512,7 +8604,7 @@ mli_close:	!8 1, 0				; CLOSE: ref_num
 mli_create:	!8 7, 0, 0, 0, $c3, $06, 0, 0, $01, 0, 0, 0, 0	; CREATE: path, access, BIN, a file
 mli_sv:		!8 4, 0, 0, 0, 0, 0, 0, 0, 0	; READ/WRITE the save: ref_num, snapbuf, its size
 ; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb
-itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB, T_LANTERN
+itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB, T_LANTERN, T_TORCH
 
 ; ---- the game's state ---------------------------------------------------------------------------
 
@@ -8761,6 +8853,9 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; carp
 		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; butterflies
 		!8 SFX_PEACOCK, SFX_PEACOCK, SFX_HIT, SFX_PEACOCK	; peacock
+		!8 SFX_BUZZ, SFX_BUZZ, SFX_HIT, SFX_BUZZ	; hornets
+		!8 SFX_EAGLECRY, SFX_EAGLECRY, SFX_HIT, SFX_EAGLECRY	; eagle
+		!8 SFX_EGRETCROAK, SFX_EGRETCROAK, SFX_HIT, SFX_EGRETCROAK	; egret
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"

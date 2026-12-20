@@ -391,6 +391,11 @@ def _avoid():
         a += [(x0 + 0.5 + i, y0 + 0.5 + j) for i in range(x1 - x0) for j in range(y1 - y0)]
     for (lx, ly, hw) in LOGS:
         a += [(lx, ly + k) for k in (-2, -1, 0, 1, 2)]
+    # (the way in through the thicket's vines to the fallen idol: kept clear, nothing put in
+    # it; a thorn bush had been, and no one could get past)
+    vx = T(43.5)
+    a += [(x + 0.5, y + 0.5) for x in range(int(40 + IDOL[0]) - 1, int(vx) + 4) for y in range(THICKET[2] + 1,
+                                                                                         THICKET[2] + 7)]
     return a
 
 

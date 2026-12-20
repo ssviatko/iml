@@ -328,9 +328,24 @@ the lantern are the light you carry (the torch brighter, the lantern lasting).
    by turns (the currents are gone). Tested: through a bridge's planks (both CPUs) and the
    falls' stretch.
 4. Swaying bridges (kind 9). Test standing on one, and the loose planks.
+   *Done 2026-12-19:* mover kind 9 rocks its picture about the deck's length (the swing's
+   matrix, no blow); the deck you stand on is a still copy not drawn (quad kind 'hidden',
+   in the collision mesh only). Seen rocking and stood on, both CPUs.
 5. The creatures: hornets, eagles, egrets (models, types, behaviours), placed. Test each.
+   *Done 2026-12-19,* with behaviours the programs had: hornets (19) the bat's flight,
+   eagles (20) the fireflies' drifting at their height, egrets (21) the parrot's perching.
+   Their models made the common data run past $200000: the sounds moved to $240000.
 6. Sounds and textures, the torch.
+   *Done 2026-12-19:* the torch (pickup kind 6, both CPUs), the sun stone and sun disk
+   sprites, the buzz, the eagle's cry, the egret's croak; then the sounds from places
+   (hazard kind 5: the falls' roar near and far, the ropes' creak, the river), layered and
+   wet rock, thorns on the rim. Found on the way: a creature below z -10 counted as fallen
+   out of the world (now the phase's VOIDZ), so the gorge's egrets, fish and low parrots
+   had vanished; and a thorn bush in the jungle thicket's doorway kept everyone from the
+   relic (the way in is kept clear now). Tested on both: the relic reached, a swarm cut
+   down, the egrets and fish there, the slippery log.
 7. Balance, the docs (docs/vinecrown.md: "The waterfall gorge"), the proposal's notes.
+   *Done 2026-12-19* (the docs); balance: by playing.
 
 **Budgets:** creatures about 40 (6 hornet swarms, 10 vipers, 6 creepers, 4 eagles, 8
 fish, 6 egrets); movers under 64 (gate, ~10 falling rocks, ~12 boulders in 4 chutes,
@@ -476,7 +491,7 @@ the main change to the programs, and it comes first.
 |-------|------|
 | $020000 | the program (64K) |
 | $030000-$1FFFFF | common data, loaded once: shared textures, every creature's model and poses, the machete, the status bar, the font |
-| $200000-$2FFFFF | the sounds (more effects for the new creatures and places) |
+| $240000-$2FFFFF | the sounds (more effects for the new creatures and places) |
 | $300000-$37FFFF | the depth buffer (as now) |
 | $400000-$CFFFFF | the phase window: one phase's data at a time (level, light maps, foliage, placements, lists): the rest of the free memory |
 
@@ -561,7 +576,7 @@ Building it in stages
 1. **The engine:** the phase header, the common/phase split and the loader. Today's
    ziggurat runs as phase 7, unchanged, loaded from /VC (the volume build is
    already in the Makefile). *Done:* the programs are code alone (about 14K and 17K) and
-   load VINECOMMON ($30000), VINESND ($200000) and PHASE7 ($400000) when they start; they
+   load VINECOMMON ($30000), VINESND ($240000) and PHASE7 ($400000) when they start; they
    read the phase through its header (docs/vinecrown.md, "The data and loading").
 2. **The journey's rules:** the quota, the exit, the intermission, health carrying over,
    restarting a phase, "continue", the treasure score, and a debug phase select. *Done:*

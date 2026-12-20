@@ -1535,6 +1535,128 @@ def butterfly_pose(kind, i):
     return p
 
 
+NHORN = 6                   # the hornets in a swarm
+HORNPOS = [(0.32 * math.cos(k * 2.4), 0.32 * math.sin(k * 2.4), 0.55 + 0.2 * math.sin(k * 1.7)) for k in range(NHORN)]
+
+
+def build_hornet_rig():
+    # phase 3's hornet swarm: a cloud of small fliers round a middle, each a striped body and
+    # two buzzing wings on its own joints
+    m = Model()
+    for k in range(NHORN):
+        m.joint('h%d' % k, None, HORNPOS[k])
+        m.part('h%d' % k, *box((0.0, 0, 0), (0.03, 0.014, 0.014), 'T_BEAK'))
+        for s, n in SIDES:
+            m.joint('w%s%d' % (n, k), 'h%d' % k, (0.005, 0.01 * s, 0.012))
+            pts = [(0.01, 0, 0), (-0.01, 0.045 * s, 0.01), (-0.03, 0, 0)]
+            vs = [np.array(v) for v in pts]
+            ts = [(0, 1, 2, 'T_DEERW', [(2, 2), (30, 4), (16, 30)], 3, 210)]
+            m.part('w%s%d' % (n, k), vs, ts)
+    return m
+
+
+def hornet_pose(kind, i):
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    for k in range(NHORN):
+        q = ph + k * 0.7
+        p['m']['h%d' % k] = (0.1 * math.sin(q * 2), 0.1 * math.cos(q * 2 + k), 0.06 * math.sin(3 * q))
+        p['a']['h%d' % k] = ((math.degrees(q) * 2 + 40 * k) % 360, 0, 0)
+        f = 60 if (i + k) % 2 else -20
+        p['a']['wL%d' % k] = (0, 0, f)
+        p['a']['wR%d' % k] = (0, 0, -f)
+    return p
+
+
+def build_eagle_rig():
+    # phase 3's eagle: a big brown bird, white head, yellow beak, wings wide; it circles high
+    m = Model()
+    m.joint('body', None, (0, 0, 0.1))
+    m.joint('head', 'body', (0.22, 0, 0.03))
+    m.joint('tail', 'body', (-0.2, 0, 0))
+    for s, n in SIDES:
+        m.joint('w' + n, 'body', (0.02, 0.08 * s, 0.03))
+    m.part('body', *blob((0, 0, 0), (0.24, 0.1, 0.09), 'T_DEER', lat=4, lon=7, seed=191))
+    m.part('head', *blob((0.04, 0, 0.0), (0.08, 0.06, 0.065), 'T_DEERW', lat=4, lon=6, seed=192))
+    m.part('head', *box((0.13, 0, -0.01), (0.05, 0.022, 0.03), 'T_BEAK'))
+    for s in (1, -1):
+        m.part('head', *box((0.07, 0.05 * s, 0.02), (0.012, 0.008, 0.012), 'T_STONEDARK'))
+    tail = [(0, 0, 0), (-0.22, 0.09, 0), (-0.25, 0, 0), (-0.22, -0.09, 0)]
+    m.part('tail', [np.array(v) for v in tail], [(0, 1, 2, 'T_DEER', [(2, 2), (30, 4), (16, 30)], 3, None),
+                                                 (0, 2, 3, 'T_DEER', [(2, 2), (30, 4), (16, 30)], 3, None)])
+
+    def wing(s):
+        pts = [(0.1, 0, 0), (0.06, 0.4, 0.0), (-0.02, 0.75, 0.0), (-0.14, 0.7, 0.0), (-0.12, 0.35, 0.0), (-0.12, 0, 0)]
+        vs = [np.array((x, y * s, z)) for (x, y, z) in pts]
+        ts = [(0, k, k + 1, 'T_DEER', [(2, 2), (30, 4), (16, 30)], 3, None) for k in range(1, len(vs) - 1)]
+        return vs, ts
+    for s, n in SIDES:
+        m.part('w' + n, *wing(s))
+    return m
+
+
+def eagle_pose(kind, i):
+    # gliding, its wings rising and falling slowly, now and then a beat
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    c = 8 + 12 * math.sin(ph)
+    p['a']['wL'] = (0, 0, c)
+    p['a']['wR'] = (0, 0, -c)
+    p['a']['head'] = (10 * math.sin(ph), 0, 0)
+    p['a']['body'] = (0, 0, 12)          # (banked: it turns round its circle)
+    return p
+
+
+def build_egret_rig():
+    # phase 3's egret: white, long legs and neck, a yellow bill; it stands in the shallows and
+    # flies off as you come
+    m = Model()
+    m.joint('body', None, (0, 0, 0.42))
+    m.joint('neck', 'body', (0.08, 0, 0.04))
+    m.joint('head', 'neck', (0.04, 0, 0.2))
+    for s, n in SIDES:
+        m.joint('w' + n, 'body', (0.02, 0.05 * s, 0.03))
+        m.joint('l' + n, 'body', (0.0, 0.03 * s, -0.02))
+    W = 'T_DEERW'
+    m.part('body', *blob((0, 0, 0), (0.12, 0.06, 0.065), W, lat=4, lon=6, seed=201))
+    m.part('neck', *tube((0, 0, 0), (0.04, 0, 0.2), 0.022, 0.016, 4, W, seed=202))
+    m.part('head', *blob((0.01, 0, 0.0), (0.035, 0.025, 0.028), W, lat=3, lon=5, seed=203))
+    m.part('head', *box((0.08, 0, -0.005), (0.06, 0.008, 0.008), 'T_BEAK'))
+    for s, n in SIDES:
+        m.part('l' + n, *tube((0, 0, 0), (0.0, 0, -0.4), 0.008, 0.006, 3, 'T_STONEDARK', caps=False))
+
+    def wing(s):
+        pts = [(0.06, 0, 0), (0.02, 0.3, 0.0), (-0.1, 0.28, 0.0), (-0.1, 0, 0)]
+        vs = [np.array((x, y * s, z)) for (x, y, z) in pts]
+        ts = [(0, k, k + 1, W, [(2, 2), (30, 4), (16, 30)], 3, None) for k in range(1, len(vs) - 1)]
+        return vs, ts
+    for s, n in SIDES:
+        m.part('w' + n, *wing(s))
+    return m
+
+
+def egret_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind == 'walk':          # flying: neck drawn in, legs trailing, wings beating
+        ph = 2 * math.pi * i / NWALK
+        c = 45 * math.sin(ph)
+        a['wL'] = (0, 0, c)
+        a['wR'] = (0, 0, -c)
+        a['neck'] = (0, 50, 0)
+        a['lL'] = (0, -80, 0)
+        a['lR'] = (0, -80, 0)
+    else:                       # standing: wings folded, the head turning and dipping
+        ph = 2 * math.pi * i / NIDLE
+        a['wL'] = (0, 20, -80)
+        a['wR'] = (0, 20, 80)
+        a['neck'] = (0, -10 + 15 * math.sin(ph), 0)
+        a['head'] = (30 * math.sin(ph) if i % 4 < 2 else -20, 0, 0)
+    return p
+
+
 NPEA = 7                    # the peacock's train: its feathers
 
 
@@ -1643,7 +1765,7 @@ def light_tris(poses, tris, part_centroid=None):
 
 def build_all():
     # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies,
-    # buffalo, chicken, frog, carp, butterflies, peacock]: (poses: a vertex array each, triangles: (corners, texture,
+    # buffalo, chicken, frog, carp, butterflies, peacock, hornets, eagle, egret]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -1659,7 +1781,8 @@ def build_all():
                         (build_firefly_rig, firefly_pose), (build_buffalo_rig, buffalo_pose),
                         (build_chicken_rig, chicken_pose), (build_frog_rig, frog_pose),
                         (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose),
-                        (build_peacock_rig, peacock_pose)):
+                        (build_peacock_rig, peacock_pose), (build_hornet_rig, hornet_pose),
+                        (build_eagle_rig, eagle_pose), (build_egret_rig, egret_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

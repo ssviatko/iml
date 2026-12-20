@@ -22,8 +22,8 @@
 import math, random, struct, sys
 import numpy as np
 
-COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $200000
-COMMONEND = 0x200000
+COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $240000
+COMMONEND = 0x240000
 PHASE = 0x400000            # the phase window: one phase's data (PHASEn), up to 9MB
 PHASEEND = 0xD00000          # (free memory ends at $CFFFFF)
 PHDRSIZE = 256              # the phase's header, at PHASE
@@ -1080,6 +1080,35 @@ def s_jade():
     return canvas_tex(cv)
 
 
+def s_sunstone():
+    # the gorge's treasure: a sun stone, a rounded river stone with a sun carved in it, gilded
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 17, 13, 11, (0.55, 0.5, 0.42))
+    cv.ellipse(16, 17, 6, 6, (0.95, 0.72, 0.2), light=False)
+    for k in range(12):                 # (its rays)
+        a = k * math.pi / 6
+        cv.line(16 + 6.5 * math.cos(a), 17 + 6.5 * math.sin(a), 16 + 10 * math.cos(a), 17 + 9 * math.sin(a), 1.1,
+                (0.9, 0.65, 0.15))
+    cv.ellipse(14, 15, 2.2, 2.2, (1.0, 0.95, 0.6), light=False)
+    return canvas_tex(cv)
+
+
+def s_sundisk():
+    # the gorge's relic: the golden sun disk, a face in the middle and a ring of flames
+    cv = Canvas(32, 32)
+    for k in range(16):
+        a = k * math.pi / 8
+        cv.line(16 + 9 * math.cos(a), 16 + 9 * math.sin(a), 16 + 15 * math.cos(a), 16 + 15 * math.sin(a), 1.8,
+                (1.0, 0.7, 0.1))
+    cv.ellipse(16, 16, 10, 10, (1.0, 0.82, 0.25))
+    cv.ellipse(16, 16, 7, 7, (0.9, 0.66, 0.14), light=False)
+    for x in (13, 19):                  # (the face)
+        cv.ellipse(x, 14.5, 1.2, 1.0, (0.45, 0.25, 0.05), light=False)
+    cv.line(13, 19, 19, 19, 1.0, (0.45, 0.25, 0.05))
+    cv.ellipse(12, 11, 2.5, 1.8, (1.0, 1.0, 0.75), light=False)
+    return canvas_tex(cv)
+
+
 def s_bracelet():
     # the jungle's relic: a jade bracelet, a ring seen a little from above, gold set in it
     cv = Canvas(32, 32)
@@ -1162,6 +1191,48 @@ def t_peatrain():
     cv.ellipse(16, 9, 2, 1.8, (0.03, 0.05, 0.25), light=False)
     cv.line(16, 15, 16, 31, 1.2, (0.7, 0.65, 0.4))
     return canvas_tex(cv)
+
+
+def t_strata():
+    # 64 x 64: the gorge's walls: layered rock, bands of sandstone and darker shale, cracked,
+    # moss in the seams
+    n = vnoise(64, 64, 8, 241)
+    m = vnoise(64, 64, 16, 242)
+    r = np.random.RandomState(243)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            band = math.sin((y + 3 * n[y, x]) * 0.55) + 0.4 * math.sin((y + 5 * n[y, x]) * 1.7)
+            if band > 0.6:
+                c = np.array((0.62, 0.5, 0.36))
+            elif band > -0.3:
+                c = np.array((0.5, 0.42, 0.33))
+            else:
+                c = np.array((0.34, 0.3, 0.27))
+            k = 0.78 + 0.25 * n[y, x] + 0.08 * r.rand()
+            if abs(band - 0.6) < 0.06 or abs(band + 0.3) < 0.05:
+                k *= 0.6                    # (the seams between layers)
+                if m[y, x] > 0.55:
+                    c = np.array((0.25, 0.4, 0.15))
+            a[y, x] = c * k
+    return from_rgb(a, 64, 64)
+
+
+def t_wetrock():
+    # 64 x 64: rock by the water: dark, slick, a few pale glints, green slime low down
+    n = vnoise(64, 64, 8, 244)
+    r = np.random.RandomState(245)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.7 + 0.35 * n[y, x]
+            c = np.array((0.22, 0.24, 0.25)) * k
+            if y > 44 and n[y, x] > 0.45:
+                c = np.array((0.16, 0.3, 0.16)) * k
+            if r.rand() < 0.02:
+                c = np.array((0.7, 0.75, 0.78))
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
 
 
 def t_moss():
@@ -1275,6 +1346,8 @@ textures = [
     ('T_FOREST', t_forest()),
     ('T_DRYGRASS', t_drygrass()),
     ('T_JADE', s_jade()),
+    ('T_SUNSTONE', s_sunstone()),
+    ('T_SUNDISK', s_sundisk()),
     ('T_BRACELET', s_bracelet()),
     ('T_SOCKET', s_socket()),
     ('T_HELIC', t_helic()),
@@ -1283,6 +1356,8 @@ textures = [
     ('T_PEABLUE', t_peablue()),
     ('T_PEATRAIN', t_peatrain()),
     ('T_MOSS', t_moss()),
+    ('T_STRATA', t_strata()),
+    ('T_WETROCK', t_wetrock()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1795,13 +1870,13 @@ def mover(kind, quads_fn, x, y, zlo, zhi, closed, need=0, phase=0, slots=None, t
           length=0.0, speed=0.0, spin=0.0, dirn=0, dmg=0, delay=0, rate=0.0, surf=0):
     first = len(quads)
     quads_fn()
-    local = kind in (5, 6)
+    local = kind in (5, 6, 9)
     m = [1, 0, 0, x if local else 0, 0, 1, 0, y if local else 0, 0, 0, 1, closed]
     spinv, ratev = 0, 0
     if kind == 5:                       # (a binary angle a unit rolled, signed by the way)
         spinv = int(round(65536 / (2 * math.pi * size))) * (1, -1, -1, 1)[dirn]
         speed = speed / 60
-    elif kind == 6:
+    elif kind in (6, 9):                # (9: a rope bridge rocking, spin its amplitude, rate its period)
         spinv = int(round(spin * 65536 / 360))
         ratev = int(round(65536 / (rate * 60)))
     movers.append(dict(kind=kind, q0=first, q1=len(quads), x=x, y=y, zlo=zlo, zhi=zhi, z=closed,
@@ -1854,8 +1929,9 @@ def emit(q, out):
         out.append(e)
 
 
-for q in quads[:nlevel_quads]:
-    emit(q, lvl_tris)
+hid_tris = []                           # (kind 'hidden': in the collision mesh, not drawn: a
+for q in quads[:nlevel_quads]:          # swaying bridge's deck, stood on while its picture rocks)
+    emit(q, hid_tris if q['kind'] == 'hidden' else lvl_tris)
 # the water: two-sided, translucent; in the collision mesh as a surface that doesn't block
 if POOL:
     face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=200)
@@ -1889,6 +1965,8 @@ for t in lvl_tris:
 for t in water_tris:
     coll.append(t['v'] + (0x81,))
 water_tris += falls_tris
+for t in hid_tris:
+    coll.append(t['v'] + (t['surf'],))
 # the trees' and palms' trunks: collision only (the phase's trees, palms)
 for (tx, ty) in palms:
     assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
@@ -2007,6 +2085,11 @@ ETYPES = [
     dict(hxy=0.3, hz=0.45, speed=0.8 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=2, beh=10),
     # the jungle's: a peacock (it displays its train while it grazes)
     dict(hxy=0.25, hz=0.85, speed=2.2 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=5, beh=7),
+    # the gorge's: a hornet swarm (the bat's flight: it chases and stings; a swing scatters
+    # it), an eagle (wheeling high, the butterflies' drifting), an egret (the parrot's perching)
+    dict(hxy=0.35, hz=0.4, speed=3.8 / 60, hp=1, dmg=2, reach=0.9, windup=8, sight=11.0, wsh=0, ish=0, beh=2),
+    dict(hxy=0.5, hz=0.2, speed=3.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=3, beh=10),
+    dict(hxy=0.2, hz=0.7, speed=3.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=8),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -2044,7 +2127,7 @@ def f_add(vs, ns, ts, dark=1.0, add=0.0):
         FTB.append(b)               # (the first vertex of what it is part of)
 
 
-def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0):
+def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0, add=0.0):
     # a tube along the points path, its radius at each; facing out
     path = [np.array(p, float) for p in path]
     vs, ns, ts = [], [], []
@@ -2073,7 +2156,7 @@ def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0):
             v0, v1 = -vrow[i], -vrow[i + 1]
             ts.append((a, b, c, tex, [(u0, v0), (u1, v0), (u1, v1)], 3, 0))
             ts.append((a, c, d, tex, [(u0, v0), (u1, v1), (u0, v1)], 3, 0))
-    f_add(vs, ns, ts, dark)
+    f_add(vs, ns, ts, dark, add=add)
 
 
 def f_blob(c, rad, tex, r, lat=4, lon=8, rough=0.2):
@@ -2487,7 +2570,9 @@ def f_fallen(x0, y0, x1, y1, z, rad, seed):
     r = random.Random(seed)
     p0, p1 = np.array((x0, y0, z + rad)), np.array((x1, y1, z + rad))
     path = [p0 + (p1 - p0) * k / 5 + (0, 0, 0.04 * math.sin(k * 1.3)) for k in range(6)]
-    f_tube(path, [rad * 1.1, rad, rad, rad * 0.95, rad * 0.9, rad * 0.8], 7, 'T_MOSS', r, rough=0.06)
+    # (lit from all round as well: in the shade under the canopy its far side was black, and
+    # looked hollow)
+    f_tube(path, [rad * 1.1, rad, rad, rad * 0.95, rad * 0.9, rad * 0.8], 7, 'T_MOSS', r, rough=0.06, add=0.3)
     d = (p1 - p0) / np.linalg.norm(p1 - p0)
     sd = np.array((-d[1], d[0], 0))
     for s in (1, -1):                   # (a broken branch stub or two)
@@ -2749,7 +2834,7 @@ sprites = b''.join(sprite_entry(*s) for s in static)
 PICKSPR = {0: ('T_FRUIT', 0.4, 0.4, 32, 32, 230, 7), 1: PH_TTEX + (255, 7 | 64),
            2: globals().get('PH_RTEX', ('T_RELIC', 0.45, 0.45, 32, 32)) + (255, 7 | 64),
            3: ('T_TOTEM', 0.4, 0.4, 32, 32, 255, 7 | 64), 4: ('T_HERB', 0.4, 0.4, 32, 32, 230, 7),
-           5: ('T_LANTERN', 0.4, 0.4, 32, 32, 230, 7)}
+           5: ('T_LANTERN', 0.4, 0.4, 32, 32, 230, 7), 6: ('T_TORCH', 0.22, 0.45, 16, 32, 255, 7 | 64)}
 for (ty, x, y, z) in pickups:
     t, w, h, tw, th, li, fl = PICKSPR[ty]
     sprites += sprite_entry(x, y, -200, w, h, t, tw, th, li, fl)
@@ -3009,9 +3094,17 @@ place('DARTS', b''.join(dart_b(d) for d in darts) or bytes(16))
 # (a fire: the trigger's radius (8.8); a vent: its period and blast (ticks); a current: its
 # push x, y a tick (1/65536s, signed); thorns: the height (8.8)) and c (a fire: its flame
 # model's MATRIX; a vent: its first wait (ticks) and its lift (16.16 a tick, in the high word))
+# (5 a sound from a place: every b ticks heard within rx, its near effect a within ry and
+# its far one, c less 1, beyond; the sounds' numbers from vinesnd.i)
+SFXNUM = {}
+if any(hz['kind'] == 'sound' for hz in hazards):
+    for _l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vinesnd.i')):
+        _w = _l.split()
+        if len(_w) == 3 and _w[1] == 'equ' and _w[0].startswith('SFX_'):
+            SFXNUM[_w[0][4:].lower()] = int(_w[2])
 hz_b = b''
 for i, hz in enumerate(hazards):
-    k = ('fire', 'vent', 'current', 'thorns', 'sweep').index(hz['kind'])
+    k = ('fire', 'vent', 'current', 'thorns', 'sweep', 'sound').index(hz['kind'])
     if k == 0:
         a_, b_, c_ = int(hz.get('trig', 0) * 256), 0, sym['WORLDLIST'] + offs['L_FLM%d' % i]
         rx, ry = hz['r'], hz['h']
@@ -3022,6 +3115,10 @@ for i, hz in enumerate(hazards):
     elif k == 2:
         a_, b_, c_ = int(round(hz['dx'] / 60 * 65536)) & 0xffff, int(round(hz['dy'] / 60 * 65536)) & 0xffff, 0
         rx, ry = hz['rx'], hz['ry']
+    elif k == 5:                        # (a sound from a place: its effects by name, from vinesnd.i)
+        a_, b_ = SFXNUM[hz['near']], int(hz['period'] * 60)
+        c_ = SFXNUM[hz['far']] + 1 if hz.get('far') else 0
+        rx, ry = hz['range'], hz.get('nearr', hz['range'])
     elif k == 4:                        # (swept: z is where you are put, its floor + 0.45)
         a_, b_, c_ = int(round(hz['lx'] * 256)), int(round(hz['ly'] * 256)), 0
         rx, ry = hz['rx'], hz['ry']

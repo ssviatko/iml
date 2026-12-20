@@ -5,12 +5,12 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $200000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $240000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the data: the common part (VINECOMMON, at $30000: the textures, the
 ; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
 ; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
-; header at its start). The program loads them, and the sounds (VINESND, at $200000), from
+; header at its start). The program loads them, and the sounds (VINESND, at $240000), from
 ; /VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
@@ -18,7 +18,7 @@
 ; (PRELIST, the phase's world list, POSTLIST), the status bar and the messages.
 
 	include	"vinecommon.i"
-SOUNDS		equ	$200000		; vinesnd.bin
+SOUNDS		equ	$240000		; vinesnd.bin
 MLI		equ	$1010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	equ	$c8
 MLI_READ	equ	$ca
@@ -1703,6 +1703,9 @@ sfxnear:
 sfxat:
 	movem.l	d0-d4,-(sp)
 	move.l	#SNDFAR,d4
+	bra.s	sfxr
+sfxrng:					; (heard within d4)
+	movem.l	d0-d4,-(sp)
 sfxr	move.w	d0,d3
 	move.l	d1,d0
 	sub.l	px,d0
@@ -1836,7 +1839,32 @@ movers:
 	beq	.clps
 	cmp.b	#8,d0
 	beq	.cover
+	cmp.b	#9,d0
+	beq	.sway
 	bra	.set			; (vines: cut by the machete)
+.sway	; a rope bridge: it rocks about its long axis, a few degrees (the swing's matrix,
+	; without the blow; you stand on its still copy, which can't be seen)
+	move.w	MV_TIMER(a1),d0
+	move.w	62(a0),d1
+	ror.w	#8,d1
+	mulu	d2,d1
+	add.w	d1,d0
+	move.w	d0,MV_TIMER(a1)
+	bsr	sincos
+	GETL	52(a0),d1
+	bsr	fxmul			; d0: its angle
+	GETL	20(a0),d1
+	move.l	d1,mtx
+	GETL	24(a0),d1
+	move.l	d1,mty
+	GETL	16(a0),d1
+	move.l	d1,mtz
+	move.w	56(a0),d1
+	ror.w	#8,d1
+	bsr	rotmat
+	bsr	putmat
+	clr.l	MV_DZ(a1)
+	bra	.nx
 .drop	; a falling thing: set off, it creaks, waits, falls; it hurts the player it meets
 	move.w	MV_STATE(a1),d0
 	beq	.dr0
@@ -2552,7 +2580,45 @@ hazards:
 	beq	.curr
 	cmp.b	#4,d0
 	beq	.sweep
+	cmp.b	#5,d0
+	beq	.snd
 	bra	.thorn
+.snd	move.w	2(a1),d0		; a sound from a place: every b ticks, heard within rx of it
+	sub.w	dt,d0			; (and within rx up or down): its near effect a within ry,
+	bpl	.sd9			; its far one (c less 1; 0: none) beyond
+	move.w	26(a0),d0
+	ror.w	#8,d0
+	move.w	d0,2(a1)
+	GETL	16(a0),d4
+	GETL	12(a0),d0
+	sub.l	pz,d0
+	bpl.s	.sd1
+	neg.l	d0
+.sd1	cmp.l	d4,d0
+	bhs	.next
+	GETL	4(a0),d0
+	sub.l	px,d0
+	GETL	8(a0),d1
+	sub.l	py,d1
+	bsr	hypot
+	cmp.l	d4,d0
+	bhs	.next
+	GETL	20(a0),d1
+	cmp.l	d1,d0
+	bhs.s	.sd2
+	move.w	24(a0),d0
+	ror.w	#8,d0
+	bra.s	.sd3
+.sd2	move.w	28(a0),d0
+	ror.w	#8,d0
+	subq.w	#1,d0
+	bmi	.next
+.sd3	GETL	4(a0),d1
+	GETL	8(a0),d2
+	bsr	sfxrng
+	bra	.next
+.sd9	move.w	d0,2(a1)
+	bra	.next
 .next	lea	32(a0),a0
 	addq.l	#4,a1
 	addq.w	#1,d7
@@ -3599,6 +3665,9 @@ useitem:
 	cmp.b	#3,d1
 	beq.s	.t1
 	lea	m_uselamp,a0		; (the lantern: for the dark places ahead)
+	cmp.b	#5,d1
+	beq.s	.t1
+	lea	m_usetorch,a0		; (the torch: so too)
 .t1	bra	say
 .x	rts
 
@@ -5215,7 +5284,8 @@ settle:
 	move.l	d0,E_Z(a1)
 	btst	#2,34(a3)
 	sne	E_GROUND(a1)
-	cmp.l	#-$a0000,E_Z(a1)	; (fell out of the world)
+	move.l	E_Z(a1),d0		; (fell out of the world: below the phase's VOIDZ)
+	cmp.l	ph_voidz,d0
 	bge.s	.in
 	move.w	#6,E_STATE(a1)
 	bra	.hide
@@ -5530,6 +5600,9 @@ pickups:
 	cmp.b	#4,d0
 	beq.s	.it2
 	lea	m_getlamp,a0
+	cmp.b	#5,d0
+	beq.s	.it2
+	lea	m_gettorch,a0
 .it2	bsr	say
 	moveq	#SFX_FRUIT,d0
 	bsr	sfx
@@ -6053,6 +6126,8 @@ m_nothurt:	dc.b	"YOU ARE NOT HURT",0
 m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
 m_getlamp:	dc.b	"A LANTERN! IT WILL LIGHT THE DARK PLACES",0
 m_uselamp:	dc.b	"KEEP THE LANTERN FOR THE DARK PLACES AHEAD",0
+m_gettorch:	dc.b	"A TORCH! BRIGHTER THAN THE LANTERN, IF NOT FOR AS LONG",0
+m_usetorch:	dc.b	"KEEP THE TORCH FOR THE CAVES AHEAD",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
 m_askq:		dc.b	"QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON",0
@@ -6114,7 +6189,7 @@ mli_create:	dc.b	7,0,0,0,$c3,$06,0,0,$01,0,0,0,0	; CREATE: path, access, BIN, a 
 mli_sv:		dc.b	4,0,0,0,0,0,0,0,0	; READ/WRITE the save: ref_num, snapbuf, its size
 	even
 ; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb, the lantern
-itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB,T_LANTERN
+itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB,T_LANTERN,T_TORCH
 
 ; each enemy type's sounds: noticing the player, striking, hit, dying
 esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
@@ -6136,6 +6211,9 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; carp
 		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; butterflies
 		dc.b	SFX_PEACOCK,SFX_PEACOCK,SFX_HIT,SFX_PEACOCK	; peacock
+		dc.b	SFX_BUZZ,SFX_BUZZ,SFX_HIT,SFX_BUZZ	; hornets
+		dc.b	SFX_EAGLECRY,SFX_EAGLECRY,SFX_HIT,SFX_EAGLECRY	; eagle
+		dc.b	SFX_EGRETCROAK,SFX_EGRETCROAK,SFX_HIT,SFX_EGRETCROAK	; egret
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"

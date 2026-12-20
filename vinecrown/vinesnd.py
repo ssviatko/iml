@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # vinesnd.py - Vinecrown's sound effects (docs/game-sound.md, docs/vinecrown.md), made with
-# audio/sndlib.py: vinesnd.bin (the samples, loaded at $200000, after the common data) and
+# audio/sndlib.py: vinesnd.bin (the samples, loaded at $240000, after the common data) and
 # the driver's tables, vinesnd.i (68000) and vinesnd.a (65816). No music: the jungle's
 # own sounds are the effects.
 #
@@ -12,7 +12,7 @@ from sndlib import *
 
 R = 22050
 Q = 11025                   # (the long, low ones)
-b = Bank('vinesnd', 0x200000)
+b = Bank('vinesnd', 0x240000)
 
 # ---- the machete
 b.effect('swing', noise(R, 0.16, 1500, 2.5, attack=0.35, cut_end=6000, vol=0.7), vol=0x9000)
@@ -169,6 +169,22 @@ b.effect('cluck', concat(*[sweep(R, 0.05, 700 + 120 * (i % 2), 450, w_square(), 
 b.effect('croak', concat(*[mix(sweep(R, 0.09, 260, 200, w_saw(), decay=3, vol=0.5),
                                noise(R, 0.09, 700, 6, rnd=random.Random(90 + i), vol=0.3)) + [0] * 600
                            for i in range(3)]))
+
+# ---- phase 3: the gorge's hornets (a buzz), eagle (a high falling cry), egret (a harsh croak)
+b.effect('buzz', mix(*[sweep(R, 0.5, f, f * 1.04, w_saw(), decay=1.2, vol=0.18) for f in (190, 203, 247, 262)],
+                     noise(R, 0.5, 2500, 1.5, attack=0.2, rnd=random.Random(61), vol=0.15)), vol=0xa000)
+b.effect('eaglecry', concat(sweep(R, 0.12, 1900, 2500, w_tri(), decay=1, vol=0.5),
+                            sweep(R, 0.55, 2500, 1500, w_tri(), curve=0.7, decay=3, vol=0.5)))
+b.effect('falls', mix(noise(Q, 1.6, 500, 0.3, rnd=random.Random(63), vol=0.8),
+                    noise(Q, 1.6, 1500, 0.3, rnd=random.Random(64), vol=0.45),
+                    noise(Q, 1.6, 180, 0.3, rnd=random.Random(65), vol=0.6)), rate=Q)
+b.effect('fallsfar', mix(noise(Q, 1.6, 350, 0.3, rnd=random.Random(66), vol=0.5),
+                        noise(Q, 1.6, 150, 0.3, rnd=random.Random(67), vol=0.4)), rate=Q, vol=0x5000)
+b.effect('river', mix(noise(R, 1.2, 900, 0.5, rnd=random.Random(68), vol=0.35),
+                      *[concat(silence(R, 0.13 * k + 0.05), sweep(R, 0.05, 300 + 90 * k, 600 + 70 * k, w_sine(), decay=6,
+                                                                 vol=0.15)) for k in range(7)]), vol=0x8000)
+b.effect('egretcroak', mix(sweep(R, 0.22, 330, 220, w_saw(), decay=3, vol=0.5),
+                           noise(R, 0.22, 900, 4, rnd=random.Random(62), vol=0.35)))
 
 # ---- phase 2: the jungle's peacock (its loud two-part cry, "may-AWW")
 b.effect('peacock', concat(sweep(R, 0.16, 900, 1300, w_saw(), decay=2, vol=0.4),

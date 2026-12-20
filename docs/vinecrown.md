@@ -210,6 +210,37 @@ by one as the talismans are found. You come in along a path from the south.
 Ten vipers, eight creepers and two jaguars; harmless, parrots, deer, peacocks (they fan
 their trains) and butterflies. There are herbs, fruit and six waystones.
 
+### The waterfall gorge (phase 3)
+
+gorge.py. A river gorge running south to north, 72 x 156 inside its DMZ (100 x 184 in
+all), under a pale mist (FOG, the 3D hardware's LIGHT mode 3: far things fade, near
+shadows stay dark). Find 6 of the 8 sun stones; the way on is behind the falls.
+
+* Six tiers step down both walls from the rim (0) to the riverbed (-17; the water at
+  -14), joined by ramps that climb north; stretches of the middle tiers are broken off
+  or walled up. You start on the east rim, on the path in from the jungle.
+* Four rope bridges cross at -9. Their ends sway (mover kind 9: the picture rocks a few
+  degrees about the deck's length; you stand on a still copy that isn't drawn, quad kind
+  'hidden'); their three middle planks give way (kind 7).
+* Fall in the river and it sweeps you downstream (hazard kind 4) to the low ledge at the
+  end of that stretch, hurt (10). Six stretches.
+* Two bottomless ravines cut the rims, each with a pillar out over planks that give way
+  (a sun stone on each); a pillar in the river reached over stepping stones; a niche
+  behind vines; a rock spire on the west rim, climbed by broken steps, with the relic
+  (the golden sun disk) on top.
+* The falls (vinegen's FALLS: a sheet of water drawn as the pool is, not in the
+  collision mesh) pour from the rim into the pool; behind them a ledge and the cleft,
+  shut by a slab until six stones are found; the phase ends at the cleft's end.
+* Falling rocks by the walls, boulders rolling along the rim, thorn bushes on the rim.
+* Sounds from places (hazard kind 5: every so often, heard within a range, a near effect
+  close by and a far one beyond): the falls' roar (a rumble out to 40), the bridges' ropes
+  creaking, the river along its length. The walls are layered rock, wet rock by the water.
+* The torch (pickup kind 6), kept in the pack: for the caves ahead.
+
+Eight vipers, five creepers and six hornet swarms (type 19: the bat's flight, a sting of 2;
+one swing scatters it); harmless, four eagles wheeling high (20), six egrets on the low
+ledges (21), parrots and fish. There are herbs, fruit, a totem and six waystones.
+
 ### Hazards
 
 What hurts you besides the enemies (stage 3 of the proposal):
@@ -453,7 +484,7 @@ little to a load. A file without the header is loaded as it is.
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
-| VINESND | $200000 | the sound effects |
+| VINESND | $240000 | the sound effects |
 | PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
@@ -493,7 +524,8 @@ The **tables** for stage 3:
   to its high, as the village gate's bar), its damage, its delay and its rate. Boulders and swings are
   built round (0, 0, 0), and the program writes their whole MATRIX each frame.
 * **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns, 4 swept: its landing x, y as 8.8 in a, b, z
-  its height), flags
+  its height; 5 a sound from a place: a its near effect, b its period (ticks), c its far
+  effect plus 1, rx its range, ry the near effect's), flags
   (fire: 1 lit when you come near), damage, where it is, its size (radius and height, or
   half widths) and three numbers that depend on the kind (a fire's trigger and its flame's
   MATRIX; a vent's period, blast and start; a current's drift a tick; the thorns' height).
@@ -519,12 +551,13 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 67 sound effects, with sndlib.py
+vinesnd.py builds vinesnd.bin, the 73 sound effects (at $240000; the gorge's: a buzz, an
+eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
-vinephase1.bin and vinephase2.bin.
+vinephase1.bin, vinephase2.bin and vinephase3.bin. The common data may now run to $240000.
 Between them they hold:
 
-* 102 textures (16 bit; the jungle's add forest floor, dry grass, jade, the bracelet,
+* 106 textures (16 bit; the gorge's add the sun stone, the sun disk, layered rock and wet rock; the jungle's add forest floor, dry grass, jade, the bracelet,
   the sockets, heliconia, bracts, bromeliads, a peacock's blue and train, and moss): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the

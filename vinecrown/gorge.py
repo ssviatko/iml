@@ -21,8 +21,8 @@ X0, Y0, X1, Y1 = DMZ, DMZ, DMZ + VW, DMZ + VH
 PH_NAME = 'THE WATERFALL GORGE'
 PH_DESC = 'LEDGES, ROPE BRIDGES AND A RIVER FAR BELOW'
 PH_TNAME = 'SUN STONES'
-PH_TTEX = ('T_COIN', 0.42, 0.42, 32, 32)        # (the sun stone's own texture: step 6)
-PH_RTEX = ('T_COIN', 0.6, 0.6, 32, 32)          # the relic: the golden sun disk (step 6)
+PH_TTEX = ('T_SUNSTONE', 0.4, 0.4, 32, 32)
+PH_RTEX = ('T_SUNDISK', 0.55, 0.55, 32, 32)    # the relic: the golden sun disk
 PH_MSTART = 'FIND 6 SUN STONES. THE WAY ON IS BEHIND THE FALLS'
 PH_MFOUND = 'A SUN STONE!'
 PH_MOPEN = 'THE STONE BEHIND THE FALLS HAS SUNK'
@@ -32,12 +32,12 @@ PH_TVALUE = 400
 PH_RVALUE = 2000
 PH_TSOUND = 1
 
-ROCK = dict(f='T_STONEFLOOR', c=None, w='T_CLIFF', s=0)
-LEDGE = dict(f='T_DIRT', c=None, w='T_CLIFF', s=0)
-RIM = dict(f='T_FOREST', c=None, w='T_CLIFF', s=0)
-BED = dict(f='T_MUD', c=None, w='T_CLIFF', s=0)
+ROCK = dict(f='T_STONEFLOOR', c=None, w='T_STRATA', s=0)
+LEDGE = dict(f='T_DIRT', c=None, w='T_STRATA', s=0)
+RIM = dict(f='T_FOREST', c=None, w='T_STRATA', s=0)
+BED = dict(f='T_MUD', c=None, w='T_WETROCK', s=0)
 TUN = dict(f='T_STONEFLOOR', c='T_STONEDARK', w='T_STONEDARK', s=0)
-NICHE = dict(f='T_STONEFLOOR', c='T_CLIFF', w='T_CLIFF', s=0)
+NICHE = dict(f='T_STONEFLOOR', c='T_STRATA', w='T_STRATA', s=0)
 
 # the tiers: (the distance from the river's middle where it starts, its floor)
 TIERS = [(0.0, -17.0), (4.0, -13.0), (6.0, -9.0), (9.0, -5.0), (12.0, -1.5), (16.0, 0.0)]
@@ -103,7 +103,7 @@ def build_level():
     for x in range(W):
         for y in range(H):
             cells[x][y] = [(0.0, ZTOP, RIM)]
-    set_material(0, W, 0, H, 'T_CLIFF')
+    set_material(0, W, 0, H, 'T_STRATA')
     for x in range(X0, X1):
         for y in range(Y0, Y1):
             t = tier_of(x, y)
@@ -181,15 +181,11 @@ FOG = (0x0BCD, 2.6, 3)         # the mist off the river: far things fade to a pa
 
 def build_props():
     # the bridges: their decks at -9 either side of the loose middle, rope rails
+    # (the decks you stand on: not drawn; their pictures sway: build_movers)
     for by in BRIDGES:
         c = xr(by + 0.8)
         for (a, b) in ((c - 6.6, c - 1.5), (c + 1.5, c + 6.6)):
-            box(a, b, by, by + 1.6, -9.2, -9.0, 'T_PLANK', lm=False, light=200)
-        for yy in (by + 0.02, by + 1.54):
-            box(c - 6.6, c + 6.6, yy, yy + 0.04, -8.2, -8.15, 'T_BARK', lm=False, light=170)
-        for x in (c - 6.6, c + 6.55):
-            for yy in (by, by + 1.55):
-                box(x, x + 0.05, yy, yy + 0.05, -9.0, -8.1, 'T_BARK', lm=False, light=170)
+            box(a, b, by, by + 1.6, -9.2, -9.0, 'T_PLANK', kind='hidden', lm=False, light=200)
     # the posts of the planks over the ravines
     for (xa, y0, y1), side in ((RAVW, -1), (RAVE, 1)):
         pxr = xa + 4 if side < 0 else xa - 5
@@ -213,6 +209,21 @@ def build_movers():
     nx_, ny_ = NICHEC
     mover(3, lambda: face(0, 1, nx_ + 0.98, (ny_, ny_ + 1), (-5.0, -3.0), 'T_VINES', kind='vine', lm=False,
                           light=255, uvmode='local'), nx_ + 1.0, ny_ + 0.5, -100, 0, 0)
+    # the bridges' ends: they rock about their length (made round the pivot: the deck's
+    # middle line), deck, rope rails and posts
+    for k, by in enumerate(BRIDGES):
+        c = xr(by + 0.8)
+        for (a, b) in ((c - 6.6, c - 1.5), (c + 1.5, c + 6.6)):
+            mx = (a + b) / 2
+
+            def half(a=a, b=b, mx=mx):
+                kw = dict(kind='mover', lm=False, light=255, uvmode='local')
+                box(a - mx, b - mx, -0.8, 0.8, -0.1, 0.1, 'T_PLANK', **kw)
+                for yy in (-0.78, 0.74):
+                    box(a - mx, b - mx, yy, yy + 0.04, 0.9, 0.95, 'T_BARK', **kw)
+                    for x in (a - mx, b - mx - 0.05):
+                        box(x, x + 0.05, yy, yy + 0.05, 0.1, 0.95, 'T_BARK', **kw)
+            mover(9, half, mx, by + 0.8, 0, 0, -9.1, spin=3.0, rate=2.6 + 0.3 * k, dirn=1)
     # the bridges' loose middle planks
     for by in BRIDGES:
         c = xr(by + 0.8)
@@ -248,6 +259,14 @@ for _i in range(6):
     _side = 1 if _i % 2 == 0 else -1
     hazards.append(dict(kind='sweep', x=xr((_ya + _yz) / 2), y=(_ya + _yz) / 2, z=TIERS[1][1] + 0.45 + 1 / 128,
                         rx=10.0, ry=(_yz - _ya) / 2, lx=round(xr(_ly) + 5.0 * _side, 2), ly=_ly, dmg=10))
+# the sounds from places: the falls' roar (loud near, a far rumble out to 40), the bridges'
+# ropes creaking, the river along its length
+hazards.append(dict(kind='sound', x=XC + 0.5, y=FALLSY + 1.0, z=-6.0, near='falls', far='fallsfar', range=40.0,
+                    nearr=14.0, period=1.5))
+for _by in BRIDGES:
+    hazards.append(dict(kind='sound', x=xr(_by + 0.8), y=_by + 0.8, z=-9.0, near='creak', range=9.0, period=2.7))
+for _y in range(Y0 + 12, FALLSY - 10, 26):
+    hazards.append(dict(kind='sound', x=xr(_y), y=float(_y), z=WATERZ, near='river', range=10.0, period=1.15))
 plates = []
 
 trees, palms = [], []
@@ -266,7 +285,7 @@ def place_things():
     # the heights of the things on the ledges, from the floor where they are (a ledge may be
     # broken off or walled up there)
     for i, e in enumerate(enemies):
-        if e[3] not in (10, 11):
+        if e[3] not in (10, 11, 20):
             enemies[i] = (e[0], e[1], floor_at(e[0], e[1])) + tuple(e[3:])
     for i, p_ in enumerate(pickups):
         pickups[i] = (p_[0], p_[1], p_[2], floor_at(p_[1], p_[2]))
@@ -295,6 +314,10 @@ def place_things():
     SLIDES = [(x, y, 0.0) for (x, y) in spot(40, (5,), 14.0, 312)
               if all(floor_at(x + dx, y - k) == 0.0 for k in range(13) for dx in (-0.7, 0, 0.7))][:6]
     avoid += [(a, b) for (a, b, c) in SLIDES]
+    # thorn bushes on the rim (the reused hazard)
+    for (x, y) in spot(10, (5,), 9.0, 320):
+        hazards.append(dict(kind='thorns', x=x, y=y, z=0.0, rx=0.7, ry=0.7, h=1.25, dmg=5))
+        avoid.append((x, y))
     trees = spot(22, (5,), 4.0, 313)
     avoid += trees
     palms = spot(10, (5,), 4.0, 314)
@@ -315,7 +338,7 @@ def static_extra():
 
 
 # the enemies: x, y, z (its feet), type (0 viper, 1 creeper; the harmless: 10 parrot, 11 fish),
-# flags (hornets, eagles and egrets: step 5)
+# flags; 19 a hornet swarm, 20 an eagle, 21 an egret
 enemies = [(xr(30) + 10.5, 30.0, -5.0, 0, 0), (xr(64) - 10.5, 64.0, -5.0, 0, 0), (xr(96) + 7.5, 96.0, -9.0, 0, 0),
            (xr(126) - 7.5, 126.0, -9.0, 0, 0), (xr(140) + 13.5, 140.0, -1.5, 0, 0), (xr(50) - 13.5, 50.0, -1.5, 0, 0),
            (xr(110) + 10.5, 110.0, -5.0, 0, 0), (xr(158) - 10.5, 158.0, -5.0, 0, 0),
@@ -324,6 +347,13 @@ enemies = [(xr(30) + 10.5, 30.0, -5.0, 0, 0), (xr(64) - 10.5, 64.0, -5.0, 0, 0),
            (xr(44), 44.0, -15.5, 11, 0), (xr(88), 88.0, -15.5, 11, 0), (xr(124), 124.0, -15.5, 11, 0),
            (xr(160), 160.0, -15.5, 11, 0),
            (xr(60) + 5.0, 60.0, -13.0, 10, 0), (xr(114) - 5.0, 114.0, -13.0, 10, 0), (xr(146) + 5.0, 146.0, -13.0, 10, 0)]
+# the hornet swarms (19) on the ledges, the eagles (20) wheeling high over the river, the
+# egrets (21) on the low ledges by the water
+enemies += [(xr(y) + dx, float(y), 0.0, 19, 0) for (y, dx) in ((26, -10.5), (58, 10.5), (86, -7.5), (108, 13.5),
+                                                               (138, -10.5), (156, 7.5))]
+enemies += [(xr(y), float(y), 2.0, 20, 0) for y in (34, 76, 118, 152)]
+enemies += [(xr(y) + dx, float(y), 0.0, 21, 0) for (y, dx) in ((30, 5.0), (52, -5.0), (72, 5.0), (100, -5.0),
+                                                               (128, 5.0), (160, -5.0))]
 pickups = [
     (1, RAVW[0] + 4.5, RAVW[1] + 4.5, 0.0),             # on the west ravine's pillar
     (1, RAVE[0] - 4.5, RAVE[1] + 4.5, 0.0),             # on the east ravine's pillar
@@ -335,6 +365,7 @@ pickups = [
     (1, xr(112) - 10.5, 112.0, -5.0),                   # past a broken ledge, west
     (2, SPIRE[0] + 0.5, SPIRE[1] + 10.0, 4.0),          # the relic: on top of the spire
     (3, xr(60) - 7.5, 60.0, -9.0),                      # a totem
+    (6, xr(124) - 10.5, 124.0, -5.0),                   # the torch: in a hermit's corner on the west ledge
     (4, xr(46) + 13.5, 46.0, -1.5), (4, xr(130) - 7.5, 130.0, -9.0), (4, xr(100) + 4.8, 100.0, -13.0),
     (0, 70.0, 30.0, 0.0), (0, 30.0, 100.0, 0.0), (0, xr(150) - 10.5, 150.0, -5.0),
 ]
