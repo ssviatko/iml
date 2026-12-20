@@ -55,7 +55,7 @@ SCONV_TARGET = sconvert
 MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
-all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d sector3d mesh3d vinecrown qtconsole games.vol
+all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d sector3d mesh3d vinecrown qtconsole vc.vol
 
 # qtconsole (qtconsole/README.md): rebuilt from scratch on every make, so it never runs
 # with a stale build of memio_driver.c or the headers (CMake doesn't track them all)
@@ -138,9 +138,10 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 # file a phase (vinephaseN.bin, at $400000: its level, light maps, things and lists, with
 # a header the programs read), each from its own file: phase 7, the ziggurat (ziggurat.py,
 # which also writes the common part), phase 1, the abandoned village (village.py, the
-# journey's first) and phase 0, the proving ground (proving.py, a test phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
-# they load the rest from /GAMES/VC (games.vol).
-vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin vinecrown/vinephase1.bin
+# journey's first), phase 2, the deep jungle (jungle.py) and phase 0, the proving ground (proving.py, a test phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
+# they load the rest from the VC volume's root (vc.vol).
+vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin vinecrown/vinephase1.bin \
+	vinecrown/vinephase2.bin
 
 vinecrown/vinecommon.bin vinecrown/vinecommon.i vinecrown/vinecommon.a vinecrown/vinephase7.bin &: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/ziggurat.py
 	cd vinecrown && python3 vinegen.py . ziggurat.py --common
@@ -150,6 +151,9 @@ vinecrown/vinephase0.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown
 
 vinecrown/vinephase1.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/village.py vinecrown/vinecommon.bin
 	cd vinecrown && python3 vinegen.py . village.py
+
+vinecrown/vinephase2.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/jungle.py vinecrown/vinecommon.bin
+	cd vinecrown && python3 vinegen.py . jungle.py
 
 vinecrown/vinesnd.bin vinecrown/vinesnd.i vinecrown/vinesnd.a &: vinecrown/vinesnd.py audio/sndlib.py
 	cd vinecrown && python3 vinesnd.py .
@@ -161,25 +165,32 @@ vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinecommon.a vine
 	cd vinecrown && acme -l vinecrown816.lbl vinecrown816.a
 	cd vinecrown && cp vinecrown816c.bin vinecrown816.bin
 
-# games.vol: the GAMES volume, mounted as device 1 through the link vol1 -> games.vol (the
-# server opens vol0-volf by name; the link is made only if there is no vol1 already). It is
+# vc.vol: the VC volume, mounted as device 1 through the link vol1 -> vc.vol (the
+# server opens vol0-volf by name; the link is made, or moved to vc.vol, unless vol1 is a real file). It is
 # built afresh on every make: --create starts a new, empty file over the old one, so the
-# whole volume is replaced. /GAMES/VC holds Vinecrown: the two programs and their data
-# files, as NAME=file (NAME is the ProDOS name on the volume)
+# whole volume is replaced. Its root holds Vinecrown: the two programs and their data
+# files, as NAME=file (NAME is the ProDOS name on the volume, /VC/NAME). The data files are
+# packed (NAME=file=base=limit: vinecrown/vcpack.c, into vinecrown/NAME.vcz; the game unpacks
+# each as it loads it at base, and nothing of it may reach limit)
 VC_FILES = VINECROWN68=vinecrown/vinecrown68.bin VINECROWN816=vinecrown/vinecrown816.bin \
-	VINECOMMON=vinecrown/vinecommon.bin VINESND=vinecrown/vinesnd.bin PHASE7=vinecrown/vinephase7.bin \
-	PHASE0=vinecrown/vinephase0.bin PHASE1=vinecrown/vinephase1.bin
-.PHONY: games.vol
-games.vol: $(foreach f,$(VC_FILES),$(word 2,$(subst =, ,$(f)))) $(FILER_TARGET)
-	./filer games.vol --create --format --name GAMES
-	./filer games.vol --mkdir VC
+	VINECOMMON=vinecrown/vinecommon.bin=30000=200000 VINESND=vinecrown/vinesnd.bin=200000=300000 \
+	PHASE7=vinecrown/vinephase7.bin=400000=D00000 PHASE0=vinecrown/vinephase0.bin=400000=D00000 \
+	PHASE1=vinecrown/vinephase1.bin=400000=D00000 PHASE2=vinecrown/vinephase2.bin=400000=D00000
+vinecrown/vcpack: vinecrown/vcpack.c
+	$(CC) -O2 -Wall -o $@ $<
+.PHONY: vc.vol
+vc.vol: $(foreach f,$(VC_FILES),$(word 2,$(subst =, ,$(f)))) $(FILER_TARGET) vinecrown/vcpack
+	./filer vc.vol --create --format --name VC
 	@for f in $(VC_FILES); do \
-	  name=$${f%%=*}; src=$${f#*=}; \
-	  ./filer games.vol --prefix VC --emplace --source $$src --dest $$name --type BIN || exit 1; \
-	  echo "games.vol: /GAMES/VC/$$name from $$src"; \
+	  set -- $$(echo $$f | tr = ' '); name=$$1; src=$$2; \
+	  if [ -n "$$3" ]; then \
+	    vinecrown/vcpack $$src vinecrown/$$name.vcz $$3 $$4 || exit 1; src=vinecrown/$$name.vcz; \
+	  fi; \
+	  ./filer vc.vol --emplace --source $$src --dest $$name --type BIN || exit 1; \
+	  echo "vc.vol: /VC/$$name from $$src"; \
 	done
-	@test -e vol1 || ln -s games.vol vol1
-	@[ "$$(readlink vol1)" = games.vol ] || echo "games.vol: vol1 is not a link to games.vol, so GAMES isn't mounted as device 1"
+	@if [ ! -e vol1 ] || [ -L vol1 ]; then ln -sfn vc.vol vol1; fi
+	@[ "$$(readlink vol1)" = vc.vol ] || echo "vc.vol: vol1 is not a link to vc.vol, so VC isn't mounted as device 1"
 
 # Foundry Fall (docs/foundry.md): the same game for the 68000 and the 65816, loaded at
 # $20000. foundrygen.py draws the graphics and lays out the levels for both: foundrygfx.bin

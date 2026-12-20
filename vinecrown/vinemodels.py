@@ -1535,6 +1535,70 @@ def butterfly_pose(kind, i):
     return p
 
 
+NPEA = 7                    # the peacock's train: its feathers
+
+
+def build_peacock_rig():
+    # a peacock: a blue body and neck, a crest, brown wings, and a long train of eyed feathers
+    # (each a see-through card standing up from the train's root: the poses lay them down
+    # behind it, or fan them up)
+    m = Model()
+    m.joint('body', None, (0, 0, 0.42))
+    m.joint('neck', 'body', (0.12, 0, 0.06))
+    m.joint('head', 'neck', (0.03, 0, 0.24))
+    m.joint('train', 'body', (-0.15, 0, 0.03))
+    for k in range(NPEA):
+        m.joint('f%d' % k, 'train', (0, 0, 0))
+    for s, n in SIDES:
+        m.joint('leg' + n, 'body', (0.0, 0.05 * s, -0.08))
+        m.joint('w' + n, 'body', (-0.01, 0.09 * s, 0.03))
+    B, Y, K, W = 'T_PEABLUE', 'T_BEAK', 'T_STONEDARK', 'T_HEN'
+    m.part('body', *blob((0, 0, 0), (0.19, 0.11, 0.12), B, lat=4, lon=8, seed=161))
+    m.part('neck', *tube((0, 0, 0), (0.03, 0, 0.24), 0.05, 0.032, 6, B, caps=False))
+    m.part('head', *blob((0.01, 0, 0.0), (0.045, 0.035, 0.04), B, lat=3, lon=6, seed=162))
+    m.part('head', *box((0.055, 0, -0.005), (0.035, 0.012, 0.012), Y))                # (the beak)
+    for s in (1, -1):
+        m.part('head', *box((0.03, 0.033 * s, 0.01), (0.012, 0.004, 0.01), 'T_DEERW'))  # (the white face)
+        m.part('head', *box((0.033, 0.035 * s, 0.012), (0.006, 0.004, 0.006), K))      # (an eye)
+    for j in range(3):                                                                # (the crest)
+        y = (j - 1) * 0.012
+        m.part('head', *tube((0.0, y, 0.03), (-0.01, y * 2, 0.1), 0.004, 0.003, 3, K, caps=False))
+        m.part('head', *blob((-0.01, y * 2, 0.105), (0.012, 0.008, 0.012), B, lat=3, lon=4))
+    for s, n in SIDES:
+        m.part('leg' + n, *tube((0, 0, 0), (0.01, 0, -0.34), 0.016, 0.01, 4, K, caps=False))
+        m.part('leg' + n, *box((0.04, 0, -0.34), (0.08, 0.04, 0.008), K))
+        m.part('w' + n, *blob((-0.03, 0, 0), (0.14, 0.02, 0.07), W, lat=3, lon=5, seed=163))
+    for k in range(NPEA):       # (each feather up +z from the root, its face across x)
+        m.part('f%d' % k, *leaf((0, 0, 0.02), (0, 0, 0.95), (0, 0.24, 0), 'T_PEATRAIN', size=32))
+    return m
+
+
+def peacock_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    fan = kind == 'idle' and i % NIDLE >= NIDLE // 2       # (half the idle: displaying)
+    for k in range(NPEA):
+        t = k / (NPEA - 1) - 0.5
+        if fan:                 # up in a fan behind it, quivering
+            q = 2 * math.sin(i * 2.1 + k)
+            a['f%d' % k] = (0, -12, 150 * t + q)
+        else:                   # laid down behind it, a little spread, the tips near the ground
+            a['f%d' % k] = (10 * t, -112, 0)
+    if fan:
+        a['train'] = (0, 0, 0)
+        a['body'] = (0, 8, 0)
+        a['neck'] = (0, -12, 0)
+    if kind == 'walk':          # stepping, the head bobbing
+        ph = 2 * math.pi * i / NWALK
+        a['legL'] = (0, -28 * math.sin(ph), 0)
+        a['legR'] = (0, 28 * math.sin(ph), 0)
+        p['m']['neck'] = (0.02 * math.cos(2 * ph), 0, 0)
+    elif not fan:               # pecking, looking about
+        peck = (0, 1, 0, 0.5)[i % 4]
+        a['neck'] = (20 * math.sin(i * 1.3), 70 * peck, 0)
+    return p
+
+
 def pose_list():
     out = []
     for kind, n in (('idle', NIDLE), ('walk', NWALK), ('strike', NSTRIKE), ('hurt', 1), ('dead', NDEAD),
@@ -1579,7 +1643,7 @@ def light_tris(poses, tris, part_centroid=None):
 
 def build_all():
     # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies,
-    # buffalo, chicken, frog, carp, butterflies]: (poses: a vertex array each, triangles: (corners, texture,
+    # buffalo, chicken, frog, carp, butterflies, peacock]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -1594,7 +1658,8 @@ def build_all():
                         (build_parrot_rig, parrot_pose), (build_fish_rig, fish_pose),
                         (build_firefly_rig, firefly_pose), (build_buffalo_rig, buffalo_pose),
                         (build_chicken_rig, chicken_pose), (build_frog_rig, frog_pose),
-                        (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose)):
+                        (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose),
+                        (build_peacock_rig, peacock_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

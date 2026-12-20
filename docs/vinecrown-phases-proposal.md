@@ -371,11 +371,12 @@ the main change to the programs, and it comes first.
 | $030000-$1FFFFF | common data, loaded once: shared textures, every creature's model and poses, the machete, the status bar, the font |
 | $200000-$2FFFFF | the sounds (more effects for the new creatures and places) |
 | $300000-$37FFFF | the depth buffer (as now) |
-| $400000-$7FFFFF | the phase window: one phase's data at a time (level, light maps, foliage, placements, lists) |
-| $800000-$DCFFFF | free (room to preload the next phase, or for music later) |
+| $400000-$CFFFFF | the phase window: one phase's data at a time (level, light maps, foliage, placements, lists): the rest of the free memory |
 
-Today's ziggurat is about 2MB with its foliage. A phase budget of 3MB fits the window
-with room to spare.
+Today's ziggurat is about 1.5MB with its foliage; the village (twice as wide and deep as
+first built, with the jungle round it) is 6.8MB and the jungle 8.8MB. A phase may use the
+whole window (9MB). On the volume each file is packed (to about a third) and unpacked as
+it loads, so the whole game must fit the volume's 32MB packed, not each phase a budget.
 
 ### Loading
 
@@ -384,15 +385,31 @@ the intermission screen shows. The common data and sounds load the same way when
 starts. Every phase file is built for the same address ($400000), so no relocation is
 needed.
 
-The files live on the **GAMES volume**, games.vol, in its VC directory; it is mounted
-as device 1 through the link vol1 -> games.vol. `make` already builds it, afresh on every
-build: the host filer makes and formats a new games.vol over the old one, makes VC, and
-puts the files in (`filer games.vol --prefix VC --emplace`). Today these are the two programs
+The files live on the **VC volume**, vc.vol, in its root; it is mounted
+as device 1 through the link vol1 -> vc.vol. `make` already builds it, afresh on every
+build: the host filer makes and formats a new vc.vol over the old one and
+puts the files in (`filer vc.vol --emplace`). Today these are the two programs
 (VINECROWN68, VINECROWN816) and their data (VINEGFX, VINESND). With phases they become
 the two programs, the common data, the sounds and one file a phase (PHASE1 ... PHASE7),
 and the programs shrink to their code, with the game fetching its data itself. ProDOS
-names are at most 15 letters and digits, and files can be up to 16MB, so a 3MB phase is
-fine.
+names are at most 15 letters and digits, and files can be up to 16MB. The data files are
+packed (vinecrown/vcpack.c, an LZ4-style format the programs unpack in place as they load:
+docs/vinecrown.md, "The data and loading").
+
+### Every phase's shape
+
+Each phase from the village on is laid out the same way, and the ziggurat's rewrite and
+the phases to come will be too:
+
+* **Big:** the playable ground twice as wide and twice as deep as the first village and
+  jungle were built (the village 92 x 82 cells, the jungle 104 x 112), its rewards spread
+  far apart so they take finding, and four times the structures, plants and hazards.
+* **A DMZ round it:** a band of dense jungle 14 cells deep on every side (about 30% of the
+  playable size) that you can't go into: banks of undergrowth rising toward the map's
+  edge, trees in it. You are never up against a bare wall at the edge of the playable
+  ground.
+* **Paths:** you start in the DMZ, on a path that leads in; the way out is another path
+  through the DMZ at the back, past the phase's gate, and the phase ends at its end.
 
 (The alternative is to bload everything into RAM at once, about 12-14MB. It keeps the
 present workflow but is slow to load, very tight, and leaves no room to grow, so it isn't
@@ -435,14 +452,14 @@ Building it in stages
 ---------------------
 
 1. **The engine:** the phase header, the common/phase split and the loader. Today's
-   ziggurat runs as phase 7, unchanged, loaded from /GAMES/VC (the volume build is
+   ziggurat runs as phase 7, unchanged, loaded from /VC (the volume build is
    already in the Makefile). *Done:* the programs are code alone (about 14K and 17K) and
    load VINECOMMON ($30000), VINESND ($200000) and PHASE7 ($400000) when they start; they
    read the phase through its header (docs/vinecrown.md, "The data and loading").
 2. **The journey's rules:** the quota, the exit, the intermission, health carrying over,
    restarting a phase, "continue", the treasure score, and a debug phase select. *Done:*
    3 lives (one more a phase), totems of undying and herbs in an 8-place pack, waystones
-   that save the journey to /GAMES/VC/SAVE68 or SAVE816, the header's version 2 (the
+   that save the journey to /VC/SAVE68 or SAVE816, the header's version 2 (the
    phase's words, quota, way out, next phase, values, waystones), the intermission and
    the final screen, C to continue and 0-7 to pick a phase on the title, and phase 0,
    the proving ground, to test them in (docs/vinecrown.md, "The journey").
@@ -478,6 +495,18 @@ Building it in stages
    frogs, carp and butterflies (the type's flags byte, ET_FLG); bananas, bamboo and taro;
    3 new sounds and 20 textures (docs/vinecrown.md, "The abandoned village"). Phases not
    built yet are passed over, so its way out leads to the ziggurat for now.
+   *Village enlarged:* twice as wide and deep (92 x 82 cells) inside a DMZ, the way in and
+   out by paths through it; twenty-three stilt houses and four huts, twenty-four paddies,
+   the same 16 coins spread far apart, more creatures and plants.
+   *Jungle done:* phase 2 (jungle.py), built to the same shape (104 x 112 cells in a DMZ):
+   the maze of undergrowth, the stream with its pools, slippery logs (surface 5) and
+   stepping stones, the ruins west and east with a jaguar each (the parrots burst up when
+   one hunts), the dry grass that catches fire and spreads (the fire flags: catches,
+   burns out), the thicket behind vines with the fallen idol and the bracelet, the arch
+   whose five sockets glow (header version 5), seven talismans; thorns, swinging logs,
+   falling branches, coconuts and stake pits; vipers, creepers, parrots, deer, peacocks
+   (new) and butterflies; tree ferns, heliconias, bromeliads, lianas, roots and fallen
+   trunks; 1 new sound and 11 textures.
 4. **Balance and polish:** tuning the danger curve, the final screen, the docs.
 5. **Later:** the harder ziggurat and its guardian.
 

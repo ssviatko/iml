@@ -24,12 +24,12 @@ import numpy as np
 
 COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $200000
 COMMONEND = 0x200000
-PHASE = 0x400000            # the phase window: one phase's data (PHASEn), 4MB
-PHASEEND = 0x800000
+PHASE = 0x400000            # the phase window: one phase's data (PHASEn), up to 9MB
+PHASEEND = 0xD00000          # (free memory ends at $CFFFFF)
 PHDRSIZE = 256              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
-MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 32, 64, 16, 32, 16
-MAXHAZ, MAXPLATE, MAXPART = 32, 8, 160
+MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 48, 64, 16, 64, 16
+MAXHAZ, MAXPLATE, MAXPART = 100, 8, 320
 DEPTHBUF = 0x300000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
@@ -38,6 +38,7 @@ LMW = 1024                  # the light map atlas's width
 ZTOP = 16.0                 # open to the sky up to here
 VIEW_W, VIEW_H = 480, 240
 MAXSAVE = 8                 # the most waystones a phase may have
+MAXSOCK = 8                 # the most sockets (lit as the treasure is found)
 MAXHEALTH = 100
 
 # the phase: its file defines PHASENUM, W and H (the map, in cells: x east, y north), the
@@ -1025,6 +1026,160 @@ def s_lantern():
     return canvas_tex(cv)
 
 
+# ---- phase 2, the deep jungle: its floors, plants, treasure, the peacock -----------------------
+
+def t_forest():
+    # 64 x 64: the jungle's floor: dark earth under fallen leaves, brown and olive
+    n = vnoise(64, 64, 16, 231)
+    r = np.random.RandomState(232)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.65 + 0.35 * n[y, x] + 0.1 * r.rand()
+            a[y, x] = np.array((0.3, 0.24, 0.14)) * k
+    for i in range(70):                 # (the leaves: little ellipses, brown, ochre, dull green)
+        cx, cy = r.rand() * 64, r.rand() * 64
+        c = (np.array((0.45, 0.3, 0.12)), np.array((0.55, 0.42, 0.15)), np.array((0.28, 0.36, 0.13)))[r.randint(3)]
+        rx, ry, ang = 1.5 + r.rand() * 2, 0.8 + r.rand(), r.rand() * math.pi
+        for dy in range(-4, 5):
+            for dx in range(-4, 5):
+                u = dx * math.cos(ang) + dy * math.sin(ang)
+                v = -dx * math.sin(ang) + dy * math.cos(ang)
+                if (u / rx) ** 2 + (v / ry) ** 2 <= 1:
+                    a[int(cy + dy) % 64, int(cx + dx) % 64] = c * (0.8 + 0.3 * r.rand())
+    return from_rgb(a, 64, 64)
+
+
+def t_drygrass():
+    # 64 x 64: dry grass, straw yellow, in tufts
+    n = vnoise(64, 64, 8, 233)
+    r = np.random.RandomState(234)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.7 + 0.3 * n[y, x] + 0.15 * r.rand()
+            s = 0.8 + 0.2 * math.sin(x * 1.7 + n[y, x] * 6)
+            a[y, x] = np.array((0.78, 0.66, 0.36)) * k * s
+    return from_rgb(a, 64, 64)
+
+
+def s_jade():
+    # the jungle's treasure: a jade talisman, a carved disc with a hole, on a cord
+    cv = Canvas(32, 32)
+    cv.line(16, 1, 16, 7, 1.2, (0.55, 0.3, 0.15))
+    cv.ellipse(16, 17, 12, 12, (0.25, 0.75, 0.45))
+    cv.ellipse(16, 17, 8.5, 8.5, (0.18, 0.6, 0.35), light=False)
+    for k in range(8):                  # (the carving round it)
+        a = k * math.pi / 4
+        cv.line(16 + 6 * math.cos(a), 17 + 6 * math.sin(a), 16 + 10 * math.cos(a), 17 + 10 * math.sin(a), 1.0,
+                (0.12, 0.45, 0.25))
+    cv.ellipse(16, 17, 3.2, 3.2, (0.05, 0.05, 0.05), light=False)
+    cv.c[cv.a & (((cv.xx - 16) ** 2 + (cv.yy - 17) ** 2) <= 3.2 ** 2)] = 0
+    cv.a &= ~(((cv.xx - 16) ** 2 + (cv.yy - 17) ** 2) <= 3.2 ** 2)
+    cv.ellipse(11, 11, 2.5, 1.8, (0.8, 1.0, 0.85), light=False)
+    return canvas_tex(cv)
+
+
+def s_bracelet():
+    # the jungle's relic: a jade bracelet, a ring seen a little from above, gold set in it
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 14, 9, (0.2, 0.7, 0.42))
+    m = ((cv.xx - 16) / 9) ** 2 + ((cv.yy - 15) / 5) ** 2 <= 1
+    cv.a &= ~m
+    for k in range(6):
+        a = k * math.pi / 3 + 0.3
+        cv.ellipse(16 + 11.5 * math.cos(a), 16 + 7 * math.sin(a), 1.8, 1.5, (1.0, 0.8, 0.25))
+    cv.ellipse(9, 11, 2.5, 1.2, (0.85, 1.0, 0.9), light=False)
+    return canvas_tex(cv)
+
+
+def s_socket():
+    # a socket's glow in the arch: a round green light
+    cv = Canvas(16, 16)
+    cv.ellipse(8, 8, 7, 7, (0.25, 0.9, 0.5), light=False)
+    cv.ellipse(8, 8, 4, 4, (0.75, 1.0, 0.8), light=False)
+    return canvas_tex(cv)
+
+
+def t_helic():
+    # 64 x 32: a heliconia's leaf, long and paddle shaped, along u, its midrib at v 16
+    cv = Canvas(64, 32)
+    for x in range(64):
+        t = x / 63
+        w = 13 * math.sin(math.pi * min(1, 0.05 + t * 0.97)) ** 0.7 + 0.5
+        g = 0.42 + 0.08 * math.sin(x * 0.5)
+        cv.line(x, 16 - w, x, 16 + w, 1.4, (0.16, g, 0.1))
+    cv.line(0, 16, 63, 16, 1.3, (0.5, 0.62, 0.25))
+    return canvas_tex(cv)
+
+
+def t_bract():
+    # 32 x 32: heliconia flowers: red bracts tipped yellow, zigzag
+    cv = Canvas(32, 32)
+    for k in range(5):
+        y = 3 + k * 6
+        sgn = 1 if k % 2 else -1
+        cv.poly([(16, y), (16 + 13 * sgn, y + 2), (16, y + 6)], (0.9, 0.12, 0.08))
+        cv.ellipse(16 + 12 * sgn, y + 2, 2, 1.5, (1.0, 0.85, 0.15), light=False)
+    cv.line(16, 2, 16, 31, 1.5, (0.3, 0.45, 0.12))
+    return canvas_tex(cv)
+
+
+def t_brom():
+    # 32 x 16: a bromeliad's strap leaf, green going red at its base, along u
+    cv = Canvas(32, 16)
+    for x in range(32):
+        t = x / 31
+        w = 6 * (1 - 0.7 * t) + 0.5
+        c = (0.75 * (1 - t) + 0.2 * t, 0.15 * (1 - t) + 0.5 * t, 0.12)
+        cv.line(x, 8 - w, x, 8 + w, 1.4, c)
+    return canvas_tex(cv)
+
+
+def t_peablue():
+    # 32 x 32: a peacock's neck and body, shining blue
+    n = vnoise(32, 32, 8, 235)
+    a = np.zeros((32, 32, 3))
+    for y in range(32):
+        for x in range(32):
+            k = 0.75 + 0.35 * n[y, x] + 0.1 * math.sin((x + y) * 0.9)
+            a[y, x] = np.array((0.08, 0.3, 0.85)) * k
+    return from_rgb(a, 32, 32)
+
+
+def t_peatrain():
+    # 32 x 32: a peacock's train feather, its base at v 31 and tip at v 0: a bronze-green
+    # vane, and the eye near its tip
+    cv = Canvas(32, 32)
+    cv.poly([(15, 31), (17, 31), (29, 12), (25, 2), (16, 0), (7, 2), (3, 12)], (0.3, 0.55, 0.2))
+    for k in range(6):
+        y = 12 + k * 3.5
+        cv.line(16, y, 4 + k, y - 4, 0.8, (0.42, 0.6, 0.2))
+        cv.line(16, y, 28 - k, y - 4, 0.8, (0.42, 0.6, 0.2))
+    cv.ellipse(16, 8, 9, 7, (0.65, 0.55, 0.15), light=False)
+    cv.ellipse(16, 8, 6.5, 5, (0.1, 0.55, 0.4), light=False)
+    cv.ellipse(16, 8.5, 4, 3.2, (0.1, 0.25, 0.75), light=False)
+    cv.ellipse(16, 9, 2, 1.8, (0.03, 0.05, 0.25), light=False)
+    cv.line(16, 15, 16, 31, 1.2, (0.7, 0.65, 0.4))
+    return canvas_tex(cv)
+
+
+def t_moss():
+    # 64 x 64: bark under moss: a fallen trunk's, a shrine's roots
+    n = vnoise(64, 64, 8, 236)
+    m = vnoise(64, 64, 16, 237)
+    r = np.random.RandomState(238)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.7 + 0.3 * n[y, x] + 0.1 * r.rand()
+            c = np.array((0.36, 0.28, 0.2)) * (0.8 + 0.25 * math.sin(x * 0.6 + n[y, x] * 5))
+            if m[y, x] > 0.48:
+                c = np.array((0.22, 0.42, 0.12)) * (0.8 + 0.4 * (m[y, x] - 0.48))
+            a[y, x] = c * k
+    return from_rgb(a, 64, 64)
+
+
 
 textures = [
     ('T_ZIGWALL', t_blocks(101, (0.6, 0.56, 0.46), 1.0)),
@@ -1117,6 +1272,17 @@ textures = [
     ('T_BSTEM', t_fur(225, (0.36, 0.48, 0.18), (0.42, 0.34, 0.18))),
     ('T_BUDDHA', s_buddha()),
     ('T_LANTERN', s_lantern()),
+    ('T_FOREST', t_forest()),
+    ('T_DRYGRASS', t_drygrass()),
+    ('T_JADE', s_jade()),
+    ('T_BRACELET', s_bracelet()),
+    ('T_SOCKET', s_socket()),
+    ('T_HELIC', t_helic()),
+    ('T_BRACT', t_bract()),
+    ('T_BROM', t_brom()),
+    ('T_PEABLUE', t_peablue()),
+    ('T_PEATRAIN', t_peatrain()),
+    ('T_MOSS', t_moss()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1146,6 +1312,101 @@ def set_material(x0, x1, y0, y1, t):
     for x in range(x0, x1):
         for y in range(y0, y1):
             material[x][y] = TX[t]
+
+
+# the DMZ: a band of dense jungle round a phase (DMZ cells wide on every side), that you
+# can't go into, so the playable ground never ends at a bare wall: banks of undergrowth that
+# rise toward the map's edge, trees standing in them (made with the foliage: DMZTREES). Paths
+# cut through it (DMZPATHS: x0, x1, y0, y1, each a rectangle of open cells, their floor
+# DMZFLOOR): the way in, where the player starts, and the way out. The phase's build_level
+# calls dmz_build() after laying out the rest; DMZDIST[x][y] is a cell's distance into the
+# band from the nearest open cell (0: not in it)
+DTOP = dict(f='T_LEAFY', c=None, w=None, s=0, lm=False)
+DMZTREES = []               # (x, y, z (its foot: the undergrowth's top), kind (0 broadleaf, 1 palm))
+DMZBUSH = []                # (x, y, z, size): lumps of leaves at the undergrowth's foot
+DMZDIST = None
+
+
+def in_dmz(x, y):
+    D = globals().get('DMZ', 0)
+    return x < D or x >= W - D or y < D or y >= H - D
+
+
+def dmz_build(floor=None, seed=4242):
+    global DMZDIST
+    D = DMZ
+    floor = floor or dict(f='T_GRASS', c=None, w=None, s=0)
+    paths = globals().get('DMZPATHS', [])
+    onpath = set()
+    for (x0, x1, y0, y1) in paths:
+        for x in range(x0, x1):
+            for y in range(y0, y1):
+                onpath.add((x, y))
+    # each band cell's distance (Chebyshev) from the nearest open cell outside the band or on
+    # a path
+    INF = 99
+    dist = [[0 if not in_dmz(x, y) or (x, y) in onpath else INF for y in range(H)] for x in range(W)]
+    fr = [(x, y) for x in range(W) for y in range(H) if dist[x][y] == 0]
+    while fr:
+        nx_ = []
+        for (x, y) in fr:
+            for dx in (-1, 0, 1):
+                for dy in (-1, 0, 1):
+                    a, b = x + dx, y + dy
+                    if 0 <= a < W and 0 <= b < H and dist[a][b] > dist[x][y] + 1:
+                        dist[a][b] = dist[x][y] + 1
+                        nx_.append((a, b))
+        fr = nx_
+    DMZDIST = dist
+    r = random.Random(seed)
+    # the undergrowth's height: low banks by the open ground (in patches), higher behind, a
+    # wall of green at the back
+    patch = {}
+    for x in range(W):
+        for y in range(H):
+            if (x, y) in onpath:
+                cells[x][y] = [(0, ZTOP, floor)]
+                continue
+            if not in_dmz(x, y):
+                continue
+            d = dist[x][y]
+            key = (x // 3, y // 3, min(d, 6) // 3)
+            if key not in patch:
+                patch[key] = r.random()
+            p = patch[key]
+            if d <= 2:
+                h = 2.6 + 1.0 * p
+            elif d <= 5:
+                h = 4.2 + 1.2 * p
+            else:
+                h = 7.5
+            cells[x][y] = [(round(h, 1), ZTOP, DTOP)]
+            material[x][y] = TX['T_LEAFY']
+    # the trees in it: thick near the open ground, fewer behind (their crowns over the banks),
+    # and lumps of leaves along the banks' feet
+    for x in range(W):
+        for y in range(H):
+            if not in_dmz(x, y) or (x, y) in onpath:
+                continue
+            d = dist[x][y]
+            if d > 6:
+                continue
+            z = cells[x][y][0][0]
+            pr = 0.15 if d <= 2 else 0.05
+            if r.random() < pr:
+                DMZTREES.append((x + r.uniform(0.2, 0.8), y + r.uniform(0.2, 0.8), z, 1 if r.random() < 0.28 else 0))
+            if d == 1:
+                for (dx, dy) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                    a, b = x + dx, y + dy
+                    if 0 <= a < W and 0 <= b < H and dist[a][b] == 0:
+                        c = cells[a][b]
+                        fz = min(i[0] for i in c) if c else 0
+                        for k_ in range(1 if r.random() < 0.75 else 0):
+                            px_ = x + 0.5 + dx * 0.5 + (r.uniform(-0.45, 0.45) if dy else 0)
+                            py_ = y + 0.5 + dy * 0.5 + (r.uniform(-0.45, 0.45) if dx else 0)
+                            DMZBUSH.append((px_, py_, fz - 0.1, r.uniform(0.55, 1.0)))
+                if r.random() < 0.3:        # (and lumps along its top, so its edge isn't straight)
+                    DMZBUSH.append((x + r.uniform(0.2, 0.8), y + r.uniform(0.2, 0.8), z - 0.5, r.uniform(0.7, 1.1)))
 
 
 # boxes the phase's props add that block the light as the solid cells do (a house's thin
@@ -1341,7 +1602,7 @@ for (x0, x1, y0, y1, z) in plates:
     box(x0, x1, y0, y1, z, z + 0.04, 'T_CARVED', faces='+x -x +y -y +z', light=200)
 # fires that burn from the start light the level, as the torches do
 firelights = [(hz['x'], hz['y'], hz['z'] + hz.get('h', 1.0) * 0.6) for hz in hazards
-              if hz['kind'] == 'fire' and not hz.get('trig')]
+              if hz['kind'] == 'fire' and not hz.get('trig') and not hz.get('spread')]
 nlevel_quads = len(quads)
 
 # ---- the light -----------------------------------------------------------------------------------
@@ -1456,23 +1717,29 @@ for q in lmq:
     q['lw'] = int(math.ceil(l1 * LMD)) + 2
     q['lh'] = int(math.ceil(l2 * LMD)) + 2
 order = sorted(lmq, key=lambda q: -q['lh'])
-x = y = shelf = 0
+# packed in shelves, in as many atlases of 1024 x 1024 as it takes (a big phase needs more than
+# one: each triangle names its own light map's texture); the last as tall as it needs
+LMMAXH = 1024
+x = y = shelf = page = 0
 for q in order:
-    if q['lw'] > LMW:
-        raise SystemExit('light map too wide')
+    if q['lw'] > LMW or q['lh'] > LMMAXH:
+        raise SystemExit('light map: a face too big')
     if x + q['lw'] > LMW:
         x = 0
         y += shelf
         shelf = 0
-    q['lx'], q['ly'] = x, y
+    if y + q['lh'] > LMMAXH:
+        page += 1
+        x = y = shelf = 0
+    q['lx'], q['ly'], q['lpage'] = x, y, page
     x += q['lw']
     shelf = max(shelf, q['lh'])
+NLM = page + 1
 lmh = 1
 while lmh < y + shelf:
     lmh *= 2
-if lmh > 1024:
-    raise SystemExit('light map too tall: %d' % (y + shelf))
-atlas = np.zeros((lmh, LMW), np.uint8)
+lmhs = [LMMAXH] * (NLM - 1) + [lmh]
+atlas = np.zeros((NLM * LMMAXH, LMW), np.uint8)
 pts, nrm, where = [], [], []
 for q in lmq:
     l1, l2 = np.linalg.norm(q['e1']), np.linalg.norm(q['e2'])
@@ -1484,13 +1751,14 @@ for q in lmq:
             s = min(max((i - 1 + 0.5) / LMD, 0.02), l1 - 0.02)
             pts.append(q['p0'] + u1 * s + u2 * t + n * (0.08 if occg is not None else 0.03))
             nrm.append(n)
-            where.append((q['ly'] + j, q['lx'] + i))
+            where.append((q['lpage'] * LMMAXH + q['ly'] + j, q['lx'] + i))
 pts, nrm = np.array(pts), np.array(nrm)
 vals = np.clip(light_at(pts, nrm) * 230, 0, 255).astype(np.uint8)
 w_ = np.array(where)
 atlas[w_[:, 0], w_[:, 1]] = vals
 LMTEX = len(textures)
-textures.append(('T_LIGHTMAP', (LMW, lmh, 2, atlas.flatten().tolist())))
+for k in range(NLM):
+    textures.append(('T_LIGHTMAP', (LMW, lmhs[k], 2, atlas[k * LMMAXH:k * LMMAXH + lmhs[k]].flatten().tolist())))
 TX['T_LIGHTMAP'] = LMTEX
 
 # the light grid: a byte per cell and per half unit of height (-3 to 16), for the movers
@@ -1578,7 +1846,7 @@ def emit(q, out):
     st = [(0, 0), (l1, 0), (l1, l2), (0, l2)]
     for (i, j, k) in ([(0, 1, 3)] if q.get('tri') else [(0, 1, 2), (0, 2, 3)]):
         e = {'v': (base + i, base + j, base + k), 'tex': q['tex'], 'light': q['light'], 'lm': q['lm'],
-             'surf': q['surf'], 'uv': [uv_of(q, cs[m]) for m in (i, j, k)]}
+             'surf': q['surf'], 'uv': [uv_of(q, cs[m]) for m in (i, j, k)], 'lpage': q.get('lpage', 0)}
         if q['uvmode'] == 'local':
             e['uv'] = [(st[m][0] * TPU, st[m][1] * TPU) for m in (i, j, k)]
         if q['lm']:
@@ -1617,7 +1885,8 @@ for (tx, ty) in palms:
     assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
 for (tx, ty, tz, r) in [(a, b, 0.0, 0.22) for (a, b) in trees + palms] + \
         [(a, b, c, 0.4) for (a, b, c) in globals().get('BAMBOO', [])] + \
-        [(a, b, c, 0.12) for (a, b, c) in globals().get('BANANAS', [])]:
+        [(a, b, c, 0.12) for (a, b, c) in globals().get('BANANAS', [])] + \
+        [(a, b, c, 0.12) for (a, b, c) in globals().get('TREEFERNS', [])]:
     base = len(verts)
     for (dx, dy) in ((-r, -r), (r, -r), (r, r), (-r, r)):
         verts.append(np.array((tx + dx, ty + dy, tz)))
@@ -1626,6 +1895,23 @@ for (tx, ty, tz, r) in [(a, b, 0.0, 0.22) for (a, b) in trees + palms] + \
         a, b = base + 2 * i, base + 2 * ((i + 1) % 4)
         coll.append((a, b, b + 1, 0))
         coll.append((a, b + 1, a + 1, 0))
+for fa in globals().get('FALLEN', []):         # (a fallen trunk: a box along it; slippery: its top surface 5)
+    x0, y0, x1, y1, z, rad = fa[:6]
+    sf_ = 5 if len(fa) > 6 and fa[6] else 0
+    d_ = np.array((x1 - x0, y1 - y0, 0.0))
+    d_ /= np.linalg.norm(d_)
+    s_ = np.array((-d_[1], d_[0], 0.0)) * rad
+    base = len(verts)
+    for (p_, q_) in (((x0, y0, z), -1), ((x1, y1, z), -1), ((x1, y1, z), 1), ((x0, y0, z), 1)):
+        c_ = np.array(p_) + s_ * q_
+        verts.append(c_)
+        verts.append(c_ + (0, 0, 2 * rad))
+    for i in range(4):
+        a, b = base + 2 * i, base + 2 * ((i + 1) % 4)
+        coll.append((a, b, b + 1, sf_))      # (the sides too: a box landing on the top meets
+        coll.append((a, b + 1, a + 1, sf_))  # their top edges as soon, and either may be reported)
+    coll.append((base + 1, base + 3, base + 5, sf_))    # (its top, to stand on)
+    coll.append((base + 1, base + 5, base + 7, sf_))
 for i, mv in enumerate(movers):
     mv['c0'] = len(coll)
     for t in mov_tris[i]:
@@ -1640,7 +1926,7 @@ def tribytes(t, vbase, flags, dflags):
     f = flags | (4 if t['lm'] else 0)
     b += struct.pack('<BBBB', dflags, f, t['light'], 0)
     if t['lm']:
-        b += struct.pack('<HH', LMTEX, 0)
+        b += struct.pack('<HH', LMTEX + t['lpage'], 0)
         for (u, v) in t['lmuv']:
             b += struct.pack('<II', fx(u), fx(v))
     return b
@@ -1710,6 +1996,8 @@ ETYPES = [
     dict(hxy=0.08, hz=0.06, speed=2.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=7),
     dict(hxy=0.14, hz=0.07, speed=1.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
     dict(hxy=0.3, hz=0.45, speed=0.8 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=2, beh=10),
+    # the jungle's: a peacock (it displays its train while it grazes)
+    dict(hxy=0.25, hz=0.85, speed=2.2 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=5, beh=7),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -1732,7 +2020,7 @@ NSTATIC = len(static)
 # branches, and a crown of leafy lumps with leaves sticking out of it; each fern: arching
 # fronds. The light at each vertex comes from light_at (the sun, the sky, the torches, the
 # level's shadows) by its normal, the trunks darker under their crowns.
-FV, FN, FT, FDARK, FADD = [], [], [], [], []   # positions, normals, triangles, shade under a crown,
+FV, FN, FT, FDARK, FADD, FTB = [], [], [], [], [], []   # positions, normals, triangles, shade under a crown,
 # light through the leaves
 
 
@@ -1744,6 +2032,7 @@ def f_add(vs, ns, ts, dark=1.0, add=0.0):
     FDARK.extend([dark] * len(vs))
     for (a, b2, c, tex, uv, df, two) in ts:
         FT.append((a + b, b2 + b, c + b, TX[tex], uv, df, two))
+        FTB.append(b)               # (the first vertex of what it is part of)
 
 
 def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0):
@@ -1860,15 +2149,15 @@ def f_tree(tx, ty, seed):
         f_card(p, dn * 0.36 + (0, 0, -0.06), side, dn, 'T_LEAF', 32, 32)
 
 
-def f_fern(fx_, fy_, fz_, seed):
+def f_fern(fx_, fy_, fz_, seed, size=1.0):
     r = random.Random(seed)
-    nf = 11
+    nf = 11 if size < 1.3 else 14
     base = np.array((fx_, fy_, fz_ + 0.02))
     for k in range(nf):
         a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / nf
         d = np.array((math.cos(a), math.sin(a), 0))
         sd = np.array((-d[1], d[0], 0))
-        L = r.uniform(0.75, 1.05)
+        L = r.uniform(0.75, 1.05) * size
         rise = r.uniform(1.4, 2.3)
         roll = r.uniform(-0.25, 0.25)
         vs, ns, ts = [], [], []
@@ -1876,7 +2165,7 @@ def f_fern(fx_, fy_, fz_, seed):
         for i in range(NS + 1):
             t = i / NS
             p = base + d * (L * 0.85 * t) + (0, 0, L * (rise * t - 0.78 * rise * t * t))
-            w = 0.2 * (1 - 0.75 * t) + 0.01
+            w = (0.2 * (1 - 0.75 * t) + 0.01) * size ** 0.7
             s2 = sd * math.cos(roll) + np.array((0, 0, math.sin(roll)))
             vs += [p - s2 * w, p + s2 * w]
             tang = d * 0.85 + (0, 0, rise - 1.56 * rise * t)
@@ -1967,19 +2256,20 @@ def f_bamboo(tx, ty, tz, seed):
                     fold=0.0, NS=3)
 
 
-def f_taro(tx, ty, tz, seed):
-    # taro (elephant ears): broad heart-shaped leaves on long stalks
+def f_taro(tx, ty, tz, seed, size=1.0):
+    # taro (elephant ears): broad heart-shaped leaves on long stalks (size: bigger, the
+    # jungle's alocasia)
     r = random.Random(seed)
     nl = r.randint(4, 7)
     base = np.array((tx, ty, tz))
     for k in range(nl):
         a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / nl
         d = np.array((math.cos(a), math.sin(a), 0))
-        h = r.uniform(0.55, 1.1)
-        tip = base + d * r.uniform(0.15, 0.4) + (0, 0, h)
+        h = r.uniform(0.55, 1.1) * size
+        tip = base + d * r.uniform(0.15, 0.4) * size + (0, 0, h)
         f_tube([base + d * 0.03, base + d * 0.08 + (0, 0, h * 0.6), tip], [0.03, 0.022, 0.015], 4, 'T_BSTEM', r,
                rough=0.0)
-        sz = r.uniform(0.45, 0.7)
+        sz = r.uniform(0.45, 0.7) * size
         tilt = r.uniform(0.3, 0.8)          # (the leaf hangs out and down from the stalk's top)
         along = (d * math.cos(tilt) - np.array((0, 0, math.sin(tilt)))) * sz
         side = np.array((-d[1], d[0], 0)) * sz * 0.9
@@ -1987,6 +2277,49 @@ def f_taro(tx, ty, tz, seed):
         if nrm[2] < 0:
             nrm = -nrm
         f_card(tip, along, side, nrm, 'T_TARO', 32, 32)
+
+
+def f_dmztree(tx, ty, tz, kind, seed):
+    # a cheap tree for the DMZ, standing in the undergrowth (tz: its top, where the trunk shows)
+    r = random.Random(seed)
+    a = r.uniform(0, 2 * math.pi)
+    lean = np.array((math.cos(a), math.sin(a), 0)) * r.uniform(0.1, 0.5)
+    if kind == 0:
+        top = tz + r.uniform(2.6, 4.8)
+        zs = [tz - 0.3, (tz + top) / 2, top]
+        path = [np.array((tx, ty, z)) + lean * (z - tz) / (top - tz) for z in zs]
+        f_tube(path, [0.3, 0.22, 0.15], 5, 'T_BARK', r, dark=0.8)
+        c = path[-1] + (0, 0, 0.8)
+        R = r.uniform(1.5, 2.2)
+        f_blob(c, (R, R, R * 0.7), 'T_CANOPY', r, lat=3, lon=7, rough=0.25)
+        for k in range(1):
+            b = r.uniform(0, 2 * math.pi)
+            d = np.array((math.cos(b), math.sin(b), 0)) * R * 0.7
+            rr = R * r.uniform(0.55, 0.75)
+            f_blob(c + d + (0, 0, r.uniform(-0.5, 0.1)), (rr, rr, rr * 0.7), 'T_CANOPY', r, lat=3, lon=6, rough=0.25)
+    else:
+        ht = r.uniform(4.0, 6.0)
+        N = 3
+        path = [np.array((tx, ty, tz - 0.3)) + lean * (t / N) ** 1.5 + (0, 0, (ht + 0.3) * t / N) for t in range(N + 1)]
+        f_tube(path, [0.22, 0.19, 0.16, 0.13], 5, 'T_PALMBARK', r, rough=0.03)
+        top = path[-1]
+        for k in range(7):              # the fronds: each two cards, out and drooping
+            b = 2 * math.pi * (k + r.uniform(-0.2, 0.2)) / 7
+            d = np.array((math.cos(b), math.sin(b), 0))
+            sd = np.array((-d[1], d[0], 0)) * 0.7
+            L = r.uniform(1.0, 1.3)
+            p1 = top + d * L + (0, 0, 0.25)
+            p2 = p1 + d * L * 0.9 + (0, 0, -0.75)
+            fold = (0, 0, -0.22)
+            vs = [top, p1 + sd * 0.5 + fold, p1, p1 - sd * 0.5 + fold, p2]
+            nn = np.cross(p1 - top, sd)
+            if nn[2] < 0:
+                nn = -nn
+            ts = [(0, 1, 2, 'T_PALMLEAF', [(0.5, 0.5), (32, 0.5), (32, 16)], 3 | 4, 1),
+                  (0, 2, 3, 'T_PALMLEAF', [(0.5, 16), (32, 16), (32, 0.5)], 3 | 4, 1),
+                  (1, 4, 2, 'T_PALMLEAF', [(32, 0.5), (63.5, 8), (32, 16)], 3 | 4, 1),
+                  (2, 4, 3, 'T_PALMLEAF', [(32, 16), (63.5, 8), (32, 0.5)], 3 | 4, 1)]
+            f_add(vs, [nn] * 5, ts, add=0.18)
 
 
 def f_palm(tx, ty, seed):
@@ -2034,19 +2367,180 @@ def f_palm(tx, ty, seed):
         f_add(vs, ns, ts, add=0.2)
 
 
+def f_treefern(tx, ty, tz, seed):
+    # a tree fern: a thin shaggy trunk, a crown of long arching fronds
+    r = random.Random(seed)
+    ht = r.uniform(1.8, 2.8)
+    a0 = r.uniform(0, 6.3)
+    lean = np.array((math.cos(a0), math.sin(a0), 0)) * r.uniform(0.05, 0.25)
+    path = [np.array((tx, ty, tz)) + lean * (k / 4) ** 1.5 + (0, 0, ht * k / 4) for k in range(5)]
+    f_tube(path, [0.14, 0.11, 0.1, 0.1, 0.12], 6, 'T_PALMBARK', r, rough=0.12)
+    top = path[-1]
+    nf = 10
+    for k in range(nf):
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / nf
+        d = np.array((math.cos(a), math.sin(a), 0))
+        sd = np.array((-d[1], d[0], 0))
+        L = r.uniform(1.3, 1.8)
+        rise = r.uniform(0.5, 0.9)
+        vs, ns, ts = [], [], []
+        NS = 6
+        for i in range(NS + 1):
+            t = i / NS
+            p = top + d * (L * 0.9 * t) + (0, 0, L * (rise * t - (rise + 0.45) * t * t))
+            w = 0.24 * math.sin(math.pi * min(1, 0.15 + t * 0.9)) + 0.01
+            vs += [p - sd * w, p + sd * w]
+            tang = d * 0.9 + (0, 0, rise - 2 * (rise + 0.45) * t)
+            nn = np.cross(tang, sd)
+            if nn[2] < 0:
+                nn = -nn
+            ns += [nn, nn]
+        for i in range(NS):
+            a0_, b0, a1, b1 = 2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 3
+            u0, u1 = 63.5 * i / NS, 63.5 * (i + 1) / NS
+            ts.append((a0_, b0, b1, 'T_FROND', [(u0, 31.5), (u0, 0.5), (u1, 0.5)], 3 | 4, 1))
+            ts.append((a0_, b1, a1, 'T_FROND', [(u0, 31.5), (u1, 0.5), (u1, 31.5)], 3 | 4, 1))
+        f_add(vs, ns, ts, add=0.2)
+
+
+def f_heliconia(tx, ty, tz, seed):
+    # a clump of heliconia: tall paddle leaves standing up, and hanging zigzag red flowers
+    r = random.Random(seed)
+    for k in range(r.randint(5, 8)):
+        a = r.uniform(0, 6.3)
+        d = np.array((math.cos(a), math.sin(a), 0))
+        b = np.array((tx, ty, tz)) + d * r.uniform(0.0, 0.3)
+        h = r.uniform(0.6, 1.1)
+        top = b + d * 0.1 + (0, 0, h)
+        f_tube([b, top], [0.025, 0.018], 4, 'T_BSTEM', r, rough=0.0)
+        f_strip(top, d, r.uniform(0.9, 1.4), r.uniform(0.16, 0.22), r.uniform(0.9, 1.3), r.uniform(0.5, 0.8),
+                'T_HELIC', 64, 32, r, fold=0.05, NS=4)
+    for k in range(r.randint(2, 4)):    # (the flowers: on their own stems, hanging)
+        a = r.uniform(0, 6.3)
+        d = np.array((math.cos(a), math.sin(a), 0))
+        b = np.array((tx, ty, tz)) + d * r.uniform(0.05, 0.25)
+        top = b + (0, 0, r.uniform(1.1, 1.5))
+        f_tube([b, top], [0.02, 0.015], 4, 'T_BSTEM', r, rough=0.0)
+        sd = np.array((-d[1], d[0], 0)) * 0.26
+        f_card(top, np.array((0, 0, -0.55)) + d * 0.05, sd, d, 'T_BRACT', 32, 32)
+
+
+def f_bromeliad(tx, ty, tz, seed):
+    # a bromeliad: a low rosette of stiff strap leaves, red in the middle
+    r = random.Random(seed)
+    base = np.array((tx, ty, tz + 0.02))
+    n = r.randint(9, 13)
+    for k in range(n):
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / n
+        d = np.array((math.cos(a), math.sin(a), 0))
+        f_strip(base, d, r.uniform(0.35, 0.6), 0.06, r.uniform(0.6, 1.2), r.uniform(0.3, 0.6), 'T_BROM', 32, 16, r,
+                fold=0.2, NS=3)
+
+
+def f_liana(tx, ty, z0, z1, seed):
+    # a liana hanging from the canopy (z1) to z0, swaying a little, with a few leaves
+    r = random.Random(seed)
+    N = 8
+    a = r.uniform(0, 6.3)
+    d = np.array((math.cos(a), math.sin(a), 0))
+    path = [np.array((tx, ty, z1 - (z1 - z0) * k / N)) + d * 0.25 * math.sin(k * 0.9 + r.uniform(0, 1)) for k in
+            range(N + 1)]
+    f_tube(path, [0.035] * (N + 1), 4, 'T_VINEBODY', r, rough=0.1)
+    for k in range(r.randint(3, 6)):
+        p = path[r.randint(1, N)]
+        b = r.uniform(0, 6.3)
+        dn = np.array((math.cos(b), math.sin(b), -0.3))
+        side = np.array((-math.sin(b), math.cos(b), 0)) * 0.22
+        f_card(p, dn * 0.3, side, dn, 'T_LEAF', 32, 32)
+    if r.random() < 0.5:                # (a loop of it lying on the ground)
+        f_tube([path[-1], path[-1] + d * 0.5 + (0, 0, -z0 + 0.04), path[-1] + d * 1.1 + (0, 0, -z0 + 0.04)],
+               [0.035] * 3, 4, 'T_VINEBODY', r)
+
+
+def f_roots(cx, cy, ztop, half, seed):
+    # a strangler fig's roots over a shrine: from its top down its sides to the ground, and
+    # out along it
+    r = random.Random(seed)
+    for k in range(r.randint(6, 9)):
+        a = 2 * math.pi * (k + r.uniform(-0.3, 0.3)) / 8
+        d = np.array((math.cos(a), math.sin(a), 0))
+        m = max(abs(d[0]), abs(d[1]))
+        edge = np.array((cx, cy, ztop)) + d * (half / m)
+        p0 = np.array((cx, cy, ztop + 0.6)) + d * r.uniform(0.0, 0.2)
+        path = [p0, np.array((cx, cy, ztop + 0.05)) + d * half * 0.55, edge + d * 0.06 + (0, 0, 0.02),
+                edge + d * 0.12 + (0, 0, -ztop * 0.5), edge + d * 0.2 + (0, 0, -ztop + 0.05),
+                edge + d * r.uniform(0.6, 1.1) + (0, 0, -ztop + 0.03)]
+        f_tube(path, [0.09, 0.07, 0.06, 0.06, 0.05, 0.03], 5, 'T_BARK', r, rough=0.15)
+
+
+def f_fallen(x0, y0, x1, y1, z, rad, seed):
+    # a fallen trunk, under moss, lying from (x0, y0) to (x1, y1), its bottom at z
+    r = random.Random(seed)
+    p0, p1 = np.array((x0, y0, z + rad)), np.array((x1, y1, z + rad))
+    path = [p0 + (p1 - p0) * k / 5 + (0, 0, 0.04 * math.sin(k * 1.3)) for k in range(6)]
+    f_tube(path, [rad * 1.1, rad, rad, rad * 0.95, rad * 0.9, rad * 0.8], 7, 'T_MOSS', r, rough=0.06)
+    d = (p1 - p0) / np.linalg.norm(p1 - p0)
+    sd = np.array((-d[1], d[0], 0))
+    for s in (1, -1):                   # (a broken branch stub or two)
+        b = p0 + (p1 - p0) * r.uniform(0.3, 0.8)
+        f_tube([b, b + sd * s * 0.5 + (0, 0, 0.3)], [rad * 0.35, rad * 0.15], 5, 'T_MOSS', r)
+
+
+_fstat = []
+def _fs(n):
+    _fstat.append((n, len(FV), len(FT)))
+_fs('start')
 for i, (tx, ty) in enumerate(trees):
     f_tree(tx, ty, 500 + i)
+_fs('trees')
 for i, (tx, ty) in enumerate(palms):
     f_palm(tx, ty, 600 + i)
-for i, (tx, ty, tz) in enumerate(ferns):
-    f_fern(tx, ty, tz, 700 + i)
+_fs('palms')
+for i, fe in enumerate(ferns):
+    f_fern(fe[0], fe[1], fe[2], 700 + i, *fe[3:])
+_fs('ferns')
 # the phase's other plants (BANANAS, BAMBOO, TAROS: x, y, z each)
 for i, (tx, ty, tz) in enumerate(globals().get('BANANAS', [])):
     f_banana(tx, ty, tz, 800 + i)
+_fs('bananas')
 for i, (tx, ty, tz) in enumerate(globals().get('BAMBOO', [])):
     f_bamboo(tx, ty, tz, 900 + i)
-for i, (tx, ty, tz) in enumerate(globals().get('TAROS', [])):
-    f_taro(tx, ty, tz, 1000 + i)
+_fs('bamboo')
+for i, ta in enumerate(globals().get('TAROS', [])):
+    f_taro(ta[0], ta[1], ta[2], 1000 + i, *ta[3:])
+_fs('taro')
+# (the jungle's: TREEFERNS, HELICONIAS, BROMELIADS: x, y, z; LIANAS: x, y, z0, z1; ROOTS: x, y,
+# the shrine's top, its half width; FALLEN: x0, y0, x1, y1, z, radius)
+for i, (tx, ty, tz) in enumerate(globals().get('TREEFERNS', [])):
+    f_treefern(tx, ty, tz, 1100 + i)
+_fs('treefern')
+for i, (tx, ty, tz) in enumerate(globals().get('HELICONIAS', [])):
+    f_heliconia(tx, ty, tz, 1200 + i)
+_fs('helic')
+for i, (tx, ty, tz) in enumerate(globals().get('BROMELIADS', [])):
+    f_bromeliad(tx, ty, tz, 1300 + i)
+_fs('brom')
+for i, (tx, ty, z0, z1) in enumerate(globals().get('LIANAS', [])):
+    f_liana(tx, ty, z0, z1, 1400 + i)
+_fs('liana')
+for i, (cx, cy, zt, hw) in enumerate(globals().get('ROOTS', [])):
+    f_roots(cx, cy, zt, hw, 1500 + i)
+_fs('roots')
+for i, fa in enumerate(globals().get('FALLEN', [])):
+    f_fallen(*fa[:6], 1600 + i)
+_fs('fallen')
+# the DMZ's trees (cheap: a trunk and a few lumps of leaves, or a palm's few fronds) and its
+# bushes
+for i, (tx, ty, tz, kind) in enumerate(DMZTREES):
+    f_dmztree(tx, ty, tz, kind, 2000 + i)
+_fs('dmztrees')
+for i, (bx, by, bz, sz) in enumerate(DMZBUSH):
+    _r = random.Random(5000 + i)
+    f_blob((bx, by, bz + sz * 0.45), (sz, sz, sz * 0.75), 'T_CANOPY', _r, lat=3, lon=6, rough=0.25)
+_fs('bush')
+import os as _os
+if _os.environ.get('VGSTAT'):
+    print([(n, v - _fstat[i - 1][1], t - _fstat[i - 1][2]) for i, (n, v, t) in enumerate(_fstat) if i], len(DMZTREES), len(DMZBUSH))
 _fl = light_at(np.array(FV), np.array(FN)) * np.array(FDARK) + np.array(FADD)
 FLIGHT = np.clip(_fl * 220 + 20, 30, 255).astype(np.uint8)
 
@@ -2088,7 +2582,7 @@ def patch(name, off, data):
 # ones, the same in every phase, then its own: the light map), and the common table
 # (the common textures alone, for the status bar and the machete)
 assert textures[-1][0] == 'T_LIGHTMAP'
-NCOMTEX = len(textures) - 1
+NCOMTEX = len(textures) - NLM
 bank('P')
 place('PHDR', bytes(PHDRSIZE))
 place('TEXTAB', bytes(12 * len(textures)))
@@ -2108,16 +2602,32 @@ place('SKYVERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for
 # the trees' and ferns' vertices: x, y, z, the light, (0) x 3
 place('FOLVERTS', b''.join(struct.pack('<IIIBBBB', fx(v[0]), fx(v[1]), fx(v[2]), int(l), 0, 0, 0)
                            for v, l in zip(FV, FLIGHT)))
+# the foliage in groups of vertices (a vertex's number in a TRIANGLES entry is 16 bits): each
+# group a VERTICES command over its part of FOLVERTS, then its triangles (the plants are made
+# one after another, so a group's triangles use only its own vertices)
+folg = []                   # (first vertex, vertex count, [triangles])
+for t_, b_ in zip(FT, FTB):
+    lo_, hi_ = min(t_[:3]), max(t_[:3])
+    if not folg or hi_ - folg[-1][0] > 65534:
+        folg.append([b_, 0, []])
+    assert lo_ >= folg[-1][0]
+    folg[-1][2].append(t_)
+for k, g_ in enumerate(folg):
+    g_[1] = max(max(t_[:3]) for t_ in g_[2]) - g_[0] + 1
+    assert all(max(t_[:3]) - g_[0] < g_[1] for t_ in g_[2])
 fol = []                    # (TRIANGLES commands of up to 1800: a command's length is 16 bits)
-for k in range(0, len(FT), 1800):
-    part = FT[k:k + 1800]
+for g_ in folg:
+  fol.append((41, 1, struct.pack('<IHH', sym['FOLVERTS'] + g_[0] * 16, g_[1], 16)))   # (with their light)
+  for k in range(0, len(g_[2]), 1800):
+    part = g_[2][k:k + 1800]
     b_ = struct.pack('<H', len(part))
     for (a, b, c, t, uv, df, two) in part:
+        a, b, c = a - g_[0], b - g_[0], c - g_[0]
         b_ += struct.pack('<HHHH', a, b, c, t)
         for (u, vv) in uv:
             b_ += struct.pack('<II', fx(u), fx(vv))
         b_ += struct.pack('<BBBB', df, 2 | two, 0, 0)  # (Gouraud)
-    fol.append(b_)
+    fol.append((42, 0, b_))
 
 # the enemies' models (vinemodels.py): every pose's vertices (POSEVERTS), the poses'
 # addresses (POSEADDR: each type's NPOSES in turn), each type's triangles' own light
@@ -2245,7 +2755,12 @@ for (x, y, z, yaw) in SAVES:
     sprites += sprite_entry(x, y, z, 0.45, 0.9, 'T_WAYSTONE', 32, 64, 110, 7)
 eg = EXITGLOW or (0, 0, -200)            # (the program reads its z, then hides it)
 sprites += sprite_entry(eg[0], eg[1], eg[2], 0.6, 2.4, 'T_BEAM', 16, 64, 255, 7 | 64)
-NSPR = NSTATIC + NPICK + NDART + NSAVE + 1
+# the sockets that light up one by one as the treasure is found (SOCKETS: x, y, z; dim
+# until then: the program sets their light)
+SOCKETS = globals().get('SOCKETS', [])
+for (x, y, z) in SOCKETS:
+    sprites += sprite_entry(x, y, z, 0.3, 0.3, 'T_SOCKET', 16, 16, 90, 7)
+NSPR = NSTATIC + NPICK + NDART + NSAVE + 1 + len(SOCKETS)
 
 # the machete (SCREENTRIS: two triangles the program turns), the health bar and the idols
 def stri(tex, fl, corners):
@@ -2308,8 +2823,7 @@ items = [
     ('_lvlm', cmd(40, 0, matrix(0))),       # (the level: where it is)
     ('_lvlv', cmd(41, 0, struct.pack('<IHH', sym['VERTS'], nlevel_verts, 12))),
 ] + [('L_TRILEVEL' if k == 0 else '_lvlt%d' % k, cmd(42, 0, b_)) for k, b_ in enumerate(lvls)] + [
-    ('_folv', cmd(41, 1, struct.pack('<IHH', sym['FOLVERTS'], len(FV), 16))),   # (with their light)
-] + [('_folt%d' % k, cmd(42, 0, f)) for k, f in enumerate(fol)]
+] + [('_folt%d' % k, cmd(*f)) for k, f in enumerate(fol)]
 for i, mv in enumerate(movers):
     tl = mov_tris[i]
     two = 1 if mv['kind'] == 3 else 0
@@ -2372,7 +2886,7 @@ prnd = random.Random(71)
 embers, steam, ptab_l = [], [], []
 for i, hz in enumerate(hazards):
     if hz['kind'] == 'fire':
-        for k in range(12):
+        for k in range(hz.get('embers', 12)):
             a_, d_ = prnd.uniform(0, 2 * math.pi), prnd.uniform(0, 0.7) * hz['r']
             embers.append((hz['x'] + d_ * math.cos(a_), hz['y'] + d_ * math.sin(a_), prnd.choice((0xf92, 0xfb3, 0xf61)),
                            prnd.uniform(0.03, 0.06), i, int(65536 / prnd.uniform(40, 80)), prnd.randrange(65536),
@@ -2496,7 +3010,10 @@ for i, hz in enumerate(hazards):
     else:
         a_, b_, c_ = int(hz['h'] * 256), 0, 0
         rx, ry = hz['rx'], hz['ry']
-    hz_b += struct.pack('<BBHIIIIIHHI', k, 1 if (k == 0 and hz.get('trig')) else 0, hz.get('dmg', 0), fx(hz['x']),
+    fl_ = 0
+    if k == 0:
+        fl_ = (1 if hz.get('trig') else 0) | (2 if hz.get('spread') else 0) | (4 if hz.get('burnout') else 0)
+    hz_b += struct.pack('<BBHIIIIIHHI', k, fl_, hz.get('dmg', 0), fx(hz['x']),
                         fx(hz['y']), fx(hz['z']), fx(rx), fx(ry), a_, b_, c_)
 assert len(hazards) <= MAXHAZ and len(plates) <= MAXPLATE
 place('HAZARDS', hz_b or bytes(32))
@@ -2531,11 +3048,11 @@ place('MOVERTAB', mt)
 # the phase's header: where its lists and tables are, how many of each thing, where you
 # start, the pool, the altar, the light grid (little endian; PH_name = a field's offset)
 assert NEN <= MAXEN and NPICK <= MAXPICK and NDART <= MAXDART and len(movers) <= MAXMOV and NHEAR <= MAXHEAR
-assert NSAVE <= MAXSAVE and sum(1 for p_ in pickups if p_[0] == 1) >= PH_QUOTA
+assert len(SOCKETS) <= MAXSOCK and NSAVE <= MAXSAVE and sum(1 for p_ in pickups if p_[0] == 1) >= PH_QUOTA
 SPR0 = sym['L_SPRITES'] + 6             # (the sprites: the static ones, the pickups, the darts,
                                         # the waystones, the way out's light)
 PH_FIELDS = [
-    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 4),
+    ('MAGIC', 'I', 0x48504356), ('NUMBER', 'H', PHASENUM), ('VERSION', 'H', 5),
     ('WORLD', 'I', sym['WORLDLIST']), ('INIT', 'I', sym['INITLIST']), ('MOVE', 'I', sym['MOVELIST']),
     ('ENLIST', 'I', sym['ENEMYLIST']), ('SIGHT', 'I', sym['SIGHTLIST']), ('MTRACE', 'I', sym['M_TRACE']),
     ('MMOVERS', 'I', sym['M_MOVERS']), ('SKYM', 'I', sym['L_SKYM']), ('ENMODEL', 'I', sym['ENMODEL']),
@@ -2563,6 +3080,8 @@ PH_FIELDS = [
     ('VOIDZ', 'I', fx(VOIDZ)), ('NHAZ', 'H', len(hazards)), ('NPART', 'H', NPART), ('NPLATE', 'H', len(plates)),
     # (version 4: the creatures) the thrown spears' MATRIX commands
     ('PROJ', 'I', sym['PROJTAB']), ('NPROJ', 'H', NPROJ),
+    # (version 5: the jungle) the sockets that light as the treasure is found
+    ('SPRSOCK', 'I', SPR0 + 32 * (NSTATIC + NPICK + NDART + NSAVE + 1)), ('NSOCK', 'H', len(SOCKETS)),
 ]
 hdr = b''
 phoff = {}
@@ -2580,7 +3099,7 @@ common.update(phoff)
 common.update({
     'COMMON': COMMON, 'PHASE': PHASE, 'PHDRSIZE': PHDRSIZE, 'PH_MAGICV': 0x48504356, 'DEPTHBUF': DEPTHBUF,
     'MAXEN': MAXEN, 'MAXPICK': MAXPICK, 'MAXDART': MAXDART, 'MAXMOV': MAXMOV, 'MAXHEAR': MAXHEAR,
-    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 4, 'MAXPROJ': NPROJ, 'ET_BEH': 56, 'ET_FLG': 57, 'ET_POSEW': 58,
+    'MAXSAVE': MAXSAVE, 'SLOTX': SLOTX, 'NSLOT': NSLOT, 'PH_VERSIONV': 5, 'MAXSOCK': MAXSOCK, 'MAXPROJ': NPROJ, 'ET_BEH': 56, 'ET_FLG': 57, 'ET_POSEW': 58,
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
@@ -2617,7 +3136,7 @@ for (fn, d, title, fmt) in outs:
         for k in sorted(d, key=lambda k: (d[k], k)):
             f.write(fmt % (k, d[k] & 0xffffffff))
 print('vinegen: common $%X-$%X, phase %d $%X-$%X, %d textures, %d vertices, %d level + %d mover triangles, %d collision, '
-      'light map %d x %d, %d enemies, %d sprites, %d trees + %d palms + %d ferns (%d vertices, %d triangles)' %
+      'light map %d x %d (%d), %d enemies, %d sprites, %d trees + %d palms + %d ferns (%d vertices, %d triangles)' %
       (COMMON, COMMON + len(cbuf) - 1, PHASENUM, PHASE, PHASE + len(pbuf) - 1, len(textures), len(verts), len(lvl_tris),
-       sum(len(t) for t in mov_tris), len(coll), LMW, lmh, NEN, NSPR, len(trees), len(palms), len(ferns),
+       sum(len(t) for t in mov_tris), len(coll), LMW, lmh, NLM, NEN, NSPR, len(trees), len(palms), len(ferns),
        len(FV), len(FT)))

@@ -8,9 +8,10 @@ all three, climb to the shrine at the top and stand at its altar to claim the cr
 vines.
 
 The ziggurat is the last phase of a journey through the jungle
-(docs/vinecrown-phases-proposal.md). Each phase is a file on the GAMES volume; today the
-volume holds phase 7, the ziggurat, and phase 0, the proving ground, a small clearing for
-testing that leads on to the ziggurat. The phases between them are still to be built.
+(docs/vinecrown-phases-proposal.md). Each phase is a file on the VC volume; today the
+volume holds phase 1, the abandoned village, phase 2, the deep jungle, phase 7, the
+ziggurat, and phase 0, the proving ground, a clearing for testing that leads on to the
+ziggurat. Phases 3-6 are still to be built (the journey passes over them for now).
 
 The game is in the vinecrown directory, in two versions that play exactly the same:
 vinecrown68.s for the 68000 and vinecrown816.a for the 65816.
@@ -20,17 +21,17 @@ Starting it
 -----------
 
 `make` builds both (`make vinecrown` builds just these; the generator needs Python's
-numpy) and the GAMES volume, games.vol, which holds the game's data. The servers mount it
-as device 1 through the link vol1 -> games.vol, which make also makes. Start a server and
+numpy) and the VC volume, vc.vol, which holds the game's data. The servers mount it
+as device 1 through the link vol1 -> vc.vol, which make also makes. Start a server and
 fconsole or qconsole, then load the game at $20000 and run it from the monitor:
 
     68000:   ./bload -a 20000h vinecrown/vinecrown68.bin     then   G 20000
     65816:   ./bload -a 20000h vinecrown/vinecrown816.bin    then   G 020000
 
-The programs are code alone. When it starts, the game loads its data from /GAMES/VC (see
+The programs are code alone. When it starts, the game loads its data from /VC (see
 "The data and loading" below). If it can't, it prints, for example, "VINECROWN: CAN'T
-LOAD /GAMES/VC/PHASE7 (ERROR $46)" and goes back to the monitor ($46 is the MLI's "file
-not found": check that vol1 points at games.vol).
+LOAD /VC/PHASE7 (ERROR $46)" and goes back to the monitor ($46 is the MLI's "file
+not found": check that vol1 points at vc.vol).
 
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
@@ -94,9 +95,9 @@ The journey
   village (phase 1); a phase not built yet (not on the volume) is passed over, so today
   the village leads to the ziggurat. At the journey's end the last
   screen shows the treasure score, the relics and the time in all.
-* **Saves** are kept on the GAMES volume, in /GAMES/VC/SAVE68 or SAVE816 (each program has
+* **Saves** are kept on the VC volume, in /VC/SAVE68 or SAVE816 (each program has
   its own, as the two keep their state differently). The game reads it when it starts, so
-  "continue" survives quitting. Building with make makes games.vol anew, which wipes
+  "continue" survives quitting. Building with make makes vc.vol anew, which wipes
   them.
 
 ### The proving ground (phase 0)
@@ -133,34 +134,80 @@ The harmless creatures (stage 3c) live there too: a deer grazing in the glade, a
 on a fallen block by the glade's west side, a shoal of five fish in the pool, and two
 clouds of fireflies, one in the hall and one in the clearing's northwest corner.
 
+### The jungle round each phase (the DMZ)
+
+From the village on, every phase has a band of jungle round it that you can't go into,
+14 cells deep on each side (DMZ in the phase file): banks of undergrowth, low and in
+patches by the open ground and higher behind, a wall of green at the map's edge, trees
+standing in it and lumps of leaves along the banks' feet and tops. So the playable ground
+never ends at a bare wall. You start at the far end of a path through it and walk in; the
+way out is another path through it at the back, past the phase's gate or arch, and the
+phase ends at that path's end. vinegen.py builds it (dmz_build, called from the phase's
+build_level; the paths are DMZPATHS). The ziggurat's rewrite, and every phase still to
+come, will be laid out the same way.
+
 ### The abandoned village (phase 1)
 
-The journey's first phase (stage 4 of the proposal), a stilt-house village at the jungle's
-edge, long left to the green, 50 x 47 cells. Sixteen gold coins are hidden round it;
-twelve lift the bar of the gate in the north hedge, the way out to the jungle path. You
-start at the village's south end.
+The journey's first phase (stage 4 of the proposal), a big stilt-house village at the
+jungle's edge, long left to the green: 92 x 82 cells of village inside its jungle (120 x
+110 in all). Sixteen gold coins are spread far apart round it; twelve lift the bar of
+the gate at its north edge, and the path beyond leads on through the jungle to the way
+out. You start on the path in from the south.
 
-* **The paddies**, west: twelve, gone to marsh, with dikes between them. Their water is
-  knee-deep: wading slows you to 3/4 (a splash as you step in). Vipers lie in them, frogs
-  sit on the dikes, and taro grows in the water.
-* **The square**, in the middle, with the dry well: a long drop (it hurts). At its bottom
-  a drain runs east, rising a step at a time, and comes out under the pond; the lantern
-  lies in it.
-* **The pond**, east, with carp in it and a plank bridge across it: the bridge's middle
-  planks are rotten and give way. Beyond it **the shrine**, a spirit house between two
-  torches on a carved platform, with a totem.
-* **Seven stilt houses**: the headman's (tiled, with steps up to it, and a back room
-  behind a vine curtain where the relic, a Buddha statue, is kept; roof tiles fall as
-  you climb the steps), the lane house (crates by its south wall climb to its roof, where
-  a coin lies), the pondside house, the east house, the fallen house (its porch planks
-  rotten, its roof fallen in), the southeast and the north houses. Coins lie in them,
-  under them between the stilts, and on the roofs.
-* **The hut**, northwest, on the ground: it smoulders, and flares up when you come in.
-* Coconuts drop from four palms as you pass under them.
+* **The paddies**, west: twenty-four, gone to marsh, with dikes between them and a bamboo
+  fence along their east side. Their water is knee-deep: wading slows you to 3/4 (a
+  splash as you step in). Vipers lie in them, frogs sit on the dikes, and taro grows in
+  the water.
+* **The square**, in the middle, on the avenue from the south, with the dry well: a long
+  drop (it hurts). At its bottom a drain runs east, rising a step at a time, and comes out
+  under the pond; the lantern lies in it.
+* **The pond**, east of the square, with carp in it and a plank bridge across it: the
+  bridge's middle planks are rotten and give way. Beyond it **the shrine**, a spirit house
+  between two torches on a carved platform, with a totem.
+* **Twenty-three stilt houses** along the lanes: the headman's north of the square (tiled,
+  with steps up to it, and a back room behind a vine curtain where the relic, a Buddha
+  statue, is kept; roof tiles fall as you climb the steps), the lane house (crates by its
+  south wall climb to its roof, where a coin lies), the fallen house (its porch planks
+  rotten, its roof fallen in), and the rest, thatched or tiled. Coins lie in some, under
+  some between the stilts, and on a roof.
+* **Huts on the ground**: four. The one in the north-west smoulders, and flares up when
+  you come in.
+* Crates by some of the houses; coconuts drop from six of the palms as you pass under
+  them. Trees, palms, bananas, bamboo, heliconias, taro and ferns grow in the open ground.
 
-Macaques steal coins; a water buffalo grazes in a lane (it is solid: you can't walk
-through it), and chickens, frogs, carp and two clouds of butterflies live there. There
-are three herbs, fruit and four waystones.
+Five vipers; four macaques steal coins; two water buffalo stand in the lanes (they are
+solid: you can't walk through them); chickens, frogs, carp and butterflies. There are
+five herbs, five fruit and six waystones.
+
+### The deep jungle (phase 2)
+
+Stage 4's second phase: a maze of paths and clearings between walls of undergrowth, under
+a canopy that lets the light through in patches, 104 x 112 cells inside its own jungle
+(132 x 140 in all). Seven jade talismans lie on stone shrines (one in a hollow tree, one
+across the stream, one on a block of the ruins); five open the stone arch at the north
+edge, and the path through the jungle behind it is the way out. Its five sockets glow one
+by one as the talismans are found. You come in along a path from the south.
+
+* **The stream** winds across the middle from west to east: knee-deep at its edges, deep
+  in the middle (swimming) and deeper in three pools. Two mossy logs cross it, and they are
+  slippery: on one, your speed changes slowly, so you slide on when you let go and can't
+  stop at once. Stepping stones cross it in two places.
+* **The ruins**, north-west and north-east: old stone blocks, toppled statues and a jaguar
+  in each. When one hunts, the parrots near it burst up off the blocks: listen and look.
+* **The dry grass**, a big clearing north of the stream: as you come in, its far corner
+  flares up, and the fire catches from patch to patch toward you, then burns out.
+* **The thicket**, east of the middle clearing, behind a curtain of vines you cut with
+  the machete: the fallen idol lies in it, and the relic, a jade bracelet, is on its
+  wrist.
+* Thorn thickets (twenty-four), four hunters' logs swinging across the paths, twelve dead
+  branches that fall as you pass under them, coconuts from the palms, and eight stake pits
+  under leaves across the paths.
+* Two hollow trees (a talisman in one, a herb in the other), broken shrines, fallen
+  trunks, islands of undergrowth in the big clearings; tree ferns, heliconias,
+  bromeliads, alocasias, bananas, ferns and lianas by the walls; trees over it all.
+
+Ten vipers, eight creepers and two jaguars; harmless, parrots, deer, peacocks (they fan
+their trains) and butterflies. There are herbs, fruit and six waystones.
 
 ### Hazards
 
@@ -186,6 +233,11 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Currents** in the water carry you along.
 * **Shallows** (the village's paddies, the floor's surface byte 4) slow you to 3/4 while
   you wade, with a splash as you step in. They don't hurt.
+* **Slippery** ground (surface byte 5: the jungle's mossy logs): your speed follows the
+  keys only 1/16 of the way each frame, so you slide.
+* **Spreading fire**: a fire can catch from another that has burned a second within 3
+  cells, and burn out after about 12 seconds (the hazard's flags: 1 lit when you come
+  near, 2 catches, 4 burns out).
 
 
 The temple
@@ -370,9 +422,9 @@ How it works
 ### The data and loading
 
 The game is built to have many phases (docs/vinecrown-phases-proposal.md). Today's
-ziggurat is phase 7 and the proving ground phase 0. The data is in files in /GAMES/VC on
-the GAMES volume, and the program loads each with the MLI (OPEN, then READs of 32K until
-the end of the file, then CLOSE). When it starts it loads the common data, the sounds and
+ziggurat is phase 7 and the proving ground phase 0. The data is in files in the root
+of the VC volume (/VC), and the program loads each with the MLI (OPEN, a READ of its
+first 16 bytes, then READs of 32K until the end of the file, then CLOSE). When it starts it loads the common data, the sounds and
 the journey's first phase (the first of PHASE1 ... PHASE7 on the volume, today PHASE1);
 then each phase as the journey reaches it (one not on the volume is passed over, the next
 after it loaded). A load that takes longer than 3 seconds says so: "VINECROWN:
@@ -381,15 +433,30 @@ LOADING, PLEASE WAIT" and a dot each 128K on the text screen while the game star
 start takes about 5 seconds on the 65816, 4 on the 68000: the MLI reads whole blocks
 straight into the program's buffer, docs/mli.md).
 
+The data files are **packed** on the volume (make runs vinecrown/vcpack.c on each, into
+vinecrown/NAME.vcz; the programs stay as they are). A packed file starts with a 16 byte
+header: "VCZ1", the unpacked size, the packed size and GAP (little endian). The program
+reads the packed bytes GAP bytes past where the file goes and unpacks them down to there,
+in place: GAP is chosen so the bytes written never overtake those not yet read, and the
+packer refuses a file whose unpacking would reach past its window. The packed bytes are
+sequences as LZ4's blocks are: a token (its high nibble the literals' count, its low the
+match's length less 4; 15 in either: more bytes follow, added on, each 255 meaning
+another follows), the literals, then a match's offset back (2 bytes) and the bytes copied
+from there. Long copies go by the DMA (IO_DMA); a match nearer than its length repeats
+itself, so it is copied byte by byte, or by the DMA in pieces no longer than the distance
+back. The data packs to about a third (a 6.8MB village to 2.2MB), and unpacking adds
+little to a load. A file without the header is loaded as it is.
+
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
 | VINESND | $200000 | the sound effects |
-| PHASEn | $400000 | the phase: its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
+| PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
 The memory from $300000 holds the depth buffer, and the phase window runs from $400000
-to $7FFFFF (4MB a phase). The program itself, at $20000, must stay below $30000.
+to $CFFFFF (the rest of the free memory: up to 9MB a phase; the village is 6.8MB and the
+jungle 8.8MB unpacked). The program itself, at $20000, must stay below $30000.
 
 The **phase header** is the phase's first 256 bytes, little endian: the magic "VCPH"
 (PH_MAGICV), the phase's number and version, then the addresses of its lists (the world,
@@ -403,14 +470,15 @@ waystones' table and sprites, the way out's glow and box, the quota, the treasur
 is, the next phase (0: the journey ends), the treasure's and relic's values, the number
 of waystones and the treasure's sound. Version 3 adds the hazards' table, the
 particles' table, the plates' table, VOIDZ (the height below which you have fallen into a
-pit) and their counts. Version 4 (today's) adds PROJTAB, the thrown spears' MATRIX
-commands (4 longs), and their count. vinegen.py writes the field offsets (PH_...) into
+pit) and their counts. Version 4 adds PROJTAB, the thrown spears' MATRIX commands (4
+longs), and their count. Version 5 (today's) adds the arch's sockets' sprites and their
+count (MAXSOCK 8). vinegen.py writes the field offsets (PH_...) into
 vinecommon.i and .a. After loading, the program checks the magic and the version, copies
 the header into its own variables (ph_world ... ph_nproj; the 68000 turns each number
 round to big endian, and the 65816 copies the words into its own bank), and refuses a
-phase with more of anything than its tables hold (MAXEN 32 enemies, MAXPICK 64 pickups,
-MAXDART 16 dart throwers, MAXMOV 32 movers, MAXSAVE 8 waystones, MAXHAZ 32 hazards,
-MAXPART 160 particles, MAXPLATE 8 plates, MAXPROJ 4 spears).
+phase with more of anything than its tables hold (MAXEN 48 enemies, MAXPICK 64 pickups,
+MAXDART 16 dart throwers, MAXMOV 64 movers (the 3D hardware's most), MAXSAVE 8 waystones,
+MAXHAZ 100 hazards, MAXPART 320 particles, MAXPLATE 8 plates, MAXPROJ 4 spears).
 
 The **tables** for stage 3:
 
@@ -436,7 +504,9 @@ Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py, vill
 its words, quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1
 treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern), waystones, the way out and its
 foliage. A phase can also give: PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
-water drawn over wading floors), BANANAS, BAMBOO and TAROS (more plants), and OCC
+water drawn over wading floors), BANANAS, BAMBOO and TAROS (more plants; the jungle's
+TREEFERNS, HELICONIAS, BROMELIADS, LIANAS, ROOTS and FALLEN trunks, slippery or not), DMZ
+and DMZPATHS (the jungle round it), SOCKETS (the arch's), and OCC
 (occluder boxes: the walls and roofs that shade the light map but aren't level cells). `vinegen.py . file
 --common` also writes vinecommon (the textures, models and lists every phase shares);
 without --common it checks that vinecommon.bin is the same as it would make. A frame runs
@@ -445,12 +515,13 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 66 sound effects, with sndlib.py
-(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin and
-vinephase1.bin.
+vinesnd.py builds vinesnd.bin, the 67 sound effects, with sndlib.py
+(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
+vinephase1.bin and vinephase2.bin.
 Between them they hold:
 
-* 91 textures (16 bit): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
+* 102 textures (16 bit; the jungle's add forest floor, dry grass, jade, the bracelet,
+  the sockets, heliconia, bracts, bromeliads, a peacock's blue and train, and moss): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the
   idols, coins, the relic, a totem, a herb, a waystone, the way out's glow, a dart,
@@ -462,7 +533,8 @@ Between them they hold:
   back and belly, a carp's scales, a butterfly's wings), the village's thatch, roof tiles,
   boards, dirt, crates, banana leaves, taro, bamboo and its leaves, a banana stem, the
   Buddha and the lantern, the machete, the status bar's heart, bar and pack slot, and a
-  phase's light map 1024 x 256;
+  phase's light map, 1024 wide and as tall as it needs (more than one 1024 x 1024 atlas
+  if it needs more: each triangle names its own);
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
   top, moved with you each frame so that it is always round you (the rim of cliffs round
   the map is low enough to see the treeline over it from the upper terraces);
@@ -473,7 +545,10 @@ Between them they hold:
   their leaflets hanging down, and coconuts; a fern arching fronds. Each is made from its
   own seed, so no two are the same. They are lit by Gouraud shading, the light baked at
   each vertex as the level's is (the sun, the sky, the torches, the level's shadows),
-  the trunks darker under their crowns. The trunks collide;
+  the trunks darker under their crowns. The trunks collide. A phase's foliage is drawn in
+  groups of up to 65535 vertices (a TRIANGLES entry's vertex numbers are 16 bits), each
+  group's VERTICES command over its part of FOLVERTS; the DMZ's trees are cheap ones (a
+  trunk and two lumps of leaves, or a palm's few fronds);
 * the enemies' models, made by vinemodels.py: jointed parts (tubes, boxes, lumps,
   leaves) posed by angles at their joints. Every pose's vertices are stored (POSEVERTS,
   POSEADDR), so a frame only points an enemy's VERTICES at the pose wanted. Each

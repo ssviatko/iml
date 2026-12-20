@@ -11,7 +11,7 @@
 ; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
 ; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
 ; header at its start). The program loads them, and the sounds (VINESND, at $200000), from
-; /GAMES/VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
+; /VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
 ; ENEMYLIST, one TRACE an enemy), picks things up, throws the darts, and draws the frame
@@ -47,6 +47,8 @@ IO_DRAWPAGE	equ	$dffc19
 IO_VIDMODE	equ	$dffc20
 IO_VIDCONSOLE	equ	$dffc23
 IO_TICKS	equ	$dffc24
+IO_DMA		equ	$dffc2e		; (write) do the DMA
+IO_DMA_TABLE	equ	$dffc9d		; the DMA's parameter block (3 bytes, little-endian)
 IO_GR_BLIT_DX	equ	$dffc7a
 IO_GR_BLIT_DY	equ	$dffc7c
 IO_GR_SPRITES_ON equ	$dffc7e
@@ -191,6 +193,10 @@ B_THIEF		equ	4		; snatches some treasure and runs; strike it to get it back
 B_THROW		equ	5		; keeps its distance and throws spears
 B_CLING		equ	6		; swims at you in the water, clings on and drains you till struck
 B_WANDER	equ	7		; (the harmless, from here on) grazes, ambles, flees from you
+SPREADT		equ	60		; a fire catches from one near that has burned this long (ticks)
+SPREADR		equ	$30000		; (within 3 across)
+BURNT		equ	700		; a fire that burns out: after this long (ticks)
+JAGNEAR		equ	$60000		; the birds fly off from a jaguar hunting within 6
 B_PERCH		equ	8		; sits, flies off when you come near, lands again further on
 B_SHOAL		equ	9		; swims round with its shoal, darts off from you
 B_GLOW		equ	10		; fireflies: drift round where they started
@@ -318,7 +324,7 @@ start:
 	movem.l	d0-d7/a0-a6,-(sp)
 	clr.b	vidup
 	bsr	loadstart
-	bsr	loadall			; the data, the sounds and the phase, from /GAMES/VC
+	bsr	loadall			; the data, the sounds and the phase, from /VC
 	beq.s	.ok
 	bsr	loadfail		; (couldn't: say why, back to the monitor)
 	movem.l	(sp)+,d0-d7/a0-a6
@@ -475,6 +481,7 @@ loop:
 	bsr	projectiles
 	bsr	pickups
 	bsr	waystones
+	bsr	sockets
 	bsr	useitem
 	bsr	darts
 	bsr	spikes
@@ -884,7 +891,11 @@ newphase:
 .hz1	move.w	d0,(a0)+
 	lea	32(a1),a1
 	dbra	d7,.hz
-.hz9	lea	platest,a0
+.hz9	lea	hzage,a0		; (no fire has burned yet)
+	moveq	#MAXHAZ-1,d0
+.ha	clr.w	(a0)+
+	dbra	d0,.ha
+	lea	platest,a0
 	moveq	#MAXPLATE-1,d0
 .pl	clr.b	(a0)+
 	dbra	d0,.pl
@@ -929,7 +940,7 @@ etype:
 	add.w	d0,a2
 	rts
 
-; ---- loading: the common data, the sounds and the phase, from /GAMES/VC ----------------------
+; ---- loading: the common data, the sounds and the phase, from /VC ----------------------
 
 ; Z set if all three loaded; else d0 = the error (the MLI's, or E_BADDATA) and a0 = the
 ; failing file's path
@@ -963,7 +974,7 @@ loadphase:
 	beq.s	.l0
 	bsr	loadstart
 .l0	add.b	#'0',d0
-	move.b	d0,f_phase+16
+	move.b	d0,f_phase+10
 	lea	f_phase,a0
 	move.l	#PHASE,d1
 	bsr	loadfile
@@ -976,9 +987,11 @@ loadphase:
 	rts
 
 ; load the file whose path (a counted string) is at a0 into memory at d1, 32K a READ until
-; its end: Z set if it worked, else d0 = the MLI's error (every register but d0 is kept)
+; its end: Z set if it worked, else d0 = the MLI's error (every register but d0 is kept). A
+; packed file (vcpack.c: its header "VCZ1", the unpacked size, the packed size, GAP) is read
+; to GAP bytes past d1 and unpacked down to d1
 loadfile:
-	movem.l	d1-d2/d6/a0-a1/a6,-(sp)
+	movem.l	d1-d6/a0-a3/a6,-(sp)
 	lea	mli_open+1,a1
 	move.l	a0,d0
 	bsr	put24
@@ -988,12 +1001,40 @@ loadfile:
 	move.b	#MLI_OPEN,d6
 	lea	mli_open,a6
 	jsr	MLI
-	bne.s	.x
+	bne	.x
 	move.b	mli_open+7,mli_read+1	; (its ref_num)
 	move.b	mli_open+7,mli_close+1
+	lea	mli_read+2,a1		; its first 16 bytes: packed?
+	move.l	#vzhdr,d0
+	bsr	put24
+	move.b	#16,mli_read+5
+	clr.b	mli_read+6
+	move.b	#MLI_READ,d6
+	lea	mli_read,a6
+	jsr	MLI
+	bne.s	.e
+	moveq	#0,d5
+	move.l	vzhdr,d0
+	cmp.l	#$56435a31,d0		; "VCZ1"
+	bne.s	.np
+	move.l	d1,d5			; (packed: where it goes, and the packed bytes past GAP)
+	GETL	vzhdr+12,d0
+	add.l	d0,d1
+	move.l	d1,d4
+	bra.s	.r
+.np	moveq	#0,d0			; (not: those bytes are its first)
+	move.b	mli_read+7,d0
+	lea	vzhdr,a0
+	movea.l	d1,a1
+	add.l	d0,d1
+	bra.s	.c1
+.c0	move.b	(a0)+,(a1)+
+.c1	dbra	d0,.c0
 .r	lea	mli_read+2,a1		; READ 32K more, to d1
 	move.l	d1,d0
 	bsr	put24
+	clr.b	mli_read+5
+	move.b	#$80,mli_read+6
 	move.b	#MLI_READ,d6
 	lea	mli_read,a6
 	jsr	MLI
@@ -1013,7 +1054,109 @@ loadfile:
 	lea	mli_close,a6
 	jsr	MLI
 	move.l	d2,d0			; Z set if it worked
-.x	movem.l	(sp)+,d1-d2/d6/a0-a1/a6	; (movem keeps the flags)
+	bne.s	.x
+	tst.l	d5			; packed: unpack it
+	beq.s	.x
+	movea.l	d4,a0
+	movea.l	d5,a1
+	GETL	vzhdr+4,d3
+	bsr	unpack
+	moveq	#0,d0
+.x	movem.l	(sp)+,d1-d6/a0-a3/a6	; (movem keeps the flags)
+	rts
+
+; unpack the packed bytes at a0 (vcpack.c's sequences) to a1, d3 bytes of them; a dot of
+; the loading line each 32K. Changes d0-d6/a0-a3
+unpack:
+	move.l	a1,a2
+	add.l	d3,a2			; (the end)
+	move.l	a1,d6
+	add.l	#$8000,d6		; (the next dot)
+.tok	moveq	#0,d2			; a token: the literals' count, the match's length
+	move.b	(a0)+,d2
+	move.l	d2,d0
+	lsr.w	#4,d0
+	beq.s	.m
+	cmp.w	#15,d0
+	bne.s	.l
+.le	moveq	#0,d1
+	move.b	(a0)+,d1
+	add.l	d1,d0
+	cmp.w	#255,d1
+	beq.s	.le
+.l	bsr	vzcopy			; the literals
+.m	cmp.l	a2,a1			; (the output complete: the end)
+	bhs.s	.x
+	moveq	#0,d0			; the match: its offset back
+	move.b	(a0)+,d0
+	moveq	#0,d1
+	move.b	(a0)+,d1
+	lsl.w	#8,d1
+	or.w	d1,d0
+	and.w	#15,d2
+	cmp.w	#15,d2
+	bne.s	.mc
+.me	moveq	#0,d1
+	move.b	(a0)+,d1
+	add.l	d1,d2
+	cmp.w	#255,d1
+	beq.s	.me
+.mc	addq.l	#4,d2
+	movea.l	a1,a3
+	suba.l	d0,a3
+	cmp.l	d2,d0			; (nearer than its length: it repeats itself, byte by byte)
+	blo.s	.ov
+	exg	a0,a3
+	move.l	d2,d0
+	bsr	vzcopy
+	exg	a0,a3
+	bra.s	.t
+.ov	move.b	(a3)+,(a1)+
+	subq.l	#1,d2
+	bne.s	.ov
+.t	cmp.l	d6,a1
+	blo.s	.tok
+	add.l	#$8000,d6
+	bsr	loadtick
+	bra.s	.tok
+.x	rts
+
+; copy d0.l bytes from a0 to a1 (they don't overlap), both moved past them: long runs by the
+; DMA
+vzcopy:
+	cmp.l	#32,d0
+	bhs.s	.d
+	subq.w	#1,d0
+	bmi.s	.x
+.b	move.b	(a0)+,(a1)+
+	dbra	d0,.b
+.x	rts
+.d	movem.l	d0-d1/a2,-(sp)
+	lea	vzdma,a2
+	move.w	#$0100,(a2)		; copy
+	move.l	a0,d1
+	bsr.s	.le
+	move.l	d1,2(a2)
+	move.l	a1,d1
+	bsr.s	.le
+	move.l	d1,6(a2)
+	move.l	d0,d1
+	bsr.s	.le
+	move.l	d1,10(a2)
+	move.l	a2,d1
+	move.b	d1,IO_DMA_TABLE
+	lsr.l	#8,d1
+	move.b	d1,IO_DMA_TABLE+1
+	lsr.l	#8,d1
+	move.b	d1,IO_DMA_TABLE+2
+	move.b	d1,IO_DMA
+	movem.l	(sp)+,d0-d1/a2
+	add.l	d0,a0
+	add.l	d0,a1
+	rts
+.le	ror.w	#8,d1			; (little-endian)
+	swap	d1
+	ror.w	#8,d1
 	rts
 
 ; a load begins: its time, no dots yet
@@ -1134,6 +1277,13 @@ phaseset:
 	move.w	(a0)+,d0
 	ror.w	#8,d0
 	move.w	d0,(a1)+
+	GETL	(a0)+,d0		; (version 5) 1 long, 1 word
+	move.l	d0,(a1)+
+	move.w	(a0)+,d0
+	ror.w	#8,d0
+	move.w	d0,(a1)+
+	cmp.w	#MAXSOCK,ph_nsock
+	bhi	.bad
 	cmp.w	#MAXPROJ,ph_nproj
 	bhi	.bad
 	cmp.w	#MAXEN,ph_nen		; (no more of anything than the tables hold)
@@ -2300,6 +2450,47 @@ putmat:
 	movem.l	(sp)+,d0-d2/a2-a4
 	rts
 
+; does the fire at a0 catch? Z clear if a fire burning near it (within SPREADR across) has
+; burned SPREADT ticks or more. keeps the registers
+catches:
+	movem.l	d0-d3/d6/a2-a4,-(sp)
+	GETL	4(a0),d2
+	GETL	8(a0),d3
+	move.l	ph_hazards,a2
+	lea	hzram,a3
+	lea	hzage,a4
+	moveq	#0,d6
+.c	tst.b	(a2)
+	bne	.n
+	cmp.w	#1,(a3)
+	bne	.n
+	move.w	d6,d0
+	add.w	d0,d0
+	cmp.w	#SPREADT,(a4,d0.w)
+	blo	.n
+	GETL	4(a2),d0
+	sub.l	d2,d0
+	bpl	.c1
+	neg.l	d0
+.c1	cmp.l	#SPREADR,d0
+	bhs	.n
+	GETL	8(a2),d0
+	sub.l	d3,d0
+	bpl	.c2
+	neg.l	d0
+.c2	cmp.l	#SPREADR,d0
+	bhs	.n
+	moveq	#1,d0
+	bra	.x
+.n	lea	32(a2),a2
+	addq.l	#4,a3
+	addq.w	#1,d6
+	cmp.w	ph_nhaz,d6
+	blo	.c
+	moveq	#0,d0
+.x	movem.l	(sp)+,d0-d3/d6/a2-a4	; (the flags stay)
+	rts
+
 ; ---- the hazards: fire, steam vents, currents, thorns, the particles, the plates, the mud,
 ; the safe place -------------------------------------------------------------------------------
 
@@ -2333,9 +2524,17 @@ hazards:
 	bsr	plates
 	bsr	mud
 	bra	safeplace
-.fire	tst.w	(a1)			; 1: alight
+.fire	move.w	(a1),d0			; 1: alight, 3: burnt out
+	cmp.w	#3,d0
+	beq	.fout
+	tst.w	d0
 	bne	.f1
-	btst	#0,1(a0)		; (lit from the start, or when you come near)
+	btst	#1,1(a0)		; (catching from a fire burning near it)
+	beq	.fn
+	bsr	catches
+	beq	.fout
+	bra	.fig
+.fn	btst	#0,1(a0)		; (lit from the start, or when you come near)
 	beq	.f0
 	bsr	hzdist
 	tst.l	d1
@@ -2349,11 +2548,30 @@ hazards:
 	lsl.l	#8,d1
 	cmp.l	d1,d0
 	bhs	.fout
-	moveq	#SFX_IGNITE,d0
+.fig	moveq	#SFX_IGNITE,d0
 	move.l	#$c0000,d4
 	bsr	hzsnd
 .f0	move.w	#1,(a1)
-.f1	move.w	ticksum,d0		; it flickers: its height h (1 + sin / 8)
+	lea	hzage,a2
+	move.w	d7,d0
+	add.w	d0,d0
+	clr.w	(a2,d0.w)
+.f1	lea	hzage,a2		; (how long it has burned)
+	move.w	d7,d0
+	add.w	d0,d0
+	move.w	(a2,d0.w),d1
+	add.w	dt,d1
+	cmp.w	#$7000,d1
+	blo	.fa
+	move.w	#$7000,d1
+.fa	move.w	d1,(a2,d0.w)
+	btst	#2,1(a0)		; (one that burns out: gone after BURNT)
+	beq	.fb
+	cmp.w	#BURNT,d1
+	blo	.fb
+	move.w	#3,(a1)
+	bra	.fout
+.fb	move.w	ticksum,d0		; it flickers: its height h (1 + sin / 8)
 	mulu	#1500,d0
 	move.w	d7,d1
 	mulu	#9973,d1
@@ -2825,7 +3043,26 @@ move:
 	sub.l	d0,d7
 .mu1	move.w	dt,d0			; (the machete bobs while walking)
 	add.w	d0,bob
-.still	tst.w	pusht			; a blow's push, a current's drift
+.still	tst.b	onslip			; (on something slippery: the slide changes slowly)
+	beq	.sl0
+	move.l	slipx,d0
+	move.l	d6,d1
+	sub.l	d0,d1
+	asr.l	#4,d1
+	add.l	d1,d0
+	move.l	d0,slipx
+	move.l	d0,d6
+	move.l	slipy,d0
+	move.l	d7,d1
+	sub.l	d0,d1
+	asr.l	#4,d1
+	add.l	d1,d0
+	move.l	d0,slipy
+	move.l	d0,d7
+	bra	.sl1
+.sl0	move.l	d6,slipx
+	move.l	d7,slipy
+.sl1	tst.w	pusht			; a blow's push, a current's drift
 	beq.s	.pu0
 	move.w	dt,d0
 	sub.w	d0,pusht
@@ -2993,6 +3230,12 @@ wade:
 	moveq	#SFX_SPLASH,d0
 	bsr	sfx
 .w0	move.b	d1,inwade
+	moveq	#0,d1			; (and on something slippery: surface 5)
+	tst.b	ground
+	beq	.w1
+	cmp.b	#5,surf
+	seq	d1
+.w1	move.b	d1,onslip
 	rts
 
 ; the solid creatures (the type's flag bit 1: the water buffalo): the player can't walk into
@@ -3227,6 +3470,21 @@ waystones:
 	addq.w	#1,d7
 	cmp.w	ph_nsave,d7
 	blt	.w
+.x	rts
+
+; the sockets (the jungle's arch): one lit for each treasure found
+sockets:
+	move.l	ph_sprsock,a4
+	COUNT	ph_nsock,d7,.x
+	moveq	#0,d6
+.s	move.b	#90,d0
+	cmp.w	idols,d6
+	bge	.l
+	move.b	#255,d0
+.l	move.b	d0,30(a4)
+	lea	32(a4),a4
+	addq.w	#1,d6
+	dbra	d7,.s
 .x	rts
 
 ; 1-8: use what is in that place in the pack
@@ -3707,6 +3965,11 @@ hudbar:
 ; ---- the enemies ----------------------------------------------------------------------------------
 
 enemies:
+	move.w	jagt,d0			; (a jaguar's hunting, heard by the birds)
+	sub.w	dt,d0
+	bpl	.jt
+	moveq	#0,d0
+.jt	move.w	d0,jagt
 	; wake the sleepers once enough idols are found
 	lea	enram,a1
 	COUNT	ph_nen,d7,.x
@@ -4050,7 +4313,10 @@ think:
 	move.l	E_HOMEZ(a1),ftz
 	bsr	flyto
 	bra	.grav
-.pounce	; a pouncer: crouches, then leaps at the player
+.pounce	; a pouncer: crouches, then leaps at the player (the birds near it fly off)
+	move.l	E_X(a1),jagx
+	move.l	E_Y(a1),jagy
+	move.w	#60,jagt
 	move.w	E_MODE(a1),d3
 	cmp.w	#1,d3
 	beq	.pcr
@@ -4429,11 +4695,25 @@ think:
 	add.w	#150,d3
 	move.w	d3,E_T2(a1)
 	bra	.grav
-.perch	; a percher: sits still (mode 0); the player near, it flies off up and away (1), then
-	; glides down ahead till it lands (2)
+.perch	; a percher: sits still (mode 0); the player near (or a jaguar hunting near it), it
+	; flies off up and away (1), then glides down ahead till it lands (2)
 	tst.b	over
-	bne.s	.pe2
-	cmp.l	#PERCHR,E_DIST(a1)
+	bne	.pe2
+	tst.w	jagt
+	beq	.pj
+	move.l	E_X(a1),d3
+	sub.l	jagx,d3
+	bpl	.pj1
+	neg.l	d3
+.pj1	cmp.l	#JAGNEAR,d3
+	bhs	.pj
+	move.l	E_Y(a1),d3
+	sub.l	jagy,d3
+	bpl	.pj2
+	neg.l	d3
+.pj2	cmp.l	#JAGNEAR,d3
+	blo	.pst
+.pj	cmp.l	#PERCHR,E_DIST(a1)
 	bgt.s	.pe2
 	move.l	E_Z(a1),d3
 	sub.l	pz,d3
@@ -4441,7 +4721,7 @@ think:
 	neg.l	d3
 .pe0	cmp.l	#$30000,d3
 	bhs.s	.pe2
-	cmp.w	#1,E_MODE(a1)
+.pst	cmp.w	#1,E_MODE(a1)
 	beq.s	.pe1
 	move.w	#1,E_MODE(a1)		; (startled: its sound)
 	move.l	d0,-(sp)
@@ -5729,10 +6009,10 @@ t_begin:	dc.b	" SPACE, F OR A CLICK: A NEW JOURNEY ",0
 t_quit:		dc.b	" Q TO QUIT ",0
 	even
 
-f_common:	dc.b	20,"/GAMES/VC/VINECOMMON"
-f_sound:	dc.b	17,"/GAMES/VC/VINESND"
-f_phase:	dc.b	16,"/GAMES/VC/PHASE7"		; (the digit: loadphase's)
-f_save:		dc.b	16,"/GAMES/VC/SAVE68"
+f_common:	dc.b	14,"/VC/VINECOMMON"
+f_sound:	dc.b	11,"/VC/VINESND"
+f_phase:	dc.b	10,"/VC/PHASE7"		; (the digit: loadphase's)
+f_save:		dc.b	10,"/VC/SAVE68"
 t_cant:		dc.b	13,"VINECROWN: CAN'T LOAD ",0
 t_loadcon:	dc.b	13,"VINECROWN: LOADING, PLEASE WAIT ",0
 t_load2:	dc.b	"LOADING",0
@@ -5768,6 +6048,7 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_CROAK,SFX_CROAK,SFX_HIT,SFX_CROAK		; frog
 		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; carp
 		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; butterflies
+		dc.b	SFX_PEACOCK,SFX_PEACOCK,SFX_HIT,SFX_PEACOCK	; peacock
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"
@@ -5804,6 +6085,7 @@ enram:		ds.b	ESZ*MAXEN
 dartram:	ds.b	6*MAXDART	; per dart: its flight so far (-1 none), the timer
 	even
 hzram:		ds.w	2*MAXHAZ	; per hazard: its state, its timer
+hzage:		ds.w	MAXHAZ		; per fire: how long it has burned (ticks)
 projram:	ds.b	PRSZ*MAXPROJ	; the thrown spears
 sv_end:
 SVSIZE		equ	sv_end-sv_begin
@@ -5832,6 +6114,13 @@ mudtime:	ds.w	1
 platest:	ds.b	MAXPLATE	; each plate stood on last frame
 inmud:		ds.b	1
 inwade:		ds.b	1		; wading in the shallows
+onslip:		ds.b	1		; standing on something slippery
+	even
+slipx:		ds.l	1		; the slide on it (a frame's step)
+slipy:		ds.l	1
+jagx:		ds.l	1		; a jaguar hunting: where it is (the perchers fly off from it)
+jagy:		ds.l	1
+jagt:		ds.w	1		; (while this counts down)
 	even
 ebeh:		ds.w	1		; think: the enemy's behaviour
 ftx:		ds.l	1		; flyto: where to
@@ -5968,4 +6257,8 @@ ph_npart:	ds.w	1
 ph_nplate:	ds.w	1
 ph_proj:	ds.l	1		; (version 4) the thrown spears' MATRIX commands
 ph_nproj:	ds.w	1
+ph_sprsock:	ds.l	1		; (version 5) the sockets' sprites (lit as the treasure is found)
+ph_nsock:	ds.w	1
 iobuf:		ds.b	1024		; the MLI's buffer for an open file
+vzhdr:		ds.b	16		; a file's first bytes: a packed file's header
+vzdma:		ds.b	16		; the DMA's parameter block (unpacking)

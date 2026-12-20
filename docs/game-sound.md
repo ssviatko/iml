@@ -180,9 +180,9 @@ Memory
   foundrysnd.bin.
 
 * **Vinecrown:** the sounds are at $200000-$23F185, after the common 3D data. They are
-  their own file, VINESND on the GAMES volume, which the game loads when it starts. In
+  their own file, VINESND on the VC volume, which the game loads when it starts. In
   Vinecrown T turns the sound on and off (the driver's modes all and silent; there is no
   music), and effects are panned by their direction from where the player faces (docs/vinecrown.md).
 
 The 68000 files have the sounds at the same addresses, through org (Vinecrown loads them
-from the GAMES volume instead).
+from the VC volume instead).

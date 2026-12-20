@@ -158,4 +158,8 @@ b.effect('croak', concat(*[mix(sweep(R, 0.09, 260, 200, w_saw(), decay=3, vol=0.
                                noise(R, 0.09, 700, 6, rnd=random.Random(90 + i), vol=0.3)) + [0] * 600
                            for i in range(3)]))
 
+# ---- phase 2: the jungle's peacock (its loud two-part cry, "may-AWW")
+b.effect('peacock', concat(sweep(R, 0.16, 900, 1300, w_saw(), decay=2, vol=0.4),
+                           sweep(R, 0.42, 1500, 1050, w_saw(), curve=0.7, decay=2.5, vol=0.45)), vol=0xa000)
+
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')
