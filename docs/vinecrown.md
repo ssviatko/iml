@@ -36,10 +36,13 @@ not found": check that vol1 points at vc.vol).
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
 enemy can reach you. Space, F or Ctrl starts a new journey at the first phase on the
-volume; a mouse click starts it with mouse look on. C continues from the last save (the
+volume; a mouse click starts it too. Mouse look is on from the start: M turns it off and
+lets the mouse go, for the rest of the desktop, and on again. C continues from the last save (the
 title shows its phase), and 1-7 start at that phase (the title lists them: 1 the
-village, 2 the jungle, 3 the gorge, 7 the ziggurat; 0 the proving ground). Q asks "QUIT
-VINECROWN?" and everything stands still: Y goes back to the monitor, any other key goes on. In the game the status bar shows your health, the pack, the treasure found
+village, 2 the jungle, 3 the gorge, 7 the ziggurat; 0 the proving ground). Q in the game asks "BACK
+TO THE TITLE?" and everything stands still: Y goes to the title (the journey can be
+continued from its last waystone, C), any other key goes on. Q on the title asks "QUIT
+VINECROWN?": Y goes back to the monitor. In the game the status bar shows your health, the pack, the treasure found
 against the quota ("IDOLS 1/3", green once met), your lives, "RELIC" once the phase's
 relic is found, and a line for messages or help.
 
@@ -59,9 +62,9 @@ The keys
 | 1-8                    | use what is in that place in the pack (a herb heals 40) |
 | C                      | on the title: continue from the last save |
 | 0-7                    | on the title: start at that phase |
-| M                      | mouse look on or off: across turns, up and down looks |
+| M                      | mouse look off (the mouse let go) or on (on at the start): across turns, up and down looks |
 | T                      | the sound on or off |
-| Q                      | quit (asks first: Y quits, any other key goes on) |
+| Q                      | in the game: back to the title; on the title: quit (each asks first: Y, any other key goes on) |
 
 The keys are read from the key map, so several can be held at once. With tconsole or
 nconsole there is no key map: each key press is then a short step, the turn keys (Left

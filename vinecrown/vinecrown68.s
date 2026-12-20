@@ -334,6 +334,7 @@ start:
 	st	vidup			; (loading from now on says so on the screen)
 	clr.b	IO_GR_SPRITES_ON
 	clr.l	IO_GR_LAYER
+	or.b	#$80,IO_MOUSE_REL	; (mouse look on from the start: M lets the mouse go)
 	move.b	d0,IO_KEYQ_CLEAR
 	move.b	d0,IO_MOUSEQ_CLEAR
 	bsr	snd_init
@@ -369,7 +370,16 @@ loop:
 	or.b	#$20,d0			; (lower case)
 	move.b	d0,askch
 	cmp.b	#'y',d0
-	beq	quit
+	bne.s	.aq1
+	clr.b	askq			; yes: on the title, quit; in the game, back to the title
+	clr.w	msgtime			; (the journey goes on from its last waystone: C)
+	clr.b	askch
+	tst.b	title
+	bne	quit
+	clr.b	inter
+	st	title
+	bsr	newgame
+	clr.w	msgtime
 .aq1	bsr	input
 	tst.b	askq
 	beq.s	.aq3
@@ -395,7 +405,10 @@ loop:
 	clr.b	quitnow
 	st	askq
 	lea	m_askq,a0
-	bsr	say
+	tst.b	title
+	bne.s	.aq5
+	lea	m_askt,a0
+.aq5	bsr	say
 .aq4
 	tst.b	togglet			; T: the sound on or off (the driver's modes: all, silent)
 	beq.s	.t1
@@ -6104,7 +6117,7 @@ div10:
 	swap	d1
 	rts
 
-helptext:	dc.b	"WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  1-8 USE  M MOUSE  T SOUND  Q QUIT",0
+helptext:	dc.b	"WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  1-8 USE  M MOUSE  T SOUND  Q TITLE",0
 m_gate:		dc.b	"A GATE SINKS INTO THE STONE",0
 m_vine:		dc.b	"YOU CUT THROUGH THE VINES",0
 m_fruit:	dc.b	"SWEET FRUIT RESTORES YOU",0
@@ -6131,6 +6144,7 @@ m_usetorch:	dc.b	"KEEP THE TORCH FOR THE CAVES AHEAD",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
 m_askq:		dc.b	"QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON",0
+m_askt:		dc.b	"BACK TO THE TITLE? Y GOES, ANY OTHER KEY STAYS",0
 m_pit:		dc.b	"YOU FALL INTO THE DARK",0
 m_swept:	dc.b	"THE RIVER SWEEPS YOU DOWNSTREAM",0
 m_steal:	dc.b	"A THIEF! IT RUNS OFF WITH YOUR TREASURE",0
@@ -6163,7 +6177,7 @@ t_select:	dc.b	" 1-7  START AT A PHASE ",0
 t_phases:	dc.b	"1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND",0
 t_name:		dc.b	"VINECROWN",0
 t_tag:		dc.b	" THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ",0
-t_mouse0:	dc.b	" M  MOUSE LOOK: OFF ",0
+t_mouse0:	dc.b	" M  MOUSE LOOK: OFF (THE MOUSE IS FREE) ",0
 t_mouse1:	dc.b	" M  MOUSE LOOK: ON  ",0
 t_snd0:		dc.b	" T  SOUND: OFF      ",0
 t_snd1:		dc.b	" T  SOUND: ON       ",0

@@ -656,6 +656,9 @@ start:
 	sta IO_KEYQ_CLEAR
 	sta IO_MOUSEQ_CLEAR
 	sta IO_VIEWPAGE
+	lda IO_MOUSE_REL		; (mouse look on from the start: M lets the mouse go)
+	ora #$80
+	sta IO_MOUSE_REL
 	+A16
 	lda #$ffff			; (loading from now on says so on the screen)
 	sta vidup
@@ -700,7 +703,17 @@ loop:
 	lda askch
 	cmp #'y'
 	bne .aq1
+	stz askq			; yes: on the title, quit; in the game, back to the title
+	stz msgtime			; (the journey goes on from its last waystone: C)
+	stz askch
+	lda title
+	beq +
 	jmp quit
++	stz inter
+	lda #$ffff
+	sta title
+	jsr newgame
+	stz msgtime
 .aq1	jsr input
 	lda askq
 	beq .aq3
@@ -726,8 +739,12 @@ loop:
 	stz quitnow
 	lda #$ffff
 	sta askq
-	lda #m_askq
-	jsr say
+	lda title
+	bne +
+	lda #m_askt
+	bra ++
++	lda #m_askq
+++	jsr say
 .aq4	lda togglet			; T: the sound on or off (the driver's modes: all, silent)
 	beq +
 	jsr snd_cycle
@@ -8516,7 +8533,7 @@ divn:
 	plx
 	rts
 
-helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  1-8 USE  M MOUSE  T SOUND  Q QUIT", 0
+helptext:	!text "WASD MOVE  SPACE JUMP  F/CTRL/CLICK SWING  1-8 USE  M MOUSE  T SOUND  Q TITLE", 0
 m_gate:		!text "A GATE SINKS INTO THE STONE", 0
 m_vine:		!text "YOU CUT THROUGH THE VINES", 0
 m_fruit:	!text "SWEET FRUIT RESTORES YOU", 0
@@ -8550,6 +8567,7 @@ m_uselamp:	!text "KEEP THE LANTERN FOR THE DARK PLACES AHEAD", 0
 m_totem:	!text "THE TOTEM CRUMBLES. YOU LIVE ON!", 0
 m_noph:		!text "THAT PHASE ISN'T ON THE VOLUME", 0
 m_askq:		!text "QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON", 0
+m_askt:		!text "BACK TO THE TITLE? Y GOES, ANY OTHER KEY STAYS", 0
 t_sp:		!text " ", 0
 t_of:		!text " OF ", 0
 t_extra:	!text " (EXTRA)", 0
@@ -8575,7 +8593,7 @@ t_select:	!text " 1-7  START AT A PHASE ", 0
 t_phases:	!text "1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND", 0
 t_name:		!text "VINECROWN", 0
 t_tag:		!text " THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ", 0
-t_mouse0:	!text " M  MOUSE LOOK: OFF ", 0
+t_mouse0:	!text " M  MOUSE LOOK: OFF (THE MOUSE IS FREE) ", 0
 t_mouse1:	!text " M  MOUSE LOOK: ON  ", 0
 t_snd0:		!text " T  SOUND: OFF      ", 0
 t_snd1:		!text " T  SOUND: ON       ", 0
