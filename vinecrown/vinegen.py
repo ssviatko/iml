@@ -240,13 +240,21 @@ def t_carved():
     return from_rgb(a, 64, 64)
 
 
-def t_water():
-    n = vnoise(64, 64, 16, 61)
+NWATERF = 8                 # the water's frames: the programs swap them (flowing, rippling)
+
+
+def t_water(f=0):
+    # (frame f: the pattern moved on 8 texels along v, and a second, finer one across it, so
+    # the surface flows and shimmers as the frames go round)
+    n = np.roll(vnoise(64, 64, 16, 61), 8 * f, axis=0)
+    m = np.roll(vnoise(64, 64, 8, 62), 8 * f, axis=1)
     a = np.zeros((64, 64, 3))
     for y in range(64):
         for x in range(64):
-            k = n[y, x]
+            k = 0.75 * n[y, x] + 0.25 * m[y, x]
             a[y, x] = (0.1 + 0.15 * k, 0.35 + 0.25 * k, 0.32 + 0.25 * k)
+            if k > 0.82:
+                a[y, x] = (0.55, 0.75, 0.75)    # (glints)
     return from_rgb(a, 64, 64)
 
 
@@ -1262,6 +1270,7 @@ textures = [
     ('T_CLIFF', t_cliff()),
     ('T_CARVED', t_carved()),
     ('T_WATER', t_water()),
+] + [('T_WATERF%d' % _f, t_water(_f)) for _f in range(1, NWATERF)] + [
     ('T_SPIKEFLOOR', t_spikefloor()),
     ('T_SKY', t_sky()),
     ('T_SKYTOP', t_flat(rgb(0.25, 0.45, 0.85))),
@@ -2135,7 +2144,7 @@ def f_add(vs, ns, ts, dark=1.0, add=0.0):
         FTB.append(b)               # (the first vertex of what it is part of)
 
 
-def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0, add=0.0):
+def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0, add=0.0, caps=None):
     # a tube along the points path, its radius at each; facing out
     path = [np.array(p, float) for p in path]
     vs, ns, ts = [], [], []
@@ -2164,6 +2173,23 @@ def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0, add=0.0
             v0, v1 = -vrow[i], -vrow[i + 1]
             ts.append((a, b, c, tex, [(u0, v0), (u1, v0), (u1, v1)], 3, 0))
             ts.append((a, c, d, tex, [(u0, v0), (u1, v1), (u0, v1)], 3, 0))
+    if caps:                            # (its ends closed, in the texture caps: a fallen trunk's
+        for end in (0, len(path) - 1):  # cut ends; open, it could be seen through)
+            ring = list(range(end * sides, end * sides + sides))
+            ctr = sum(vs[k] for k in ring) / sides
+            d = path[min(end + 1, len(path) - 1)] - path[max(end - 1, 0)]
+            d = d / np.linalg.norm(d) * (-1 if end == 0 else 1)
+            ci = len(vs)
+            vs.append(ctr)
+            ns.append(d)
+            for k in range(sides):
+                a, b = ring[k], ring[(k + 1) % sides]
+                if np.dot(np.cross(vs[a] - ctr, vs[b] - ctr), d) < 0:
+                    a, b = b, a
+                ts.append((ci, a, b, caps, [(16, 16), (16 + 14 * math.cos(2 * math.pi * k / sides),
+                                                       16 + 14 * math.sin(2 * math.pi * k / sides)),
+                                            (16 + 14 * math.cos(2 * math.pi * (k + 1) / sides),
+                                             16 + 14 * math.sin(2 * math.pi * (k + 1) / sides))], 3, 0))
     f_add(vs, ns, ts, dark, add=add)
 
 
@@ -2580,7 +2606,8 @@ def f_fallen(x0, y0, x1, y1, z, rad, seed):
     path = [p0 + (p1 - p0) * k / 5 + (0, 0, 0.04 * math.sin(k * 1.3)) for k in range(6)]
     # (lit from all round as well: in the shade under the canopy its far side was black, and
     # looked hollow)
-    f_tube(path, [rad * 1.1, rad, rad, rad * 0.95, rad * 0.9, rad * 0.8], 7, 'T_MOSS', r, rough=0.06, add=0.3)
+    f_tube(path, [rad * 1.1, rad, rad, rad * 0.95, rad * 0.9, rad * 0.8], 7, 'T_MOSS', r, rough=0.06, add=0.3,
+           caps='T_PLANK')
     d = (p1 - p0) / np.linalg.norm(p1 - p0)
     sd = np.array((-d[1], d[0], 0))
     for s in (1, -1):                   # (a broken branch stub or two)
@@ -2698,6 +2725,12 @@ for i, (n, (w, h, fmt, px)) in enumerate(textures):
     patch('TEXTAB', i * 12, e)
     if i < NCOMTEX:
         patch('COMMONTEX', i * 12, e)
+# the water's frames' texels, for the programs to swap into the water's texture entry
+# (WATERENT: in the phase's table, at the same place in every phase)
+bank('C')
+place('WATERFRAMES', b''.join(struct.pack('<I', sym['_tx%d' % TX[n_]])
+                              for n_ in ['T_WATER'] + ['T_WATERF%d' % _f for _f in range(1, NWATERF)]))
+assert sym['TEXTAB'] == PHASE + PHDRSIZE
 bank('P')
 place('VERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in verts))
 place('SKYVERTS', b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in sky_v))
@@ -3226,6 +3259,7 @@ common.update({
     'MAXHAZ': MAXHAZ, 'MAXPLATE': MAXPLATE, 'MAXPART': MAXPART,
     'EYE': fx(EYE), 'HALFZ': fx(HALF[2]), 'NPOSES': VM.NPOSES, 'P_WALK0': VM.WALK0, 'P_STRIKE0': VM.STRIKE0,
     'P_HURT': VM.HURT0, 'P_DEAD0': VM.DEAD0, 'P_SLEEP': VM.SLEEP0, 'BARX': BARX, 'BARW': BARW, 'NCOMTEX': NCOMTEX,
+    'NWATERF': NWATERF, 'WATERENT': PHASE + PHDRSIZE + 12 * TX['T_WATER'],
 })
 for n, i in TX.items():
     common[n] = i

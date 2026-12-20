@@ -543,6 +543,7 @@ loop:
 	add.l	d0,phticks
 	add.l	d0,totticks
 .ck
+	bsr	waterflow
 	bsr	lean
 	bsr	tint
 	bsr	camera
@@ -1520,6 +1521,15 @@ conhex:
 	rts
 
 ; ---- little helpers ----------------------------------------------------------------------------
+
+; the water flows: its texture entry takes the next of its frames every 8 ticks
+waterflow:
+	bsr	getticks
+	lsr.w	#1,d0
+	and.w	#(NWATERF-1)<<2,d0
+	lea	WATERFRAMES,a0
+	move.l	(a0,d0.w),WATERENT
+	rts
 
 getticks:
 	move.b	IO_TICKS+1,d0

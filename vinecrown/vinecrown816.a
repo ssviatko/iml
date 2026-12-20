@@ -947,6 +947,7 @@ loop:
 	adc #0
 	sta totticks+2
 +
+	jsr waterflow
 	jsr lean
 	jsr tint
 	jsr camera
@@ -2865,6 +2866,18 @@ msfx:
 ; pa = the mover's table entry, X its RAM; r6 = where it is, r5 = where it was, r3, r4 = its
 ; low and high
 !zone movers
+; the water flows: its texture entry takes the next of its frames every 8 ticks
+waterflow:
+	lda IO_TICKS
+	lsr
+	and #(NWATERF-1)<<2
+	tax
+	lda WATERFRAMES,x
+	sta WATERENT
+	lda WATERFRAMES+2,x
+	sta WATERENT+2
+	rts
+
 movers:
 	+mov32 pa, ph_movertab
 	ldx #0
