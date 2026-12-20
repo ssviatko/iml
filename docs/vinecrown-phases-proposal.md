@@ -230,6 +230,93 @@ below, mist rising (fog, white), and a great waterfall at the gorge's end.
 - Editors note: Phase 3 should offer the player the ability to find a portable light source like a torch to
 be used in phase 4
 
+### The gorge: build plan
+
+Written before building, so it can be built in steps across sessions. gorge.py, phase 3,
+in the shape every phase now has ("Every phase's shape").
+
+**The map.** A gorge running south to north, 72 cells across by 156 long inside its DMZ
+(about the jungle's area, 100 x 184 in all). The DMZ here is the gorge's own rock: the
+walls rise to the rim (z 0), with jungle on the rim beyond (dmz_build's banks and cheap
+trees on top). The river runs down the middle at z -14 (water surface; its bed -17), the
+ledges lie between -12 and -1 on both walls, and the waterfall drops from the rim at the
+north end into a pool. Side ravines off the gorge have no river: their floor is below
+VOIDZ (-30), the bottomless drops into the mist.
+* **Way in:** a path along the rim from the jungle (the DMZ path, at z 0), then switchback
+  ledges down the east wall. You start on the rim path.
+* **Way out:** a ledge behind the waterfall into a dark cleft. The cleft is the exit
+  path through the DMZ (a tunnel: cells with a ceiling), and the phase ends at its end.
+  The gate: a slab across the cleft that sinks when 6 sun stones are found (mover kind
+  0, as the jungle's arch).
+* **Sightlines:** most of the gorge can be seen from the rim and the high ledges, so the
+  foliage budget matters more here: about 100k foliage triangles, mostly on the rim and
+  in pockets on the ledges.
+
+**Rewards** (the same counts the proposal gives, spread along the whole gorge): 8 sun
+stones (quota 6): one across a jump between ledges, one on a pillar in the river, one
+behind a curtain of vines, one in each side ravine's far end (two), one under a bridge
+(reached from a lower ledge), two on the switchbacks' far ends. The relic, the golden sun
+disk, on the highest ledge (a climb up broken steps from a bridge's west end). A totem,
+herbs and fruit as usual; 6 waystones (one on the rim, one on each major landing).
+**The torch** (editor's note): pickup kind 6, kept in the pack like the lantern, found
+in a hermit's niche on a ledge. Its light comes with the caves (phase 4), where it and
+the lantern are the light you carry (the torch brighter, the lantern lasting).
+
+**What it reuses** (no program changes):
+* falling rocks: mover kind 4 (falling stones), set off as you pass;
+* rockslides: kind 5 (boulders) rolling down chutes in the walls, several in a row;
+* bridge planks that fall away: kind 7 (collapsing planks);
+* the river's pull: hazard kind 2 (currents) along its length;
+* the drops: VOIDZ (the scream and the return to the last safe place);
+* vine curtains (kind 3), thorns on the rim, waystones, the arch-style gate;
+* the mist: LIGHT mode 1 with a white fog colour (the hardware has it; vinegen's light
+  command takes a fog colour from the phase, FOG = (mode, start, colour), a few lines);
+* vipers, creepers, fish (shoal), the percher (egrets), the flier (bats' code for hornets
+  as a start).
+
+**What is new** (both programs, each tested on both):
+1. **Swept downstream** (hazard kind 4, a sweep box): falling into the river anywhere
+   inside one carries you to its landing (x, y, z in the hazard's numbers) with a splash,
+   10 damage and a message ("THE RIVER SWEEPS YOU DOWNSTREAM"). Five or six boxes along
+   the river, each with the landing just below it. Small: a test of the box and a jump.
+2. **Swaying bridges** (mover kind 9, sway): a mover that rocks about its long axis (its
+   MATRIX turned by a sine, as a swing's but a few degrees), carrying the player standing
+   on it as platforms do. The deck's planks that fall are kind 7 movers placed in the
+   bridge's line, not on the swaying part, so the two kinds don't have to be combined:
+   the bridge sways at its ends, and its middle stretch has the loose planks.
+3. **Hornet swarm** (enemy type 19, behaviour 11): a cloud of 8-12 tiny fliers drawn as
+   one model with several bodies (vinemodels: a rig of small parts orbiting the
+   middle), chasing at a flier's speed, stinging for 2 every half second while you are
+   in it, giving up past a distance (best outrun). Hit points 1: a swing scatters it.
+4. **Eagles** (type 20, behaviour 12, circler, calm): a big bird circling high over the
+   gorge on a path round a point (no collision, harmless).
+5. **Egrets** (type 21): the percher's behaviour with a new model (white, long legs).
+6. **Torch** pickup kind 6 (kept, no effect until the caves).
+7. **Sounds:** the waterfall's roar (heard in a sphere round the falls, louder near),
+   the river, rope creak, a rockslide's rumble, hornets' buzz, an eagle's cry, an egret's
+   croak (about 7 effects).
+8. **Textures:** layered cliff rock, wet rock, rope, the sun stone, the sun disk, the
+   torch, hornet, eagle and egret skins, falling water (an animated or scrolling texture
+   for the falls: two textures swapped by the program each few frames, or the falls as
+   a mover moved down and back, the cheaper way), spray (about 12).
+
+**Build steps** (each ends with both programs building and a test run on both):
+1. gorge.py's layout with what it reuses: the walls, ledges, river, ravines, the rim and
+   DMZ, the paths, bridges as plain decks, the falling rocks, rockslides and planks,
+   currents, the rewards, the waystones, the gate. Test: walk in, the gate, the exit
+   (phase 3 then loads phase 7 until the caves exist), a drop, a current.
+2. Fog: FOG in the phase file, the light command. Test the look at the rim and the river.
+3. Swept downstream (kind 4). Test a fall into each stretch.
+4. Swaying bridges (kind 9). Test standing on one, and the loose planks.
+5. The creatures: hornets, eagles, egrets (models, types, behaviours), placed. Test each.
+6. Sounds and textures, the torch.
+7. Balance, the docs (docs/vinecrown.md: "The waterfall gorge"), the proposal's notes.
+
+**Budgets:** creatures about 40 (6 hornet swarms, 10 vipers, 6 creepers, 4 eagles, 8
+fish, 6 egrets); movers under 64 (gate, ~10 falling rocks, ~12 boulders in 4 chutes,
+~12 planks, ~6 bridges, vines); hazards under 100 (currents, sweeps, thorns). The phase
+should stay under the 9MB window unpacked (expect 6-8MB).
+
 Phase 4: The Caves
 ------------------
 
