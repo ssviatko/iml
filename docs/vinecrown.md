@@ -232,6 +232,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Sinking mud** slows you to 3/8, pulls you down (the view sinks), stops you jumping
   when deep and hurts when deeper. You come back up out of it.
 * **Currents** in the water carry you along.
+* **A river that sweeps you downstream** (the gorge): fall in, and it puts you on the ledge
+  at the stretch's end, hurt (10), with a splash.
 * **Shallows** (the village's paddies, the floor's surface byte 4) slow you to 3/4 while
   you wade, with a splash as you step in. They don't hurt.
 * **Slippery** ground (surface byte 5: the jungle's mossy logs): your speed follows the
@@ -490,7 +492,8 @@ The **tables** for stage 3:
   spin or amplitude, its way (the byte at +56; a gate's: 0 it sinks to its low, 1 it lifts
   to its high, as the village gate's bar), its damage, its delay and its rate. Boulders and swings are
   built round (0, 0, 0), and the program writes their whole MATRIX each frame.
-* **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns), flags
+* **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns, 4 swept: its landing x, y as 8.8 in a, b, z
+  its height), flags
   (fire: 1 lit when you come near), damage, where it is, its size (radius and height, or
   half widths) and three numbers that depend on the kind (a fire's trigger and its flame's
   MATRIX; a vent's period, blast and start; a current's drift a tick; the thorns' height).

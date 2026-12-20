@@ -3704,6 +3704,9 @@ hazards:
 +	cmp #2
 	bne +
 	jmp .curr
++	cmp #4
+	bne +
+	jmp .sweep
 +	jmp .thorn
 .next	+advp pa, 32
 	inx
@@ -3950,6 +3953,55 @@ hazards:
 	dec tk
 	bne -
 .c9	jmp .next
+.sweep	lda wet				; in the water in its box: carried to its landing (x, y
+	bne +				; at +24, +26: 8.8; z at +12), hurt, with a splash
+	jmp .next
++	+ldy32 r0, pa, 4
+	+sub32 r0, px
+	+abs32 r0
+	+ldy32 r1, pa, 16
+	+diff r0, r1
+	+jge .next
+	+ldy32 r0, pa, 8
+	+sub32 r0, py
+	+abs32 r0
+	+ldy32 r1, pa, 20
+	+diff r0, r1
+	+jge .next
+	ldy #24
+	lda [pa], y
+	jsr r1w88
+	+mov32 px, r1
+	+mov32 safex, r1
+	ldy #26
+	lda [pa], y
+	jsr r1w88
+	+mov32 py, r1
+	+mov32 safey, r1
+	+ldy32 r1, pa, 12
+	+mov32 pz, r1
+	+mov32 safez, r1
+	stz vz
+	stz vz+2
+	stz wet
+	lda #SFX_SPLASH
+	jsr sfx
+	lda #m_swept
+	jsr say
+	lda pa				; (hurt: X and pa kept round it)
+	pha
+	lda pa+2
+	pha
+	phx
+	ldy #2
+	lda [pa], y
+	jsr hurt
+	plx
+	pla
+	sta pa+2
+	pla
+	sta pa
+	jmp .next
 .thorn	+ldy32 r0, pa, 12		; touching it (level with it): hurts, and pushed out
 	+mov32 r1, pz
 	+addc32 r1, HALFZ
@@ -8381,6 +8433,7 @@ m_fruit:	!text "SWEET FRUIT RESTORES YOU", 0
 m_wake:		!text "STONE STIRS SOMEWHERE ABOVE...", 0
 m_dead:		!text "YOU HAVE FALLEN", 0
 m_pit:		!text "YOU FALL INTO THE DARK", 0
+m_swept:	!text "THE RIVER SWEEPS YOU DOWNSTREAM", 0
 m_mud:		!text "SINKING MUD! GET OUT OF IT", 0
 m_steal:	!text "A THIEF! IT RUNS OFF WITH YOUR TREASURE", 0
 m_gotback:	!text "YOU GET YOUR TREASURE BACK", 0

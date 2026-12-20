@@ -321,6 +321,12 @@ the lantern are the light you carry (the torch brighter, the lantern lasting).
    (g3d.c, docs/3d.md): the shade toward black by the level, then toward the fog by the
    depth alone. The gorge: FOG = ($0BCD, 2.6, 3). Seen on both.
 3. Swept downstream (kind 4). Test a fall into each stretch.
+   *Done 2026-12-19:* hazard kind 4 ('sweep': box x, y, rx, ry; landing lx, ly as 8.8 at
+   +24/+26, z its height) in both programs: in the water in its box, you are put at the
+   landing (the safe place too) with a splash, 10 damage and "THE RIVER SWEEPS YOU
+   DOWNSTREAM". Six stretches; each lands on the low ledge at its south end, east and west
+   by turns (the currents are gone). Tested: through a bridge's planks (both CPUs) and the
+   falls' stretch.
 4. Swaying bridges (kind 9). Test standing on one, and the loose planks.
 5. The creatures: hornets, eagles, egrets (models, types, behaviours), placed. Test each.
 6. Sounds and textures, the torch.

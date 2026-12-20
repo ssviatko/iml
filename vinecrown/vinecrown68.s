@@ -2550,6 +2550,8 @@ hazards:
 	beq	.vent
 	cmp.b	#2,d0
 	beq	.curr
+	cmp.b	#4,d0
+	beq	.sweep
 	bra	.thorn
 .next	lea	32(a0),a0
 	addq.l	#4,a1
@@ -2734,6 +2736,49 @@ hazards:
 	ror.w	#8,d0
 	muls	dt,d0
 	add.l	d0,drifty
+	bra	.next
+.sweep	tst.b	wet			; in the water in its box: carried to its landing (x, y
+	beq	.next			; at +24, +26: 8.8; z at +12), hurt, with a splash
+	GETL	4(a0),d0
+	sub.l	px,d0
+	bpl.s	.sw1
+	neg.l	d0
+.sw1	GETL	16(a0),d1
+	cmp.l	d1,d0
+	bhs	.next
+	GETL	8(a0),d0
+	sub.l	py,d0
+	bpl.s	.sw2
+	neg.l	d0
+.sw2	GETL	20(a0),d1
+	cmp.l	d1,d0
+	bhs	.next
+	moveq	#0,d0
+	move.w	24(a0),d0
+	ror.w	#8,d0
+	lsl.l	#8,d0
+	move.l	d0,px
+	move.l	d0,safex
+	moveq	#0,d0
+	move.w	26(a0),d0
+	ror.w	#8,d0
+	lsl.l	#8,d0
+	move.l	d0,py
+	move.l	d0,safey
+	GETL	12(a0),d0
+	move.l	d0,pz
+	move.l	d0,safez
+	clr.l	vz
+	clr.b	wet
+	moveq	#SFX_SPLASH,d0
+	bsr	sfx
+	move.l	a0,-(sp)
+	lea	m_swept,a0
+	bsr	say
+	move.l	(sp)+,a0
+	move.w	2(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
 	bra	.next
 .thorn	GETL	12(a0),d0		; touching it (level with it): hurts, and pushed out
 	move.l	pz,d1
@@ -6012,6 +6057,7 @@ m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
 m_askq:		dc.b	"QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON",0
 m_pit:		dc.b	"YOU FALL INTO THE DARK",0
+m_swept:	dc.b	"THE RIVER SWEEPS YOU DOWNSTREAM",0
 m_steal:	dc.b	"A THIEF! IT RUNS OFF WITH YOUR TREASURE",0
 m_gotback:	dc.b	"YOU GET YOUR TREASURE BACK",0
 m_leech:	dc.b	"A LEECH! STRIKE IT TO GET IT OFF",0

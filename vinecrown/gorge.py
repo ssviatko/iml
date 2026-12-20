@@ -237,10 +237,17 @@ def build_movers():
               delay=10)
 
 
-# the river's pull, south, along its whole length
+# the river: fall in and it sweeps you downstream, hurt, to a landing on the low ledge at the
+# south end of each stretch (six stretches, from the falls' pool to the south end); a little
+# pull south as well, felt only for the moment before
 hazards = []
-for _y in range(Y0, FALLSY - 4, 8):
-    hazards.append(dict(kind='current', x=xr(_y + 4), y=_y + 4.0, z=WATERZ - 0.3, rx=3.6, ry=4.0, dx=0, dy=-1.6))
+_yb = [Y0, 40, 66, 92, 118, 144, FALLSY]
+for _i in range(6):
+    _ya, _yz = _yb[_i], _yb[_i + 1]
+    _ly = _ya + 1.5
+    _side = 1 if _i % 2 == 0 else -1
+    hazards.append(dict(kind='sweep', x=xr((_ya + _yz) / 2), y=(_ya + _yz) / 2, z=TIERS[1][1] + 0.45 + 1 / 128,
+                        rx=10.0, ry=(_yz - _ya) / 2, lx=round(xr(_ly) + 5.0 * _side, 2), ly=_ly, dmg=10))
 plates = []
 
 trees, palms = [], []

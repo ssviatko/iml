@@ -3001,6 +3001,8 @@ def dart_b(d):
 
 
 place('DARTS', b''.join(dart_b(d) for d in darts) or bytes(16))
+# (4 swept downstream: in the water in its box, you are put at its landing: a, b its x, y
+# (8.8), z its z, with damage)
 # the hazards, 32 bytes: kind (0 fire, 1 a steam vent, 2 a current, 3 thorns), flags (a
 # fire: 1 set alight when you come near), damage, x, y, z (a current: the water's surface; a
 # thorn bush: its foot), half sizes x, y (a fire, a vent: its radius and height), then a, b
@@ -3009,7 +3011,7 @@ place('DARTS', b''.join(dart_b(d) for d in darts) or bytes(16))
 # model's MATRIX; a vent: its first wait (ticks) and its lift (16.16 a tick, in the high word))
 hz_b = b''
 for i, hz in enumerate(hazards):
-    k = ('fire', 'vent', 'current', 'thorns').index(hz['kind'])
+    k = ('fire', 'vent', 'current', 'thorns', 'sweep').index(hz['kind'])
     if k == 0:
         a_, b_, c_ = int(hz.get('trig', 0) * 256), 0, sym['WORLDLIST'] + offs['L_FLM%d' % i]
         rx, ry = hz['r'], hz['h']
@@ -3019,6 +3021,9 @@ for i, hz in enumerate(hazards):
         rx, ry = hz['r'], hz['ry']
     elif k == 2:
         a_, b_, c_ = int(round(hz['dx'] / 60 * 65536)) & 0xffff, int(round(hz['dy'] / 60 * 65536)) & 0xffff, 0
+        rx, ry = hz['rx'], hz['ry']
+    elif k == 4:                        # (swept: z is where you are put, its floor + 0.45)
+        a_, b_, c_ = int(round(hz['lx'] * 256)), int(round(hz['ly'] * 256)), 0
         rx, ry = hz['rx'], hz['ry']
     else:
         a_, b_, c_ = int(hz['h'] * 256), 0, 0
