@@ -47,8 +47,20 @@ b.effect('dead', concat(sweep(R, 0.3, 300, 160, w_tri(), decay=2, vol=0.8),
 b.effect('jump', sweep(R, 0.08, 160, 260, w_tri(), decay=4, vol=0.4), vol=0x8000)
 b.effect('land', mix(noise(R, 0.1, 700, 12, vol=0.8), sweep(R, 0.1, 110, 60, w_sine(), decay=10, vol=0.7)),
          vol=0xb000)
-b.effect('splash', concat(noise(R, 0.08, 5000, 2, vol=1.0),
-                          noise(R, 0.5, 3000, 4, rnd=random.Random(9), cut_end=900, vol=0.7)))
+# (paddling: two soft strokes, each a swell of muffled water and a few small bubbles, no
+# sharp start: it was a burst, and sounded like a blow)
+
+
+def stroke(seed):
+    rr = random.Random(seed)
+    return mix(noise(R, 0.24, 1400, 5, attack=0.45, rnd=rr, cut_end=500, vol=0.55),
+               noise(R, 0.24, 3200, 7, attack=0.3, rnd=random.Random(seed + 1), vol=0.18),
+               concat(silence(R, 0.05), sweep(R, 0.05, 380, 720, w_sine(), decay=6, vol=0.22),
+                      sweep(R, 0.04, 520, 900, w_sine(), decay=7, vol=0.16),
+                      sweep(R, 0.06, 300, 610, w_sine(), decay=6, vol=0.14)))
+
+
+b.effect('splash', concat(stroke(9), silence(R, 0.07), stroke(31)), vol=0xc000)
 
 # ---- the temple
 b.effect('fruit', concat(sweep(R, 0.06, 500, 900, w_sine(), decay=1, vol=0.7),

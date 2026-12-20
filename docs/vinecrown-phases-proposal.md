@@ -305,7 +305,21 @@ the lantern are the light you carry (the torch brighter, the lantern lasting).
    DMZ, the paths, bridges as plain decks, the falling rocks, rockslides and planks,
    currents, the rewards, the waystones, the gate. Test: walk in, the gate, the exit
    (phase 3 then loads phase 7 until the caves exist), a drop, a current.
+   *Done 2026-12-19:* gorge.py (100 x 184 with its DMZ; six tiers from the river bed at
+   -17 to the rim at 0, ramps between them, stretches broken off or walled up; four
+   bridges at -9 with three loose planks each; two ravines with a pillar out over loose
+   planks; a pillar in the river reached by stones; the niche behind vines; the spire with
+   the relic; the falls as a sheet you pass through (vinegen's new FALLS: drawn as the
+   water is, not in the collision mesh); the cleft behind them, its slab needing 6).
+   Tested on both: the gate blocks at 0 and opens at 6, the exit ends the phase (phase 7
+   loads), a loose plank drops you in the river and the current carries you south, a
+   ravine costs 25 and puts you back. The rockslides roll along the rim for now.
 2. Fog: FOG in the phase file, the light command. Test the look at the rim and the river.
+   *Done 2026-12-19:* FOG = (color, falloff, mode) in a phase file (vinegen's light
+   command). Mode 1 can't make a pale mist: it fades by one level, the light map's and the
+   depth's together, so pale fog washes out every shadow. The 3D hardware got LIGHT mode 3
+   (g3d.c, docs/3d.md): the shade toward black by the level, then toward the fog by the
+   depth alone. The gorge: FOG = ($0BCD, 2.6, 3). Seen on both.
 3. Swept downstream (kind 4). Test a fall into each stretch.
 4. Swaying bridges (kind 9). Test standing on one, and the loose planks.
 5. The creatures: hornets, eagles, egrets (models, types, behaviours), placed. Test each.

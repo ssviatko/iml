@@ -685,11 +685,50 @@ loop:
 	bcc +
 	lda #8
 +	sta dt
-	jsr input
-	lda quitnow
-	beq +
+	stz askch			; Q asked "quit?": all stands still till a key answers
+	lda askq			; (Y quits; Q, or its repeat, still asks; any other goes on)
+	beq .aq1
+	stz dt
+	+A8
+	lda IO_KEYQ_SIZE
+	beq .aq0
+	lda IO_KEYQ_WAITING
+	sta IO_KEYQ_DEQUEUE
+	ora #$20			; (lower case)
+	sta askch
+.aq0	+A16
+	lda askch
+	cmp #'y'
+	bne .aq1
 	jmp quit
-+	lda togglet			; T: the sound on or off (the driver's modes: all, silent)
+.aq1	jsr input
+	lda askq
+	beq .aq3
+	stz fwd				; (asking: the keys do nothing else)
+	stz strafe
+	stz jump
+	stz jumpnew
+	stz attack
+	stz togglem
+	stz togglet
+	stz keyc
+	stz numkey
+	stz quitnow
+	lda askch
+	beq .aq4
+	cmp #'q'
+	beq .aq4
+	stz askq			; (no: back to the game)
+	stz msgtime
+	bra .aq4
+.aq3	lda quitnow
+	beq .aq4
+	stz quitnow
+	lda #$ffff
+	sta askq
+	lda #m_askq
+	jsr say
+.aq4	lda togglet			; T: the sound on or off (the driver's modes: all, silent)
 	beq +
 	jsr snd_cycle
 	lda snd_mode
@@ -732,7 +771,7 @@ loop:
 	bne .go
 	lda keyc			; C: go on from the last waystone
 	bne .cont
-	lda numkey			; 0-7: start at that phase (for testing)
+	lda numkey			; 0-7: start at that phase
 	beq .td
 	cmp #10
 	bne +
@@ -8147,7 +8186,12 @@ ttext:
 	lda #t_select
 	ldx #6
 	jsr cprint
-	lda #194
+	lda #192
+	sta pty
+	lda #t_phases
+	ldx #6
+	jsr cprint
+	lda #206
 	sta pty
 	lda #t_quit
 	ldx #6
@@ -8156,7 +8200,7 @@ ttext:
 	beq .x
 	lda #$f44
 	sta pcol
-	lda #216
+	lda #222
 	sta pty
 	lda msgptr
 	ldx #6
@@ -8360,6 +8404,7 @@ m_getlamp:	!text "A LANTERN! IT WILL LIGHT THE DARK PLACES", 0
 m_uselamp:	!text "KEEP THE LANTERN FOR THE DARK PLACES AHEAD", 0
 m_totem:	!text "THE TOTEM CRUMBLES. YOU LIVE ON!", 0
 m_noph:		!text "THAT PHASE ISN'T ON THE VOLUME", 0
+m_askq:		!text "QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON", 0
 t_sp:		!text " ", 0
 t_of:		!text " OF ", 0
 t_extra:	!text " (EXTRA)", 0
@@ -8381,7 +8426,8 @@ t_loading:	!text "LOADING...", 0
 t_goon:		!text "SPACE TO GO ON", 0
 t_noload:	!text "THE NEXT PHASE ISN'T ON THE VOLUME", 0
 t_cont:		!text " C  CONTINUE: ", 0
-t_select:	!text " 0-7  PHASE SELECT (FOR TESTING) ", 0
+t_select:	!text " 1-7  START AT A PHASE ", 0
+t_phases:	!text "1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND", 0
 t_name:		!text "VINECROWN", 0
 t_tag:		!text " THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ", 0
 t_mouse0:	!text " M  MOUSE LOOK: OFF ", 0
@@ -8552,6 +8598,8 @@ run:		!16 0
 attack:		!16 0
 clicked:	!16 0			; a mouse button press this frame
 quitnow:	!16 0
+askq:		!16 0			; Q pressed: asking whether to quit
+askch:		!16 0			; the key that answered (lower case)
 ground:		!16 0			; $FFFF standing on something
 wet:		!16 0			; $FFFF in the water
 surf:		!16 0			; the ground's surface byte

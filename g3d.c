@@ -227,6 +227,24 @@ static inline unsigned shade(unsigned c, int a_lev, double a_d, int fl)
 {
 	if ((L.mode == 0) || (fl & 64))
 		return c;
+	if (L.mode == 3) {
+		// shaded toward black by the light level, then toward the fog color by the depth
+		// alone (a mist: far things pale, near shadows still dark)
+		int lv = (a_lev < 0) ? 0 : (a_lev > 255) ? 255 : a_lev;
+		int f = 255 - (int)(a_d * L.falloff);
+		f = (f < 0) ? 0 : f;
+		c &= 0x0fff;
+		if ((lv == 255) && (f >= 255))
+			return c;
+		unsigned out = 0;
+		for (int sh = 8; sh >= 0; sh -= 4) {
+			unsigned k = (((c >> sh) & 15) * lv + 127) / 255;
+			if (f < 255)
+				k = (k * f + ((L.fog >> sh) & 15) * (255 - f) + 127) / 255;
+			out |= k << sh;
+		}
+		return out;
+	}
 	int l = a_lev - (int)(a_d * L.falloff);
 	l = (l < 0) ? 0 : (l > 255) ? 255 : l;
 	c &= 0x0fff;
@@ -2486,7 +2504,7 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		X.n = r16(a + 8);
 		return 1;
 	case 5:			// LIGHT
-		if (r8(a + 4) > 2)
+		if (r8(a + 4) > 3)
 			return 0;
 		L.mode = r8(a + 4);
 		L.fog = r16(a + 6) & 0x0fff;

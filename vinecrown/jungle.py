@@ -118,6 +118,9 @@ RUINS = [(T(a), T(a) + (b - a), T(c), T(c) + (d - c), z) for (a, b, c, d, z) in 
     (96, 98, 88, 90, 1.4), (100, 101, 90, 91, 0.8), (110, 112, 96, 98, 1.2), (92, 93, 98, 100, 1.0),
     (112, 114, 88, 89, 0.7), (104, 105, 86, 88, 1.1), (94, 96, 102, 103, 0.8)]
 RB0 = RUINS[0]              # (the talisman's block)
+# (its step: against it, as it first was; the scaling had left a gap of two cells that no jump
+# crosses, and the block is too high to jump onto from the ground)
+RUINS[1] = (RB0[1], RB0[1] + 1, RB0[2], RB0[2] + 1, 0.9)
 
 
 def yc(x):

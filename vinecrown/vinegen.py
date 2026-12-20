@@ -1867,6 +1867,14 @@ else:
 for (x0, x1, y0, y1, z) in globals().get('SHALLOWS', []):
     face(2, 1, z, (x0, x1), (y0, y1), 'T_WATER', kind='water', lm=False, light=190)
     emit(quads[-1], water_tris)
+# waterfalls (the phase's FALLS: axis, sign, c, r1, r2 as face's): sheets of water drawn as the
+# pool is, not in the collision mesh (you pass through them)
+falls_tris = []
+for (ax_, sg_, c_, r1_, r2_) in globals().get('FALLS', []):
+    face(ax_, sg_, c_, r1_, r2_, 'T_WATER', kind='water', lm=False, light=235)
+    emit(quads[-1], falls_tris)
+    face(ax_, -sg_, c_, r1_, r2_, 'T_WATER', kind='water', lm=False, light=235)
+    emit(quads[-1], falls_tris)
 nlevel_verts = len(verts)
 for mv in movers:
     mv['v0'] = len(verts)
@@ -1880,6 +1888,7 @@ for t in lvl_tris:
     coll.append(t['v'] + (t['surf'],))
 for t in water_tris:
     coll.append(t['v'] + (0x81,))
+water_tris += falls_tris
 # the trees' and palms' trunks: collision only (the phase's trees, palms)
 for (tx, ty) in palms:
     assert cells[int(tx)][int(ty)] and min(c[0] for c in cells[int(tx)][int(ty)]) <= 0, (tx, ty, cells[int(tx)][int(ty)])
@@ -2784,7 +2793,11 @@ hud += struct.pack('<hhhhIIIHhhhhBB', 14, 245, 12, 12, fx(1), 0, 0, TX['T_HEART'
 for i in range(NSLOT):
     hud += struct.pack('<hhhhIIIHhhhhBB', SLOTX + i * 16, SLOTY, 12, 12, fx(1), 0, 0, TX['T_SLOT'], 0, 0, 32, 32,
                        255, 4)
-light_cmd = struct.pack('<BBHII', 1, 0, 0, fx(0.8), 0)
+# the light: fade with depth toward the fog color (the phase's FOG: $0RGB, levels lost a unit;
+# by default to black, 0.8: the dark under the trees; the gorge: a pale mist)
+# (a third value, 3: the hardware's mist, the shade kept apart from the fog)
+FOG = globals().get('FOG', (0, 0.8))
+light_cmd = struct.pack('<BBHII', FOG[2] if len(FOG) > 2 else 1, 0, FOG[0], fx(FOG[1]), 0)
 
 # A frame runs three lists: PRELIST (common: where it draws, the camera, clear), the
 # phase's WORLDLIST, then POSTLIST (common: the machete and the status bar)

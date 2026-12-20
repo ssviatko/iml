@@ -138,10 +138,10 @@ mesh3d/mesh3d816.bin: mesh3d/mesh3d816.a mesh3d/mesh3dgfx.bin mesh3d/mesh3dgfx.a
 # file a phase (vinephaseN.bin, at $400000: its level, light maps, things and lists, with
 # a header the programs read), each from its own file: phase 7, the ziggurat (ziggurat.py,
 # which also writes the common part), phase 1, the abandoned village (village.py, the
-# journey's first), phase 2, the deep jungle (jungle.py) and phase 0, the proving ground (proving.py, a test phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
+# journey's first), phase 2, the deep jungle (jungle.py), phase 3, the waterfall gorge (gorge.py) and phase 0, the proving ground (proving.py, a test phase). vinesnd.py makes the sound effects (at $200000). The programs are code alone:
 # they load the rest from the VC volume's root (vc.vol).
 vinecrown: vinecrown/vinecrown68.bin vinecrown/vinecrown816.bin vinecrown/vinephase0.bin vinecrown/vinephase1.bin \
-	vinecrown/vinephase2.bin
+	vinecrown/vinephase2.bin vinecrown/vinephase3.bin
 
 vinecrown/vinecommon.bin vinecrown/vinecommon.i vinecrown/vinecommon.a vinecrown/vinephase7.bin &: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/ziggurat.py
 	cd vinecrown && python3 vinegen.py . ziggurat.py --common
@@ -154,6 +154,9 @@ vinecrown/vinephase1.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown
 
 vinecrown/vinephase2.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/jungle.py vinecrown/vinecommon.bin
 	cd vinecrown && python3 vinegen.py . jungle.py
+
+vinecrown/vinephase3.bin: vinecrown/vinegen.py vinecrown/vinemodels.py vinecrown/gorge.py vinecrown/vinecommon.bin
+	cd vinecrown && python3 vinegen.py . gorge.py
 
 vinecrown/vinesnd.bin vinecrown/vinesnd.i vinecrown/vinesnd.a &: vinecrown/vinesnd.py audio/sndlib.py
 	cd vinecrown && python3 vinesnd.py .
@@ -175,7 +178,8 @@ vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinecommon.a vine
 VC_FILES = VINECROWN68=vinecrown/vinecrown68.bin VINECROWN816=vinecrown/vinecrown816.bin \
 	VINECOMMON=vinecrown/vinecommon.bin=30000=200000 VINESND=vinecrown/vinesnd.bin=200000=300000 \
 	PHASE7=vinecrown/vinephase7.bin=400000=D00000 PHASE0=vinecrown/vinephase0.bin=400000=D00000 \
-	PHASE1=vinecrown/vinephase1.bin=400000=D00000 PHASE2=vinecrown/vinephase2.bin=400000=D00000
+	PHASE1=vinecrown/vinephase1.bin=400000=D00000 PHASE2=vinecrown/vinephase2.bin=400000=D00000 \
+	PHASE3=vinecrown/vinephase3.bin=400000=D00000
 vinecrown/vcpack: vinecrown/vcpack.c
 	$(CC) -O2 -Wall -o $@ $<
 .PHONY: vc.vol

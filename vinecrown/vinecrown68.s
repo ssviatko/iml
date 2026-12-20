@@ -358,9 +358,45 @@ loop:
 	bls.s	.dtok
 	moveq	#8,d1
 .dtok	move.w	d1,dt
-	bsr	input
-	tst.b	quitnow
-	bne	quit
+	clr.b	askch			; Q asked "quit?": all stands still till a key answers
+	tst.b	askq			; (Y quits; Q, or its repeat, still asks; any other goes on)
+	beq.s	.aq1
+	clr.w	dt
+	tst.b	IO_KEYQ_SIZE
+	beq.s	.aq1
+	move.b	IO_KEYQ_WAITING,d0
+	move.b	d0,IO_KEYQ_DEQUEUE
+	or.b	#$20,d0			; (lower case)
+	move.b	d0,askch
+	cmp.b	#'y',d0
+	beq	quit
+.aq1	bsr	input
+	tst.b	askq
+	beq.s	.aq3
+	clr.w	fwd			; (asking: the keys do nothing else)
+	clr.w	strafe
+	clr.b	jump
+	clr.b	jumpnew
+	clr.b	attack
+	clr.b	togglem
+	clr.b	togglet
+	clr.b	keyc
+	clr.w	numkey
+	clr.b	quitnow
+	move.b	askch,d0
+	beq.s	.aq4
+	cmp.b	#'q',d0
+	beq.s	.aq4
+	clr.b	askq			; (no: back to the game)
+	clr.w	msgtime
+	bra.s	.aq4
+.aq3	tst.b	quitnow
+	beq.s	.aq4
+	clr.b	quitnow
+	st	askq
+	lea	m_askq,a0
+	bsr	say
+.aq4
 	tst.b	togglet			; T: the sound on or off (the driver's modes: all, silent)
 	beq.s	.t1
 	bsr	snd_cycle
@@ -390,7 +426,7 @@ loop:
 	bne.s	.go
 	tst.b	keyc			; C: go on from the last waystone
 	bne.s	.cont
-	move.w	numkey,d0		; 0-7: start at that phase (for testing)
+	move.w	numkey,d0		; 0-7: start at that phase
 	beq	.td
 	cmp.w	#10,d0
 	bne.s	.sel
@@ -5819,13 +5855,16 @@ ttext:
 	move.w	#180,d2
 	lea	t_select,a0
 	bsr	cprint
-	move.w	#194,d2
+	move.w	#192,d2
+	lea	t_phases,a0
+	bsr	cprint
+	move.w	#206,d2
 	lea	t_quit,a0
 	bsr	cprint
 	tst.w	msgtime			; (a message: the phase isn't there)
 	beq.s	.x
 	move.w	#$f44,d0
-	move.w	#216,d2
+	move.w	#222,d2
 	move.l	msgptr,a0
 	bra	cprint
 .x	rts
@@ -5971,6 +6010,7 @@ m_getlamp:	dc.b	"A LANTERN! IT WILL LIGHT THE DARK PLACES",0
 m_uselamp:	dc.b	"KEEP THE LANTERN FOR THE DARK PLACES AHEAD",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
+m_askq:		dc.b	"QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON",0
 m_pit:		dc.b	"YOU FALL INTO THE DARK",0
 m_steal:	dc.b	"A THIEF! IT RUNS OFF WITH YOUR TREASURE",0
 m_gotback:	dc.b	"YOU GET YOUR TREASURE BACK",0
@@ -5998,7 +6038,8 @@ t_loading:	dc.b	"LOADING...",0
 t_goon:		dc.b	"SPACE TO GO ON",0
 t_noload:	dc.b	"THE NEXT PHASE ISN'T ON THE VOLUME",0
 t_cont:		dc.b	" C  CONTINUE: ",0
-t_select:	dc.b	" 0-7  PHASE SELECT (FOR TESTING) ",0
+t_select:	dc.b	" 1-7  START AT A PHASE ",0
+t_phases:	dc.b	"1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND",0
 t_name:		dc.b	"VINECROWN",0
 t_tag:		dc.b	" THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ",0
 t_mouse0:	dc.b	" M  MOUSE LOOK: OFF ",0
@@ -6180,6 +6221,8 @@ run:		ds.b	1
 attack:		ds.b	1
 clicked:	ds.b	1		; a mouse button press this frame
 quitnow:	ds.b	1
+askq:		ds.b	1		; Q pressed: asking whether to quit
+askch:		ds.b	1		; the key that answered (lower case)
 ground:		ds.b	1
 wet:		ds.b	1
 surf:		ds.b	1		; the ground's surface byte
