@@ -5,12 +5,12 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $240000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $260000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the data: the common part (VINECOMMON, at $30000: the textures, the
 ; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
 ; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
-; header at its start). The program loads them, and the sounds (VINESND, at $240000), from
+; header at its start). The program loads them, and the sounds (VINESND, at $260000), from
 ; /VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
@@ -18,7 +18,7 @@
 ; (PRELIST, the phase's world list, POSTLIST), the status bar and the messages.
 
 	include	"vinecommon.i"
-SOUNDS		equ	$240000		; vinesnd.bin
+SOUNDS		equ	$260000		; vinesnd.bin
 MLI		equ	$1010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	equ	$c8
 MLI_READ	equ	$ca
@@ -47,6 +47,7 @@ IO_DRAWPAGE	equ	$dffc19
 IO_VIDMODE	equ	$dffc20
 IO_VIDCONSOLE	equ	$dffc23
 IO_TICKS	equ	$dffc24
+IO_RANDBYTE	equ	$dffc21		; (a random byte each read)
 IO_DMA		equ	$dffc2e		; (write) do the DMA
 IO_DMA_TABLE	equ	$dffc9d		; the DMA's parameter block (3 bytes, little-endian)
 IO_GR_BLIT_DX	equ	$dffc7a
@@ -113,6 +114,11 @@ ROLLAMT		equ	600		; the view's lean while strafing
 MAXHEALTH	equ	100
 FRUITHP		equ	30
 HERBHP		equ	40		; a healing herb
+LANTL		equ	200		; the lantern's light at the eye, and its reach (16.16)
+LANTR		equ	$70000
+TORCHL		equ	255		; the torch's (brighter, farther; less its flicker)
+TORCHR		equ	$B0000
+TORCHFUEL	equ	4*60*60		; the torch burns 4 minutes
 PHASEHP		equ	25		; health restored at a phase's start
 STARTLIVES	equ	3
 MAXLIVES	equ	9
@@ -544,6 +550,7 @@ loop:
 	add.l	d0,totticks
 .ck
 	bsr	waterflow
+	bsr	lamp
 	bsr	lean
 	bsr	tint
 	bsr	camera
@@ -1539,6 +1546,66 @@ waterflow:
 	lea	4+4*NWATERF(a0),a0
 	dbra	d1,.next
 	rts
+
+; the light the player carries: the lantern or the torch, lit (lampon: its kind) while it
+; is still in the pack; the torch burns down (torchfuel, ticks) and is gone. Into the
+; phase's LIGHT command when it is mode 4 (the caves): the lamp's light (+5) and reach (+12)
+lamp:
+	move.b	lampon,d1
+	beq.s	.set
+	lea	inv,a0			; (still in the pack?)
+	moveq	#NSLOT-1,d0
+.f	cmp.b	(a0)+,d1
+	beq.s	.has
+	dbra	d0,.f
+	clr.b	lampon
+	moveq	#0,d1
+	bra.s	.set
+.has	cmp.b	#6,d1
+	bne.s	.set
+	tst.b	over
+	bne.s	.set
+	move.w	dt,d0
+	sub.w	d0,torchfuel
+	bgt.s	.set
+	clr.w	torchfuel		; (burned out: gone from the pack)
+	clr.b	-1(a0)
+	clr.b	lampon
+	lea	m_torchout,a0
+	bsr	say
+	moveq	#0,d1
+.set	GETA	PHASE+PH_LIGHTC,a0,d0
+	cmp.b	#4,4(a0)
+	bne.s	.x
+	moveq	#0,d2			; (d2: the light, d3: the reach, 16.16)
+	moveq	#0,d3
+	cmp.b	#5,d1
+	bne.s	.s1
+	move.w	#LANTL,d2
+	move.l	#LANTR,d3
+	bra.s	.s2
+.s1	cmp.b	#6,d1
+	bne.s	.s2
+	moveq	#0,d1			; (the torch flickers: a new step every 4 ticks, from
+	bsr	getticks		; the hardware's random byte, 0-31)
+	lsr.w	#2,d0
+	cmp.w	flicktime,d0
+	beq.s	.s3
+	move.w	d0,flicktime
+	move.b	IO_RANDBYTE,d1
+	and.b	#31,d1
+	move.b	d1,flickamt
+.s3	move.b	flickamt,d1
+	move.w	#TORCHL,d2
+	sub.w	d1,d2
+	move.l	#TORCHR,d3
+	lsl.l	#8,d1
+	lsl.l	#3,d1
+	sub.l	d1,d3
+.s2	move.b	d2,5(a0)
+	LEL	d3
+	move.l	d3,12(a0)
+.x	rts
 
 getticks:
 	move.b	IO_TICKS+1,d0
@@ -3669,15 +3736,15 @@ sockets:
 ; 1-8: use what is in that place in the pack
 useitem:
 	move.w	numkey,d0
-	beq.s	.x
+	beq	.x
 	cmp.w	#NSLOT,d0
-	bhi.s	.x
+	bhi	.x
 	tst.b	over
-	bne.s	.x
+	bne	.x
 	lea	inv-1,a0
 	add.w	d0,a0
 	move.b	(a0),d1
-	beq.s	.x
+	beq	.x
 	cmp.b	#4,d1
 	bne.s	.t
 	cmp.w	#MAXHEALTH,health	; a herb heals
@@ -3696,11 +3763,17 @@ useitem:
 .t	lea	m_totemuse,a0		; (a totem works by itself)
 	cmp.b	#3,d1
 	beq.s	.t1
-	lea	m_uselamp,a0		; (the lantern: for the dark places ahead)
+	cmp.b	lampon,d1		; the lantern, the torch: lit, or put out
+	beq.s	.t2
+	move.b	d1,lampon
+	lea	m_lamplit,a0
 	cmp.b	#5,d1
 	beq.s	.t1
-	lea	m_usetorch,a0		; (the torch: so too)
+	lea	m_torchlit,a0
 .t1	bra	say
+.t2	clr.b	lampon
+	lea	m_lampout,a0
+	bra	say
 .x	rts
 
 ; the view leans a little while strafing
@@ -3753,6 +3826,15 @@ camera:
 	PUTL	px,16(a0)
 	PUTL	py,32(a0)
 	PUTL	pz,48(a0)
+	GETL	PHASE+PH_SKYY,d1	; (the caves: the sky only past SKYY, where the shaft opens;
+	tst.l	d1
+	beq.s	.c9			; elsewhere it goes far down, out of sight, so no crack in
+	cmp.l	py,d1			; the rock shows it)
+	ble.s	.c9
+	move.l	pz,d0
+	sub.l	#20000<<16,d0
+	LEL	d0
+	move.l	d0,48(a0)
 .c9	cmp.b	#1,over
 	bne.s	.c0
 	cmp.l	#$5000,deadeye
@@ -5635,6 +5717,7 @@ pickups:
 	cmp.b	#5,d0
 	beq.s	.it2
 	lea	m_gettorch,a0
+	move.w	#TORCHFUEL,torchfuel	; (a torch: fresh)
 .it2	bsr	say
 	moveq	#SFX_FRUIT,d0
 	bsr	sfx
@@ -6156,10 +6239,12 @@ m_getherb:	dc.b	"A HEALING HERB: PRESS ITS NUMBER TO USE IT",0
 m_useherb:	dc.b	"THE HERB HEALS YOU",0
 m_nothurt:	dc.b	"YOU ARE NOT HURT",0
 m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
-m_getlamp:	dc.b	"A LANTERN! IT WILL LIGHT THE DARK PLACES",0
-m_uselamp:	dc.b	"KEEP THE LANTERN FOR THE DARK PLACES AHEAD",0
+m_getlamp:	dc.b	"A LANTERN! IN THE DARK, PRESS ITS NUMBER TO LIGHT IT",0
+m_lamplit:	dc.b	"THE LANTERN IS LIT",0
+m_torchlit:	dc.b	"THE TORCH BLAZES UP. IT WILL NOT BURN FOR EVER",0
+m_lampout:	dc.b	"YOU PUT THE LIGHT OUT",0
+m_torchout:	dc.b	"THE TORCH HAS BURNED OUT",0
 m_gettorch:	dc.b	"A TORCH! BRIGHTER THAN THE LANTERN, IF NOT FOR AS LONG",0
-m_usetorch:	dc.b	"KEEP THE TORCH FOR THE CAVES AHEAD",0
 m_totem:	dc.b	"THE TOTEM CRUMBLES. YOU LIVE ON!",0
 m_noph:		dc.b	"THAT PHASE ISN'T ON THE VOLUME",0
 m_askq:		dc.b	"QUIT VINECROWN? Y QUITS, ANY OTHER KEY GOES ON",0
@@ -6223,6 +6308,12 @@ mli_sv:		dc.b	4,0,0,0,0,0,0,0,0	; READ/WRITE the save: ref_num, snapbuf, its siz
 	even
 ; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb, the lantern
 itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB,T_LANTERN,T_TORCH
+; the torch's flicker: its light less flickamt (and its reach, /32 a unit), drawn afresh
+; when flicktime (the ticks / 4) moves on
+flicktime:	dc.w	0
+flickamt:	dc.b	0
+lampon:		dc.b	0		; the light carried: 0 none, 5 the lantern, 6 the torch
+	even
 
 ; each enemy type's sounds: noticing the player, striking, hit, dying
 esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
@@ -6247,6 +6338,8 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_BUZZ,SFX_BUZZ,SFX_HIT,SFX_BUZZ	; hornets
 		dc.b	SFX_EAGLECRY,SFX_EAGLECRY,SFX_HIT,SFX_EAGLECRY	; eagle
 		dc.b	SFX_EGRETCROAK,SFX_EGRETCROAK,SFX_HIT,SFX_EGRETCROAK	; egret
+		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; glowing moths
+		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; cave fish
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"
@@ -6285,6 +6378,8 @@ dartram:	ds.b	6*MAXDART	; per dart: its flight so far (-1 none), the timer
 hzram:		ds.w	2*MAXHAZ	; per hazard: its state, its timer
 hzage:		ds.w	MAXHAZ		; per fire: how long it has burned (ticks)
 projram:	ds.b	PRSZ*MAXPROJ	; the thrown spears
+	even
+torchfuel:	ds.w	1		; the torch's time left (ticks)
 sv_end:
 SVSIZE		equ	sv_end-sv_begin
 snapbuf:	ds.b	SVSIZE		; the last save

@@ -88,8 +88,11 @@ The journey
   saves you once: when your health runs out it crumbles instead, you get full health, and
   every enemy within 3 units falls dead. Totems last only the phase they are found in. A
   **healing herb** is kept until you press its number (1-8) and heals 40. The **lantern**
-  (found in the village) is kept for the dark places ahead: its light comes with the caves
-  (pressing its number says so). With the pack full, they are left where they lie.
+  (found in the village) and the **torch** (found in the gorge) are the light you carry:
+  press its number to light it, again to put it out. In the caves you see only what is
+  near without one. The lantern lights 7 units round you and never runs out; the torch is
+  brighter, lights 11 units and flickers, but burns 4 minutes in all and is gone. With the
+  pack full, things are left where they lie.
 * **Waystones:** each phase has at least three, carved stones that light up when you
   reach them. Reaching one saves the journey, as does starting a phase. Reaching it again
   does nothing until you have reached another.
@@ -252,6 +255,50 @@ shadows stay dark). Find 6 of the 8 sun stones; the way on is behind the falls.
 Eight vipers, five creepers and six hornet swarms (type 19: the bat's flight, a sting of 2;
 one swing scatters it); harmless, four eagles wheeling high (20), six egrets on the low
 ledges (21), parrots and fish. There are herbs, fruit, a totem and six waystones.
+
+### The caves (phase 4)
+
+caves.py. Behind the gorge's falls, a cave system 100 by 100 cells in solid rock (its DMZ
+is rock, cut by the way in from the south and the shaft out at the north). It is dark:
+LIGHT mode 4 (docs/3d.md) with black fog and very little light (AMB 0.07, and the phase's
+LIGHTOFF and LIGHTMIN 0, so the rock and the creatures aren't lifted). Without a light you
+see the glows and little else; the lantern or the torch (the program's lamp: it writes
+the lamp's light and reach into the phase's LIGHT command, found by the header's LIGHTC,
+each frame) lights what is near.
+
+* **The layout** (built in the file's _LAYOUT, which build_level runs first: chambers and
+  passages carved into SPACE, then copied to the cells): A, the antechamber at the way
+  in; B, the great cavern, a dome up to 10 high over a lake with an island and blind fish;
+  C, two crystal grottoes east, a ledge up the second (steps to 2.5), a passage behind
+  roots (cut them) off the first; D, the chasm hall west, its floor broken by bottomless
+  pits round a winding way, and a ledge at 1.2 reached over three slabs that give way
+  (an alcove: you drop back to the floor from its north side, so it is never a trap); E,
+  the boulder's passage north of D, flat at 2 with niches to dodge into; F, the vents'
+  corridor north of C; G, the oil grotto north of B, lit by a pool of burning oil (a fire
+  that never goes out) that bars the short way on; H, the deepest grotto at -6, reached
+  the long way round from E's top: the crystal skull. North of F, a slab sunk by 8
+  gemstones, then the shaft: a stair a half unit a row up to 11.5, open to the sky past
+  row 111, the way out at the top.
+* **Gemstones** (12, 8 needed): on the island, under the lake, on the crystal ledge,
+  behind the roots, past the slabs, in the chasm hall's far corner, in a boulder niche,
+  in the vents' alcove, on a ledge by the burning oil, in the deepest grotto, at the end of
+  a side passage, on the cavern's high ledge (a climb of rocks). 7 waystones.
+* **Hazards:** the pits (VOIDZ -20), 10 falling stalactites (mover kind 4 with a cone),
+  the boulder (kind 5), the slabs (kind 7), 9 steam vents, the burning oil.
+* **Creatures:** 10 bats, 8 cave spiders hanging from the roof (lurkers), 7 creepers; 5
+  clouds of glowing moths (type 22: drifting, their wings drawn with draw flag 64), 6
+  blind white fish in the lake (type 23: a shoal), 9 clouds of fireflies along the right
+  way out (A, B, C, F).
+* **What glows:** five old torches; crystal clusters (prisms of T_CRYSTAL, their light
+  added in full) and glowing mushrooms, drawn with the foliage by the file's
+  build_foliage (vinegen's hook for a phase's own models), their light baked into the
+  light maps as GLOWS (lights with no flame); the water dim (WATERLIGHT 50).
+* **The rock:** stalagmites (a block you can't climb, a cone drawn over it), stalactites
+  from the high roofs, lumps of rock half sunk in the walls along the floor, so the cells'
+  edges don't show so plainly.
+* **The sky** is drawn only from SKYY (row 98) north, where the shaft opens: elsewhere
+  the program moves the dome far down out of sight (the header's SKYY), as the hairline
+  cracks between the rock's faces showed it as bright streaks in the dark.
 
 ### Hazards
 
@@ -496,15 +543,15 @@ little to a load. A file without the header is loaded as it is.
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
-| VINESND | $240000 | the sound effects |
+| VINESND | $260000 | the sound effects |
 | PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
-The memory from $300000 holds the depth buffer, and the phase window runs from $400000
+The memory from $320000 holds the depth buffer, and the phase window runs from $400000
 to $CFFFFF (the rest of the free memory: up to 9MB a phase; the village is 6.8MB and the
 jungle 8.8MB unpacked). The program itself, at $20000, must stay below $30000.
 
-The **phase header** is the phase's first 256 bytes, little endian: the magic "VCPH"
+The **phase header** is the phase's first 512 bytes, little endian: the magic "VCPH"
 (PH_MAGICV), the phase's number and version, then the addresses of its lists (the world,
 init, move, enemy and sight lists), the places in them the program writes to (the
 player's TRACE, MOVERS, the sky's MATRIX, the enemies' models), its tables and sprites,
@@ -518,7 +565,10 @@ of waystones and the treasure's sound. Version 3 adds the hazards' table, the
 particles' table, the plates' table, VOIDZ (the height below which you have fallen into a
 pit) and their counts. Version 4 adds PROJTAB, the thrown spears' MATRIX commands (4
 longs), and their count. Version 5 (today's) adds the arch's sockets' sprites and their
-count (MAXSOCK 8). vinegen.py writes the field offsets (PH_...) into
+count (MAXSOCK 8), then (the caves, read straight from the header each frame, not copied)
+LIGHTC, the address of the phase's LIGHT command (the lamp goes in it in mode 4), and SKYY
+(the row from which the sky is drawn; 0 everywhere). The texture table follows the
+header, at $400200. vinegen.py writes the field offsets (PH_...) into
 vinecommon.i and .a. After loading, the program checks the magic and the version, copies
 the header into its own variables (ph_world ... ph_nproj; the 68000 turns each number
 round to big endian, and the 65816 copies the words into its own bank), and refuses a
@@ -563,13 +613,15 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 73 sound effects (at $240000; the gorge's: a buzz, an
+vinesnd.py builds vinesnd.bin, the 73 sound effects (at $260000; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
-vinephase1.bin, vinephase2.bin and vinephase3.bin. The common data may now run to $240000.
+vinephase1.bin, vinephase2.bin, vinephase3.bin and vinephase4.bin. The common data may now run to $260000.
 Between them they hold:
 
-* 106 textures (16 bit; the gorge's add the sun stone, the sun disk, layered rock and wet rock; the jungle's add forest floor, dry grass, jade, the bracelet,
+* 130 textures (16 bit; the caves' add cave rock, floor and roof, a crystal, a glowing
+  mushroom's cap, oil, a cave fish, a moth's wing, the gemstones and the crystal skull;
+  the water and the wet rock have 8 frames each, swapped by the programs; the gorge's add the sun stone, the sun disk, layered rock and wet rock; the jungle's add forest floor, dry grass, jade, the bracelet,
   the sockets, heliconia, bracts, bromeliads, a peacock's blue and train, and moss): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
   sky (clouds over a treeline of rounded crowns), vines, bark, a palm's trunk, leaves, a
   fern's and a palm's fronds, a tree's crown, the sprites (torches, fruit, the

@@ -1729,6 +1729,66 @@ def pose_list():
     return out
 
 
+# ---- the caves' harmless creatures (phase 4) ---------------------------------------------------
+
+NMOTH = 4
+MOTHPOS = [(0.4 * math.cos(k * 2.2), 0.4 * math.sin(k * 2.2), 0.5 + 0.25 * math.sin(k * 1.6)) for k in range(NMOTH)]
+
+
+def build_moth_rig():
+    # glowing moths: a few round a middle, as the butterflies, their wings giving their own
+    # pale light (draw flag 64: seen in the dark)
+    m = Model()
+    for k in range(NMOTH):
+        m.joint('b%d' % k, None, MOTHPOS[k])
+        m.part('b%d' % k, *glowbox((0, 0, 0), (0.05, 0.012, 0.012), 'T_MOTH'))
+        for s, n in SIDES:
+            m.joint('w%s%d' % (n, k), 'b%d' % k, (0, 0.006 * s, 0))
+            pts = [(0.04, 0, 0), (0.05, 0.1 * s, 0), (-0.01, 0.11 * s, 0), (-0.045, 0.07 * s, 0), (-0.04, 0, 0)]
+            vs = [np.array(v) for v in pts]
+            ts = [(0, j, j + 1, 'T_MOTH', [(2, 16), (30, 4), (30, 28)], 3 | 4 | 64, 255) for j in range(1, 4)]
+            m.part('w%s%d' % (n, k), vs, ts)
+    return m
+
+
+def moth_pose(kind, i):
+    # (slower than the butterflies: wide loops, a lazy beat)
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    for k in range(NMOTH):
+        q = ph + k * 1.4
+        p['m']['b%d' % k] = (0.18 * math.sin(q), 0.18 * math.cos(q + k), 0.1 * math.sin(2 * q))
+        p['a']['b%d' % k] = (math.degrees(q) % 360, 0, 0)
+        f = 55 * abs(math.sin(ph + k * 0.9))
+        p['a']['wL%d' % k] = (0, 0, f)
+        p['a']['wR%d' % k] = (0, 0, -f)
+    return p
+
+
+def build_cavefish_rig():
+    # a blind cave fish: the fish's shape, pale, no eyes
+    m = Model()
+    m.joint('body', None, (0, 0, 0.05))
+    m.joint('tail', 'body', (-0.08, 0, 0))
+    F = 'T_CAVEFISH'
+    m.part('body', *blob((0, 0, 0), (0.1, 0.025, 0.045), F, lat=4, lon=6, seed=131))
+    fin = [((0.04, 0, 0.04), (-0.04, 0, 0.04), (-0.03, 0, 0.075))]
+    tl = [((0.0, 0, 0.0), (-0.09, 0, 0.05), (-0.07, 0, 0.0)), ((0.0, 0, 0.0), (-0.07, 0, 0.0), (-0.09, 0, -0.05))]
+
+    def flat(tris):
+        vs, ts = [], []
+        for t in tris:
+            k = len(vs)
+            vs += [np.array(v) for v in t]
+            ts.append((k, k + 1, k + 2, F, [(2, 2), (30, 4), (16, 30)], 3 | 4, None))
+        return vs, ts
+    m.part('body', *flat(fin))
+    m.part('tail', *tube((0.02, 0, 0), (-0.03, 0, 0), 0.022, 0.012, 5, F, caps=False))
+    m.part('tail', *flat(tl))
+    return m
+
+
 def build_rigged(m, posefn):
     tris = m.tris()
     poses = [m.verts(posefn(k, i)) for (k, i) in pose_list()]
@@ -1765,7 +1825,7 @@ def light_tris(poses, tris, part_centroid=None):
 
 def build_all():
     # [viper, creeper, warden, jaguar, bat, spider, macaque, guardian, leech, deer, parrot, fish, fireflies,
-    # buffalo, chicken, frog, carp, butterflies, peacock, hornets, eagle, egret]: (poses: a vertex array each, triangles: (corners, texture,
+    # buffalo, chicken, frog, carp, butterflies, peacock, hornets, eagle, egret, moths, cave fish]: (poses: a vertex array each, triangles: (corners, texture,
     # uv, draw flags, light))
     out = []
     pv, tv = build_viper()
@@ -1782,7 +1842,8 @@ def build_all():
                         (build_chicken_rig, chicken_pose), (build_frog_rig, frog_pose),
                         (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose),
                         (build_peacock_rig, peacock_pose), (build_hornet_rig, hornet_pose),
-                        (build_eagle_rig, eagle_pose), (build_egret_rig, egret_pose)):
+                        (build_eagle_rig, eagle_pose), (build_egret_rig, egret_pose),
+                        (build_moth_rig, moth_pose), (build_cavefish_rig, fish_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

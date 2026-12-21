@@ -388,6 +388,20 @@ crystals and mushrooms.
 - Editor's note: Phase 4 should be playable but extremely difficult without a light source. A light source should
 make navigating bottomless pits and other hazards easier but still difficult.
 
+*Built 2026-12-21* (caves.py, phase 4; docs/vinecrown.md, "The caves"). The dark is LIGHT
+mode 4, new in the hardware: a lamp at the eye, its light and reach set by the program
+each frame, so the lantern (7 units, lasting) and the torch (11, flickering by the
+hardware's random byte, 4 minutes) light what is near; press the item's number to light
+or put out. All the gather places, the hazards and the creatures above are in, with
+existing behaviours: the bat's flight, the lurker for the spiders, fireflies' glow for
+the new glowing moths (22), the shoal for the new blind fish (23); falling stalactites
+are kind 4 movers, the boulder kind 5, the slabs kind 7, the burning oil a fire that
+never goes out. The cold lake is only cold to look at (no harm yet). Reachability checked
+from the start and back from the deepest grotto, the lake and the slabs' alcove (raised,
+so its fallen slabs never strand you). Its way out leads to the ziggurat until the swamp
+exists. Memory: the sounds moved to $260000 and the depth buffer to $320000, and the
+phase header grew to 512 bytes.
+
 Phase 5: The Swamp
 ------------------
 

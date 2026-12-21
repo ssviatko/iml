@@ -71,6 +71,8 @@ static struct {				// LIGHT
 	unsigned fog;
 	double falloff;
 	uint32_t tab;
+	int lamp;			// mode 4: the lamp's light at the eye, and its reach
+	double reach;
 } L;
 static struct {				// GRID (and RAYCAST)
 	uint32_t map, wt, slide;
@@ -227,10 +229,17 @@ static inline unsigned shade(unsigned c, int a_lev, double a_d, int fl)
 {
 	if ((L.mode == 0) || (fl & 64))
 		return c;
-	if (L.mode == 3) {
+	if (L.mode >= 3) {
 		// shaded toward black by the light level, then toward the fog color by the depth
-		// alone (a mist: far things pale, near shadows still dark)
+		// alone (a mist: far things pale, near shadows still dark). Mode 4: a lamp at the
+		// eye as well, its light falling off to nothing at its reach; the brighter wins
 		int lv = (a_lev < 0) ? 0 : (a_lev > 255) ? 255 : a_lev;
+		if ((L.mode == 4) && (L.reach > 0) && (a_d < L.reach)) {
+			double q = 1.0 - a_d / L.reach;
+			int lp = (int)(L.lamp * q * (2.0 - q));
+			if (lp > lv)
+				lv = lp;
+		}
 		int f = 255 - (int)(a_d * L.falloff);
 		f = (f < 0) ? 0 : f;
 		c &= 0x0fff;
@@ -2504,12 +2513,14 @@ static int command(int a_cmd, int fl, uint32_t a, int len)
 		X.n = r16(a + 8);
 		return 1;
 	case 5:			// LIGHT
-		if (r8(a + 4) > 3)
+		if (r8(a + 4) > 4)
 			return 0;
 		L.mode = r8(a + 4);
+		L.lamp = r8(a + 5);
 		L.fog = r16(a + 6) & 0x0fff;
 		L.falloff = fx16(a + 8);
 		L.tab = r32(a + 12) & MEMTOP;
+		L.reach = fx16(a + 12);
 		return 1;
 	case 6:
 		return c_clear(fl, a);

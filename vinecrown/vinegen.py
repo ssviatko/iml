@@ -22,15 +22,15 @@
 import math, random, struct, sys
 import numpy as np
 
-COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $240000
-COMMONEND = 0x240000
+COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $260000
+COMMONEND = 0x260000
 PHASE = 0x400000            # the phase window: one phase's data (PHASEn), up to 9MB
 PHASEEND = 0xD00000          # (free memory ends at $CFFFFF)
-PHDRSIZE = 256              # the phase's header, at PHASE
+PHDRSIZE = 512              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 48, 64, 16, 64, 16
 MAXHAZ, MAXPLATE, MAXPART = 100, 8, 320
-DEPTHBUF = 0x300000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
+DEPTHBUF = 0x320000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
 LMD = 4                     # light map texels per world unit
@@ -808,6 +808,141 @@ def t_feather():
     return canvas_tex(cv)
 
 
+# ---- the caves' (phase 4) ----------------------------------------------------------------------
+
+def t_caverock():
+    # 64 x 64: the caves' walls: grey-brown limestone, streaked down by flowstone, pitted
+    n = vnoise(64, 64, 8, 401)
+    m = vnoise(64, 64, 4, 402)
+    r = np.random.RandomState(403)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            st = 0.5 + 0.5 * math.sin(x * 0.9 + 4 * m[(y // 4) % 64, x])     # (the streaks, down)
+            k = 0.62 + 0.3 * n[y, x] + 0.12 * st + 0.06 * r.rand()
+            c = np.array((0.46, 0.42, 0.37)) if n[y, x] > 0.35 else np.array((0.38, 0.36, 0.34))
+            if st > 0.92 and n[y, x] > 0.5:
+                c = np.array((0.62, 0.56, 0.46))    # (flowstone)
+            if r.rand() < 0.025:
+                k *= 0.55                           # (pits)
+            a[y, x] = c * k
+    return from_rgb(a, 64, 64)
+
+
+def t_cavefloor():
+    # 64 x 64: the caves' floor: damp packed silt, pebbles, a few pale flecks
+    n = vnoise(64, 64, 8, 404)
+    r = np.random.RandomState(405)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.65 + 0.35 * n[y, x] + 0.07 * r.rand()
+            c = np.array((0.4, 0.36, 0.3))
+            if n[y, x] > 0.68:
+                c = np.array((0.5, 0.47, 0.42))     # (pebbles)
+            if r.rand() < 0.01:
+                c, k = np.array((0.75, 0.72, 0.65)), 1.0
+            a[y, x] = c * k
+    return from_rgb(a, 64, 64)
+
+
+def t_caveroof():
+    # 64 x 64: the caves' roof: dark rough rock, damp
+    n = vnoise(64, 64, 8, 406)
+    m = vnoise(64, 64, 16, 407)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.5 + 0.35 * n[y, x] + 0.15 * m[y, x]
+            a[y, x] = np.array((0.36, 0.34, 0.33)) * k
+    return from_rgb(a, 64, 64)
+
+
+def t_crystal():
+    # 32 x 32: a crystal's face: pale blue-violet, bright along its edges (drawn glowing)
+    a = np.zeros((32, 32, 3))
+    for y in range(32):
+        for x in range(32):
+            e = min(x, 31 - x) / 16.0
+            k = 1.0 - 0.45 * e + 0.15 * math.sin(y * 0.6 + x * 0.2)
+            a[y, x] = np.clip(np.array((0.55, 0.75, 1.0)) * k, 0, 1)
+    return from_rgb(a, 32, 32)
+
+
+def t_mushcap():
+    # 32 x 32: a glowing mushroom's cap: teal green, paler spots
+    n = vnoise(32, 32, 8, 408)
+    a = np.zeros((32, 32, 3))
+    for y in range(32):
+        for x in range(32):
+            c = np.array((0.3, 0.95, 0.75)) * (0.75 + 0.3 * n[y, x])
+            if n[y, x] > 0.72:
+                c = np.array((0.8, 1.0, 0.9))
+            a[y, x] = np.clip(c, 0, 1)
+    return from_rgb(a, 32, 32)
+
+
+def t_oil():
+    # 64 x 64: a pool of black oil, an oily sheen
+    n = vnoise(64, 64, 16, 409)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = n[y, x]
+            a[y, x] = (0.08 + 0.1 * k, 0.06 + 0.08 * k, 0.1 + 0.14 * abs(math.sin(k * 9)))
+    return from_rgb(a, 64, 64)
+
+
+def t_cavefish():
+    # 64 x 64: a blind cave fish: pale pinkish white, faint scales, no eyes
+    n = vnoise(64, 64, 8, 410)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            k = 0.85 + 0.15 * n[y, x] + (0.06 if (x // 3 + y // 3) % 2 == 0 else 0)
+            a[y, x] = np.clip(np.array((0.95, 0.85, 0.85)) * k, 0, 1)
+    return from_rgb(a, 64, 64)
+
+
+def t_moth():
+    # 32 x 32: a glowing moth's wing: pale green-white, darker veins, see-through outside
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 15, 12, (0.8, 1.0, 0.75), light=False)
+    for k in range(5):
+        a = -0.9 + 0.45 * k
+        cv.line(2, 16, 2 + 14 * math.cos(a), 16 + 14 * math.sin(a), 0.8, (0.45, 0.7, 0.4))
+    cv.ellipse(20, 14, 3, 3, (1.0, 1.0, 0.85), light=False)
+    return canvas_tex(cv)
+
+
+def s_gems():
+    # the caves' treasure: a gemstone in its rough, cut faces glinting: a ruby, a sapphire and
+    # an emerald together (each pickup the same picture)
+    cv = Canvas(32, 32)
+    for (cx, cy, r, col) in ((11, 19, 7, (0.85, 0.1, 0.15)), (21, 20, 7, (0.15, 0.3, 0.95)),
+                             (16, 11, 7, (0.1, 0.8, 0.35))):
+        pts = [(cx + r * math.cos(k * math.pi / 3), cy + r * math.sin(k * math.pi / 3)) for k in range(6)]
+        cv.poly(pts, col)
+        cv.poly([(cx, cy), pts[3], pts[4]], tuple(min(1, 1.35 * c + 0.15) for c in col))
+        cv.poly([(cx, cy), pts[0], pts[1]], tuple(0.6 * c for c in col))
+        cv.ellipse(cx - 2, cy - 3, 1.3, 1.3, (1, 1, 1), light=False)
+    return canvas_tex(cv)
+
+
+def s_skull():
+    # the caves' relic: the crystal skull, clear and pale blue
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 13, 11, 10, (0.75, 0.9, 1.0))
+    cv.poly([(9, 17), (23, 17), (21, 28), (11, 28)], (0.7, 0.85, 0.98))
+    for x in (12, 20):
+        cv.ellipse(x, 15, 3, 3.2, (0.25, 0.4, 0.6), light=False)
+    cv.poly([(16, 18), (14.5, 22), (17.5, 22)], (0.3, 0.45, 0.65))
+    for k in range(5):
+        cv.line(12 + 2 * k, 25, 12 + 2 * k, 28, 0.8, (0.4, 0.55, 0.75))
+    cv.ellipse(12, 8, 3, 1.6, (1, 1, 1), light=False)
+    return canvas_tex(cv)
+
+
 def t_fish():
     # 64 x 64: a fish's scales, dark olive along the back (v near 0 and 64: round its top),
     # golden orange on its sides, pale under it
@@ -1369,6 +1504,16 @@ textures = [
     ('T_STRATA', t_strata()),
     ('T_WETROCK', t_wetrock()),
 ] + [('T_WETROCKF%d' % _f, t_wetrock(_f)) for _f in range(1, NWATERF)] + [
+    ('T_CAVEROCK', t_caverock()),
+    ('T_CAVEFLOOR', t_cavefloor()),
+    ('T_CAVEROOF', t_caveroof()),
+    ('T_CRYSTAL', t_crystal()),
+    ('T_MUSHCAP', t_mushcap()),
+    ('T_OIL', t_oil()),
+    ('T_CAVEFISH', t_cavefish()),
+    ('T_MOTH', t_moth()),
+    ('T_GEMS', s_gems()),
+    ('T_SKULL', s_skull()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1773,10 +1918,10 @@ def light_at(pts, nrm):
         idx = np.nonzero(m)[0]
         sunlit[idx] = ~blocked(pts[idx], sd[idx], np.full(len(idx), 30.0), 0.2)
     L += np.where(sunlit, 0.85 * lam_s, 0)
-    for tp in torches + firelights:
+    for tp in torches + firelights + globals().get('GLOWS', []):     # (GLOWS: lights with no flame)
         tp = np.array(tp)
         dv = tp - pts
-        dist = np.linalg.norm(dv, axis=1)
+        dist = np.maximum(np.linalg.norm(dv, axis=1), 1e-4)
         near = dist < 7
         if not near.any():
             continue
@@ -1857,10 +2002,13 @@ TX['T_LIGHTMAP'] = LMTEX
 
 # the light grid: a byte per cell and per half unit of height (-3 to 16), for the movers
 # and the sprites (enemies take the light where they are)
-GZ0, GZN = -3.0, 38
+# (the phase's GRIDZ0 moves it down; its LIGHTOFF, LIGHTMIN: the grid's and the foliage's
+# light added and least, 20 and 30, a dark cave's 0 and 0, so its rocks don't glow)
+GZ0, GZN = globals().get('GRIDZ0', -3.0), 38
+LIGHTOFF, LIGHTMIN = globals().get('LIGHTOFF', 20), globals().get('LIGHTMIN', 30)
 gp = np.array([(x + 0.5, y + 0.5, GZ0 + (k + 0.5) * 0.5) for k in range(GZN) for y in range(H) for x in range(W)])
 gl = light_at(gp, None)
-lightgrid = bytes(np.clip(gl * 220 + 20, 30, 255).astype(np.uint8))
+lightgrid = bytes(np.clip(gl * 220 + LIGHTOFF, LIGHTMIN, 255).astype(np.uint8))
 
 
 def light_here(x, y, z):
@@ -1948,19 +2096,21 @@ def emit(q, out):
         out.append(e)
 
 
+# (the water's light: the phase's WATERLIGHT, a dark cave's lake dim)
+WATERLIGHT = globals().get('WATERLIGHT', 200)
 hid_tris = []                           # (kind 'hidden': in the collision mesh, not drawn: a
 for q in quads[:nlevel_quads]:          # swaying bridge's deck, stood on while its picture rocks)
     emit(q, hid_tris if q['kind'] == 'hidden' else lvl_tris)
 # the water: two-sided, translucent; in the collision mesh as a surface that doesn't block
 if POOL:
-    face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=200)
+    face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=WATERLIGHT)
     emit(quads[-1], water_tris)
 else:
     POOL, WATERZ = (0, 0, 0, 0), -1000.0         # (no pool: nowhere is under water)
 # the shallows (the phase's SHALLOWS: x0, x1, y0, y1, z): knee-deep water over a wading floor
 # (its surface byte 4), drawn as the pool's is; you walk in it, not swim
 for (x0, x1, y0, y1, z) in globals().get('SHALLOWS', []):
-    face(2, 1, z, (x0, x1), (y0, y1), 'T_WATER', kind='water', lm=False, light=190)
+    face(2, 1, z, (x0, x1), (y0, y1), 'T_WATER', kind='water', lm=False, light=WATERLIGHT - 10)
     emit(quads[-1], water_tris)
 # waterfalls (the phase's FALLS: axis, sign, c, r1, r2 as face's): sheets of water drawn as the
 # pool is, not in the collision mesh (you pass through them)
@@ -2109,6 +2259,9 @@ ETYPES = [
     dict(hxy=0.35, hz=0.4, speed=3.8 / 60, hp=1, dmg=2, reach=0.9, windup=8, sight=11.0, wsh=0, ish=0, beh=2),
     dict(hxy=0.5, hz=0.2, speed=3.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=3, ish=3, beh=10),
     dict(hxy=0.2, hz=0.7, speed=3.5 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=8),
+    # the caves': glowing moths (22: the fireflies' drifting), a blind cave fish (23: a shoal)
+    dict(hxy=0.35, hz=0.4, speed=0.7 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=2, beh=10, fl=1),
+    dict(hxy=0.1, hz=0.06, speed=1.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -2195,7 +2348,7 @@ def f_tube(path, radii, sides, tex, r, dark=1.0, rough=0.08, uscale=1.0, add=0.0
     f_add(vs, ns, ts, dark, add=add)
 
 
-def f_blob(c, rad, tex, r, lat=4, lon=8, rough=0.2):
+def f_blob(c, rad, tex, r, lat=4, lon=8, rough=0.2, add=0.14):
     # a lumpy ellipsoid, facing out
     c, rad = np.array(c, float), np.array(rad, float)
     vs, ns = [c - (0, 0, rad[2])], [(0, 0, -1)]
@@ -2223,7 +2376,7 @@ def f_blob(c, rad, tex, r, lat=4, lon=8, rough=0.2):
             ts.append((a, b2, a2, tex, [(u0, v0), (u1, v1), (u0, v1)], 3, 0))
         a, b = 1 + (lat - 2) * lon + j, 1 + (lat - 2) * lon + j1
         ts.append((a, b, top, tex, [(u0, 60), (u1, 60), (u0, 72)], 3, 0))
-    f_add(vs, ns, ts, add=0.14)
+    f_add(vs, ns, ts, add=add)
 
 
 def f_card(c, along, side, nrm, tex, tw, th):
@@ -2660,6 +2813,10 @@ _fs('roots')
 for i, fa in enumerate(globals().get('FALLEN', [])):
     f_fallen(*fa[:6], 1600 + i)
 _fs('fallen')
+# (the phase's own: its build_foliage, if it has one: the caves' rock, crystals, mushrooms)
+if 'build_foliage' in globals():
+    build_foliage()
+_fs('phase')
 # the DMZ's trees (cheap: a trunk and a few lumps of leaves, or a palm's few fronds) and its
 # bushes
 for i, (tx, ty, tz, kind) in enumerate(DMZTREES):
@@ -2673,7 +2830,7 @@ import os as _os
 if _os.environ.get('VGSTAT'):
     print([(n, v - _fstat[i - 1][1], t - _fstat[i - 1][2]) for i, (n, v, t) in enumerate(_fstat) if i], len(DMZTREES), len(DMZBUSH))
 _fl = light_at(np.array(FV), np.array(FN)) * np.array(FDARK) + np.array(FADD)
-FLIGHT = np.clip(_fl * 220 + 20, 30, 255).astype(np.uint8)
+FLIGHT = np.clip(_fl * 220 + LIGHTOFF, LIGHTMIN, 255).astype(np.uint8)
 
 # ---- the layout of the two files ----------------------------------------------------------------
 
@@ -3244,6 +3401,12 @@ PH_FIELDS = [
     ('PROJ', 'I', sym['PROJTAB']), ('NPROJ', 'H', NPROJ),
     # (version 5: the jungle) the sockets that light as the treasure is found
     ('SPRSOCK', 'I', SPR0 + 32 * (NSTATIC + NPICK + NDART + NSAVE + 1)), ('NSOCK', 'H', len(SOCKETS)),
+    # (the caves) the LIGHT command, for the light the player carries (mode 4: the program sets
+    # the lamp's light and reach each frame)
+    ('LIGHTC', 'I', sym['WORLDLIST'] + offs['L_LIGHT']),
+    # (the caves) the sky drawn only from this y north (0: everywhere; the program moves it out
+    # of sight elsewhere, so the cracks between the rock's faces don't show it)
+    ('SKYY', 'I', fx(globals().get('SKYY', 0))),
 ]
 hdr = b''
 phoff = {}
