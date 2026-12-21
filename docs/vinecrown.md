@@ -91,8 +91,10 @@ The journey
   (found in the village) and the **torch** (found in the gorge) are the light you carry:
   press its number to light it, again to put it out. In the caves you see only what is
   near without one. The lantern lights 7 units round you and never runs out; the torch is
-  brighter, lights 11 units and flickers, but burns 4 minutes in all and is gone. With the
-  pack full, things are left where they lie.
+  brighter, lights 11 units and flickers, but burns 4 minutes in all and is gone. A
+  journey begun part way along (a phase picked on the title) starts with what the phases
+  before would have given: the lantern past the village, the torch (fresh) past the gorge.
+  With the pack full, things are left where they lie.
 * **Waystones:** each phase has at least three, carved stones that light up when you
   reach them. Reaching one saves the journey, as does starting a phase. Reaching it again
   does nothing until you have reached another.
@@ -284,7 +286,11 @@ each frame) lights what is near.
   in the vents' alcove, on a ledge by the burning oil, in the deepest grotto, at the end of
   a side passage, on the cavern's high ledge (a climb of rocks). 7 waystones.
 * **Hazards:** the pits (VOIDZ -20), 10 falling stalactites (mover kind 4 with a cone),
-  the boulder (kind 5), the slabs (kind 7), 9 steam vents, the burning oil.
+  the boulder (kind 5), the slabs (kind 7), 9 steam vents, the burning oil, and the icy
+  lake (hazard kind 6, 'cold': in the water within its box you lose 3 health a second,
+  "THE WATER IS ICY COLD. GET OUT!").
+* **Sounds** (hazard kind 5, from places): water dripping at 12 places, a draught moaning
+  down the shaft, the lake lapping at its shore (the new drip, cavewind and lap).
 * **Creatures:** 10 bats, 8 cave spiders hanging from the roof (lurkers), 7 creepers; 5
   clouds of glowing moths (type 22: drifting, their wings drawn with draw flag 64), 6
   blind white fish in the lake (type 23: a shoal), 9 clouds of fireflies along the right
@@ -293,9 +299,10 @@ each frame) lights what is near.
   added in full) and glowing mushrooms, drawn with the foliage by the file's
   build_foliage (vinegen's hook for a phase's own models), their light baked into the
   light maps as GLOWS (lights with no flame); the water dim (WATERLIGHT 50).
-* **The rock:** stalagmites (a block you can't climb, a cone drawn over it), stalactites
-  from the high roofs, lumps of rock half sunk in the walls along the floor, so the cells'
-  edges don't show so plainly.
+* **The rock:** stalagmites (a block you can't climb, a cone drawn over it; kept clear of
+  the things and the ways), stalactites from the high roofs, lumps of rock half sunk in the
+  walls along the floor, and lumps hanging where a roof meets a wall and at the steps
+  between roofs, so the cells' edges don't show so plainly.
 * **The sky** is drawn only from SKYY (row 98) north, where the shaft opens: elsewhere
   the program moves the dome far down out of sight (the header's SKYY), as the hairline
   cracks between the rock's faces showed it as bright streaks in the dark.
@@ -324,6 +331,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Currents** in the water carry you along.
 * **A river that sweeps you downstream** (the gorge): fall in, and it puts you on the ledge
   at the stretch's end, hurt (10), with a splash.
+* **Icy water** (the caves' lake, hazard kind 6): in the water within its box, you lose its
+  damage every period (3 a second there) until you climb out.
 * **Shallows** (the village's paddies, the floor's surface byte 4) slow you to 3/4 while
   you wade, with a splash as you step in. They don't hurt.
 * **Slippery** ground (surface byte 5: the jungle's mossy logs): your speed follows the
@@ -547,7 +556,7 @@ little to a load. A file without the header is loaded as it is.
 | PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
-The memory from $320000 holds the depth buffer, and the phase window runs from $400000
+The memory from $330000 holds the depth buffer, and the phase window runs from $400000
 to $CFFFFF (the rest of the free memory: up to 9MB a phase; the village is 6.8MB and the
 jungle 8.8MB unpacked). The program itself, at $20000, must stay below $30000.
 
@@ -613,7 +622,8 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 73 sound effects (at $260000; the gorge's: a buzz, an
+vinesnd.py builds vinesnd.bin, the 76 sound effects (at $260000; the caves': a drip, a
+draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
 vinephase1.bin, vinephase2.bin, vinephase3.bin and vinephase4.bin. The common data may now run to $260000.

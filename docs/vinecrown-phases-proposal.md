@@ -396,10 +396,12 @@ or put out. All the gather places, the hazards and the creatures above are in, w
 existing behaviours: the bat's flight, the lurker for the spiders, fireflies' glow for
 the new glowing moths (22), the shoal for the new blind fish (23); falling stalactites
 are kind 4 movers, the boulder kind 5, the slabs kind 7, the burning oil a fire that
-never goes out. The cold lake is only cold to look at (no harm yet). Reachability checked
+never goes out, the cold lake hazard kind 6 (3 health a second in it). Its own sounds:
+drips, a draught down the shaft, the lake lapping. A journey begun at the caves from the
+title starts with the lantern and a fresh torch. Reachability checked
 from the start and back from the deepest grotto, the lake and the slabs' alcove (raised,
 so its fallen slabs never strand you). Its way out leads to the ziggurat until the swamp
-exists. Memory: the sounds moved to $260000 and the depth buffer to $320000, and the
+exists. Memory: the sounds moved to $260000 and the depth buffer to $330000, and the
 phase header grew to 512 bytes.
 
 Phase 5: The Swamp

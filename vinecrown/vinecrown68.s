@@ -822,7 +822,16 @@ newjourney:
 	moveq	#NSLOT-1,d0
 .c	clr.b	(a0)+
 	dbra	d0,.c
-	bsr	newgame
+	clr.b	lampon
+	move.w	loaded,d0		; (begun part way along, a phase picked on the title: what the
+	cmp.w	#2,d0			; phases before would have given: the village's lantern, the
+	blo.s	.k			; gorge's torch, fresh)
+	move.b	#5,inv
+	cmp.w	#4,d0
+	blo.s	.k
+	move.b	#6,inv+1
+	move.w	#TORCHFUEL,torchfuel
+.k	bsr	newgame
 	bra	snapsave
 
 ; the phase as it starts, with full health (the title, a new journey)
@@ -2681,7 +2690,43 @@ hazards:
 	beq	.sweep
 	cmp.b	#5,d0
 	beq	.snd
+	cmp.b	#6,d0
+	beq	.cold
 	bra	.thorn
+.cold	tst.b	wet			; in icy water in its box: every b ticks there, hurt
+	beq.s	.cd0
+	GETL	4(a0),d0
+	sub.l	px,d0
+	bpl.s	.cd1
+	neg.l	d0
+.cd1	GETL	16(a0),d1
+	cmp.l	d1,d0
+	bhs.s	.cd0
+	GETL	8(a0),d0
+	sub.l	py,d0
+	bpl.s	.cd2
+	neg.l	d0
+.cd2	GETL	20(a0),d1
+	cmp.l	d1,d0
+	bhs.s	.cd0
+	move.w	2(a1),d0
+	add.w	dt,d0
+	move.w	d0,2(a1)
+	move.w	26(a0),d1
+	ror.w	#8,d1
+	cmp.w	d1,d0
+	blo	.next
+	clr.w	2(a1)
+	move.l	a0,-(sp)
+	lea	m_cold,a0
+	bsr	say
+	move.l	(sp)+,a0
+	move.w	2(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
+	bra	.next
+.cd0	clr.w	2(a1)
+	bra	.next
 .snd	move.w	2(a1),d0		; a sound from a place: every b ticks, heard within rx of it
 	sub.w	dt,d0			; (and within rx up or down): its near effect a within ry,
 	bpl	.sd9			; its far one (c less 1; 0: none) beyond
@@ -6240,6 +6285,7 @@ m_useherb:	dc.b	"THE HERB HEALS YOU",0
 m_nothurt:	dc.b	"YOU ARE NOT HURT",0
 m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
 m_getlamp:	dc.b	"A LANTERN! IN THE DARK, PRESS ITS NUMBER TO LIGHT IT",0
+m_cold:		dc.b	"THE WATER IS ICY COLD. GET OUT!",0
 m_lamplit:	dc.b	"THE LANTERN IS LIT",0
 m_torchlit:	dc.b	"THE TORCH BLAZES UP. IT WILL NOT BURN FOR EVER",0
 m_lampout:	dc.b	"YOU PUT THE LIGHT OUT",0

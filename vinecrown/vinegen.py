@@ -30,7 +30,7 @@ PHDRSIZE = 512              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 48, 64, 16, 64, 16
 MAXHAZ, MAXPLATE, MAXPART = 100, 8, 320
-DEPTHBUF = 0x320000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
+DEPTHBUF = 0x330000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
 LMD = 4                     # light map texels per world unit
@@ -3299,7 +3299,8 @@ place('DARTS', b''.join(dart_b(d) for d in darts) or bytes(16))
 # push x, y a tick (1/65536s, signed); thorns: the height (8.8)) and c (a fire: its flame
 # model's MATRIX; a vent: its first wait (ticks) and its lift (16.16 a tick, in the high word))
 # (5 a sound from a place: every b ticks heard within rx, its near effect a within ry and
-# its far one, c less 1, beyond; the sounds' numbers from vinesnd.i)
+# its far one, c less 1, beyond; the sounds' numbers from vinesnd.i) (6 icy water: in the
+# water within rx, ry, hurt dmg every b ticks)
 SFXNUM = {}
 if any(hz['kind'] == 'sound' for hz in hazards):
     for _l in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'vinesnd.i')):
@@ -3308,7 +3309,7 @@ if any(hz['kind'] == 'sound' for hz in hazards):
             SFXNUM[_w[0][4:].lower()] = int(_w[2])
 hz_b = b''
 for i, hz in enumerate(hazards):
-    k = ('fire', 'vent', 'current', 'thorns', 'sweep', 'sound').index(hz['kind'])
+    k = ('fire', 'vent', 'current', 'thorns', 'sweep', 'sound', 'cold').index(hz['kind'])
     if k == 0:
         a_, b_, c_ = int(hz.get('trig', 0) * 256), 0, sym['WORLDLIST'] + offs['L_FLM%d' % i]
         rx, ry = hz['r'], hz['h']
@@ -3323,6 +3324,9 @@ for i, hz in enumerate(hazards):
         a_, b_ = SFXNUM[hz['near']], int(hz['period'] * 60)
         c_ = SFXNUM[hz['far']] + 1 if hz.get('far') else 0
         rx, ry = hz['range'], hz.get('nearr', hz['range'])
+    elif k == 6:                        # (icy water: in it within rx, ry, hurt every b ticks)
+        a_, b_, c_ = 0, int(hz['period'] * 60), 0
+        rx, ry = hz['rx'], hz['ry']
     elif k == 4:                        # (swept: z is where you are put, its floor + 0.45)
         a_, b_, c_ = int(round(hz['lx'] * 256)), int(round(hz['ly'] * 256)), 0
         rx, ry = hz['rx'], hz['ry']

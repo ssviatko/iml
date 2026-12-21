@@ -266,22 +266,6 @@ def roof_at(x, y):
     return None if v is None else (ZTOP if v[1] is None else v[1])
 
 
-# stalagmites: cells raised (a low block you can't climb), a rock cone drawn over each
-STAGS = []
-_rs = random.Random(4410)
-for (x, y), v in sorted(SPACE.items()):
-    if v[0] < -1 or (x, y) in PITS or v[1] is None or v[1] - v[0] < 3.4 or v[2] is not CAVE:
-        continue
-    if _rs.random() < 0.05 and all((x + dx, y + dy) in SPACE and SPACE[(x + dx, y + dy)][0] > -1
-                                   and (x + dx, y + dy) not in PITS for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
-        STAGS.append((x, y))
-# (kept off the ways: the route, the lake's shore, the climbs)
-_keep = [A, B, C1, C2, D, G, HG, ISLE, (SHX, 98), (64, 10), (62, 36), (48, 26), (38, 36), (86, 48), (95, 52),
-         (60, 80), (26, 70), (34, 97), (56, 96), (16, 35), (49, 34), (90, 31), (101, 82), (46, 67), (102, 62),
-         (66, 95), (40, 56), (36, 51)]
-STAGS = [(x, y) for (x, y) in STAGS if all(math.hypot(x - a, y - b) > 2.5 for (a, b) in _keep)
-         and not _near_dpath(x, y, 2.2)]
-
 # ---- the things -------------------------------------------------------------------------------
 
 
@@ -337,6 +321,25 @@ SAVES = [(64.5, 14.5, 0.0, 16384), (64.5, 22.5, 0.0, 16384), (59.5, 46.5, fz(59.
 ALTAR = (SHX + 0.5, SHTOP - 1.5)
 EXIT = (SHX - 1.0, SHX + 2.0, SHTOP - 3.0, SHTOP + 0.0, 0.5 * (SHTOP - 3 - SHY0) - 0.5)
 EXITGLOW = (SHX + 0.5, SHTOP - 1.5, 0.5 * (SHTOP - SHY0))
+
+# stalagmites: cells raised (a low block you can't climb), a rock cone drawn over each
+STAGS = []
+_rs = random.Random(4410)
+for (x, y), v in sorted(SPACE.items()):
+    if v[0] < -1 or (x, y) in PITS or v[1] is None or v[1] - v[0] < 3.4 or v[2] is not CAVE:
+        continue
+    if _rs.random() < 0.05 and all((x + dx, y + dy) in SPACE and SPACE[(x + dx, y + dy)][0] > -1
+                                   and (x + dx, y + dy) not in PITS for dx in (-1, 0, 1) for dy in (-1, 0, 1)):
+        STAGS.append((x, y))
+# (kept off the ways: the route, the lake's shore, the climbs)
+_keep = [A, B, C1, C2, D, G, HG, ISLE, (SHX, 98), (64, 10), (62, 36), (48, 26), (38, 36), (86, 48), (95, 52),
+         (60, 80), (26, 70), (34, 97), (56, 96), (16, 35), (49, 34), (90, 31), (101, 82), (46, 67), (102, 62),
+         (66, 95), (40, 56), (36, 51)]
+_keep += [(p_[1], p_[2]) for p_ in pickups] + [(s_[0], s_[1]) for s_ in SAVES] + \
+         [(e[0], e[1]) for e in enemies if e[3] not in (4, 5, 22)]
+STAGS = [(x, y) for (x, y) in STAGS if all(math.hypot(x + 0.5 - a, y + 0.5 - b) > 2.0 for (a, b) in _keep)
+         and not _near_dpath(x, y, 2.2)]
+
 darts = []
 HEAR = []
 HEARZ = 2.5
@@ -368,6 +371,16 @@ for k, y in enumerate((76, 80, 84, 88)):
                             start=(k * 37) % 150, lift=5.5, dmg=8))
 hazards.append(dict(kind='vent', x=C2[0] - 2.5, y=C2[1] + 0.5, z=0.0, r=0.5, ry=3.0, period=200, blast=60,
                     start=30, lift=6.0, dmg=8))
+# the lake is icy: in it, hurt every second
+hazards.append(dict(kind='cold', x=LAKE[0], y=LAKE[1], z=WATERZ, rx=LAKE[2] + 1, ry=LAKE[3] + 1, period=1.0, dmg=3))
+# the sounds: water dripping here and there, the draught down the shaft, the lake lapping
+for k, (x, y) in enumerate(((64, 20), (61, 36), (52, 52), (70, 66), (91, 44), (98, 67), (26, 46), (26, 72),
+                            (46, 102), (62, 93), (SHX, 82), (44, 28))):
+    hazards.append(dict(kind='sound', x=x + 0.5, y=y + 0.5, z=fz(x, y, 1.5), near='drip', range=9.0,
+                        period=2.1 + 0.37 * (k % 5)))
+hazards.append(dict(kind='sound', x=SHX + 0.5, y=SHSKY - 2.0, z=5.0, near='cavewind', range=16.0, period=2.2))
+for k, (x, y) in enumerate(((47, 60), (73, 60), (60, 51), (60, 69))):
+    hazards.append(dict(kind='sound', x=x + 0.5, y=y + 0.5, z=0.0, near='lap', range=9.0, period=1.5 + 0.3 * k))
 plates = []
 
 trees, palms = [], []
@@ -471,6 +484,33 @@ def build_foliage():
             cy = y + 0.5 + dy * (0.55 + 0.25 * s) + (r.uniform(-0.4, 0.4) if dy == 0 else 0)
             f_blob((cx, cy, v[0] + 0.2 * s), (s, s, s * 0.8), 'T_CAVEROCK', r, lat=3, lon=6, rough=0.18, add=0.0)
             break
+    # lumps of rock hanging from the roofs: where a roof meets a wall, and at the steps between
+    # roofs (the cells' edges overhead)
+    def _roof(x, y):
+        v = SPACE.get((x, y))
+        return None if v is None or v[1] is None else v[1]
+    for (x, y), v in sorted(SPACE.items()):
+        c = _roof(x, y)
+        if c is None:
+            continue
+        for (dx, dy) in ((1, 0), (0, 1), (-1, 0), (0, -1)):
+            n = (x + dx, y + dy)
+            cn = _roof(*n) if n in SPACE else None
+            if n not in SPACE:
+                if r.random() > 0.12:
+                    continue
+                s = r.uniform(0.4, 0.75)
+                off = 0.5 + 0.2 * s
+                zc = c - 0.1 * s
+            elif cn is not None and cn - c > 0.3 and r.random() < 0.3:
+                s = min(0.7, 0.3 + 0.6 * (cn - c))
+                off = 0.5
+                zc = c
+            else:
+                continue
+            cx = x + 0.5 + dx * off + (r.uniform(-0.35, 0.35) if dx == 0 else 0)
+            cy = y + 0.5 + dy * off + (r.uniform(-0.35, 0.35) if dy == 0 else 0)
+            f_blob((cx, cy, zc), (s, s, s * 0.7), 'T_CAVEROOF', r, lat=3, lon=5, rough=0.2, add=0.0)
     # the crystals: clusters of glowing prisms
     for (x, y) in CRYSTALS:
         z = SPACE[(x, y)][0]

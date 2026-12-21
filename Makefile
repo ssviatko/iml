@@ -181,7 +181,7 @@ vinecrown/vinecrown816.bin: vinecrown/vinecrown816.a vinecrown/vinecommon.a vine
 # packed (NAME=file=base=limit: vinecrown/vcpack.c, into vinecrown/NAME.vcz; the game unpacks
 # each as it loads it at base, and nothing of it may reach limit)
 VC_FILES = VINECROWN68=vinecrown/vinecrown68.bin VINECROWN816=vinecrown/vinecrown816.bin \
-	VINECOMMON=vinecrown/vinecommon.bin=30000=260000 VINESND=vinecrown/vinesnd.bin=260000=320000 \
+	VINECOMMON=vinecrown/vinecommon.bin=30000=260000 VINESND=vinecrown/vinesnd.bin=260000=330000 \
 	PHASE7=vinecrown/vinephase7.bin=400000=D00000 PHASE0=vinecrown/vinephase0.bin=400000=D00000 \
 	PHASE1=vinecrown/vinephase1.bin=400000=D00000 PHASE2=vinecrown/vinephase2.bin=400000=D00000 \
 	PHASE3=vinecrown/vinephase3.bin=400000=D00000 PHASE4=vinecrown/vinephase4.bin=400000=D00000

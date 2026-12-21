@@ -186,6 +186,17 @@ b.effect('river', mix(noise(R, 1.2, 900, 0.5, rnd=random.Random(68), vol=0.35),
 b.effect('egretcroak', mix(sweep(R, 0.22, 330, 220, w_saw(), decay=3, vol=0.5),
                            noise(R, 0.22, 900, 4, rnd=random.Random(62), vol=0.35)))
 
+# ---- phase 4: the caves' water dripping (a plink and its echo), the draught down the shaft
+# (a low moan), the lake lapping at its shore
+b.effect('drip', mix(sweep(R, 0.12, 1700, 2600, w_sine(), curve=1.5, decay=14, vol=0.6),
+                     concat(silence(R, 0.16), sweep(R, 0.1, 1700, 2600, w_sine(), curve=1.5, decay=16, vol=0.22)),
+                     concat(silence(R, 0.31), sweep(R, 0.08, 1700, 2600, w_sine(), curve=1.5, decay=18, vol=0.08))),
+         vol=0x9000)
+b.effect('cavewind', mix(noise(Q, 1.8, 260, 0.6, attack=0.4, rnd=random.Random(401), vol=0.7),
+                         sweep(Q, 1.8, 92, 78, w_sine(), curve=1, decay=0.8, vol=0.25)), rate=Q, vol=0x8000)
+b.effect('lap', concat(noise(R, 0.18, 700, 5, attack=0.3, rnd=random.Random(402), vol=0.5), silence(R, 0.12),
+                       noise(R, 0.22, 550, 4, attack=0.35, rnd=random.Random(403), vol=0.4)), vol=0x8000)
+
 # ---- phase 2: the jungle's peacock (its loud two-part cry, "may-AWW")
 b.effect('peacock', concat(sweep(R, 0.16, 900, 1300, w_saw(), decay=2, vol=0.4),
                            sweep(R, 0.42, 1500, 1050, w_saw(), curve=0.7, decay=2.5, vol=0.45)), vol=0xa000)

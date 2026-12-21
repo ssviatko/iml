@@ -1481,7 +1481,26 @@ newjourney:
 	dex
 	dex
 	bpl -
-	jsr newgame
+	+A8
+	stz lampon
+	+A16
+	lda loaded			; (begun part way along, a phase picked on the title: what
+	cmp #2				; the phases before would have given: the village's
+	bcc +				; lantern, the gorge's torch, fresh)
+	+A8
+	lda #5
+	sta inv
+	+A16
+	lda loaded
+	cmp #4
+	bcc +
+	+A8
+	lda #6
+	sta inv+1
+	+A16
+	lda #TORCHFUEL
+	sta torchfuel
++	jsr newgame
 	jmp snapsave
 
 ; the player as after a fall or a load: still, unhurt this moment, the view level
@@ -3910,7 +3929,51 @@ hazards:
 +	cmp #5
 	bne +
 	jmp .snd
++	cmp #6
+	bne +
+	jmp .cold
 +	jmp .thorn
+.cold	lda wet				; in icy water in its box: every b ticks there, hurt
+	bne +
+.cd0	stz hzram+2, x
+	jmp .next
++	+ldy32 r0, pa, 4
+	+sub32 r0, px
+	+abs32 r0
+	+ldy32 r1, pa, 16
+	+diff r0, r1
+	+jge .cd0
+	+ldy32 r0, pa, 8
+	+sub32 r0, py
+	+abs32 r0
+	+ldy32 r1, pa, 20
+	+diff r0, r1
+	+jge .cd0
+	lda hzram+2, x
+	clc
+	adc dt
+	sta hzram+2, x
+	ldy #26
+	cmp [pa], y
+	bcs +
+	jmp .next
++	stz hzram+2, x
+	lda #m_cold
+	jsr say
+	lda pa				; (hurt: X and pa kept round it)
+	pha
+	lda pa+2
+	pha
+	phx
+	ldy #2
+	lda [pa], y
+	jsr hurt
+	plx
+	pla
+	sta pa+2
+	pla
+	sta pa
+	jmp .next
 .snd	lda hzram+2, x			; a sound from a place: every b ticks, heard within rx of it
 	sec				; (and within rx up or down): its near effect a within ry,
 	sbc dt				; its far one (c less 1; 0: none) beyond
@@ -8742,6 +8805,7 @@ m_useherb:	!text "THE HERB HEALS YOU", 0
 m_nothurt:	!text "YOU ARE NOT HURT", 0
 m_totemuse:	!text "THE TOTEM WILL SAVE YOU WHEN YOU FALL", 0
 m_getlamp:	!text "A LANTERN! IN THE DARK, PRESS ITS NUMBER TO LIGHT IT", 0
+m_cold:		!text "THE WATER IS ICY COLD. GET OUT!", 0
 m_lamplit:	!text "THE LANTERN IS LIT", 0
 m_torchlit:	!text "THE TORCH BLAZES UP. IT WILL NOT BURN FOR EVER", 0
 m_lampout:	!text "YOU PUT THE LIGHT OUT", 0
