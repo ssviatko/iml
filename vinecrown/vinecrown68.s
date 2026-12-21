@@ -460,10 +460,8 @@ loop:
 	beq.s	.go0
 	bsr	loadphase
 	bne	.nf
-.go0	tst.b	clicked			; (begun by a click: mouse look on)
-	beq.s	.go1
-	or.b	#$80,IO_MOUSE_REL
-.go1	clr.b	title
+.go0	or.b	#$80,IO_MOUSE_REL	; (however it began: mouse look on; M lets it go)
+	clr.b	title
 	bsr	newjourney
 	st	nojump			; (the Space that began isn't a jump)
 	bra.s	.td
@@ -474,7 +472,8 @@ loop:
 	beq.s	.c1
 	bsr	loadphase
 	bne.s	.nf
-.c1	clr.b	title
+.c1	or.b	#$80,IO_MOUSE_REL
+	clr.b	title
 	bsr	snaprestore
 	lea	m_cont,a0
 	bsr	say
@@ -3022,7 +3021,10 @@ hazards:
 	ror.w	#8,d0
 	move.w	d0,2(a1)
 	moveq	#SFX_STEAM,d0
-	move.l	#$a0000,d4
+	btst	#0,1(a0)		; (a flame jet, its flag 1: a roar of fire)
+	beq.s	.vst
+	moveq	#SFX_IGNITE,d0
+.vst	move.l	#$a0000,d4
 	bsr	hzsnd
 	bra.s	.v1
 .vb	move.w	24(a0),d0		; (waits its period less the warning and the blast)
@@ -6300,13 +6302,16 @@ ttext:
 	move.w	#192,d2
 	lea	t_phases,a0
 	bsr	cprint
-	move.w	#206,d2
+	move.w	#202,d2
+	lea	t_phases2,a0
+	bsr	cprint
+	move.w	#214,d2
 	lea	t_quit,a0
 	bsr	cprint
 	tst.w	msgtime			; (a message: the phase isn't there)
 	beq.s	.x
 	move.w	#$f44,d0
-	move.w	#222,d2
+	move.w	#228,d2
 	move.l	msgptr,a0
 	bra	cprint
 .x	rts
@@ -6487,8 +6492,9 @@ t_loading:	dc.b	"LOADING...",0
 t_goon:		dc.b	"SPACE TO GO ON",0
 t_noload:	dc.b	"THE NEXT PHASE ISN'T ON THE VOLUME",0
 t_cont:		dc.b	" C  CONTINUE: ",0
-t_select:	dc.b	" 1-7  START AT A PHASE ",0
-t_phases:	dc.b	"1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND",0
+t_select:	dc.b	" 0-7  START AT A PHASE ",0
+t_phases:	dc.b	"1 VILLAGE  2 JUNGLE  3 GORGE  4 CAVES  5 SWAMP",0
+t_phases2:	dc.b	"6 LOST CITY  7 ZIGGURAT  0 PROVING GROUND",0
 t_name:		dc.b	"VINECROWN",0
 t_tag:		dc.b	" THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ",0
 t_mouse0:	dc.b	" M  MOUSE LOOK: OFF (THE MOUSE IS FREE) ",0
@@ -6552,6 +6558,8 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; cave fish
 		dc.b	SFX_HISS,SFX_SNAP,SFX_HIT,SFX_GROAN		; crocodile
 		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; dragonflies
+		dc.b	SFX_CHATTER,SFX_CHATTER,SFX_HIT,SFX_CHATTER	; monkeys
+		dc.b	SFX_SQUEAK,SFX_SQUEAK,SFX_HIT,SFX_SQUEAK	; dusk bats
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"

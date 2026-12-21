@@ -445,8 +445,8 @@ crocodile (type 24, flag 8: floats at the header's FLOATZ, eyes out, 3x as fast 
 water), dragonflies (type 25), the swamp gas (fire flag 8: flares, burns out, fills
 again), and the toppling dead tree (mover kind 10: falls across a channel, hurts whoever
 it lands on, then lies there as a log bridge). Reachability checked: every seal, the
-relic, the waystones and the way out from the start. Its way out leads to the ziggurat
-until the lost city exists. Memory: the common data may run to $2A0000, the sounds moved
+relic, the waystones and the way out from the start. Its way out leads to the lost city.
+Memory: the common data may run to $2A0000, the sounds moved
 to $2A0000 and the depth buffer to $370000.
 
 - Note: Fire is a 3D object, using 3D flames and/or particle effects
@@ -475,6 +475,18 @@ plaza, a moat, a palace front. All of it is choked with trees and vines.
 * **Harmless:** monkeys on the ruins, bats coming out at dusk, butterflies.
 * **Way out:** the great gate. The masks go on its pillars, and it opens on the
   ziggurat's courtyard.
+
+*Built 2026-12-21* (city.py, phase 6; docs/vinecrown.md, "The lost city"). The masks are
+on the throne's dais, at the aqueduct's end, on the moat's floor, in the standing statue's
+hands, on the market's rubble heap, on the tower's top, on the altar beyond the chasm, at
+the dart alley's end and at the flame hall's far end; the necklace is in the tomb beyond
+the chasm, behind roots. New in the programs: flame jets (vent flag 1: the blast roars,
+SFX_IGNITE, its particles flame), monkeys (type 26) and dusk bats (type 27) on the
+macaque's and bat's models (stored once), a phase's own sky texture (SKYTEX: the dusk sky)
+and a far ziggurat drawn with the sky (SKYZIG). Swinging movers are no longer solid (a
+blade could scoop you up into the ceiling). Reachability checked: every mask (the moat's
+by diving), the relic, the waystones and the way out from the start, on the planks and
+back over the fallen wall.
 
 
 Phase 7: The Ziggurat

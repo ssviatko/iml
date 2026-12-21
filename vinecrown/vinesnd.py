@@ -47,20 +47,75 @@ b.effect('dead', concat(sweep(R, 0.3, 300, 160, w_tri(), decay=2, vol=0.8),
 b.effect('jump', sweep(R, 0.08, 160, 260, w_tri(), decay=4, vol=0.4), vol=0x8000)
 b.effect('land', mix(noise(R, 0.1, 700, 12, vol=0.8), sweep(R, 0.1, 110, 60, w_sine(), decay=10, vol=0.7)),
          vol=0xb000)
-# (paddling: two soft strokes, each a swell of muffled water and a few small bubbles, no
-# sharp start: it was a burst, and sounded like a blow)
+# ---- water, from its physics: a bubble in water rings as a damped sine whose pitch rises as
+# it shrinks and rises (Minnaert: the smaller, the higher); a splash or a stroke is a cloud
+# of them (thick at first, thinning) over a band of churned noise; lapping is a soft slosh
+# with a few low plops; a river, bubbles all the time over a low roar
 
 
-def stroke(seed):
+import math as _m
+
+
+def bubble(rate, f0, life, rise=0.6, vol=1.0):
+    # one bubble: f0 rising by RISE over its life, dying away in it
+    n = int(life * rate)
+    ph, out = 0.0, []
+    for i in range(n):
+        t = i / n
+        ph += f0 * (1 + rise * t) / rate
+        att = min(1.0, i / (0.0015 * rate))
+        out.append(_m.sin(2 * _m.pi * ph) * _m.exp(-5.0 * t) * att * vol)
+    return out
+
+
+def bubbles(rate, dur, count, fmin, fmax, seed, early=2.0, vol=1.0, life=(0.015, 0.05)):
+    # a cloud of COUNT bubbles over DUR (EARLY: how much they crowd its start), their sizes
+    # spread evenly on a log scale between FMIN and FMAX (the small ones die faster)
     rr = random.Random(seed)
-    return mix(noise(R, 0.24, 1400, 5, attack=0.45, rnd=rr, cut_end=500, vol=0.55),
-               noise(R, 0.24, 3200, 7, attack=0.3, rnd=random.Random(seed + 1), vol=0.18),
-               concat(silence(R, 0.05), sweep(R, 0.05, 380, 720, w_sine(), decay=6, vol=0.22),
-                      sweep(R, 0.04, 520, 900, w_sine(), decay=7, vol=0.16),
-                      sweep(R, 0.06, 300, 610, w_sine(), decay=6, vol=0.14)))
+    out = [0.0] * int(dur * rate)
+    for k in range(count):
+        t0 = dur * rr.random() ** early
+        f = fmin * (fmax / fmin) ** rr.random()
+        lf = life[1] - (life[1] - life[0]) * _m.log(f / fmin) / _m.log(fmax / fmin + 1e-9)
+        a = rr.uniform(0.35, 1.0) * (fmin / f) ** 0.3
+        b_ = bubble(rate, f, lf * rr.uniform(0.7, 1.3), rr.uniform(0.3, 1.0), a)
+        i0 = int(t0 * rate)
+        for i, v in enumerate(b_):
+            if i0 + i < len(out):
+                out[i0 + i] += v
+    return normalize(out, vol)
 
 
-b.effect('splash', concat(stroke(9), silence(R, 0.07), stroke(31)), vol=0xc000)
+def band(rate, dur, lo, hi, seed, env, vol=1.0):
+    # noise between LO and HI (the difference of two low passes), shaped by ENV(t 0-1)
+    rr = random.Random(seed)
+    n = int(dur * rate)
+    a1 = 1 - _m.exp(-2 * _m.pi * hi / rate)
+    a2 = 1 - _m.exp(-2 * _m.pi * lo / rate)
+    y1 = y2 = 0.0
+    out = []
+    for i in range(n):
+        x = rr.uniform(-1, 1)
+        y1 += a1 * (x - y1)
+        y2 += a2 * (y1 - y2)
+        out.append((y1 - y2) * env(i / n))
+    return normalize(out, vol)
+
+
+def swell(att, dec):
+    # an envelope: rising over ATT of the time, then falling away
+    return lambda t: (t / att) if t < att else _m.exp(-dec * (t - att))
+
+
+def stroke(seed, dur=0.32):
+    # a swimming stroke, or a step into water: the hand going in (a churn of water, a soft
+    # rise), and the bubbles it drags down
+    return mix(band(R, dur, 180, 1300, seed, swell(0.18, 6.0), vol=0.5),
+               band(R, dur, 1500, 5000, seed + 1, swell(0.08, 12.0), vol=0.12),
+               concat(silence(R, 0.03), bubbles(R, dur - 0.03, 26, 350, 2600, seed + 2, early=2.2, vol=0.5)))
+
+
+b.effect('splash', concat(stroke(9), silence(R, 0.05), stroke(31, 0.28)), vol=0xc000)
 
 # ---- the temple
 b.effect('fruit', concat(sweep(R, 0.06, 500, 900, w_sine(), decay=1, vol=0.7),
@@ -156,8 +211,8 @@ b.effect('squawk', concat(sweep(R, 0.12, 1300, 1900, w_saw(), decay=2, vol=0.45)
                           sweep(R, 0.18, 1900, 1100, w_saw(), curve=0.8, decay=3, vol=0.45)), vol=0x9000)
 b.effect('flutter', concat(*[noise(R, 0.04, 1800, 12, rnd=random.Random(82 + i), vol=0.7) + [0] * 500
                              for i in range(8)]), vol=0x9000)
-b.effect('blub', concat(sweep(R, 0.06, 500, 1200, w_sine(), decay=6, vol=0.6),
-                        sweep(R, 0.06, 700, 1500, w_sine(), decay=6, vol=0.5)), vol=0x9000)
+b.effect('blub', concat(bubble(R, 520, 0.05, 0.7, 0.8), silence(R, 0.03), bubble(R, 760, 0.04, 0.7, 0.6),
+                        bubble(R, 640, 0.045, 0.6, 0.5)), vol=0x9000)
 b.effect('sheathe', mix(noise(R, 0.35, 5000, 3, attack=0.3, cut_end=3000, rnd=random.Random(86), vol=0.4),
                         tone(R, 0.35, [(1320, 0.4, 6), (2640, 0.2, 9)], vol=0.25)))
 
@@ -180,11 +235,35 @@ b.effect('falls', mix(noise(Q, 1.6, 500, 0.3, rnd=random.Random(63), vol=0.8),
                     noise(Q, 1.6, 180, 0.3, rnd=random.Random(65), vol=0.6)), rate=Q)
 b.effect('fallsfar', mix(noise(Q, 1.6, 350, 0.3, rnd=random.Random(66), vol=0.5),
                         noise(Q, 1.6, 150, 0.3, rnd=random.Random(67), vol=0.4)), rate=Q, vol=0x5000)
-b.effect('river', mix(noise(R, 1.2, 900, 0.5, rnd=random.Random(68), vol=0.35),
-                      *[concat(silence(R, 0.13 * k + 0.05), sweep(R, 0.05, 300 + 90 * k, 600 + 70 * k, w_sine(), decay=6,
-                                                                 vol=0.15)) for k in range(7)]), vol=0x8000)
-b.effect('egretcroak', mix(sweep(R, 0.22, 330, 220, w_saw(), decay=3, vol=0.5),
-                           noise(R, 0.22, 900, 4, rnd=random.Random(62), vol=0.35)))
+b.effect('river', mix(band(R, 1.2, 120, 900, 68, lambda t: 0.8 + 0.2 * _m.sin(t * 9.0), vol=0.4),
+                      band(R, 1.2, 1200, 4000, 69, lambda t: 1.0, vol=0.1),
+                      bubbles(R, 1.2, 70, 280, 1900, 70, early=1.0, vol=0.45, life=(0.02, 0.07))), vol=0x8000)
+# (an egret's call: a heron's hoarse croak, "kraak", twice: a low buzzy voice, its pitch
+# wavering and falling, rattled by the syrinx (fast pulses), its harmonics shaped round two
+# formants as a harsh "aa", a breath of noise through it)
+
+
+def croak(dur, f0, f1, seed):
+    rr = random.Random(seed)
+    n = int(dur * R)
+    ph, out = 0.0, []
+    form = ((950, 260, 1.0), (1700, 380, 0.6), (2800, 500, 0.25))
+    for i in range(n):
+        t = i / n
+        f = (f0 + (f1 - f0) * t) * (1 + 0.04 * _m.sin(2 * _m.pi * 7 * t) + 0.02 * rr.uniform(-1, 1))
+        ph += f / R
+        v = 0.0
+        for k in range(1, int(3600 / f) + 1):
+            fk = k * f
+            w = sum(a * _m.exp(-((fk - F) / bw) ** 2) for (F, bw, a) in form) + 0.05
+            v += w * _m.sin(2 * _m.pi * ph * k) / k ** 0.3
+        rasp = 0.35 + 0.65 * max(0.0, _m.sin(2 * _m.pi * 62 * i / R)) ** 0.5
+        env = min(1.0, t / 0.06) * (1 if t < 0.7 else (1 - t) / 0.3)
+        out.append((v * rasp + 0.6 * rr.uniform(-1, 1) * rasp) * env)
+    return normalize(lowpass(out, 4200, R))
+
+
+b.effect('egretcroak', concat(croak(0.24, 300, 235, 621), silence(R, 0.08), croak(0.2, 285, 225, 622)), vol=0xb000)
 
 # ---- phase 4: the caves' water dripping (a plink and its echo), the draught down the shaft
 # (a low moan), the lake lapping at its shore
@@ -194,14 +273,16 @@ b.effect('drip', mix(sweep(R, 0.12, 1700, 2600, w_sine(), curve=1.5, decay=14, v
          vol=0x9000)
 b.effect('cavewind', mix(noise(Q, 1.8, 260, 0.6, attack=0.4, rnd=random.Random(401), vol=0.7),
                          sweep(Q, 1.8, 92, 78, w_sine(), curve=1, decay=0.8, vol=0.25)), rate=Q, vol=0x8000)
-b.effect('lap', concat(noise(R, 0.18, 700, 5, attack=0.3, rnd=random.Random(402), vol=0.5), silence(R, 0.12),
-                       noise(R, 0.22, 550, 4, attack=0.35, rnd=random.Random(403), vol=0.4)), vol=0x8000)
+b.effect('lap', concat(mix(band(R, 0.3, 120, 800, 402, swell(0.45, 7.0), vol=0.5),
+                           concat(silence(R, 0.12), bubbles(R, 0.18, 6, 220, 700, 404, early=1.0, vol=0.35))),
+                       mix(band(R, 0.34, 100, 650, 403, swell(0.5, 6.0), vol=0.4),
+                           concat(silence(R, 0.15), bubbles(R, 0.19, 5, 200, 600, 405, early=1.0, vol=0.3)))),
+         vol=0x8000)
 
 # ---- phase 5: the swamp's gas bubbling up (a few low gulps, rising), a crocodile's jaws
 # snapping shut (a hard clack and a thump)
-b.effect('bubble', concat(*[sweep(Q, 0.07 + 0.02 * (k % 2), 140 + 40 * k, 320 + 60 * k, w_sine(), curve=1.4,
-                                  decay=5, vol=0.55) + [0] * (300 + 200 * (k % 3)) for k in range(4)]),
-         rate=Q, vol=0x9000)
+b.effect('bubble', concat(*[bubble(Q, 95 + 30 * k, 0.12 + 0.03 * (k % 2), rise=0.8, vol=0.8) + [0] * (250 + 260 * (k % 3))
+                           for k in (0, 2, 1, 3)]), rate=Q, vol=0x9000)
 b.effect('snap', mix(noise(R, 0.05, 3000, 30, rnd=random.Random(501), vol=1.0),
                      sweep(R, 0.14, 160, 60, w_sine(), decay=9, vol=0.9)), vol=0xb000)
 

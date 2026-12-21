@@ -10,9 +10,9 @@ vines.
 The ziggurat is the last phase of a journey through the jungle
 (docs/vinecrown-phases-proposal.md). Each phase is a file on the VC volume; today the
 volume holds phase 1, the abandoned village, phase 2, the deep jungle, phase 3, the
-waterfall gorge, phase 4, the caves, phase 5, the swamp, phase 7, the ziggurat, and phase
-0, the proving ground, a clearing for testing that leads on to the ziggurat. Phase 6, the
-lost city, is still to be built (the journey passes over it for now).
+waterfall gorge, phase 4, the caves, phase 5, the swamp, phase 6, the lost city, phase 7,
+the ziggurat, and phase 0, the proving ground, a clearing for testing that leads on to the
+ziggurat.
 
 The game is in the vinecrown directory, in two versions that play exactly the same:
 vinecrown68.s for the 68000 and vinecrown816.a for the 65816.
@@ -39,8 +39,10 @@ courtyard, the world waits, and M and T set mouse look and the sound before the 
 enemy can reach you. Space, F or Ctrl starts a new journey at the first phase on the
 volume; a mouse click starts it too. Mouse look is on from the start: M turns it off and
 lets the mouse go, for the rest of the desktop, and on again. C continues from the last save (the
-title shows its phase), and 1-7 start at that phase (the title lists them: 1 the
-village, 2 the jungle, 3 the gorge, 7 the ziggurat; 0 the proving ground). Q in the game asks "BACK
+title shows its phase), and 1-7 start at that phase (the title lists them all: 1 the
+village, 2 the jungle, 3 the gorge, 4 the caves, 5 the swamp, 6 the lost city, 7 the
+ziggurat; 0 the proving ground). Mouse look is turned on again whenever a journey starts
+or continues. Q in the game asks "BACK
 TO THE TITLE?" and everything stands still: Y goes to the title (the journey can be
 continued from its last waystone, C), any other key goes on. Q on the title asks "QUIT
 VINECROWN?": Y goes back to the monitor. In the game the status bar shows your health, the pack, the treasure found
@@ -362,6 +364,49 @@ at most 0.4 above the water next to it.
 * **Sounds:** the gas bubbling, the frogs' chorus from the reeds, the water lapping at
   the causeway.
 
+### The lost city (phase 6)
+
+city.py. Out of the swamp's causeway, a fallen city of kings 100 by 100 cells inside its
+jungle, at dusk: an orange haze (FOG $D86, falloff 4.5, mode 3), the sun low in the west,
+the dusk sky (SKYTEX T_SKYDUSK: violet overhead to a burning orange at the horizon) and the
+ziggurat on the horizon to the north (SKYZIG: drawn with the sky). Choked with great trees,
+bananas, heliconias, ferns and lianas hanging from the walls.
+
+* **The layout:** the city wall along the south, a breach where the processional way comes
+  in (paved, lined with statues on plinths, most toppled, their bodies and heads lying in
+  the road); a cobbled street inside the wall, east to west; blocks of roofless houses west
+  of the way and in the east quarter (walls 1.8 to 2.9 high, broken in places to rubble you
+  can step over, a doorway each; a few still roofed, a jaguar on each roof); the market
+  plaza (stalls, a dry fountain, a heap of rubble, a roofed colonnade along its north
+  side); the dart alley in the east quarter; the aqueduct along the east side on its arches
+  (a pier every 6 cells, its walk at 3.2, a stair up its east side, one span fallen: jump
+  it); the tower beside it (its top at 3.0, a gap across from the aqueduct); the palace on
+  its island in the moat (water at -0.4, the floor at -2.0; steps out to the forecourt, the
+  street to the south and the palace terrace); a chasm cutting off the north-west corner
+  (three planks across its south side that give way, a fallen wall across its east side to
+  come back by); the forecourt; the great gate in the north wall, opened by 7 masks, its
+  seven sockets lit one by one, and the way out north through the jungle.
+* **The palace:** a terrace along its west face (columns), a corridor of two swinging
+  blades, the guard room off it, the throne room (torches, the throne on a dais) and the
+  flame hall, open to the sky: three rows of four **flame jets** across it, each row in
+  turn, so that you cross between them.
+* **Kings' masks** (9, 7 needed): on the throne's dais, at the aqueduct's north end, on
+  the moat's floor (dive), in the hands of the statue still standing on the way, on the
+  market's rubble heap, on the tower's top, on the altar beyond the chasm, at the dart
+  alley's end, at the flame hall's far end. **The relic**, the queen's jade necklace, is
+  on the sarcophagus in the sealed tomb beyond the chasm: cut through the roots across its
+  door. A totem in the guard room, herbs, fruit and 6 waystones.
+* **Hazards:** the flame jets; the blades; spears from both walls of the dart alley, set
+  off by its three plates (and one thrower on a timer); the colonnade's falling ceiling
+  stones; spike pits in the streets and one hidden under leaves in the market (all 0.8
+  deep: you can jump out); the planks; the chasm (VOIDZ -6); the moat.
+* **Creatures:** vipers in the houses, jaguars on the roofs and the tower, masked
+  guardians (they throw spears) and wardens at the palace and in the forecourt, creepers
+  beyond the chasm and in the garden, cave spiders in the tomb; harmless, **monkeys** (type
+  26: the macaque's model, wandering, they don't steal), **dusk bats** (type 27: the bat's
+  model, drifting high), butterflies, parrots on the walls, fireflies beyond the chasm.
+* **Sounds:** the jets' hiss and roar, the braziers at the gate, the moat lapping.
+
 ### Hazards
 
 What hurts you besides the enemies (stage 3 of the proposal):
@@ -369,7 +414,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Falling stones** creak, wait a moment and drop when you walk under them, and break on
   you if you are still there. They stay where they land.
 * **Swinging logs and blades** hurt and knock you back the way they swing; listen for the
-  whoosh at the bottom of each swing.
+  whoosh at the bottom of each swing. They aren't solid (their blow is its own test), so
+  they can't carry you off.
 * **A boulder**, set off by walking past its trigger, rolls its way and stops at the end.
   It pushes you ahead of it and hurts once while it touches you.
 * **Planks** creak when you step on them and give way soon after; **a leaf cover** falls
@@ -379,6 +425,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Pressure plates** click and set off their darts or spears (a spear hurts 18).
 * **Fire** hurts while you are in it; some burn from the start, others catch when you
   come near. **Steam vents** hiss, then blow: in the blast you are scalded and thrown up.
+  **Flame jets** (vents with flag 1 and no lift: the lost city's) lick, then roar up in a
+  column of flame that burns you.
   Fire, steam and thorns hurt at most every half second.
 * **Thorns** hurt and push you out of them.
 * **Sinking mud** slows you to 3/8, pulls you down (the view sinks), stops you jumping
@@ -660,7 +708,8 @@ The **tables** for stage 3:
 * **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns, 4 swept: its landing x, y as 8.8 in a, b, z
   its height; 5 a sound from a place: a its near effect, b its period (ticks), c its far
   effect plus 1, rx its range, ry the near effect's), flags
-  (fire: 1 lit when you come near, 2 catches, 4 burns out, 8 swamp gas), damage, where it is, its size (radius and height, or
+  (fire: 1 lit when you come near, 2 catches, 4 burns out, 8 swamp gas; vent: 1 a flame
+  jet, its particles flame and its blast SFX_IGNITE), damage, where it is, its size (radius and height, or
   half widths) and three numbers that depend on the kind (a fire's trigger and its flame's
   MATRIX; a vent's period, blast and start; a current's drift a tick; the thorns' height).
 * **PTAB**, 24 bytes a particle: its sprite, its hazard, its rate and offset through the
@@ -678,7 +727,8 @@ WATERZ), MURK (darker under the water), FLOATZ (crocodiles), TRUNKS (its own tre
 collision: x, y, z, half width), build_foliage (its own models), PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
 water drawn over wading floors), BANANAS, BAMBOO and TAROS (more plants; the jungle's
 TREEFERNS, HELICONIAS, BROMELIADS, LIANAS, ROOTS and FALLEN trunks, slippery or not), DMZ
-and DMZPATHS (the jungle round it), SOCKETS (the arch's), and OCC
+and DMZPATHS (the jungle round it), SOCKETS (the arch's), SKYTEX (its sky's texture),
+SKYZIG (a far ziggurat on the horizon: its direction, width and height), and OCC
 (occluder boxes: the walls and roofs that shade the light map but aren't level cells). `vinegen.py . file
 --common` also writes vinecommon (the textures, models and lists every phase shares);
 without --common it checks that vinecommon.bin is the same as it would make. A frame runs
@@ -692,10 +742,12 @@ bubbling, a crocodile's snap; the caves': a drip, a
 draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
-vinephase1.bin, vinephase2.bin, vinephase3.bin, vinephase4.bin and vinephase5.bin. The common data may now run to $2A0000.
+vinephase1.bin, vinephase2.bin, vinephase3.bin, vinephase4.bin, vinephase5.bin and
+vinephase6.bin. The common data may now run to $2A0000.
 Between them they hold:
 
-* 142 textures (16 bit; the swamp's add silt, murk, a crocodile's hide and belly, a
+* 148 textures (16 bit; the lost city's add cobbles, its sandstone walls, the king's mask,
+  the jade necklace, the dusk sky and the far ziggurat's stone; the swamp's add silt, murk, a crocodile's hide and belly, a
   dragonfly's wing and body, reeds, a lily pad, a lotus petal, dead wood, the lotus seal
   and the lotus crown; the caves' add cave rock, floor and roof, a crystal, a glowing
   mushroom's cap, oil, a cave fish, a moth's wing, the gemstones and the crystal skull;

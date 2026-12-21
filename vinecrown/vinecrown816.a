@@ -809,14 +809,8 @@ loop:
 	beq .go0
 	jsr loadphase
 	bcs .nf
-.go0	lda clicked			; (begun by a click: mouse look on)
-	beq +
-	+A8
-	lda IO_MOUSE_REL
-	ora #$80
-	sta IO_MOUSE_REL
-	+A16
-+	stz title
+.go0	jsr mouseon			; (however it began: mouse look on; M lets it go)
+	stz title
 	jsr newjourney
 	lda #$ffff			; (the Space that began isn't a jump)
 	sta nojump
@@ -828,7 +822,8 @@ loop:
 	beq +
 	jsr loadphase
 	bcs .nf
-+	stz title
++	jsr mouseon
+	stz title
 	jsr snaprestore
 	lda #m_cont
 	jsr say
@@ -2247,6 +2242,16 @@ snapsave:
 	rts
 
 ; snapbuf back into the journey's state (the player as after a fall)
+; mouse look on (the console grabs the pointer)
+!zone mouseon
+mouseon:
+	+A8
+	lda IO_MOUSE_REL
+	ora #$80
+	sta IO_MOUSE_REL
+	+A16
+	rts
+
 !zone snaprestore
 snaprestore:
 	ldx #snapbuf
@@ -4346,8 +4351,14 @@ hazards:
 	sta hzram+2, x
 	lda #10
 	sta sfr
-	lda #SFX_STEAM
-	jsr hzsnd
+	lda [pa]			; (a flame jet, its flag 1: a roar of fire)
+	xba
+	and #1
+	beq .vst
+	lda #SFX_IGNITE
+	bra .vsn
+.vst	lda #SFX_STEAM
+.vsn	jsr hzsnd
 	bra .v1
 .vb	ldy #26				; (waits its period less the warning and the blast)
 	lda [pa], y
@@ -8804,7 +8815,12 @@ ttext:
 	lda #t_phases
 	ldx #6
 	jsr cprint
-	lda #206
+	lda #202
+	sta pty
+	lda #t_phases2
+	ldx #6
+	jsr cprint
+	lda #214
 	sta pty
 	lda #t_quit
 	ldx #6
@@ -8813,7 +8829,7 @@ ttext:
 	beq .x
 	lda #$f44
 	sta pcol
-	lda #222
+	lda #228
 	sta pty
 	lda msgptr
 	ldx #6
@@ -9046,8 +9062,9 @@ t_loading:	!text "LOADING...", 0
 t_goon:		!text "SPACE TO GO ON", 0
 t_noload:	!text "THE NEXT PHASE ISN'T ON THE VOLUME", 0
 t_cont:		!text " C  CONTINUE: ", 0
-t_select:	!text " 1-7  START AT A PHASE ", 0
-t_phases:	!text "1 VILLAGE  2 JUNGLE  3 GORGE  7 ZIGGURAT  0 PROVING GROUND", 0
+t_select:	!text " 0-7  START AT A PHASE ", 0
+t_phases:	!text "1 VILLAGE  2 JUNGLE  3 GORGE  4 CAVES  5 SWAMP", 0
+t_phases2:	!text "6 LOST CITY  7 ZIGGURAT  0 PROVING GROUND", 0
 t_name:		!text "VINECROWN", 0
 t_tag:		!text " THROUGH THE JUNGLE TO THE OVERGROWN ZIGGURAT. ONE MACHETE. ", 0
 t_mouse0:	!text " M  MOUSE LOOK: OFF (THE MOUSE IS FREE) ", 0
@@ -9341,6 +9358,8 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; cave fish
 		!8 SFX_HISS, SFX_SNAP, SFX_HIT, SFX_GROAN		; crocodile
 		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; dragonflies
+		!8 SFX_CHATTER, SFX_CHATTER, SFX_HIT, SFX_CHATTER	; monkeys
+		!8 SFX_SQUEAK, SFX_SQUEAK, SFX_HIT, SFX_SQUEAK	; dusk bats
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"

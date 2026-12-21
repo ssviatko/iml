@@ -273,9 +273,11 @@ def t_spikefloor():
     return from_rgb(a, 64, 64)
 
 
-def t_sky():
+def t_sky(dusk=False):
     # 256 x 128: a distant jungle's treeline at the bottom (the horizon), hazy sky above it,
-    # clouds thinning out to a clear deep blue at the top (the zenith); it tiles across
+    # clouds thinning out to a clear deep blue at the top (the zenith); it tiles across.
+    # dusk: the lost city's, a deep violet overhead to a burning orange at the horizon, the
+    # clouds lit pink and gold from below, the treeline black against it
     n = vnoise(256, 128, 64, 81, 4)
     n2 = vnoise(256, 128, 16, 82, 3)
     tn = vnoise(256, 128, 8, 83, 3)
@@ -297,21 +299,47 @@ def t_sky():
     for y in range(128):
         t = y / 127               # 0 the top, 1 the horizon
         base = np.array((0.16, 0.34, 0.78)) * (1 - t) ** 0.8 + np.array((0.78, 0.86, 0.92)) * (1 - (1 - t) ** 0.8)
+        if dusk:
+            base = np.array((0.2, 0.12, 0.34)) * (1 - t) ** 1.4 + np.array((1.0, 0.55, 0.22)) * (1 - (1 - t) ** 1.4)
         cover = np.clip((t - 0.12) * 3, 0, 1) * (1 - np.clip((t - 0.85) * 8, 0, 1) * 0.6)
         for x in range(256):
             up = 127 - y          # rows above the bottom
             if up < tree[x]:      # the treeline: dark canopy, hazy at its top
                 k = 0.55 + 0.25 * tn[y, x] + 0.2 * (up / max(tree[x], 1))
                 c = np.array((0.16, 0.3, 0.17)) * k + np.array((0.55, 0.62, 0.66)) * (0.25 * up / max(tree[x], 1))
+                if dusk:
+                    c = np.array((0.1, 0.07, 0.1)) * k + np.array((0.7, 0.35, 0.2)) * (0.3 * up / max(tree[x], 1))
             else:
                 c = base
                 cl = (n[y, x] * 0.75 + n2[y, x] * 0.25 - 0.5) * cover
                 if cl > 0:
                     k = min(1, cl * 5)
                     shade = 0.97 - 0.18 * np.clip(n2[y, x] - 0.4, 0, 1)
-                    c = c * (1 - k) + np.array((shade, shade, shade + 0.02)) * k
+                    if dusk:
+                        lit = np.array((1.0, 0.62, 0.42)) * t + np.array((0.55, 0.32, 0.5)) * (1 - t)
+                        c = c * (1 - k) + lit * shade * k
+                    else:
+                        c = c * (1 - k) + np.array((shade, shade, shade + 0.02)) * k
             a[y, x] = c
     return from_rgb(a, 256, 128)
+
+
+def t_zigdusk():
+    # 32 x 32: the far ziggurat against the dusk: dark violet-grey courses of stone, a warm
+    # glow on their edges, a few dark vines
+    n = vnoise(32, 32, 8, 611)
+    a = np.zeros((32, 32, 3))
+    for y in range(32):
+        for x in range(32):
+            c = np.array((0.24, 0.17, 0.22)) * (0.8 + 0.3 * n[y, x])
+            if y % 8 == 0:
+                c = np.array((0.5, 0.3, 0.24))
+            elif y % 8 == 7 or (x + 4 * (y // 8)) % 16 == 0:
+                c = c * 0.6
+            if n[y, x] > 0.75:
+                c = np.array((0.1, 0.14, 0.08))
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 32, 32)
 
 
 def t_flat(col):
@@ -1053,6 +1081,74 @@ def s_crown():
     return canvas_tex(cv)
 
 
+def t_cobble():
+    # 64 x 64: a street's cobbles: rounded grey-brown stones, dark gaps with moss and grass
+    r = np.random.RandomState(601)
+    n = vnoise(64, 64, 8, 602)
+    a = np.zeros((64, 64, 3))
+    a[...] = np.array((0.16, 0.2, 0.1))[None, None, :] * (0.8 + 0.4 * n[..., None])
+    for row in range(8):
+        off = 4 * (row % 2)
+        for col in range(8):
+            cx, cy = (col * 8 + off + r.uniform(-1, 1)) % 64, row * 8 + 4 + r.uniform(-0.8, 0.8)
+            base = np.array((0.5, 0.46, 0.4)) * r.uniform(0.75, 1.1)
+            for dy in range(-4, 5):
+                for dx in range(-4, 5):
+                    d = (dx / 3.6) ** 2 + (dy / 3.4) ** 2
+                    if d <= 1:
+                        sh = 1.05 - 0.35 * d - 0.04 * (dx + dy)
+                        a[int(cy + dy) % 64, int(cx + dx) % 64] = base * sh * (0.9 + 0.2 * n[int(cy + dy) % 64,
+                                                                                      int(cx + dx) % 64])
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_ruin():
+    # 64 x 64: the city's walls: big weathered blocks of warm sandstone, moss in the joints and
+    # spreading from the bottom, dark stains
+    n = vnoise(64, 64, 8, 603)
+    n2 = vnoise(64, 64, 16, 604)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            bx, by = (x + (16 if (y // 16) % 2 else 0)) % 32, y % 16
+            joint = bx == 0 or by == 0
+            k = 0.7 + 0.25 * n[y, x] + 0.1 * n2[y, x]
+            c = np.array((0.62, 0.5, 0.36)) * k
+            if joint:
+                c = c * 0.45 + np.array((0.06, 0.12, 0.04))
+            if n2[y, x] > 0.68:
+                c = c * 0.6 + np.array((0.08, 0.16, 0.05))
+            a[y, x] = c
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def s_kmask():
+    # the lost city's treasure: a king's mask, beaten gold, eyes and mouth cut through, a jade
+    # band across the brow
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 11, 14, (1.0, 0.78, 0.25))
+    cv.poly([(5, 9), (27, 9), (27, 12), (5, 12)], (0.2, 0.7, 0.45))
+    for x in (11, 21):
+        cv.ellipse(x, 16, 3, 1.6, (0, 0, 0))
+        cv.a &= ~(((cv.xx - x) / 3) ** 2 + ((cv.yy - 16) / 1.6) ** 2 <= 1)
+    cv.poly([(14, 17), (18, 17), (17, 22), (15, 22)], (0.85, 0.62, 0.15))
+    cv.line(12, 25, 20, 25, 1.6, (0.45, 0.25, 0.05))
+    cv.ellipse(10, 7, 2.2, 1.6, (1, 1, 0.8), light=False)
+    return canvas_tex(cv)
+
+
+def s_necklace():
+    # the lost city's relic: the queen's jade necklace, a loop of jade beads, a gold pendant
+    cv = Canvas(32, 32)
+    for k in range(15):
+        a_ = math.pi * (0.05 + 0.9 * k / 14)
+        x, y = 16 + 12 * math.cos(a_), 6 + 17 * math.sin(a_)
+        cv.ellipse(x, y, 2.2, 2.2, (0.15, 0.72, 0.42) if k % 3 else (1.0, 0.8, 0.3))
+    cv.poly([(12, 22), (20, 22), (16, 30)], (1.0, 0.8, 0.3))
+    cv.ellipse(16, 25, 2, 2, (0.15, 0.72, 0.42), light=False)
+    return canvas_tex(cv)
+
+
 def s_gems():
     # the caves' treasure: a gemstone in its rough, cut faces glinting: a ruby, a sapphire and
     # an emerald together (each pickup the same picture)
@@ -1548,6 +1644,8 @@ textures = [
     ('T_SPIKEFLOOR', t_spikefloor()),
     ('T_SKY', t_sky()),
     ('T_SKYTOP', t_flat(rgb(0.25, 0.45, 0.85))),
+    ('T_SKYDUSK', t_sky(True)),
+    ('T_ZIGDUSK', t_zigdusk()),
     ('T_VINES', t_vines()),
     ('T_BARK', t_bark()),
     ('T_FROND', t_frond()),
@@ -1664,6 +1762,10 @@ textures = [
     ('T_DEADWOOD', t_deadwood()),
     ('T_SEAL', s_seal()),
     ('T_CROWN', s_crown()),
+    ('T_COBBLE', t_cobble()),
+    ('T_RUIN', t_ruin()),
+    ('T_KMASK', s_kmask()),
+    ('T_NECKLACE', s_necklace()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -2369,8 +2471,9 @@ for fa in globals().get('FALLEN', []):         # (a fallen trunk: a box along it
     coll.append((base + 1, base + 5, base + 7, sf_))
 for i, mv in enumerate(movers):
     mv['c0'] = len(coll)
-    for t in mov_tris[i]:
-        coll.append(t['v'] + (mv['surf'],))
+    for t in (mov_tris[i] if mv['kind'] != 6 else []):     # (a swinging log or blade: not solid,
+        coll.append(t['v'] + (mv['surf'],))                 # its blow is its own test: else it can
+                                                            # scoop you up and carry you)
     mv['cn'] = len(coll) - mv['c0']
 
 
@@ -2394,6 +2497,7 @@ def tribytes(t, vbase, flags, dflags):
 SKYR, SKYZ, SKYN = 60.0, 0.0, 16
 SKYE = [-25, 0, 6, 13, 21, 31, 43, 57, 72]          # the rings' heights, degrees
 sky_v, sky_t = [], []
+SKYTEX = globals().get('SKYTEX', 'T_SKY')          # (the phase's sky: T_SKYDUSK at dusk)
 for e in SKYE:
     for k in range(SKYN):
         a_ = 2 * math.pi * k / SKYN
@@ -2414,14 +2518,40 @@ for r in range(len(SKYE) - 1):
         b0, b1 = (r + 1) * SKYN + k, (r + 1) * SKYN + k1
         u0, u1 = 1024.0 * k / SKYN, 1024.0 * (k + 1) / SKYN
         v0, v1 = sky_vt(SKYE[r]), sky_vt(SKYE[r + 1])
-        sky_t.append(((a0, a1, b1), [(u0, v0), (u1, v0), (u1, v1)], TX['T_SKY']))
-        sky_t.append(((a0, b1, b0), [(u0, v0), (u1, v1), (u0, v1)], TX['T_SKY']))
+        sky_t.append(((a0, a1, b1), [(u0, v0), (u1, v0), (u1, v1)], TX[SKYTEX]))
+        sky_t.append(((a0, b1, b0), [(u0, v0), (u1, v1), (u0, v1)], TX[SKYTEX]))
 r = len(SKYE) - 1
 for k in range(SKYN):
     k1 = (k + 1) % SKYN
     u0, u1 = 1024.0 * k / SKYN, 1024.0 * (k + 1) / SKYN
     v0 = sky_vt(SKYE[r])
-    sky_t.append(((r * SKYN + k, r * SKYN + k1, SKYTOP_V), [(u0, v0), (u1, v0), ((u0 + u1) / 2, 0.5)], TX['T_SKY']))
+    sky_t.append(((r * SKYN + k, r * SKYN + k1, SKYTOP_V), [(u0, v0), (u1, v0), ((u0 + u1) / 2, 0.5)], TX[SKYTEX]))
+
+# (SKYZIG: a far ziggurat on the horizon, drawn with the sky, after it: its direction (degrees,
+# 90 north), its width and height at the sky's radius; tiers of its near face, its stair and
+# the shrine on top, back to front: the player is always at the dome's middle, so only the
+# faces toward them are seen)
+if globals().get('SKYZIG'):
+    _za, _zw, _zh = SKYZIG
+    _d = np.array((math.cos(math.radians(_za)), math.sin(math.radians(_za)), 0.0))
+    _sd = np.array((-_d[1], _d[0], 0.0))
+    _R = SKYR * 0.9
+    _ztier = 6
+
+    def _skyquad(c, hw, z0, z1, rec):
+        # a face across the line of sight, its middle c (along _d), half width hw
+        b = len(sky_v)
+        for (s_, z_) in ((-hw, z0), (hw, z0), (hw, z1), (-hw, z1)):
+            p_ = c + _sd * s_
+            sky_v.append((p_[0], p_[1], SKYZ + z_))
+        u1, v1 = 2 * hw * 4, (z1 - z0) * 4
+        sky_t.append(((b, b + 1, b + 2), [(0, v1), (u1, v1), (u1, 0)], TX['T_ZIGDUSK']))
+        sky_t.append(((b, b + 2, b + 3), [(0, v1), (u1, 0), (0, 0)], TX['T_ZIGDUSK']))
+    for _k in range(_ztier):
+        _hw = _zw / 2 * (1 - 0.13 * _k)
+        _skyquad(_d * (_R - _zw * 0.08 * _k), _hw, SKYZ - 2 + _zh * _k / _ztier, SKYZ + _zh * (_k + 1) / _ztier, None)
+    _skyquad(_d * (_R - _zw * 0.08 * _ztier + 0.4), _zw * 0.07, -2, _zh, None)          # (the stair)
+    _skyquad(_d * (_R - _zw * 0.08 * _ztier - 0.5), _zw * 0.1, _zh, _zh * 1.22, None)    # (the shrine)
 
 # ---- the things: enemies, pickups, darts, the static sprites -----------------------------------
 # enemy types: 0 viper, 1 creeper, 2 warden, 3 jaguar, 4 bat, 5 cave spider, 6 macaque, 7 masked
@@ -2465,6 +2595,10 @@ ETYPES = [
     # its eyes out, and goes 3 times as fast there as on land), dragonflies (25: drifting)
     dict(hxy=0.45, hz=0.15, speed=1.1 / 60, hp=5, dmg=10, reach=1.25, windup=24, sight=7.0, wsh=2, ish=4, fl=8),
     dict(hxy=0.35, hz=0.4, speed=1.1 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=1, beh=10),
+    # the lost city's: monkeys on the ruins (26: the macaque's model, a wanderer: they don't
+    # steal), bats out at dusk (27: the bat's model, drifting high, harmless)
+    dict(hxy=0.25, hz=0.3, speed=3.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=7),
+    dict(hxy=0.22, hz=0.2, speed=2.2 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=0, ish=0, beh=10),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -3162,10 +3296,15 @@ for g_ in folg:
 # 16: a flash), by its own (column)
 import vinemodels as VM
 MODELS = VM.build_all()
-pv_b, pose_off = b'', []
+pv_b, pose_off, _seen = b'', [], {}
 for (poses, tris) in MODELS:
+    if id(poses) in _seen:              # (a model used by two types: its poses stored once)
+        pose_off += _seen[id(poses)]
+        continue
+    _seen[id(poses)] = []
     for pv in poses:
         pose_off.append(len(pv_b))
+        _seen[id(poses)].append(len(pv_b))
         pv_b += b''.join(struct.pack('<III', fx(v[0]), fx(v[1]), fx(v[2])) for v in pv)
 bank('C')
 place('POSEVERTS', pv_b)
@@ -3422,6 +3561,13 @@ for i, hz in enumerate(hazards):
             embers.append((hz['x'] + d_ * math.cos(a_), hz['y'] + d_ * math.sin(a_), prnd.choice((0xf92, 0xfb3, 0xf61)),
                            prnd.uniform(0.03, 0.06), i, int(65536 / prnd.uniform(40, 80)), prnd.randrange(65536),
                            hz['z'] + 0.2 * hz['h'], hz['h'] * prnd.uniform(1.2, 1.8)))
+    elif hz['kind'] == 'vent' and hz.get('flame'):     # (a flame jet: its tongues of flame, added)
+        for k in range(20):
+            a_, d_ = prnd.uniform(0, 2 * math.pi), prnd.uniform(0, 0.5) * hz['r']
+            embers.append((hz['x'] + d_ * math.cos(a_), hz['y'] + d_ * math.sin(a_),
+                           prnd.choice((0xf92, 0xfb3, 0xf61, 0xfd6, 0xf40)), prnd.uniform(0.05, 0.11), i,
+                           int(65536 / prnd.uniform(14, 24)), prnd.randrange(65536), hz['z'] + 0.02,
+                           hz['ry'] * prnd.uniform(0.75, 1.0)))
     elif hz['kind'] == 'vent':
         for k in range(16):
             a_, d_ = prnd.uniform(0, 2 * math.pi), prnd.uniform(0, 0.35) * hz['r']
@@ -3563,6 +3709,8 @@ for i, hz in enumerate(hazards):
         a_, b_, c_ = int(hz['h'] * 256), 0, 0
         rx, ry = hz['rx'], hz['ry']
     fl_ = 0
+    if k == 1:
+        fl_ = 1 if hz.get('flame') else 0     # (a flame jet: its blast roars, its particles are flame)
     if k == 0:
         fl_ = (1 if hz.get('trig') else 0) | (2 if hz.get('spread') else 0) | (4 if hz.get('burnout') else 0) | \
               (8 if hz.get('gas') else 0)     # (8: a pocket of swamp gas: flares, burns out, fills again)

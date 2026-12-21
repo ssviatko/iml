@@ -126,7 +126,7 @@ chamber(G[0], G[1], 5, 4, 0.0, 3.0, 4.5)
 chamber(HG[0], HG[1], 5, 4, HZ, 3.0, 5.0)
 chamber(SHX, 98, 3.2, 3, 0.0, 2.8, 3.6, rough=0.0)
 # the way in: from behind the falls (the south DMZ), north to the antechamber
-passage([(64, 1, 0.0), (64, 18, 0.0)], 3.2, h=2.4, rough=0.0)
+passage([(64, 3.5, 0.0), (64, 18, 0.0)], 3.2, h=2.4, rough=0.0)     # (from row 2: not open to the map's edge)
 passage([(64, 26, 0.0), (62, 36, 0.0), (60, 46, 0.0)], 3.0)                 # A to B
 passage([(59, 22, 0.0), (48, 26, 0.0), (38, 36, 0.0), (33, 40, 0.0)], 2.8)  # A to D
 passage([(48, 27, 0.0), (49, 33, 0.0)], 2.0, h=2.0)                         # (a side passage off it)

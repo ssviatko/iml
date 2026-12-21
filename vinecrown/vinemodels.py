@@ -1977,4 +1977,8 @@ def build_all():
                         (build_croc_rig, croc_pose), (build_dfly_rig, dfly_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
+    # the lost city's monkeys and dusk bats: the macaque's and the bat's own (the same objects:
+    # their poses are stored once)
+    out.append(out[6])
+    out.append(out[4])
     return out

@@ -87,7 +87,7 @@ GATEY = Y1 + 3              # the gate across it, in the north DMZ
 EXIT = (CX0, CX1, Y1 + 7.0, Y1 + 10.0, ZCAUSE - 0.5)
 EXITGLOW = ((CX0 + CX1) / 2, Y1 + 8.5, ZCAUSE)
 ALTAR = ((CX0 + CX1) / 2, Y1 + 8.5)
-DMZPATHS = [(62, 67, 0, Y0 + 1), (CX0, CX1, Y1 - 1, H)]
+DMZPATHS = [(62, 67, 2, Y0 + 1), (CX0, CX1, Y1 - 1, H - 2)]
 POOL = (X0, X1, Y0, Y1)
 SHALLOWS = []
 FALLS = []
@@ -281,7 +281,7 @@ def build_level():
     dmz_build(floor=DMZF)
     # the causeway: stone, out of the water, broken in one place (tilted slabs), steps up to it
     for x in range(CX0, CX1):
-        for y in range(CY0 - 2, H):
+        for y in range(CY0 - 2, H - 2):
             z = ZCAUSE
             if y == CY0 - 2:
                 z = 0.25
