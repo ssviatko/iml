@@ -12,7 +12,7 @@ from sndlib import *
 
 R = 22050
 Q = 11025                   # (the long, low ones)
-b = Bank('vinesnd', 0x260000)
+b = Bank('vinesnd', 0x2A0000)
 
 # ---- the machete
 b.effect('swing', noise(R, 0.16, 1500, 2.5, attack=0.35, cut_end=6000, vol=0.7), vol=0x9000)
@@ -196,6 +196,14 @@ b.effect('cavewind', mix(noise(Q, 1.8, 260, 0.6, attack=0.4, rnd=random.Random(4
                          sweep(Q, 1.8, 92, 78, w_sine(), curve=1, decay=0.8, vol=0.25)), rate=Q, vol=0x8000)
 b.effect('lap', concat(noise(R, 0.18, 700, 5, attack=0.3, rnd=random.Random(402), vol=0.5), silence(R, 0.12),
                        noise(R, 0.22, 550, 4, attack=0.35, rnd=random.Random(403), vol=0.4)), vol=0x8000)
+
+# ---- phase 5: the swamp's gas bubbling up (a few low gulps, rising), a crocodile's jaws
+# snapping shut (a hard clack and a thump)
+b.effect('bubble', concat(*[sweep(Q, 0.07 + 0.02 * (k % 2), 140 + 40 * k, 320 + 60 * k, w_sine(), curve=1.4,
+                                  decay=5, vol=0.55) + [0] * (300 + 200 * (k % 3)) for k in range(4)]),
+         rate=Q, vol=0x9000)
+b.effect('snap', mix(noise(R, 0.05, 3000, 30, rnd=random.Random(501), vol=1.0),
+                     sweep(R, 0.14, 160, 60, w_sine(), decay=9, vol=0.9)), vol=0xb000)
 
 # ---- phase 2: the jungle's peacock (its loud two-part cry, "may-AWW")
 b.effect('peacock', concat(sweep(R, 0.16, 900, 1300, w_saw(), decay=2, vol=0.4),

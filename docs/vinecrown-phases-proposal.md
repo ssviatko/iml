@@ -400,8 +400,7 @@ never goes out, the cold lake hazard kind 6 (3 health a second in it). Its own s
 drips, a draught down the shaft, the lake lapping. A journey begun at the caves from the
 title starts with the lantern and a fresh torch. Reachability checked
 from the start and back from the deepest grotto, the lake and the slabs' alcove (raised,
-so its fallen slabs never strand you). Its way out leads to the ziggurat until the swamp
-exists. Memory: the sounds moved to $260000 and the depth buffer to $330000, and the
+so its fallen slabs never strand you). Its way out now leads to the swamp. Memory: the sounds moved to $260000 and the depth buffer to $330000, and the
 phase header grew to 512 bytes.
 
 Phase 5: The Swamp
@@ -437,6 +436,18 @@ roots.
   * vipers on the roots, creepers in the reeds.
 * **Harmless:** egrets (only in shallow water), frogs, dragonflies, fireflies at dusk.
 * **Way out:** the old causeway, a raised stone road out of the swamp toward the city.
+
+*Built 2026-12-21* (swamp.py, phase 5; docs/vinecrown.md, "The swamp"). The water is
+drawn at z 0 over floors at each depth; you swim only below the waist (WATERZ -0.22),
+knee-deep is the shallows' surface 4, waist-deep a new surface 6 (half speed, no jump),
+and MURK darkens the baked light under the water by depth. New in the programs: the
+crocodile (type 24, flag 8: floats at the header's FLOATZ, eyes out, 3x as fast in the
+water), dragonflies (type 25), the swamp gas (fire flag 8: flares, burns out, fills
+again), and the toppling dead tree (mover kind 10: falls across a channel, hurts whoever
+it lands on, then lies there as a log bridge). Reachability checked: every seal, the
+relic, the waystones and the way out from the start. Its way out leads to the ziggurat
+until the lost city exists. Memory: the common data may run to $2A0000, the sounds moved
+to $2A0000 and the depth buffer to $370000.
 
 - Note: Fire is a 3D object, using 3D flames and/or particle effects
 

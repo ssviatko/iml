@@ -1789,6 +1789,136 @@ def build_cavefish_rig():
     return m
 
 
+# ---- the swamp's creatures (phase 5) -------------------------------------------------------------
+
+NCROCT = 4                  # the tail's segments
+
+
+def build_croc_rig():
+    # a crocodile: long and low, its back's scutes in two ridges, a flat head with a long
+    # snout, the upper jaw on its own joint (it opens), short splayed legs, a tail in four
+    # segments; its yellow eyes on top of its head, standing up from it (all that shows of
+    # it as it floats, the rest under the water)
+    m = Model()
+    m.joint('body', None, (0, 0, 0.13))
+    m.joint('head', 'body', (0.36, 0, 0.06))
+    m.joint('jaw', 'head', (0.06, 0, 0.0))
+    m.joint('t0', 'body', (-0.32, 0, 0))
+    for k in range(1, NCROCT):
+        m.joint('t%d' % k, 't%d' % (k - 1), (-0.2, 0, 0))
+    for s_, n in SIDES:
+        m.joint('fl' + n, 'body', (0.22, 0.1 * s_, -0.03))
+        m.joint('hl' + n, 'body', (-0.22, 0.11 * s_, -0.03))
+    C, B = 'T_CROC', 'T_CROCB'
+    m.part('body', *blob((0, 0, 0), (0.38, 0.15, 0.09), C, lat=4, lon=8, seed=151))
+    m.part('body', *blob((0.0, 0, -0.05), (0.33, 0.12, 0.05), B, lat=3, lon=7, seed=152))
+    for s_ in (1, -1):                  # (the scutes' ridges along the back)
+        m.part('body', *box((0.0, 0.05 * s_, 0.082), (0.56, 0.014, 0.02), C))
+    m.part('head', *blob((0.04, 0, 0.0), (0.1, 0.1, 0.06), C, lat=4, lon=7, seed=153))
+    m.part('head', *tube((0.08, 0, -0.02), (0.36, 0, -0.03), 0.06, 0.035, 6, B, seed=154))     # (the lower jaw)
+    m.part('jaw', *tube((0.0, 0, 0.015), (0.32, 0, 0.0), 0.065, 0.038, 6, C, seed=155))      # (the snout)
+    m.part('jaw', *box((0.17, 0, -0.035), (0.26, 0.07, 0.012), 'T_BEAK'))      # (its teeth, a pale row)
+    for s_ in (1, -1):                  # (the eyes: up out of the head)
+        m.part('head', *blob((0.02, 0.045 * s_, 0.07), (0.03, 0.025, 0.035), C, lat=3, lon=5))
+        m.part('head', *glowbox((0.035, 0.045 * s_, 0.1), (0.016, 0.014, 0.012), 'T_GLOWY'), 'eye')
+    rads = (0.1, 0.075, 0.055, 0.035, 0.012)
+    for k in range(NCROCT):
+        m.part('t%d' % k, *tube((0.02, 0, 0), (-0.21, 0, 0), rads[k], rads[k + 1], 6, C,
+                                caps=(k == NCROCT - 1), seed=156 + k))
+        m.part('t%d' % k, *box((-0.09, 0, rads[k] * 0.85), (0.05, 0.012, 0.02), C))
+    for s_, n in SIDES:
+        for j in ('fl', 'hl'):
+            m.part(j + n, *tube((0, 0, 0), (0.02, 0.1 * s_, -0.07), 0.035, 0.025, 5, C, seed=160))
+            m.part(j + n, *blob((0.04, 0.12 * s_, -0.085), (0.045, 0.03, 0.012), C, lat=3, lon=5))
+    return m
+
+
+def croc_pose(kind, i):
+    a = {}
+    p = {'a': a, 'm': {}}
+    if kind in ('idle', 'sleep'):
+        ph = 2 * math.pi * i / NIDLE if kind == 'idle' else 0
+        for k in range(NCROCT):
+            a['t%d' % k] = (8 * math.sin(ph + k * 0.8), 0, 0)
+        for s_, n in SIDES:
+            a['fl' + n] = (30 * s_, 0, 0)
+            a['hl' + n] = (-20 * s_, 0, 0)
+    elif kind == 'walk':                # (the tail sweeps, the body sways, the legs paddle)
+        ph = 2 * math.pi * i / NWALK
+        a['body'] = (6 * math.sin(ph), 0, 0)
+        a['head'] = (-8 * math.sin(ph), 0, 0)
+        for k in range(NCROCT):
+            a['t%d' % k] = (22 * math.sin(ph - 0.9 * (k + 1)), 0, 0)
+        for s_, n in SIDES:
+            a['fl' + n] = (35 * math.sin(ph) * s_, 0, 0)
+            a['hl' + n] = (-35 * math.sin(ph) * s_, 0, 0)
+    elif kind == 'strike':              # (the jaws open wide, the head lifts; then it lunges and snaps)
+        if i < 4:
+            q = (i + 1) / 4
+            a['head'] = (0, -12 * q, 0)
+            a['jaw'] = (0, -42 * q, 0)
+            p['m']['body'] = (-0.05 * q, 0, 0.03 * q)
+        elif i == 4:
+            p['m']['body'] = (0.25, 0, 0.05)
+            a['head'] = (0, -6, 0)
+            a['jaw'] = (0, -2, 0)
+        else:
+            p['m']['body'] = (0.1, 0, 0.02)
+            a['jaw'] = (0, -10, 0)
+        for k in range(NCROCT):
+            a['t%d' % k] = (12 * math.sin(i * 1.7 + k), 0, 0)
+    elif kind == 'hurt':
+        a['body'] = (15, 0, 10)
+        a['jaw'] = (0, -25, 0)
+        for k in range(NCROCT):
+            a['t%d' % k] = (25, 0, 0)
+    elif kind == 'dead':                # (it rolls over, its pale belly up)
+        q = (i + 1) / NDEAD
+        p['root_r'] = (0, 0, 170 * q)
+        p['root_t'] = (0, 0, 0.2 * q)
+        a['jaw'] = (0, -20 * q, 0)
+        p['eyes_off'] = q > 0.6
+    return p
+
+
+NDFLY = 3
+DFLYPOS = [(0.4 * math.cos(k * 2.1), 0.4 * math.sin(k * 2.1), 0.5 + 0.2 * math.sin(k * 1.3)) for k in range(NDFLY)]
+
+
+def build_dfly_rig():
+    # dragonflies: a few round a middle, a long thin blue-green body, two pairs of clear wings
+    m = Model()
+    for k in range(NDFLY):
+        m.joint('b%d' % k, None, DFLYPOS[k])
+        m.part('b%d' % k, *box((-0.03, 0, 0), (0.06, 0.006, 0.006), 'T_DFLYB'))
+        m.part('b%d' % k, *box((0.04, 0, 0), (0.012, 0.012, 0.01), 'T_DFLYB'))
+        for s_, n in SIDES:
+            for (w, x0) in (('f', 0.02), ('h', -0.005)):
+                m.joint('w%s%s%d' % (w, n, k), 'b%d' % k, (x0, 0.005 * s_, 0.004))
+                pts = [(0.008, 0, 0), (0.01, 0.075 * s_, 0), (-0.008, 0.08 * s_, 0), (-0.01, 0, 0)]
+                vs = [np.array(v) for v in pts]
+                ts = [(0, 1, 2, 'T_DFLY', [(1, 12), (31, 13), (31, 20)], 3 | 4, 220),
+                      (0, 2, 3, 'T_DFLY', [(1, 12), (31, 20), (1, 20)], 3 | 4, 220)]
+                m.part('w%s%s%d' % (w, n, k), vs, ts)
+    return m
+
+
+def dfly_pose(kind, i):
+    # (darting: quick zigzags, then a hover; the wings a blur of small beats)
+    p = {'a': {}, 'm': {}}
+    n = NWALK if kind == 'walk' else NIDLE
+    ph = 2 * math.pi * i / n
+    for k in range(NDFLY):
+        q = ph + k * 2.0
+        p['m']['b%d' % k] = (0.2 * math.sin(q) * abs(math.sin(2 * q)), 0.2 * math.cos(q + k), 0.05 * math.sin(3 * q))
+        p['a']['b%d' % k] = ((math.degrees(q) + 90 * (i % 2)) % 360, 0, 0)
+        f = 25 * math.sin(4 * ph + k)
+        for n_, sg in (('L', 1), ('R', -1)):
+            p['a']['wf%s%d' % (n_, k)] = (0, 0, f * sg)
+            p['a']['wh%s%d' % (n_, k)] = (0, 0, -f * sg)
+    return p
+
+
 def build_rigged(m, posefn):
     tris = m.tris()
     poses = [m.verts(posefn(k, i)) for (k, i) in pose_list()]
@@ -1843,7 +1973,8 @@ def build_all():
                         (build_carp_rig, fish_pose), (build_butterfly_rig, butterfly_pose),
                         (build_peacock_rig, peacock_pose), (build_hornet_rig, hornet_pose),
                         (build_eagle_rig, eagle_pose), (build_egret_rig, egret_pose),
-                        (build_moth_rig, moth_pose), (build_cavefish_rig, fish_pose)):
+                        (build_moth_rig, moth_pose), (build_cavefish_rig, fish_pose),
+                        (build_croc_rig, croc_pose), (build_dfly_rig, dfly_pose)):
         pp, tt = build_rigged(rig(), posefn)
         out.append((pp, light_tris(pp, tt)))
     return out

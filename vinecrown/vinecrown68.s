@@ -5,12 +5,12 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $260000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $2A0000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the data: the common part (VINECOMMON, at $30000: the textures, the
 ; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
 ; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
-; header at its start). The program loads them, and the sounds (VINESND, at $260000), from
+; header at its start). The program loads them, and the sounds (VINESND, at $2A0000), from
 ; /VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
@@ -18,7 +18,7 @@
 ; (PRELIST, the phase's world list, POSTLIST), the status bar and the messages.
 
 	include	"vinecommon.i"
-SOUNDS		equ	$260000		; vinesnd.bin
+SOUNDS		equ	$2A0000		; vinesnd.bin
 MLI		equ	$1010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	equ	$c8
 MLI_READ	equ	$ca
@@ -202,6 +202,8 @@ B_WANDER	equ	7		; (the harmless, from here on) grazes, ambles, flees from you
 SPREADT		equ	60		; a fire catches from one near that has burned this long (ticks)
 SPREADR		equ	$30000		; (within 3 across)
 BURNT		equ	700		; a fire that burns out: after this long (ticks)
+GAST		equ	150		; a pocket of swamp gas (its flag bit 3) burns this long,
+REARMT		equ	420		; and can flare again this long after
 JAGNEAR		equ	$60000		; the birds fly off from a jaguar hunting within 6
 B_PERCH		equ	8		; sits, flies off when you come near, lands again further on
 B_SHOAL		equ	9		; swims round with its shoal, darts off from you
@@ -1949,7 +1951,71 @@ movers:
 	beq	.cover
 	cmp.b	#9,d0
 	beq	.sway
+	cmp.b	#10,d0
+	beq	.topl
 	bra	.set			; (vines: cut by the machete)
+.topl	; a dead tree: set off, it creaks, then topples about its foot (its angle growing as the
+	; time squared, to its spin in rate ticks), lands with a thud, hurting the player it
+	; lands on, and lies there (a way over the water)
+	move.w	MV_STATE(a1),d0
+	beq	.tp0
+	cmp.w	#1,d0
+	beq	.tp1
+	cmp.w	#2,d0
+	beq	.tp2
+.tpd	GETL	52(a0),d0		; (down: its whole angle)
+	bra	.tpm
+.tp0	bsr	mtrig
+	bcc	.tpz
+	move.w	#1,MV_STATE(a1)
+	move.w	60(a0),d0
+	ror.w	#8,d0
+	move.w	d0,MV_TIMER(a1)
+	moveq	#SFX_CREAK,d0
+	bsr	msfx
+.tpz	moveq	#0,d0
+	bra	.tpm
+.tp1	sub.w	d2,MV_TIMER(a1)
+	bgt	.tpz
+	move.w	#2,MV_STATE(a1)
+	clr.w	MV_TIMER(a1)
+	bra	.tpz
+.tp2	move.w	MV_TIMER(a1),d0
+	add.w	d2,d0
+	move.w	62(a0),d1
+	ror.w	#8,d1
+	cmp.w	d1,d0
+	blo	.tp3
+	move.w	#3,MV_STATE(a1)		; landed
+	moveq	#SFX_THUD,d0
+	bsr	msfx
+	bsr	tlands
+	bra	.tpd
+.tp3	move.w	d0,MV_TIMER(a1)
+	moveq	#0,d4			; (t / rate, squared, as a fraction)
+	move.w	d0,d4
+	swap	d4
+	divu	d1,d4
+	and.l	#$ffff,d4
+	move.l	d4,d0
+	mulu	d4,d0
+	clr.w	d0
+	swap	d0
+	move.l	d0,d1
+	GETL	52(a0),d0
+	bsr	fxmul
+.tpm	GETL	20(a0),d1		; d0: its angle
+	move.l	d1,mtx
+	GETL	24(a0),d1
+	move.l	d1,mty
+	GETL	16(a0),d1
+	move.l	d1,mtz
+	move.w	56(a0),d1
+	ror.w	#8,d1
+	bsr	rotmat
+	bsr	putmat
+	clr.l	MV_DZ(a1)
+	bra	.nx
 .sway	; a rope bridge: it rocks about its long axis, a few degrees (the swing's matrix,
 	; without the blow; you stand on its still copy, which can't be seen)
 	move.w	MV_TIMER(a1),d0
@@ -2566,6 +2632,58 @@ pushdir:
 
 ; mat = a matrix turning by the binary angle d0.w about y (d1 = 0) or x (d1 = 1), then
 ; moving to mtx, mty, mtz. Keeps every register
+; the dead tree a0 has landed: the player under it (along its fall, within its length; across
+; it, within its size and their half width; low enough) is hurt and pushed off to the side
+tlands:
+	movem.l	d0-d4,-(sp)
+	move.l	pz,d0
+	GETL	16(a0),d1
+	sub.l	d1,d0
+	cmp.l	#$18000,d0
+	bge	.x
+	GETL	52(a0),d4		; (the way it falls: the sign of its spin)
+	move.w	56(a0),d0
+	ror.w	#8,d0
+	tst.w	d0
+	bne.s	.ay
+	move.l	px,d0			; (about y: it falls along x)
+	GETL	20(a0),d1
+	sub.l	d1,d0
+	move.l	py,d1
+	GETL	24(a0),d2
+	sub.l	d2,d1
+	moveq	#2,d3			; (pushed +y or -y)
+	bra.s	.c
+.ay	GETL	24(a0),d0		; (about x: it falls along -y)
+	sub.l	py,d0
+	move.l	px,d1
+	GETL	20(a0),d2
+	sub.l	d2,d1
+	moveq	#0,d3			; (pushed +x or -x)
+.c	tst.l	d4
+	bpl.s	.c1
+	neg.l	d0
+.c1	tst.l	d0			; d0: how far along it, d1: across it
+	ble.s	.x
+	GETL	44(a0),d2
+	cmp.l	d2,d0
+	bge.s	.x
+	tst.l	d1
+	bpl.s	.c2
+	neg.l	d1
+	addq.w	#1,d3			; (on the minus side: pushed that way)
+.c2	GETL	40(a0),d2
+	add.l	#$4000,d2
+	cmp.l	d2,d1
+	bge.s	.x
+	move.w	58(a0),d0
+	ror.w	#8,d0
+	bsr	hurt
+	move.w	d3,d0
+	bsr	pushdir
+.x	movem.l	(sp)+,d0-d4
+	rts
+
 rotmat:
 	movem.l	d0-d4/a2,-(sp)
 	move.w	d1,d4
@@ -2774,7 +2892,7 @@ hazards:
 	bra	safeplace
 .fire	move.w	(a1),d0			; 1: alight, 3: burnt out
 	cmp.w	#3,d0
-	beq	.fout
+	beq	.fgas
 	tst.w	d0
 	bne	.f1
 	btst	#1,1(a0)		; (catching from a fire burning near it)
@@ -2813,11 +2931,27 @@ hazards:
 	blo	.fa
 	move.w	#$7000,d1
 .fa	move.w	d1,(a2,d0.w)
-	btst	#2,1(a0)		; (one that burns out: gone after BURNT)
+	btst	#2,1(a0)		; (one that burns out: gone after BURNT; gas, after GAST)
 	beq	.fb
-	cmp.w	#BURNT,d1
+	move.w	#BURNT,d2
+	btst	#3,1(a0)
+	beq.s	.fc
+	move.w	#GAST,d2
+.fc	cmp.w	d2,d1
 	blo	.fb
 	move.w	#3,(a1)
+	bra	.fout
+.fgas	btst	#3,1(a0)		; (burnt out: a pocket of gas fills again, REARMT on)
+	beq	.fout
+	lea	hzage,a2
+	move.w	d7,d0
+	add.w	d0,d0
+	move.w	(a2,d0.w),d1
+	add.w	dt,d1
+	move.w	d1,(a2,d0.w)
+	cmp.w	#GAST+REARMT,d1
+	blo	.fout
+	clr.w	(a1)
 	bra	.fout
 .fb	move.w	ticksum,d0		; it flickers: its height h (1 + sin / 8)
 	mulu	#1500,d0
@@ -3324,9 +3458,14 @@ move:
 	move.l	d7,d0
 	asr.l	#2,d0
 	sub.l	d0,d7
-.mu	tst.b	inwade			; (wading: 3/4 as fast)
+.mu	tst.b	inwade			; (wading: 3/4 as fast; waist-deep, half)
 	beq.s	.mu1
-	move.l	d6,d0
+	cmp.b	#2,inwade
+	bne.s	.mu0
+	asr.l	#1,d6
+	asr.l	#1,d7
+	bra.s	.mu1
+.mu0	move.l	d6,d0
 	asr.l	#2,d0
 	sub.l	d0,d6
 	move.l	d7,d0
@@ -3391,6 +3530,8 @@ move:
 	beq.s	.j1
 	cmp.l	#MUDNOJUMP,sink		; (too deep in mud to jump)
 	bge.s	.j9
+	cmp.b	#2,inwade		; (or in water to the waist)
+	beq.s	.j9
 	move.l	#JUMP,vz
 	clr.b	ground
 	moveq	#SFX_JUMP,d0
@@ -3508,15 +3649,20 @@ move:
 	bsr	hurt
 .done	rts
 
-; wading in the shallows (the ground's surface byte 4: a paddy): slower, a splash going in
+; wading in the shallows (the ground's surface byte 4: a paddy, knee-deep): slower, a splash
+; going in; waist-deep (surface 6: the swamp's): half as fast, and no jumping (inwade 2)
 wade:
 	moveq	#0,d1
 	tst.b	ground
 	beq.s	.w0
-	cmp.b	#4,surf
+	cmp.b	#6,surf
+	bne.s	.wa
+	moveq	#2,d1
+	bra.s	.wb
+.wa	cmp.b	#4,surf
 	bne.s	.w0
 	moveq	#1,d1
-	tst.b	inwade
+.wb	tst.b	inwade
 	bne.s	.w0
 	moveq	#SFX_SPLASH,d0
 	bsr	sfx
@@ -4473,7 +4619,16 @@ think:
 	move.l	d0,d4			; sin
 	move.l	d1,d0			; cos
 	GETL	ET_SPEED(a2),d1
-	mulu	dt,d1
+	btst	#3,ET_FLG(a2)		; (a crocodile in the water: 3 times as fast)
+	beq.s	.wk1
+	move.l	d0,-(sp)
+	GETL	PHASE+PH_FLOATZ,d0
+	add.l	#$1000,d0
+	cmp.l	E_Z(a1),d0
+	blt.s	.wk0
+	mulu	#3,d1
+.wk0	move.l	(sp)+,d0
+.wk1	mulu	dt,d1
 	bsr	fxmul
 	move.l	d0,E_MX(a1)
 	move.l	d4,d0
@@ -5156,10 +5311,19 @@ think:
 ; d0 = 1 (Z clear) if the enemy a1 floats this frame: a flier alive, a clinger alive in the
 ; water or holding on; else 0 (Z set)
 floats:
-	move.w	E_STATE(a1),d0
-	beq.s	.no
-	cmp.w	#5,d0
+	cmp.w	#5,E_STATE(a1)
 	bhs.s	.no
+	bsr	etype
+	btst	#3,ET_FLG(a2)		; (a crocodile, asleep too: floats at the phase's FLOATZ, its
+	beq.s	.nc			; eyes out of the water, when it is that low; higher, it walks)
+	GETL	PHASE+PH_FLOATZ,d0
+	cmp.l	E_Z(a1),d0
+	blt.s	.no
+	sub.l	E_Z(a1),d0
+	move.l	d0,E_MZ(a1)
+	bra.s	.yes
+.nc	tst.w	E_STATE(a1)
+	beq.s	.no
 	cmp.w	#B_FLY,ebeh
 	beq.s	.yes
 	cmp.w	#B_PERCH,ebeh		; (the percher, the shoal, the glow)
@@ -6386,6 +6550,8 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_EGRETCROAK,SFX_EGRETCROAK,SFX_HIT,SFX_EGRETCROAK	; egret
 		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; glowing moths
 		dc.b	SFX_BLUB,SFX_BLUB,SFX_HIT,SFX_BLUB		; cave fish
+		dc.b	SFX_HISS,SFX_SNAP,SFX_HIT,SFX_GROAN		; crocodile
+		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; dragonflies
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"

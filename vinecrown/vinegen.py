@@ -22,15 +22,15 @@
 import math, random, struct, sys
 import numpy as np
 
-COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $260000
-COMMONEND = 0x260000
+COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $2A0000
+COMMONEND = 0x2A0000
 PHASE = 0x400000            # the phase window: one phase's data (PHASEn), up to 9MB
 PHASEEND = 0xD00000          # (free memory ends at $CFFFFF)
 PHDRSIZE = 512              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 48, 64, 16, 64, 16
 MAXHAZ, MAXPLATE, MAXPART = 100, 8, 320
-DEPTHBUF = 0x330000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
+DEPTHBUF = 0x370000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
 LMD = 4                     # light map texels per world unit
@@ -915,6 +915,144 @@ def t_moth():
     return canvas_tex(cv)
 
 
+def t_silt():
+    # 64 x 64: the swamp's shallow bottom: pale grey-brown silt, ripples, a few dead leaves
+    n = vnoise(64, 64, 16, 501)
+    n2 = vnoise(64, 64, 4, 502, 2)
+    a = np.zeros((64, 64, 3))
+    yy, xx = np.mgrid[0:64, 0:64]
+    rip = 0.06 * np.sin((xx + 6 * n) * 0.6)
+    k = 0.7 + 0.25 * n + 0.1 * n2 + rip
+    a[..., 0], a[..., 1], a[..., 2] = 0.5 * k, 0.46 * k, 0.34 * k
+    r = np.random.RandomState(503)
+    for i in range(14):
+        cx, cy = r.randint(64), r.randint(64)
+        a[cy % 64, cx % 64] = a[(cy + 1) % 64, cx % 64] = (0.32, 0.22, 0.1)
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_murk():
+    # 64 x 64: the deep swamp's bottom: dark green-brown ooze, rotting weed
+    n = vnoise(64, 64, 16, 504)
+    n2 = vnoise(64, 64, 8, 505, 2)
+    a = np.zeros((64, 64, 3))
+    k = 0.6 + 0.3 * n + 0.15 * n2
+    a[..., 0], a[..., 1], a[..., 2] = 0.16 * k, 0.17 * k, 0.09 * k
+    weed = n2 > 0.66
+    a[weed] = a[weed] * 0.6 + np.array((0.08, 0.16, 0.05))
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_croc():
+    # 64 x 64: a crocodile's hide: dark olive, square scutes in rows, ridged
+    n = vnoise(64, 64, 8, 506)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            ex, ey = x % 8, y % 6
+            edge = ex == 0 or ey == 0
+            bump = 1.0 - 0.04 * ((ex - 4) ** 2 + (ey - 3) ** 2) / 4
+            k = (0.55 if edge else bump) * (0.8 + 0.3 * n[y, x])
+            a[y, x] = np.array((0.27, 0.3, 0.15)) * k
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def t_dfly():
+    # 32 x 32: a dragonfly's wing: clear, faintly blue, fine dark veins (see-through round it)
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 15, 6, (0.75, 0.88, 0.95), light=False)
+    for k in range(4):
+        cv.line(1, 16, 31, 13 + 2 * k, 0.6, (0.25, 0.3, 0.35))
+    for k in range(8):
+        cv.line(3 + 4 * k, 11, 3 + 4 * k, 21, 0.5, (0.35, 0.42, 0.48))
+    return canvas_tex(cv)
+
+
+def t_reed():
+    # 32 x 64: reeds: green-tan blades, darker at the foot, see-through between them
+    cv = Canvas(32, 64)
+    r = random.Random(507)
+    for k in range(9):
+        x0 = 2 + 3.3 * k + r.uniform(-1, 1)
+        x1 = x0 + r.uniform(-4, 4)
+        top = r.uniform(2, 14)
+        col = r.choice(((0.45, 0.55, 0.2), (0.55, 0.58, 0.28), (0.38, 0.48, 0.16), (0.6, 0.55, 0.3)))
+        cv.line(x0, 63, x1, top, 1.3, col)
+        if r.random() < 0.4:            # (a seed head: a cattail)
+            cv.line(x1, top + 1, x1, top + 7, 2.0, (0.35, 0.22, 0.1))
+    return canvas_tex(cv)
+
+
+def t_lily():
+    # 32 x 32: a lily pad: round, glossy green, a notch to its middle, veins (see-through round it)
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 15, 15, (0.22, 0.5, 0.16))
+    cv.poly([(16, 16), (31, 12), (31, 20)], (0, 0, 0))
+    cv.a &= ~((cv.xx > 16) & (abs(cv.yy - 16) < (cv.xx - 16) * 0.28))
+    for k in range(7):
+        a_ = math.pi / 4 + k * math.pi * 1.5 / 6
+        cv.line(16, 16, 16 + 13 * math.cos(a_), 16 + 13 * math.sin(a_), 0.6, (0.3, 0.6, 0.22))
+    cv.ellipse(11, 11, 4, 2.5, (0.4, 0.68, 0.3), light=False)
+    return canvas_tex(cv)
+
+
+def t_lotusf():
+    # 32 x 32: a lotus flower's petal: pink, paler at its foot (see-through round it)
+    cv = Canvas(32, 32)
+    cv.poly([(16, 1), (26, 12), (22, 28), (16, 31), (10, 28), (6, 12)], (0.95, 0.55, 0.7))
+    cv.poly([(16, 31), (22, 28), (20, 20), (16, 18), (12, 20), (10, 28)], (1.0, 0.85, 0.88))
+    cv.line(16, 4, 16, 28, 0.6, (0.85, 0.4, 0.58))
+    return canvas_tex(cv)
+
+
+def t_deadwood():
+    # 64 x 64: a dead tree's wood, the bark gone: grey, split along its grain, lichen
+    n = vnoise(64, 64, 8, 508)
+    r = np.random.RandomState(509)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            g = 0.5 + 0.5 * math.sin(x * 0.9 + 3 * n[y, x])
+            k = 0.62 + 0.2 * g + 0.12 * r.rand()
+            a[y, x] = np.array((0.5, 0.47, 0.42)) * k
+            if (x * 7 + int(5 * n[y, x])) % 11 == 0:
+                a[y, x] *= 0.55
+    lic = vnoise(64, 64, 4, 510) > 0.7
+    a[lic] = a[lic] * 0.5 + np.array((0.3, 0.35, 0.18))
+    return from_rgb(np.clip(a, 0, 1), 64, 64)
+
+
+def s_seal():
+    # the swamp's treasure: a lotus seal, a bronze medallion with a lotus on it, green with age
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 13, 13, (0.62, 0.45, 0.2))
+    cv.ellipse(16, 16, 10.5, 10.5, (0.5, 0.36, 0.15), light=False)
+    for k in range(5):                  # (the lotus: five petals)
+        a_ = -math.pi / 2 + (k - 2) * 0.5
+        cx, cy = 16 + 5 * math.cos(a_), 18 + 5 * math.sin(a_)
+        cv.ellipse(cx, cy, 2.2, 3.4, (0.85, 0.66, 0.3), light=False)
+    cv.line(9, 21, 23, 21, 1.0, (0.85, 0.66, 0.3))
+    for (x, y) in ((8, 10), (23, 24), (25, 12)):      # (verdigris)
+        cv.ellipse(x, y, 2, 1.5, (0.3, 0.6, 0.5), light=False)
+    cv.ellipse(11, 10, 2.2, 1.6, (1.0, 0.9, 0.6), light=False)
+    return canvas_tex(cv)
+
+
+def s_crown():
+    # the swamp's relic: the lotus crown, a gold band with lotus petals standing up, gems
+    cv = Canvas(32, 32)
+    for k in range(5):
+        cx = 5 + 5.5 * k
+        h = 9 if k in (0, 4) else 13 if k in (1, 3) else 16
+        cv.poly([(cx - 3, 24), (cx, 24 - h), (cx + 3, 24)], (1.0, 0.78, 0.25))
+        cv.poly([(cx - 1.4, 23), (cx, 24 - h + 4), (cx + 1.4, 23)], (0.95, 0.55, 0.7))
+    cv.poly([(3, 22), (29, 22), (28, 29), (4, 29)], (0.95, 0.72, 0.2))
+    for (x, c) in ((9, (0.2, 0.75, 0.4)), (16, (0.85, 0.1, 0.2)), (23, (0.2, 0.75, 0.4))):
+        cv.ellipse(x, 25.5, 1.8, 1.8, c, light=False)
+    cv.ellipse(8, 12, 1.6, 1.2, (1, 1, 0.8), light=False)
+    return canvas_tex(cv)
+
+
 def s_gems():
     # the caves' treasure: a gemstone in its rough, cut faces glinting: a ruby, a sapphire and
     # an emerald together (each pickup the same picture)
@@ -1514,6 +1652,18 @@ textures = [
     ('T_MOTH', t_moth()),
     ('T_GEMS', s_gems()),
     ('T_SKULL', s_skull()),
+    ('T_SILT', t_silt()),
+    ('T_MURK', t_murk()),
+    ('T_CROC', t_croc()),
+    ('T_CROCB', t_flat(rgb(0.62, 0.6, 0.42))),
+    ('T_DFLY', t_dfly()),
+    ('T_DFLYB', t_flat(rgb(0.1, 0.55, 0.6))),
+    ('T_REED', t_reed()),
+    ('T_LILY', t_lily()),
+    ('T_LOTUSF', t_lotusf()),
+    ('T_DEADWOOD', t_deadwood()),
+    ('T_SEAL', s_seal()),
+    ('T_CROWN', s_crown()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -1824,6 +1974,41 @@ for (dx, dy) in DIRS:
 
 # the phase's own boxes (the altar)
 build_props()
+# the torches held up: each is moved to just off the nearest wall within a unit (at its
+# handle's height) and held there by an iron arm; with no wall that near, it stands on an
+# iron pole (TORCHMOUNTS: x, y, z, the wall's way (dx, dy) or None, and the floor; drawn
+# with the foliage). (They had floated in the air.)
+
+
+def _solid_at(x, y, z):
+    xi, yi = int(math.floor(x)), int(math.floor(y))
+    if not (0 <= xi < W and 0 <= yi < H):
+        return True
+    return not any(lo <= z < hi for (lo, hi, _a) in cells[xi][yi])
+
+
+TORCHMOUNTS = []
+for _i, (_tx, _ty, _tz) in enumerate(torches):
+    _hz = _tz - 0.5
+    _best = None
+    for (_dx, _dy) in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+        for _k in range(1, 21):
+            if _solid_at(_tx + _dx * 0.05 * _k, _ty + _dy * 0.05 * _k, _hz):
+                if _best is None or 0.05 * _k < _best[0]:
+                    _best = (0.05 * _k, _dx, _dy)
+                break
+    _fl = max([lo for (lo, hi, _a) in cells[int(_tx)][int(_ty)] if lo <= _hz] or [_tz - 1.5])
+    if _best is not None:
+        _d, _dx, _dy = _best
+        if _d > 0.3:            # (to just off the wall)
+            _tx, _ty = _tx + _dx * (_d - 0.3), _ty + _dy * (_d - 0.3)
+            torches[_i] = (_tx, _ty, _tz)
+        TORCHMOUNTS.append((_tx, _ty, _tz, (_dx, _dy), _fl))
+    else:
+        TORCHMOUNTS.append((_tx, _ty, _tz, None, _fl))
+if __import__('os').environ.get('TORCHES'):
+    for _m in TORCHMOUNTS:
+        print('torch', _m)
 # the hazards (the phase's hazards list): fire, steam vents, currents, thorn bushes; and the
 # pressure plates (plates: x0, x1, y0, y1, z). A thorn bush is a box of thorns in the level,
 # a vent a dark patch on the floor, a plate a slab a little above it
@@ -1935,6 +2120,10 @@ def light_at(pts, nrm):
             bl[j] = blocked(pts[idx[j]], dirs[j], dist[idx[j]] - 0.15, 0.12)
         fall = 1 / (1 + (dist[idx] / 3.0) ** 2)
         L[idx] += np.where(~bl, 1.3 * lam * fall, 0)
+    mk = globals().get('MURK')          # (the swamp: under its water, darker the deeper: MURK is
+    if mk:                              # the surface, how fast it darkens, the least it keeps)
+        d = np.maximum(0, mk[0] - pts[:, 2])
+        L = L * (mk[2] + (1 - mk[2]) * np.exp(-mk[1] * d))
     return L
 
 
@@ -2023,7 +2212,10 @@ def light_here(x, y, z):
 # 4 a falling thing (a rock, a coconut: set off by the trigger, falls once), 5 a rolling
 # boulder (set off, rolls along x or y), 6 a swinging log or blade (about a pivot), 7 a
 # collapsing plank or floor (gives way after you step on it), 8 a cover of leaves over a pit
-# (you fall through it; it falls in). Kinds 5 and 6 are made round (0, 0, 0): their matrix
+# (you fall through it; it falls in), 9 a rope bridge's half rocking, 10 a dead tree toppling
+# (set off, it creaks, falls about its foot, the pivot: dirn 0 about y, a plus spin toward +x;
+# 1 about x, a plus spin toward -y; it lands on its length, its size across). Kinds 5, 6, 9
+# and 10 are made round (0, 0, 0): their matrix
 # puts them in place (x, y, z, the pivot for a swing); the rest are made where they are and
 # move up and down. trig: x, y, radius (set off within it); size: half its size across (a
 # boulder's radius; a swing: along its swing, and trig's x across it); length: a boulder's
@@ -2037,7 +2229,7 @@ def mover(kind, quads_fn, x, y, zlo, zhi, closed, need=0, phase=0, slots=None, t
           length=0.0, speed=0.0, spin=0.0, dirn=0, dmg=0, delay=0, rate=0.0, surf=0):
     first = len(quads)
     quads_fn()
-    local = kind in (5, 6, 9)
+    local = kind in (5, 6, 9, 10)
     m = [1, 0, 0, x if local else 0, 0, 1, 0, y if local else 0, 0, 0, 1, closed]
     spinv, ratev = 0, 0
     if kind == 5:                       # (a binary angle a unit rolled, signed by the way)
@@ -2046,6 +2238,10 @@ def mover(kind, quads_fn, x, y, zlo, zhi, closed, need=0, phase=0, slots=None, t
     elif kind in (6, 9):                # (9: a rope bridge rocking, spin its amplitude, rate its period)
         spinv = int(round(spin * 65536 / 360))
         ratev = int(round(65536 / (rate * 60)))
+    elif kind == 10:                    # (a dead tree toppling: spin the angle it falls, rate the
+        spinv = int(round(spin * 65536 / 360))      # seconds it takes, in ticks)
+        ratev = int(round(rate * 60))
+        speed = 1.0 / (rate * 60)
     movers.append(dict(kind=kind, q0=first, q1=len(quads), x=x, y=y, zlo=zlo, zhi=zhi, z=closed,
                        need=need, phase=phase, light=light_here(x, y, (zlo if kind == 4 else closed) + 1), mat=m,
                        trig=trig, size=size,
@@ -2102,8 +2298,10 @@ hid_tris = []                           # (kind 'hidden': in the collision mesh,
 for q in quads[:nlevel_quads]:          # swaying bridge's deck, stood on while its picture rocks)
     emit(q, hid_tris if q['kind'] == 'hidden' else lvl_tris)
 # the water: two-sided, translucent; in the collision mesh as a surface that doesn't block
-if POOL:
-    face(2, 1, WATERZ, (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water', lm=False, light=WATERLIGHT)
+if POOL:                    # (drawn at WATERSHOW if the phase has one: the swamp's water is drawn
+    # at its top, but you swim only where it is deeper than your waist, WATERZ)
+    face(2, 1, globals().get('WATERSHOW', WATERZ), (POOL[0], POOL[1]), (POOL[2], POOL[3]), 'T_WATER', kind='water',
+         lm=False, light=WATERLIGHT)
     emit(quads[-1], water_tris)
 else:
     POOL, WATERZ = (0, 0, 0, 0), -1000.0         # (no pool: nowhere is under water)
@@ -2142,7 +2340,8 @@ for (tx, ty) in palms:
 for (tx, ty, tz, r) in [(a, b, 0.0, 0.22) for (a, b) in trees + palms] + \
         [(a, b, c, 0.4) for (a, b, c) in globals().get('BAMBOO', [])] + \
         [(a, b, c, 0.12) for (a, b, c) in globals().get('BANANAS', [])] + \
-        [(a, b, c, 0.12) for (a, b, c) in globals().get('TREEFERNS', [])]:
+        [(a, b, c, 0.12) for (a, b, c) in globals().get('TREEFERNS', [])] + \
+        list(globals().get('TRUNKS', [])):         # (TRUNKS: the phase's own, x, y, z, half width)
     base = len(verts)
     for (dx, dy) in ((-r, -r), (r, -r), (r, r), (-r, r)):
         verts.append(np.array((tx + dx, ty + dy, tz)))
@@ -2262,6 +2461,10 @@ ETYPES = [
     # the caves': glowing moths (22: the fireflies' drifting), a blind cave fish (23: a shoal)
     dict(hxy=0.35, hz=0.4, speed=0.7 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=2, ish=2, beh=10, fl=1),
     dict(hxy=0.1, hz=0.06, speed=1.6 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=2, beh=9),
+    # the swamp's: a crocodile (24: flag 8, it floats at the phase's FLOATZ in the water, only
+    # its eyes out, and goes 3 times as fast there as on land), dragonflies (25: drifting)
+    dict(hxy=0.45, hz=0.15, speed=1.1 / 60, hp=5, dmg=10, reach=1.25, windup=24, sight=7.0, wsh=2, ish=4, fl=8),
+    dict(hxy=0.35, hz=0.4, speed=1.1 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=1, beh=10),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -2813,6 +3016,32 @@ _fs('roots')
 for i, fa in enumerate(globals().get('FALLEN', [])):
     f_fallen(*fa[:6], 1600 + i)
 _fs('fallen')
+# the torches' handles, arms and poles (TORCHMOUNTS)
+for _i, (_tx, _ty, _tz, _w, _fl) in enumerate(TORCHMOUNTS):
+    _r = random.Random(4900 + _i)
+    _c = np.array((_tx, _ty, 0.0))
+    f_tube([_c + (0, 0, _tz - 0.74), _c + (0, 0, _tz - 0.3)], [0.03, 0.04], 5, 'T_BARK', _r, rough=0.0)
+    if _w is not None:
+        _wd = np.array((_w[0], _w[1], 0.0))
+        _wall = None
+        for _k in range(1, 21):
+            if _solid_at(_tx + _w[0] * 0.025 * _k, _ty + _w[1] * 0.025 * _k, _tz - 0.5):
+                _wall = 0.025 * _k
+                break
+        _wall = _wall or 0.3
+        _p = _c + _wd * (_wall + 0.02)
+        f_tube([_p + (0, 0, _tz - 0.52), _c + (0, 0, _tz - 0.52)], [0.022, 0.02], 4, 'T_METAL', _r, rough=0.0)
+        f_tube([_p + (0, 0, _tz - 0.72), _c + _wd * 0.04 + (0, 0, _tz - 0.66)], [0.018, 0.016], 4, 'T_METAL', _r,
+               rough=0.0)
+        f_tube([_p + (0, 0, _tz - 0.8), _p + (0, 0, _tz - 0.42)], [0.06, 0.06], 4, 'T_METAL', _r, rough=0.0,
+               caps='T_METAL')
+        f_tube([_c + (0, 0, _tz - 0.55), _c + (0, 0, _tz - 0.49)], [0.055, 0.055], 6, 'T_METAL', _r, rough=0.0)
+    else:
+        f_tube([_c + (0, 0, _fl - 0.02), _c + (0, 0, _fl + 0.08)], [0.16, 0.12], 6, 'T_METAL', _r, rough=0.0,
+               caps='T_METAL')
+        f_tube([_c + (0, 0, _fl + 0.05), _c + (0, 0, _tz - 0.7)], [0.035, 0.03], 5, 'T_METAL', _r, rough=0.0)
+        f_tube([_c + (0, 0, _tz - 0.76), _c + (0, 0, _tz - 0.66)], [0.05, 0.07], 6, 'T_METAL', _r, rough=0.0)
+_fs('torchmounts')
 # (the phase's own: its build_foliage, if it has one: the caves' rock, crystals, mushrooms)
 if 'build_foliage' in globals():
     build_foliage()
@@ -3335,7 +3564,8 @@ for i, hz in enumerate(hazards):
         rx, ry = hz['rx'], hz['ry']
     fl_ = 0
     if k == 0:
-        fl_ = (1 if hz.get('trig') else 0) | (2 if hz.get('spread') else 0) | (4 if hz.get('burnout') else 0)
+        fl_ = (1 if hz.get('trig') else 0) | (2 if hz.get('spread') else 0) | (4 if hz.get('burnout') else 0) | \
+              (8 if hz.get('gas') else 0)     # (8: a pocket of swamp gas: flares, burns out, fills again)
     hz_b += struct.pack('<BBHIIIIIHHI', k, fl_, hz.get('dmg', 0), fx(hz['x']),
                         fx(hz['y']), fx(hz['z']), fx(rx), fx(ry), a_, b_, c_)
 assert len(hazards) <= MAXHAZ and len(plates) <= MAXPLATE
@@ -3411,6 +3641,9 @@ PH_FIELDS = [
     # (the caves) the sky drawn only from this y north (0: everywhere; the program moves it out
     # of sight elsewhere, so the cracks between the rock's faces don't show it)
     ('SKYY', 'I', fx(globals().get('SKYY', 0))),
+    # (the swamp) where a crocodile (its type's flag bit 3) floats in the water, its middle's
+    # height (its eyes just out of the water)
+    ('FLOATZ', 'I', fx(globals().get('FLOATZ', -1000.0))),
 ]
 hdr = b''
 phoff = {}

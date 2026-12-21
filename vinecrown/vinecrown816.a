@@ -6,11 +6,11 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $260000) play through audio/snddrv816.a.
+; off, Q quits. The sound effects (vinesnd.py, at $2A0000) play through audio/snddrv816.a.
 ;
 ; It loads its data from /VC with the MLI when it starts: the common part (VINECOMMON,
 ; at $30000: the textures, the creatures' models, the lists drawn before and after the
-; world), the sounds (VINESND, at $260000) and the phase (PHASE7, the ziggurat, at $400000:
+; world), the sounds (VINESND, at $2A0000) and the phase (PHASE7, the ziggurat, at $400000:
 ; its level, light maps, things, tables and lists, found through the header at its start).
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
@@ -23,7 +23,7 @@
 	!to "vinecrown816c.bin", plain
 
 	!source "vinecommon.a"
-SOUNDS		= $260000		; vinesnd.bin
+SOUNDS		= $2A0000		; vinesnd.bin
 BANK		= $02			; this program's bank ($20000)
 MLI		= $001010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	= $c8
@@ -215,6 +215,8 @@ B_WANDER	= 7			; (the harmless, from here on) grazes, ambles, flees from you
 SPREADT		= 60			; a fire catches from one near that has burned this long (ticks)
 SPREADR		= $30000		; (within 3 across)
 BURNT		= 700			; a fire that burns out: after this long (ticks)
+GAST		= 150			; a pocket of swamp gas (its flag bit 3) burns this long,
+REARMT		= 420			; and can flare again this long after
 JAGNEAR		= $60000		; the birds fly off from a jaguar hunting within 6
 B_PERCH		= 8			; sits, flies off when you come near, lands again further on
 B_SHOAL		= 9			; swims round with its shoal, darts off from you
@@ -3071,7 +3073,77 @@ movers:
 +	cmp #9
 	bne +
 	jmp .sway
++	cmp #10
+	bne +
+	jmp .topl
 +	jmp .set			; (vines: cut by the machete)
+.topl	; a dead tree: set off, it creaks, then topples about its foot (its angle growing as the
+	; time squared, to its spin in rate ticks: speed is 1 / rate), lands with a thud, hurting
+	; the player it lands on, and lies there (a way over the water)
+	lda mvram+MV_STATE, x
+	beq .tp0
+	cmp #1
+	beq .tp1
+	cmp #2
+	beq .tp2
+.tpd	ldy #52				; (down: its whole angle)
+	lda [pa], y
+	jmp .tpm
+.tp0	jsr mtrig
+	bcc .tpz
+	lda #1
+	sta mvram+MV_STATE, x
+	ldy #60
+	lda [pa], y
+	sta mvram+MV_TIMER, x
+	lda #SFX_CREAK
+	jsr msfx
+.tpz	lda #0
+	jmp .tpm
+.tp1	+subdtx mvram+MV_TIMER
+	beq +
+	bmi +
+	bra .tpz
++	lda #2
+	sta mvram+MV_STATE, x
+	stz mvram+MV_TIMER, x
+	bra .tpz
+.tp2	lda mvram+MV_TIMER, x
+	clc
+	adc dt
+	sta mvram+MV_TIMER, x
+	ldy #62
+	cmp [pa], y
+	bcc .tp3
+	lda #3				; landed
+	sta mvram+MV_STATE, x
+	lda #SFX_THUD
+	jsr msfx
+	jsr tlands
+	bra .tpd
+.tp3	sta mulb			; (t / rate, squared, as a fraction)
+	ldy #48
+	lda [pa], y
+	jsr umul
+	+mov32 r0, step
+	+mov32 r1, step
+	jsr fxmul
+	+ldy32 r1, pa, 52
+	jsr fxmul
+	lda r0
+.tpm	sta swang			; A: its angle
+	+ldy32 mtx, pa, 20
+	+ldy32 mty, pa, 24
+	+ldy32 mtz, pa, 16
+	ldy #56
+	lda [pa], y
+	sta t2
+	lda swang
+	jsr rotmat
+	jsr putmat
+	stz mvram+MV_DZ, x
+	stz mvram+MV_DZ+2, x
+	jmp .nx
 .sway	; a rope bridge: it rocks about its long axis, a few degrees (the swing's matrix,
 	; without the blow; you stand on its still copy, which can't be seen)
 	ldy #62
@@ -3787,6 +3859,66 @@ rollsfx:
 	jmp sfxat
 
 ; the player pushed the way A (0 +x, 1 -x, 2 +y, 3 -y) for PUSHT ticks. Keeps A, X, Y
+; the dead tree pa has landed: the player under it (along its fall, within its length; across
+; it, within its size and their half width; low enough) is hurt and pushed off to the side
+!zone tlands
+tlands:
+	phx
+	+ldy32 r2, pa, 16
+	+diff pz, r2
+	+diffc dd, $18000
+	+jge .x
+	ldy #56
+	lda [pa], y
+	bne .ay
+	+ldy32 r2, pa, 20		; (about y: it falls along x)
+	+diff px, r2
+	+mov32 r0, dd
+	+ldy32 r2, pa, 24
+	+diff py, r2
+	+mov32 r1, dd
+	lda #2				; (pushed +y or -y)
+	bra .c
+.ay	+ldy32 r2, pa, 24		; (about x: it falls along -y)
+	+diff r2, py
+	+mov32 r0, dd
+	+ldy32 r2, pa, 20
+	+diff px, r2
+	+mov32 r1, dd
+	lda #0				; (pushed +x or -x)
+.c	pha
+	ldy #54				; (the way it falls: the sign of its spin)
+	lda [pa], y
+	bpl .c1
+	+neg32 r0
+.c1	lda r0+2			; r0: how far along it, r1: across it
+	bmi .xp
+	ora r0
+	beq .xp
+	+ldy32 r2, pa, 44
+	+diff r0, r2
+	+jge .xp
+	lda r1+2
+	bpl .c2
+	+neg32 r1
+	pla				; (on the minus side: pushed that way)
+	inc
+	pha
+.c2	+ldy32 r2, pa, 40
+	+addc32 r2, $4000
+	+diff r1, r2
+	+jge .xp
+	ldy #58
+	lda [pa], y
+	jsr hurt
+	pla
+	jsr pushdir
+	plx
+	rts
+.xp	pla
+.x	plx
+	rts
+
 !zone pushdir
 pushdir:
 	pha
@@ -4036,7 +4168,7 @@ hazards:
 .fire	lda hzram, x			; 1: alight, 3: burnt out
 	cmp #3
 	bne +
-	jmp .fout
+	jmp .fgas
 +	cmp #0
 	beq +
 	jmp .f1
@@ -4086,15 +4218,42 @@ hazards:
 +	sta hzage, x
 	plx
 	sta t1
-	lda [pa]			; (one that burns out: gone after BURNT)
+	lda [pa]			; (one that burns out: gone after BURNT; gas, after GAST)
 	xba
 	and #4
 	beq .fb
+	lda [pa]
+	xba
+	and #8
+	beq .fc
 	lda t1
+	cmp #GAST
+	bcc .fb
+	bra .fd
+.fc	lda t1
 	cmp #BURNT
 	bcc .fb
-	lda #3
+.fd	lda #3
 	sta hzram, x
+	jmp .fout
+.fgas	lda [pa]			; (burnt out: a pocket of gas fills again, REARMT on)
+	xba
+	and #8
+	bne +
+	jmp .fout
++	phx
+	lda num
+	asl
+	tax
+	lda hzage, x
+	clc
+	adc dt
+	sta hzage, x
+	plx
+	cmp #GAST+REARMT
+	bcs +
+	jmp .fout
++	stz hzram, x
 	jmp .fout
 .fb	lda #1500			; it flickers: its height h (1 + sin / 8)
 	sta mulb
@@ -4728,9 +4887,14 @@ move:
 	+asr32 r0
 	+asr32 r0
 	+sub32 mdy, r0
-.mu	lda inwade			; (wading: 3/4 as fast)
+.mu	lda inwade			; (wading: 3/4 as fast; waist-deep, half)
 	beq .mu1
-	+mov32 r0, mdx
+	cmp #2
+	bne .mu0
+	+asr32 mdx
+	+asr32 mdy
+	bra .mu1
+.mu0	+mov32 r0, mdx
 	+asr32 r0
 	+asr32 r0
 	+sub32 mdx, r0
@@ -4819,6 +4983,9 @@ move:
 	beq .j1
 	+diffc sink, MUDNOJUMP		; (too deep in mud to jump)
 	+jge .j9
+	lda inwade			; (or in water to the waist)
+	cmp #2
+	beq .j9
 	+ldc32 vz, JUMP
 	stz ground
 	lda #SFX_JUMP
@@ -5034,13 +5201,17 @@ wade:
 	bne +
 	lda #1
 	sta onslip
-+	lda surf
++	lda surf			; (knee-deep, surface 4: inwade 1; waist-deep, the
+	cmp #6				; swamp's surface 6: inwade 2, half as fast, no jumping)
+	beq .wst
 	cmp #4
 	bne .no
-	lda inwade
-	bne .x
 	lda #1
+	bra .wk
+.wst	lda #2
+.wk	ldx inwade
 	sta inwade
+	bne .x
 	lda #SFX_SPLASH
 	jmp sfx
 .no	stz inwade
@@ -6318,7 +6489,29 @@ think:
 	jsr atan2			; toward the player
 	jsr sincos
 	+ldy32 r1, pc, ET_SPEED
-	lda dt
+	ldy #ET_FLG			; (a crocodile in the water: 3 times as fast)
+	lda [pc], y
+	and #8
+	beq .wk1
+	lda PHASE+PH_FLOATZ
+	clc
+	adc #$1000
+	sta dd
+	lda PHASE+PH_FLOATZ+2
+	adc #0
+	sta dd+2
+	lda dd
+	sec
+	sbc enram+E_Z, x
+	lda dd+2
+	sbc enram+E_Z+2, x
+	bmi .wk1
+	lda r1
+	asl
+	clc
+	adc r1
+	sta r1
+.wk1	lda dt
 	sta mulb
 	lda r1
 	jsr umul
@@ -7198,9 +7391,26 @@ think:
 !zone floats
 floats:
 	lda enram+E_STATE, x
-	beq .no
 	cmp #5
 	bcs .no
+	jsr etype			; (a crocodile, asleep too: floats at the phase's FLOATZ, its
+	ldy #ET_FLG			; eyes out of the water, when it is that low; higher, it walks)
+	lda [pc], y
+	and #8
+	beq .nc
+	lda PHASE+PH_FLOATZ
+	sec
+	sbc enram+E_Z, x
+	sta dd
+	lda PHASE+PH_FLOATZ+2
+	sbc enram+E_Z+2, x
+	bmi .no
+	sta enram+E_MZ+2, x
+	lda dd
+	sta enram+E_MZ, x
+	bra .yes
+.nc	lda enram+E_STATE, x
+	beq .no
 	lda ebeh
 	cmp #B_FLY
 	beq .yes
@@ -9129,6 +9339,8 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_EGRETCROAK, SFX_EGRETCROAK, SFX_HIT, SFX_EGRETCROAK	; egret
 		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; glowing moths
 		!8 SFX_BLUB, SFX_BLUB, SFX_HIT, SFX_BLUB		; cave fish
+		!8 SFX_HISS, SFX_SNAP, SFX_HIT, SFX_GROAN		; crocodile
+		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; dragonflies
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"

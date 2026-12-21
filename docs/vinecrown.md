@@ -9,9 +9,10 @@ vines.
 
 The ziggurat is the last phase of a journey through the jungle
 (docs/vinecrown-phases-proposal.md). Each phase is a file on the VC volume; today the
-volume holds phase 1, the abandoned village, phase 2, the deep jungle, phase 7, the
-ziggurat, and phase 0, the proving ground, a clearing for testing that leads on to the
-ziggurat. Phases 3-6 are still to be built (the journey passes over them for now).
+volume holds phase 1, the abandoned village, phase 2, the deep jungle, phase 3, the
+waterfall gorge, phase 4, the caves, phase 5, the swamp, phase 7, the ziggurat, and phase
+0, the proving ground, a clearing for testing that leads on to the ziggurat. Phase 6, the
+lost city, is still to be built (the journey passes over it for now).
 
 The game is in the vinecrown directory, in two versions that play exactly the same:
 vinecrown68.s for the 68000 and vinecrown816.a for the 65816.
@@ -307,6 +308,60 @@ each frame) lights what is near.
   the program moves the dome far down out of sight (the header's SKYY), as the hairline
   cracks between the rock's faces showed it as bright streaks in the dark.
 
+### The swamp (phase 5)
+
+swamp.py. Out of the caves' shaft, a mangrove swamp 100 by 100 cells inside its jungle,
+under a grey-green mist at dusk (FOG $8A8, falloff 4, mode 3; the sun low in the west).
+**The water is the enemy.** It is drawn at its top, z 0 (the phase's WATERSHOW), over a
+floor at every depth, and the deeper it is the murkier (MURK: under the water the baked
+light falls off with depth, to 30%):
+
+| Water | Its floor | Effect |
+|-------|-----------|--------|
+| a hummock, an island, the boardwalk, the causeway | 0.05 to 0.55 | dry |
+| ankle-deep | -0.08 (silt) | none |
+| knee-deep | -0.25 (mud, surface 4) | 3/4 as fast |
+| waist-deep | -0.45 (murk, surface 6) | half as fast, no jumping |
+| deep | -1.4 to -1.65 | swimming (WATERZ -0.22: you swim once your middle is below it) |
+
+Deep water is always ringed by waist-deep, so you can climb out anywhere; a dry cell is
+at most 0.4 above the water next to it.
+
+* **The layout:** a landing at the south (the way in); two deep channels, one winding
+  across the middle west to east, one down the east side into it; the old boardwalk on
+  stilts north from the landing over the first channel (you can't swim under it), with
+  branches west, east to the shrine and north-west, and a run east to the reeds; a
+  stretch of it sunk under knee-deep water; two sinking mud flats; five reed beds; six
+  islands; the drowned shrine in a deep pool in the east (ruined walls out of the water, a
+  doorway on the west, the altar at -1.1 inside); the old causeway north, stone at 0.55,
+  broken in one place (tilted slabs), out through the north jungle to a gate opened by 6
+  lotus seals and the way out.
+* **Lotus seals** (8, 6 needed): on the south-west island, on the sunken boardwalk, on
+  the first channel's floor (dive), on the island past the east channel, in the south-east
+  reeds, on the island north of the channel, on the north-west island, in the middle of
+  the big mud flat. **The relic**, the lotus crown, is on the shrine's altar, under the
+  water. A totem, herbs, fruit and 6 waystones.
+* **Hazards:** the depths; the mud flats (surface 3); 8 pockets of **swamp gas** (fires
+  with the gas flag, 8: they burst into flame when you come within 2.2, burn 2.5 seconds,
+  then fill again and can flare 7 seconds later; you hear them bubble); 5 **dead trees
+  that topple** (mover kind 10: come near the channel's edge under one and it creaks,
+  falls across the channel in a second and lands with a thud, 18 damage if you are under
+  it; then it lies there, a log to walk over the water); 6 **loose planks** in the
+  boardwalk (kind 7: never over anything you can't climb out of).
+* **Creatures:** 6 **crocodiles** (type 24: afloat in the channels and the shrine's pool
+  with only their yellow eyes out of the water, the rest dim under it; they hunt you
+  three times as fast in the water as on land; 5 health, a bite of 10), 7 leeches on the
+  deep floor, vipers on the hummocks, creepers in the reeds; harmless, egrets in the
+  shallows, frogs on the banks, clouds of **dragonflies** (type 25) over the water,
+  fireflies along the boardwalk and at the causeway's foot.
+* **Plants** (the file's build_foliage): 70 mangroves held up on arching stilt roots (their
+  trunks collide from 0.85 up: the phase's TRUNKS; you wade under the roots), 14 dead
+  trees standing, reed beds of crossed cards (reeds and cattails), 380 lily pads and lotus
+  flowers on the water, the boardwalk's stilts, rubble round the shrine, mossy fallen logs
+  in the shallows (FALLEN, slippery), ferns on the hummocks.
+* **Sounds:** the gas bubbling, the frogs' chorus from the reeds, the water lapping at
+  the causeway.
+
 ### Hazards
 
 What hurts you besides the enemies (stage 3 of the proposal):
@@ -334,7 +389,13 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Icy water** (the caves' lake, hazard kind 6): in the water within its box, you lose its
   damage every period (3 a second there) until you climb out.
 * **Shallows** (the village's paddies, the floor's surface byte 4) slow you to 3/4 while
-  you wade, with a splash as you step in. They don't hurt.
+  you wade, with a splash as you step in. They don't hurt. **Waist-deep water** (the
+  swamp's, surface byte 6) slows you to half and you can't jump in it.
+* **Swamp gas** (a fire with flags 1, 4 and 8): flares as you come near, burns GAST (150)
+  ticks, and fills again REARMT (420) ticks after that.
+* **A dead tree that topples** (mover kind 10): set off, it creaks for its delay, falls
+  about its foot (its angle growing as the time squared, to its spin in its rate), and
+  hurts and pushes aside the player it lands on. It stays down: you can walk along it.
 * **Slippery** ground (surface byte 5: the jungle's mossy logs): your speed follows the
   keys only 1/16 of the way each frame, so you slide.
 * **Spreading fire**: a fire can catch from another that has burned a second within 3
@@ -552,11 +613,11 @@ little to a load. A file without the header is loaded as it is.
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
-| VINESND | $260000 | the sound effects |
+| VINESND | $2A0000 | the sound effects |
 | PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
-The memory from $330000 holds the depth buffer, and the phase window runs from $400000
+The memory from $370000 holds the depth buffer, and the phase window runs from $400000
 to $CFFFFF (the rest of the free memory: up to 9MB a phase; the village is 6.8MB and the
 jungle 8.8MB unpacked). The program itself, at $20000, must stay below $30000.
 
@@ -575,8 +636,9 @@ particles' table, the plates' table, VOIDZ (the height below which you have fall
 pit) and their counts. Version 4 adds PROJTAB, the thrown spears' MATRIX commands (4
 longs), and their count. Version 5 (today's) adds the arch's sockets' sprites and their
 count (MAXSOCK 8), then (the caves, read straight from the header each frame, not copied)
-LIGHTC, the address of the phase's LIGHT command (the lamp goes in it in mode 4), and SKYY
-(the row from which the sky is drawn; 0 everywhere). The texture table follows the
+LIGHTC, the address of the phase's LIGHT command (the lamp goes in it in mode 4), SKYY
+(the row from which the sky is drawn; 0 everywhere) and (the swamp) FLOATZ, the height a
+crocodile's middle floats at in the water. The texture table follows the
 header, at $400200. vinegen.py writes the field offsets (PH_...) into
 vinecommon.i and .a. After loading, the program checks the magic and the version, copies
 the header into its own variables (ph_world ... ph_nproj; the 68000 turns each number
@@ -588,7 +650,8 @@ MAXHAZ 100 hazards, MAXPART 320 particles, MAXPLATE 8 plates, MAXPROJ 4 spears).
 The **tables** for stage 3:
 
 * **MOVERTAB**, 64 bytes a mover: its kind (0 gate, 1 crusher, 2 platform, 3 vines, 4 a
-  falling stone, 5 a boulder, 6 a swing, 7 a collapsing plank, 8 a leaf cover), the idols
+  falling stone, 5 a boulder, 6 a swing, 7 a collapsing plank, 8 a leaf cover, 9 a rope
+  bridge's half rocking, 10 a dead tree toppling: its speed is 1 / its rate), the idols
   it needs, its first wait, its MATRIX command's address, its low, high and starting z,
   where it is, its trigger (x, y, radius), its half size, its path or arm, its speed, its
   spin or amplitude, its way (the byte at +56; a gate's: 0 it sinks to its low, 1 it lifts
@@ -597,7 +660,7 @@ The **tables** for stage 3:
 * **HAZARDS**, 32 bytes each: the kind (0 fire, 1 vent, 2 current, 3 thorns, 4 swept: its landing x, y as 8.8 in a, b, z
   its height; 5 a sound from a place: a its near effect, b its period (ticks), c its far
   effect plus 1, rx its range, ry the near effect's), flags
-  (fire: 1 lit when you come near), damage, where it is, its size (radius and height, or
+  (fire: 1 lit when you come near, 2 catches, 4 burns out, 8 swamp gas), damage, where it is, its size (radius and height, or
   half widths) and three numbers that depend on the kind (a fire's trigger and its flame's
   MATRIX; a vent's period, blast and start; a current's drift a tick; the thorns' height).
 * **PTAB**, 24 bytes a particle: its sprite, its hazard, its rate and offset through the
@@ -609,8 +672,10 @@ The **tables** for stage 3:
 
 Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py, village.py):
 its words, quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1
-treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern), waystones, the way out and its
-foliage. A phase can also give: PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
+treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern, 6 the torch), waystones, the way
+out and its foliage. A phase can also give: WATERSHOW (where its water is drawn, if not at
+WATERZ), MURK (darker under the water), FLOATZ (crocodiles), TRUNKS (its own trees'
+collision: x, y, z, half width), build_foliage (its own models), PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
 water drawn over wading floors), BANANAS, BAMBOO and TAROS (more plants; the jungle's
 TREEFERNS, HELICONIAS, BROMELIADS, LIANAS, ROOTS and FALLEN trunks, slippery or not), DMZ
 and DMZPATHS (the jungle round it), SOCKETS (the arch's), and OCC
@@ -622,14 +687,17 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 76 sound effects (at $260000; the caves': a drip, a
+vinesnd.py builds vinesnd.bin, the 78 sound effects (at $2A0000; the swamp's: gas
+bubbling, a crocodile's snap; the caves': a drip, a
 draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
-vinephase1.bin, vinephase2.bin, vinephase3.bin and vinephase4.bin. The common data may now run to $260000.
+vinephase1.bin, vinephase2.bin, vinephase3.bin, vinephase4.bin and vinephase5.bin. The common data may now run to $2A0000.
 Between them they hold:
 
-* 130 textures (16 bit; the caves' add cave rock, floor and roof, a crystal, a glowing
+* 142 textures (16 bit; the swamp's add silt, murk, a crocodile's hide and belly, a
+  dragonfly's wing and body, reeds, a lily pad, a lotus petal, dead wood, the lotus seal
+  and the lotus crown; the caves' add cave rock, floor and roof, a crystal, a glowing
   mushroom's cap, oil, a cave fish, a moth's wing, the gemstones and the crystal skull;
   the water and the wet rock have 8 frames each, swapped by the programs; the gorge's add the sun stone, the sun disk, layered rock and wet rock; the jungle's add forest floor, dry grass, jade, the bracelet,
   the sockets, heliconia, bracts, bromeliads, a peacock's blue and train, and moss): mud, thorns, a flame, metal, planks, a spear, stone, brick, floor and carved tiles, grass, cliff, water, the
@@ -660,6 +728,11 @@ Between them they hold:
   groups of up to 65535 vertices (a TRIANGLES entry's vertex numbers are 16 bits), each
   group's VERTICES command over its part of FOLVERTS; the DMZ's trees are cheap ones (a
   trunk and two lumps of leaves, or a palm's few fronds);
+* the torches' mounts: the generator moves each torch to 0.3 off the nearest wall within
+  a unit (measured at its handle's height) and draws it a wooden handle held by an iron
+  arm, a brace and a wall plate; a torch with no wall that near stands on an iron pole
+  with a foot. The torch's light is baked where it ends up. (`TORCHES=1 vinegen.py ...`
+  prints where each went.)
 * the enemies' models, made by vinemodels.py: jointed parts (tubes, boxes, lumps,
   leaves) posed by angles at their joints. Every pose's vertices are stored (POSEVERTS,
   POSEADDR), so a frame only points an enemy's VERTICES at the pose wanted. Each
