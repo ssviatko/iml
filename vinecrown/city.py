@@ -620,6 +620,7 @@ def build_foliage():
                 continue
             dx = 1 if x == STX0 else -1
             b = np.array((x + 0.5 + dx * 1.4, y + 0.5 + r.uniform(-0.6, 0.6), 0.25))
-            f_tube([b - (0, 0.9, 0), b + (0, 0.9, 0)], [0.28, 0.24], 6, 'T_STONEBODY', r, rough=0.05)
+            f_tube([b - (0, 0.9, 0), b + (0, 0.9, 0)], [0.28, 0.24], 6, 'T_STONEBODY', r, rough=0.05,
+                   caps='T_STONEBODY')
             f_blob(b + (dx * 0.5, 1.3, 0.0), (0.26, 0.24, 0.24), 'T_STONEBODY', r, lat=4, lon=6, rough=0.08, add=0.0)
     _fs('statues')

@@ -152,11 +152,86 @@ b.effect('herb', concat(noise(R, 0.12, 4000, 8, vol=0.5),
                         sweep(R, 0.3, 400, 700, w_sine(), decay=3, vol=0.6)))
 
 # ---- the hazards
-b.effect('creak', concat(*[sweep(Q, 0.18, f, f * 0.8, w_saw(), curve=1, decay=1.5, vol=0.45)
-                           for f in (210, 180, 240)]), rate=Q)
-b.effect('rumble', mix(noise(Q, 0.5, 180, 0.8, attack=0.2, vol=0.9),
-                       noise(Q, 0.5, 600, 1.5, attack=0.1, rnd=random.Random(31), vol=0.4),
-                       sweep(Q, 0.5, 38, 34, w_saw(), decay=0.5, vol=0.35)), rate=Q)
+# (wood creaking, from its physics: two surfaces stick and slip, a rapid train of tiny
+# slips whose rate glides up and down as the strain changes (the creak's pitch), each slip
+# ringing the timber's resonances, a little grit in it)
+
+
+def _ring(x, modes, rate):
+    st = [[0.0, 0.0] for _ in modes]
+    co = []
+    for (F, bw, g) in modes:
+        rad = _m.exp(-_m.pi * bw / rate)
+        co.append((2 * rad * _m.cos(2 * _m.pi * F / rate), -rad * rad, g * (1 - rad)))
+    out = []
+    for v in x:
+        y_ = 0.0
+        for k, (a1, a2, g0) in enumerate(co):
+            y = g0 * v + a1 * st[k][0] + a2 * st[k][1]
+            st[k][1], st[k][0] = st[k][0], y
+            y_ += y
+        out.append(y_)
+    return out
+
+
+def creakw(dur, path, seed, modes):
+    # path: (part of dur, slips a second) points, the rate between them glides
+    rr = random.Random(seed)
+    n = int(dur * Q)
+    x, nextp = [], 0.0
+    for i in range(n):
+        t = i / n
+        for j in range(len(path) - 1):
+            if path[j][0] <= t <= path[j + 1][0]:
+                u = (t - path[j][0]) / (path[j + 1][0] - path[j][0])
+                rate_ = path[j][1] + (path[j + 1][1] - path[j][1]) * (0.5 - 0.5 * _m.cos(_m.pi * u))
+                break
+        env = min(1.0, t / 0.08) * min(1.0, (1 - t) / 0.12)
+        v = 0.04 * rr.uniform(-1, 1) * env
+        if i >= nextp:
+            v += rr.uniform(0.6, 1.0) * env
+            nextp = i + Q / rate_ * rr.uniform(0.88, 1.12)
+        x.append(v)
+    return _ring(x, modes, Q)
+
+
+_WOOD = ((330, 45, 1.0), (610, 55, 0.8), (980, 70, 0.6), (1480, 90, 0.45), (2250, 130, 0.3))
+b.effect('creak', normalize(concat(creakw(0.5, ((0, 40), (0.35, 160), (0.7, 210), (1, 120)), 301, _WOOD),
+                                   silence(Q, 0.07),
+                                   creakw(0.36, ((0, 70), (0.5, 140), (1, 60)), 302, _WOOD))), rate=Q)
+
+# (a boulder rolling, made to be played over and over while it rolls: a deep rumble of the
+# ground under it, a heavy thump as a lumpy face comes round, gravel and grit crunching
+# under it; steady, with short fades, so the repeats run on into each other)
+
+
+def rumblew(dur, seed):
+    rr = random.Random(seed)
+    n = int(dur * Q)
+    low, lo2 = 0.0, 0.0
+    grit = []
+    for i in range(n):
+        low += (rr.uniform(-1, 1) - low) * 0.025       # (the ground: noise under 50 Hz or so)
+        lo2 += (low - lo2) * 0.05
+        g = 0.0
+        if rr.random() < 90 / Q:                         # (a stone crunched)
+            g = rr.uniform(0.3, 1.0) * (1 if rr.random() < 0.5 else -1)
+        grit.append(g)
+    grit = _ring(grit, ((420, 160, 1.0), (900, 260, 0.7), (1700, 400, 0.4)), Q)
+    out = []
+    thump = int(0.12 * n)
+    for i in range(n):
+        t = i / n
+        v = 9.0 * lo2 * (1 + 0.25 * _m.sin(2 * _m.pi * 7 * t)) + 1.6 * grit[i]
+        if i >= thump:                                   # (the lumpy face coming down)
+            k = (i - thump) / Q
+            v += 0.9 * _m.exp(-k / 0.05) * _m.sin(2 * _m.pi * (55 - 120 * k) * k)
+        env = min(1.0, t / 0.04) * min(1.0, (1 - t) / 0.14)
+        out.append(v * env)
+    return normalize(lowpass(out, 2500, Q), 0.9)
+
+
+b.effect('rumble', rumblew(0.5, 311), rate=Q)
 b.effect('swish', noise(R, 0.35, 900, 3, attack=0.45, cut_end=3000, vol=0.7), vol=0xa000)
 b.effect('crack', concat(noise(R, 0.04, 6000, 20, vol=1.0),
                          mix(noise(R, 0.35, 1500, 6, rnd=random.Random(33), vol=0.6),
@@ -177,49 +252,58 @@ b.effect('leaves', mix(noise(R, 0.5, 3000, 3, attack=0.05, rnd=random.Random(45)
                        noise(R, 0.5, 900, 4, rnd=random.Random(46), vol=0.5)))
 
 # ---- stage 3b: the new creatures (noticing you, striking, dying) and the thief
-# (a jaguar's growl, from how a big cat makes it: its vocal folds slap together slowly and
-# unevenly (40-60 a second, each slap's spacing and strength jittering, every other one
-# weaker: the rattle), the pulses ring a long throat's resonances (low, broad formants),
-# breath hisses through it, and it comes in two rolling surges, rising then sinking)
+# (a jaguar's growl, from how a big cat makes it: its huge vocal folds flap slowly and
+# chaotically, 35-70 times a second, each flap a burst of turbulent air more than a click
+# (strength and spacing jittering, flaps falling into uneven pairs: the rattle), a weak
+# tone at the flapping rate under it (the chest), the bursts ringing the throat's
+# resonances, which move as the jaw opens: a closed-mouth rumble, "rrrr", swelling into an
+# open snarl, "RAAWR", that falls away; breath through it all)
 
 
-def growl(dur, seed):
+def growl(dur, seed, split=0.5, pitch=1.0, fall=0.0):
     rr = random.Random(seed)
     n = int(dur * Q)
-    form = ((260, 120, 1.0), (620, 180, 0.7), (1150, 260, 0.35), (2100, 380, 0.12))
-    res = []
-    for (F, bw, g) in form:
-        rad = _m.exp(-_m.pi * bw / Q)
-        res.append([2 * rad * _m.cos(2 * _m.pi * F / Q), -rad * rad, g * (1 - rad), 0.0, 0.0])
-    surges = ((0.0, 0.46), (0.5, 1.0))          # (parts of the whole: the two breaths)
-    out, nextp, odd = [], 0.0, False
+    out, nextp, odd, burst, ph = [], 0.0, False, 0.0, 0.0
+    st = [[0.0, 0.0] for _ in range(4)]
+    bdec = _m.exp(-1 / (0.006 * Q))         # (a burst dies in about 6 ms)
     for i in range(n):
         t = i / n
-        env = 0.0
-        for (s0, s1) in surges:
-            if s0 <= t < s1:
-                u = (t - s0) / (s1 - s0)
-                env = max(env, min(1.0, u / 0.25) * (1.0 if u < 0.55 else max(0.0, (1 - u) / 0.45)) ** 1.3)
-        f0 = 42 + 18 * env + 4 * _m.sin(2 * _m.pi * 3.1 * t)
-        x = 0.0
-        if i >= nextp:                          # (a slap of the folds)
-            x = (0.55 if odd else 1.0) * rr.uniform(0.7, 1.0) * env
+        if t < split:                       # (the rumble: low, mouth shut)
+            u = t / split
+            env = 0.25 + 0.55 * min(1.0, u / 0.3)
+            open_ = 0.0
+            f0 = 38 + 10 * u
+        else:                               # (the snarl: the jaw drops, louder, higher, then falls)
+            u = (t - split) / (1 - split)
+            env = 2.0 * min(1.0, 0.8 + u / 0.15 * 0.2) * (1.0 if u < 0.45 else max(0.0, (1 - u) / 0.55) ** 1.5)
+            open_ = min(1.0, u / 0.2) * (1.0 if u < 0.6 else max(0.25, (1 - u) / 0.4))
+            f0 = 62 + 14 * min(1.0, u / 0.25) - 22 * max(0.0, u - 0.5)
+        f0 *= pitch * (1 - fall * t) * (1 + 0.06 * _m.sin(2 * _m.pi * 4.3 * t))
+        if i >= nextp:                      # (a flap)
+            burst = (0.6 if odd else 1.0) * rr.uniform(0.55, 1.0)
             odd = not odd
-            nextp = i + Q / f0 * rr.uniform(0.85, 1.15)
-        x += 0.18 * rr.uniform(-1, 1) * env     # (the breath)
+            nextp = i + Q / f0 * rr.uniform(0.8, 1.2) * (1.12 if odd else 0.9)
+        burst *= bdec
+        ph += f0 / Q
+        x = burst * (rr.uniform(-1, 1) * 0.9 + 0.5) + 0.07 * rr.uniform(-1, 1)
+        chest = 0.22 * burst * _m.sin(2 * _m.pi * ph)
+        # the throat's resonances: F1 280 shut to 680 open, F2 750 to 1250, F3, F4
+        form = ((280 + 400 * open_, 110 + 90 * open_, 1.0), (750 + 500 * open_, 170, 0.6 + 0.2 * open_),
+                (1700 + 500 * open_, 260, 0.25 + 0.2 * open_), (2600, 380, 0.1 * open_))
         v = 0.0
-        for r_ in res:
-            y = r_[2] * x + r_[0] * r_[3] + r_[1] * r_[4]
-            r_[4], r_[3] = r_[3], y
+        for k, (F, bw, g) in enumerate(form):
+            rad = _m.exp(-_m.pi * bw / Q)
+            y = g * (1 - rad) * x + 2 * rad * _m.cos(2 * _m.pi * F / Q) * st[k][0] - rad * rad * st[k][1]
+            st[k][1], st[k][0] = st[k][0], y
             v += y
-        out.append(v)
-    return normalize(lowpass(out, 2600, Q))
+        out.append((v * 4.0 + chest) * env)
+    return normalize(lowpass(out, 3200, Q))
 
 
-b.effect('growl', growl(1.35, 511), rate=Q)
-b.effect('roar', mix(sweep(Q, 0.6, 180, 90, w_saw(), curve=0.8, decay=2, vol=0.6),
-                     noise(Q, 0.6, 900, 3, attack=0.05, rnd=random.Random(52), vol=0.6)), rate=Q)
-b.effect('yowl', sweep(R, 0.7, 520, 160, w_saw(), curve=0.6, decay=2.5, vol=0.45), vol=0xa000)
+b.effect('growl', growl(1.4, 517), rate=Q)
+# (its pounce: the snarl alone, short, higher; its death: a low growl sinking away)
+b.effect('roar', growl(0.75, 523, split=0.06, pitch=1.25), rate=Q)
+b.effect('yowl', growl(1.2, 529, split=0.2, pitch=0.9, fall=0.45), rate=Q, vol=0xd000)
 b.effect('squeak', concat(sweep(R, 0.05, 3800, 4600, w_tri(), decay=6, vol=0.5),
                           sweep(R, 0.06, 4200, 3600, w_tri(), decay=8, vol=0.5)), vol=0x9000)
 b.effect('bite', mix(noise(R, 0.07, 3500, 18, vol=0.9), sweep(R, 0.06, 400, 200, w_square(), decay=14, vol=0.3)))
