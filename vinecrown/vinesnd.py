@@ -177,8 +177,46 @@ b.effect('leaves', mix(noise(R, 0.5, 3000, 3, attack=0.05, rnd=random.Random(45)
                        noise(R, 0.5, 900, 4, rnd=random.Random(46), vol=0.5)))
 
 # ---- stage 3b: the new creatures (noticing you, striking, dying) and the thief
-b.effect('growl', mix(sweep(Q, 0.8, 95, 70, w_saw(), curve=1, decay=1.5, vol=0.55),
-                      noise(Q, 0.8, 400, 2, attack=0.15, rnd=random.Random(51), vol=0.5)), rate=Q)
+# (a jaguar's growl, from how a big cat makes it: its vocal folds slap together slowly and
+# unevenly (40-60 a second, each slap's spacing and strength jittering, every other one
+# weaker: the rattle), the pulses ring a long throat's resonances (low, broad formants),
+# breath hisses through it, and it comes in two rolling surges, rising then sinking)
+
+
+def growl(dur, seed):
+    rr = random.Random(seed)
+    n = int(dur * Q)
+    form = ((260, 120, 1.0), (620, 180, 0.7), (1150, 260, 0.35), (2100, 380, 0.12))
+    res = []
+    for (F, bw, g) in form:
+        rad = _m.exp(-_m.pi * bw / Q)
+        res.append([2 * rad * _m.cos(2 * _m.pi * F / Q), -rad * rad, g * (1 - rad), 0.0, 0.0])
+    surges = ((0.0, 0.46), (0.5, 1.0))          # (parts of the whole: the two breaths)
+    out, nextp, odd = [], 0.0, False
+    for i in range(n):
+        t = i / n
+        env = 0.0
+        for (s0, s1) in surges:
+            if s0 <= t < s1:
+                u = (t - s0) / (s1 - s0)
+                env = max(env, min(1.0, u / 0.25) * (1.0 if u < 0.55 else max(0.0, (1 - u) / 0.45)) ** 1.3)
+        f0 = 42 + 18 * env + 4 * _m.sin(2 * _m.pi * 3.1 * t)
+        x = 0.0
+        if i >= nextp:                          # (a slap of the folds)
+            x = (0.55 if odd else 1.0) * rr.uniform(0.7, 1.0) * env
+            odd = not odd
+            nextp = i + Q / f0 * rr.uniform(0.85, 1.15)
+        x += 0.18 * rr.uniform(-1, 1) * env     # (the breath)
+        v = 0.0
+        for r_ in res:
+            y = r_[2] * x + r_[0] * r_[3] + r_[1] * r_[4]
+            r_[4], r_[3] = r_[3], y
+            v += y
+        out.append(v)
+    return normalize(lowpass(out, 2600, Q))
+
+
+b.effect('growl', growl(1.35, 511), rate=Q)
 b.effect('roar', mix(sweep(Q, 0.6, 180, 90, w_saw(), curve=0.8, decay=2, vol=0.6),
                      noise(Q, 0.6, 900, 3, attack=0.05, rnd=random.Random(52), vol=0.6)), rate=Q)
 b.effect('yowl', sweep(R, 0.7, 520, 160, w_saw(), curve=0.6, decay=2.5, vol=0.45), vol=0xa000)
@@ -289,5 +327,17 @@ b.effect('snap', mix(noise(R, 0.05, 3000, 30, rnd=random.Random(501), vol=1.0),
 # ---- phase 2: the jungle's peacock (its loud two-part cry, "may-AWW")
 b.effect('peacock', concat(sweep(R, 0.16, 900, 1300, w_saw(), decay=2, vol=0.4),
                            sweep(R, 0.42, 1500, 1050, w_saw(), curve=0.7, decay=2.5, vol=0.45)), vol=0xa000)
+
+# ---- phase 6: the lost city's flame jets: the hiss and the fire's roar, at 80% (the same
+# samples, played quieter)
+
+
+def alias(new, old, vol):
+    f_ = b.fx[b.fxnum(old)]
+    b.fx.append((new, f_[1], f_[2], f_[3], vol))
+
+
+alias('jethiss', 'hiss', 0x8000)
+alias('jetroar', 'ignite', 0xcccc)
 
 b.write(sys.argv[1] if len(sys.argv) > 1 else '.')

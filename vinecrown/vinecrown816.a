@@ -4339,25 +4339,35 @@ hazards:
 	bne .va
 	lda #40
 	sta hzram+2, x
-	lda #6
+	lda [pa]			; (a flame jet, its flag 1: quieter, heard about 80% as far)
+	xba
+	and #1
+	beq .vh
+	lda #5
+	sta sfr
+	lda #SFX_JETHISS
+	bra .vhs
+.vh	lda #6
 	sta sfr
 	lda #SFX_HISS
-	jsr hzsnd
+.vhs	jsr hzsnd
 	bra .v1
 .va	cmp #2
 	bne .vb
 	ldy #26
 	lda [pa], y
 	sta hzram+2, x
-	lda #10
-	sta sfr
-	lda [pa]			; (a flame jet, its flag 1: a roar of fire)
+	lda [pa]			; (a flame jet, its flag 1: a roar of fire, 80% as loud and far)
 	xba
 	and #1
 	beq .vst
-	lda #SFX_IGNITE
+	lda #8
+	sta sfr
+	lda #SFX_JETROAR
 	bra .vsn
-.vst	lda #SFX_STEAM
+.vst	lda #10
+	sta sfr
+	lda #SFX_STEAM
 .vsn	jsr hzsnd
 	bra .v1
 .vb	ldy #26				; (waits its period less the warning and the blast)

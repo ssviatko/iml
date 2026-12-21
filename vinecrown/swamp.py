@@ -320,6 +320,11 @@ def tree_quads(r, h, n=7):
             a, b = ring[k], ring[(k + 1) % n]
             pa, pb = np.array((a[0] * 0.6, a[1] * 0.6, h)), np.array((b[0] * 0.6, b[1] * 0.6, h))
             quad(top, pa - top, pb - top, 'T_DEADWOOD', tri=True, **kw)
+        bot = np.array((0, 0, z0))              # (its foot closed: the broken stump's end, seen
+        for k in range(n):                      # once it lies across the channel)
+            a, b = ring[k], ring[(k + 1) % n]
+            pa, pb = np.array((a[0], a[1], z0)), np.array((b[0], b[1], z0))
+            quad(bot, pb - bot, pa - bot, 'T_DEADWOOD', tri=True, **kw)
         box(-0.07, 0.07, -0.07, 0.07 + 0.9, h * 0.62, h * 0.62 + 0.14, 'T_DEADWOOD', **kw)
         box(-0.06 - 0.7, 0.06, -0.06, 0.06, h * 0.8, h * 0.8 + 0.12, 'T_DEADWOOD', **kw)
     return f

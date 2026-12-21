@@ -3013,7 +3013,11 @@ hazards:
 	move.w	#40,2(a1)
 	moveq	#SFX_HISS,d0
 	move.l	#$60000,d4
-	bsr	hzsnd
+	btst	#0,1(a0)		; (a flame jet: quieter, heard about 80% as far)
+	beq.s	.vhs
+	moveq	#SFX_JETHISS,d0
+	move.l	#$50000,d4
+.vhs	bsr	hzsnd
 	bra.s	.v1
 .va	cmp.w	#2,d0
 	bne.s	.vb
@@ -3021,11 +3025,12 @@ hazards:
 	ror.w	#8,d0
 	move.w	d0,2(a1)
 	moveq	#SFX_STEAM,d0
-	btst	#0,1(a0)		; (a flame jet, its flag 1: a roar of fire)
+	move.l	#$a0000,d4
+	btst	#0,1(a0)		; (a flame jet, its flag 1: a roar of fire, 80% as loud and far)
 	beq.s	.vst
-	moveq	#SFX_IGNITE,d0
-.vst	move.l	#$a0000,d4
-	bsr	hzsnd
+	moveq	#SFX_JETROAR,d0
+	move.l	#$80000,d4
+.vst	bsr	hzsnd
 	bra.s	.v1
 .vb	move.w	24(a0),d0		; (waits its period less the warning and the blast)
 	ror.w	#8,d0

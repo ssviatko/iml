@@ -426,7 +426,8 @@ What hurts you besides the enemies (stage 3 of the proposal):
 * **Fire** hurts while you are in it; some burn from the start, others catch when you
   come near. **Steam vents** hiss, then blow: in the blast you are scalded and thrown up.
   **Flame jets** (vents with flag 1 and no lift: the lost city's) lick, then roar up in a
-  column of flame that burns you.
+  column of flame that burns you. They are quieter than a vent and heard less far: the hiss
+  within 5, the roar within 8.
   Fire, steam and thorns hurt at most every half second.
 * **Thorns** hurt and push you out of them.
 * **Sinking mud** slows you to 3/8, pulls you down (the view sinks), stops you jumping
@@ -737,7 +738,7 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 78 sound effects (at $2A0000; the swamp's: gas
+vinesnd.py builds vinesnd.bin, the 80 sound effects (at $2A0000; the lost city's: the flame jets' hiss and roar, the steam's hiss and the fire's ignition played at 80% (an effect can share another's samples); a jaguar's growl is built as a big cat's: slow, uneven slaps of the vocal folds ringing low formants, in two surges; the swamp's: gas
 bubbling, a crocodile's snap; the caves': a drip, a
 draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
