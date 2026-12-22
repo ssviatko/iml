@@ -4070,8 +4070,8 @@ ismod:
 ; table is played through, pattern after pattern (breaks and jumps followed; a jump back
 ; ends it), each row a 16th (6 pulses) in the song, so every measure is there in the
 ; roll. Each channel's notes with each sample are a track (32 at most); a note lasts until
-; the channel's next note or cut, and is cut there (its end CUT). The tempo comes from the
-; first row's speed and tempo; the volume from the sample, or the note's Cxx; the pan from
+; the channel's next note or cut, and is cut there (its end CUT). The tempo is the one most
+; rows play at (Fxx followed: speed and tempo); the volume from the sample, or the note's Cxx; the pan from
 ; the Amiga's (channels 1 and 4 left, 2 and 3 right). Other effects are left out
 modimport:
 	movem.l	d0-d7/a0-a5,-(sp)
@@ -4186,46 +4186,30 @@ modimport:
 	addq.w	#1,d7
 	cmp.w	mnsamp,d7
 	blo	.smp
-	move.w	#6,mspeed		; the speed and tempo: the first row's Fxx
-	move.w	#125,mtempo
-	move.l	morder,a0
-	moveq	#0,d0
-	move.b	(a0),d0
-	move.w	mrowb,d1
-	lsl.w	#6,d1
-	mulu	d1,d0
-	add.l	mpat,d0
-	move.l	d0,a0
-	move.w	mnch,d2
-	subq.w	#1,d2
-.fx:	move.b	2(a0),d0
-	and.b	#15,d0
-	cmp.b	#15,d0
-	bne	.fn
-	moveq	#0,d0
-	move.b	3(a0),d0
-	beq	.fn
-	cmp.w	#32,d0
-	bhs	.ft
-	move.w	d0,mspeed
-	bra	.fn
-.ft:	move.w	d0,mtempo
-.fn:	addq.l	#4,a0
-	dbra	d2,.fx
-	move.w	mtempo,d0		; the tempo: a quarter is 4 rows
-	mulu	#6,d0
-	divu	mspeed,d0
-	cmp.w	#32,d0
-	bhs	.b1
-	moveq	#32,d0
-.b1:	cmp.w	#287,d0
-	bls	.b2
-	move.w	#287,d0
-.b2:	move.w	d0,bpm
+	move.w	#6,mspeed		; the speed and tempo as the MOD starts (Fxx changes
+	move.w	#125,mtempo		; them as it plays)
+	lea	mtempos,a0		; (the rows at each tempo: none yet)
+	move.w	#255,d0
+.tz:	clr.w	(a0)+
+	dbra	d0,.tz
 	clr.w	ntr
 	clr.w	mshare
 	clr.w	mpass			; first each channel's notes with each sample counted,
 	bsr	modwalk			; then the tracks for them, then the notes
+	lea	mtempos,a0		; the song's tempo: the one the most rows play at
+	moveq	#0,d1			; (D1: the most rows, D2: at that tempo - 32; none:
+	move.w	#125-32,d2		; 125)
+	moveq	#0,d0
+.tm:	move.w	(a0)+,d3
+	cmp.w	d1,d3
+	bls	.tn
+	move.w	d3,d1
+	move.w	d0,d2
+.tn:	addq.w	#1,d0
+	cmp.w	#256,d0
+	blo	.tm
+	add.w	#32,d2
+	move.w	d2,bpm
 	bsr	modalloc
 	move.w	#1,mpass
 	bsr	modwalk			; (D5: the pulses)
@@ -4337,7 +4321,10 @@ modwalk:
 	move.w	d6,d0
 	mulu	mrowb,d0
 	adda.l	d0,a2
-	moveq	#0,d7			; D7: the channel
+	tst.w	mpass			; (counting: the row's tempo counted too)
+	bne	.c0
+	bsr	modfx
+.c0:	moveq	#0,d7			; D7: the channel
 .ch:	bsr	modcell
 	addq.l	#4,a2
 	addq.w	#1,d7
@@ -4365,6 +4352,44 @@ modwalk:
 	bra	.ord
 .trunc:	move.w	#1,mtrunc
 .r:	rts
+
+; the row at A2: its Fxx set the speed (under 32) or the tempo (32 on), then the row is
+; counted at the tempo they make (a quarter is 4 rows: the tempo x 6 / the speed, 32-287)
+modfx:
+	movem.l	d0-d2/a2,-(sp)
+	move.w	mnch,d2
+	subq.w	#1,d2
+.fx:	move.b	2(a2),d0
+	and.b	#15,d0
+	cmp.b	#15,d0
+	bne	.fn
+	moveq	#0,d0
+	move.b	3(a2),d0
+	beq	.fn			; (F00: stop, left out)
+	cmp.w	#32,d0
+	bhs	.ft
+	move.w	d0,mspeed
+	bra	.fn
+.ft:	move.w	d0,mtempo
+.fn:	addq.l	#4,a2
+	dbra	d2,.fx
+	move.w	mtempo,d0
+	mulu	#6,d0
+	divu	mspeed,d0
+	cmp.w	#32,d0
+	bhs	.b1
+	moveq	#32,d0
+.b1:	cmp.w	#287,d0
+	bls	.b2
+	move.w	#287,d0
+.b2:	sub.w	#32,d0
+	add.w	d0,d0
+	lea	mtempos,a2
+	addq.w	#1,(a2,d0.w)
+	bne	.r
+	subq.w	#1,(a2,d0.w)		; (no further than 65535)
+.r:	movem.l	(sp)+,d0-d2/a2
+	rts
 
 ; the tracks for the pairs (channel, sample) that play notes: first each sample gets one,
 ; for the channel that plays it most; then the busiest other pairs, while there are
@@ -6516,6 +6541,7 @@ mnpat:		dc.w	0
 mrowb:		dc.w	0
 mspeed:		dc.w	0
 mtempo:		dc.w	0
+mtempos:	ds.w	256		; (modimport) the rows at each tempo (32-287)
 mord:		dc.w	0
 mstart:		dc.w	0
 mbrk:		dc.w	0

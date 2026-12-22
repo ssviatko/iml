@@ -6908,78 +6908,40 @@ modimport:
 	cmp mnsamp
 	bcs +
 	jmp .smp
-+	lda #6				; the speed and tempo: the first row's Fxx
-	sta mspeed
++	lda #6				; the speed and tempo as the MOD starts (Fxx changes
+	sta mspeed			; them as it plays)
 	lda #125
 	sta mtempo
-	+MOV32 morder, a0
-	lda [a0]
-	and #$00ff
-	sta IO_MATH_A
-	lda #0
-	sta IO_MATH_A+2
-	lda mrowb
-	asl
-	asl
-	asl
-	asl
-	asl
-	asl
-	sta IO_MATH_B
-	+iob IO_MATH_OP, 1
-	lda IO_MATH_A
-	clc
-	adc mpat
-	sta a0
-	lda IO_MATH_A+2
-	adc mpat+2
-	sta a0+2
-	ldx mnch
-	ldy #2
-.fx:	lda [a0],y			; the effect, its parameter
-	sta t0
-	iny
-	iny
-	iny
-	iny
-	and #15
-	cmp #15
-	bne .fn
-	lda t0
-	xba
-	and #$00ff
-	beq .fn
-	cmp #32
-	bcs .ft
-	sta mspeed
-	bra .fn
-.ft:	sta mtempo
-.fn:	dex
-	bne .fx
-	lda mtempo			; the tempo: a quarter is 4 rows
-	asl
-	sta t0
-	asl
-	clc
-	adc t0
-	sta IO_MATH_A
-	lda #0
-	sta IO_MATH_A+2
-	lda mspeed
-	sta IO_MATH_B
-	+iob IO_MATH_OP, 3
-	lda IO_MATH_A
-	cmp #32
-	bcs .b1
-	lda #32
-.b1:	cmp #288
-	bcc .b2
-	lda #287
-.b2:	sta bpm
+	ldx #0				; (the rows at each tempo: none yet)
+.tz:	stz mtempos,x
+	inx
+	inx
+	cpx #512
+	bcc .tz
 	stz ntr
 	stz mshare
 	stz mpass			; first each channel's notes with each sample counted,
 	jsr modwalk			; then the tracks for them, then the notes
+	stz t0				; the song's tempo: the one the most rows play at
+	lda #125-32			; (t0: the most rows, t1: at that tempo - 32; none: 125)
+	sta t1
+	ldx #0
+.tm:	lda mtempos,x
+	cmp t0
+	bcc .tn
+	beq .tn
+	sta t0
+	txa
+	lsr
+	sta t1
+.tn:	inx
+	inx
+	cpx #512
+	bcc .tm
+	lda t1
+	clc
+	adc #32
+	sta bpm
 	jsr modalloc
 	lda #1
 	sta mpass
@@ -7090,6 +7052,60 @@ modimport:
 ; the MOD's cell at a2: channel d7, at pulse d5. A sample number makes it the channel's;
 ; a period plays a note with the channel's sample (on its track); Bxx, Dxx set mjump,
 ; mbrk; C00 and ECx cut the channel's note
+!zone modfx
+; the row at a2: its Fxx set the speed (under 32) or the tempo (32 on), then the row is
+; counted at the tempo they make (a quarter is 4 rows: the tempo x 6 / the speed, 32-287)
+modfx:
+	ldx mnch
+	ldy #2
+.fx:	lda [a2],y			; the effect, its parameter
+	sta t0
+	iny
+	iny
+	iny
+	iny
+	and #15
+	cmp #15
+	bne .fn
+	lda t0
+	xba
+	and #$00ff
+	beq .fn				; (F00: stop, left out)
+	cmp #32
+	bcs .ft
+	sta mspeed
+	bra .fn
+.ft:	sta mtempo
+.fn:	dex
+	bne .fx
+	lda mtempo
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mspeed
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	cmp #32
+	bcs .b1
+	lda #32
+.b1:	cmp #288
+	bcc .b2
+	lda #287
+.b2:	sec
+	sbc #32
+	asl
+	tax
+	inc mtempos,x
+	bne +
+	dec mtempos,x			; (no further than 65535)
++	rts
+
 !zone modwalk
 ; the order table played through (pass mpass: 0 counts each channel's notes with each
 ; sample, 1 makes them): d5 = the pulses
@@ -7164,7 +7180,10 @@ modwalk:
 	lda mpatp+2
 	adc #0
 	sta a2+2
-	stz d7				; d7: the channel
+	lda mpass			; (counting: the row's tempo counted too)
+	bne +
+	jsr modfx
++	stz d7				; d7: the channel
 .ch:	jsr modcell
 	+ADDP a2, 4, a2
 	inc d7
@@ -10420,6 +10439,7 @@ mnpat:		!word 0
 mrowb:		!word 0
 mspeed:		!word 0
 mtempo:		!word 0
+mtempos:	!fill 512		; (modimport) the rows at each tempo (32-287)
 mord:		!word 0
 mstart:		!word 0
 mbrk:		!word 0

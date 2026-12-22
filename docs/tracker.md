@@ -272,8 +272,16 @@ that have no tag, when their sizes add up.
   the rest; the other notes go to their sample's track. A note lasts until the channel's
   next note (or C00, or ECx), and ends there with CUT. Its volume is the sample's, or
   the note's Cxx. Its pan is the Amiga's: channels 1 and 4 left, 2 and 3 right.
-* **The tempo** comes from the speed and tempo (Fxx) on the first row: a quarter is 4
-  rows. Other effects are left out.
+* **The tempo.** A song has one tempo, so the import takes the tempo the MOD plays most
+  of its rows at:
+    * it follows the speed (F01-F1F) and the BPM (F20-FFF) through the song, starting
+      at speed 6 and 125 BPM;
+    * a row's tempo, in quarters a minute, is BPM x 6 / speed, since a quarter is 4
+      rows (speed 6 at 125 BPM is 125);
+    * whichever tempo the most rows play at is the song's (32-287).
+
+  A MOD that changes speed for a few rows, for example a slow intro, keeps the tempo of
+  the rest of it; those few rows play at that tempo too. Other effects are left out.
 * **The length.** The song is as many whole 4 quarter measures as the notes need. It is
   cut short if it would be longer than memory allows, or 32760 pulses (1365 quarters).
 
