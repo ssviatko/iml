@@ -5330,6 +5330,10 @@ drawcol:
 	moveq	#TRKW-2,d2
 	moveq	#ROWH-1,d3
 	bsr	fillrect
+	add.w	d3,d1			; the line under it too: a bar drawn before may have
+	moveq	#1,d3			; crossed it
+	move.w	#C_PAPER,d4
+	bsr	fillrect
 	addq.w	#1,d7
 	cmp.w	#NROWS,d7
 	blo	.row

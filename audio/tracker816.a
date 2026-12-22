@@ -8767,6 +8767,13 @@ drawcol:
 	+SETW TRKW-2, d2
 	+SETW ROWH-1, d3
 	jsr fillrect
+	lda d1				; the line under it too: a bar drawn before may have
+	clc				; crossed it
+	adc #ROWH-1
+	sta d1
+	+SETW 1, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
 	inc d7
 	lda d7
 	cmp #NROWS
