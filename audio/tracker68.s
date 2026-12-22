@@ -5408,10 +5408,18 @@ drawbar:
 	move.w	vp1,d5
 .2:	cmp.w	d4,d5
 	bls	.r
-	move.w	d4,d0			; its top and bottom
+	moveq	#0,d0			; its top and bottom: the whole rows it touches, so a
+	move.w	d4,d0			; note shorter than a row still fills its row
+	divu	slot,d0
+	mulu	slot,d0
 	bsr	pixely
 	move.w	d0,d1
+	moveq	#0,d0
 	move.w	d5,d0
+	add.w	slot,d0
+	subq.w	#1,d0
+	divu	slot,d0
+	mulu	slot,d0
 	bsr	pixely
 	move.w	d0,d3
 	sub.w	d1,d3
@@ -5451,7 +5459,10 @@ drawbar:
 	lea	strbuf,a0
 	move.w	cx,d0
 	addq.w	#4,d0
+	moveq	#0,d1			; (at the top of its row)
 	move.w	d6,d1
+	divu	slot,d1
+	mulu	slot,d1
 	exg	d0,d1
 	bsr	pixely
 	exg	d0,d1

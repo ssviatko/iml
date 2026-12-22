@@ -8903,10 +8903,25 @@ drawbar:
 	jmp .r
 +	bne +
 	jmp .r
-+	stz d0+2			; its top and bottom
-	stz d1+2
++	stz d0+2			; its top and bottom: the whole rows it touches, so
+	stz d1+2			; a note shorter than a row still fills its row
 	stz d2+2
 	stz d3+2
+	lda d4
+	ldx slot
+	jsr divAX
+	ldx slot
+	jsr mulAX
+	sta d4
+	lda d5
+	clc
+	adc slot
+	dec
+	ldx slot
+	jsr divAX
+	ldx slot
+	jsr mulAX
+	sta d5
 	lda d4
 	sta d0
 	jsr pixely
@@ -8966,7 +8981,11 @@ drawbar:
 	+SETW 2, d1
 	jsr putnum
 	+LEAB strbuf, a0
-	lda d6
+	lda d6				; (at the top of its row)
+	ldx slot
+	jsr divAX
+	ldx slot
+	jsr mulAX
 	sta d0
 	jsr pixely
 	lda d0

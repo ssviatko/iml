@@ -74,8 +74,10 @@ From the top:
 * The tracks' headings: the number and sound name, M (mute) and S (solo), and the
   sound's palette number. < and > scroll the tracks.
 * The roll: 16 rows. The row positions are on the left; quarters and measures are
-  lighter. Each note is a bar in its track's color, from its start down to its end,
-  labeled with its note name and volume. The play position is marked at the left.
+  lighter. Each note is a bar in its track's color, covering the rows from its start
+  down to its end, labeled with its note name and volume. A note shorter than a row
+  still fills its row (LEN shows its exact length). The play position is marked at the
+  left.
 * The note's fields: NOTE, VOL, PAN, FILT and LEN, each with - and + buttons, and END.
 * The message line and a line of help.
 
