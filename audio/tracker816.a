@@ -102,7 +102,8 @@ FBUFSZ		= $1000
 PAL		= $32000		; the palette
 DIRBUF		= $36000		; a directory, read whole
 DIRMAX		= $a000
-GRID		= $40000		; the grid (up)
+GLOB		= $40000		; the global track: a cell (8 bytes) for each pulse
+GRID		= $80000		; the grid (up)
 MEMTOP		= $d00000		; the samples (down from here)
 MAXP		= 32760		; the most pulses in a song (1365 quarters)
 ROWSZ		= 256		; a pulse's cells (32 of 8 bytes)
@@ -131,6 +132,11 @@ CE_PAN		= 2		; -50 .. 50
 CE_FILT		= 3		; 0-99
 CE_LEN		= 4		; .w pulses
 CE_FLAGS	= 6		; bit 0: CUT (stopped at once at its end; else let go)
+
+; a cell of the global track (8 bytes; track -1, left of track 1)
+GC_FLAGS	= 0		; bit 0: a tempo change, bit 1: a swing change (0: none)
+GC_SWING	= 1		; the swing, 50-75
+GC_TEMPO	= 2		; .w the tempo, 32-287
 
 ; the screen
 ROWA		= 14		; the file and edit buttons
@@ -173,6 +179,7 @@ C_MUTE		= $c33
 C_SOLO		= $cc2
 C_OFF		= $333
 C_DIM		= $556
+C_GLOB		= $ccc
 
 ; the controls (buttons, keys)
 B_NEW		= 0
@@ -221,13 +228,17 @@ B_TOGGLE	= 58		; (keys) space: play or pause
 B_FROMCUR	= 59		; Return: play from the cursor
 B_ENDT		= 60		; the event's end: REL or CUT
 B_SSAVE		= 61		; (the sounds view) SAVE FILE
-NCMDS		= 62
+B_GTEMPOM	= 62		; the global track's fields: tempo, swing (- then +)
+B_GSWINGM	= 64
+NCMDS		= 66
 
 ; button flags
 F_ROLL		= 1		; shown in the roll view
 F_SOUNDS	= 2		; in the sounds view
 F_BOTH		= 3
 F_REPEAT	= 4		; held down, it repeats
+F_EV		= 8		; (the event's fields) shown for a sound track's cursor
+F_GL		= 16		; shown for the global track's cursor
 
 RINGN		= 64		; the mouse's event ring
 
@@ -583,6 +594,17 @@ initsong:
 	lda #6
 	sta dcell+CE_LEN
 	stz dcell+CE_FLAGS
+	lda #$3201			; the global event new ones are made from: the tempo
+	sta dgcell			; (1: a tempo; swing 50, tempo 120)
+	lda #120
+	sta dgcell+GC_TEMPO
+	stz dgcell+4
+	stz dgcell+6
+	+LDI32 GLOB, d0			; the global track empty
+	+LDI32 MAXP*8, d1
+	stz d2
+	jsr dmafill
+	stz gany
 	stz curtrk
 	stz currow
 	stz toprow
@@ -689,15 +711,104 @@ derive:
 
 ; the tempo lock's settings: the tempo (32 less), the swing, the quarters a measure
 settempo:
-	lda bpm
+	lda qpm
+	+iobA IO_TEMPO_QPM
+	+PUSHL d0
+	jsr curpulse			; the tempo and swing at the position (playing: the next
+	lda playing			; pulse's)
+	beq +
+	inc d0
++	jsr gsync
+	+PULLL d0
+	rts
+
+; the tempo lock's tempo and swing as they are at pulse d0 (the word): the song's, then
+; the global track's changes up to it. (The handler uses it too, through pos0)
+!zone gsync
+gsync:
+	+PUSHL a0
+	lda bpm				; t0: the tempo, t1: the swing
+	sta t0
+	lda swing
+	sta t1
+	lda gany
+	beq .w
+	lda d0				; t2: the last pulse looked at
+	sta t2
+	lda songp+2
+	bne .p
+	lda t2
+	cmp songp
+	bcc .p
+	lda songp
+	beq .w
+	dec
+	sta t2
+.p:	lda t2
+	inc
+	sta t3				; t3: the cells
+	+LEAL GLOB, a0
+.l:	lda [a0]
+	and #$00ff
+	beq .n
+	sta t4
+	and #1
+	beq .l1
+	ldy #GC_TEMPO
+	lda [a0],y
+	sta t0
+.l1:	lda t4
+	and #2
+	beq .n
+	ldy #GC_SWING
+	lda [a0],y
+	and #$00ff
+	sta t1
+.n:	lda a0
+	clc
+	adc #8
+	sta a0
+	bcc +
+	inc a0+2
++	dec t3
+	bne .l
+.w:	lda t0
 	sec
 	sbc #32
 	+iobA IO_TEMPO_BPM
-	lda swing
+	lda t1
 	+iobA IO_TEMPO_SWING
-	lda qpm
-	+iobA IO_TEMPO_QPM
+	+PULLL a0
 	rts
+
+; the global cell at a0 to the tempo lock (interrupt time: the next pulse's)
+!zone gapply
+gapply:
+	lda [a0]
+	and #1
+	beq .s
+	ldy #GC_TEMPO
+	lda [a0],y
+	sec
+	sbc #32
+	+iobA IO_TEMPO_BPM
+.s:	lda [a0]
+	and #2
+	beq .r
+	ldy #GC_SWING
+	lda [a0],y
+	+iobA IO_TEMPO_SWING
+.r:	rts
+
+; after the global track changed: (playing) the tempo lock told
+!zone gchanged
+gchanged:
+	lda #1
+	sta gany
+	lda playing
+	beq .r
+	jsr settempo
+.r:	rts
 
 setmix:
 	lda mix
@@ -832,6 +943,12 @@ pos0:
 	sta IO_TEMPO_QUARTER
 	sta IO_TEMPO_PULSE
 	+A16
+	lda d0				; (the tempo and swing there)
+	pha
+	stz d0
+	jsr gsync
+	pla
+	sta d0
 	rts
 
 ; the position: pulse d0 (the word; the next pulse plays it)
@@ -857,7 +974,7 @@ setpos:
 	+iobA IO_TEMPO_QUARTER
 	lda IO_MATH_B
 	+iobA IO_TEMPO_PULSE
-	rts
+	jmp gsync			; (the tempo and swing there)
 
 ; every voice let go (the notes ring out); the gates cleared
 !zone releaseall
@@ -986,7 +1103,24 @@ tempoirq:
 	lda d7				; the last pulse?
 	inc
 	cmp songp
-	bcc .done
+	bcs .last
+	sta a0				; (no: the next pulse's tempo and swing changes, before
+	stz a0+2			; the tempo lock times it)
+	asl a0
+	rol a0+2
+	asl a0
+	rol a0+2
+	asl a0
+	rol a0+2
+	lda a0+2
+	clc
+	adc #GLOB >> 16
+	sta a0+2
+	lda [a0]
+	and #$00ff
+	beq .done
+	jsr gapply
+	bra .done
 .last:	lda loopon
 	beq .end
 	jsr pos0			; (the next pulse plays 0:0:0)
@@ -1496,8 +1630,15 @@ hitbutton:
 	ldx #0
 .b:	lda btns,x
 	bmi .none
+	lda d2				; (shown: as drawn, the event's fields by the cursor's
+	pha				; track)
 	lda btns+12,x
-	and t0
+	sta d2
+	jsr inview
+	sta t2
+	pla
+	sta d2
+	lda t2
 	beq .n
 	lda d1
 	cmp btns,x
@@ -1635,7 +1776,9 @@ headclick:
 	adc trkleft			; d0: the track
 	sta d0
 	stz d0+2
-	stx d1				; d1: the x in its column
+	bpl +
+	jmp .glob
++	stx d1				; d1: the x in its column
 	stz d1+2
 	lda d2
 	cmp #HEADY+10
@@ -1668,6 +1811,11 @@ headclick:
 	sta mute+2
 .ms:	jsr setmutes
 	jmp drawheader
+.glob:	lda d0				; (the global track: the cursor there)
+	sta curtrk
+	stz selon
+	jsr pickup
+	jmp showroll
 .name:	lda d0
 	sta curtrk
 	tax
@@ -1713,7 +1861,10 @@ gridpress:
 	jsr gridcell
 	+MOV32 d0, d6			; d6: the track, d7: the row
 	+MOV32 d1, d7
-	; the event whose bar ends near: the last one starting before the pulse 4 pixels down
+	lda d6				; (the global track's events have no length)
+	bpl +
+	jmp .sel
++	; the event whose bar ends near: the last one starting before the pulse 4 pixels down
 	lda d5
 	clc
 	adc #4
@@ -1823,6 +1974,7 @@ selmove:
 	cmp #LABW
 	bcs .rt
 	lda trkleft
+	cmp #$ffff			; (the global track at the left)
 	beq .rt
 	dec trkleft
 	inc d4
@@ -1830,9 +1982,10 @@ selmove:
 	cmp #LABW+NVIS*TRKW
 	bcc .c
 	lda trkleft
+	bmi +
 	cmp #NTRK-NVIS
 	bcs .c
-	inc trkleft
++	inc trkleft
 	inc d4
 .c:	jsr gridcell
 	lda d4
@@ -1938,6 +2091,7 @@ gridright:
 	jsr pushundo
 	+PULLW d0
 	+MOV32 d2, d1
+	+PUSHW d0
 	jsr celladdr
 	+MOV32 d0, a0
 	lda #0
@@ -1949,13 +2103,21 @@ gridright:
 	sta [a0],y
 	ldy #6
 	sta [a0],y
+	+PULLW d0
+	lda d0
+	bpl .done
+	jsr gchanged
 	bra .done
 .new:	+MOV32 d7, d1
+	lda d0
+	bmi .gnew
 	lda dcell+CE_NOTE		; (a note: the one the fields show)
 	and #$00ff
 	sta d2
 	stz d2+2
 	jsr putevent
+	bra .done
+.gnew:	jsr putgev
 .done:	lda #1
 	sta dirty
 	jmp showroll
@@ -2207,8 +2369,11 @@ k_move:
 .roll:	lda d0
 	clc
 	adc curtrk
-	bpl .t1
-	lda #0
+	bpl .t1				; (-1: the global track)
+	cmp #$ffff
+	beq .t2
+	lda #$ffff
+	bra .t2
 .t1:	cmp #NTRK
 	bcc .t2
 	lda #NTRK-1
@@ -2281,8 +2446,12 @@ k_note:
 	jsr p2_mul
 	sta d1
 	stz d1+2
+	lda d0
+	bmi .g
 	jsr putevent
-	lda currow			; the cursor on
+	bra .on
+.g:	jsr putgev			; (the global track: the fields' tempo and swing)
+.on:	lda currow			; the cursor on
 	clc
 	adc step
 	cmp nrows
@@ -2345,6 +2514,56 @@ putevent:
 	+PULLL d0
 	rts
 
+; a new event on the global track at pulse d1: the global fields' (a tempo, if they're
+; both off)
+!zone putgev
+putgev:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL a0
+	+MOV32 d1, d2
+	lda #$ffff
+	sta d0
+	stz d0+2
+	lda #1
+	sta d1
+	stz d1+2
+	sta d3
+	stz d3+2
+	jsr pushundo
+	+MOV32 d2, d1
+	jsr celladdr
+	+MOV32 d0, a0
+	lda dgcell
+	and #$00ff
+	bne .c
+	lda dgcell
+	ora #1
+	sta dgcell
+	lda bpm
+	sta dgcell+GC_TEMPO
+.c:	ldy #0
+	lda dgcell
+	sta [a0],y
+	ldy #2
+	lda dgcell+2
+	sta [a0],y
+	ldy #4
+	lda dgcell+4
+	sta [a0],y
+	ldy #6
+	lda dgcell+6
+	sta [a0],y
+	jsr gchanged
+	+PULLL a0
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
 ; ---- commands ---------------------------------------------------------------------------
 
 ; control d0
@@ -2396,7 +2615,10 @@ c_save:
 
 !zone c_view
 c_view:
-	lda view
+	lda curtrk			; (the sounds view: a sound track's cursor)
+	bpl +
+	stz curtrk
++	lda view
 	eor #1
 	sta view
 	stz selon
@@ -2732,10 +2954,22 @@ c_field: sta d0				; d0 the field, d1 the change (a word, signed)
 +	sta d1+2
 	jmp fieldchange
 
+; < and >: 8 tracks on; left of tracks 1-8, the global track (with tracks 1-7)
 !zone c_trk
-c_trkl:	lda #-NVIS
+c_trkl:	lda trkleft
+	bmi .r
+	bne .pl
+	lda #$ffff
+	sta trkleft
+	jmp showroll
+.pl:	lda #-NVIS
 	bra c_trk
-c_trkr:	lda #NVIS
+.r:	rts
+c_trkr:	lda trkleft
+	bpl .pr
+	stz trkleft
+	jmp showroll
+.pr:	lda #NVIS
 c_trk:	clc
 	adc trkleft
 	bpl .q1
@@ -2997,6 +3231,7 @@ c_sdir:
 !zone celladdr
 celladdr:
 	lda d0
+	bmi .g
 	and #NTRK-1
 	asl
 	asl
@@ -3014,6 +3249,31 @@ celladdr:
 	adc #GRID >> 16
 	sta d0+2
 	rts
+.g:	lda d1				; (the global track's: GLOB + pulse x 8)
+	sta d0
+	stz d0+2
+	asl d0
+	rol d0+2
+	asl d0
+	rol d0+2
+	asl d0
+	rol d0+2
+	lda d0+2
+	clc
+	adc #GLOB >> 16
+	sta d0+2
+	rts
+
+; t5 = from one cell of track d0 to the next pulse's (the global track: 8)
+cstride:
+	lda d0
+	bmi +
+	lda #ROWSZ
+	sta t5
+	rts
++	lda #8
+	sta t5
+	rts
 
 ; the first event on track d0 from pulse d1, d2 pulses (words): carry clear, d1 = its
 ; pulse, a0 = its cell; carry set if there's none
@@ -3021,6 +3281,7 @@ celladdr:
 findev:
 	lda d2
 	beq .none
+	jsr cstride
 	+PUSHL d0
 	jsr celladdr
 	+MOV32 d0, a0
@@ -3029,8 +3290,13 @@ findev:
 .l:	lda [a0]
 	and #$00ff
 	bne .found
-	+P3ADD a0, ROWSZ
-	inc d1
+	lda a0
+	clc
+	adc t5
+	sta a0
+	bcc +
+	inc a0+2
++	inc d1
 	dex
 	bne .l
 .none:	sec
@@ -3042,6 +3308,7 @@ findev:
 ; its pulse, a0 = its cell; carry set if there's none
 !zone findback
 findback:
+	jsr cstride
 	+PUSHL d0
 	jsr celladdr
 	+MOV32 d0, a0
@@ -3052,8 +3319,13 @@ findback:
 	bne .found
 	lda d1
 	beq .none
-	+P3SUB a0, ROWSZ
-	dec d1
+	lda a0
+	sec
+	sbc t5
+	sta a0
+	bcs +
+	dec a0+2
++	dec d1
 	dex
 	bne .l
 .none:	sec
@@ -3191,17 +3463,26 @@ scrollto:
 	bcc .n2
 	beq .n2
 	sta toprow
-.n2:	lda curtrk
-	cmp trkleft
-	bcs .n3
+.n2:	lda curtrk			; (signed: -1 is the global track)
+	sec
+	sbc trkleft
+	bvc +
+	eor #$8000
++	bpl .n3
+	lda curtrk
 	sta trkleft
 .n3:	lda curtrk
 	sec
 	sbc #NVIS-1
 	bmi .n4
-	cmp trkleft
-	bcc .n4
+	sta t0
+	sec
+	sbc trkleft
+	bvc +
+	eor #$8000
++	bmi .n4
 	beq .n4
+	lda t0
 	sta trkleft
 .n4:	jmp clamptop
 
@@ -3238,12 +3519,21 @@ pickup:
 	jsr findev
 	bcs .r
 	ldy #0
+	lda d0
+	bmi .g
 .c:	lda [a0],y
 	sta dcell,y
 	iny
 	iny
 	cpy #8
 	bcc .c
+	bra .r
+.g:	lda [a0],y			; (the global track's fields)
+	sta dgcell,y
+	iny
+	iny
+	cpy #8
+	bcc .g
 .r:	+PULLL a0
 	+PULLL d2
 	+PULLL d1
@@ -3263,10 +3553,12 @@ editrect:
 	sta d0
 	lda selbt
 	sta d1
+	sec				; (signed: -1 is the global track)
+	sbc d0
+	bvc +
+	eor #$8000
++	bpl .n1
 	lda d0
-	cmp d1
-	bcc .n1
-	beq .n1
 	ldx d1
 	sta d1
 	stx d0
@@ -3448,6 +3740,138 @@ rowsout:
 	+PULLL d0
 	rts
 
+; tracks d0 .. d0 + d1 - 1 (d0 -1: the global track first), pulses d2 .. d2 + d3 - 1, to
+; a0 (a0 moves past them): the global track's cells first (d3 of them), then the tracks'
+; (d3 rows); the clipboard and the undo records hold them so
+!zone rectout
+rectout:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d5
+	lda d0
+	bpl .t
+	+PUSHL d1
+	+PUSHL d2
+	jsr gaddr
+	lda d3				; d1: the global cells' bytes
+	sta d1
+	stz d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	+MOV32 a0, d2
+	jsr dmacopy
+	+ADD32 a0, d1, a0
+	+PULLL d2
+	+PULLL d1
+	stz d0
+	dec d1
+	beq .r
+.t:	lda d1				; d5: a row's bytes
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda d2
+	sta d1
+	stz d1+2
+	jsr celladdr
+	jsr rowsout
+.r:	+PULLL d5
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+; d0 = the global track's cell at pulse d2
+gaddr:	lda d2
+	sta d0
+	stz d0+2
+	asl d0
+	rol d0+2
+	asl d0
+	rol d0+2
+	asl d0
+	rol d0+2
+	lda d0+2
+	clc
+	adc #GLOB >> 16
+	sta d0+2
+	rts
+
+; the cells of rectout's d0 .. d3 cleared
+!zone rectclear
+rectclear:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d5
+	+PUSHL d7
+	lda d0
+	bpl .t
+	+PUSHL d1
+	+PUSHL d2
+	jsr gaddr
+	lda d3
+	sta d1
+	stz d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	stz d2
+	jsr dmafill
+	+PULLL d2
+	+PULLL d1
+	stz d0
+	dec d1
+	bne .t
+	jmp .r
+.t:	lda d1				; d5: a row's bytes
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda d2
+	sta d1
+	stz d1+2
+	jsr celladdr
+	stz d2
+	stz d2+2
+	lda d5
+	cmp #ROWSZ			; (whole rows: at once)
+	bne .rows
+	lda d3
+	xba
+	and #$ff00
+	sta d1
+	lda d3
+	xba
+	and #$00ff
+	sta d1+2
+	jsr dmafill
+	bra .r
+.rows:	lda d3
+	sta d7
+	+MOV32 d5, d1
+.rw:	jsr dmafill
+	+P3ADD d0, ROWSZ
+	dec d7
+	bne .rw
+.r:	+PULLL d7
+	+PULLL d5
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
 ; before an edit: an undo record of tracks d0 .. d0 + d1 - 1, pulses d2 .. d2 + d3 - 1. A
 ; record is its place (4 words), its size (.l), 4 spare bytes, the cells (d3 rows of d1),
 ; then its size again. The redo records past it are dropped. With no room: the history
@@ -3517,16 +3941,7 @@ pushundo:
 	ldy #14
 	sta [a0],y
 	+P3ADD a0, 16
-	lda d1				; d5: a row's bytes
-	asl
-	asl
-	asl
-	sta d5
-	stz d5+2
-	lda d2
-	sta d1
-	jsr celladdr
-	jsr rowsout
+	jsr rectout
 	lda d4
 	sta [a0]
 	ldy #2
@@ -3565,18 +3980,52 @@ swaprec:
 	+PUSHL d0
 	+PUSHL d1
 	+PUSHL d5
+	+PUSHL d6
 	+PUSHL d7
 	+PUSHL a1
 	+PUSHL a2
+	+MOV32 a0, a1			; a1: the record's cells
+	+P3ADD a1, 16
+	ldy #2				; d6: the tracks
+	lda [a0],y
+	sta d6
 	lda [a0]			; its place
 	sta d0
-	ldy #4
+	bpl .t
+	ldy #4				; (the global track's first: d3 cells)
+	lda [a0],y
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a2
+	ldy #6
+	lda [a0],y
+	sta d7
+.gl:	ldy #0
+.g1:	lda [a2],y
+	tax
+	lda [a1],y
+	sta [a2],y
+	txa
+	sta [a1],y
+	iny
+	iny
+	cpy #8
+	bcc .g1
+	+P3ADD a1, 8
+	+P3ADD a2, 8
+	dec d7
+	bne .gl
+	jsr gchanged
+	stz d0
+	dec d6
+	bne .t
+	jmp .cur
+.t:	ldy #4
 	lda [a0],y
 	sta d1
 	jsr celladdr
 	+MOV32 d0, a2			; a2: the grid's row
-	ldy #2				; d5: a row's bytes
-	lda [a0],y
+	lda d6				; d5: a row's bytes
 	asl
 	asl
 	asl
@@ -3584,8 +4033,6 @@ swaprec:
 	ldy #6				; d7: rows
 	lda [a0],y
 	sta d7
-	+MOV32 a0, a1
-	+P3ADD a1, 16
 .rw:	ldy #0
 .l:	lda [a2],y
 	tax
@@ -3607,7 +4054,7 @@ swaprec:
 	+P3ADD a2, ROWSZ
 	dec d7
 	bne .rw
-	lda [a0]
+.cur:	lda [a0]
 	sta curtrk
 	ldy #4
 	lda [a0],y
@@ -3629,6 +4076,7 @@ swaprec:
 	+PULLL a2
 	+PULLL a1
 	+PULLL d7
+	+PULLL d6
 	+PULLL d5
 	+PULLL d1
 	+PULLL d0
@@ -3722,17 +4170,13 @@ copysel:
 	sta clipnp
 	lda #1
 	sta clipok
-	lda d1
-	asl
-	asl
-	asl
-	sta d5
-	stz d5+2
-	lda d2
-	sta d1
-	jsr celladdr
-	+MOV32 clipaddr, a0
-	jsr rowsout
+	stz clipg			; (the global track's cells first, if it's there)
+	lda d0
+	bpl +
+	lda #1
+	sta clipg
++	+MOV32 clipaddr, a0
+	jsr rectout
 	+PULLL a0
 	+PULLL d5
 	+PULLL d4
@@ -3787,60 +4231,60 @@ c_delete:
 	lda d3
 	beq c_delr
 	jsr pushundo
-	lda d1				; d5: a row's bytes
-	asl
-	asl
-	asl
-	sta d5
-	stz d5+2
-	lda d2
-	sta d1
-	jsr celladdr
-	+CLR32 d2
-	lda d5
-	cmp #ROWSZ			; (whole rows: at once)
-	bne .rows
-	lda d3
-	xba
-	and #$ff00
-	sta d1
-	lda d3
-	xba
-	and #$00ff
-	sta d1+2
-	jsr dmafill
-	bra .done
-.rows:	lda d5
-	sta d1
-	stz d1+2
-.rw:	jsr dmafill
-	+P3ADD d0, ROWSZ
-	dec d3
-	bne .rw
+	jsr rectclear
+	lda d0
+	bpl .done
+	jsr gchanged
 .done:	lda #1
 	sta dirty
 	jmp showroll
 c_delr:	rts
 
-; the clipboard at the cursor (as much as fits), then selected
+; the clipboard at the cursor (as much as fits), then selected. Its global track's cells
+; go only to the global track; at the global track, its tracks' go to tracks 1 on
 !zone c_paste
 c_paste:
 	lda clipok
 	bne +
 	jmp .empty
-+	lda clipnt
++	+MOV32 clipaddr, a1		; a1: its tracks' cells, d4: their tracks
+	lda clipnt
+	sta d4
+	stz d4+2
+	stz d6				; d6: 1 if the global track's are pasted
+	stz d6+2
+	lda clipg
+	beq .ng
+	lda clipnp
+	sta d5
+	stz d5+2
+	asl d5
+	rol d5+2
+	asl d5
+	rol d5+2
+	asl d5
+	rol d5+2
+	+ADD32 a1, d5, a1
+	dec d4
+	lda curtrk
+	bpl .ng
+	lda #1
+	sta d6
+.ng:	lda curtrk			; d0: the first track
+	bpl +
+	lda #0
++	sta d0
+	stz d0+2
+	lda d4				; d1: the tracks pasted
 	sta d1
 	stz d1+2
-	lda curtrk
-	sta d0
-	stz d0+2
 	lda #NTRK
 	sec
 	sbc d0
 	cmp d1
 	bcs .n1
 	sta d1
-.n1:	+P3MUL currow, slot, d2
+.n1:	+P3MUL currow, slot, d2		; d2: the pulse, d3: the pulses
 	lda songp
 	sec
 	sbc d2
@@ -3854,21 +4298,66 @@ c_paste:
 .n2:	lda d3
 	bne +
 	jmp .r
-+	lda #1				; (the undo record mustn't take the clipboard's room)
-	sta keepclip
-	jsr pushundo
-	stz keepclip
++	lda d1
+	clc
+	adc d6
+	bne +
+	jmp .r
++	sta d5
 	+PUSHW d0			; (the place, for the selection)
 	+PUSHW d1
 	+PUSHW d2
 	+PUSHW d3
-	lda d1				; d5: a row's bytes pasted, d4: the clipboard's rows
+	lda d0				; the undo record: the global track too, if it's pasted
+	sec
+	sbc d6
+	sta d0
+	lda d5
+	sta d1
+	lda #1				; (the undo record mustn't take the clipboard's room)
+	sta keepclip
+	jsr pushundo
+	stz keepclip
+	+PULLW d3
+	+PULLW d2
+	+PULLW d1
+	+PULLW d0
+	+PUSHW d0
+	+PUSHW d1
+	+PUSHW d2
+	+PUSHW d3
+	lda d6
+	beq .tr
+	+PUSHL d0			; the global track's cells
+	+PUSHL d1
+	+PUSHL d2
+	jsr gaddr
+	+MOV32 d0, d2
+	+MOV32 clipaddr, d0
+	lda d3
+	sta d1
+	stz d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	asl d1
+	rol d1+2
+	jsr dmacopy
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	jsr gchanged
+.tr:	lda d1
+	bne +
+	jmp .sel
++	lda d1				; the tracks': d5 bytes a row, d4 the clipboard's
 	asl
 	asl
 	asl
 	sta d5
 	stz d5+2
-	lda clipnt
+	lda d4
 	asl
 	asl
 	asl
@@ -3878,7 +4367,7 @@ c_paste:
 	sta d1
 	jsr celladdr
 	+MOV32 d0, d2
-	+MOV32 clipaddr, d0
+	+MOV32 a1, d0
 	lda d3
 	sta d7
 	+MOV32 d5, d1
@@ -3887,16 +4376,19 @@ c_paste:
 	+P3ADD d2, ROWSZ
 	dec d7
 	bne .rw
-	+PULLW d3
+.sel:	+PULLW d3
 	+PULLW d2
 	+PULLW d1
 	+PULLW d0
 	lda d0
-	sta selat
 	clc
 	adc d1
 	dec
 	sta selbt
+	lda d0
+	sec
+	sbc d6
+	sta selat
 	lda currow
 	sta selar
 	lda d3				; the rows it covers
@@ -3924,7 +4416,8 @@ c_paste:
 
 !zone c_all
 c_all:
-	stz selat
+	lda #$ffff			; (the global track too)
+	sta selat
 	stz selar
 	lda #NTRK-1
 	sta selbt
@@ -3953,7 +4446,13 @@ fieldchange:
 	lda d3
 	bne +
 	jmp .r
-+	jsr pushundo
++	lda d0				; (not the global track's cells)
+	bpl .s
+	inc d0
+	dec d1
+	bne .s
+	jmp .r
+.s:	jsr pushundo
 	lda d1
 	sta d7
 	lda d0
@@ -3980,7 +4479,9 @@ fieldchange:
 	sta dirty
 	jmp showroll
 .one:	lda curtrk
-	sta d0
+	bpl +
+	jmp .r
++	sta d0
 	stz d0+2
 	+P3MUL currow, slot, d1
 	lda slot
@@ -4014,6 +4515,165 @@ fieldchange:
 	jsr applyf
 	jmp drawevbar
 .r:	rts
+
+; the global track's fields, d0: 0 the tempo, 1 the swing, changed by d1: in each of the
+; selection's global events (that have it), or the cursor's (whose values the fields then
+; show), or (no event there) in the fields alone. A field that's off comes on at the
+; song's value; below its least, it goes off (and an event with neither goes)
+c_gtempom:
+	lda #0
+	ldx #$ffff
+	bra gfield
+c_gtempop:
+	lda #0
+	ldx #1
+	bra gfield
+c_gswingm:
+	lda #1
+	ldx #$ffff
+	bra gfield
+c_gswingp:
+	lda #1
+	ldx #1
+!zone gfield
+gfield:
+	sta fld
+	stx fdelta
+	stz gsel
+	lda selon
+	beq .one
+	jsr editrect
+	lda d0
+	bmi +
+	jmp .r
++	lda d3
+	bne +
+	jmp .r
++	lda #1				; (the global track's cells)
+	sta d1
+	stz d1+2
+	jsr pushundo
+	lda d2
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a0
+	lda #1
+	sta gsel
+	lda d3
+	sta d5
+.c:	lda [a0]
+	and #$00ff
+	beq .cn
+	jsr gadj
+.cn:	+P3ADD a0, 8
+	dec d5
+	bne .c
+	stz gsel
+	bra .done
+.one:	lda #$ffff
+	sta d0
+	stz d0+2
+	+P3MUL currow, slot, d1
+	lda slot
+	sta d2
+	stz d2+2
+	jsr findev
+	bcs .def
+	lda d1
+	sta d2
+	lda #1
+	sta d1
+	sta d3
+	stz d3+2
+	jsr pushundo
+	jsr gadj
+	ldy #0
+.cp:	lda [a0],y
+	sta dgcell,y
+	iny
+	iny
+	cpy #8
+	bcc .cp
+.done:	lda #1
+	sta dirty
+	jsr gchanged
+	jmp showroll
+.def:	+LEAB dgcell, a0
+	jsr gadj
+	jmp drawevbar
+.r:	rts
+
+; field fld of the global cell at a0 plus fdelta (gsel: only if it has it, kept within its
+; range)
+!zone gadj
+gadj:
+	lda fld
+	bne .sw
+	lda [a0]			; the tempo
+	and #1
+	bne .t1
+	lda gsel
+	bne .r
+	lda [a0]
+	ora #1
+	sta [a0]
+	lda bpm
+	ldy #GC_TEMPO
+	sta [a0],y
+	rts
+.t1:	ldy #GC_TEMPO
+	lda [a0],y
+	clc
+	adc fdelta
+	cmp #32
+	bcs .t2
+	lda #32
+	ldx gsel
+	bne .t2
+	lda [a0]
+	and #$fffe
+	sta [a0]
+	lda #0
+.t2:	cmp #288
+	bcc .t3
+	lda #287
+.t3:	sta [a0],y
+.r:	rts
+.sw:	lda [a0]			; the swing
+	and #2
+	bne .s1
+	lda gsel
+	bne .r
+	lda swing
+	xba
+	ora [a0]
+	ora #2
+	sta [a0]
+	rts
+.s1:	lda [a0]
+	xba
+	and #$00ff
+	clc
+	adc fdelta
+	cmp #50
+	bcs .s2
+	lda #50
+	ldx gsel
+	bne .s2
+	lda [a0]
+	and #$00fd			; (off: its swing 0)
+	sta [a0]
+	rts
+.s2:	cmp #76
+	bcc .s3
+	lda #75
+.s3:	xba
+	sta mathsave
+	lda [a0]
+	and #$00ff
+	ora mathsave
+	sta [a0]
+	rts
 
 ; field fld of the event at a0 plus fdelta, kept within its range
 !zone applyf
@@ -5577,6 +6237,8 @@ readinto:
 ;       each), name (16); then its samples (padded to even)
 ;   then the events (.l), and each: its track, note (bytes), pulse (.w), volume, pan,
 ;       filter, flags (bytes), length (.w)
+;   then the global track's events (.l), and each: its pulse (.w), flags (bit 0 a tempo,
+;       bit 1 a swing), swing (bytes), tempo (.w). (Older files end before them.)
 
 ; .d = the big endian long at [.p] + .off (Y changed)
 !macro BE32 .p, .off, .d {
@@ -5974,10 +6636,70 @@ savesong:
 	inc d5
 	lda d5
 	cmp songp
-	bcc .p
+	bcs +
+	jmp .p
++	jsr .flush
+	bcc +
+	jmp .cerr
++	+CLR32 d5			; the global events: how many, then each
+	+LEAL GLOB, a1
+	lda songp
+	sta d2
+	beq .gz
+.gc:	lda [a1]
+	and #$00ff
+	beq .gc1
+	inc d5
+.gc1:	+ADDP a1, 8, a1
+	dec d2
+	bne .gc
+.gz:	lda #0
+	sta FBUF
+	lda d5
+	xba
+	sta FBUF+2
+	+LDI32 FBUF, d0
+	+LDI32 4, d1
+	jsr fwrite
+	bcc +
+	jmp .cerr
++	stz d4
+	stz d4+2
+	+LEAL GLOB, a1
+	stz d5				; d5: the pulse
+	lda songp
+	beq .gd
+.gp:	lda [a1]
+	and #$00ff
+	beq .gn
+	ldx d4
+	lda d5				; its pulse
+	xba
+	sta FBUF,x
+	lda [a1]			; its flags, swing
+	sta FBUF+2,x
+	ldy #GC_TEMPO			; its tempo
+	lda [a1],y
+	xba
+	sta FBUF+4,x
+	txa
+	clc
+	adc #6
+	sta d4
+	cmp #FBUFSZ-6
+	bcc .gn
 	jsr .flush
-	bcs .cerr
-	jsr fclose
+	bcc .gn
+	jmp .cerr
+.gn:	+ADDP a1, 8, a1
+	inc d5
+	lda d5
+	cmp songp
+	bcc .gp
+.gd:	jsr .flush
+	bcc +
+	jmp .cerr
++	jsr fclose
 	+LEAB name, a1			; the song's name: the file's
 	jsr songfrom
 	stz dirty
@@ -6438,7 +7160,77 @@ songmem:
 	bcs +
 	dec d7+2
 +	jmp .e
-.done:	+LEAB s_songloaded, a0
+.done:	+ADDP a0, 4, a1			; the global events (if the file has them): how
+	+CMP32 a4, a1			; many, then each
+	bcs +
+	jmp .gd
++	+BE32 a0, 0, d7
+	+MOV32 a1, a0
+.g:	lda d7
+	ora d7+2
+	bne +
+	jmp .gd
++	+ADDP a0, 6, a1
+	+CMP32 a4, a1
+	bcs +
+	jmp .short
++	lda [a0]			; its pulse
+	xba
+	sta d1
+	stz d1+2
+	cmp mmaxp
+	bcc +
+	jmp .g3
++	lda #$ffff
+	sta d0
+	stz d0+2
+	jsr celladdr
+	+MOV32 d0, a3
+	ldy #2				; (each change only if it's in range)
+	lda [a0],y
+	and #3
+	sta t1				; t1: the flags
+	ldy #4
+	lda [a0],y
+	xba
+	cmp #32
+	bcc .g1
+	cmp #288
+	bcc .g2
+.g1:	lda t1
+	and #2
+	sta t1
+	lda #0
+.g2:	ldy #GC_TEMPO
+	sta [a3],y
+	ldy #2
+	lda [a0],y
+	xba
+	and #$00ff
+	cmp #50
+	bcc .g4
+	cmp #76
+	bcc .g5
+.g4:	lda t1
+	and #1
+	sta t1
+	lda #0
+.g5:	xba
+	ora t1
+	sta [a3]			; (GC_FLAGS, GC_SWING)
+	lda t1
+	beq .g3
+	lda #1
+	sta gany
+.g3:	+MOV32 a1, a0
+	lda d7
+	sec
+	sbc #1
+	sta d7
+	bcs +
+	dec d7+2
++	jmp .g
+.gd:	+LEAB s_songloaded, a0
 	bra .fin
 .short:	+LEAB s_short, a0
 .fin:	+PUSHL a0
@@ -6683,7 +7475,8 @@ ismod:
 ; jumps followed; a jump back ends it), each row a 16th (6 pulses) in the song, so every
 ; measure is there in the roll. Each channel's notes with each sample are a track (32 at
 ; most); a note lasts until the channel's next note or cut, and is cut there (its end
-; CUT). The tempo comes from the first row's speed and tempo; the volume from the sample,
+; CUT). The tempo is the first row's, and each change after it (Fxx: speed and tempo) a
+; global event; the volume from the sample,
 ; or the note's Cxx; the pan from the Amiga's (channels 1 and 4 left, 2 and 3 right).
 ; Other effects are left out. Its tables, in FBUF: each channel's tracks by sample (32 x
 ; 32 bytes, $FF: none yet); at 1024 the channels (8 bytes each: the sample, 0, the last
@@ -6908,41 +7701,17 @@ modimport:
 	cmp mnsamp
 	bcs +
 	jmp .smp
-+	lda #6				; the speed and tempo as the MOD starts (Fxx changes
++	stz ntr
+	stz mshare
+	stz mpass			; first each channel's notes with each sample counted,
+	jsr modwalk			; then the tracks for them, then the notes (and the
+	jsr modalloc			; tempo: the first row's, then its changes)
+	lda #6				; (the speed and tempo as the MOD starts: Fxx changes
 	sta mspeed			; them as it plays)
 	lda #125
 	sta mtempo
-	ldx #0				; (the rows at each tempo: none yet)
-.tz:	stz mtempos,x
-	inx
-	inx
-	cpx #512
-	bcc .tz
-	stz ntr
-	stz mshare
-	stz mpass			; first each channel's notes with each sample counted,
-	jsr modwalk			; then the tracks for them, then the notes
-	stz t0				; the song's tempo: the one the most rows play at
-	lda #125-32			; (t0: the most rows, t1: at that tempo - 32; none: 125)
-	sta t1
-	ldx #0
-.tm:	lda mtempos,x
-	cmp t0
-	bcc .tn
-	beq .tn
-	sta t0
-	txa
-	lsr
-	sta t1
-.tn:	inx
-	inx
-	cpx #512
-	bcc .tm
-	lda t1
-	clc
-	adc #32
-	sta bpm
-	jsr modalloc
+	lda #$ffff
+	sta mlastq
 	lda #1
 	sta mpass
 	jsr modwalk			; (d5: the pulses)
@@ -7053,8 +7822,9 @@ modimport:
 ; a period plays a note with the channel's sample (on its track); Bxx, Dxx set mjump,
 ; mbrk; C00 and ECx cut the channel's note
 !zone modfx
-; the row at a2: its Fxx set the speed (under 32) or the tempo (32 on), then the row is
-; counted at the tempo they make (a quarter is 4 rows: the tempo x 6 / the speed, 32-287)
+; the row at a2 (pulse d5): its Fxx set the speed (under 32) or the tempo (32 on). The
+; tempo they make (a quarter is 4 rows: the tempo x 6 / the speed, 32-287) is the song's at
+; the first row; after it, a change is a global event
 modfx:
 	ldx mnch
 	ldy #2
@@ -7097,14 +7867,36 @@ modfx:
 .b1:	cmp #288
 	bcc .b2
 	lda #287
-.b2:	sec
-	sbc #32
-	asl
-	tax
-	inc mtempos,x
-	bne +
-	dec mtempos,x			; (no further than 65535)
-+	rts
+.b2:	ldx mlastq
+	bpl .ch
+	sta bpm				; (the first row: the song's)
+	sta mlastq
+	rts
+.ch:	cmp mlastq
+	beq .r
+	sta mlastq
+	sta t2
+	lda d5				; its cell: GLOB + the pulse x 8
+	sta t0
+	lda #0
+	asl t0
+	rol
+	asl t0
+	rol
+	asl t0
+	rol
+	clc
+	adc #GLOB >> 16
+	sta t0+2
+	lda [t0]
+	ora #1				; (GC_FLAGS)
+	sta [t0]
+	ldy #GC_TEMPO
+	lda t2
+	sta [t0],y
+	lda #1
+	sta gany
+.r:	rts
 
 !zone modwalk
 ; the order table played through (pass mpass: 0 counts each channel's notes with each
@@ -7180,8 +7972,8 @@ modwalk:
 	lda mpatp+2
 	adc #0
 	sta a2+2
-	lda mpass			; (counting: the row's tempo counted too)
-	bne +
+	lda mpass			; (making the notes: the row's tempo too)
+	beq +
 	jsr modfx
 +	stz d7				; d7: the channel
 .ch:	jsr modcell
@@ -7895,6 +8687,8 @@ drawall:
 	+PUSHL d4
 	+PUSHL a0
 	+PUSHL a1
+	jsr evmodeis			; (the event's fields drawn for the cursor's track)
+	sta evmode
 	stz d0				; the paper
 	stz d1
 	+SETW 480, d2
@@ -7956,7 +8750,8 @@ drawall:
 	+PULLL d0
 	rts
 
-; Z clear if flags d2 include this view (A: the flags that do). Only A changes
+; Z clear if flags d2 include this view (in the roll, F_EV and F_GL by the cursor's
+; track). Only A changes
 !zone inview
 inview:
 	lda view
@@ -7966,6 +8761,21 @@ inview:
 	rts
 .r:	lda #F_ROLL
 	and d2
+	beq .x
+	lda #F_EV
+	and d2
+	beq .g
+	lda curtrk
+	bmi .no
+	bra .y
+.g:	lda #F_GL
+	and d2
+	beq .y
+	lda curtrk
+	bpl .no
+.y:	lda #1
+.x:	rts
+.no:	lda #0
 	rts
 
 ; the title line: the program, the song's name (* if it's changed), the sound device
@@ -8170,9 +8980,98 @@ button:
 	+PULLL d0
 	rts
 
+; the event's fields: a sound track's, or (its cursor there) the global track's
+!zone drawevbar
+drawevbar:
+	jsr evmodeis
+	cmp evmode
+	bne +
+	jmp drawvalues
++	sta evmode
+	lda view
+	beq +
+	jmp drawvalues
++	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	stz d0				; (the other ones: their labels and buttons)
+	stz d0+2
+	+SETW EVY, d1
+	+SETW 480, d2
+	+SETW BTNH, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
+	+LEAB labels, a1
+.l:	lda [a1]
+	bmi .ld
+	sta d0
+	ldy #2
+	lda [a1],y
+	sta d1
+	ldy #4
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	ldy #8
+	lda [a1],y
+	sta d2
+	lda a1
+	clc
+	adc #10
+	sta a1
+	lda d1
+	cmp #EVY+3
+	bne .l
+	jsr inview
+	beq .l
+	+SETW C_LABEL, d2
+	+SETW 1, d3
+	jsr drawtext
+	bra .l
+.ld:	+LEAB btns, a1
+.b:	lda [a1]
+	bmi .v
+	ldy #2
+	lda [a1],y
+	cmp #EVY
+	bne .bn
+	ldy #12
+	lda [a1],y
+	sta d2
+	jsr inview
+	beq .bn
+	jsr button
+.bn:	lda a1
+	clc
+	adc #16
+	sta a1
+	bra .b
+.v:	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	jmp drawvalues
+
+; A = 1 if the cursor is on the global track, else 0
+evmodeis:
+	lda curtrk
+	bmi +
+	lda #0
+	rts
++	lda #1
+	rts
+
 ; the values shown in this view (the settings, the event's fields)
 !zone drawvalues
-drawevbar:
 drawvalues:
 	+PUSHL d0
 	+PUSHL d1
@@ -8232,6 +9131,24 @@ drawvalues:
 	rts
 .tab:	!word .tempo, .qpm, .bars, .roll, .swing, .mix
 	!word .oct, .step, .note, .vol, .pan, .filt, .len
+	!word .gt, .gs
+.gt:	lda dgcell			; the global fields: "--" when off
+	and #1
+	beq .off
+	lda dgcell+GC_TEMPO
+	ldx #3
+	bra .num
+.gs:	lda dgcell
+	and #2
+	beq .off
+	lda dgcell+GC_SWING
+	and #$00ff
+	ldx #2
+	bra .num
+.off:	lda #'-'
+	jsr putchr
+	lda #'-'
+	jmp putchr
 .tempo:	lda bpm
 	ldx #3
 	bra .num
@@ -8413,7 +9330,19 @@ drawheader:
 	bne .h
 	+SETW C_HEADCUR, d4
 .h:	jsr fillrect
-	+LEAB strbuf, a0		; "01 NAME..": the number, 5 of the name
+	lda d6				; (the global track: its name)
+	bpl .snd
+	+LEAB s_global, a0
+	lda d5
+	clc
+	adc #3
+	sta d0
+	+SETW HEADY+1, d1
+	+SETW C_GLOB, d2
+	+SETW 1, d3
+	jsr drawtext
+	jmp .next
+.snd:	+LEAB strbuf, a0		; "01 NAME..": the number, 5 of the name
 	lda d6
 	inc
 	sta d0
@@ -8521,7 +9450,7 @@ drawheader:
 	+SETW C_LABEL, d2
 	+SETW 1, d3
 	jsr drawtext
-	inc d7
+.next:	inc d7
 	lda d7
 	cmp #NVIS
 	bcs +
@@ -8569,12 +9498,16 @@ drawgrid:
 ; the selection's bounds (selt0 .. selt1, selr0 .. selr1)
 !zone selbounds
 selbounds:
+	lda selbt			; (signed: -1 is the global track)
+	sec
+	sbc selat
+	bvc +
+	eor #$8000
++	bmi .sw
 	lda selat
 	ldx selbt
-	cmp selbt
-	bcc .s1
-	beq .s1
-	ldx selat
+	bra .s1
+.sw:	ldx selat
 	lda selbt
 .s1:	sta selt0
 	stx selt1
@@ -8594,12 +9527,18 @@ selbounds:
 insel:
 	lda selon
 	beq .r
-	lda d0
-	cmp selt0
-	bcc .no
+	lda d0				; (signed: -1 is the global track)
+	sec
+	sbc selt0
+	bvc +
+	eor #$8000
++	bmi .no
 	lda selt1
-	cmp d0
-	bcc .no
+	sec
+	sbc d0
+	bvc +
+	eor #$8000
++	bmi .no
 	lda d1
 	cmp selr0
 	bcc .no
@@ -8819,7 +9758,11 @@ drawcol:
 	jmp .cur
 +	bne +
 	jmp .cur
-+	lda vp0				; an event from before, still sounding
++	lda ct				; (the global track: its events)
+	bpl .back
+	jsr drawgev
+	jmp .cur
+.back:	lda vp0				; an event from before, still sounding
 	beq .scan
 	dec
 	sta d1
@@ -8876,6 +9819,124 @@ drawcol:
 	jsr frame
 .r:	+PULLL a2
 	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the global track's events in view (vp0 .. vp1), each a row's bar with its changes:
+; "T150", "S60", "T150 S60"
+!zone drawgev
+drawgev:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	stz d0+2
+	stz d1+2
+	stz d2+2
+	stz d3+2
+	lda #$ffff
+	sta d0
+	lda vp0
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a1			; a1: the cell, d6: its pulse
+	lda vp0
+	sta d6
+.e:	lda [a1]
+	and #$00ff
+	bne +
+	jmp .n
++	lda d6				; its row's top
+	ldx slot
+	jsr divAX
+	sta d5				; (d5: the row)
+	ldx slot
+	jsr mulAX
+	sta d0
+	stz d0+2
+	jsr pixely
+	lda d0
+	sta d7				; (d7: its y)
+	+SETW C_GLOB, d4
+	lda #$ffff
+	sta d0
+	lda d5
+	sta d1
+	jsr insel
+	beq .c
+	+SETW C_SELBAR, d4
+.c:	lda d7
+	sta d1
+	lda cx
+	clc
+	adc #2
+	sta d0
+	+SETW TRKW-4, d2
+	+SETW ROWH-1, d3
+	jsr fillrect
+	+LEAB strbuf, a0
+	lda [a1]
+	and #1
+	beq .s
+	lda #'T'
+	jsr putchr
+	ldy #GC_TEMPO
+	lda [a1],y
+	sta d0
+	stz d0+2
+	+SETW 3, d1
+	jsr putnum
+	lda [a1]
+	and #2
+	beq .t
+	lda #' '
+	jsr putchr
+.s:	lda [a1]
+	and #2
+	beq .t
+	lda #'S'
+	jsr putchr
+	lda [a1]			; (GC_SWING)
+	xba
+	and #$00ff
+	sta d0
+	stz d0+2
+	+SETW 2, d1
+	jsr putnum
+.t:	lda #0
+	sta [a0]
+	+LEAB strbuf, a0
+	lda cx
+	clc
+	adc #4
+	sta d0
+	lda d7
+	inc
+	sta d1
+	stz d2
+	+SETW 1, d3
+	jsr drawtext
+.n:	+P3ADD a1, 8
+	inc d6
+	lda d6
+	cmp vp1
+	bcs +
+	jmp .e
++	+PULLL a1
 	+PULLL a0
 	+PULLL d7
 	+PULLL d6
@@ -10141,19 +11202,23 @@ btns:
 	+BTN 362,ROWC,12,B_SWINGM+1,b_plus,F_BOTH|F_REPEAT
 	+BTN 400,ROWC,12,B_MIXM,b_minus,F_BOTH|F_REPEAT
 	+BTN 434,ROWC,12,B_MIXM+1,b_plus,F_BOTH|F_REPEAT
-	+BTN 28,EVY,12,B_NOTEM,b_minus,F_ROLL|F_REPEAT
-	+BTN 62,EVY,12,B_NOTEM+1,b_plus,F_ROLL|F_REPEAT
-	+BTN 102,EVY,12,B_VOLM,b_minus,F_ROLL|F_REPEAT
-	+BTN 130,EVY,12,B_VOLM+1,b_plus,F_ROLL|F_REPEAT
-	+BTN 170,EVY,12,B_PANM,b_minus,F_ROLL|F_REPEAT
-	+BTN 204,EVY,12,B_PANM+1,b_plus,F_ROLL|F_REPEAT
-	+BTN 250,EVY,12,B_FILTM,b_minus,F_ROLL|F_REPEAT
-	+BTN 278,EVY,12,B_FILTM+1,b_plus,F_ROLL|F_REPEAT
-	+BTN 318,EVY,14,B_LENMM,b_ll,F_ROLL|F_REPEAT
-	+BTN 334,EVY,12,B_LENMM+1,b_l,F_ROLL|F_REPEAT
-	+BTN 380,EVY,12,B_LENMM+2,b_r,F_ROLL|F_REPEAT
-	+BTN 394,EVY,14,B_LENMM+3,b_rr,F_ROLL|F_REPEAT
-	+BTN 434,EVY,40,B_ENDT,s_rel,F_ROLL
+	+BTN 28,EVY,12,B_NOTEM,b_minus,F_ROLL|F_EV|F_REPEAT
+	+BTN 62,EVY,12,B_NOTEM+1,b_plus,F_ROLL|F_EV|F_REPEAT
+	+BTN 102,EVY,12,B_VOLM,b_minus,F_ROLL|F_EV|F_REPEAT
+	+BTN 130,EVY,12,B_VOLM+1,b_plus,F_ROLL|F_EV|F_REPEAT
+	+BTN 170,EVY,12,B_PANM,b_minus,F_ROLL|F_EV|F_REPEAT
+	+BTN 204,EVY,12,B_PANM+1,b_plus,F_ROLL|F_EV|F_REPEAT
+	+BTN 250,EVY,12,B_FILTM,b_minus,F_ROLL|F_EV|F_REPEAT
+	+BTN 278,EVY,12,B_FILTM+1,b_plus,F_ROLL|F_EV|F_REPEAT
+	+BTN 318,EVY,14,B_LENMM,b_ll,F_ROLL|F_EV|F_REPEAT
+	+BTN 334,EVY,12,B_LENMM+1,b_l,F_ROLL|F_EV|F_REPEAT
+	+BTN 380,EVY,12,B_LENMM+2,b_r,F_ROLL|F_EV|F_REPEAT
+	+BTN 394,EVY,14,B_LENMM+3,b_rr,F_ROLL|F_EV|F_REPEAT
+	+BTN 434,EVY,40,B_ENDT,s_rel,F_ROLL|F_EV
+	+BTN 34,EVY,12,B_GTEMPOM,b_minus,F_ROLL|F_GL|F_REPEAT
+	+BTN 68,EVY,12,B_GTEMPOM+1,b_plus,F_ROLL|F_GL|F_REPEAT
+	+BTN 124,EVY,12,B_GSWINGM,b_minus,F_ROLL|F_GL|F_REPEAT
+	+BTN 152,EVY,12,B_GSWINGM+1,b_plus,F_ROLL|F_GL|F_REPEAT
 	+BTN 1,HEADY+3,19,B_TRKL,b_l,F_ROLL
 	+BTN 21,HEADY+3,19,B_TRKR,b_r,F_ROLL
 	+BTN 2,EVY,56,B_SLOAD,b_sload,F_SOUNDS
@@ -10184,12 +11249,15 @@ labels:
 	+LBL 230,ROWC+3,l_roll,F_BOTH
 	+LBL 302,ROWC+3,l_swing,F_BOTH
 	+LBL 380,ROWC+3,l_mix,F_BOTH
-	+LBL 2,EVY+3,l_note,F_ROLL
-	+LBL 82,EVY+3,l_vol,F_ROLL
-	+LBL 150,EVY+3,l_pan,F_ROLL
-	+LBL 224,EVY+3,l_filt,F_ROLL
-	+LBL 298,EVY+3,l_len,F_ROLL
-	+LBL 414,EVY+3,s_end,F_ROLL
+	+LBL 2,EVY+3,l_note,F_ROLL|F_EV
+	+LBL 82,EVY+3,l_vol,F_ROLL|F_EV
+	+LBL 150,EVY+3,l_pan,F_ROLL|F_EV
+	+LBL 224,EVY+3,l_filt,F_ROLL|F_EV
+	+LBL 298,EVY+3,l_len,F_ROLL|F_EV
+	+LBL 414,EVY+3,s_end,F_ROLL|F_EV
+	+LBL 2,EVY+3,l_tempo,F_ROLL|F_GL
+	+LBL 92,EVY+3,l_swing,F_ROLL|F_GL
+	+LBL 180,EVY+3,l_global,F_ROLL|F_GL
 	!word -1
 
 ; the values: x, y, width, what (drawvalues), flags
@@ -10202,11 +11270,13 @@ values:
 	!word 414,ROWC,18,5,F_BOTH
 	!word 368,ROWB,8,6,F_BOTH
 	!word 436,ROWB,12,7,F_BOTH
-	!word 42,EVY,18,8,F_ROLL
-	!word 116,EVY,12,9,F_ROLL
-	!word 184,EVY,18,10,F_ROLL
-	!word 264,EVY,12,11,F_ROLL
-	!word 348,EVY,30,12,F_ROLL
+	!word 42,EVY,18,8,F_ROLL|F_EV
+	!word 116,EVY,12,9,F_ROLL|F_EV
+	!word 184,EVY,18,10,F_ROLL|F_EV
+	!word 264,EVY,12,11,F_ROLL|F_EV
+	!word 348,EVY,30,12,F_ROLL|F_EV
+	!word 48,EVY,18,13,F_ROLL|F_GL
+	!word 138,EVY,12,14,F_ROLL|F_GL
 	!word -1
 
 ; the controls' routines (jmp (cmdtab,x), x = the control x 2)
@@ -10218,6 +11288,7 @@ cmdtab:	!word c_new,c_load,c_save,c_view,c_undo,c_redo,c_cut,c_copy,c_paste,c_de
 	!word c_lenmm,c_lenm,c_lenp,c_lenpp,c_trkl,c_trkr
 	!word c_sload,c_sdir,c_rootm,c_rootp,c_splay,c_assign,c_sclear,c_srate
 	!word c_pagel,c_pager,c_toggle,c_fromcur,c_endt,c_ssave
+	!word c_gtempom,c_gtempop,c_gswingm,c_gswingp
 
 ; the finetunes 0-7, then -8 to -1: 2^(n/96), x32768
 fttab:	!word 32768,33005,33245,33486,33728,33973,34219,34467,30929,31153,31379,31606,31835,32066,32298,32532
@@ -10280,6 +11351,8 @@ l_vol:		!tx "VOL",0
 l_pan:		!tx "PAN",0
 l_filt:		!tx "FILT",0
 l_len:		!tx "LEN",0
+l_global:	!tx "(-- OFF) RIGHT CLICK: AN EVENT",0
+s_global:	!tx "GLOBAL",0
 s_sounds2:	!tx "SOUNDS",0
 s_roll:		!tx "ROLL",0
 s_title:	!tx "IML TRACKER",0
@@ -10428,6 +11501,11 @@ grabtrk:	!word 0		; the event whose end is held
 grabq:		!word 0
 fld:		!word 0		; (fieldchange) the field, the change
 fdelta:		!word 0
+gsel:		!word 0		; (gadj) a selection's
+gany:		!word 0		; the song has global events (any once set, until a new song)
+evmode:		!word 0		; (drawevbar) the event bar shown: 1 a track's, 2 the global track's
+clipg:		!word 0		; the clipboard holds the global track's cells (first)
+dgcell:		!fill 8		; the global cell put by a click or the fields
 lastfield:	!word 0
 clipok:		!word 0		; the clipboard holds cells
 keepclip:	!word 0		; (pushundo) the clipboard stays
@@ -10439,7 +11517,7 @@ mnpat:		!word 0
 mrowb:		!word 0
 mspeed:		!word 0
 mtempo:		!word 0
-mtempos:	!fill 512		; (modimport) the rows at each tempo (32-287)
+mlastq:		!word 0		; (modimport) the tempo last set (-1: none yet)
 mord:		!word 0
 mstart:		!word 0
 mbrk:		!word 0

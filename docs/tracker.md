@@ -8,6 +8,7 @@ each track playing one sampled sound. It can:
   directory at once;
 * show 8 tracks at a time (32 in all, scrolled), with the notes drawn as bars down the
   roll;
+* change the tempo and the swing as the song plays, with events on the global track;
 * show the roll at 1, 2, 3, 4, 6, 12 or 24 rows a quarter;
 * select, cut, copy, paste and delete notes, within a track and between tracks, with
   undo and redo;
@@ -30,6 +31,7 @@ Contents
 * Starting it
 * The screen
 * Notes
+* The global track: tempo and swing
 * The roll: the mouse and the keys
 * The buttons
 * The sounds view
@@ -70,15 +72,18 @@ From the top:
     measure.quarter.pulse, the octave the piano keys play and the step the cursor moves
     after a note;
   * the song: the tempo (32-287), the quarters a measure (1-32), the measures, the roll
-    (rows a quarter), the swing (50-75) and the mix.
+    (rows a quarter), the swing (50-75) and the mix. The tempo and the swing are the
+    song's initial ones; the global track can change them as it plays.
 * The tracks' headings: the number and sound name, M (mute) and S (solo), and the
-  sound's palette number. < and > scroll the tracks.
+  sound's palette number. < and > scroll the tracks. Left of tracks 1-8 is the global
+  track.
 * The roll: 16 rows. The row positions are on the left; quarters and measures are
   lighter. Each note is a bar in its track's color, covering the rows from its start
   down to its end, labeled with its note name and volume. A note shorter than a row
   still fills its row (LEN shows its exact length). The play position is marked at the
   left.
 * The note's fields: NOTE, VOL, PAN, FILT and LEN, each with - and + buttons, and END.
+  With the cursor on the global track: TEMPO and SWING instead.
 * The message line and a line of help.
 
 SOUNDS switches the screen to the sounds view (see below); ROLL switches back.
@@ -110,6 +115,47 @@ their fields from the ones shown, so set VOL, PAN or LEN first and then type not
 a note's bar can be dragged to change its length.
 
 
+The global track: tempo and swing
+---------------------------------
+
+The global track is a track like the others, left of track 1: < from tracks 1-8 (or the
+left arrow from track 1) shows it, with tracks 1-7. Its events change the whole song's
+tempo and swing from their pulse on. Without any, the song plays at its TEMPO and SWING
+throughout.
+
+An event has a tempo change, a swing change, or both. The roll shows it as T150, S60 or
+T150 S60, a row high, in grey.
+
+| Field  | Range   | Off ("--")                   |
+|--------|---------|------------------------------|
+| TEMPO  | 32-287  | the tempo stays as it was    |
+| SWING  | 50-75   | the swing stays as it was    |
+
+With the cursor on the global track, the fields bar shows TEMPO and SWING:
+
+* **- and +** change the field. A field that's off comes on at the song's tempo or swing;
+  - below its least turns it off. An event with both fields off is gone.
+* They act on the event under the cursor, or on each selected event that has the field
+  (a selection's fields stay within their range and don't turn off).
+* With no event under the cursor, they set the fields new events are made from.
+* **Right click** a row: deletes the event there, or makes one from the fields (a tempo
+  change at the song's tempo, if both fields are off). A piano key makes one too, and
+  moves the cursor down by the step.
+
+Selecting, cut, copy, paste, delete, undo and redo work on the global track as on the
+others, and a selection can take it and sound tracks together. Its events paste only into
+the global track: pasting a block that has them with the cursor on a sound track pastes
+just the sound tracks' part; pasting at the global track puts the sound tracks' part on
+tracks 1 on. ALL selects it too. The sounds view needs a sound track, so SOUNDS moves the
+cursor to track 1.
+
+**Playing.** A change takes effect from its pulse: the tracker gives it to the tempo lock
+on the pulse before, so the tempo lock times that pulse with it. Starting, moving the
+position (REW, FF, a click on a row's position) and looping back to the start set the
+tempo and swing to what they are at the new position: the song's, then every change
+before it.
+
+
 The roll: the mouse and the keys
 --------------------------------
 
@@ -135,7 +181,7 @@ The keys (Ctrl keys work in upper or lower case):
 | arrows                    | move the cursor (Shift: select as it moves)       |
 | Page Up, Page Down        | move 16 rows                                      |
 | Tab                       | the next track                                    |
-| < and >                   | scroll the tracks                                 |
+| < and >                   | scroll the tracks (left of track 1: the global track) |
 | Delete, Backspace         | delete the selected notes, or the cursor's        |
 | Return                    | play from the cursor                              |
 | space                     | play or pause                                     |
@@ -212,7 +258,8 @@ Playing
 
 PLAY starts the tempo lock from the position; the roll follows the play position. The
 tempo, swing and quarters a measure go to the tempo lock as they change, so they can be
-changed while the song plays. M and S mute and solo tracks through IO_SND_MUTE and
+changed while the song plays. The global track's events change the tempo and swing as
+the song reaches them (see The global track). M and S mute and solo tracks through IO_SND_MUTE and
 IO_SND_SOLO.
 
 The mix is the sound's IO_SND_MIX: how much the 32 voices are scaled down when they're
@@ -238,6 +285,8 @@ endian, the same from both CPUs:
 | 80     |      | each sound: a 40 byte header, then its samples (8 bit signed), padded to an even length |
 |        | 4    | the number of notes                                                 |
 |        |      | each note: 10 bytes                                                 |
+|        | 4    | the number of global events                                         |
+|        |      | each global event: 6 bytes                                          |
 
 A sound's header: its palette number (word), root note (word), rate (word), 0 (word),
 length, loop start, loop end (longs; a loop end of 0 is no loop; the loop end is its
@@ -245,6 +294,10 @@ last sample), and its name (16 bytes, ending with 0).
 
 A note: its track (byte), note (byte), pulse (word), volume (byte), pan (signed byte),
 filter (byte), flags (byte: bit 0 CUT), length (word).
+
+A global event: its pulse (word), flags (byte: bit 0 a tempo change, bit 1 a swing
+change), swing (byte), tempo (word). Files from before the global track end after the
+notes; they load with no global events.
 
 **Every loaded sound is saved**, not only the ones the tracks play, so the palette comes
 back as it was. When 8 or more of the loaded sounds are played by no track, SAVE says how
@@ -272,16 +325,16 @@ that have no tag, when their sizes add up.
   the rest; the other notes go to their sample's track. A note lasts until the channel's
   next note (or C00, or ECx), and ends there with CUT. Its volume is the sample's, or
   the note's Cxx. Its pan is the Amiga's: channels 1 and 4 left, 2 and 3 right.
-* **The tempo.** A song has one tempo, so the import takes the tempo the MOD plays most
-  of its rows at:
-    * it follows the speed (F01-F1F) and the BPM (F20-FFF) through the song, starting
-      at speed 6 and 125 BPM;
+* **The tempo.** The import follows the speed (F01-F1F) and the BPM (F20-FFF) through
+  the song, starting at speed 6 and 125 BPM, on any row of any pattern:
     * a row's tempo, in quarters a minute, is BPM x 6 / speed, since a quarter is 4
-      rows (speed 6 at 125 BPM is 125);
-    * whichever tempo the most rows play at is the song's (32-287).
+      rows (speed 6 at 125 BPM is 125), kept within 32-287;
+    * the first row's tempo is the song's TEMPO;
+    * each time a row's tempo differs from the one before, a tempo change goes on the
+      global track at that row.
 
-  A MOD that changes speed for a few rows, for example a slow intro, keeps the tempo of
-  the rest of it; those few rows play at that tempo too. Other effects are left out.
+  So a MOD that changes speed, for a slow intro or a shuffle, plays with its changes. Other
+  effects are left out.
 * **The length.** The song is as many whole 4 quarter measures as the notes need. It is
   cut short if it would be longer than memory allows, or 32760 pulses (1365 quarters).
 
@@ -294,7 +347,9 @@ Memory
 
 The song and the sounds share all the memory from $40000 to $CFFFFF (12.8 MB):
 
-* the roll's cells grow up from $40000: 256 bytes a pulse (8 bytes for each of the 32
+* the global track's cells are at $40000-$7FFFF: 8 bytes a pulse, for the most pulses a
+  song can have;
+* the roll's cells grow up from $80000: 256 bytes a pulse (8 bytes for each of the 32
   tracks), as many pulses as the song has;
 * the sounds' samples grow down from $CFFFFF;
 * between them, the undo history grows up from the roll, and the clipboard sits in the
