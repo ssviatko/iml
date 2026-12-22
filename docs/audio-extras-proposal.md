@@ -1,3 +1,6 @@
+Status: the TEMPO LOCK is built (docs/audio.md, "Tempo lock", and its demo in audio/).
+The TRACKER is saved for later. MIDI is not planned.
+
 TEMPO LOCK
 
 A new bank of softswitches will be established to enable control of musical tempo.

@@ -257,8 +257,10 @@ abyssal/abyssal816.bin: abyssal/abyssal816.a abyssal/abyssalgfx.bin abyssal/abys
 # the sound test (docs/audio.md) and the sound editor (docs/sound-editor.md), each the
 # same program for the 68000 and the 65816, loaded at $20000. The sound test has
 # audiogen.py's sounds at $30000: the 65816's program (audiotest816c.bin) is padded to 64K
-# and audiosnd.bin added after it
-audio: audio/audiotest68.bin audio/audiotest816.bin audio/sndedit68.bin audio/sndedit816.bin
+# and audiosnd.bin added after it. The tempo lock demo (docs/audio.md) is built the same
+# way, with tempogen.py's sounds and song (and its SND files, in audio/temposnd/)
+audio: audio/audiotest68.bin audio/audiotest816.bin audio/sndedit68.bin audio/sndedit816.bin \
+	audio/tempodemo68.bin audio/tempodemo816.bin
 
 # the sound editor (docs/sound-editor.md), loaded at $20000
 audio/sndedit68.bin: audio/sndedit68.s
@@ -276,6 +278,16 @@ audio/audiotest68.bin: audio/audiotest68.s audio/audiosnd.bin audio/audiosnd.i
 audio/audiotest816.bin: audio/audiotest816.a audio/audiosnd.bin audio/audiosnd.a
 	cd audio && acme -l audiotest816.lbl audiotest816.a
 	cd audio && cp audiotest816c.bin audiotest816.bin && truncate -s 65536 audiotest816.bin && cat audiosnd.bin >> audiotest816.bin
+
+audio/temposnd.bin audio/temposnd.i audio/temposnd.a &: audio/tempogen.py
+	cd audio && python3 tempogen.py .
+
+audio/tempodemo68.bin: audio/tempodemo68.s audio/temposnd.bin audio/temposnd.i
+	cd audio && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L tempodemo68.lst -o tempodemo68.bin tempodemo68.s
+
+audio/tempodemo816.bin: audio/tempodemo816.a audio/temposnd.bin audio/temposnd.a
+	cd audio && acme -l tempodemo816.lbl tempodemo816.a
+	cd audio && cp tempodemo816c.bin tempodemo816.bin && truncate -s 65536 tempodemo816.bin && cat temposnd.bin >> tempodemo816.bin
 
 # the mouse demonstration and the sprite editor (docs/mouse.md, docs/sprite-editor.md),
 # for the 68000 and the 65816, loaded at $20000

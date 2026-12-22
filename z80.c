@@ -109,12 +109,16 @@ int main(int argc, char **argv)
 		if (!engine_z80_halted()) {
 			engine_z80_step();
 			io_throttle(engine_z80_cycle_count()); // IO_SPEED
+			static unsigned s_tp = 0;
+			if ((++s_tp & 255) == 0)
+				tempo_poll();
 			speed_report_track(engine_z80_cycle_count());
 		} else {
-			// nighty night
+			// nighty night (but not past the tempo lock's next pulse)
+			long l_tp = tempo_poll();
 			ts.tv_sec = 0;
-			ts.tv_nsec = 10000000;
-			nanosleep(&ts, NULL);			
+			ts.tv_nsec = ((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000;
+			nanosleep(&ts, NULL);
 		}
 	}
 	gettimeofday(&end_time, NULL);

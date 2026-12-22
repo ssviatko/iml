@@ -181,6 +181,7 @@ static int get_shm(char **a_shm_ptr)
 
 static void window_defaults(void);
 static void snd_reset(void);
+static void tempo_reset(void);
 
 void mem_driver_startup()
 {
@@ -211,6 +212,7 @@ void mem_driver_startup()
 	g3d_reset((unsigned char *)g_shm_ptr);
 	mouse_clear();
 	snd_reset();
+	tempo_reset();
 }
 
 // IO_SPEED: when it's 1-255, hold the CPU to that many million cycles a second. The
@@ -818,6 +820,7 @@ void mem_driver_request_poweroff()
 static void mouse_irq_update(void);
 static void mouse_dequeue(void);
 static void snd_write(uint32_t a_off, uint8_t a_byte);
+static void tempo_write(uint32_t a_off, uint8_t a_byte);
 static void snd_reset(void);
 
 void mem_driver_write(uint32_t a_address, uint8_t a_byte)
@@ -867,6 +870,11 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 	}
 	if ((a_address >= IOSTART + IO_SND_POSITION) && (a_address < IOSTART + IO_SND_POSITION + 3 * SND_VOICES))
 		return;
+	// the tempo lock: $140-$14B
+	if ((a_address >= IOSTART + IO_TEMPO_ENABLE) && (a_address <= IOSTART + IO_TEMPO_QPM)) {
+		tempo_write(a_address - IOSTART, a_byte);
+		return;
+	}
 
 	// the 3D hardware: $200-$2FF (g3d.c)
 	if ((a_address >= IOSTART + IO_G3_FIRST) && (a_address <= IOSTART + IO_G3_LAST)) {
@@ -1010,7 +1018,8 @@ static void mouse_irq_update(void)
 {
 	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
 	g_mem_irq_line = ((g_mouse_n > 0) && (l_io[IO_MOUSEQ_INT] & 0x80))
-	    || ((l_io[IO_SND_INT] & 0x80) && (l_io[IO_SND_INT_STROBE] & 0x80));
+	    || ((l_io[IO_SND_INT] & 0x80) && (l_io[IO_SND_INT_STROBE] & 0x80))
+	    || ((l_io[IO_TEMPO_ENABLE] & 0x80) && (l_io[IO_TEMPO_PULSE_STROBE] & 0x80));
 }
 
 // ---- sound (docs/audio.md): the server's side. fconsole plays the voices and holds their
@@ -1149,6 +1158,172 @@ static void snd_reset(void)
 	l_io[IO_SND_INT_SOURCE] = 0xff;
 	memset(g_snd_reg, 0, sizeof(g_snd_reg));
 	g_snd_pending = 0;
+}
+
+// ---- the tempo lock (docs/audio.md): a clock of pulses, PPQ to a quarter note, at 32 +
+// IO_TEMPO_BPM quarters a minute, swung (the first 16th of each 8th takes IO_TEMPO_SWING %
+// of it). It keeps the position (measure, quarter, pulse) and at each pulse sets
+// IO_TEMPO_PULSE_STROBE, which interrupts while the clock is enabled. tempo_poll, from the
+// server's loop (after each batch of instructions, and while the CPU waits), moves it on.
+// The position written (a reset, or the program's own) is shown at the next pulse as it is:
+// the pulses after it move on from there
+static int g_tempo_run = 0;		// enabled and running
+static int g_tempo_fresh = 1;		// the position hasn't been shown yet (the next pulse shows it)
+static long long g_tempo_next = 0;	// when the next pulse comes (ns, CLOCK_MONOTONIC)
+
+static long long tempo_now(void)
+{
+	struct timespec l_t;
+	clock_gettime(CLOCK_MONOTONIC, &l_t);
+	return (long long)l_t.tv_sec * 1000000000LL + l_t.tv_nsec;
+}
+
+// how long the pulse a_pulse lasts (to the next), in ns: 60 / (BPM x PPQ) seconds, swung
+static long long tempo_len(int a_pulse)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	int l_ppq = l_io[IO_TEMPO_PPQ];
+	long long l_base = 60000000000LL / ((32 + l_io[IO_TEMPO_BPM]) * (long long)l_ppq);
+	int l_swing = l_io[IO_TEMPO_SWING];
+	int l_16 = l_ppq / 4;			// (pulses in a 16th: 3 or 6)
+	if ((a_pulse % (2 * l_16)) < l_16)	// the first 16th of an 8th: its share, the second the rest
+		return l_base * l_swing / 50;
+	return l_base * (100 - l_swing) / 50;
+}
+
+static void tempo_show(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	l_io[IO_TEMPO_PULSE_STROBE] = 0x80;
+	mouse_irq_update();
+}
+
+// one pulse on: the position moves (unless it was just set), and the strobe is set
+static void tempo_step(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	if (g_tempo_fresh) {
+		g_tempo_fresh = 0;
+	} else if (++l_io[IO_TEMPO_PULSE] >= l_io[IO_TEMPO_PPQ]) {
+		l_io[IO_TEMPO_PULSE] = 0;
+		if (++l_io[IO_TEMPO_QUARTER] >= l_io[IO_TEMPO_QPM]) {
+			l_io[IO_TEMPO_QUARTER] = 0;
+			unsigned l_m = (l_io[IO_TEMPO_MEASURE] | (l_io[IO_TEMPO_MEASURE + 1] << 8)) + 1;
+			l_io[IO_TEMPO_MEASURE] = l_m & 0xff;
+			l_io[IO_TEMPO_MEASURE + 1] = (l_m >> 8) & 0xff;
+		}
+	}
+	tempo_show();
+}
+
+// the clock starts (or starts again): the position shown at once, the next pulse a pulse on
+static void tempo_go(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	g_tempo_run = (l_io[IO_TEMPO_ENABLE] & 0x80) && (l_io[IO_TEMPO_STARTSTOP] & 0x80);
+	if (!g_tempo_run)
+		return;
+	g_tempo_next = tempo_now();
+	if (g_tempo_fresh)		// (a new position: shown at once)
+		tempo_step();
+	g_tempo_next += tempo_len(l_io[IO_TEMPO_PULSE]);
+}
+
+long tempo_poll(void)
+{
+	if (!g_tempo_run)
+		return -1;
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	long long l_now = tempo_now();
+	if (l_now < g_tempo_next)
+		return (long)(g_tempo_next - l_now);
+	if (l_now - g_tempo_next > 100000000LL)	// (far behind, the machine held up: no rushing)
+		g_tempo_next = l_now;
+	tempo_step();
+	g_tempo_next += tempo_len(l_io[IO_TEMPO_PULSE]);
+	return (g_tempo_next > l_now) ? (long)(g_tempo_next - l_now) : 0;
+}
+
+static void tempo_write(uint32_t a_off, uint8_t a_byte)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	switch (a_off) {
+	case IO_TEMPO_ENABLE:		// on: from the start; off: stopped, no interrupt
+		l_io[a_off] = (a_byte & 0x80) ? 0x80 : 0x00;
+		if (a_byte & 0x80) {
+			memset(l_io + IO_TEMPO_MEASURE, 0, 4);
+			l_io[IO_TEMPO_STARTSTOP] = 0x80;
+			l_io[IO_TEMPO_PULSE_STROBE] = 0;
+			g_tempo_fresh = 1;
+			tempo_go();
+		} else {
+			g_tempo_run = 0;
+			mouse_irq_update();
+		}
+		return;
+	case IO_TEMPO_RESET:
+		memset(l_io + IO_TEMPO_MEASURE, 0, 4);
+		g_tempo_fresh = 1;
+		tempo_go();
+		return;
+	case IO_TEMPO_STARTSTOP:
+		l_io[a_off] = (a_byte & 0x80) ? 0x80 : 0x00;
+		if (!(a_byte & 0x80))
+			g_tempo_run = 0;
+		else if (!g_tempo_run)
+			tempo_go();
+		return;
+	case IO_TEMPO_PULSE_STROBE:
+		if (!(a_byte & 0x80)) {
+			l_io[a_off] = 0;
+			mouse_irq_update();
+		}
+		return;
+	case IO_TEMPO_MEASURE:
+	case IO_TEMPO_MEASURE + 1:
+		l_io[a_off] = a_byte;
+		g_tempo_fresh = 1;
+		return;
+	case IO_TEMPO_QUARTER:
+		l_io[a_off] = (a_byte < l_io[IO_TEMPO_QPM]) ? a_byte : l_io[IO_TEMPO_QPM] - 1;
+		g_tempo_fresh = 1;
+		return;
+	case IO_TEMPO_PULSE:
+		l_io[a_off] = (a_byte < l_io[IO_TEMPO_PPQ]) ? a_byte : l_io[IO_TEMPO_PPQ] - 1;
+		g_tempo_fresh = 1;
+		return;
+	case IO_TEMPO_BPM:
+		l_io[a_off] = a_byte;
+		return;
+	case IO_TEMPO_PPQ:		// 12 or 24 (anything else is left alone)
+		if ((a_byte == 12) || (a_byte == 24)) {
+			l_io[a_off] = a_byte;
+			if (l_io[IO_TEMPO_PULSE] >= a_byte)
+				l_io[IO_TEMPO_PULSE] = a_byte - 1;
+		}
+		return;
+	case IO_TEMPO_SWING:
+		l_io[a_off] = (a_byte < 50) ? 50 : (a_byte > 75) ? 75 : a_byte;
+		return;
+	case IO_TEMPO_QPM:
+		l_io[a_off] = (a_byte < 1) ? 1 : (a_byte > 32) ? 32 : a_byte;
+		if (l_io[IO_TEMPO_QUARTER] >= l_io[a_off])
+			l_io[IO_TEMPO_QUARTER] = l_io[a_off] - 1;
+		return;
+	}
+}
+
+// power on: off, at 0:0:0, 120 beats a minute, 24 pulses a quarter, no swing, 4/4
+static void tempo_reset(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	memset(l_io + IO_TEMPO_ENABLE, 0, IO_TEMPO_QPM + 1 - IO_TEMPO_ENABLE);
+	l_io[IO_TEMPO_BPM] = 120 - 32;
+	l_io[IO_TEMPO_PPQ] = 24;
+	l_io[IO_TEMPO_SWING] = 50;
+	l_io[IO_TEMPO_QPM] = 4;
+	g_tempo_run = 0;
+	g_tempo_fresh = 1;
 }
 
 // put the first event (or nothing) in the soft switches

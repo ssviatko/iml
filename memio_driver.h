@@ -127,6 +127,20 @@ const static uint32_t IO_SND_SOLO = 0x124;	// 4 bytes: bit n, voice n soloed (an
 const static uint32_t IO_SND_MIX = 0x128;	// the mix: the voices' sum / 2^n, n = 0-5 (default 2: / 4)
 const static uint32_t IO_SND_POSITION = 0x180;	// 96 bytes (read): voice n's play position, 3 bytes
 						// at +3n (the console writes them; register 8)
+
+// the tempo lock (docs/audio-extras-proposal.md, docs/audio.md): a clock of pulses at a
+// tempo, interrupting at each (the sound's interrupt line). Kept by the server
+const static uint32_t IO_TEMPO_ENABLE = 0x140;	// $80: the clock on and interrupting (from 0:0:0); $00 off
+const static uint32_t IO_TEMPO_RESET = 0x141;	// (write any value) back to 0:0:0, from the start
+const static uint32_t IO_TEMPO_STARTSTOP = 0x142;	// $80: run, $00: stop (the position kept)
+const static uint32_t IO_TEMPO_PULSE_STROBE = 0x143;	// $80: a pulse came (an interrupt); write $00 to take it
+const static uint32_t IO_TEMPO_MEASURE = 0x144;	// 2 bytes: the measure, 0-65535 (write: go there)
+const static uint32_t IO_TEMPO_QUARTER = 0x146;	// the beat in the measure (write: go there)
+const static uint32_t IO_TEMPO_PULSE = 0x147;	// the pulse in the beat, 0 to PPQ-1 (write: go there)
+const static uint32_t IO_TEMPO_BPM = 0x148;	// the tempo: 32 + this beats a minute (32-287)
+const static uint32_t IO_TEMPO_PPQ = 0x149;	// pulses a quarter: 12 ($0C) or 24 ($18)
+const static uint32_t IO_TEMPO_SWING = 0x14a;	// 50-75: the first 16th's share of each 8th (%)
+const static uint32_t IO_TEMPO_QPM = 0x14b;	// quarters a measure, 1-32
 #define SND_VOICES 32
 #define SND_REGS 8		// the registers that can be written (0-7)
 #define SND_REG_POSITION 8	// the read only register: where the voice is playing
@@ -512,6 +526,7 @@ void m68k_mem_write32(uint32_t a_address, uint32_t a_long);
 // floating point support
 void clock_update(void);
 void io_throttle(long a_cycles);
+long tempo_poll(void);		// the tempo lock's clock: ns until its next pulse (-1: not running)
 void fp_init_constant(uint8_t a_byte);
 void fp_to_ascii(uint8_t a_byte);
 void fp_multiply(uint8_t a_byte);

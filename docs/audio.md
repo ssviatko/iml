@@ -223,6 +223,82 @@ audio/sndedit68.s and audio/sndedit816.a edit sampled sounds and load and save A
 SND files (file type $D8, AIFF). sconvert turns WAV files into SND files.
 docs/sound-editor.md describes both.
 
+Tempo lock
+----------
+
+A clock for music: it counts pulses, quarters and measures at a set tempo and can make
+an interrupt at each pulse, so a program can play a song in time without counting cycles.
+It was proposed in docs/audio-extras-proposal.md. The registers are soft switches at
+$140-$14B ($DFFD40-$DFFD4B), in memio_driver.c, and work under every console (the clock
+doesn't need the sound):
+
+    $140  IO_TEMPO_ENABLE       $80: interrupts on, the position zeroed, the clock running
+                                (STARTSTOP is set to $80); $00: off, no interrupts
+    $141  IO_TEMPO_RESET        any value: the position goes back to 0:0:0
+    $142  IO_TEMPO_STARTSTOP    $80 runs, $00 stops; the position stays where it is
+    $143  IO_TEMPO_PULSE_STROBE $80 when a pulse came; write $00 to clear it (and the interrupt)
+    $144  IO_TEMPO_MEASURE      2 bytes, little endian, 0-65535 (wraps)
+    $146  IO_TEMPO_QUARTER      0 to QPM-1
+    $147  IO_TEMPO_PULSE        0 to PPQ-1
+    $148  IO_TEMPO_BPM          $00-$FF for 32-287 beats a minute (the value + 32)
+    $149  IO_TEMPO_PPQ          12 or 24 pulses a quarter ($0C, $18); other values ignored
+    $14A  IO_TEMPO_SWING        50-75 (clamped): the 16th-note swing, 50 = straight
+    $14B  IO_TEMPO_QPM          1-32 quarters a measure (clamped)
+
+At power on: 120 BPM ($58), 24 PPQ, swing 50, 4 quarters a measure, not enabled.
+
+* **The interrupt.** While ENABLE is $80, each pulse advances the position and sets the
+  strobe; the strobe holds the interrupt line until the program writes $00 to it. It
+  shares the line with the mouse and the sound (a level 1 interrupt on the 68000, IRQ on
+  the 65816), so a program adds its handler with IRQ_ADD (docs/mouse.md): the handler
+  checks the strobe, returns carry set if it's clear, and otherwise clears it and returns
+  carry clear. The strobe can also be polled with interrupts masked.
+* **A new position is heard first.** After ENABLE, RESET or a write to MEASURE, QUARTER
+  or PULSE, the next pulse shows that position as it is (it doesn't advance first), so
+  RESET, or a jump to 5:2:0, plays 0:0:0, or 5:2:0, before moving on. A write is clamped
+  to the measure (QUARTER below QPM, PULSE below PPQ). Stopping and starting again
+  waits a full pulse before the next one.
+* **Timing.** A pulse lasts 60 / (BPM × PPQ) seconds. Swing stretches the first 16th of
+  each 8th and shortens the second: its pulses last swing/50 and (100 − swing)/50 of
+  that, so a quarter keeps its length (at 75 the 16ths are 3:1, triplet feel at 67).
+  The clock is the host's monotonic clock, checked on the CPU's own thread after each
+  batch of instructions (every 256 on the Z80). A CPU halted on STOP/WAI sleeps only
+  until the next pulse, so an interrupt-driven program is on time while it waits. If
+  the CPU falls more than 100 ms behind (a paused or swamped host), the clock restarts
+  from now instead of catching up in a burst.
+* **Tested.** With the strobe polled: 120 BPM at 24 PPQ gives 48.00 pulses a second and
+  288 pulses end at 3:0:0; swing 75 makes the 16ths 3:1 and swing 60 makes them 3:2,
+  at the same rate; 287 BPM at 12 PPQ gives 57.3 a second (57.4 expected).
+
+The tempo demo
+--------------
+
+audio/tempodemo68.s and audio/tempodemo816.a, the same program for the 68000 and the
+65816, loaded at $20000 (`make audio`), play an 8-measure loop in C minor (i-VI-VII-V)
+from the tempo interrupt: kick, snare, hi hat and toms on voices 0-3, a lead on 4 and a
+bass on 5. audio/tempogen.py makes the sounds and the song (temposnd.bin, at $30000, with
+temposnd.i and temposnd.a for the two assemblers). Each step of the song (a 16th) is a
+rate, a volume and a gate for each track; the handler plays a step at every 16th's
+pulse and releases a voice when its gate (in pulses) runs out, so the looped lead and
+bass hold their notes the right length at any tempo.
+
+The screen (mode 6, mouse) has PLAY, STOP and RESET; the tempo (-10, -1, +1, +10); the
+swing (-, +); PPQ (12/24); GO TO a measure and quarter; the position; and a grid of the
+song, with the step being played marked. Clicking a track's name mutes it. Keys: space
+plays or stops, R resets, - and = (or +) change the tempo, [ and ] the swing, P the PPQ,
+G goes to the measure and quarter set, 1-6 mute the tracks, Q or Esc quits. STOP holds
+the position; PLAY goes on from it.
+
+To hear it: `./fconsole -e ./m68k`, then `./bload -a 20000h audio/tempodemo68.bin` and
+`G 20000` (on the 65816, `./fconsole -e ./65816`, `audio/tempodemo816.bin`, `G 020000`).
+
+The demo's sounds are also in audio/temposnd/ as SND files (KICK, SNARE, HIHAT, TOM,
+LEAD, BASS) for the tracker to come. Besides COMM and SSND they have an INST chunk (the
+note the sound plays at its own rate, numbered as in MIDI with 60 for middle C, and the
+sustain loop) and, for the looped lead and bass, a MARK chunk with the loop's two
+markers; the sound editor skips chunks it doesn't know. To put one on a volume: `./filer
+VOL -e -s audio/temposnd/KICK.SND -d KICK -t D8`.
+
 BEEP
 ----
 

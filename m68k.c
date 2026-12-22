@@ -193,12 +193,14 @@ int main(int argc, char **argv)
 			for (int i = 0; i < 1000 && !engine_m68k_halted(); ++i)
 				engine_m68k_step();
 			io_throttle(engine_m68k_cycle_count()); // IO_SPEED
+			tempo_poll();
 			speed_report_track(engine_m68k_cycle_count());
 		} else {
-			// nighty night
+			// nighty night (but not past the tempo lock's next pulse)
+			long l_tp = tempo_poll();
 			ts.tv_sec = 0;
-			ts.tv_nsec = 10000000;
-			nanosleep(&ts, NULL);			
+			ts.tv_nsec = ((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000;
+			nanosleep(&ts, NULL);
 		}
 	}
 	gettimeofday(&end_time, NULL);

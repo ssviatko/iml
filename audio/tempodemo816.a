@@ -1,0 +1,1663 @@
+; tempodemo816.a - the tempo lock demo (docs/audio.md) for the 65816: the same as the
+; 68000's (tempodemo68.s), routine for routine.
+;
+; Load it at $20000 and run it in fconsole: ./bload -a 20000h audio/tempodemo816.bin, then
+; G 020000. The program is the file's first 64K; its sounds (tempogen.py's temposnd.bin)
+; follow, at $30000 (make puts them there).
+;
+; It plays a song to the tempo lock: a beat on sounds 0-3 (kick, snare, hi hat, toms), the
+; melody on sound 4 and the bass on sound 5. The tempo lock's interrupt comes at each
+; pulse; its handler plays the song's step on each 16th and releases a held note when its
+; gate, counted in pulses, runs out. PLAY, STOP, RESET; the tempo (32-287), the swing, the
+; PPQ; GO TO a measure and quarter; the grid of the measure playing (click a track's name
+; to mute it). Keys: space PLAY/STOP, R RESET, - = the tempo, [ ] the swing, P the PPQ, G
+; GO, 1-6 mute, Q quits.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank, D = MYDP (d0-d7, ra0: the
+; arguments, as in the sound test), its own stack. The mouse callback runs with the same D
+; and DB. The tempo lock's handler sets DB to this bank and D to IRQDP (its own d0-d7)
+; while it works, and puts them back.
+
+	!cpu 65816
+	!to "tempodemo816c.bin", plain		; (make adds temposnd.bin at $10000: tempodemo816.bin)
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000
+IRQDP		= $d100			; the handler's direct page
+MYSTACK		= $dfff
+
+SYSVEC		= $001030		; the system ROM's calls (docs/mouse.md)
+IRQ_ADD		= 1
+IRQ_REMOVE	= 2
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_SHAPE	= 20
+MOUSE_CALLBACK	= 24
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_VIDMODE	= $dffc20
+IO_TICKS	= $dffc24
+IO_GR_BLIT	= $dffc70
+IO_GR_BLIT_MODE	= $dffc71
+IO_GR_BLIT_X1	= $dffc72
+IO_GR_BLIT_Y1	= $dffc74
+IO_GR_BLIT_X2	= $dffc76
+IO_GR_BLIT_Y2	= $dffc78
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+
+IO_SND_REG_WRITE = $dffd01		; the sound (docs/audio.md)
+IO_SND_REG	= $dffd02
+IO_SND_REG_SELECT = $dffd06
+IO_SND_TRIGGER	= $dffd07
+IO_SND_RELEASE	= $dffd08
+IO_SND_AVAILABLE = $dffd10
+IO_SND_ON	= $dffd11
+IO_SND_ALLNOTESOFF = $dffd12
+IO_SND_MUTE	= $dffd20
+IO_SND_MIX	= $dffd28
+
+IO_TEMPO_ENABLE	= $dffd40		; the tempo lock
+IO_TEMPO_RESET	= $dffd41
+IO_TEMPO_STARTSTOP = $dffd42
+IO_TEMPO_PULSE_STROBE = $dffd43
+IO_TEMPO_MEASURE = $dffd44
+IO_TEMPO_QUARTER = $dffd46
+IO_TEMPO_PULSE	= $dffd47
+IO_TEMPO_BPM	= $dffd48
+IO_TEMPO_PPQ	= $dffd49
+IO_TEMPO_SWING	= $dffd4a
+IO_TEMPO_QPM	= $dffd4b
+
+RINGN		= 64			; the mouse's event ring: 64 events of 8 bytes
+
+; the screen
+TOPH		= 40
+ROW1		= 46			; the transport and the position
+ROW2		= 72			; the tempo, the swing, the PPQ
+ROW3		= 98			; go to
+BTNH		= 18
+MARKY		= 130			; the step mark
+GRIDY		= 138			; the grid's first row
+GRIDH		= 18			; a row
+GRIDX		= 64			; its first column
+CELLW		= 26			; a column
+X_POS		= 236			; the position
+X_TEMPO		= 130			; the values
+X_SWING		= 320
+X_GOM		= 124
+X_GOQ		= 266
+
+; the controls
+B_PLAY		= 0
+B_STOP		= 1
+B_RESET		= 2
+B_TM10		= 3
+B_TM1		= 4
+B_TP1		= 5
+B_TP10		= 6
+B_SWM		= 7
+B_SWP		= 8
+B_PPQ		= 9
+B_MM		= 10
+B_MP		= 11
+B_QM		= 12
+B_QP		= 13
+B_GO		= 14
+B_TOGGLE	= 15			; (space: PLAY or STOP)
+B_MUTE		= 20			; 20-25: the tracks' names
+
+C_TOP		= $124			; colors
+C_LINE		= $48c
+C_PAPER		= $001
+C_TITLE		= $fd0
+C_TEXT		= $fff
+C_INFO		= $8cf
+C_HELP		= $999
+C_BTN		= $346
+C_PLAYING	= $2a4
+C_EMPTY		= $112
+C_BEAT		= $223
+C_MUTED		= $555
+C_MARK		= $fd0
+
+; the direct page
+d0 = $00
+d1 = $02
+d2 = $04
+d3 = $06
+d4 = $08
+d5 = $0a
+d6 = $0c
+d7 = $0e
+ra0 = $10				; a string (in this bank)
+pn = $14				; putnum's number (32 bits)
+t0 = $30				; scratch
+t1 = $32
+t2 = $34
+t3 = $36
+t4 = $38
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON		; (MOUSE_ON gives the cursor a sprite table)
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	lda #120
+	sta bpm
+	lda #50
+	sta swing
+	lda #24
+	sta ppq
+	stz gomeas
+	stz goquar
+	stz mute
+	stz playing
+	lda #$ffff
+	sta curstep
+	sta shownstep
+	sta shownmeas
+	sta shownpos
+	sta shownpos+2
+	ldx #0
+.gc:	stz gates,x
+	inx
+	inx
+	cpx #NTRACKS*2
+	bcc .gc
+	; the sound: on, the mix / 4, each track's voice set up
+	+A8
+	lda #$80
+	sta IO_SND_ON
+	lda #2
+	sta IO_SND_MIX
+	lda #0
+	sta IO_SND_MUTE
+	+A16
+	jsr voices
+	; the tempo lock, with interrupts held off: enabled, stopped at 0:0:0 (the strobe the
+	; enable sets taken, so the first PLAY plays 0:0:0)
+	sei
+	jsr settempo
+	+A8
+	lda #24
+	sta IO_TEMPO_PPQ
+	lda #50
+	sta IO_TEMPO_SWING
+	lda #4
+	sta IO_TEMPO_QPM
+	lda #$80
+	sta IO_TEMPO_ENABLE
+	lda #0
+	sta IO_TEMPO_STARTSTOP
+	sta IO_TEMPO_PULSE_STROBE
+	sta IO_TEMPO_RESET
+	+A16
+	lda #IRQ_ADD
+	ldx #tempoirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	cli
+	jsr drawscreen
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+.loop:
+	jsr getevent
+	bcs .tick
+	jsr event
+	bra .loop
+.tick:
+	+A8				; 60 times a second: the position, the grid
+	lda IO_TICKS
+	cmp lasttick
+	beq .key8
+	sta lasttick
+	+A16
+	jsr refresh
+	bra .key
+.key8:
+	+A16
+.key:
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+A8
+	sta IO_KEYQ_DEQUEUE
+	+A16
+	jsr upper
+	cmp #'Q'
+	beq .quit
+	cmp #27
+	beq .quit
+	ldx #0				; a key: the control it stands for
+.k:	lda keys,x
+	and #$00ff
+	beq .k2
+	cmp keyin
+	beq .kf
+	inx
+	inx
+	bra .k
+.kf:	lda keys+1,x
+	and #$00ff
+	jsr control
+	jmp .loop
+.k2:	lda keyin			; 1-6: mute
+	sec
+	sbc #'1'
+	cmp #NTRACKS
+	bcs .kx
+	clc
+	adc #B_MUTE
+	jsr control
+.kx:	jmp .loop
+.quit:
+	+A8
+	lda #0
+	sta IO_TEMPO_ENABLE		; (no more pulses)
+	+A16
+	lda #IRQ_REMOVE
+	ldx #tempoirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	+A8
+	lda #0
+	sta IO_SND_ON			; (every voice stops)
+	+A16
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW			; (the next program finds the cursor shown, an arrow)
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+; every track's voice: its sound (registers 0-3), its volume, pan and filter
+!zone voices
+voices:
+	stz d0
+	ldx #trktab
+	stx t3
+.v:	stz d1
+.r:	ldy #0
+	lda (t3),y
+	sta d2
+	ldy #2
+	lda (t3),y
+	sta d3
+	jsr setreg
+	lda t3
+	clc
+	adc #4
+	sta t3
+	inc d1
+	lda d1
+	cmp #4
+	bcc .r
+	lda (t3)			; the pan
+	sta d2
+	stz d3
+	lda #6
+	sta d1
+	jsr setreg
+	ldy #2				; the filter
+	lda (t3),y
+	sta d2
+	lda #7
+	sta d1
+	jsr setreg
+	ldy #4				; the volume, 0-255 to 0-FFFF
+	lda (t3),y
+	and #$00ff
+	sta d2
+	xba
+	ora d2
+	sta d2
+	lda #5
+	sta d1
+	jsr setreg
+	lda t3
+	clc
+	adc #8
+	sta t3
+	inc d0
+	lda d0
+	cmp #NTRACKS
+	bcc .v
+	rts
+
+; register d1 of voice d0 to d2 (low word), d3 (high word)
+!zone setreg
+setreg:
+	lda d2
+	sta IO_SND_REG
+	lda d3
+	and #$00ff
+	sta IO_SND_REG+2
+	+A8
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; the tempo to IO_TEMPO_BPM (32 less)
+!zone settempo
+settempo:
+	lda bpm
+	sec
+	sbc #32
+	+A8
+	sta IO_TEMPO_BPM
+	+A16
+	rts
+
+; ---- interrupt time ---------------------------------------------------------------------
+
+; the tempo lock's handler, in the system ROM's IRQ chain. Its interrupt: a pulse
+; (IO_TEMPO_PULSE_STROBE). It takes it, counts down the held notes' gates (a release when
+; one runs out), and on each 16th plays the song's step there: for each track with a note,
+; its rate and volume, a trigger, and its gate (in pulses at 24 a quarter: halved at 12).
+; Carry clear: it was ours; carry set: it wasn't
+!zone tempoirq
+tempoirq:
+	+A8
+	lda IO_TEMPO_PULSE_STROBE
+	bmi .mine
+	+A16
+	sec
+	rtl
+.mine:	!as				; (8 bits wide here)
+	lda #0
+	sta IO_TEMPO_PULSE_STROBE
+	+A16
+	phb				; this bank, the handler's own direct page
+	phd
+	phk
+	plb
+	lda #IRQDP
+	tcd
+	ldx #0				; the gates
+.g:	lda gates,x
+	beq .gn
+	dec
+	sta gates,x
+	bne .gn
+	txa
+	lsr
+	+A8
+	sta IO_SND_RELEASE
+	+A16
+.gn:	inx
+	inx
+	cpx #NTRACKS*2
+	bcc .g
+	lda IO_TEMPO_PPQ		; a 16th? the pulse a whole number of PPQ / 4
+	and #$00ff
+	lsr
+	lsr
+	sta t0
+	lda IO_TEMPO_PULSE
+	and #$00ff
+	ldx #0
+-	cmp t0
+	bcc +
+	sbc t0
+	inx
+	bra -
++	cmp #0
+	beq +
+	jmp .done
++	stx t1				; (the 16th in the quarter)
+	lda IO_TEMPO_QUARTER
+	and #$00ff
+	cmp #4
+	bcc +
+	jmp .done
++	asl
+	asl
+	clc
+	adc t1
+	sta t1				; the step in the measure
+	lda IO_TEMPO_MEASURE
+	and #NMEAS-1
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc t1				; the step in the song
+	sta curstep
+	asl				; x 24: its entries
+	asl
+	asl
+	sta t2
+	asl
+	clc
+	adc t2
+	clc
+	adc #song
+	sta t3
+	stz d0				; each track
+.t:	lda (t3)			; its rate (0: nothing)
+	beq .tn
+	sta d2
+	stz d3
+	lda #4
+	sta d1
+	jsr setreg
+	ldy #2				; its volume, 0-255 to 0-FFFF
+	lda (t3),y
+	and #$00ff
+	sta d2
+	xba
+	ora d2
+	sta d2
+	lda #5
+	sta d1
+	jsr setreg
+	+A8
+	lda d0
+	sta IO_SND_TRIGGER
+	+A16
+	ldy #3				; its gate
+	lda (t3),y
+	and #$00ff
+	sta t4
+	lda IO_TEMPO_PPQ
+	and #$00ff
+	cmp #24
+	beq +
+	lda t4
+	inc
+	lsr
+	sta t4
++	lda d0
+	asl
+	tax
+	lda t4
+	sta gates,x
+.tn:	lda t3
+	clc
+	adc #4
+	sta t3
+	inc d0
+	lda d0
+	cmp #NTRACKS
+	bcc .t
+.done:	pld
+	plb
+	clc
+	rtl
+
+; the mouse callback: A = the event + 256 x the button, X = x, Y = y. Into the ring (a
+; move right behind a move takes its place)
+!zone callback
+callback:
+	sta cbev
+	stx cbx
+	sty cby
+	lda rhead
+	cmp rtail
+	beq .add
+	dec
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add
+	lda cbev
+	and #$00ff
+	cmp #3
+	bne .add
+	jsr .store
+	rtl
+.add:
+	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	sta cbnext
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	jsr .store
+	lda cbnext
+	sta rhead
+.full:
+	rtl
+.store:
+	lda cbev
+	and #$00ff
+	sta ring,x
+	lda cbev
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda cbx
+	sta ring+4,x
+	lda cby
+	sta ring+6,x
+	rts
+
+; ---- the main loop's side ---------------------------------------------------------------
+
+; the next event from the ring: d0 = the event, d1 = x, d2 = y, d3 = the button, carry
+; clear; carry set if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	lda ring+6,x
+	sta d2
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:
+	sec
+	rts
+
+; an event: a left press on a control works it
+!zone event
+event:
+	lda d0
+	cmp #1
+	bne .r
+	lda d3
+	cmp #1
+	bne .r
+	ldx #0				; the buttons
+.b:	lda btns,x
+	bmi .names
+	cmp d1
+	beq +
+	bcs .bn
++	clc
+	adc btns+4,x
+	cmp d1
+	bcc .bn
+	beq .bn
+	lda btns+2,x
+	cmp d2
+	beq +
+	bcs .bn
++	clc
+	adc #BTNH
+	cmp d2
+	bcc .bn
+	beq .bn
+	lda btns+6,x
+	jmp control
+.bn:	txa
+	clc
+	adc #10
+	tax
+	bra .b
+.names:	lda d1				; a track's name: mute it
+	cmp #GRIDX-4
+	bcs .r
+	lda d2
+	sec
+	sbc #GRIDY
+	bcc .r
+	ldx #0
+-	cmp #GRIDH
+	bcc +
+	sbc #GRIDH
+	inx
+	bra -
++	txa
+	cmp #NTRACKS
+	bcs .r
+	clc
+	adc #B_MUTE
+	jmp control
+.r:	rts
+
+; control A worked
+!zone control
+control:
+	cmp #B_MUTE
+	bcc +
+	jmp .mute
++	asl
+	tax
+	jmp (.tab,x)
+.tab:	!16 .play,.stop,.reset,.tm10,.tm1,.tp1,.tp10
+	!16 .swm,.swp,.ppq,.mm,.mp,.qm,.qp,.go
+	!16 .toggle
+.toggle:
+	lda playing
+	bne .stop
+.play:	lda #1
+	sta playing
+	+A8
+	lda #$80
+	sta IO_TEMPO_STARTSTOP
+	+A16
+	jmp drawtransport
+.stop:	stz playing
+	+A8
+	lda #0
+	sta IO_TEMPO_STARTSTOP
+	sta IO_SND_ALLNOTESOFF
+	+A16
+	ldx #0
+-	stz gates,x
+	inx
+	inx
+	cpx #NTRACKS*2
+	bcc -
+	jmp drawtransport
+.reset:	+A8				; (back to 0:0:0: playing, it plays from there at once)
+	sta IO_TEMPO_RESET
+	+A16
+	rts
+.tm10:	lda #$fff6
+	bra .tempo
+.tm1:	lda #$ffff
+	bra .tempo
+.tp1:	lda #1
+	bra .tempo
+.tp10:	lda #10
+.tempo:	clc
+	adc bpm
+	bmi .t0
+	cmp #32
+	bcs .t1
+.t0:	lda #32
+.t1:	cmp #288
+	bcc .t2
+	lda #287
+.t2:	sta bpm
+	jsr settempo
+	jmp drawvalues
+.swm:	lda swing
+	cmp #51
+	bcc +
+	dec swing
++	bra .sw
+.swp:	lda swing
+	cmp #75
+	bcs .sw
+	inc swing
+.sw:	lda swing
+	+A8
+	sta IO_TEMPO_SWING
+	+A16
+	jmp drawvalues
+.ppq:	lda #36				; 12 <-> 24
+	sec
+	sbc ppq
+	sta ppq
+	+A8
+	sta IO_TEMPO_PPQ
+	+A16
+	jmp drawvalues
+.mm:	dec gomeas
+	jmp drawvalues
+.mp:	inc gomeas
+	jmp drawvalues
+.qm:	lda goquar
+	dec
+	and #3
+	sta goquar
+	jmp drawvalues
+.qp:	lda goquar
+	inc
+	and #3
+	sta goquar
+	jmp drawvalues
+.go:	lda gomeas			; the position: the next pulse plays it
+	sta IO_TEMPO_MEASURE
+	+A8
+	lda goquar
+	sta IO_TEMPO_QUARTER
+	lda #0
+	sta IO_TEMPO_PULSE
+	+A16
+	rts
+.mute:	sec
+	sbc #B_MUTE
+	tax
+	lda #1
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	eor mute
+	sta mute
+	+A8
+	sta IO_SND_MUTE
+	+A16
+	lda #$ffff			; (the grid again: the names show it)
+	sta shownmeas
+	rts
+
+; ---- drawing ----------------------------------------------------------------------------
+
+!zone drawscreen
+drawscreen:
+	stz d0				; the paper
+	stz d1
+	lda #480
+	sta d2
+	lda #272
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	lda #TOPH			; the top
+	sta d3
+	lda #C_TOP
+	sta d4
+	jsr fillrect
+	lda #TOPH
+	sta d1
+	lda #2
+	sta d3
+	lda #C_LINE
+	sta d4
+	jsr fillrect
+	lda #s_title
+	sta ra0
+	lda #3
+	sta d1
+	lda #C_TITLE
+	sta d2
+	lda #2
+	sta d3
+	jsr ctext
+	lda #s_device
+	sta ra0
+	lda IO_SND_AVAILABLE
+	and #$0080
+	bne +
+	lda #s_nodevice
+	sta ra0
++	lda #24
+	sta d1
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	ldx #0				; the labels
+.l:	lda labels,x
+	bmi .ld
+	sta d0
+	lda labels+2,x
+	sta d1
+	lda labels+4,x
+	sta ra0
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	phx
+	jsr drawtext
+	plx
+	txa
+	clc
+	adc #6
+	tax
+	bra .l
+.ld:	lda #s_help
+	sta ra0
+	lda #258
+	sta d1
+	lda #C_HELP
+	sta d2
+	lda #1
+	sta d3
+	jsr ctext
+	jsr drawtransport
+	jsr drawbuttons
+	jmp drawvalues
+
+; every button but the transport's (PLAY's color shows the playing)
+!zone drawbuttons
+drawbuttons:
+	lda #3*10
+.b:	tax
+	lda btns,x
+	bmi .x
+	lda #C_BTN
+	sta d4
+	txa
+	pha
+	jsr button
+	pla
+	clc
+	adc #10
+	bra .b
+.x:	rts
+
+!zone drawtransport
+drawtransport:
+	lda #C_BTN
+	sta d4
+	lda playing
+	beq +
+	lda #C_PLAYING
+	sta d4
++	lda #0
+	jsr button
+	lda #C_BTN
+	sta d4
+	lda #10
+	jsr button
+	lda #C_BTN
+	sta d4
+	lda #20
+	jmp button
+
+; the button at btns + A (x, y, width, control, text), color d4
+!zone button
+button:
+	tax
+	lda btns,x
+	sta d0
+	lda btns+2,x
+	sta d1
+	lda btns+4,x
+	sta d2
+	lda #BTNH
+	sta d3
+	phx
+	jsr fillrect
+	plx
+	lda btns+8,x
+	sta ra0
+	lda btns+6,x
+	cmp #B_PPQ			; (PPQ: its value)
+	bne .t
+	lda #s_ppq24
+	sta ra0
+	lda ppq
+	cmp #24
+	beq .t
+	lda #s_ppq12
+	sta ra0
+.t:	jsr strlen			; the text centered: x + (width - 6 length) / 2
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta t0
+	lda d2
+	sec
+	sbc t0
+	lsr
+	clc
+	adc d0
+	sta d0
+	lda d1
+	clc
+	adc #5
+	sta d1
+	lda #C_TEXT
+	sta d2
+	lda #1
+	sta d3
+	jmp drawtext
+
+; the values: the tempo, the swing, the PPQ, where to go
+!zone drawvalues
+drawvalues:
+	lda #strbuf			; "120 BPM"
+	sta ra0
+	lda bpm
+	sta pn
+	stz pn+2
+	lda #3
+	sta d1
+	jsr putnum
+	ldx #s_bpm
+	jsr strcpy
+	lda #X_TEMPO
+	sta d0
+	lda #ROW2
+	sta d1
+	lda #44
+	sta d2
+	jsr value
+	lda #strbuf			; "50%"
+	sta ra0
+	lda swing
+	sta pn
+	stz pn+2
+	lda #2
+	sta d1
+	jsr putnum
+	ldx #s_pct
+	jsr strcpy
+	lda #X_SWING
+	sta d0
+	lda #ROW2
+	sta d1
+	lda #20
+	sta d2
+	jsr value
+	lda #strbuf			; the measure to go to
+	sta ra0
+	lda gomeas
+	sta pn
+	stz pn+2
+	lda #5
+	sta d1
+	jsr putnum
+	lda #X_GOM
+	sta d0
+	lda #ROW3
+	sta d1
+	lda #32
+	sta d2
+	jsr value
+	lda #strbuf			; and the quarter
+	sta ra0
+	lda goquar
+	sta pn
+	stz pn+2
+	lda #1
+	sta d1
+	jsr putnum
+	lda #X_GOQ
+	sta d0
+	lda #ROW3
+	sta d1
+	lda #8
+	sta d2
+	jsr value
+	lda #C_BTN			; the PPQ button
+	sta d4
+	lda #B_PPQ*10
+	jmp button
+
+; strbuf at d0, row d1 (its paper cleared d2 wide first)
+!zone value
+value:
+	lda d1
+	clc
+	adc #5
+	sta d1
+	lda #8
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	lda #strbuf
+	sta ra0
+	lda #C_INFO
+	sta d2
+	lda #1
+	sta d3
+	jmp drawtext
+
+; 60 times a second: the position (when it changes), the grid (a new measure), the mark
+!zone refresh
+refresh:
+	lda IO_TEMPO_MEASURE		; (the four bytes: measure, quarter, pulse)
+	sta t0
+	lda IO_TEMPO_QUARTER
+	sta t1
+	lda t0
+	cmp shownpos
+	bne +
+	lda t1
+	cmp shownpos+2
+	beq .g
++	lda t0
+	sta shownpos
+	lda t1
+	sta shownpos+2
+	jsr drawpos
+.g:	lda curstep
+	bmi .r
+	lsr				; the song's measure
+	lsr
+	lsr
+	lsr
+	cmp shownmeas
+	beq .m
+	sta shownmeas
+	jsr drawgrid
+	lda #$ffff
+	sta shownstep
+.m:	lda curstep
+	cmp shownstep
+	beq .r
+	jsr drawmark
+.r:	rts
+
+; "MEASURE 00000  QUARTER 0  PULSE 00"
+!zone drawpos
+drawpos:
+	lda #strbuf
+	sta ra0
+	ldx #s_meas
+	jsr strcpy
+	lda shownpos
+	sta pn
+	stz pn+2
+	lda #5
+	sta d1
+	jsr putnum
+	ldx #s_quar
+	jsr strcpy
+	lda shownpos+2
+	and #$00ff
+	sta pn
+	lda #1
+	sta d1
+	jsr putnum
+	ldx #s_pulse
+	jsr strcpy
+	lda shownpos+2
+	xba
+	and #$00ff
+	sta pn
+	lda #2
+	sta d1
+	jsr putnum
+	lda #X_POS
+	sta d0
+	lda #ROW1
+	sta d1
+	lda #480-X_POS
+	sta d2
+	jmp value
+
+; the grid: the song's measure shownmeas, its 6 tracks' 16 steps
+!zone drawgrid
+drawgrid:
+	stz d6				; d6: the track
+.t:	stz d0				; its name (grey if muted)
+	lda d6				; (x GRIDH, 18)
+	asl
+	sta t0
+	asl
+	asl
+	asl
+	clc
+	adc t0
+	clc
+	adc #GRIDY
+	sta d1
+	lda #GRIDX-4
+	sta d2
+	lda #GRIDH-2
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	lda #8
+	sta d0
+	lda d1
+	clc
+	adc #4
+	sta d1
+	lda d6
+	asl
+	asl
+	asl
+	clc
+	adc #trknames
+	sta ra0
+	lda d6
+	asl
+	tax
+	lda trkcol,x
+	sta d2
+	ldx d6
+	lda #1
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	and mute
+	beq +
+	lda #C_MUTED
+	sta d2
++	lda #1
+	sta d3
+	jsr drawtext
+	stz d7				; d7: the step
+.s:	jsr drawcell
+	inc d7
+	lda d7
+	cmp #16
+	bcc .s
+	inc d6
+	lda d6
+	cmp #NTRACKS
+	bcc .t
+	rts
+trkcol:	!16 $f64,$fc4,$8f8,$f8c,$6cf,$c8f
+
+; the cell of track d6, step d7 (of measure shownmeas)
+!zone drawcell
+drawcell:
+	lda shownmeas			; the song's step
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d7
+	sta d5
+	asl				; x 24, then the track's 4 bytes
+	asl
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	clc
+	adc #song
+	sta t1
+	lda d6
+	asl
+	asl
+	clc
+	adc t1
+	sta t1				; t1: the entry
+	lda #C_EMPTY			; empty, or the track's color
+	sta d4
+	lda d7
+	and #3
+	bne +
+	lda #C_BEAT
+	sta d4
++	lda (t1)
+	beq .c
+	lda d6
+	asl
+	tax
+	lda trkcol,x
+	sta d4
+	ldy #2				; (quieter: darker)
+	lda (t1),y
+	and #$00ff
+	cmp #160
+	bcs .c
+	lda d4
+	lsr
+	and #$777
+	sta d4
+.c:	lda d7				; x GRIDX + 26 step
+	asl
+	sta t0
+	asl
+	asl
+	clc
+	adc t0
+	sta t0				; (x 10)
+	asl
+	clc
+	adc t0				; (x 30)
+	sec
+	sbc d7
+	sbc d7
+	sbc d7
+	sbc d7				; (x 26)
+	clc
+	adc #GRIDX
+	sta d0
+	lda d6				; (x GRIDH, 18)
+	asl
+	sta t0
+	asl
+	asl
+	asl
+	clc
+	adc t0
+	clc
+	adc #GRIDY
+	sta d1
+	lda #CELLW-2
+	sta d2
+	lda #GRIDH-2
+	sta d3
+	jsr fillrect
+	lda d6				; the lead's and the bass's notes
+	cmp #4
+	bcc .x
+	lda (t1)
+	beq .x
+	lda d5
+	asl
+	asl
+	asl
+	clc
+	adc #songnames
+	sta t2
+	lda d6
+	cmp #5
+	bne +
+	lda t2
+	clc
+	adc #4
+	sta t2
++	ldx t2
+	lda+2 0,x
+	sta strbuf
+	lda+2 2,x
+	and #$00ff
+	sta strbuf+2
+	lda #strbuf
+	sta ra0
+	lda d0
+	clc
+	adc #3
+	sta d0
+	lda d1
+	clc
+	adc #4
+	sta d1
+	stz d2				; (black on the color)
+	lda #1
+	sta d3
+	jsr drawtext
+.x:	rts
+
+; the mark over the step playing (curstep), off the one before
+!zone drawmark
+drawmark:
+	lda #GRIDX			; (the whole row cleared: the mark moves on)
+	sta d0
+	lda #MARKY
+	sta d1
+	lda #16*CELLW
+	sta d2
+	lda #5
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	lda curstep
+	sta shownstep
+	and #15
+	sta t0				; x GRIDX + 26 step
+	asl
+	sta t1
+	asl
+	asl
+	clc
+	adc t1
+	sta t1
+	asl
+	clc
+	adc t1
+	sec
+	sbc t0
+	sbc t0
+	sbc t0
+	sbc t0
+	clc
+	adc #GRIDX
+	sta d0
+	lda #CELLW-2
+	sta d2
+	lda #C_MARK
+	sta d4
+	jmp fillrect
+
+; a rectangle: d0, d1 its corner, d2 x d3 its size, color d4
+!zone fillrect
+fillrect:
+	+A8
+	lda #5
+	sta IO_GR_BLIT_MODE
+	+A16
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+A8
+	lda #0
+	sta IO_GR_BLIT
+	+A16
+	rts
+
+; text ra0 (ending with 0) at d0, d1, color d2, d3 times the size of the font
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	+A8
+	lda d3
+	sta IO_GR_CHAR_SCALE
+	+A16
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldx ra0
+	+A8
+.ch:
+	lda+2 0,x
+	beq .done
+	sta IO_GR_CHAR
+	inx
+	bra .ch
+.done:
+	+A16
+	rts
+
+; text ra0 centered across the screen at row d1, color d2, size d3
+!zone ctext
+ctext:
+	jsr strlen
+	sta t0
+	asl				; half its width: length x 3 x size
+	clc
+	adc t0
+	sta t0
+	stz t1
+	ldx d3
+-	lda t1
+	clc
+	adc t0
+	sta t1
+	dex
+	bne -
+	lda #240
+	sec
+	sbc t1
+	sta d0
+	jmp drawtext
+
+; A = the length of the string at ra0
+!zone strlen
+strlen:
+	ldy #0
+.l:
+	lda (ra0),y
+	and #$00ff
+	beq .e
+	iny
+	bra .l
+.e:
+	tya
+	rts
+
+; copy the string at X to ra0 (then a 0); ra0 moves to the 0
+!zone strcpy
+strcpy:
+	ldy ra0
+	+A8
+.l:
+	lda+2 0,x
+	sta+2 0,y
+	beq .r
+	inx
+	iny
+	bra .l
+.r:
+	+A16
+	sty ra0
+	rts
+
+; pn (32 bits) as d1 decimal digits at ra0 (then a 0); ra0 moves to the 0
+!zone putnum
+putnum:
+	lda #6
+	sec
+	sbc d1
+	asl
+	asl
+	tax				; X = the power of ten, in pow10
+	ldy d1
+.d:
+	lda #'0'
+	sta t0
+.s:
+	lda pn+2
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda pn
+	cmp pow10,x
+	bcc .w
+.sub:
+	lda pn
+	sec
+	sbc pow10,x
+	sta pn
+	lda pn+2
+	sbc pow10+2,x
+	sta pn+2
+	inc t0
+	bra .s
+.w:
+	phx
+	ldx ra0
+	+A8
+	lda t0
+	sta+2 0,x
+	lda #0
+	sta+2 1,x
+	+A16
+	inc ra0
+	plx
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .d
+	rts
+
+; A in upper case (and kept in keyin)
+!zone upper
+upper:
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sec
+	sbc #32
+.r:
+	sta keyin
+	rts
+
+; ---- data -------------------------------------------------------------------------------
+
+; the buttons: x, y, width, control, text
+btns:	!16 20,ROW1,60,B_PLAY,s_play
+	!16 86,ROW1,60,B_STOP,s_stop
+	!16 152,ROW1,60,B_RESET,s_reset
+	!16 62,ROW2,30,B_TM10,s_m10
+	!16 96,ROW2,26,B_TM1,s_m1
+	!16 178,ROW2,26,B_TP1,s_p1
+	!16 208,ROW2,30,B_TP10,s_p10
+	!16 296,ROW2,18,B_SWM,s_minus
+	!16 344,ROW2,18,B_SWP,s_plus
+	!16 390,ROW2,70,B_PPQ,s_ppq24
+	!16 100,ROW3,18,B_MM,s_minus
+	!16 160,ROW3,18,B_MP,s_plus
+	!16 242,ROW3,18,B_QM,s_minus
+	!16 278,ROW3,18,B_QP,s_plus
+	!16 310,ROW3,40,B_GO,s_go
+	!16 $ffff
+; the labels: x, y, text
+labels:	!16 20,ROW2+5,s_tempo
+	!16 250,ROW2+5,s_swing
+	!16 20,ROW3+5,s_goto
+	!16 186,ROW3+5,s_quarter
+	!16 8,MARKY-2,s_step
+	!16 $ffff
+; the keys: the key, the control
+keys:	!8 ' ',B_TOGGLE, 'R',B_RESET, '-',B_TM1, '=',B_TP1, '+',B_TP1, '[',B_SWM, ']',B_SWP
+	!8 'P',B_PPQ, 'G',B_GO, 0
+pow10:		!32 100000,10000,1000,100,10,1
+s_title:	!tx "IML TEMPO LOCK DEMO",0
+s_device:	!tx "SOUND DEVICE: PLAYING",0
+s_nodevice:	!tx "NO SOUND DEVICE: THE SONG PLAYS IN SILENCE",0
+s_play:		!tx "PLAY",0
+s_stop:		!tx "STOP",0
+s_reset:	!tx "RESET",0
+s_m10:		!tx "-10",0
+s_m1:		!tx "-1",0
+s_p1:		!tx "+1",0
+s_p10:		!tx "+10",0
+s_minus:	!tx "-",0
+s_plus:		!tx "+",0
+s_ppq12:	!tx "PPQ 12",0
+s_ppq24:	!tx "PPQ 24",0
+s_go:		!tx "GO",0
+s_tempo:	!tx "TEMPO",0
+s_swing:	!tx "SWING",0
+s_goto:		!tx "GO TO MEASURE",0
+s_quarter:	!tx "QUARTER",0
+s_step:		!tx "STEP",0
+s_bpm:		!tx " BPM",0
+s_pct:		!tx "%",0
+s_meas:		!tx "MEASURE ",0
+s_quar:		!tx "  QUARTER ",0
+s_pulse:	!tx "  PULSE ",0
+s_help:		!tx "SPACE PLAY/STOP  R RESET  - = TEMPO  [ ] SWING  P PPQ  G GO  1-6 MUTE  Q QUIT",0
+
+	!source "temposnd.a"
+
+oldsp:		!16 0
+rhead:		!16 0		; the event ring: where the callback puts the next
+rtail:		!16 0		; where the main loop takes the next
+cbev:		!16 0		; (the callback's arguments)
+cbx:		!16 0
+cby:		!16 0
+cbnext:		!16 0
+bpm:		!16 0		; the tempo, 32-287
+gomeas:		!16 0		; where GO goes: the measure
+goquar:		!16 0		; and the quarter
+swing:		!16 0
+ppq:		!16 0
+mute:		!16 0		; the tracks muted (bit n: track n)
+playing:	!16 0
+keyin:		!16 0		; the key typed
+curstep:	!16 0		; the step the handler played last (-1: none yet)
+shownstep:	!16 0		; the step marked
+shownmeas:	!16 0		; the song's measure on the grid
+shownpos:	!16 0,0		; the position shown (IO_TEMPO_MEASURE's four bytes)
+gates:		!fill NTRACKS*2, 0	; each track's pulses until its release (0: none)
+lasttick:	!8 0
+oldmode:	!8 0
+strbuf:		!fill 64, 0
+ring:		!fill RINGN*8, 0

@@ -263,12 +263,14 @@ int main(int argc, char **argv)
 			for (int c=0; c < 1000; ++c)
 				engine_65816_step();
 			io_throttle(engine_65816_cycle_count()); // IO_SPEED
+			tempo_poll();
 			speed_report_track(engine_65816_cycle_count());
 		} else {
-			// nighty night
+			// nighty night (but not past the tempo lock's next pulse)
+			long l_tp = tempo_poll();
 			ts.tv_sec = 0;
-			ts.tv_nsec = 10000000;
-			nanosleep(&ts, NULL);			
+			ts.tv_nsec = ((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000;
+			nanosleep(&ts, NULL);
 		}
 	}
 	gettimeofday(&end_time, NULL);
