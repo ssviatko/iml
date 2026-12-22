@@ -1,0 +1,10059 @@
+; tracker816.a - the IML tracker (docs/tracker.md) for the 65816: the same as the 68000's
+; (tracker68.s), routine for routine.
+;
+; Load it at $20000 and run it in fconsole: ./bload -a 20000h audio/tracker816.bin, then
+; G 020000. Video mode 6, with the mouse.
+;
+; Inside: native mode, A/X/Y 16 bits wide, DB = this bank (2), D = MYDP, its own stack.
+; The 68000's registers are direct page pseudo registers here, 4 bytes each: d0-d7 for
+; numbers, a0-a5 for addresses (24 bit long pointers, their 4th byte 0, used as [a0],y;
+; a string or a table in this bank can be reached as (a0),y with DB). Each routine takes
+; and gives its arguments in the same ones the 68000's does, and, as there, keeps every
+; other one (pushing and pulling them); A, X and Y are scratch across a call. Carry
+; results are the 68000's (pulling registers keeps the carry). The tempo lock's handler
+; runs on its own direct page (IRQDP), so the routines it shares with the main program
+; (playcell, playnote, noterate, setreg) use only pseudo registers and long addresses; it
+; saves and restores the multiplier/divider. Words and longs in memory are little endian
+; (the palette, the grid, the undo records); the song and MOD files are big endian, as
+; on the 68000.
+;
+; Memory: as the 68000's (see tracker68.s): the program in bank 2, the I/O buffer, file
+; buffer, palette and directory buffer in bank 3, the song from $40000 to $CFFFFF.
+
+	!cpu 65816
+	!to "tracker816.bin", plain
+
+BANKNUM		= $02			; the program's bank
+MYDP		= $d000			; the main program's direct page
+IRQDP		= $d100			; the tempo lock handler's
+MYSTACK		= $dfff
+IO_MATH_A	= $dffc26		; the multiplier and divider (docs/accelerators.md)
+IO_MATH_B	= $dffc2a
+IO_MATH_OP	= $dffc2c
+
+SYSVEC		= $001030		; the system ROM's calls (docs/mouse.md)
+IRQ_ADD		= 1
+IRQ_REMOVE	= 2
+MOUSE_ON	= 16
+MOUSE_OFF	= 17
+MOUSE_SHOW	= 18
+MOUSE_SHAPE	= 20
+MOUSE_CALLBACK	= 24
+MLI		= $001010		; the MLI (docs/mli-asm.md)
+
+IO_KEYQ_SIZE	= $dffc00
+IO_KEYQ_WAITING	= $dffc01
+IO_KEYQ_DEQUEUE	= $dffc02
+IO_KEYQ_CLEAR	= $dffc03
+IO_CON_CLS	= $dffc10
+IO_CON_CHAROUT	= $dffc12
+IO_CON_CURSORH	= $dffc14
+IO_CON_CURSORV	= $dffc15
+IO_VIDMODE	= $dffc20
+IO_TICKS	= $dffc24
+IO_DMA		= $dffc2e
+IO_GR_BLIT	= $dffc70
+IO_GR_BLIT_MODE	= $dffc71
+IO_GR_BLIT_X1	= $dffc72
+IO_GR_BLIT_Y1	= $dffc74
+IO_GR_BLIT_X2	= $dffc76
+IO_GR_BLIT_Y2	= $dffc78
+IO_GR_BLIT_DX	= $dffc7a
+IO_GR_BLIT_DY	= $dffc7c
+IO_GR_SPRITES_ON = $dffc7e
+IO_GR_LAYER	= $dffc84
+IO_GR_BLIT_COLOR = $dffc8d
+IO_GR_CHAR	= $dffc8f
+IO_GR_CHAR_SCALE = $dffc9a
+IO_GR_CHAR_BG	= $dffc9b
+IO_DMA_TABLE	= $dffc9d
+IO_SND_REG_WRITE = $dffd01		; the sound (docs/audio.md)
+IO_SND_REG	= $dffd02
+IO_SND_REG_SELECT = $dffd06
+IO_SND_TRIGGER	= $dffd07
+IO_SND_RELEASE	= $dffd08
+IO_SND_OFF	= $dffd09
+IO_SND_AVAILABLE = $dffd10
+IO_SND_ON	= $dffd11
+IO_SND_ALLNOTESOFF = $dffd12
+IO_SND_MASTER_VOL = $dffd13
+IO_SND_MUTE	= $dffd20
+IO_SND_SOLO	= $dffd24
+IO_SND_MIX	= $dffd28
+IO_TEMPO_ENABLE	= $dffd40		; the tempo lock
+IO_TEMPO_RESET	= $dffd41
+IO_TEMPO_STARTSTOP = $dffd42
+IO_TEMPO_PULSE_STROBE = $dffd43
+IO_TEMPO_MEASURE = $dffd44
+IO_TEMPO_QUARTER = $dffd46
+IO_TEMPO_PULSE	= $dffd47
+IO_TEMPO_BPM	= $dffd48
+IO_TEMPO_PPQ	= $dffd49
+IO_TEMPO_SWING	= $dffd4a
+IO_TEMPO_QPM	= $dffd4b
+IO_KEYMAP	= $dffe40		; the keys held (USB HID codes, a bit each)
+IO_KEYMAP_OK	= $dffe60
+
+; memory
+IOBUF		= $30000
+DIRPATH		= $30400		; a directory's path, counted (LOAD DIR)
+FBUF		= $30800		; a file buffer: headers, events
+FBUFSZ		= $1000
+PAL		= $32000		; the palette
+DIRBUF		= $36000		; a directory, read whole
+DIRMAX		= $a000
+GRID		= $40000		; the grid (up)
+MEMTOP		= $d00000		; the samples (down from here)
+MAXP		= 32760		; the most pulses in a song (1365 quarters)
+ROWSZ		= 256		; a pulse's cells (32 of 8 bytes)
+MCOUNT		= 1408		; (MOD import) where in FBUF each pair's notes are counted
+UNUSEDWARN	= 8		; SAVE warns of this many sounds no track plays
+
+NTRK		= 32		; tracks
+NVIS		= 8		; tracks on the screen
+PPQ		= 24
+MAXSCAN		= 4096		; how far back the roll looks for an event still sounding
+
+; a sound in the palette (64 bytes)
+PE_NAME		= 0		; its name: 15 characters, then 0
+PE_BASE		= 16		; .l its samples (0: no sound here)
+PE_LEN		= 20		; .l how many
+PE_LS		= 24		; .l the loop's start (from the first sample)
+PE_LE		= 28		; .l the loop's end, its last sample (0: no loop)
+PE_RATE		= 32		; .w samples a second, at the root note
+PE_ROOT		= 34		; .b the root note (MIDI)
+PESZ		= 64
+
+; an event, a cell of the grid (8 bytes)
+CE_NOTE		= 0		; the note (0: no event)
+CE_VOL		= 1		; 0-99
+CE_PAN		= 2		; -50 .. 50
+CE_FILT		= 3		; 0-99
+CE_LEN		= 4		; .w pulses
+CE_FLAGS	= 6		; bit 0: CUT (stopped at once at its end; else let go)
+
+; the screen
+ROWA		= 14		; the file and edit buttons
+ROWB		= 30		; the transport, the position, the octave, the step
+ROWC		= 46		; the song's settings
+BTNH		= 13
+HEADY		= 62		; the tracks' headings (19 high)
+GRIDY		= 84		; the roll: NROWS rows of ROWH
+ROWH		= 9
+NROWS		= 16
+LABW		= 42		; the rows' positions, at the left
+TRKW		= 54		; a track's column
+EVY		= 232		; the event's fields (the sounds view: its buttons)
+MSGY		= 248
+HELPY		= 261
+LISTY		= 86		; the sounds view's list (NROWS rows of ROWH)
+X_POS		= 248
+
+C_PAPER		= $001
+C_TOP		= $124
+C_TITLE		= $fd0
+C_TEXT		= $fff
+C_INFO		= $8cf
+C_HELP		= $999
+C_MSG		= $fd6
+C_BTN		= $346
+C_LIT		= $2a4
+C_LABEL		= $bbb
+C_ROW		= $112
+C_QTR		= $223
+C_MEAS		= $335
+C_SEL		= $046
+C_SELBAR	= $eff
+C_PAST		= $000
+C_HEAD		= $123
+C_HEADCUR	= $247
+C_PLAYROW	= $fd0
+C_CURSOR	= $fff
+C_MUTE		= $c33
+C_SOLO		= $cc2
+C_OFF		= $333
+C_DIM		= $556
+
+; the controls (buttons, keys)
+B_NEW		= 0
+B_LOAD		= 1
+B_SAVE		= 2
+B_VIEW		= 3
+B_UNDO		= 4
+B_REDO		= 5
+B_CUT		= 6
+B_COPY		= 7
+B_PASTE		= 8
+B_DELETE	= 9
+B_ALL		= 10
+B_QUIT		= 11
+B_REW		= 12
+B_PLAY		= 13
+B_PAUSE		= 14
+B_STOP		= 15
+B_FF		= 16
+B_LOOP		= 17
+B_OCTM		= 18		; then + for each: B_OCTM+1 ...
+B_STEPM		= 20
+B_TEMPOM	= 22
+B_QPMM		= 24
+B_BARSM		= 26
+B_ROLLM		= 28
+B_SWINGM	= 30
+B_MIXM		= 32
+B_NOTEM		= 34		; the event's fields: note, volume, pan, filter
+B_VOLM		= 36
+B_PANM		= 38
+B_FILTM		= 40
+B_LENMM		= 42		; the length: -slot, -1, +1, +slot
+B_TRKL		= 46
+B_TRKR		= 47
+B_SLOAD		= 48		; the sounds view
+B_SDIR		= 49
+B_ROOTM		= 50
+B_SPLAY		= 52
+B_ASSIGN	= 53
+B_SCLEAR	= 54
+B_SRATE		= 55
+B_PAGEL		= 56
+B_PAGER		= 57
+B_TOGGLE	= 58		; (keys) space: play or pause
+B_FROMCUR	= 59		; Return: play from the cursor
+B_ENDT		= 60		; the event's end: REL or CUT
+NCMDS		= 61
+
+; button flags
+F_ROLL		= 1		; shown in the roll view
+F_SOUNDS	= 2		; in the sounds view
+F_BOTH		= 3
+F_REPEAT	= 4		; held down, it repeats
+
+RINGN		= 64		; the mouse's event ring
+
+; the direct page: the 68000's registers (4 bytes each), then scratch
+d0 = $00
+d1 = $04
+d2 = $08
+d3 = $0c
+d4 = $10
+d5 = $14
+d6 = $18
+d7 = $1c
+a0 = $20				; long pointers: bits 0-23 an address, then 0
+a1 = $24
+a2 = $28
+a3 = $2c
+a4 = $30
+a5 = $34
+t0 = $40				; scratch words: not kept across a call
+t1 = $42
+t2 = $44
+t3 = $46
+t4 = $48
+t5 = $4a
+t6 = $4c
+t7 = $4e
+mathsave = $50				; (the handler) the multiplier/divider's 6 bytes
+
+!macro A8 {
+	sep #$20
+	!as
+}
+!macro A16 {
+	rep #$20
+	!al
+}
+!macro X8 {
+	sep #$10
+	!rs
+}
+!macro X16 {
+	rep #$10
+	!rl
+}
+; a byte to a soft switch (A 16 bits wide before and after)
+!macro iob .addr, .val {
+	+A8
+	lda #.val
+	sta .addr
+	+A16
+}
+; A's low byte to a soft switch
+!macro iobA .addr {
+	+A8
+	sta .addr
+	+A16
+}
+; an MLI call: the call number, the parameter table (in this bank)
+!macro mlicall .call, .table {
+	jsl MLI
+	!byte .call
+	!24 (BANKNUM << 16) + .table
+}
+; a pseudo register (4 bytes) to the stack and back; a word of one
+!macro PUSHL .r {
+	pei (.r+2)
+	pei (.r)
+}
+!macro PULLL .r {
+	pla
+	sta .r
+	pla
+	sta .r+2
+}
+!macro PUSHW .r {
+	pei (.r)
+}
+!macro PULLW .r {
+	pla
+	sta .r
+}
+; long pointer .p = the address .v (a constant)
+!macro LEAL .v, .p {
+	lda #(.v) & $ffff
+	sta .p
+	lda #((.v) >> 16) & $ffff
+	sta .p+2
+}
+; long pointer .p = .v, an address in this bank
+!macro LEAB .v, .p {
+	lda #.v
+	sta .p
+	lda #BANKNUM
+	sta .p+2
+}
+; 32 bit moves and sums (absolute or direct page)
+!macro MOV32 .s, .d {
+	lda .s
+	sta .d
+	lda .s+2
+	sta .d+2
+}
+!macro ADD32 .a, .b, .d {		; d = a + b
+	lda .a
+	clc
+	adc .b
+	sta .d
+	lda .a+2
+	adc .b+2
+	sta .d+2
+}
+!macro SUB32 .a, .b, .d {		; d = a - b (carry clear: it went below 0)
+	lda .a
+	sec
+	sbc .b
+	sta .d
+	lda .a+2
+	sbc .b+2
+	sta .d+2
+}
+!macro CMP32 .a, .b {			; carry set: a >= b (unsigned); Z set: a = b
+	lda .a+2
+	cmp .b+2
+	bne +
+	lda .a
+	cmp .b
++
+}
+!macro LDI32 .v, .d {			; d = the constant v
+	lda #(.v) & $ffff
+	sta .d
+	lda #((.v) >> 16) & $ffff
+	sta .d+2
+}
+!macro ADDI32 .v, .d {			; d += the constant v
+	lda .d
+	clc
+	adc #(.v) & $ffff
+	sta .d
+	lda .d+2
+	adc #((.v) >> 16) & $ffff
+	sta .d+2
+}
+!macro CLR32 .d {
+	stz .d
+	stz .d+2
+}
+; carry: set/clear, as a routine's result
+!macro OK {
+	clc
+}
+!macro FAIL {
+	sec
+}
+
+	* = $0000
+	!al
+	!rl
+
+!zone start
+start:
+	php
+	phb
+	phd
+	clc
+	xce
+	rep #$30
+	phk
+	plb
+	tsc
+	sta oldsp
+	lda #MYSTACK
+	tcs
+	lda #MYDP
+	tcd
+	+A8
+	lda IO_VIDMODE
+	sta oldmode
+	lda #6
+	sta IO_VIDMODE
+	lda #0
+	sta IO_GR_SPRITES_ON		; (MOUSE_ON gives the cursor a sprite table)
+	sta IO_GR_LAYER
+	sta IO_GR_LAYER+1
+	sta IO_GR_LAYER+2
+	sta IO_GR_LAYER+3
+	sta IO_KEYQ_CLEAR
+	+A16
+	stz rhead
+	stz rtail
+	jsr clearpal			; no sounds
+	jsr initsong			; an empty song, its settings
+	lda #B_NOTEM
+	sta lastfield
+	stz view
+	stz drag
+	lda #$ffff
+	sta rptid
+	stz prevcnt
+	stz playing
+	stz ended
+	stz quitreq
+	lda #$ffff
+	sta shownpos
+	+A8
+	lda #$80			; the sound: on
+	sta IO_SND_ON
+	lda #$ff
+	sta IO_SND_MASTER_VOL
+	sta IO_SND_MASTER_VOL+1
+	+A16
+	jsr setmix
+	jsr setmutes
+	; the tempo lock, with interrupts held off: enabled, stopped at 0:0:0 (the strobe the
+	; enable sets taken, so the first PLAY plays 0:0:0)
+	sei
+	+iob IO_TEMPO_PPQ, PPQ
+	jsr settempo
+	+A8
+	lda #$80
+	sta IO_TEMPO_ENABLE
+	lda #0
+	sta IO_TEMPO_STARTSTOP
+	sta IO_TEMPO_PULSE_STROBE
+	sta IO_TEMPO_RESET
+	+A16
+	lda #IRQ_ADD
+	ldx #tempoirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	cli
+	jsr drawall
+	lda #MOUSE_CALLBACK
+	ldx #callback
+	ldy #BANKNUM
+	jsl SYSVEC
+	lda #MOUSE_ON
+	jsl SYSVEC
+	bcc +
+	jmp nomouse
++	+LEAB s_hello, a0
+	jsr message
+.loop:
+	jsr getevent
+	bcs .tick
+	jsr mouseevent
+	bra .loop
+.tick:
+	+A8				; 60 times a second
+	lda IO_TICKS
+	cmp lasttick
+	beq .k8
+	sta lasttick
+	+A16
+	jsr tick
+	bra .key
+.k8:	+A16
+.key:
+	lda quitreq
+	and #$00ff
+	bne .quit
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .loop
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	+iobA IO_KEYQ_DEQUEUE
+	stz d0+2
+	jsr keycmd
+	bra .loop
+.quit:
+	lda #MOUSE_OFF
+	jsl SYSVEC
+	lda #MOUSE_CALLBACK
+	ldx #0
+	ldy #0
+	jsl SYSVEC
+	lda #MOUSE_SHOW			; (the next program finds the cursor shown, an arrow)
+	jsl SYSVEC
+	lda #MOUSE_SHAPE
+	ldx #0
+	jsl SYSVEC
+exit:
+	+iob IO_TEMPO_ENABLE, 0		; (no more pulses)
+	lda #IRQ_REMOVE
+	ldx #tempoirq
+	ldy #BANKNUM
+	jsl SYSVEC
+	+iob IO_SND_ON, 0		; (every voice stops)
+	+A8
+	lda oldmode
+	sta IO_VIDMODE
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	sta IO_KEYQ_CLEAR
+	+A16
+	lda oldsp
+	tcs
+	pld
+	plb
+	plp
+	rtl
+
+!zone nomouse
+nomouse:
+	+LEAB s_nomouse, a0
+	jsr message
+.w:	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .w
+	jmp exit
+
+; a new song: its settings, no events, the undo history empty, the cursor at the start
+!zone initsong
+initsong:
+	lda #120
+	sta bpm
+	lda #4
+	sta qpm
+	lda #50
+	sta swing
+	lda #16
+	sta bars
+	lda #3				; 4 slots a quarter
+	sta roll
+	lda #1
+	sta loopon
+	sta step
+	lda #4
+	sta octave
+	lda #2
+	sta mix
+	ldx #0				; track n plays sound n
+	+A8
+.t:	txa
+	sta trksnd,x
+	inx
+	cpx #NTRK
+	bcc .t
+	+A16
+	stz mute
+	stz mute+2
+	stz solo
+	stz solo+2
+	lda #60+80*256			; the event new notes are made from
+	sta dcell+CE_NOTE
+	stz dcell+CE_PAN		; (and the filter)
+	lda #6
+	sta dcell+CE_LEN
+	stz dcell+CE_FLAGS
+	stz curtrk
+	stz currow
+	stz toprow
+	stz trkleft
+	stz selon
+	stz palsel
+	stz dirty
+	+LEAB songname, a0
+	+LEAB s_untitled, a1
+	jsr strcpy
+	stz clipok			; (the clipboard empty)
+	stz undobase
+	stz undobase+2
+	+LDI32 GRID, gridhi		; no events: the grid cleared as derive makes it
+	+LDI32 GRID, gridkeep
+	jmp derive
+
+; what follows from the settings: the slot (pulses a row), the song's length in pulses, its
+; rows, the most measures it can have
+!zone derive
+derive:
+	lda roll
+	asl
+	tax
+	lda #PPQ
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda rolltab,x
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta slot
+	lda qpm				; pulses a measure
+	asl
+	asl
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta mlen
+	lda poolbot			; the most measures: as many pulses as memory holds (up
+	sec				; to the sounds), MAXP at most
+	sbc #GRID & $ffff
+	sta t0
+	lda poolbot+2
+	sbc #GRID >> 16
+	sta t1				; t1:t0 / 256
+	lda t0
+	xba
+	and #$00ff
+	sta t0
+	lda t1
+	xba
+	and #$ff00
+	ora t0
+	sta t0				; (the low word)
+	lda t1
+	xba
+	and #$00ff
+	bne .max			; (over 16M: MAXP)
+	lda t0
+	cmp #MAXP
+	bcc .m
+.max:	lda #MAXP
+.m:	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mlen
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	bne .m1
+	lda #1
+.m1:	sta maxbars
+	lda bars
+	cmp maxbars
+	bcc .b
+	beq .b
+	lda maxbars
+	sta bars
+.b:	sta IO_MATH_A			; the song's pulses: bars x mlen
+	lda #0
+	sta IO_MATH_A+2
+	lda mlen
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	sta songp
+	stz songp+2
+	lda slot			; its rows
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta nrows
+	lda currow			; the cursor inside the song
+	cmp nrows
+	bcc .c
+	lda nrows
+	dec
+	sta currow
+.c:	jmp setgrid
+
+; the tempo lock's settings: the tempo (32 less), the swing, the quarters a measure
+settempo:
+	lda bpm
+	sec
+	sbc #32
+	+iobA IO_TEMPO_BPM
+	lda swing
+	+iobA IO_TEMPO_SWING
+	lda qpm
+	+iobA IO_TEMPO_QPM
+	rts
+
+setmix:
+	lda mix
+	+iobA IO_SND_MIX
+	rts
+
+; the tracks muted and soloed to the sound's IO_SND_MUTE and IO_SND_SOLO (bit n: track n)
+setmutes:
+	lda mute
+	sta IO_SND_MUTE
+	lda mute+2
+	sta IO_SND_MUTE+2
+	lda solo
+	sta IO_SND_SOLO
+	lda solo+2
+	sta IO_SND_SOLO+2
+	rts
+
+; 60 times a second: a song that ended, the position, following it, the preview's end, a
+; button held down
+!zone tick
+tick:
+	lda ended
+	and #$00ff
+	beq .pos
+	stz ended			; the end (not looping): the notes let go, back to the start
+	stz playing
+	jsr releaseall
+	jsr pos0
+	jsr drawtransport
+.pos:	jsr curpulse			; the position the tempo lock shows
+	lda d0
+	cmp shownpos
+	bne +
+	jmp .prev
++	sta shownpos
+	jsr drawpos
+	lda view
+	beq +
+	jmp .prev
++	lda d0				; its row
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta t0
+	lda playing			; playing: the roll follows it
+	beq .lab
+	lda t0
+	cmp nrows
+	bcs .lab
+	cmp toprow
+	bcc .jump
+	lda toprow
+	clc
+	adc #NROWS
+	sta t1
+	lda t0
+	cmp t1
+	bcc .lab
+.jump:	lda t0
+	sta toprow
+	jsr clamptop
+	jsr drawgrid
+	bra .prev
+.lab:	jsr drawlabels
+.prev:	lda prevcnt			; a note being tried: let go when its time is up
+	beq .rpt
+	dec prevcnt
+	bne .rpt
+	lda prevvoice
+	+iobA IO_SND_RELEASE
+.rpt:	lda rptid			; a button held: again, 12 times a second
+	bmi .r
+	dec rptcnt
+	bne .r
+	lda #5
+	sta rptcnt
+	lda rptid
+	sta d0
+	stz d0+2
+	jmp command
+.r:	rts
+
+; d0 = the absolute pulse the tempo lock shows (songp if it's past the song). (The
+; handler uses it too: only pseudo registers, and the multiplier)
+!zone curpulse
+curpulse:
+	lda IO_TEMPO_MEASURE
+	cmp bars
+	bcs .past
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mlen
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_TEMPO_QUARTER		; + quarter x 24 + pulse
+	and #$00ff
+	asl
+	asl
+	asl
+	sta d0
+	asl
+	clc
+	adc d0
+	sta d0
+	lda IO_TEMPO_PULSE
+	and #$00ff
+	clc
+	adc d0
+	clc
+	adc IO_MATH_A
+	sta d0
+	lda IO_MATH_A+2
+	adc #0
+	sta d0+2
+	+CMP32 d0, songp
+	bcc .r
+.past:	+MOV32 songp, d0
+.r:	rts
+
+; the position: 0:0:0 (the next pulse plays it)
+pos0:
+	+A8
+	lda #0
+	sta IO_TEMPO_MEASURE
+	sta IO_TEMPO_MEASURE+1
+	sta IO_TEMPO_QUARTER
+	sta IO_TEMPO_PULSE
+	+A16
+	rts
+
+; the position: pulse d0 (the word; the next pulse plays it)
+!zone setpos
+setpos:
+	lda d0
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mlen
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta IO_TEMPO_MEASURE
+	lda IO_MATH_B			; the rest: quarters and pulses
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #PPQ
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	+iobA IO_TEMPO_QUARTER
+	lda IO_MATH_B
+	+iobA IO_TEMPO_PULSE
+	rts
+
+; every voice let go (the notes ring out); the gates cleared
+!zone releaseall
+releaseall:
+	ldx #0
+.r:	stz gates,x
+	txa
+	lsr
+	+iobA IO_SND_RELEASE
+	inx
+	inx
+	cpx #NTRK*2
+	bcc .r
+	rts
+
+; every voice stopped at once
+!zone silence
+silence:
+	+iob IO_SND_ALLNOTESOFF, 0
+	ldx #NTRK*2-2
+.g:	stz gates,x
+	dex
+	dex
+	bpl .g
+	stz prevcnt
+	rts
+
+; ---- interrupt time ---------------------------------------------------------------------
+
+; the tempo lock's handler, in the system ROM's IRQ chain. Its interrupt: a pulse
+; (IO_TEMPO_PULSE_STROBE). It takes it; counts down the gates (a release when one runs
+; out); plays each track's event at this pulse (its gate: the event's length); and at the
+; song's last pulse goes back to the start (looping) or stops. Carry clear: it was ours.
+; Its own direct page; the multiplier/divider saved and restored (the main program may be
+; using it)
+!zone tempoirq
+tempoirq:
+	+A8
+	lda IO_TEMPO_PULSE_STROBE
+	bmi .mine
+	+A16
+	sec
+	rtl
+.mine:	!as				; (8 bits wide here)
+	lda #0
+	sta IO_TEMPO_PULSE_STROBE
+	+A16
+	phb
+	phd
+	phk
+	plb
+	lda #IRQDP
+	tcd
+	lda IO_MATH_A
+	sta mathsave
+	lda IO_MATH_A+2
+	sta mathsave+2
+	lda IO_MATH_B
+	sta mathsave+4
+	jsr curpulse
+	+CMP32 d0, songp
+	bcc +
+	jmp .last			; (past the end: moved there)
++	lda d0
+	sta d7				; d7: the pulse
+	ldx #0				; the gates
+.g:	lda gates,x
+	beq .gn
+	dec
+	sta gates,x
+	bne .gn
+	txa
+	lsr
+	tay
+	lda gatecut,y			; (a CUT event stops at once)
+	and #$00ff
+	bne .cut
+	tya
+	+iobA IO_SND_RELEASE
+	bra .gn
+.cut:	tya
+	+iobA IO_SND_OFF
+.gn:	inx
+	inx
+	cpx #NTRK*2
+	bcc .g
+	lda d7				; each track's cell at this pulse: GRID + pulse x 256
+	xba
+	and #$ff00
+	sta a2
+	lda d7
+	xba
+	and #$00ff
+	clc
+	adc #GRID >> 16
+	sta a2+2
+	stz d6				; d6: the track
+.t:	lda [a2]
+	and #$00ff
+	beq .tn
+	lda d6
+	sta d0
+	+MOV32 a2, a0
+	jsr playcell
+	lda d6
+	asl
+	tax
+	ldy #CE_LEN
+	lda [a2],y
+	sta gates,x
+	ldy #CE_FLAGS
+	lda [a2],y
+	and #1
+	ldx d6
+	+A8
+	sta gatecut,x
+	+A16
+.tn:	lda a2
+	clc
+	adc #8
+	sta a2
+	inc d6
+	lda d6
+	cmp #NTRK
+	bcc .t
+	lda d7				; the last pulse?
+	inc
+	cmp songp
+	bcc .done
+.last:	lda loopon
+	beq .end
+	jsr pos0			; (the next pulse plays 0:0:0)
+	bra .done
+.end:	+iob IO_TEMPO_STARTSTOP, 0
+	lda #1
+	sta ended
+.done:	lda mathsave
+	sta IO_MATH_A
+	lda mathsave+2
+	sta IO_MATH_A+2
+	lda mathsave+4
+	sta IO_MATH_B
+	pld
+	plb
+	clc
+	rtl
+
+; play the event at a0 on track d0's voice, with the track's sound
+!zone playcell
+playcell:
+	+PUSHL a3
+	ldx d0
+	lda trksnd,x
+	and #$00ff
+	xba				; x 64
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a3
+	lda #PAL >> 16
+	sta a3+2
+	jsr playnote
+	+PULLL a3
+	rts
+
+; play the event at a0 (its note, volume, pan, filter) on voice d0 with the sound at a3
+; (nothing if there's none). The registers: 0-3 the sound and its loop, 4 the rate, 5 the
+; volume, 6 the pan, 7 the filter; then a trigger
+!zone playnote
+playnote:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	ldy #PE_BASE
+	lda [a3],y
+	sta d2
+	sta d4
+	iny
+	iny
+	lda [a3],y
+	sta d2+2
+	sta d4+2
+	ora d2
+	bne +
+	jmp .r
++	stz d1				; 0: the start
+	jsr setreg
+	ldy #PE_LEN			; 1: the end (its last sample)
+	lda d4
+	clc
+	adc [a3],y
+	sta d2
+	iny
+	iny
+	lda d4+2
+	adc [a3],y
+	sta d2+2
+	lda d2
+	sec
+	sbc #1
+	sta d2
+	lda d2+2
+	sbc #0
+	sta d2+2
+	lda #1
+	sta d1
+	jsr setreg
+	+CLR32 d2			; 2, 3: the loop (0, 0: none)
+	+CLR32 d3
+	ldy #PE_LE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .nl
+	ldy #PE_LS
+	lda d4
+	clc
+	adc [a3],y
+	sta d2
+	iny
+	iny
+	lda d4+2
+	adc [a3],y
+	sta d2+2
+	ldy #PE_LE
+	lda d4
+	clc
+	adc [a3],y
+	sta d3
+	iny
+	iny
+	lda d4+2
+	adc [a3],y
+	sta d3+2
+.nl:	lda #2
+	sta d1
+	jsr setreg
+	+MOV32 d3, d2
+	lda #3
+	sta d1
+	jsr setreg
+	lda [a0]			; 4: the rate for the note (CE_NOTE)
+	and #$00ff
+	sta d1
+	ldy #PE_ROOT
+	lda [a3],y
+	and #$00ff
+	sta t0
+	lda d1
+	sec
+	sbc t0
+	sta d1
+	ldy #PE_RATE
+	lda [a3],y
+	sta d2
+	stz d2+2
+	jsr noterate
+	lda #4
+	sta d1
+	jsr setreg
+	ldy #CE_VOL			; 5: the volume, 0-99 to 0-FFFF
+	lda [a0],y
+	and #$00ff
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #662
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A+2
+	beq +
+	lda #$ffff
+	bra ++
++	lda IO_MATH_A
+++	sta d2
+	stz d2+2
+	lda #5
+	sta d1
+	jsr setreg
+	ldy #CE_PAN			; 6: the pan, -50 .. 50 to -32750 .. 32750
+	lda [a0],y
+	and #$00ff
+	cmp #$0080
+	bcc +
+	ora #$ff00
++	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #655
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 2
+	lda IO_MATH_A
+	sta d2
+	stz d2+2
+	lda #6
+	sta d1
+	jsr setreg
+	ldy #CE_FILT			; 7: the filter's cutoff (0: none)
+	lda [a0],y
+	and #$00ff
+	asl
+	tax
+	lda filttab,x
+	sta d2
+	stz d2+2
+	lda #7
+	sta d1
+	jsr setreg
+	lda d0
+	+iobA IO_SND_TRIGGER
+.r:	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	rts
+
+; d2 = the rate (d2's word, the sound's) for a note d1 (a word) semitones above its root
+; (below if negative): times 2^(d1 / 12), 1-28000
+!zone noterate
+noterate:
+	lda d1
+	clc
+	adc #120			; (10 octaves up, to divide)
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #12
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3		; the octave + 10, the semitone
+	lda IO_MATH_A
+	sta t0
+	lda IO_MATH_B
+	asl
+	tax
+	lda semitab,x			; the rate times 2^(semitone / 12), times 32768
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda d2
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	sta d2
+	lda IO_MATH_A+2
+	sta d2+2
+	lda #25				; then / 2^(15 - octave)
+	sec
+	sbc t0
+	bmi .hi
+	tax
+	beq .s0
+.sh:	lsr d2+2
+	ror d2
+	dex
+	bne .sh
+.s0:	lda d2+2
+	bne .hi
+	lda d2
+	cmp #28000+1
+	bcc .lo
+.hi:	+LDI32 28000, d2
+.lo:	lda d2
+	ora d2+2
+	bne .r
+	lda #1
+	sta d2
+.r:	rts
+
+; register d1 of voice d0 to d2 (the low 3 bytes)
+setreg:
+	lda d2
+	sta IO_SND_REG
+	lda d2+2
+	and #$00ff
+	sta IO_SND_REG+2
+	+A8
+	lda d1
+	sta IO_SND_REG_SELECT
+	lda d0
+	sta IO_SND_REG_WRITE
+	+A16
+	rts
+
+; try the event at a0 on track d0 (its voice, its sound), outside the interrupt: let go
+; after a third of a second
+trycell:
+	php
+	sei
+	jsr playcell
+	plp
+	lda d0
+	sta prevvoice
+	lda #20
+	sta prevcnt
+	rts
+
+; try the note at a0 with the sound at a3 on track d0's voice
+trynote:
+	php
+	sei
+	jsr playnote
+	plp
+	lda d0
+	sta prevvoice
+	lda #20
+	sta prevcnt
+	rts
+
+; ---- the mouse --------------------------------------------------------------------------
+
+; the callback (interrupt time): A = the event + 256 x the button, X = x, Y = y; D and DB
+; the interrupted program's (so: this bank, and no direct page). Into the ring (a move
+; right behind a move takes its place). A ring entry: the event, the button, x, y (words)
+!zone callback
+callback:
+	phb
+	phk
+	plb
+	pha				; (on the stack: 5,s the event, 3,s x, 1,s y)
+	phx
+	phy
+	lda rhead
+	cmp rtail
+	beq .add
+	dec
+	and #RINGN-1
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	cmp #3
+	bne .add
+	lda 5,s
+	and #$00ff
+	cmp #3
+	bne .add
+	jsr .store			; (in the place of the move before)
+	bra .full
+.add:	lda rhead
+	inc
+	and #RINGN-1
+	cmp rtail
+	beq .full
+	lda rhead
+	asl
+	asl
+	asl
+	tax
+	jsr .store
+	lda rhead
+	inc
+	and #RINGN-1
+	sta rhead
+.full:	ply
+	plx
+	pla
+	plb
+	rtl
+.store:	lda 7,s				; (past the return address: 7,s the event, 5,s x, 3,s y)
+	and #$00ff
+	sta ring,x
+	lda 7,s
+	xba
+	and #$00ff
+	sta ring+2,x
+	lda 5,s
+	sta ring+4,x
+	lda 3,s
+	sta ring+6,x
+	rts
+
+; the next event from the ring: d0 = the event, d1 = x, d2 = y, d3 = the button, carry
+; clear; carry set if there's none
+!zone getevent
+getevent:
+	lda rtail
+	cmp rhead
+	beq .none
+	asl
+	asl
+	asl
+	tax
+	lda ring,x
+	sta d0
+	lda ring+2,x
+	sta d3
+	lda ring+4,x
+	sta d1
+	lda ring+6,x
+	sta d2
+	stz d0+2
+	stz d1+2
+	stz d2+2
+	stz d3+2
+	lda rtail
+	inc
+	and #RINGN-1
+	sta rtail
+	clc
+	rts
+.none:	sec
+	rts
+
+flushevents:
+	lda rhead
+	sta rtail
+	stz drag
+	lda #$ffff
+	sta rptid
+	rts
+
+; A / X, unsigned 16 bits: A = the quotient, X = the remainder (the divider)
+p2_div:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	lda #0
+	sta IO_MATH_A+2
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+; A = A x X, unsigned (the low word; the multiplier)
+p2_mul:
+	sta IO_MATH_A
+	txa
+	sta IO_MATH_B
+	lda #0
+	sta IO_MATH_A+2
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	rts
+
+; an event: d0 = 1 press, 2 release, 3 move; d1 = x, d2 = y, d3 = the button
+!zone mouseevent
+mouseevent:
+	lda d0
+	cmp #2
+	bne .nr
+	stz drag			; a release: no drag, no button held
+	lda #$ffff
+	sta rptid
+	rts
+.nr:	cmp #3
+	bne .press
+	lda drag			; a move: the drag goes on
+	cmp #1
+	bne +
+	jmp selmove
++	cmp #2
+	bne +
+	jmp sizemove
++	rts
+.press:	lda d3				; the wheel
+	cmp #4
+	bne +
+	jmp .wup
++	cmp #5
+	bne +
+	jmp .wdn
++	jsr hitbutton
+	bcs .area
+	lda d3
+	cmp #1
+	beq +
+	jmp .r
++	ldy #6				; a button: its control (held, it repeats)
+	lda [a1],y
+	sta d0
+	stz d0+2
+	ldy #12
+	lda [a1],y
+	and #F_REPEAT
+	bne +
+	jmp command
++	lda d0
+	sta rptid
+	lda #20
+	sta rptcnt
+	lda #3
+	sta drag
+	jmp command
+.area:	lda view
+	bne .sv
+	lda d2				; the roll: the headings, the positions, the cells
+	cmp #HEADY
+	bcc .r
+	cmp #GRIDY-2
+	bcs +
+	jmp headclick
++	cmp #GRIDY+NROWS*ROWH
+	bcs .r
+	lda d1
+	cmp #LABW
+	bcs +
+	jmp labelclick
++	cmp #LABW+NVIS*TRKW
+	bcs .r
+	lda d3
+	cmp #1
+	bne +
+	jmp gridpress
++	cmp #3
+	bne .r
+	jmp gridright
+.sv:	lda d2				; the sounds view: the list
+	cmp #LISTY
+	bcc .r
+	cmp #LISTY+NROWS*ROWH
+	bcs .r
+	lda d3
+	cmp #1
+	bne .r
+	jmp listclick
+.r:	rts
+.wup:	lda #-4
+	bra +
+.wdn:	lda #4
++	sta d0
+	stz d0+2
+	jmp wheel
+
+; a1 = the button at d1, d2 (shown in this view), carry clear; carry set if none
+!zone hitbutton
+hitbutton:
+	lda #F_ROLL
+	ldx view
+	beq .v
+	lda #F_SOUNDS
+.v:	sta t0
+	ldx #0
+.b:	lda btns,x
+	bmi .none
+	lda btns+12,x
+	and t0
+	beq .n
+	lda d1
+	cmp btns,x
+	bcc .n
+	lda btns,x
+	clc
+	adc btns+4,x
+	sta t1
+	lda d1
+	cmp t1
+	bcs .n
+	lda d2
+	cmp btns+2,x
+	bcc .n
+	lda btns+2,x
+	clc
+	adc #BTNH
+	sta t1
+	lda d2
+	cmp t1
+	bcs .n
+	txa
+	clc
+	adc #btns
+	sta a1
+	lda #BANKNUM
+	sta a1+2
+	clc
+	rts
+.n:	txa
+	clc
+	adc #16
+	tax
+	bra .b
+.none:	sec
+	rts
+
+; the wheel, d0 = -4 or 4: the roll scrolls (the sounds view: a page)
+!zone wheel
+wheel:
+	lda view
+	bne .s
+	lda toprow
+	clc
+	adc d0
+	sta toprow
+	jsr clamptop
+	jmp drawgrid
+.s:	lda d0
+	bpl +
+	jmp c_pagel
++	jmp c_pager
+
+; d0 = the track, d1 = the row of the cell at x = d1, y = d2 (kept inside the roll)
+!zone gridcell
+gridcell:
+	lda d1
+	sec
+	sbc #LABW
+	bpl .x1
+	lda #0
+.x1:	cmp #NVIS*TRKW
+	bcc .x2
+	lda #NVIS*TRKW-1
+.x2:	ldx #TRKW
+	jsr p2_div
+	clc
+	adc trkleft
+	sta d0
+	stz d0+2
+	lda d2
+	sec
+	sbc #GRIDY
+	bpl .y1
+	lda #0
+.y1:	cmp #NROWS*ROWH
+	bcc .y2
+	lda #NROWS*ROWH-1
+.y2:	ldx #ROWH
+	jsr p2_div
+	clc
+	adc toprow
+	cmp nrows
+	bcc .r
+	lda nrows
+	dec
+.r:	sta d1
+	stz d1+2
+	rts
+
+; bit X (0-31) as a long: t0 (low word), t1 (high word)
+p2_bit:
+	stz t0
+	stz t1
+	lda #1
+	cpx #16
+	bcc .lo
+	pha
+	txa
+	sec
+	sbc #16
+	tax
+	pla
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	sta t1
+	rts
+.lo:
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	sta t0
+	rts
+
+; a click on the tracks' headings: line 1 (the sound) chooses the track and shows the
+; sounds; line 2 has M (mute) and S (solo)
+!zone headclick
+headclick:
+	lda d1
+	sec
+	sbc #LABW
+	bpl +
+	jmp .r
++	ldx #TRKW
+	jsr p2_div
+	cmp #NVIS
+	bcc +
+	jmp .r
++	clc
+	adc trkleft			; d0: the track
+	sta d0
+	stz d0+2
+	stx d1				; d1: the x in its column
+	stz d1+2
+	lda d2
+	cmp #HEADY+10
+	bcc .name
+	lda d1
+	cmp #2
+	bcc .r
+	cmp #13
+	bcc .mute
+	cmp #15
+	bcc .r
+	cmp #26
+	bcs .r
+	ldx d0
+	jsr p2_bit
+	lda solo
+	eor t0
+	sta solo
+	lda solo+2
+	eor t1
+	sta solo+2
+	bra .ms
+.mute:	ldx d0
+	jsr p2_bit
+	lda mute
+	eor t0
+	sta mute
+	lda mute+2
+	eor t1
+	sta mute+2
+.ms:	jsr setmutes
+	jmp drawheader
+.name:	lda d0
+	sta curtrk
+	tax
+	lda trksnd,x
+	and #$00ff
+	sta d1
+	sta palsel
+	lda #1
+	sta view
+	stz selon
+	jsr drawall
+	+LEAB s_choose, a0
+	jmp message
+.r:	rts
+
+; a click on the rows' positions: playing goes on from there
+!zone labelclick
+labelclick:
+	lda d2
+	sec
+	sbc #GRIDY
+	ldx #ROWH
+	jsr p2_div
+	clc
+	adc toprow
+	sta d2
+	cmp nrows
+	bcs .r
+	ldx slot
+	jsr p2_mul
+	sta d0
+	stz d0+2
+	jmp setpos
+.r:	rts
+
+; the left button on a cell: the cursor there and a selection begun (a drag makes it);
+; on the bottom of an event's bar, its end is taken: a drag sets its length
+!zone gridpress
+gridpress:
+	lda d2				; d5: the y
+	sta d5
+	stz d5+2
+	jsr gridcell
+	+MOV32 d0, d6			; d6: the track, d7: the row
+	+MOV32 d1, d7
+	; the event whose bar ends near: the last one starting before the pulse 4 pixels down
+	lda d5
+	clc
+	adc #4
+	sta d0
+	stz d0+2
+	jsr ypulse
+	lda d0
+	cmp songp
+	bcc .p
+	lda songp
+.p:	sta d1
+	stz d1+2
+	cmp #0
+	bne +
+	jmp .sel
++	dec d1
+	+MOV32 d6, d0
+	jsr findback
+	bcc +
+	jmp .sel
++	+MOV32 d1, d3			; d3: its start
+	jsr evend			; d2: its end
+	lda toprow
+	ldx slot
+	jsr p2_mul
+	sta t0
+	lda d2				; (an end above the roll: no)
+	cmp t0
+	bcs +
+	jmp .sel
++	+MOV32 d2, d0
+	jsr pixely			; its bar's bottom: y1 - 4 .. y1 - 1
+	lda d5
+	cmp d0
+	bcc +
+	jmp .sel
++	lda d0
+	sec
+	sbc #4
+	sta d0
+	lda d5
+	cmp d0
+	bcs +
+	jmp .sel
++	lda d6				; taken
+	sta grabtrk
+	lda d3
+	sta grabq
+	lda #2
+	sta drag
+	+MOV32 d6, d0
+	lda #1
+	sta d1
+	stz d1+2
+	+MOV32 d3, d2
+	lda #1
+	sta d3
+	stz d3+2
+	jsr pushundo
+	lda d6
+	sta curtrk
+	lda grabq
+	ldx slot
+	jsr p2_div
+	sta currow
+	stz selon
+	jsr pickup
+	jmp showroll
+.sel:	lda d6				; the cursor, and a selection's anchor
+	sta curtrk
+	sta selat
+	sta selbt
+	lda d7
+	sta currow
+	sta selar
+	sta selbr
+	stz selon
+	lda #1
+	sta drag
+	jsr pickup
+	jmp showroll
+
+; a move while selecting: the selection to the cell under the pointer (the roll scrolls at
+; its edges)
+!zone selmove
+selmove:
+	stz d4				; d4: scrolled
+	stz d4+2
+	lda d2
+	cmp #GRIDY
+	bcs .d
+	lda toprow
+	beq .d
+	dec toprow
+	inc d4
+.d:	lda d2
+	cmp #GRIDY+NROWS*ROWH
+	bcc .l
+	lda toprow
+	clc
+	adc #NROWS
+	cmp nrows
+	bcs .l
+	inc toprow
+	inc d4
+.l:	lda d1
+	cmp #LABW
+	bcs .rt
+	lda trkleft
+	beq .rt
+	dec trkleft
+	inc d4
+.rt:	lda d1
+	cmp #LABW+NVIS*TRKW
+	bcc .c
+	lda trkleft
+	cmp #NTRK-NVIS
+	bcs .c
+	inc trkleft
+	inc d4
+.c:	jsr gridcell
+	lda d4
+	bne .new
+	lda d0
+	cmp selbt
+	bne .new
+	lda d1
+	cmp selbr
+	beq .r
+.new:	lda d0
+	sta selbt
+	sta curtrk
+	lda d1
+	sta selbr
+	sta currow
+	stz selon
+	lda d0
+	cmp selat
+	bne .on
+	lda d1
+	cmp selar
+	beq .show
+.on:	lda #1
+	sta selon
+.show:	jsr pickup
+	jmp showroll
+.r:	rts
+
+; a move while an event's end is held: its length to the pulse under the pointer
+!zone sizemove
+sizemove:
+	lda d2
+	cmp #GRIDY
+	bcs .y1
+	lda #GRIDY
+	sta d2
+.y1:	lda d2
+	cmp #GRIDY+NROWS*ROWH+1
+	bcc .y2
+	lda #GRIDY+NROWS*ROWH
+	sta d2
+.y2:	lda d2				; the end: the pulse at the pixel below, rounded
+	inc
+	sta d0
+	stz d0+2
+	jsr ypulser
+	lda d0
+	sec
+	sbc grabq
+	beq .one
+	bpl .l1
+.one:	lda #1
+.l1:	pha				; (the length)
+	lda grabtrk
+	sta d0
+	stz d0+2
+	lda grabq
+	sta d1
+	stz d1+2
+	jsr celladdr
+	+MOV32 d0, a0
+	pla
+	sta d1
+	ldy #CE_LEN
+	cmp [a0],y
+	beq .r
+	sta [a0],y
+	sta dcell+CE_LEN
+	lda #1
+	sta dirty
+	jsr drawgrid
+	jmp drawevbar
+.r:	rts
+
+; the right button on a cell: its event deleted, or (none there) a new one made from the
+; event's fields
+!zone gridright
+gridright:
+	jsr gridcell
+	lda d0
+	sta curtrk
+	lda d1
+	sta currow
+	stz selon
+	ldx slot
+	jsr p2_mul
+	sta d7				; d7: the row's first pulse
+	stz d7+2
+	sta d1
+	lda slot
+	sta d2
+	stz d2+2
+	jsr findev
+	bcs .new
+	+MOV32 d1, d2			; delete it
+	+PUSHW d0
+	lda #1
+	sta d1
+	stz d1+2
+	sta d3
+	stz d3+2
+	jsr pushundo
+	+PULLW d0
+	+MOV32 d2, d1
+	jsr celladdr
+	+MOV32 d0, a0
+	lda #0
+	ldy #0
+	sta [a0],y
+	ldy #2
+	sta [a0],y
+	ldy #4
+	sta [a0],y
+	ldy #6
+	sta [a0],y
+	bra .done
+.new:	+MOV32 d7, d1
+	lda dcell+CE_NOTE		; (a note: the one the fields show)
+	and #$00ff
+	sta d2
+	stz d2+2
+	jsr putevent
+.done:	lda #1
+	sta dirty
+	jmp showroll
+
+; a click on the sounds view's list: that sound chosen and tried
+!zone listclick
+listclick:
+	lda d2
+	sec
+	sbc #LISTY
+	ldx #ROWH
+	jsr p2_div
+	sta t0
+	lda palsel
+	and #$f0
+	clc
+	adc t0
+	sta palsel
+	jsr drawsounds
+	jmp c_splay
+
+; ---- keys -------------------------------------------------------------------------------
+
+; Z clear (A nonzero) if the key with HID code d1 is held (never, if the console has no
+; key map). The flag is set last: test it right after the call
+!zone held
+held:
+	lda IO_KEYMAP_OK
+	and #$0080
+	beq .r				; (A = 0, Z set)
+	lda d1
+	lsr
+	lsr
+	lsr
+	and #$001f
+	tax
+	lda IO_KEYMAP,x
+	and #$00ff
+	sta t0
+	lda d1
+	and #7
+	tax
+	lda #1
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	and t0
+.r:	rts
+
+; Z clear (A nonzero) if a Shift key is held (the flag set last)
+!zone shifted
+shifted:
+	+PUSHW d1
+	lda #$e1
+	sta d1
+	jsr held
+	bne .y
+	lda #$e5
+	sta d1
+	jsr held
+	bne .y
+	+PULLW d1
+	lda #0
+	rts
+.y:	+PULLW d1
+	lda #1
+	rts
+
+; a key d0. The codes the consoles share are told apart by the key map: 8 is Backspace or
+; Left, 9 Tab or Up, 3 Page Down or Ctrl-C, 18 Page Up or Ctrl-R, 22 Insert or Ctrl-V
+!zone keycmd
+keycmd:
+	lda d0
+	and #$00ff
+	sta d0
+	stz d0+2
+	cmp #27
+	bne +
+	jmp k_esc
++	cmp #13
+	bne +
+	jmp k_return
++	cmp #' '
+	bne .k8
+	lda #B_TOGGLE
+	jmp .cmd
+.k8:	cmp #8
+	bne .k9
+	lda #$2a
+	sta d1
+	jsr held
+	beq +
+	jmp k_delete
++	lda #-1
+	ldx #0
+	jmp .move
+.k9:	cmp #9
+	bne .k10
+	lda #$2b
+	sta d1
+	jsr held
+	beq .up
+	lda #1				; Tab: the next track
+	ldx #0
+	jmp .move
+.up:	lda #0
+	ldx #-1
+	jmp .move
+.k10:	cmp #10
+	bne .k11
+	lda #0
+	ldx #1
+	jmp .move
+.k11:	cmp #11
+	bne .k18
+	lda #1
+	ldx #0
+	jmp .move
+.k18:	cmp #18
+	bne .k3
+	lda #$4b
+	sta d1
+	jsr held
+	bne +
+	jmp .r
++	lda #0
+	ldx #-NROWS
+	jmp .move
+.k3:	cmp #3
+	bne .k22
+	lda #$4e
+	sta d1
+	jsr held
+	bne .pgdn
+	lda #B_COPY
+	jmp .cmd
+.pgdn:	lda #0
+	ldx #NROWS
+	jmp .move
+.k22:	cmp #22
+	bne .k127
+	lda #$49
+	sta d1
+	jsr held
+	beq +
+	jmp .r
++	lda #B_PASTE
+	jmp .cmd
+.k127:	cmp #127
+	bne +
+	jmp k_delete
++	ldx #0				; Ctrl and the other keys with a control
+.c:	lda ctrlkeys,x
+	and #$00ff
+	beq .notes
+	cmp d0
+	beq .cf
+	inx
+	inx
+	bra .c
+.cf:	lda ctrlkeys+1,x
+	and #$00ff
+	jmp .cmd
+.notes:	jsr upper			; a note: the piano keys
+	lda d0
+	and #$00ff
+	sta d0
+	ldx #0
+.n:	lda piano,x
+	and #$00ff
+	beq .r
+	cmp d0
+	beq .nf
+	inx
+	inx
+	bra .n
+.nf:	lda piano+1,x
+	and #$00ff
+	sta d0
+	stz d0+2
+	jmp k_note
+.r:	rts
+.cmd:	sta d0				; control A
+	stz d0+2
+	jmp command
+.move:	sta d0				; k_move: A tracks, X rows
+	stx d1
+	stz d0+2
+	stz d1+2
+	jmp k_move
+
+; Escape: the selection off; or the roll again (from the sounds); or stop
+!zone k_esc
+k_esc:
+	lda selon
+	beq .v
+	stz selon
+	jmp showroll
+.v:	lda view
+	beq .s
+	stz view
+	jmp drawall
+.s:	lda #B_STOP
+	sta d0
+	stz d0+2
+	jmp command
+
+; Return: the sounds view: the sound chosen for the cursor's track; the roll: play from the
+; cursor
+!zone k_return
+k_return:
+	lda #B_ASSIGN
+	ldx view
+	bne +
+	lda #B_FROMCUR
++	sta d0
+	stz d0+2
+	jmp command
+
+; Delete, Backspace: the selection's events, or the cursor's (the sounds view: the sound)
+!zone k_delete
+k_delete:
+	lda #B_SCLEAR
+	ldx view
+	bne +
+	lda #B_DELETE
++	sta d0
+	stz d0+2
+	jmp command
+
+; an arrow: the cursor d0 tracks and d1 rows on (with Shift, the selection with it). The
+; sounds view: the sound chosen, up and down
+!zone k_move
+k_move:
+	lda view
+	beq .roll
+	lda d1
+	clc
+	adc palsel
+	bpl .s1
+	lda #0
+.s1:	cmp #256
+	bcc .s2
+	lda #255
+.s2:	sta palsel
+	jmp drawsounds
+.roll:	lda d0
+	clc
+	adc curtrk
+	bpl .t1
+	lda #0
+.t1:	cmp #NTRK
+	bcc .t2
+	lda #NTRK-1
+.t2:	sta d0
+	lda d1
+	clc
+	adc currow
+	bpl .r1
+	lda #0
+.r1:	cmp nrows
+	bcc .r2
+	lda nrows
+	dec
+.r2:	sta d1
+	jsr shifted
+	beq .nosel
+	lda selon
+	bne .ext
+	lda curtrk			; (the selection starts at the cursor)
+	sta selat
+	lda currow
+	sta selar
+	lda #1
+	sta selon
+.ext:	lda d0
+	sta selbt
+	lda d1
+	sta selbr
+	bra .cur
+.nosel:	stz selon
+.cur:	lda d0
+	sta curtrk
+	lda d1
+	sta currow
+	jsr scrollto
+	jsr pickup
+	jmp showroll
+
+; a piano key: d0 semitones above C of the octave chosen. The roll: an event there, made
+; from the fields with this note, and the cursor STEP rows down; the sounds view: the
+; chosen sound tried at the note
+!zone k_note
+k_note:
+	lda octave
+	inc
+	ldx #12
+	jsr p2_mul
+	clc
+	adc d0
+	cmp #12
+	bcs .n1
+	lda #12
+.n1:	cmp #128
+	bcc .n2
+	lda #127
+.n2:	sta d0
+	+A8
+	sta dcell+CE_NOTE
+	+A16
+	lda view
+	beq +
+	jmp c_splay
++	lda d0
+	sta d2
+	stz d2+2
+	lda curtrk
+	sta d0
+	lda currow
+	ldx slot
+	jsr p2_mul
+	sta d1
+	stz d1+2
+	jsr putevent
+	lda currow			; the cursor on
+	clc
+	adc step
+	cmp nrows
+	bcc .c
+	lda nrows
+	dec
+.c:	sta currow
+	stz selon
+	lda #1
+	sta dirty
+	jsr scrollto
+	jmp showroll
+
+; a new event on track d0 at pulse d1: the fields' event with note d2 (its low byte);
+; tried at once
+!zone putevent
+putevent:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL a0
+	+PUSHL a1
+	lda d2				; (the note)
+	pha
+	+MOV32 d1, d2
+	lda #1
+	sta d1
+	stz d1+2
+	sta d3
+	stz d3+2
+	jsr pushundo
+	+MOV32 d2, d1
+	+PUSHW d0
+	jsr celladdr
+	+MOV32 d0, a0
+	+PULLW d0
+	ldy #0
+	lda dcell
+	sta [a0],y
+	ldy #2
+	lda dcell+2
+	sta [a0],y
+	ldy #4
+	lda dcell+4
+	sta [a0],y
+	ldy #6
+	lda dcell+6
+	sta [a0],y
+	pla
+	+A8
+	sta [a0]			; CE_NOTE
+	+A16
+	jsr trycell
+	+PULLL a1
+	+PULLL a0
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; ---- commands ---------------------------------------------------------------------------
+
+; control d0
+!zone command
+command:
+	lda d0
+	cmp #NCMDS
+	bcs .r
+	asl
+	tax
+	jmp (cmdtab,x)
+.r:	rts
+
+!zone c_new
+c_new:
+	jsr asklose
+	bcs .r
+	jsr stopplay
+	jsr initsong
+	jsr settempo
+	jsr setmix
+	jsr setmutes
+	jsr pos0
+	jsr drawall
+	+LEAB s_newsong, a0
+	jmp message
+.r:	rts
+
+!zone c_load
+c_load:
+	jsr asklose
+	bcs .r
+	+LEAB songname, a1
+	jsr askname
+	bcs .r
+	jsr stopplay
+	jsr loadfile
+.r:	rts
+
+!zone c_save
+c_save:
+	jsr savewarn
+	bcs .r
+	+LEAB songname, a1
+	jsr askname
+	bcs .r
+	jmp savesong
+.r:	rts
+
+!zone c_view
+c_view:
+	lda view
+	eor #1
+	sta view
+	stz selon
+	jmp drawall
+
+!zone c_quit
+c_quit:
+	+LEAB s_quit, a0
+	lda dirty
+	beq .a
+	+LEAB s_quitlose, a0
+.a:	jsr askyn
+	bcs .r
+	lda #1
+	sta quitreq
+.r:	rts
+
+; playing: PLAY goes on from the position; PAUSE stops there (or goes on); STOP stops and
+; goes back to the start; REW and FF move a measure
+!zone c_play
+c_play:
+	lda playing
+	bne .r
+	lda #1
+	sta playing
+	+iob IO_TEMPO_STARTSTOP, $80
+	jmp drawtransport
+.r:	rts
+
+c_toggle:
+c_pause:
+	lda playing
+	beq c_play
+stopplay:
+	+iob IO_TEMPO_STARTSTOP, 0
+	stz playing
+	jsr silence
+	jmp drawtransport
+
+c_stop:
+	jsr stopplay
+	jmp pos0
+
+c_fromcur:
+	lda currow
+	ldx slot
+	jsr p2_mul
+	sta d0
+	stz d0+2
+	jsr setpos
+	jmp c_play
+
+!zone c_rew
+c_rew:
+	jsr curpulse			; the measure's start, or (near it) the one before
+	lda d0
+	ldx mlen
+	jsr p2_div
+	cpx #PPQ/2
+	bcs .m
+	dec
+	bpl .m
+	lda #0
+.m:	ldx mlen
+	jsr p2_mul
+	sta d0
+	stz d0+2
+	jmp setpos
+
+!zone c_ff
+c_ff:
+	jsr curpulse			; the next measure's start (if there is one)
+	lda d0
+	ldx mlen
+	jsr p2_div
+	inc
+	cmp bars
+	bcs .r
+	ldx mlen
+	jsr p2_mul
+	sta d0
+	stz d0+2
+	jmp setpos
+.r:	rts
+
+c_loop:
+	lda loopon
+	eor #1
+	sta loopon
+	jmp drawtransport
+
+; the settings: the word at a0 plus d1, kept within d2 .. d3 (signed); d4 nonzero if it
+; changed
+!zone bump
+bump:
+	lda [a0]
+	clc
+	adc d1
+	sta d0
+	sec				; below d2?
+	sbc d2
+	bvc +
+	eor #$8000
++	bpl .q1
+	lda d2
+	sta d0
+.q1:	lda d3				; above d3?
+	sec
+	sbc d0
+	bvc +
+	eor #$8000
++	bpl .q2
+	lda d3
+	sta d0
+.q2:	stz d4
+	stz d4+2
+	lda d0
+	cmp [a0]
+	beq .r
+	sta [a0]
+	lda #1
+	sta d4
+.r:	rts
+
+c_octm:	lda #-1
+	bra c_oct
+c_octp:	lda #1
+c_oct:	sta d1
+	+LEAB octave, a0
+	stz d2
+	lda #8
+	sta d3
+	jsr bump
+	jmp drawvalues
+
+c_stepm: lda #-1
+	bra c_step
+c_stepp: lda #1
+c_step:	sta d1
+	+LEAB step, a0
+	stz d2
+	lda #16
+	sta d3
+	jsr bump
+	jmp drawvalues
+
+!zone c_tempo
+c_tempom: lda #-1
+	bra c_tempo
+c_tempop: lda #1
+c_tempo: sta d1
+	+LEAB bpm, a0
+	lda #32
+	sta d2
+	lda #287
+	sta d3
+	jsr bump
+	jsr settempo
+	lda d4
+	beq .r
+	lda #1
+	sta dirty
+.r:	jmp drawvalues
+
+!zone c_swing
+c_swingm: lda #-1
+	bra c_swing
+c_swingp: lda #1
+c_swing: sta d1
+	+LEAB swing, a0
+	lda #50
+	sta d2
+	lda #75
+	sta d3
+	jsr bump
+	jsr settempo
+	lda d4
+	beq .r
+	lda #1
+	sta dirty
+.r:	jmp drawvalues
+
+!zone c_mix
+c_mixm:	lda #1				; (less: a bigger divisor)
+	bra c_mix
+c_mixp:	lda #-1
+c_mix:	sta d1
+	+LEAB mix, a0
+	stz d2
+	lda #5
+	sta d3
+	jsr bump
+	jsr setmix
+	lda d4
+	beq .r
+	lda #1
+	sta dirty
+.r:	jmp drawvalues
+
+!zone c_qpm
+c_qpmm:	lda #-1
+	bra c_qpm
+c_qpmp:	lda #1
+c_qpm:	sta d1
+	+LEAB qpm, a0
+	lda #1
+	sta d2
+	lda #32
+	sta d3
+	jsr bump
+	lda d4
+	beq .r
+	jsr settempo
+	jmp c_song
+.r:	rts
+
+!zone c_bars
+c_barsm: lda #-1
+	bra c_bars
+c_barsp: lda #1
+c_bars:	sta d1
+	+LEAB bars, a0
+	lda #1
+	sta d2
+	lda maxbars
+	sta d3
+	jsr bump
+	lda d4
+	beq c_songr
+; the song's shape changed: what follows from it, and the screen (the sounds view shows
+; the room left)
+c_song:	jsr derive
+	stz selon
+	jsr clamptop
+	lda #1
+	sta dirty
+	jsr drawvalues
+	lda view
+	bne +
+	jmp drawgrid
++	jmp drawsounds
+c_songr: rts
+
+!zone c_roll
+c_rollm: lda #-1
+	bra c_roll
+c_rollp: lda #1
+c_roll:	sta d1
+	lda slot			; (the old slot: the cursor stays at its pulse)
+	sta d5
+	lda currow
+	sta d6
+	lda toprow
+	sta d7
+	+LEAB roll, a0
+	stz d2
+	lda #6
+	sta d3
+	jsr bump
+	lda d4
+	beq .r
+	jsr derive
+	lda d6
+	ldx d5
+	jsr p2_mul			; (the 32 bit product stays in IO_MATH_A)
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta currow
+	lda d7
+	ldx d5
+	jsr p2_mul
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta toprow
+	jmp c_song
+.r:	rts
+
+; the event's fields: the selection's events, or the cursor's (and the fields new events
+; are made from). fieldchange: d0 the field, d1 the change
+c_notem: lda #0
+	ldx #-1
+	bra c_field
+c_notep: lda #0
+	ldx #1
+	bra c_field
+c_volm:	lda #1
+	ldx #-1
+	bra c_field
+c_volp:	lda #1
+	ldx #1
+	bra c_field
+c_panm:	lda #2
+	ldx #-1
+	bra c_field
+c_panp:	lda #2
+	ldx #1
+	bra c_field
+c_filtm: lda #3
+	ldx #-1
+	bra c_field
+c_filtp: lda #3
+	ldx #1
+	bra c_field
+c_lenmm: lda #0
+	sec
+	sbc slot
+	tax
+	lda #4
+	bra c_field
+c_lenm:	lda #4
+	ldx #-1
+	bra c_field
+c_lenp:	lda #4
+	ldx #1
+	bra c_field
+c_lenpp: lda #4
+	ldx slot
+	bra c_field
+c_endt:	lda #5
+	ldx #1
+c_field: sta d0				; d0 the field, d1 the change (a word, signed)
+	stz d0+2
+	stx d1
+	txa
+	asl				; (its sign to the high word)
+	lda #0
+	bcc +
+	lda #$ffff
++	sta d1+2
+	jmp fieldchange
+
+!zone c_trk
+c_trkl:	lda #-NVIS
+	bra c_trk
+c_trkr:	lda #NVIS
+c_trk:	clc
+	adc trkleft
+	bpl .q1
+	lda #0
+.q1:	cmp #NTRK-NVIS+1
+	bcc .q2
+	lda #NTRK-NVIS
+.q2:	sta trkleft
+	jmp showroll
+
+; ---- the sounds view's commands
+
+!zone c_page
+c_pagel: lda #-16
+	bra c_page
+c_pager: lda #16
+c_page:	clc
+	adc palsel
+	bmi .r
+	cmp #256
+	bcs .r
+	sta palsel
+	jmp drawsounds
+.r:	rts
+
+; a3 = the chosen sound's palette entry
+palp:
+	lda palsel
+	xba				; x 64
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a3
+	lda #PAL >> 16
+	sta a3+2
+	rts
+
+; the chosen sound tried at the fields' note (its root note, from a click)
+!zone c_splay
+c_splay:
+	jsr palp
+	+LEAB trycellb, a0
+	lda dcell+CE_NOTE
+	and #$00ff
+	ora #80*256			; CE_VOL 80
+	sta trycellb+CE_NOTE
+	stz trycellb+CE_PAN		; (and CE_FILT)
+	lda curtrk
+	sta d0
+	stz d0+2
+	jmp trynote
+
+!zone c_assign
+c_assign:
+	ldx curtrk
+	lda palsel
+	+A8
+	sta trksnd,x
+	+A16
+	lda #1
+	sta dirty
+	jsr drawsounds
+	+LEAB s_assigned, a0
+	jmp message
+
+!zone c_root
+c_rootm: lda #-1
+	bra c_root
+c_rootp: lda #1
+c_root:	sta d1
+	jsr palp
+	ldy #PE_BASE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .r
+	ldy #PE_ROOT
+	lda [a3],y
+	and #$00ff
+	clc
+	adc d1
+	cmp #128
+	bcs .r
+	+A8
+	sta [a3],y
+	+A16
+	lda #1
+	sta dirty
+	jmp drawsounds
+.r:	rts
+
+!zone c_srate
+c_srate:
+	jsr palp
+	ldy #PE_BASE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .r
+	+LEAB s_askrate, a0
+	ldy #PE_RATE
+	lda [a3],y
+	sta d0
+	stz d0+2
+	jsr asknum
+	bcs .r
+	lda d0+2
+	bne .bad
+	lda d0
+	cmp #1000
+	bcc .bad
+	cmp #28000+1
+	bcs .bad
+	ldy #PE_RATE
+	sta [a3],y
+	lda #1
+	sta dirty
+	jmp drawsounds
+.bad:	jmp badnum
+.r:	rts
+
+!zone c_sclear
+c_sclear:
+	jsr palp
+	ldy #PE_BASE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .r
+	+LEAB s_askclear, a0
+	jsr askyn
+	bcs .r
+	jsr silence
+	lda #0
+	ldy #PE_BASE			; (its samples' room is taken back when it's needed)
+	sta [a3],y
+	iny
+	iny
+	sta [a3],y
+	+A8
+	ldy #PE_NAME
+	sta [a3],y
+	+A16
+	lda #1
+	sta dirty
+	jmp drawsounds
+.r:	rts
+
+!zone c_sload
+c_sload:
+	+LEAB s_empty0, a1
+	jsr askname
+	bcs .r
+	lda palsel			; into the chosen entry (or the first free one after it)
+	sta d0
+	stz d0+2
+	jsr freeentry
+	bcc +
+	jmp palfull
++	lda d0
+	sta palsel
+	jsr loadsnd
+	bcs .r
+	lda #1
+	sta dirty
+	jsr drawsounds
+	+LEAB s_loaded, a0
+	jmp message
+.r:	rts
+
+!zone c_sdir
+c_sdir:
+	+LEAB s_askdir, a0
+	+LEAB dirname, a1
+	lda #64
+	sta d0
+	stz d0+2
+	stz d1
+	stz d1+2
+	jsr prompt
+	bcs .r
+	jsr loaddir
+	lda #1
+	sta dirty
+	jmp drawsounds
+.r:	rts
+
+; ---- the grid ---------------------------------------------------------------------------
+
+; long pointer .p += .v (a constant word), or -= it
+!macro P3ADD .p, .v {
+	lda .p
+	clc
+	adc #.v
+	sta .p
+	bcc +
+	inc .p+2
++
+}
+!macro P3SUB .p, .v {
+	lda .p
+	sec
+	sbc #.v
+	sta .p
+	bcs +
+	dec .p+2
++
+}
+; d = a x b (words, unsigned), 32 bits (the multiplier)
+!macro P3MUL .a, .b, .d {
+	lda .a
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda .b
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	sta .d
+	lda IO_MATH_A+2
+	sta .d+2
+}
+
+; d0 = the address of track d0's cell (the word) at pulse d1 (the word)
+!zone celladdr
+celladdr:
+	lda d0
+	and #NTRK-1
+	asl
+	asl
+	asl
+	sta t0
+	lda d1
+	xba
+	and #$ff00
+	ora t0
+	sta d0
+	lda d1
+	xba
+	and #$00ff
+	clc
+	adc #GRID >> 16
+	sta d0+2
+	rts
+
+; the first event on track d0 from pulse d1, d2 pulses (words): carry clear, d1 = its
+; pulse, a0 = its cell; carry set if there's none
+!zone findev
+findev:
+	lda d2
+	beq .none
+	+PUSHL d0
+	jsr celladdr
+	+MOV32 d0, a0
+	+PULLL d0
+	ldx d2
+.l:	lda [a0]
+	and #$00ff
+	bne .found
+	+P3ADD a0, ROWSZ
+	inc d1
+	dex
+	bne .l
+.none:	sec
+	rts
+.found:	clc
+	rts
+
+; the last event on track d0 at pulse d1 or before (at most MAXSCAN back): carry clear, d1 =
+; its pulse, a0 = its cell; carry set if there's none
+!zone findback
+findback:
+	+PUSHL d0
+	jsr celladdr
+	+MOV32 d0, a0
+	+PULLL d0
+	ldx #MAXSCAN
+.l:	lda [a0]
+	and #$00ff
+	bne .found
+	lda d1
+	beq .none
+	+P3SUB a0, ROWSZ
+	dec d1
+	dex
+	bne .l
+.none:	sec
+	rts
+.found:	clc
+	rts
+
+; d2 = where the event at a0 (pulse d1) stops sounding: its length on, or the next event
+; on its track, or the song's end, whichever is first
+!zone evend
+evend:
+	+PUSHL a0
+	ldy #CE_LEN
+	lda [a0],y
+	clc
+	adc d1
+	sta d2
+	lda #0
+	rol
+	sta d2+2
+	+CMP32 songp, d2		; (songp at most: carry set if songp >= d2)
+	bcs .s
+	+MOV32 songp, d2
+.s:	lda d2				; the cells between
+	sec
+	sbc d1
+	sec
+	sbc #2
+	bmi .r
+	tax
+	inx
+	lda d1
+	sta t0
+.l:	+P3ADD a0, ROWSZ
+	inc t0
+	lda [a0]
+	and #$00ff
+	bne .cut
+	dex
+	bne .l
+	bra .r
+.cut:	lda t0
+	sta d2
+	stz d2+2
+.r:	+PULLL a0
+	rts
+
+; d0 = the pulse at y = d0 in the roll (ypulser: rounded to the nearest)
+!zone ypulse
+ypulse:
+	stz t2
+	bra ypul
+ypulser:
+	lda #ROWH/2
+	sta t2
+ypul:	lda d0
+	sec
+	sbc #GRIDY
+	bpl .n1
+	lda #0
+.n1:	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc t2
+	sta IO_MATH_A
+	lda IO_MATH_A+2
+	adc #0
+	sta IO_MATH_A+2
+	lda #ROWH
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	sta t3
+	+P3MUL toprow, slot, t0
+	lda t0
+	clc
+	adc t3
+	sta d0
+	stz d0+2
+	rts
+
+; d0 = the y of pulse d0 (at or below the roll's top)
+!zone pixely
+pixely:
+	+P3MUL toprow, slot, t0
+	lda d0
+	sec
+	sbc t0
+	sta t2
+	lda slot			; (no further than just below the roll)
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #NROWS+1
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	cmp t2
+	bcs .n1
+	sta t2
+.n1:	lda t2
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #ROWH
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	clc
+	adc #GRIDY
+	sta d0
+	stz d0+2
+	rts
+
+; the roll scrolled so the cursor shows
+!zone scrollto
+scrollto:
+	lda currow
+	cmp toprow
+	bcs .n1
+	sta toprow
+.n1:	lda currow
+	sec
+	sbc #NROWS-1
+	bmi .n2
+	cmp toprow
+	bcc .n2
+	beq .n2
+	sta toprow
+.n2:	lda curtrk
+	cmp trkleft
+	bcs .n3
+	sta trkleft
+.n3:	lda curtrk
+	sec
+	sbc #NVIS-1
+	bmi .n4
+	cmp trkleft
+	bcc .n4
+	beq .n4
+	sta trkleft
+.n4:	jmp clamptop
+
+; the roll's top row kept within the song (the last rows at the bottom at most)
+!zone clamptop
+clamptop:
+	lda nrows
+	sec
+	sbc #NROWS
+	bpl .n1
+	lda #0
+.n1:	sta t0
+	lda toprow
+	bpl .n2
+	stz toprow
+.n2:	lda t0
+	cmp toprow
+	bcs .n3
+	sta toprow
+.n3:	rts
+
+; the cursor on an event: the fields show it (and new events are made from it)
+!zone pickup
+pickup:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL a0
+	lda curtrk
+	sta d0
+	+P3MUL currow, slot, d1
+	lda slot
+	sta d2
+	jsr findev
+	bcs .r
+	ldy #0
+.c:	lda [a0],y
+	sta dcell,y
+	iny
+	iny
+	cpy #8
+	bcc .c
+.r:	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; what an edit works on: the selection, or the cursor's cell. d0 = the first track, d1 =
+; the tracks, d2 = the first pulse, d3 = the pulses (0: none, past the song's end)
+!zone editrect
+editrect:
+	stz d0+2
+	stz d1+2
+	lda selon
+	bne +
+	jmp .cur
++	lda selat
+	sta d0
+	lda selbt
+	sta d1
+	lda d0
+	cmp d1
+	bcc .n1
+	beq .n1
+	ldx d1
+	sta d1
+	stx d0
+.n1:	lda d1
+	sec
+	sbc d0
+	inc
+	sta d1
+	lda selar
+	sta d2
+	lda selbr
+	sta d3
+	lda d2
+	cmp d3
+	bcc .n2
+	beq .n2
+	ldx d3
+	sta d3
+	stx d2
+.n2:	lda d3
+	sec
+	sbc d2
+	inc
+	sta d3
+	+P3MUL d2, slot, d2
+	+P3MUL d3, slot, d3
+	bra .clip
+.cur:	lda curtrk
+	sta d0
+	lda #1
+	sta d1
+	+P3MUL currow, slot, d2
+	lda slot
+	sta d3
+	stz d3+2
+.clip:	lda songp
+	sec
+	sbc d2
+	bpl .n3
+	lda #0
+.n3:	cmp d3
+	bcs .n4
+	sta d3
+.n4:	rts
+
+; the screen after an edit (the roll view)
+!zone showroll
+showroll:
+	lda view
+	bne .r
+	jsr drawheader
+	jsr drawgrid
+	jmp drawevbar
+.r:	rts
+
+; ---- undo -------------------------------------------------------------------------------
+
+; the undo history empty (its records start above the grid's kept cells)
+!zone resetundo
+resetundo:
+	+MOV32 gridkeep, undobase
+	+MOV32 gridkeep, undocur
+	+MOV32 gridkeep, undotop
+	rts
+
+; the grid as long as the song (gridhi: its end). The cells it takes that weren't the
+; grid's are cleared (gridkeep: the end of what's still the grid's, from a longer song);
+; undo records and the clipboard there are gone
+!zone setgrid
+setgrid:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	lda songp			; GRID + songp x 256
+	xba
+	and #$ff00
+	sta d0
+	lda songp
+	xba
+	and #$00ff
+	sta t0
+	lda songp+2
+	xba
+	and #$ff00
+	ora t0
+	clc
+	adc #GRID >> 16
+	sta d0+2
+	+MOV32 d0, gridhi
+	+CMP32 gridkeep, d0		; (carry set: gridkeep >= the end)
+	bcs .k
+	+SUB32 d0, gridkeep, d1		; the new cells cleared
+	+MOV32 gridkeep, d0
+	+MOV32 gridhi, gridkeep
+	+CLR32 d2
+	jsr dmafill
+.k:	+CMP32 undobase, gridkeep
+	bcs .u
+	jsr resetundo
+.u:	lda clipok
+	beq .r
+	+CMP32 clipaddr, gridkeep
+	bcs .r
+	stz clipok
+.r:	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the sounds will reach down to d0 (at or above gridhi): what's there is taken (cells kept
+; from a longer song, the undo records, the clipboard)
+!zone claim
+claim:
+	+CMP32 d0, gridkeep
+	bcs .n1
+	+MOV32 gridhi, gridkeep
+.n1:	+CMP32 d0, undotop
+	bcs .n2
+	jsr resetundo
+.n2:	lda clipok
+	beq .n3
+	+PUSHL d1
+	jsr clipend
+	+CMP32 d0, d1
+	bcs .n3p
+	stz clipok
+.n3p:	+PULLL d1
+.n3:	rts
+
+; d1 = the clipboard's end
+!zone clipend
+clipend:
+	+P3MUL clipnt, clipnp, d1
+	ldx #3
+.s:	asl d1
+	rol d1+2
+	dex
+	bne .s
+	+ADD32 d1, clipaddr, d1
+	rts
+
+; copy d3 rows of d5 bytes from d0 (ROWSZ apart: the grid's) to a0 (one after another);
+; a0 moves past them
+!zone rowsout
+rowsout:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d7
+	lda d5
+	cmp #ROWSZ			; (whole rows: at once)
+	bne .rows
+	lda d3
+	xba
+	and #$ff00
+	sta d1
+	lda d3
+	xba
+	and #$00ff
+	sta d1+2
+	+MOV32 a0, d2
+	jsr dmacopy
+	+ADD32 a0, d1, a0
+	bra .r
+.rows:	lda d3
+	sta d7
+	lda d5
+	sta d1
+	stz d1+2
+.rw:	+MOV32 a0, d2
+	jsr dmacopy
+	+ADD32 a0, d1, a0
+	+P3ADD d0, ROWSZ
+	dec d7
+	bne .rw
+.r:	+PULLL d7
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; before an edit: an undo record of tracks d0 .. d0 + d1 - 1, pulses d2 .. d2 + d3 - 1. A
+; record is its place (4 words), its size (.l), 4 spare bytes, the cells (d3 rows of d1),
+; then its size again. The redo records past it are dropped. With no room: the history
+; starts again; then the clipboard goes (not while pasting: keepclip); then the cells kept
+; past the song's end
+!zone pushundo
+pushundo:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL a0
+	+MOV32 undocur, undotop
+	lda d1
+	bne +
+	jmp .r
++	lda d3
+	bne +
+	jmp .r
++
+	+P3MUL d1, d3, d4		; d4: the cells' bytes, d6: the record's
+	ldx #3
+.s8:	asl d4
+	rol d4+2
+	dex
+	bne .s8
+	+MOV32 d4, d6
+	+ADDI32 20, d6
+	jsr .fits
+	bcc .ok
+	jsr resetundo
+	jsr .fits
+	bcc .ok
+	lda keepclip
+	bne .kc
+	stz clipok
+	jsr .fits
+	bcc .ok
+.kc:	+MOV32 gridhi, gridkeep
+	jsr resetundo
+	jsr .fits
+	bcc .ok
+	jmp .big
+.ok:	+MOV32 undocur, a0
+	ldy #0
+	lda d0
+	sta [a0],y
+	ldy #2
+	lda d1
+	sta [a0],y
+	ldy #4
+	lda d2
+	sta [a0],y
+	ldy #6
+	lda d3
+	sta [a0],y
+	ldy #8
+	lda d4
+	sta [a0],y
+	ldy #10
+	lda d4+2
+	sta [a0],y
+	ldy #12
+	lda #0
+	sta [a0],y
+	ldy #14
+	sta [a0],y
+	+P3ADD a0, 16
+	lda d1				; d5: a row's bytes
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda d2
+	sta d1
+	jsr celladdr
+	jsr rowsout
+	lda d4
+	sta [a0]
+	ldy #2
+	lda d4+2
+	sta [a0],y
+	+P3ADD a0, 4
+	+MOV32 a0, undocur
+	+MOV32 a0, undotop
+.r:	+PULLL a0
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d1
+	+PULLL d0
+	rts
+.big:	+LEAB s_bigundo, a0		; (too big to keep: no undo for this one)
+	jsr message
+	bra .r
+; carry clear if a record of d6 bytes fits at undocur (below the clipboard, the sounds)
+.fits:	+ADD32 undocur, d6, t0		; (t0, t1: its end)
+	lda clipok
+	beq .fp
+	+CMP32 clipaddr, t0		; (carry set: the limit >= the end)
+	bra .fc
+.fp:	+CMP32 poolbot, t0
+.fc:	bcs .fy
+	sec
+	rts
+.fy:	clc
+	rts
+
+; the record at a0's cells and the grid's swapped (an undo, or a redo); the cursor to its
+; corner
+!zone swaprec
+swaprec:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d5
+	+PUSHL d7
+	+PUSHL a1
+	+PUSHL a2
+	lda [a0]			; its place
+	sta d0
+	ldy #4
+	lda [a0],y
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a2			; a2: the grid's row
+	ldy #2				; d5: a row's bytes
+	lda [a0],y
+	asl
+	asl
+	asl
+	sta d5
+	ldy #6				; d7: rows
+	lda [a0],y
+	sta d7
+	+MOV32 a0, a1
+	+P3ADD a1, 16
+.rw:	ldy #0
+.l:	lda [a2],y
+	tax
+	lda [a1],y
+	sta [a2],y
+	txa
+	sta [a1],y
+	iny
+	iny
+	cpy d5
+	bcc .l
+	lda a1
+	clc
+	adc d5
+	sta a1
+	bcc +
+	inc a1+2
++
+	+P3ADD a2, ROWSZ
+	dec d7
+	bne .rw
+	lda [a0]
+	sta curtrk
+	ldy #4
+	lda [a0],y
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	cmp nrows
+	bcc .c
+	lda nrows
+	dec
+.c:	sta currow
+	stz selon
+	jsr scrollto
+	jsr pickup
+	+PULLL a2
+	+PULLL a1
+	+PULLL d7
+	+PULLL d5
+	+PULLL d1
+	+PULLL d0
+	rts
+
+!zone c_undo
+c_undo:
+	+MOV32 undocur, a0
+	+CMP32 a0, undobase
+	beq .none
+	+P3SUB a0, 4			; the record before: its size at its end
+	lda [a0]
+	sta t0
+	ldy #2
+	lda [a0],y
+	sta t1
+	+SUB32 a0, t0, a0
+	+P3SUB a0, 16
+	+MOV32 a0, undocur
+	jsr swaprec
+	jmp edited
+.none:	+LEAB s_noundo, a0
+	jmp message
+
+!zone c_redo
+c_redo:
+	+MOV32 undocur, a0
+	+CMP32 a0, undotop
+	beq .none
+	jsr swaprec
+	ldy #8
+	lda [a0],y
+	sta t0
+	ldy #10
+	lda [a0],y
+	sta t1
+	+ADD32 a0, t0, a0
+	+P3ADD a0, 20
+	+MOV32 a0, undocur
+	jmp edited
+.none:	+LEAB s_noredo, a0
+	jmp message
+
+!zone edited
+edited:
+	lda #1
+	sta dirty
+	lda view
+	bne +
+	jmp showroll
++	stz view
+	jmp drawall
+
+; ---- the clipboard ----------------------------------------------------------------------
+
+; the edit's cells to the clipboard (clipnp rows of clipnt cells), in the middle of the
+; free room (the undo history goes if it must): carry set if there are none, or no room
+!zone copysel
+copysel:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL a0
+	jsr editrect
+	lda d3
+	bne +
+	jmp .none
++
+	+P3MUL d1, d3, d4		; d4: its bytes
+	ldx #3
+.s8:	asl d4
+	rol d4+2
+	dex
+	bne .s8
+	stz clipok
+	jsr .place
+	bcc .ok
+	jsr resetundo
+	jsr .place
+	bcc .ok
+	+MOV32 gridhi, gridkeep
+	jsr resetundo
+	jsr .place
+	bcs .big
+.ok:	lda d1
+	sta clipnt
+	lda d3
+	sta clipnp
+	lda #1
+	sta clipok
+	lda d1
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda d2
+	sta d1
+	jsr celladdr
+	+MOV32 clipaddr, a0
+	jsr rowsout
+	+PULLL a0
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	clc
+	rts
+.big:	+LEAB s_clipbig, a0
+	jsr message
+.none:	+PULLL a0
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	sec
+	rts
+; clipaddr: the middle of the room between the undo records and the sounds, if d4 bytes
+; fit there (carry set if not)
+.place:	+SUB32 poolbot, undotop, t0	; (t0, t1: the room)
+	+CMP32 t0, d4
+	bcc .pn
+	+SUB32 t0, d4, t0
+	lsr t1
+	ror t0
+	lda t0
+	and #$fffe
+	sta t0
+	+ADD32 t0, undotop, clipaddr
+	clc
+	rts
+.pn:	sec
+	rts
+
+!zone c_copy
+c_copy:
+	jsr copysel
+	bcs .r
+	+LEAB s_copied, a0
+	jmp message
+.r:	rts
+
+!zone c_cut
+c_cut:
+	jsr copysel
+	bcs c_delr
+c_delete:
+	jsr editrect
+	lda d3
+	beq c_delr
+	jsr pushundo
+	lda d1				; d5: a row's bytes
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda d2
+	sta d1
+	jsr celladdr
+	+CLR32 d2
+	lda d5
+	cmp #ROWSZ			; (whole rows: at once)
+	bne .rows
+	lda d3
+	xba
+	and #$ff00
+	sta d1
+	lda d3
+	xba
+	and #$00ff
+	sta d1+2
+	jsr dmafill
+	bra .done
+.rows:	lda d5
+	sta d1
+	stz d1+2
+.rw:	jsr dmafill
+	+P3ADD d0, ROWSZ
+	dec d3
+	bne .rw
+.done:	lda #1
+	sta dirty
+	jmp showroll
+c_delr:	rts
+
+; the clipboard at the cursor (as much as fits), then selected
+!zone c_paste
+c_paste:
+	lda clipok
+	bne +
+	jmp .empty
++	lda clipnt
+	sta d1
+	stz d1+2
+	lda curtrk
+	sta d0
+	stz d0+2
+	lda #NTRK
+	sec
+	sbc d0
+	cmp d1
+	bcs .n1
+	sta d1
+.n1:	+P3MUL currow, slot, d2
+	lda songp
+	sec
+	sbc d2
+	sta d3
+	stz d3+2
+	cmp clipnp
+	bcc .n2
+	beq .n2
+	lda clipnp
+	sta d3
+.n2:	lda d3
+	bne +
+	jmp .r
++	lda #1				; (the undo record mustn't take the clipboard's room)
+	sta keepclip
+	jsr pushundo
+	stz keepclip
+	+PUSHW d0			; (the place, for the selection)
+	+PUSHW d1
+	+PUSHW d2
+	+PUSHW d3
+	lda d1				; d5: a row's bytes pasted, d4: the clipboard's rows
+	asl
+	asl
+	asl
+	sta d5
+	stz d5+2
+	lda clipnt
+	asl
+	asl
+	asl
+	sta d4
+	stz d4+2
+	lda d2
+	sta d1
+	jsr celladdr
+	+MOV32 d0, d2
+	+MOV32 clipaddr, d0
+	lda d3
+	sta d7
+	+MOV32 d5, d1
+.rw:	jsr dmacopy
+	+ADD32 d0, d4, d0
+	+P3ADD d2, ROWSZ
+	dec d7
+	bne .rw
+	+PULLW d3
+	+PULLW d2
+	+PULLW d1
+	+PULLW d0
+	lda d0
+	sta selat
+	clc
+	adc d1
+	dec
+	sta selbt
+	lda currow
+	sta selar
+	lda d3				; the rows it covers
+	clc
+	adc slot
+	dec
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda slot
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	clc
+	adc currow
+	dec
+	sta selbr
+	lda #1
+	sta selon
+	sta dirty
+	jmp showroll
+.empty:	+LEAB s_clipempty, a0
+	jmp message
+.r:	rts
+
+!zone c_all
+c_all:
+	stz selat
+	stz selar
+	lda #NTRK-1
+	sta selbt
+	lda nrows
+	dec
+	sta selbr
+	lda #1
+	sta selon
+	jmp showroll
+
+; ---- the event's fields -----------------------------------------------------------------
+
+; field d0 (0 note, 1 volume, 2 pan, 3 filter, 4 length, 5 the end) changed by d1: in each
+; of the selection's events, or the cursor's (whose values the fields then show), or (no
+; event there) in the fields alone
+!zone fieldchange
+fieldchange:
+	lda d0
+	sta fld
+	lda d1
+	sta fdelta
+	lda selon
+	bne +
+	jmp .one
++	jsr editrect
+	lda d3
+	bne +
+	jmp .r
++	jsr pushundo
+	lda d1
+	sta d7
+	lda d0
+	sta d6
+.t:	lda d6
+	sta d0
+	lda d2
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a0
+	lda d3
+	sta d5
+.c:	lda [a0]
+	and #$00ff
+	beq .cn
+	jsr applyf
+.cn:	+P3ADD a0, ROWSZ
+	dec d5
+	bne .c
+	inc d6
+	dec d7
+	bne .t
+	lda #1
+	sta dirty
+	jmp showroll
+.one:	lda curtrk
+	sta d0
+	stz d0+2
+	+P3MUL currow, slot, d1
+	lda slot
+	sta d2
+	stz d2+2
+	jsr findev
+	bcs .def
+	lda d1
+	sta d2
+	lda #1
+	sta d1
+	sta d3
+	stz d3+2
+	jsr pushundo
+	jsr applyf
+	ldy #0
+.cp:	lda [a0],y
+	sta dcell,y
+	iny
+	iny
+	cpy #8
+	bcc .cp
+	lda #1
+	sta dirty
+	lda fld				; (a new note: heard)
+	beq +
+	jmp showroll
++	jsr trycell
+	jmp showroll
+.def:	+LEAB dcell, a0
+	jsr applyf
+	jmp drawevbar
+.r:	rts
+
+; field fld of the event at a0 plus fdelta, kept within its range
+!zone applyf
+applyf:
+	lda fld
+	cmp #5
+	bne +
+	jmp .end
++	cmp #4
+	beq .len
+	cmp #2
+	beq .pan
+	tay
+	lda [a0],y
+	and #$00ff
+	clc
+	adc fdelta
+	sta t0
+	lda #99				; (the volume, the filter: 0-99)
+	sta t1
+	cpy #0
+	bne .v
+	lda t0				; (the note: 12-127)
+	bmi .n12
+	cmp #12
+	bcs .n
+.n12:	lda #12
+	sta t0
+.n:	lda #127
+	sta t1
+.v:	lda t0
+	bpl .v1
+	stz t0
+.v1:	lda t0
+	cmp t1
+	bcc .v2
+	beq .v2
+	lda t1
+.v2:	+A8
+	sta [a0],y
+	+A16
+	rts
+.pan:	ldy #CE_PAN
+	lda [a0],y
+	and #$00ff
+	cmp #$0080
+	bcc +
+	ora #$ff00
++	clc
+	adc fdelta
+	bmi .pn
+	cmp #51
+	bcc .p2
+	lda #50
+	bra .p2
+.pn:	cmp #$10000-50
+	bcs .p2
+	lda #$10000-50
+.p2:	+A8
+	sta [a0],y
+	+A16
+	rts
+.len:	ldy #CE_LEN			; (1 .. MAXP)
+	lda [a0],y
+	clc
+	adc fdelta
+	ldx fdelta
+	bmi .ld
+	bcs .lmax			; (up: past 65535 or MAXP, MAXP)
+	cmp #MAXP+1
+	bcc .l2
+.lmax:	lda #MAXP
+	bra .l2
+.ld:	bcc .l1				; (down: below 0 or 0, 1)
+	cmp #0
+	bne .l2
+.l1:	lda #1
+.l2:	sta [a0],y
+	rts
+.end:	ldy #CE_FLAGS			; (REL <-> CUT)
+	lda [a0],y
+	eor #1
+	+A8
+	sta [a0],y
+	+A16
+	rts
+
+; ---- the palette ------------------------------------------------------------------------
+
+; .d = the big endian long at [.p],y (y kept)
+!macro P4BE32 .p, .d {
+	lda [.p],y
+	xba
+	sta .d+2
+	iny
+	iny
+	lda [.p],y
+	xba
+	sta .d
+	dey
+	dey
+}
+; Z set if the 4 bytes at [.p] + .o are the characters .a .b .c .d
+!macro P4TAG .p, .o, .a, .b, .c, .d {
+	ldy #.o
+	lda [.p],y
+	cmp #.a + (.b << 8)
+	bne +
+	iny
+	iny
+	lda [.p],y
+	cmp #.c + (.d << 8)
++
+}
+
+; no sounds; all the samples' room free
+!zone clearpal
+clearpal:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+LDI32 PAL, d0
+	+LDI32 256*PESZ, d1
+	+CLR32 d2
+	jsr dmafill
+	+LDI32 MEMTOP, poolbot
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; d0 = the first palette entry with no sound, from d0 on (round to 0): carry set if all
+; 256 have one
+!zone freeentry
+freeentry:
+	ldy #256
+.e:	lda d0
+	and #255
+	sta d0
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	tax
+	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	beq .got
+	inc d0
+	dey
+	bne .e
+	sec
+	rts
+.got:	clc
+	rts
+
+!zone palfull
+palfull:
+	+LEAB s_palfull, a0
+	jmp message
+
+; the samples moved up together, to the top of memory (the room of sounds cleared, and
+; any gaps, taken back): poolbot below the last
+!zone compact
+compact:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL a1
+	jsr silence			; (the voices point at samples)
+	+LDI32 MEMTOP, d3		; d3: where the next one ends
+	+LDI32 $ffffffff, d5		; d5: the place of the one moved last (before it moved)
+.next:	lda #$ffff			; the sound with the highest samples below d5 (a1: its
+	sta a1				; entry's offset; $FFFF none)
+	+CLR32 d4
+	ldx #0
+.e:	lda PAL+PE_BASE+2,x
+	sta t1
+	lda PAL+PE_BASE,x
+	sta t0
+	ora t1
+	beq .en
+	lda t1				; below d5?
+	cmp d5+2
+	bcc .lt
+	bne .en
+	lda t0
+	cmp d5
+	bcs .en
+.lt:	lda t1				; above d4?
+	cmp d4+2
+	bcc .en
+	bne .gt
+	lda t0
+	cmp d4
+	bcc .en
+	beq .en
+.gt:	+MOV32 t0, d4
+	stx a1
+.en:	txa
+	clc
+	adc #PESZ
+	tax
+	cpx #256*PESZ
+	bcc .e
+	lda a1
+	cmp #$ffff
+	beq .done
+	+MOV32 d4, d5
+	ldx a1				; up, to end at d3
+	lda PAL+PE_LEN,x
+	sta d1
+	lda PAL+PE_LEN+2,x
+	sta d1+2
+	+SUB32 d3, d1, d2
+	lda d2
+	and #$fffe
+	sta d2
+	+MOV32 d4, d0
+	jsr dmacopy
+	ldx a1
+	lda d2
+	sta PAL+PE_BASE,x
+	lda d2+2
+	sta PAL+PE_BASE+2,x
+	+MOV32 d2, d3
+	jmp .next
+.done:	+MOV32 d3, poolbot
+	+PULLL a1
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the sound file named in path (its name in name) into palette entry d0: carry set if it
+; couldn't be (the message says why). It's read whole just below the other sounds, and
+; its samples end up there
+!zone loadsnd
+loadsnd:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a3
+	lda d0
+	sta d7
+	+LEAB s_loading, a0
+	jsr message
+	stz d6				; d6: tidied up already
+.try:	jsr readtop
+	bcc .got
+	lda d0
+	and #$00ff
+	cmp #$ff
+	beq +
+	jmp .mli
++	lda d6				; (no room: the room of sounds cleared, then again)
+	beq +
+	jmp .room
++
+	lda #1
+	sta d6
+	jsr compact
+	bra .try
+.got:	jsr parsesnd
+	bcc +
+	jmp .bad
++
+	+SUB32 poolbot, d0, d5		; the samples: up against the other sounds
+	lda d5
+	and #$fffe
+	sta d5
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+MOV32 d0, d1
+	+MOV32 a0, d0
+	+MOV32 d5, d2
+	jsr dmacopy
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	+MOV32 d5, poolbot
+	lda d7				; a3: the entry
+	and #$00ff
+	xba
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a3
+	lda #PAL >> 16
+	sta a3+2
+	ldy #PE_BASE
+	lda d5
+	sta [a3],y
+	iny
+	iny
+	lda d5+2
+	sta [a3],y
+	ldy #PE_LEN
+	lda d0
+	sta [a3],y
+	iny
+	iny
+	lda d0+2
+	sta [a3],y
+	ldy #PE_LS
+	lda d3
+	sta [a3],y
+	iny
+	iny
+	lda d3+2
+	sta [a3],y
+	ldy #PE_LE
+	lda d4
+	sta [a3],y
+	iny
+	iny
+	lda d4+2
+	sta [a3],y
+	ldy #PE_RATE
+	lda d1
+	sta [a3],y
+	ldy #PE_ROOT
+	lda d2
+	+A8
+	sta [a3],y
+	+A16
+	jsr setname
+	jsr derive			; (the song's room is less)
+	clc
+	bra .out
+.mli:	jsr mlierror
+	bra .err
+.room:	+LEAB s_noroom, a0
+	jsr message
+	bra .err
+.bad:	+LEAB s_badfile, a0
+	jsr message
+.err:	sec
+.out:	+PULLL a3
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the name of the sound at a3: what follows the last "/" of name (15 characters at most)
+!zone setname
+setname:
+	stz t0
+	ldx #0
+.l:	lda name,x
+	and #$00ff
+	beq .e
+	inx
+	cmp #'/'
+	bne .l
+	stx t0
+	bra .l
+.e:	ldx t0
+	ldy #PE_NAME
+	lda #15
+	sta t1
+.c:	lda name,x
+	and #$00ff
+	+A8
+	sta [a3],y
+	+A16
+	beq .r
+	inx
+	iny
+	dec t1
+	bne .c
+	+A8
+	lda #0
+	sta [a3],y
+	+A16
+.r:	rts
+
+; the sound file read (d0 bytes at a0) as 8 bit samples there: d0 = how many, d1 = the
+; rate, d2 = the root note, d3 = the loop's start, d4 = its end (0: no loop), carry clear;
+; carry set: not a file this can read. AIFF (FORM AIFF with COMM and SSND; 8 or 16 bit,
+; mono or stereo); INST gives the root note (60 without it) and the sustain loop, between
+; two of MARK's markers
+!zone parsesnd
+parsesnd:
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	+PUSHL a4
+	+PUSHL a5
+	+MOV32 d0, d7			; d7: the file's size
+	lda d7+2
+	bne +
+	lda d7
+	cmp #12
+	bcs +
+	jmp .bad
++
+	+P4TAG a0, 0, 'F', 'O', 'R', 'M'
+	beq +
+	jmp .bad
++
+	+P4TAG a0, 8, 'A', 'I', 'F', 'F'
+	beq +
+	jmp .bad
++
+	+MOV32 a0, a1			; the chunks
+	+ADDI32 12, a1
+	+ADD32 a0, d7, a3		; (the end)
+	+CLR32 a2			; a2: COMM's data, a4: SSND's, a5: INST's (markp: MARK's)
+	+CLR32 a4
+	+CLR32 a5
+	+CLR32 markp
+.ch:	+MOV32 a1, d6			; d6: the chunk's data
+	+ADDI32 8, d6
+	+CMP32 a3, d6			; (carry clear: past the end)
+	bcs +
+	jmp .chend
++	ldy #4				; d0: its size
+	+P4BE32 a1, d0
+	+P4TAG a1, 0, 'C', 'O', 'M', 'M'
+	bne .c2
+	+MOV32 d6, a2
+.c2:	+P4TAG a1, 0, 'S', 'S', 'N', 'D'
+	bne .c3
+	+MOV32 d6, a4
+.c3:	+P4TAG a1, 0, 'I', 'N', 'S', 'T'
+	bne .c4
+	+MOV32 d6, a5
+.c4:	+P4TAG a1, 0, 'M', 'A', 'R', 'K'
+	bne .c5
+	+MOV32 d6, markp
+.c5:	+ADDI32 1, d0			; the next chunk (sizes are padded to even)
+	lda d0
+	and #$fffe
+	sta d0
+	+ADD32 d6, d0, a1
+	jmp .ch
+.chend:	lda a2+2
+	ora a2
+	bne +
+	jmp .bad
++	lda a4+2
+	ora a4
+	bne +
+	jmp .bad
++	lda #60				; the root note and the loop (before the samples go over
+	sta proot			; the chunks)
+	+CLR32 pls
+	+CLR32 ple
+	lda a5+2
+	ora a5
+	beq .noinst
+	lda [a5]
+	and #$00ff
+	cmp #$80
+	bcs .r0
+	sta proot
+.r0:	ldy #8				; (the sustain loop's mode: 0 none)
+	lda [a5],y
+	beq .noinst
+	ldy #10
+	lda [a5],y
+	xba
+	sta d0
+	stz d0+2
+	jsr findmark
+	bcs .noinst
+	+MOV32 d0, d6
+	ldy #12
+	lda [a5],y
+	xba
+	sta d0
+	stz d0+2
+	jsr findmark
+	bcs .noinst
+	lda d0				; (the end marker is past the loop's last sample)
+	sec
+	sbc #1
+	sta d0
+	lda d0+2
+	sbc #0
+	sta d0+2
+	+MOV32 d6, pls
+	+MOV32 d0, ple
+.noinst:
+	lda [a2]			; the channels: 1 or 2
+	xba
+	bne +
+	jmp .bad
++	cmp #3
+	bcc +
+	jmp .bad
++	sta t2
+	ldy #6				; the bits: up to 16
+	lda [a2],y
+	xba
+	bne +
+	jmp .bad
++	cmp #17
+	bcc +
+	jmp .bad
++	stz d6				; d6: log2 of a frame's bytes, d5: its bytes
+	stz d6+2
+	cmp #9
+	bcc .b8
+	inc d6
+.b8:	lda t2
+	cmp #2
+	bne .c1
+	inc d6
+.c1:	lda #1
+	ldx d6
+	beq +
+-	asl
+	dex
+	bne -
++	sta d5
+	stz d5+2
+	ldy #2
+	+P4BE32 a2, pframes
+	+MOV32 a2, a1			; the rate
+	jsr getext
+	lda d0+2
+	bne .rt
+	lda d0
+	cmp #1000
+	bcs .rt
+	lda #1000
+	sta d0
+.rt:	lda d0
+	sta prate
+	ldy #0				; the samples: + 8 + the offset
+	+P4BE32 a4, d0
+	+ADD32 d0, a4, d0
+	+ADDI32 8, d0
+	+SUB32 a3, d0, d1		; the frames there are, at most
+	lda d1+2
+	bpl +
+	jmp .bad
++	ldx d6
+	beq .f1
+-	lsr d1+2
+	ror d1
+	dex
+	bne -
+.f1:	+CMP32 d1, pframes
+	bcs .f2
+	+MOV32 d1, pframes
+.f2:	+MOV32 pframes, d1
+	lda d1
+	ora d1+2
+	bne +
+	jmp .bad
++
+	+MOV32 d0, a1			; each frame's first byte (its first channel's high byte)
+	+MOV32 a0, a2
+.cp:	+A8
+	lda [a1]
+	sta [a2]
+	+A16
+	lda a1
+	clc
+	adc d5
+	sta a1
+	bcc +
+	inc a1+2
++	inc a2
+	bne +
+	inc a2+2
++	lda d1
+	bne +
+	dec d1+2
++	dec d1
+	lda d1
+	ora d1+2
+	bne .cp
+	+MOV32 pframes, d0
+	+MOV32 pls, d3			; the loop: inside the sound, or none
+	+MOV32 ple, d4
+	lda d4
+	ora d4+2
+	beq .nl
+	+CMP32 d3, d4
+	bcs .nl
+	+CMP32 d4, d0
+	bcc .ok
+.nl:	+CLR32 d3
+	+CLR32 d4
+.ok:	lda prate
+	sta d1
+	stz d1+2
+	lda proot
+	and #$00ff
+	sta d2
+	stz d2+2
+	+PULLL a5
+	+PULLL a4
+	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	clc
+	rts
+.bad:	+PULLL a5
+	+PULLL a4
+	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	sec
+	rts
+
+; d0 = the position of MARK's marker d0 (the word): carry set if there's none
+!zone findmark
+findmark:
+	+PUSHL a0
+	+MOV32 markp, a0
+	ora a0
+	beq .no
+	lda [a0]
+	xba
+	beq .no
+	sta t0
+	+ADDI32 2, a0
+.m:	lda [a0]
+	xba
+	cmp d0
+	beq .yes
+	ldy #6				; the next: id, position, then its name (a counted string
+	lda [a0],y			; padded to even)
+	and #$00ff
+	clc
+	adc #2
+	and #$fffe
+	clc
+	adc #6
+	clc
+	adc a0
+	sta a0
+	bcc +
+	inc a0+2
++	dec t0
+	bne .m
+.no:	+PULLL a0
+	sec
+	rts
+.yes:	ldy #2
+	+P4BE32 a0, d0
+	+PULLL a0
+	clc
+	rts
+
+; d0 = the 80 bit IEEE extended number at a1 + 8 (COMM's rate) as an integer (1-65535;
+; out of range: 22050)
+!zone getext
+getext:
+	ldy #8
+	lda [a1],y
+	xba
+	and #$7fff
+	sec
+	sbc #16383			; the exponent
+	bmi .bad
+	cmp #16
+	bcs .bad
+	sta t0
+	ldy #10				; the mantissa's top 32 bits
+	+P4BE32 a1, d0
+	lda #31
+	sec
+	sbc t0
+	tax
+	beq .r
+.s:	lsr d0+2
+	ror d0
+	dex
+	bne .s
+.r:	rts
+.bad:	+LDI32 22050, d0
+	rts
+
+; every SND file (type $D8) in the directory named in dirname into the palette's free
+; entries (from the chosen one on)
+!zone loaddir
+loaddir:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	ldx #0				; its path, counted, without a final "/"
+.c:	lda dirname,x
+	and #$00ff
+	beq .ce
+	+A8
+	sta path+1,x
+	+A16
+	inx
+	cpx #64
+	bcc .c
+.ce:	txa
+	bne +
+	jmp .r
++	lda path,x			; (the last character)
+	and #$00ff
+	cmp #'/'
+	bne .p
+	dex
+	bne .p
+	jmp .r
+.p:	txa
+	+A8
+	sta path
+	+A16
+	ldx #0				; (kept: DIRPATH)
+.k:	lda path,x
+	sta DIRPATH,x
+	inx
+	inx
+	cpx #66
+	bcc .k
+	+LEAB s_loading, a0
+	jsr message
+	+LDI32 DIRBUF, d2		; the directory, whole
+	+LDI32 DIRMAX, d1
+	jsr readinto
+	bcc +
+	jmp .mli
++
+	+MOV32 d0, d7			; d7: its size
+	+CLR32 d5			; d5: loaded, d3: not
+	+CLR32 d3
+	+CLR32 d6			; d6: the block
+.blk:	+MOV32 d6, t0
+	+ADDI32 512, t0
+	+CMP32 d7, t0			; (carry clear: past what was read)
+	bcs +
+	jmp .done
++	stz d4				; d4: the entry (13 a block, 39 bytes each)
+.ent:	lda d6				; (the first is the directory's header)
+	ora d6+2
+	ora d4
+	bne +
+	jmp .next
++	lda d4
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #39
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc #4
+	clc
+	adc d6
+	sta a2
+	lda d6+2
+	adc #0
+	sta a2+2
+	+ADDI32 DIRBUF, a2
+	lda [a2]			; a file (storage type 1-3) of type $D8
+	and #$00ff
+	sta t2
+	lsr
+	lsr
+	lsr
+	lsr
+	bne +
+	jmp .next
++	cmp #4
+	bcc +
+	jmp .next
++	ldy #$10
+	lda [a2],y
+	and #$00ff
+	cmp #$d8
+	beq +
+	jmp .next
++	lda t2				; its path: the directory's, "/", its name
+	and #15
+	sta d0
+	lda DIRPATH
+	and #$00ff
+	sta d1
+	clc
+	adc d0
+	inc
+	cmp #65
+	bcc +
+	jmp .next
++
+	+A8
+	sta path
+	+A16
+	ldx #0
+.pc:	lda DIRPATH+1,x
+	+A8
+	sta path+1,x
+	+A16
+	inx
+	cpx d1
+	bcc .pc
+	lda #'/'
+	+A8
+	sta path+1,x
+	+A16
+	inx
+	ldy #1
+	stz t3				; (name's index)
+.nc:	lda [a2],y
+	+A8
+	sta path+1,x
+	phx
+	ldx t3
+	sta name,x
+	plx
+	+A16
+	inc t3
+	inx
+	iny
+	dec d0
+	bne .nc
+	ldx t3
+	+A8
+	lda #0
+	sta name,x
+	+A16
+	lda palsel
+	sta d0
+	stz d0+2
+	jsr freeentry
+	bcs .full
+	lda d0
+	sta palsel
+	jsr loadsnd
+	bcs .fail
+	inc d5
+	bra .next
+.fail:	inc d3
+.next:	inc d4
+	lda d4
+	cmp #13
+	bcs +
+	jmp .ent
++
+	+ADDI32 512, d6
+	jmp .blk
+.full:	jsr palfull
+	bra .r
+.done:	+LEAB strbuf, a0		; "LOADED n SOUNDS" (", m COULDN'T BE READ")
+	+LEAB s_loadedn, a1
+	jsr strcpy
+	+MOV32 d5, d0
+	jsr putdec
+	+LEAB s_sounds, a1
+	jsr strcpy
+	lda d3
+	beq .m
+	+LEAB s_comma, a1
+	jsr strcpy
+	+MOV32 d3, d0
+	jsr putdec
+	+LEAB s_unread, a1
+	jsr strcpy
+.m:	+LEAB strbuf, a0
+	jsr message
+.r:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+.mli:	jsr mlierror
+	bra .r
+
+; ---- files ------------------------------------------------------------------------------
+
+; path into the MLI's tables
+!zone setpaths
+setpaths:
+	lda #path
+	sta p_open+1
+	sta p_create+1
+	sta p_destroy+1
+	+A8
+	lda #BANKNUM
+	sta p_open+3
+	sta p_create+3
+	sta p_destroy+3
+	+A16
+	rts
+
+; open the file named in path: carry set, d0 = the MLI error
+!zone fopen
+fopen:
+	jsr setpaths
+	+mlicall $c8, p_open
+	bcs .e
+	lda p_open+7
+	+A8
+	sta p_rw+1
+	sta p_close+1
+	+A16
+	+CLR32 d0
+	clc
+	rts
+.e:	and #$00ff
+	sta d0
+	stz d0+2
+	sec
+	rts
+
+; a new file named in path, of type d0 (its low byte; the old one gone), open: carry
+; set, d0 = the MLI error
+!zone fcreate
+fcreate:
+	lda d0
+	+A8
+	sta p_create+5
+	+A16
+	jsr setpaths
+	+mlicall $c1, p_destroy		; (an error: there was none)
+	+mlicall $c0, p_create
+	bcs .e
+	jmp fopen
+.e:	and #$00ff
+	sta d0
+	stz d0+2
+	sec
+	rts
+
+!zone fclose
+fclose:
+	+mlicall $cc, p_close
+	rts
+
+; read d1 (the word) bytes (at most) to d0: d0 = how many it read (0: the file's end);
+; carry set, d0 = the MLI error
+!zone fread
+fread:
+	lda d0
+	sta p_rw+2
+	lda d0+2
+	+A8
+	sta p_rw+4
+	+A16
+	lda d1
+	sta p_rw+5
+	+mlicall $ca, p_rw
+	bcc .ok
+	and #$00ff
+	cmp #$4c			; (the end of the file)
+	beq .eof
+	sta d0
+	stz d0+2
+	sec
+	rts
+.ok:	lda p_rw+7
+	sta d0
+	stz d0+2
+	clc
+	rts
+.eof:	+CLR32 d0
+	clc
+	rts
+
+; write d1 (the word) bytes from d0: carry set, d0 = the MLI error
+!zone fwrite
+fwrite:
+	lda d0
+	sta p_rw+2
+	lda d0+2
+	+A8
+	sta p_rw+4
+	+A16
+	lda d1
+	sta p_rw+5
+	+mlicall $cb, p_rw
+	bcs .e
+	+CLR32 d0
+	clc
+	rts
+.e:	and #$00ff
+	sta d0
+	stz d0+2
+	sec
+	rts
+
+; read d1 bytes (at most) to d0, 32K at a time: d0 = how many it read; carry set, d0 =
+; the MLI error
+!zone freadall
+freadall:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+MOV32 d1, d4			; d4: how many, d2: where, d3: read so far
+	+MOV32 d0, d2
+	+CLR32 d3
+.r:	+SUB32 d4, d3, d1
+	lda d1
+	ora d1+2
+	beq .done
+	lda d1+2
+	bne .big
+	lda d1
+	cmp #$8001
+	bcc .r1
+.big:	+LDI32 $8000, d1
+.r1:	+ADD32 d2, d3, d0
+	jsr fread
+	bcs .e
+	lda d0
+	beq .done
+	+ADD32 d3, d0, d3
+	bra .r
+.done:	+MOV32 d3, d0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.e:	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	sec
+	rts
+
+; write d1 bytes from d0, 32K at a time: carry set, d0 = the MLI error
+!zone fwriteall
+fwriteall:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+MOV32 d0, d2			; d2: where, d3: what's left
+	+MOV32 d1, d3
+.w:	+MOV32 d3, d1
+	ora d1
+	beq .done
+	lda d1+2
+	bne .big
+	lda d1
+	cmp #$8001
+	bcc .w1
+.big:	+LDI32 $8000, d1
+.w1:	+SUB32 d3, d1, d3
+	+MOV32 d2, d0
+	+ADD32 d2, d1, d2
+	jsr fwrite
+	bcs .e
+	bra .w
+.done:	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.e:	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	sec
+	rts
+
+; the file open: d0 = its size (GET_EOF); carry set, d0 = the MLI error
+!zone fgeteof
+fgeteof:
+	lda p_open+7
+	+A8
+	sta p_eof+1
+	+A16
+	+mlicall $d1, p_eof
+	bcs .e
+	lda p_eof+2
+	sta d0
+	lda p_eof+4
+	and #$00ff
+	sta d0+2
+	clc
+	rts
+.e:	and #$00ff
+	sta d0
+	stz d0+2
+	sec
+	rts
+
+; the file named in path read whole to the top of the free room (just below the sounds):
+; a0 = where, d0 = its size, carry clear; carry set, d0 = the MLI error ($FF: no room)
+!zone readtop
+readtop:
+	+PUSHL d1
+	+PUSHL d2
+	jsr fopen
+	bcs .e
+	jsr fgeteof
+	bcs .ce
+	+MOV32 d0, d1			; d1: its size
+	+SUB32 poolbot, gridhi, d0
+	+CMP32 d0, d1			; (carry clear: no room)
+	bcc .full
+	+SUB32 poolbot, d1, d2		; d2: where it goes
+	lda d2
+	and #$fffe
+	sta d2
+	+MOV32 d2, d0
+	jsr claim
+	jsr freadall
+	bcs .ce
+	jsr fclose
+	+MOV32 d2, a0
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.full:	jsr fclose
+	lda #$ffff
+	sta d0
+	sta d0+2
+	bra .e
+.ce:	jsr fclose
+.e:	+PULLL d2
+	+PULLL d1
+	sec
+	rts
+
+; read the file named in path whole to d2, d1 bytes at most: d0 = its size, d4 nonzero if
+; there was more; carry set, d0 = the MLI error
+!zone readinto
+readinto:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	jsr fopen
+	bcs .e
+	+MOV32 d2, d0
+	jsr freadall
+	bcs .ce
+	+MOV32 d0, d3
+	+CLR32 d4
+	+CMP32 d3, d1			; (all it could take: is there more?)
+	bne .cl
+	+LDI32 (BANKNUM << 16) + onebyte, d0
+	lda #1
+	sta d1
+	stz d1+2
+	jsr fread
+	bcs .ce
+	lda d0
+	beq .cl
+	lda #1
+	sta d4
+.cl:	jsr fclose
+	+MOV32 d3, d0
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.ce:	jsr fclose
+.e:	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	sec
+	rts
+
+; ---- songs ------------------------------------------------------------------------------
+
+; A song file (type $D5, aux $0000) holds everything the song needs, its samples too, as a
+; MOD file does. Its numbers are big endian (the same file on both CPUs):
+;   0   "IMLTRAK1"
+;   8   the tempo, quarters a measure, swing, measures, roll, loop, step, octave, mix
+;       (words); to 32
+;   32  each track's sound (32 bytes)
+;   64  the tracks muted (.l), soloed (.l)
+;   72  the sounds (.w), 6 spare bytes
+;   80  each sound in the palette (the tracks' and every other one loaded): its palette
+;       entry (.w), root note (.w), rate (.w), 0 (.w), length, loop start, loop end (.l
+;       each), name (16); then its samples (padded to even)
+;   then the events (.l), and each: its track, note (bytes), pulse (.w), volume, pan,
+;       filter, flags (bytes), length (.w)
+
+; .d = the big endian long at [.p] + .off (Y changed)
+!macro BE32 .p, .off, .d {
+	ldy #.off
+	lda [.p],y
+	xba
+	sta .d+2
+	ldy #.off+2
+	lda [.p],y
+	xba
+	sta .d
+}
+; a long pointer (or a long) .d = .s + the constant .v
+!macro ADDP .s, .v, .d {
+	lda .s
+	clc
+	adc #.v
+	sta .d
+	lda .s+2
+	adc #0
+	sta .d+2
+}
+
+; the sounds in the palette no track plays: d0 = how many, d1 = their bytes (usedmap: 1
+; for each sound a track plays)
+!zone unused
+unused:
+	ldx #254
+.c:	stz usedmap,x
+	dex
+	dex
+	bpl .c
+	ldx #0
+.t:	lda trksnd,x
+	and #$00ff
+	tay
+	+A8
+	lda #1
+	sta usedmap,y
+	+A16
+	inx
+	cpx #NTRK
+	bcc .t
+	+CLR32 d0
+	+CLR32 d1
+	ldx #0				; X: the entry x 64, Y: the entry
+	ldy #0
+.e:	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	beq .n
+	lda usedmap,y
+	and #$00ff
+	bne .n
+	inc d0
+	lda d1
+	clc
+	adc PAL+PE_LEN,x
+	sta d1
+	lda d1+2
+	adc PAL+PE_LEN+2,x
+	sta d1+2
+.n:	txa
+	clc
+	adc #PESZ
+	tax
+	iny
+	cpy #256
+	bcc .e
+	rts
+
+; SAVE: with many sounds loaded that no track plays, a reminder that they're saved too
+; first: carry set if the save's not wanted
+!zone savewarn
+savewarn:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL a0
+	+PUSHL a1
+	jsr unused
+	lda d0
+	cmp #UNUSEDWARN
+	bcc .ok
+	+LEAB strbuf, a0		; "n SOUNDS NO TRACK PLAYS ARE SAVED TOO (nK). SAVE? Y/N"
+	jsr putdec
+	+LEAB s_unused1, a1
+	jsr strcpy
+	lda d1
+	clc
+	adc #1023
+	sta d0
+	lda d1+2
+	adc #0
+	sta d0+2
+	ldx #10
+.k:	lsr d0+2
+	ror d0
+	dex
+	bne .k
+	jsr putdec
+	+LEAB s_unused2, a1
+	jsr strcpy
+	+LEAB strbuf, a0
+	jsr askyn
+	bcs .no
+.ok:	+PULLL a1
+	+PULLL a0
+	+PULLL d1
+	+PULLL d0
+	clc
+	rts
+.no:	+LEAB s_notsaved, a0
+	jsr message
+	+PULLL a1
+	+PULLL a0
+	+PULLL d1
+	+PULLL d0
+	sec
+	rts
+
+; save the song to the file named in path (its name in name)
+!zone savesong
+savesong:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	+LEAB s_saving, a0
+	jsr message
+	+LDI32 $d5, d0
+	jsr fcreate
+	bcc +
+	jmp .mli
++	lda #'I'+'M'*256		; the header
+	sta FBUF
+	lda #'L'+'T'*256
+	sta FBUF+2
+	lda #'R'+'A'*256
+	sta FBUF+4
+	lda #'K'+'1'*256
+	sta FBUF+6
+	lda bpm
+	xba
+	sta FBUF+8
+	lda qpm
+	xba
+	sta FBUF+10
+	lda swing
+	xba
+	sta FBUF+12
+	lda bars
+	xba
+	sta FBUF+14
+	lda roll
+	xba
+	sta FBUF+16
+	lda loopon
+	xba
+	sta FBUF+18
+	lda step
+	xba
+	sta FBUF+20
+	lda octave
+	xba
+	sta FBUF+22
+	lda mix
+	xba
+	sta FBUF+24
+	lda #0
+	sta FBUF+26
+	sta FBUF+28
+	sta FBUF+30
+	ldx #NTRK-2
+.ts:	lda trksnd,x
+	sta FBUF+32,x
+	dex
+	dex
+	bpl .ts
+	lda mute+2
+	xba
+	sta FBUF+64
+	lda mute
+	xba
+	sta FBUF+66
+	lda solo+2
+	xba
+	sta FBUF+68
+	lda solo
+	xba
+	sta FBUF+70
+	stz t0				; the sounds: every one loaded
+	ldx #0
+	ldy #0
+.cs:	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	beq .cs1
+	inc t0
+.cs1:	txa
+	clc
+	adc #PESZ
+	tax
+	iny
+	cpy #256
+	bcc .cs
+	lda t0
+	xba
+	sta FBUF+72
+	lda #0
+	sta FBUF+74
+	sta FBUF+76
+	sta FBUF+78
+	+LDI32 FBUF, d0
+	+LDI32 80, d1
+	jsr fwrite
+	bcc +
+	jmp .cerr
++	stz d7				; each of them
+	stz d7+2
+.s:	jsr .ent
+	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	bne +
+	jmp .sn
++	lda d7
+	xba
+	sta FBUF
+	lda PAL+PE_ROOT,x
+	and #$00ff
+	xba
+	sta FBUF+2
+	lda PAL+PE_RATE,x
+	xba
+	sta FBUF+4
+	lda #0
+	sta FBUF+6
+	lda PAL+PE_LEN+2,x
+	xba
+	sta FBUF+8
+	lda PAL+PE_LEN,x
+	xba
+	sta FBUF+10
+	lda PAL+PE_LS+2,x
+	xba
+	sta FBUF+12
+	lda PAL+PE_LS,x
+	xba
+	sta FBUF+14
+	lda PAL+PE_LE+2,x
+	xba
+	sta FBUF+16
+	lda PAL+PE_LE,x
+	xba
+	sta FBUF+18
+	lda PAL+PE_NAME,x		; its name (16 bytes)
+	sta FBUF+20
+	lda PAL+PE_NAME+2,x
+	sta FBUF+22
+	lda PAL+PE_NAME+4,x
+	sta FBUF+24
+	lda PAL+PE_NAME+6,x
+	sta FBUF+26
+	lda PAL+PE_NAME+8,x
+	sta FBUF+28
+	lda PAL+PE_NAME+10,x
+	sta FBUF+30
+	lda PAL+PE_NAME+12,x
+	sta FBUF+32
+	lda PAL+PE_NAME+14,x
+	sta FBUF+34
+	+LDI32 FBUF, d0
+	+LDI32 40, d1
+	jsr fwrite
+	bcc +
+	jmp .cerr
++	jsr .ent			; its samples
+	lda PAL+PE_BASE,x
+	sta d0
+	lda PAL+PE_BASE+2,x
+	sta d0+2
+	lda PAL+PE_LEN,x
+	sta d1
+	lda PAL+PE_LEN+2,x
+	sta d1+2
+	jsr fwriteall
+	bcc +
+	jmp .cerr
++	jsr .ent			; (padded to even)
+	lda PAL+PE_LEN,x
+	and #1
+	beq .sn
+	stz onebyte
+	+LDI32 (BANKNUM << 16) + onebyte, d0
+	+LDI32 1, d1
+	jsr fwrite
+	bcc .sn
+	jmp .cerr
+.sn:	inc d7
+	lda d7
+	cmp #256
+	bcs +
+	jmp .s
++	+CLR32 d5			; the events: how many (the grid's cells, in order)
+	+LEAL GRID, a1
+	+MOV32 songp, d2
+	ldx #5				; (cells)
+.c5:	asl d2
+	rol d2+2
+	dex
+	bne .c5
+	lda d2
+	ora d2+2
+	beq .cz
+.cc:	lda [a1]
+	and #$00ff
+	beq .cn
+	inc d5
+	bne .cn
+	inc d5+2
+.cn:	+ADDP a1, 8, a1
+	lda d2
+	sec
+	sbc #1
+	sta d2
+	bcs +
+	dec d2+2
++	lda d2
+	ora d2+2
+	bne .cc
+.cz:	lda d5+2
+	xba
+	sta FBUF
+	lda d5
+	xba
+	sta FBUF+2
+	+LDI32 FBUF, d0
+	+LDI32 4, d1
+	jsr fwrite
+	bcc +
+	jmp .cerr
++	stz d4				; then each, a buffer at a time (d4: the bytes in it)
+	stz d4+2
+	+LEAL GRID, a1
+	stz d5				; d5: the pulse
+.p:	stz d6				; d6: the track
+.t:	lda [a1]
+	and #$00ff
+	beq .tn
+	ldx d4
+	lda [a1]			; its track, its note
+	xba
+	and #$ff00
+	ora d6
+	sta FBUF,x
+	lda d5				; its pulse
+	xba
+	sta FBUF+2,x
+	ldy #CE_VOL			; its volume, pan
+	lda [a1],y
+	sta FBUF+4,x
+	ldy #CE_FLAGS			; its filter, flags
+	lda [a1],y
+	xba
+	and #$ff00
+	sta t0
+	ldy #CE_FILT
+	lda [a1],y
+	and #$00ff
+	ora t0
+	sta FBUF+6,x
+	ldy #CE_LEN			; its length
+	lda [a1],y
+	xba
+	sta FBUF+8,x
+	txa
+	clc
+	adc #10
+	sta d4
+	cmp #FBUFSZ-10
+	bcc .tn
+	jsr .flush
+	bcc .tn
+	jmp .cerr
+.tn:	+ADDP a1, 8, a1
+	inc d6
+	lda d6
+	cmp #NTRK
+	bcc .t
+	inc d5
+	lda d5
+	cmp songp
+	bcc .p
+	jsr .flush
+	bcs .cerr
+	jsr fclose
+	+LEAB name, a1			; the song's name: the file's
+	jsr songfrom
+	stz dirty
+	jsr drawtitle
+	+LEAB s_saved, a0
+	jsr message
+	bra .r
+.cerr:	jsr fclose
+.mli:	jsr mlierror
+.r:	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+.flush:	lda d4				; the buffer (d4 bytes) written
+	beq .f0
+	sta d1
+	stz d1+2
+	stz d4
+	+LDI32 FBUF, d0
+	jmp fwrite
+.f0:	clc
+	rts
+; X = palette entry d7 x 64
+.ent:	lda d7
+	xba
+	lsr
+	lsr
+	tax
+	rts
+
+; songname: what follows the last "/" of the string at a1 (15 characters at most)
+!zone songfrom
+songfrom:
+	ldy #0
+	sty t0				; t0: where the name starts
+.l:	lda [a1],y
+	and #$00ff
+	beq .e
+	iny
+	cmp #'/'
+	bne .l
+	sty t0
+	bra .l
+.e:	ldy t0
+	ldx #0
+	+A8
+.c:	lda [a1],y
+	sta songname,x
+	beq .z
+	iny
+	inx
+	cpx #15
+	bcc .c
+	lda #0
+	sta songname,x
+.z:	+A16
+	rts
+
+; LOAD: the file named in path (its name in name): a song, or a MOD to import. Its start
+; is looked at first (nothing's lost if it's neither); then the song and the sounds are
+; cleared, and it's read whole to the top of memory: its samples stay there
+LOADROOM	= MEMTOP-GRID-16*4*PPQ*ROWSZ	; (room for it, and the empty song)
+!zone loadfile
+loadfile:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	+LEAB s_loading, a0
+	jsr message
+	jsr fopen
+	bcc +
+	jmp .mli
++	jsr fgeteof
+	bcc +
+	jmp .cmli
++	+MOV32 d0, loadsize
+	lda d0+2			; its start to FBUF
+	bne .l0
+	lda d0
+	cmp #1084
+	bcc .l1
+.l0:	+LDI32 1084, d0
+.l1:	+MOV32 d0, d1
+	+LDI32 FBUF, d0
+	jsr fread
+	bcc +
+	jmp .cmli
++	jsr fclose
+	+LDI32 FBUF, lbuf
+	lda #1				; d7: 1 a song, 0 a MOD
+	sta d7
+	lda loadsize+2
+	bne .l2
+	lda loadsize
+	cmp #80
+	bcc .mod
+.l2:	lda FBUF
+	cmp #'I'+'M'*256
+	bne .mod
+	lda FBUF+2
+	cmp #'L'+'T'*256
+	bne .mod
+	lda FBUF+4
+	cmp #'R'+'A'*256
+	bne .mod
+	lda FBUF+6
+	cmp #'K'+'1'*256
+	beq .kind
+.mod:	stz d7
+	jsr ismod
+	bcc .kind
+	jmp .not
+.kind:	lda loadsize+2
+	cmp #LOADROOM >> 16
+	bcc .fit
+	bne .big
+	lda loadsize
+	cmp #LOADROOM & $ffff
+	beq .fit
+	bcs .big
+.fit:	jsr silence
+	jsr clearpal
+	jsr initsong
+	jsr readtop
+	bcs .mli
+	+MOV32 a0, lbuf
+	+MOV32 a0, poolbot		; (the samples, in it, stay)
+	lda d7
+	beq .m
+	jsr songmem
+	bra .r
+.m:	jsr ismod			; (again, where it is now)
+	jsr modimport
+	bra .r
+.not:	+LEAB s_notsong, a0
+	jsr message
+	bra .r
+.big:	+LEAB s_toobig, a0
+	jsr message
+	bra .r
+.cmli:	jsr fclose
+.mli:	jsr mlierror
+.r:	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the grid cleared for d0 pulses of the file at lbuf (fewer if memory's short: up to the
+; file, MAXP at most): mmaxp = how many
+!zone prepgrid
+prepgrid:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	lda lbuf			; d1: (lbuf - GRID) / 256
+	sec
+	sbc #GRID & $ffff
+	sta t0
+	lda lbuf+2
+	sbc #GRID >> 16
+	sta t1
+	lda t0+1
+	sta d1
+	lda t1+1
+	and #$00ff
+	sta d1+2
+	+CMP32 d1, d0			; d0 at most d1
+	bcs .p1
+	+MOV32 d1, d0
+.p1:	lda d0+2			; MAXP at most
+	bne .mx
+	lda d0
+	cmp #MAXP+1
+	bcc .p2
+.mx:	+LDI32 MAXP, d0
+.p2:	lda d0
+	sta mmaxp
+	xba				; d1 = d0 x 256
+	and #$ff00
+	sta d1
+	lda d0
+	xba
+	and #$00ff
+	sta d1+2
+	ora d1
+	beq .r
+	+PUSHL d1
+	+LDI32 GRID, d0
+	+CLR32 d2
+	jsr dmafill
+	+PULLL d1
+	+ADDI32 GRID, d1
+	+CMP32 gridkeep, d1
+	bcs .r
+	+MOV32 d1, gridkeep
+.r:	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; after loading: the samples packed at the top, the song made as long as it is (bars), the
+; cells past its end let go, no undo history
+!zone loaded
+loaded:
+	jsr compact
+	jsr derive
+	+MOV32 gridhi, gridkeep
+	jmp resetundo
+
+; the song file at lbuf (loadsize bytes; the song and the palette cleared) loaded: its
+; settings, its sounds (their samples left where they are) and its events
+!zone songmem
+songmem:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	+PUSHL a4
+	+MOV32 lbuf, a2
+	+ADD32 lbuf, loadsize, a4	; a4: the end
+	ldx #0				; the settings, kept within their ranges (signed)
+	ldy #8
+.st:	lda settab,x
+	beq .sd
+	sta t0				; t0: where it goes, t1: it
+	lda [a2],y
+	xba
+	sta t1
+	eor #$8000
+	sta t2
+	lda settab+2,x			; below the least?
+	eor #$8000
+	cmp t2
+	bcc .s1
+	beq .s1
+	lda settab+2,x
+	sta t1
+	bra .s2
+.s1:	lda settab+4,x			; above the most?
+	eor #$8000
+	cmp t2
+	bcs .s2
+	lda settab+4,x
+	sta t1
+.s2:	lda t1
+	sta (t0)
+	iny
+	iny
+	txa
+	clc
+	adc #6
+	tax
+	bra .st
+.sd:	ldy #32
+	ldx #0
+	+A8
+.ts:	lda [a2],y
+	sta trksnd,x
+	iny
+	inx
+	cpx #NTRK
+	bcc .ts
+	+A16
+	+BE32 a2, 64, mute
+	+BE32 a2, 68, solo
+	ldy #72				; d7: the sounds
+	lda [a2],y
+	xba
+	sta d7
+	+ADDP a2, 80, a0
+	lda d7
+	bne .s
+	jmp .ev
+.s:	+ADDP a0, 40, a1		; each sound: its header, its samples
+	+CMP32 a4, a1
+	bcs +
+	jmp .short
++	+BE32 a0, 8, d1
+	+ADD32 a1, d1, a3
+	+CMP32 a4, a3
+	bcs +
+	jmp .short
++	lda [a0]			; its entry (the word's low byte)
+	xba
+	and #$00ff
+	xba				; x 64
+	lsr
+	lsr
+	tax
+	lda a1
+	sta PAL+PE_BASE,x
+	lda a1+2
+	sta PAL+PE_BASE+2,x
+	lda d1
+	sta PAL+PE_LEN,x
+	lda d1+2
+	sta PAL+PE_LEN+2,x
+	+BE32 a0, 12, d2
+	lda d2
+	sta PAL+PE_LS,x
+	lda d2+2
+	sta PAL+PE_LS+2,x
+	+BE32 a0, 16, d2
+	lda d2
+	sta PAL+PE_LE,x
+	lda d2+2
+	sta PAL+PE_LE+2,x
+	ldy #4
+	lda [a0],y
+	xba
+	sta PAL+PE_RATE,x
+	ldy #2
+	lda [a0],y
+	xba
+	+A8
+	sta PAL+PE_ROOT,x
+	ldy #20				; its name
+.nm:	lda [a0],y
+	sta PAL+PE_NAME,x
+	inx
+	iny
+	cpy #35
+	bcc .nm
+	lda #0
+	sta PAL+PE_NAME,x
+	+A16
+	lda d1				; the next: past its samples (even)
+	clc
+	adc #1
+	and #$fffe
+	sta t0
+	lda d1+2
+	adc #0
+	sta t1
+	lda a1
+	clc
+	adc t0
+	sta a0
+	lda a1+2
+	adc t1
+	sta a0+2
+	dec d7
+	beq .ev
+	jmp .s
+.ev:	lda bars			; the grid: the song's pulses
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda qpm
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda #PPQ
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	sta d0
+	lda IO_MATH_A+2
+	sta d0+2
+	jsr prepgrid
+	+ADDP a0, 4, a1			; the events: how many, then each
+	+CMP32 a4, a1
+	bcs +
+	jmp .short
++	+BE32 a0, 0, d7
+	+MOV32 a1, a0
+.e:	lda d7
+	ora d7+2
+	bne +
+	jmp .done
++	+ADDP a0, 10, a1
+	+CMP32 a4, a1
+	bcs +
+	jmp .short
++	ldy #2				; its cell, if it's inside a track
+	lda [a0],y
+	xba
+	sta d1
+	stz d1+2
+	cmp mmaxp
+	bcs .e3
+	lda [a0]
+	xba
+	and #$00ff
+	cmp #12
+	bcc .e3
+	lda [a0]
+	and #NTRK-1
+	sta d0
+	stz d0+2
+	jsr celladdr
+	+MOV32 d0, a3
+	lda [a0]			; the note
+	xba
+	+A8
+	sta [a3]
+	+A16
+	ldy #4				; the volume, the pan
+	lda [a0],y
+	ldy #CE_VOL
+	sta [a3],y
+	ldy #6				; the filter, the flags
+	lda [a0],y
+	sta t0
+	+A8
+	ldy #CE_FILT
+	sta [a3],y
+	lda t0+1
+	ldy #CE_FLAGS
+	sta [a3],y
+	+A16
+	ldy #8				; the length (at least 1)
+	lda [a0],y
+	xba
+	bne .e4
+	lda #1
+.e4:	ldy #CE_LEN
+	sta [a3],y
+.e3:	+MOV32 a1, a0
+	lda d7
+	sec
+	sbc #1
+	sta d7
+	bcs +
+	dec d7+2
++	jmp .e
+.done:	+LEAB s_songloaded, a0
+	bra .fin
+.short:	+LEAB s_short, a0
+.fin:	+PUSHL a0
+	jsr loaded
+	+LEAB name, a1
+	jsr songfrom
+	stz dirty
+	jsr settempo
+	jsr setmix
+	jsr setmutes
+	jsr pos0
+	jsr drawall
+	+PULLL a0
+	jsr message
+	+PULLL a4
+	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the settings in a song file, in order: where each goes, its least and most
+settab:	!word bpm, 32, 287
+	!word qpm, 1, 32
+	!word swing, 50, 75
+	!word bars, 1, MAXP/PPQ
+	!word roll, 0, 6
+	!word loopon, 0, 1
+	!word step, 0, 16
+	!word octave, 0, 8
+	!word mix, 0, 5
+	!word 0
+
+; ---- MOD files --------------------------------------------------------------------------
+
+; Carry clear if the file at lbuf (its start, at least) is a MOD: a 31 sample one (its tag
+; at 1080: M.K., M!K!, FLT4, 4CHN, 6CHN, 8CHN, FLT8, OKTA, CD81, nCHN or nnCH) or an old
+; 15 sample one (no tag, the sizes adding up). Sets mnch, mnsamp, msonglen, morder, mpat,
+; mnpat, mrowb, msamp
+!zone ismod
+ismod:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+MOV32 lbuf, a0
+	lda loadsize+2
+	bne .tag
+	lda loadsize
+	cmp #1084
+	bcs .tag
+	jmp .old
+.tag:	ldy #1080			; t0, t1: the tag (as it is in the file)
+	lda [a0],y
+	sta t0
+	ldy #1082
+	lda [a0],y
+	sta t1
+	ldx #0
+.t:	lda modtags,x
+	beq .xx
+	cmp t0
+	bne .tn
+	lda modtags+2,x
+	cmp t1
+	bne .tn
+	lda modtags+4,x
+	sta d2
+	bra .nch
+.tn:	txa
+	clc
+	adc #6
+	tax
+	bra .t
+.xx:	lda t1				; "nnCH"
+	cmp #'C'+'H'*256
+	bne .x1
+	lda t0
+	and #$00ff
+	sec
+	sbc #'0'
+	cmp #10
+	bcs .old
+	sta t2				; x 10
+	asl
+	asl
+	clc
+	adc t2
+	asl
+	sta t2
+	lda t0
+	xba
+	and #$00ff
+	sec
+	sbc #'0'
+	cmp #10
+	bcs .old
+	clc
+	adc t2
+	sta d2
+	bra .nch
+.x1:	cmp #'H'+'N'*256		; "nCHN"
+	bne .old
+	lda t0
+	xba
+	and #$00ff
+	cmp #'C'
+	bne .old
+	lda t0
+	and #$00ff
+	sec
+	sbc #'0'
+	sta d2
+.nch:	lda d2
+	beq .old
+	cmp #33
+	bcs .old
+	sta mnch
+	lda #31
+	sta mnsamp
+	+ADDP a0, 950, a1
+	+ADDP a0, 1084, a2
+	bra .geo
+.old:	lda loadsize+2			; 15 samples: their volumes 0-64
+	bne .o0
+	lda loadsize
+	cmp #600
+	bcs .o0
+	jmp .no
+.o0:	lda #4
+	sta mnch
+	lda #15
+	sta mnsamp
+	ldy #20+25
+	ldx #15
+.ov:	lda [a0],y
+	and #$00ff
+	cmp #65
+	bcc +
+	jmp .no
++	tya
+	clc
+	adc #30
+	tay
+	dex
+	bne .ov
+	+ADDP a0, 470, a1
+	+ADDP a0, 600, a2
+.geo:	lda [a1]			; the song's length: 1-128
+	and #$00ff
+	bne +
+	jmp .no
++	cmp #129
+	bcc +
+	jmp .no
++	sta msonglen
+	+ADDP a1, 2, a1
+	+MOV32 a1, morder
+	+MOV32 a2, mpat
+	stz d1				; the patterns: the highest in the order table, + 1
+	ldy #0
+.o:	lda [a1],y
+	and #$00ff
+	cmp d1
+	bcc .o1
+	sta d1
+.o1:	iny
+	cpy #128
+	bcc .o
+	lda d1
+	cmp #128
+	bcc +
+	jmp .no
++	inc
+	sta d1
+	sta mnpat
+	lda mnch			; the samples follow the patterns (in the file)
+	asl
+	asl
+	sta mrowb
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda d1
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc a2
+	sta msamp
+	lda IO_MATH_A+2
+	adc a2+2
+	sta msamp+2
+	lda a0				; (inside the file)
+	clc
+	adc loadsize
+	sta t0
+	lda a0+2
+	adc loadsize+2
+	sta t1
+	lda msamp+2
+	cmp t1
+	bcc .yes
+	bne .no
+	lda msamp
+	cmp t0
+	beq .yes
+	bcs .no
+.yes:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.no:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	sec
+	rts
+
+; the MOD at lbuf made into a song (the song and the palette cleared). Its samples (left
+; where they are) become palette entries 0-30 (rate 8287 Hz at C-2, finetune kept, root
+; note 60, the loop); the order table is played through, pattern after pattern (breaks and
+; jumps followed; a jump back ends it), each row a 16th (6 pulses) in the song, so every
+; measure is there in the roll. Each channel's notes with each sample are a track (32 at
+; most); a note lasts until the channel's next note or cut, and is cut there (its end
+; CUT). The tempo comes from the first row's speed and tempo; the volume from the sample,
+; or the note's Cxx; the pan from the Amiga's (channels 1 and 4 left, 2 and 3 right).
+; Other effects are left out. Its tables, in FBUF: each channel's tracks by sample (32 x
+; 32 bytes, $FF: none yet); at 1024 the channels (8 bytes each: the sample, 0, the last
+; note's pulse (.w), its cell (.l)); at 1280 the samples (2 bytes each: the volume, the
+; highest note played)
+!zone modimport
+modimport:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	+PUSHL a4
+	+PUSHL a5
+	+LDI32 MAXP, d0			; the grid: as long as can be
+	jsr prepgrid
+	+LDI32 FBUF, d0			; the tables
+	+LDI32 1024, d1
+	+LDI32 $ff, d2
+	jsr dmafill
+	+LDI32 FBUF+1024, d0		; (and each pair's notes)
+	+LDI32 MCOUNT+2048-1024, d1
+	+CLR32 d2
+	jsr dmafill
+	+MOV32 msamp, a1		; a1: the samples, a2: their headers, a5: the end
+	+ADD32 lbuf, loadsize, a5
+	+ADDP lbuf, 20, a2
+	stz d7				; d7: the sample
+	stz d7+2
+.smp:	ldy #22				; its length (in words)
+	lda [a2],y
+	xba
+	sta d1
+	stz d1+2
+	asl d1
+	rol d1+2
+	+MOV32 d1, d6			; d6: its length in the file
+	+SUB32 a5, a1, d0		; (what of it the file has)
+	lda d0+2
+	bmi .skipj
+	ora d0
+	beq .skipj
+	+CMP32 d0, d1
+	bcs .s1
+	+MOV32 d0, d1
+.s1:	lda d1+2
+	bne .s2
+	lda d1
+	cmp #3
+	bcs .s2
+.skipj:	jmp .skip
+.s2:	lda d7
+	xba
+	lsr
+	lsr
+	tax
+	lda a1
+	sta PAL+PE_BASE,x
+	lda a1+2
+	sta PAL+PE_BASE+2,x
+	lda d1
+	sta PAL+PE_LEN,x
+	lda d1+2
+	sta PAL+PE_LEN+2,x
+	ldy #26				; the loop: from its start, its length (words)
+	lda [a2],y
+	xba
+	sta d3
+	stz d3+2
+	asl d3
+	rol d3+2
+	ldy #28
+	lda [a2],y
+	xba
+	sta d4
+	stz d4+2
+	asl d4
+	rol d4+2
+	lda d4+2
+	bne .l0
+	lda d4
+	cmp #3
+	bcc .nl
+.l0:	+ADD32 d4, d3, d4
+	lda d4
+	sec
+	sbc #1
+	sta d4
+	bcs +
+	dec d4+2
++	+CMP32 d4, d1
+	bcc .l1
+	lda d1
+	sec
+	sbc #1
+	sta d4
+	lda d1+2
+	sbc #0
+	sta d4+2
+.l1:	+CMP32 d3, d4
+	bcs .nl
+	lda d3
+	sta PAL+PE_LS,x
+	lda d3+2
+	sta PAL+PE_LS+2,x
+	lda d4
+	sta PAL+PE_LE,x
+	lda d4+2
+	sta PAL+PE_LE+2,x
+	bra .ld
+.nl:	lda #0
+	sta PAL+PE_LS,x
+	sta PAL+PE_LS+2,x
+	sta PAL+PE_LE,x
+	sta PAL+PE_LE+2,x
+.ld:	ldy #24				; the rate: 8287 Hz, finetuned
+	lda [a2],y
+	and #15
+	asl
+	tay
+	lda fttab,y
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #8287
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A			; (/ 32768)
+	asl
+	lda IO_MATH_A+2
+	rol
+	sta PAL+PE_RATE,x
+	+A8
+	lda #60
+	sta PAL+PE_ROOT,x
+	stx t0				; its name (what can be shown, upper case)
+	ldy #0
+.nm:	lda [a2],y
+	beq .nme
+	cmp #32
+	bcc .nmx
+	cmp #127
+	bcc .nmp
+.nmx:	lda #' '
+.nmp:	cmp #'a'
+	bcc .nmu
+	cmp #'z'+1
+	bcs .nmu
+	and #$df
+.nmu:	sta PAL+PE_NAME,x
+	inx
+	iny
+	cpy #15
+	bcc .nm
+.nme:	lda #0
+	sta PAL+PE_NAME,x
+	ldx t0				; (nothing, or spaces: "SAMPLE nn")
+.sp:	lda PAL+PE_NAME,x
+	beq .unnamed
+	inx
+	cmp #' '
+	beq .sp
+	bra .named
+.unnamed:
+	ldx t0
+	ldy #0
+.un:	lda s_sample,y
+	beq .und
+	sta PAL+PE_NAME,x
+	inx
+	iny
+	bra .un
+.und:	+A16
+	lda d7				; its number, 2 digits
+	inc
+	ldy #0
+.dg:	cmp #10
+	bcc .dg1
+	sbc #10
+	iny
+	bra .dg
+.dg1:	sta t1
+	tya
+	clc
+	adc #'0'
+	+A8
+	sta PAL+PE_NAME,x
+	inx
+	lda t1
+	clc
+	adc #'0'
+	sta PAL+PE_NAME,x
+	inx
+	lda #0
+	sta PAL+PE_NAME,x
+.named:	+A16
+	ldy #25				; its volume (0-64)
+	lda [a2],y
+	and #$00ff
+	cmp #65
+	bcc .v
+	lda #64
+.v:	sta t1
+	lda d7
+	asl
+	tax
+	lda t1
+	+A8
+	sta FBUF+1280,x
+	+A16
+.skip:	+ADD32 a1, d6, a1
+	+ADDP a2, 30, a2
+	inc d7
+	lda d7
+	cmp mnsamp
+	bcs +
+	jmp .smp
++	lda #6				; the speed and tempo: the first row's Fxx
+	sta mspeed
+	lda #125
+	sta mtempo
+	+MOV32 morder, a0
+	lda [a0]
+	and #$00ff
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mrowb
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc mpat
+	sta a0
+	lda IO_MATH_A+2
+	adc mpat+2
+	sta a0+2
+	ldx mnch
+	ldy #2
+.fx:	lda [a0],y			; the effect, its parameter
+	sta t0
+	iny
+	iny
+	iny
+	iny
+	and #15
+	cmp #15
+	bne .fn
+	lda t0
+	xba
+	and #$00ff
+	beq .fn
+	cmp #32
+	bcs .ft
+	sta mspeed
+	bra .fn
+.ft:	sta mtempo
+.fn:	dex
+	bne .fx
+	lda mtempo			; the tempo: a quarter is 4 rows
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mspeed
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	cmp #32
+	bcs .b1
+	lda #32
+.b1:	cmp #288
+	bcc .b2
+	lda #287
+.b2:	sta bpm
+	stz ntr
+	stz mshare
+	stz mpass			; first each channel's notes with each sample counted,
+	jsr modwalk			; then the tracks for them, then the notes
+	jsr modalloc
+	lda #1
+	sta mpass
+	jsr modwalk			; (d5: the pulses)
+.end:	ldx #0				; each channel's last note: to the end
+	stz d7
+.cl:	lda FBUF+1024+4,x
+	ora FBUF+1024+6,x
+	beq .cn
+	lda FBUF+1024+4,x
+	sta a1
+	lda FBUF+1024+6,x
+	sta a1+2
+	lda d5
+	sec
+	sbc FBUF+1024+2,x
+	beq .c0
+	bpl .c1
+.c0:	lda #1
+.c1:	ldy #CE_LEN
+	sta [a1],y
+.cn:	txa
+	clc
+	adc #8
+	tax
+	inc d7
+	lda d7
+	cmp mnch
+	bcc .cl
+	lda d5				; the song: whole measures of 4 quarters
+	clc
+	adc #4*PPQ-1
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #4*PPQ
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_A
+	bne .m1
+	lda #1
+.m1:	sta bars
+	lda mshare
+	beq .m2
+	jsr modclamp
+.m2:	jsr moddecim
+	jsr loaded
+	+LEAB name, a1
+	jsr songfrom
+	lda #1
+	sta dirty
+	jsr settempo
+	jsr setmix
+	jsr setmutes
+	jsr pos0
+	jsr drawall
+	+LEAB strbuf, a0		; "MOD IMPORTED: n TRACKS, n NOTES" (", n LEFT OUT")
+	+LEAB s_modok, a1		; (", CUT AT THE SONG'S MOST")
+	jsr strcpy
+	lda ntr
+	sta d0
+	stz d0+2
+	jsr putdec
+	+LEAB s_tracks, a1
+	jsr strcpy
+	lda mnotes
+	sta d0
+	stz d0+2
+	jsr putdec
+	+LEAB s_notes, a1
+	jsr strcpy
+	lda mdrop
+	beq .d1
+	+LEAB s_comma, a1
+	jsr strcpy
+	lda mdrop
+	sta d0
+	stz d0+2
+	jsr putdec
+	+LEAB s_leftout, a1
+	jsr strcpy
+.d1:	lda mshare
+	beq .d3
+	+LEAB s_shared, a1
+	jsr strcpy
+.d3:	lda mtrunc
+	beq .d2
+	+LEAB s_modcut, a1
+	jsr strcpy
+.d2:	+LEAB strbuf, a0
+	jsr message
+	+PULLL a5
+	+PULLL a4
+	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the MOD's cell at a2: channel d7, at pulse d5. A sample number makes it the channel's;
+; a period plays a note with the channel's sample (on its track); Bxx, Dxx set mjump,
+; mbrk; C00 and ECx cut the channel's note
+!zone modwalk
+; the order table played through (pass mpass: 0 counts each channel's notes with each
+; sample, 1 makes them): d5 = the pulses
+modwalk:
+	+LDI32 FBUF+1024, d0		; the channels: no sample, no note
+	+LDI32 256, d1
+	+CLR32 d2
+	jsr dmafill
+	stz mord			; the orders, played through
+	stz mstart
+	stz mnotes
+	stz mdrop
+	stz mtrunc
+	stz d5				; d5: the pulse
+	stz d5+2
+.ord:	lda mord
+	cmp msonglen
+	bcc +
+	jmp .r
++	tay
+	+MOV32 morder, a0
+	lda [a0],y
+	and #$00ff
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mrowb
+	asl
+	asl
+	asl
+	asl
+	asl
+	asl
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc mpat
+	sta mpatp
+	lda IO_MATH_A+2
+	adc mpat+2
+	sta mpatp+2
+	lda mstart			; d6: the row
+	sta d6
+	stz d6+2
+	stz mstart
+.row:	lda d6
+	cmp #64
+	bcc +
+	jmp .nexto
++	lda d5
+	clc
+	adc #6
+	cmp mmaxp
+	bcc +
+	beq +
+	jmp .trunc
++	lda #$ffff
+	sta mbrk
+	sta mjump
+	lda d6
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mrowb
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	clc
+	adc mpatp
+	sta a2
+	lda mpatp+2
+	adc #0
+	sta a2+2
+	stz d7				; d7: the channel
+.ch:	jsr modcell
+	+ADDP a2, 4, a2
+	inc d7
+	lda d7
+	cmp mnch
+	bcc .ch
+	lda d5
+	clc
+	adc #6
+	sta d5
+	lda mjump			; Bxx: a jump (back: the song ends)
+	bmi .nj
+	cmp mord
+	bcc .r
+	beq .r
+	sta mord
+	lda mbrk
+	bpl .js
+	lda #0
+.js:	sta mstart
+	jmp .ord
+.nj:	lda mbrk			; Dxx: on to the next order, at that row
+	bmi .nb
+	sta mstart
+	inc mord
+	jmp .ord
+.nb:	inc d6
+	jmp .row
+.nexto:	inc mord
+	jmp .ord
+.trunc:	lda #1
+	sta mtrunc
+.r:	rts
+
+!zone modalloc
+; the tracks for the pairs (channel, sample) that play notes: first each sample gets one,
+; for the channel that plays it most; then the busiest other pairs, while there are
+; tracks; the others share their sample's first track (mshare). FBUF: the tracks by pair
+; (ch x 32 + sample), FBUF+MCOUNT: the notes by pair (words)
+modalloc:
+	stz t1				; t1: the sample
+.s:	stz t2				; (the most notes, t2, by channel t3)
+	lda #$ffff
+	sta t3
+	stz t0				; t0: the channel
+.c:	lda t0
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc t1
+	asl
+	tax
+	lda FBUF+MCOUNT,x
+	cmp t2
+	bcc .cn
+	beq .cn
+	sta t2
+	lda t0
+	sta t3
+.cn:	inc t0
+	lda t0
+	cmp mnch
+	bcc .c
+	lda t3
+	bmi .sn
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc t1
+	tax
+	lda ntr
+	+A8
+	sta FBUF,x
+	tax
+	lda t1
+	sta trksnd,x
+	+A16
+	inc ntr
+.sn:	inc t1
+	lda t1
+	cmp mnsamp
+	bcc .s
+.more:	lda ntr				; the busiest pair without one
+	cmp #NTRK
+	bcs .share
+	stz t2
+	lda #$ffff
+	sta t3
+	ldx #0
+.p:	lda FBUF,x
+	and #$00ff
+	cmp #$ff
+	bne .pn
+	txa
+	asl
+	tay
+	tyx
+	lda FBUF+MCOUNT,x
+	sta t4
+	txa
+	lsr
+	tax
+	lda t4
+	cmp t2
+	bcc .pn
+	beq .pn
+	sta t2
+	stx t3
+.pn:	inx
+	cpx #1024
+	bcc .p
+	lda t3
+	bmi .r
+	tax
+	lda ntr
+	+A8
+	sta FBUF,x
+	+A16
+	lda t3
+	and #31
+	ldx ntr
+	+A8
+	sta trksnd,x
+	+A16
+	inc ntr
+	bra .more
+.share:	ldx #0				; the rest: their sample's first track
+.h:	lda FBUF,x
+	and #$00ff
+	cmp #$ff
+	bne .hn
+	stx t0
+	txa
+	asl
+	tax
+	lda FBUF+MCOUNT,x
+	ldx t0
+	cmp #0
+	beq .hn
+	txa
+	and #31
+	sta t1
+	ldy #0
+.f:	lda trksnd,y
+	and #$00ff
+	cmp t1
+	beq .fd
+	iny
+	cpy ntr
+	bcc .f
+	bra .hn
+.fd:	tya
+	+A8
+	sta FBUF,x
+	+A16
+	lda #1
+	sta mshare
+.hn:	inx
+	cpx #1024
+	bcc .h
+.r:	rts
+
+!zone modclamp
+; channels sharing a track: each of its notes ends by the next one's start (d5: the
+; song's pulses)
+modclamp:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL a0
+	+PUSHL a1
+	stz t4				; t4: the track
+.t:	lda t4
+	sta d0
+	stz d0+2
+	+CLR32 d1
+	jsr celladdr
+	+MOV32 d0, a0
+	+CLR32 a1			; a1: its note before, at pulse t3
+	stz t2				; t2: the pulse
+.p:	lda t2
+	cmp d5
+	bcs .tn
+	lda [a0]
+	and #$00ff
+	beq .n
+	lda a1
+	ora a1+2
+	beq .k
+	lda t2
+	sec
+	sbc t3
+	ldy #CE_LEN
+	cmp [a1],y
+	bcs .k
+	sta [a1],y
+.k:	+MOV32 a0, a1
+	lda t2
+	sta t3
+.n:	lda a0
+	clc
+	adc #ROWSZ
+	sta a0
+	bcc +
+	inc a0+2
++	inc t2
+	bra .p
+.tn:	inc t4
+	lda t4
+	cmp ntr
+	bcc .t
+	+PULLL a1
+	+PULLL a0
+	+PULLL d1
+	+PULLL d0
+	rts
+
+!zone modcell
+modcell:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a1
+	lda [a2]			; d1: the sample
+	and #$00f0
+	sta d1
+	ldy #2
+	lda [a2],y
+	and #$00ff
+	lsr
+	lsr
+	lsr
+	lsr
+	ora d1
+	sta d1
+	stz d1+2
+	lda [a2]			; d2: the period
+	and #15
+	xba
+	sta d2
+	ldy #1
+	lda [a2],y
+	and #$00ff
+	ora d2
+	sta d2
+	stz d2+2
+	ldy #2				; d3: the effect, d4: its parameter
+	lda [a2],y
+	and #15
+	sta d3
+	stz d3+2
+	ldy #3
+	lda [a2],y
+	and #$00ff
+	sta d4
+	stz d4+2
+	jsr .chx
+	lda d1
+	beq .ns
+	cmp mnsamp
+	beq +
+	bcs .ns
++	+A8
+	sta FBUF+1024,x
+	+A16
+.ns:	lda d3				; Bxx: a jump to order xx
+	cmp #$b
+	bne .e1
+	lda d4
+	sta mjump
+.e1:	lda d3				; Dxx: a break to row xx (in decimal)
+	cmp #$d
+	bne .e2
+	lda d4
+	lsr
+	lsr
+	lsr
+	lsr
+	sta t0
+	asl
+	asl
+	clc
+	adc t0
+	asl
+	sta t0
+	lda d4
+	and #15
+	clc
+	adc t0
+	cmp #64
+	bcc .e1b
+	lda #0
+.e1b:	sta mbrk
+.e2:	lda d2				; a note?
+	bne +
+	jmp .nonote
++	jsr .chx
+	lda FBUF+1024,x
+	and #$00ff
+	bne +
+	jmp .nonote
++	dec				; d1: the sample (0-30)
+	sta d1
+	xba
+	lsr
+	lsr
+	tax
+	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	bne +
+	jmp .nonote
++	lda mpass
+	bne .p2
+	lda d7				; (counting: one more for the pair)
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d1
+	asl
+	tax
+	lda FBUF+MCOUNT,x
+	inc
+	sta FBUF+MCOUNT,x
+	jmp .r
+.p2:	jsr .close			; the channel's note before ends here
+	lda d1				; the volume: the sample's, or Cxx
+	asl
+	tax
+	lda FBUF+1280,x
+	and #$00ff
+	sta t0
+	lda d3
+	cmp #$c
+	bne .vol
+	lda d4
+	cmp #65
+	bcc .v1
+	lda #64
+.v1:	sta t0
+.vol:	lda t0				; (0-64 to 0-99)
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda #99
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta mvol
+	+MOV32 d2, d0			; the note
+	jsr pernote
+	lda d1				; (the highest the sample plays)
+	asl
+	tax
+	lda FBUF+1281,x
+	and #$00ff
+	cmp d0
+	bcs .mx
+	lda d0
+	+A8
+	sta FBUF+1281,x
+	+A16
+.mx:	lda d0
+	sta mnote
+	lda d7				; its track: the channel's with this sample
+	asl
+	asl
+	asl
+	asl
+	asl
+	clc
+	adc d1
+	tax
+	lda FBUF,x
+	and #$00ff
+	cmp #$ff
+	bne .got
+	lda ntr				; (a new one)
+	cmp #NTRK
+	bcs .drop
+	+A8
+	sta FBUF,x
+	+A16
+	inc ntr
+	tax
+	lda d1
+	+A8
+	sta trksnd,x
+	+A16
+	txa
+.got:	sta d0
+	stz d0+2
+	lda d5
+	sta d1
+	stz d1+2
+	jsr celladdr
+	+MOV32 d0, a1
+	lda mvol			; the note, the volume
+	xba
+	and #$ff00
+	ora mnote
+	sta [a1]
+	lda d7				; the pan: channels 1, 4 (and 5, 8 ...) left
+	and #3
+	beq .pl
+	cmp #3
+	beq .pl
+	lda #25
+	bra .pr
+.pl:	lda #256-25
+.pr:	ldy #CE_PAN			; (and the filter: 0)
+	sta [a1],y
+	lda #1
+	ldy #CE_LEN
+	sta [a1],y
+	ldy #CE_FLAGS			; (CUT)
+	sta [a1],y
+	jsr .chx
+	lda d5
+	sta FBUF+1024+2,x
+	lda a1
+	sta FBUF+1024+4,x
+	lda a1+2
+	sta FBUF+1024+6,x
+	inc mnotes
+	bra .r
+.drop:	inc mdrop
+	bra .r
+.nonote:
+	lda d3				; C00: a cut
+	cmp #$c
+	bne .ec
+	lda d4
+	bne .r
+	jsr .close
+	bra .r
+.ec:	cmp #$e				; ECx: a cut x ticks into the row
+	bne .r
+	lda d4
+	lsr
+	lsr
+	lsr
+	lsr
+	cmp #$c
+	bne .r
+	lda d4
+	and #15
+	asl
+	sta t0
+	asl
+	clc
+	adc t0
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	lda mspeed
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	+PUSHW d5
+	lda IO_MATH_A
+	clc
+	adc d5
+	sta d5
+	jsr .close
+	+PULLW d5
+.r:	+PULLL a1
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+; X = channel d7's table entry (x 8)
+.chx:	lda d7
+	asl
+	asl
+	asl
+	tax
+	rts
+; the channel's note (if any) ends at pulse d5
+.close:	jsr .chx
+	lda FBUF+1024+4,x
+	ora FBUF+1024+6,x
+	beq .c0
+	lda FBUF+1024+4,x
+	sta t2
+	lda FBUF+1024+6,x
+	sta t3
+	lda d5
+	sec
+	sbc FBUF+1024+2,x
+	beq .c2
+	bpl .c1
+.c2:	lda #1
+.c1:	ldy #CE_LEN
+	sta [t2],y
+	lda #0
+	sta FBUF+1024+4,x
+	sta FBUF+1024+6,x
+.c0:	rts
+
+; d0 = the note (C-1 of the MOD's 3 octaves is 48) whose period is nearest d0
+!zone pernote
+pernote:
+	stz t0				; t0: the best, t1: how far it is
+	lda #$7fff
+	sta t1
+	ldx #0
+.l:	lda pertab,x
+	sec
+	sbc d0
+	bpl .p
+	eor #$ffff
+	inc
+.p:	cmp t1
+	bcs .n
+	sta t1
+	txa
+	lsr
+	sta t0
+.n:	inx
+	inx
+	cpx #36*2
+	bcc .l
+	lda t0
+	clc
+	adc #48
+	sta d0
+	stz d0+2
+	rts
+
+; each MOD sample whose highest note would pass 28000 Hz: halved (every other sample, half
+; the rate)
+!zone moddecim
+moddecim:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	stz d3				; d3: the sample
+.s:	lda d3
+	asl
+	tax
+	lda FBUF+1281,x
+	and #$00ff
+	bne +
+	jmp .n
++	sec
+	sbc #60
+	sta d1
+	stz d1+2
+	jsr .ent
+	lda PAL+PE_BASE,x
+	ora PAL+PE_BASE+2,x
+	bne +
+	jmp .n
++	lda PAL+PE_RATE,x
+	sta d2
+	stz d2+2
+	jsr noterate
+	lda d2+2
+	bne .big
+	lda d2
+	cmp #28000
+	bcs .big
+	jmp .n
+.big:	jsr .ent			; halved, in place
+	lda PAL+PE_BASE,x
+	sta a0
+	sta a1
+	lda PAL+PE_BASE+2,x
+	sta a0+2
+	sta a1+2
+	lda PAL+PE_LEN+2,x
+	lsr
+	sta d4+2
+	sta PAL+PE_LEN+2,x
+	lda PAL+PE_LEN,x
+	ror
+	sta d4
+	sta PAL+PE_LEN,x
+	ora d4+2
+	bne .h
+	jmp .n
+.h:	+A8
+	lda [a1]
+	sta [a0]
+	+A16
+	inc a0
+	bne +
+	inc a0+2
++	+ADDP a1, 2, a1
+	lda d4
+	sec
+	sbc #1
+	sta d4
+	bcs +
+	dec d4+2
++	lda d4
+	ora d4+2
+	bne .h
+	jsr .ent
+	lda PAL+PE_LS+2,x
+	lsr
+	sta PAL+PE_LS+2,x
+	lda PAL+PE_LS,x
+	ror
+	sta PAL+PE_LS,x
+	lda PAL+PE_LE+2,x
+	lsr
+	sta PAL+PE_LE+2,x
+	lda PAL+PE_LE,x
+	ror
+	sta PAL+PE_LE,x
+	lda PAL+PE_LE+2,x		; the loop's end still past its start?
+	cmp PAL+PE_LS+2,x
+	bne .lc
+	lda PAL+PE_LE,x
+	cmp PAL+PE_LS,x
+.lc:	beq .nl
+	bcs .lp
+.nl:	lda #0
+	sta PAL+PE_LS,x
+	sta PAL+PE_LS+2,x
+	sta PAL+PE_LE,x
+	sta PAL+PE_LE+2,x
+.lp:	lda PAL+PE_RATE,x
+	lsr
+	sta PAL+PE_RATE,x
+.n:	inc d3
+	lda d3
+	cmp mnsamp
+	bcs +
+	jmp .s
++	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	rts
+; X = palette entry d3 x 64
+.ent:	lda d3
+	xba
+	lsr
+	lsr
+	tax
+	rts
+
+; the MOD tags (as they are in the file) with their channels
+modtags:
+	!text "M.K."
+	!word 4
+	!text "M!K!"
+	!word 4
+	!text "FLT4"
+	!word 4
+	!text "4CHN"
+	!word 4
+	!text "6CHN"
+	!word 6
+	!text "8CHN"
+	!word 8
+	!text "FLT8"
+	!word 8
+	!text "OKTA"
+	!word 8
+	!text "CD81"
+	!word 8
+	!word 0
+; the periods of the MOD's 3 octaves (finetune 0), C-1 to B-3
+pertab:	!word 856,808,762,720,678,640,604,570,538,508,480,453
+	!word 428,404,381,360,339,320,302,285,269,254,240,226
+	!word 214,202,190,180,170,160,151,143,135,127,120,113
+
+; ---- drawing ----------------------------------------------------------------------------
+
+; (helpers p6.a gives: mulAX: A = A x X (16 bits, unsigned); divAX: A = A / X, X = the
+; remainder; putchr: the character A at a0 (then a 0), a0 moves past it)
+
+!macro SETW .v, .d {
+	lda #.v
+	sta .d
+}
+
+!zone drawall
+drawall:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	stz d0				; the paper
+	stz d1
+	+SETW 480, d2
+	+SETW 272, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
+	jsr drawtitle
+	+LEAB labels, a1		; the labels shown in this view
+.l:	lda [a1]
+	bmi .ld
+	sta d0
+	ldy #2
+	lda [a1],y
+	sta d1
+	ldy #4
+	lda [a1],y
+	sta a0
+	ldy #6
+	lda [a1],y
+	sta a0+2
+	ldy #8
+	lda [a1],y
+	sta d2
+	lda a1
+	clc
+	adc #10
+	sta a1
+	jsr inview
+	beq .l
+	+SETW C_LABEL, d2
+	+SETW 1, d3
+	jsr drawtext
+	bra .l
+.ld:	jsr drawbuttons
+	jsr drawvalues
+	lda #$ffff			; (the position, at the next tick)
+	sta shownpos
+	+LEAB s_helproll, a0
+	lda view
+	beq .h
+	+LEAB s_helpsnd, a0
+.h:	stz d0
+	+SETW HELPY, d1
+	+SETW C_HELP, d2
+	+SETW 1, d3
+	jsr drawtext
+	lda view
+	bne .s
+	jsr drawheader
+	jsr drawgrid
+	bra .r
+.s:	jsr drawsounds
+.r:	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; Z clear if flags d2 include this view (A: the flags that do). Only A changes
+!zone inview
+inview:
+	lda view
+	beq .r
+	lda #F_SOUNDS
+	and d2
+	rts
+.r:	lda #F_ROLL
+	and d2
+	rts
+
+; the title line: the program, the song's name (* if it's changed), the sound device
+!zone drawtitle
+drawtitle:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	stz d0
+	stz d1
+	+SETW 480, d2
+	+SETW ROWA-2, d3
+	+SETW C_TOP, d4
+	jsr fillrect
+	+LEAB s_title, a0
+	+SETW 4, d0
+	+SETW 2, d1
+	+SETW C_TITLE, d2
+	+SETW 1, d3
+	jsr drawtext
+	+LEAB strbuf, a0
+	+LEAB s_song, a1
+	jsr strcpy
+	+LEAB songname, a1
+	jsr strcpy
+	lda dirty
+	beq .c
+	lda #'*'
+	jsr putchr
+.c:	+LEAB strbuf, a0
+	+SETW 140, d0
+	+SETW C_TEXT, d2
+	jsr drawtext
+	+LEAB s_device, a0
+	lda IO_SND_AVAILABLE
+	and #$0080
+	bne .d
+	+LEAB s_nodevice, a0
+.d:	+SETW 330, d0
+	+SETW C_INFO, d2
+	jsr drawtext
+	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the buttons shown in this view
+!zone drawbuttons
+drawbuttons:
+	+PUSHL d2
+	+PUSHL a1
+	+LEAB btns, a1
+.b:	lda [a1]
+	bmi .x
+	ldy #12
+	lda [a1],y
+	sta d2
+	jsr inview
+	beq .n
+	jsr button
+.n:	lda a1
+	clc
+	adc #16
+	sta a1
+	bra .b
+.x:	+PULLL a1
+	+PULLL d2
+	rts
+
+; the button for control d0 (if this view shows it)
+!zone drawbtn
+drawbtn:
+	+PUSHL d2
+	+PUSHL a1
+	+LEAB btns, a1
+.b:	lda [a1]
+	bmi .x
+	ldy #6
+	lda [a1],y
+	cmp d0
+	bne .n
+	ldy #12
+	lda [a1],y
+	sta d2
+	jsr inview
+	beq .n
+	jsr button
+.n:	lda a1
+	clc
+	adc #16
+	sta a1
+	bra .b
+.x:	+PULLL a1
+	+PULLL d2
+	rts
+
+; PLAY (lit while it plays), LOOP (lit when on), the title (the song changed)
+!zone drawtransport
+drawtransport:
+	+PUSHL d0
+	+SETW B_PLAY, d0
+	stz d0+2
+	jsr drawbtn
+	+SETW B_LOOP, d0
+	jsr drawbtn
+	+PULLL d0
+	rts
+
+; the button at a1 (x, y, width, control, text, flags)
+!zone button
+button:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+SETW C_BTN, d4
+	ldy #6
+	lda [a1],y
+	sta d0
+	cmp #B_PLAY
+	bne .l1
+	lda playing
+	beq .c
+	+SETW C_LIT, d4
+.l1:	lda d0
+	cmp #B_LOOP
+	bne .c
+	lda loopon
+	beq .c
+	+SETW C_LIT, d4
+.c:	ldy #8
+	lda [a1],y
+	sta a0
+	ldy #10
+	lda [a1],y
+	sta a0+2
+	lda d0
+	cmp #B_ENDT			; (the end's button: REL or CUT)
+	bne .vw
+	+LEAB s_rel, a0
+	lda dcell+CE_FLAGS
+	and #1
+	beq .t
+	+LEAB s_cut, a0
+	bra .t
+.vw:	cmp #B_VIEW			; (the view's button: the other view's name)
+	bne .t
+	+LEAB s_sounds2, a0
+	lda view
+	beq .t
+	+LEAB s_roll, a0
+.t:	lda [a1]
+	sta d0
+	ldy #2
+	lda [a1],y
+	sta d1
+	ldy #4
+	lda [a1],y
+	sta d2
+	+SETW BTNH, d3
+	jsr fillrect
+	lda d1				; the text centered: x + (width - 6 length) / 2
+	sta d3
+	jsr strlen
+	lda d1
+	asl
+	sta d1
+	asl
+	clc
+	adc d1				; (x 6)
+	sta d1
+	lda d2
+	sec
+	sbc d1
+	cmp #$8000
+	ror
+	clc
+	adc d0
+	sta d0
+	lda d3
+	clc
+	adc #3
+	sta d1
+	+SETW C_TEXT, d2
+	+SETW 1, d3
+	jsr drawtext
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the values shown in this view (the settings, the event's fields)
+!zone drawvalues
+drawevbar:
+drawvalues:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+LEAB values, a2
+.v:	lda [a2]
+	bmi .x
+	sta d0
+	ldy #8
+	lda [a2],y
+	sta d2
+	jsr inview
+	beq .n
+	+LEAB strbuf, a0
+	ldy #6
+	lda [a2],y
+	asl
+	tax
+	jsr (.tab,x)
+	lda [a2]			; its box cleared, the text in it
+	sta d0
+	ldy #2
+	lda [a2],y
+	clc
+	adc #3
+	sta d1
+	ldy #4
+	lda [a2],y
+	sta d2
+	+SETW 8, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
+	+LEAB strbuf, a0
+	+SETW C_INFO, d2
+	+SETW 1, d3
+	jsr drawtext
+.n:	lda a2
+	clc
+	adc #10
+	sta a2
+	bra .v
+.x:	+SETW B_ENDT, d0		; (and the end's button)
+	jsr drawbtn
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+.tab:	!word .tempo, .qpm, .bars, .roll, .swing, .mix
+	!word .oct, .step, .note, .vol, .pan, .filt, .len
+.tempo:	lda bpm
+	ldx #3
+	bra .num
+.qpm:	lda qpm
+	ldx #2
+	bra .num
+.bars:	lda bars
+	ldx #3
+	bra .num
+.roll:	lda roll
+	asl
+	tax
+	lda rolltab,x
+	ldx #2
+	bra .num
+.swing:	lda swing
+	ldx #2
+	bra .num
+.oct:	lda octave
+	ldx #1
+	bra .num
+.step:	lda step
+	ldx #2
+	bra .num
+.vol:	lda dcell+CE_VOL
+	and #$00ff
+	ldx #2
+	bra .num
+.filt:	lda dcell+CE_FILT
+	and #$00ff
+	ldx #2
+	bra .num
+.len:	lda dcell+CE_LEN
+	ldx #5
+.num:	sta d0
+	stz d0+2
+	stx d1
+	stz d1+2
+	jmp putnum
+.mix:	lda #'/'			; "/1" ... "/32"
+	jsr putchr
+	ldx mix
+	lda #1
+-	cpx #0
+	beq +
+	asl
+	dex
+	bra -
++	sta d0
+	stz d0+2
+	jmp putdec
+.note:	lda dcell+CE_NOTE
+	and #$00ff
+	sta d0
+	stz d0+2
+	jmp notename
+.pan:	lda dcell+CE_PAN
+	and #$00ff
+	sta d0
+	stz d0+2
+	jmp panname
+
+; the position the tempo lock shows: "POS 001.01.00" (measure, quarter, pulse)
+!zone drawpos
+drawpos:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL a0
+	+PUSHL a1
+	+LEAB strbuf, a0
+	+LEAB s_pos, a1
+	jsr strcpy
+	lda shownpos
+	sta d0
+	stz d0+2
+	lda songp+2
+	bne .in
+	lda d0
+	cmp songp
+	bcc .in
+	+LEAB s_end, a1
+	jsr strcpy
+	bra .d
+.in:	jsr posname
+.d:	+SETW X_POS, d0
+	+SETW ROWB+3, d1
+	+SETW 80, d2
+	+SETW 8, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
+	+LEAB strbuf, a0
+	+SETW C_INFO, d2
+	+SETW 1, d3
+	jsr drawtext
+	+PULLL a1
+	+PULLL a0
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; pulse d0 as "001.01.00" at a0 (measure and quarter from 1, the pulse in the quarter)
+!zone posname
+posname:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	lda d0
+	ldx mlen
+	jsr divAX
+	stx d2				; d2: the pulse in the measure
+	inc
+	sta d0
+	stz d0+2
+	lda #3
+	sta d1
+	stz d1+2
+	jsr putnum
+	lda #'.'
+	jsr putchr
+	lda d2
+	ldx #PPQ
+	jsr divAX
+	stx d2				; d2: the pulse in the quarter
+	inc
+	sta d0
+	lda #2
+	sta d1
+	jsr putnum
+	lda #'.'
+	jsr putchr
+	lda d2
+	sta d0
+	jsr putnum
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the tracks' headings: the number and the sound, M and S, the sound's number
+!zone drawheader
+drawheader:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	stz d0+2
+	stz d1+2
+	stz d7				; d7: the column
+.c:	lda d7
+	clc
+	adc trkleft
+	sta d6				; d6: the track
+	lda d7
+	ldx #TRKW
+	jsr mulAX
+	clc
+	adc #LABW
+	sta d5				; d5: the x
+	inc
+	sta d0
+	+SETW HEADY, d1
+	+SETW TRKW-2, d2
+	+SETW 19, d3
+	+SETW C_HEAD, d4
+	lda d6
+	cmp curtrk
+	bne .h
+	+SETW C_HEADCUR, d4
+.h:	jsr fillrect
+	+LEAB strbuf, a0		; "01 NAME..": the number, 5 of the name
+	lda d6
+	inc
+	sta d0
+	+SETW 2, d1
+	jsr putnum
+	lda #' '
+	jsr putchr
+	ldx d6
+	lda trksnd,x
+	and #$00ff
+	xba				; x 64
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a1
+	lda #PAL >> 16
+	sta a1+2
+	ldy #PE_BASE
+	lda [a1],y
+	iny
+	iny
+	ora [a1],y
+	bne .nm
+	+LEAB s_nosound, a1
+.nm:	ldy #0
+	+A8
+.nl:	lda [a1],y
+	sta [a0],y
+	beq .ne
+	iny
+	cpy #5
+	bcc .nl
+	lda #0
+	sta [a0],y
+.ne:	+A16
+	+LEAB strbuf, a0
+	lda d5
+	clc
+	adc #3
+	sta d0
+	+SETW HEADY+1, d1
+	lda d6
+	and #7
+	asl
+	tax
+	lda trkcol,x
+	sta d2
+	+SETW 1, d3
+	jsr drawtext
+	lda d5				; M
+	clc
+	adc #2
+	sta d0
+	+SETW HEADY+10, d1
+	+SETW 11, d2
+	+SETW 8, d3
+	+SETW C_OFF, d4
+	ldx #mute
+	jsr .bit
+	beq .m1
+	+SETW C_MUTE, d4
+.m1:	jsr fillrect
+	+LEAB s_m, a0
+	lda d0
+	clc
+	adc #3
+	sta d0
+	+SETW C_TEXT, d2
+	+SETW 1, d3
+	jsr drawtext
+	lda d5				; S
+	clc
+	adc #15
+	sta d0
+	+SETW 11, d2
+	+SETW 8, d3
+	+SETW C_OFF, d4
+	ldx #solo
+	jsr .bit
+	beq .s1
+	+SETW C_SOLO, d4
+.s1:	jsr fillrect
+	+LEAB s_s, a0
+	lda d0
+	clc
+	adc #3
+	sta d0
+	+SETW C_TEXT, d2
+	+SETW 1, d3
+	jsr drawtext
+	+LEAB strbuf, a0		; the sound's number, in hex
+	ldx d6
+	lda trksnd,x
+	and #$00ff
+	sta d1
+	+SETW 2, d2
+	jsr puthex
+	+LEAB strbuf, a0
+	lda d5
+	clc
+	adc #34
+	sta d0
+	+SETW HEADY+10, d1
+	+SETW C_LABEL, d2
+	+SETW 1, d3
+	jsr drawtext
+	inc d7
+	lda d7
+	cmp #NVIS
+	bcs +
+	jmp .c
++	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+; Z clear if bit d6 of the long at X (in this bank) is set
+.bit:	lda d6
+	cmp #16
+	bcc +
+	inx
+	inx
+	sbc #16
++	asl
+	tay
+	lda+2 0,x
+	and bit16,y
+	rts
+
+; the roll: the rows' positions, the tracks' columns
+!zone drawgrid
+drawgrid:
+	+PUSHL d0
+	jsr selbounds
+	jsr drawlabels
+	stz d0
+	stz d0+2
+.c:	jsr drawcol
+	inc d0
+	lda d0
+	cmp #NVIS
+	bcc .c
+	+PULLL d0
+	rts
+
+; the selection's bounds (selt0 .. selt1, selr0 .. selr1)
+!zone selbounds
+selbounds:
+	lda selat
+	ldx selbt
+	cmp selbt
+	bcc .s1
+	beq .s1
+	ldx selat
+	lda selbt
+.s1:	sta selt0
+	stx selt1
+	lda selar
+	ldx selbr
+	cmp selbr
+	bcc .s2
+	beq .s2
+	ldx selar
+	lda selbr
+.s2:	sta selr0
+	stx selr1
+	rts
+
+; Z clear if track d0's row d1 is selected (A nonzero). Only A changes
+!zone insel
+insel:
+	lda selon
+	beq .r
+	lda d0
+	cmp selt0
+	bcc .no
+	lda selt1
+	cmp d0
+	bcc .no
+	lda d1
+	cmp selr0
+	bcc .no
+	lda selr1
+	cmp d1
+	bcc .no
+	lda #1
+	rts
+.no:	lda #0
+.r:	rts
+
+; the rows' positions: "001.01" at each quarter (white at a measure); the row with the
+; position the tempo lock shows lit
+!zone drawlabels
+drawlabels:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	stz d0+2
+	stz d1+2
+	stz d7				; d7: the row on the screen
+.r:	lda toprow
+	clc
+	adc d7
+	sta d6				; d6: the row
+	lda d7
+	ldx #ROWH
+	jsr mulAX
+	clc
+	adc #GRIDY
+	sta d5				; d5: its y
+	stz d0
+	sta d1
+	+SETW LABW-1, d2
+	+SETW ROWH-1, d3
+	+SETW C_PAST, d4
+	lda d6
+	cmp nrows
+	bcc +
+	jmp .fill
++	ldx slot
+	jsr mulAX
+	sta d6				; d6: its first pulse
+	+SETW C_PAPER, d4
+	lda shownpos
+	sec
+	sbc d6
+	bmi .np
+	cmp slot
+	bcs .np
+	+SETW C_PLAYROW, d4
+.np:	stz d0
+	jsr fillrect
+	lda d6				; at a quarter: its place
+	ldx mlen
+	jsr divAX
+	stx d1				; (the pulse in the measure)
+	txa
+	ldx #PPQ
+	jsr divAX
+	cpx #0
+	bne .n
+	+LEAB strbuf, a0
+	lda d6
+	sta d0
+	jsr posname
+	lda a0				; ("001.01": the pulse cut off)
+	sec
+	sbc #3
+	tax
+	+A8
+	lda #0
+	sta+2 0,x
+	+A16
+	+SETW C_LABEL, d2
+	lda d1
+	bne .c1
+	+SETW C_TEXT, d2
+.c1:	lda d4
+	cmp #C_PLAYROW
+	bne .c2
+	stz d2
+.c2:	+LEAB strbuf, a0
+	+SETW 2, d0
+	lda d5
+	inc
+	sta d1
+	+SETW 1, d3
+	jsr drawtext
+.n:	inc d7
+	lda d7
+	cmp #NROWS
+	bcs +
+	jmp .r
++	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+.fill:	stz d0
+	jsr fillrect
+	bra .n
+
+; track column d0 (0-7 on the screen): its cells (selected, a measure's or a quarter's
+; first, or not; black past the song), the bars of its events, the cursor
+!zone drawcol
+drawcol:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	stz d1+2
+	stz d2+2
+	lda d0
+	ldx #TRKW
+	jsr mulAX
+	clc
+	adc #LABW
+	sta cx
+	lda d0
+	clc
+	adc trkleft
+	sta ct
+	stz d7				; d7: the row on the screen
+.row:	lda toprow
+	clc
+	adc d7
+	sta d6				; d6: the row
+	+SETW C_PAST, d4
+	lda d6
+	cmp nrows
+	bcs .fill
+	lda ct
+	sta d0
+	lda d6
+	sta d1
+	jsr insel
+	beq .ns
+	+SETW C_SEL, d4
+	bra .fill
+.ns:	+SETW C_ROW, d4
+	lda d6
+	ldx slot
+	jsr mulAX
+	sta t6				; (the row's first pulse)
+	ldx #PPQ
+	jsr divAX
+	cpx #0
+	bne .fill
+	+SETW C_QTR, d4
+	lda t6
+	ldx mlen
+	jsr divAX
+	cpx #0
+	bne .fill
+	+SETW C_MEAS, d4
+.fill:	lda cx
+	inc
+	sta d0
+	lda d7
+	ldx #ROWH
+	jsr mulAX
+	clc
+	adc #GRIDY
+	sta d1
+	+SETW TRKW-2, d2
+	+SETW ROWH-1, d3
+	jsr fillrect
+	inc d7
+	lda d7
+	cmp #NROWS
+	bcs +
+	jmp .row
++	lda toprow			; the pulses in view: vp0 .. vp1
+	ldx slot
+	jsr mulAX
+	sta vp0
+	lda slot
+	ldx #NROWS
+	jsr mulAX
+	clc
+	adc vp0
+	ldx songp+2
+	bne .v
+	cmp songp
+	bcc .v
+	beq .v
+	lda songp
+.v:	sta vp1
+	cmp vp0
+	bcs +
+	jmp .cur
++	bne +
+	jmp .cur
++	lda vp0				; an event from before, still sounding
+	beq .scan
+	dec
+	sta d1
+	lda ct
+	sta d0
+	stz d0+2
+	jsr findback
+	bcs .scan
+	jsr drawbar
+.scan:	lda ct				; the events in view
+	sta d0
+	stz d0+2
+	lda vp0
+	sta d1
+	jsr celladdr
+	+MOV32 d0, a2
+	lda vp0
+	sta d5
+.s:	lda [a2]
+	and #$00ff
+	beq .sn
+	lda ct
+	sta d0
+	stz d0+2
+	lda d5
+	sta d1
+	+MOV32 a2, a0
+	jsr drawbar
+.sn:	+ADDI32 ROWSZ, a2
+	inc d5
+	lda d5
+	cmp vp1
+	bcc .s
+.cur:	lda ct				; the cursor
+	cmp curtrk
+	bne .r
+	lda currow
+	sec
+	sbc toprow
+	bmi .r
+	cmp #NROWS
+	bcs .r
+	ldx #ROWH
+	jsr mulAX
+	clc
+	adc #GRIDY
+	sta d1
+	lda cx
+	inc
+	sta d0
+	+SETW TRKW-2, d2
+	+SETW ROWH-1, d3
+	+SETW C_CURSOR, d4
+	jsr frame
+.r:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the bar of the event at a0 (track d0, pulse d1): from its start to where it stops, as
+; much as is in view, in its track's color (white-blue if selected); its note and volume
+; at its start
+!zone drawbar
+drawbar:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	lda d1
+	sta d6				; d6: the start
+	jsr evend
+	lda d2
+	sta d7				; d7: the end
+	lda d6				; what's in view
+	cmp vp0
+	bcs .s1
+	lda vp0
+.s1:	sta d4
+	lda d7
+	cmp vp1
+	bcc .s2
+	lda vp1
+.s2:	sta d5
+	cmp d4
+	bcs +
+	jmp .r
++	bne +
+	jmp .r
++	stz d0+2			; its top and bottom
+	stz d1+2
+	stz d2+2
+	stz d3+2
+	lda d4
+	sta d0
+	jsr pixely
+	lda d0
+	sta d1
+	lda d5
+	sta d0
+	jsr pixely
+	lda d0
+	sec
+	sbc d1
+	dec
+	beq .h1
+	bpl .h
+.h1:	lda #1
+.h:	sta d3
+	lda ct				; its color
+	and #7
+	asl
+	tax
+	lda trkcol,x
+	sta d4
+	lda ct
+	sta d0
+	+PUSHL d1
+	lda d6
+	ldx slot
+	jsr divAX
+	sta d1
+	jsr insel
+	tax
+	+PULLL d1
+	cpx #0
+	beq .c
+	+SETW C_SELBAR, d4
+.c:	lda cx
+	clc
+	adc #2
+	sta d0
+	+SETW TRKW-4, d2
+	jsr fillrect
+	lda d6				; its start in view: the note and the volume
+	cmp vp0
+	bcc .r
+	+MOV32 a0, a1
+	+LEAB strbuf, a0
+	lda [a1]			; (CE_NOTE)
+	and #$00ff
+	sta d0
+	jsr notename
+	lda #' '
+	jsr putchr
+	ldy #CE_VOL
+	lda [a1],y
+	and #$00ff
+	sta d0
+	+SETW 2, d1
+	jsr putnum
+	+LEAB strbuf, a0
+	lda d6
+	sta d0
+	jsr pixely
+	lda d0
+	inc
+	sta d1
+	lda cx
+	clc
+	adc #4
+	sta d0
+	stz d2
+	+SETW 1, d3
+	jsr drawtext
+.r:	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; a frame: d0, d1 its corner, d2 x d3 its size, color d4
+!zone frame
+frame:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d5
+	+PUSHL d6
+	lda d2
+	sta d5
+	lda d3
+	sta d6
+	+SETW 1, d3			; the top, the bottom
+	jsr fillrect
+	lda d1
+	clc
+	adc d6
+	dec
+	sta d1
+	jsr fillrect
+	lda d1				; the left, the right
+	sec
+	sbc d6
+	inc
+	sta d1
+	+SETW 1, d2
+	lda d6
+	sta d3
+	jsr fillrect
+	lda d0
+	clc
+	adc d5
+	dec
+	sta d0
+	jsr fillrect
+	+PULLL d6
+	+PULLL d5
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; the sounds view: the palette, 16 at a time
+!zone drawsounds
+drawsounds:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL d7
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+PUSHL a3
+	stz d0
+	stz d0+2
+	stz d1+2
+	stz d2+2
+	+SETW HEADY, d1
+	+SETW 480, d2
+	+SETW EVY-HEADY-2, d3
+	+SETW C_PAPER, d4
+	jsr fillrect
+	+LEAB strbuf, a0		; "SOUND PALETTE  PAGE n OF 16"
+	+LEAB s_palette, a1
+	jsr strcpy
+	lda palsel
+	lsr
+	lsr
+	lsr
+	lsr
+	inc
+	sta d0
+	jsr putdec
+	+LEAB s_of16, a1
+	jsr strcpy
+	+LEAB strbuf, a0
+	+SETW 2, d0
+	+SETW HEADY+2, d1
+	+SETW C_TITLE, d2
+	+SETW 1, d3
+	jsr drawtext
+	+LEAB strbuf, a0		; "FREE nK": what's between the song and the sounds
+	+LEAB s_free, a1
+	jsr strcpy
+	+SUB32 poolbot, gridhi, d0
+	ldx #10
+-	lsr d0+2
+	ror d0
+	dex
+	bne -
+	jsr putdec
+	lda #'K'
+	jsr putchr
+	+LEAB strbuf, a0
+	+SETW 186, d0
+	stz d0+2
+	+SETW HEADY+2, d1
+	+SETW C_INFO, d2
+	+SETW 1, d3
+	jsr drawtext
+	+LEAB strbuf, a0		; "TRACK 01 PLAYS 05"
+	+LEAB s_track, a1
+	jsr strcpy
+	lda curtrk
+	inc
+	sta d0
+	+SETW 2, d1
+	jsr putnum
+	+LEAB s_plays, a1
+	jsr strcpy
+	ldx curtrk
+	lda trksnd,x
+	and #$00ff
+	sta d1
+	+SETW 2, d2
+	jsr puthex
+	+LEAB strbuf, a0
+	+SETW 300, d0
+	+SETW HEADY+2, d1
+	+SETW C_INFO, d2
+	+SETW 1, d3
+	jsr drawtext
+	+LEAB s_cols, a0		; the columns' names
+	+SETW 2, d0
+	+SETW LISTY-10, d1
+	+SETW C_LABEL, d2
+	jsr drawtext
+	stz d7				; d7: the row
+.row:	lda palsel
+	and #$f0
+	clc
+	adc d7
+	sta d6				; d6: the entry
+	lda d7
+	ldx #ROWH
+	jsr mulAX
+	clc
+	adc #LISTY
+	sta d5				; d5: the y
+	lda d6
+	cmp palsel
+	bne .nsel
+	stz d0
+	lda d5
+	sta d1
+	+SETW 480, d2
+	+SETW ROWH-1, d3
+	+SETW C_SEL, d4
+	jsr fillrect
+.nsel:	ldx curtrk			; ">": the cursor's track plays it
+	lda trksnd,x
+	and #$00ff
+	cmp d6
+	bne .nm
+	+LEAB s_gt, a0
+	+SETW 2, d0
+	lda d5
+	inc
+	sta d1
+	+SETW C_TITLE, d2
+	+SETW 1, d3
+	jsr drawtext
+.nm:	+LEAB strbuf, a0		; its number
+	lda d6
+	sta d1
+	+SETW 2, d2
+	jsr puthex
+	+LEAB strbuf, a0
+	+SETW 8, d0
+	lda d5
+	inc
+	sta d1
+	+SETW C_LABEL, d2
+	+SETW 1, d3
+	jsr drawtext
+	lda d6
+	xba				; x 64
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a3
+	lda #PAL >> 16
+	sta a3+2
+	ldy #PE_BASE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	bne .full
+	+LEAB s_dash, a0
+	+SETW 26, d0
+	+SETW C_DIM, d2
+	jsr drawtext
+	jmp .next
+.full:	lda a3				; its name
+	clc
+	adc #PE_NAME
+	sta a0
+	lda a3+2
+	sta a0+2
+	+SETW 26, d0
+	+SETW C_TEXT, d2
+	jsr drawtext
+	+SETW C_INFO, d2
+	+LEAB strbuf, a0		; its rate
+	ldy #PE_RATE
+	lda [a3],y
+	sta d0
+	stz d0+2
+	+SETW 5, d1
+	jsr putnum
+	lda d5
+	inc
+	sta d1
+	+LEAB strbuf, a0
+	+SETW 122, d0
+	jsr drawtext
+	+LEAB strbuf, a0		; its root note
+	ldy #PE_ROOT
+	lda [a3],y
+	and #$00ff
+	sta d0
+	jsr notename
+	+LEAB strbuf, a0
+	+SETW 164, d0
+	jsr drawtext
+	+LEAB strbuf, a0		; its length
+	ldy #PE_LEN
+	lda [a3],y
+	sta d0
+	iny
+	iny
+	lda [a3],y
+	sta d0+2
+	+SETW 7, d1
+	jsr putnum
+	lda d5
+	inc
+	sta d1
+	+LEAB strbuf, a0
+	+SETW 194, d0
+	stz d0+2
+	jsr drawtext
+	+LEAB strbuf, a0		; its loop
+	ldy #PE_LE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	bne .lp
+	+LEAB s_dash, a1
+	jsr strcpy
+	bra .lpd
+.lp:	ldy #PE_LS
+	lda [a3],y
+	sta d0
+	iny
+	iny
+	lda [a3],y
+	sta d0+2
+	jsr putdec
+	lda #'-'
+	jsr putchr
+	ldy #PE_LE
+	lda [a3],y
+	sta d0
+	iny
+	iny
+	lda [a3],y
+	sta d0+2
+	jsr putdec
+.lpd:	+LEAB strbuf, a0
+	+SETW 248, d0
+	stz d0+2
+	jsr drawtext
+	+LEAB strbuf, a0		; the tracks that play it (5 at most)
+	lda #0
+	+A8
+	sta [a0]
+	+A16
+	stz d0
+	+SETW 5, d4
+.tk:	ldx d0
+	lda trksnd,x
+	and #$00ff
+	cmp d6
+	bne .tn
+	dec d4
+	bmi .tm
+	+PUSHL d0
+	inc d0
+	+SETW 2, d1
+	jsr putnum
+	lda #' '
+	jsr putchr
+	+PULLL d0
+.tn:	inc d0
+	lda d0
+	cmp #NTRK
+	bcc .tk
+	bra .td
+.tm:	lda #'+'
+	jsr putchr
+.td:	+LEAB strbuf, a0
+	+SETW 350, d0
+	lda d5
+	inc
+	sta d1
+	+SETW C_LABEL, d2
+	jsr drawtext
+.next:	inc d7
+	lda d7
+	cmp #NROWS
+	bcs +
+	jmp .row
++	+PULLL a3
+	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d7
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; ---- messages and questions -------------------------------------------------------------
+
+!zone message
+message:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	stz d0
+	lda #MSGY
+	sta d1
+	lda #480
+	sta d2
+	lda #11
+	sta d3
+	lda #C_PAPER
+	sta d4
+	jsr fillrect
+	inc d1
+	lda #C_MSG
+	sta d2
+	lda #1
+	sta d3
+	jsr drawtext
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+!zone clearmsg
+clearmsg:
+	+PUSHL a0
+	+LEAB s_empty0, a0
+	jsr message
+	+PULLL a0
+	rts
+
+badnum:
+	+LEAB s_badnum, a0
+	jmp message
+
+; the MLI error d0's low byte: "MLI ERROR $xx"
+!zone mlierror
+mlierror:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL a0
+	+PUSHL a1
+	+LEAB strbuf, a0
+	+LEAB s_mlierr, a1
+	jsr strcpy
+	lda d0
+	and #$00ff
+	sta d1
+	stz d1+2
+	lda #2
+	sta d2
+	jsr puthex
+	+LEAB strbuf, a0
+	jsr message
+	+PULLL a1
+	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	rts
+
+; the song isn't saved: ask first. Carry set: no
+!zone asklose
+asklose:
+	lda dirty
+	beq .ok
+	+LEAB s_lose, a0
+	jmp askyn
+.ok:	clc
+	rts
+
+; question a0, Y or N: carry clear for Y (d0: the key)
+!zone askyn
+askyn:
+	jsr message
+	jsr flushevents
+.k:	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .k
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	stz d0+2
+	+iobA IO_KEYQ_DEQUEUE
+	jsr upper
+	lda d0
+	cmp #'Y'
+	bne .no
+	jsr clearmsg
+	clc
+	rts
+.no:	jsr clearmsg
+	sec
+	rts
+
+; ask for a file name (into name, and path counted), starting as the string at a1 (empty
+; if it's UNTITLED). Carry set: cancelled, or empty
+!zone askname
+askname:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	lda #0
+	+A8
+	sta name
+	+A16
+	ldy #0				; (UNTITLED: start empty)
+	+A8
+.u:	lda [a1],y
+	cmp s_untitled,y
+	bne .cp
+	iny
+	cmp #0
+	bne .u
+	+A16
+	bra .k
+.cp:	+A16
+	lda a1+2			; (a1 is name already: it stays)
+	cmp #BANKNUM
+	bne .c1
+	lda a1
+	cmp #name
+	beq .k
+.c1:	+LEAB name, a0
+	jsr strcpy
+.k:	+LEAB s_askname, a0
+	+LEAB name, a1
+	lda #64
+	sta d0
+	stz d0+2
+	stz d1
+	stz d1+2
+	jsr prompt
+	bcs .r
+	ldx #0				; counted, in path
+	+A8
+.l:	lda name,x
+	sta path+1,x
+	beq .e
+	inx
+	bra .l
+.e:	txa
+	sta path
+	+A16
+	cpx #0
+	bne .ok
+	sec
+.r:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d1
+	+PULLL d0
+	rts
+.ok:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d1
+	+PULLL d0
+	clc
+	rts
+
+; ask a0 for a number, starting as d0: d0 = the answer, carry clear; carry set: cancelled
+!zone asknum
+asknum:
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a0
+	+LEAB numtxt, a0		; the starting value, as text
+	jsr putdec
+	+PULLL a0
+	+LEAB numtxt, a1
+	lda #7
+	sta d0
+	stz d0+2
+	lda #1
+	sta d1
+	stz d1+2
+	jsr prompt
+	bcs .r
+	stz d0
+	stz d0+2
+	lda numtxt
+	and #$00ff
+	beq .no
+	ldx #0
+.l:	lda numtxt,x
+	and #$00ff
+	beq .ok
+	sec
+	sbc #'0'
+	sta t0
+	lda d0				; x 10 + the digit
+	sta d2
+	lda d0+2
+	sta d2+2
+	asl d0
+	rol d0+2
+	asl d0
+	rol d0+2
+	+ADD32 d0, d2, d0
+	asl d0
+	rol d0+2
+	lda d0
+	clc
+	adc t0
+	sta d0
+	lda d0+2
+	adc #0
+	sta d0+2
+	inx
+	bra .l
+.ok:	+PULLL a1
+	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	clc
+	rts
+.no:	sec
+.r:	+PULLL a1
+	+PULLL a0
+	+PULLL d2
+	+PULLL d1
+	rts
+
+; prompt a0 on the message line; the answer (ending with 0, at most d0 characters, upper
+; case; d1 nonzero: digits only) edited in a1, which holds what it starts as. Return:
+; carry clear; Escape: carry set
+!zone prompt
+prompt:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL d4
+	+PUSHL d5
+	+PUSHL d6
+	+PUSHL a0
+	+PUSHL a1
+	+PUSHL a2
+	+MOV32 a0, a2
+	lda d0
+	sta d5
+	lda d1
+	sta d6
+	jsr flushevents
+.draw:	+LEAB strbuf, a0
+	+PUSHL a1
+	+MOV32 a2, a1
+	jsr strcpy
+	+PULLL a1
+	+PUSHL a1
+	jsr strcpy
+	lda #'_'
+	jsr putchr
+	+PULLL a1
+	+LEAB strbuf, a0
+	jsr message
+.key:	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq .key
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	sta d0
+	stz d0+2
+	+iobA IO_KEYQ_DEQUEUE
+	jsr upper
+	lda d0
+	cmp #13
+	beq .done
+	cmp #27
+	beq .cancel
+	ldy #0				; its length
+	+A8
+.len:	lda [a1],y
+	beq .lg
+	iny
+	bra .len
+.lg:	+A16
+	sty d2
+	lda d0
+	cmp #8
+	beq .del
+	cmp #127
+	beq .del
+	lda d2
+	cmp d5
+	bcs .key
+	lda d6
+	beq .any
+	lda d0
+	cmp #'0'
+	bcc .key
+	cmp #'9'+1
+	bcs .key
+	bra .put
+.any:	lda d0
+	cmp #32
+	bcc .key
+	cmp #127
+	bcs .key
+.put:	ldy d2
+	lda d0
+	and #$00ff			; (the character, then a 0)
+	sta [a1],y
+	jmp .draw
+.del:	ldy d2
+	beq .key
+	dey
+	lda #0
+	+A8
+	sta [a1],y
+	+A16
+	jmp .draw
+.done:	jsr flushevents
+	jsr clearmsg
+	clc
+	bra .x
+.cancel:
+	jsr flushevents
+	jsr clearmsg
+	sec
+.x:	+PULLL a2
+	+PULLL a1
+	+PULLL a0
+	+PULLL d6
+	+PULLL d5
+	+PULLL d4
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	rts
+
+; ---- helpers ----------------------------------------------------------------------------
+
+; a rectangle: d0, d1 its corner, d2 x d3 its size, color d4
+!zone fillrect
+fillrect:
+	+iob IO_GR_BLIT_MODE, 5
+	lda d4
+	sta IO_GR_BLIT_COLOR
+	lda d0
+	sta IO_GR_BLIT_X1
+	clc
+	adc d2
+	dec
+	sta IO_GR_BLIT_X2
+	lda d1
+	sta IO_GR_BLIT_Y1
+	clc
+	adc d3
+	dec
+	sta IO_GR_BLIT_Y2
+	+iob IO_GR_BLIT, 0
+	rts
+
+; text a0 (ending with 0) at d0, d1, color d2, d3 times the size of the font
+!zone drawtext
+drawtext:
+	lda d0
+	sta IO_GR_BLIT_DX
+	lda d1
+	sta IO_GR_BLIT_DY
+	lda d2
+	sta IO_GR_BLIT_COLOR
+	lda d3
+	+iobA IO_GR_CHAR_SCALE
+	lda #$8000
+	sta IO_GR_CHAR_BG
+	ldy #0
+	+A8
+.ch:	lda [a0],y
+	beq .done
+	sta IO_GR_CHAR
+	iny
+	bra .ch
+.done:	+A16
+	rts
+
+; d1 = the length of the string at a0
+!zone strlen
+strlen:
+	ldy #0
+	+A8
+.l:	lda [a0],y
+	beq .e
+	iny
+	bra .l
+.e:	+A16
+	sty d1
+	stz d1+2
+	rts
+
+; copy the string at a1 to a0 (then a 0); a0 moves to the 0, a1 past it
+!zone strcpy
+strcpy:
+	ldy #0
+	+A8
+.l:	lda [a1],y
+	sta [a0],y
+	beq .r
+	iny
+	bra .l
+.r:	+A16
+	tya
+	clc
+	adc a0
+	sta a0
+	tya
+	sec
+	adc a1
+	sta a1
+	rts
+
+; the character A at a0 (then a 0); a0 moves past it (to the 0)
+!zone putchr
+putchr:
+	and #$00ff
+	sta [a0]			; (the character and a 0)
+	inc a0
+	rts
+
+; d0 (32 bits) as d1 decimal digits (1-7) at a0 (then a 0); a0 moves to the 0
+!zone putnum
+putnum:
+	lda d0
+	sta t0
+	lda d0+2
+	sta t1
+	lda #7
+	sec
+	sbc d1
+	asl
+	asl
+	tax
+	lda d1
+	sta t3
+.d:	lda #'0'
+	sta t2
+.s:	lda t1
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda t0
+	cmp pow10,x
+	bcc .w
+.sub:	lda t0
+	sec
+	sbc pow10,x
+	sta t0
+	lda t1
+	sbc pow10+2,x
+	sta t1
+	inc t2
+	bra .s
+.w:	lda t2
+	jsr putchr
+	inx
+	inx
+	inx
+	inx
+	dec t3
+	bne .d
+	rts
+
+; d0 (32 bits) in decimal (no leading zeros) at a0 (then a 0); a0 moves to the 0
+!zone putdec
+putdec:
+	lda d0
+	sta t0
+	lda d0+2
+	sta t1
+	stz t3				; t3: a digit put already
+	ldx #0
+	lda #0
+	+A8
+	sta [a0]
+	+A16
+.d:	lda pow10,x
+	ora pow10+2,x
+	beq .e
+	lda #'0'
+	sta t2
+.s:	lda t1
+	cmp pow10+2,x
+	bcc .w
+	bne .sub
+	lda t0
+	cmp pow10,x
+	bcc .w
+.sub:	lda t0
+	sec
+	sbc pow10,x
+	sta t0
+	lda t1
+	sbc pow10+2,x
+	sta t1
+	inc t2
+	bra .s
+.w:	lda t3
+	bne .p
+	lda t2
+	cmp #'0'
+	bne .p
+	cpx #6*4			; (0 alone: "0")
+	bne .n
+.p:	lda t2
+	jsr putchr
+	lda #1
+	sta t3
+.n:	inx
+	inx
+	inx
+	inx
+	bra .d
+.e:	rts
+
+; d1 as d2 hex digits (1-4) at a0 (then a 0); a0 moves to the 0
+!zone puthex
+puthex:
+	lda d2
+	sta t2
+.d:	dec t2
+	bmi .e
+	lda t2
+	asl
+	asl
+	tax
+	lda d1
+-	cpx #0
+	beq +
+	lsr
+	dex
+	bra -
++	and #15
+	tax
+	lda hexdig,x
+	jsr putchr
+	bra .d
+.e:	rts
+
+; note d0 (MIDI) as "C-4", "C#4" ... at a0 (then a 0); a0 moves to the 0
+!zone notename
+notename:
+	lda d0
+	and #$00ff
+	ldx #12
+	jsr divAX
+	sta t4
+	txa
+	asl
+	tax
+	lda notetab,x
+	jsr putchr
+	lda notetab+1,x
+	jsr putchr
+	lda t4
+	dec
+	clc
+	adc #'0'
+	jmp putchr
+
+; the pan d0's low byte (signed) as "L50" ... "C" ... "R50" at a0 (then a 0); a0 moves to
+; the 0
+!zone panname
+panname:
+	+PUSHL d0
+	+PUSHL d1
+	lda d0
+	and #$00ff
+	bne .lr
+	lda #'C'
+	jsr putchr
+	bra .r
+.lr:	cmp #$0080
+	bcs .l
+	sta d0
+	lda #'R'
+	bra .n
+.l:	ora #$ff00
+	eor #$ffff
+	inc
+	sta d0
+	lda #'L'
+.n:	jsr putchr
+	stz d0+2
+	lda #2
+	sta d1
+	stz d1+2
+	jsr putnum
+.r:	+PULLL d1
+	+PULLL d0
+	rts
+
+; d0's low byte in upper case
+!zone upper
+upper:
+	lda d0
+	and #$00ff
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	lda d0
+	sec
+	sbc #32
+	sta d0
+.r:	rts
+
+; d0's word at a0, low byte first
+stle:
+	lda d0
+	sta [a0]
+	rts
+
+; the low 3 bytes of d0 at a0, low byte first
+stle24:
+	lda d0
+	sta [a0]
+	ldy #2
+	+A8
+	lda d0+2
+	sta [a0],y
+	+A16
+	rts
+
+; d0 (32 bits) at a0, low byte first
+stle32:
+	lda d0
+	sta [a0]
+	ldy #2
+	lda d0+2
+	sta [a0],y
+	rts
+
+; A = A x X (unsigned, the low 16 bits; IO_MATH_A+2 the high ones)
+mulAX:
+	pha
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	pla
+	sta IO_MATH_A
+	+iob IO_MATH_OP, 1
+	lda IO_MATH_A
+	rts
+
+; A = A / X, X = the remainder (16 bits, unsigned; X nonzero)
+divAX:
+	sta IO_MATH_A
+	lda #0
+	sta IO_MATH_A+2
+	txa
+	sta IO_MATH_B
+	+iob IO_MATH_OP, 3
+	lda IO_MATH_B
+	tax
+	lda IO_MATH_A
+	rts
+
+; copy d1 bytes from d0 to d2 (they may overlap)
+!zone dmacopy
+dmacopy:
+	lda d1
+	ora d1+2
+	beq .r
+	lda #1
+	sta dmat
+	+MOV32 d0, dmat+2
+	+MOV32 d2, dmat+6
+	+MOV32 d1, dmat+10
+	jmp dmago
+.r:	rts
+
+; fill d1 bytes at d0 with the byte d2
+!zone dmafill
+dmafill:
+	lda d1
+	ora d1+2
+	beq .r
+	lda #2
+	sta dmat
+	+MOV32 d0, dmat+6
+	+MOV32 d1, dmat+10
+	lda d2
+	+iobA dmat+14
+	jmp dmago
+.r:	rts
+
+dmago:
+	lda #dmat
+	sta IO_DMA_TABLE
+	+A8
+	lda #BANKNUM
+	sta IO_DMA_TABLE+2
+	lda #0
+	sta IO_DMA
+	+A16
+	rts
+
+; ---- data -------------------------------------------------------------------------------
+
+pow10:		!32 1000000,100000,10000,1000,100,10,1,0
+rolltab:	!word 1,2,3,4,6,12,24		; the roll's slots a quarter
+trkcol:		!word $f64,$fc4,$8f8,$4df,$99f,$c8f,$f8c,$ccc	; the tracks' colors (8 apart)
+bit16:		!word 1,2,4,8,$10,$20,$40,$80,$100,$200,$400,$800,$1000,$2000,$4000,$8000
+; 2^(n/12) times 32768, n = 0-11
+semitab:
+	!word 32768,34716,36781,38968,41285,43740,46341,49097,52016,55109,58386,61858
+; the filter's cutoff for 0-99 (0: none; then 16000 Hz, halving each 10)
+filttab:
+	!word 0,16000,14929,13929,12996,12126,11314,10556,9849,9190
+	!word 8574,8000,7464,6964,6498,6063,5657,5278,4925,4595
+	!word 4287,4000,3732,3482,3249,3031,2828,2639,2462,2297
+	!word 2144,2000,1866,1741,1625,1516,1414,1320,1231,1149
+	!word 1072,1000,933,871,812,758,707,660,616,574
+	!word 536,500,467,435,406,379,354,330,308,287
+	!word 268,250,233,218,203,189,177,165,154,144
+	!word 134,125,117,109,102,95,88,82,77,72
+	!word 67,62,58,54,51,47,44,41,38,36
+	!word 33,31,29,27,25,24,22,21,20,20
+
+; the buttons: x, y, width, control, text (a long address), flags, 2 spare
+!macro BTN .x, .y, .w, .id, .t, .f {
+	!word .x, .y, .w, .id
+	!32 (BANKNUM << 16) + .t
+	!word .f, 0
+}
+btns:
+	+BTN 1,ROWA,38,B_NEW,b_new,F_BOTH
+	+BTN 41,ROWA,38,B_LOAD,b_load,F_BOTH
+	+BTN 81,ROWA,38,B_SAVE,b_save,F_BOTH
+	+BTN 121,ROWA,38,B_VIEW,s_sounds2,F_BOTH
+	+BTN 161,ROWA,38,B_UNDO,b_undo,F_BOTH
+	+BTN 201,ROWA,38,B_REDO,b_redo,F_BOTH
+	+BTN 241,ROWA,38,B_CUT,b_cut,F_BOTH
+	+BTN 281,ROWA,38,B_COPY,b_copy,F_BOTH
+	+BTN 321,ROWA,38,B_PASTE,b_paste,F_BOTH
+	+BTN 361,ROWA,38,B_DELETE,b_delete,F_BOTH
+	+BTN 401,ROWA,38,B_ALL,b_all,F_BOTH
+	+BTN 441,ROWA,38,B_QUIT,b_quit,F_BOTH
+	+BTN 1,ROWB,38,B_REW,b_rew,F_BOTH|F_REPEAT
+	+BTN 41,ROWB,38,B_PLAY,b_play,F_BOTH
+	+BTN 81,ROWB,38,B_PAUSE,b_pause,F_BOTH
+	+BTN 121,ROWB,38,B_STOP,b_stop,F_BOTH
+	+BTN 161,ROWB,38,B_FF,b_ff,F_BOTH|F_REPEAT
+	+BTN 201,ROWB,38,B_LOOP,b_loop,F_BOTH
+	+BTN 354,ROWB,12,B_OCTM,b_minus,F_BOTH|F_REPEAT
+	+BTN 378,ROWB,12,B_OCTM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 422,ROWB,12,B_STEPM,b_minus,F_BOTH|F_REPEAT
+	+BTN 452,ROWB,12,B_STEPM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 34,ROWC,12,B_TEMPOM,b_minus,F_BOTH|F_REPEAT
+	+BTN 68,ROWC,12,B_TEMPOM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 106,ROWC,12,B_QPMM,b_minus,F_BOTH|F_REPEAT
+	+BTN 134,ROWC,12,B_QPMM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 178,ROWC,12,B_BARSM,b_minus,F_BOTH|F_REPEAT
+	+BTN 212,ROWC,12,B_BARSM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 256,ROWC,12,B_ROLLM,b_minus,F_BOTH|F_REPEAT
+	+BTN 284,ROWC,12,B_ROLLM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 334,ROWC,12,B_SWINGM,b_minus,F_BOTH|F_REPEAT
+	+BTN 362,ROWC,12,B_SWINGM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 400,ROWC,12,B_MIXM,b_minus,F_BOTH|F_REPEAT
+	+BTN 434,ROWC,12,B_MIXM+1,b_plus,F_BOTH|F_REPEAT
+	+BTN 28,EVY,12,B_NOTEM,b_minus,F_ROLL|F_REPEAT
+	+BTN 62,EVY,12,B_NOTEM+1,b_plus,F_ROLL|F_REPEAT
+	+BTN 102,EVY,12,B_VOLM,b_minus,F_ROLL|F_REPEAT
+	+BTN 130,EVY,12,B_VOLM+1,b_plus,F_ROLL|F_REPEAT
+	+BTN 170,EVY,12,B_PANM,b_minus,F_ROLL|F_REPEAT
+	+BTN 204,EVY,12,B_PANM+1,b_plus,F_ROLL|F_REPEAT
+	+BTN 250,EVY,12,B_FILTM,b_minus,F_ROLL|F_REPEAT
+	+BTN 278,EVY,12,B_FILTM+1,b_plus,F_ROLL|F_REPEAT
+	+BTN 318,EVY,14,B_LENMM,b_ll,F_ROLL|F_REPEAT
+	+BTN 334,EVY,12,B_LENMM+1,b_l,F_ROLL|F_REPEAT
+	+BTN 380,EVY,12,B_LENMM+2,b_r,F_ROLL|F_REPEAT
+	+BTN 394,EVY,14,B_LENMM+3,b_rr,F_ROLL|F_REPEAT
+	+BTN 434,EVY,40,B_ENDT,s_rel,F_ROLL
+	+BTN 1,HEADY+3,19,B_TRKL,b_l,F_ROLL
+	+BTN 21,HEADY+3,19,B_TRKR,b_r,F_ROLL
+	+BTN 2,EVY,56,B_SLOAD,b_sload,F_SOUNDS
+	+BTN 60,EVY,52,B_SDIR,b_sdir,F_SOUNDS
+	+BTN 114,EVY,40,B_ROOTM,b_rootm,F_SOUNDS|F_REPEAT
+	+BTN 156,EVY,40,B_ROOTM+1,b_rootp,F_SOUNDS|F_REPEAT
+	+BTN 198,EVY,46,B_SPLAY,b_play,F_SOUNDS
+	+BTN 246,EVY,44,B_ASSIGN,b_assign,F_SOUNDS
+	+BTN 292,EVY,38,B_SCLEAR,b_clear,F_SOUNDS
+	+BTN 332,EVY,34,B_SRATE,b_rate,F_SOUNDS
+	+BTN 370,EVY,14,B_PAGEL,b_l,F_SOUNDS|F_REPEAT
+	+BTN 386,EVY,14,B_PAGER,b_r,F_SOUNDS|F_REPEAT
+	!word -1
+
+; the labels: x, y, text (a long address), flags
+!macro LBL .x, .y, .t, .f {
+	!word .x, .y
+	!32 (BANKNUM << 16) + .t
+	!word .f
+}
+labels:
+	+LBL 334,ROWB+3,l_oct,F_BOTH
+	+LBL 396,ROWB+3,l_step,F_BOTH
+	+LBL 2,ROWC+3,l_tempo,F_BOTH
+	+LBL 86,ROWC+3,l_qpm,F_BOTH
+	+LBL 152,ROWC+3,l_bars,F_BOTH
+	+LBL 230,ROWC+3,l_roll,F_BOTH
+	+LBL 302,ROWC+3,l_swing,F_BOTH
+	+LBL 380,ROWC+3,l_mix,F_BOTH
+	+LBL 2,EVY+3,l_note,F_ROLL
+	+LBL 82,EVY+3,l_vol,F_ROLL
+	+LBL 150,EVY+3,l_pan,F_ROLL
+	+LBL 224,EVY+3,l_filt,F_ROLL
+	+LBL 298,EVY+3,l_len,F_ROLL
+	+LBL 414,EVY+3,s_end,F_ROLL
+	!word -1
+
+; the values: x, y, width, what (drawvalues), flags
+values:
+	!word 48,ROWC,18,0,F_BOTH
+	!word 120,ROWC,12,1,F_BOTH
+	!word 192,ROWC,18,2,F_BOTH
+	!word 270,ROWC,12,3,F_BOTH
+	!word 348,ROWC,12,4,F_BOTH
+	!word 414,ROWC,18,5,F_BOTH
+	!word 368,ROWB,8,6,F_BOTH
+	!word 436,ROWB,12,7,F_BOTH
+	!word 42,EVY,18,8,F_ROLL
+	!word 116,EVY,12,9,F_ROLL
+	!word 184,EVY,18,10,F_ROLL
+	!word 264,EVY,12,11,F_ROLL
+	!word 348,EVY,30,12,F_ROLL
+	!word -1
+
+; the controls' routines (jmp (cmdtab,x), x = the control x 2)
+cmdtab:	!word c_new,c_load,c_save,c_view,c_undo,c_redo,c_cut,c_copy,c_paste,c_delete
+	!word c_all,c_quit,c_rew,c_play,c_pause,c_stop,c_ff,c_loop
+	!word c_octm,c_octp,c_stepm,c_stepp,c_tempom,c_tempop,c_qpmm,c_qpmp
+	!word c_barsm,c_barsp,c_rollm,c_rollp,c_swingm,c_swingp,c_mixm,c_mixp
+	!word c_notem,c_notep,c_volm,c_volp,c_panm,c_panp,c_filtm,c_filtp
+	!word c_lenmm,c_lenm,c_lenp,c_lenpp,c_trkl,c_trkr
+	!word c_sload,c_sdir,c_rootm,c_rootp,c_splay,c_assign,c_sclear,c_srate
+	!word c_pagel,c_pager,c_toggle,c_fromcur,c_endt
+
+; the finetunes 0-7, then -8 to -1: 2^(n/96), x32768
+fttab:	!word 32768,33005,33245,33486,33728,33973,34219,34467,30929,31153,31379,31606,31835,32066,32298,32532
+
+; Ctrl and the other keys with a control: the key, the control
+ctrlkeys:
+	!byte 24,B_CUT, 26,B_UNDO, 25,B_REDO, 1,B_ALL, 19,B_SAVE, 15,B_LOAD, 14,B_NEW
+	!byte 17,B_QUIT, 16,B_VIEW, 12,B_LOOP, '[',B_OCTM, ']',B_OCTM+1
+	!byte '-',B_STEPM, '=',B_STEPM+1, '+',B_STEPM+1, '<',B_TRKL, '>',B_TRKR, 0
+; the piano keys: the key, the semitone above C (two octaves, from Z and from Q)
+piano:
+	!byte 'Z',0,'S',1,'X',2,'D',3,'C',4,'V',5,'G',6,'B',7,'H',8,'N',9,'J',10,'M',11
+	!byte ',',12,'L',13,'.',14,';',15,'/',16
+	!byte 'Q',12,'2',13,'W',14,'3',15,'E',16,'R',17,'5',18,'T',19,'6',20,'Y',21
+	!byte '7',22,'U',23,'I',24,'9',25,'O',26,'0',27,'P',28,0
+notetab:	!tx "C-C#D-D#E-F-F#G-G#A-A#B-"
+hexdig:		!tx "0123456789ABCDEF"
+
+b_new:		!tx "NEW",0
+b_load:		!tx "LOAD",0
+b_save:		!tx "SAVE",0
+b_undo:		!tx "UNDO",0
+b_redo:		!tx "REDO",0
+b_cut:		!tx "CUT",0
+b_copy:		!tx "COPY",0
+b_paste:	!tx "PASTE",0
+b_delete:	!tx "DELETE",0
+b_all:		!tx "ALL",0
+b_quit:		!tx "QUIT",0
+b_rew:		!tx "REW",0
+b_play:		!tx "PLAY",0
+b_pause:	!tx "PAUSE",0
+b_stop:		!tx "STOP",0
+b_ff:		!tx "FF",0
+b_loop:		!tx "LOOP",0
+b_minus:	!tx "-",0
+b_plus:		!tx "+",0
+b_ll:		!tx "<<",0
+b_l:		!tx "<",0
+b_r:		!tx ">",0
+b_rr:		!tx ">>",0
+b_sload:	!tx "LOAD FILE",0
+b_sdir:		!tx "LOAD DIR",0
+b_rootm:	!tx "ROOT -",0
+b_rootp:	!tx "ROOT +",0
+b_assign:	!tx "ASSIGN",0
+b_clear:	!tx "CLEAR",0
+b_rate:		!tx "RATE",0
+l_oct:		!tx "OCT",0
+l_step:		!tx "STEP",0
+l_tempo:	!tx "TEMPO",0
+l_qpm:		!tx "QPM",0
+l_bars:		!tx "BARS",0
+l_roll:		!tx "ROLL",0
+l_swing:	!tx "SWING",0
+l_mix:		!tx "MIX",0
+l_note:		!tx "NOTE",0
+l_vol:		!tx "VOL",0
+l_pan:		!tx "PAN",0
+l_filt:		!tx "FILT",0
+l_len:		!tx "LEN",0
+s_sounds2:	!tx "SOUNDS",0
+s_roll:		!tx "ROLL",0
+s_title:	!tx "IML TRACKER",0
+s_song:		!tx "SONG: ",0
+s_device:	!tx "SOUND DEVICE: PLAYING",0
+s_nodevice:	!tx "NO SOUND DEVICE",0
+s_untitled:	!tx "UNTITLED",0
+s_hello:	!tx "IML TRACKER: SOUNDS SHOWS THE PALETTE; LOAD DIR READS A FOLDER OF SND FILES",0
+s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
+s_helproll:	!tx "NOTES Z-M Q-I  [ ] OCT  RIGHT CLICK ADD/DEL  ^Z ^Y UNDO  ^X ^C ^V  RET PLAY",0
+s_helpsnd:	!tx "CLICK OR NOTE KEYS: HEAR IT  RETURN: TO THE TRACK  DEL: CLEAR  ESC: THE ROLL",0
+s_choose:	!tx "CHOOSE THE TRACK'S SOUND: CLICK IT, THEN ASSIGN (OR RETURN)",0
+s_newsong:	!tx "A NEW SONG (THE SOUNDS STAY)",0
+s_quit:		!tx "QUIT THE TRACKER? (Y/N)",0
+s_quitlose:	!tx "THE SONG ISN'T SAVED. QUIT ANYWAY? (Y/N)",0
+s_lose:		!tx "THE SONG ISN'T SAVED. LOSE IT? (Y/N)",0
+s_assigned:	!tx "ASSIGNED TO THE TRACK",0
+s_askrate:	!tx "RATE AT THE ROOT NOTE (1000-28000): ",0
+s_askclear:	!tx "CLEAR THIS SOUND? (Y/N)",0
+s_loaded:	!tx "LOADED",0
+s_askdir:	!tx "DIRECTORY: ",0
+s_askname:	!tx "FILE NAME: ",0
+s_palfull:	!tx "THE PALETTE IS FULL (256 SOUNDS)",0
+s_loading:	!tx "LOADING...",0
+s_saving:	!tx "SAVING...",0
+s_noroom:	!tx "NOT ENOUGH ROOM (THE SONG AND THE SOUNDS SHARE 12.8 MB)",0
+s_toobig:	!tx "TOO BIG TO LOAD",0
+s_sample:	!tx "SAMPLE ",0
+s_modok:	!tx "MOD IMPORTED: ",0
+s_tracks:	!tx " TRACKS, ",0
+s_notes:	!tx " NOTES",0
+s_leftout:	!tx " LEFT OUT (OVER 32 TRACKS)",0
+s_shared:	!tx ", SOME CHANNELS SHARE TRACKS",0
+s_modcut:	!tx ", CUT AT THE SONG'S MOST",0
+s_clipbig:	!tx "NOT ENOUGH ROOM TO COPY THAT",0
+s_free:		!tx "FREE ",0
+s_rel:		!tx "REL",0
+s_cut:		!tx "CUT",0
+s_unused1:	!tx " SOUNDS NO TRACK PLAYS ARE SAVED TOO (",0
+s_unused2:	!tx "K). SAVE? (Y/N)",0
+s_notsaved:	!tx "NOT SAVED",0
+s_badfile:	!tx "NOT AN SND FILE THIS CAN READ (AIFF: 8 OR 16 BIT)",0
+s_loadedn:	!tx "LOADED ",0
+s_sounds:	!tx " SOUNDS",0
+s_comma:	!tx ", ",0
+s_unread:	!tx " COULDN'T BE READ",0
+s_saved:	!tx "SAVED (A SONG FILE, TYPE $D5)",0
+s_songloaded:	!tx "SONG LOADED",0
+s_notsong:	!tx "NOT A SONG OR A MOD FILE",0
+s_short:	!tx "THE SONG FILE ENDS TOO SOON (WHAT WAS THERE IS LOADED)",0
+s_bigundo:	!tx "TOO BIG TO UNDO (THE UNDO HISTORY IS CLEARED)",0
+s_noundo:	!tx "NOTHING TO UNDO",0
+s_noredo:	!tx "NOTHING TO REDO",0
+s_copied:	!tx "COPIED",0
+s_clipempty:	!tx "THE CLIPBOARD IS EMPTY",0
+s_badnum:	!tx "OUT OF RANGE",0
+s_mlierr:	!tx "MLI ERROR $",0
+s_pos:		!tx "POS ",0
+s_end:		!tx "END",0
+s_nosound:	!tx "(NONE)",0
+s_m:		!tx "M",0
+s_s:		!tx "S",0
+s_palette:	!tx "SOUND PALETTE  PAGE ",0
+s_of16:		!tx " OF 16",0
+s_track:	!tx "TRACK ",0
+s_plays:	!tx " PLAYS ",0
+s_cols:		!tx " NO NAME            RATE   ROOT LENGTH   LOOP             TRACKS",0
+s_gt:		!tx ">",0
+s_dash:		!tx "-",0
+s_empty0:	!byte 0
+
+; ---- MLI parameter tables
+p_open:		!byte 3,0,0,0
+		!byte IOBUF&$ff,(IOBUF>>8)&$ff,IOBUF>>16
+		!byte 0
+p_rw:		!byte 4,0,0,0,0,0,0,0,0
+p_close:	!byte 1,0
+p_eof:		!byte 2,0,0,0,0
+p_destroy:	!byte 1,0,0,0
+p_create:	!byte 7,0,0,0,$c3,$d5,0,0,$01,0,0,0,0
+
+; ---- variables
+oldsp:		!32 0
+songp:		!32 0		; the song's length in pulses
+undocur:	!32 0		; the undo records: the next (or the one to redo)
+undotop:	!32 0		; and the end of the ones to redo
+poolbot:	!32 0		; the samples' bottom (they reach to MEMTOP)
+gridhi:		!32 0		; the grid's end (the song's)
+gridkeep:	!32 0		; the end of the cells that are the grid's (past gridhi: cleared)
+undobase:	!32 0		; the undo records' start
+clipaddr:	!32 0		; the clipboard
+loadsize:	!32 0		; the file being loaded: its size, where it is
+lbuf:		!32 0
+morder:		!32 0		; (MOD import) the order table, patterns, samples, pattern
+mpat:		!32 0
+msamp:		!32 0
+mpatp:		!32 0
+markp:		!32 0		; (parsesnd) MARK's data
+pframes:	!32 0		; (parsesnd) the frames, the loop
+pls:		!32 0
+ple:		!32 0
+mute:		!32 0		; the tracks muted, soloed (bit n: track n)
+solo:		!32 0
+oldsr:		!word 0
+bpm:		!word 0		; the song's settings
+qpm:		!word 0
+swing:		!word 0
+bars:		!word 0
+roll:		!word 0		; (rolltab's index)
+loopon:		!word 0
+step:		!word 0		; rows the cursor moves after a note
+octave:		!word 0		; the piano keys' octave
+mix:		!word 0		; IO_SND_MIX
+slot:		!word 0		; pulses a row
+mlen:		!word 0		; pulses a measure
+maxbars:	!word 0
+nrows:		!word 0		; the song's rows
+view:		!word 0		; 0 the roll, 1 the sounds
+drag:		!word 0		; 1 selecting, 2 an event's end, 3 a button held
+rptid:		!word 0		; the button held (-1: none), ticks until it repeats
+rptcnt:		!word 0
+prevcnt:	!word 0		; a note being tried: ticks until it's let go, its voice
+prevvoice:	!word 0
+playing:	!word 0
+shownpos:	!word 0		; the position shown (a pulse)
+curtrk:		!word 0		; the cursor
+currow:		!word 0
+toprow:		!word 0		; the roll's first row, first track
+trkleft:	!word 0
+selon:		!word 0		; a selection: from selat, selar (the anchor) to selbt, selbr
+selat:		!word 0
+selar:		!word 0
+selbt:		!word 0
+selbr:		!word 0
+selt0:		!word 0		; (drawgrid) its bounds
+selt1:		!word 0
+selr0:		!word 0
+selr1:		!word 0
+palsel:		!word 0		; the sound chosen in the sounds view
+dirty:		!word 0		; the song changed since it was saved
+grabtrk:	!word 0		; the event whose end is held
+grabq:		!word 0
+fld:		!word 0		; (fieldchange) the field, the change
+fdelta:		!word 0
+lastfield:	!word 0
+clipok:		!word 0		; the clipboard holds cells
+keepclip:	!word 0		; (pushundo) the clipboard stays
+mmaxp:		!word 0		; (loading) the pulses the grid can have
+mnch:		!word 0		; (MOD import) channels, samples, orders, patterns, a row's bytes
+mnsamp:		!word 0
+msonglen:	!word 0
+mnpat:		!word 0
+mrowb:		!word 0
+mspeed:		!word 0
+mtempo:		!word 0
+mord:		!word 0
+mstart:		!word 0
+mbrk:		!word 0
+mjump:		!word 0
+ntr:		!word 0
+mnotes:		!word 0
+mdrop:		!word 0
+mtrunc:		!word 0
+mpass:		!word 0		; (MOD import) 0 counting, 1 making the notes
+mshare:		!word 0		; (MOD import) channels share tracks
+mvol:		!word 0
+mnote:		!word 0
+clipnt:		!word 0		; the clipboard: tracks, pulses
+clipnp:		!word 0
+cx:		!word 0		; (drawcol) the column's x, its track, the pulses in view
+ct:		!word 0
+vp0:		!word 0
+vp1:		!word 0
+prate:		!word 0		; (parsesnd) the rate
+rhead:		!word 0		; the event ring
+rtail:		!word 0
+ended:		!word 0		; (the handler) the song ended
+quitreq:	!word 0
+lasttick:	!word 0
+oldmode:	!word 0
+proot:		!word 0		; (parsesnd) the root note
+onebyte:	!word 0
+dcell:		!fill 8		; the event's fields: new events are made from it
+trycellb:	!fill 8		; (c_splay) a note to try
+trksnd:		!fill NTRK	; each track's sound
+gatecut:	!fill NTRK	; (the handler) each track's note ends with a cut
+usedmap:	!fill 256	; (unused) the sounds the tracks play
+gates:		!fill NTRK*2	; each track's pulses until its release (0: none)
+dmat:		!fill 16	; the DMA's parameter block
+path:		!fill 66	; a counted pathname
+name:		!fill 66	; the file name (as typed)
+dirname:	!fill 66	; the directory LOAD DIR reads (as typed)
+numtxt:		!fill 10
+songname:	!fill 16
+strbuf:		!fill 100
+ring:		!fill RINGN*8
+progend:

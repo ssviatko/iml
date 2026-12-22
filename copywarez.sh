@@ -11,6 +11,24 @@
 ./filer vol0 -p sound -e -s audio/tempodemo816.bin -d tempo.816
 ./filer vol0 -p sound -r tempo.68
 ./filer vol0 -p sound -e -s audio/tempodemo68.bin -d tempo.68
+./filer vol0 -p sound -r tracker.816
+./filer vol0 -p sound -e -s audio/tracker816.bin -d tracker.816
+./filer vol0 -p sound -r tracker.68
+./filer vol0 -p sound -e -s audio/tracker68.bin -d tracker.68
+./filer vol0 -p sound -m temposnd
+./filer vol0 -p sound/temposnd -r tom.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/TOM.SND -d tom.snd
+./filer vol0 -p sound/temposnd -r kick.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/KICK.SND -d kick.snd
+./filer vol0 -p sound/temposnd -r snare.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/SNARE.SND -d snare.snd
+./filer vol0 -p sound/temposnd -r hihat.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/HIHAT.SND -d hihat.snd
+./filer vol0 -p sound/temposnd -r bass.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/BASS.SND -d bass.snd
+./filer vol0 -p sound/temposnd -r lead.snd
+./filer vol0 -p sound/temposnd -e -s audio/temposnd/LEAD.SND -d lead.snd
+./filer vol0 -p sound -e -s audio/street_jungle.mod -d stjung.mod
 ./filer vol0 -m mouse
 ./filer vol0 -p mouse -r demo.816
 ./filer vol0 -p mouse -e -s mouse/mousedemo816.bin -d demo.816

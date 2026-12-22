@@ -258,9 +258,16 @@ abyssal/abyssal816.bin: abyssal/abyssal816.a abyssal/abyssalgfx.bin abyssal/abys
 # same program for the 68000 and the 65816, loaded at $20000. The sound test has
 # audiogen.py's sounds at $30000: the 65816's program (audiotest816c.bin) is padded to 64K
 # and audiosnd.bin added after it. The tempo lock demo (docs/audio.md) is built the same
-# way, with tempogen.py's sounds and song (and its SND files, in audio/temposnd/)
+# way, with tempogen.py's sounds and song (and its SND files, in audio/temposnd/). The
+# tracker (docs/tracker.md) is one program for each CPU, loaded at $20000
 audio: audio/audiotest68.bin audio/audiotest816.bin audio/sndedit68.bin audio/sndedit816.bin \
-	audio/tempodemo68.bin audio/tempodemo816.bin
+	audio/tempodemo68.bin audio/tempodemo816.bin audio/tracker68.bin audio/tracker816.bin
+
+audio/tracker68.bin: audio/tracker68.s
+	cd audio && $(VASM) -quiet -Fbin -m68000 -opt-brajmp -L tracker68.lst -o tracker68.bin tracker68.s
+
+audio/tracker816.bin: audio/tracker816.a
+	cd audio && acme -l tracker816.lbl tracker816.a
 
 # the sound editor (docs/sound-editor.md), loaded at $20000
 audio/sndedit68.bin: audio/sndedit68.s

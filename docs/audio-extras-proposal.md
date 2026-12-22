@@ -1,5 +1,6 @@
 Status: the TEMPO LOCK is built (docs/audio.md, "Tempo lock", and its demo in audio/).
-The TRACKER is saved for later. MIDI is not planned.
+The TRACKER is built: audio/tracker68.s and audio/tracker816.a (docs/tracker.md). MIDI is
+not planned.
 
 TEMPO LOCK
 
