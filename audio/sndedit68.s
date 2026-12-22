@@ -97,6 +97,7 @@ C_TEXT		equ	$fff
 C_INFO		equ	$8cf
 C_HELP		equ	$999
 C_MSG		equ	$fd6
+C_LOOP		equ	$f4f
 
 ; a sound (slots: 4 of these)
 SL_BASE		equ	0		; .l its memory
@@ -108,9 +109,12 @@ SL_B		equ	16		; .l to the point (positions: 0 .. the length)
 SL_VIEW		equ	20		; .l the first sample in view
 SL_ZOOM		equ	24		; .w 2^zoom samples a column
 SL_NAME		equ	26		; its name: 16 characters, then 0
-SLSZ		equ	44
+SL_LS		equ	44		; .l the loop: from this position
+SL_LE		equ	48		; .l to this one (0: no loop)
+SL_ROOT		equ	52		; .w the root note (MIDI: the note it plays at its rate)
+SLSZ		equ	54
 
-NBUTTONS	equ	24
+NBUTTONS	equ	26
 RINGN		equ	64
 
 ; a word to the soft switches, low byte first
@@ -153,6 +157,9 @@ start:
 	clr.l	SL_VIEW(a5)
 	clr.w	SL_ZOOM(a5)
 	clr.b	SL_NAME(a5)
+	clr.l	SL_LS(a5)
+	clr.l	SL_LE(a5)
+	move.w	#60,SL_ROOT(a5)
 	add.l	#SLOTSIZE,d0
 	lea	SLSZ(a5),a5
 	dbra	d1,.sl
@@ -362,13 +369,19 @@ mouseevent:
 	cmp.w	#18,d0			; (between the rows)
 	bhs	.r
 	swap	d0
-	lsl.w	#3,d0
 	moveq	#0,d4
 	move.w	d1,d4
-	divu	#60,d4
-	cmp.w	#8,d4
+	divu	#53,d4
+	cmp.w	#9,d4
 	bhs	.r
+	cmp.w	#8,d4			; (the 9th column: LOOP, ROOT)
+	beq	.c9
+	lsl.w	#3,d0
 	add.w	d4,d0
+	bra	command
+.c9:	cmp.w	#2,d0
+	bhs	.r
+	add.w	#24,d0
 	bra	command
 .r:
 	rts
@@ -480,6 +493,7 @@ cmdtab:
 	dc.l	c_play,c_stop,c_cut,c_copy,c_paste,c_delete,c_all,c_fit
 	dc.l	c_new,c_load,c_save,c_rate,c_zoomin,c_zoomout,c_silence,c_quit
 	dc.l	c_wave,c_wave,c_wave,c_wave,c_wave,c_pitch,c_volume,c_generate
+	dc.l	c_loop,c_root
 
 ; A5 = the current sound
 slotp:
@@ -654,8 +668,52 @@ cutsel:
 	neg.l	d1
 	bsr	dmacopy
 	sub.l	d3,SL_LEN(a5)
+	move.l	SL_A(a5),d0		; (the loop goes with the samples)
+	move.l	d3,d1
+	bsr	loopdel
 	movem.l	(sp)+,d0-d3
 	rts
+
+; the loop when the D1 samples at position D0 go: a position past them moves back, one
+; inside them to D0; a loop left empty goes
+loopdel:
+	movem.l	d2-d3,-(sp)
+	tst.l	SL_LE(a5)
+	beq	.r
+	move.l	d0,d3			; D3: past them
+	add.l	d1,d3
+	move.l	SL_LS(a5),d2
+	bsr	.p
+	move.l	d2,SL_LS(a5)
+	move.l	SL_LE(a5),d2
+	bsr	.p
+	move.l	d2,SL_LE(a5)
+	cmp.l	SL_LS(a5),d2
+	bhi	.r
+	clr.l	SL_LS(a5)
+	clr.l	SL_LE(a5)
+.r:	movem.l	(sp)+,d2-d3
+	rts
+.p:	cmp.l	d3,d2
+	blo	.in
+	sub.l	d1,d2
+	rts
+.in:	cmp.l	d0,d2
+	bls	.k
+	move.l	d0,d2
+.k:	rts
+
+; the loop when D1 samples go in at position D0: a position past D0 moves on
+loopins:
+	tst.l	SL_LE(a5)
+	beq	.r
+	cmp.l	SL_LS(a5),d0
+	bhs	.e
+	add.l	d1,SL_LS(a5)
+.e:	cmp.l	SL_LE(a5),d0
+	bhs	.r
+	add.l	d1,SL_LE(a5)
+.r:	rts
 
 c_paste:
 	move.l	cliplen,d3
@@ -690,6 +748,9 @@ c_paste:
 	move.l	d3,d1
 	bsr	dmacopy
 	add.l	d3,SL_LEN(a5)
+	move.l	d4,d0			; (the loop moves with the samples after it)
+	move.l	d3,d1
+	bsr	loopins
 	move.l	d4,SL_A(a5)		; the pasted part selected
 	add.l	d3,d4
 	move.l	d4,SL_B(a5)
@@ -788,6 +849,9 @@ c_new:
 	clr.l	SL_A(a5)
 	clr.l	SL_B(a5)
 	clr.w	SL_DIRTY(a5)
+	clr.l	SL_LS(a5)		; no loop, the root C-4
+	clr.l	SL_LE(a5)
+	move.w	#60,SL_ROOT(a5)
 	lea	s_untitled(pc),a1
 	lea	SL_NAME(a5),a0
 	bsr	strcpy
@@ -841,6 +905,9 @@ c_load:
 	clr.l	SL_VIEW(a5)
 	clr.w	SL_DIRTY(a5)
 	clr.b	SL_NAME(a5)
+	clr.l	SL_LS(a5)
+	clr.l	SL_LE(a5)
+	move.w	#60,SL_ROOT(a5)
 	move.w	#1,cachedirty
 	bsr	drawtabs
 	bsr	showall
@@ -913,6 +980,54 @@ c_pitch:
 	cmp.l	#14000,d0
 	bhi	badnum
 	move.w	d0,pitch
+	bsr	drawbuttons
+	bra	clearmsg
+
+; LOOP: the selection becomes the sound's loop (with none: no loop), saved in its SND file
+c_loop:
+	tst.l	SL_LEN(a5)
+	beq	nothing
+	bsr	selrange
+	move.w	#1,SL_DIRTY(a5)
+	cmp.l	d0,d1
+	beq	.off
+	move.l	d0,SL_LS(a5)
+	move.l	d1,SL_LE(a5)
+	bsr	drawtabs
+	bsr	showall
+	lea	strbuf,a0		; "LOOP: a-b"
+	lea	s_loopis(pc),a1
+	bsr	strcpy
+	move.l	SL_LS(a5),d1
+	bsr	putdec
+	move.b	#'-',(a0)+
+	move.l	SL_LE(a5),d1
+	bsr	putdec
+	lea	strbuf,a0
+	bra	message
+.off:	clr.l	SL_LS(a5)
+	clr.l	SL_LE(a5)
+	bsr	drawtabs
+	bsr	showall
+	lea	s_noloop(pc),a0
+	bra	message
+
+; ROOT: the sound's root note (MIDI, 60 is C-4), saved in its SND file
+c_root:
+	tst.l	SL_LEN(a5)
+	beq	nothing
+	moveq	#0,d0
+	move.w	SL_ROOT(a5),d0
+	lea	s_askroot(pc),a0
+	bsr	asknum
+	bcs	cancelled
+	cmp.l	#12,d0
+	blo	badnum
+	cmp.l	#127,d0
+	bhi	badnum
+	move.w	d0,SL_ROOT(a5)
+	move.w	#1,SL_DIRTY(a5)
+	bsr	drawtabs
 	bsr	drawbuttons
 	bra	clearmsg
 
@@ -1180,6 +1295,8 @@ parsesnd:
 	lea	(a0,d7.l),a3		; (the end)
 	sub.l	a2,a2			; A2: COMM's data
 	moveq	#0,d6			; D6: SSND's data
+	moveq	#0,d5			; D5: INST's data (markp: MARK's)
+	clr.l	markp
 .ch:
 	lea	8(a1),a4
 	cmpa.l	a3,a4
@@ -1190,8 +1307,14 @@ parsesnd:
 	move.l	a4,a2
 .c2:
 	cmp.l	#'SSND',(a1)
-	bne	.c3
+	bne	.c4
 	move.l	a4,d6
+.c4:	cmp.l	#'INST',(a1)
+	bne	.c5
+	move.l	a4,d5
+.c5:	cmp.l	#'MARK',(a1)
+	bne	.c3
+	move.l	a4,markp
 .c3:
 	addq.l	#1,d0			; the next chunk (sizes are padded to even)
 	and.l	#-2,d0
@@ -1241,6 +1364,32 @@ parsesnd:
 	bls	.f2
 	move.l	d0,d2
 .f2:
+	move.w	#60,SL_ROOT(a5)		; the root note and the loop: INST's (before the
+	clr.l	SL_LS(a5)		; samples go over the chunks)
+	clr.l	SL_LE(a5)
+	tst.l	d5
+	beq	.noinst
+	move.l	d5,a1
+	moveq	#0,d0
+	move.b	(a1),d0
+	bmi	.r0
+	move.w	d0,SL_ROOT(a5)
+.r0:	tst.w	8(a1)			; (the sustain loop's mode: 0 none)
+	beq	.noinst
+	move.w	10(a1),d0		; its markers
+	bsr	findmark
+	bcs	.noinst
+	move.l	d0,d3
+	move.w	12(a1),d0
+	bsr	findmark
+	bcs	.noinst
+	cmp.l	d2,d0			; (inside the sound, and not empty)
+	bhi	.noinst
+	cmp.l	d0,d3
+	bhs	.noinst
+	move.l	d3,SL_LS(a5)
+	move.l	d0,SL_LE(a5)
+.noinst:
 	move.l	d6,a1			; each frame's first byte (its first channel's high byte)
 	move.l	a0,a2
 	move.l	d2,d0
@@ -1273,6 +1422,31 @@ parsesnd:
 	ori	#1,ccr
 	rts
 
+; D0.L = the position of MARK's marker D0.W: carry set if there's none
+findmark:
+	movem.l	d1-d2/a0,-(sp)
+	move.l	markp,a0
+	move.l	a0,d1
+	beq	.no
+	move.w	(a0)+,d2
+	beq	.no
+	subq.w	#1,d2
+.m:	cmp.w	(a0),d0
+	beq	.yes
+	moveq	#0,d1			; the next: id, position, then its name (a counted string
+	move.b	6(a0),d1		; padded to even)
+	addq.w	#2,d1
+	and.w	#-2,d1
+	lea	6(a0,d1.w),a0
+	dbra	d2,.m
+.no:	movem.l	(sp)+,d1-d2/a0
+	ori	#1,ccr
+	rts
+.yes:	move.l	2(a0),d0
+	movem.l	(sp)+,d1-d2/a0
+	andi	#$fe,ccr
+	rts
+
 ; D0 = the 80 bit IEEE extended number at A1 + 8 (COMM's rate) as an integer (0-65535; out of range: 22050)
 getext:
 	movem.l	d1-d2,-(sp)
@@ -1300,10 +1474,16 @@ writefile:
 	lea	HDR,a0			; the header: FORM AIFF, COMM, then SSND's start
 	move.l	SL_LEN(a5),d1
 	move.l	#'FORM',(a0)+
-	move.l	d1,d0			; 46 + the samples (padded to even)
+	moveq	#82,d0			; hdrlen: the header's size (with MARK and INST)
+	tst.l	SL_LE(a5)
+	beq	.h
+	moveq	#108,d0
+.h:	move.l	d0,hdrlen
+	move.l	d1,d0			; the header + the samples (padded to even) - 8
 	addq.l	#1,d0
 	and.l	#-2,d0
-	add.l	#46,d0
+	add.l	hdrlen,d0
+	subq.l	#8,d0
 	move.l	d0,(a0)+
 	move.l	#'AIFF',(a0)+
 	move.l	#'COMM',(a0)+
@@ -1314,6 +1494,35 @@ writefile:
 	moveq	#0,d0			; the rate, 80 bit extended
 	move.w	SL_RATE(a5),d0
 	bsr	putext
+	tst.l	SL_LE(a5)
+	beq	.i
+	move.l	#'MARK',(a0)+		; the loop's markers: 1 its start, 2 its end
+	move.l	#18,(a0)+
+	move.w	#2,(a0)+
+	move.w	#1,(a0)+
+	move.l	SL_LS(a5),(a0)+
+	clr.w	(a0)+			; (no name)
+	move.w	#2,(a0)+
+	move.l	SL_LE(a5),(a0)+
+	clr.w	(a0)+
+.i:	move.l	#'INST',(a0)+		; the root note, the loop as the sustain loop
+	move.l	#20,(a0)+
+	move.b	SL_ROOT+1(a5),(a0)+
+	clr.b	(a0)+			; no detune
+	clr.b	(a0)+			; notes 0-127, velocities 1-127
+	move.b	#127,(a0)+
+	move.b	#1,(a0)+
+	move.b	#127,(a0)+
+	clr.w	(a0)+			; no gain
+	moveq	#0,d0			; the sustain loop: forward, markers 1 to 2 (0: none)
+	tst.l	SL_LE(a5)
+	beq	.sl
+	moveq	#1,d0
+.sl:	move.w	d0,(a0)+
+	move.w	#1,(a0)+
+	move.w	#2,(a0)+
+	clr.w	(a0)+			; no release loop
+	clr.l	(a0)+
 	move.l	#'SSND',(a0)+
 	move.l	d1,d0
 	addq.l	#8,d0
@@ -1336,7 +1545,7 @@ writefile:
 	move.b	p_open+7,p_rw+1
 	move.b	p_open+7,p_close+1
 	move.l	#HDR,d0			; the header
-	moveq	#54,d1
+	move.l	hdrlen,d1
 	bsr	.write
 	bne	.cerr
 	move.l	SL_BASE(a5),d5		; the samples, 32K at a time
@@ -1754,6 +1963,7 @@ showall:
 	beq	showsel
 	bsr	buildcache
 	clr.w	cachedirty
+	bsr	drawbuttons		; (a new sound: its ROOT)
 showsel:
 	bsr	drawview
 	bsr	drawover
@@ -1926,6 +2136,13 @@ drawview:
 	move.w	#C_CURSOR,d4
 	bsr	fillrect
 .mid:
+	tst.l	SL_LE(a5)		; the loop: a line at each end
+	beq	.ml
+	move.l	SL_LS(a5),d0
+	bsr	.lline
+	move.l	SL_LE(a5),d0
+	bsr	.lline
+.ml:
 	moveq	#0,d0			; the middle line
 	moveq	#MIDY,d1
 	move.w	#480,d2
@@ -1964,6 +2181,18 @@ drawview:
 	blo	.c
 	movem.l	(sp)+,d0-d7/a0-a2
 	rts
+; a loop line at position D0 (D7: the zoom), if it's in view
+.lline:	sub.l	SL_VIEW(a5),d0
+	bmi	.lx
+	lsr.l	d7,d0
+	cmp.l	#480,d0
+	bhs	.lx
+	moveq	#VIEWY,d1
+	moveq	#1,d2
+	move.w	#VIEWH,d3
+	move.w	#C_LOOP,d4
+	bra	fillrect
+.lx:	rts
 
 ; D2 = the samples an overview column stands for: the length / 480, rounded up (at
 ; least 1)
@@ -2035,9 +2264,25 @@ drawover:
 	moveq	#4,d3
 	move.w	#C_OVSEL,d4
 	bsr	fillrect
+	tst.l	SL_LE(a5)		; the loop's ends
+	beq	.r
+	move.l	SL_LS(a5),d0
+	bsr	.lm
+	move.l	SL_LE(a5),d0
+	bsr	.lm
 .r:
 	movem.l	(sp)+,d0-d6
 	rts
+.lm:	divu	d6,d0
+	and.l	#$ffff,d0
+	cmp.w	#479,d0
+	bls	.lm1
+	move.w	#479,d0
+.lm1:	move.w	#OVY,d1
+	moveq	#1,d2
+	moveq	#8,d3
+	move.w	#C_LOOP,d4
+	bra	fillrect
 
 ; the line about the sound: its length, rate and time, the selection, the zoom
 drawinfo:
@@ -2126,7 +2371,7 @@ drawinfo:
 	movem.l	(sp)+,d0-d4/a0-a1
 	rts
 
-; the 24 buttons: 3 rows of 8, 58 x 18, 60 and 21 apart. The wave chosen is lit; PITCH
+; the 26 buttons: 3 rows of 8, 51 x 18, 53 and 21 apart, and LOOP and ROOT in a 9th column. The wave chosen is lit; PITCH
 ; and VOL show their values
 drawbuttons:
 	movem.l	d0-d7/a0-a2,-(sp)
@@ -2144,18 +2389,39 @@ drawbuttons:
 	bsr	putdec
 	move.b	#'%',(a0)+
 	clr.b	(a0)
+	lea	b_root,a0		; "ROOT C-4"
+	lea	s_rootb(pc),a1
+	bsr	strcpy
+	moveq	#0,d0
+	move.w	SL_ROOT(a5),d0
+	divu	#12,d0			; the octave - 1, the note
+	move.l	d0,d1
+	swap	d1
+	add.w	d1,d1
+	lea	notenm(pc),a1
+	move.b	(a1,d1.w),(a0)+
+	move.b	1(a1,d1.w),(a0)+
+	subq.w	#1,d0
+	add.b	#'0',d0
+	move.b	d0,(a0)+
+	clr.b	(a0)
 	lea	labels(pc),a2
 	moveq	#0,d7
 .b:
-	move.w	d7,d0			; where
+	move.w	d7,d0			; where: 8 a row, then LOOP and ROOT in a 9th column
 	and.w	#7,d0
-	mulu	#60,d0
-	addq.w	#1,d0
 	move.w	d7,d1
 	lsr.w	#3,d1
+	cmp.w	#24,d7
+	blo	.at
+	moveq	#8,d0
+	move.w	d7,d1
+	sub.w	#24,d1
+.at:	mulu	#53,d0
+	addq.w	#1,d0
 	mulu	#21,d1
 	add.w	#BTNY,d1
-	moveq	#58,d2
+	moveq	#51,d2
 	moveq	#18,d3
 	move.w	#C_BTN,d4		; the wave chosen is lit
 	move.w	wave,d5
@@ -2175,7 +2441,7 @@ drawbuttons:
 	bra	.len
 .le:
 	mulu	#6,d5
-	moveq	#58,d6
+	moveq	#51,d6
 	sub.w	d5,d6
 	lsr.w	#1,d6
 	add.w	d6,d0
@@ -2381,11 +2647,13 @@ pow10end:	dc.l	0
 ; the buttons: their keys (in order) and labels
 keys:		dc.b	" ",".","XCVD","AF"
 		dc.b	"NLSR","+-","0","Q"
-		dc.b	"56789","HO","G",0
+		dc.b	"56789","HO","G"
+		dc.b	"PT",0
 	even
 labels:		dc.l	b_play,b_stop,b_cut,b_copy,b_paste,b_delete,b_all,b_fit
 		dc.l	b_new,b_load,b_save,b_rate,b_zoomin,b_zoomout,b_silence,b_quit
 		dc.l	b_sine,b_square,b_saw,b_tri,b_noise,b_pitch,b_vol,b_generate
+		dc.l	b_loop,b_root
 b_play:		dc.b	"PLAY",0
 b_stop:		dc.b	"STOP",0
 b_cut:		dc.b	"CUT",0
@@ -2408,6 +2676,7 @@ b_saw:		dc.b	"SAW",0
 b_tri:		dc.b	"TRIANGLE",0
 b_noise:	dc.b	"NOISE",0
 b_generate:	dc.b	"GENERATE",0
+b_loop:		dc.b	"LOOP",0
 
 s_hello:	dc.b	"IML SOUND EDITOR: NEW OR LOAD A SOUND; DRAG TO SELECT, RIGHT BUTTON EXTENDS",0
 s_nomouse:	dc.b	"NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
@@ -2445,6 +2714,12 @@ s_mlierr:	dc.b	"MLI ERROR $",0
 s_lose:		dc.b	"THIS SOUND ISN'T SAVED. LOSE IT? (Y/N)",0
 s_quit:		dc.b	"QUIT THE SOUND EDITOR? (Y/N)",0
 s_quitlose:	dc.b	"SOME SOUNDS AREN'T SAVED. QUIT ANYWAY? (Y/N)",0
+s_loopis:	dc.b	"LOOP: ",0
+s_noloop:	dc.b	"NO LOOP (SELECT A PART, THEN LOOP)",0
+s_askroot:	dc.b	"ROOT NOTE (MIDI 12-127, 60 IS C-4): ",0
+s_rootb:	dc.b	"ROOT ",0
+notenm:		dc.b	"C-C#D-D#E-F-F#G-G#A-A#B-"
+	even
 s_askname:	dc.b	"FILE NAME: ",0
 s_asklen:	dc.b	"LENGTH IN MS: ",0
 s_askrate:	dc.b	"RATE (1000-28000): ",0
@@ -2486,6 +2761,8 @@ p_create:	dc.b	7,0,0,0,$c3,$d8,0,0,$01,0,0,0,0
 ; ---- variables
 oldsp:		dc.l	0
 cliplen:	dc.l	0		; samples on the clipboard
+hdrlen:		dc.l	0		; (writefile) the header's size
+markp:		dc.l	0		; (parsesnd) MARK's data
 cliprate:	dc.w	0		; and their rate
 cur:		dc.w	0		; the sound being edited (0-3)
 wave:		dc.w	0		; 0 sine, 1 square, 2 saw, 3 triangle, 4 noise
@@ -2509,6 +2786,7 @@ name:		ds.b	42		; the file name (as typed)
 numtxt:		ds.b	10		; a number (as typed)
 b_pitch:	ds.b	12		; the PITCH and VOL buttons' labels
 b_vol:		ds.b	12
+b_root:		ds.b	12		; the ROOT button's label
 strbuf:		ds.b	100
 colmin:		ds.b	480		; each column's lowest sample
 colmax:		ds.b	480		; and highest

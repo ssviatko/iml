@@ -29,6 +29,8 @@
 ./filer vol0 -p sound/temposnd -r lead.snd
 ./filer vol0 -p sound/temposnd -e -s audio/temposnd/LEAD.SND -d lead.snd
 ./filer vol0 -p sound -e -s audio/street_jungle.mod -d stjung.mod
+./filer vol0 -p sound -e -s audio/tracker816.bin -d tracker.816
+./filer vol0 -p sound -e -s audio/tracker68.bin -d tracker.68
 ./filer vol0 -m mouse
 ./filer vol0 -p mouse -r demo.816
 ./filer vol0 -p mouse -e -s mouse/mousedemo816.bin -d demo.816

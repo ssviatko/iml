@@ -217,7 +217,8 @@ B_PAGER		equ	57
 B_TOGGLE	equ	58		; (keys) space: play or pause
 B_FROMCUR	equ	59		; Return: play from the cursor
 B_ENDT		equ	60		; the event's end: REL or CUT
-NCMDS		equ	61
+B_SSAVE		equ	61		; (the sounds view) SAVE FILE
+NCMDS		equ	62
 
 ; button flags
 F_ROLL		equ	1		; shown in the roll view
@@ -1895,6 +1896,26 @@ c_sload:
 	bra	message
 .r:	rts
 
+; SAVE FILE: the chosen sound as an SND file by itself (its name offered as the file's)
+c_ssave:
+	move.w	palsel,d0
+	lsl.w	#6,d0
+	lea	PAL,a3
+	adda.w	d0,a3
+	tst.l	PE_BASE(a3)
+	beq	.none
+	bsr	sndname			; strbuf: a file name from its name
+	lea	strbuf,a1
+	bsr	askname
+	bcs	.r
+	bsr	savesnd
+	bcs	.r
+	lea	s_sndsaved(pc),a0
+	bra	message
+.none:	lea	s_nosnd(pc),a0
+	bra	message
+.r:	rts
+
 c_sdir:
 	lea	s_askdir(pc),a0
 	lea	dirname,a1
@@ -3211,6 +3232,179 @@ fwriteall:
 	rts
 .e:	movem.l	(sp)+,d1-d3
 	ori	#1,ccr
+	rts
+
+; strbuf: a ProDOS file name made from the name of the sound at A3: its letters, digits and
+; dots, upper case, starting with a letter, 15 at most (".SND" added if it has no dot)
+sndname:
+	movem.l	d0-d2/a0-a1,-(sp)
+	lea	PE_NAME(a3),a1
+	lea	strbuf,a0
+	moveq	#0,d1			; D1: the length, D2: a dot in it
+	moveq	#0,d2
+.c:	move.b	(a1)+,d0
+	beq	.e
+	bsr	upper
+	cmp.b	#'.',d0
+	beq	.dot
+	cmp.b	#'A',d0
+	blo	.dg
+	cmp.b	#'Z',d0
+	bls	.put
+.dg:	cmp.b	#'0',d0
+	blo	.c
+	cmp.b	#'9',d0
+	bhi	.c
+	tst.w	d1			; (a digit first: an S before it)
+	bne	.put
+	move.b	#'S',(a0)+
+	addq.w	#1,d1
+	bra	.put
+.dot:	tst.w	d1			; (not first)
+	beq	.c
+	moveq	#1,d2
+.put:	cmp.w	#15,d1
+	bhs	.e
+	move.b	d0,(a0)+
+	addq.w	#1,d1
+	bra	.c
+.e:	tst.w	d1			; (nothing: SOUND)
+	bne	.x
+	lea	s_sound(pc),a1
+.s:	move.b	(a1)+,(a0)+
+	bne	.s
+	subq.l	#1,a0
+	moveq	#5,d1
+.x:	tst.w	d2
+	bne	.z
+	cmp.w	#11,d1			; (room for .SND)
+	bls	.add
+	lea	strbuf+11,a0
+.add:	lea	s_dotsnd(pc),a1
+.a:	move.b	(a1)+,(a0)+
+	bne	.a
+	subq.l	#1,a0
+.z:	clr.b	(a0)
+	movem.l	(sp)+,d0-d2/a0-a1
+	rts
+
+; the sound at A3 saved by itself to the file named in path, as an SND file (AIFF, type $D8,
+; as loadsnd reads it): COMM, MARK (the loop's two markers, if it has one), INST (its root
+; note, the loop as its sustain loop), SSND. Carry set if it couldn't be (the message says
+; why)
+savesnd:
+	movem.l	d0-d3/a0,-(sp)
+	lea	s_saving(pc),a0
+	bsr	message
+	move.l	PE_LEN(a3),d1		; D1: the samples, D2: the header's size
+	moveq	#82,d2
+	tst.l	PE_LE(a3)
+	beq	.h
+	moveq	#108,d2
+.h:	lea	FBUF,a0
+	move.l	#'FORM',(a0)+
+	move.l	d1,d0			; (the header and the samples, padded to even, less 8)
+	addq.l	#1,d0
+	and.l	#-2,d0
+	add.l	d2,d0
+	subq.l	#8,d0
+	move.l	d0,(a0)+
+	move.l	#'AIFF',(a0)+
+	move.l	#'COMM',(a0)+
+	move.l	#18,(a0)+
+	move.w	#1,(a0)+		; 1 channel
+	move.l	d1,(a0)+		; the frames
+	move.w	#8,(a0)+		; 8 bits
+	moveq	#0,d0			; the rate, 80 bit extended
+	move.w	PE_RATE(a3),d0
+	bsr	putext
+	tst.l	PE_LE(a3)
+	beq	.i
+	move.l	#'MARK',(a0)+		; the markers: 1 the loop's start, 2 past its end
+	move.l	#18,(a0)+
+	move.w	#2,(a0)+
+	move.w	#1,(a0)+
+	move.l	PE_LS(a3),(a0)+
+	clr.w	(a0)+			; (no name)
+	move.w	#2,(a0)+
+	move.l	PE_LE(a3),d0
+	addq.l	#1,d0
+	move.l	d0,(a0)+
+	clr.w	(a0)+
+.i:	move.l	#'INST',(a0)+
+	move.l	#20,(a0)+
+	move.b	PE_ROOT(a3),(a0)+	; the root note
+	clr.b	(a0)+			; no detune
+	clr.b	(a0)+			; notes 0-127, velocities 1-127
+	move.b	#127,(a0)+
+	move.b	#1,(a0)+
+	move.b	#127,(a0)+
+	clr.w	(a0)+			; no gain
+	moveq	#0,d0			; the sustain loop: forward, markers 1 to 2 (0: none)
+	tst.l	PE_LE(a3)
+	beq	.sl
+	moveq	#1,d0
+.sl:	move.w	d0,(a0)+
+	move.w	#1,(a0)+
+	move.w	#2,(a0)+
+	clr.w	(a0)+			; no release loop
+	clr.l	(a0)+
+	move.l	#'SSND',(a0)+
+	move.l	d1,d0
+	addq.l	#8,d0
+	move.l	d0,(a0)+
+	clr.l	(a0)+			; offset, block size
+	clr.l	(a0)+
+	move.w	#$d8,d0
+	bsr	fcreate
+	bcs	.mli
+	move.l	d1,d3
+	move.l	#FBUF,d0		; the header
+	move.l	d2,d1
+	bsr	fwrite
+	bcs	.cerr
+	move.l	PE_BASE(a3),d0		; the samples
+	move.l	d3,d1
+	bsr	fwriteall
+	bcs	.cerr
+	btst	#0,d3			; (an odd length: a pad byte)
+	beq	.cl
+	clr.b	onebyte
+	move.l	#onebyte,d0
+	moveq	#1,d1
+	bsr	fwrite
+	bcs	.cerr
+.cl:	bsr	fclose
+	movem.l	(sp)+,d0-d3/a0
+	andi	#$fe,ccr
+	rts
+.cerr:	bsr	fclose
+.mli:	bsr	mlierror
+	movem.l	(sp)+,d0-d3/a0
+	ori	#1,ccr
+	rts
+
+; the integer D0 (1-65535) at A0 as an 80 bit IEEE extended number; A0 moves past it
+putext:
+	movem.l	d1-d2,-(sp)
+	moveq	#15,d1			; the top bit
+.b:	btst	d1,d0
+	bne	.f
+	subq.w	#1,d1
+	bpl	.b
+	clr.l	(a0)+			; (0)
+	clr.l	(a0)+
+	clr.w	(a0)+
+	bra	.r
+.f:	move.w	#16383,d2
+	add.w	d1,d2
+	move.w	d2,(a0)+		; the exponent
+	moveq	#31,d2
+	sub.w	d1,d2
+	lsl.l	d2,d0
+	move.l	d0,(a0)+		; the mantissa
+	clr.l	(a0)+
+.r:	movem.l	(sp)+,d1-d2
 	rts
 
 ; the file open: D0 = its size (GET_EOF); carry set, D0 = the MLI error
@@ -6032,6 +6226,7 @@ btns:
 	BTN	332,EVY,34,B_SRATE,b_rate,F_SOUNDS
 	BTN	370,EVY,14,B_PAGEL,b_l,F_SOUNDS|F_REPEAT
 	BTN	386,EVY,14,B_PAGER,b_r,F_SOUNDS|F_REPEAT
+	BTN	402,EVY,60,B_SSAVE,b_ssave,F_SOUNDS
 	dc.w	-1
 
 ; the labels: x, y, text, flags
@@ -6082,7 +6277,7 @@ cmdtab:	dc.l	c_new,c_load,c_save,c_view,c_undo,c_redo,c_cut,c_copy,c_paste,c_del
 	dc.l	c_notem,c_notep,c_volm,c_volp,c_panm,c_panp,c_filtm,c_filtp
 	dc.l	c_lenmm,c_lenm,c_lenp,c_lenpp,c_trkl,c_trkr
 	dc.l	c_sload,c_sdir,c_rootm,c_rootp,c_splay,c_assign,c_sclear,c_srate
-	dc.l	c_pagel,c_pager,c_toggle,c_fromcur,c_endt
+	dc.l	c_pagel,c_pager,c_toggle,c_fromcur,c_endt,c_ssave
 
 ; the finetunes 0-7, then -8 to -1: 2^(n/96), x32768
 fttab:	dc.w	32768,33005,33245,33486,33728,33973,34219,34467,30929,31153,31379,31606,31835,32066,32298,32532
@@ -6131,6 +6326,7 @@ b_rootp:	dc.b	"ROOT +",0
 b_assign:	dc.b	"ASSIGN",0
 b_clear:	dc.b	"CLEAR",0
 b_rate:		dc.b	"RATE",0
+b_ssave:	dc.b	"SAVE FILE",0
 l_oct:		dc.b	"OCT",0
 l_step:		dc.b	"STEP",0
 l_tempo:	dc.b	"TEMPO",0
@@ -6190,6 +6386,10 @@ s_loadedn:	dc.b	"LOADED ",0
 s_sounds:	dc.b	" SOUNDS",0
 s_comma:	dc.b	", ",0
 s_unread:	dc.b	" COULDN'T BE READ",0
+s_sndsaved:	dc.b	"SAVED (AN SND FILE, TYPE $D8)",0
+s_nosnd:	dc.b	"NO SOUND THERE TO SAVE",0
+s_sound:	dc.b	"SOUND",0
+s_dotsnd:	dc.b	".SND",0
 s_saved:	dc.b	"SAVED (A SONG FILE, TYPE $D5)",0
 s_songloaded:	dc.b	"SONG LOADED",0
 s_notsong:	dc.b	"NOT A SONG OR A MOD FILE",0

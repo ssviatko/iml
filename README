@@ -3,6 +3,80 @@ This repository contains my experimentation with interpreted machine language.
 I am slowly collecting 15+ years of software and data into this repo, so expect
 it to grow as time goes by.
 
+--- Building IML on Debian and Arch Linux ---
+
+"make" builds everything: the CPU servers (m68k, 65816, z80), the consoles
+(fconsole, tconsole, nconsole, qconsole), the tools (filer, bsave, bload,
+gconvert, sconvert), and the ROMs, games, demos and volumes. It needs a C
+compiler, the X11, ncurses and ALSA headers, Qt 6 and CMake for qconsole,
+Python 3 with numpy for the asset generators, and three cross assemblers: acme
+(65816), z80asm (Z80) and vasm (68000).
+
+Debian (13 "trixie" or later; Ubuntu 24.04 or later works the same way):
+
+  sudo apt install build-essential libx11-dev libncurses-dev libasound2-dev \
+       cmake qt6-base-dev qt6-qpa-plugins python3 python3-numpy acme z80asm
+
+  build-essential   gcc, make and the C library headers
+  libx11-dev        X11, for fconsole
+  libncurses-dev    ncursesw, for nconsole
+  libasound2-dev    ALSA, for sound in fconsole and qconsole (without it they
+                    still build, but play no sound)
+  cmake, qt6-base-dev, qt6-qpa-plugins
+                    qconsole (Qt 6.5 or later, CMake 3.19 or later)
+  python3-numpy     the generators for mesh3d and vinecrown
+  acme              the 65816 assembler
+  z80asm            the Z80 assembler (the Z80 ROM, zrom.z80)
+
+vasm is not packaged for Debian. Install the snap ("sudo snap install vasm",
+which gives vasm.vasmm68k-mot), or build it from source with the 68000 CPU and
+Motorola syntax:
+
+  (download vasm.tar.gz from http://sun.hasenbraten.de/vasm/ and unpack it)
+  cd vasm
+  make CPU=m68k SYNTAX=mot
+  sudo install vasmm68k_mot /usr/local/bin
+
+Arch Linux (and distributions based on it):
+
+  sudo pacman -S --needed base-devel libx11 ncurses alsa-lib cmake qt6-base \
+       python python-numpy acme
+
+  base-devel        gcc, make and the rest of the toolchain
+  libx11            X11, for fconsole
+  ncurses           ncursesw, for nconsole (the Makefile finds Arch's header
+                    location by itself)
+  alsa-lib          ALSA, for sound in fconsole and qconsole
+  cmake, qt6-base   qconsole
+  python-numpy      the generators for mesh3d and vinecrown
+  acme              the 65816 assembler (in the extra repository)
+
+On Arch, vasm and z80asm do not come from pacman:
+
+  vasm      build it from source as above (make CPU=m68k SYNTAX=mot), or use
+            the AUR "vasm" package if it builds vasmm68k_mot
+  z80asm    the AUR has no package for this one (Bas Wijnen's z80asm, version
+            1.8; zasm and other Z80 assemblers use a different syntax). Build it
+            from source: download z80asm from https://savannah.nongnu.org/projects/z80asm/,
+            then run make and copy z80asm to /usr/local/bin
+
+The Makefile looks for vasm under both names: vasmm68k_mot (built from source)
+first, then vasm.vasmm68k-mot (the snap, in /snap/bin). To use another name or
+path, run "make VASM=/path/to/vasm".
+
+Building:
+
+  make              build everything
+  make m68k fconsole filer
+                    build only the targets you name
+
+A full "make" also rebuilds the volume images (vc.vol and the others), which
+resets anything saved on them, such as game saves.
+
+Once all the programs are built, the "copywarez" script (copywarez.sh) will copy
+all of the generated 65816, 68000, and Z80 programs into the vol0 volume into
+a pre-defined directory structure.
+
 Programs contained herein:
 
 --- Client program: the console ---

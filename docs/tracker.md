@@ -192,11 +192,15 @@ sound the cursor's track plays.
   reads every SND file in a directory, filling the free places from the chosen one on.
 * ROOT - and ROOT + change its root note; RATE asks for its rate at the root note
   (1000-28000).
+* SAVE FILE writes the chosen sound by itself as an SND file, with its root note and
+  loop, so a sound from a MOD file (or one whose root or rate you changed) can be kept
+  and loaded on its own. The file name offered is made from the sound's name: its
+  letters, digits and dots, starting with a letter, with .SND added.
 * CLEAR (or Delete) empties the place; its memory is taken back.
 * < and > turn the page. Escape goes back to the roll.
 
 The SND files are Apple's Audio IFF, 8 or 16 bit, mono or stereo (the sound editor writes
-them, docs/sound-editor.md); the tracker keeps 8 bit mono samples. It also reads their
+them with a root note and a loop, which you set there with ROOT and LOOP; docs/sound-editor.md); the tracker keeps 8 bit mono samples. It also reads their
 INST chunk (the root note, and the sustain loop between two of the MARK chunk's markers);
 without one the root is C-4 and there is no loop.
 

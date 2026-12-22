@@ -105,6 +105,7 @@ C_TEXT		= $fff
 C_INFO		= $8cf
 C_HELP		= $999
 C_MSG		= $fd6
+C_LOOP		= $f4f
 
 ; a sound (slots: 4 of these; cs: the current one's copy)
 SL_BASE		= 0			; (4) its memory
@@ -116,9 +117,12 @@ SL_B		= 16			; (4) to the point (positions: 0 .. the length)
 SL_VIEW		= 20			; (4) the first sample in view
 SL_ZOOM		= 24			; (2) 2^zoom samples a column
 SL_NAME		= 26			; its name: 16 characters, then 0
-SLSZ		= 44
+SL_LS		= 44			; (4) the loop: from this position
+SL_LE		= 48			; (4) to this one (0: no loop)
+SL_ROOT		= 52			; (2) the root note (MIDI: the note it plays at its rate)
+SLSZ		= 54
 
-NBUTTONS	= 24
+NBUTTONS	= 26
 RINGN		= 64
 
 ; the direct page
@@ -153,6 +157,9 @@ sb		= cs+SL_B
 view		= cs+SL_VIEW
 zoom		= cs+SL_ZOOM
 sname		= cs+SL_NAME
+loops		= cs+SL_LS
+loope		= cs+SL_LE
+root		= cs+SL_ROOT
 
 !macro A8 {
 	sep #$20
@@ -269,6 +276,12 @@ start:
 	stz slots+SL_VIEW+2,x
 	stz slots+SL_ZOOM,x
 	stz slots+SL_NAME,x
+	stz slots+SL_LS,x
+	stz slots+SL_LS+2,x
+	stz slots+SL_LE,x
+	stz slots+SL_LE+2,x
+	lda #60
+	sta slots+SL_ROOT,x
 	txa
 	clc
 	adc #SLSZ
@@ -544,16 +557,24 @@ mouseevent:
 	bcs .r
 	cpx #18				; (between the rows)
 	bcs .r
+	sta t1				; t1: the row
 	asl
 	asl
 	asl
 	sta t0
-	lda ex
-	ldx #60
+	lda ex				; (53 apart: 8 a row, then LOOP and ROOT in a 9th column)
+	ldx #53
 	jsr div16
-	cmp #8
+	cmp #9
 	bcs .r
-	clc
+	cmp #8
+	bne +
+	lda t1
+	cmp #2
+	bcs .r
+	adc #24
+	jmp command
++	clc
 	adc t0
 	jmp command
 .r:
@@ -665,6 +686,7 @@ cmdtab:
 	!word c_play,c_stop,c_cut,c_copy,c_paste,c_delete,c_all,c_fit
 	!word c_new,c_load,c_save,c_rate,c_zoomin,c_zoomout,c_silence,c_quit
 	!word c_wave,c_wave,c_wave,c_wave,c_wave,c_pitch,c_volume,c_generate
+	!word c_loop,c_root
 
 ; the current sound: cs from its slot, or back to its slot
 !zone getslot
@@ -692,24 +714,25 @@ putslot:
 	cpy #SLSZ
 	bcc -
 	rts
-; X = the current slot's offset: cur x 44 (32 + 8 + 4)
+; X = the current slot's offset: cur x 54 (32 + 16 + 4 + 2)
 slotx:
 	lda cur
-	asl
 	asl
 	sta sxt
 	asl
 	clc
 	adc sxt
-	sta sxt+2
+	sta sxt				; 6
 	lda cur
 	asl
 	asl
 	asl
 	asl
+	sta sxt+2			; 16
 	asl
 	clc
 	adc sxt+2
+	adc sxt
 	tax
 	rts
 
@@ -904,6 +927,54 @@ cutsel:
 	+SUB32 len, r1, dlen
 	jsr dmacopy
 	+SUB32 len, r2, len
+	jmp loopdel			; (the loop goes with the samples)
+
+; the loop when the r2 samples at sa go: a position past them moves back, one inside them
+; to sa; a loop left empty goes
+!zone loopdel
+loopdel:
+	lda loope
+	ora loope+2
+	beq .r
+	+ADD32 sa, r2, r1		; r1: past them
+	+MOV32 loops, r3
+	jsr .p
+	+MOV32 r3, loops
+	+MOV32 loope, r3
+	jsr .p
+	+MOV32 r3, loope
+	+CMP32 loops, loope
+	bcc .r
+	stz loops
+	stz loops+2
+	stz loope
+	stz loope+2
+.r:
+	rts
+.p:
+	+CMP32 r3, r1
+	bcc .in
+	+SUB32 r3, r2, r3
+	rts
+.in:
+	+CMP32 sa, r3
+	bcs +
+	+MOV32 sa, r3
++	rts
+
+; the loop when cliplen samples go in at sa: a position past sa moves on
+!zone loopins
+loopins:
+	lda loope
+	ora loope+2
+	beq .r
+	+CMP32 sa, loops
+	bcs +
+	+ADD32 loops, cliplen, loops
++	+CMP32 sa, loope
+	bcs .r
+	+ADD32 loope, cliplen, loope
+.r:
 	rts
 
 !zone c_paste
@@ -938,6 +1009,7 @@ c_paste:
 	+MOV32 cliplen, dlen
 	jsr dmacopy
 	+ADD32 len, cliplen, len
+	jsr loopins			; (the loop moves with the samples after sa)
 	+ADD32 sa, cliplen, sb		; the pasted part selected
 	jmp edited
 
@@ -1069,6 +1141,12 @@ c_new:
 	stz sb
 	stz sb+2
 	stz dirty
+	stz loops			; no loop, the root C-4
+	stz loops+2
+	stz loope
+	stz loope+2
+	lda #60
+	sta root
 	lda #sname
 	sta ra1
 	ldx #s_untitled
@@ -1134,6 +1212,12 @@ c_load:
 	stz view+2
 	stz dirty
 	stz sname
+	stz loops
+	stz loops+2
+	stz loope
+	stz loope+2
+	lda #60
+	sta root
 	lda #1
 	sta cachedirty
 	jsr drawtabs
@@ -1231,6 +1315,76 @@ c_pitch:
 	cmp #14000+1
 	bcs .bad
 	sta pitch
+	jsr drawbuttons
+	jmp clearmsg
+.bad:
+	jmp badnum
+
+; LOOP: the selection becomes the sound's loop (with none: no loop), saved in its SND file
+!zone c_loop
+c_loop:
+	lda len
+	ora len+2
+	bne +
+	jmp nothing
++	jsr selrange
+	lda #1
+	sta dirty
+	+CMP32 r0, r1
+	beq .off
+	+MOV32 r0, loops
+	+MOV32 r1, loope
+	jsr drawtabs
+	jsr showall
+	lda #strbuf			; "LOOP: a-b"
+	sta ra1
+	ldx #s_loopis
+	jsr strcpy
+	+MOV32 loops, pn
+	jsr putdec
+	ldy ra1
+	lda #'-'
+	sta 0,y
+	inc ra1
+	+MOV32 loope, pn
+	jsr putdec
+	lda #strbuf
+	jmp message
+.off:
+	stz loops
+	stz loops+2
+	stz loope
+	stz loope+2
+	jsr drawtabs
+	jsr showall
+	lda #s_noloop
+	jmp message
+
+; ROOT: the sound's root note (MIDI, 60 is C-4), saved in its SND file
+!zone c_root
+c_root:
+	lda len
+	ora len+2
+	bne +
+	jmp nothing
++	lda root
+	sta r0
+	stz r0+2
+	lda #s_askroot
+	jsr asknum
+	bcc +
+	jmp cancelled
++	lda r0+2
+	bne .bad
+	lda r0
+	cmp #12
+	bcc .bad
+	cmp #128
+	bcs .bad
+	sta root
+	lda #1
+	sta dirty
+	jsr drawtabs
 	jsr drawbuttons
 	jmp clearmsg
 .bad:
@@ -1569,6 +1723,12 @@ readfile:
 !zone parsesnd
 parsesnd:
 	stz rawfile
+	lda #60				; the root C-4, no loop (unless INST says)
+	sta root
+	stz loops
+	stz loops+2
+	stz loope
+	stz loope+2
 	+MOV32 r0, fsize
 	+MOV32 base, pb
 	+LDI32 12, r1
@@ -1599,13 +1759,18 @@ parsesnd:
 	stz comm+2
 	stz ssnd
 	stz ssnd+2
+	stz inst			; (and INST's, MARK's)
+	stz inst+2
+	stz markp
+	stz markp+2
 	+LDI32 12, r1			; r1: the chunk's offset
 .ch:
 	+LDI32 8, r2
 	+ADD32 r1, r2, r2
 	+CMP32 fsize, r2
-	bcc .chend
-	+ADD32 base, r1, pb
+	bcs +
+	jmp .chend
++	+ADD32 base, r1, pb
 	ldy #4				; its size
 	jsr rdbe32			; -> r3
 	ldy #0
@@ -1628,6 +1793,26 @@ parsesnd:
 	bne .c3
 	+MOV32 r2, ssnd
 .c3:
+	ldy #0
+	lda [pb],y
+	cmp #$4e49			; "INST"
+	bne .c4
+	ldy #2
+	lda [pb],y
+	cmp #$5453
+	bne .c4
+	+MOV32 r2, inst
+.c4:
+	ldy #0
+	lda [pb],y
+	cmp #$414d			; "MARK"
+	bne .c5
+	ldy #2
+	lda [pb],y
+	cmp #$4b52
+	bne .c5
+	+MOV32 r2, markp
+.c5:
 	lda r3				; the next chunk (sizes are padded to even)
 	clc
 	adc #1
@@ -1694,7 +1879,8 @@ parsesnd:
 +	+CMP32 r2, frames
 	bcs +
 	+MOV32 r2, frames
-+	+ADD32 base, r1, pa		; each frame's first byte (its first channel's high byte)
++	jsr instloop			; (before the samples go over the chunks)
+	+ADD32 base, r1, pa		; each frame's first byte (its first channel's high byte)
 	+MOV32 base, pb
 	lda #1				; t1: bytes a frame
 	ldx fshift
@@ -1760,6 +1946,93 @@ parsesnd:
 	sec
 	rts
 
+; the root note and the loop from INST (its sustain loop) and MARK, if they're there
+; and make sense (r1 kept)
+instloop:
+	lda inst
+	ora inst+2
+	beq .r
+	+ADD32 base, inst, pb
+	lda [pb]
+	and #$00ff
+	cmp #$80
+	bcs +
+	sta root
++	ldy #8				; the sustain loop's mode (0: none)
+	lda [pb],y
+	beq .r
+	ldy #10				; its markers
+	jsr rdbe16
+	sta t3
+	ldy #12
+	jsr rdbe16
+	sta t4
+	lda t3
+	jsr findmark
+	bcs .r
+	+MOV32 r3, r2
+	lda t4
+	jsr findmark
+	bcs .r
+	+CMP32 frames, r3		; (inside the sound, and not empty)
+	bcc .r
+	+CMP32 r2, r3
+	bcs .r
+	+MOV32 r2, loops
+	+MOV32 r3, loope
+.r:
+	rts
+
+; r3 = the position of MARK's marker A: carry set if there's none
+findmark:
+	sta t5
+	lda markp
+	ora markp+2
+	beq .no
+	+ADD32 base, markp, pa
+	lda [pa]			; the markers
+	xba
+	beq .no
+	sta t2
+	ldy #2
+.m:
+	lda [pa],y			; its id
+	xba
+	cmp t5
+	beq .yes
+	tya				; the next: id, position, then its name (a counted
+	clc				; string padded to even)
+	adc #6
+	tay
+	lda [pa],y
+	and #$00ff
+	clc
+	adc #2
+	and #$fffe
+	sta t1
+	tya
+	clc
+	adc t1
+	tay
+	dec t2
+	bne .m
+.no:
+	sec
+	rts
+.yes:
+	iny
+	iny
+	lda [pa],y
+	xba
+	sta r3+2
+	iny
+	iny
+	lda [pa],y
+	xba
+	sta r3
+	clc
+	rts
+
 ; A = the big endian 16 bit number at pb + Y (Z set if 0)
 rdbe16:
 	lda [pb],y
@@ -1818,10 +2091,19 @@ writefile:
 	jsr hw16le
 	lda #$4d52
 	jsr hw16le
-	+MOV32 len, r1			; 46 + the samples (padded to even)
-	lda r1
+	lda loope			; hdrlen: the header's size (82, 108 with MARK)
+	ora loope+2
+	beq +
+	lda #108-82
++	clc
+	adc #82
+	sta hdrlen
+	+MOV32 len, r1			; the header - 8 + the samples (padded to even)
+	lda hdrlen
+	sec
+	sbc #7
 	clc
-	adc #47
+	adc r1
 	and #$fffe
 	sta r1
 	lda r1+2
@@ -1848,6 +2130,61 @@ writefile:
 	lda #8				; 8 bits
 	jsr hw16
 	jsr putext			; the rate, 80 bit extended
+	lda loope
+	ora loope+2
+	beq .i
+	lda #$414d			; "MARK": the loop's markers, 1 its start, 2 its end
+	jsr hw16le
+	lda #$4b52
+	jsr hw16le
+	lda #18
+	sta r1
+	stz r1+2
+	jsr hw32
+	lda #2
+	jsr hw16
+	lda #1
+	jsr hw16
+	+MOV32 loops, r1
+	jsr hw32
+	lda #0				; (no name)
+	jsr hw16
+	lda #2
+	jsr hw16
+	+MOV32 loope, r1
+	jsr hw32
+	lda #0
+	jsr hw16
+.i:
+	lda #$4e49			; "INST": the root note, the loop as the sustain loop
+	jsr hw16le
+	lda #$5453
+	jsr hw16le
+	lda #20
+	sta r1
+	stz r1+2
+	jsr hw32
+	lda root			; the root, no detune
+	jsr hw16le
+	lda #$7f00			; notes 0-127, velocities 1-127
+	jsr hw16le
+	lda #$7f01
+	jsr hw16le
+	lda #0				; no gain
+	jsr hw16
+	lda loope			; the sustain loop: forward (0: none), markers 1 to 2
+	ora loope+2
+	beq +
+	lda #1
++	jsr hw16
+	lda #1
+	jsr hw16
+	lda #2
+	jsr hw16
+	lda #0				; no release loop
+	jsr hw16
+	jsr hw16
+	jsr hw16
 	lda #$5353			; "SSND"
 	jsr hw16le
 	lda #$444e
@@ -1889,7 +2226,7 @@ writefile:
 	sta p_close+1
 	+A16
 	+LDI32 HDR, r2			; the header
-	lda #54
+	lda hdrlen
 	sta t0
 	jsr .write
 	bcs .cerr
@@ -2484,6 +2821,7 @@ showall:
 	beq showsel
 	jsr buildcache
 	stz cachedirty
+	jsr drawbuttons			; (a new sound: its ROOT)
 showsel:
 	jsr drawview
 	jsr drawover
@@ -2759,6 +3097,14 @@ drawview:
 	sta fc
 	jsr fillrect
 .mid:
+	lda loope			; the loop: a line at each end
+	ora loope+2
+	beq .ml
+	+MOV32 loops, r0
+	jsr .lline
+	+MOV32 loope, r0
+	jsr .lline
+.ml:
 	stz fx				; the middle line
 	lda #MIDY
 	sta fy
@@ -2809,6 +3155,28 @@ drawview:
 	inx
 	cpx #480
 	bcc .c
+	rts
+; a loop line at position r0, if it's in view
+.lline:
+	+SUB32 r0, view, r0
+	bcc .lx
+	jsr lsrz
+	lda r0+2
+	bne .lx
+	lda r0
+	cmp #480
+	bcs .lx
+	sta fx
+	lda #VIEWY
+	sta fy
+	lda #1
+	sta fw
+	lda #VIEWH
+	sta fh
+	lda #C_LOOP
+	sta fc
+	jmp fillrect
+.lx:
 	rts
 
 ; A = the samples an overview column stands for: the length / 480, rounded up (at
@@ -2911,7 +3279,31 @@ drawover:
 	sta fh
 	lda #C_OVSEL
 	sta fc
+	jsr fillrect
+	lda loope			; the loop's ends
+	ora loope+2
+	beq .r
+	+MOV32 loops, r0
+	jsr .lm
+	+MOV32 loope, r0
+.lm:
+	jsr ovdiv
+	lda r0
+	cmp #480
+	bcc +
+	lda #479
++	sta fx
+	lda #OVY
+	sta fy
+	lda #1
+	sta fw
+	lda #8
+	sta fh
+	lda #C_LOOP
+	sta fc
 	jmp fillrect
+.r:
+	rts
 
 ; the line about the sound: its length, rate and time, the selection, the zoom
 !zone drawinfo
@@ -3040,26 +3432,56 @@ drawbuttons:
 	jsr putdec
 	ldx #s_pct
 	jsr strcpy
+	lda #b_root			; "ROOT C-4"
+	sta ra1
+	ldx #s_rootb
+	jsr strcpy
+	lda root
+	ldx #12
+	jsr div16			; the octave + 1, the note
+	dec
+	clc
+	adc #'0'
+	sta t0
+	txa
+	asl
+	tax
+	ldy ra1
+	lda notenm,x
+	sta 0,y
+	lda t0
+	sta 2,y
 	stz t3				; t3: the button
 .b:
-	lda t3				; where
+	lda t3				; where: 8 a row, then LOOP and ROOT in a 9th column
 	and #7
-	ldx #60
-	jsr mul16
-	lda r0
-	inc
-	sta fx
+	sta t1
 	lda t3
 	lsr
 	lsr
 	lsr
+	sta t2
+	lda t3
+	cmp #24
+	bcc +
+	sbc #24
+	sta t2
+	lda #8
+	sta t1
++	lda t1
+	ldx #53
+	jsr mul16
+	lda r0
+	inc
+	sta fx
+	lda t2
 	ldx #21
 	jsr mul16
 	lda r0
 	clc
 	adc #BTNY
 	sta fy
-	lda #58
+	lda #51
 	sta fw
 	lda #18
 	sta fh
@@ -3092,7 +3514,7 @@ drawbuttons:
 	clc
 	adc t0				; (6 x the length)
 	sta t0
-	lda #58
+	lda #51
 	sec
 	sbc t0
 	lsr
@@ -3355,10 +3777,12 @@ pow10:		!32 1000000,100000,10000,1000,100,10,1,0
 ; the buttons: their keys (in order) and labels
 keys:		!tx " .XCVDAF"
 		!tx "NLSR+-0Q"
-		!tx "56789HOG",0
+		!tx "56789HOG"
+		!tx "PT",0
 labels:		!word b_play,b_stop,b_cut,b_copy,b_paste,b_delete,b_all,b_fit
 		!word b_new,b_load,b_save,b_rate,b_zoomin,b_zoomout,b_silence,b_quit
 		!word b_sine,b_square,b_saw,b_tri,b_noise,b_pitch,b_vol,b_generate
+		!word b_loop,b_root
 b_play:		!tx "PLAY",0
 b_stop:		!tx "STOP",0
 b_cut:		!tx "CUT",0
@@ -3381,6 +3805,7 @@ b_saw:		!tx "SAW",0
 b_tri:		!tx "TRIANGLE",0
 b_noise:	!tx "NOISE",0
 b_generate:	!tx "GENERATE",0
+b_loop:		!tx "LOOP",0
 
 s_hello:	!tx "IML SOUND EDITOR: NEW OR LOAD A SOUND; DRAG TO SELECT, RIGHT BUTTON EXTENDS",0
 s_nomouse:	!tx "NO MOUSE SUPPORT IN ROM. ANY KEY TO LEAVE",0
@@ -3426,6 +3851,11 @@ s_lose:		!tx "THIS SOUND ISN'T SAVED. LOSE IT? (Y/N)",0
 s_quit:		!tx "QUIT THE SOUND EDITOR? (Y/N)",0
 s_quitlose:	!tx "SOME SOUNDS AREN'T SAVED. QUIT ANYWAY? (Y/N)",0
 s_askname:	!tx "FILE NAME: ",0
+s_loopis:	!tx "LOOP: ",0
+s_noloop:	!tx "NO LOOP (SELECT A PART, THEN LOOP)",0
+s_askroot:	!tx "ROOT NOTE (MIDI 12-127, 60 IS C-4): ",0
+s_rootb:	!tx "ROOT ",0
+notenm:		!tx "C-C#D-D#E-F-F#G-G#A-A#B-"
 s_asklen:	!tx "LENGTH IN MS: ",0
 s_askrate:	!tx "RATE (1000-28000): ",0
 s_askpitch:	!tx "PITCH IN HZ: ",0
@@ -3481,6 +3911,9 @@ fshift:		!16 0			; (parsesnd) log2 of a frame's bytes
 fsize:		!32 0			; (parsesnd) the file's size
 comm:		!32 0			; (parsesnd) COMM's and SSND's data
 ssnd:		!32 0
+inst:		!32 0			; (parsesnd) INST's and MARK's data
+markp:		!32 0
+hdrlen:		!16 0			; (writefile) the header's size
 frames:		!32 0
 dsrc:		!32 0			; dmacopy's and dmafill's arguments
 ddst:		!32 0
@@ -3507,6 +3940,7 @@ name:		!fill 42, 0		; the file name (as typed)
 numtxt:		!fill 10, 0		; a number (as typed)
 b_pitch:	!fill 12, 0		; the PITCH and VOL buttons' labels
 b_vol:		!fill 12, 0
+b_root:		!fill 12, 0		; the ROOT button's label
 strbuf:		!fill 100, 0
 colmin:		!fill 480, 0		; each column's lowest sample (+ 128)
 colmax:		!fill 480, 0		; and highest

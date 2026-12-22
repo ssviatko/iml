@@ -220,7 +220,8 @@ B_PAGER		= 57
 B_TOGGLE	= 58		; (keys) space: play or pause
 B_FROMCUR	= 59		; Return: play from the cursor
 B_ENDT		= 60		; the event's end: REL or CUT
-NCMDS		= 61
+B_SSAVE		= 61		; (the sounds view) SAVE FILE
+NCMDS		= 62
 
 ; button flags
 F_ROLL		= 1		; shown in the roll view
@@ -2909,6 +2910,36 @@ c_sload:
 	jmp message
 .r:	rts
 
+; SAVE FILE: the chosen sound as an SND file by itself (its name offered as the file's)
+!zone c_ssave
+c_ssave:
+	lda palsel
+	xba				; x 64
+	lsr
+	lsr
+	clc
+	adc #PAL & $ffff
+	sta a3
+	lda #PAL >> 16
+	sta a3+2
+	ldy #PE_BASE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .none
+	jsr sndname			; strbuf: a file name from its name
+	+LEAB strbuf, a1
+	jsr askname
+	bcs .r
+	jsr savesnd
+	bcs .r
+	+LEAB s_sndsaved, a0
+	jmp message
+.none:	+LEAB s_nosnd, a0
+	jmp message
+.r:	rts
+
 !zone c_sdir
 c_sdir:
 	+LEAB s_askdir, a0
@@ -4991,6 +5022,348 @@ fread:
 	rts
 
 ; write d1 (the word) bytes from d0: carry set, d0 = the MLI error
+; strbuf: a ProDOS file name made from the name of the sound at a3: its letters, digits and
+; dots, upper case, starting with a letter, 15 at most (".SND" added if it has no dot)
+!zone sndname
+sndname:
+	+PUSHL d0
+	ldy #PE_NAME			; y: where in the name, x: in strbuf
+	ldx #0
+	stz t1				; t1: a dot in it
+.c:	lda [a3],y
+	iny
+	and #$00ff
+	beq .e
+	sta d0
+	phx
+	phy
+	jsr upper
+	ply
+	plx
+	lda d0
+	cmp #'.'
+	beq .dot
+	cmp #'A'
+	bcc .dg
+	cmp #'Z'+1
+	bcc .put
+.dg:	cmp #'0'
+	bcc .c
+	cmp #'9'+1
+	bcs .c
+	cpx #0				; (a digit first: an S before it)
+	bne .put
+	lda #'S'
+	sta strbuf,x
+	inx
+	lda d0
+	bra .put
+.dot:	cpx #0				; (not first)
+	beq .c
+	inc t1
+.put:	cpx #15
+	bcs .e
+	+A8
+	sta strbuf,x
+	+A16
+	inx
+	bra .c
+.e:	cpx #0				; (nothing: SOUND)
+	bne .x
+.s:	lda s_sound,x
+	+A8
+	sta strbuf,x
+	+A16
+	inx
+	cpx #5
+	bcc .s
+.x:	lda t1
+	bne .z
+	cpx #12				; (room for .SND)
+	bcc .add
+	ldx #11
+.add:	ldy #0
+.a:	lda s_dotsnd,y
+	+A8
+	sta strbuf,x
+	+A16
+	inx
+	iny
+	cpy #4
+	bcc .a
+.z:	+A8
+	stz strbuf,x
+	+A16
+	+PULLL d0
+	rts
+
+; the sound at a3 saved by itself to the file named in path, as an SND file (AIFF, type $D8,
+; as loadsnd reads it): COMM, MARK (the loop's two markers, if it has one), INST (its root
+; note, the loop as its sustain loop), SSND. Carry set if it couldn't be (the message says
+; why)
+!zone savesnd
+savesnd:
+	+PUSHL d0
+	+PUSHL d1
+	+PUSHL d2
+	+PUSHL d3
+	+PUSHL a0
+	+LEAB s_saving, a0
+	jsr message
+	ldy #PE_LEN			; d3: the samples, d2: the header's size
+	lda [a3],y
+	sta d3
+	iny
+	iny
+	lda [a3],y
+	sta d3+2
+	lda #82
+	sta d2
+	stz d2+2
+	stz t2				; t2: 1 if it loops
+	ldy #PE_LE
+	lda [a3],y
+	iny
+	iny
+	ora [a3],y
+	beq .h
+	inc t2
+	lda #108
+	sta d2
+.h:	+LEAL FBUF, a0
+	lda #'F'+'O'*256
+	sta [a0]
+	ldy #2
+	lda #'R'+'M'*256
+	sta [a0],y
+	+ADDI32 4, a0
+	lda d3				; (the header and the samples, padded to even, less 8)
+	clc
+	adc #1
+	and #$fffe
+	sta t0
+	lda d3+2
+	adc #0
+	sta t1
+	lda t0
+	clc
+	adc d2
+	sta t0
+	lda t1
+	adc #0
+	sta t1
+	lda t0
+	sec
+	sbc #8
+	sta t0
+	lda t1
+	sbc #0
+	jsr .bw
+	lda t0
+	jsr .bw
+	lda #'A'*256+'I'		; "AIFF" (written as big endian words)
+	jsr .bw
+	lda #'F'*256+'F'
+	jsr .bw
+	lda #'C'*256+'O'
+	jsr .bw
+	lda #'M'*256+'M'
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #18
+	jsr .bw
+	lda #1				; 1 channel
+	jsr .bw
+	lda d3+2			; the frames
+	jsr .bw
+	lda d3
+	jsr .bw
+	lda #8				; 8 bits
+	jsr .bw
+	ldy #PE_RATE			; the rate, 80 bit extended
+	lda [a3],y
+	jsr putext
+	lda t2
+	beq .i
+	lda #'M'*256+'A'		; the markers: 1 the loop's start, 2 past its end
+	jsr .bw
+	lda #'R'*256+'K'
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #18
+	jsr .bw
+	lda #2
+	jsr .bw
+	lda #1
+	jsr .bw
+	ldy #PE_LS+2
+	lda [a3],y
+	jsr .bw
+	ldy #PE_LS
+	lda [a3],y
+	jsr .bw
+	lda #0				; (no name)
+	jsr .bw
+	lda #2
+	jsr .bw
+	ldy #PE_LE
+	lda [a3],y
+	clc
+	adc #1
+	sta t0
+	iny
+	iny
+	lda [a3],y
+	adc #0
+	jsr .bw
+	lda t0
+	jsr .bw
+	lda #0
+	jsr .bw
+.i:	lda #'I'*256+'N'
+	jsr .bw
+	lda #'S'*256+'T'
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #20
+	jsr .bw
+	ldy #PE_ROOT			; the root note, no detune
+	lda [a3],y
+	and #$00ff
+	xba
+	jsr .bw
+	lda #127			; notes 0-127, velocities 1-127
+	jsr .bw
+	lda #$017f
+	jsr .bw
+	lda #0				; no gain
+	jsr .bw
+	lda t2				; the sustain loop: forward, markers 1 to 2 (0: none)
+	jsr .bw
+	lda #1
+	jsr .bw
+	lda #2
+	jsr .bw
+	lda #0				; no release loop
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #'S'*256+'S'
+	jsr .bw
+	lda #'N'*256+'D'
+	jsr .bw
+	lda d3
+	clc
+	adc #8
+	sta t0
+	lda d3+2
+	adc #0
+	jsr .bw
+	lda t0
+	jsr .bw
+	lda #0				; offset, block size
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #0
+	jsr .bw
+	lda #$d8
+	sta d0
+	stz d0+2
+	jsr fcreate
+	bcs .mli
+	+LDI32 FBUF, d0			; the header
+	+MOV32 d2, d1
+	jsr fwrite
+	bcs .cerr
+	ldy #PE_BASE			; the samples
+	lda [a3],y
+	sta d0
+	iny
+	iny
+	lda [a3],y
+	sta d0+2
+	+MOV32 d3, d1
+	jsr fwriteall
+	bcs .cerr
+	lda d3				; (an odd length: a pad byte)
+	and #1
+	beq .cl
+	stz onebyte
+	+LDI32 (BANKNUM << 16) + onebyte, d0
+	+LDI32 1, d1
+	jsr fwrite
+	bcs .cerr
+.cl:	jsr fclose
+	+PULLL a0
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	clc
+	rts
+.cerr:	jsr fclose
+.mli:	jsr mlierror
+	+PULLL a0
+	+PULLL d3
+	+PULLL d2
+	+PULLL d1
+	+PULLL d0
+	sec
+	rts
+; A at a0 as a big endian word; a0 moves past it
+.bw:	xba
+	sta [a0]
+	inc a0
+	inc a0
+	rts
+
+; the integer A (1-65535) at a0 as an 80 bit IEEE extended number (big endian); a0 moves
+; past it
+!zone putext
+putext:
+	sta t0
+	ldx #15				; the top bit
+.b:	asl
+	bcs .f
+	dex
+	bpl .b
+	ldx #5				; (0)
+.z:	lda #0
+	jsr .bw
+	dex
+	bne .z
+	rts
+.f:	txa
+	clc
+	adc #16383
+	jsr .bw				; the exponent
+	lda t0				; the mantissa: the top bit at the top
+.s:	cpx #15
+	beq .m
+	asl
+	inx
+	bra .s
+.m:	jsr .bw
+	ldx #3
+.z2:	lda #0
+	jsr .bw
+	dex
+	bne .z2
+	rts
+.bw:	xba
+	sta [a0]
+	inc a0
+	inc a0
+	rts
+
 !zone fwrite
 fwrite:
 	lda d0
@@ -9748,6 +10121,7 @@ btns:
 	+BTN 332,EVY,34,B_SRATE,b_rate,F_SOUNDS
 	+BTN 370,EVY,14,B_PAGEL,b_l,F_SOUNDS|F_REPEAT
 	+BTN 386,EVY,14,B_PAGER,b_r,F_SOUNDS|F_REPEAT
+	+BTN 402,EVY,60,B_SSAVE,b_ssave,F_SOUNDS
 	!word -1
 
 ; the labels: x, y, text (a long address), flags
@@ -9798,7 +10172,7 @@ cmdtab:	!word c_new,c_load,c_save,c_view,c_undo,c_redo,c_cut,c_copy,c_paste,c_de
 	!word c_notem,c_notep,c_volm,c_volp,c_panm,c_panp,c_filtm,c_filtp
 	!word c_lenmm,c_lenm,c_lenp,c_lenpp,c_trkl,c_trkr
 	!word c_sload,c_sdir,c_rootm,c_rootp,c_splay,c_assign,c_sclear,c_srate
-	!word c_pagel,c_pager,c_toggle,c_fromcur,c_endt
+	!word c_pagel,c_pager,c_toggle,c_fromcur,c_endt,c_ssave
 
 ; the finetunes 0-7, then -8 to -1: 2^(n/96), x32768
 fttab:	!word 32768,33005,33245,33486,33728,33973,34219,34467,30929,31153,31379,31606,31835,32066,32298,32532
@@ -9847,6 +10221,7 @@ b_rootp:	!tx "ROOT +",0
 b_assign:	!tx "ASSIGN",0
 b_clear:	!tx "CLEAR",0
 b_rate:		!tx "RATE",0
+b_ssave:	!tx "SAVE FILE",0
 l_oct:		!tx "OCT",0
 l_step:		!tx "STEP",0
 l_tempo:	!tx "TEMPO",0
@@ -9906,6 +10281,10 @@ s_loadedn:	!tx "LOADED ",0
 s_sounds:	!tx " SOUNDS",0
 s_comma:	!tx ", ",0
 s_unread:	!tx " COULDN'T BE READ",0
+s_sndsaved:	!tx "SAVED (AN SND FILE, TYPE $D8)",0
+s_nosnd:	!tx "NO SOUND THERE TO SAVE",0
+s_sound:	!tx "SOUND",0
+s_dotsnd:	!tx ".SND",0
 s_saved:	!tx "SAVED (A SONG FILE, TYPE $D5)",0
 s_songloaded:	!tx "SONG LOADED",0
 s_notsong:	!tx "NOT A SONG OR A MOD FILE",0

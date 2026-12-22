@@ -6,7 +6,8 @@ A mouse-driven editor for sampled sounds. It can:
 * open up to four sounds at once;
 * cut, copy, paste and delete;
 * make sine, square, saw, triangle or noise waves at a pitch and volume;
-* load and save Apple SND files.
+* set a sound's loop and its root note;
+* load and save Apple SND files, with the loop and the root note.
 
 There are two versions that work the same: audio/sndedit68.s for the 68000 and
 audio/sndedit816.a for the 65816. make (or make audio) builds both.
@@ -22,6 +23,7 @@ Contents
 * Selecting
 * The buttons and keys
 * Making waves
+* The loop and the root note
 * Files: Apple SND
 * sconvert: WAV to SND
 * Memory
@@ -61,7 +63,10 @@ From the top:
 * **The line about the sound:** its length in samples, its rate, how long it plays,
   the selection (start-end and its size) or the cursor, and the zoom (1:n means n
   samples a column).
-* **The buttons:** three rows of eight.
+* **The buttons:** three rows of eight, and LOOP and ROOT in a ninth column at the
+  right.
+* **The loop**, if the sound has one: a magenta line at its start and at its end, in
+  the waveform and in the overview.
 * **The message line.** Messages, and the questions the editor asks: file names,
   numbers, Y/N. A question starts with the last answer. Return accepts it, Escape
   cancels it and Backspace deletes.
@@ -113,6 +118,8 @@ The keys work in upper or lower case.
 | the pitch | H | sets the pitch, in Hz (1-14000) |
 | VOL | O | sets the volume, 0-100% |
 | GENERATE | G | fills the selection with the wave |
+| LOOP | P | the selection becomes the loop; with nothing selected, the loop goes |
+| ROOT | T | sets the root note (MIDI 12-127). The button shows it, for example ROOT C-4 |
 
 Also: 1-4 choose the sound, and the left and right arrows scroll a quarter of the view.
 
@@ -153,6 +160,29 @@ To build a sound from parts, make silence with NEW, then generate different wave
 different parts of it. Or generate into one sound and paste the pieces into another.
 
 
+The loop and the root note
+--------------------------
+
+The sound editor doesn't play these. A program that plays the sound uses them, for
+example the tracker (docs/tracker.md).
+
+**The loop** is the part a player repeats while a note is held.
+* Select the part, then press LOOP (P). The message shows its start and end.
+* LOOP with nothing selected removes the loop.
+* Editing keeps the loop on the same samples:
+    * deleting before it moves it back;
+    * pasting before it moves it on;
+    * deleting part of it shortens it;
+    * deleting all of it removes it.
+
+**The root note** is the note the sound plays at its own rate, as a MIDI number: 60 is
+C-4, 48 is C-3, 72 is C-5. A player uses it to work out the rate for other notes.
+* ROOT (T) asks for it, from 12 to 127.
+* A new sound, or a file without one, gets 60 (C-4).
+
+Both are saved in the SND file (below). Each of the four sounds has its own.
+
+
 Files: Apple SND
 ----------------
 
@@ -162,13 +192,21 @@ for $D8/$0000. The editor writes:
 
 * a FORM AIFF file with a COMM chunk (1 channel, the frames, 8 bits, the rate as an
   80 bit IEEE number);
+* a MARK chunk, only if the sound has a loop: marker 1 at the loop's start and marker 2
+  at its end (the position after its last sample);
+* an INST chunk: the root note, notes 0-127, velocities 1-127, and the loop as the
+  sustain loop (forward, from marker 1 to marker 2; mode 0 if there's no loop);
 * an SSND chunk with the 8 bit signed samples, padded to an even length.
+
+These are the same chunks the tracker writes when it saves a sound with SAVE FILE.
 
 **Loading.** It reads any AIFF file with 8 or 16 bit samples, mono or stereo:
 
 * a stereo file is read as its left channel;
 * 16 bit samples keep their high byte;
-* the file's rate is used, raised to 1000 if it's lower.
+* the file's rate is used, raised to 1000 if it's lower;
+* the root note comes from INST, and the loop from INST's sustain loop and its two MARK
+  markers. A loop that doesn't fit in the sound, or is empty, is ignored.
 
 A file that doesn't start with FORM is taken as **raw** 8 bit unsigned samples, with
 128 as the middle. HyperStudio's $D8 sounds are like this, and so are other headerless
