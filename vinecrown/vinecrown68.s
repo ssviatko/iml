@@ -5,12 +5,12 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown68.bin, then G 20000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $2A0000) play through audio/snddrv68.i.
+; off, Q quits. The sound effects (vinesnd.py, at $2B0000) play through audio/snddrv68.i.
 ;
 ; vinegen.py built the data: the common part (VINECOMMON, at $30000: the textures, the
 ; creatures' models, the lists drawn before and after the world) and the phase (PHASE7, the
 ; ziggurat, at $400000: its level, light maps, things, tables and lists, found through the
-; header at its start). The program loads them, and the sounds (VINESND, at $2A0000), from
+; header at its start). The program loads them, and the sounds (VINESND, at $2B0000), from
 ; /VC with the MLI when it starts. Each frame the program reads the keys and the mouse,
 ; moves the stones (gates, crushers, platforms) and cuts vines, moves the player (TRACE),
 ; swings the machete, runs the enemies (a sight line and a move each: SIGHTLIST and
@@ -18,7 +18,7 @@
 ; (PRELIST, the phase's world list, POSTLIST), the status bar and the messages.
 
 	include	"vinecommon.i"
-SOUNDS		equ	$2A0000		; vinesnd.bin
+SOUNDS		equ	$2B0000		; vinesnd.bin
 MLI		equ	$1010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	equ	$c8
 MLI_READ	equ	$ca
@@ -1717,6 +1717,23 @@ lightat:
 	rts
 
 ; the player takes d0.w damage
+; a spear hurts the player d0, cut to 30% by a shield in the pack (at least 1)
+spearhurt:
+	movem.l	d1/a0,-(sp)
+	lea	inv,a0
+	moveq	#NSLOT-1,d1
+.s	cmp.b	#7,(a0)+
+	dbeq	d1,.s
+	bne.s	.s1
+	and.l	#$ffff,d0
+	mulu	#3,d0
+	add.l	#5,d0
+	divu	#10,d0
+	tst.w	d0
+	bne.s	.s1
+	moveq	#1,d0
+.s1	movem.l	(sp)+,d1/a0
+	; (on into hurt)
 hurt:
 	tst.b	over
 	bne	.d
@@ -3961,6 +3978,9 @@ useitem:
 .t	lea	m_totemuse,a0		; (a totem works by itself)
 	cmp.b	#3,d1
 	beq.s	.t1
+	lea	m_shielduse,a0		; (and a shield)
+	cmp.b	#7,d1
+	beq.s	.t1
 	cmp.b	lampon,d1		; the lantern, the torch: lit, or put out
 	beq.s	.t2
 	move.b	d1,lampon
@@ -5576,7 +5596,7 @@ projectiles:
 .a2	cmp.l	#HALFZ,d0
 	bhs.s	.show
 	move.w	PR_DMG(a1),d0
-	bsr	hurt
+	bsr	spearhurt
 	clr.w	PR_LIFE(a1)
 	bra.s	.hide
 .show	move.w	PR_YAW(a1),d0		; its MATRIX: turned the way it flies, where it is
@@ -5899,7 +5919,7 @@ pickups:
 	moveq	#SFX_OPEN,d0
 	bsr	sfx
 .ex2	movem.l	(sp)+,a0/a2
-	bra.s	.hid
+	bra	.hid
 .relic	st	(a1)
 	move.w	#1,relicnow
 	addq.w	#1,relics
@@ -5910,7 +5930,15 @@ pickups:
 	bsr	say
 	move.l	(sp)+,a0
 	bra.s	.hid
-.item	lea	inv,a2			; a totem or a herb: into the pack's first empty place
+.item	cmp.b	#7,d0			; a shield: one only
+	bne.s	.itm
+	lea	inv,a2
+	moveq	#NSLOT-1,d1
+.ish	cmp.b	#7,(a2)+
+	dbeq	d1,.ish
+	bne.s	.itm
+	bra	.n
+.itm	lea	inv,a2			; a totem or a herb: into the pack's first empty place
 	moveq	#NSLOT-1,d1
 .it	tst.b	(a2)+
 	dbeq	d1,.it
@@ -5931,6 +5959,9 @@ pickups:
 	beq.s	.it2
 	lea	m_getlamp,a0
 	cmp.b	#5,d0
+	beq.s	.it2
+	lea	m_getshield,a0
+	cmp.b	#7,d0
 	beq.s	.it2
 	lea	m_gettorch,a0
 	move.w	#TORCHFUEL,torchfuel	; (a torch: fresh)
@@ -6029,6 +6060,8 @@ darts:
 	tst.b	14(a0)
 	bpl.s	.a3
 	move.w	#SPEARDMG,d0
+	bsr	spearhurt
+	bra.s	.gone
 .a3	bsr	hurt
 .gone	move.l	#-1,(a1)
 .hid	move.l	#$000038ff,8(a4)
@@ -6268,17 +6301,24 @@ ttext:
 	clr.b	IO_GR_CHAR_BG+1		; (on black, to be read over the view)
 	moveq	#6,d3
 	move.w	#$dcb,d0
-	move.w	#82,d2
+	move.w	#80,d2
 	lea	t_tag,a0
 	bsr	cprint
+	move.w	#$999,d0		; (the trademark and the copyright)
+	move.w	#92,d2
+	lea	t_tm,a0
+	bsr	cprint
+	move.w	#101,d2
+	lea	t_copy,a0
+	bsr	cprint
 	move.w	#$fff,d0
-	move.w	#112,d2
+	move.w	#116,d2
 	lea	t_mouse0,a0
 	btst	#7,IO_MOUSE_REL
 	beq.s	.m0
 	lea	t_mouse1,a0
 .m0	bsr	cprint
-	move.w	#126,d2
+	move.w	#128,d2
 	lea	t_snd1,a0
 	tst.w	snd_mode
 	beq.s	.s0
@@ -6458,6 +6498,8 @@ m_getherb:	dc.b	"A HEALING HERB: PRESS ITS NUMBER TO USE IT",0
 m_useherb:	dc.b	"THE HERB HEALS YOU",0
 m_nothurt:	dc.b	"YOU ARE NOT HURT",0
 m_totemuse:	dc.b	"THE TOTEM WILL SAVE YOU WHEN YOU FALL",0
+m_getshield:	dc.b	"A SHIELD! SPEARS WILL HURT YOU LESS",0
+m_shielduse:	dc.b	"YOUR SHIELD TURNS SPEARS ASIDE BY ITSELF",0
 m_getlamp:	dc.b	"A LANTERN! IN THE DARK, PRESS ITS NUMBER TO LIGHT IT",0
 m_cold:		dc.b	"THE WATER IS ICY COLD. GET OUT!",0
 m_lamplit:	dc.b	"THE LANTERN IS LIT",0
@@ -6498,6 +6540,8 @@ t_goon:		dc.b	"SPACE TO GO ON",0
 t_noload:	dc.b	"THE NEXT PHASE ISN'T ON THE VOLUME",0
 t_cont:		dc.b	" C  CONTINUE: ",0
 t_select:	dc.b	" 0-7  START AT A PHASE ",0
+t_tm:		dc.b	" VINECROWN IS A REGISTERED TRADEMARK OF GOOD NEIGHBORS LLC ",0
+t_copy:		dc.b	" COPYRIGHT (C) 2026 GOOD NEIGHBORS LLC. ALL RIGHTS RESERVED ",0
 t_phases:	dc.b	"1 VILLAGE  2 JUNGLE  3 GORGE  4 CAVES  5 SWAMP",0
 t_phases2:	dc.b	"6 LOST CITY  7 ZIGGURAT  0 PROVING GROUND",0
 t_name:		dc.b	"VINECROWN",0
@@ -6527,8 +6571,8 @@ mli_close:	dc.b	1,0			; CLOSE: ref_num
 mli_create:	dc.b	7,0,0,0,$c3,$06,0,0,$01,0,0,0,0	; CREATE: path, access, BIN, a file
 mli_sv:		dc.b	4,0,0,0,0,0,0,0,0	; READ/WRITE the save: ref_num, snapbuf, its size
 	even
-; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb, the lantern
-itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB,T_LANTERN,T_TORCH
+; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb, the lantern, a torch, a shield
+itemtex:	dc.w	T_SLOT,T_SLOT,T_SLOT,T_TOTEM,T_HERB,T_LANTERN,T_TORCH,T_SHIELD
 ; the torch's flicker: its light less flickamt (and its reach, /32 a unit), drawn afresh
 ; when flicktime (the ticks / 4) moves on
 flicktime:	dc.w	0
@@ -6565,6 +6609,7 @@ esounds:	dc.b	SFX_HISS,SFX_LASH,SFX_HIT,SFX_VIPERDIE
 		dc.b	SFX_FLUTTER,SFX_FLUTTER,SFX_HIT,SFX_FLUTTER	; dragonflies
 		dc.b	SFX_CHATTER,SFX_CHATTER,SFX_HIT,SFX_CHATTER	; monkeys
 		dc.b	SFX_SQUEAK,SFX_SQUEAK,SFX_HIT,SFX_SQUEAK	; dusk bats
+		dc.b	SFX_WARCRY,SFX_THROW,SFX_HIT,SFX_GUARDDIE	; natives
 
 	include	"../audio/snddrv68.i"
 	include	"vinesnd.i"
@@ -6592,7 +6637,7 @@ relicnow:	ds.w	1		; this phase's relic found
 savemask:	ds.w	1		; the waystones reached (bits)
 cursave:	ds.w	1		; the last one reached (-1: none since the phase began)
 opened:		ds.w	1		; the way out has opened
-inv:		ds.b	NSLOT		; the pack: 0 empty, 3 a totem, 4 a herb
+inv:		ds.b	NSLOT		; the pack: 0 empty, 3 a totem, 4 a herb, 5 the lantern, 6 a torch, 7 a shield
 sv_name:	ds.b	64		; the phase's name
 taken:		ds.b	MAXPICK
 	even

@@ -476,6 +476,7 @@ pickups = [
     (1, 92.5, 97.0, ZPAL),                      # at the flame hall's far end
     (2, 24.0, 105.0, 0.75),                     # the relic: on the sarcophagus in the tomb
     (3, 75.5, 93.5, ZPAL),                      # a totem, in the palace's guard room
+    (7, 18.5, 58.5, 0.0),                       # a shield (spears hurt 30%), in the market's corner
 ]
 START = ((STX0 + STX1) / 2, 3.5, 0.45 + 1 / 128, 16384)
 SAVES = [((STX0 + STX1) / 2, 17.5, 0.0, 16384), (36.5, 53.5, 0.0, 16384), (88.5, 26.5, 0.0, 16384),

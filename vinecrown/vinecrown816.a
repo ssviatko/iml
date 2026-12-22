@@ -6,11 +6,11 @@
 ; Load it at $20000 and run it: ./bload -a 20000h vinecrown/vinecrown816.bin, then G 020000.
 ; W A S D or the arrows walk and turn, Shift runs, Space jumps (and swims), F, Ctrl or the
 ; left mouse button swings the machete, M turns mouse look on and off, T the sound on and
-; off, Q quits. The sound effects (vinesnd.py, at $2A0000) play through audio/snddrv816.a.
+; off, Q quits. The sound effects (vinesnd.py, at $2B0000) play through audio/snddrv816.a.
 ;
 ; It loads its data from /VC with the MLI when it starts: the common part (VINECOMMON,
 ; at $30000: the textures, the creatures' models, the lists drawn before and after the
-; world), the sounds (VINESND, at $2A0000) and the phase (PHASE7, the ziggurat, at $400000:
+; world), the sounds (VINESND, at $2B0000) and the phase (PHASE7, the ziggurat, at $400000:
 ; its level, light maps, things, tables and lists, found through the header at its start).
 ;
 ; Inside: native mode, A/X/Y 16 bits wide, DB = this bank ($02), D = MYDP, its own stack.
@@ -23,7 +23,7 @@
 	!to "vinecrown816c.bin", plain
 
 	!source "vinecommon.a"
-SOUNDS		= $2A0000		; vinesnd.bin
+SOUNDS		= $2B0000		; vinesnd.bin
 BANK		= $02			; this program's bank ($20000)
 MLI		= $001010		; the MLI's vector (docs/mli-asm.md)
 MLI_OPEN	= $c8
@@ -2570,6 +2570,42 @@ lightat:
 	lda [pe]
 	and #$ff
 	rts
+
+; a spear hurts the player A, cut to 30% by a shield in the pack (at least 1). Keeps X and Y
+!zone spearhurt
+spearhurt:
+	sta t0
+	phx
+	ldx #0
+	+A8
+-	lda inv, x
+	cmp #7
+	beq .sh
+	inx
+	cpx #NSLOT
+	bcc -
+	+A16
+	plx
+	lda t0
+	jmp hurt
+.sh	+A16
+	plx
+	lda t0				; (times 3, plus 5, over 10)
+	asl
+	clc
+	adc t0
+	clc
+	adc #5
+	stz shq
+-	cmp #10
+	bcc +
+	sbc #10
+	inc shq
+	bra -
++	lda shq
+	bne +
+	lda #1
++	jmp hurt
 
 ; the player takes A damage
 !zone hurt
@@ -5611,6 +5647,10 @@ useitem:
 	bne +
 	lda #m_totemuse			; (a totem works by itself)
 	jmp say
++	cmp #7
+	bne +
+	lda #m_shielduse		; (and a shield)
+	jmp say
 +	sta t0				; the lantern, the torch: lit, or put out
 	lda lampon
 	and #$ff
@@ -7829,7 +7869,7 @@ projectiles:
 	+cmpu32c r0, HALFZ
 	bcs .show
 	lda projram+PR_DMG, x
-	jsr hurt
+	jsr spearhurt
 	stz projram+PR_LIFE, x
 	jmp .hide
 .show	lda projram+PR_YAW, x		; its MATRIX: turned the way it flies, where it is
@@ -8296,7 +8336,22 @@ pickups:
 	lda #m_relic
 	jsr say
 	jmp .hid
-.item	sta t1				; a totem or a herb: into the pack's first empty place
+.item	cmp #7				; a shield: one only
+	bne .itm
+	ldy #0
+	+A8
+-	lda inv, y
+	cmp #7
+	beq .ish
+	iny
+	cpy #NSLOT
+	bcc -
+	+A16
+	lda #7
+	bra .itm
+.ish	+A16
+	jmp .n
+.itm	sta t1				; a totem or a herb: into the pack's first empty place
 	ldy #0
 	+A8
 -	lda inv, y
@@ -8325,6 +8380,9 @@ pickups:
 	beq +
 	lda #m_getlamp
 	cpy #5
+	beq +
+	lda #m_getshield
+	cpy #7
 	beq +
 	lda #TORCHFUEL			; (a torch: fresh)
 	sta torchfuel
@@ -8438,9 +8496,10 @@ darts:
 	and #$80
 	beq +
 	lda #SPEARDMG
-	bra ++
+	jsr spearhurt
+	bra .gone
 +	lda #DARTDMG
-++	jsr hurt
+	jsr hurt
 .gone	lda #$ffff
 	sta dartram, x
 	sta dartram+2, x
@@ -8762,14 +8821,26 @@ ttext:
 	sta IO_GR_CHAR_BG
 	lda #$dcb
 	sta pcol
-	lda #82
+	lda #80
 	sta pty
 	lda #t_tag
 	ldx #6
 	jsr cprint
+	lda #$999			; (the trademark and the copyright)
+	sta pcol
+	lda #92
+	sta pty
+	lda #t_tm
+	ldx #6
+	jsr cprint
+	lda #101
+	sta pty
+	lda #t_copy
+	ldx #6
+	jsr cprint
 	lda #$fff
 	sta pcol
-	lda #112
+	lda #116
 	sta pty
 	+A8
 	lda IO_MOUSE_REL
@@ -8781,7 +8852,7 @@ ttext:
 +	lda #t_mouse0
 ++	ldx #6
 	jsr cprint
-	lda #126
+	lda #128
 	sta pty
 	lda snd_mode
 	beq +
@@ -9040,6 +9111,8 @@ m_getherb:	!text "A HEALING HERB: PRESS ITS NUMBER TO USE IT", 0
 m_useherb:	!text "THE HERB HEALS YOU", 0
 m_nothurt:	!text "YOU ARE NOT HURT", 0
 m_totemuse:	!text "THE TOTEM WILL SAVE YOU WHEN YOU FALL", 0
+m_getshield:	!text "A SHIELD! SPEARS WILL HURT YOU LESS", 0
+m_shielduse:	!text "YOUR SHIELD TURNS SPEARS ASIDE BY ITSELF", 0
 m_getlamp:	!text "A LANTERN! IN THE DARK, PRESS ITS NUMBER TO LIGHT IT", 0
 m_cold:		!text "THE WATER IS ICY COLD. GET OUT!", 0
 m_lamplit:	!text "THE LANTERN IS LIT", 0
@@ -9073,6 +9146,8 @@ t_goon:		!text "SPACE TO GO ON", 0
 t_noload:	!text "THE NEXT PHASE ISN'T ON THE VOLUME", 0
 t_cont:		!text " C  CONTINUE: ", 0
 t_select:	!text " 0-7  START AT A PHASE ", 0
+t_tm:		!text " VINECROWN IS A REGISTERED TRADEMARK OF GOOD NEIGHBORS LLC ", 0
+t_copy:		!text " COPYRIGHT (C) 2026 GOOD NEIGHBORS LLC. ALL RIGHTS RESERVED ", 0
 t_phases:	!text "1 VILLAGE  2 JUNGLE  3 GORGE  4 CAVES  5 SWAMP", 0
 t_phases2:	!text "6 LOST CITY  7 ZIGGURAT  0 PROVING GROUND", 0
 t_name:		!text "VINECROWN", 0
@@ -9106,7 +9181,7 @@ mli_close:	!8 1, 0				; CLOSE: ref_num
 mli_create:	!8 7, 0, 0, 0, $c3, $06, 0, 0, $01, 0, 0, 0, 0	; CREATE: path, access, BIN, a file
 mli_sv:		!8 4, 0, 0, 0, 0, 0, 0, 0, 0	; READ/WRITE the save: ref_num, snapbuf, its size
 ; the pack's kinds' pictures: empty, (1, 2: not kept), a totem, a herb
-itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB, T_LANTERN, T_TORCH
+itemtex:	!16 T_SLOT, T_SLOT, T_SLOT, T_TOTEM, T_HERB, T_LANTERN, T_TORCH, T_SHIELD
 ; the torch's flicker: its light less flickamt (and its reach, /32 a unit), drawn afresh
 ; when flicktime (the ticks / 4) moves on
 flicktime:	!16 0
@@ -9135,7 +9210,7 @@ relicnow:	!16 0			; this phase's relic found
 savemask:	!16 0			; the waystones reached (bits)
 cursave:	!16 0			; the last one reached (-1: none since the phase began)
 opened:		!16 0			; the way out has opened
-inv:		!fill NSLOT, 0		; the pack: 0 empty, 3 a totem, 4 a herb
+inv:		!fill NSLOT, 0		; the pack: 0 empty, 3 a totem, 4 a herb, 5 the lantern, 6 a torch, 7 a shield
 sv_name:	!fill 64, 0		; the phase's name
 taken:		!fill MAXPICK*2, 0	; $FFFF: picked up
 mvram:		!fill MSZ*MAXMOV, 0
@@ -9219,6 +9294,7 @@ pitch:		!16 0
 roll:		!16 0
 riding:		!16 0			; the mover stood on (-1 none)
 flash:		!16 0			; the red tint's strength
+shq:		!16 0			; (spearhurt: its quotient)
 swing:		!16 0			; ticks left of the machete's swing
 standdown:	!16 0			; ticks left of its stand-down
 sdf:		!16 0			; drawmachete: how far down (0-12)
@@ -9370,6 +9446,7 @@ esounds:	!8 SFX_HISS, SFX_LASH, SFX_HIT, SFX_VIPERDIE
 		!8 SFX_FLUTTER, SFX_FLUTTER, SFX_HIT, SFX_FLUTTER	; dragonflies
 		!8 SFX_CHATTER, SFX_CHATTER, SFX_HIT, SFX_CHATTER	; monkeys
 		!8 SFX_SQUEAK, SFX_SQUEAK, SFX_HIT, SFX_SQUEAK	; dusk bats
+		!8 SFX_WARCRY, SFX_THROW, SFX_HIT, SFX_GUARDDIE	; natives
 
 	!source "../audio/snddrv816.a"
 	!source "vinesnd.a"

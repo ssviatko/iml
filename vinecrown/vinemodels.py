@@ -1009,6 +1009,45 @@ def build_guardian_rig():
     return m
 
 
+def build_native_rig():
+    # the ziggurat's natives: the guardian's frame, bare and painted (red and white bands on
+    # dark skin), a loincloth, a bone necklace, a band round the head with tall feathers
+    # fanned up, a long spear in the right hand
+    m = Model()
+    m.joint('pelvis', None, (0, 0, 0.9))
+    m.joint('spine', 'pelvis', (0, 0, 0.05))
+    m.joint('head', 'spine', (0.02, 0, 0.52))
+    for s, n in SIDES:
+        m.joint('sh' + n, 'spine', (0, 0.2 * s, 0.44))
+        m.joint('el' + n, 'sh' + n, (0, 0, -0.3))
+        m.joint('hip' + n, 'pelvis', (0, 0.1 * s, -0.02))
+        m.joint('kn' + n, 'hip' + n, (0, 0, -0.44))
+    K, C = 'T_NSKIN', 'T_CLOTH'
+    m.part('pelvis', *box((0, 0, -0.04), (0.24, 0.32, 0.14), C))
+    m.part('pelvis', *box((0.12, 0, -0.22), (0.02, 0.16, 0.3), C))                # (the loincloth's flap)
+    m.part('spine', *tube((0, 0, 0), (0.02, 0, 0.46), 0.14, 0.19, 7, K, seed=86))
+    for k in range(7):                                                            # (the bone necklace)
+        a = math.pi * (k / 6 - 0.5) * 0.9
+        m.part('spine', *box((0.15 * math.cos(a) + 0.02, 0.15 * math.sin(a), 0.38), (0.03, 0.03, 0.07), 'T_HORN'))
+    m.part('head', *blob((0.0, 0, 0.1), (0.11, 0.1, 0.13), K, lat=4, lon=7, seed=87))
+    m.part('head', *blob((0.09, 0, 0.12), (0.035, 0.06, 0.03), 'T_HORN', lat=3, lon=5, seed=88))  # (white paint)
+    m.part('head', *box((0.0, 0, 0.17), (0.24, 0.23, 0.04), C))                   # (the head band)
+    for k in range(7):                                                            # (the feathers)
+        ly = (k - 3) / 3
+        m.part('head', *leaf((-0.03, 0.08 * ly, 0.19), (-0.08, 0.2 * ly, 0.42 - 0.08 * abs(ly)), (0.09, 0, 0),
+                             'T_FEATHER'))
+    for s, n in SIDES:
+        m.part('sh' + n, *tube((0, 0, 0.03), (0, 0, -0.3), 0.07, 0.058, 6, K, seed=89))
+        m.part('el' + n, *tube((0, 0, 0), (0, 0, -0.28), 0.058, 0.042, 6, K, seed=90))
+        m.part('el' + n, *blob((0.01, 0, -0.31), (0.045, 0.035, 0.05), K, lat=3, lon=5))
+        m.part('hip' + n, *tube((0, 0, 0.02), (0, 0, -0.44), 0.09, 0.068, 6, K, seed=91))
+        m.part('kn' + n, *tube((0, 0, 0), (0, 0, -0.42), 0.068, 0.046, 6, K, seed=92))
+        m.part('kn' + n, *box((0.05, 0, -0.44), (0.2, 0.09, 0.05), K))
+    m.part('elR', *tube((-0.95, 0, -0.31), (0.7, 0, -0.31), 0.02, 0.02, 4, 'T_BARK', caps=False))
+    m.part('elR', *tube((0.7, 0, -0.31), (0.98, 0, -0.31), 0.04, 0.002, 4, 'T_STONEDARK'))   # (a stone head)
+    return m
+
+
 def guardian_pose(kind, i):
     a = {}
     p = {'a': a, 'm': {}}
@@ -1981,4 +2020,6 @@ def build_all():
     # their poses are stored once)
     out.append(out[6])
     out.append(out[4])
+    pp, tt = build_rigged(build_native_rig(), guardian_pose)     # (28: the ziggurat's natives)
+    out.append((pp, light_tris(pp, tt)))
     return out

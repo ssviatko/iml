@@ -23,7 +23,7 @@ The journey
 | 4 | The Caves | high | gemstones: 8 of 12 | the shaft to daylight | the swamp |
 | 5 | The Swamp | high | lotus seals: 6 of 8 | the old causeway | the lost city |
 | 6 | The Lost City (new) | very high | kings' masks: 7 of 9 | the great gate | the ziggurat |
-| 7 | The Ziggurat | very high (harder later) | jade idols: 3 | the shrine | the crown of vines |
+| 7 | The Ziggurat | very high (harder later) | jade idols: 7 (built: rewritten, 4x the courtyard, 5 tiers) | the shrine | the crown of vines |
 
 Phases 3 and 6 are this proposal's own choices. The gorge adds height (ledges, rope
 bridges, a river below), and its waterfall hides the caves' mouth, so phases 3 and 4
@@ -501,6 +501,18 @@ screen with the time, the treasure score and the relics found.
 and a final guardian at the shrine (a giant of vines, perhaps, that the crown wakes).
 That is left out of this proposal on purpose.
 
+*Rebuilt 2026-12-21* (ziggurat.py; docs/vinecrown.md, "The temple"). The courtyard is 4
+times the size (72 x 88 in the 14-cell DMZ), the temple has two more tiers at its base
+(five, the shrine at 15), and there are about four times the puzzles: vents, a boulder,
+collapsing planks over a pit, a platform pit over spikes, blades, swinging logs, a maze,
+spear plates and flame jets, besides the darts, crushers and platforms. Seven idols, one
+behind the temple on a dais in thorns; gates at 2 and 5 idols, the shrine at 7. Natives
+(type 28: about 1.4 times the masked guardian) walk the courtyard and the terraces; more
+jaguars, vipers, wardens, hornets, spiders and leeches, more foliage. A shield (pickup
+kind 7, also in the lost city) cuts a spear's harm to 30%. Reachability checked: every
+idol (the flooded one by diving) and the altar from the start, with each gate shut in
+turn holding back what lies beyond it.
+
 
 How danger rises
 ----------------
@@ -513,7 +525,7 @@ How danger rises
 | 4 | 14, some unseen | higher | pits in the dark, a boulder, stalactites, burning oil | some |
 | 5 | 14, plus clingers | higher | the water, sinking mud, gas flames | few |
 | 6 | 18, some ranged | high | traps everywhere: darts, spears, flames, blades, a chasm | few |
-| 7 | as now (harder later) | high | as now | few |
+| 7 | 43, natives with spears | highest | everything: vents, boulder, blades, logs, flame jets, a maze | few |
 
 The numbers are a starting point, to be tuned in play.
 

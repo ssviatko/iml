@@ -36,7 +36,9 @@ not found": check that vol1 points at vc.vol).
 
 It runs in video mode 6, and opens on a title screen: the view turns slowly round the
 courtyard, the world waits, and M and T set mouse look and the sound before the first
-enemy can reach you. Space, F or Ctrl starts a new journey at the first phase on the
+enemy can reach you. Under the name and its tagline the title carries the notice
+"VINECROWN IS A REGISTERED TRADEMARK OF GOOD NEIGHBORS LLC" and "COPYRIGHT (C) 2026 GOOD
+NEIGHBORS LLC. ALL RIGHTS RESERVED". Space, F or Ctrl starts a new journey at the first phase on the
 volume; a mouse click starts it too. Mouse look is on from the start: M turns it off and
 lets the mouse go, for the rest of the desktop, and on again. C continues from the last save (the
 title shows its phase), and 1-7 start at that phase (the title lists them all: 1 the
@@ -97,7 +99,10 @@ The journey
   brighter, lights 11 units and flickers, but burns 4 minutes in all and is gone. A
   journey begun part way along (a phase picked on the title) starts with what the phases
   before would have given: the lantern past the village, the torch (fresh) past the gorge.
-  With the pack full, things are left where they lie.
+  A **shield** (pickup kind 7: one in the lost city's market, one in a ruin east of the
+  ziggurat) works by itself while it is in the pack: every spear, thrown or from a wall,
+  hurts 30% of what it would (at least 1). It is kept from phase to phase, and a second is
+  left where it lies. With the pack full, things are left where they lie.
 * **Waystones:** each phase has at least three, carved stones that light up when you
   reach them. Reaching one saves the journey, as does starting a phase. Reaching it again
   does nothing until you have reached another.
@@ -395,7 +400,8 @@ bananas, heliconias, ferns and lianas hanging from the walls.
   market's rubble heap, on the tower's top, on the altar beyond the chasm, at the dart
   alley's end, at the flame hall's far end. **The relic**, the queen's jade necklace, is
   on the sarcophagus in the sealed tomb beyond the chasm: cut through the roots across its
-  door. A totem in the guard room, herbs, fruit and 6 waystones.
+  door. A totem in the guard room, a shield in the market's south-west corner (spears hurt
+  30% while you carry it), herbs, fruit and 6 waystones.
 * **Hazards:** the flame jets; the blades; spears from both walls of the dart alley, set
   off by its three plates (and one thrower on a timer); the colonnade's falling ceiling
   stones; spike pits in the streets and one hidden under leaves in the market (all 0.8
@@ -455,31 +461,45 @@ What hurts you besides the enemies (stage 3 of the proposal):
 The temple
 ----------
 
-You start in the courtyard, north of the ziggurat, among jungle trees, coconut palms and
-ferns. The way in is
-through a curtain of vines across the entrance: cut them with the machete. Inside:
+The ziggurat (phase 7, ziggurat.py) stands in a courtyard 72 by 88 cells, in the jungle's
+14-cell DMZ: five tiers, each 3 higher than the last (tops 3, 6, 9, 12 and 15), the shrine
+on top with its walls to 18. Seven idols open the shrine; the quota is 7. You come in from
+the north along a road. Round the temple: grass and trees, bogs of sinking mud on the west,
+ruined outbuildings on the east (brush in them that catches fire as you come near, a
+shield in the middle one), thorn thickets, and grand stairs up the first tier at its two
+south corners. Natives with spears walk the courtyard and the terraces: the most
+dangerous thing in the game. Behind the temple (go round it) an idol stands on a dais in
+a ring of thorns, with a stake pit under leaves on the way to it.
 
-* **the hall**, lit by torches, with the stairwell's gate at its south end. The gate is
-  sealed until you have two idols;
-* **the flooded chamber**, west, behind more vines. Its floor is deep under the water
-  (the screen turns blue with your eyes under). An idol lies on the bottom; swim down,
-  then hold Space to come back up and out;
-* **the dart corridor**, east. Darts fly across it from the north wall, one after
-  another: time your run;
-* **the crusher corridor**, south from there, with two stone blocks that slam down and
-  slowly rise. Past them and one more vine curtain is **the idol room**;
-* **the stairwell**, behind the gate, climbing to the second terrace. Two stone
-  wardens wake when you take the second idol;
-* **the platforms**, on the second terrace's south side, rising and falling to the
-  third terrace. Wait on one and step off at the top. An idol is up there;
-* **the shrine**, on top, its door sealed until you have all three idols. Spike pits
-  guard both ways round it; stand in one and it hurts, so jump out. Its warden wakes
-  with the third idol.
+* **The ground floor** (z 0), in through vines from the north: the great hall (wardens,
+  braziers); west, a passage with a stake pit under leaves and the flooded chamber (an
+  idol on its floor: dive); the crypt (spiders, a totem, loose stones that fall as you
+  pass); east, the dart corridor, the pit room (planks that give way over a deep pit, an
+  idol on the far ledge), the crusher corridor and the boulder's lane: walk up it and the
+  boulder rolls down at you (dodge into an alcove); an idol in the room at its end. If it
+  pushes you into the lane's far end, a door with a crusher leads back to the hall. North
+  of the hall the spear corridor (two plates, spears from both walls, two flame jets) ends
+  at the first gate (2 idols) and the stair up.
+* **The second floor** (z 3): the upper hall; the vent shaft, whose steam throws you up
+  to a ledge with an idol (step in as it blows, and walk on); the platform pit (stones
+  that rise and sink into spikes in turn); the blade corridor (four blades); the gallery
+  of loose stones; a stair up and out onto the second terrace.
+* **The third floor** (z 6), in from the second terrace's south side: a hall, a hidden
+  room behind vines (a totem), the log corridor (two swinging logs), a gallery of darts
+  and low crushers, and an idol room. Out north onto the terrace, where two platforms
+  rise to the third.
+* **The fourth floor** (z 9), in from the third terrace's north side: a maze, its idol in
+  the middle; south of it a hall with swinging logs, the relic behind vines (a golden
+  mask), and the second gate (5 idols) with a stair up onto the fourth terrace. Two more
+  platforms rise to the top.
+* **The top** (z 15): spike pits either side of the shrine's gate (7 idols); its wardens
+  wake once you have three idols. Inside, the altar: stand at it and the crown of vines is
+  yours, the journey's end.
 
 Fruit restores 30 health (it is only eaten when you are hurt). Falling a long way hurts.
-The relic lies in the shrine; the totem and herbs are about the temple, and its waystones
-are by the hall's gate, by the platforms and in the shrine.
-
+Herbs and fruit lie about the courtyard and the terraces; the waystones are on the road,
+in the great hall, the upper hall, the second terrace, the third floor, the fourth
+terrace and behind the temple. ZTOP (open to the sky) is 24 here, above the shrine.
 
 Sound
 -----
@@ -551,6 +571,7 @@ The enemies
 | cave spider | 3   | 8      | a lurker: it hangs still from the ceiling until you come under it, then drops |
 | macaque  | 2      | 3      | a thief: it snatches a treasure and runs; strike it to get the treasure back |
 | masked guardian | 4 | 12   | a thrower: it keeps 3.5 to 9 units away and throws spears |
+| native   | 6      | 17     | a thrower, the ziggurat's: painted, feathered, with a long spear; about 1.4 times the guardian (faster, quicker to throw, sees 18 units) |
 | leech    | 2      | 2      | a clinger: in the water it swims at you, clings on and drains you until struck |
 
 They are solid 3D models, posed: each has 30 poses (eight standing, eight walking, six
@@ -593,7 +614,8 @@ The creatures of stage 3b each behave their own way (the type's behaviour byte, 
 * **thrower** (the masked guardian): nearer than 3.5 units it backs off (or strikes, in
   reach); further than 9 it comes closer; between, seeing you, it winds up and throws a
   spear at your middle every 100 ticks or so. A spear flies straight at 10 units a second
-  and hurts 12 if it meets you; dodge it. Up to MAXPROJ (4) spears fly at once.
+  and hurts 12 if it meets you (a native's 17); dodge it, or carry a shield (30%). Up to
+  MAXPROJ (4) spears fly at once.
 * **clinger** (the leech): it lives in the water. While you are in the water too it swims
   at you; in reach it clings on, in front of you and low ("A LEECH! STRIKE IT TO GET IT
   OFF"), and drains 2 health every 3/4 second until struck. Out of the water it lies
@@ -662,11 +684,11 @@ little to a load. A file without the header is loaded as it is.
 | File | Loaded at | What |
 |------|-----------|------|
 | VINECOMMON | $030000 | what every phase shares: the textures but the light map, the enemies' models and poses, their types, the lists drawn before the world (PRELIST: where to draw, the camera, clear) and after it (POSTLIST: the machete, the status bar) |
-| VINESND | $2A0000 | the sound effects |
+| VINESND | $2B0000 | the sound effects |
 | PHASEn | $400000 | the phase (up to $CFFFFF): its header, the level, its light map, the sky, the foliage, the movers, the enemies, the pickups, the waystones, the tables and the lists |
 | SAVE68, SAVE816 | the program | the save (written with CREATE, OPEN, WRITE, CLOSE): the magic "VCSV", its size, then the journey's state as the program keeps it |
 
-The memory from $370000 holds the depth buffer, and the phase window runs from $400000
+The memory from $380000 holds the depth buffer, and the phase window runs from $400000
 to $CFFFFF (the rest of the free memory: up to 9MB a phase; the village is 6.8MB and the
 jungle 8.8MB unpacked). The program itself, at $20000, must stay below $30000.
 
@@ -722,7 +744,7 @@ The **tables** for stage 3:
 
 Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py, village.py):
 its words, quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1
-treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern, 6 the torch), waystones, the way
+treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern, 6 the torch, 7 a shield), waystones, the way
 out and its foliage. A phase can also give: WATERSHOW (where its water is drawn, if not at
 WATERZ), MURK (darker under the water), FLOATZ (crocodiles), TRUNKS (its own trees'
 collision: x, y, z, half width), build_foliage (its own models), PH_RTEX (its relic's sprite), SHALLOWS (boxes of shallow
@@ -738,16 +760,16 @@ target, the camera, the light) carries from one list to the next.
 
 ### What is in the data
 
-vinesnd.py builds vinesnd.bin, the 80 sound effects (at $2A0000; the lost city's: the flame jets' hiss and roar, the steam's hiss and the fire's ignition played at 80% (an effect can share another's samples); a jaguar's growl is built as a big cat's: slow, uneven slaps of the vocal folds ringing low formants, in two surges; the swamp's: gas
+vinesnd.py builds vinesnd.bin, the 80 sound effects (at $2B0000; the lost city's: the flame jets' hiss and roar, the steam's hiss and the fire's ignition played at 80% (an effect can share another's samples); a jaguar's growl is built as a big cat's: slow, uneven slaps of the vocal folds ringing low formants, in two surges; the swamp's: gas
 bubbling, a crocodile's snap; the caves': a drip, a
 draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
 (docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
 vinephase1.bin, vinephase2.bin, vinephase3.bin, vinephase4.bin, vinephase5.bin and
-vinephase6.bin. The common data may now run to $2A0000.
+vinephase6.bin. The common data may now run to $2B0000.
 Between them they hold:
 
-* 148 textures (16 bit; the lost city's add cobbles, its sandstone walls, the king's mask,
+* 150 textures (16 bit; a native's painted skin and the shield; the lost city's add cobbles, its sandstone walls, the king's mask,
   the jade necklace, the dusk sky and the far ziggurat's stone; the swamp's add silt, murk, a crocodile's hide and belly, a
   dragonfly's wing and body, reeds, a lily pad, a lotus petal, dead wood, the lotus seal
   and the lotus crown; the caves' add cave rock, floor and roof, a crystal, a glowing

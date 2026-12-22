@@ -12,7 +12,7 @@ from sndlib import *
 
 R = 22050
 Q = 11025                   # (the long, low ones)
-b = Bank('vinesnd', 0x2A0000)
+b = Bank('vinesnd', 0x2B0000)
 
 # ---- the machete
 b.effect('swing', noise(R, 0.16, 1500, 2.5, attack=0.35, cut_end=6000, vol=0.7), vol=0x9000)

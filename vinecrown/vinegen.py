@@ -22,15 +22,15 @@
 import math, random, struct, sys
 import numpy as np
 
-COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $2A0000
-COMMONEND = 0x2A0000
+COMMON = 0x30000            # the common data (VINECOMMON), up to the sounds at $2B0000
+COMMONEND = 0x2B0000
 PHASE = 0x400000            # the phase window: one phase's data (PHASEn), up to 9MB
 PHASEEND = 0xD00000          # (free memory ends at $CFFFFF)
 PHDRSIZE = 512              # the phase's header, at PHASE
 # the most of each thing a phase may have (the programs' tables are this big)
 MAXEN, MAXPICK, MAXDART, MAXMOV, MAXHEAR = 48, 64, 16, 64, 16
 MAXHAZ, MAXPLATE, MAXPART = 100, 8, 320
-DEPTHBUF = 0x370000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
+DEPTHBUF = 0x380000         # the depth buffer, one entry per pixel (480 x 240 x 4 bytes)
 SEE = 0x8000
 TPU = 64                    # texels per world unit
 LMD = 4                     # light map texels per world unit
@@ -791,6 +791,22 @@ def t_skin():
     return from_rgb(a, 64, 64)
 
 
+def t_nskin():
+    # 64 x 64: a native's skin, dark brown, painted in red and white bands
+    n = vnoise(64, 64, 16, 165)
+    a = np.zeros((64, 64, 3))
+    for y in range(64):
+        for x in range(64):
+            c = np.array((0.3, 0.18, 0.11)) * (0.85 + 0.25 * n[y, x])
+            b = (y + int(3 * math.sin(x / 6))) % 16
+            if b in (3, 4):
+                c = np.array((0.62, 0.12, 0.08)) * (0.85 + 0.2 * n[y, x])
+            elif b == 10:
+                c = np.array((0.8, 0.78, 0.7)) * (0.85 + 0.2 * n[y, x])
+            a[y, x] = c
+    return from_rgb(a, 64, 64)
+
+
 def t_cloth():
     # 64 x 64: woven cloth, red with a pattern of dark and pale bands
     a = np.zeros((64, 64, 3))
@@ -1403,6 +1419,21 @@ def s_lantern():
     return canvas_tex(cv)
 
 
+
+def s_shield():
+    # a shield: round, of hide stretched on a wooden frame, a painted rim, a boss of bronze
+    cv = Canvas(32, 32)
+    cv.ellipse(16, 16, 14, 14, (0.42, 0.26, 0.12))                  # (the frame)
+    cv.ellipse(16, 16, 12, 12, (0.78, 0.66, 0.46))                  # (the hide)
+    for i in range(8):                                              # (the rim's red marks)
+        a_ = i * math.pi / 4
+        cv.ellipse(16 + 13 * math.cos(a_), 16 + 13 * math.sin(a_), 1.6, 1.6, (0.7, 0.15, 0.1))
+    cv.poly([(16, 6), (19, 13), (16, 11), (13, 13)], (0.7, 0.15, 0.1))     # (a painted crest)
+    cv.poly([(16, 26), (19, 19), (16, 21), (13, 19)], (0.7, 0.15, 0.1))
+    cv.ellipse(16, 16, 4, 4, (0.72, 0.5, 0.2))                      # (the boss)
+    cv.ellipse(15, 15, 1.6, 1.6, (0.95, 0.8, 0.45), light=False)
+    return canvas_tex(cv)
+
 # ---- phase 2, the deep jungle: its floors, plants, treasure, the peacock -----------------------
 
 def t_forest():
@@ -1691,6 +1722,7 @@ textures = [
     ('T_MFUR', t_fur(145, (0.5, 0.45, 0.36), (0.36, 0.3, 0.22))),
     ('T_MFACE', t_flat(rgb(0.85, 0.55, 0.5))),
     ('T_SKIN', t_skin()),
+    ('T_NSKIN', t_nskin()),
     ('T_CLOTH', t_cloth()),
     ('T_MASK', t_mask()),
     ('T_FEATHER', t_feather()),
@@ -1766,6 +1798,7 @@ textures = [
     ('T_RUIN', t_ruin()),
     ('T_KMASK', s_kmask()),
     ('T_NECKLACE', s_necklace()),
+    ('T_SHIELD', s_shield()),
 ]
 TX = {n: i for i, (n, _) in enumerate(textures)}
 
@@ -2133,8 +2166,9 @@ nlevel_quads = len(quads)
 
 # ---- the light -----------------------------------------------------------------------------------
 
-lo_a = np.full((4, W, H), np.inf)
-hi_a = np.full((4, W, H), -np.inf)
+NSPAN = max(4, max(len(M[x][y]) for x in range(W) for y in range(H)))     # (the most open spans in a cell)
+lo_a = np.full((NSPAN, W, H), np.inf)
+hi_a = np.full((NSPAN, W, H), -np.inf)
 for x in range(W):
     for y in range(H):
         for k, (lo, hi, *_r) in enumerate(M[x][y]):
@@ -2161,7 +2195,7 @@ def solid(p):
     inb = (cx >= 0) & (cy >= 0) & (cx < W) & (cy < H)
     cx, cy = np.clip(cx, 0, W - 1), np.clip(cy, 0, H - 1)
     op = np.zeros(len(p), bool)
-    for k in range(4):
+    for k in range(NSPAN):
         op |= (lo_a[k, cx, cy] <= z) & (z < hi_a[k, cx, cy])
     if occg is not None:
         ox = np.clip((x * OCCR).astype(int), 0, W * OCCR - 1)
@@ -2599,6 +2633,9 @@ ETYPES = [
     # steal), bats out at dusk (27: the bat's model, drifting high, harmless)
     dict(hxy=0.25, hz=0.3, speed=3.0 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=1, ish=3, beh=7),
     dict(hxy=0.22, hz=0.2, speed=2.2 / 60, hp=1, dmg=0, reach=0, windup=1, sight=0, wsh=0, ish=0, beh=10),
+    # 28 the ziggurat's natives: spear throwers like the guardians, about 40% tougher all
+    # round (quicker on their feet and to throw, harder to kill, harder spears, further sight)
+    dict(hxy=0.3, hz=0.9, speed=2.25 / 60, hp=6, dmg=17, reach=1.4, windup=29, sight=18.0, wsh=2, ish=4, beh=5),
 ]
 NPROJ = 4                   # thrown spears in flight at once (the throwers')
 # the phase's enemies, pickups, darts (ziggurat.py, ...)
@@ -3406,7 +3443,8 @@ sprites = b''.join(sprite_entry(*s) for s in static)
 PICKSPR = {0: ('T_FRUIT', 0.4, 0.4, 32, 32, 230, 7), 1: PH_TTEX + (255, 7 | 64),
            2: globals().get('PH_RTEX', ('T_RELIC', 0.45, 0.45, 32, 32)) + (255, 7 | 64),
            3: ('T_TOTEM', 0.4, 0.4, 32, 32, 255, 7 | 64), 4: ('T_HERB', 0.4, 0.4, 32, 32, 230, 7),
-           5: ('T_LANTERN', 0.4, 0.4, 32, 32, 230, 7), 6: ('T_TORCH', 0.22, 0.45, 16, 32, 255, 7 | 64)}
+           5: ('T_LANTERN', 0.4, 0.4, 32, 32, 230, 7), 6: ('T_TORCH', 0.22, 0.45, 16, 32, 255, 7 | 64),
+           7: ('T_SHIELD', 0.5, 0.5, 32, 32, 230, 7 | 64)}
 for (ty, x, y, z) in pickups:
     t, w, h, tw, th, li, fl = PICKSPR[ty]
     sprites += sprite_entry(x, y, -200, w, h, t, tw, th, li, fl)
@@ -3821,7 +3859,7 @@ phase = {k: v for k, v in sym.items() if PLACED.get(k) == 'P' and not k.startswi
 phase.update({'NEN': NEN, 'NPICK': NPICK, 'NDART': NDART, 'NMOVERS': len(movers), 'NSTATIC': NSTATIC, 'NSPR': NSPR})
 cbuf, pbuf = BANKS['C'][1], BANKS['P'][1]
 if COMMON + len(cbuf) > COMMONEND:
-    raise SystemExit('the common data runs past $%X' % COMMONEND)
+    raise SystemExit('the common data runs past $%X (to $%X)' % (COMMONEND, COMMON + len(cbuf)))
 if PHASE + len(pbuf) > PHASEEND:
     raise SystemExit('the phase runs past $%X' % PHASEEND)
 
