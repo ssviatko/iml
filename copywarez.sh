@@ -7,6 +7,10 @@
 ./filer vol0 -p sound -e -s audio/sndedit816.bin -d sndedit.816
 ./filer vol0 -p sound -r sndedit.68
 ./filer vol0 -p sound -e -s audio/sndedit68.bin -d sndedit.68
+./filer vol0 -p sound -r tempo.816
+./filer vol0 -p sound -e -s audio/tempodemo816.bin -d tempo.816
+./filer vol0 -p sound -r tempo.68
+./filer vol0 -p sound -e -s audio/tempodemo68.bin -d tempo.68
 ./filer vol0 -m mouse
 ./filer vol0 -p mouse -r demo.816
 ./filer vol0 -p mouse -e -s mouse/mousedemo816.bin -d demo.816
