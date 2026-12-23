@@ -116,8 +116,8 @@ romstart:
 	dec a
 	ld (mlimagic),a		; (A = 0) the MLI sets itself up again at its next call:
 	ld (mlimagic+1),a	; nothing open, the boot prefix
-	ld a,8
-	call setmode		; 40 column text mode
+	ld a,9
+	call setmode		; 80 column text mode (M 8 for 40)
 	ld hl,$0000
 	ld (v_cur),hl
 	call pstr

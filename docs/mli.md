@@ -398,7 +398,7 @@ FFFF): S saves any memory (up to $FFFF; past it: $56), L loads only into $6000-$
 windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". RU (RUN) loads the same way,
 at $6000 if no address is given, then calls it. COPY moves 512 bytes at a
 time. E prints "No editor" (there's no screen editor on the Z80). The help (?) is short
-enough for 40 columns, the monitor's mode.
+enough for 40 columns (M 8; the monitor starts in mode 9, 80 columns).
 
 BASIC
 -----
