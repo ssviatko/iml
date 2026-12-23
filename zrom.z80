@@ -18,7 +18,7 @@
 ;   H                     halt the processor
 ;   P                     the ROM filer (docs/mli.md)
 ;   X addr size           the screen editor (docs/editor.md) on the text at addr
-;   L [path]              Forth (docs/forth.md), INCLUDEing the file path first
+;   FO [path]             Forth (docs/forth.md), INCLUDEing the file path first
 ;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
@@ -213,8 +213,6 @@ cmdtab:
 	defw cmd_p
 	defb 'X'
 	defw cmd_x
-	defb 'L'
-	defw cmd_l
 	defb '?'
 	defw cmd_help
 	defb 0
@@ -509,7 +507,13 @@ e3:
 	ret
 
 cmd_f:
-	ld bc,0
+	ld a,(hl)		; FO: Forth (no fill starts with an O)
+	and $df
+	cp 'O'
+	jr nz,f0
+	inc hl
+	jp cmd_fo
+f0:	ld bc,0
 	call getse
 	call gethex
 	jp c,err
@@ -737,8 +741,8 @@ cmd_h:
 
 ; X addr size: the screen editor (through its vector) on the text at addr, in a buffer of
 ; size bytes (hex), then "Length $nnnnnn"
-; L [path]: Forth (docs/forth.md), INCLUDEing the file path first if there is one
-cmd_l:
+; FO [path]: Forth (docs/forth.md), INCLUDEing the file path first if there is one
+cmd_fo:
 	call skipsp
 	ld a,(hl)
 	or a
@@ -817,7 +821,7 @@ cmd_help:
 	defm "H          halt",13
 	defm "P          filer",13
 	defm "X a s      edit text",13
-	defm "L [path]   Forth",13
+	defm "FO [path]  Forth",13
 	defm "PO         power off",13,0
 	ret
 

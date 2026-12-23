@@ -1,8 +1,8 @@
 \ hello.fs - an IML Forth example (docs/forth.md)
 \
-\ Put it on a volume with returns for line ends:
+\ Put it on a volume (--text gives it returns, so the screen editor can edit it too):
 \   filer VOLFILE -e -s docs/examples/hello.fs -d HELLO.FS -t TXT --text
-\ then on the Z80: L HELLO.FS (or INCLUDE HELLO.FS in Forth), and MAIN runs it.
+\ then on the Z80: FO HELLO.FS (or INCLUDE HELLO.FS in Forth), and MAIN runs it.
 \ ' MAIN TURNKEY HELLO.BIN saves it as a program: RU HELLO.BIN in the filer.
 
 : greet ( -- )  ." Hello from IML Forth" cr ;

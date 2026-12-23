@@ -12,17 +12,17 @@ Exception, File Access and String word sets (with a few words left out), parts o
 Double-Number, Facility, Programming-Tools and Search-Order (FIND only), and words of its
 own for the IML (EDIT, FILER, CAT, MODE, SAVE, TURNKEY ...). Cells are 16 bits.
 
-Contents: Starting Forth / A first session / Source files and the editor / Saving
-programs / How it works / Memory / Errors / Differences from Forth 2012 / Language
+Contents: Starting Forth / A first session / From source to a program (the workflow) /
+Source files and the editor / Saving programs / How it works / Memory / Errors / Differences from Forth 2012 / Language
 reference.
 
 
 Starting Forth
 --------------
 
-- In the monitor: L, or L path to INCLUDE the file path first. For example
-  L /FORTH/GAME.FS.
-- In the ROM filer: F, or F path (likewise).
+- In the monitor: FO, or FO path to INCLUDE the file path first. For example
+  FO /FORTH/GAME.FS.
+- In the ROM filer: FO, or FO path (likewise).
 - From a program: CALL $0030, with HL = a counted pathname to INCLUDE first, or HL = 0.
   The vector pages Forth's ROM banks in, runs it, and puts the banks back when BYE
   returns. Every register can change.
@@ -61,11 +61,78 @@ Numbers are read in BASE (decimal at the start). A prefix overrides it: $FF (hex
 number negative, and a trailing point makes it a double (two cells): 100000. D.
 
 
+From source to a program (the workflow)
+---------------------------------------
+
+A Forth program exists in two forms, and you keep both:
+
+- The source: a text file (type TXT), for example GAME.FS. You write and change this.
+  Forth compiles it each time it INCLUDEs it.
+- The compiled program: a BIN file, for example GAME.BIN, that TURNKEY writes. It's Z80
+  code: the filer's RU runs it with no source and no compiling. You can't edit it; to
+  change the program, change the source and make the BIN again.
+
+The whole cycle, with the file names as examples (the comments say what each step does):
+
+ 1. Start Forth and choose the directory to work in.
+
+        >FO                         \ in the monitor (or FO in the filer)
+        filer                       \ the filer, inside Forth
+        FILER>P /FORTH              \ the prefix: names without a / are found here
+        FILER>Q                     \ back to Forth
+
+ 2. Write the source. EDIT with a new name starts an empty file:
+
+        edit game.fs
+
+    Type the program in the screen editor. ^O S saves it to GAME.FS (as a TXT file); ^O X
+    leaves the editor and comes back to Forth. A good first line makes the file safe to
+    load again and again (each INCLUDE first forgets the copy from the time before):
+
+        [defined] --game [if] --game [then] marker --game
+        : main ( -- )  ." Hello from GAME" cr ;
+
+ 3. Load the source (this compiles it) and try it:
+
+        include game.fs             \ compiles every definition in the file
+        main                        \ runs it
+
+    If INCLUDE stops with an error, it shows the word, the line number and the line.
+
+ 4. Change it and load it again, as often as needed:
+
+        edit                        \ the file used last (GAME.FS): fix, ^O S, ^O X
+        include game.fs             \ compile the new version
+        main
+
+ 5. Make the compiled program. TURNKEY saves everything in the dictionary, so start
+    from an empty one to keep the program small, and load only the source:
+
+        cold                        \ empty the dictionary
+        include game.fs
+        ' main turnkey game.bin     \ GAME.BIN: runs MAIN when it starts
+
+    Forth prints "Saved n bytes". The source GAME.FS is unchanged.
+
+ 6. Leave Forth and run the program from the filer:
+
+        bye                         \ back to the monitor
+        >P                          \ the filer
+        FILER>RU GAME.BIN           \ loads it at $6000 and runs MAIN
+
+    When MAIN ends, you're back at the FILER> prompt. Don't RU a Forth program with
+    the FILER word from inside Forth: it would load over Forth's dictionary.
+
+Next time, start at step 3 or 4: FO GAME.FS (or FO, then INCLUDE GAME.FS) loads the
+source again. Make the BIN again after every change you want in it (step 5), and after a
+new Forth ROM: a BIN only runs with the ROM it was made with (see Saving programs).
+
+
 Source files and the editor
 ---------------------------
 
-Forth source is plain text, as the screen editor writes it: lines ending with a return
-($0D). Load a file with
+Forth source is plain text. Its lines can end with a return ($0D, as the screen editor
+writes them), a line feed ($0A, Unix) or both (DOS). Load a file with
 
     INCLUDE name            \ or  S" name" INCLUDED
 
@@ -89,9 +156,10 @@ needs at least 1K free there. The editor's keys are the same as everywhere else 
 WordStar keys, ^O S saves, ^O X leaves (docs/editor.md). After EDIT, Forth's screen is
 back as it was.
 
-Files from Linux need returns, not line feeds: put them on a volume with the host
-filer's --text option (filer VOLFILE -e -s prog.fs -d PROG.FS -t TXT --text). Lines with
-both a return and a line feed also work, because a line feed counts as a blank.
+Files from Linux can go on a volume as they are (filer VOLFILE -e -s prog.fs -d PROG.FS
+-t TXT). INCLUDE and READ-LINE take their line feeds as line ends. The host filer's --text
+option turns them into returns, which the screen editor needs: it breaks lines only at
+returns, so put a file you'll EDIT on the volume with --text.
 
 \ makes the rest of a line a comment, ( ... ) a comment up to the bracket.
 [IF] [ELSE] [THEN] and [DEFINED] [UNDEFINED] compile parts of a file conditionally, and
@@ -317,8 +385,9 @@ Differences from Forth 2012
 - Cells and addresses are 16 bits. Characters are bytes. There's no alignment: ALIGN,
   ALIGNED and CHARS do nothing.
 - /MOD, / and MOD divide symmetrically (SM/REM). FM/MOD is there for floored division.
-- File names are ProDOS pathnames (the prefix applies to partial ones). Text files have
-  returns at the ends of their lines. A fileid is the MLI's reference number, and an ior
+- File names are ProDOS pathnames (the prefix applies to partial ones). WRITE-LINE ends a
+  line with a return; READ-LINE (and INCLUDE) takes a return, a line feed or a return
+  and a line feed as the end of a line. A fileid is the MLI's reference number, and an ior
   is 0 or the MLI's error code. The file access method (R/O, W/O, R/W) isn't checked;
   BIN makes CREATE-FILE make a BIN file instead of TXT.
 - At most three files are open at once (each INCLUDE level counts as one).

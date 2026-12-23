@@ -1623,31 +1623,15 @@ fzcl_2:	inc hl
 	ret
 
 fz_rdline:			; read a line of the file A into DE, at most BC characters: BC =
-	ld (fv_rref),a		; its length (without the return), carry clear. At the end
-	ld (fv_rbuf),de		; of the file: carry set, A = 0. An error: carry, A = it
-	ld (fv_rmax),bc
-	ld a,$7f		; NEWLINE: up to a return
-	ld b,13
-	call fz_nlmode
-	ret c
-	ld a,4			; READ
-	ld (fv_parm),a
-	ld a,(fv_rref)
-	ld (fv_parm+1),a
-	ld de,(fv_rbuf)
-	ld (fv_parm+2),de
-	ld de,(fv_rmax)
-	ld (fv_parm+4),de
-	ld a,$ca
-	call fz_mli
-	ld bc,(fv_parm+6)
-	push bc
-	push af
-	xor a			; NEWLINE off
-	ld b,a
-	call fz_nlmode
-	pop af
-	pop bc
+	ld (fv_rref),a		; its length (without the line end), carry clear. At the end
+	ld (fv_rbuf),de		; of the file: carry set, A = 0. An error: carry, A = it.
+	ld (fv_rmax),bc		; A line ends with a return, a line feed (Unix) or both (DOS):
+	push hl			; it reads a block, finds the end, and sets the mark back to
+	call fzrl_0		; just after it. Keeps HL
+	pop hl
+	ret
+fzrl_0:	ld a,$ca		; READ the block
+	call fz_rw
 	jr nc,fzrl_1
 	cp $4c
 	scf
@@ -1661,28 +1645,83 @@ fzrl_1:	ld a,b
 	xor a
 	scf
 	ret
-fzrl_2:	push hl
-	ld hl,(fv_rbuf)
-	add hl,bc
-	dec hl
-	ld a,(hl)
-	pop hl
+fzrl_2:	ld hl,(fv_rbuf)		; HL: the scan, DE: the bytes left, BC: the line's length
+	ld d,b
+	ld e,c
+	ld bc,0
+fzrl_3:	ld a,(hl)
 	cp 13
+	jr z,fzrl_cr
+	cp 10
+	jr z,fzrl_lf
+	inc hl
+	inc bc
+	dec de
+	ld a,d
+	or e
 	jr nz,fzrl_3
-	dec bc
-fzrl_3:	or a
-	ret
-
-fz_nlmode:			; NEWLINE for the file fv_rref: mask A, the character B
-	ld (fv_parm+2),a
-	ld a,b
-	ld (fv_parm+3),a
+	ret			; no line end: all of it (carry clear)
+fzrl_cr:
+	dec de			; a return: a line feed after it goes too
+	ld a,d
+	or e
+	jr z,fzrl_pk		; the return ended the block: look at the next byte
+	inc hl
+	ld a,(hl)
+	cp 10
+	jr nz,fzrl_bk
+fzrl_lf:
+	dec de
+fzrl_bk:			; give the DE bytes after the line end back to the file
+	ld a,d
+	or e
+	ret z
+	push bc
+	push de
+	ld a,2			; GET_MARK
+	ld (fv_parm),a
 	ld a,(fv_rref)
 	ld (fv_parm+1),a
-	ld a,3
+	ld a,$cf
+	call fz_mli
+	pop de
+	jr c,fzrl_er
+	ld hl,(fv_parm+2)
+	or a
+	sbc hl,de
+	ld (fv_parm+2),hl
+	jr nc,fzrl_4
+	ld hl,fv_parm+4
+	dec (hl)
+fzrl_4:	ld a,2			; SET_MARK
 	ld (fv_parm),a
-	ld a,$c9
-	jp fz_mli
+	ld a,(fv_rref)
+	ld (fv_parm+1),a
+	ld a,$ce
+	call fz_mli
+fzrl_er:
+	pop bc
+	ret
+fzrl_pk:			; a line feed next? (READ one byte onto the stack)
+	push bc
+	ld hl,0
+	push hl
+	add hl,sp
+	ex de,hl
+	ld bc,1
+	ld a,$ca
+	call fz_rw
+	pop hl
+	pop bc
+	ccf
+	ret nc			; nothing more (or an error the next read reports)
+	ld a,l
+	cp 10
+	scf
+	ccf
+	ret z			; a line feed: it's gone
+	ld de,1
+	jr fzrl_bk
 
 fz_setpath:			; the pathname DE (length BC) to the counted FZ_PATH (HL there:
 	push hl			; FZ_PATH2). Keeps HL

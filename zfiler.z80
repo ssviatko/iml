@@ -170,12 +170,16 @@ fcm9:	cp 'H'
 	cp 'E'
 	jp z,fiedit
 	cp 'F'
+	jr nz,fcmf
+	ld a,(ficmd2)		; FO...: Forth
+	cp 'O'
 	jp z,fiforth
-	cp '?'
+	jr fcmu
+fcmf:	cp '?'
 	jp z,fihelpcmd
 	cp 'Q'
 	jr z,fi_quit
-	call fistr
+fcmu:	call fistr
 	defm "Unknown command, ? for help",13,0
 	ret
 fi_quit:
@@ -206,7 +210,7 @@ fihelpcmd:
 	defm "H path        show a file in hex",13
 	defm "E path [addr len] edit a text file",13
 	defm "              (the screen editor; hex: its buffer)",13
-	defm "F [path]      Forth (INCLUDE path first)",13
+	defm "FO [path]     Forth (INCLUDE path first)",13
 	defm "Q             quit",13
 	defm "?             these commands",13,0
 	ret
@@ -244,7 +248,7 @@ fed1:	ld hl,(filen)
 	ld hl,fi_etab
 	jp $002b		; (the EDIT vector's file entry)
 
-fiforth:			; F [path]: Forth (docs/forth.md), INCLUDEing the file path
+fiforth:			; FO [path]: Forth (docs/forth.md), INCLUDEing the file path
 	ld hl,0			; first if there is one (its vector: BYE comes back here)
 	ld a,(FI_ARG)
 	or a
