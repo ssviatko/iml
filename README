@@ -476,14 +476,21 @@ to the monitor. TRAP #15 is a system call with the function number in D0.B:
 long, 6 newline, 7 getline -> A1, 8 key waiting -> D1.B (0 = none), 9 return
 to the monitor.
 
-z80 - Zilog Z80 emulator. It loads zrom.bin (zrom.z80, assembled with z80asm) at
-$0000: the ROM is $0000-$5FFF (24K, write protected). It holds a machine language
-monitor with a disassembler and a mini-assembler (? lists its commands; numbers
-are hex), then the MLI and the ROM filer (zmli.z80, zfiler.z80). P runs the filer;
-PO powers the machine off. The Z80 sees a 64K window onto the 16MB space:
+z80 - Zilog Z80 emulator. It loads zrom.bin at $0000 (the fixed ROM, 8K) and
+zromx.bin at $F00000-$FFFFFF (the banked ROM, 1MB), both made from zrom.z80
+(assembled with z80asm). The fixed ROM holds a machine language monitor with a
+disassembler and a mini-assembler (? lists its commands; numbers are hex); the
+MLI (zmli.z80) and the ROM filer (zfiler.z80) are ROM banks $78 and $79
+($FF0000, $FF2000), paged in by their vectors (docs/z80-rom-enlargement.md).
+P runs the filer; PO powers the machine off. The Z80 sees a 64K window onto the
+16MB space:
 
-0000-5FFF - ROM: vectors (0010 MLI, called with RST 10h; 0018 the filer; 0020
-            CATALOG), the monitor at 0100, the MLI, the filer
+0000-1FFF - Fixed ROM: vectors (0010 MLI, called with RST 10h; 0018 the filer;
+            0020 CATALOG), the monitor at 0100
+2000-3FFF - ROM bank: 8K of $F00000-$FFFFFF (soft switch $DFFC34, the
+            monitor's W 2), bank 0 at reset; the MLI while it runs
+4000-5FFF - ROM bank (soft switch $DFFC35, W 4), bank 1 at reset; the filer and
+            CATALOG while they run
 6000-DFFF - Four 8K memory windows onto the lower 2MB (soft switches $DFFC30-
             $DFFC33, the monitor's W command; memio_driver.h). They start out
             mapped onto themselves: plain RAM for programs

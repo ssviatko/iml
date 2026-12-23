@@ -382,6 +382,9 @@ unsigned char *mem_driver_buffer()
 // 0x6000, 0x8000, 0xa000 and 0xc000. Defaults map each window onto itself (unmapped).
 static uint8_t g_window[4];
 
+// the Z80's ROM banks shown at 0x2000 and 0x4000 (IO_Z80_ROM_2/4: banks of 0xf00000-0xffffff)
+static uint8_t g_zrom[2];
+
 static void window_defaults(void)
 {
 	int i;
@@ -912,6 +915,9 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		g_window[2] = a_byte;
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_C) {
 		g_window[3] = a_byte;
+	} else if ((a_address == IOSTART + IO_Z80_ROM_2) || (a_address == IOSTART + IO_Z80_ROM_4)) {
+		a_byte &= 0x7f;	// 128 banks of 8K
+		g_zrom[a_address - (IOSTART + IO_Z80_ROM_2)] = a_byte;
 	} else if (a_address == IOSTART + IO_BLOCK_READ) {
 		block_io(0);
 	} else if (a_address == IOSTART + IO_BLOCK_WRITE) {
@@ -1629,6 +1635,10 @@ void z80_driver_startup()
 {
 	g_e400_ram = 1; // $E400-$FFFF: the Z80's system RAM (the MLI's, the filer's, the stack)
 	window_defaults(); // memory windows start out unmapped
+	g_zrom[0] = 0; // the ROM banks: 0xf00000 at 0x2000, 0xf02000 at 0x4000
+	g_zrom[1] = 1;
+	g_shm_ptr[IOSTART + IO_Z80_ROM_2] = 0;
+	g_shm_ptr[IOSTART + IO_Z80_ROM_4] = 1;
 }
 
 void z80_driver_shutdown()
@@ -1637,14 +1647,18 @@ void z80_driver_shutdown()
 
 uint8_t z80_mem_read(uint16_t a_address)
 {
+	if ((uint16_t)(a_address - 0x2000) < 0x4000) // 0x2000-0x5fff: the ROM banks
+		return g_shm_ptr[Z80_XROM + ((uint32_t)g_zrom[(a_address >> 13) - 1] << 13) + (a_address & 0x1fff)];
 	return mem_driver_read(a_address);
 }
 
 void z80_mem_write(uint16_t a_address, uint8_t a_byte)
 {
 	// the conventional rules about writing to ROM areas also apply (0xf00000-0xffffff;
-	// 0x00e400-0x00ffff is RAM on the Z80), and in Z80 mode the bottom 24K is ROM too,
-	// whether it is reached directly or through a window.
+	// 0x00e400-0x00ffff is RAM on the Z80), and in Z80 mode 0x0000-0x5fff is ROM: the
+	// fixed 8K (also through a window) and the two ROM banks.
+	if (a_address < 0x6000)
+		return;
 	uint32_t l_effadr = mem_driver_effadr(a_address);
 
 	if (l_effadr <= Z80_ROM_END)

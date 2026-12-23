@@ -34,6 +34,9 @@ IO_KEYQ_DEQUEUE	equ	IO+$02
 IO_CON_CHAROUT	equ	IO+$12
 IO_CON_REGISTER	equ	IO+$13
 IO_VIDMODE	equ	IO+$20
+IO_MOUSE_CELL	equ	IO+$06		; $80: the purple mouse cell in text modes
+IO_VIEWPAGE	equ	IO+$18		; the video page shown
+IO_DRAWPAGE	equ	IO+$19		; and drawn on
 IO_BLK		equ	IO+$90		; +0 read, +1 write, +2 device, +3 block (2), +5 address
 					; (4), +9 error: all little endian
 IO_DMA		equ	IO+$2e		; (write) do the DMA
@@ -287,7 +290,11 @@ filer:
 	cmp.b #'D',d5
 	beq .d
 	cmp.b #'R',d5
-	beq .r
+	bne .nr
+	cmp.b #'U',f_cmd2		; RU...: RUN, R: rename
+	beq .ru
+	bra .r
+.nr:
 	cmp.b #'S',d5
 	beq .sv
 	cmp.b #'L',d5
@@ -455,6 +462,7 @@ filer:
 	PUTS <"                 save memory to a file (hex; BIN if no type)",13>
 	PUTS <"                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)",13>
 	PUTS <"L path addr      load a file into memory (hex)",13>
+	PUTS <"RU path [addr]   load a file and run it (JSR; $20000 if no addr)",13>
 	PUTS <"T path type      change a file's type",13>
 	PUTS <"TY path          show a file as text",13>
 	PUTS <"H path           show a file in hex (HEXDUMP)",13>
@@ -487,6 +495,36 @@ filer:
 	bsr bloadfile
 	beq .loop
 	bsr perr
+	bra .loop
+
+	; RU path [addr]: load a file (all of it) at addr, $20000 if none, and call it as the
+	; monitor's G does (JSR, supervisor mode; it returns with RTS). Back: the filer's
+	; registers again, video page 0 shown and drawn on, and the filer's prompt
+.ru:
+	bsr pathnums
+	bcs .bad
+	tst.b f_tset
+	bne .bad
+	tst.w d2
+	bne .r1
+	move.l #$20000,d3		; (no address: $20000)
+	bra .r2
+.r1:
+	cmp.w #1,d2
+	bne .bad
+.r2:
+	bsr bloadfile
+	beq .r3
+	bsr perr
+	bra .loop
+.r3:
+	movem.l d0-d7/a0-a6,-(sp)
+	move.l d3,a0
+	jsr (a0)
+	movem.l (sp)+,d0-d7/a0-a6
+	clr.b IO_VIEWPAGE		; (the program may have left another page showing)
+	clr.b IO_DRAWPAGE
+	clr.b IO_MOUSE_CELL
 	bra .loop
 
 	; E path [addr len]: edit a text file in the screen editor (docs/editor.md), with the

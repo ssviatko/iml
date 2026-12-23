@@ -25,3 +25,29 @@ Future directions:
 - Port of editor to Z80
 - possible FORTH interpreter in ROM on the Z80
 
+
+Implementation
+--------------
+
+- The soft switches are IO_Z80_ROM_2 ($DFFC34, at $E034 to the Z80) and IO_Z80_ROM_4
+  ($DFFC35, $E035): a write keeps the low 7 bits and shows the 8K bank at $F00000 +
+  bank*$2000 at $2000-$3FFF or $4000-$5FFF; a read gives the bank. They're 0 and 1 at power
+  on, and the monitor sets them to 0 and 1 again at reset. Only the Z80 sees the banks (the
+  other CPUs can write the switches, to no effect). $0000-$5FFF is ROM: writes are ignored.
+  The monitor's W shows them as 2= and 4=, and W 2 bank / W 4 bank sets them.
+- The build assembles zrom.z80 once into a 24K image (zrom24.bin): the fixed ROM, then the
+  MLI assembled for $2000, then the filer and CATALOG assembled for $4000; each part is
+  padded to 8K, and the assembler stops ("ds should have its first argument >=0") if one
+  outgrows it. The Makefile splits it into zrom.bin (8K, loaded at $0000) and zromx.bin (1MB,
+  loaded at $F00000): the MLI at $FF0000 (bank $78) and the filer at $FF2000 (bank $79),
+  everything else $FF. The z80 server needs both files.
+- The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors:
+    $0010 MLI: reads the inline call number and parameter-table pointer (before the
+          caller's bank is paged out), pages bank $78 in at $2000, calls the MLI and
+          puts back the bank there was.
+    $0018 filer, $0020 CATALOG: page bank $78 in at $2000 (the filer calls the MLI's
+          zeron directly) and bank $79 at $4000, call it and put back both banks.
+  Every register they don't return something in is kept, the flags too. They use
+  $E4F0-$E4F3 in the monitor's RAM for a moment.
+- Banks 0 and 1 ($F00000-$F03FFF), shown by default, are empty ($FF): the monitor
+  doesn't need the overflow yet.

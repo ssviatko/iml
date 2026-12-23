@@ -73,6 +73,14 @@ int main(int argc, char **argv)
 	}
 	printf("read $%lx bytes.\n", fread(mem + 0, 1, Z80_ROM_END + 1, zrom));
 	fclose(zrom);
+	// and the banked ROM (the MLI, the filer ...) at 0xf00000-0xffffff
+	if ((zrom = fopen("zromx.bin", "r")) == NULL)
+	{
+		fprintf(stderr, "Cannot open ROM file.\nA file named \"zromx.bin\" must exist in this directory.\n");
+		exit(-1);
+	}
+	printf("read $%lx bytes at $%x.\n", fread(mem + Z80_XROM, 1, Z80_XROM_SIZE, zrom), Z80_XROM);
+	fclose(zrom);
 	
 	struct timeval start_time;
 	struct timeval end_time;

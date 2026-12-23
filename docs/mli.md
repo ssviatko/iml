@@ -270,6 +270,15 @@ REL SYS.
                  $aaaaaa". Not over $1000-$1FFF (the vectors and the MLI's and filer's
                  memory), the filer's I/O buffer or past $FFFFFF: $56 (bad buffer
                  address)
+    RU path [addr]
+                 (RUN) load a file as L does, at addr or $020000 if none, then call it as
+                 the monitor's G does. 68000: JSR in supervisor mode, back with RTS (any
+                 registers may change). 65816: JSL with S = $01FF, native mode, 8 bit A,
+                 16 bit X/Y, direct page 0 and the data bank the program's bank; back with
+                 RTL, in either mode. Afterwards video page 0 is shown and drawn on, the
+                 purple mouse cell is off, and the FILER> prompt comes back (RU... is RUN;
+                 R on its own is rename). Z80: a 16 bit address, $6000 if none, called
+                 with the filer's stack and back with RET (any registers may change)
     T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS)
     TY path      show a file (any file) as text: bit 7 ignored, a return or a line feed
                  (or both) a new line, other control characters as dots (TY... is
@@ -300,14 +309,17 @@ The Z80
 -------
 
 zmli.z80 (the MLI, a port of prodos.c like the others) and zfiler.z80 (the ROM filer and
-CATALOG, ports of the 65816's) are part of the Z80 ROM: zrom.z80 includes them after the
-monitor, so the ROM is $0000-$5FFF (24K, write protected; the Makefile checks it fits).
+CATALOG, ports of the 65816's) are part of the Z80 ROM: zrom.z80 includes them as ROM
+banks $78 ($FF0000, assembled for $2000) and $79 ($FF2000, for $4000), each 8K (the
+assembler stops if one outgrows it); the vectors in the fixed ROM ($0000-$1FFF) page them
+in for the call and put back the banks there were (docs/z80-rom-enlargement.md).
 They work like the 68000's and 65816's (the same calls, errors, messages and catalog), with
 these differences.
 
 Vectors (in the ROM, fixed: no header to look for):
 
-    $0010  MLI      RST 10h (or CALL $0010), then DEFB call, DEFW params
+    $0010  MLI      RST 10h (or CALL $0010), then DEFB call, DEFW params (read before
+                    the MLI's bank is paged in at $2000, so they may be in a ROM bank)
     $0018  FILER    the ROM filer's command line (the monitor's P command)
     $0020  CATALOG  HL = a counted pathname (0: the prefix); A = the error, Z and C as
                     the MLI's
@@ -352,7 +364,8 @@ window as it is mapped during the call; the MLI gives the block device the physi
 address the window maps it to. A 1024 byte I/O buffer may cross from one window into
 another (each 512 byte half is looked at on its own); a half that runs over a window's
 end, or one in a window onto the ROM (sections 0-2), is moved through the MLI's own
-block (BLK2). Buffers in the ROM ($0000-$5FFF) can't be written.
+block (BLK2). Buffers in the ROM ($0000-$5FFF: the fixed ROM and the ROM banks) can't be
+written.
 
 Copies (to and from the I/O buffers, the caller's buffers and that block) and clears are
 done by the DMA, given the physical addresses as the windows map them: a copy that runs
@@ -362,7 +375,7 @@ onto the ROM, the soft switches) is moved by LDIR.
 
 Memory (the Z80's system RAM, the only RAM outside the windows):
 
-    $E400-$E4FF  the monitor's variables
+    $E400-$E4FF  the monitor's variables (and, at $E4F0-$E4F3, the ROM vectors')
     $E500-$E59F  the MLI's variables
     $E5A0-$E5FF  the ROM filer's and CATALOG's variables (and the trampoline the filer
                  calls the MLI through)
@@ -382,7 +395,8 @@ so the first MLI call after a reset closes nothing and sets the boot prefix.
 
 The ROM filer: the same commands, except that addresses and lengths are 16 bits (hex up to
 FFFF): S saves any memory (up to $FFFF; past it: $56), L loads only into $6000-$DFFF (the
-windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". COPY moves 512 bytes at a
+windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". RU (RUN) loads the same way,
+at $6000 if no address is given, then calls it. COPY moves 512 bytes at a
 time. E prints "No editor" (there's no screen editor on the Z80). The help (?) is short
 enough for 40 columns, the monitor's mode.
 

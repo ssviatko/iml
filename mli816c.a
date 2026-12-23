@@ -42,6 +42,9 @@ IOB_DEVICE	= $dffc92
 IOB_BLOCK	= $dffc93
 IOB_ADDRESS	= $dffc95
 IOB_ERROR	= $dffc99
+IO_MOUSE_CELL	= $dffc06		; $80: the purple mouse cell in text modes
+IO_VIEWPAGE	= $dffc18		; the video page shown
+IO_DRAWPAGE	= $dffc19		; and drawn on
 IO_DMA		= $dffc2e		; (write) do the DMA
 IO_DMA_STATUS	= $dffc2f		; 0 done, $80 refused
 IO_DMA_TABLE	= $dffc9d		; the DMA's parameter block (3 bytes)
@@ -3423,6 +3426,7 @@ fioff		= $68			; (4) the offset of the line,
 fihl		= $6c			; (16) the line's bytes
 ficnt		= $7c			; the bytes READ,
 fiidx		= $7e			; and the next one
+firuns		= $80			; RUN: the filer's stack while the program runs
 
 !macro MLI .call {			; an MLI call with FI_PARM: carry set and A = the error
 	jsl CBL+core_mli
@@ -3467,8 +3471,8 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 +	sta ficmd
 	stz ficmd+1
 	pha
-	lda FI_LINE+1,x		; the second letter: only O matters (o and O, and nothing
-	and #$df		; else, AND $DF to O)
+	lda FI_LINE+1,x		; the second letter: only O, Y and U matter (each case,
+	and #$df		; and nothing else, AND $DF to one of them)
 	sta ficmd2
 	stz ficmd2+1
 	pla
@@ -3528,8 +3532,13 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	jsr fidelete
 	jmp .cmd
 +	cmp #'R'
+	bne ++
+	ldx ficmd2		; RU...: RUN; R: rename
+	cpx #'U'
 	bne +
-	jsr firename
+	jsr firun
+	jmp .cmd
++	jsr firename
 	jmp .cmd
 +	cmp #'S'
 	bne +
@@ -3824,6 +3833,73 @@ filoadcmd			; L path addr: load a file into memory
 	ldx #fiaddr
 	jsr fihex24
 	jmp ficr
+
+; RU path [addr]: load a file (all of it) at addr, $020000 if none, and JSL to it as the
+; monitor's G does: a stack in page 1, native mode, 8 bit A, 16 bit X/Y, direct page 0,
+; the data bank its own bank. Back (by RTL, in any mode): the filer's mode, stack and
+; banks again, video page 0 shown and drawn on, and the filer's prompt
+	!zone firun
+firun
+	jsr fipathnums
+	bcs .bad
+	lda fihastype
+	bne .bad
+	lda finct
+	beq .def
+	cmp #1
+	beq .ld
+.bad	jmp fibad
+.def	stz fiaddr		; (no address: $020000)
+	lda #$0002
+	sta fiaddr+2
+.ld	jsr fibload
+	bcc +
+	jmp fierror
++	+PUTS filoaded		; "Loaded $LLLLLL bytes at $AAAAAA"
+	ldx #filen
+	jsr fihex24
+	+PUTS fibytesat
+	ldx #fiaddr
+	jsr fihex24
+	jsr ficr
+	lda fiaddr		; (the address, where JML [abs] finds it in bank 0)
+	sta FI_RUNADDR
+	lda fiaddr+2
+	sta FI_RUNADDR+2
+	tsx			; the program's stack in page 1 (so it can switch to
+	stx firuns		; emulation mode, which puts S there, and still return)
+	ldx #$01ff
+	txs
+	lda #0			; direct page 0
+	tcd
+	+A8
+	lda FI_RUNADDR+2	; its own bank as the data bank
+	pha
+	plb
+	jsl CBL+.tramp		; (native, 8 bit A, 16 bit X/Y)
+	clc			; back (by RTL), in whatever mode it left: native again
+	xce
+	rep #$38
+	!al
+	!rl
+	lda #FIDP		; the filer's direct page, stack and data bank
+	tcd
+	ldx firuns
+	txs
+	pea $0000
+	plb
+	plb
+	+A8			; video page 0 shown and drawn on, no purple mouse cell
+	lda #0
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_MOUSE_CELL
+	+A16
+	rts
+.tramp	!byte $dc		; jml [FI_RUNADDR]
+	!word FI_RUNADDR
+
+FI_RUNADDR	= $12a8			; RUN: the program's address (4; after FI_ETRAMP)
 
 ; E path [addr len]: edit a text file in the screen editor (docs/editor.md), with the
 ; memory given as its buffer, or else BASIC's free memory (FILER in BASIC: "EDBF" at
@@ -5441,6 +5517,7 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "                 save memory to a file (hex; BIN if no type)", $0d
 		!tx "                 (types: hex, or TXT BIN BAS SYS DIR VAR REL ...)", $0d
 		!tx "L path addr      load a file into memory (hex)", $0d
+		!tx "RU path [addr]   load a file and run it (JSL; $020000 if no addr)", $0d
 		!tx "T path type      change a file's type", $0d
 		!tx "TY path          show a file as text", $0d
 		!tx "H path           show a file in hex (HEXDUMP)", $0d

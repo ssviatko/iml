@@ -1,4 +1,6 @@
-; The ROM filer and CATALOG for the Z80 (included by zmli.z80): ports of the 65816's
+; The ROM filer and CATALOG for the Z80 (included by zrom.z80 as ROM bank $79, $ff2000,
+; assembled for $4000; the vectors at $0018 and $0020 page it in, and the MLI's bank at
+; $2000, whose zeron it calls): ports of the 65816's
 ; (mli816c.a), with the same commands, messages and catalog format (docs/mli.md). They
 ; call the MLI like any program (RST 10h, through fimli) and keep to their own RAM.
 
@@ -85,7 +87,7 @@ fcm1:	ld a,(hl)		; after the first space)
 	jr fcm1
 fcm2:	call fiup
 	ld (ficmd),a
-	inc hl			; the second letter: only O and Y matter
+	inc hl			; the second letter: only O, Y and U matter
 	ld a,(hl)
 	dec hl
 	and $df
@@ -144,7 +146,12 @@ fcm7:	ld a,c
 fcm8:	cp 'D'
 	jp z,fidelete
 	cp 'R'
-	jp z,firename
+	jr nz,fcmr
+	ld a,(ficmd2)		; RU...: RUN; R: rename
+	cp 'U'
+	jp z,firun
+	jp firename
+fcmr:	ld a,(ficmd)
 	cp 'S'
 	jp z,fisavecmd
 	cp 'L'
@@ -190,6 +197,7 @@ fihelpcmd:
 	defm "S path addr len [TYPE=xx]",13
 	defm "              save memory (hex; BIN)",13
 	defm "L path addr   load a file (hex)",13
+	defm "RU path [addr] load and run ($6000)",13
 	defm "T path type   change a file's type",13
 	defm "TY path       show a file as text",13
 	defm "H path        show a file in hex",13
@@ -426,6 +434,7 @@ filoadcmd:			; L path addr: load a file into memory
 	jp nz,fibad
 	call fibload
 	jr c,fidone
+filoaded:
 	call fistr		; "Loaded $LLLL bytes at $AAAA"
 	defm "Loaded $",0
 	ld hl,(filen)
@@ -435,6 +444,33 @@ filoadcmd:			; L path addr: load a file into memory
 	ld hl,(fiaddr)
 	call fihex16
 	jp ficr
+
+firun:				; RU path [addr]: load a file at addr ($6000 if none) and call it
+	call fipathnums		; as the monitor's G does (it returns with RET; any register
+	jp c,fibad		; may change). Then video page 0 shown and drawn on, no purple
+	ld a,(fihastype)	; mouse cell, and the prompt
+	or a
+	jp nz,fibad
+	ld a,(finct)
+	or a
+	jr nz,fru1
+	ld hl,$6000		; (no address: $6000, where user RAM starts)
+	ld (fiaddr),hl
+	jr fru2
+fru1:	cp 1
+	jp nz,fibad
+fru2:	call fibload		; (as L)
+	jp c,fierror
+	call filoaded
+	ld hl,fru3		; the program's RET comes back here
+	push hl
+	ld hl,(fiaddr)
+	jp (hl)
+fru3:	xor a
+	ld (IO_VIEWPAGE),a
+	ld (IO_DRAWPAGE),a
+	ld (IO_MOUSE_CELL),a
+	ret
 
 fidelete:			; D path: delete a file or an empty directory, after asking
 	ld a,(FI_ARG)

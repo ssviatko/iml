@@ -12,7 +12,8 @@
 ;   G addr                call a routine (it can return to the monitor with RET)
 ;   I port                read an I/O port
 ;   O port byte           write an I/O port
-;   W [n sect]            show/set memory window n (6,8,A,C) to 8K section sect
+;   W [n sect]            show/set memory window n (6,8,A,C) to 8K section sect, or
+;                         ROM bank n (2,4: $2000, $4000) to bank sect ($F00000 + sect*8K)
 ;   ! [addr]              mini-assembler (empty line to leave, addr: to move)
 ;   H                     halt the processor
 ;   P                     the ROM filer (docs/mli.md)
@@ -22,9 +23,17 @@
 ; The soft switch bank at $dffc00-$dfffff is shadowed into $e000-$e3ff.
 ;
 ; Memory map (the Z80 machine):
-;   $0000-$5fff  ROM (write protected): this monitor from $0100, then the MLI and the ROM
-;                filer (zmli.z80). The vectors: $0010 MLI (RST 10h), $0018 filer, $0020
-;                CATALOG (the same offsets as $1010/$1018/$1020 on the 68000 and 65816)
+;   $0000-$1fff  the fixed ROM (write protected): this monitor from $0100, and the
+;                vectors: $0010 MLI (RST 10h), $0018 filer, $0020 CATALOG (the same
+;                offsets as $1010/$1018/$1020 on the 68000 and 65816)
+;   $2000-$3fff  ROM bank (IO_Z80_ROM_2, $e034): 8K of the ROM at $f00000-$ffffff
+;   $4000-$5fff  ROM bank (IO_Z80_ROM_4, $e035), likewise (docs/z80-rom-enlargement.md).
+;                Banks 0 and 1 ($f00000-$f03fff) by default, the monitor's own (empty
+;                now); the MLI is bank $78 ($ff0000, assembled for $2000) and the ROM
+;                filer and CATALOG bank $79 ($ff2000, for $4000): the vectors page them
+;                in for the call and put back the banks there were. Built as one 24K
+;                image: the fixed ROM, then the two banks; the Makefile splits it into
+;                zrom.bin ($0000) and zromx.bin ($f00000-$ffffff)
 ;   $6000-$dfff  the memory windows (8K each, docs: memio_driver.h): user RAM
 ;   $e000-$e3ff  the soft switches
 ;   $e400-$ffff  system RAM: the monitor's variables ($e400-$e4ff), the MLI's and the
@@ -34,11 +43,11 @@
 
 	jp romstart
 pad10:	ds $10-pad10,$ff
-	jp mli			; $0010: the MLI (RST 10h, then DEFB call, DEFW params)
+	jp mliv			; $0010: the MLI (RST 10h, then DEFB call, DEFW params)
 pad18:	ds $18-pad18,$ff
-	jp filer		; $0018: the ROM filer
+	jp filerv		; $0018: the ROM filer
 pad20:	ds $20-pad20,$ff
-	jp catalog		; $0020: CATALOG (HL = a counted pathname, 0: the prefix)
+	jp catv			; $0020: CATALOG (HL = a counted pathname, 0: the prefix)
 
 zpempty:
 	ds $100-zpempty,$ff
@@ -58,6 +67,8 @@ IO_VIEWPAGE: equ $e018	; the video page shown (0-3)
 IO_MOUSE_CELL: equ $e006	; $80: the purple mouse cell in text modes
 IO_DRAWPAGE: equ $e019	; the video page drawn on (0-3)
 IO_POWEROFF: equ $e0bd
+IO_Z80_ROM_2: equ $e034	; the ROM bank at $2000-$3fff
+IO_Z80_ROM_4: equ $e035	; and at $4000-$5fff
 
 ; RAM: the monitor's variables, $e400-$e4dd in the system RAM (the ROM is $0000-$5fff; the
 ; MLI and the filer use $e500 up, docs/mli.md)
@@ -85,6 +96,8 @@ a_cls1: equ $e498	; assembler: digits in the second number
 a_val0: equ $e499	; assembler: first number
 a_val1: equ $e49b	; assembler: second number
 inbuf: equ $e49d	; assembler: normalized input line (64, to $e4dc)
+bk_a: equ $e4f0		; the ROM vectors: A while the banks change
+bk_tr: equ $e4f1	; and JP routine, for the filer's and CATALOG's (3)
 
 	org $100
 
@@ -97,6 +110,10 @@ romstart:
 	ld a,7
 	ld (IO_CON_COLOR),a	; light grey on black
 	call pagezero
+	ld (IO_Z80_ROM_2),a	; (A = 0) the ROM banks: $f00000 at $2000, $f02000 at $4000
+	inc a
+	ld (IO_Z80_ROM_4),a
+	dec a
 	ld (mlimagic),a		; (A = 0) the MLI sets itself up again at its next call:
 	ld (mlimagic+1),a	; nothing open, the boot prefix
 	ld a,8
@@ -657,11 +674,18 @@ cmd_o:
 cmd_w:
 	call gethex
 	jr c,w_show
-	ld a,e			; window 6,8,A,C is switch $33,$30,$31,$32
+	ld a,e			; window 6,8,A,C is switch $33,$30,$31,$32; ROM bank 2, 4 is
+	ld b,$34		; $34, $35
+	cp 2
+	jr z,w_set
+	inc b
+	cp 4
+	jr z,w_set
 	srl a
 	and 3
 	or $30
 	ld b,a
+w_set:
 	call gethex
 	jp c,err
 	ld h,$e0
@@ -670,7 +694,7 @@ cmd_w:
 	ret
 w_show:
 	ld hl,wtab
-	ld b,4
+	ld b,6
 ws1:
 	ld a,(hl)
 	inc hl
@@ -687,7 +711,7 @@ ws1:
 	djnz ws1
 	jp crlf
 wtab:
-	defb '6',$33,'8',$30,'A',$31,'C',$32
+	defb '2',$34,'4',$35,'6',$33,'8',$30,'A',$31,'C',$32
 
 cmd_h:
 	halt
@@ -1976,6 +2000,90 @@ t_blk:
 t_ed7:
 	defm "LD I,A",0,"LD R,A",0,"LD A,I",0,"LD A,R",0,"RRD",0,"RLD",0,"NOP",0,"NOP",0
 
-	include "zmli.z80"	; the MLI, the ROM filer and CATALOG
+; ---------------------------------------------------------------- the ROM vectors
 
-romend:
+; They page in the bank of the MLI, the filer or CATALOG, call it, and put back the
+; banks there were: the vectors work whatever banks a program has paged in (the MLI's
+; inline bytes are read here, before its bank replaces the caller's). Every register
+; they don't return something in is kept, the flags too
+
+MLIBANK: equ $78		; $ff0000: the MLI, at $2000 (IO_Z80_ROM_2)
+FIBANK: equ $79			; $ff2000: the ROM filer and CATALOG, at $4000 (IO_Z80_ROM_4)
+
+mliv:				; RST 10h: DEFB call, DEFW params follow the RST
+	ex (sp),hl		; the inline bytes -> callno, parm; back past them
+	ld a,(hl)
+	ld (callno),a
+	inc hl
+	ld a,(hl)
+	ld (parm),a
+	inc hl
+	ld a,(hl)
+	ld (parm+1),a
+	inc hl
+	ex (sp),hl
+	ld a,(IO_Z80_ROM_2)	; (the bank there was, on the stack)
+	push af
+	ld a,MLIBANK
+	ld (IO_Z80_ROM_2),a
+	call mli		; A = the error, and Z and carry
+	ld (bk_a),a
+	ex (sp),hl
+	ld a,h
+	ld (IO_Z80_ROM_2),a
+	pop hl
+	ld a,(bk_a)
+	ret
+
+filerv:				; $0018: the ROM filer (the MLI's bank too: it calls zeron)
+	ld (bk_a),a
+	push hl
+	ld hl,filer
+	jr bothv
+catv:				; $0020: CATALOG
+	ld (bk_a),a
+	push hl
+	ld hl,catalog
+bothv:	ld (bk_tr+1),hl
+	ld a,$c3		; (JP)
+	ld (bk_tr),a
+	pop hl
+	ld a,(IO_Z80_ROM_2)	; the banks there were, on the stack
+	push af
+	ld a,(IO_Z80_ROM_4)
+	push af
+	ld a,MLIBANK
+	ld (IO_Z80_ROM_2),a
+	ld a,FIBANK
+	ld (IO_Z80_ROM_4),a
+	ld a,(bk_a)
+	call bk_tr
+	ld (bk_a),a
+	ex (sp),hl
+	ld a,h
+	ld (IO_Z80_ROM_4),a
+	pop hl
+	ex (sp),hl
+	ld a,h
+	ld (IO_Z80_ROM_2),a
+	pop hl
+	ld a,(bk_a)
+	ret
+
+romend:				; (the end of the fixed ROM: past $1fff is an error here)
+	ds $2000-romend,$ff
+
+; ---------------------------------------------------------------- bank $78: the MLI
+
+	org $2000
+	include "zmli.z80"	; the MLI
+mliend:
+	ds $4000-mliend,$ff
+
+; ---------------------------------------------------------------- bank $79: the filer
+
+	org $4000
+	include "zfiler.z80"	; the ROM filer and CATALOG
+filerend:
+	ds $6000-filerend,$ff
+

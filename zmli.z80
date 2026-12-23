@@ -1,12 +1,13 @@
-; IML MLI and ROM filer for the Z80 (see docs/mli.md). Included at the end of zrom.z80,
-; after the monitor, so it's part of the Z80 ROM ($0000-$5fff).
+; IML MLI for the Z80 (see docs/mli.md). Included by zrom.z80 as ROM bank $78 ($ff0000),
+; assembled for $2000 (IO_Z80_ROM_2); the vector at $0010 (mliv) pages it in.
 ;
 ; The MLI is a port of prodos.c, routine for routine, like the 68000 and 65816 MLIs: the
 ; same routine names (fullpath, lookup, alloc, release, mapblock, loaddata, flushfcb ...),
 ; the same logic, the same errors and the same blocks on the disk. The ROM filer and
 ; CATALOG after it are ports of the 65816's (mli816c.a).
 ;
-; Calling the MLI (the vector at $0010):
+; Calling the MLI (the vector at $0010, which reads the inline bytes into callno and parm,
+; pages this bank in and calls mli):
 ;	rst $10
 ;	defb call		; the call number ($C0 ...)
 ;	defw params		; the parameter table (a Z80 address)
@@ -193,26 +194,12 @@ se_have:	equ $e59f
 
 ; ---------------------------------------------------------------- the entry
 
-mli:				; RST 10h (the vector at $0010)
+mli:				; from the vector at $0010 (mliv): callno and parm set
 	push bc
 	push de
 	push hl
 	push ix
 	push iy
-	ld ix,0
-	add ix,sp
-	ld l,(ix+10)		; the inline bytes: the call number, then the parameter table
-	ld h,(ix+11)
-	ld a,(hl)
-	ld (callno),a
-	inc hl
-	ld e,(hl)
-	inc hl
-	ld d,(hl)
-	inc hl
-	ld (ix+10),l		; return past them
-	ld (ix+11),h
-	ld (parm),de
 	ld hl,(mlimagic)
 	ld de,MAGIC
 	or a
@@ -3372,4 +3359,3 @@ c_getbuf:			; +1 ref_num, +2 io_buffer (returned)
 	xor a
 	ret
 
-	include "zfiler.z80"	; the ROM filer and CATALOG

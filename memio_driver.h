@@ -313,6 +313,17 @@ const static uint32_t IO_Z80_WINDOW_A = 0x31;
 const static uint32_t IO_Z80_WINDOW_C = 0x32;
 const static uint32_t IO_Z80_WINDOW_6 = 0x33;
 
+// The Z80's ROM banks (the Z80 machine only; docs/z80-rom-enlargement.md). The Z80 sees 8K of
+// fixed ROM at 0x0000-0x1fff; 0x2000-0x3fff and 0x4000-0x5fff show 8K banks of the 1MB ROM at
+// 0xf00000-0xffffff: writing N (its low 7 bits) to one of these switches shows the bank at
+// 0xf00000 + N*0x2000. Both are ROM (writes are ignored). Reading a switch gives its bank.
+//   IO_Z80_ROM_2 -> 0x2000-0x3fff   (power-on value 0x00: 0xf00000-0xf01fff)
+//   IO_Z80_ROM_4 -> 0x4000-0x5fff   (power-on value 0x01: 0xf02000-0xf03fff)
+// The MLI is bank 0x78 (0xff0000) and the ROM filer bank 0x79 (0xff2000): the vectors at
+// 0x0010, 0x0018 and 0x0020 page them in for the call and put back the banks there were.
+const static uint32_t IO_Z80_ROM_2 = 0x34;
+const static uint32_t IO_Z80_ROM_4 = 0x35;
+
 // command format for floating point operations:
 // bit 7: 0=float 1=double
 // bit 6: 0=accumulator, 1=argument
@@ -393,7 +404,9 @@ const static uint16_t IO_CMD_SND_SOLO = 0xFB2C;		// FB2C-FB2F: byte n of IO_SND_
 const static uint16_t IO_CMD_SND_END = 0xFB40;
 
 // Z80 constants
-const static uint16_t Z80_ROM_END = 0x5fff;	// the Z80 ROM: monitor, MLI, filer (24K)
+const static uint16_t Z80_ROM_END = 0x1fff;	// the Z80's fixed ROM: the monitor (8K)
+const static uint32_t Z80_XROM = 0xf00000;	// the Z80's banked ROM (1MB): the MLI, the filer
+const static uint32_t Z80_XROM_SIZE = 0x100000;
 
 // Low memory that is subject to shadowing: 0x6000-0xdfff are the four 8K windows above, and
 // 0xe000-0xe3ff always shadows the soft switch bank at 0xdffc00-0xdfffff.
