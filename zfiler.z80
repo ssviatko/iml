@@ -169,6 +169,8 @@ fcm9:	cp 'H'
 	jp z,fimkdir
 	cp 'E'
 	jp z,fiedit
+	cp 'F'
+	jp z,fiforth
 	cp '?'
 	jp z,fihelpcmd
 	cp 'Q'
@@ -204,6 +206,7 @@ fihelpcmd:
 	defm "H path        show a file in hex",13
 	defm "E path [addr len] edit a text file",13
 	defm "              (the screen editor; hex: its buffer)",13
+	defm "F [path]      Forth (INCLUDE path first)",13
 	defm "Q             quit",13
 	defm "?             these commands",13,0
 	ret
@@ -240,6 +243,14 @@ fed1:	ld hl,(filen)
 	ld (fi_etab+11),a
 	ld hl,fi_etab
 	jp $002b		; (the EDIT vector's file entry)
+
+fiforth:			; F [path]: Forth (docs/forth.md), INCLUDEing the file path
+	ld hl,0			; first if there is one (its vector: BYE comes back here)
+	ld a,(FI_ARG)
+	or a
+	jp z,$0030
+	ld hl,FI_ARG
+	jp $0030
 
 fimlip:				; the MLI call A with the parameter table HL: A = the error,
 	ld (fi_tramp+2),hl	; carry set if there is one (through a RAM trampoline: the call

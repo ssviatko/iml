@@ -18,6 +18,7 @@
 ;   H                     halt the processor
 ;   P                     the ROM filer (docs/mli.md)
 ;   X addr size           the screen editor (docs/editor.md) on the text at addr
+;   L [path]              Forth (docs/forth.md), INCLUDEing the file path first
 ;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
@@ -27,15 +28,17 @@
 ;   $0000-$1fff  the fixed ROM (write protected): this monitor from $0100, and the
 ;                vectors: $0010 MLI (RST 10h), $0018 filer, $0020 CATALOG, $0028 EDIT
 ;                (and $002B, the editor on a file) (the same offsets as $1010/$1018/
-;                $1020/$1028 on the 68000 and 65816)
+;                $1020/$1028 on the 68000 and 65816), $0030 Forth (the Z80's own)
 ;   $2000-$3fff  ROM bank (IO_Z80_ROM_2, $e034): 8K of the ROM at $f00000-$ffffff
 ;   $4000-$5fff  ROM bank (IO_Z80_ROM_4, $e035), likewise (docs/z80-rom-enlargement.md).
 ;                Banks 0 and 1 ($f00000-$f03fff) by default, the monitor's own (empty
 ;                now); the MLI is bank $78 ($ff0000, assembled for $2000) and the ROM
 ;                filer and CATALOG bank $79 ($ff2000, for $4000), the screen editor
-;                bank $7A ($ff4000, for $2000): the vectors page them in for the call
-;                and put back the banks there were. Built as one 32K image: the fixed
-;                ROM, then the three banks; the Makefile splits it into
+;                bank $7A ($ff4000, for $2000), Forth banks $7B and $7C ($ff6000 and
+;                $ff8000, for $2000-$5fff): the vectors page them in for the call
+;                and put back the banks there were. Built as one 48K image: the fixed
+;                ROM, then the MLI, filer and editor banks, then Forth's 16K; the
+;                Makefile splits it into
 ;                zrom.bin ($0000) and zromx.bin ($f00000-$ffffff)
 ;   $6000-$dfff  the memory windows (8K each, docs: memio_driver.h): user RAM
 ;   $e000-$e3ff  the soft switches
@@ -55,6 +58,8 @@ pad20:	ds $20-pad20,$ff
 pad28:	ds $28-pad28,$ff
 	jp editv		; $0028: EDIT, the screen editor (HL = the table)
 	jp editfv		; $002B: the screen editor on a file (the table's +9: its name)
+pad30:	ds $30-pad30,$ff
+	jp forthv		; $0030: Forth (HL = a counted pathname to INCLUDE, or 0)
 
 zpempty:
 	ds $100-zpempty,$ff
@@ -208,6 +213,8 @@ cmdtab:
 	defw cmd_p
 	defb 'X'
 	defw cmd_x
+	defb 'L'
+	defw cmd_l
 	defb '?'
 	defw cmd_help
 	defb 0
@@ -730,6 +737,34 @@ cmd_h:
 
 ; X addr size: the screen editor (through its vector) on the text at addr, in a buffer of
 ; size bytes (hex), then "Length $nnnnnn"
+; L [path]: Forth (docs/forth.md), INCLUDEing the file path first if there is one
+cmd_l:
+	call skipsp
+	ld a,(hl)
+	or a
+	jr z,ml_none
+	ld de,inbuf+1		; (a counted copy of the path)
+	ld b,0
+ml_1:	ld a,(hl)
+	or a
+	jr z,ml_2
+	cp ' '
+	jr z,ml_2
+	ld (de),a
+	inc hl
+	inc de
+	inc b
+	ld a,b
+	cp 63
+	jr c,ml_1
+ml_2:	ld a,b
+	ld (inbuf),a
+	ld hl,inbuf
+	jp $0030
+ml_none:
+	ld hl,0
+	jp $0030
+
 cmd_x:
 	call gethex
 	jp c,err
@@ -782,6 +817,7 @@ cmd_help:
 	defm "H          halt",13
 	defm "P          filer",13
 	defm "X a s      edit text",13
+	defm "L [path]   Forth",13
 	defm "PO         power off",13,0
 	ret
 
@@ -2044,6 +2080,8 @@ t_ed7:
 MLIBANK: equ $78		; $ff0000: the MLI, at $2000 (IO_Z80_ROM_2)
 FIBANK: equ $79			; $ff2000: the ROM filer and CATALOG, at $4000 (IO_Z80_ROM_4)
 EDBANK: equ $7a			; $ff4000: the screen editor, at $2000
+FOBANK2: equ $7b		; $ff6000 and $ff8000: Forth, at $2000-$5fff
+FOBANK4: equ $7c
 
 mliv:				; RST 10h: DEFB call, DEFW params follow the RST
 	ex (sp),hl		; the inline bytes -> callno, parm; back past them
@@ -2070,6 +2108,13 @@ mliv:				; RST 10h: DEFB call, DEFW params follow the RST
 	ld a,(bk_a)
 	ret
 
+forthv:				; $0030: Forth (HL = a pathname to INCLUDE first, or 0)
+	ld (bk_a),a
+	push hl
+	ld hl,$2000		; (its cold start)
+	ld (bk_tr+1),hl
+	ld hl,FOBANK2+FOBANK4*256
+	jp bankv
 filerv:				; $0018: the ROM filer (the MLI's bank too: it calls zeron)
 	ld (bk_a),a
 	push hl
@@ -2144,4 +2189,11 @@ filerend:
 	include "zedit.z80"	; the screen editor
 editend:
 	ds $4000-editend,$ff
+
+; ---------------------------------------------------------------- banks $7B-$7C: Forth
+
+	org $2000
+	include "zforth.z80"	; Forth (docs/forth.md): 16K, $2000-$5fff
+forthend:
+	ds $6000-forthend,$ff
 

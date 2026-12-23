@@ -339,6 +339,9 @@ way.
     $0028   EDIT      the screen editor (HL = the parameter table)
     $002B   EDIT      the screen editor on a file (the table's +9: its name)
 
+(Forth's EDIT name, docs/forth.md, calls $002B with the free memory above its dictionary
+as the buffer.)
+
 The table has the same layout as on the other CPUs, but only the low two bytes of each
 field are used (put 0 in the third): +0 the buffer's address, +3 its size (up to
 $FFFF), +6 the length returned, and for $002B, +9 a pointer to the counted file name.

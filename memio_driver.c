@@ -211,6 +211,8 @@ void mem_driver_startup()
 	memset(g_shm_ptr + IOSTART + IO_G3_FIRST, 0, IO_KEYMAP - IO_G3_FIRST);
 	g3d_reset((unsigned char *)g_shm_ptr);
 	mouse_clear();
+	kbd_clear(); // an empty key queue: the shared memory may still hold the size and the
+	             // waiting key of a server that was killed with keys queued
 	snd_reset();
 	tempo_reset();
 }

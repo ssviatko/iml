@@ -261,7 +261,7 @@ O lists the volumes, P sets the prefix, C catalogs, D deletes, R renames, M make
 a directory, CO copies, S and L save and load memory, RU loads a file and runs it
 (at $20000 on the 68000, $020000 on the 65816 and $6000 on the Z80 if no address
 is given), T sets a file's type, TY and H show a file as text or in hex, E edits
-a text file in the screen editor, Q quits); the 68000 and the 65816 also have BASIC
+a text file in the screen editor, F starts Forth on the Z80, Q quits); the 68000 and the 65816 also have BASIC
 file I/O (OPEN, PRINT #, INPUT #, CLOSE, CATALOG, PREFIX ...; see BASIC_README).
 The MLI's READ and WRITE move whole blocks straight between the disk and the
 caller's buffer and copy the rest with the DMA, rather than byte by byte. The volumes
@@ -546,21 +546,27 @@ zromx.bin at $F00000-$FFFFFF (the banked ROM, 1MB), both made from zrom.z80
 disassembler and a mini-assembler (? lists its commands; numbers are hex). It
 starts in mode 9 (80 columns; M 8 for 40, M A for 160). The MLI (zmli.z80), the ROM
 filer (zfiler.z80) and the screen editor (zedit.z80) are ROM banks $78, $79 and $7A
-($FF0000, $FF2000, $FF4000), paged in by their vectors and put back afterwards
-(docs/z80-rom-enlargement.md); zrom.z80 assembles to one 32K image (the fixed ROM and
-the three banks) that the Makefile splits into zrom.bin and zromx.bin. X addr size
-runs the editor, P the filer (with RU to load and run a program, $6000 if no address,
-and E to edit a text file); PO powers the machine off. There is no BASIC on the Z80.
+($FF0000, $FF2000, $FF4000), and Forth (zforth.z80) banks $7B and $7C ($FF6000-$FF9FFF),
+paged in by their vectors and put back afterwards (docs/z80-rom-enlargement.md);
+zrom.z80 assembles to one 48K image (the fixed ROM, the three 8K banks and Forth's 16K)
+that the Makefile splits into zrom.bin and zromx.bin. X addr size runs the editor, P
+the filer (with RU to load and run a program, $6000 if no address, E to edit a text
+file and F to start Forth); PO powers the machine off. There is no BASIC on the Z80:
+it has Forth instead. L (or L path, to INCLUDE a file first) starts it: a native code
+Forth compiler (Forth 2012 core, files, exceptions) whose programs SAVE and TURNKEY
+save as BIN files that the filer's RU runs directly. docs/forth.md is its manual and
+language reference.
 The Z80 sees a 64K window onto the 16MB space:
 
 0000-1FFF - Fixed ROM: vectors (0010 MLI, called with RST 10h; 0018 the filer;
-            0020 CATALOG; 0028 EDIT, and 002B the editor on a file), the monitor
-            at 0100
+            0020 CATALOG; 0028 EDIT, and 002B the editor on a file; 0030 Forth),
+            the monitor at 0100
 2000-3FFF - ROM bank: 8K of $F00000-$FFFFFF (soft switch $DFFC34, seen at $E034;
             the monitor's W 2), bank 0 at reset; the MLI or the editor while it
-            runs
+            runs, Forth's first half while Forth runs
 4000-5FFF - ROM bank (soft switch $DFFC35, at $E035; W 4), bank 1 at reset; the
-            filer and CATALOG while they run
+            filer and CATALOG while they run, Forth's second half while Forth
+            runs
 6000-DFFF - Four 8K memory windows onto the lower 2MB (soft switches $DFFC30-
             $DFFC33, the monitor's W command; memio_driver.h). They start out
             mapped onto themselves: plain RAM for programs

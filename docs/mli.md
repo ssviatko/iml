@@ -411,8 +411,11 @@ windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". RU (RUN) loads the s
 at $6000 if no address is given, then calls it. COPY moves 512 bytes at a
 time. E path [addr len] edits a text file in the screen editor (zedit.z80, docs/editor.md):
 addr and len are 16 bits, and without them the buffer is $6000-$DFFF ($8000 bytes). The
-filer calls the editor's file entry ($002B) with the table at $E5DC. The help (?) is short
-enough for 40 columns (M 8; the monitor starts in mode 9, 80 columns).
+filer calls the editor's file entry ($002B) with the table at $E5DC. F [path] (the ROM filer
+only) starts Forth (docs/forth.md) through its vector ($0030), INCLUDEing the file path first
+if there is one; BYE comes back to the filer. A program Forth saved (SAVE, TURNKEY) is a BIN
+file for $6000, which RU runs. The help (?) is short enough for 40 columns (M 8; the monitor
+starts in mode 9, 80 columns).
 
 BASIC
 -----
