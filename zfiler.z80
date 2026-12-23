@@ -63,6 +63,7 @@ fidate:		equ $e5d3	; (2)
 fitime:		equ $e5d5	; (2)
 finum:		equ $e5d7	; (4)
 fiwidth:	equ $e5db
+fi_etab:	equ $e5dc	; E: the editor's parameter table (12)
 				; (to $e5db)
 
 ; ---------------------------------------------------------------- the ROM filer
@@ -201,14 +202,44 @@ fihelpcmd:
 	defm "T path type   change a file's type",13
 	defm "TY path       show a file as text",13
 	defm "H path        show a file in hex",13
+	defm "E path [addr len] edit a text file",13
+	defm "              (the screen editor; hex: its buffer)",13
 	defm "Q             quit",13
 	defm "?             these commands",13,0
 	ret
 
-fiedit:				; E: there's no screen editor on the Z80
-	call fistr
-	defm "No editor",13,0
-	ret
+fiedit:				; E path [addr len]: edit a text file in the screen editor
+	call fipathnums		; (docs/editor.md), with the memory given as its buffer (hex),
+	jp c,fibad		; or else user RAM, $6000-$DFFF
+	ld a,(fihastype)
+	or a
+	jp nz,fibad
+	ld a,(finct)
+	cp 2
+	jr z,fed1
+	or a
+	jp nz,fibad
+	ld hl,$6000
+	ld (fiaddr),hl
+	ld hl,$8000
+	ld (filen),hl
+fed1:	ld hl,(filen)
+	ld a,h
+	or l
+	ret z
+	ld hl,(fiaddr)		; an empty text: the file is loaded into it
+	ld (hl),0
+	ld (fi_etab),hl
+	ld hl,(filen)
+	ld (fi_etab+3),hl
+	ld hl,FI_ARG2
+	ld (fi_etab+9),hl
+	xor a
+	ld (fi_etab+2),a
+	ld (fi_etab+5),a
+	ld (fi_etab+11),a
+	ld hl,fi_etab
+	jp $002b		; (the EDIT vector's file entry)
 
 fimlip:				; the MLI call A with the parameter table HL: A = the error,
 	ld (fi_tramp+2),hl	; carry set if there is one (through a RAM trampoline: the call

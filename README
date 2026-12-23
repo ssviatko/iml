@@ -480,8 +480,9 @@ z80 - Zilog Z80 emulator. It loads zrom.bin at $0000 (the fixed ROM, 8K) and
 zromx.bin at $F00000-$FFFFFF (the banked ROM, 1MB), both made from zrom.z80
 (assembled with z80asm). The fixed ROM holds a machine language monitor with a
 disassembler and a mini-assembler (? lists its commands; numbers are hex); the
-MLI (zmli.z80) and the ROM filer (zfiler.z80) are ROM banks $78 and $79
-($FF0000, $FF2000), paged in by their vectors (docs/z80-rom-enlargement.md).
+MLI (zmli.z80), the ROM filer (zfiler.z80) and the screen editor (zedit.z80) are ROM
+banks $78, $79 and $7A ($FF0000, $FF2000, $FF4000), paged in by their vectors
+(docs/z80-rom-enlargement.md); X addr size runs the editor.
 P runs the filer; PO powers the machine off. The Z80 sees a 64K window onto the
 16MB space:
 

@@ -121,6 +121,15 @@ e_vpage		equ	140		; the video page shown, as it was (the editor uses page 0)
 e_dpage		equ	141		; the video page drawn on, as it was
 e_cols		equ	144		; (l) the screen's columns (80 or 160)
 e_rows		equ	148		; (l) the text's rows (33 or 67; the status bar below them)
+; what has changed since the screen was drawn (update draws only that)
+e_dlo		equ	152		; (l) the first position in the text that changed (-1: none)
+e_rlen		equ	156		; (l) e_len when it was drawn
+e_obks		equ	160		; (l) the block then (moved with the text, as e_bks and
+e_obke		equ	164		; (l) e_bke are)
+e_oblk		equ	168		; e_blk then
+e_ocr		equ	169		; e_showcr then
+e_dall		equ	170		; the change may go past the cursor's line (a return, a
+					; block, a file): the rows from e_dlo's down are drawn again
 
 ; ---------------------------------------------------------------- macros
 
@@ -319,22 +328,25 @@ edstart:
 	bsr copyname
 	bsr loadfile
 
-; the main loop: show the text (unless more keys are waiting), then do a key. After a
-; drag only the rows whose colors changed are drawn again (prender)
+; the main loop: show what changed (unless more keys are waiting), then do a key. After
+; a drag only the rows whose colors changed are drawn again (prender)
 .main:
 	bsr visible
 	tst.b IO_KEYQ_SIZE
 	bne .sk
 	tst.b e_part(a5)
 	beq .fr
+	cmp.l #-1,e_dlo(a5)		; (and the text hasn't changed)
+	bne .fr
 	bsr prender
 	bra .k
 .fr:
-	bsr render
+	bsr update
 	bra .k
 .sk:
-	moveq #-1,d0			; (not drawn: the next time all of it)
-	move.l d0,e_rtop(a5)
+	cmp.l #-1,e_dlo(a5)		; (not drawn: by the time it is, the cursor may be on
+	beq .k				; another line)
+	move.b #1,e_dall(a5)
 .k:
 	clr.b e_part(a5)
 	bsr getev
@@ -945,6 +957,8 @@ typechar:
 	beq .i
 	move.b d0,(a0)
 	move.b #1,e_mod(a5)
+	move.l d1,d0
+	bsr dmark
 	addq.l #1,e_cur(a5)
 	rts
 .i:
@@ -956,6 +970,10 @@ tcins:
 	move.l e_cur(a5),d0
 	bsr gap
 	move.b d2,(a4,d0.l)
+	cmp.b #13,d2
+	bne .nr
+	move.b #1,e_dall(a5)
+.nr:
 	addq.l #1,e_cur(a5)
 .r:
 	rts
@@ -973,6 +991,7 @@ k_split:
 	move.l e_cur(a5),d0
 	bsr gap
 	move.b #13,(a4,d0.l)
+	move.b #1,e_dall(a5)
 .r:
 	rts
 
@@ -1283,6 +1302,8 @@ joined:
 ; reverse the bytes from D0 up to D5 (the text joined). Keeps all but A0-A1, D6
 reverse:
 	move.b #1,e_mod(a5)
+	bsr dmark
+	move.b #1,e_dall(a5)
 	lea (a4,d0.l),a0
 	lea (a4,d5.l),a1
 .l:
@@ -1332,6 +1353,7 @@ readopen:
 	bcs fclose			; (room said "Buffer full")
 	move.l e_cur(a5),d0
 	bsr gap
+	move.b #1,e_dall(a5)
 	clr.l e_got(a5)
 .rd:
 	move.l e_n(a5),d2
@@ -1808,6 +1830,11 @@ setga:
 gap:
 	move.l d2,-(sp)
 	move.b #1,e_mod(a5)
+	bsr dmark
+	cmp.l #1,d1			; (more than one byte: they may hold a return)
+	beq .0
+	move.b #1,e_dall(a5)
+.0:
 	bsr gapto
 	add.l d1,e_gs(a5)
 	sub.l d1,e_gl(a5)
@@ -1823,6 +1850,16 @@ gap:
 	bls .2
 	add.l d1,e_bke(a5)
 .2:
+	move.l e_obks(a5),d2		; (the block as drawn, the same)
+	cmp.l d0,d2
+	bcs .3
+	add.l d1,e_obks(a5)
+.3:
+	move.l e_obke(a5),d2
+	cmp.l d0,d2
+	bls .4
+	add.l d1,e_obke(a5)
+.4:
 	move.l (sp)+,d2
 	rts
 
@@ -1834,6 +1871,18 @@ cut:
 	beq .r
 	move.b #1,e_mod(a5)
 	bsr gapto
+	bsr dmark
+	move.l e_gea(a5),a0		; a return among them: the rows below change too
+	move.l d1,d3
+.cs:
+	cmp.b #13,(a0)+
+	beq .cr
+	subq.l #1,d3
+	bne .cs
+	bra .cd
+.cr:
+	move.b #1,e_dall(a5)
+.cd:
 	add.l d1,e_gl(a5)
 	sub.l d1,e_len(a5)
 	bsr setga
@@ -1842,6 +1891,10 @@ cut:
 	lea e_bks(a5),a0
 	bsr .adj
 	lea e_bke(a5),a0
+	bsr .adj
+	lea e_obks(a5),a0
+	bsr .adj
+	lea e_obke(a5),a0
 	bsr .adj
 	cmp.l e_top(a5),d0
 	bcc .r
@@ -1962,6 +2015,7 @@ render:
 	moveq #0,d7			; past the end of the text
 	moveq #0,d6			; the row
 	lea E_ROWS,a2
+rnloop:					; (update: from row D6, its entry at A2)
 .row:
 	move.l d2,(a2)+
 	cmp.w e_rows+2(a5),d6
@@ -1973,6 +2027,7 @@ render:
 	move.l e_top(a5),e_rtop(a5)
 	move.l e_lcol(a5),e_rlcol(a5)
 	bsr rfin
+	bsr snap
 	movem.l (sp)+,d0-d7/a0-a3
 	rts
 
@@ -2012,7 +2067,113 @@ prender:
 	bra .r
 .f:
 	bsr rfin
+	bsr snap
 	movem.l (sp)+,d0-d7/a0-a3
+	rts
+
+; show what has changed since the screen was drawn: all of it if it has moved (up, down
+; or sideways), the block was marked, hidden or moved, or returns were shown or hidden;
+; else the rows from e_dlo's down if the change may go past the cursor's line (e_dall),
+; else the cursor's row if the text changed (the rows below it as they were, moved in
+; the text), and always the status bar and the cursor
+update:
+	move.l e_top(a5),d0
+	cmp.l e_rtop(a5),d0
+	bne render
+	move.l e_lcol(a5),d0
+	cmp.l e_rlcol(a5),d0
+	bne render
+	move.l e_bks(a5),d0
+	cmp.l e_obks(a5),d0
+	bne render
+	move.l e_bke(a5),d0
+	cmp.l e_obke(a5),d0
+	bne render
+	move.b e_blk(a5),d0
+	cmp.b e_oblk(a5),d0
+	bne render
+	move.b e_showcr(a5),d0
+	cmp.b e_ocr(a5),d0
+	bne render
+	movem.l d0-d7/a0-a3,-(sp)
+	bsr mhide			; (its cell may be drawn again)
+	move.l e_dlo(a5),d0
+	cmp.l #-1,d0
+	beq .fin			; (the text hasn't changed)
+	move.l e_len(a5),d5
+	moveq #0,d7
+	tst.b e_dall(a5)
+	bne .from
+	move.l e_row(a5),d6		; the cursor's row
+	move.l e_cur(a5),d0
+	bsr linestart
+	move.l d0,d2
+	PHYS d2,a3
+	bsr .vid
+	bsr drow
+	move.l e_len(a5),d0		; the rows below: where they start moved
+	sub.l e_rlen(a5),d0
+	lea E_ROWS+4,a2
+	move.l d6,d1
+	lsl.l #2,d1
+	adda.l d1,a2
+	move.l e_rows(a5),d1		; (the rows after it, and the end of the last)
+	sub.l d6,d1
+.sh:
+	add.l d0,(a2)+
+	subq.l #1,d1
+	bne .sh
+.fin:
+	bsr rfin
+	bsr snap
+	movem.l (sp)+,d0-d7/a0-a3
+	rts
+.from:					; the rows from the one before e_dlo down (it starts
+	lea E_ROWS+4,a2			; sooner, so its start hasn't moved)
+	moveq #0,d6
+	move.l e_rows(a5),d1
+	subq.l #1,d1
+	beq .fr
+.fl:
+	cmp.l (a2)+,d0
+	bls .fr
+	addq.l #1,d6
+	subq.l #1,d1
+	bne .fl
+.fr:
+	lea E_ROWS,a2
+	move.l d6,d1
+	lsl.l #2,d1
+	adda.l d1,a2
+	move.l (a2),d2
+	PHYS d2,a3
+	bsr .vid
+	bra rnloop			; (render's loop, from that row: it pulls the registers)
+.vid:					; A1 = row D6 on the screen
+	move.l d6,d1
+	mulu e_cols+2(a5),d1
+	add.l d1,d1
+	lea VID,a1
+	adda.l d1,a1
+	rts
+
+; the screen as drawn: nothing has changed since. Keeps all
+snap:
+	move.l e_len(a5),e_rlen(a5)
+	move.l e_bks(a5),e_obks(a5)
+	move.l e_bke(a5),e_obke(a5)
+	move.b e_blk(a5),e_oblk(a5)
+	move.b e_showcr(a5),e_ocr(a5)
+	move.l #-1,e_dlo(a5)
+	clr.b e_dall(a5)
+	rts
+
+; the text from D0 has changed (e_dlo the smallest). Keeps all
+dmark:
+	cmp.l e_dlo(a5),d0
+	bcc .r
+	move.l d0,e_dlo(a5)
+.r:
 	rts
 
 ; the status bar, the cursor and the mouse cursor (render, prender)

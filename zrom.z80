@@ -17,6 +17,7 @@
 ;   ! [addr]              mini-assembler (empty line to leave, addr: to move)
 ;   H                     halt the processor
 ;   P                     the ROM filer (docs/mli.md)
+;   X addr size           the screen editor (docs/editor.md) on the text at addr
 ;   PO                    power off (the machine stops and the console quits)
 ;   ?                     help
 ;
@@ -24,20 +25,23 @@
 ;
 ; Memory map (the Z80 machine):
 ;   $0000-$1fff  the fixed ROM (write protected): this monitor from $0100, and the
-;                vectors: $0010 MLI (RST 10h), $0018 filer, $0020 CATALOG (the same
-;                offsets as $1010/$1018/$1020 on the 68000 and 65816)
+;                vectors: $0010 MLI (RST 10h), $0018 filer, $0020 CATALOG, $0028 EDIT
+;                (and $002B, the editor on a file) (the same offsets as $1010/$1018/
+;                $1020/$1028 on the 68000 and 65816)
 ;   $2000-$3fff  ROM bank (IO_Z80_ROM_2, $e034): 8K of the ROM at $f00000-$ffffff
 ;   $4000-$5fff  ROM bank (IO_Z80_ROM_4, $e035), likewise (docs/z80-rom-enlargement.md).
 ;                Banks 0 and 1 ($f00000-$f03fff) by default, the monitor's own (empty
 ;                now); the MLI is bank $78 ($ff0000, assembled for $2000) and the ROM
-;                filer and CATALOG bank $79 ($ff2000, for $4000): the vectors page them
-;                in for the call and put back the banks there were. Built as one 24K
-;                image: the fixed ROM, then the two banks; the Makefile splits it into
+;                filer and CATALOG bank $79 ($ff2000, for $4000), the screen editor
+;                bank $7A ($ff4000, for $2000): the vectors page them in for the call
+;                and put back the banks there were. Built as one 32K image: the fixed
+;                ROM, then the three banks; the Makefile splits it into
 ;                zrom.bin ($0000) and zromx.bin ($f00000-$ffffff)
 ;   $6000-$dfff  the memory windows (8K each, docs: memio_driver.h): user RAM
 ;   $e000-$e3ff  the soft switches
 ;   $e400-$ffff  system RAM: the monitor's variables ($e400-$e4ff), the MLI's and the
-;                filer's ($e500-$f9ff), free ($fa00-$feff), the stack ($ff00-$ffff)
+;                filer's ($e500-$f9ff; the editor's $ee00-$f6ff, while it runs), free
+;                ($fa00-$feff), the stack ($ff00-$ffff)
 
 	org $0
 
@@ -48,6 +52,9 @@ pad18:	ds $18-pad18,$ff
 	jp filerv		; $0018: the ROM filer
 pad20:	ds $20-pad20,$ff
 	jp catv			; $0020: CATALOG (HL = a counted pathname, 0: the prefix)
+pad28:	ds $28-pad28,$ff
+	jp editv		; $0028: EDIT, the screen editor (HL = the table)
+	jp editfv		; $002B: the screen editor on a file (the table's +9: its name)
 
 zpempty:
 	ds $100-zpempty,$ff
@@ -97,7 +104,9 @@ a_val0: equ $e499	; assembler: first number
 a_val1: equ $e49b	; assembler: second number
 inbuf: equ $e49d	; assembler: normalized input line (64, to $e4dc)
 bk_a: equ $e4f0		; the ROM vectors: A while the banks change
-bk_tr: equ $e4f1	; and JP routine, for the filer's and CATALOG's (3)
+bk_tr: equ $e4f1	; and JP routine, for the filer's, CATALOG's and the editor's (3)
+bk_bk: equ $e4f4	; and the banks they page in at $2000 and $4000 (2)
+x_tbl: equ $e4e0	; X: the editor's parameter table (12)
 
 	org $100
 
@@ -197,6 +206,8 @@ cmdtab:
 	defw cmd_h
 	defb 'P'
 	defw cmd_p
+	defb 'X'
+	defw cmd_x
 	defb '?'
 	defw cmd_help
 	defb 0
@@ -717,6 +728,28 @@ cmd_h:
 	halt
 	ret
 
+; X addr size: the screen editor (through its vector) on the text at addr, in a buffer of
+; size bytes (hex), then "Length $nnnnnn"
+cmd_x:
+	call gethex
+	jp c,err
+	ld (x_tbl),de
+	call gethex
+	jp c,err
+	ld (x_tbl+3),de
+	xor a
+	ld (x_tbl+2),a
+	ld (x_tbl+5),a
+	ld hl,x_tbl
+	call $0028
+	call pstr
+	defm "Length $",0
+	ld a,(x_tbl+8)
+	call phex8
+	ld hl,(x_tbl+6)
+	call phex16
+	jp crlf
+
 ; P: the ROM filer (through its vector). PO: power off (IO_POWEROFF: the server stops,
 ; the console quits)
 cmd_p:
@@ -748,6 +781,7 @@ cmd_help:
 	defm "! [a]      assemble",13
 	defm "H          halt",13
 	defm "P          filer",13
+	defm "X a s      edit text",13
 	defm "PO         power off",13,0
 	ret
 
@@ -2009,6 +2043,7 @@ t_ed7:
 
 MLIBANK: equ $78		; $ff0000: the MLI, at $2000 (IO_Z80_ROM_2)
 FIBANK: equ $79			; $ff2000: the ROM filer and CATALOG, at $4000 (IO_Z80_ROM_4)
+EDBANK: equ $7a			; $ff4000: the screen editor, at $2000
 
 mliv:				; RST 10h: DEFB call, DEFW params follow the RST
 	ex (sp),hl		; the inline bytes -> callno, parm; back past them
@@ -2039,12 +2074,28 @@ filerv:				; $0018: the ROM filer (the MLI's bank too: it calls zeron)
 	ld (bk_a),a
 	push hl
 	ld hl,filer
-	jr bothv
+	jr fcv
 catv:				; $0020: CATALOG
 	ld (bk_a),a
 	push hl
 	ld hl,catalog
-bothv:	ld (bk_tr+1),hl
+fcv:	ld (bk_tr+1),hl
+	ld hl,MLIBANK+FIBANK*256
+	jr bankv
+editv:				; $0028: the screen editor (HL = the table)
+	ld (bk_a),a
+	push hl
+	ld hl,zedit
+	jr edv
+editfv:				; $002B: the screen editor on a file
+	ld (bk_a),a
+	push hl
+	ld hl,zeditf
+edv:	ld (bk_tr+1),hl
+	ld a,(IO_Z80_ROM_4)	; (the bank at $4000 stays)
+	ld h,a
+	ld l,EDBANK
+bankv:	ld (bk_bk),hl		; page in the banks bk_bk and call bk_tr
 	ld a,$c3		; (JP)
 	ld (bk_tr),a
 	pop hl
@@ -2052,9 +2103,9 @@ bothv:	ld (bk_tr+1),hl
 	push af
 	ld a,(IO_Z80_ROM_4)
 	push af
-	ld a,MLIBANK
+	ld a,(bk_bk)
 	ld (IO_Z80_ROM_2),a
-	ld a,FIBANK
+	ld a,(bk_bk+1)
 	ld (IO_Z80_ROM_4),a
 	ld a,(bk_a)
 	call bk_tr
@@ -2086,4 +2137,11 @@ mliend:
 	include "zfiler.z80"	; the ROM filer and CATALOG
 filerend:
 	ds $6000-filerend,$ff
+
+; ---------------------------------------------------------------- bank $7A: the editor
+
+	org $2000
+	include "zedit.z80"	; the screen editor
+editend:
+	ds $4000-editend,$ff
 

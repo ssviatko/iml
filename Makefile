@@ -376,11 +376,11 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfc4000 )) || (echo "bank FC: BASIC's data runs into HELP's text at FC4000 (see REGIONS in b816gen.py)"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80
 
 	z80asm zrom.z80 -o zrom24.bin -l 2> zrom.lst
-	@test $$(stat -c %s zrom24.bin) -eq 24576 || (echo "zrom24.bin isn't 24K (the fixed ROM and two 8K banks)"; false)
-	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0xf4000] = d[0x2000:0x6000]; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
+	@test $$(stat -c %s zrom24.bin) -eq 32768 || (echo "zrom24.bin isn't 32K (the fixed ROM and three 8K banks)"; false)
+	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0xf6000] = d[0x2000:0x8000]; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
 $(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin

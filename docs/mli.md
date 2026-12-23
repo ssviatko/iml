@@ -397,7 +397,9 @@ The ROM filer: the same commands, except that addresses and lengths are 16 bits 
 FFFF): S saves any memory (up to $FFFF; past it: $56), L loads only into $6000-$DFFF (the
 windows; elsewhere $56), and "Loaded $LLLL bytes at $AAAA". RU (RUN) loads the same way,
 at $6000 if no address is given, then calls it. COPY moves 512 bytes at a
-time. E prints "No editor" (there's no screen editor on the Z80). The help (?) is short
+time. E path [addr len] edits a text file in the screen editor (zedit.z80, docs/editor.md):
+addr and len are 16 bits, and without them the buffer is $6000-$DFFF ($8000 bytes). The
+filer calls the editor's file entry ($002B) with the table at $E5DC. The help (?) is short
 enough for 40 columns (M 8; the monitor starts in mode 9, 80 columns).
 
 BASIC

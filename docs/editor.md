@@ -1,15 +1,18 @@
 The IML screen editor
 =====================
 
-Both the 68000 and the 65816 have the same full screen text editor in ROM (edit68.s,
-edit816.a): the same keys, the same screen, the same results. It edits text in memory,
-lines ending with a return ($0D), and it can read and write text files on the ProDOS
-volumes. You can start it three ways:
+The 68000, the 65816 and the Z80 have the same full screen text editor in ROM
+(edit68.s, edit816.a, zedit.z80): the same keys, the same screen, the same results. It
+edits text in memory, lines ending with a return ($0D), and it can read and write text
+files on the ProDOS volumes. You can start it these ways:
 
 * in BASIC, EDIT puts the program in the editor (see below)
-* in either monitor, X addr size edits the text at addr
+* in any of the monitors, X addr size edits the text at addr
 * in the ROM filer, E path edits a text file (docs/mli.md)
-* from machine language, call it through the EDIT vector at $001028 (see below)
+* from machine language, call it through the EDIT vector at $001028 (on the Z80, $0028)
+  (see below)
+
+The Z80's editor works on 16 bit addresses in its 64K; see "On the Z80" below.
 
 docs/editing.md is the original proposal.
 
@@ -39,6 +42,15 @@ columns don't wrap: the whole screen scrolls sideways to follow the cursor.
 
 When the editor ends, the screen comes back exactly as it was: the video mode, its
 contents, the colors and the cursor.
+
+After each key the editor draws only what the key changed. A cursor move that doesn't
+scroll redraws just the status bar and the cursor; typing or deleting inside a line
+redraws that one row; a key that adds or removes a return (Return, ^N, Delete at the
+start of a line, ^Y, reading a file) redraws the rows from the change down. The whole
+screen is drawn only when it scrolls (up, down or sideways), when the block is marked,
+hidden, copied, moved or deleted, and when ^O D shows or hides the returns. While keys
+are waiting (typing ahead, or a held key repeating) nothing is drawn until they've
+all been done.
 
 The mouse
 ---------
@@ -205,7 +217,8 @@ The monitors' X command
     X addr size
 
 Edits the text at addr, in a buffer of size bytes; size counts the zero that ends the
-text. Both numbers are hex. On the 65816, addr is a full 24 bit address. Afterwards the
+text. Both numbers are hex. On the 65816, addr is a full 24 bit address; on the Z80 both
+are 16 bits (X 6000 8000: all of user RAM). Afterwards the
 monitor prints the length of the text, for example "Length $0004D2". The text in the
 buffer must end with a zero byte. If there's no zero within size bytes, the text is cut
 off at size-1. For example, X 100000 10000 edits the text at $100000 with room for 65535
@@ -302,4 +315,36 @@ Makefile works out the address, and m68k loads the file there. The 65816 editor,
 edit816.bin, fills the start of bank $FE: bank $FD is nearly full with BASIC's code and
 the MLI. Each file has "IMLEDITR" at +8 and the address it was assembled for at +16, and
 the monitors look for that signature when they set the vector. The two are kept
-routine for routine the same: a change to one goes into the other.
+routine for routine the same: a change to one goes into the other (and into
+zedit.z80).
+
+On the Z80
+----------
+
+zedit.z80 is the same editor, routine for routine, for the Z80: the same keys, screen,
+messages and files. It is ROM bank $7A ($FF4000), paged in at $2000-$3FFF while it runs.
+Everything it works on is in the Z80's own 64K: positions and sizes are 16 bits, and the
+buffer is Z80 memory, normally in the windows at $6000-$DFFF (map other memory into them
+first if you want it there). Only the screen is reached by DMA: each row is built in RAM
+and copied to video page 0, and the screen is saved at $DF0000 and put back in the same
+way.
+
+    $0028   EDIT      the screen editor (HL = the parameter table)
+    $002B   EDIT      the screen editor on a file (the table's +9: its name)
+
+The table has the same layout as on the other CPUs, but only the low two bytes of each
+field are used (put 0 in the third): +0 the buffer's address, +3 its size (up to
+$FFFF), +6 the length returned, and for $002B, +9 a pointer to the counted file name.
+CALL $0028 keeps every register (AF, BC, DE, HL, IX, IY) and the ROM banks at $2000 and
+$4000. Interrupts are masked while it runs and come back as they were.
+
+The monitor's X addr size and the filer's E path [addr len] (16 bit hex; without addr
+len, $6000 with $8000 bytes) call it. Its memory, besides the buffer:
+
+    $EE00-$F6FF  the I/O buffer, a screen row and the status bar being built, the file
+                 name, the find text, the prompt's input, the MLI table, the DMA block,
+                 E_ROWS and the variables (the filer's buffers: it isn't running then)
+    $E4E0-$E4EB  the parameter table of the monitor's X command
+    $E5DC-$E5E7  the parameter table of the filer's E command
+    $DF0000-$DF54FF  the screen as it was (by DMA)
+

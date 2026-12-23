@@ -1,0 +1,3144 @@
+; zedit.z80 - the IML screen editor for the Z80 (docs/editor.md): a port of edit68.s,
+; routine for routine, so it's the same editor as the 68000's and the 65816's: the same
+; keys, the same screen, the same results. Included by zrom.z80 as ROM bank $7A ($FF4000,
+; assembled for $2000); the vectors at $0028 and $002B page it in (and the MLI's bank,
+; and put back the banks there were).
+;
+; Calling it:  ld hl,table / call $0028, or call $002B to edit a file: the table's +9 then
+; points at the file's name (counted), which is loaded (an empty text if it isn't there)
+; and is the name ^O S offers; ^O X asks before changes that haven't been saved are lost.
+; The table is the 68000's and 65816's, with Z80 addresses (the third byte of each is 0):
+;   table +0  the buffer (3 bytes, little endian): a Z80 address. All of it is used while
+;             the editor runs (the gap buffer), so it mustn't overlap the editor's RAM
+;             ($EE00-$F6FF). Memory above 64K: map it into the windows first
+;         +3  its size (3 bytes): the most it can hold, the final zero included
+;         +6  (returned) the length of the text (3 bytes)
+;         +9  (call $002B) a pointer to the file's name (3 bytes)
+; The text is lines ending with a return ($0D), then a zero byte. Every register is kept.
+;
+; The buffer is a gap buffer while the editor runs (edit68.s says how); the text, the
+; buffer and the files are all in the Z80's 64K. The screen isn't: each row is built in
+; RAM and copied to the video memory by DMA, and the screen is saved and put back by DMA.
+;
+; RAM: $EE00-$F6FF (the ROM filer's buffers, which aren't in use while the editor runs)
+
+ED_MQINT:	equ $e007	; IO_MOUSEQ_INT (docs/mouse.md)
+ED_MEVX:	equ $e008	; IO_MOUSE_EVENT_X
+ED_MEVY:	equ $e00a	; IO_MOUSE_EVENT_Y
+ED_MBUT:	equ $e00c	; IO_MOUSE_BUTTON
+ED_MSTROBE:	equ $e00d	; IO_MOUSE_STROBE
+ED_MCLEAR:	equ $e00f	; IO_MOUSEQ_CLEAR
+SCRBYTES:	equ 160*68*2	; the most it uses of video page 0 (saved, put back)
+MPURPLE:	equ 3		; the mouse cursor's color (the background of its cell)
+CHUNK:		equ $8000	; READ and WRITE this much at a time
+
+; RAM
+E_IOBUF:	equ $ee00	; OPEN's I/O buffer (1024)
+E_ROWBUF:	equ $f200	; a row of the screen being built (up to 160 x 2)
+E_SBUF:		equ $f340	; the status bar being built (up to 160, and room)
+E_MBUF:		equ $f3f0	; a message being built (48)
+E_FNAME:	equ $f420	; the file name (counted, 72)
+E_FIND:		equ $f468	; the text to find (counted, 72)
+E_INP:		equ $f4b0	; a prompt's input (counted, 72)
+E_PARM:		equ $f500	; an MLI parameter table (16)
+E_DMAT:		equ $f510	; the DMA's parameter block (16)
+E_TRAMP:	equ $f520	; RST 10h, the call, E_PARM, RET (5)
+E_FMODE:	equ $f525	; 1: editing a file (started at $002B)
+E_ROWS:		equ $f530	; (2 x (e_rows+1)) where each row started in the text (render)
+EV:		equ $f5c0	; the variables (to $f63f)
+EV2:		equ $f640	; and more (to $f6ff)
+
+; variables. Positions in the text are offsets from the buffer's start; 2 bytes unless said
+e_size:		equ EV+0	; the buffer's size
+e_len:		equ EV+2	; the text's length
+e_cur:		equ EV+4	; the cursor
+e_top:		equ EV+6	; the start of the line at the top of the screen
+e_topln:	equ EV+8	; its line number (0 = the first)
+e_lcol:		equ EV+10	; the column at the left of the screen
+e_goal:		equ EV+12	; the column up and down try to keep
+e_bks:		equ EV+14	; the block: its start,
+e_bke:		equ EV+16	; and its end (shown if e_blk and e_bks < e_bke)
+e_col:		equ EV+18	; the cursor's column in the line (visible)
+e_n:		equ EV+20	; READ/WRITE: the bytes to move,
+e_got:		equ EV+22	; and those moved so far
+e_wpos:		equ EV+24	; WRITE: where from
+e_gs:		equ EV+26	; the gap: where it is in the text,
+e_gl:		equ EV+28	; its length (size - 1 - len),
+e_gsa:		equ EV+30	; its address,
+e_gea:		equ EV+32	; and the address of the text after it
+e_maddr:	equ EV+34	; the color byte of the cell the mouse cursor is on (in page 0)
+e_manc:		equ EV+36	; a drag: where it started in the text
+e_rtop:		equ EV+38	; e_top when E_ROWS was made ($FFFF: the screen is stale)
+e_rlcol:	equ EV+40	; e_lcol then
+e_plo:		equ EV+42	; a drag: the text that may have changed color, from
+e_phi:		equ EV+44	; here to here
+e_buf:		equ EV+46	; the buffer's address
+e_tbl:		equ EV+48	; the caller's table
+e_msg:		equ EV+50	; a message for the status bar (0 = none)
+e_sp:		equ EV+52	; the stack at the start (edexit)
+e_dlen:		equ EV+54	; the DMA's length (dmacpy)
+et0:		equ EV+56	; work
+et1:		equ EV+58
+et2:		equ EV+60
+et3:		equ EV+62
+ekb_s:		equ EV+64	; chkblk: the block's start,
+ekb_e:		equ EV+66	; its end,
+ekb_n:		equ EV+68	; its length
+ekv_4:		equ EV+70	; k_bv: the cursor
+evs_4:		equ EV+72	; visible: the cursor's line
+er_pos:		equ EV+76	; render: where the row is in the text
+er_rp:		equ EV+78	; render: the next E_ROWS entry
+emp_s:		equ EV+80	; mpos: the line's start
+epm_p:		equ EV+82	; prompt: the prompt,
+epm_s:		equ EV+84	; and the string
+erd_n:		equ EV+86	; WRITE: this piece
+e_row:		equ EV+88	; (1) the cursor's row on the screen (visible)
+e_ref:		equ EV+89	; (1) a file's ref_num (0 = none open)
+e_blk:		equ EV+90	; (1) the block is shown
+e_showcr:	equ EV+91	; (1) returns are shown
+e_ins:		equ EV+92	; (1) insert (else overwrite)
+e_vert:		equ EV+93	; (1) the last command moved up or down (keeps e_goal)
+e_pfx:		equ EV+94	; (1) ^O or ^Q waiting for its letter ('O', 'Q'), else 0
+e_norm:		equ EV+95	; (1) the text color,
+e_inv:		equ EV+96	; (1) and inverted
+e_mode:		equ EV+97	; (1) the screen as it was: the video mode,
+e_color:	equ EV+98	; (1) the color,
+e_ch:		equ EV+99	; (1) the cursor
+e_cv:		equ EV+100	; (1)
+e_cflag:	equ EV+101	; (1)
+e_mx:		equ EV+102	; (1) the mouse: its column ($FF: not seen yet),
+e_my:		equ EV+103	; (1) its row
+e_mcol:		equ EV+104	; (1) the cell's color before the mouse cursor,
+e_mhc:		equ EV+105	; (1) and with it
+e_mon:		equ EV+106	; (1) the mouse cursor is drawn
+e_drag:		equ EV+107	; (1) the left button is held: a drag marks the block
+e_mint:		equ EV+108	; (1) IO_MOUSEQ_INT as it was
+e_iff:		equ EV+109	; (1) interrupts were enabled
+e_mod:		equ EV+110	; (1) the text has changed since it was loaded or saved
+e_part:		equ EV+111	; (1) a drag changed only the block: redraw e_plo-e_phi's rows
+e_vpage:	equ EV+112	; (1) the video page shown, as it was (the editor uses page 0)
+e_dpage:	equ EV+113	; (1) the video page drawn on, as it was
+e_cols:		equ EV+114	; (1) the screen's columns (80 or 160)
+e_rows:		equ EV+115	; (1) the text's rows (33 or 67; the status bar below them)
+e_vbyte:	equ EV+116	; (1) dmard1's byte
+er_end:		equ EV+117	; (1) render: past the end of the text
+er_row:		equ EV+118	; (1) render: the row
+emp_r:		equ EV+119	; (1) mpos: the row,
+emp_c:		equ EV+120	; (1) and the column
+epg_n:		equ EV+121	; (1) k_pgup, k_pgdn: the lines left
+etc_ch:		equ EV+122	; (1) typechar: the character
+edr_a:		equ EV+123	; (1) drow: the color,
+edr_c:		equ EV+124	; (1) and the column
+esd_any:	equ EV+125	; (1) sdec: a digit was put
+epm_cur:	equ EV+126	; (1) prompt: the cursor's column
+
+; what has changed since the screen was drawn (update draws only that)
+e_dlo:		equ EV2+0	; the first position in the text that changed ($FFFF: none)
+e_rlen:		equ EV2+2	; e_len when it was drawn
+e_obks:		equ EV2+4	; the block then (moved with the text, as e_bks and e_bke are)
+e_obke:		equ EV2+6
+e_oblk:		equ EV2+8	; (1) e_blk then
+e_ocr:		equ EV2+9	; (1) e_showcr then
+e_dall:		equ EV2+10	; (1) the change may go past the cursor's line (a return, a
+				; block, a file): the rows from e_dlo's down are drawn again
+
+EMSG:	macro mtxt_			; show the message m in the status bar (after this key)
+	ld hl,mtxt_
+	ld (e_msg),hl
+	endm
+
+; ---------------------------------------------------------------- start and end
+
+zedit:				; the vector at $0028 (through bankv): HL = the table
+	push af
+	xor a
+	jr zed1
+zeditf:				; $002B: a file to edit (its name at the table's +9)
+	push af
+	ld a,1
+zed1:	push bc
+	push de
+	push hl
+	push ix
+	push iy
+	ld (E_FMODE),a
+	ld (e_tbl),hl
+	or a			; a file: its name first (the filer's is in this RAM)
+	jr z,zed2
+	push hl
+	pop ix
+	ld l,(ix+9)
+	ld h,(ix+10)
+	ld de,E_INP
+	call copyname
+zed2:	ld ix,(e_tbl)
+	ld l,(ix+0)
+	ld h,(ix+1)
+	ld (e_buf),hl
+	ld l,(ix+3)
+	ld h,(ix+4)
+	ld a,h
+	or l
+	jr nz,zed3
+	ld (ix+6),a		; no room at all: a length of 0
+	ld (ix+7),a
+	ld (ix+8),a
+	jp edret
+zed3:	ld (e_sp),sp
+	ld (e_size),hl
+	dec hl			; the longest text
+	ld b,h
+	ld c,l
+	ld hl,(e_buf)
+	ld a,b
+	or c
+	jr z,zed4
+	xor a
+	cpir			; the zero that ends it
+	jr nz,zed4
+	ld de,(e_buf)
+	scf
+	sbc hl,de		; (its place)
+	jr zed5
+zed4:	ld hl,(e_size)		; (no zero: it ends where the buffer does)
+	dec hl
+	push hl
+	ld de,(e_buf)
+	add hl,de
+	ld (hl),0
+	pop hl
+zed5:	ld (e_len),hl
+	ld (e_gs),hl		; the gap: after the text
+	ex de,hl
+	ld hl,(e_size)
+	dec hl
+	or a
+	sbc hl,de
+	ld (e_gl),hl
+	call setga
+	ld hl,0
+	ld (e_cur),hl
+	ld (e_top),hl
+	ld (e_topln),hl
+	ld (e_lcol),hl
+	ld (e_goal),hl
+	ld (e_bks),hl
+	ld (e_bke),hl
+	ld (e_msg),hl
+	xor a
+	ld (e_ref),a
+	ld (e_blk),a
+	ld (e_pfx),a
+	ld (E_FNAME),a
+	ld (E_FIND),a
+	inc a
+	ld (e_showcr),a
+	ld (e_ins),a
+	; keep the screen
+	ld a,(IO_VIDMODE)
+	ld (e_mode),a
+	ld a,(IO_CON_COLOR)
+	ld (e_color),a
+	ld a,(IO_CON_CURSORH)
+	ld (e_ch),a
+	ld a,(IO_CON_CURSORV)
+	ld (e_cv),a
+	ld a,(IO_CON_CURSOR)
+	ld (e_cflag),a
+	ld a,(IO_VIEWPAGE)	; (page 0 while the editor runs)
+	ld (e_vpage),a
+	ld a,(IO_DRAWPAGE)
+	ld (e_dpage),a
+	xor a
+	ld (IO_VIEWPAGE),a
+	ld (IO_DRAWPAGE),a
+	ld hl,SCRBYTES		; video page 0 -> $DF0000
+	ld (e_dlen),hl
+	ld hl,0
+	ld b,$e0
+	ld de,0
+	ld c,$df
+	call dmacpy
+	ld a,(IO_CON_COLOR)	; the text in the console's color (white on black if it
+	ld d,a			; has the same color for both)
+	rrca
+	rrca
+	rrca
+	rrca
+	and $0f
+	ld e,a
+	ld a,d
+	and $0f
+	cp e
+	ld a,d
+	jr nz,zed6
+	ld a,$0f
+zed6:	ld (e_norm),a
+	rrca
+	rrca
+	rrca
+	rrca
+	ld (e_inv),a
+	ld a,(IO_VIDMODE)	; mode 10 stays (160 x 68); anything else is 9 (80 x 34)
+	cp 10
+	ld a,80
+	ld b,33
+	jr nz,zed7
+	ld a,160
+	ld b,67
+zed7:	ld (e_cols),a
+	ld a,b
+	ld (e_rows),a
+	ld a,(IO_VIDMODE)
+	cp 10
+	jr z,zed8
+	ld a,9
+	ld (IO_VIDMODE),a
+zed8:	ld a,$80
+	ld (IO_CON_CURSOR),a
+	; the mouse: polled, with interrupts off and IO_MOUSEQ_INT $80 (so fconsole hides X's
+	; pointer over the window: the cursor is a purple cell)
+	ld a,$ff
+	ld (e_mx),a
+	xor a
+	ld (e_mon),a
+	ld (e_drag),a
+	ld a,(ED_MQINT)
+	ld (e_mint),a
+	ld a,i			; (P/V: interrupts were enabled)
+	di
+	ld a,0
+	jp po,zed9
+	inc a
+zed9:	ld (e_iff),a
+	ld a,$80
+	ld (ED_MQINT),a
+	ld (ED_MCLEAR),a
+	xor a
+	ld (e_mod),a
+	ld (e_part),a
+	ld hl,$ffff
+	ld (e_rtop),hl
+	ld a,(E_FMODE)		; a file to edit: loaded (its name in E_INP)
+	or a
+	call nz,loadfile
+
+; the main loop: show what changed (unless more keys are waiting), then do a key. After
+; a drag only the rows whose colors changed are drawn again (prender)
+edmain:	call visible
+	ld a,(IO_KEYQ_SIZE)
+	or a
+	jr nz,edm2
+	ld a,(e_part)
+	or a
+	jr z,edm1
+	ld hl,(e_dlo)		; (and the text hasn't changed)
+	ld a,h
+	and l
+	inc a
+	jr nz,edm1
+	call prender
+	jr edm3
+edm1:	call update
+	jr edm3
+edm2:	ld hl,(e_dlo)		; (not drawn: by the time it is, the cursor may be on
+	ld a,h			; another line)
+	and l
+	inc a
+	jr z,edm3
+	ld a,1
+	ld (e_dall),a
+edm3:	xor a
+	ld (e_part),a
+	call getev
+	ld hl,0
+	ld (e_msg),hl
+	ld hl,e_vert
+	ld (hl),0
+	call command
+	ld a,(e_vert)
+	or a
+	jr nz,edmain
+	ld hl,(e_cur)		; anything but up and down: the column to keep
+	call linestart
+	ex de,hl
+	ld hl,(e_cur)
+	or a
+	sbc hl,de
+	ld (e_goal),hl
+	jr edmain
+
+; ^O X: the end. Editing a file, with changes that haven't been saved: asks first
+k_exit:	ld a,(E_FMODE)
+	or a
+	jr z,edexit
+	ld a,(e_mod)
+	or a
+	jr z,edexit
+	ld hl,q_save
+	call ask
+	cp 'N'
+	jr z,edexit
+	cp 'Y'
+	ret nz			; (anything else: go on editing)
+	ld hl,E_FNAME
+	ld de,E_INP
+	call copyname
+	ld hl,0
+	ld de,(e_len)
+	call savefile
+	ld a,(e_mod)
+	or a
+	ret nz			; (not saved)
+
+; the end. The screen as it was, the length in the table
+edexit:	ld sp,(e_sp)
+	ld hl,SCRBYTES		; $DF0000 -> video page 0
+	ld (e_dlen),hl
+	ld hl,0
+	ld b,$df
+	ld de,0
+	ld c,$e0
+	call dmacpy
+	ld a,(e_mode)
+	ld (IO_VIDMODE),a
+	ld a,(e_color)
+	ld (IO_CON_COLOR),a
+	ld a,(e_ch)
+	ld (IO_CON_CURSORH),a
+	ld a,(e_cv)
+	ld (IO_CON_CURSORV),a
+	ld a,(e_cflag)
+	ld (IO_CON_CURSOR),a
+	ld a,(e_vpage)
+	ld (IO_VIEWPAGE),a
+	ld a,(e_dpage)
+	ld (IO_DRAWPAGE),a
+	ld hl,(e_len)		; the text joined up again, and a zero after it
+	call gapto
+	ld de,(e_buf)
+	add hl,de
+	ld (hl),0
+	ld hl,(e_len)
+	ld ix,(e_tbl)
+	ld (ix+6),l
+	ld (ix+7),h
+	ld (ix+8),0
+	ld (ED_MCLEAR),a	; the mouse as it was
+	ld a,(e_mint)
+	ld (ED_MQINT),a
+	ld a,(e_iff)
+	or a
+	jr z,edret
+	ei
+edret:	pop iy
+	pop ix
+	pop hl
+	pop de
+	pop bc
+	pop af
+	ret
+
+; wait for a key -> A. Meanwhile the mouse cursor follows the mouse (its other events are
+; dropped). Keeps BC, DE, HL
+getkey:	ld a,(IO_KEYQ_SIZE)
+	or a
+	jr nz,gk2
+	ld a,(ED_MSTROBE)
+	or a
+	jr z,getkey
+	push bc
+	push de
+	push hl
+	call mtake
+	pop hl
+	pop de
+	pop bc
+	jr getkey
+gk2:	ld a,(IO_KEYQ_WAITING)
+	ld (IO_KEYQ_DEQUEUE),a
+	ret
+
+; (the main loop) wait for a key or the mouse -> A: the key, or 0 when the mouse has moved
+; the cursor or the block. The wheel (buttons 4 and 5) is the up and down arrows. A left
+; click anywhere drops the block; in the text it puts the cursor there, and a drag from
+; there marks the block from where it started to where the mouse is
+getev:	ld a,(IO_KEYQ_SIZE)
+	or a
+	jr nz,gk2
+	ld a,(ED_MSTROBE)
+	or a
+	jr z,getev
+	call mtake
+	ld a,b
+	cp 1
+	jr z,gv_pr
+	cp 3
+	jr nz,getev
+	ld a,(e_drag)		; a move: with the left button held?
+	or a
+	jr z,getev
+	ld hl,(e_cur)		; (where the cursor was)
+	ld (e_plo),hl
+gv_dm:	call mpos
+	ld (e_cur),hl
+	ld a,(ED_MSTROBE)	; more moves waiting: only the last counts (a slow CPU
+	cp 3			; doesn't fall behind the mouse)
+	jr nz,gv_dd
+	call mtake
+	jr gv_dm
+gv_dd:	ld de,(e_plo)		; the colors change between the old and the new cursor:
+	call cphd		; those rows are drawn again
+	jr nc,gv_dl
+	ex de,hl
+gv_dl:	ld (e_plo),de
+	ld (e_phi),hl
+	ld a,$ff
+	ld (e_part),a
+	ld hl,(e_cur)
+	ld de,(e_manc)
+	call cphd
+	jr nc,gv_o
+	ex de,hl
+gv_o:	ld (e_bks),de
+	ld (e_bke),hl
+	call cphd
+	ld a,0
+	jr z,gv_o2
+	inc a
+gv_o2:	ld (e_blk),a
+	xor a
+	ret
+gv_pr:	ld a,c
+	cp 4			; the wheel
+	ld a,9
+	ret z
+	ld a,c
+	cp 5
+	ld a,10
+	ret z
+	ld a,c
+	cp 1
+	jr nz,getev
+	xor a			; a click: no block
+	ld (e_blk),a
+	ld a,(e_rows)
+	ld b,a
+	ld a,e
+	cp b
+	ld a,0
+	ret nc			; (on the status bar)
+	call mpos
+	ld (e_cur),hl
+	ld (e_manc),hl
+	ld a,1
+	ld (e_drag),a
+	xor a
+	ret
+
+; take the mouse's event off the queue -> D = its column, E its row (both kept on the
+; screen), C the button, B the event (1 press, 2 release, 3 move). The mouse cursor
+; moves; a release of the left button ends a drag
+mtake:	ld a,(ED_MEVX)		; (modes 9 and 10: under 256)
+	ld d,a
+	ld a,(ED_MEVY)
+	ld e,a
+	ld a,(ED_MBUT)
+	ld c,a
+	ld a,(ED_MSTROBE)
+	ld b,a
+	ld (ED_MSTROBE),a	; the next one
+	cp 2
+	jr nz,mt1
+	ld a,c
+	cp 1
+	jr nz,mt1
+	xor a
+	ld (e_drag),a
+mt1:	ld a,(e_cols)
+	dec a
+	cp d
+	jr nc,mt2
+	ld d,a
+mt2:	ld a,(e_rows)
+	cp e
+	jr nc,mt3
+	ld e,a
+mt3:	ld a,(e_mx)
+	cp d
+	jr nz,mt4
+	ld a,(e_my)
+	cp e
+	ret z
+mt4:	call mhide
+	ld a,d
+	ld (e_mx),a
+	ld a,e
+	ld (e_my),a
+	jp mshow
+
+; the mouse cursor off: its cell's color back (unless it has been drawn over). Keeps all
+; but A
+mhide:	ld a,(e_mon)
+	or a
+	ret z
+	xor a
+	ld (e_mon),a
+	push hl
+	push bc
+	ld hl,(e_maddr)
+	ld b,$e0
+	call dmard1
+	ld c,a
+	ld a,(e_mhc)
+	cp c
+	jr nz,mh1
+	ld a,(e_mcol)
+	call dmawr1
+mh1:	pop bc
+	pop hl
+	ret
+
+; the mouse cursor on (once the mouse has been seen): its cell's background purple (the
+; text on it white if it was purple). Keeps all but A
+mshow:	ld a,(e_mx)
+	cp $ff
+	ret z
+	push hl
+	push de
+	push bc
+	ld a,(e_my)
+	call rowoff
+	ld a,(e_mx)
+	ld e,a
+	ld d,0
+	add hl,de
+	add hl,de
+	inc hl			; (the color byte)
+	ld (e_maddr),hl
+	ld b,$e0		; (video page 0)
+	call dmard1
+	ld (e_mcol),a
+	and $0f
+	cp MPURPLE
+	jr nz,ms1
+	ld a,$0f
+ms1:	or MPURPLE*16
+	ld (e_mhc),a
+	call dmawr1
+	ld a,$ff
+	ld (e_mon),a
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; the text's position at screen row E, column D: on the end of the line if it's shorter,
+; on the last line if the text ends above (a row below the text's rows is the last) ->
+; HL
+mpos:	ld a,(e_rows)
+	dec a
+	cp e
+	jr nc,mp1
+	ld e,a
+mp1:	ld a,e
+	ld (emp_r),a
+	ld a,d
+	ld (emp_c),a
+	ld hl,(e_top)
+mp2:	ld (emp_s),hl		; the line's start
+	call lineend
+	ld a,(emp_r)
+	or a
+	jr z,mp3
+	ld de,(e_len)
+	call cphd
+	jr nc,mp3		; the last line
+	inc hl
+	ld a,(emp_r)
+	dec a
+	ld (emp_r),a
+	jr mp2
+mp3:	push hl			; (the line's end)
+	ld a,(emp_c)
+	ld l,a
+	ld h,0
+	ld de,(e_lcol)
+	add hl,de
+	ld de,(emp_s)
+	add hl,de
+	ex de,hl		; (the column's place)
+	pop hl
+	call cphd
+	ret c
+	ret z
+	ex de,hl
+	ret
+
+; ---------------------------------------------------------------- the keys
+
+; do the key in A
+command:
+	ld hl,keytab
+	call tfind
+	jr c,cmd1
+	jp (hl)
+cmd1:	cp $20			; other control keys do nothing
+	jp nc,typechar
+	ret
+
+; find the key A in the table at HL (a key, its routine; a 0 ends it) -> HL = the routine,
+; carry clear; carry set if it isn't there. A is kept
+tfind:	ld c,a
+tf1:	ld a,(hl)
+	or a
+	jr z,tf3
+	inc hl
+	cp c
+	jr z,tf2
+	inc hl
+	inc hl
+	jr tf1
+tf2:	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ld a,c
+	or a
+	ret
+tf3:	ld a,c
+	scf
+	ret
+
+keytab:	defb $09
+	defw k_up		; up arrow (^I)
+	defb $05
+	defw k_up		; ^E
+	defb $0a
+	defw k_down		; down arrow (^J)
+	defb $18
+	defw k_down		; ^X
+	defb $08
+	defw k_left		; left arrow (^H)
+	defb $13
+	defw k_left		; ^S
+	defb $0b
+	defw k_right		; right arrow (^K)
+	defb $04
+	defw k_right		; ^D
+	defb $01
+	defw k_wleft		; ^A
+	defb $06
+	defw k_wright		; ^F
+	defb $12
+	defw k_pgup		; ^R
+	defb $03
+	defw k_pgdn		; ^C
+	defb $17
+	defw k_scrup		; ^W
+	defb $1a
+	defw k_scrdn		; ^Z
+	defb $07
+	defw k_delc		; ^G
+	defb $7f
+	defw k_bs		; Delete
+	defb $14
+	defw k_delw		; ^T
+	defb $19
+	defw k_dell		; ^Y
+	defb $16
+	defw k_ins		; ^V
+	defb $0e
+	defw k_split		; ^N
+	defb $0d
+	defw k_enter		; Return
+	defb $0c
+	defw k_again		; ^L
+	defb $11
+	defw k_quick		; ^Q
+	defb $0f
+	defw k_block		; ^O
+	defb 0
+qtab:	defb 'S'
+	defw k_home
+	defb 'D'
+	defw k_end
+	defb 'R'
+	defw k_top
+	defb 'C'
+	defw k_bot
+	defb 'Y'
+	defw k_dele
+	defb 'F'
+	defw k_find
+	defb 0
+otab:	defb 'B'
+	defw k_bb
+	defb 'K'
+	defw k_bk
+	defb 'H'
+	defw k_bh
+	defb 'C'
+	defw k_bc
+	defb 'V'
+	defw k_bv
+	defb 'Y'
+	defw k_by
+	defb 'R'
+	defw k_read
+	defb 'L'
+	defw k_load
+	defb 'S'
+	defw k_save
+	defb 'W'
+	defw k_write
+	defb 'D'
+	defw k_crs
+	defb 'X'
+	defw k_exit
+	defb 0
+
+; ^Q, ^O: the menu in the status bar, then the letter (or its control key)
+k_quick:
+	ld a,'Q'
+	ld (e_pfx),a
+	ld hl,qtab
+	jr prefix
+k_block:
+	ld a,'O'
+	ld (e_pfx),a
+	ld hl,otab
+prefix:	push hl
+	ld a,(IO_KEYQ_SIZE)
+	or a
+	call z,render
+	call getkey
+	ld hl,e_pfx
+	ld (hl),0
+	cp $20
+	jr nc,pf1
+	add a,$40
+pf1:	cp 'a'
+	jr c,pf2
+	cp 'z'+1
+	jr nc,pf2
+	sub $20
+pf2:	pop hl
+	call tfind
+	ret c
+	jp (hl)
+
+; ---------------------------------------------------------------- moving
+
+k_up:	ld a,$ff
+	ld (e_vert),a
+	ld hl,(e_cur)
+	call linestart
+	ld a,h
+	or l
+	ret z			; the first line
+	ld (et0),hl
+	dec hl
+	call linestart		; the line above
+	ld (et1),hl
+	ex de,hl
+	ld hl,(et0)
+	dec hl
+	or a
+	sbc hl,de		; its length
+	ld de,(e_goal)
+	call cphd
+	jr c,ku1
+	ex de,hl
+ku1:	ld de,(et1)
+	add hl,de
+	ld (e_cur),hl
+	ret
+
+k_down:	ld a,$ff
+	ld (e_vert),a
+	ld hl,(e_cur)
+	call lineend
+	ld de,(e_len)
+	call cphd
+	ret nc			; the last line
+	inc hl
+	ld (et0),hl		; the next line
+	call lineend
+	ld de,(et0)
+	or a
+	sbc hl,de		; its length
+	ld de,(e_goal)
+	call cphd
+	jr c,kd1
+	ex de,hl
+kd1:	ld de,(et0)
+	add hl,de
+	ld (e_cur),hl
+	ret
+
+k_left:	ld hl,(e_cur)
+	ld a,h
+	or l
+	ret z
+	dec hl
+	ld (e_cur),hl
+	ret
+
+k_right:
+	ld hl,(e_cur)
+	ld de,(e_len)
+	call cphd
+	ret nc
+	inc hl
+	ld (e_cur),hl
+	ret
+
+; ^F: the start of the next word (words end at spaces and returns)
+k_wright:
+	ld hl,(e_cur)
+	push hl
+	call phys
+	ex de,hl		; (DE: its address)
+	pop hl
+	ld bc,(e_len)
+kwr1:	call cphb
+	jr nc,kwr4
+	ld a,(de)
+	cp ' '
+	jr z,kwr2
+	cp 13
+	jr z,kwr2
+	inc hl
+	call nextde
+	jr kwr1
+kwr2:	call cphb
+	jr nc,kwr4
+	ld a,(de)
+	cp ' '
+	jr z,kwr3
+	cp 13
+	jr nz,kwr4
+kwr3:	inc hl
+	call nextde
+	jr kwr2
+kwr4:	ld (e_cur),hl
+	ret
+
+; ^A: the start of this word, or of the one before
+k_wleft:
+	ld hl,(e_cur)
+	push hl
+	call phys
+	ex de,hl		; (DE: the address of the byte at HL)
+	pop hl
+kwl1:	ld a,h
+	or l
+	jr z,kwl4
+	push de
+	call prevde
+	ld a,(de)
+	cp ' '
+	jr z,kwl2
+	cp 13
+	jr nz,kwl3
+kwl2:	pop af			; (DE stays on the byte before)
+	dec hl
+	jr kwl1
+kwl3:	pop de
+kwl5:	ld a,h
+	or l
+	jr z,kwl4
+	call prevde
+	ld a,(de)
+	cp ' '
+	jr z,kwl4
+	cp 13
+	jr z,kwl4
+	dec hl
+	jr kwl5
+kwl4:	ld (e_cur),hl
+	ret
+
+; ^R: a screen up (the text and the cursor move together)
+k_pgup:	ld a,(e_rows)
+	dec a
+	ld (epg_n),a
+kpu1:	ld hl,(e_top)
+	ld a,h
+	or l
+	jr z,kpu2
+	dec hl
+	call linestart
+	ld (e_top),hl
+	ld hl,(e_topln)
+	dec hl
+	ld (e_topln),hl
+kpu2:	call k_up
+	ld hl,epg_n
+	dec (hl)
+	jr nz,kpu1
+	ret
+
+; ^C: a screen down
+k_pgdn:	ld a,$ff
+	ld (e_vert),a
+	ld a,(e_rows)
+	dec a
+	ld (epg_n),a
+kpd1:	ld hl,(e_cur)
+	call lineend
+	ld de,(e_len)
+	call cphd
+	ret nc			; on the last line
+	call k_down
+	ld hl,(e_top)
+	call lineend
+	inc hl
+	ld (e_top),hl
+	ld hl,(e_topln)
+	inc hl
+	ld (e_topln),hl
+	ld hl,epg_n
+	dec (hl)
+	jr nz,kpd1
+	ret
+
+; ^W: the text down a line (the cursor stays on the screen)
+k_scrup:
+	ld a,$ff
+	ld (e_vert),a
+	ld hl,(e_top)
+	ld a,h
+	or l
+	ret z
+	dec hl
+	call linestart
+	ld (e_top),hl
+	ld hl,(e_topln)
+	dec hl
+	ld (e_topln),hl
+	ld a,(e_row)
+	inc a
+	ld hl,e_rows
+	cp (hl)
+	ret c
+	jp k_up			; it was on the bottom row
+
+; ^Z: the text up a line
+k_scrdn:
+	ld a,$ff
+	ld (e_vert),a
+	ld hl,(e_top)
+	call lineend
+	ld de,(e_len)
+	call cphd
+	ret nc			; the top line is the last
+	inc hl
+	ld (e_top),hl
+	ld hl,(e_topln)
+	inc hl
+	ld (e_topln),hl
+	ld a,(e_row)
+	or a
+	ret nz
+	jp k_down		; it was on the top row
+
+; ^Q S, ^Q D, ^Q R, ^Q C: the start or end of the line, of the text
+k_home:	ld hl,(e_cur)
+	call linestart
+	ld (e_cur),hl
+	ret
+k_end:	ld hl,(e_cur)
+	call lineend
+	ld (e_cur),hl
+	ret
+k_top:	ld hl,0
+	ld (e_cur),hl
+	ret
+k_bot:	ld hl,(e_len)
+	ld (e_cur),hl
+	ret
+
+; ---------------------------------------------------------------- typing and deleting
+
+; a character A: inserted, or (overwrite) in place of the one at the cursor (not a return)
+typechar:
+	ld (etc_ch),a
+	ld hl,(e_cur)
+	ld a,(e_ins)
+	or a
+	jr nz,tc1
+	ld de,(e_len)
+	call cphd
+	jr nc,tc1
+	call phys
+	ld a,(hl)
+	cp 13
+	jr z,tc1
+	ld a,(etc_ch)
+	ld (hl),a
+	ld a,1
+	ld (e_mod),a
+	ld hl,(e_cur)
+	call dmark
+	inc hl
+	ld (e_cur),hl
+	ret
+tc1:	ld a,(etc_ch)
+tcins:	ld (etc_ch),a
+	ld de,1
+	call room
+	ret c
+	ld hl,(e_cur)
+	call gap
+	ld de,(e_buf)
+	add hl,de
+	ld a,(etc_ch)
+	ld (hl),a
+	cp 13
+	call z,dall
+	ld hl,(e_cur)
+	inc hl
+	ld (e_cur),hl
+	ret
+
+; Return: a new line
+k_enter:
+	ld a,13
+	jr tcins
+
+; ^N: a new line after the cursor
+k_split:
+	ld de,1
+	call room
+	ret c
+	ld hl,(e_cur)
+	call gap
+	ld de,(e_buf)
+	add hl,de
+	ld (hl),13
+	jp dall
+
+; ^G: the character at the cursor goes
+k_delc:	ld hl,(e_cur)
+	ld de,(e_len)
+	call cphd
+	ret nc
+	ld de,1
+	jp cut
+
+; Delete: the character before the cursor goes
+k_bs:	ld hl,(e_cur)
+	ld a,h
+	or l
+	ret z
+	dec hl
+	ld (e_cur),hl
+	ld de,1
+	jp cut
+
+; ^T: the word at the cursor goes, and the spaces after it (at a return: the return)
+k_delw:	ld hl,(e_cur)
+	ld (et0),hl
+	ld bc,(e_len)
+	call cphb
+	ret nc
+	push hl
+	call phys
+	ex de,hl		; (DE: its address)
+	pop hl
+	ld a,(de)
+	cp 13
+	jr nz,kdw1
+	inc hl
+	jr kdw3
+kdw1:	call cphb
+	jr nc,kdw3
+	ld a,(de)
+	cp ' '
+	jr z,kdw2
+	cp 13
+	jr z,kdw3
+	inc hl
+	call nextde
+	jr kdw1
+kdw2:	call cphb
+	jr nc,kdw3
+	ld a,(de)
+	cp ' '
+	jr nz,kdw3
+	inc hl
+	call nextde
+	jr kdw2
+kdw3:	ld de,(et0)
+	or a
+	sbc hl,de
+	ex de,hl
+	jp cut
+
+; ^Y: the line goes (with its return)
+k_dell:	ld hl,(e_cur)
+	call lineend
+	ld de,(e_len)
+	call cphd
+	jr nc,kdl1
+	inc hl
+kdl1:	ld (et0),hl
+	ld hl,(e_cur)
+	call linestart
+	ld (e_cur),hl
+	ex de,hl
+	ld hl,(et0)
+	or a
+	sbc hl,de
+	ex de,hl
+	jp cut
+
+; ^Q Y: the rest of the line goes
+k_dele:	ld hl,(e_cur)
+	call lineend
+	ld de,(e_cur)
+	or a
+	sbc hl,de
+	ex de,hl
+	jp cut
+
+; ^V: insert or overwrite
+k_ins:	ld a,(e_ins)
+	xor 1
+	ld (e_ins),a
+	ret
+
+; ^O D: returns shown or not
+k_crs:	ld a,(e_showcr)
+	xor 1
+	ld (e_showcr),a
+	ret
+
+; ---------------------------------------------------------------- finding
+
+; ^Q F: find (from the cursor; upper and lower case are the same)
+k_find:	ld hl,p_find
+	ld de,E_FIND
+	call prompt
+	ret c
+	ld a,(E_FIND)
+	or a
+	ret z
+	ld hl,(e_cur)
+	jr search
+
+; ^L: find it again (from after the cursor)
+k_again:
+	ld a,(E_FIND)
+	or a
+	ret z
+	ld hl,(e_cur)
+	inc hl
+
+; look for E_FIND from HL on: the cursor goes there, or "Not found"
+search:	ld (et0),hl
+	ld a,(E_FIND)		; its length
+	ld e,a
+	ld d,0
+	ld hl,(e_len)
+	or a
+	sbc hl,de		; the last place it can start
+	jr c,snf
+	ld (et1),hl
+	ld hl,(et0)
+sr1:	ld de,(et1)
+	call cphd
+	jr z,sr2
+	jr nc,snf
+sr2:	push hl
+	call phys
+	ld de,E_FIND+1
+	ld a,(E_FIND)
+	ld b,a
+sr3:	ld a,(hl)
+	call fold
+	ld c,a
+	call nexthl
+	ld a,(de)
+	inc de
+	call fold
+	cp c
+	jr nz,sr4
+	djnz sr3
+	pop hl
+	ld (e_cur),hl
+	ret
+sr4:	pop hl
+	inc hl
+	jr sr1
+snf:	EMSG m_notf
+	ret
+
+; A in upper case
+fold:	cp 'a'
+	ret c
+	cp 'z'+1
+	ret nc
+	sub $20
+	ret
+
+; ---------------------------------------------------------------- blocks
+
+; ^O B, ^O K: the block starts, ends at the cursor
+k_bb:	ld hl,(e_cur)
+	ld (e_bks),hl
+	ld a,1
+	ld (e_blk),a
+	ret
+k_bk:	ld hl,(e_cur)
+	ld (e_bke),hl
+	ld a,1
+	ld (e_blk),a
+	ret
+
+; ^O H: the block shown or hidden
+k_bh:	ld a,(e_blk)
+	xor 1
+	ld (e_blk),a
+	ret
+
+; is there a block (shown, its start before its end)? -> ekb_s = the start, ekb_e = the
+; end, ekb_n = its length, carry clear. Else "No block" and carry set
+chkblk:	ld a,(e_blk)
+	or a
+	jr z,zcb1
+	ld de,(e_bks)
+	ld hl,(e_bke)
+	ld (ekb_s),de
+	ld (ekb_e),hl
+	or a
+	sbc hl,de
+	jr c,zcb1
+	jr z,zcb1
+	ld (ekb_n),hl
+	or a
+	ret
+zcb1:	EMSG m_noblk
+	scf
+	ret
+
+; ^O C: a copy of the block at the cursor (the copy becomes the block)
+k_bc:	call chkblk
+	ret c
+	ld hl,(e_cur)
+	ld de,(ekb_s)
+	call cphd
+	jr c,kbc1
+	jr z,kbc1
+	ld de,(ekb_e)
+	call cphd
+	jr c,inblk		; inside it
+kbc1:	ld de,(ekb_n)
+	call room
+	ret c
+	call gap		; (the block moves up if it was after the cursor)
+	ld hl,(e_bks)		; (all on one side of the gap: in a row)
+	call phys
+	push hl
+	ld hl,(e_cur)
+	ld de,(e_buf)
+	add hl,de
+	ex de,hl
+	pop hl
+	ld bc,(ekb_n)
+	ldir
+	ld hl,(e_cur)
+	ld (e_bks),hl
+	ld de,(ekb_n)
+	add hl,de
+	ld (e_bke),hl
+	ret
+inblk:	EMSG m_inblk
+	ret
+
+; ^O V: the block moves to the cursor
+k_bv:	call chkblk
+	ret c
+	ld hl,(e_cur)
+	ld de,(ekb_s)
+	call cphd
+	jr c,kbv1
+	ld de,(ekb_e)
+	call cphd
+	jr c,inblk
+	jr z,inblk
+	call joined
+	; after it: [start, end) [end, cursor) -> [end, cursor) [start, end)
+	ld (ekv_4),hl
+	ld hl,(ekb_s)
+	ld de,(ekb_e)
+	call reverse
+	ld hl,(ekb_e)
+	ld de,(ekv_4)
+	call reverse
+	ld hl,(ekb_s)
+	ld de,(ekv_4)
+	call reverse
+	ld hl,(ekv_4)
+	ld de,(ekb_n)
+	or a
+	sbc hl,de
+	ld (e_bks),hl
+	ld (e_cur),hl
+	ld hl,(ekv_4)
+	ld (e_bke),hl
+	jp fixtop
+kbv1:	call joined
+	; before it: [cursor, start) [start, end) -> [start, end) [cursor, start)
+	ld (ekv_4),hl
+	ld de,(ekb_s)
+	call reverse
+	ld hl,(ekb_s)
+	ld de,(ekb_e)
+	call reverse
+	ld hl,(ekv_4)
+	ld de,(ekb_e)
+	call reverse
+	ld hl,(ekv_4)
+	ld (e_bks),hl
+	ld de,(ekb_n)
+	add hl,de
+	ld (e_bke),hl
+	jp fixtop
+
+; ^O Y: the block goes
+k_by:	call chkblk
+	ret c
+	ld hl,(e_cur)
+	ld de,(ekb_e)
+	call cphd
+	jr c,kby1
+	ld de,(ekb_n)		; after it
+	or a
+	sbc hl,de
+	jr kby2
+kby1:	ld de,(ekb_s)
+	call cphd
+	jr c,kby3		; before it
+	jr z,kby3
+	ex de,hl		; inside it
+kby2:	ld (e_cur),hl
+kby3:	ld hl,(ekb_s)
+	ld de,(ekb_n)
+	call cut
+	xor a
+	ld (e_blk),a
+	ret
+
+; the gap after the text, so it's all in a row (the buffer + its offset). Keeps all but A
+joined:	push hl
+	ld hl,(e_len)
+	call gapto
+	pop hl
+	ret
+
+; reverse the bytes from HL up to DE (the text joined). Keeps all but A
+reverse:
+	push hl
+	push de
+	push bc
+	ld a,1
+	ld (e_mod),a
+	call dmark
+	call dall
+	ld bc,(e_buf)
+	add hl,bc
+	ex de,hl
+	add hl,bc
+	ex de,hl
+zrv1:	call cphd
+	jr nc,rv2
+	dec de
+	call cphd
+	jr nc,rv2
+	ld a,(de)
+	ld c,(hl)
+	ld (hl),a
+	ld a,c
+	ld (de),a
+	inc hl
+	jr zrv1
+rv2:	pop bc
+	pop de
+	pop hl
+	ret
+
+; ---------------------------------------------------------------- files
+
+; ^O R: a file is read in at the cursor
+k_read:	xor a
+	ld (E_INP),a
+	ld hl,p_read
+	ld de,E_INP
+	call prompt
+	ret c
+	ld a,(E_INP)
+	or a
+	ret z
+
+; read the file E_INP in at the cursor (it becomes the name if there isn't one)
+readin:	call fopen
+	jp nz,ferr
+; (the file is open)
+readopen:
+	ld a,2			; GET_EOF
+	ld (E_PARM),a
+	ld a,(e_ref)
+	ld (E_PARM+1),a
+	ld a,$d1
+	call callmli
+	jp nz,ferr
+	ld a,(E_PARM+4)
+	or a
+	jp nz,rd9		; (64K or more: it can't fit)
+	ld de,(E_PARM+2)
+	ld (e_n),de
+	call room
+	jp c,fclose		; (room said "Buffer full")
+	ld hl,(e_cur)
+	call gap
+	call dall
+	ld hl,0
+	ld (e_got),hl
+rd1:	ld hl,(e_n)
+	ld de,(e_got)
+	or a
+	sbc hl,de
+	jr z,rd4
+	ld de,CHUNK
+	call cphd
+	jr c,rd2
+	ex de,hl
+rd2:	ld (E_PARM+4),hl	; READ
+	ld a,4
+	ld (E_PARM),a
+	ld a,(e_ref)
+	ld (E_PARM+1),a
+	ld hl,(e_buf)
+	ld de,(e_cur)
+	add hl,de
+	ld de,(e_got)
+	add hl,de
+	ld (E_PARM+2),hl
+	ld a,$ca
+	call callmli
+	jr z,rd3
+	cp $4c
+	jr z,rd4		; (the end, sooner than GET_EOF said)
+	push af
+	call rdshort
+	pop af
+	jp ferr
+rd3:	ld hl,(E_PARM+6)
+	ld a,h
+	or l
+	jr z,rd4
+	ld de,(e_got)
+	add hl,de
+	ld (e_got),hl
+	jr rd1
+rd4:	call rdshort
+	ld hl,(e_cur)		; zero bytes would end the text: spaces
+	ld de,(e_buf)
+	add hl,de
+	ld bc,(e_got)
+rd5:	ld a,b
+	or c
+	jr z,rd7
+	ld a,(hl)
+	or a
+	jr nz,rd6
+	ld (hl),' '
+rd6:	inc hl
+	dec bc
+	jr rd5
+rd7:	ld a,(E_FNAME)		; the file's name for ^O S, if there isn't one yet
+	or a
+	jp nz,fclose
+	call inpname
+	jp fclose
+rd9:	EMSG m_full
+	jp fclose
+rdshort:			; the room not read into goes again
+	ld hl,(e_cur)
+	ld de,(e_got)
+	add hl,de
+	push hl
+	ld hl,(e_n)
+	or a
+	sbc hl,de
+	ex de,hl
+	pop hl
+	jp cut
+
+; ^O L: a file in place of the text (if the text has changes, after asking)
+k_load:	ld a,(e_mod)
+	or a
+	jr z,kld1
+	ld hl,q_load
+	call ask
+	cp 'Y'
+	ret nz
+kld1:	xor a
+	ld (E_INP),a
+	ld hl,p_load
+	ld de,E_INP
+	call prompt
+	ret c
+	ld a,(E_INP)
+	or a
+	ret z
+
+; the text becomes the file E_INP, which becomes the name. A file that isn't there: an
+; empty text, "New file"
+loadfile:
+	ld hl,0
+	ld de,(e_len)
+	call cut
+	ld (e_cur),hl
+	ld (e_top),hl
+	ld (e_topln),hl
+	ld (e_lcol),hl
+	ld (e_bks),hl
+	ld (e_bke),hl
+	xor a
+	ld (e_blk),a
+	ld (e_drag),a
+	call inpname
+	call fopen
+	jr z,lf1
+	cp $46			; (File not found: a new file)
+	jp nz,ferr
+	xor a
+	ld (e_mod),a
+	EMSG m_new
+	ret
+lf1:	call readopen
+	ld hl,(e_msg)
+	ld a,h
+	or l
+	ret nz			; (an error: the text isn't the file's)
+	ld (e_mod),a
+	ret
+
+; ask the question at HL in the status bar -> A = the key (a letter in upper case).
+; Keeps all but A
+ask:	push bc
+	push de
+	push hl
+	ld de,E_SBUF
+	call sstr
+	call sbcol
+	ld (IO_CON_CURSORH),a
+	ld a,(e_rows)
+	ld (IO_CON_CURSORV),a
+	ld a,(e_cols)
+	call spad
+	ld hl,E_SBUF
+	call srow
+	call getkey
+	call fold
+	pop hl
+	pop de
+	pop bc
+	ret
+
+; ^O S: the text is saved (the name asked for, the last one offered)
+k_save:	ld hl,E_FNAME
+	ld de,E_INP
+	call copyname
+	ld hl,p_save
+	ld de,E_INP
+	call prompt
+	ret c
+	ld a,(E_INP)
+	or a
+	ret z
+	call inpname
+	ld hl,0
+	ld de,(e_len)
+	jr savefile
+
+; ^O W: the block is written to a file
+k_write:
+	call chkblk
+	ret c
+	xor a
+	ld (E_INP),a
+	ld hl,p_write
+	ld de,E_INP
+	call prompt
+	ret c
+	ld a,(E_INP)
+	or a
+	ret z
+	call chkblk
+	ld hl,(ekb_s)
+	ld de,(ekb_n)
+
+; save DE bytes from HL as the file E_INP (a text file, made if it isn't there)
+savefile:
+	ld (e_wpos),hl
+	ld (e_n),de
+	call joined		; (WRITE takes it from the buffer, in a row)
+	ld a,7			; CREATE
+	ld (E_PARM),a
+	ld hl,E_INP
+	ld (E_PARM+1),hl
+	ld a,$c3
+	ld (E_PARM+3),a
+	ld a,$04		; TXT
+	ld (E_PARM+4),a
+	ld hl,0
+	ld (E_PARM+5),hl
+	ld (E_PARM+8),hl
+	ld (E_PARM+10),hl
+	ld a,$01
+	ld (E_PARM+7),a
+	ld a,$c0
+	call callmli
+	jr z,sv1
+	cp $47			; it's there already
+	jp nz,ferr
+sv1:	call fopen
+	jp nz,ferr
+	ld a,2			; SET_EOF 0
+	ld (E_PARM),a
+	ld a,(e_ref)
+	ld (E_PARM+1),a
+	xor a
+	ld (E_PARM+2),a
+	ld (E_PARM+3),a
+	ld (E_PARM+4),a
+	ld a,$d0
+	call callmli
+	jp nz,ferr
+	ld hl,0
+	ld (e_got),hl
+sv2:	ld hl,(e_n)
+	ld de,(e_got)
+	or a
+	sbc hl,de
+	jr z,sv4
+	ld de,CHUNK
+	call cphd
+	jr c,sv3
+	ex de,hl
+sv3:	ld (erd_n),hl		; WRITE
+	ld (E_PARM+4),hl
+	ld a,4
+	ld (E_PARM),a
+	ld a,(e_ref)
+	ld (E_PARM+1),a
+	ld hl,(e_buf)
+	ld de,(e_wpos)
+	add hl,de
+	ld de,(e_got)
+	add hl,de
+	ld (E_PARM+2),hl
+	ld a,$cb
+	call callmli
+	jp nz,ferr
+	ld hl,(e_got)
+	ld de,(erd_n)
+	add hl,de
+	ld (e_got),hl
+	jr sv2
+sv4:	ld hl,(e_wpos)		; the whole text: it's as the file is now
+	ld a,h
+	or l
+	jr nz,sv5
+	ld hl,(e_n)
+	ld de,(e_len)
+	call cphd
+	jr nz,sv5
+	xor a
+	ld (e_mod),a
+sv5:	EMSG m_saved
+	jr fclose
+
+; OPEN E_INP -> e_ref, A = the error (Z set if none)
+fopen:	ld a,3
+	ld (E_PARM),a
+	ld hl,E_INP
+	ld (E_PARM+1),hl
+	ld hl,E_IOBUF
+	ld (E_PARM+3),hl
+	ld a,$c8
+	call callmli
+	ret nz
+	ld a,(E_PARM+5)
+	ld (e_ref),a
+	xor a			; (Z set)
+	ret
+
+; an MLI error: shown, and the file closed if one is open
+ferr:	call mlierr
+; close the file if one is open (keeps the message)
+fclose:	ld a,(e_ref)
+	or a
+	ret z
+	ld (E_PARM+1),a
+	ld a,1
+	ld (E_PARM),a
+	xor a
+	ld (e_ref),a
+	ld a,$cc
+	call callmli
+	ret z
+	ld hl,(e_msg)		; (a first error is the one shown)
+	ld c,a
+	ld a,h
+	or l
+	ret nz
+	ld a,c
+	jr mlierr
+
+; the MLI call A with the table at E_PARM -> A = the error, Z set if none (through a RAM
+; trampoline: the call number and the table follow the RST). Keeps the rest
+callmli:
+	ld (E_TRAMP+1),a
+	ld a,$d7		; RST 10h
+	ld (E_TRAMP),a
+	ld a,$c9		; RET
+	ld (E_TRAMP+4),a
+	push hl
+	ld hl,E_PARM
+	ld (E_TRAMP+2),hl
+	pop hl
+	call E_TRAMP
+	or a
+	ret
+
+; the message for the MLI error A: "Error $xx" and what it means. Keeps all
+mlierr:	push af
+	push hl
+	push de
+	push bc
+	ld c,a
+	ld de,E_MBUF
+	ld hl,m_error
+	call sstr
+	ld a,c
+	rrca
+	rrca
+	rrca
+	rrca
+	call mhex
+	ld a,c
+	call mhex
+	ld hl,errtab
+me1:	ld a,(hl)
+	or a
+	jr z,me4		; not in the table
+	inc hl
+	cp c
+	jr z,me3
+me2:	ld a,(hl)
+	inc hl
+	or a
+	jr nz,me2
+	jr me1
+me3:	ld a,':'
+	ld (de),a
+	inc de
+	ld a,' '
+	ld (de),a
+	inc de
+	call sstr
+me4:	xor a
+	ld (de),a
+	ld hl,E_MBUF
+	ld (e_msg),hl
+	pop bc
+	pop de
+	pop hl
+	pop af
+	ret
+mhex:	and $0f
+	add a,'0'
+	cp '9'+1
+	jr c,mhx1
+	add a,7
+mhx1:	ld (de),a
+	inc de
+	ret
+
+errtab:	defb $27
+	defm "I/O error",0
+	defb $28
+	defm "No device",0
+	defb $2b
+	defm "Write protected",0
+	defb $40
+	defm "Bad path name",0
+	defb $42
+	defm "Too many files open",0
+	defb $44
+	defm "Path not found",0
+	defb $45
+	defm "Volume not found",0
+	defb $46
+	defm "File not found",0
+	defb $47
+	defm "Duplicate name",0
+	defb $48
+	defm "Disk full",0
+	defb $49
+	defm "Directory full",0
+	defb $4e
+	defm "Access denied",0
+	defb $50
+	defm "File is open",0
+	defb $52
+	defm "Not a ProDOS volume",0
+	defb 0
+
+; E_INP becomes the file's name (E_FNAME)
+inpname:
+	ld hl,E_INP
+	ld de,E_FNAME
+; copy the counted string at HL to DE. Changes BC, DE, HL
+copyname:
+	ld a,(hl)
+	ld c,a
+	ld b,0
+	inc bc
+	ldir
+	ret
+
+; ---------------------------------------------------------------- the text
+
+; HL vs DE: carry set if HL is smaller, Z if they're equal. Keeps all
+cphd:	push hl
+	or a
+	sbc hl,de
+	pop hl
+	ret
+; HL vs BC, the same. Keeps all
+cphb:	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	ret
+
+; HL = the address of the text's byte HL (past the gap if it's after it). Keeps all but A
+phys:	push de
+	ld de,(e_gs)
+	or a
+	sbc hl,de
+	jr c,ph1
+	ld de,(e_gea)
+	add hl,de
+	pop de
+	ret
+ph1:	add hl,de
+	ld de,(e_buf)
+	add hl,de
+	pop de
+	ret
+
+; HL on to the next byte of the text, back to the one before (over the gap). Keeps all
+; but A
+nexthl:	inc hl
+	ld a,(e_gsa)
+	cp l
+	ret nz
+	ld a,(e_gsa+1)
+	cp h
+	ret nz
+	ld hl,(e_gea)
+	ret
+prevhl:	ld a,(e_gea)
+	cp l
+	jr nz,pv1
+	ld a,(e_gea+1)
+	cp h
+	jr nz,pv1
+	ld hl,(e_gsa)
+pv1:	dec hl
+	ret
+; the same with DE. Keeps all but A
+nextde:	ex de,hl
+	call nexthl
+	ex de,hl
+	ret
+prevde:	ex de,hl
+	call prevhl
+	ex de,hl
+	ret
+
+; the start of the line holding HL -> HL. Keeps all but A
+linestart:
+	ld a,h
+	or l
+	ret z
+	push de
+	push bc
+	ld de,(e_gs)		; after the gap: its bytes from HL-1 down to the gap's end
+	call cphd
+	jr c,zls2
+	jr z,zls2
+	push hl
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld de,(e_gea)
+	add hl,de
+	dec hl
+	ld a,13
+	cpdr
+	pop de
+	jr nz,zls1
+	inc hl			; (the byte after the return)
+	inc hl
+	ld de,(e_gea)
+	or a
+	sbc hl,de
+	ld de,(e_gs)
+	add hl,de
+	jr zls4
+zls1:	ld hl,(e_gs)		; before the gap: from HL-1 down to the start
+zls2:	ld a,h
+	or l
+	jr z,zls4
+	ld b,h
+	ld c,l
+	ld de,(e_buf)
+	add hl,de
+	dec hl
+	ld a,13
+	cpdr
+	jr nz,zls3
+	inc hl
+	inc hl
+	or a
+	sbc hl,de
+	jr zls4
+zls3:	ld hl,0
+zls4:	pop bc
+	pop de
+	ret
+
+; the end of the line holding HL (its return, or the end of the text) -> HL. Keeps all
+; but A
+lineend:
+	push de
+	push bc
+	ld de,(e_gs)		; before the gap: its bytes from HL up to the gap
+	call cphd
+	jr nc,le1
+	push hl
+	ex de,hl
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,(e_buf)
+	add hl,de
+	ld a,13
+	cpir
+	pop de
+	jr nz,le0
+	dec hl			; (the return)
+	ld de,(e_buf)
+	or a
+	sbc hl,de
+	jr le3
+le0:	ld hl,(e_gs)		; after the gap: from HL up to the end
+le1:	ex de,hl
+	ld hl,(e_len)
+	or a
+	sbc hl,de
+	jr z,le2
+	ld b,h
+	ld c,l
+	ex de,hl
+	ld de,(e_gs)
+	or a
+	sbc hl,de
+	ld de,(e_gea)
+	add hl,de
+	ld a,13
+	cpir
+	jr nz,le2
+	dec hl
+	ld de,(e_gea)
+	or a
+	sbc hl,de
+	ld de,(e_gs)
+	add hl,de
+	jr le3
+le2:	ld hl,(e_len)
+le3:	pop bc
+	pop de
+	ret
+
+; is there room for DE more bytes? carry clear if so, else "Buffer full" and carry set.
+; Keeps all but A
+room:	push hl
+	push de
+	ld hl,(e_size)
+	dec hl
+	ld de,(e_len)
+	or a
+	sbc hl,de		; the room
+	pop de
+	call cphd
+	pop hl
+	ret nc			; (carry clear)
+	push hl
+	EMSG m_full
+	pop hl
+	scf
+	ret
+
+; the gap to HL (moving the text between there and where it was). Keeps all but A
+gapto:	push hl
+	push de
+	push bc
+	ld de,(e_gs)
+	call cphd
+	jr z,gt9
+	ld (et0),hl
+	ld bc,(e_gl)
+	ld a,b
+	or c
+	jr z,gt8		; (no gap: nothing to move)
+	call cphd
+	jr c,gt2
+	or a			; later: the text after the gap comes down
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,(e_gea)
+	ld de,(e_gsa)
+	ldir
+	jr gt8
+gt2:	ex de,hl		; sooner: the text before the gap goes up
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,(e_gsa)
+	dec hl
+	ld de,(e_gea)
+	dec de
+	lddr
+gt8:	ld hl,(et0)
+	ld (e_gs),hl
+	call setga
+gt9:	pop bc
+	pop de
+	pop hl
+	ret
+
+; e_gsa and e_gea from e_gs and e_gl. Keeps all but A
+setga:	push hl
+	push de
+	ld hl,(e_buf)
+	ld de,(e_gs)
+	add hl,de
+	ld (e_gsa),hl
+	ld de,(e_gl)
+	add hl,de
+	ld (e_gea),hl
+	pop de
+	pop hl
+	ret
+
+; make room for DE bytes at HL: the gap goes there and they come out of it, so they're
+; at the buffer + HL on (the block moves with the text after them). Keeps all but A
+gap:	push hl
+	push de
+	push bc
+	ld a,1
+	ld (e_mod),a
+	call dmark
+	ld a,d			; (more than one byte: they may hold a return)
+	or a
+	call nz,dall
+	ld a,e
+	cp 2
+	call nc,dall
+	call gapto
+	ld (et1),hl
+	ld b,d
+	ld c,e
+	ld hl,(e_gs)
+	add hl,bc
+	ld (e_gs),hl
+	ld hl,(e_gl)
+	or a
+	sbc hl,bc
+	ld (e_gl),hl
+	ld hl,(e_len)
+	add hl,bc
+	ld (e_len),hl
+	call setga
+	ld de,(et1)
+	ld hl,(e_bks)		; a block that starts here or later moves
+	call cphd
+	jr c,gp1
+	add hl,bc
+	ld (e_bks),hl
+gp1:	ld hl,(e_bke)		; one that ends after here grows or moves
+	call cphd
+	jr c,gp2
+	jr z,gp2
+	add hl,bc
+	ld (e_bke),hl
+gp2:	ld hl,(e_obks)		; (the block as drawn, the same)
+	call cphd
+	jr c,gp3
+	add hl,bc
+	ld (e_obks),hl
+gp3:	ld hl,(e_obke)
+	call cphd
+	jr c,gp4
+	jr z,gp4
+	add hl,bc
+	ld (e_obke),hl
+gp4:	pop bc
+	pop de
+	pop hl
+	ret
+
+; DE bytes at HL go: the gap goes there and takes them in (the block and the top of the
+; screen follow). Keeps all but A, IX
+cut:	push hl
+	push de
+	push bc
+	ld a,d
+	or e
+	jr z,ct9
+	ld a,1
+	ld (e_mod),a
+	call gapto
+	ld (et1),hl
+	ld (et2),de
+	call dmark
+	ld hl,(e_gea)		; a return among them: the rows below change too
+	ld b,d
+	ld c,e
+	ld a,13
+	cpir
+	call z,dall
+	ld hl,(et1)
+	ld de,(et2)
+	ld b,d
+	ld c,e
+	ld hl,(e_gl)
+	add hl,bc
+	ld (e_gl),hl
+	ld hl,(e_len)
+	or a
+	sbc hl,bc
+	ld (e_len),hl
+	call setga
+	ld hl,(et1)
+	add hl,bc
+	ld (et3),hl		; the end of what went
+	ld ix,e_bks
+	call cadj
+	ld ix,e_bke
+	call cadj
+	ld ix,e_obks
+	call cadj
+	ld ix,e_obke
+	call cadj
+	ld hl,(et1)
+	ld de,(e_top)
+	call cphd
+	jr nc,ct9
+	ld ix,e_top		; before the top of the screen
+	call cadj
+	call fixtop
+ct9:	pop bc
+	pop de
+	pop hl
+	ret
+cadj:	ld l,(ix+0)		; a position at IX: after the end moves down, inside goes to
+	ld h,(ix+1)		; the start
+	ld de,(et3)
+	call cphd
+	jr c,zca1
+	ld de,(et2)
+	or a
+	sbc hl,de
+	jr zca2
+zca1:	ld de,(et1)
+	call cphd
+	ret c
+	ret z
+	ex de,hl
+zca2:	ld (ix+0),l
+	ld (ix+1),h
+	ret
+
+; the top of the screen back on the start of a line, and its line number counted (after
+; the text before it changed). Keeps all but A
+fixtop:	push hl
+	push de
+	push bc
+	ld hl,(e_top)
+	ld de,(e_len)
+	call cphd
+	jr c,zft1
+	jr z,zft1
+	ex de,hl
+zft1:	call linestart
+	ld (e_top),hl
+	ld b,h			; the returns before it
+	ld c,l
+	ld de,0
+	ld hl,0
+	call phys
+	ld a,b
+	or c
+	jr z,ft3
+zft2:	ld a,(hl)
+	cp 13
+	jr nz,$+3
+	inc de
+	call nexthl
+	dec bc
+	ld a,b
+	or c
+	jr nz,zft2
+ft3:	ld (e_topln),de
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; ---------------------------------------------------------------- the screen
+
+; move the top of the screen and the left column so the cursor is on the screen; work
+; out e_row and e_col
+visible:
+	ld hl,(e_cur)
+	call linestart
+	ld (evs_4),hl		; the cursor's line
+vs1:	ld hl,(e_top)		; above the top: the top goes up a line at a time
+	ld de,(evs_4)
+	call cphd
+	jr c,vs2
+	jr z,vs2
+	dec hl
+	call linestart
+	ld (e_top),hl
+	ld hl,(e_topln)
+	dec hl
+	ld (e_topln),hl
+	jr vs1
+vs2:	ld bc,0			; the rows from the top to the cursor's line
+vs3:	ld de,(evs_4)
+	call cphd
+	jr nc,vs4
+	call lineend
+	inc hl
+	inc bc
+	jr vs3
+vs4:	ld a,b			; below the bottom: the top comes down
+	or a
+	jr nz,vs5
+	ld a,(e_rows)
+	ld d,a
+	ld a,c
+	cp d
+	jr c,vs6
+vs5:	ld hl,(e_top)
+	call lineend
+	inc hl
+	ld (e_top),hl
+	ld hl,(e_topln)
+	inc hl
+	ld (e_topln),hl
+	dec bc
+	jr vs4
+vs6:	ld a,c
+	ld (e_row),a
+	ld hl,(e_cur)
+	ld de,(evs_4)
+	or a
+	sbc hl,de
+	ld (e_col),hl
+	ld de,(e_lcol)		; the column: on the screen, or the screen moves (to have
+	call cphd		; the cursor 60 columns in)
+	jr c,vs7
+	ld a,(e_cols)
+	add a,e
+	ld e,a
+	jr nc,$+3
+	inc d
+	call cphd
+	ret c
+vs7:	ld de,60
+	or a
+	sbc hl,de
+	jr nc,vs8
+	ld hl,0
+vs8:	ld (e_lcol),hl
+	ret
+
+; draw the text, the status bar and the cursor. Where each row starts in the text goes
+; in E_ROWS, for prender. Keeps all but A, IX
+render:	push hl
+	push de
+	push bc
+	xor a
+	ld (e_mon),a		; (all of the screen is drawn again)
+	ld (er_row),a
+	ld hl,(e_top)		; where the row starts in the text
+	ld (er_pos),hl
+	ld hl,E_ROWS
+	ld (er_rp),hl
+rnfrom:	xor a
+	ld (er_end),a		; (past the end of the text)
+zrn1:	ld hl,(er_rp)
+	ld de,(er_pos)
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	inc hl
+	ld (er_rp),hl
+	ld a,(e_rows)
+	ld b,a
+	ld a,(er_row)
+	cp b
+	jr nc,zrn2
+	call drow
+	ld hl,er_row
+	inc (hl)
+	jr zrn1
+zrn2:	ld hl,(e_top)
+	ld (e_rtop),hl
+	ld hl,(e_lcol)
+	ld (e_rlcol),hl
+	call rfin
+	call snap
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; after a drag: only the rows with text from e_plo to e_phi drawn again (all of the
+; screen when it has moved since render, or wasn't drawn). Keeps all but A, IX
+prender:
+	ld hl,(e_top)
+	ld de,(e_rtop)
+	call cphd
+	jp nz,render
+	ld hl,(e_lcol)
+	ld de,(e_rlcol)
+	call cphd
+	jp nz,render
+	push hl
+	push de
+	push bc
+	call mhide		; (its cell may be drawn again)
+	xor a
+	ld (er_row),a
+	ld hl,E_ROWS
+	ld (er_rp),hl
+zpr1:	ld a,(e_rows)
+	ld b,a
+	ld a,(er_row)
+	cp b
+	jr nc,pr4
+	ld hl,(er_rp)
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld c,(hl)
+	inc hl
+	ld b,(hl)		; (the next row's start)
+	ex de,hl		; the row's start
+	ld de,(e_phi)
+	call cphd
+	jr z,zpr2
+	jr nc,pr4		; (this row and the rest are after it)
+zpr2:	ld (er_pos),hl
+	ld h,b
+	ld l,c
+	ld de,(e_plo)
+	call cphd
+	jr c,pr3
+	jr z,pr3
+	xor a
+	ld (er_end),a
+	call drow
+pr3:	ld hl,(er_rp)
+	inc hl
+	inc hl
+	ld (er_rp),hl
+	ld hl,er_row
+	inc (hl)
+	jr zpr1
+pr4:	call rfin
+	call snap
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; show what has changed since the screen was drawn: all of it if it has moved (up, down
+; or sideways), the block was marked, hidden or moved, or returns were shown or hidden;
+; else the rows from e_dlo's down if the change may go past the cursor's line (e_dall),
+; else the cursor's row if the text changed (the rows below it as they were, moved in
+; the text), and always the status bar and the cursor. Keeps all but A, IX
+update:	push hl
+	push de
+	push bc
+	ld hl,(e_top)
+	ld de,(e_rtop)
+	call cphd
+	jp nz,up_all
+	ld hl,(e_lcol)
+	ld de,(e_rlcol)
+	call cphd
+	jp nz,up_all
+	ld hl,(e_bks)
+	ld de,(e_obks)
+	call cphd
+	jp nz,up_all
+	ld hl,(e_bke)
+	ld de,(e_obke)
+	call cphd
+	jr nz,up_all
+	ld a,(e_oblk)
+	ld hl,e_blk
+	cp (hl)
+	jr nz,up_all
+	ld a,(e_ocr)
+	ld hl,e_showcr
+	cp (hl)
+	jr nz,up_all
+	call mhide		; (its cell may be drawn again)
+	ld hl,(e_dlo)
+	ld a,h
+	and l
+	inc a
+	jr z,up_fin		; (the text hasn't changed)
+	ld a,(e_dall)
+	or a
+	jr nz,up_from
+	ld a,(e_row)		; the cursor's row
+	ld (er_row),a
+	ld hl,(e_cur)
+	call linestart
+	ld (er_pos),hl
+	xor a
+	ld (er_end),a
+	call drow
+	ld hl,(e_len)		; the rows below: where they start moved
+	ld de,(e_rlen)
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld a,(e_row)
+	ld e,a
+	ld d,0
+	ld hl,E_ROWS+2
+	add hl,de
+	add hl,de
+	ld a,(e_rows)
+	sub e			; (the rows after it, and the end of the last)
+up1:	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	add hl,bc
+	ex de,hl
+	ld (hl),d
+	dec hl
+	ld (hl),e
+	inc hl
+	inc hl
+	dec a
+	jr nz,up1
+up_fin:	call rfin
+	call snap
+	pop bc
+	pop de
+	pop hl
+	ret
+up_all:	pop bc
+	pop de
+	pop hl
+	jp render
+up_from:			; the rows from the one before e_dlo down (it starts sooner,
+	ld hl,E_ROWS+2		; so its start hasn't moved)
+	ld de,(e_dlo)
+	ld a,(e_rows)
+	dec a
+	ld b,a
+	ld c,0
+up2:	push hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	call cphd
+	pop hl
+	jr nc,up3
+	inc c
+	inc hl
+	inc hl
+	djnz up2
+up3:	ld a,c
+	ld (er_row),a
+	ld hl,E_ROWS
+	ld b,0
+	add hl,bc
+	add hl,bc
+	ld (er_rp),hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ld (er_pos),hl
+	jp rnfrom		; (render's loop, from that row: it pops HL, DE, BC)
+
+; the screen as drawn: nothing has changed since. Keeps all but A
+snap:	push hl
+	ld hl,(e_len)
+	ld (e_rlen),hl
+	ld hl,(e_bks)
+	ld (e_obks),hl
+	ld hl,(e_bke)
+	ld (e_obke),hl
+	ld a,(e_blk)
+	ld (e_oblk),a
+	ld a,(e_showcr)
+	ld (e_ocr),a
+	ld hl,$ffff
+	ld (e_dlo),hl
+	xor a
+	ld (e_dall),a
+	pop hl
+	ret
+
+; the text from HL has changed (e_dlo the smallest). Keeps all
+dmark:	push de
+	push af
+	ld de,(e_dlo)
+	call cphd
+	jr nc,dmk1
+	ld (e_dlo),hl
+dmk1:	pop af
+	pop de
+	ret
+; the change may go past the cursor's line. Keeps all
+dall:	push af
+	ld a,1
+	ld (e_dall),a
+	pop af
+	ret
+
+; the status bar, the cursor and the mouse cursor (render, prender)
+rfin:	call status
+	ld hl,(e_col)
+	ld de,(e_lcol)
+	or a
+	sbc hl,de
+	ld a,l
+	ld (IO_CON_CURSORH),a
+	ld a,(e_row)
+	ld (IO_CON_CURSORV),a
+	jp mshow
+
+; draw row er_row: its text from er_pos (moved on to the next row's start). er_end set:
+; the text has ended (and is set when it does)
+drow:	ld de,E_ROWBUF		; (DE: the cell, BC: the text left, HL: its address)
+	xor a
+	ld (edr_c),a		; the column on the screen
+	ld a,(er_end)
+	or a
+	jp nz,dr7
+	ld hl,(e_len)
+	ld bc,(er_pos)
+	or a
+	sbc hl,bc
+	ld b,h
+	ld c,l
+	ld hl,(er_pos)
+	call phys
+	push de
+	ld de,(e_lcol)		; the columns left of the screen
+dr1:	ld a,d
+	or e
+	jr z,dr2
+	ld a,b
+	or c
+	jr z,dr2
+	ld a,(hl)
+	cp 13
+	jr z,dr2
+	call nexthl
+	dec bc
+	dec de
+	jr dr1
+dr2:	pop de
+dr3:	push hl
+	ld hl,edr_c
+	ld a,(e_cols)
+	cp (hl)
+	pop hl
+	jr z,dr8		; (the rest of the line is right of the screen)
+	ld a,b
+	or c
+	jr z,dr6
+	ld a,(e_blk)		; the block inverted
+	or a
+	jr z,dr4
+	push hl
+	push de
+	ld hl,(e_len)
+	or a
+	sbc hl,bc		; (where this is in the text)
+	ld de,(e_bks)
+	call cphd
+	jr c,dr4a
+	ld de,(e_bke)
+	call cphd
+	jr nc,dr4a
+	pop de
+	pop hl
+	ld a,(e_inv)
+	jr dr4b
+dr4a:	pop de
+	pop hl
+dr4:	ld a,(e_norm)
+dr4b:	ld (edr_a),a
+	ld a,(hl)
+	push af
+	call nexthl
+	dec bc
+	pop af
+	cp 13
+	jr z,dr5
+	call drcell
+	jr dr3
+dr5:	ld a,(e_showcr)		; a return: its symbol (character $0D)
+	or a
+	jr z,dr7p
+	ld a,13
+	call drcell
+	jr dr7p
+dr6:	ld a,$ff
+	ld (er_end),a
+dr7p:	call drpos
+dr7:	ld a,(e_norm)		; the rest of the row: spaces
+	ld c,a
+	ld a,(e_cols)
+	ld hl,edr_c
+	sub (hl)
+	jr z,dr10
+	ld b,a
+dr7a:	ld a,' '
+	ld (de),a
+	inc de
+	ld a,c
+	ld (de),a
+	inc de
+	djnz dr7a
+	jr dr10
+dr8:	ld a,b			; to the next line
+	or c
+	jr z,dr9
+	ld a,(hl)
+	push af
+	call nexthl
+	dec bc
+	pop af
+	cp 13
+	jr nz,dr8
+	call drpos
+	jr dr10
+dr9:	ld a,$ff
+	ld (er_end),a
+	call drpos
+dr10:	ld a,(er_row)
+	jr rowout
+drcell:	ld (de),a		; the character A in the color edr_a
+	inc de
+	ld a,(edr_a)
+	ld (de),a
+	inc de
+	ld a,(edr_c)
+	inc a
+	ld (edr_c),a
+	ret
+drpos:	push hl			; er_pos = where it got to (the length - BC)
+	ld hl,(e_len)
+	or a
+	sbc hl,bc
+	ld (er_pos),hl
+	pop hl
+	ret
+
+; E_ROWBUF (e_cols cells) to screen row A, by DMA. Keeps all but A
+rowout:	push hl
+	push de
+	push bc
+	call rowoff
+	ex de,hl
+	ld c,$e0		; (video page 0)
+	ld a,(e_cols)
+	ld l,a
+	ld h,0
+	add hl,hl
+	ld (e_dlen),hl
+	ld hl,E_ROWBUF
+	ld b,0
+	call dmacpy
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; the offset in the video memory of screen row A -> HL. Keeps all but A
+rowoff:	push de
+	push bc
+	ld b,a
+	inc b
+	ld hl,0
+	ld a,(e_cols)
+	ld e,a
+	ld d,0
+	sla e
+	rl d
+	jr ro2
+ro1:	add hl,de
+ro2:	djnz ro1
+	pop bc
+	pop de
+	ret
+
+; the status bar: a message, the ^O or ^Q menu, or where the cursor is
+status:	ld de,E_SBUF
+	ld hl,(e_msg)
+	ld a,h
+	or l
+	jr z,zst1
+	call sstr
+	jp st4
+zst1:	ld a,(e_pfx)
+	or a
+	jr z,st2
+	ld hl,omenu
+	cp 'O'
+	jr z,st1a
+	ld hl,qmenu
+st1a:	call sstr
+	jr st4
+st2:	ld hl,st_ln
+	call sstr
+	push de
+	ld hl,(e_topln)
+	ld a,(e_row)
+	ld e,a
+	ld d,0
+	add hl,de
+	inc hl
+	pop de
+	call sdec
+	ld hl,st_co
+	call sstr
+	ld hl,(e_col)
+	inc hl
+	call sdec
+	ld hl,st_le
+	call sstr
+	ld hl,(e_len)
+	call sdec
+	ld hl,st_fr
+	call sstr
+	push de
+	ld hl,(e_size)
+	dec hl
+	ld de,(e_len)
+	or a
+	sbc hl,de
+	pop de
+	call sdec
+	ld hl,st_in
+	ld a,(e_ins)
+	or a
+	jr nz,st3
+	ld hl,st_ov
+st3:	call sstr
+	ld a,(e_showcr)
+	or a
+	jr z,st3a
+	ld hl,st_cr
+	call sstr
+st3a:	ld a,(e_cols)
+	sub 11			; (the menu hint at the right end)
+	call spad
+	ld hl,st_mn
+	call sstr
+st4:	ld a,(e_cols)
+	call spad
+	ld hl,E_SBUF		; to the screen, inverted
+; put the e_cols characters at HL on the status row. Keeps all but A
+srow:	push hl
+	push de
+	push bc
+	ld de,E_ROWBUF
+	ld a,(e_cols)
+	ld b,a
+	ld a,(e_inv)
+	ld c,a
+srw1:	ld a,(hl)
+	ld (de),a
+	inc hl
+	inc de
+	ld a,c
+	ld (de),a
+	inc de
+	djnz srw1
+	ld a,(e_rows)
+	call rowout
+	pop bc
+	pop de
+	pop hl
+	ret
+
+; the zero terminated string at HL to DE (the status bar; DE left on its zero). Changes
+; HL, DE
+sstr:	ld a,(hl)
+	ld (de),a
+	or a
+	ret z
+	inc hl
+	inc de
+	jr sstr
+
+; A = DE's column in E_SBUF. Keeps all
+sbcol:	push hl
+	ld hl,$10000-E_SBUF
+	add hl,de
+	ld a,l
+	pop hl
+	ret
+
+; spaces to DE up to column A of E_SBUF. Keeps all but A, DE
+spad:	push bc
+	ld b,a
+zsp1:	call sbcol
+	cp b
+	jr nc,zsp2
+	ld a,' '
+	ld (de),a
+	inc de
+	jr zsp1
+zsp2:	pop bc
+	ret
+
+; HL (unsigned) in decimal to DE. Keeps all but A, DE
+sdec:	push hl
+	push bc
+	push ix
+	ld ix,pow10
+	xor a
+	ld (esd_any),a		; (a digit was put)
+sd1:	ld c,(ix+0)
+	ld b,(ix+1)
+	ld a,b
+	or a
+	jr nz,sd2
+	ld a,c
+	cp 1
+	jr z,sd5
+sd2:	ld a,'0'
+sd3:	or a
+	sbc hl,bc
+	jr c,sd4
+	inc a
+	jr sd3
+sd4:	add hl,bc
+	cp '0'
+	jr nz,sd4a
+	push af
+	ld a,(esd_any)
+	or a
+	jr z,sd4b
+	pop af
+sd4a:	ld (de),a
+	inc de
+	ld a,1
+	ld (esd_any),a
+	push af
+sd4b:	pop af
+	inc ix
+	inc ix
+	jr sd1
+sd5:	ld a,l
+	add a,'0'
+	ld (de),a
+	inc de
+	pop ix
+	pop bc
+	pop hl
+	ret
+pow10:	defw 10000,1000,100,10,1
+
+; ask for a line in the status bar: HL = the prompt, DE = the counted string to edit (up
+; to 64 characters; it starts as it is). Return takes it (carry clear), Escape doesn't
+; (carry set). Delete and the left arrow rub out
+prompt:	ld (epm_p),hl
+	ld (epm_s),de
+pm1:	ld de,E_SBUF
+	ld hl,(epm_p)
+	call sstr
+	ld hl,(epm_s)
+	ld a,(hl)
+	inc hl
+	or a
+	jr z,pm2
+	ld c,a
+	ld b,0
+	ldir
+pm2:	call sbcol		; the cursor
+	ld (epm_cur),a
+	ld a,(e_cols)
+	call spad
+	ld hl,E_SBUF
+	call srow
+	ld a,(epm_cur)
+	ld (IO_CON_CURSORH),a
+	ld a,(e_rows)
+	ld (IO_CON_CURSORV),a
+	call getkey
+	cp 13
+	jr z,pm4
+	cp $1b
+	jr z,pm5
+	cp 8
+	jr z,pm3
+	cp $7f
+	jr z,pm3
+	cp $20
+	jr c,pm1
+	ld c,a
+	ld hl,(epm_s)
+	ld a,(hl)
+	cp 64
+	jr nc,pm1
+	inc (hl)
+	ld e,a
+	ld d,0
+	add hl,de
+	inc hl
+	ld (hl),c
+	jr pm1
+pm3:	ld hl,(epm_s)
+	ld a,(hl)
+	or a
+	jr z,pm1
+	dec (hl)
+	jr pm1
+pm4:	or a
+	ret
+pm5:	scf
+	ret
+
+; ---------------------------------------------------------------- the DMA
+
+; copy e_dlen bytes from B:HL to C:DE (24 bit addresses: the video memory and the saved
+; screen are past the Z80's 64K). Keeps all but A
+dmacpy:	push hl
+	ld a,1
+	ld (E_DMAT),a
+	ld (E_DMAT+2),hl
+	ld a,b
+	ld (E_DMAT+4),a
+	ld (E_DMAT+6),de
+	ld a,c
+	ld (E_DMAT+8),a
+	ld hl,(e_dlen)
+	ld (E_DMAT+10),hl
+	pop hl
+; do the DMA set up at E_DMAT (the high bytes of the addresses and the length cleared
+; here). Keeps all but A
+zdmago:	push hl
+	xor a
+	ld (E_DMAT+1),a
+	ld (E_DMAT+5),a
+	ld (E_DMAT+9),a
+	ld (E_DMAT+12),a
+	ld (E_DMAT+13),a
+	ld hl,E_DMAT
+	ld (IO_DMA_TABLE),hl
+	ld (IO_DMA_TABLE+2),a
+	ld (IO_DMA),a
+	pop hl
+	ret
+
+; the byte A to the address B:HL. Keeps all but A
+dmawr1:	push hl
+	ld (E_DMAT+14),a
+	ld a,2
+	ld (E_DMAT),a
+	ld (E_DMAT+6),hl
+	ld a,b
+	ld (E_DMAT+8),a
+	ld hl,1
+	ld (E_DMAT+10),hl
+	pop hl
+	jr zdmago
+
+; A = the byte at the address B:HL. Keeps all
+dmard1:	push de
+	push bc
+	push hl
+	ld hl,1
+	ld (e_dlen),hl
+	pop hl
+	ld de,e_vbyte
+	ld c,0
+	call dmacpy
+	pop bc
+	pop de
+	ld a,(e_vbyte)
+	ret
+
+; ---------------------------------------------------------------- text
+
+st_ln:	defm "Line ",0
+st_co:	defm "  Col ",0
+st_le:	defm "  Len ",0
+st_fr:	defm "  Free ",0
+st_in:	defm "  Ins",0
+st_ov:	defm "  Ovr",0
+st_cr:	defm "  CR",0
+st_mn:	defm "^O ^Q menus",0
+omenu:	defm "^O B/K block H hide C copy V move Y del R read L load S save W write D CR X exit",0
+qmenu:	defm "^Q S start of line D end of line R top C bottom Y delete to end F find",0
+m_full:	defm "Buffer full",0
+m_notf:	defm "Not found",0
+m_noblk: defm "No block",0
+m_inblk: defm "The cursor is in the block",0
+m_new:	defm "New file",0
+m_saved: defm "Saved",0
+m_error: defm "Error $",0
+p_find:	defm "Find: ",0
+p_read:	defm "Read file: ",0
+p_load:	defm "Load file: ",0
+p_save:	defm "Save as: ",0
+p_write: defm "Write the block to: ",0
+q_save:	defm "Save the changes (Y/N, Esc goes on editing)? ",0
+q_load:	defm "The text has changes that haven't been saved. Load anyway (Y/N)? ",0

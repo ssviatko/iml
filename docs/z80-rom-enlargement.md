@@ -22,7 +22,7 @@ Todo:
 Future directions:
 
 - Fully compatible BASIC interpreter w/out HELP screens, and without sound, gradients, and other heavyweight features
-- Port of editor to Z80
+- Port of editor to Z80 (done: zedit.z80, bank $7A, docs/editor.md)
 - possible FORTH interpreter in ROM on the Z80
 
 
@@ -35,19 +35,22 @@ Implementation
   on, and the monitor sets them to 0 and 1 again at reset. Only the Z80 sees the banks (the
   other CPUs can write the switches, to no effect). $0000-$5FFF is ROM: writes are ignored.
   The monitor's W shows them as 2= and 4=, and W 2 bank / W 4 bank sets them.
-- The build assembles zrom.z80 once into a 24K image (zrom24.bin): the fixed ROM, then the
-  MLI assembled for $2000, then the filer and CATALOG assembled for $4000; each part is
+- The build assembles zrom.z80 once into a 32K image (zrom24.bin): the fixed ROM, then the
+  MLI assembled for $2000, then the filer and CATALOG assembled for $4000, then the screen
+  editor assembled for $2000; each part is
   padded to 8K, and the assembler stops ("ds should have its first argument >=0") if one
   outgrows it. The Makefile splits it into zrom.bin (8K, loaded at $0000) and zromx.bin (1MB,
-  loaded at $F00000): the MLI at $FF0000 (bank $78) and the filer at $FF2000 (bank $79),
-  everything else $FF. The z80 server needs both files.
+  loaded at $F00000): the MLI at $FF0000 (bank $78), the filer at $FF2000 (bank $79) and
+  the editor at $FF4000 (bank $7A), everything else $FF. The z80 server needs both files.
 - The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors:
     $0010 MLI: reads the inline call number and parameter-table pointer (before the
           caller's bank is paged out), pages bank $78 in at $2000, calls the MLI and
           puts back the bank there was.
+    $0028 EDIT, $002B EDIT on a file: page bank $7A in at $2000 (the bank at $4000
+          stays), call the editor and put back both banks.
     $0018 filer, $0020 CATALOG: page bank $78 in at $2000 (the filer calls the MLI's
           zeron directly) and bank $79 at $4000, call it and put back both banks.
   Every register they don't return something in is kept, the flags too. They use
-  $E4F0-$E4F3 in the monitor's RAM for a moment.
+  $E4F0-$E4F5 in the monitor's RAM for a moment.
 - Banks 0 and 1 ($F00000-$F03FFF), shown by default, are empty ($FF): the monitor
   doesn't need the overflow yet.

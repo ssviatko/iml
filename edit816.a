@@ -150,6 +150,15 @@ cols		= $e0			; the screen's columns (80 or 160)
 rows		= $e2			; the text's rows (33 or 67; the status bar below them)
 rowb		= $e4			; the bytes a row takes in the video memory (cols * 2)
 sbar		= $e6			; the status bar's offset in the video memory
+; what has changed since the screen was drawn (update draws only that)
+dlo		= $e8			; (32) the first position in the text that changed (-1: none)
+rlen		= $ec			; (32) len when it was drawn
+obks		= $f0			; (32) the block then (moved with the text, as bks and bke
+obke		= $f4			; (32) are)
+oblk		= $f8			; blk then
+ocr		= $fa			; showcr then
+dall		= $fc			; the change may go past the cursor's line (a return, a
+					; block, a file): the rows from dlo's down are drawn again
 
 ; ---------------------------------------------------------------- macros
 
@@ -547,8 +556,8 @@ edmode:
 	bcc .cn
 	jsr loadfile
 
-; the main loop: show the text (unless more keys are waiting), then do a key. After a
-; drag only the rows whose colors changed are drawn again (prender)
+; the main loop: show what changed (unless more keys are waiting), then do a key. After
+; a drag only the rows whose colors changed are drawn again (prender)
 .main:
 	jsr visible
 	+A8
@@ -558,15 +567,22 @@ edmode:
 	bne .sk
 	lda part
 	beq .fr
+	lda dlo				; (and the text hasn't changed)
+	and dlo+2
+	cmp #$ffff
+	bne .fr
 	jsr prender
 	bra .k
 .fr:
-	jsr render
+	jsr update
 	bra .k
 .sk:
-	lda #$ffff			; (not drawn: the next time all of it)
-	sta rtop
-	sta rtop+2
+	lda dlo				; (not drawn: by the time it is, the cursor may be on
+	and dlo+2			; another line)
+	cmp #$ffff
+	beq .k
+	lda #1
+	sta dall
 .k:
 	stz part
 	jsr getev
@@ -1319,6 +1335,8 @@ typechar:
 	+A16
 	lda #1
 	sta emod
+	+LD32 cur, t0
+	jsr dmark
 	+INC32 cur
 	rts
 tcins:
@@ -1334,7 +1352,11 @@ tcins:
 	+A8
 	sta [ptr]
 	+A16
-	+INC32 cur
+	and #$00ff
+	cmp #13
+	bne +
+	sta dall
++	+INC32 cur
 .r:
 	rts
 
@@ -1359,6 +1381,7 @@ k_split:
 	lda #13
 	sta [ptr]
 	+A16
+	sta dall
 .r:
 	rts
 
@@ -1717,6 +1740,11 @@ joined:
 reverse:
 	lda #1
 	sta emod
+	sta dall
+	+CMP32 t4, dlo			; (the text from t4 changes)
+	bcs +
+	+LD32 t4, dlo
++
 	+PTRAT t4, ptr
 	+PTRAT t5, ptr2
 .l:
@@ -1777,6 +1805,8 @@ readopen:
 	jmp fclose			; (room said "Buffer full")
 +	+LD32 cur, t0
 	jsr gap
+	lda #1
+	sta dall
 	+CLR32 got
 .rd:
 	+SUB32 n, got, t2
@@ -2328,7 +2358,15 @@ setga:
 gap:
 	lda #1
 	sta emod
-	jsr gapto
+	jsr dmark
+	lda t1+2			; (more than one byte: they may hold a return)
+	bne +
+	lda t1
+	cmp #2
+	bcc ++
++	lda #1
+	sta dall
+++	jsr gapto
 	+ADD32 gs, t1, gs
 	+SUB32 gl, t1, gl
 	+ADD32 len, t1, len
@@ -2342,6 +2380,15 @@ gap:
 	bcc .g2
 	+ADD32 bke, t1, bke
 .g2:
+	+CMP32 obks, t0			; (the block as drawn, the same)
+	bcc .g3
+	+ADD32 obks, t1, obks
+.g3:
+	+CMP32 obke, t0
+	beq .g4
+	bcc .g4
+	+ADD32 obke, t1, obke
+.g4:
 	rts
 
 ; t1 bytes at t0 go: the gap goes there and takes them in (the block and the top of the
@@ -2355,6 +2402,35 @@ cut:
 	lda #1
 	sta emod
 	jsr gapto
+	jsr dmark
+	pei (ptr)			; a return among them: the rows below change too
+	pei (ptr+2)
+	pei (t3)
+	pei (t3+2)
+	+LD32 gea, ptr
+	+LD32 t1, t3
+.cs:
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .cr
+	+INC32 ptr
+	+DEC32 t3
+	+ZERO32 t3
+	bne .cs
+	bra .cd
+.cr:
+	lda #1
+	sta dall
+.cd:
+	pla
+	sta t3+2
+	pla
+	sta t3
+	pla
+	sta ptr+2
+	pla
+	sta ptr
 	+ADD32 gl, t1, gl
 	+SUB32 len, t1, len
 	jsr setga
@@ -2362,6 +2438,10 @@ cut:
 	ldx #bks
 	jsr .adj
 	ldx #bke
+	jsr .adj
+	ldx #obks
+	jsr .adj
+	ldx #obke
 	jsr .adj
 	+CMP32 t0, top
 	bcs .r
@@ -2527,6 +2607,7 @@ render:
 	stz vrow			; the row
 	stz rowp
 	ldx #0				; where it is in the video memory
+rnloop:					; (update: from row vrow, X, rowp, t1, ptr set)
 .row:
 	phx				; (its start in E_ROWS)
 	ldx rowp
@@ -2605,7 +2686,147 @@ prender:
 	inc vrow
 	jmp .r
 
-; the status bar, the cursor and the mouse cursor (render, prender)
+; show what has changed since the screen was drawn: all of it if it has moved (up, down
+; or sideways), the block was marked, hidden or moved, or returns were shown or hidden;
+; else the rows from dlo's down if the change may go past the cursor's line (dall), else
+; the cursor's row if the text changed (the rows below it as they were, moved in the
+; text), and always the status bar and the cursor
+	!zone update
+update:
+	+CMP32 top, rtop
+	beq +
+	jmp render
++	+CMP32 lcol, rlcol
+	beq +
+	jmp render
++	+CMP32 bks, obks
+	beq +
+	jmp render
++	+CMP32 bke, obke
+	beq +
+	jmp render
++	lda blk
+	cmp oblk
+	beq +
+	jmp render
++	lda showcr
+	cmp ocr
+	beq +
+	jmp render
++	jsr mhide			; (its cell may be drawn again)
+	lda dlo
+	and dlo+2
+	cmp #$ffff
+	bne +
+	jmp rfin			; (the text hasn't changed)
++	stz eot
+	lda dall
+	bne .from
+	+LD32 cur, t0			; the cursor's row
+	jsr linestart
+	+LD32 t0, t1
+	+PHYS t1, ptr
+	lda row
+	sta vrow
+	jsr .vid
+	jsr drow
+	+SUB32 len, rlen, t3		; the rows below: where they start moved
+	lda row
+	inc
+	asl
+	asl
+	tax
+	lda rows			; (the rows after it, and the end of the last)
+	sec
+	sbc row
+	tay
+.sh:
+	clc
+	lda E_ROWS,x
+	adc t3
+	sta E_ROWS,x
+	lda E_ROWS+2,x
+	adc t3+2
+	sta E_ROWS+2,x
+	inx
+	inx
+	inx
+	inx
+	dey
+	bne .sh
+	jmp rfin
+.from:					; the rows from the one before dlo down (it starts
+	ldx #4				; sooner, so its start hasn't moved)
+	ldy #0
+	lda rows
+	dec
+	sta t3
+	beq .fr
+.fl:
+	lda E_ROWS+2,x
+	cmp dlo+2
+	bne +
+	lda E_ROWS,x
+	cmp dlo
++	bcs .fr
+	iny
+	inx
+	inx
+	inx
+	inx
+	dec t3
+	bne .fl
+.fr:
+	sty vrow
+	tya
+	asl
+	asl
+	sta rowp
+	tax
+	lda E_ROWS,x
+	sta t1
+	lda E_ROWS+2,x
+	sta t1+2
+	+PHYS t1, ptr
+	jsr .vid
+	jmp rnloop			; (render's loop, from that row)
+.vid:					; X = row vrow's offset in the video memory
+	lda #0
+	ldy vrow
+	beq +
+-	clc
+	adc rowb
+	dey
+	bne -
++	tax
+	rts
+
+; the screen as drawn: nothing has changed since
+	!zone snap
+snap:
+	+LD32 len, rlen
+	+LD32 bks, obks
+	+LD32 bke, obke
+	lda blk
+	sta oblk
+	lda showcr
+	sta ocr
+	lda #$ffff
+	sta dlo
+	sta dlo+2
+	stz dall
+	rts
+
+; the text from t0 has changed (dlo the smallest)
+	!zone dmark
+dmark:
+	+CMP32 t0, dlo
+	bcs +
+	+LD32 t0, dlo
++	rts
+
+; the status bar, the cursor and the mouse cursor (render, prender), and then the screen
+; is as drawn
 	!zone rfin
 rfin:
 	jsr status
@@ -2617,7 +2838,8 @@ rfin:
 	lda row
 	sta IO_CON_CURSORV
 	+A16
-	jmp mshow
+	jsr mshow
+	jmp snap
 
 ; draw a row at X in the video memory (moved on to the next row): its text from t1 (ptr
 ; its address; both moved on to the next row's start). eot set: the text has ended
