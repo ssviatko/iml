@@ -130,6 +130,10 @@ e_oblk		equ	168		; e_blk then
 e_ocr		equ	169		; e_showcr then
 e_dall		equ	170		; the change may go past the cursor's line (a return, a
 					; block, a file): the rows from e_dlo's down are drawn again
+e_lnew		equ	171		; loadfile: a file that isn't there is a new one
+e_rmod		equ	172		; readopen: e_mod as it was
+e_lcur		equ	176		; (l) loadfile: the cursor as it was,
+e_llen		equ	180		; (l) and the text's length
 
 ; ---------------------------------------------------------------- macros
 
@@ -326,7 +330,7 @@ edstart:
 	move.l d0,a0
 	lea E_INP,a1
 	bsr copyname
-	bsr loadfile
+	bsr loadnew
 
 ; the main loop: show what changed (unless more keys are waiting), then do a key. After
 ; a drag only the rows whose colors changed are drawn again (prender)
@@ -1341,6 +1345,7 @@ readin:
 	bne ferr
 ; (the file is open)
 readopen:
+	move.b e_mod(a5),e_rmod(a5)
 	lea E_PARM,a0			; GET_EOF
 	move.b #2,(a0)
 	move.b e_ref+3(a5),1(a0)
@@ -1378,8 +1383,11 @@ readopen:
 	beq .got
 	cmp.b #$4c,d0
 	beq .done			; (the end, sooner than GET_EOF said)
-	move.l d0,-(sp)
-	bsr .short
+	move.l d0,-(sp)			; an error: what was read in goes again
+	move.l e_cur(a5),d0
+	move.l e_n(a5),d1
+	bsr cut
+	move.b e_rmod(a5),e_mod(a5)
 	move.l (sp)+,d0
 	bra ferr
 .got:
@@ -1442,10 +1450,75 @@ k_load:
 
 ; the text becomes the file E_INP, which becomes the name. A file that isn't there: an
 ; empty text, "New file"
+; the text becomes the file E_INP, which becomes the name. An error (File not found
+; too) is shown and changes nothing. If the file fits beside the text, it's read in after
+; it and the text goes only once it's all in; else the text goes first (a READ error then
+; leaves an empty text). loadnew (editing a file, at the start): a file that isn't there
+; gives an empty text, "New file"
+loadnew:
+	move.b #1,e_lnew(a5)
+	bra lfgo
 loadfile:
+	clr.b e_lnew(a5)
+lfgo:
+	bsr fopen
+	beq .op
+	tst.b e_lnew(a5)
+	beq ferr
+	cmp.b #$46,d0			; (File not found: a new file)
+	bne ferr
+	bsr lfclear
+	bsr inpname
+	clr.b e_mod(a5)
+	MSG "New file"
+	rts
+.op:
+	lea E_PARM,a0			; GET_EOF
+	move.b #2,(a0)
+	move.b e_ref+3(a5),1(a0)
+	move.b #$d1,d0
+	bsr callmli
+	bne ferr
+	RD24 2,a0,d1
+	move.l e_size(a5),d2
+	subq.l #1,d2
+	cmp.l d1,d2
+	bcs .full			; (more than the buffer holds)
+	sub.l e_len(a5),d2
+	cmp.l d1,d2
+	bcs .inpl			; (no room beside the text)
+	move.l e_cur(a5),e_lcur(a5)	; after the text
+	move.l e_len(a5),e_llen(a5)
+	move.l e_len(a5),e_cur(a5)
+	bsr readopen
+	tst.l e_msg(a5)
+	beq .ok
+	move.l e_lcur(a5),e_cur(a5)	; (an error: nothing changed)
+	rts
+.ok:
+	moveq #0,d0			; the text goes
+	move.l e_llen(a5),d1
+	bsr cut
+	bsr lfpos
+	bra .fin
+.inpl:
+	bsr lfclear
+	bsr readopen
+	tst.l e_msg(a5)
+	bne .r
+.fin:
+	bsr inpname
+	clr.b e_mod(a5)
+.r:
+	rts
+.full:
+	MSG "Buffer full"
+	bra fclose
+lfclear:				; an empty text
 	moveq #0,d0
 	move.l e_len(a5),d1
 	bsr cut
+lfpos:					; everything at its start
 	moveq #0,d0
 	move.l d0,e_cur(a5)
 	move.l d0,e_top(a5)
@@ -1455,20 +1528,6 @@ loadfile:
 	move.l d0,e_bke(a5)
 	clr.b e_blk(a5)
 	clr.b e_drag(a5)
-	bsr inpname
-	bsr fopen
-	beq .rd
-	cmp.b #$46,d0			; (File not found: a new file)
-	bne ferr
-	clr.b e_mod(a5)
-	MSG "New file"
-	rts
-.rd:
-	bsr readopen
-	tst.l e_msg(a5)
-	bne .r				; (an error: the text isn't the file's)
-	clr.b e_mod(a5)
-.r:
 	rts
 
 ; ask the question at A0 in the status bar -> D0 = the key (a letter in upper case).

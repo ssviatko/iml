@@ -141,6 +141,10 @@ e_oblk:		equ EV2+8	; (1) e_blk then
 e_ocr:		equ EV2+9	; (1) e_showcr then
 e_dall:		equ EV2+10	; (1) the change may go past the cursor's line (a return, a
 				; block, a file): the rows from e_dlo's down are drawn again
+e_lnew:		equ EV2+11	; (1) loadfile: a file that isn't there is a new one
+e_lcur:		equ EV2+12	; loadfile: the cursor as it was,
+e_llen:		equ EV2+14	; and the text's length
+e_rmod:		equ EV2+16	; (1) readopen: e_mod as it was
 
 EMSG:	macro mtxt_			; show the message m in the status bar (after this key)
 	ld hl,mtxt_
@@ -321,7 +325,7 @@ zed9:	ld (e_iff),a
 	ld (e_rtop),hl
 	ld a,(E_FMODE)		; a file to edit: loaded (its name in E_INP)
 	or a
-	call nz,loadfile
+	call nz,loadnew
 
 ; the main loop: show what changed (unless more keys are waiting), then do a key. After
 ; a drag only the rows whose colors changed are drawn again (prender)
@@ -1488,6 +1492,8 @@ readin:	call fopen
 	jp nz,ferr
 ; (the file is open)
 readopen:
+	ld a,(e_mod)
+	ld (e_rmod),a
 	ld a,2			; GET_EOF
 	ld (E_PARM),a
 	ld a,(e_ref)
@@ -1532,8 +1538,12 @@ rd2:	ld (E_PARM+4),hl	; READ
 	jr z,rd3
 	cp $4c
 	jr z,rd4		; (the end, sooner than GET_EOF said)
-	push af
-	call rdshort
+	push af			; an error: what was read in goes again
+	ld hl,(e_cur)
+	ld de,(e_n)
+	call cut
+	ld a,(e_rmod)
+	ld (e_mod),a
 	pop af
 	jp ferr
 rd3:	ld hl,(E_PARM+6)
@@ -1595,13 +1605,92 @@ kld1:	xor a
 	ld a,(E_INP)
 	or a
 	ret z
+	jr loadfile
 
-; the text becomes the file E_INP, which becomes the name. A file that isn't there: an
-; empty text, "New file"
+; the text becomes the file E_INP, which becomes the name. An error (File not found
+; too) is shown and changes nothing. If the file fits beside the text, it's read in after
+; it and the text goes only once it's all in; else the text goes first (a READ error then
+; leaves an empty text). loadnew (editing a file, at the start): a file that isn't there
+; gives an empty text, "New file"
+loadnew:
+	ld a,1
+	jr lf0
 loadfile:
+	xor a
+lf0:	ld (e_lnew),a
+	call fopen
+	jr z,lf2
+	ld b,a
+	ld a,(e_lnew)
+	or a
+	jr z,lf1
+	ld a,b
+	cp $46			; (File not found: a new file)
+	jr nz,lf1
+	call lfclear
+	call inpname
+	xor a
+	ld (e_mod),a
+	EMSG m_new
+	ret
+lf1:	ld a,b
+	jp ferr
+lf2:	ld a,2			; GET_EOF
+	ld (E_PARM),a
+	ld a,(e_ref)
+	ld (E_PARM+1),a
+	ld a,$d1
+	call callmli
+	jp nz,ferr
+	ld a,(E_PARM+4)
+	or a
+	jr nz,lf5		; (64K or more)
+	ld de,(E_PARM+2)
+	ld hl,(e_size)
+	dec hl
+	call cphd
+	jr c,lf5		; (more than the buffer holds)
+	ld bc,(e_len)
+	or a
+	sbc hl,bc
+	call cphd
+	jr c,lf4		; (no room beside the text)
+	ld hl,(e_cur)		; after the text
+	ld (e_lcur),hl
+	ld hl,(e_len)
+	ld (e_llen),hl
+	ld (e_cur),hl
+	call readopen
+	ld hl,(e_msg)
+	ld a,h
+	or l
+	jr z,lf3
+	ld hl,(e_lcur)		; (an error: nothing changed)
+	ld (e_cur),hl
+	ret
+lf3:	ld hl,0			; the text goes
+	ld de,(e_llen)
+	call cut
+	call lfpos
+	jr lf6
+lf4:	call lfclear
+	call readopen
+	ld hl,(e_msg)
+	ld a,h
+	or l
+	ret nz
+	jr lf6
+lf5:	EMSG m_full
+	jp fclose
+lf6:	call inpname
+	xor a
+	ld (e_mod),a
+	ret
+lfclear:			; an empty text
 	ld hl,0
 	ld de,(e_len)
 	call cut
+lfpos:	ld hl,0			; everything at its start
 	ld (e_cur),hl
 	ld (e_top),hl
 	ld (e_topln),hl
@@ -1611,21 +1700,6 @@ loadfile:
 	xor a
 	ld (e_blk),a
 	ld (e_drag),a
-	call inpname
-	call fopen
-	jr z,lf1
-	cp $46			; (File not found: a new file)
-	jp nz,ferr
-	xor a
-	ld (e_mod),a
-	EMSG m_new
-	ret
-lf1:	call readopen
-	ld hl,(e_msg)
-	ld a,h
-	or l
-	ret nz			; (an error: the text isn't the file's)
-	ld (e_mod),a
 	ret
 
 ; ask the question at HL in the status bar -> A = the key (a letter in upper case).

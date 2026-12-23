@@ -66,6 +66,10 @@ E_SBUF		= $decae0		; the status bar being built (up to 160)
 E_MBUF		= $decb40		; a message being built (48)
 E_PARM		= $decb80		; an MLI parameter table (32)
 E_FMODE		= $decbd0		; 1: editing a file (started at +3)
+LNEW		= $decc00		; loadfile: a file that isn't there is a new one
+RMOD		= $decc02		; readopen: emod as it was
+LCUR		= $decc04		; (32) loadfile: the cursor as it was,
+LLEN		= $decc08		; (32) and the text's length
 E_ROWS		= $decd00		; (32 x rows+1) where each row started in the text (render)
 
 ; ---------------------------------------------------------------- direct page
@@ -554,7 +558,7 @@ edmode:
 	iny
 	cpy t0
 	bcc .cn
-	jsr loadfile
+	jsr loadnew
 
 ; the main loop: show what changed (unless more keys are waiting), then do a key. After
 ; a drag only the rows whose colors changed are drawn again (prender)
@@ -1786,6 +1790,8 @@ readin:
 	jmp ferr
 ; (the file is open)
 readopen:
+	lda emod
+	sta RMOD
 	+PUTB 0, 2			; GET_EOF
 	+A8
 	lda ref
@@ -1837,8 +1843,12 @@ readopen:
 	beq .got
 	cmp #$4c
 	beq .done			; (the end, sooner than GET_EOF said)
-	pha
-	jsr .short
+	pha				; an error: what was read in goes again
+	+LD32 cur, t0
+	+LD32 n, t1
+	jsr cut
+	lda RMOD
+	sta emod
 	pla
 	jmp ferr
 .got:
@@ -1906,10 +1916,90 @@ k_load:
 ; the text becomes the file E_INP, which becomes the name. A file that isn't there: an
 ; empty text, "New file"
 	!zone loadfile
+; the text becomes the file E_INP, which becomes the name. An error (File not found
+; too) is shown and changes nothing. If the file fits beside the text, it's read in after
+; it and the text goes only once it's all in; else the text goes first (a READ error then
+; leaves an empty text). loadnew (editing a file, at the start): a file that isn't there
+; gives an empty text, "New file"
+loadnew:
+	lda #1
+	sta LNEW
+	bra lfgo
 loadfile:
+	lda #0
+	sta LNEW
+lfgo:
+	jsr fopen
+	beq .op
+	tax
+	lda LNEW
+	beq .er
+	txa
+	cmp #$46			; (File not found: a new file)
+	bne .er
+	jsr lfclear
+	jsr inpname
+	stz emod
+	+MSG m_new
+	rts
+.er:
+	txa
+	jmp ferr
+.op:
+	+PUTB 0, 2			; GET_EOF
+	+A8
+	lda ref
+	sta E_PARM+1
+	+A16
+	+MLI $d1
+	beq +
+	jmp ferr
++	lda E_PARM+2
+	sta t1
+	lda E_PARM+4
+	and #$00ff
+	sta t1+2
+	+LD32 size, t2
+	+DEC32 t2
+	+CMP32 t2, t1
+	bcs +
+	jmp .full			; (more than the buffer holds)
++	+SUB32 t2, len, t2
+	+CMP32 t2, t1
+	bcs +
+	jmp .inpl			; (no room beside the text)
++	+LD32 cur, LCUR			; after the text
+	+LD32 len, LLEN
+	+LD32 len, cur
+	jsr readopen
+	+ZERO32 msg
+	beq .ok
+	+LD32 LCUR, cur			; (an error: nothing changed)
+	rts
+.ok:
+	+CLR32 t0			; the text goes
+	+LD32 LLEN, t1
+	jsr cut
+	jsr lfpos
+	bra .fin
+.inpl:
+	jsr lfclear
+	jsr readopen
+	+ZERO32 msg
+	bne .r
+.fin:
+	jsr inpname
+	stz emod
+.r:
+	rts
+.full:
+	+MSG m_full
+	jmp fclose
+lfclear:				; an empty text
 	+CLR32 t0
 	+LD32 len, t1
 	jsr cut
+lfpos:					; everything at its start
 	+CLR32 cur
 	+CLR32 top
 	+CLR32 topln
@@ -1918,22 +2008,6 @@ loadfile:
 	+CLR32 bke
 	stz blk
 	stz drag
-	jsr inpname
-	jsr fopen
-	beq .rd
-	cmp #$46			; (File not found: a new file)
-	beq .nf
-	jmp ferr
-.nf:
-	stz emod
-	+MSG m_new
-	rts
-.rd:
-	jsr readopen
-	+ZERO32 msg
-	bne .r				; (an error: the text isn't the file's)
-	stz emod
-.r:
 	rts
 
 ; ask the question A (in this bank) in the status bar -> A = the key (a letter in upper

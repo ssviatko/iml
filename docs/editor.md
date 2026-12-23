@@ -153,12 +153,18 @@ moving the block into itself says "The cursor is in the block".
 | ^O S                 | saves the whole text to a file. It asks "Save as:" and offers the last name used, which you can edit or replace |
 | ^O R                 | reads a file in at the cursor, asking "Read file:". To load a file, start with an empty buffer and read it in. The first name read becomes the one ^O S offers |
 | ^O W                 | writes the marked block to a file                           |
-| ^O L                 | loads a file in place of the text, asking "Load file:". It becomes the name ^O S offers. A file that isn't there gives an empty text and "New file". If the text has changes that haven't been saved, it asks first |
+| ^O L                 | loads a file in place of the text, asking "Load file:". It becomes the name ^O S offers. A file that isn't there is an error ("Error $46: File not found"), and the text stays as it was. If the text has changes that haven't been saved, it asks first |
 
 Names are ProDOS paths: /VOL/DIR/NAME, or a partial path from the prefix, which is
 the same prefix the filer and BASIC use. A new file is a text file (TXT). Saving over a
 file that exists replaces its contents. A file being read may hold zero bytes; they
-become spaces. If the file doesn't fit, the status bar says "Buffer full". Errors show
+become spaces. If the file doesn't fit, the status bar says "Buffer full". An error
+changes nothing: the text, its name and whether it has unsaved changes stay as they were,
+and a read that fails partway takes out what it had read. (^O L reads the new file in
+beside the old text and drops the old text only when the read has worked; if the buffer
+can't hold both, the old text goes first, so only then could a failed read leave an
+empty text.) Starting on a file with the filer's E, a file that isn't there is a new,
+empty text, "New file". Errors show
 in the status bar, for example "Error $46: File not found".
 
 ### Answering a question
