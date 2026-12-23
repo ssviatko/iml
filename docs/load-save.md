@@ -1,3 +1,12 @@
+(Status: built as bsave.c and bload.c (with binio.h). Differences from the proposal:
+hex numbers take an h suffix (fc0000h), not a "$" prefix; anything else is decimal.
+Run them from the IML directory, while a server runs (they find the shared memory
+through the "token" file there). bload loads the whole file (it must not be empty, and
+must end below 16MB) and reads it first, so a read error leaves memory alone. Addresses
+are physical: on the Z80 machine, $6000-$DFFF is at the same addresses at power on (the
+windows map onto themselves), so "bload --address 6000h FILE" puts a program where the
+Z80 sees it at $6000.)
+
 Proposal for binary load/save commands
 
 There shall be two command for binary loading/saving directly to shared memory:

@@ -18,7 +18,8 @@
 ; on the 68000.
 ;
 ; Memory: as the 68000's (see tracker68.s): the program in bank 2, the I/O buffer, file
-; buffer, palette and directory buffer in bank 3, the song from $40000 to $CFFFFF.
+; buffer, palette and directory buffer in bank 3, the global track from $40000, the grid
+; and the sounds from $80000 to $CFFFFF.
 
 	!cpu 65816
 	!to "tracker816.bin", plain

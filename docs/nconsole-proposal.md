@@ -1,3 +1,5 @@
+Status: implemented (nconsole; see the README); kept as written. nconsole has since gained the graphics modes, mode 10 and the code page 437 characters.
+
 NConsole - Ncurses-aware console with cursor positioning and color support
 
 A new rendition of tconsole will be written called nconsole, which will establish an ncurses window that is 80x34 in size irrespective of what the user has set the size of the terminal window. When the program starts up, if the horizontal dimension is less than 80 or if the vertical dimension is less than 34, it should throw an error, close all ipcs, and quit.

@@ -13,8 +13,10 @@ few MHz:
 * multiply and divide;
 * DMA: memory copies and fills.
 
-They add to the blitter and the sprites of docs/advanced-graphics.md. The soft
-switches are all at $DFFC00-$DFFFFF (the 65816 and the Z80 also see them at $E000).
+They add to the blitter and the sprites of docs/advanced-graphics.md. The 3D hardware
+(command lists, the fixed point unit, the key map, relative mouse) has its own document,
+docs/3d.md. The soft switches are all at $DFFC00-$DFFFFF (the 65816 and the Z80 also
+see them at $E000-$E3FF of bank 0; the 68000 only at $DFFC00).
 The numbers in them, and in the parameter blocks in memory, are **little endian**, the
 low byte first, on the 68000 too. A 68000 program swaps a word's bytes before storing it
 (`ror.w #8,d0`). It also has to write a word at an odd address, such as
@@ -119,15 +121,17 @@ docs/advanced-graphics.md), then write any value to IO_GR_BLIT.
   is the fill bit). BASIC's FILLRECTANGLE and FILLCIRCLE draw with it. DX, DY
   and the source aren't used.
 
-What lands outside the screen is left out, in every mode. They work in modes 0, 1, 2, 3,
-4, 5 and 6, on the page IO_DRAWPAGE selects (docs/advanced-graphics.md).
+What lands outside the screen is left out, in every mode. They work in modes 0, 1, 2, 3
+(960 x 544, 16 colors), 4, 5 and 6, on the page IO_DRAWPAGE selects
+(docs/advanced-graphics.md). In the text modes (8, 9, 10) they do nothing.
 
 
 The character plotter
 ---------------------
 
 It draws a character of the machine's own font (the one the text modes use, 6 x 8
-pixels) on a graphics screen. Writing a character code (0-255) to IO_GR_CHAR draws it:
+pixels: ASCII, the arrows and box pieces below $20, and the IBM PC's code page 437
+characters at $80-$FF) on a graphics screen. Writing a character code (0-255) to IO_GR_CHAR draws it:
 
 * **Where:** its top left corner is at IO_GR_BLIT_DX, IO_GR_BLIT_DY, on the page
   IO_DRAWPAGE selects.
@@ -141,7 +145,7 @@ pixels) on a graphics screen. Writing a character code (0-255) to IO_GR_CHAR dra
 Afterwards IO_GR_BLIT_DX has moved on 6 x scale pixels, to where the next character
 goes. So a line of text is the position, color and scale set once, then each
 character's code written to IO_GR_CHAR in turn. It works in modes 0, 1, 2, 3 (colors 0-15)
-and 4, 5, 6.
+and 4, 5, 6; in the text modes it does nothing.
 
 
 Sprites that point at their pictures
@@ -158,9 +162,9 @@ mixed in one table.
 IO_VIDCONSOLE and IO_TICKS
 --------------------------
 
-**IO_VIDCONSOLE** ($DFFC23) is $80 while a console that draws the screen is connected,
-fconsole or nconsole. Those are the consoles that set IO_VIDBUSY ($DFFC22, $80 while a
-frame is being drawn). With tconsole, or with no console, it's $00. A program waiting
+**IO_VIDCONSOLE** ($DFFC23) is $80 while a console that draws the screen is connected:
+fconsole, qconsole (the Qt console) or nconsole. Those are the consoles that set
+IO_VIDBUSY ($DFFC22, $80 while a frame is being drawn). With tconsole, or with no console, it's $00. A program waiting
 for IO_VIDBUSY to avoid flicker should look at IO_VIDCONSOLE first: if it's $00,
 IO_VIDBUSY will never change, so there's nothing to wait for.
 
@@ -208,7 +212,7 @@ CPU. IO_DMA_TABLE holds the address (24 bits) of a 16 byte parameter block:
 | +1     | 1    | (0)                                                      |
 | +2     | 4    | the source address (24 bits used; copy only)             |
 | +6     | 4    | the destination address                                  |
-| +10    | 4    | the length, in bytes                                     |
+| +10    | 4    | the length, in bytes (24 bits used)                      |
 | +14    | 2    | the fill value (a byte: its low byte; a word: low byte first) |
 
 Writing any value to IO_DMA does it, and IO_DMA_STATUS says how it went: 0 done, $80
@@ -218,8 +222,9 @@ refused.
 * **Addresses** are the physical ones of the 16 MB address space, not the Z80's windows.
 * **Refused, and nothing changes:** a mode other than 1-3; a range that runs past the end
   of memory ($FFFFFF); or a destination that touches ROM ($00E400-$00FFFF, $F00000-$FFFFFF)
-  or the soft switches ($DFFC00-$DFFFFF). The video memory ($E00000-$EFFFFF, all four
-  pages) can be written.
+  or the soft switches ($DFFC00-$DFFFFF). On the Z80 machine $00E400-$00FFFF is the
+  Z80's system RAM, so it can be written there. The video memory ($E00000-$EFFFFF, all
+  four pages) and the system RAM at $D00000-$DFEFFF can be written.
 
 
 How Iron Warren uses them

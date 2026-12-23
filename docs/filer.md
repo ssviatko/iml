@@ -1,3 +1,14 @@
+(Status: built, on all three CPUs. This is the original proposal; docs/mli.md describes
+what was built (the block devices, the MLI, the ROM filer and BASIC's file statements),
+docs/mli-asm.md how to call the MLI, and filer --help the Linux utility. Changes since
+the proposal: the MLI and the filer are in banks $FC/$FD on the 65816 (mli816.a,
+mli816c.a) and after BASIC on the 68000 (mli68.s); the Z80 has them too, in ROM banks
+$78/$79 (zmli.z80, zfiler.z80); the MLI also has GET_EOF and GET_BUF; IO_BLOCK_ERROR can
+also be $27 (no such block, or the buffer isn't RAM) and $2B (the volume file can't be
+written); the ROM filer has many more commands (delete, rename, copy, save/load memory,
+RU to load and run a program, file types, TYPE, HEXDUMP, E to edit a text file); and the
+Linux filer has more options, such as --check.)
+
 File Manager/Filer Proposal
 
 We start with a bank of soft switches which emulate the Apple II "smartport" block devices. They consist of the following:

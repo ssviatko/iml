@@ -1,3 +1,5 @@
+Status: implemented (see the README's memory map, docs/advanced-graphics.md and docs/accelerators.md); kept as written. Where it differs: the page switches are IO_VIEWPAGE and IO_DRAWPAGE at $DFFC18/$DFFC19, each page is 256K so the four fill $E00000-$EFFFFF, and BASIC has VIEWPAGE, DRAWPAGE and PAGE.
+
 The purpose of this document is to provide a guide for enlarging the memory footprint of IML from 2MB to 16MB.
 
 Enlargement task 1: Memory size

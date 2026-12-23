@@ -28,11 +28,14 @@ Starting it
 -----------
 
 `make` builds both versions (`make foundry` builds just these two). The game needs
-fconsole, which has the mouse, and the system ROM (docs/mouse.md). Start a server with
-fconsole, then load the game at $20000 and run it from the monitor:
+fconsole or qconsole, which have the mouse, and the system ROM (docs/mouse.md). Start a
+server with one of them, then load the game at $20000 and run it from the monitor:
 
     68000:   ./bload -a 20000h foundry/foundry68.bin      then   G 20000
     65816:   ./bload -a 20000h foundry/foundry816.bin     then   G 020000
+
+copywarez.sh also puts both programs and the sprite table on vol0, in /FOUNDRY
+(FOUNDRY.68, FOUNDRY.816, FOUNDRY.SPR).
 
 **The title screen:**
 
@@ -208,14 +211,14 @@ played through, and tips. It has spoilers.
 | 19 | LAVA LAKE        | 480 | 15 | 50% | 5 build, 1 block |
 | 20 | DIG AND BASH     | 720 | 12 | 75% | 2 dig, 3 bash |
 | 21 | CHIMNEY          | 480 | 10 | 80% | 10 climb |
-| 22 | SLAG HEAP        | 480 | 12 | 70% | 2 build, 1 block |
+| 22 | SLAG HEAP        | 480 | 12 | 50% | 2 build, 1 block |
 | 23 | MINER'S LUCK     | 480 | 12 | 80% | 2 mine |
 | 24 | PRESSURE VALVE   | 480 | 20 | 90% | 2 bomb, 1 block |
 | 25 | OVER THE TOP     | 480 | 12 | 75% | 12 climb, 2 dig |
 | 26 | RIVETS           | 480 | 15 | 85% | 3 bash |
 | 27 | FIREWALK         | 800 | 12 | 60% | 5 build, 1 block |
-| 28 | THE DROP         | 480 | 15 | 80% | 15 float, 1 block |
-| 29 | SMELTER          | 480 | 15 | 50% | 1 dig, 15 float, 4 build, 1 block |
+| 28 | THE DROP         | 480 | 15 | 70% | 15 float, 1 block |
+| 29 | SMELTER          | 480 | 15 | 50% | 15 float, 4 build, 1 block |
 | 30 | FINAL POUR       | 960 | 20 | 70% | 3 bash, 3 build, 2 block, 20 climb |
 
 
@@ -312,7 +315,7 @@ the other.
 Sound
 -----
 
-With fconsole the game has music and sound effects: a title theme, three tunes the
+With fconsole or qconsole the game has music and sound effects: a title theme, three tunes the
 levels take in turn, a jingle for the result and a fanfare for the end, and an effect
 for each Clinker out of the chute, each job, rescue, splat, burn, bomb, brick and dig,
 the buttons and the nuke, panned to where it happens. T switches between all on,

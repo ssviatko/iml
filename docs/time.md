@@ -1,3 +1,9 @@
+(Status: built as described below, in memio_driver.c (the switches are in
+memio_driver.h). TIMEGET, TIME$ and the TIME... variables are in both BASICs (68000 and
+65816; BASIC_README, "Time"). The Z80 sees the switches at $E0A0-$E0B2. IO_CLOCK_SECOND
+can be 60 in a leap second. The MLIs date the files they create and change from these
+switches, as ProDOS date and time words: docs/mli.md.)
+
 Proposal for timekeeping in memio_driver
 
 New softswitches: (all little-endian)

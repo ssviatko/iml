@@ -548,7 +548,7 @@ TX_SCRH = 114	; (the last two byte token)
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER = 4	; (2: the sprite keywords, 3: the tiles, 4: the sound. Older packs unpack)
+PACKVER = 5	; (2: the sprite keywords, 3: the tiles, 4: the sound, 5: TYPE ... SCRH. Older packs unpack)
 PK_HDR = 20	; header size
 TK_MID = TK_FIRSTFN+27
 TK_ERR = TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)

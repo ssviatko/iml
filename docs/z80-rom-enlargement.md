@@ -13,11 +13,18 @@ Currenty the only expansion features (other than the monitor) in Z80 ROM are the
 
 By default, F00000-F01FFF and F02000-F03FFF should be paged in on startup via the two softswitches. This memory space can be used for overflow for the monitor ROM itself if needed. Otherwise, the rest of bank F0 is reserved for future expansion.
 
-Todo:
+Status: implemented (see Implementation below). The ROM banks as built: the MLI is bank
+$78 ($FF0000), the filer and CATALOG bank $79 ($FF2000), and the screen editor (zedit.z80)
+bank $7A ($FF4000); the rest of bank FF, banks F1-FE and banks 2 and up of F0 are still
+reserved (empty, $FF).
+
+Todo (both done):
 
 - Refactor the current monitor, filer, and MLI code to fit in the above described memory spaces and page them in as necessary.
+  Done: the monitor and the vectors are the fixed ROM ($0000-$1FFF); the MLI, the filer and the editor are ROM banks that the vectors page in for each call.
 
 - Change the Z80 loader program to load its ROM at F00000-FFFFFF, in addition to the base system monitor/BIOS ROM at 0000-1FFF.
+  Done: z80 loads zrom.bin (8K) at $0000 and zromx.bin (1MB) at $F00000; it needs both.
 
 Future directions:
 
@@ -42,7 +49,8 @@ Implementation
   outgrows it. The Makefile splits it into zrom.bin (8K, loaded at $0000) and zromx.bin (1MB,
   loaded at $F00000): the MLI at $FF0000 (bank $78), the filer at $FF2000 (bank $79) and
   the editor at $FF4000 (bank $7A), everything else $FF. The z80 server needs both files.
-- The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors:
+- The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors (the same
+  offsets as $1010/$1018/$1020/$1028 on the 68000 and 65816):
     $0010 MLI: reads the inline call number and parameter-table pointer (before the
           caller's bank is paged out), pages bank $78 in at $2000, calls the MLI and
           puts back the bank there was.
@@ -53,4 +61,10 @@ Implementation
   Every register they don't return something in is kept, the flags too. They use
   $E4F0-$E4F5 in the monitor's RAM for a moment.
 - Banks 0 and 1 ($F00000-$F03FFF), shown by default, are empty ($FF): the monitor
-  doesn't need the overflow yet.
+  doesn't need the overflow yet. (About 6.3K of the MLI's bank, 5.1K of the filer's and
+  6.3K of the editor's are used.)
+- The monitor starts in mode 9 (80 column text; M 8 for 40 columns, M A for 160), and
+  its X addr size runs the editor through $0028 (16 bit hex; its table at $E4E0). The
+  filer's RU path [addr] loads and calls a program (at $6000 if no addr) and its E path
+  [addr len] runs the editor through $002B (its table at $E5DC; without addr len the
+  buffer is $6000-$DFFF). docs/mli.md and docs/editor.md have the details.

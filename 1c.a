@@ -2672,8 +2672,8 @@ noirqemu
 	rti
 
 noedit					;the EDIT vector without an editor (native mode, any widths; the
-	php				;registers are kept): skip the 3 inline bytes, say so
-	rep #$30
+	php				;registers are kept): skip the 3 inline bytes, say so, and
+	rep #$30			;return a length of 0 at the table's +6 (as the 68000 does)
 	!al
 	!rl
 	pha
@@ -2681,12 +2681,37 @@ noedit					;the EDIT vector without an editor (native mode, any widths; the
 	phy
 	phb
 	phd
+	pea $0000
+	pld
 	lda 11,s			;(1 D, 3 B, 4 Y, 6 X, 8 A, 10 P, 11 the return address)
+	sta dpla			;the table's pointer: the 3 bytes after the JSL
+	lda 13,s
+	sep #$20
+	!as
+	sta dpla_h
+	rep #$20
+	!al
+	ldy #1
+	lda [dpla],y
+	tax
+	ldy #3
+	lda [dpla],y
+	stx dpla
+	sep #$20
+	!as
+	sta dpla_h
+	lda #0
+	ldy #8
+	sta [dpla],y
+	rep #$20
+	!al
+	ldy #6
+	lda #0
+	sta [dpla],y
+	lda 11,s
 	clc
 	adc #3
 	sta 11,s
-	pea $0000
-	pld
 	phk
 	plb
 	ldx #.nemsg

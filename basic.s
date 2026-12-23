@@ -571,7 +571,7 @@ TX_SCRH		equ	114		; (the last two byte token)
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
 ; the lines and their checksum, then the lines as they are stored
-PACKVER		equ	4		; (2: the sprite keywords, 3: the tiles, 4: the sound. Older packs unpack)
+PACKVER		equ	5		; (2: the sprite keywords, 3: the tiles, 4: the sound, 5: TYPE ... SCRH. Older packs unpack)
 PK_HDR		equ	20		; header size
 TK_MID		equ	TK_FIRSTFN+27
 TK_ERR		equ	TK_FIRSTFN+38	; (ON ERR GOTO: ON ERROR GOTO, as Applesoft's ONERR)
@@ -8441,7 +8441,7 @@ grad:
 	bsr gsetup			; (not a graphics mode: Illegal function call)
 	move.w (sp)+,d6
 	tst.b D_GDEEP(a6)
-	beq .r				; modes 0-2: nothing to do
+	beq .r				; modes 0-3: nothing to do
 	; the direction: the start color at bearing a (0 = up, clockwise) means values grow
 	; toward the opposite side, along (-sin a, cos a) on the screen (y goes down). In
 	; fixed point, 4096 = 1
@@ -13315,13 +13315,13 @@ helptab:
 	dc.b "STAMP",0,0
 	dc.b "STAMP shape, x, y [, opaque]",10
 	dc.b "Draw the shape into the picture at x, y with the blitter (modes 4-6; modes",10
-	dc.b "0-2: nothing). Its see-through pixels are left out, or drawn too if opaque is",10
+	dc.b "0-3: nothing). Its see-through pixels are left out, or drawn too if opaque is",10
 	dc.b "1. Tiles, backgrounds and marks left behind are drawn this way.",10
 	dc.b 0
 	dc.b "FRAME",0,"TICKS",0,0
-	dc.b "FRAME   wait until the next frame is drawn (fconsole or nconsole; otherwise",10
-	dc.b "        the next 1/60 s tick), so changes made after it show together and",10
-	dc.b "        sprites don't tear. Ctrl-Z stops it.",10
+	dc.b "FRAME   wait until the next frame is drawn (fconsole, qconsole or nconsole;",10
+	dc.b "        otherwise the next 1/60 s tick), so changes made after it show",10
+	dc.b "        together and sprites don't tear. Ctrl-Z stops it.",10
 	dc.b "TICKS   the 60 Hz tick counter, 0-65535 (it wraps)",10
 	dc.b "  10 X = X + 1: SPRITEMOVE 0, X, 100: FRAME: GOTO 10",10
 	dc.b 0
@@ -13651,8 +13651,8 @@ helptab:
 	dc.b 0
 	dc.b "PACK",0,"UNPACK",0,0
 	dc.b "PACK address     write the program, packed, at address (any free RAM from",10
-	dc.b "                 $10000 to $DDFFFF outside BASIC's block; $D00000 is free",10
-	dc.b "                 unless shapes, tiles or sounds fill the area down to it)",10
+	dc.b "                 $10000 to $DE7FFF outside BASIC's block; $DE0000 is always",10
+	dc.b "                 free, $D00000 unless shapes, tiles or sounds fill it)",10
 	dc.b "                 and say how many bytes it took",10
 	dc.b "UNPACK address   replace the program with one packed there (checked first;",10
 	dc.b "                 the variables are cleared)",10
@@ -14934,7 +14934,7 @@ st_stamp:
 	bsr spcoord
 	jsr gsetup
 	tst.b D_GDEEP(a6)
-	beq .r				; modes 0-2: nothing
+	beq .r				; modes 0-3: nothing
 	move.b d3,IO_BLIT+1		; the mode
 	clr.b IO_BLIT+2			; X1, Y1 = 0
 	clr.b IO_BLIT+3

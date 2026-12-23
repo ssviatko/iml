@@ -91,7 +91,7 @@ file commands that WordStar puts on ^K are on ^O here.
 | ^D or Right arrow    | right a character                                           |
 | ^A                   | left a word (to the start of this word or the one before)   |
 | ^F                   | right a word (to the start of the next word)                |
-| ^R                   | up a screen (32 lines) - Also can use PgUp                  |
+| ^R                   | up a screen (32 lines; 66 in mode 10) - Also can use PgUp   |
 | ^C                   | down a screen - Also can use PgDn                           |
 | ^W                   | scroll: the text moves down a line, the cursor stays put    |
 | ^Z                   | scroll: the text moves up a line                            |
@@ -305,7 +305,8 @@ Memory the editor uses
                      enough for mode 10's 160 x 68)
     $000E00-$000EFF  (65816) the editor's direct page
     $DECBD0          1 while it edits a file (the second entry)
-    $DECBE0-$DECBE8  the parameter table of the monitors' X command
+    $DECBE0-$DECBE8  (65816) the parameter table of the monitor's X command (the
+                     68000 monitor keeps its table in its own variables)
 
 It also saves IO_VIEWPAGE and IO_DRAWPAGE, works on video page 0 and puts them back when
 it quits (docs/advanced-graphics.md).

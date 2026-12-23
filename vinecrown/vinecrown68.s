@@ -1874,22 +1874,20 @@ esfx:
 	movem.l	(sp)+,d0-d2/a0
 	rts
 
-; the crusher a0's effect d0: heard only in the ground floor's rooms. Keeps every register
+; the crusher a0's effect d0: heard only in its rooms. Keeps every register
 csfx:
 	bsr	onground
 	beq.s	.x
 	bsr	msfx
 .x	rts
 
-; NE if the player is in the temple's ground floor rooms, where the crushers and darts are
-; heard (HEARCRUSH: cells x0 <= x < x1, y0 <= y < y1, the player below HEARZ). Keeps every
-; register
+; NE if the player is in the rooms where the crushers and timed darts are heard
+; (HEARCRUSH, 6 bytes a zone: cells x0 <= x < x1, y0 <= y < y1, and the whole part of the
+; player's height z0 <= z < z1, signed: a floor each). Keeps every register
 onground:
-	movem.l	d1-d4/a1,-(sp)
-	move.l	pz,d1
-	cmp.l	ph_hearz,d1
-	bge.s	.no
-	move.w	px,d1			; (the cell: the whole parts)
+	movem.l	d0-d4/a1,-(sp)
+	move.w	pz,d0			; (the whole parts: z, the cell)
+	move.w	px,d1
 	move.w	py,d2
 	move.l	ph_hear,a1
 	COUNT	ph_nhear,d3,.no
@@ -1906,12 +1904,20 @@ onground:
 	move.b	3(a1),d4
 	cmp.w	d4,d2
 	bge.s	.n
+	move.b	4(a1),d4
+	ext.w	d4
+	cmp.w	d4,d0
+	blt.s	.n
+	move.b	5(a1),d4
+	ext.w	d4
+	cmp.w	d4,d0
+	bge.s	.n
 	moveq	#1,d4			; (NE; movem keeps the flags)
 	bra.s	.x
-.n	addq.l	#4,a1
+.n	addq.l	#6,a1
 	dbra	d3,.r
 .no	moveq	#0,d4			; (EQ)
-.x	movem.l	(sp)+,d1-d4/a1
+.x	movem.l	(sp)+,d0-d4/a1
 	rts
 
 ; effect d0 from x d1, y d2, z d3 (16.16), heard within d4 across and up or down. Keeps

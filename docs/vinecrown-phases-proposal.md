@@ -8,8 +8,8 @@ each you gather a quota of treasure (gold coins, talismans, gems and so on) to o
 way to the next. The ziggurat, as it is now, becomes the last phase: the final test. It will be
 made harder later, with a guardian of its own at the shrine.
 
-**Status:** a proposal. Nothing here is built yet. docs/vinecrown.md describes the game
-as it is.
+**Status:** phases 1-7 built (and phase 0, the proving ground); the ziggurat's guardian
+at the shrine is not. docs/vinecrown.md describes the game as it is. Kept as written.
 
 
 The journey

@@ -3760,9 +3760,10 @@ place('PTAB', b''.join(ptab_l) or bytes(24))
 # the pressure plates, 24 bytes: x0, x1, y0, y1, z (its top), (0)
 place('PLATES', b''.join(struct.pack('<IIIIII', fx(x0), fx(x1), fx(y0), fx(y1), fx(z + 0.04), 0)
                          for (x0, x1, y0, y1, z) in plates) or bytes(24))
-# where the crushers are heard: the ground floor's entrance, hall, corridors and idol room
-# (cells x0 <= x < x1, y0 <= y < y1, below HEARZ)
-place('HEARCRUSH', b''.join(struct.pack('<BBBB', *r) for r in HEAR) or bytes(4))
+# where the crushers and timed darts are heard, 6 bytes a zone (the phase's HEAR): cells
+# x0 <= x < x1, y0 <= y < y1, and the whole part of the player's height z0 <= z < z1
+# (signed: a floor each). HEARZ is no longer used
+place('HEARCRUSH', b''.join(struct.pack('<BBBBbb', *r) for r in HEAR) or bytes(6))
 # the waystones, 16 bytes: x, y, z (the floor), the way you face there, (0)
 place('SAVES', b''.join(struct.pack('<IIIHH', fx(x), fx(y), fx(z), yaw, 0) for (x, y, z, yaw) in SAVES) or bytes(16))
 # the words the program shows: zero ended, at most 63 characters (the 65816 copies them)

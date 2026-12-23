@@ -367,7 +367,13 @@ darts = [(59.5, 45.9, 0.7, 0), (61.5, 45.9, 0.7, 25), (63.5, 45.9, 0.7, 50), (66
          (CX - 0.95, 53.5, 0.75, 6, 2, 1, 1), (CX + 0.95, 53.6, 0.75, 14, 3, 1, 1),
          (CX - 0.95, 57.0, 0.75, 4, 2, 2, 1), (CX + 0.95, 57.1, 0.75, 12, 3, 2, 1),
          (62.95, 61.5, 6.75, 0, 3, 0, 0), (62.95, 66.5, 6.75, 30, 3, 0, 0)]
-HEAR = []
+# where the crushers and timed darts are heard (x0, y0, x1, y1, z0, z1: the whole part of
+# the player's height z0 <= z < z1): on the ground floor, the dart corridor with the pit
+# room, the crusher corridor and the rooms off it, the boulder's lane and the great hall
+# (the lane's back door); on the third floor, the gallery and the rooms either end
+HEAR = [(58, 38, 70, 46, -4, 2), (64, 46, 66, 56, -4, 2), (56, 50, 64, 56, -4, 2), (58, 56, 60, 78, -4, 2),
+        (42, 40, 58, 50, -4, 2),
+        (54, 46, 63, 48, 5, 9), (61, 48, 63, 70, 5, 9), (52, 68, 63, 73, 5, 9)]
 HEARZ = 2.5
 DARTLEN = 1.85
 

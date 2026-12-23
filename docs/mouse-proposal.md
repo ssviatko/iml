@@ -1,3 +1,5 @@
+Status: implemented (see docs/mouse.md, which is right where the two differ); kept as written.
+
 Mouse support proposal
 
 Mouse softswitches live at $07-$0f.

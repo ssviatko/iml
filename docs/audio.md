@@ -1,6 +1,9 @@
 Audio hardware for IML
 
-The following is a proposal for an audio interface for IML, inspired by the Ensonic DOC 5503.
+The following is the specification of the audio interface for IML, inspired by the Ensoniq
+DOC 5503. It was written as a proposal and is kept as written; it has been built, and "How
+it was built" below says how each open point was settled. fconsole and qconsole play the
+sound.
 
 Samples are 8-bit signed, maximum of 28khz. Samples are sent to ALSA with no interpolation and no filtering.
 
@@ -44,7 +47,8 @@ $120 - IO_SND_MUTE - 4 bytes, bits are 1 to indicate voice is mutes
 $124 - IO_SND_SOLO - 4 bytes, bits are 1 to indicate voice is soloed (like the "solo" button on a mixing console). Any 1 bits here enable solo.
 $128 - IO_SND_MIX - The mix: the voices are summed and divided by 2^n, n = 0-5 (/1, /2, /4, /8, /16, /32). $02 (/4) at power on.
 
-Implementation details:
+Implementation details (as proposed; qconsole, which came later, plays the sound too, with the
+same sound.c):
 
 Only the fast console will support audio. Audio will be an ALSA connection opened at 48khz/16 bits that streams continuously regardless of whether
 sounds are playing or not. When a sound is played, it is superimposed on this stream at the correct volume/panorama position. Sound support will
@@ -65,9 +69,10 @@ Where things are
 * **memio_driver.c** (every server). This file handles the soft switches. It keeps a
   copy of each register value written, so IO_SND_REG_READ answers at once. It passes
   each write on to the console as IO_CMD_SND_* messages, and makes the interrupts.
-* **sound.c / sound.h** (fconsole). These play the voices. They hold the voices'
-  registers and run the 48 kHz stream in a thread of their own.
+* **sound.c / sound.h** (fconsole and qconsole). These play the voices. They hold the
+  voices' registers and run the 48 kHz stream in a thread of their own.
 * **fastconsole.c**. It starts the sound and hands the messages to sound.c.
+* **qtconsole/iml_link.c** does the same for qconsole.
 
 The messages are in memio_driver.h:
 
@@ -152,20 +157,25 @@ How the open points were settled
   the master volume, mute, solo or the interrupt settings. A trigger while the sound
   is off does nothing. At power on the sound is off, the master volume is $FFFF and
   IO_SND_INT_SOURCE is $FF.
-* **No sound device.** If fconsole can't open ALSA, or is run with --no-sound, the
-  voices still play on time, in silence. IO_SND_PLAYING, the positions and the
-  interrupts behave the same, but IO_SND_AVAILABLE is $00. tconsole and nconsole have
-  no sound: IO_SND_AVAILABLE stays $00, and voices never play or end.
+* **No sound device.** If fconsole or qconsole can't open ALSA, or is run with
+  --no-sound (qconsole: or the device "none" in Preferences), the voices still play on
+  time, in silence. IO_SND_PLAYING, the positions and the interrupts behave the same,
+  but IO_SND_AVAILABLE is $00. tconsole and nconsole have no sound: IO_SND_AVAILABLE
+  stays $00, and voices never play or end.
 
 fconsole's options
 ------------------
 
 | Option | Does |
 |--------|------|
-| --sound-device NAME | the ALSA device (default: "default") |
-| --list-sound-devices | list the ALSA output devices (the names --sound-device takes), then quit |
-| --no-sound | no device: the silent clock above |
-| --sound-dump FILE | also write the output to FILE: raw 48 kHz, 16 bit little endian stereo, left first. For example: `aplay -f S16_LE -r 48000 -c 2 FILE` |
+| -d, --sound-device NAME | the ALSA device (default: "default") |
+| -L, --list-sound-devices | list the ALSA output devices (the names --sound-device takes), then quit |
+| -n, --no-sound | no device: the silent clock above |
+| -w, --sound-dump FILE | also write the output to FILE: raw 48 kHz, 16 bit little endian stereo, left first. For example: `aplay -f S16_LE -r 48000 -c 2 FILE` |
+
+**qconsole** chooses the device in Preferences (the Sound tab, which lists the ALSA
+devices and "none"), and keeps it. -d (--sound-device) NAME uses another for one run, and
+-n (--no-sound) none. A change in Preferences takes effect at once.
 
 **Choosing the speakers.** On a desktop with PipeWire or PulseAudio, `--sound-device
 pipewire` (or `pulse`) plays through the desktop's sound server, to whatever output it
@@ -193,6 +203,10 @@ for each CPU. make builds them (make audio). audiogen.py makes their eight sound
 
     68000:   ./bload -a 20000h audio/audiotest68.bin     then  G 20000
     65816:   ./bload -a 20000h audio/audiotest816.bin    then  G 020000
+
+copywarez.sh also puts them on vol0 as /VOL0/SOUND/TEST.68 and TEST.816; from the ROM
+filer (P in the monitor), `RU /VOL0/SOUND/TEST.68` loads and runs one (docs/mli.md). The
+other audio programs below are in /VOL0/SOUND too.
 
 Each sound has a row and plays on its own voice:
 
@@ -222,6 +236,14 @@ The sound editor
 audio/sndedit68.s and audio/sndedit816.a edit sampled sounds and load and save Apple
 SND files (file type $D8, AIFF). sconvert turns WAV files into SND files.
 docs/sound-editor.md describes both.
+
+The tracker
+-----------
+
+audio/tracker68.s and audio/tracker816.a are a mouse-driven music editor: 32 tracks, each
+playing a sound from a palette of 256 on its own voice, run by the tempo lock below. It
+saves a song and its sounds in one file and imports MOD files. docs/tracker.md describes
+it. (MIDI, which docs/audio-extras-proposal.md also proposed, was left out.)
 
 Tempo lock
 ----------
@@ -291,9 +313,11 @@ the position; PLAY goes on from it.
 
 To hear it: `./fconsole -e ./m68k`, then `./bload -a 20000h audio/tempodemo68.bin` and
 `G 20000` (on the 65816, `./fconsole -e ./65816`, `audio/tempodemo816.bin`, `G 020000`).
+On vol0 it is /VOL0/SOUND/TEMPO.68 and TEMPO.816.
 
 The demo's sounds are also in audio/temposnd/ as SND files (KICK, SNARE, HIHAT, TOM,
-LEAD, BASS) for the tracker to come. Besides COMM and SSND they have an INST chunk (the
+LEAD, BASS), and on vol0 in /VOL0/SOUND/TEMPOSND, a first palette for the tracker
+(below). Besides COMM and SSND they have an INST chunk (the
 note the sound plays at its own rate, numbered as in MIDI with 60 for middle C, and the
 sustain loop) and, for the looped lead and bass, a MARK chunk with the loop's two
 markers; the sound editor skips chunks it doesn't know. To put one on a volume: `./filer
@@ -310,6 +334,9 @@ turns the sound on if it's off, plays one cycle from a table in the BASIC ROM ov
 over, and waits; Ctrl-Z stops it. Each table holds one cycle, at 64, 32, 16, 8 or 4
 samples. BEEP uses the longest one whose rate (frequency × samples) is at most 28000,
 so sounds over 875 Hz are rougher.
+
+BASIC's other sound keywords (sounds in memory and files, VOICE, PLAY and the rest) are in
+BASIC_README ("Sound"); docs/basic-sound.md describes how they work.
 
 When BEEP is what turns the sound on, it also sets the mix to /1, so a beep alone is
 at its full level. Its default volume, $B000, is just under the soft clipper, so the

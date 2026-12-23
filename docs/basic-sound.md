@@ -58,8 +58,9 @@ MAKESOUND allocates directly. sndarea gives the sound the memory its old self ha
 was in the area and is at least as long (its voices are stopped first), otherwise new
 memory below SH_FREE (tplace, as a tile set without an address). Memory in the area is
 only given back by SHAPECLEAR. With HIMEM below the area the floor is just past HIMEM,
-so a long sound (SKID, 30,910 bytes, doesn't fit a 32K area with the directory) loads
-after HIMEM &H14FFFF. FRE(3) is the sounds' memory, FRE(5) what's still free.
+and the default HIMEM ($CFFFFF) is below the default area ($DD8000-$DDFFFF), so the
+area can grow down to $D00000: a long sound (SKID, 30,910 bytes, doesn't fit a 32K
+area with the directory) loads without any change to HIMEM. FRE(3) is the sounds' memory, FRE(5) what's still free.
 
 **At an address.** LOADSOUND and MAKESOUND with an address forget the old sound n first
 (sndforget: its voices stop), then check the range: sprotect (as LOADSHAPES at an
@@ -87,7 +88,7 @@ The statements and functions
 ----------------------------
 
 The tokens are two byte ($FF, then TX_xxx): statements 70-91, functions 92-97, after
-the tiles' (PACKVER is 4). SOUNDRATE (75) and VOICEREG (86) are both: the statement
+the tiles' (they made PACKVER 4; it is 5 now). SOUNDRATE (75) and VOICEREG (86) are both: the statement
 table (sprstab) and the function table (sprftab) each have an entry at every code from
 TX_SPRITE to TX_SNDLAST, spsn where it isn't theirs. SOUND (91) only follows ON.
 
@@ -193,6 +194,6 @@ RUN, END, errors and the rest
 
 An error that ON ERROR GOTO traps doesn't stop anything.
 
-PLAYING reads IO_SND_PLAYING, which the console (fconsole's sound thread) rewrites every
+PLAYING reads IO_SND_PLAYING, which the console (the sound thread of fconsole or qconsole) rewrites every
 period, about 5 ms; right after PLAY it may still be 0, and right after VOICEOFF still
--1. A console without sound (tconsole) never sets it, and no voice ever ends there.
+-1. A console without sound (tconsole, nconsole) never sets it, and no voice ever ends there.

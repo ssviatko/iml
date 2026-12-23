@@ -32,11 +32,14 @@ Starting it
 -----------
 
 `make` builds both versions (`make abyssal` builds just these two). The game needs
-fconsole, which has the mouse, and the system ROM (docs/mouse.md). Start a server with
-fconsole, then load the game at $20000 and run it from the monitor:
+fconsole or qconsole, which have the mouse, and the system ROM (docs/mouse.md). Start a
+server with one of them, then load the game at $20000 and run it from the monitor:
 
     68000:   ./bload -a 20000h abyssal/abyssal68.bin      then   G 20000
     65816:   ./bload -a 20000h abyssal/abyssal816.bin     then   G 020000
+
+copywarez.sh also puts both programs and the sprite table on vol0, in /ABYSSAL
+(ABYSSAL.68, ABYSSAL.816, ABYSSAL.SPR).
 
 **The title screen:**
 
@@ -226,5 +229,11 @@ How it works
   abyssalgen.py` prints a table of the waves' numbers; `ABYSSAL_TEST=1` builds the
   graphics with a test wave holding every creature as wave 1 (for testing: the programs
   must be assembled against that build's abyssalgfx.i / abyssalgfx.a).
+* **The sprites in the sprite editor.** abyssalgen.py also writes them as a sprite table
+  file, abyssal/abyssal.spr (8 x 8, 16 x 16 and 32 x 32). The editor takes 64, so the
+  turned ones are thinned: every 4th of the sub's 32 headings and the shrimp's 8, every
+  2nd of the fish's and the eel's heads, and all the rest: 64 in all. Copy it onto a volume
+  (`./filer vol0 -e -s abyssal/abyssal.spr -d ABYSSAL.SPR`) and LOAD TBL it
+  (docs/sprite-editor.md).
 * **The 65816 version** is the same program routine for routine: the 68000's registers
   live in its direct page, and the multiplier and divider do the 68000's MULS and DIVS.

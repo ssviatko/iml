@@ -36,7 +36,7 @@ The area's fixed parts are at its top, counted back from its end E:
 | Address              | Bytes | What |
 |----------------------|-------|------|
 | E - $0CB4 (SH_SIZE)  | 32    | the header (below) |
-| E - $0C94 (+SH_TAB)  | 2     | the hardware's sprite table: the count (63), a pad byte |
+| E - $0C94 (+SH_TAB)  | 2     | the hardware's sprite table: the count (63, or 64 while the mouse is on), a pad byte |
 | E - $0C92 (+SH_REC)  | 1134  | 63 sprite records of 18 bytes |
 | E - $0824 (+SH_DIR)  | 2048  | the shape directory: 256 entries of 8 bytes |
 | E - $0024 (+SH_LAY)  | 24    | the tile layer's parameter block ([basic-tiles.md](basic-tiles.md)) |
@@ -77,10 +77,11 @@ A sprite record (as the hardware reads it):
 | +12    | the see-through color |
 | +14    | the pixels' address |
 
-The 63 records are linked in order once, by spinit, and never relinked. A hidden sprite
-has +1 = 0, so SPRITEHIDE, SPRITESHOW and the RUN/NEW/CLEAR clean-up only change that
-byte. The 64th hardware sprite is left for the mouse cursor, which the hardware links
-after the last.
+The 63 records are linked in order once, by spinit. A hidden sprite has +1 = 0, so
+SPRITEHIDE, SPRITESHOW and the RUN/NEW/CLEAR clean-up only change that byte. The 64th
+hardware sprite is left for the mouse cursor: while MOUSE ON is in effect, sprhw puts
+the system ROM's cursor sprite (D_MCUR) in the last record's +8 and makes the count 64;
+MOUSE OFF puts back 0 and 63.
 
 A directory entry:
 
@@ -234,12 +235,16 @@ When things happen
 |-------|------|--------|
 | cold start | spcold (68000 cold, 65816 sx_cold) | sprites off; the default area, set up empty |
 | RUN, NEW, CLEAR | spclear (clear_all) | sprites off, every record's +1 = 0; shapes kept |
-| MONITOR, BYE | st_monitor | IO_GR_SPRITES_ON = 0 |
+| MONITOR, BYE | st_monitor | the mouse off, IO_GR_SPRITES_ON = 0 |
 | warm start | nothing | as they were |
 | HIMEM, LOMEM | spblock | the check above |
 
-SPRITES 1 writes the table's address to IO_GR_SPRITE_TABLE and sets
-IO_GR_SPRITES_ON. Nothing else switches the sprites on.
+sprhw sets the hardware's switches from D_SPRF (SPRITES 1) and D_MON (MOUSE ON):
+with SPRITES 1, IO_GR_SPRITE_TABLE gets the area's table and IO_GR_SPRITES_ON is set;
+with SPRITES 0 and the mouse on, the table is D_MTAB (20 bytes in the block: a hidden
+record linked to the cursor's), so only the cursor shows; with neither,
+IO_GR_SPRITES_ON is cleared. SPRITES, MOUSE ON, MOUSE OFF, spinit and spclear call it (on the 65816
+through the worker's +96 entry, sw_sprhw).
 
 
 Tokens
@@ -255,8 +260,10 @@ quotes, colons, ELSE, DATA and REM.
 
 PACKVER was 2 for the sprite keywords; the tile keywords (TX 55-69,
 [basic-tiles.md](basic-tiles.md)) made it 3, and the sound keywords (TX 70-97,
-[basic-sound.md](basic-sound.md)) 4. UNPACK takes packs of version 1 to 4, and
-an older BASIC refuses a newer pack with "?Packed by another BASIC version".
+[basic-sound.md](basic-sound.md)) 4, and the keywords added since (TX 98-114: TYPE,
+ASSETMEM, PAGE, VIEWPAGE, DRAWPAGE, MAKEDATA, MOUSE, MOUSESHAPE, MOUSEX ... EVENTB, SCRW,
+SCRH) 5. UNPACK takes packs of version 1 to 5, and an older BASIC refuses a newer pack
+with "?Packed by another BASIC version".
 
 
 Both CPUs
@@ -272,5 +279,5 @@ and compared:
 
 They also compared the old and new builds on programs that don't use sprites. Without
 b816spr.bin, the 65816 BASIC runs as before. The sprite keywords are then an Illegal
-function call, and HELP keyword finds nothing, since its table moved into the worker to
-free bank $FC for the manual.
+function call. HELP is unaffected: its table and the manual are in b816man.bin
+(docs/basic816.md, "HELP's text").

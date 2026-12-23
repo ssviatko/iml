@@ -1955,7 +1955,7 @@ st_stamp:
 	jsl fx_gsetup
 	+LDDB D_GDEEP
 	bne +
-	rts				; modes 0-2: nothing
+	rts				; modes 0-3: nothing
 +	lda [a1]
 	and #$00ff
 	sta t1

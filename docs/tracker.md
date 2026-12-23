@@ -44,14 +44,16 @@ Contents
 Starting it
 -----------
 
-It needs fconsole, for the mouse and the sound (docs/mouse.md, docs/audio.md). Load it at
-$20000 while the server runs, then start it from the monitor:
+It needs fconsole or qconsole, for the mouse and the sound (docs/mouse.md, docs/audio.md).
+Load it at $20000 while the server runs, then start it from the monitor:
 
     ./bload -a 20000h audio/tracker68.bin       then  G 20000     (68000)
     ./bload -a 20000h audio/tracker816.bin      then  G 020000    (65816)
 
 copywarez.sh puts both on vol0 as /SOUND/TRACKER.68 and /SOUND/TRACKER.816, next to the
-tempo demo's SND files in /SOUND/TEMPOSND, which make a good first palette.
+tempo demo's SND files in /SOUND/TEMPOSND, which make a good first palette, and a MOD file
+to import, /SOUND/STJUNG.MOD. From the ROM filer (P in the monitor), `RU
+/VOL0/SOUND/TRACKER.68` loads and runs it (docs/mli.md).
 
 It starts with an empty 16 measure song, 4 quarters a measure, at 120 beats a minute, and
 an empty palette. Track n plays sound n of the palette. Ctrl-Q (or QUIT) leaves, asking
@@ -196,8 +198,8 @@ The keys (Ctrl keys work in upper or lower case):
 
 A piano key puts a note at the cursor on the cursor's track, plays it, and moves the
 cursor down by the step. (tconsole has no key map, so there Backspace, Tab, Page Up/Down
-and Insert can't be told from Ctrl-H, Ctrl-I, Ctrl-R, Ctrl-C and Ctrl-V; fconsole tells
-them apart.)
+and Insert can't be told from Ctrl-H, Ctrl-I, Ctrl-R, Ctrl-C and Ctrl-V; fconsole and
+qconsole tell them apart.)
 
 Paste puts the clipboard at the cursor, as much of it as fits, and selects it. Every edit
 can be undone, as far back as memory allows (see Memory).

@@ -2840,8 +2840,7 @@ esfx:
 	pla
 	rts
 
-; the crusher's effect A (its table entry at pa): heard only in the ground floor's rooms.
-; Keeps A, X, Y
+; the crusher's effect A (its table entry at pa): heard only in its rooms. Keeps A, X, Y
 !zone csfx
 csfx:
 	jsr onground
@@ -2849,24 +2848,26 @@ csfx:
 	jsr msfx
 +	rts
 
-; carry set if the player is in the temple's ground floor rooms, where the crushers and
-; darts are heard (ph_hear: cells x0 <= x < x1, y0 <= y < y1, the player below ph_hearz).
-; Keeps A, X, Y
+; carry set if the player is in the rooms where the crushers and timed darts are heard
+; (ph_hear, 6 bytes a zone: cells x0 <= x < x1, y0 <= y < y1, and the whole part of the
+; player's height z0 <= z < z1, signed: a floor each). Keeps A, X, Y
 !zone onground
 onground:
 	pha
 	phx
 	phy
-	+diff pz, ph_hearz
-	lda dd+2
-	bpl .no
 	lda px+2
-	bmi .no
-	lda ph_nhear
-	beq .no
-	asl
-	asl
+	bpl +
+	jmp .no
++	lda ph_nhear
+	bne +
+	jmp .no
++	asl
 	sta hearend
+	asl
+	clc
+	adc hearend
+	sta hearend			; (6 bytes each)
 	+mov32 pf, ph_hear
 	ldy #0
 .r	lda px+2			; (the whole parts against the cells)
@@ -2893,9 +2894,46 @@ onground:
 	dey
 	bcs .n
 	+A16
+	iny
+	iny
+	iny
+	iny
+	lda [pf], y			; z0, z1
+	dey
+	dey
+	dey
+	dey
+	pha
+	and #$00ff
+	cmp #$0080
+	bcc +
+	ora #$ff00
++	sta dd
+	sec
+	lda pz+2
+	sbc dd
+	bvc +
+	eor #$8000
++	bmi .nz				; (below z0)
+	pla
+	xba
+	and #$00ff
+	cmp #$0080
+	bcc +
+	ora #$ff00
++	sta dd
+	sec
+	lda pz+2
+	sbc dd
+	bvc +
+	eor #$8000
++	bpl .n				; (z1 or above)
 	sec				; (the pulls keep the carry)
 	bra .x
+.nz	pla
 .n	+A16
+	iny
+	iny
 	iny
 	iny
 	iny

@@ -27,11 +27,14 @@ Contents
 Starting it
 -----------
 
-It needs fconsole (the mouse, docs/mouse.md) and the system ROM. Load it at $20000 and
-run it:
+It needs fconsole or qconsole (the mouse, docs/mouse.md) and the system ROM. Load it at
+$20000 and run it:
 
     68000:   ./bload -a 20000h mouse/spred68.bin     then  G 20000
     65816:   ./bload -a 20000h mouse/spred816.bin    then  G 020000
+
+copywarez.sh puts both on vol0 as /VOL0/MOUSE/SPRED.68 and SPRED.816; from the ROM filer
+(P in the monitor), `RU /VOL0/MOUSE/SPRED.68` loads and runs it (docs/mli.md).
 
 It starts with one empty 16 × 16 sprite. Q (or Escape, or the QUIT button) asks before
 it leaves; Y leaves, any other key stays.

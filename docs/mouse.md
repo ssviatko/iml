@@ -1,23 +1,28 @@
 The mouse, interrupts and the system ROM
 =========================================
 
-The machine has a mouse. fconsole reports what the mouse does in its window, the server
+The machine has a mouse. fconsole and qconsole (the Qt console) report what the mouse
+does in their window, the server
 keeps the events in a queue, and a program reads them from soft switches. It can poll
 them, or have an interrupt for each one.
 
-The 68000 and the 65816 can now be interrupted, and both have a system ROM at $FF0000
-(sys68.s, sys816.a). The system ROM provides:
+The 68000 and the 65816 can be interrupted, and both have a system ROM at $FF0000
+(sys68.s, sys816.a). The Z80 has neither: it isn't connected to the interrupt line, and
+a Z80 program polls the queue. The system ROM provides:
 
 * a chain of IRQ handlers that any program can add to;
 * a fatal error screen;
 * the mouse API: mouse tracking driven by interrupts, a cursor drawn with a hardware
   sprite, six ROM cursor shapes, custom cursors and a callback for every event.
 
-Two programs use it, each in a 68000 and a 65816 version: the mouse demonstration and
-the sprite editor (docs/sprite-editor.md). Both BASICs use it too: MOUSE ON, ON MOUSE
-GOSUB, MOUSEX and the rest (BASIC_README, "The mouse"). The screen editor (docs/editor.md) polls the
-queue itself instead, in text mode 9. docs/mouse-proposal.md is the original
-proposal.
+Programs that use it, each in a 68000 and a 65816 version, include the mouse
+demonstration, the sprite editor (docs/sprite-editor.md), the sound editor and the
+tracker (audio/), and the games Foundry Fall and Abyssal Salvage. Both
+BASICs use it too: MOUSE ON, ON MOUSE GOSUB, MOUSEX and the rest (BASIC_README, "The
+mouse"). The screen editors (docs/editor.md; the 68000's, the 65816's and the Z80's) poll the queue
+themselves instead, in text mode 9 or 10, with the cursor a purple cell. The 3D
+hardware's relative mouse mode, for mouse look, is in docs/3d.md. docs/mouse-proposal.md
+is the original proposal.
 
 
 Contents
@@ -76,7 +81,7 @@ the event happens:
 | 9     | text cells   | column 0-79, row 0-33 |
 | 10    | text cells   | column 0-159, row 0-67 |
 
-**What fconsole reports:**
+**What fconsole and qconsole report:**
 
 * Every button press and release.
 * A move whenever the mouse enters a new pixel (or text cell).
@@ -85,11 +90,16 @@ the event happens:
 * While IO_MOUSEQ_INT is $80 (MOUSE_ON sets it), X's own pointer is hidden over the
   window, so only the program's cursor shows. It comes back when IO_MOUSEQ_INT goes
   back to $00.
+* While the 3D hardware's relative mode is on (IO_MOUSE_REL, docs/3d.md), the pointer is
+  grabbed and the moves go to the motion counters instead of the queue; button presses
+  and releases (and the wheel) are still queued. Esc leaves relative mode.
+* qconsole scales the picture to its window; a point on the bars beside it counts as the
+  picture's nearest edge.
 
-**Other consoles.** fconsole and qtconsole have a mouse. With nconsole and tconsole the
+**Other consoles.** fconsole and qconsole have a mouse. With nconsole and tconsole the
 queue stays empty.
 
-**The purple cell.** While IO_MOUSE_CELL is $80, fconsole and qtconsole draw the text
+**The purple cell.** While IO_MOUSE_CELL is $80, fconsole and qconsole draw the text
 cell under the mouse with a purple background (and white letters where they were
 purple) as they show the screen. It's drawn over whatever is in the video memory, so it
 survives printing and scrolling, and the program has nothing to put back. It shows only
@@ -125,7 +135,8 @@ Interrupts
 ----------
 
 The machine has one interrupt line. It's up while IO_MOUSEQ_INT is $80 and the mouse
-queue isn't empty. It's a level, not an edge:
+queue isn't empty, and also while a sound or tempo interrupt is waiting (docs/audio.md):
+the handlers in the IRQ chain sort out which. It's a level, not an edge:
 
 * It stays up until the program empties the queue (or turns IO_MOUSEQ_INT off).
 * If the handler returns with events still in the queue, the CPU is interrupted again
@@ -282,12 +293,13 @@ FATAL (function 3) stops the machine with a message. A program can use it for it
 fatal errors; the system ROM uses it for an unclaimed interrupt. It:
 
 1. Disables interrupts.
-2. Turns off mouse interrupts, the sprites and the tile layer.
-3. Switches to the 40 column text screen.
+2. Turns off mouse interrupts, the sprites, the tile layer and the purple mouse cell,
+   and sets IO_VIEWPAGE and IO_DRAWPAGE to page 0.
+3. Switches to the 80 column text screen (mode 9).
 4. Shows, in red and centered:
 
        *** FATAL ERROR ***
-       the message (the first 40 characters)
+       the message (the first 40 characters shown)
        PRESS CTRL-ALT-END TO RESET
 
 5. Loops forever. Ctrl-Alt-End in the console resets the machine.
@@ -338,7 +350,8 @@ the main loop, is the usual thing. Changing soft switches the main program is us
 halfway through, such as the blitter's, isn't safe.
 
 The coordinates are those of the video mode the event happened in. The cursor is a
-sprite, so it shows only in modes 4, 5 and 6.
+sprite, so it shows only in modes 4, 5 and 6 (not in modes 0-3, mode 3's 960 x 544
+included, nor in the text modes, where a program can use the purple cell instead).
 
 **MOUSE_SHOW and MOUSE_HIDE** show and hide the cursor. The cursor is shown only while
 the mouse is on.
@@ -466,6 +479,8 @@ out. A header (where the next event goes, where the next is taken, the wheel not
 MOUSEB, and the 65816 callback's scratch), then 32 events of 8 bytes (a move after a move
 still waiting updates that one).
 
+**$DFF000-$DFFBFF** is reserved for more I/O: never put data there.
+
 **$FF0000-$FF3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
 $FF4000 up holds HELP's text (b816man.bin, docs/basic816.md).
 
@@ -487,7 +502,8 @@ make mouse) builds both.
     68000:   ./bload -a 20000h mouse/mousedemo68.bin     then  G 20000
     65816:   ./bload -a 20000h mouse/mousedemo816.bin    then  G 020000
 
-It needs fconsole. In mode 6, the top of the screen shows:
+It needs fconsole or qconsole. (vol0 has it too: demo.68 and demo.816 in its mouse
+directory.) In mode 6, the top of the screen shows:
 
 * where the mouse is;
 * the buttons held, lit L M R;

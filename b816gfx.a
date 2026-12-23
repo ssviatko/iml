@@ -1238,7 +1238,7 @@ grad:
 	stz d6+2
 	+LDDB D_GDEEP
 	bne @go
-	rts				; modes 0-2: nothing to do
+	rts				; modes 0-3: nothing to do
 @fc:
 	jmp fcerr
 @go:

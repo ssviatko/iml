@@ -1,3 +1,5 @@
+Status: implemented, stages 1-3 (see docs/3d.md, which is right where the two differ); kept as written.
+
 First person 3D games: hardware proposal
 ========================================
 

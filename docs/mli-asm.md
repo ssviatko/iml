@@ -5,7 +5,8 @@ Both the 68000 and the 65816 have a ProDOS 8 compatible MLI ("Machine Language
 Interface") in ROM: the same calls, the same parameter tables (byte for byte) and the
 same error numbers on both CPUs, working on ProDOS 8 volumes (the files vol0 ... volf,
 devices 0-F). This is how to use it from machine code. docs/mli.md has the design and
-the internals; docs/filer.md the original proposal.
+the internals; docs/filer.md the original proposal. The Z80 has the same MLI too, with
+ProDOS 8's own 2 byte pointers: see "On the Z80" at the end.
 
 The examples here (their sources are in docs/examples) were assembled and run on both
 machines: "acme hello816.a" for the 65816, "vasmm68k_mot -Fbin -m68000 -o hello68.bin
@@ -21,6 +22,8 @@ Three entry points in bank 0, filled in by the monitor at power on and reset:
     $001010   MLI       the file calls
     $001018   FILER     the ROM filer's command line (returns when the user types Q)
     $001020   CATALOG   print a directory listing, as the filer's C command
+
+(and a fourth, $001028 EDIT, the screen editor: docs/editor.md)
 
 If the ROM has no MLI, the MLI vector returns error $01 and the other two print
 "No MLI".
@@ -104,8 +107,12 @@ the monitor's variables) and the stack below $10000.
 
 Every buffer the MLI reads disk blocks into must be RAM: not the soft switches
 ($DFFC00-$DFFFFF), not ROM ($F00000 up) and not $00E400-$00FFFF (the 65816's bank 0 ROM). That means the I/O buffers given to OPEN and
-SET_BUF; data buffers for READ, WRITE and the others can be anywhere in memory (they're
-copied a byte at a time; writes to ROM are ignored).
+SET_BUF; data buffers for READ, WRITE and the others can be anywhere in memory. READ
+and WRITE never move the data a byte at a time: a whole block (512 bytes from a block's
+start) goes straight between the disk and the data buffer, by the block device, and the
+rest (the part blocks at either end, NEWLINE reads) is copied to or from the file's I/O
+buffer by the DMA. Where the block device or the DMA refuses a buffer (ROM, the soft
+switches) the CPU copies it instead; writes to ROM are ignored.
 
 
 Pathnames and the prefix
@@ -313,7 +320,10 @@ switches (both CPUs, the same addresses; multi-byte fields little endian):
     $DFFC93  block (2 bytes)         $DFFC90  write any value: read the block
     $DFFC99  error (after a read     $DFFC91  write any value: write the block
              or write): 0 done, $E9 no volume file, $EA can't use the file,
-             $27 no such block or the buffer isn't RAM
+             $27 no such block or the buffer isn't RAM, $2B the volume file
+             can't be written (its permissions, a read-only file system)
+
+(The Z80 sees the same switches at $E090-$E099.)
 
 Writing blocks behind the MLI's back while it has files open on that volume will
 confuse it (and can damage the volume): close everything first.
@@ -618,3 +628,34 @@ Example: the same on the 68000
     lineend:
     errtext:	dc.b "ERROR $",0
     buffer:		ds.b 256
+
+
+On the Z80
+----------
+
+zmli.z80 is the same MLI for the Z80 (ROM bank $78, paged in at $2000 by the vector for
+each call: docs/z80-rom-enlargement.md): the same calls, errors and behaviour, but the
+parameter tables are ProDOS 8's own, every pointer 2 bytes (a Z80 address) and positions
+(mark, EOF) 3 bytes. docs/mli.md ("The Z80") lists the tables and the memory it uses.
+
+    $0010   MLI       RST 10h (or CALL $0010), then DEFB call, DEFW table
+    $0018   FILER     the ROM filer's command line
+    $0020   CATALOG   HL = a counted pathname (0: the prefix)
+    $0028   EDIT      the screen editor (and $002B, the editor on a file)
+
+        rst $10
+        defb $c8                ; the call number (OPEN)
+        defw open_p             ; the parameter table
+        ; A = the error: Z set and carry clear if it's 0, carry set if it isn't.
+        ; BC, DE, HL, IX and IY are kept (the ROM banks at $2000 and $4000 too)
+
+    open_p: defb 3              ; OPEN
+            defw path           ;   pathname (counted)
+            defw $c000          ;   I/O buffer (1024 bytes)
+            defb 0              ;   (back) the reference number
+
+Buffers are Z80 addresses, normally in the memory windows ($6000-$DFFF), used as the
+windows are mapped during the call; an I/O buffer can't be in the ROM ($0000-$5FFF).
+The MLI runs on the caller's stack (under 64 bytes). bload loads a program at a
+physical address; at power on the windows map $6000-$DFFF onto themselves, so
+"bload --address 6000h FILE" then G 6000 (or the filer's RU FILE) runs it.

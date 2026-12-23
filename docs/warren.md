@@ -14,12 +14,15 @@ Starting it
 -----------
 
 `make` builds both versions (`make warren` builds just these two). Start a server and a
-console that shows graphics: fconsole, or nconsole in a terminal of at least 480 x 136
+console that shows graphics: fconsole or qconsole, or nconsole in a terminal of at least 480 x 136
 characters. tconsole only shows text, so the game won't appear there. Then load the
 game at $20000 and run it from the monitor:
 
     68000:   ./bload -a 20000h warren/warren68.bin     then   G 20000
     65816:   ./bload -a 20000h warren/warren816.bin    then   G 020000
+
+copywarez.sh also puts both programs and the sprite table on vol0, in /WARREN
+(WARREN.68, WARREN.816, WARREN.SPR).
 
 The title screen comes up. Press Space to play, or Q (or Escape) to go back to the
 monitor. The screen is restored to text when you leave.
@@ -74,7 +77,8 @@ speed is a setting, not a key you hold down.** Press Up once and the tank rolls 
 at speed 1 until you change it. Speeds 1, 2 and 3 cover about 2, 4 and 6 tiles a
 second. Speed -1, one press of Down below a stop, drives slowly backwards.
 
-The machine's consoles only report key presses, not keys held down, which is why the
+The game reads key presses, not keys held down (it doesn't use the key map that
+fconsole and qconsole keep, so it plays the same in every console), which is why the
 controls work this way. Holding an arrow key still works: the keyboard repeats it, so
 holding Left keeps turning.
 
@@ -264,7 +268,7 @@ the other.
 Sound
 -----
 
-With fconsole the game has music and sound effects: a title theme, the maze's music,
+With fconsole or qconsole the game has music and sound effects: a title theme, the maze's music,
 a fanfare when the hives are gone and a tune for the game over, and an effect for
 firing, each hit, each explosion, drones coming out and extra tanks, panned to where it
 happens. T switches between all on, effects only and silent. docs/game-sound.md has

@@ -456,7 +456,7 @@ darts = [(ALLEY[0] + 0.05, 34.0, 0.75, 6, 2, 1, 1), (ALLEY[1] - 0.05, 35.0, 0.75
          (ALLEY[0] + 0.05, 40.5, 0.75, 4, 2, 2, 1), (ALLEY[1] - 0.05, 39.5, 0.75, 12, 3, 2, 1),
          (ALLEY[0] + 0.05, 45.5, 0.75, 8, 2, 3, 1), (ALLEY[1] - 0.05, 44.5, 0.75, 4, 3, 3, 1),
          (ALLEY[0] + 0.05, 37.5, 1.1, 0, 2, 0, 0)]
-HEAR = []
+HEAR = [(ALLEY[0], ALLEY[2], ALLEY[1], ALLEY[3], -4, 3)]   # (the alley's timed dart heard in it)
 HEARZ = 2.5
 DARTLEN = 2.0
 trees, palms = [], []

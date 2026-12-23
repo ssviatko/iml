@@ -1,16 +1,19 @@
 Sound in the games
 ==================
 
-Iron Warren and Foundry Fall have sound effects and music, and Vinecrown has sound
-effects. They share one sound system on top of the sound hardware (docs/audio.md):
+Iron Warren, Foundry Fall and Abyssal Salvage have sound effects and music, and
+Vinecrown has sound effects. They share one sound system on top of the sound hardware
+(docs/audio.md):
 
 * **audio/sndlib.py** makes the sounds. Each game has a script that uses it:
-  warren/warrensnd.py, foundry/foundrysnd.py and vinecrown/vinesnd.py.
+  warren/warrensnd.py, foundry/foundrysnd.py, abyssal/abyssalsnd.py and
+  vinecrown/vinesnd.py.
 * **audio/snddrv68.i** and **audio/snddrv816.a** are the driver. There is one for each
   CPU, and they are the same routine for routine. Each game includes the one for its
   CPU.
 
-The sound plays in fconsole only. In nconsole Iron Warren plays as before, in silence.
+The sound plays in fconsole and qconsole. In nconsole and tconsole the games play as
+before, in silence.
 
 
 In the games
@@ -22,8 +25,9 @@ In the games
 2. effects only (the music stops, and picks up where it was when it comes back);
 3. silent.
 
-T works on the title screens and while playing. Pause (P) and Iron Warren's map (M)
-silence the music until the game goes on.
+This is so in Iron Warren, Foundry Fall and Abyssal Salvage; Vinecrown's T is below
+(Memory). T works on the title screens and while playing. Pause (P) and Iron Warren's
+map (M) silence the music until the game goes on.
 
 | Iron Warren | Sound |
 |-------------|-------|
@@ -40,6 +44,15 @@ silence the music until the game goes on.
 | the result | a jingle: "well done" or "not enough" |
 | the foundry saved | the victory fanfare |
 | a Clinker out of the chute, a job given, a panel button, a rescue, a splat, lava, a bomb, a brick laid, digging, a builder out of bricks, the nuke | an effect each |
+
+| Abyssal Salvage | Sound |
+|-----------------|-------|
+| the title | the title theme |
+| a wave | the reef's tune in the upper waves, the deep's below |
+| leaving a wave (into the hatch) | a short jingle |
+| no subs left | the game over tune |
+| every wave done | the ending tune |
+| a dart, a pearl (higher in a quick run), a pickup, a sonar charge, a creature destroyed, an explosion (a mine, the sub lost), a jelly's sting, the hatch opening, a chest, the air alarm, an extra sub, a shrimp's dash | an effect each |
 
 Effects are panned to where they happen on the screen. Digging is limited to one sound
 every 6 frames, however many Clinkers dig.
@@ -178,11 +191,14 @@ Memory
 * **Foundry Fall:** the sounds are at $88000-$A032D, after the terrain mask. The 65816
   file is its program, the graphics at $10000, then padding to $68000 and
   foundrysnd.bin.
-
-* **Vinecrown:** the sounds are at $200000-$23F185, after the common 3D data. They are
+* **Abyssal Salvage:** the sounds are at $130000-$157FC7, after the graphics. The 65816
+  file is its program padded to $10000, abyssalgfx.bin (at $30000), then padding to
+  $110000 and abyssalsnd.bin.
+* **Vinecrown:** the sounds are at $2B0000-$37DBCD, after the common 3D data. They are
   their own file, VINESND on the VC volume, which the game loads when it starts. In
   Vinecrown T turns the sound on and off (the driver's modes all and silent; there is no
-  music), and effects are panned by their direction from where the player faces (docs/vinecrown.md).
+  music), and effects are panned by their direction from where the player faces. Each
+  sound from a place is heard only within its own range (docs/vinecrown.md).
 
 The 68000 files have the sounds at the same addresses, through org (Vinecrown loads them
 from the VC volume instead).

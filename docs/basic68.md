@@ -1,5 +1,7 @@
 Proposal for 68000 BASIC interpreter
 
+Status: implemented (basic.s; ported to the 65816, docs/basic816.md). The manual, with everything added since, is BASIC_README (also HELP in BASIC). This proposal is kept as written.
+
 A BASIC interpreter will be written and assembled to sit in memory at the next even $1000 address above the existing 68000 monitor. When in doubt about how to implement something, standard Microsoft BASIC conventions will be used that were common to machines made in the 1980's.
 
 The interpreter will be assembled in its own file (basic.s) and assembled to a separate object file. This BASIC object file will be loaded into memory above the monitor by the m68k.c program.

@@ -173,8 +173,9 @@ scanners only stop on 0, a quote, a colon and $80 up, so they skip all of these.
 statement bound (the 65816's `cmp #TX_TILEKEY+1` in b816tok.a) and the function bound
 (`TX_TILEAT+1` in b816expr.a) moved up to include them.
 
-PACKVER is 3. UNPACK takes packs of version 1 to 3; an older BASIC refuses a version 3
-pack with "?Packed by another BASIC version".
+The tiles made PACKVER 3, so an older BASIC refuses a pack that may hold them with
+"?Packed by another BASIC version". The sound keywords made it 4 and the keywords after
+them 5 (docs/basic-sprites.md, "Tokens"); UNPACK takes packs of version 1 to 5.
 
 
 Both CPUs

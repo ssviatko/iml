@@ -11,7 +11,8 @@ CALL differs (see CALL).
 basic.bin and loaded by m68k).
 65816: it lives in ROM just above the 65816 monitor in bank $FC, with its code
 in bank $FD (b816*.a, assembled to b816data.bin and b816code.bin and loaded by
-65816).
+65816). The sprite, tile and sound keywords are in b816spr.bin in bank $FE, and
+HELP's text in b816man.bin (docs/basic816.md).
 
 
 Starting and stopping
@@ -219,8 +220,9 @@ BEEP frequency, ms [, volume [, pan]]
     32767 (all right; 0, the middle, if it isn't given); a number out of range
     is an Illegal function call. It plays on voice 31 of the sound
     (docs/audio.md), turning the sound on if it's off (and then setting the mix
-    to /1, so the beep is at its full level). Only fconsole makes sound;
-    elsewhere BEEP is silent but still waits.
+    to /1, so the beep is at its full level). Only fconsole and qconsole
+    make sound; elsewhere (tconsole, nconsole) BEEP is silent but still
+    waits.
       10 FOR F = 200 TO 1000 STEP 100: BEEP F, 50: NEXT
       20 BEEP 440, 300, 20000, -32768: BEEP 660, 300, 20000, 32767
 CALL addr [, d0, d1, ...]
@@ -338,7 +340,8 @@ INGEST address
     lines are skipped, lines can end with a line feed, a carriage return or
     both, tabs count as spaces, and lines can be longer than typing allows.
     A line without a number stops it ("Line 2 of the text has no line
-    number: ..."); the lines before it are already in. The variables are
+    number: ..."); the lines before it are already in. At the end it says
+    how many lines went in ("Ingested 42 lines"). The variables are
     cleared afterwards, and a running program stops. The text has to be
     outside BASIC's own block (see MLIST for a way to edit a program as text).
 INPUT ["prompt";] var [, var ...]
@@ -629,7 +632,7 @@ Text files on the ProDOS volumes (vol0 ... volf, see docs/mli.md), numbers
 return then a line feed as one end. Paths: /VOL/DIR/NAME, or partial (from the
 prefix, at the start the lowest numbered volume); up to 64 characters.
 The 8 files are as many as the MLI can have open: with all 8 open, SAVE,
-LOAD, CATALOG and FILER give Too many files.
+LOAD, SAVETEXT, LOADTEXT, TYPE, CATALOG and FILER give Too many files.
 
 OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
     INPUT: the file must be there. OUTPUT: made (TXT) if it isn't there,
@@ -657,13 +660,15 @@ TYPE path$              show a file as text, a screenful at a time: space
                         for more, any other key stops. Lines may end with a
                         return, a line feed or both; tabs go to every 8th
                         column, other control characters aren't shown, and a
-                        line wider than the screen goes on on the next row
+                        line wider than the screen goes on on the next row.
+                        In a graphics mode it goes back to text mode 9 first
 FILER                   the ROM filer: O volumes, P prefix, C catalog, D
                         delete, R rename, M make a directory, CO copy, S save
-                        memory, L load into memory, T set a file's type, TYPE
-                        show a file as text, H hex dump, E edit a text file in
-                        the screen editor (in BASIC's free memory), Q quit (?
-                        lists them)
+                        memory, L load into memory, RU load a file and run
+                        it, T set a file's type, TY (TYPE) show a file as
+                        text, H hex dump, E edit a text file in the screen
+                        editor (in BASIC's free memory; a file that isn't
+                        there is a new, empty text), Q quit (? lists them)
 SAVE path$              the program to disk: a BAS file ($FC) holding it as
                         PACK packs it. A file with that name is replaced
                         safely: the program is written to SAVETEMP in the
@@ -693,9 +698,15 @@ EDIT                    the program in the full screen editor (WordStar keys,
                         and skipped, and the rest go in. Variables are cleared,
                         files closed. ^O S saves the text, ^O L loads a text
                         file in its place, ^O R reads one in at the cursor.
-                        The mouse (fconsole): a purple cell follows it, a click
-                        puts the cursor there, a drag marks a block, a click
-                        drops it, and the wheel is the up and down arrows
+                        A file error (a file that isn't there, a full
+                        buffer...) shows in the status bar and leaves the
+                        text as it was. After each key the editor redraws
+                        only what the key changed, and when it ends the
+                        screen comes back as it was.
+                        The mouse (fconsole, qconsole): a purple cell
+                        follows it, a click puts the cursor there, a drag
+                        marks a block, a click drops it, and the wheel is
+                        the up and down arrows
 
   10 OPEN "SCORES" FOR OUTPUT AS #1
   20 FOR I = 1 TO 3: READ N$, S: WRITE #1, N$, S: NEXT: CLOSE #1
@@ -760,7 +771,7 @@ GR(mode)
 TEXT(mode)
     Back to text: 8 = 40 x 17, 9 = 80 x 34 (the usual one), 10 = 160 x 68
     (the consoles' 960 x 544 picture, one pixel a pixel). Clears the screen.
-    LIST, HELP, CAT and the pager use the whole width and height of the mode.
+    LIST, HELP, CATALOG and TYPE use the whole width and height of the mode.
 SCRW, SCRH
     The width and height of the screen in the mode now in use, whatever it
     is: pixels in a graphics mode (GR 2: 480 and 272), characters in a text
@@ -1196,7 +1207,7 @@ docs/basic-tiles.md.
 The mouse
 ---------
 
-The mouse works with fconsole and qtconsole (docs/mouse.md). Positions are in
+The mouse works with fconsole and qconsole (docs/mouse.md). Positions are in
 the current video mode's units: pixels in the graphics modes (0-959 across in
 mode 3), the column and row in the text modes, so they go straight into PLOT
 or LOCATE.
@@ -1374,10 +1385,10 @@ VOICEREG(v, r)
 SOUNDLEN(n), SOUNDADDR(n), SOUNDRATE(n)
     Sound n's length, address and rate (0 if there is no sound n).
 SOUNDAVAIL
-    -1 if the console makes sound (fconsole with a sound device), else 0.
-    Without a device fconsole still plays the voices, in silence: they end,
-    and ON SOUND and PLAYING work. A console without sound (tconsole) plays
-    nothing, so no voice ever ends.
+    -1 if the console makes sound (fconsole or qconsole with a sound device),
+    else 0. Without a device they still play the voices, in silence: they end,
+    and ON SOUND and PLAYING work. A console without sound (tconsole,
+    nconsole) plays nothing, so no voice ever ends.
 VOICEEND
     The voice whose end called the ON SOUND handler (-1 before any).
 
@@ -1428,10 +1439,11 @@ Errors
    40  ?Packed by another BASIC version
                                       UNPACK of a pack from a BASIC whose
                                       keywords are numbered differently
-   41  ?Protected memory              LOADSHAPES, SPRITEMEM, TILESET,
-                                      TILEMAP, LOADMAP, HIMEM or LOMEM
-                                      would take in memory that's in use;
-                                      the message says what (see Sprites)
+   41  ?Protected memory              LOADSHAPES, SPRITEMEM, ASSETMEM,
+                                      TILESET, TILEMAP, LOADMAP, LOADSOUND,
+                                      MAKESOUND, HIMEM or LOMEM would take
+                                      in memory that's in use; the message
+                                      says what (see Sprites)
    10  ?Redimensioned array           DIM of an array that already exists
    15  ?String too long               a string over 65535 characters
    17  ?Can't continue                CONT when there's nothing to continue
@@ -1459,7 +1471,8 @@ Errors
    62  ?Input past end                reading at the end of a file
    64  ?Bad file name
    67  ?Too many files                (or a full volume directory)
-   68  ?Device unavailable            no such volume
+   68  ?Device unavailable            no such volume (or EDIT with no
+                                      editor in the ROM)
    70  ?Permission denied             a locked file, writing a directory, or
                                       a read-only volume file
    76  ?Path not found

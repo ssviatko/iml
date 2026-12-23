@@ -29,7 +29,8 @@ fconsole or qconsole, then load the game at $20000 and run it from the monitor:
     68000:   ./bload -a 20000h vinecrown/vinecrown68.bin     then   G 20000
     65816:   ./bload -a 20000h vinecrown/vinecrown816.bin    then   G 020000
 
-The programs are code alone. When it starts, the game loads its data from /VC (see
+The programs are code alone (copies of both are also kept on the volume, as
+/VC/VINECROWN68 and /VC/VINECROWN816). When it starts, the game loads its data from /VC (see
 "The data and loading" below). If it can't, it prints, for example, "VINECROWN: CAN'T
 LOAD /VC/PHASE7 (ERROR $46)" and goes back to the monitor ($46 is the MLI's "file
 not found": check that vol1 points at vc.vol).
@@ -109,8 +110,8 @@ The journey
 * **Between phases** a screen shows the phase done: the treasure found and needed, the
   relic, the phase's time, the score and your lives. It loads the next phase, names it,
   and Space begins it, with 25 more health (up to 100). The journey begins at the
-  village (phase 1); a phase not built yet (not on the volume) is passed over, so today
-  the village leads to the ziggurat. At the journey's end the last
+  village (phase 1) and goes village, jungle, gorge, caves, swamp, lost city, ziggurat; a
+  phase not on the volume is passed over (today all seven are there). At the journey's end the last
   screen shows the treasure score, the relics and the time in all.
 * **Saves** are kept on the VC volume, in /VC/SAVE68 or SAVE816 (each program has
   its own, as the two keep their state differently). The game reads it when it starts, so
@@ -160,8 +161,8 @@ standing in it and lumps of leaves along the banks' feet and tops. So the playab
 never ends at a bare wall. You start at the far end of a path through it and walk in; the
 way out is another path through it at the back, past the phase's gate or arch, and the
 phase ends at that path's end. vinegen.py builds it (dmz_build, called from the phase's
-build_level; the paths are DMZPATHS). The ziggurat's rewrite, and every phase still to
-come, will be laid out the same way.
+build_level; the paths are DMZPATHS). Every phase from the village to the ziggurat is laid
+out this way; in the caves the band is solid rock.
 
 ### The abandoned village (phase 1)
 
@@ -505,11 +506,16 @@ Sound
 -----
 
 Vinecrown has sound effects (no music: the temple is quiet but for what moves in it). They
-play in fconsole, through the games' sound driver (docs/game-sound.md). Each is panned by
-where it happens from the way you face; the gates and enemies are heard up to 12 units
-away, the darts up to 5. The crushers and the darts are heard only on the temple's
-ground floor: in the entrance, the hall, the corridors and the idol room behind them (the
-HEARCRUSH table's cells, below 2.5 units up).
+play in fconsole and qconsole, through the games' sound driver (docs/game-sound.md). Each
+is panned by where it happens from the way you face; the gates and enemies are heard up to
+12 units away, the darts up to 5. A crusher's slam and a timed dart (one thrown every
+DARTPERIOD ticks, not set off by a plate) are heard only in the rooms the phase's
+HEARCRUSH table lists (HEAR in its file: zones of cells, each with the floor it's on, the
+whole part of your height z0 <= z < z1), so they aren't heard through walls or floors.
+The ziggurat lists its ground floor's dart corridor, pit room, crusher corridor, the
+boulder's lane and the great hall, and its third floor's gallery and the rooms either end;
+the lost city lists its dart alley. Darts and spears set off by plates, and falling
+stones, are heard anywhere in range.
 
 | Sound | When |
 |-------|------|
@@ -553,6 +559,18 @@ HEARCRUSH table's cells, below 2.5 units up).
 | a snort, a squawk, a flutter | a deer bolts, a parrot takes off, lands |
 | a bloop | a fish darts off |
 | a soft slide | the machete is stood down |
+| a moo, a cluck, a croak | a water buffalo, a chicken, a frog |
+| a peacock's cry | a peacock |
+| a buzz | a hornet swarm |
+| an eagle's cry, an egret's croak | an eagle, an egret |
+| a flutter | butterflies, moths, dragonflies |
+| a hiss, a snap, a groan | a crocodile sees you, bites, dies |
+| a chatter, a squeak | the lost city's monkeys, its dusk bats |
+| a war cry, a throw, a groan | a native, as the masked guardian |
+| the falls near and far, the river | the gorge |
+| a drip, a draught, lapping water | the caves (the lapping also at the swamp's causeway and the city's moat) |
+| bubbling | swamp gas |
+| a hiss, then a roar of fire | a flame jet warns, blows (the lost city) |
 
 The hazards' sounds are heard within a range each, up or down as well as across (a fire's
 crackle 6 units, a steam blast 10).
@@ -573,6 +591,8 @@ The enemies
 | masked guardian | 4 | 12   | a thrower: it keeps 3.5 to 9 units away and throws spears |
 | native   | 6      | 17     | a thrower, the ziggurat's: painted, feathered, with a long spear; about 1.4 times the guardian (faster, quicker to throw, sees 18 units) |
 | leech    | 2      | 2      | a clinger: in the water it swims at you, clings on and drains you until struck |
+| hornet swarm | 1  | 2      | a flier, the gorge's: it chases and stings as the bat does; one swing scatters it |
+| crocodile | 5     | 10     | the swamp's: it floats with only its eyes out of the water, sees 7 units, and hunts three times as fast in the water as on land |
 
 They are solid 3D models, posed: each has 30 poses (eight standing, eight walking, six
 striking, reeling, six falling dead, asleep), and the program picks one a frame. A viper
@@ -585,7 +605,11 @@ a thread, curled, until it drops; a macaque (442) scampers; a masked guardian (4
 a carved mask and feathers; a leech (120) ripples. The harmless: a deer (426) with small
 antlers lowers its head to graze; a red parrot (190) folds its blue wings and spreads them
 to fly; a fish (73) swishes its tail; a cloud of fireflies (144, a dozen glowing specks)
-drifts and blinks. They turn smoothly to face you while they hunt, glow white when hit, and
+drifts and blinks. The later phases add their own: the village's buffalo, chicken, frog,
+carp and butterflies; the jungle's peacock; the gorge's hornet swarm, eagle and egret; the
+caves' moths and blind fish; the swamp's crocodile and dragonflies; and the ziggurat's
+native, the guardian's build painted and feathered, with a long spear (the lost city's
+monkeys and dusk bats wear the macaque's and the bat's models). They turn smoothly to face you while they hunt, glow white when hit, and
 are lit by where they stand.
 
 Each one waits until it sees you (a sight line through the level, from its eyes to
@@ -637,6 +661,14 @@ The **harmless creatures** (stage 3c) can't be hurt, and they never hurt you:
 | frog | wanderer | sits on the dikes, and hops away (croaking) when you come near |
 | carp | shoal | as the fish, in the village's pond |
 | butterflies | glow | a cloud of five, their wings flapping, drifting round where it started (lit as the rest are, not by their own light) |
+| peacock | wanderer | the jungle's: fans its train while it grazes |
+| eagle | glow | the gorge's: wheels high over it (lit as the rest are) |
+| egret | percher | on the gorge's low ledges and in the swamp's shallows |
+| glowing moths | glow | the caves': a drifting cloud, lit by its own light |
+| cave fish | shoal | blind and white, in the caves' lake |
+| dragonflies | glow | over the swamp's water |
+| monkey | wanderer | the lost city's: the macaque's model, but it doesn't steal |
+| dusk bat | glow | the lost city's: the bat's model, drifting high, harmless |
 
 The type's flags (ET_FLG, the byte at +57): bit 0 glows (lit by its own light), bit 1
 solid (you can't walk into it: the program puts you back out by the nearer side), bit 2
@@ -742,7 +774,8 @@ The **tables** for stage 3:
   way (0 -y, 1 +y, 2 +x, 3 -x; +$80 a spear) and byte 15 its plate (0: thrown every
   DARTPERIOD ticks).
 
-Each phase is a Python file that vinegen.py reads (ziggurat.py, proving.py, village.py):
+Each phase is a Python file that vinegen.py reads (village.py, jungle.py, gorge.py,
+caves.py, swamp.py, city.py, ziggurat.py and proving.py):
 its words, quota and values, its level, movers, enemies, pickups (kind 0 fruit, 1
 treasure, 2 the relic, 3 a totem, 4 a herb, 5 the lantern, 6 the torch, 7 a shield), waystones, the way
 out and its foliage. A phase can also give: WATERSHOW (where its water is drawn, if not at
@@ -764,7 +797,8 @@ vinesnd.py builds vinesnd.bin, the 80 sound effects (at $2B0000; the lost city's
 bubbling, a crocodile's snap; the caves': a drip, a
 draught, the lake lapping; the gorge's: a buzz, an
 eagle's cry, an egret's croak, the falls near and far, the river; the splash is two paddle strokes), with sndlib.py
-(docs/game-sound.md). vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
+(docs/game-sound.md). The vcsounds directory holds the effects as WAV files, named by number
+and use, to listen to; the build doesn't use them. vinegen.py builds vinecommon.bin, vinephase7.bin, vinephase0.bin,
 vinephase1.bin, vinephase2.bin, vinephase3.bin, vinephase4.bin, vinephase5.bin and
 vinephase6.bin. The common data may now run to $2B0000.
 Between them they hold:
@@ -790,10 +824,9 @@ Between them they hold:
   phase's light map, 1024 wide and as tall as it needs (more than one 1024 x 1024 atlas
   if it needs more: each triangle names its own);
 * the sky: a dome 120 units across, 16 sides and 9 rings from below the horizon to the
-  top, moved with you each frame so that it is always round you (the rim of cliffs round
-  the map is low enough to see the treeline over it from the upper terraces);
-* the trees, palms and ferns: solid models standing in the level (about 20,000
-  triangles in all). A jungle tree has a leaning trunk flaring at its roots, roots,
+  top, moved with you each frame so that it is always round you (a phase can give it its
+  own texture, SKYTEX, and a far ziggurat, SKYZIG; the caves draw it only from SKYY);
+* the trees, palms and ferns: solid models standing in the level. A jungle tree has a leaning trunk flaring at its roots, roots,
   three branches and a crown of leafy lumps with leaves sticking out of it; a coconut
   palm a tall, ringed trunk bowing as it leans, a crown of long fronds folded in a V with
   their leaflets hanging down, and coconuts; a fern arching fronds. Each is made from its
@@ -813,19 +846,19 @@ Between them they hold:
   POSEADDR), so a frame only points an enemy's VERTICES at the pose wanted. Each
   triangle has its own light from its normal (LBASE0-2); LMUL scales it by the light
   grid's level, or makes it a white flash;
-* the level: a map 40 x 48 cells, each with open intervals of height. The generator
-  turns them into merged floors, ceilings and walls: 518 triangles, light mapped (4
-  texels a unit). The light is baked by ray marches through the cells: the sun, the
-  sky's light, and 15 torches. A level's triangles are split into TRIANGLES commands of
+* the level: a map of cells (100 x 116 for the ziggurat with its DMZ, up to 132 x 140
+  for the jungle), each with open intervals of height. The generator turns them into
+  merged floors, ceilings and walls, light mapped (4 texels a unit). The light is baked
+  by ray marches through the cells: the sun, the sky's light, and the torches. A level's triangles are split into TRIANGLES commands of
   up to 1000 (a command's length is 16 bits): the village's level is several;
-* the movers: three vine curtains, two gates, two crushers and two platforms, 78
-  triangles each with its own MATRIX, named to MOVERS so that they collide where they are
+* the movers (up to 64 a phase: gates, vine curtains, crushers, platforms, stones,
+  planks, boulders, swings, bridges, trees), each with its own MATRIX, named to MOVERS so that they collide where they are
   drawn;
 * a light grid (half a unit apart) to light the sprites, the movers and the enemies where they are;
 * the thrown spear: one model in the common data (SPEARV, SPEART), drawn up to four times
   in a phase's world list, each with its own MATRIX (PROJTAB);
 * tables: the enemy types (64 bytes each: the behaviour at +56, the flags at +57, the first pose's number
-  in POSEADDR as a word at +58, since 13 types of 30 poses overflow +44's byte), the
+  in POSEADDR as a word at +58, since 29 types of 30 poses overflow +44's byte), the
   enemies, the pickups, the dart throwers, the movers;
 * the command lists: the init list (COLLIDEMESH), the world list (the sky dome, the
   level, the movers, the trees, palms and ferns, each enemy's MATRIX, VERTICES and

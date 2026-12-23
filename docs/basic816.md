@@ -21,14 +21,17 @@ Files
                  $FD0000 jmp cold, $FD0004 jmp warm, then the modules below.
     b816mac.a    the direct page map and the macros (read it: it's short)
     b816rt.a     multiply and divide (the 68000's MULU/MULS/DIVU/DIVS, 32 bit versions)
-    b816sx.a     in bank $FD: the glue to the sprite worker (sx_), and the fx_ stubs
-                 the worker calls BASIC through. The Makefile writes the fx_ labels'
-                 long addresses to b816sx.sym for the worker.
+    b816sx.a     in bank $FD: the glue to the sprite worker (sx_), the fx_ stubs
+                 the worker calls BASIC through, the sound's hooks, and the mouse
+                 (MOUSE ... EVENTB, ON MOUSE GOSUB) and SCRW/SCRH. The Makefile
+                 writes the fx_ labels' long addresses to b816sx.sym for the worker.
     b816spr.a    part 3, the sprite worker: bank $FE at $FE4000 (see "The sprite
                  worker" below), b816spr.bin. It includes b816snd.a, the sound.
     65816.c      loads 1c.o, then b816data.bin at BASE, b816code.bin at $FD0000,
                  b816spr.bin at $FE4000 (checking "IMLSPRWK" and the origin) and
                  b816man.bin's segments (checking each).
+    b816htab.a   an old copy of HELP's table, from before the table moved to
+                 b816man.bin: nothing uses it, and b816gen.py no longer makes it.
 
 The monitor's B command cold starts BASIC, BW warm starts it (as on the 68000); MONITOR (or BYE) goes back
 to the monitor with JML $FC0003.
@@ -47,14 +50,20 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816expr.a    xp_     variables, expressions, operators
     b816gfx.a     gf_     graphics, gradients
     b816fn.a      df_     DEF FN/DEF PROC, SWAP/MID$ =, ON ERROR/RESUME/ERROR
-    b816using.a   us_     PRINT USING, RENUM
+    b816using.a   us_     PRINT USING, RENUM, MAKEDATA
     b816pack.a    pk_     MLIST/INGEST, PACK/UNPACK
     b816num.a     nm_     numbers, strings, evaluation helpers
-    b816func.a    fu_     numeric functions, time, CALL, string functions
-    b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls)
+    b816func.a    fu_     numeric functions, time, CALL, string functions, BEEP,
+                          SLEEP
+    b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls), CATALOG,
+                          FILER, TYPE, SAVE/LOAD, SAVETEXT/LOADTEXT, EDIT
     b816hlp.a     hp_     HELP (the code; the font is in bank $FC, the table and the
                           manual in b816man.bin's segments)
-    b816spr.a     (none)  sprites (the whole section, in bank $FE: see below)
+    b816sx.a      sx_     the mouse (the "mouse" part of the sprites section) and
+                          the hooks of the sprites and the sound that must work
+                          without the worker
+    b816spr.a     (none)  sprites, tiles, ASSETMEM (the whole section, in bank $FE:
+                          see below)
     b816snd.a     (none)  sound (the whole section, in the sprite worker: see below)
 
 Machine state
@@ -174,7 +183,8 @@ Translation notes
 * Soft switches: always 8 bit writes (a 16 bit store writes two switches). Reads: 8 bit,
   or and #$00ff. They are long addresses (lda IO_CON_CURSORH assembles as absolute long).
 * Branch range is -128..127: use brl, or bxx over a jmp, when ACME says it's too far.
-* Keep it compact: bank $FD holds all the code (64K), about 2.4 times the 68000 code.
+* Keep it compact: bank $FD holds all the code (64K), about 2.4 times the 68000 code,
+  and the MLI's core (mli816c.a) goes right after it in the same bank.
   Make repeated sequences subroutines, prefer loops, index with Y.
 
 The 65816 specifics (the only behaviour that differs from the 68000 version)
@@ -229,6 +239,8 @@ b816spr.a, assembled for $FE4000 (after the screen editor at $FE0000) and loaded
                              sndconv), copied into the area if it has no address
     +88  jmp sw_ssave        SAVESOUND: build the AIFF file at D_STRTOP, D4 long
     +92  jmp sw_fre          FRE(1)-FRE(5): D1 the argument -> D0:D1 the value (spfre)
+    +96  jmp sw_sprhw        the hardware's sprite switch and table as BASIC has them
+                             (SPRITES, and the mouse cursor linked after sprite 62)
 
 Each entry is called with JSL from b816sx.a (A, X, Y 16 bits) and returns with RTL. DB
 stays $FD, so the worker reads its own tables with long addressing (or jmp (abs,x),
@@ -247,7 +259,8 @@ The tile keywords (docs/basic-tiles.md) are in the worker too. The sprite area's
 directory, tile count and map tile size are little endian here and big endian on the
 68000 (each CPU's own); the hardware's records, the pixels and the files are little
 endian on both. Without b816spr.bin, BASIC runs as before, except that the sprite,
-tile and sound keywords are an Illegal function call.
+tile and sound keywords and ASSETMEM are an Illegal function call, and FRE(1)-FRE(5)
+give 0. The mouse keywords are in bank $FD and work without it.
 
 The sound keywords (docs/basic-sound.md) are in the worker as well, in b816snd.a. What
 must work without it is in b816sx.a, in bank $FD: the voices stopping (sx_sndoff,
@@ -256,14 +269,25 @@ NEW / CLEAR (sx_sndclear), the cold start turning the sound off (sx_cold), and O
 GOSUB (sx_onsound; newstmt calls sx_poll when D_SNDF is set). The sound directory is
 little endian here, big endian on the 68000; the samples and the files are the same.
 
+The mouse keywords (BASIC_README's "The mouse") are in b816sx.a, in bank $FD, so they
+don't need the worker. MOUSE ON gives the system ROM (sys816.bin) a callback,
+sx_mcallback, which runs at interrupt time (JSL, native, 16 bit, with D and DB as the
+interrupted code had them), so it uses only long addresses and keeps its scratch in the
+queue's own MR_T0 words at $DFEE10. It puts each event into the queue at $DFEE00-$DFEF1F
+(the same layout as the 68000's), and MOUSEEVENT, MOUSEB and ON MOUSE GOSUB (sx_mpoll,
+from newstmt) take them from there. The cursor's sprite is linked after BASIC's 63 by
+sprhw (the worker's +96 entry); without the worker, sx_sprhw shows just the cursor
+(the table at D_MTAB).
+
 HELP's text
 -----------
 
 HELP's table and the manual (BASIC_README) are more than a bank and will grow, so
 b816gen.py writes them to b816man.bin in segments, each placed in a free part of memory
 (REGIONS in b816gen.py: $FF4000-$FFFFFF, then $FC4000-$FCFFFF, after BASIC's data, then
-$FEC000-$FEFFFF, after the sprite worker; the Makefile checks that bank $FC's data ends
-below $FC4000 and that the sprite worker ends below $FEC000). The first segment starts with
+$FEC000-$FEFFFF, after the sprite worker; the Makefile checks that bank $FC's data, with
+the MLI's part after it, ends below $FC4000 and that the sprite worker ends below
+$FEC000). The first segment starts with
 a header: "IMLHELPD", the manual's address and the table's address (longs, little
 endian). A segment ends with $01 and a 3 byte address: the text goes on there. Cuts are
 only made between table entries and between manual lines, where b816hlp.a's hp_seg

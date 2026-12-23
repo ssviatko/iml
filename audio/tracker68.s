@@ -20,8 +20,10 @@
 ;   $30000   the MLI's I/O buffer (1K); $30400 path work; $30800 a file buffer (4K)
 ;   $32000   the palette: 256 sounds of 64 bytes (PE_*)
 ;   $36000   a directory read whole (40K)
-;   $40000 - $CFFFFF  the song, in all the rest of memory: the grid (each pulse's 32 cells
-;            of 8 bytes, CE_*, pulse after pulse) from $40000 up, as long as the song;
+;   $40000   the global track (GLOB): a cell of 8 bytes for each pulse, up to $7FFFF
+;   $80000 - $CFFFFF  the rest of the song, in all the rest of memory: the grid (each
+;            pulse's 32 cells of 8 bytes, CE_*, pulse after pulse) from $80000 up, as long
+;            as the song;
 ;            the sounds' samples from $CFFFFF down; between them, free, the undo records
 ;            (from the grid up) and the clipboard (in the middle of the free room). A
 ;            longer song or more sounds take free room; the undo history and the

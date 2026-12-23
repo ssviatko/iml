@@ -22,7 +22,8 @@ vol0 ... volf (lower case hex) in the server's directory, 65535 blocks of 512 by
                                permissions, or a read-only file system)
 
 The buffer must be RAM: not the soft switches ($DFFC00-$DFFFFF) or the ROM ($F00000 up)
-and, for a read, not $00E400-$00FFFF (the 65816's ROM in bank 0). The video memory
+and, for a read, not $00E400-$00FFFF (the 65816's ROM in bank 0; on the Z80 machine it's
+the Z80's system RAM, so it's allowed there). The video memory
 ($E00000-$EFFFFF) is allowed. The MLI turns $E9 into ProDOS error $28 (no device connected) and $EA
 into $27 (I/O error); $27 and $2B (write protected: a read-only volume file) stay as
 they are.
@@ -47,6 +48,7 @@ Memory (68000 and 65816; the Z80's is in "The Z80" below)
     $001010          MLI vector     65816: JML (4 bytes)   68000: JMP abs.l (6 bytes)
     $001018          FILER vector   (the ROM filer's command line)
     $001020          CATALOG vector (print a catalog, as the filer's C command)
+    $001028          EDIT vector    (the screen editor, docs/editor.md)
     $001100-$0011FF  MLI direct page (65816) / MLI variables (68000)
     $001200-$0012FF  ROM filer direct page / variables
     $001300-$001BFF  MLI buffers: three work blocks, FCBs, prefix, path
@@ -59,8 +61,8 @@ Memory (68000 and 65816; the Z80's is in "The Z80" below)
 
 (Bank $DE is the system's: these buffers, and the screen editor's at $DEB000-$DECFFF.)
 
-Each monitor fills in the three vectors at power on and reset, and again whenever control
-comes back to it (from BASIC, or a program's return to the monitor). It finds the MLI ROM by
+Each monitor fills in the three vectors (and the EDIT vector) at power on and reset, and
+again whenever control comes back to it (from BASIC, or a program's return to the monitor). It finds the MLI ROM by
 looking for its header ("IMLPRDOS" at +8) on each $100 boundary from BASIC's base up to
 the end of the ROM; if it isn't there, the vectors point at a routine that returns error
 $01 (and the filer/catalog vectors print "No MLI").
@@ -271,23 +273,25 @@ REL SYS.
                  memory), the filer's I/O buffer or past $FFFFFF: $56 (bad buffer
                  address)
     RU path [addr]
-                 (RUN) load a file as L does, at addr or $020000 if none, then call it as
-                 the monitor's G does. 68000: JSR in supervisor mode, back with RTS (any
-                 registers may change). 65816: JSL with S = $01FF, native mode, 8 bit A,
+                 (RUN) load a file as L does ("Loaded ..."), at addr or $020000 if none,
+                 then call it as the monitor's G does. 68000: JSR in supervisor mode,
+                 back with RTS (any registers may change). 65816: JSL with S = $01FF, native mode, 8 bit A,
                  16 bit X/Y, direct page 0 and the data bank the program's bank; back with
                  RTL, in either mode. Afterwards video page 0 is shown and drawn on, the
                  purple mouse cell is off, and the FILER> prompt comes back (RU... is RUN;
                  R on its own is rename). Z80: a 16 bit address, $6000 if none, called
-                 with the filer's stack and back with RET (any registers may change)
-    T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS)
+                 with the filer's stack and back with RET (any registers may change;
+                 the same page 0 and mouse cell clean-up afterwards)
+    T path type  change a file's type (T path BAS, T path $FC, T path TYPE=BAS),
+                 keeping its access, aux type and modification date; a directory or a
+                 volume: $4B
     TY path      show a file (any file) as text: bit 7 ignored, a return or a line feed
                  (or both) a new line, other control characters as dots (TY... is
                  TYPE; T on its own is the type command above)
     H path       (HEXDUMP) show a file in hex: "oooooo- hh hh ...  - text", 16 bytes
                  a line (8, and no text, in 40 columns)
                  Both stop at a full screen: "-- press space to continue --" (any other
-                 key stops), keeping its access, aux
-                 type and modification date; a directory: $4B
+                 key stops)
     E path [addr len]
                  edit a text file in the screen editor (docs/editor.md): it's loaded
                  (a file that isn't there is a new, empty one), ^O S saves it, and ^O X
@@ -323,6 +327,11 @@ Vectors (in the ROM, fixed: no header to look for):
     $0018  FILER    the ROM filer's command line (the monitor's P command)
     $0020  CATALOG  HL = a counted pathname (0: the prefix); A = the error, Z and C as
                     the MLI's
+    $0028  EDIT     the screen editor, and $002B the editor on a file (docs/editor.md)
+
+Each vector pages its ROM banks in (the MLI: bank $78 at $2000; the filer and CATALOG:
+$78 at $2000 and $79 at $4000), calls it and puts back the banks there were; every
+register it doesn't return something in is kept, the flags too.
 
 Calling the MLI:
 
@@ -375,10 +384,11 @@ onto the ROM, the soft switches) is moved by LDIR.
 
 Memory (the Z80's system RAM, the only RAM outside the windows):
 
-    $E400-$E4FF  the monitor's variables (and, at $E4F0-$E4F3, the ROM vectors')
+    $E400-$E4FF  the monitor's variables (at $E4E0-$E4EB the X command's editor table;
+                 at $E4F0-$E4F5 the ROM vectors')
     $E500-$E59F  the MLI's variables
-    $E5A0-$E5FF  the ROM filer's and CATALOG's variables (and the trampoline the filer
-                 calls the MLI through)
+    $E5A0-$E5E7  the ROM filer's and CATALOG's variables (and the trampoline the filer
+                 calls the MLI through; at $E5DC-$E5E7 the E command's editor table)
     $E5F0-$E5FF  the MLI's DMA parameter block
     $E600-$E6FF  8 FCBs
     $E700-$E7F2  the prefix, the path being worked on, RENAME's old path, an entry
@@ -389,6 +399,8 @@ Memory (the Z80's system RAM, the only RAM outside the windows):
     $F800-$F9AB  the filer's command line, arguments and parameter tables
     $FA00-$FEFF  free
     $FF00-$FFFF  the monitor's stack (SP starts at $0000)
+
+(The screen editor uses $EE00-$F6FF, the filer's buffers, while it runs: docs/editor.md.)
 
 The monitor clears the MLI's set-up mark at reset (not when a program returns with RET),
 so the first MLI call after a reset closes nothing and sets the boot prefix.

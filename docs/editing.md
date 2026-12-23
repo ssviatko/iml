@@ -1,3 +1,5 @@
+(Status: built, as edit68.s, edit816.a and, for the Z80, zedit.z80: this is the original proposal; docs/editor.md describes the editor as it is.)
+
 Editor/editing proposal
 
 In the ROM on both 65816 and 68000 machines there will be a screen editor that can be invoked from the monitor and from BASIC.

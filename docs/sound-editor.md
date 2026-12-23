@@ -32,11 +32,14 @@ Contents
 Starting it
 -----------
 
-It needs fconsole, for the mouse and the sound (docs/mouse.md, docs/audio.md). Load it
-at $20000 and run it:
+It needs fconsole or qconsole, for the mouse and the sound (docs/mouse.md,
+docs/audio.md). Load it at $20000 and run it:
 
     68000:   ./bload -a 20000h audio/sndedit68.bin     then  G 20000
     65816:   ./bload -a 20000h audio/sndedit816.bin    then  G 020000
+
+copywarez.sh puts both on vol0 as /VOL0/SOUND/SNDEDIT.68 and SNDEDIT.816; from the ROM
+filer (P in the monitor), `RU /VOL0/SOUND/SNDEDIT.68` loads and runs it (docs/mli.md).
 
 All four sounds start empty. NEW makes one, LOAD reads one from a file. Q (or the QUIT
 button) leaves; it asks first, and warns if a sound hasn't been saved.
