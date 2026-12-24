@@ -2162,6 +2162,7 @@ fz_msgs:
 	+MSG -22, "Control structures don't match"
 	+MSG -23, "Address alignment"
 	+MSG -24, "Invalid number"
+	+MSG -28, "User interrupt"
 	+MSG -32, "Not a VALUE or a DEFER"
 	+MSG -42, "Real division by zero"
 	+MSG -43, "Real result out of range"
@@ -5416,6 +5417,24 @@ fzx_space:
 	jsr putc
 	rtl
 
+fz_brk:				; Esc waiting: take it and THROW -28 (else nothing; keeps A).
+	pha			; A long SPACES or field can be stopped
+	+SB
+	lda IO_KEYQ_SIZE
+	beq @r
+	lda IO_KEYQ_WAITING
+	cmp #27
+	bne @r
+	sta IO_KEYQ_DEQUEUE
+	+WB
+	pla
+	lda #-28
+	ldy #$ffff
+	jmp fz_throway
+@r:	+WB
+	pla
+	rts
+
 	+HEAD 0, "SPACES"
 fzx_spaces:
 	+POPR d1
@@ -5423,6 +5442,7 @@ fzx_spaces:
 	bmi @r
 	ora d1
 	beq @r
+	jsr fz_brk
 	lda #' '
 	jsr putc
 	+DEC32 d1
@@ -5656,6 +5676,7 @@ fz_typer:			; ( c-addr u n -- ) TYPE right aligned in n characters
 	bmi @t
 	ora d1
 	beq @t
+	jsr fz_brk
 	lda #' '
 	jsr putc
 	+DEC32 d1

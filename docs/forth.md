@@ -668,6 +668,7 @@ message and the program ends.
     -22  Control structures don't match
     -23  Address alignment     (68000 only)
     -24  Invalid number        (out of range for its type; a coordinate out of range)
+    -28  User interrupt        (Esc during SPACES, or the padding of .R U.R D.R UD.R)
     -32  Not a VALUE or a DEFER
     -42  Real division by zero
     -43  Real result out of range   (F>D, F>S)

@@ -1078,6 +1078,8 @@ fz_msgs:
 	defm "Address alignment",0
 	defw -24
 	defm "Invalid number",0
+	defw -28
+	defm "User interrupt",0
 	defw -32
 	defm "Not a VALUE or a DEFER",0
 	defw -42

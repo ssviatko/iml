@@ -391,7 +391,8 @@ U.R ( u width -- )
 D. ( d -- )
   Print a double.
 D.R ( d width -- )
-  Print a double right aligned.
+  Print a double right aligned. (A real isn't a double: D.R on one takes a
+  piece of it as the width. Esc stops a field that runs on: error -28.)
 UD. ( ud -- )
   Print an unsigned double.
 <# ( -- )
@@ -427,7 +428,8 @@ CR ( -- )
 SPACE ( -- )
   Print a space.
 SPACES ( n -- )
-  Print n spaces.
+  Print n spaces. Esc stops it (error -28), as it does the padding of .R,
+  U.R, D.R and UD.R.
 TYPE ( c-addr u -- )
   Print a string.
 KEY ( -- c )

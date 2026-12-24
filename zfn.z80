@@ -1793,10 +1793,22 @@ fzsp_lp:
 	or e
 	or d
 	jp z,fz_drop
+	call fz_brk
 	ld a,' '
 	call putc
 	call fzx_1minus
 	jr fzsp_lp
+
+fz_brk:				; Esc waiting: take it and THROW -28 (else nothing; keeps BC, DE,
+	ld a,(IO_KEYQ_SIZE)	; HL). A long SPACES or field can be stopped
+	or a
+	ret z
+	ld a,(IO_KEYQ_WAITING)
+	cp 27
+	ret nz
+	ld (IO_KEYQ_DEQUEUE),a
+	ld a,-28
+	jp fz_thra
 
 ;@ TYPE
 fzb_type:			; ( c-addr u -- )

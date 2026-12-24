@@ -1435,6 +1435,7 @@ fz_msgs:
 	MSG -22,"Control structures don't match"
 	MSG -23,"Address alignment"
 	MSG -24,"Invalid number"
+	MSG -28,"User interrupt"
 	MSG -32,"Not a VALUE or a DEFER"
 	MSG -42,"Real division by zero"
 	MSG -43,"Real result out of range"
@@ -3385,12 +3386,23 @@ fz_popsrc:			; and back. Keeps D0
 	moveq #' ',d0
 	bra putc
 
+fz_brk:				; Esc waiting: take it and THROW -28 (else nothing, and every
+	tst.b IO_KEYQ_SIZE	; register kept). A long SPACES or field can be stopped
+	beq .r
+	cmp.b #27,IO_KEYQ_WAITING
+	bne .r
+	move.b d0,IO_KEYQ_DEQUEUE
+	moveq #-28,d0
+	bra fz_throwd0
+.r:	rts
+
 	HEAD fzx_spaces,0,"SPACES"
 	move.l d7,d1
 	move.l (a5)+,d7
 	moveq #' ',d0
 .l:	tst.l d1
 	ble .r
+	bsr fz_brk
 	bsr putc
 	subq.l #1,d1
 	bra .l
@@ -3556,6 +3568,7 @@ fz_typer:			; ( c-addr u n -- ) TYPE right aligned in n characters
 	moveq #' ',d0
 .l:	tst.l d1
 	ble fzx_type
+	bsr fz_brk
 	bsr putc
 	subq.l #1,d1
 	bra .l
