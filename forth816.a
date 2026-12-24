@@ -281,7 +281,7 @@ fz_ksig2:	!32 fz_lastrom	; $FF400C   program must match
 ; A). It checks the kernel is the one it was saved with and jumps to fz_image. Copied to
 ; $020000 by fz_fresh
 fzs_start:
-!pseudopc FZ_IMG {
+!pseudopc FZ_IMG & $ffff {	; (bank-relative: older acme refuses branches above $FFFF)
 fzs_i:
 	rep #$30
 	lda+3 KB+fz_ksig1
