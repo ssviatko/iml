@@ -578,6 +578,29 @@ MS ( u -- )
 TIME&DATE ( -- sec min hour day month year )
   The time and date now (month 1-12).
 
+== GAMES The mouse, the frame counter and random numbers
+MOUSE-REL ( flag -- )
+  True: relative mouse mode. The console hides the pointer and counts its
+  motion for MOUSE-DXY. False: off. Esc, or the window losing the focus,
+  turns it off too (only fconsole and qconsole count the motion).
+MOUSE-DXY ( -- dx dy )
+  How far the mouse moved since the last MOUSE-DXY, in screen pixels
+  (right and down are positive). Needs MOUSE-REL on.
+MOUSE-BUTTON ( -- n )
+  The last mouse button pressed since the last MOUSE-BUTTON: 1 left,
+  2 middle, 3 right, 4 and 5 the wheel; 0 if none. Empties the event queue.
+    mouse-button 1 = if serve then
+FRAMES ( -- u )
+  Frames the console has shown (0-65535, then 0 again). Wait for it to
+  change to run a game at the screen's speed:
+    : frame  frames begin frames over <> until drop ;
+RANDOM ( u -- n )
+  A random number from 0 to u-1 (0 if u is 0).
+    6 random 1+ .   \ a die
+RANDOMIZE ( u -- )
+  Seed RANDOM: the same seed gives the same numbers again. 0 (the seed when
+  Forth starts) takes a new seed from the hardware the next time.
+
 == TOOLS Looking at things
 .S ( -- )
   Show the stack without changing it: <depth> then the items, the top last.

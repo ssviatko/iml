@@ -148,6 +148,7 @@ fv_gdeep	equ $10a	; a 4096 color mode (1),
 fv_ggrad	equ $10b	; drawing a gradient (1),
 fv_gmode	equ $10d	; the mode GR set (1)
 fv_gtmp		equ $110	; graphics work (48)
+fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
 
 ; ---------------------------------------------------------------- headers
@@ -4257,13 +4258,98 @@ fzx_sstring_r:	rts
 .l:	tst.l d7
 	beq .r
 	move.b d0,IO_CLOCK_UPD
-	move.b IO_CLOCK_MS+1,d1
+	move.b IO_CLOCK_MS,d1
 .w:	move.b d0,IO_CLOCK_UPD
-	cmp.b IO_CLOCK_MS+1,d1
+	cmp.b IO_CLOCK_MS,d1
 	beq .w
 	subq.l #1,d7
 	bra .l
 .r:	move.l (a5)+,d7
+	rts
+
+; ---- the mouse, the frame counter and random numbers (the same words on every CPU)
+	HEAD fzx_mrel,0,"MOUSE-REL"	; ( flag -- ) relative mouse mode on (true) or off
+	tst.l d7
+	sne d0
+	and.b #$80,d0
+	move.b d0,IO+$230	; IO_MOUSE_REL
+	move.b d0,IO+$236	; IO_MOUSE_TAKE: the motion so far is dropped
+	move.l (a5)+,d7
+	rts
+
+	HEAD fzx_mdxy,0,"MOUSE-DXY"	; ( -- dx dy ) the motion since the last MOUSE-DXY
+	move.l d7,-(a5)
+	move.b d0,IO+$236	; IO_MOUSE_TAKE
+	move.b IO+$232,d0	; IO_MOUSE_DX (little endian, signed)
+	lsl.w #8,d0
+	move.b IO+$231,d0
+	ext.l d0
+	move.l d0,-(a5)
+	move.b IO+$234,d7	; IO_MOUSE_DY
+	lsl.w #8,d7
+	move.b IO+$233,d7
+	ext.l d7
+	rts
+
+	HEAD fzx_mbut,0,"MOUSE-BUTTON"	; ( -- n ) the last button pressed (0: none); empties the queue
+	move.l d7,-(a5)
+	moveq #0,d7
+.l:	move.b IO+$0d,d0	; IO_MOUSE_STROBE
+	beq .r
+	cmp.b #1,d0		; a press?
+	bne .n
+	move.b IO+$0c,d7	; IO_MOUSE_BUTTON
+.n:	move.b d0,IO+$0d	; the next event
+	bra .l
+.r:	rts
+
+	HEAD fzx_frames,0,"FRAMES"	; ( -- u ) frames the console has shown (0-65535)
+	move.l d7,-(a5)
+	bsr fz_frames
+	move.l d0,d7
+	rts
+
+fz_frames:			; D0 = IO_VID_FRAMES (the high byte read again, so it doesn't tear)
+.l:	moveq #0,d0
+	move.b IO+$239,d0
+	lsl.w #8,d0
+	move.b IO+$238,d0
+	move.w d0,d1
+	lsr.w #8,d1
+	cmp.b IO+$239,d1
+	bne .l
+	rts
+
+	HEAD fzx_random,0,"RANDOM"	; ( u -- n ) a random number from 0 to u-1 (0 if u is 0)
+	move.l fv_seed(a4),d0
+	bne .s
+	moveq #3,d1		; no seed: 4 bytes from IO_RANDBYTE
+.b:	move.b d0,IO+$21
+	lsl.l #8,d0
+	move.b IO+$21,d0
+	dbra d1,.b
+	or.b #1,d0
+.s:	move.l d0,d1		; xorshift32
+	lsl.l #8,d1
+	lsl.l #5,d1
+	eor.l d1,d0
+	move.l d0,d1
+	clr.w d1
+	swap d1
+	lsr.l #1,d1
+	eor.l d1,d0
+	move.l d0,d1
+	lsl.l #5,d1
+	eor.l d1,d0
+	move.l d0,fv_seed(a4)
+	move.l d7,d1
+	bsr fz_umul		; the high cell of seed * u
+	move.l d0,d7
+	rts
+
+	HEAD fzx_randomize,0,"RANDOMIZE"	; ( u -- ) seed RANDOM (0: from IO_RANDBYTE)
+	move.l d7,fv_seed(a4)
+	move.l (a5)+,d7
 	rts
 
 	HEAD fzx_timedate,0,"TIME&DATE"	; ( -- sec min hour day month year )

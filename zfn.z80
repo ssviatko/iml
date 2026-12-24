@@ -433,13 +433,52 @@ fz_rqout:			; ( d -- r q ): w0 = the remainder, w1 = the quotient
 	ret
 
 ;@ *
-fzb_star:
+fzb_star:			; (the low 32 bits: the same signed or unsigned)
 	call fz_tow0
-	ld (fv_w1),hl
+fz_mul32:			; DE:HL = DE:HL * w0, the low 32 bits (in registers: w1 = the
+	ld (fv_w1),hl		; multiplicand, the alternate set the product)
 	ld (fv_w1+2),de
-	call fz_umul
-	ld hl,(fv_dq)
-	ld de,(fv_dq+2)
+	exx
+	ld hl,0
+	ld de,0
+	exx
+	ld hl,fv_w0+3		; the multiplier's bytes, the top first: leading 0 bytes are
+	ld c,4			; skipped (the product is still 0)
+fzml_z:	ld a,(hl)
+	or a
+	jr nz,fzml_b
+	dec hl
+	dec c
+	jr nz,fzml_z
+	jr fzml_x
+fzml_b:	ld a,(hl)
+	ld b,8
+fzml_1:	exx			; product <<= 1
+	add hl,hl
+	ex de,hl
+	adc hl,hl
+	ex de,hl
+	exx
+	rla			; the next bit
+	jr nc,fzml_2
+	exx			; product += the multiplicand
+	ld bc,(fv_w1)
+	add hl,bc
+	ex de,hl
+	ld bc,(fv_w1+2)
+	adc hl,bc
+	ex de,hl
+	exx
+fzml_2:	djnz fzml_1
+	dec hl
+	dec c
+	jr nz,fzml_b
+fzml_x:	exx
+	push hl
+	push de
+	exx
+	pop de
+	pop hl
 	ret
 
 ;@ UM*
@@ -465,7 +504,7 @@ fzb_mstar:
 fzb_ummod:			; ( ud u -- r q )
 	call fz_dqin
 	call fz_udiv
-	jr nc,fz_rqout
+	jp nc,fz_rqout
 	ld hl,fv_w2
 	ld b,4
 	call fz_zero8
@@ -477,7 +516,7 @@ fzb_ummod:			; ( ud u -- r q )
 fzb_smrem:			; ( d n -- r q )
 	call fz_dqin
 	call fz_sdiv
-	jr fz_rqout
+	jp fz_rqout
 
 ;@ FM/MOD
 fzb_fmmod:
@@ -487,6 +526,60 @@ fzb_fmmod:
 
 fz_ndiv:			; w1 = second / top (32 bits, symmetric), w0 = the remainder; both
 	call fz_tow2		; dropped
+	bit 7,d			; both positive (and the divisor not 0): in registers
+	jr nz,fznd_s
+	ld a,(fv_w2+3)
+	rla
+	jr c,fznd_s
+	push hl
+	ld hl,(fv_w2)
+	ld a,h
+	or l
+	ld hl,(fv_w2+2)
+	or h
+	or l
+	pop hl
+	jr z,fznd_s
+	exx			; the remainder in the alternate set
+	ld hl,0
+	ld de,0
+	exx
+	ld b,32
+fznd_1:	add hl,hl		; the dividend (becoming the quotient) <<= 1, its top bit
+	rl e			; into the remainder
+	rl d
+	exx
+	adc hl,hl
+	ex de,hl
+	adc hl,hl
+	ex de,hl
+	or a			; the remainder - the divisor
+	ld bc,(fv_w2)
+	sbc hl,bc
+	ex de,hl
+	ld bc,(fv_w2+2)
+	sbc hl,bc
+	ex de,hl
+	jr nc,fznd_2
+	ld bc,(fv_w2)		; too big: back
+	add hl,bc
+	ex de,hl
+	ld bc,(fv_w2+2)
+	adc hl,bc
+	ex de,hl
+	exx
+	jr fznd_3
+fznd_2:	exx
+	inc l			; a quotient bit
+fznd_3:	djnz fznd_1
+	ld (fv_w1),hl
+	ld (fv_w1+2),de
+	exx
+	ld (fv_w0),hl
+	ld (fv_w0+2),de
+	exx
+	jp fz_drop
+fznd_s:
 	ld (fv_dq),hl
 	ld (fv_dq+2),de
 	ld a,d
@@ -2060,6 +2153,135 @@ fzms_1:	ld (IO_CLOCK_UPD),a
 	jr z,fzms_1
 	call fzx_1minus
 	jr fzb_ms
+
+; ---- the mouse, the frame counter and random numbers (the same words on every CPU;
+; the I/O page $DFFC00-$DFFFFF shows through at $E000-$E3FF)
+
+;@ MOUSE-REL
+fzb_mrel:			; ( flag -- ) relative mouse mode on (true) or off
+	ld a,h
+	or l
+	or d
+	or e
+	jr z,fzmr_1
+	ld a,$80
+fzmr_1:	ld ($e230),a		; IO_MOUSE_REL
+	ld ($e236),a		; IO_MOUSE_TAKE: the motion so far is dropped
+	jp fz_drop
+
+;@ MOUSE-DXY
+fzb_mdxy:			; ( -- dx dy ) the motion since the last MOUSE-DXY
+	ld ($e236),a		; IO_MOUSE_TAKE
+	ld bc,($e231)		; IO_MOUSE_DX
+	call fzmd_1
+	ld bc,($e233)		; IO_MOUSE_DY
+fzmd_1:	call fz_dup		; push BC, sign extended
+	ld l,c
+	ld h,b
+	ld a,b
+	rla
+	sbc a,a
+	ld e,a
+	ld d,a
+	ret
+
+;@ MOUSE-BUTTON
+fzb_mbut:			; ( -- n ) the last button pressed (0: none); empties the queue
+	ld c,0
+fzmb_1:	ld a,($e00d)		; IO_MOUSE_STROBE
+	or a
+	jr z,fzmb_3
+	cp 1			; a press?
+	jr nz,fzmb_2
+	ld a,($e00c)		; IO_MOUSE_BUTTON
+	ld c,a
+	ld a,1
+fzmb_2:	ld ($e00d),a		; the next event
+	jr fzmb_1
+fzmb_3:	ld a,c
+	jp fz_pusha
+
+;@ FRAMES
+fzb_frames:			; ( -- u ) frames the console has shown (0-65535)
+	call fz_dup
+fzfr_1:	ld hl,($e238)		; IO_VID_FRAMES (read twice, so it doesn't tear)
+	ld bc,($e238)
+	or a
+	sbc hl,bc
+	jr nz,fzfr_1
+	ld l,c
+	ld h,b
+	ld de,0
+	ret
+
+;@ RANDOM
+fzb_random:			; ( u -- n ) a random number from 0 to u-1 (0 if u is 0)
+	push hl
+	push de
+	ld hl,(fv_seed)
+	ld de,(fv_seed+2)
+	ld a,h
+	or l
+	or d
+	or e
+	jr nz,fzrn_2
+	ld b,4			; no seed: 4 bytes from IO_RANDBYTE
+fzrn_1:	ld ($e021),a
+	ld a,($e021)
+	ld d,e
+	ld e,h
+	ld h,l
+	ld l,a
+	djnz fzrn_1
+	set 0,l
+fzrn_2:	ld (fv_w0),hl		; xorshift32
+	ld (fv_w0+2),de
+	ld d,e			; x << 8,
+	ld e,h
+	ld h,l
+	ld l,0
+	ld b,5			; << 5
+	call fzrn_s
+	ld h,d			; x >> 16,
+	ld l,e
+	ld de,0
+	srl h			; >> 1
+	rr l
+	call fzrn_x
+	ld b,5			; x << 5
+	call fzrn_s
+	ld (fv_seed),hl
+	ld (fv_seed+2),de
+	call fz_dup
+	pop de			; u
+	pop hl
+	call fzb_umstar		; the high cell of seed * u
+	jp fz_nip
+fzrn_s:	add hl,hl		; DE:HL <<= B, then
+	rl e
+	rl d
+	djnz fzrn_s
+fzrn_x:	ld a,(fv_w0)		; DE:HL ^= fv_w0, and into fv_w0
+	xor l
+	ld l,a
+	ld a,(fv_w0+1)
+	xor h
+	ld h,a
+	ld a,(fv_w0+2)
+	xor e
+	ld e,a
+	ld a,(fv_w0+3)
+	xor d
+	ld d,a
+	ld (fv_w0),hl
+	ld (fv_w0+2),de
+	ret
+
+;@ RANDOMIZE
+fzb_randomize:			; ( u -- ) seed RANDOM (0: from IO_RANDBYTE)
+	ld (fv_seed),hl
+	ld (fv_seed+2),de
+	jp fz_drop
 
 ;@ TIME&DATE
 fzb_timedate:			; ( -- sec min hour day month year )

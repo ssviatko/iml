@@ -61,4 +61,6 @@
 ./filer vol0 -p abyssal -e -s abyssal/abyssal68.bin -d abyssal.68
 ./filer vol0 -p abyssal -r abyssal.spr
 ./filer vol0 -p abyssal -e -s abyssal/abyssal.spr -d abyssal.spr
-
+./filer vol0 -m forth
+./filer vol0 -p forth -r ricochet.fs
+./filer vol0 -p forth -e -s docs/examples/ricochet.fs -d ricochet.fs -t TXT --text

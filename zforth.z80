@@ -145,6 +145,7 @@ fv_wtmp:	equ FV+$e6	; work (2)
 fv_g:		equ FV+$100	; graphics ($100-$17f, zfg.z80)
 fv_h:		equ FV+$180	; HELP ($180-$1bf, zfx.z80)
 fv_g2:		equ FV+$1c0	; graphics, more ($1c0-$1df, zfg.z80)
+fv_seed:	equ FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end:		equ FV+$1f0
 
 ; the FPU (README "Floating point"), at its Z80 addresses
@@ -599,7 +600,8 @@ fzx_2swap:			; ( a b c d -- c d a b )
 	call fzx_rot		; ( a c d b )
 	call fz_tor4
 	call fzx_rot		; ( c d a )
-	jp fz_rfrom4
+	call fz_rfrom4		; (called: it returns past its own return address)
+	ret
 
 fz_tor4:			; TOS to the return stack (under the return), and drop it
 	pop bc

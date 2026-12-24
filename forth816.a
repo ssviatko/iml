@@ -177,6 +177,7 @@ fv_fdig		= FV+$fc	; real numbers: digits PRECISION (and F. etc.) show
 fv_gcol		= FV+$100	; graphics: the color (GRCOLOR)
 fv_gmode	= FV+$10d	; the mode GR set (1)
 fv_gtmp		= FV+$110	; graphics work (48)
+fv_seed		= FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end		= FV+$1f0
 fv_nest		= FV+$1f0	; FZ_NEST while FILER runs (FO in it is refused); not cleared
 
@@ -6724,10 +6725,10 @@ fzx_ms:
 	beq @r
 	+SB
 	sta IO_CLOCK_UPD
-	lda IO_CLOCK_MS+1
+	lda IO_CLOCK_MS
 	sta w0
 @w:	sta IO_CLOCK_UPD
-	lda IO_CLOCK_MS+1
+	lda IO_CLOCK_MS
 	cmp w0
 	beq @w
 	+WB
@@ -6737,6 +6738,136 @@ fzx_ms:
 @d:	dec 0,x
 	bra @l
 @r:	+POPS
+	rtl
+
+; ---- the mouse, the frame counter and random numbers (the same words on every CPU)
+	+HEAD 0, "MOUSE-REL"	; ( flag -- ) relative mouse mode on (true) or off
+fzx_mrel:
+	lda 0,x
+	ora 2,x
+	beq @o
+	lda #$80
+@o:	+SB
+	sta IO+$230		; IO_MOUSE_REL
+	sta IO+$236		; IO_MOUSE_TAKE: the motion so far is dropped
+	+WB
+	+POPS
+	rtl
+
+	+HEAD 0, "MOUSE-DXY"	; ( -- dx dy ) the motion since the last MOUSE-DXY
+fzx_mdxy:
+	+SB
+	sta IO+$236		; IO_MOUSE_TAKE
+	+WB
+	lda IO+$231		; IO_MOUSE_DX
+	jsr fz_ps16
+	lda IO+$233		; IO_MOUSE_DY
+	jsr fz_ps16
+	rtl
+
+fz_ps16:			; push A, sign extended
+	+PUSHS
+	sta 0,x
+	and #$8000
+	beq @p
+	lda #$ffff
+@p:	sta 2,x
+	rts
+
+	+HEAD 0, "MOUSE-BUTTON"	; ( -- n ) the last button pressed (0: none); empties the queue
+fzx_mbut:
+	+PUSHS
+	stz 0,x
+	stz 2,x
+	+SB
+@l:	lda IO+$0d		; IO_MOUSE_STROBE
+	beq @r
+	cmp #1			; a press?
+	bne @n
+	lda IO+$0c		; IO_MOUSE_BUTTON
+	sta 0,x
+	lda #1
+@n:	sta IO+$0d		; the next event
+	bra @l
+@r:	+WB
+	rtl
+
+	+HEAD 0, "FRAMES"	; ( -- u ) frames the console has shown (0-65535)
+fzx_frames:
+	+PUSHS
+	stz 2,x
+@l:	lda IO+$238		; IO_VID_FRAMES (read twice, so it doesn't tear)
+	sta 0,x
+	lda IO+$238
+	cmp 0,x
+	bne @l
+	rtl
+
+	+HEAD 0, "RANDOM"	; ( u -- n ) a random number from 0 to u-1 (0 if u is 0)
+fzx_random:
+	lda fv_seed
+	ora fv_seed+2
+	bne @s
+	+SB			; no seed: 4 bytes from IO_RANDBYTE
+	ldy #4
+@b:	sta IO+$21
+	lda IO+$21
+	sta fv_seed-1,y
+	dey
+	bne @b
+	lda fv_seed
+	ora #1
+	sta fv_seed
+	+WB
+@s:	lda fv_seed		; xorshift32 in d0
+	sta d0
+	lda fv_seed+2
+	sta d0+2
+	jsr @t
+	ldy #13
+	jsr @x			; ^= x << 13
+	lda d0+2
+	lsr
+	eor d0
+	sta d0			; ^= x >> 17
+	jsr @t
+	ldy #5
+	jsr @x			; ^= x << 5
+	lda d0
+	sta fv_seed
+	lda d0+2
+	sta fv_seed+2
+	+TOS d1
+	jsr fz_umul		; the high cell of seed * u
+	lda dq+4
+	sta 0,x
+	lda dq+6
+	sta 2,x
+	rtl
+@t:	lda d0			; d1 = d0
+	sta d1
+	lda d0+2
+	sta d1+2
+	rts
+@x:	asl d1			; d0 ^= d1 << Y
+	rol d1+2
+	dey
+	bne @x
+	lda d0
+	eor d1
+	sta d0
+	lda d0+2
+	eor d1+2
+	sta d0+2
+	rts
+
+	+HEAD 0, "RANDOMIZE"	; ( u -- ) seed RANDOM (0: from IO_RANDBYTE)
+fzx_randomize:
+	lda 0,x
+	sta fv_seed
+	lda 2,x
+	sta fv_seed+2
+	+POPS
 	rtl
 
 	+HEAD 0, "TIME&DATE"	; ( -- sec min hour day month year )

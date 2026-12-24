@@ -775,6 +775,28 @@ FILLRECTANGLE CIRCLE FILLCIRCLE GRADRECTANGLE GRADCIRCLE DITHER DRAWTEXT TEXTWID
 the page words VIEWPAGE DRAWPAGE GRPAGE VIEWPAGE@ DRAWPAGE@. Draw on one page while
 showing another, then switch, for animation without flicker.
 
+**The mouse, the frame counter and random numbers** (HELP GAMES). These words reach
+the I/O page on every CPU (at $DFFC00 on the 68000 and the 65816, at $E000 on the
+Z80), so a game needs no addresses:
+
+    MOUSE-REL ( flag -- )     relative mouse mode on or off (docs/3d.md): the console
+                              hides the pointer and counts its motion. Esc, or the
+                              window losing the focus, turns it off.
+    MOUSE-DXY ( -- dx dy )    the motion since the last MOUSE-DXY, in screen pixels
+    MOUSE-BUTTON ( -- n )     the last button pressed (1 left, 2 middle, 3 right, 4 and
+                              5 the wheel; 0 none); it empties the event queue
+    FRAMES ( -- u )           frames the console has shown, 0-65535 (0 and unchanging
+                              with a console that doesn't count them, such as tconsole)
+    RANDOM ( u -- n )         0 to u-1
+    RANDOMIZE ( u -- )        the same seed, the same numbers; 0 (as Forth starts)
+                              takes a seed from IO_RANDBYTE
+
+docs/examples/ricochet.fs is a whole game: a paddle and 48 bricks in mode 4, the mouse
+moving the paddle, faster waves. Its ball and paddle are drawn where they move, not
+the whole screen each frame, and it times itself by the clock (it counts the frames a
+second first), so it plays at the same speed on every CPU and console. make copies it
+to /FORTH/RICOCHET.FS on vol0: FO /FORTH/RICOCHET.FS plays it.
+
 **HELP.** Forth has its own help, as BASIC does:
 
     HELP              the topics (STACK, ARITHMETIC, FILES, REALS, GRAPHICS ...)
@@ -1085,6 +1107,15 @@ For example, writing and reading a file:
     COLD                                             an empty dictionary
     MS       ( u -- )                                wait u milliseconds
     TIME&DATE ( -- sec min hour day month year )     month 1-12
+
+### Games
+
+    MOUSE-REL ( flag -- )                            relative mouse mode on or off
+    MOUSE-DXY ( -- dx dy )                           the mouse's motion since the last
+    MOUSE-BUTTON ( -- n )                            the last button pressed, 0 none
+    FRAMES   ( -- u )                                the console's frame counter
+    RANDOM   ( u -- n )                              0 to u-1
+    RANDOMIZE ( u -- )                               seed RANDOM (0: from the hardware)
 
 ### Tools
 

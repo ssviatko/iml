@@ -78,11 +78,13 @@ A full "make" also rebuilds the VC volume image (vc.vol, Vinecrown's), which
 resets anything saved on it, such as Vinecrown's saves. qconsole is rebuilt from
 scratch on every make.
 
-Once all the programs are built, the "copywarez" script (copywarez.sh) will copy
-the generated 65816 and 68000 programs (Iron Warren, Foundry Fall, Abyssal Salvage,
-the mouse, sound and tempo demos, the sprite and sound editors, the tracker) into
-the vol0 volume, into a pre-defined directory structure, where the filers' RU
-command can load and run them.
+A full make ends by running the "copywarez" script (copywarez.sh). It copies the
+generated 65816 and 68000 programs (Iron Warren, Foundry Fall, Abyssal Salvage, the
+mouse, sound and tempo demos, the sprite and sound editors, the tracker) into the
+vol0 volume, into a pre-defined directory structure, where the filers' RU command
+can load and run them, and the Forth game docs/examples/ricochet.fs into /FORTH
+(FO /FORTH/RICOCHET.FS plays it on any CPU). Building a single target (make z80,
+make m68k ...) doesn't run it: run ./copywarez.sh then.
 
 Programs contained herein:
 

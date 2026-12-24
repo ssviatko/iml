@@ -56,6 +56,7 @@ MMGC_OBJS = mmgc.o mmgc_test.o
 MMGC_TARGET = mmgc_test
 
 all: $(65816_TARGET) $(Z80_TARGET) $(M68K_TARGET) $(RV_TARGET) $(NC_TARGET) $(KE_TARGET) $(MMGC_TARGET) $(FASTCONS_TARGET) $(TCONS_TARGET) $(NCONS_TARGET) $(BSAVE_TARGET) $(BLOAD_TARGET) $(GCONV_TARGET) $(SCONV_TARGET) $(FILER_TARGET) warren mouse foundry abyssal audio walk3d sector3d mesh3d vinecrown qtconsole vc.vol
+	./copywarez.sh
 
 # qtconsole (qtconsole/README.md): rebuilt from scratch on every make, so it never runs
 # with a stale build of memio_driver.c or the headers (CMake doesn't track them all)
