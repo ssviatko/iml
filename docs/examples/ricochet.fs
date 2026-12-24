@@ -31,7 +31,7 @@ variable bx  variable by        \ the ball, in 1/256 pixels
 variable vx  variable vy        \ its motion in each step: under 2 pixels (the ball
 variable vmag                   \ is 2 high, so it can't skip a brick); vmag its size
 variable obx variable oby       \ where it was drawn (-1: not drawn)
-variable padq                   \ the paddle's x, in 1/4 pixels
+variable padq                   \ the paddle's x, in 1/16 pixels (16 mouse pixels: 1)
 variable opad                   \ where the paddle was drawn
 variable hit
 
@@ -71,7 +71,7 @@ variable sps
 
 : padrect ( x -- )  pady over padw 1- + pady 1+ fillrectangle ;
 : drawpad ( -- )
-  padq @ 2 rshift  dup opad @ = if drop exit then
+  padq @ 4 rshift  dup opad @ = if drop exit then
   0 grcolor opad @ padrect  opad !  padcol grcolor opad @ padrect ;
 : ballrect ( x y -- )  over 1+ over 1+ fillrectangle ;
 : unball ( -- )
@@ -132,7 +132,7 @@ tables
 
 \ ---- the player
 : paddle ( -- )
-  mouse-dxy drop padq +!  padq @ 8 max 102 4 * min padq !  drawpad ;
+  mouse-dxy drop padq +!  padq @ 2 16 * max 102 16 * min padq !  drawpad ;
 : keys ( -- )
   key? if key dup 27 = over [char] q = or swap [char] Q = or if true quitting ! then then ;
 : onpad ( -- )  opad @ 7 + 256 * bx !  60 256 * by ! ;
@@ -155,7 +155,7 @@ tables
 
 : newgame ( -- )
   grcls walls  0 score !  3 balls !  1 wave !  false quitting !
-  -1 obx !  -100 opad !  60 4 * padq !  mouse-dxy 2drop  drawpad newwave ;
+  -1 obx !  -100 opad !  60 16 * padq !  mouse-dxy 2drop  drawpad newwave ;
 : game ( -- )  newgame  begin serve quitting @ 0= if playing then after until ;
 : again? ( -- flag )                  \ after a game: a click plays again
   s" GAME OVER" message  mouse-button drop
