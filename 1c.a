@@ -282,6 +282,10 @@ fpcmd
 	jsr parse_getchar
 	cmp #'?'
 	beq fphelp
+	cmp #'O'				;FO [path]: Forth
+	bne .fpcmd0
+	jmp focmd
+.fpcmd0
 	cmp #'D'
 	bne .fpcmd1
 	jmp fpdisp
@@ -790,6 +794,75 @@ poweroff				;power off (IO_POWEROFF: the server stops, the console quits)
 	stp
 pomsg
 	!tx "Power off",$0d,0
+
+	!zone focmd
+focmd					;FO [path]: Forth (forth816.a at $FF4000, docs/forth.md),
+	!as				;INCLUDEing the file path first. BYE comes back here
+	!rl
+	lda+3 $ff4010			;is it there? ("IMLFORTH")
+	cmp #'I'
+	bne .nofo
+	lda+3 $ff4011
+	cmp #'M'
+	bne .nofo
+.sp
+	lda [parseptr]
+	cmp #' '
+	bne .s1
+	jsr parse_getchar
+	bra .sp
+.s1
+	ldy #$0000			;the path: up to a space or the end
+.l
+	lda [parseptr],y
+	beq .e
+	cmp #' '
+	beq .e
+	cmp #$0d
+	beq .e
+	iny
+	cpy #$003f
+	bcc .l
+.e
+	tya
+	beq .none
+	pha				;a counted string: its length in the byte before it
+	rep #$20
+	!al
+	dec parseptr
+	sep #$20
+	!as
+	pla
+	sta [parseptr]
+	rep #$30
+	!al
+	lda parseptr
+	ldx #$0000
+	bra .go
+.none
+	rep #$30
+	lda #$0000
+	tax
+.go
+	jsl $ff4000
+	sep #$20
+	rep #$10
+	!as
+	!rl
+	lda #$00
+	sta IO_VIEWPAGE			;(the program may have left another page showing)
+	sta IO_DRAWPAGE
+	sta IO_MOUSE_CELL
+	jmp moncmd
+.nofo
+	ldx #.nomsg
+	stx dpla
+	lda #$fc
+	sta dpla_h
+	jsl l_prcdpla
+	jmp moncmd
+.nomsg
+	!tx "No Forth",$0d,0
 
 	!zone editcmd
 editcmd					;X addr size: the screen editor (docs/editor.md) on the text at
@@ -3400,6 +3473,8 @@ helpmsg
 	!tx "E <addr> <byte> <byte>...  Enter bytes"
 	!byte $0d
 	!tx "F?        Floating Point Support Help"
+	!byte $0d
+	!tx "FO [path] Forth (INCLUDEing the file)"
 	!byte $0d
 	!tx "G <addr>  Run code (JSL; RTL returns)"
 	!byte $0d

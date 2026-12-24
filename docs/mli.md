@@ -303,6 +303,11 @@ REL SYS.
                  the editor's second entry (+4 on the 68000, +3 on the 65816) with the
                  table at $1290 (on the 65816 through a JSL it writes at $12A0). Without
                  an editor: "No editor"
+    FO [path]    Forth (docs/forth.md): calls $FF4000 (68000: JSR with A0 = the path,
+                 counted, or 0; 65816: JSL with A/X = the path's address and bank, or
+                 0/0), which INCLUDEs the file first; BYE comes back to the filer.
+                 Without Forth: "No Forth". A program Forth saved (SAVE, TURNKEY) is a
+                 BIN file for $020000, which RU runs
     Q            back to where it was called from
     ?            these commands
 

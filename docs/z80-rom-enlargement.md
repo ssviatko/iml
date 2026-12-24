@@ -15,9 +15,10 @@ By default, F00000-F01FFF and F02000-F03FFF should be paged in on startup via th
 
 Status: implemented (see Implementation below). The ROM banks as built: the MLI is bank
 $78 ($FF0000), the filer and CATALOG bank $79 ($FF2000), and the screen editor (zedit.z80)
-bank $7A ($FF4000), and Forth (zforth.z80, docs/forth.md) banks $7B and $7C ($FF6000 and
-$FF8000, one 16K block for $2000-$5FFF); the rest of bank FF, banks F1-FE and banks 2 and
-up of F0 are still reserved (empty, $FF).
+bank $7A ($FF4000), and Forth (zforth.z80 and its banks, docs/forth.md) banks $7B-$7F
+($FF6000-$FFFFFF: the core at $2000, the rest at $4000) and $74-$76 ($FE8000-$FEDFFF),
+with Forth's HELP text at $FD0000; the rest of banks F1-FE and banks 2 and up of F0 are
+still reserved (empty, $FF).
 
 Todo (both done):
 
@@ -32,7 +33,7 @@ Future directions:
 - Fully compatible BASIC interpreter w/out HELP screens, and without sound, gradients, and other heavyweight features
 - Port of editor to Z80 (done: zedit.z80, bank $7A, docs/editor.md)
 - possible FORTH interpreter in ROM on the Z80 (done: a native code compiler, zforth.z80,
-  banks $7B-$7C, docs/forth.md)
+  banks $7B-$7F and $74-$76, docs/forth.md)
 
 
 Implementation
@@ -44,14 +45,16 @@ Implementation
   on, and the monitor sets them to 0 and 1 again at reset. Only the Z80 sees the banks (the
   other CPUs can write the switches, to no effect). $0000-$5FFF is ROM: writes are ignored.
   The monitor's W shows them as 2= and 4=, and W 2 bank / W 4 bank sets them.
-- The build assembles zrom.z80 once into a 48K image (zrom24.bin): the fixed ROM, then the
+- The build assembles zrom.z80 once into a 104K image (zrom24.bin): the fixed ROM, then the
   MLI assembled for $2000, then the filer and CATALOG assembled for $4000, then the screen
-  editor assembled for $2000, then Forth assembled for $2000-$5FFF; each part is
-  padded to 8K (Forth to 16K), and the assembler stops ("ds should have its first argument
-  >=0") if one outgrows it. The Makefile splits it into zrom.bin (8K, loaded at $0000) and
-  zromx.bin (1MB, loaded at $F00000): the MLI at $FF0000 (bank $78), the filer at $FF2000
-  (bank $79), the editor at $FF4000 (bank $7A) and Forth at $FF6000-$FF9FFF (banks $7B and
-  $7C), everything else $FF. The z80 server needs both files.
+  editor assembled for $2000, then Forth's core for $2000 and its banks $7C-$7F for $4000,
+  then Forth's banks $74-$76 (and an empty $77) for $4000; each part is padded to 8K, and
+  the assembler stops ("ds should have its first argument >=0") if one outgrows it
+  (zfgen.py makes the stubs and the word list first). The Makefile splits it into zrom.bin
+  (8K, loaded at $0000) and zromx.bin (1MB, loaded at $F00000): the MLI at $FF0000 (bank
+  $78), the filer at $FF2000 (bank $79), the editor at $FF4000 (bank $7A), Forth at
+  $FF6000-$FFFFFF (banks $7B-$7F) and $FE8000-$FEFFFF (banks $74-$77), and Forth's HELP
+  text (forthhelp.bin) at $FD0000, everything else $FF. The z80 server needs both files.
 - The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors (the same
   offsets as $1010/$1018/$1020/$1028 on the 68000 and 65816):
     $0010 MLI: reads the inline call number and parameter-table pointer (before the
@@ -64,13 +67,15 @@ Implementation
     $0030 Forth (HL = a counted pathname to INCLUDE first, or 0): page banks $7B and
           $7C in at $2000 and $4000, call the kernel's cold start ($2000) and put back
           both banks when BYE returns. A program Forth saved has its own stub at $6000
-          that pages the two banks in and calls the kernel's second entry ($2003).
+          that pages the two banks in and calls the kernel's second entry ($2003). The
+          core pages its other banks in at $4000 itself, as it needs them.
           Forth's registers come back changed (only SP is kept).
   Every register the others don't return something in is kept, the flags too. They use
   $E4F0-$E4F5 in the monitor's RAM for a moment.
 - Banks 0 and 1 ($F00000-$F03FFF), shown by default, are empty ($FF): the monitor
   doesn't need the overflow yet. (About 6.3K of the MLI's bank, 5.1K of the filer's,
-  6.3K of the editor's and 10.5K of Forth's 16K are used.)
+  6.3K of the editor's are used; Forth's core is 4K of its 8K and its banks 0.5K to
+  4.3K each.)
 - The monitor starts in mode 9 (80 column text; M 8 for 40 columns, M A for 160), and
   its X addr size runs the editor through $0028 (16 bit hex; its table at $E4E0). The
   filer's RU path [addr] loads and calls a program (at $6000 if no addr) and its E path

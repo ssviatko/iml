@@ -7,6 +7,7 @@
 ;   D [start [end]]       dump memory with ASCII
 ;   E addr byte...        enter bytes
 ;   F start end byte      fill memory
+;   FO [path]             Forth (docs/forth.md), INCLUDEing the file path first
 ;   T start end dest      transfer (move) memory
 ;   M mode                set the video mode: 8 = 40 columns, 9 = 80, A (or 10) = 160
 ;   C start end other     compare two ranges
@@ -557,6 +558,10 @@ cmd_e:
 	rts
 
 cmd_f:
+	move.b (a0),d0			; FO: Forth (no fill starts with an O)
+	bsr upcase
+	cmp.b #'O',d0
+	beq cmd_fo
 	moveq #0,d1
 	bsr getse
 	bsr gethex
@@ -699,6 +704,33 @@ cmd_r:
 
 cmd_h:
 	stop #$2700
+	rts
+
+; FO [path]: Forth (forth68.s at $FF4000, docs/forth.md), INCLUDEing the file path first if
+; there is one. The path is made a counted string in place (its length in the byte before it)
+cmd_fo:
+	cmp.l #"IMLF",$ff4010		; is it there?
+	bne.s .no
+	addq.l #1,a0
+	bsr skipsp
+	tst.b (a0)
+	beq.s .none
+	move.l a0,a1
+	moveq #0,d0
+.l:	move.b (a1),d1
+	beq.s .e
+	cmp.b #' ',d1
+	beq.s .e
+	addq.l #1,a1
+	addq.b #1,d0
+	cmp.b #63,d0
+	bcs.s .l
+.e:	clr.b (a1)
+	move.b d0,-(a0)
+	jmp $ff4000
+.none:	sub.l a0,a0
+	jmp $ff4000
+.no:	PUTS <"No Forth",13>
 	rts
 
 ; B: BASIC, cold start (a new, empty program). BW: BASIC, warm start (keeps the program)
@@ -882,6 +914,7 @@ cmd_help:
 	PUTS <"D [s [e]]  dump",13>
 	PUTS <"E a b..    enter",13>
 	PUTS <"F s e b    fill",13>
+	PUTS <"FO [path]  Forth",13>
 	PUTS <"T s e d    move",13>
 	PUTS <"M 8|9|A    video mode (A or 10: mode 10)",13>
 	PUTS <"C s e o    compare",13>

@@ -3565,6 +3565,13 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	bne +
 	jsr fimkdir
 	jmp .cmd
++	cmp #'F'
+	bne +
+	ldx ficmd2		; FO: Forth
+	cpx #'O'
+	bne +
+	jsr fifo
+	jmp .cmd
 +	cmp #'E'
 	bne +
 	jsr fiedit
@@ -3583,6 +3590,34 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	plx
 	plp
 	rtl
+
+	!zone fifo
+fifo				; FO [path]: Forth (forth816.a at $FF4000, docs/forth.md),
+	!al			; INCLUDEing the file first. BYE comes back here
+	!rl
+	lda+3 $ff4010		; is it there? ("IMLFORTH")
+	cmp #$4d49
+	bne .no
+	lda FI_ARG		; A/X: the counted path (bank 0), or 0
+	and #$00ff
+	beq +
+	lda #FI_ARG
++	ldx #0
+	phd
+	phb
+	jsl $ff4000
+	rep #$30
+	plb
+	pld
+	+A8			; video page 0 shown and drawn on, no purple mouse cell
+	lda #0
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	sta IO_MOUSE_CELL
+	+A16
+	rts
+.no	+PUTS finoforth
+	rts
 
 	!zone fionline
 fionline			; O: the volumes online
@@ -5522,6 +5557,7 @@ fihelp		!tx "O                volumes online", $0d
 		!tx "TY path          show a file as text", $0d
 		!tx "H path           show a file in hex (HEXDUMP)", $0d
 		!tx "E path [addr len] edit a text file (the screen editor; hex: its buffer)", $0d
+		!tx "FO [path]        Forth (INCLUDEing the file first)", $0d
 		!tx "Q                quit", $0d
 		!tx "?                these commands", $0d, 0
 fiq		!tx "?", $0d, 0
@@ -5532,6 +5568,7 @@ fibytesat	!tx " bytes at $", 0
 fitypeeq	!tx "TYPE="
 fimore		!tx "-- press space to continue --", 0
 fidash		!tx " - ", 0
+finoforth	!tx "No Forth", $0d, 0
 fiunknown	!tx "Unknown command, ? for help", $0d, 0
 finoed		!tx "No editor", $0d, 0
 finopfx		!tx "No prefix", $0d, 0

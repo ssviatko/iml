@@ -32,6 +32,7 @@ Contents
 * Interrupts
 * The system ROM
 * Calling it
+* Graphics (functions 32-47)
 * IRQ handlers
 * Fatal errors
 * The mouse API
@@ -258,6 +259,129 @@ Errors:
 | 2   | a bad number or pointer |
 | 3   | no free slot in the IRQ chain (there are 8) |
 | 4   | IRQ_REMOVE: no such handler |
+| 5   | graphics: not a graphics mode (IO_VIDMODE isn't 0-6) |
+
+
+Graphics (functions 32-47)
+--------------------------
+
+The system ROM draws in the graphics modes for any program. BASIC's graphics statements
+(PLOT, LINE, CIRCLE, GRADRECTANGLE, DRAWTEXT ...) and the 68000's and 65816's Forth graphics
+words call these functions, so a program that calls them draws exactly as BASIC does. The
+code is sysgfx68.i on the 68000 and sysgfx816.a on the 65816 ($FF2000). The Z80 has no
+system ROM: its Forth has its own copy of these routines (zfg.z80), drawing the same
+pictures with the blitter.
+
+Rules for every function:
+
+* **The mode.** The drawing goes on the video page IO_DRAWPAGE ($DFFC19) selects, in the
+  mode IO_VIDMODE has. That's modes 0-6; in any other mode a function fails with error 5.
+* **Coordinates** are signed longs, with (0, 0) at the top left. Any value is allowed:
+  whatever falls off the screen, however far, is left out (it never wraps around).
+* **The pen.** Everything is drawn in the pen colour, which GFX_PEN sets. In modes 0-3 that's
+  a palette colour 0-15. In modes 4-6 it's a 4096-colour $RGB value. At reset it's $FFF
+  (white).
+
+**On the 68000** a function takes its numbers in D1-D6 and a pointer in A0, as the table
+says, and returns results in D1/D2 or A0. Every other register is kept.
+
+**On the 65816** the arguments go in a parameter block of seven longs (little endian), laid
+out as the 68000's registers:
+
+| Offset | Register |
+|--------|----------|
+| +0     | D1 |
+| +4     | D2 |
+| +8     | D3 |
+| +12    | D4 |
+| +16    | D5 |
+| +20    | D6 |
+| +24    | A0 (a 24 bit address; the top byte 0) |
+
+To call it, put X = the block's address bits 0-15 and Y = its bank, then
+`jsl $001030` with A = the function. The block can be anywhere in memory. Results come
+back in the block: GFX_SIZE in +0 and +4; GFX_GETPEN and GFX_TEXTWIDTH in +0; GFX_FONT in
++24. X, Y, D and DB are kept.
+
+| No. | Function       | Takes | Returns |
+|-----|----------------|-------|---------|
+| 32  | GFX_SIZE       | | width D1, height D2 (pixels) |
+| 33  | GFX_CLS        | | (clears the page to black) |
+| 34  | GFX_PEN        | the colour: D1.W | |
+| 35  | GFX_GETPEN     | | the colour: D1 |
+| 36  | GFX_PLOT       | x D1, y D2 | |
+| 37  | GFX_LINE       | from (D1, D2) to (D3, D4) | |
+| 38  | GFX_RECT       | corners (D1, D2), (D3, D4) | |
+| 39  | GFX_FILLRECT   | corners (D1, D2), (D3, D4) | |
+| 40  | GFX_CIRCLE     | the bounding box (D1, D2)-(D3, D4): an ellipse | |
+| 41  | GFX_FILLCIRCLE | the bounding box, as CIRCLE | |
+| 42  | GFX_GRADRECT   | as FILLRECT, then the start colour D5.W, the end colour D6.W, and A0 = the angle | |
+| 43  | GFX_GRADCIRCLE | as FILLCIRCLE, with D5, D6 and A0 as GRADRECT | |
+| 44  | GFX_DITHER     | D1 = 0: gradients in plain bands; anything else: dithered (the default) | |
+| 45  | GFX_TEXT       | at (D1, D2) (the text's top left corner), the text at A0, D3 = its length | |
+| 46  | GFX_TEXTWIDTH  | the text at A0, D3 = its length | its width in pixels: D1 |
+| 47  | GFX_FONT       | | the font: A0 |
+
+Notes:
+
+* **Gradients** (42 and 43) blend from the start colour to the end colour, both $RGB. The
+  angle is a pointer to an 80 bit real in the FPU's 10 byte form (README "Floating point").
+  It's 0-360 degrees, clockwise from the top, and says where the start colour is. Load an
+  integer angle by writing it to FPINT ($DFFCD8) and sending FP_ILOAD ($DFFC47) the value
+  $20; A0 can then point at FACC ($DFFCE0). Gradients draw only in modes 4-6. In modes 0-3
+  nothing is drawn.
+* **Text** (45 and 46) uses the system font: characters 32-126, proportional (1 pixel apart), up to
+  8 pixels wide and 9 rows high (rows 7-8 below the baseline). Any other character shows
+  as a box. GFX_FONT returns the font so a program can draw it its own way. For each
+  character from 32 to 126, then the box, the font holds its width (1-8), then 9 row
+  bytes (bit 7 is the left pixel).
+
+Example, a red line across the screen in mode 4 (both CPUs):
+
+    ; 68000
+            move.b  #4,$dffc20          ; mode 4
+            moveq   #33,d0              ; GFX_CLS
+            jsr     $1030
+            moveq   #34,d0              ; GFX_PEN: red
+            move.w  #$f00,d1
+            jsr     $1030
+            moveq   #37,d0              ; GFX_LINE (0, 0)-(119, 67)
+            moveq   #0,d1
+            moveq   #0,d2
+            moveq   #119,d3
+            moveq   #67,d4
+            jsr     $1030
+            bcs     error               ; D0 = 5: not a graphics mode
+
+    ; 65816 (native, A/X/Y 16 bits; the block at blk, in bank 0 here)
+            sep     #$20
+            lda     #4
+            sta     $dffc20             ; mode 4
+            rep     #$20
+            ldx     #blk
+            ldy     #0
+            lda     #33                 ; GFX_CLS
+            jsl     $001030
+            lda     #$f00               ; GFX_PEN: red
+            sta     blk
+            lda     #34
+            jsl     $001030
+            stz     blk                 ; GFX_LINE (0, 0)-(119, 67): every long's high
+            stz     blk+2               ; word must be set too
+            stz     blk+4
+            stz     blk+6
+            lda     #119
+            sta     blk+8
+            stz     blk+10
+            lda     #67
+            sta     blk+12
+            stz     blk+14
+            lda     #37
+            jsl     $001030
+            bcs     error               ; A = 5: not a graphics mode
+
+The graphics code keeps its state in RAM at $DE7F00-$DE7FFF on both CPUs. The 65816's
+also uses $000800-$0008FF as its direct page while it draws. Leave both alone.
 
 
 IRQ handlers
@@ -469,6 +593,7 @@ Memory
 | $001038-$00103D | the IRQ vector |
 | $001040-$001045 | the 65816's emulation mode IRQ vector |
 | $001048-$0010FF | the system ROM's RAM: the IRQ chain, the mouse's state, and its sprite table and sprite at $001090-$0010A3 |
+| $000800-$0008FF | the 65816's graphics: their direct page while they draw |
 
 Leave this area alone.
 
@@ -479,10 +604,14 @@ out. A header (where the next event goes, where the next is taken, the wheel not
 MOUSEB, and the 65816 callback's scratch), then 32 events of 8 bytes (a move after a move
 still waiting updates that one).
 
+**$DE7F00-$DE7FFF:** the graphics' state (the pen, dithering, gradient work), on both
+CPUs.
+
 **$DFF000-$DFFBFF** is reserved for more I/O: never put data there.
 
-**$FF0000-$FF3FFF:** the system ROM (about 4.5K now; 65816.c loads at most 16K). On the 65816,
-$FF4000 up holds HELP's text (b816man.bin, docs/basic816.md).
+**$FF0000-$FF3FFF:** the system ROM (65816.c and m68k.c load at most 16K): the calls up to
+$FF1FFF, the graphics from $FF2000. $FF4000 up is Forth's kernel. BASIC's HELP text on the
+65816 is in ROM banks $FA and $F9 (b816man.bin, docs/basic816.md).
 
 **The 65816 while a call or the mouse handler runs:**
 

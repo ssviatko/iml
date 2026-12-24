@@ -1,4 +1,4 @@
-; made by b816gen.py from basic.s: do not edit
+; made by b816gen.py from sysgfx68.i: do not edit
 
 ; the font (made by a script): for each character from 32 to 126, then a box for
 ; anything else: its width (1-8 pixels), then 9 rows (bit 7 is the left pixel).
@@ -102,6 +102,3 @@ font
 	!tx 6,$00,$00,$64,$98,$00,$00,$00,$00,$00	; ~
 	!tx 5,$f8,$88,$88,$88,$88,$88,$f8,$00,$00	; box
 fontend
-
-	!align 1,0,0
-

@@ -1,0 +1,836 @@
+; zff.z80 - the Z80 Forth's bank $7F (at $4000): files (the MLI), INCLUDE, saving
+; programs, the editor, the filer and the console's modes (zforth.z80 has the conventions)
+;
+; A fileid is the MLI's reference number; an ior is 0, or the MLI's error.
+
+; ---------------------------------------------------------------- the MLI
+
+fz_mli:				; the MLI call A, with fv_parm: A = the error, carry set if
+	push hl			; there is one. Keeps HL, DE, IX, IY
+	push de
+	push ix
+	push iy
+	ld (fv_tramp+1),a
+	ld a,$d7		; RST 10h
+	ld (fv_tramp),a
+	ld hl,fv_parm
+	ld (fv_tramp+2),hl
+	ld a,$c9
+	ld (fv_tramp+4),a
+	call fv_tramp
+	pop iy
+	pop ix
+	pop de
+	pop hl
+	or a
+	ret z
+	scf
+	ret
+
+fz_open:			; OPEN the file FZ_PATH, in a free I/O buffer: A = its reference
+	push hl			; number (the fileid), or carry set and A = the error. Keeps
+	push de			; DE:HL
+	ld hl,fv_bufs
+	ld b,0
+fzo_1:	ld a,(hl)
+	or a
+	jr z,fzo_2
+	inc hl
+	inc b
+	ld a,b
+	cp 3
+	jr c,fzo_1
+	ld a,$42
+	scf
+	jr fzo_x
+fzo_2:	push hl
+	ld a,b
+	add a,a
+	add a,a
+	add a,FZ_IOB/256
+	ld (fv_parm+4),a
+	xor a
+	ld (fv_parm+3),a
+	ld a,3
+	ld (fv_parm),a
+	ld hl,FZ_PATH
+	ld (fv_parm+1),hl
+	ld a,$c8
+	call fz_mli
+	pop hl
+	jr c,fzo_x
+	ld a,(fv_parm+5)
+	ld (hl),a
+fzo_x:	pop de
+	pop hl
+	ret
+
+;@stub
+fzb_close:
+fz_close:			; CLOSE the file A, and free its I/O buffer: A = the error,
+	push hl			; carry. Keeps DE:HL
+	ld (fv_parm+1),a
+	ld hl,fv_bufs		; (the buffer)
+	ld b,3
+fzcz_1:	cp (hl)
+	jr nz,fzcl_2
+	ld (hl),0
+fzcl_2:	inc hl
+	djnz fzcz_1
+	ld a,1
+	ld (fv_parm),a
+	ld a,$cc
+	call fz_mli
+	pop hl
+	ret
+
+;@stub
+fzb_closeinc:			; close the files INCLUDE left open (QUIT)
+	push hl
+	ld hl,fv_iref
+	ld b,3
+fzci_1:	ld a,(hl)
+	ld (hl),0
+	or a
+	push bc
+	push hl
+	call nz,fz_close
+	pop hl
+	pop bc
+	inc hl
+	djnz fzci_1
+	xor a
+	ld (fv_incd),a
+	pop hl
+	ret
+
+;@stub
+fzb_rdline:			; read a line of the file A into fv_rbuf, at most fv_rmax characters:
+	ld (fv_rref),a		; BC = its length (without the line end), carry clear. At the
+	push hl			; end of the file: carry set, A = 0. An error: carry, A = it.
+	push de			; A line ends with a return, a line feed (Unix) or both (DOS):
+	call fzrl_0		; it reads a block, finds the end, and sets the mark back to
+	pop de			; just after it. Keeps DE:HL
+	pop hl
+	ret
+fzrl_0:	ld de,(fv_rbuf)		; READ the block
+	ld bc,(fv_rmax)
+	ld a,$ca
+	call fz_rw
+	jr nc,fzrl_1
+	cp $4c
+	scf
+	ret nz
+	xor a			; the end of the file
+	scf
+	ret
+fzrl_1:	ld a,b
+	or c
+	jr nz,fzrl_2
+	xor a
+	scf
+	ret
+fzrl_2:	ld hl,(fv_rbuf)		; HL: the scan, DE: the bytes left, BC: the line's length
+	ld d,b
+	ld e,c
+	ld bc,0
+fzrl_3:	ld a,(hl)
+	cp 13
+	jr z,fzrl_cr
+	cp 10
+	jr z,fzrl_lf
+	inc hl
+	inc bc
+	dec de
+	ld a,d
+	or e
+	jr nz,fzrl_3
+	ret			; no line end: all of it (carry clear)
+fzrl_cr:
+	dec de			; a return: a line feed after it goes too
+	ld a,d
+	or e
+	jr z,fzrl_pk		; the return ended the block: look at the next byte
+	inc hl
+	ld a,(hl)
+	cp 10
+	jr nz,fzrl_bk
+fzrl_lf:
+	dec de
+fzrl_bk:			; give the DE bytes after the line end back to the file
+	ld a,d
+	or e
+	ret z
+	push bc
+	push de
+	ld a,2			; GET_MARK
+	ld (fv_parm),a
+	ld a,(fv_rref)
+	ld (fv_parm+1),a
+	ld a,$cf
+	call fz_mli
+	pop de
+	jr c,fzrl_er
+	ld hl,(fv_parm+2)
+	or a
+	sbc hl,de
+	ld (fv_parm+2),hl
+	jr nc,fzrl_4
+	ld hl,fv_parm+4
+	dec (hl)
+fzrl_4:	ld a,2			; SET_MARK
+	ld (fv_parm),a
+	ld a,(fv_rref)
+	ld (fv_parm+1),a
+	ld a,$ce
+	call fz_mli
+fzrl_er:
+	pop bc
+	ret
+fzrl_pk:			; a line feed next? (READ one byte onto the stack)
+	push bc
+	ld hl,0
+	push hl
+	add hl,sp
+	ex de,hl
+	ld bc,1
+	ld a,$ca
+	call fz_rw
+	pop hl
+	pop bc
+	ccf
+	ret nc			; nothing more (or an error the next read reports)
+	ld a,l
+	cp 10
+	scf
+	ccf
+	ret z			; a line feed: it's gone
+	ld de,1
+	jr fzrl_bk
+
+fz_setpath:			; the pathname fv_wa (length BC) to the counted FZ_PATH. Keeps
+	push hl			; DE:HL
+	ld hl,FZ_PATH
+fz_setp2:
+	push de
+	ld a,b
+	or a
+	jr nz,fzsp_l
+	ld a,c
+	cp 79
+	jr c,fzsp_1
+fzsp_l:	ld c,79
+	ld b,0
+fzsp_1:	ld (hl),c
+	inc hl
+	ex de,hl
+	ld hl,(fv_wa)
+	ld a,c
+	or a
+	jr z,fzsp_2
+	ldir
+fzsp_2:	pop de
+	pop hl
+	ret
+
+fz_setpath2:			; the same, to FZ_PATH2
+	push hl
+	ld hl,FZ_PATH2
+	jr fz_setp2
+fz_setlast:			; the same, to FZ_LASTF
+	push hl
+	ld hl,FZ_LASTF
+	jr fz_setp2
+
+fz_pathds:			; ( c-addr u -- ) the pathname to FZ_PATH
+	call fz_toad		; BC = u
+	push bc
+	call fz_toad
+	ld (fv_wa),bc
+	pop bc
+	jr fz_setpath
+
+fz_ior:				; ( -- ior ): 0, or A if carry is set
+	call fz_dup
+	ld hl,0
+	ld de,0
+	ret nc
+	ld l,a
+	ret
+
+fz_getinfo:			; GET_FILE_INFO on FZ_PATH: carry and A = the error; else
+	ld a,$0a		; fv_parm+4 = its type, +7 its storage type
+	ld (fv_parm),a
+	ld bc,FZ_PATH
+	ld (fv_parm+1),bc
+	ld a,$c4
+	jp fz_mli
+
+fz_destroy:			; DESTROY FZ_PATH
+	ld a,1
+	ld (fv_parm),a
+	ld bc,FZ_PATH
+	ld (fv_parm+1),bc
+	ld a,$c1
+	jp fz_mli
+
+fz_mkfile:			; FZ_PATH: a new empty file of the type A and aux type BC (one
+	push af			; there of that type is replaced; carry and A = the error)
+	push bc
+	call fz_getinfo
+	jr nc,fzmk_th
+	cp $46
+	jr z,fzmk_new
+fzmk_er:
+	pop bc
+	pop bc
+	scf
+	ret
+fzmk_th:			; it's there: a file of that type?
+	ld a,(fv_parm+7)
+	cp $0d
+	jr nc,fzmk_4a
+	pop bc
+	pop af
+	push af
+	push bc
+	ld c,a
+	ld a,(fv_parm+4)
+	cp c
+	jr nz,fzmk_4a
+	call fz_destroy
+	jr c,fzmk_er
+fzmk_new:
+	pop bc
+	pop af
+	ld (fv_parm+4),a
+	ld (fv_parm+5),bc
+	ld a,7
+	ld (fv_parm),a
+	ld bc,FZ_PATH
+	ld (fv_parm+1),bc
+	ld bc,0
+	ld (fv_parm+8),bc
+	ld (fv_parm+10),bc
+	ld a,$c3
+	ld (fv_parm+3),a
+	ld a,1
+	ld (fv_parm+7),a
+	ld a,$c0
+	jp fz_mli
+fzmk_4a:
+	ld a,$4a
+	jr fzmk_er
+
+fz_rw:				; READ (A = $ca) or WRITE (A = $cb) BC bytes at DE, the file
+	push af			; fv_rref: BC = the bytes moved, carry and A = the error
+	ld a,4
+	ld (fv_parm),a
+	ld a,(fv_rref)
+	ld (fv_parm+1),a
+	ld (fv_parm+2),de
+	ld (fv_parm+4),bc
+	ld bc,0
+	ld (fv_parm+6),bc
+	pop af
+	call fz_mli
+	ld bc,(fv_parm+6)
+	ret
+
+fz_nonm:
+	ld a,-16
+	jp fz_thra
+
+; ---------------------------------------------------------------- the words
+
+;@ OPEN-FILE
+fzb_openf:			; ( c-addr u fam -- fileid ior )
+	call fz_drop
+	call fz_pathds
+fzof_o:	call fz_open
+fzof_r:	call fz_dup		; the fileid (0 if there's an error)
+	ld hl,0
+	ld de,0
+	jr c,fzof_e
+	ld l,a
+	or a
+	jp fz_ior
+fzof_e:	scf
+	jp fz_ior
+
+;@ CREATE-FILE
+fzb_createf:			; ( c-addr u fam -- fileid ior ): a new empty file (TXT; BIN:
+	ld a,l			; BIN)
+	push af
+	call fz_drop
+	call fz_pathds
+	pop af
+	and 4
+	ld a,$04
+	jp z,fzcf_1
+	ld a,$06
+fzcf_1:	ld bc,0
+	call fz_mkfile
+	jr nc,fzof_o
+	scf
+	jr fzof_r
+
+;@ CLOSE-FILE
+fzb_closef:			; ( fileid -- ior )
+	ld a,l
+	call fz_close
+	call fz_drop
+	jp fz_ior
+
+fz_rwpop:			; ( c-addr u fileid -- ): fv_rref = fileid, BC = u, DE = c-addr;
+	ld a,l			; the TOS saved in fv_tmp2 (fz_rwtos gets it back)
+	ld (fv_rref),a
+	call fz_drop
+	call fz_toad
+	push bc
+	call fz_toad
+	ld (fv_tmp2),hl
+	ld (fv_tmp2+2),de
+	ld d,b
+	ld e,c
+	pop bc
+	ret
+fz_rwtos:
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	ret
+
+;@ READ-FILE
+fzb_readf:			; ( c-addr u fileid -- u2 ior ): the end of the file isn't an error
+	call fz_rwpop
+	ld a,$ca
+	call fz_rw
+	jr nc,fzrf_1
+	cp $4c
+	scf
+	jr nz,fzrf_1
+	or a
+fzrf_1:	push af
+	call fz_rwtos
+	call fz_pushbc
+	pop af
+	jp fz_ior
+
+;@ WRITE-FILE
+fzb_writef:			; ( c-addr u fileid -- ior )
+	call fz_rwpop
+	ld a,$cb
+	call fz_rw
+	push af
+	call fz_rwtos
+	pop af
+	jp fz_ior
+
+;@ READ-LINE
+fzb_readl:			; ( c-addr u fileid -- u2 flag ior )
+	ld a,l
+	push af
+	call fz_drop
+	call fz_toad
+	ld (fv_rmax),bc
+	call fz_toad
+	ld (fv_rbuf),bc
+	pop af
+	call fzb_rdline
+	jr nc,fzrl_ok
+	ld bc,0			; the end (A = 0: ior 0) or an error
+	call fz_pushbc
+	call fz_pushbc
+	or a
+	jp z,fz_ior
+	scf
+	jp fz_ior
+fzrl_ok:
+	call fz_pushbc
+	ld bc,-1
+	call fz_pushbc
+	ld d,h
+	ld e,l
+	or a
+	jp fz_ior
+
+;@ WRITE-LINE
+fzb_writel:			; ( c-addr u fileid -- ior )
+	ld a,l
+	push af
+	call fzb_writef
+	pop bc
+	ld a,h
+	or l
+	ret nz
+	ld a,b
+	ld (fv_rref),a
+	push hl
+	push de
+	ld de,fv_cr
+	ld bc,1
+	ld a,$cb
+	call fz_rw
+	pop de
+	pop hl
+	push af
+	call fz_drop
+	pop af
+	jp fz_ior
+
+fz_ref:				; ( fileid -- ) fv_parm+1 = it, +0 = 2
+	ld a,2
+	ld (fv_parm),a
+	ld a,l
+	ld (fv_parm+1),a
+	ld (fv_rref),a
+	jp fz_drop
+
+fz_posres:			; ( -- ud ior ) the 24 bit number at fv_parm+2 (or the error)
+	push af
+	jr c,fzpr_e
+	call fz_dup
+	ld hl,(fv_parm+2)
+	ld a,(fv_parm+4)
+	ld e,a
+	ld d,0
+	jr fzpr_1
+fzpr_e:	ld bc,0
+	call fz_pushbc
+fzpr_1:	ld bc,0
+	call fz_pushbc
+	pop af
+	jp fz_ior
+
+;@ FILE-SIZE
+fzb_fsize:			; ( fileid -- ud ior )
+	call fz_ref
+	ld a,$d1		; GET_EOF
+	call fz_mli
+	jr fz_posres
+
+;@ FILE-POSITION
+fzb_fpos:
+	call fz_ref
+	ld a,$cf		; GET_MARK
+	call fz_mli
+	jr fz_posres
+
+fz_setpos:			; ( ud fileid -- ior ) the call A with the position
+	push af
+	call fz_ref
+	call fz_drop		; (the low cell; the high one must be 0)
+	ld (fv_parm+2),hl
+	ld a,e
+	ld (fv_parm+4),a
+	call fz_drop
+	pop af
+	call fz_mli
+	jp fz_ior
+
+;@ REPOSITION-FILE
+fzb_repos:
+	ld a,$ce		; SET_MARK
+	jr fz_setpos
+
+;@ RESIZE-FILE
+fzb_resize:
+	ld a,$d0		; SET_EOF
+	jr fz_setpos
+
+;@ FLUSH-FILE
+fzb_flushf:			; ( fileid -- ior )
+	call fz_ref
+	ld a,1
+	ld (fv_parm),a
+	ld a,$cd
+	call fz_mli
+	jp fz_ior
+
+;@ DELETE-FILE
+fzb_deletef:			; ( c-addr u -- ior )
+	call fz_pathds
+	call fz_destroy
+	jp fz_ior
+
+;@ RENAME-FILE
+fzb_renamef:			; ( c-addr1 u1 c-addr2 u2 -- ior )
+	call fz_toad
+	push bc
+	call fz_toad
+	ld (fv_wa),bc
+	pop bc
+	call fz_setpath2
+	call fz_pathds
+	ld a,2
+	ld (fv_parm),a
+	ld bc,FZ_PATH
+	ld (fv_parm+1),bc
+	ld bc,FZ_PATH2
+	ld (fv_parm+3),bc
+	ld a,$c2
+	call fz_mli
+	jp fz_ior
+
+;@ INCLUDE-FILE
+fzb_inclf:			; ( fileid -- ): interpret the file's lines, then close it
+	ld a,(fv_incd)
+	cp 3
+	jr c,fzif_1
+	ld bc,-256
+	call fz_pushbc
+	ld de,-1
+	jp fz_throw
+fzif_1:	call fz_pushsrc
+	ld (fv_sid),hl
+	ld e,a			; the line buffer for this depth, the file in fv_iref
+	ld d,0
+	push hl
+	ld hl,fv_iref
+	add hl,de
+	pop bc
+	ld (hl),c
+	ld hl,FZ_LNB
+	ld bc,FZ_LNLEN
+	or a
+	jr z,fzif_3
+fzif_2:	add hl,bc
+	dec a
+	jr nz,fzif_2
+fzif_3:	ld (fv_src),hl
+	ld hl,fv_incd
+	inc (hl)
+	ld hl,0
+	ld (fv_slen),hl
+	ld (fv_in),hl
+	ld (fv_line),hl
+	call fz_drop
+	ld bc,fz_incl
+	call fz_pushbc
+	call fzx_catch
+	ld a,h			; an error: where (unless a file inside said already)
+	or l
+	or e
+	or d
+	jr z,fzif_4
+	ld bc,(fv_eline)
+	ld a,b
+	or c
+	jr nz,fzif_4
+	ld bc,(fv_line)
+	ld (fv_eline),bc
+	ld bc,(fv_src)
+	ld (fv_elsrc),bc
+	ld bc,(fv_slen)
+	ld (fv_ellen),bc
+fzif_4:	ld a,(fv_incd)
+	dec a
+	ld (fv_incd),a
+	ld c,a
+	ld b,0
+	push hl
+	ld hl,fv_iref
+	add hl,bc
+	ld (hl),0
+	ld a,(fv_sid)
+	call fz_close
+	pop hl
+	jp fz_popsrc_t
+
+fz_incl:			; interpret lines until the end of the file (an xt: this bank is
+	call fzf_refill		; in)
+	ret c
+	call fzf_interpret
+	jr fz_incl
+
+;@ INCLUDED
+fzb_included:			; ( c-addr u -- )
+	call fz_pathds
+	push hl			; (the name is the one EDIT edits next)
+	push de
+	ld hl,FZ_PATH
+	ld de,FZ_LASTF
+	ld bc,80
+	ldir
+	pop de
+	pop hl
+	call fz_open
+	jp c,fz_thrm
+	call fz_pusha
+	jp fzb_inclf
+
+;@ INCLUDE
+fzb_include:
+	call fzf_pname
+	jp z,fz_nonm
+	ld bc,(fv_wa)
+	call fz_pushbc
+	ld bc,(fv_wl)
+	call fz_pushbc
+	jr fzb_included
+
+; ---- saving programs
+
+;@ SAVE
+fzb_save:			; SAVE name: the dictionary as a program that starts Forth
+	ld bc,0
+	jr fz_saveimg
+
+;@ TURNKEY
+fzb_turnkey:			; ( xt "name" -- ) the dictionary as a program that runs xt
+	call fz_toad
+fz_saveimg:			; save $6000-HERE as the BIN file named next (aux type $6000),
+	ld (fv_xt),bc		; to run the xt BC (0: the interpreter)
+	call fzf_pname
+	jp z,fz_nonm
+	call fz_setpath
+	ld bc,(fv_xt)
+	ld (FZI_BOOT),bc
+	ld a,$06
+	ld bc,FZ_IMG
+	call fz_mkfile
+	jr c,fzsv_e
+	call fz_open
+	jr c,fzsv_e
+	ld (fv_rref),a
+	push hl
+	push de
+	ld de,FZ_IMG
+	ld hl,(FZI_DP)
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld a,$cb
+	call fz_rw
+	pop de
+	pop hl
+	push af
+	ld a,(fv_rref)
+	call fz_close
+	pop af
+	jr c,fzsv_e
+	ld bc,0
+	ld (FZI_BOOT),bc
+	call fz_pstr
+	defm "Saved ",0
+	push hl
+	ld hl,(FZI_DP)
+	ld bc,FZ_IMG
+	or a
+	sbc hl,bc
+	ld b,h
+	ld c,l
+	pop hl
+	call fz_pushbc
+	call fzx_udot
+	call fz_pstr
+	defm "bytes",13,0
+	ret
+fzsv_e:	ld bc,0
+	ld (FZI_BOOT),bc
+	jp fz_thrm
+
+; ---- the IML
+
+;@ EDIT
+fzb_edit:			; EDIT [name]: the screen editor on a file (the last one INCLUDEd
+	call fzf_pname		; or EDITed if there's no name), in the free memory
+	jr z,fzed_1
+	call fz_setlast
+fzed_1:	ld a,(FZ_LASTF)
+	or a
+	jp z,fz_nonm
+	push hl
+	push de
+	ld hl,(FZI_DP)		; the buffer: from HERE + 256 to FZ_LIMIT
+	inc h
+	ld l,0
+	ld (fv_etab),hl
+	ld (hl),0
+	ex de,hl
+	ld hl,FZ_LIMIT
+	or a
+	sbc hl,de
+	jr c,fzed_f
+	ld a,h
+	cp 4
+	jr c,fzed_f
+	ld (fv_etab+3),hl
+	ld hl,FZ_LASTF
+	ld (fv_etab+9),hl
+	xor a
+	ld (fv_etab+2),a
+	ld (fv_etab+5),a
+	ld (fv_etab+11),a
+	ld hl,fv_etab
+	push ix
+	push iy
+	call $002b
+	pop iy
+	pop ix
+	pop de
+	pop hl
+	ret
+fzed_f:	pop de
+	pop hl
+	ld a,-8
+	jp fz_thra
+
+;@ FILER
+fzb_filer:
+	push hl
+	push de
+	push ix
+	push iy
+	call $0018
+fzfi_1:	pop iy
+	pop ix
+	pop de
+	pop hl
+	ret
+
+;@ CAT
+fzb_cat:			; CAT [path]: a catalog
+	push hl
+	push de
+	push ix
+	push iy
+	call fzf_pname
+	ld hl,0
+	jr z,fzct_1
+	call fz_setpath
+	ld hl,FZ_PATH
+fzct_1:	call $0020
+	jr fzfi_1
+
+;@ MODE
+fzb_mode:
+	ld a,l
+	call setmode
+	jp fz_drop
+
+;@ PAGE
+fzb_page:
+	xor a
+	ld (IO_CON_CURSORH),a
+	ld (IO_CON_CURSORV),a
+	ld a,$20
+	ld (IO_CON_CHAROUT),a
+	ld (IO_CON_CLS),a
+	ret
+
+;@ AT-XY
+fzb_atxy:
+	ld a,l
+	ld (IO_CON_CURSORV),a
+	call fz_drop
+	ld a,l
+	ld (IO_CON_CURSORH),a
+	jp fz_drop
+
+;@ COLOR
+fzb_color:
+	ld a,l
+	ld (IO_CON_COLOR),a
+	jp fz_drop

@@ -1,0 +1,8282 @@
+; forth816.a - IML Forth for the 65816: a native code Forth compiler (docs/forth.md)
+;
+; Loaded by 65816 at $FF4000, in bank $FF after the system ROM (sys816.bin). The monitor's
+; FO and the ROM filer's FO call $FF4000 (JSL); a saved program's stub (at $020000) jumps
+; to $FF4004. Built with acme: make 65816. It's the 68000's Forth (forth68.s) for the
+; 65816: the same words, behaving the same, with 32 bit cells, 64 bit doubles, 80 bit
+; reals and graphics.
+;
+; The memory model is flat: the dictionary, strings, buffers and code may be anywhere in
+; the 16MB and cross banks (every data access is 24 bit: [dp] long indirect or long
+; addressing). Only the two stacks are in bank 0, as the 65816 needs.
+;
+; The compiler is subroutine threaded: a colon definition is 65816 code, a JSL for each
+; word it uses, and the small words copied in instead of called (inlined). Control flow
+; is JML (any address), so compiled code runs anywhere; the compiler never lets a piece of
+; code run over the end of a bank (fz_croom puts a JML to the next bank before it would).
+;
+; The machine while Forth runs: native mode, A, X and Y 16 bits, D = FDP ($000900), DB = 0
+; (so the kernel's variables at FV are absolute addresses), and:
+;   X   the data stack pointer: the top item is at D+0+X (lda 0,x low word, lda 2,x high
+;       word), the second at 4,x. It grows down; the data stack is $2000-$7FFF
+;   S   the return stack (JSL/RTL), from $DFFF down
+;   the direct page: BASIC's pseudo registers (b816mac.a: d0-d7, a0-a7, t0-t7 and b816rt.a's
+;   cells at $60-$7F), then Forth's own (hp, lt, xtp ...)
+; Every routine keeps X (the stack) unless it says what it does to the stack; A, Y and the
+; pseudo registers are free in every word.
+;
+; A word in the dictionary:
+;   +0  the link: the previous word's header (4), 0 at the end
+;   +4  flags and length: $80 immediate, $40 compile only, $20 hidden; length 1-31
+;   +5  the name (upper case)
+;   +n  the inline length (2): how many code bytes COMPILE, copies (0: a JSL)
+;   +n+2 the code: the xt (execution token) is its address
+;
+; An inline word's first (inline length) bytes are what COMPILE, copies: no JSR, JMP abs or
+; branch out of them (a JSL or JML is fine), and no jumps into them from outside. Its RTL
+; follows (so it can be called too).
+;
+; Memory: Forth's variables are at $000A00-$000BFF, its buffers at $010000-$01FFFF; the
+; dictionary and saved programs start at $020000 (the image header) and go up to FZ_LIMIT.
+
+	!cpu 65816
+	!to "forth816.bin", plain
+	!source "b816mac.a"
+
+IO		= $dffc00
+IO_KEYQ_SIZE	= IO+$00
+IO_KEYQ_WAITING	= IO+$01
+IO_KEYQ_DEQUEUE	= IO+$02
+IO_CON_CLS	= IO+$10
+IO_CON_COLOR	= IO+$11
+IO_CON_CHAROUT	= IO+$12
+IO_CON_REGISTER	= IO+$13
+IO_CON_CURSORH	= IO+$14
+IO_CON_CURSORV	= IO+$15
+IO_VIEWPAGE	= IO+$18
+IO_DRAWPAGE	= IO+$19
+IO_VIDMODE	= IO+$20
+IO_TICKS	= IO+$24
+IO_CLOCK_MS	= IO+$a8
+IO_CLOCK_HOUR	= IO+$aa
+IO_CLOCK_MIN	= IO+$ab
+IO_CLOCK_SEC	= IO+$ac
+IO_CLOCK_MON	= IO+$ad
+IO_CLOCK_DOM	= IO+$ae
+IO_CLOCK_YEAR	= IO+$af
+IO_CLOCK_UPD	= IO+$b2
+
+MLIVEC		= $001010	; the MLI (JSL, then the call byte and a 24 bit parameter pointer)
+FILERVEC	= $001018	; the ROM filer (JSL)
+CATVEC		= $001020	; a catalog (A = a counted pathname's low 16 bits, X its bank)
+EDITVEC		= $001028	; the screen editor
+SYSVEC		= $001030	; the system ROM (A = the function, X/Y a parameter block)
+
+FZ_KBASE	= $ff4000	; the kernel
+KB		= FZ_KBASE & $ff0000	; its bank: acme's program counter is 16 bits, so a kernel
+				; label's long address is KB+label
+
+FZ_IMG		= $020000	; the image header (saved with a program): the stub, then
+FZI_SIG1	= $020080	; the kernel's signature it was saved with (4)
+FZI_SIG2	= $020084	; (4)
+FZI_DP		= $020088	; HERE: the next free byte of the dictionary
+FZI_LATEST	= $02008c	; the newest word's header
+FZI_BOOT	= $020090	; the word a saved program runs (0: the interpreter)
+FZ_DICT		= $020100	; the dictionary starts here
+FZ_LIMIT	= $d00000	; and ends before here
+
+FDP		= $0900	; the direct page
+FV		= $0a00	; the kernel's variables ($000A00-$000BFF)
+FZ_MLIT		= $0c00	; the MLI call (9 bytes: JSL MLIVEC, the call, fv_parm, RTL)
+FZ_GBLK		= $0c10	; a system ROM call's parameter block (28)
+FZ_TIB		= $010200	; the keyboard's input line (256)
+FZ_PATH		= $010300	; a counted pathname for the MLI (80)
+FZ_PATH2	= $010350	; and a second one (RENAME-FILE) (80)
+FZ_WBUF		= $010400	; WORD's buffer (256)
+FZ_SBUF		= $010500	; two buffers for S" while interpreting (256 each)
+FZ_LASTF	= $010700	; the file EDIT and INCLUDE used last (counted, 80)
+FZ_HOLD		= $010800	; pictured numbers are built down from here (to $010780)
+FZ_PAD		= $010800	; PAD (256)
+FZ_FBUF		= $010900	; real numbers in and out: text (64)
+FZ_LNB		= $010a00	; three line buffers, one for each INCLUDE level (256 each)
+FZ_LNLEN	= 256
+FZ_IOB		= $011000	; three 1K I/O buffers for open files (OPEN's)
+FZ_DSLIM	= $2020	; the data stack: $002000-$007FFF (overflow below FZ_DSLIM)
+FZ_DS0		= $8000
+FZ_RSLIM	= $8040	; the return stack: $008000-$00DFFF, from the caller's S if that's in
+FZ_RS0		= $dfff	; $9000-$DFFF (the monitor's and BASIC's stack: kept above it), else
+FZ_RSMIN	= $9000	; from $BFFF (a program RU runs has its stack in page 1, but the
+FZ_RSLOW	= $bfff	; filer's and the monitor's are still at $Dxxx: they're kept)
+DSX0		= FZ_DS0-FDP	; X for an empty data stack
+DSXLIM		= FZ_DSLIM-FDP
+
+; the direct page: b816mac.a's d0-d7 ($00), a0-a7 ($20), t0-t7 ($40), b816rt.a's $60-$7F,
+; then
+hp		= $80		; HERE (FZI_DP while Forth runs: fz_sync puts it there)
+lt		= $84		; the newest word (FZI_LATEST)
+xtp		= $88		; EXECUTE: the xt (jml [FDP+xtp])
+w0		= $8c		; work
+w1		= $90
+w2		= $94
+w3		= $98
+ps		= $9c		; fz_pstr's text pointer
+dq		= $a0		; 64 bit work: dq, dr (8 each) and ds (16)
+dr		= $a8
+ds		= $b0
+
+; the variables (absolute: DB = 0), at the 68000's offsets
+fv_osp		= FV+$00	; the caller's S (BYE goes back with it),
+fv_rs0		= FV+$02	; and the empty return stack's S (kept by fz_init)
+fv_state	= FV+$04	; STATE: 0 interpreting, -1 compiling
+fv_base		= FV+$08	; BASE
+fv_in		= FV+$0c	; >IN
+fv_src		= FV+$10	; the input line: its address,
+fv_slen		= FV+$14	; its length,
+fv_sid		= FV+$18	; and SOURCE-ID (0 keyboard, -1 EVALUATE, else a file)
+fv_hld		= FV+$1c	; pictured numbers: the next character goes before this
+fv_csp		= FV+$20	; X at : (; checks the control structures are closed)
+fv_leave	= FV+$24	; the LEAVEs of the loop being compiled (a chain)
+fv_lcall	= FV+$28	; where COMPILE, put its last JSL (; makes it a JML)
+fv_llit		= FV+$2c	; HERE just after the last literal compiled
+fv_lbl		= FV+$30	; the last place code jumps to (no peephole across it)
+fv_lxt		= FV+$34	; the xt of the definition being compiled (RECURSE)
+fv_lhdr		= FV+$38	; and its header (0: :NONAME)
+fv_hand		= FV+$3c	; the newest CATCH frame (0: none)
+fv_tmp		= FV+$40	; work
+fv_ptmp		= FV+$44	; work
+fv_abqa		= FV+$48	; ABORT"'s message (counted)
+fv_bufs		= FV+$4c	; the files using the I/O buffers 0-2 (0: free) (3)
+fv_incd		= FV+$4f	; the INCLUDE depth (1)
+fv_sbn		= FV+$50	; the S" buffer to use next (1)
+fv_dlm		= FV+$51	; parse: the delimiter (1)
+fv_hflg		= FV+$52	; header: its flags (1)
+fv_cr		= FV+$53	; a return (13), for WRITE-LINE (1)
+fv_eline	= FV+$54	; an error in a file: its line number (0: none),
+fv_elsrc	= FV+$58	; the line,
+fv_ellen	= FV+$5c	; and its length
+fv_line		= FV+$60	; the line number in the file being included
+fv_parm		= FV+$64	; the MLI's parameters (24)
+fv_etab		= FV+$7c	; the editor's table (16)
+fv_wa		= FV+$8c	; the name last parsed: where,
+fv_wl		= FV+$90	; and its length
+fv_ftmp		= FV+$94	; find, header: the name
+fv_rref		= FV+$a7	; read a line: the file (1),
+fv_lstart	= FV+$a8	; HERE at : (an error takes the definition back out),
+fv_lprev	= FV+$ac	; and the newest word then
+fv_rbuf		= FV+$b0	; read a line: the buffer,
+fv_rmax		= FV+$b4	; and its size
+fv_iref		= FV+$b8	; the files INCLUDE has open (3)
+fv_selse	= FV+$bb	; [IF]: whether an [ELSE] ends it (1),
+fv_sdep		= FV+$bc	; and the nesting
+fv_hdr		= FV+$c0	; header: where it starts
+fv_ewrd		= FV+$c4	; the word an error is about (counted, 32)
+fv_llst		= FV+$e4	; where the last literal compiled starts
+fv_tmp2		= FV+$f4	; work
+fv_tmp3		= FV+$f8	; work
+fv_fdig		= FV+$fc	; real numbers: digits PRECISION (and F. etc.) show
+fv_gcol		= FV+$100	; graphics: the color (GRCOLOR)
+fv_gmode	= FV+$10d	; the mode GR set (1)
+fv_gtmp		= FV+$110	; graphics work (48)
+fv_end		= FV+$1f0
+fv_nest		= FV+$1f0	; FZ_NEST while FILER runs (FO in it is refused); not cleared
+
+; ---------------------------------------------------------------- macros
+
+; HEAD flags,"name": a word that's called (inline length 0); its label follows
+!macro HEAD .f, .n {
+.h	!32 LASTH
+	!set LASTH = KB + .h
+	!byte .f + .e - .s
+.s	!tx .n
+.e	!16 0
+}
+; HEADI flags,"name",length: an inline word (length = its code before the RTL)
+!macro HEADI .f, .n, .len {
+.h	!32 LASTH
+	!set LASTH = KB + .h
+	!byte .f + .e - .s
+.s	!tx .n
+.e	!16 .len
+}
+
+!macro POPS {				; drop a cell
+	inx
+	inx
+	inx
+	inx
+}
+!macro PUSHS {				; make room for a cell
+	dex
+	dex
+	dex
+	dex
+}
+!macro TOS .r {				; r = the top of the stack
+	lda 0,x
+	sta .r
+	lda 2,x
+	sta .r+2
+}
+!macro STOS .r {			; the top of the stack = r
+	lda .r
+	sta 0,x
+	lda .r+2
+	sta 2,x
+}
+!macro POPR .r {			; pop the top into r
+	+TOS .r
+	+POPS
+}
+!macro PUSHR .r {			; push r
+	+PUSHS
+	+STOS .r
+}
+!macro PUSHI .v {			; push a constant
+	+PUSHS
+	lda #(.v) & $ffff
+	sta 0,x
+	lda #((.v) >> 16) & $ffff
+	sta 2,x
+}
+!macro PSTR .t {			; print the text (zero terminated after the JSR)
+	jsr fz_pstr
+	!tx .t, 0
+}
+!macro THROWN .n {			; THROW n
+	lda #(.n) & $ffff
+	ldy #((.n) >> 16) & $ffff
+	jmp fz_throway
+}
+!macro SB {
+	sep #$20
+	!as
+}
+!macro WB {
+	rep #$20
+	!al
+}
+; compile the bytes after the JSR (A of them, in the kernel)
+!macro CBYTES .n {
+	lda #.n
+	jsr fz_ckb
+}
+
+!set LASTH = 0
+
+	* = FZ_KBASE & $ffff
+	!al
+	!rl
+
+; ---------------------------------------------------------------- the entry points
+
+fz_base:
+	jml KB+fz_cold		; $FF4000: FO in the monitor or the filer (A = a counted
+	jml KB+fz_image		; $FF4004: a saved program's stub     pathname's low 16 bits, X
+fz_ksig1:	!32 KB+fz_kend	; $FF4008: the signature a saved	 its bank; 0 0: none)
+fz_ksig2:	!32 fz_lastrom	; $FF400C   program must match
+	!tx "IMLFORTH"		; $FF4010: what the monitors look for
+
+; the stub at the start of a saved program ($020000): RU in the filer calls it (JSL, 8 bit
+; A). It checks the kernel is the one it was saved with and jumps to fz_image. Copied to
+; $020000 by fz_fresh
+fzs_start:
+!pseudopc FZ_IMG {
+fzs_i:
+	rep #$30
+	lda+3 KB+fz_ksig1
+	cmp FZI_SIG1
+	bne @bad
+	lda+3 KB+fz_ksig1+2
+	cmp FZI_SIG1+2
+	bne @bad
+	lda+3 KB+fz_ksig2
+	cmp FZI_SIG2
+	bne @bad
+	lda+3 KB+fz_ksig2+2
+	cmp FZI_SIG2+2
+	bne @bad
+	lda+3 KB+fz_base+$10
+	cmp #$4d49		; "IM"
+	bne @bad
+	jml KB+fz_base+4
+@bad:	ldx #0
+@l:	lda+3 FZ_IMG+fzs_msg-fzs_i,x
+	and #$00ff
+	beq @r
+	+SB
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	+WB
+	inx
+	bra @l
+@r:	rtl
+fzs_msg:	!tx "This program needs another Forth ROM",13,0
+}
+fzs_end:
+
+; the caller's state is saved on its stack: P, P with the old E in its carry, D, DB.
+; fz_leave takes it back
+!macro ENTER {
+	php
+	clc
+	xce
+	php
+	rep #$30
+	phd
+	phb
+	pea FDP
+	pld
+	pea 0
+	plb
+	plb
+}
+
+fz_cold:			; A/X = a counted pathname to INCLUDE first, or 0
+	+ENTER
+	sta a0
+	stx a0+2
+	jsr fz_nested
+	bcs fz_leave
+	jsr fz_rstack
+	lda a0
+	pha
+	lda a0+2
+	pha
+	jsr fz_valid		; a dictionary at $020000 already? Then it's kept
+	beq @k
+	jsr fz_fresh
+@k:	jsr fz_init
+	+PSTR "IML Forth  "
+	jsl KB+fzx_unused
+	jsl KB+fzx_udot
+	+PSTR "bytes free\r"
+	pla
+	sta a0+2
+	pla
+	sta a0
+	ora a0+2
+	bne @f
+	jmp fz_quit
+@f:	lda [a0]		; ( c-addr u ) of the name
+	and #$00ff
+	sta d0
+	+INC32 a0
+	+PUSHR a0
+	+PUSHS
+	lda d0
+	sta 0,x
+	stz 2,x
+	lda #(KB+fzx_included) & $ffff
+	ldy #(KB+fzx_included) >> 16
+	jsr fz_tryay
+	jmp fz_quit
+
+fz_leave:			; back to the caller (S at what ENTER pushed)
+	plb
+	pld
+	plp
+	xce
+	plp
+	rtl
+
+fz_image:			; a saved program: its word, or the interpreter
+	+ENTER
+	jsr fz_nested
+	bcs fz_leave
+	jsr fz_rstack
+	jsr fz_init
+	lda FZI_BOOT
+	ora FZI_BOOT+2
+	bne @b
+	jmp fz_quit
+@b:	lda FZI_BOOT+2
+	tay
+	lda FZI_BOOT
+	jsr fz_tryay
+	jsl KB+fzx_bye
+
+fz_nested:			; carry set (and a message) if Forth is running already (FO in
+	lda fv_nest		; the filer FILER started)
+	cmp #FZ_NEST
+	bne @no
+	+PSTR "Forth is running already\r"
+	sec
+	rts
+@no:	clc
+	rts
+
+FZ_NEST		= $4e46
+
+fz_rstack:			; (a JSR) save the caller's S and move to Forth's return stack
+	pla			; (the return address)
+	sta w0
+	tsc
+	sta fv_osp
+	cmp #FZ_RSMIN
+	bcc @d
+	cmp #FZ_RS0+1
+	bcc @s
+@d:	lda #FZ_RSLOW
+@s:	sta fv_rs0
+	tcs
+	lda w0
+	pha
+	rts
+
+fz_valid:			; Z if $020000 holds this kernel's dictionary
+	lda FZI_SIG1
+	cmp+3 KB+fz_ksig1
+	bne @r
+	lda FZI_SIG1+2
+	cmp+3 KB+fz_ksig1+2
+	bne @r
+	lda FZI_SIG2
+	cmp+3 KB+fz_ksig2
+	bne @r
+	lda FZI_SIG2+2
+	cmp+3 KB+fz_ksig2+2
+	bne @r
+	lda FZI_DP+2		; HERE in FZ_DICT..FZ_LIMIT
+	cmp #FZ_DICT >> 16
+	bcc @no
+	bne @1
+	lda FZI_DP
+	cmp #FZ_DICT & $ffff
+	bcc @no
+@1:	lda FZI_DP+2
+	cmp #FZ_LIMIT >> 16
+	bcs @no
+	lda #0			; (Z)
+@r:	rts
+@no:	lda #1			; (NZ)
+	rts
+
+fz_fresh:			; an empty dictionary: the stub and the header at $020000
+	phx
+	ldx #0
+@c:	lda+3 KB+fzs_start,x
+	sta FZ_IMG,x
+	inx
+	inx
+	cpx #fzs_end-fzs_start+1
+	bcc @c
+	plx
+	lda+3 KB+fz_ksig1
+	sta FZI_SIG1
+	lda+3 KB+fz_ksig1+2
+	sta FZI_SIG1+2
+	lda+3 KB+fz_ksig2
+	sta FZI_SIG2
+	lda+3 KB+fz_ksig2+2
+	sta FZI_SIG2+2
+	lda #FZ_DICT & $ffff
+	sta FZI_DP
+	lda #FZ_DICT >> 16
+	sta FZI_DP+2
+	lda #fz_lastrom & $ffff
+	sta FZI_LATEST
+	lda #fz_lastrom >> 16
+	sta FZI_LATEST+2
+	lda #0
+	sta FZI_BOOT
+	sta FZI_BOOT+2
+	rts
+
+fz_init:			; the variables, an empty data stack, input from the keyboard
+	ldy #4			; (everything 0 first, but fv_osp and fv_rs0)
+	lda #0
+@c:	sta FV,y
+	iny
+	iny
+	cpy #fv_end-FV
+	bcc @c
+	ldx #DSX0
+	lda FZI_DP		; HERE and LATEST from the image
+	sta hp
+	lda FZI_DP+2
+	sta hp+2
+	lda FZI_LATEST
+	sta lt
+	lda FZI_LATEST+2
+	sta lt+2
+	lda #10
+	sta fv_base
+	+SB
+	lda #13
+	sta fv_cr
+	lda #0
+	sta FZ_LASTF
+	+WB
+	lda #17			; reals: 17 digits
+	sta fv_fdig
+	phx			; the MLI call: JSL MLIVEC, the call, fv_parm (24 bits), RTL
+	ldx #0
+@m:	lda+3 KB+fz_mlit,x
+	sta FZ_MLIT,x
+	inx
+	inx
+	cpx #10
+	bcc @m
+	plx
+	lda #$fff		; graphics: the pen white, gradients dithered
+	sta FZ_GBLK
+	stz FZ_GBLK+2
+	lda #34			; (GFX_PEN, GFX_DITHER: an error, no system ROM, is ignored)
+	jsr fz_sys
+	lda #1
+	sta FZ_GBLK
+	lda #44
+	jsr fz_sys
+	jmp fz_kbsrc
+fz_mlit:
+	jsl MLIVEC
+	!byte 0
+	!24 fv_parm
+	rtl
+
+fz_sys:				; the system ROM's call A with FZ_GBLK (carry and A = the error).
+	phx			; Keeps X
+	ldx #FZ_GBLK
+	ldy #0
+	jsl SYSVEC
+	plx
+	rts
+
+fz_kbsrc:			; input from the keyboard (an empty line)
+	stz fv_sid
+	stz fv_sid+2
+	stz fv_slen
+	stz fv_slen+2
+fz_kbsrc1:
+	stz fv_in
+	stz fv_in+2
+	lda #FZ_TIB & $ffff
+	sta fv_src
+	lda #FZ_TIB >> 16
+	sta fv_src+2
+	rts
+
+fz_sync:			; HERE and LATEST to the image header
+	lda hp
+	sta FZI_DP
+	lda hp+2
+	sta FZI_DP+2
+	lda lt
+	sta FZI_LATEST
+	lda lt+2
+	sta FZI_LATEST+2
+	rts
+
+; ---------------------------------------------------------------- QUIT and the interpreter
+
+fz_quit:			; QUIT: an empty return stack, lines from the keyboard
+	lda fv_rs0
+	tcs
+	stz fv_hand
+	stz fv_hand+2
+	stz fv_state
+	stz fv_state+2
+	jsr fz_closeinc
+	jsr fz_kbsrc
+@l:	lda #(KB+fz_qline) & $ffff
+	ldy #(KB+fz_qline) >> 16
+	jsr fz_tryay
+	bra @l
+
+fz_qline:			; read a line, interpret it, then " ok" (an xt: called with JSL)
+	jsr fz_kbsrc
+	jsr fz_refill
+	jsr fz_interpret
+	lda fv_state
+	ora fv_state+2
+	bne @c
+	+PSTR " ok\r"
+	rtl
+@c:	+PSTR " compiled\r"
+	rtl
+
+fz_closeinc:			; close the files INCLUDE left open (QUIT)
+	ldy #0
+@l:	lda fv_iref,y
+	and #$00ff
+	beq @n
+	sta d0
+	+SB
+	lda #0
+	sta fv_iref,y
+	+WB
+	phy
+	lda d0
+	jsr fz_close
+	ply
+@n:	iny
+	cpy #3
+	bcc @l
+	+SB
+	stz fv_incd
+	+WB
+	rts
+
+fz_tryay:			; run the word A/Y (an xt); an error (a THROW nothing CATCHes):
+	+PUSHS			; print it and start again with an empty stack
+	sta 0,x
+	sty 2,x
+	jsl KB+fzx_catch
+	+POPR d0
+	lda d0
+	ora d0+2
+	beq @r
+	jmp fz_error
+@r:	rts
+
+fz_execa0:			; run the xt A0 (it ends with RTL)
+	lda a0
+	sta xtp
+	lda a0+2
+	sta xtp+2
+	jsl KB+fz_jx
+	rts
+fz_jx:	jml [FDP+xtp]
+
+fz_interpret:			; interpret the rest of the input line
+@l:	jsr fz_pname
+	bne @w
+	rts
+@w:	jsr fz_find
+	bcs @num
+	lda fv_state
+	beq @ex
+	lda d1
+	bit #$80
+	bne @ex
+	jsr fz_compxt		; compiling, and it isn't immediate
+	bra @l
+@ex:	lda d1
+	bit #$40
+	beq @x1
+	lda fv_state
+	bne @x1
+	jmp fz_conly
+@x1:	jsr fz_execa0
+	cpx #DSX0+1		; the stacks still in range?
+	bcs @under
+	cpx #DSXLIM
+	bcc @over
+	tsc
+	cmp #FZ_RSLIM
+	bcc @rover
+	bra @l
+@under:	+THROWN -4
+@over:	+THROWN -3
+@rover:	+THROWN -5
+@num:	jsr fz_number
+	bcc @n1
+	jmp fz_undef
+@n1:	lda fv_state
+	beq @l
+	lda d1			; compiling: literals
+	cmp #2
+	beq @dbl
+	cmp #3
+	beq @real
+	+POPR d0
+	jsr fz_lit
+	brl @l
+@dbl:	lda 4,x			; (the low cell first)
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_lit
+	+POPR d0
+	jsr fz_lit
+	+POPS
+	jmp @l
+@real:	jsr fz_flit
+	jmp @l
+
+fz_undef:			; THROW -13 (the word isn't defined) or -14 (it's compile only),
+	lda #-13		; with the word for the message
+	bra fz_undef1
+fz_conly:
+	lda #-14
+fz_undef1:
+	sta d2
+	lda fv_wl+2
+	bne @31
+	lda fv_wl
+	cmp #32
+	bcc @s
+@31:	lda #31
+@s:	sta d0
+	+SB
+	sta fv_ewrd
+	+WB
+	lda fv_wa
+	sta a0
+	lda fv_wa+2
+	sta a0+2
+	ldy #0
+@c:	cpy d0
+	bcs @e
+	lda [a0],y
+	+SB
+	sta fv_ewrd+1,y
+	+WB
+	iny
+	bra @c
+@e:	lda d2
+	ldy #$ffff
+	jmp fz_throway
+
+; ---------------------------------------------------------------- parsing
+
+; A0 = the next name in the input (blank delimited), D0 = its length; >IN goes past it and
+; one delimiter. Z if there's none (a character up to $20 is a blank)
+fz_pname:
+	sec			; d1 = what's left
+	lda fv_slen
+	sbc fv_in
+	sta d1
+	lda fv_slen+2
+	sbc fv_in+2
+	sta d1+2
+	bcs *+5
+	brl @none
+	ora d1
+	bne *+5
+	brl @none
+	clc			; a0 = the next character
+	lda fv_src
+	adc fv_in
+	sta a0
+	lda fv_src+2
+	adc fv_in+2
+	sta a0+2
+@skip:	lda [a0]
+	and #$00ff
+	cmp #'!'
+	bcs @word
+	+INC32 a0
+	+DEC32 d1
+	+TST32 d1
+	bne @skip
+	bra @none
+@word:	+MOV32 a0, fv_wa
+@w1:	+INC32 a0
+	+DEC32 d1
+	+TST32 d1
+	beq @e
+	lda [a0]
+	and #$00ff
+	cmp #'!'
+	bcs @w1
+@e:	sec
+	lda a0
+	sbc fv_wa
+	sta fv_wl
+	sta d0
+	lda a0+2
+	sbc fv_wa+2
+	sta fv_wl+2
+	sta d0+2
+	+TST32 d1
+	beq @e2
+	+INC32 a0
+@e2:	sec
+	lda a0
+	sbc fv_src
+	sta fv_in
+	lda a0+2
+	sbc fv_src+2
+	sta fv_in+2
+	+MOV32 fv_wa, a0
+	lda #1			; (NZ)
+	rts
+@none:	+MOV32 fv_slen, fv_in
+	stz d0
+	stz d0+2
+	stz fv_wl
+	stz fv_wl+2
+	lda #0
+	rts
+
+; A0 = the input up to the delimiter A (BL: any blank), D0 = its length; >IN goes past
+; the delimiter
+fz_parse:
+	+SB
+	sta fv_dlm
+	+WB
+	clc
+	lda fv_src
+	adc fv_in
+	sta a0
+	lda fv_src+2
+	adc fv_in+2
+	sta a0+2
+	sec
+	lda fv_slen
+	sbc fv_in
+	sta d1
+	lda fv_slen+2
+	sbc fv_in+2
+	sta d1+2
+	bcc @none
+	ora d1
+	bne @s
+@none:	+MOV32 fv_slen, fv_in	; nothing left
+	clc
+	lda fv_src
+	adc fv_slen
+	sta a0
+	lda fv_src+2
+	adc fv_slen+2
+	sta a0+2
+	stz d0
+	stz d0+2
+	rts
+@s:	+MOV32 a0, a1
+@l:	jsr fz_isdlm
+	beq @d
+	+INC32 a1
+	+DEC32 d1
+	+TST32 d1
+	bne @l
+	jsr @len		; the end and no delimiter
+	+MOV32 fv_slen, fv_in
+	rts
+@d:	jsr @len
+	+INC32 a1
+	sec
+	lda a1
+	sbc fv_src
+	sta fv_in
+	lda a1+2
+	sbc fv_src+2
+	sta fv_in+2
+	rts
+@len:	sec
+	lda a1
+	sbc a0
+	sta d0
+	lda a1+2
+	sbc a0+2
+	sta d0+2
+	rts
+
+fz_isdlm:			; Z if [A1] is the delimiter fv_dlm (BL: any blank). Keeps Y
+	lda fv_dlm
+	and #$00ff
+	cmp #' '
+	bne @c
+	lda [a1]
+	and #$00ff
+	cmp #'!'
+	bcs @n
+	lda #0
+	rts
+@c:	sta w0
+	lda [a1]
+	and #$00ff
+	cmp w0
+	rts
+@n:	lda #1
+	rts
+
+fz_skipdlm:			; >IN past the delimiters A
+	+SB
+	sta fv_dlm
+	+WB
+@l:	lda fv_in+2
+	cmp fv_slen+2
+	bne @1
+	lda fv_in
+	cmp fv_slen
+@1:	bcs @r
+	clc
+	lda fv_src
+	adc fv_in
+	sta a1
+	lda fv_src+2
+	adc fv_in+2
+	sta a1+2
+	jsr fz_isdlm
+	bne @r
+	+INC32 fv_in
+	bra @l
+@r:	rts
+
+fz_refill:			; the next line of the input: carry set if there isn't one
+	lda fv_sid		; (EVALUATE, the end of a file)
+	ora fv_sid+2
+	beq @kb
+	lda fv_sid
+	and fv_sid+2
+	cmp #$ffff
+	beq @no
+	+MOV32 fv_src, a0	; a file: into its line buffer
+	lda #FZ_LNLEN
+	sta d1
+	stz d1+2
+	lda fv_sid
+	jsr fz_rdline
+	bcc @ok
+	lda d0
+	beq @no
+	ldy #0
+	jmp fz_throway		; an error
+@ok:	+MOV32 d1, fv_slen
+	stz fv_in
+	stz fv_in+2
+	+INC32 fv_line
+	clc
+	rts
+@no:	sec
+	rts
+@kb:	+PUSHI FZ_TIB
+	+PUSHI FZ_LNLEN-1
+	jsl KB+fzx_accept
+	+POPR fv_slen
+	jsr fz_kbsrc1
+	clc
+	rts
+
+; ---------------------------------------------------------------- the dictionary
+
+; find the name A0 (length D0, case ignored): carry clear, A0 = its xt and D1 = its flags
+; ($80 immediate, $40 compile only); carry set if it isn't there (A0, D0 kept)
+fz_find:
+	lda d0+2
+	beq *+5
+	brl @no
+	lda d0
+	bne *+5
+	brl @no
+	cmp #32
+	bcs @no
+	+MOV32 a0, fv_ftmp
+	+MOV32 lt, a1
+@lp:	+TST32 a1
+	beq @no
+	ldy #4
+	lda [a1],y
+	and #$003f		; (a hidden word's length never matches)
+	cmp d0
+	bne @next
+	ldy #0
+@c:	lda [a0],y
+	and #$00ff
+	cmp #'a'
+	bcc @c1
+	cmp #'z'+1
+	bcs @c1
+	sbc #$1f		; (carry clear: - $20)
+@c1:	sta w0
+	iny
+	iny
+	iny
+	iny
+	iny
+	lda [a1],y
+	dey
+	dey
+	dey
+	dey
+	dey
+	and #$00ff
+	cmp w0
+	bne @next
+	iny
+	cpy d0
+	bcc @c
+	tya			; found: past the name and the inline length
+	clc
+	adc #7
+	adc a1
+	sta a0
+	lda a1+2
+	adc #0
+	sta a0+2
+	ldy #4
+	lda [a1],y
+	and #$00c0
+	sta d1
+	clc
+	rts
+@next:	ldy #2
+	lda [a1],y
+	tay
+	lda [a1]
+	sta a1
+	sty a1+2
+	bra @lp
+@no:	+MOV32 fv_ftmp, a0
+	sec
+	rts
+
+fz_xtname:			; A1 = the header of the xt A0 (0 if it isn't a word's)
+	+MOV32 lt, a1
+@l:	+TST32 a1
+	beq @r
+	ldy #4
+	lda [a1],y
+	and #$001f
+	clc
+	adc #7
+	adc a1
+	sta w0
+	lda a1+2
+	adc #0
+	cmp a0+2
+	bne @n
+	lda w0
+	cmp a0
+	beq @r
+@n:	ldy #2
+	lda [a1],y
+	tay
+	lda [a1]
+	sta a1
+	sty a1+2
+	bra @l
+@r:	rts
+
+fz_tick:			; parse a name and find it: A0 = its xt, D1 = its flags. THROW
+	jsr fz_pname		; -16 if there's no name, -13 if it isn't defined
+	beq fz_noname
+	jsr fz_find
+	bcc @r
+	jmp fz_undef
+@r:	rts
+
+fz_noname:
+	+THROWN -16
+
+; a header for the name A0 (length D0), linked in as the newest word, with the flags A
+; (and an inline length of 0). It and 96 bytes of code after it are in one bank (so
+; CREATE's and VALUE's fixed layouts are)
+fz_header:
+	+SB
+	sta fv_hflg
+	+WB
+	lda d0+2
+	beq *+5
+	brl @long
+	lda d0
+	beq fz_noname
+	cmp #32
+	bcs @long
+	adc #7+96
+	jsr fz_croomn
+	+MOV32 hp, a1
+	+MOV32 a1, fv_hdr
+	lda lt
+	sta [a1]
+	ldy #2
+	lda lt+2
+	sta [a1],y
+	lda fv_hflg
+	ora d0
+	+SB
+	ldy #4
+	sta [a1],y
+	+WB
+	ldy #0
+@c:	lda [a0],y
+	and #$00ff
+	cmp #'a'
+	bcc @c1
+	cmp #'z'+1
+	bcs @c1
+	sbc #$1f
+@c1:	iny
+	iny
+	iny
+	iny
+	iny
+	+SB
+	sta [a1],y
+	+WB
+	dey
+	dey
+	dey
+	dey
+	cpy d0
+	bcc @c
+	tya			; then the inline length
+	clc
+	adc #5
+	tay
+	lda #0
+	sta [a1],y
+	tya
+	clc
+	adc #2
+	adc hp
+	sta hp
+	bcc @1
+	inc hp+2
+@1:	jsr fz_room
+	+MOV32 fv_hdr, lt
+	rts
+@long:	+THROWN -19
+
+fz_phdr:			; parse a name and make a header for it (flags A)
+	pha
+	jsr fz_pname
+	pla
+	jmp fz_header
+
+; ---------------------------------------------------------------- compiling
+
+fz_room:			; THROW -8 if HERE is past the end of the dictionary
+	lda hp+2
+	cmp #(FZ_LIMIT-$100) >> 16
+	bcs fz_dfull
+	rts
+fz_dfull:
+	+THROWN -8
+
+; room for A bytes of code at HERE in this bank: if there isn't, compile a JML to the next
+; bank's start and go on there. fz_croom: 64 bytes (the most any one piece compiles). A
+; piece that branches over code (BNE over a JML ...) asks once, at its start, so no JML
+; comes between a branch and where it goes
+fz_croom:
+	lda #64
+fz_croomn:
+	clc
+	adc hp
+	bcs @hop
+	cmp #$fffc
+	bcs @hop
+	rts
+@hop:	lda hp			; (under 4 bytes left: no room for the JML; nothing runs
+	cmp #$fffd		; into data, so just go on in the next bank)
+	bcc @j
+	stz hp
+	inc hp+2
+	jmp fz_room
+@j:	lda #$5c		; JML (HERE's bank + 1):0000
+	jsr fz_cb
+	lda #0
+	jsr fz_cw
+	lda hp+2
+	inc
+	jsr fz_cb
+	stz hp
+	inc hp+2
+	jmp fz_room
+
+fz_cb:				; compile the byte A. Keeps all but A
+	+SB
+	sta [hp]
+	+WB
+	inc hp
+	bne @r
+	inc hp+2
+@r:	rts
+
+fz_cw:				; compile the word A
+	sta [hp]
+	inc hp
+	bne @1
+	inc hp+2
+@1:	inc hp
+	bne @r
+	inc hp+2
+@r:	rts
+
+fz_c24:				; compile the 24 bit address A0
+	lda a0
+	jsr fz_cw
+	lda a0+2
+	jmp fz_cb
+
+fz_cl:				; compile the long A0
+	lda a0
+	jsr fz_cw
+	lda a0+2
+	jmp fz_cw
+
+fz_ckb:				; (CBYTES) compile A bytes from just after the JSR's return
+	sta w3
+	pla			; the return address: the bytes follow it
+	sta ps
+	clc
+	adc w3
+	pha
+	lda #FZ_KBASE >> 16
+	sta ps+2
+	+INC32 ps
+	ldy #0
+@l:	lda [ps],y
+	+SB
+	sta [hp]
+	+WB
+	inc hp
+	bne @1
+	inc hp+2
+@1:	iny
+	cpy w3
+	bcc @l
+	rts
+
+fz_cjsl:			; compile JSL A0
+	jsr fz_croom
+	lda #$22
+	jsr fz_cb
+	jmp fz_c24
+
+fz_cjml:			; compile JML A0 (no fz_croom: it may follow a branch over it)
+	lda #$5c
+	jsr fz_cb
+	jmp fz_c24
+
+; compile the literal D0: make room on the stack, and put D0 there:
+;   dex dex dex dex  lda #lo  sta 0,x  (sta 2,x | stz 2,x | lda #hi sta 2,x)
+fz_lit:
+	jsr fz_croom
+	+MOV32 hp, fv_llst
+	+CBYTES 5
+	dex
+	dex
+	dex
+	dex
+	!byte $a9		; lda #
+	lda d0
+	jsr fz_cw
+	lda #$0095		; sta 0,x
+	jsr fz_cw
+	lda d0+2
+	cmp d0
+	beq @same
+	lda d0+2
+	bne @hi
+	lda #$0274		; stz 2,x
+	bra @e
+@same:	lda #$0295		; sta 2,x
+@e:	jsr fz_cw
+	bra @x
+@hi:	lda #$a9
+	jsr fz_cb
+	lda d0+2
+	jsr fz_cw
+	lda #$0295
+	jsr fz_cw
+@x:	+MOV32 hp, fv_llit
+	rts
+
+; the literal code at A0 (fz_lit's): carry clear, D0 = its value and A = its length;
+; carry set if it isn't one
+fz_litat:
+	lda [a0]
+	cmp #$caca
+	bne @no
+	ldy #2
+	lda [a0],y
+	cmp #$caca
+	bne @no
+	ldy #4
+	lda [a0],y
+	and #$00ff
+	cmp #$a9
+	bne @no
+	ldy #5
+	lda [a0],y
+	sta d0
+	ldy #7
+	lda [a0],y
+	cmp #$0095
+	bne @no
+	ldy #9
+	lda [a0],y
+	cmp #$0295
+	beq @same
+	cmp #$0274
+	beq @zero
+	and #$00ff
+	cmp #$a9
+	bne @no
+	ldy #10
+	lda [a0],y
+	sta d0+2
+	ldy #12
+	lda [a0],y
+	cmp #$0295
+	bne @no
+	lda #14
+	clc
+	rts
+@same:	lda d0
+	sta d0+2
+	lda #11
+	clc
+	rts
+@zero:	stz d0+2
+	lda #11
+	clc
+	rts
+@no:	sec
+	rts
+
+fz_fwd:				; compile JML 0 (a branch to be resolved) and push where its
+	lda #$5c		; address goes (no fz_croom: it may follow a branch over it)
+	jsr fz_cb
+	+PUSHR hp
+	lda #0
+	jsr fz_cw
+	jmp fz_cb
+
+fz_then:			; resolve the forward branch at TOS to HERE
+	+POPR a0
+	+MOV32 hp, fv_lbl
+	lda hp
+	sta [a0]
+	+SB
+	lda hp+2
+	ldy #2
+	sta [a0],y
+	+WB
+	rts
+
+fz_atlit:			; Z if the last thing compiled is a literal (and nothing jumps
+	lda hp			; to HERE)
+	cmp fv_llit
+	bne @r
+	lda hp+2
+	cmp fv_llit+2
+	bne @r
+	lda hp
+	cmp fv_lbl
+	bne @z
+	lda hp+2
+	cmp fv_lbl+2
+	beq @n
+@z:	lda #0
+@r:	rts
+@n:	lda #1
+	rts
+
+fz_unlit:			; take the literal back out: D0 = its value, HERE back
+	+MOV32 fv_llst, a0
+	+MOV32 a0, hp
+	jmp fz_litat
+
+; COMPILE, the xt A0: copy its code (an inline word), or a JSL. After a literal, @ ! + -
+; become shorter code
+fz_compxt:
+	jsr fz_atlit
+	bne @np
+	lda a0+2
+	cmp #FZ_KBASE >> 16
+	bne @np
+	lda a0
+	cmp #fzx_fetch & $ffff
+	bne @1
+	jmp @pfetch
+@1:	cmp #fzx_store & $ffff
+	bne @2
+	jmp @pstore
+@2:	cmp #fzx_plus & $ffff
+	bne @3
+	jmp @pplus
+@3:	cmp #fzx_minus & $ffff
+	bne @np
+	jmp @pminus
+@np:	sec			; the inline length
+	lda a0
+	sbc #2
+	sta a1
+	lda a0+2
+	sbc #0
+	sta a1+2
+	lda [a1]
+	beq @call
+	sta d1
+	jsr fz_litat		; a constant, a variable: a literal
+	bcs @copy
+	cmp d1
+	bne @copy
+	jmp fz_lit
+@copy:	lda d1
+	clc
+	adc #4
+	jsr fz_croomn
+	ldy #0
+@c:	lda [a0],y
+	+SB
+	sta [hp],y
+	+WB
+	iny
+	cpy d1
+	bcc @c
+	tya
+	clc
+	adc hp
+	sta hp
+	bcc @c2
+	inc hp+2
+@c2:	jmp fz_room
+@call:	jsr fz_croom
+	+MOV32 hp, fv_lcall
+	lda #$22		; JSL
+	jsr fz_cb
+	jmp fz_c24
+@pfetch:			; n @  ->  dex*4  lda n  sta 0,x  lda n+2  sta 2,x
+	jsr fz_unlit
+	+MOV32 d0, a0
+	jsr fz_cfetch
+	bra @pend
+@pstore:			; n !  ->  lda 0,x  sta n  lda 2,x  sta n+2  inx*4
+	jsr fz_unlit
+	+MOV32 d0, a0
+	jsr fz_cstore
+	bra @pend
+@pplus:				; n +
+	jsr fz_unlit
+	jsr fz_caddi
+	bra @pend
+@pminus:			; n -
+	jsr fz_unlit
+	+NEG32 d0
+	jsr fz_caddi
+@pend:	stz fv_llit
+	stz fv_llit+2
+	rts
+
+fz_caddi:			; compile TOS += D0
+	+TST32 d0
+	beq @r
+	jsr fz_croom
+	+CBYTES 4
+	clc
+	lda 0,x
+	!byte $69		; adc #
+	lda d0
+	jsr fz_cw
+	+CBYTES 5
+	sta 0,x
+	lda 2,x
+	!byte $69
+	lda d0+2
+	jsr fz_cw
+	lda #$0295
+	jsr fz_cw
+@r:	rts
+
+fz_cret:			; compile EXIT: an RTL, and a JSL just before it becomes a JML
+	+MOV32 fv_lcall, a1	; (a tail call)
+	clc
+	lda a1
+	adc #4
+	sta w0
+	lda a1+2
+	adc #0
+	cmp hp+2
+	bne @x
+	lda w0
+	cmp hp
+	bne @x
+	lda [a1]
+	and #$00ff
+	cmp #$22
+	bne @x
+	lda #$5c
+	+SB
+	sta [a1]
+	+WB
+@x:	jsr fz_croom
+	lda #$6b
+	jmp fz_cb
+
+fz_startdef:			; start compiling a definition
+	stz fv_lcall
+	stz fv_lcall+2
+	stz fv_llit
+	stz fv_llit+2
+	stz fv_lbl
+	stz fv_lbl+2
+	stz fv_leave
+	stz fv_leave+2
+	stx fv_csp
+	lda #$ffff
+	sta fv_state
+	sta fv_state+2
+	rts
+
+fz_savedef:			; remember HERE and the newest word (an error takes the definition
+	+MOV32 hp, fv_lstart	; out again)
+	+MOV32 lt, fv_lprev
+	rts
+
+; ---------------------------------------------------------------- numbers
+
+; convert the name A0 (length D0): carry clear and the number pushed, D1 = 1 (a single),
+; 2 (a double) or 3 (a real); carry set if it isn't a number. Prefixes: $ hex, # decimal,
+; % binary; 'c' is a character. Suffixes: a point (a double), U (unsigned single), L
+; (double), UL or LU (unsigned double); R or an E exponent make it a real (fz_realnum)
+; D6: bit 0 minus, 1 double, 2 digits, 3 overflow, 4 U, 5 L. The number: DQ (64 bits)
+fz_number:
+	+MOV32 a0, fv_tmp2
+	+MOV32 d0, fv_tmp3
+	lda d0+2
+	beq @0
+	jmp @fail
+@0:	lda d0
+	sta d2
+	bne @1
+	jmp @fail
+@1:	lda fv_base
+	sta d5
+	stz d6
+	stz dq
+	stz dq+2
+	stz dq+4
+	stz dq+6
+	lda d2
+	cmp #3
+	bne @pfx
+	lda [a0]
+	and #$00ff
+	cmp #$27
+	bne @pfx
+	ldy #2
+	lda [a0],y
+	and #$00ff
+	cmp #$27
+	bne @pfx
+	ldy #1
+	lda [a0],y
+	and #$00ff
+	sta dq
+	jmp @end
+@pfx:	lda [a0]
+	and #$00ff
+	ldy #16
+	cmp #'$'
+	beq @p1
+	ldy #10
+	cmp #'#'
+	beq @p1
+	ldy #2
+	cmp #'%'
+	bne @sg
+@p1:	sty d5
+	+INC32 a0
+	dec d2
+	bne @sg
+	jmp @fail
+@sg:	lda [a0]
+	and #$00ff
+	cmp #'-'
+	bne @sf
+	lda #1
+	tsb d6
+	+INC32 a0
+	dec d2
+	bne @sf
+	jmp @fail
+@sf:	ldy d2			; S alone: a short (a cell that fits 16 bits)
+	dey
+	lda [a0],y
+	and #$00df
+	cmp #'S'
+	bne @sf2
+	jsr fz_digit
+	bcc @sf2
+	lda #$40
+	tsb d6
+	dec d2
+	bne @lp
+	brl @fail
+@sf2:	lda #2			; the suffixes: up to two of U and L at the end, each not a
+	sta d1			; digit in the base
+@s1:	ldy d2
+	dey
+	lda [a0],y
+	and #$00df
+	cmp #'U'
+	bne @s2
+	jsr fz_digit
+	bcc @lp
+	lda #$10
+	bit d6
+	beq *+5
+	brl @fail
+	tsb d6
+	bra @s3
+@s2:	cmp #'L'
+	bne @lp
+	jsr fz_digit
+	bcc @lp
+	lda #$20
+	bit d6
+	beq *+5
+	brl @fail
+	tsb d6
+@s3:	dec d2
+	bne *+5
+	brl @fail
+	dec d1
+	bne @s1
+@lp:	lda [a0]
+	and #$00ff
+	cmp #'.'
+	bne @dg
+	lda d2			; a point: only at the end, and no suffix
+	cmp #1
+	beq *+5
+	brl @fail
+	lda d6
+	and #$70
+	beq *+5
+	brl @fail
+	lda #2
+	tsb d6
+	bra @chk
+@dg:	jsr fz_digit
+	bcc *+5
+	brl @fail
+	jsr fz_accmul
+	bcc @d1
+	lda #8
+	tsb d6
+@d1:	lda #4
+	tsb d6
+	+INC32 a0
+	dec d2
+	bne @lp
+@chk:	lda d6
+	bit #4
+	bne *+5
+	brl @fail
+	bit #$40		; S: -32768 to 65535
+	beq @c0
+	bit #8
+	beq *+5
+	brl @bad
+	lda dq+2
+	ora dq+4
+	ora dq+6
+	beq *+5
+	brl @bad
+	lda d6
+	bit #1
+	beq @end
+	lda dq
+	cmp #$8001
+	bcs @bad
+	bra @end
+@c0:	bit #$10		; unsigned: no minus, no overflow
+	beq @c1
+	bit #9
+	bne @bad
+	bit #$20
+	bne @c2
+	lda dq+4		; U: it fits 32 bits
+	ora dq+6
+	bne @bad
+	bra @end
+@c1:	bit #$20		; L: no overflow, and in the signed range
+	beq @end
+	bit #8
+	bne @bad
+	lda dq+6
+	bpl @c2
+	lda d6			; (-2^63 is the only one with the top bit set)
+	bit #1
+	beq @bad
+	lda dq+6
+	cmp #$8000
+	bne @bad
+	lda dq+4
+	ora dq+2
+	ora dq
+	bne @bad
+@c2:	lda #2			; U L: a double
+	tsb d6
+@end:	lda d6			; the sign
+	bit #1
+	beq @e1
+	jsr fz_dqneg
+@e1:	+PUSHS
+	lda dq
+	sta 0,x
+	lda dq+2
+	sta 2,x
+	lda #1
+	sta d1
+	lda d6
+	bit #2
+	beq @ok
+	+PUSHS
+	lda dq+4
+	sta 0,x
+	lda dq+6
+	sta 2,x
+	lda #2
+	sta d1
+@ok:	clc
+	rts
+@bad:	+THROWN -24		; a number, but out of its type's range
+@fail:	+MOV32 fv_tmp2, a0	; a real, then?
+	+MOV32 fv_tmp3, d0
+	jmp fz_realnum
+
+fz_dqneg:			; DQ = -DQ
+	sec
+	lda #0
+	sbc dq
+	sta dq
+	lda #0
+	sbc dq+2
+	sta dq+2
+	lda #0
+	sbc dq+4
+	sta dq+4
+	lda #0
+	sbc dq+6
+	sta dq+6
+	rts
+
+fz_digit:			; A = the digit A's value in the base D5 (carry: not one). Keeps Y
+	and #$00ff
+	sec
+	sbc #'0'
+	bcc @no
+	cmp #10
+	bcc @b
+	sbc #'A'-'0'
+	bcc @no
+	cmp #26
+	bcc @a
+	sbc #'a'-'A'
+	bcc @no
+	cmp #26
+	bcs @no
+@a:	adc #10
+@b:	cmp d5			; (carry if it isn't below the base)
+	rts
+@no:	sec
+	rts
+
+fz_accmul:			; DQ = DQ * D5 + A (64 bits). Carry set if it overflowed 64 bits
+	sta w0
+	stz w1			; (an overflow)
+	lda dq
+	sta dr
+	lda dq+2
+	sta dr+2
+	lda dq+4
+	sta dr+4
+	lda dq+6
+	sta dr+6
+	stz dq
+	stz dq+2
+	stz dq+4
+	stz dq+6
+	ldy d5
+@m:	clc
+	lda dq
+	adc dr
+	sta dq
+	lda dq+2
+	adc dr+2
+	sta dq+2
+	lda dq+4
+	adc dr+4
+	sta dq+4
+	lda dq+6
+	adc dr+6
+	sta dq+6
+	bcc @n
+	inc w1
+@n:	dey
+	bne @m
+	clc
+	lda dq
+	adc w0
+	sta dq
+	bcc @x
+	inc dq+2
+	bne @x
+	inc dq+4
+	bne @x
+	inc dq+6
+	bne @x
+	inc w1
+@x:	lda w1
+	cmp #1			; (carry if any)
+	rts
+
+; ---------------------------------------------------------------- multiply and divide
+; (b816rt.a's use X, the data stack, so these are Forth's own)
+
+fz_umul:			; DQ = D0 * D1 (unsigned 64 bit product)
+	stz dq
+	stz dq+2
+	stz dq+4
+	stz dq+6
+	lda d1
+	sta w0
+	lda d1+2
+	sta w0+2
+	ldy #32
+@l:	asl dq
+	rol dq+2
+	rol dq+4
+	rol dq+6
+	asl w0
+	rol w0+2
+	bcc @n
+	clc
+	lda dq
+	adc d0
+	sta dq
+	lda dq+2
+	adc d0+2
+	sta dq+2
+	bcc @n
+	inc dq+4
+	bne @n
+	inc dq+6
+@n:	dey
+	bne @l
+	rts
+
+fz_smul:			; DQ = D0 * D1, signed
+	jsr fz_umul
+	lda d0+2		; (a negative factor: take the other one off the high part)
+	bpl @1
+	sec
+	lda dq+4
+	sbc d1
+	sta dq+4
+	lda dq+6
+	sbc d1+2
+	sta dq+6
+@1:	lda d1+2
+	bpl @2
+	sec
+	lda dq+4
+	sbc d0
+	sta dq+4
+	lda dq+6
+	sbc d0+2
+	sta dq+6
+@2:	rts
+
+fz_udivq:			; DQ / DR, unsigned 64 bits: DQ = the quotient, DS = the remainder
+	stz ds			; (DR mustn't be 0)
+	stz ds+2
+	stz ds+4
+	stz ds+6
+	ldy #64
+@l:	asl dq
+	rol dq+2
+	rol dq+4
+	rol dq+6
+	rol ds
+	rol ds+2
+	rol ds+4
+	rol ds+6
+	bcs @sub		; (65 bits: bigger than DR)
+	lda ds+6
+	cmp dr+6
+	bne @c
+	lda ds+4
+	cmp dr+4
+	bne @c
+	lda ds+2
+	cmp dr+2
+	bne @c
+	lda ds
+	cmp dr
+@c:	bcc @z
+@sub:	sec
+	lda ds
+	sbc dr
+	sta ds
+	lda ds+2
+	sbc dr+2
+	sta ds+2
+	lda ds+4
+	sbc dr+4
+	sta ds+4
+	lda ds+6
+	sbc dr+6
+	sta ds+6
+	inc dq
+@z:	dey
+	bne @l
+	rts
+
+fz_udiv:			; DQ (64 bits) / D2 (unsigned): D1 = the quotient, D0 = the
+	lda d2			; remainder. Carry set if it overflows (or D2 = 0)
+	ora d2+2
+	beq @ov
+	lda dq+6		; the high part must be below D2
+	cmp d2+2
+	bne @c
+	lda dq+4
+	cmp d2
+@c:	bcs @ov
+	lda d2
+	sta dr
+	lda d2+2
+	sta dr+2
+	stz dr+4
+	stz dr+6
+	jsr fz_udivq
+	+MOV32 dq, d1
+	+MOV32 ds, d0
+	clc
+	rts
+@ov:	sec
+	rts
+
+fz_sdiv:			; DQ / D2, signed and symmetric: D1 = the quotient, D0 = the
+	lda dq+6		; remainder (the dividend's sign). THROW -10 for 0, -11 if the
+	sta w2			; quotient doesn't fit
+	eor d2+2
+	sta w2+2
+	lda dq+6
+	bpl @1
+	jsr fz_dqneg
+@1:	lda d2+2
+	bpl @2
+	+NEG32 d2
+@2:	jsr fz_udiv
+	bcs @ov
+	lda w2+2
+	bpl @3
+	+NEG32 d1
+@3:	lda w2
+	bpl @4
+	+NEG32 d0
+@4:	rts
+@ov:	+TST32 d2
+	beq fz_div0
+	+THROWN -11
+fz_div0:
+	+THROWN -10
+
+fz_fdiv:			; DQ / D2, floored: D1 = the quotient, D0 = the remainder
+	+MOV32 d2, w3
+	jsr fz_sdiv
+	+TST32 d0
+	beq @r
+	lda d0+2		; (remainder and divisor of different signs: one down)
+	eor w3+2
+	bpl @r
+	+DEC32 d1
+	+ADD32 w3, d0
+@r:	rts
+
+fz_hold:			; put the character A in front of the pictured number
+	pha
+	+DEC32 fv_hld
+	+MOV32 fv_hld, w0
+	pla
+	+SB
+	sta [w0]
+	+WB
+	rts
+
+; ---------------------------------------------------------------- CATCH and THROW
+
+fz_throway:			; THROW A (low word), Y (high word)
+	sta d0
+	sty d0+2
+fz_throwd0:
+	+PUSHR d0
+	jml KB+fzx_throw
+
+; print the message for the error D0, and start again: an empty data stack, interpreting,
+; the keyboard. A definition being compiled is taken out
+fz_error:
+	lda d0+2
+	pha
+	lda d0
+	pha
+	lda fv_state
+	beq @1
+	+MOV32 fv_lstart, hp
+	+MOV32 fv_lprev, lt
+@1:	lda IO_VIDMODE		; a graphics mode: back to text (as BASIC does)
+	and #$00ff
+	cmp #8
+	bcs @t
+	lda #9
+	jsr fz_setmode
+	+SB
+	lda #0
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	+WB
+@t:	pla
+	sta d0
+	pla
+	sta d0+2
+	jsr fz_pmsg
+	lda fv_eline		; in a file: the line
+	ora fv_eline+2
+	beq @2
+	+PSTR "Line "
+	+PUSHR fv_eline
+	jsr fz_fmtu
+	jsl KB+fzx_type
+	+PSTR ":\r"
+	+PUSHR fv_elsrc
+	+PUSHR fv_ellen
+	jsl KB+fzx_type
+	jsr fz_crx
+@2:	ldx #DSX0
+	stz fv_state
+	stz fv_state+2
+	stz fv_eline
+	stz fv_eline+2
+	stz fv_hand
+	stz fv_hand+2
+	jmp fz_kbsrc
+
+fz_crx:				; a return. Keeps A
+	pha
+	lda #13
+	jsr putc
+	pla
+	rts
+
+fz_pmsg:			; print the message for the error D0 (and a return)
+	lda d0
+	and d0+2
+	cmp #$ffff
+	bne @a
+	rts			; ABORT: none
+@a:	lda d0+2
+	cmp #$ffff
+	bne @3
+	lda d0
+	cmp #-2
+	bne @1
+	+MOV32 fv_abqa, a0	; ABORT": its own
+	lda [a0]
+	and #$00ff
+	sta d0
+	stz d0+2
+	+INC32 a0
+	jsr fz_ptype
+	jmp fz_crx
+@1:	cmp #-13
+	bne @2
+	jsr @w
+	+PSTR " ?\r"
+	rts
+@2:	cmp #-14
+	bne @3
+	jsr @w
+	+PSTR " is compile only\r"
+	rts
+@3:	+MOV32 d0, d2
+	lda d2+2		; 1-255: an MLI error
+	bne @t
+	lda d2
+	beq @t
+	cmp #256
+	bcs @t
+	+PSTR "MLI error $"
+	lda d2
+	jsr phex8
+@t:	lda #(KB+fz_msgs) & $ffff	; the table
+	sta a0
+	lda #(KB+fz_msgs) >> 16
+	sta a0+2
+@4:	lda [a0]
+	beq @nf
+	sta w0
+	+ADDI32 2, a0
+	lda w0			; (sign extended)
+	cmp d2
+	bne @6
+	ldy #0
+	lda w0
+	bpl @p
+	dey
+@p:	cpy d2+2
+	beq @5
+@6:	lda [a0]		; (past its text)
+	+INC32 a0
+	and #$00ff
+	bne @6
+	bra @4
+@5:	lda d2+2
+	bmi @7
+	lda #' '
+	jsr putc
+@7:	jsr puts
+	jmp fz_crx
+@nf:	lda d2+2		; not in the table
+	bmi @8
+	lda d2
+	ora d2+2
+	beq @8
+	jmp fz_crx
+@8:	+PSTR "Error "
+	+PUSHR d2
+	jsl KB+fzx_dot
+	jmp fz_crx
+@w:	lda #fv_ewrd
+	sta a0
+	stz a0+2
+	lda fv_ewrd
+	and #$00ff
+	sta d0
+	stz d0+2
+	+INC32 a0
+fz_ptype:			; print D0 characters at A0
+@l:	+TST32 d0
+	beq @r
+	lda [a0]
+	jsr putc
+	+INC32 a0
+	+DEC32 d0
+	bra @l
+@r:	rts
+
+!macro MSG .n, .t {
+	!16 .n
+	!tx .t, 0
+}
+
+fz_msgs:
+	+MSG -3, "Stack overflow"
+	+MSG -4, "Stack underflow"
+	+MSG -5, "Return stack overflow"
+	+MSG -8, "Dictionary full"
+	+MSG -9, "Invalid memory address"
+	+MSG -10, "Division by zero"
+	+MSG -11, "Result out of range"
+	+MSG -16, "Name expected"
+	+MSG -19, "Name too long"
+	+MSG -21, "DEFER not set"
+	+MSG -22, "Control structures don't match"
+	+MSG -23, "Address alignment"
+	+MSG -24, "Invalid number"
+	+MSG -32, "Not a VALUE or a DEFER"
+	+MSG -42, "Real division by zero"
+	+MSG -43, "Real result out of range"
+	+MSG -46, "Invalid real"
+	+MSG -256, "INCLUDE nested too deep"
+	+MSG -258, "Definition too long"
+	+MSG -260, "Not in a graphics mode"
+	+MSG $27, "(I/O error)"
+	+MSG $28, "(no device)"
+	+MSG $2b, "(write protected)"
+	+MSG $40, "(bad pathname)"
+	+MSG $42, "(too many files open)"
+	+MSG $43, "(not an open file)"
+	+MSG $44, "(path not found)"
+	+MSG $45, "(volume not found)"
+	+MSG $46, "(file not found)"
+	+MSG $47, "(duplicate name)"
+	+MSG $48, "(disk full)"
+	+MSG $49, "(directory full)"
+	+MSG $4a, "(not that kind of file)"
+	+MSG $4b, "(unsupported storage type)"
+	+MSG $4c, "(end of file)"
+	+MSG $4d, "(position out of range)"
+	+MSG $4e, "(locked)"
+	+MSG $50, "(file is open)"
+	+MSG $53, "(invalid parameter)"
+	+MSG $56, "(bad buffer address)"
+	!16 0
+
+fz_pstr:			; print the zero terminated string after the JSR. Keeps A and Y
+	sta w3
+	sty w3+2
+	pla
+	sta ps
+	lda #FZ_KBASE >> 16
+	sta ps+2
+@l:	+INC32 ps
+	lda [ps]
+	and #$00ff
+	beq @e
+	jsr putc
+	bra @l
+@e:	lda ps			; (the 0: RTS goes on after it)
+	pha
+	lda w3
+	ldy w3+2
+	rts
+
+; ---------------------------------------------------------------- the console
+
+putc:				; print A's low byte. Keeps every register
+	+SB
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	+WB
+	rts
+
+puts:				; print the zero terminated string A0 (A0 ends past it)
+@l:	lda [a0]
+	+INC32 a0
+	and #$00ff
+	beq @e
+	jsr putc
+	bra @l
+@e:	rts
+
+getc:				; A = the next key (waiting for one)
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	beq getc
+	lda IO_KEYQ_WAITING
+	and #$00ff
+	+SB
+	sta IO_KEYQ_DEQUEUE
+	+WB
+	rts
+
+phex8:				; print A's low byte in hex. Keeps A
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr @n
+	lda 1,s
+	jsr @n
+	pla
+	rts
+@n:	and #$000f
+	ora #'0'
+	cmp #'9'+1
+	bcc @p
+	adc #6
+@p:	jmp putc
+
+phex24:				; print D0's low 24 bits in hex
+	lda d0+2
+	jsr phex8
+	lda d0
+	xba
+	jsr phex8
+	lda d0
+	jmp phex8
+
+fz_setmode:			; video mode A, the cursor to the top left, a clear screen
+	+SB
+	sta IO_VIDMODE
+	pha
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	lda #' '
+	sta IO_CON_CHAROUT
+	pla
+	sta IO_CON_CLS
+	+WB
+	rts
+
+; ---------------------------------------------------------------- files (the MLI)
+
+fz_mli:				; the MLI call A, with fv_parm: A and D0 = the error (0: none),
+	+SB			; carry set if there is one. Keeps X
+	sta FZ_MLIT+4
+	+WB
+	phx
+	jsl FZ_MLIT
+	plx
+	and #$00ff
+	sta d0
+	stz d0+2
+	cmp #1			; (carry if not 0)
+	rts
+
+fz_p24:				; the 24 bit number D0 at fv_parm+Y
+	lda d0
+	sta fv_parm,y
+	+SB
+	lda d0+2
+	sta fv_parm+2,y
+	+WB
+	rts
+
+fz_g24:				; D0 = the 24 bit number at fv_parm+Y
+	lda fv_parm,y
+	sta d0
+	lda fv_parm+2,y
+	and #$00ff
+	sta d0+2
+	rts
+
+fz_pb:				; the byte A at fv_parm+Y
+	+SB
+	sta fv_parm,y
+	+WB
+	rts
+
+fz_ppath:			; fv_parm+1 = FZ_PATH (a 24 bit pointer)
+	+LDI32 FZ_PATH, d0
+	ldy #1
+	jmp fz_p24
+
+fz_open:			; OPEN the file FZ_PATH, in a free I/O buffer: A = its reference
+	ldy #0			; number (the fileid), or carry set and A = the error
+@l:	lda fv_bufs,y
+	and #$00ff
+	beq @f
+	iny
+	cpy #3
+	bcc @l
+	lda #$42
+	sec
+	rts
+@f:	sty w2
+	lda #3
+	ldy #0
+	jsr fz_pb
+	jsr fz_ppath
+	lda w2			; FZ_IOB + 1024 * the buffer
+	xba
+	asl
+	asl
+	clc
+	adc #FZ_IOB & $ffff
+	sta d0
+	lda #FZ_IOB >> 16
+	sta d0+2
+	ldy #4
+	jsr fz_p24
+	lda #$c8
+	jsr fz_mli
+	bcs @r
+	lda fv_parm+7
+	and #$00ff
+	ldy w2
+	+SB
+	sta fv_bufs,y
+	+WB
+	clc
+@r:	rts
+
+fz_close:			; CLOSE the file A, and free its I/O buffer: A = the error, carry
+	and #$00ff
+	sta w2
+	ldy #1
+	jsr fz_pb
+	ldy #0
+@l:	lda fv_bufs,y
+	and #$00ff
+	cmp w2
+	bne @n
+	+SB
+	lda #0
+	sta fv_bufs,y
+	+WB
+@n:	iny
+	cpy #3
+	bcc @l
+	lda #1
+	ldy #0
+	jsr fz_pb
+	lda #$cc
+	jmp fz_mli
+
+; READ (A = $CA) or WRITE ($CB) D1 bytes (up to 65535) at A0, the file fv_rref: D1 = the
+; bytes moved, carry and A = the error
+fz_rw:
+	pha
+	lda #4
+	ldy #0
+	jsr fz_pb
+	lda fv_rref
+	ldy #1
+	jsr fz_pb
+	+MOV32 a0, d0
+	ldy #2
+	jsr fz_p24
+	lda d1
+	sta fv_parm+5
+	stz fv_parm+7
+	pla
+	jsr fz_mli
+	php
+	lda fv_parm+7
+	sta d1
+	stz d1+2
+	plp
+	lda d0
+	rts
+
+fz_rwall:			; READ or WRITE (A) D1 bytes at A0, any number: D1 = the bytes
+	sta w2			; moved, carry and A = the error
+	+MOV32 d1, d3		; the bytes to go
+	stz d4			; and moved
+	stz d4+2
+	+MOV32 a0, a2
+@l:	+TST32 d3
+	beq @ok
+	+MOV32 d3, d1
+	lda d1+2
+	bne @big
+	lda d1
+	cmp #$8001
+	bcc @1
+@big:	lda #$8000
+	sta d1
+	stz d1+2
+@1:	+MOV32 a2, a0
+	lda w2
+	jsr fz_rw
+	bcs @er
+	+ADD32 d1, d4
+	+ADD32 d1, a2
+	+SUB32 d1, d3
+	lda d1			; a short read: the end of the file
+	cmp #$8000
+	bcc @ok
+	bra @l
+@ok:	+MOV32 d4, d1
+	lda #0
+	clc
+	rts
+@er:	sta d0
+	+ADD32 d1, d4
+	+MOV32 d4, d1
+	lda d0
+	sec
+	rts
+
+fz_mark:			; GET_MARK (A = $CF) or SET_MARK ($CE) of the file fv_rref
+	pha
+	lda #2
+	ldy #0
+	jsr fz_pb
+	lda fv_rref
+	ldy #1
+	jsr fz_pb
+	pla
+	jmp fz_mli
+
+; read a line of the file A into A0, at most D1 characters: D1 = its length (without the
+; line end), carry clear. At the end of the file: carry set, D0 = 0. An error: carry, D0 =
+; it. A line ends with a return, a line feed (Unix) or both (DOS): it reads a block, finds
+; the end, and sets the mark back to just after it
+fz_rdline:
+	+SB
+	sta fv_rref
+	+WB
+	+MOV32 a0, fv_rbuf
+	+MOV32 d1, fv_rmax
+	lda #$ca
+	jsr fz_rw
+	bcc @1
+	cmp #$4c
+	beq @eof
+	sec
+	rts
+@1:	+TST32 d1
+	bne @2
+@eof:	stz d0			; the end of the file
+	stz d0+2
+	sec
+	rts
+@2:	+MOV32 fv_rbuf, a0	; A0: the scan, D2: the bytes left, D1: the line's length
+	+MOV32 d1, d2
+	stz d1
+	stz d1+2
+@3:	lda [a0]
+	+INC32 a0
+	and #$00ff
+	cmp #13
+	beq @cr
+	cmp #10
+	beq @lf
+	+INC32 d1
+	+DEC32 d2
+	+TST32 d2
+	bne @3
+	clc			; no line end: all of it
+	rts
+@cr:	+DEC32 d2		; a return: a line feed after it goes too
+	+TST32 d2
+	beq @pk			; the return ended the block: look at the next byte
+	lda [a0]
+	and #$00ff
+	cmp #10
+	bne @bk
+	+DEC32 d2
+	bra @bk
+@lf:	+DEC32 d2
+@bk:	+TST32 d2		; give the D2 bytes after the line end back to the file
+	beq @ok
+	+MOV32 d1, d5
+	lda #$cf		; GET_MARK
+	jsr fz_mark
+	bcs @er
+	ldy #2
+	jsr fz_g24
+	+SUB32 d2, d0
+	ldy #2
+	jsr fz_p24
+	lda #$ce		; SET_MARK
+	jsr fz_mark
+@er:	php
+	+MOV32 d5, d1
+	plp
+	rts
+@ok:	clc
+	rts
+@pk:	+MOV32 d1, d5		; a line feed next? (READ one byte)
+	lda #w0
+	sta a0
+	lda #FDP >> 16
+	sta a0+2
+	lda a0
+	clc
+	adc #FDP & $ffff
+	sta a0
+	lda #1
+	sta d1
+	stz d1+2
+	lda #$ca
+	jsr fz_rw
+	php
+	+MOV32 d5, d1
+	plp
+	bcs @ok			; nothing more (or an error the next read reports)
+	lda w0
+	and #$00ff
+	cmp #10
+	beq @ok			; a line feed: it's gone
+	lda #1
+	sta d2
+	stz d2+2
+	brl @bk
+
+fz_setpath:			; the pathname A0 (length D0) to the counted FZ_PATH (A1 there:
+	+LDI32 FZ_PATH, a1	; fz_setp2)
+fz_setp2:
+	lda d0+2
+	bne @79
+	lda d0
+	cmp #80
+	bcc @1
+@79:	lda #79
+@1:	sta w0
+	+SB
+	sta [a1]
+	+WB
+	+INC32 a1
+	ldy #0
+@c:	cpy w0
+	bcs @r
+	lda [a0],y
+	+SB
+	sta [a1],y
+	+WB
+	iny
+	bra @c
+@r:	rts
+
+fz_setpath2:			; the same, to FZ_PATH2
+	+LDI32 FZ_PATH2, a1
+	bra fz_setp2
+fz_setlast:			; the same, to FZ_LASTF
+	+LDI32 FZ_LASTF, a1
+	bra fz_setp2
+
+fz_pathds:			; ( c-addr u -- ) the pathname to FZ_PATH
+	+POPR d0
+	+POPR a0
+	bra fz_setpath
+
+fz_ior:				; ( -- ior ): 0, or A (the error) if carry is set
+	php
+	and #$00ff
+	sta w0
+	+PUSHS
+	stz 2,x
+	plp
+	bcs @e
+	stz 0,x
+	rts
+@e:	lda w0
+	sta 0,x
+	rts
+
+fz_getinfo:			; GET_FILE_INFO on FZ_PATH: carry and A = the error; else
+	lda #$0a		; fv_parm+5 = its type, +8 its storage type
+	ldy #0
+	jsr fz_pb
+	jsr fz_ppath
+	lda #$c4
+	jmp fz_mli
+
+fz_destroy:			; DESTROY FZ_PATH
+	lda #1
+	ldy #0
+	jsr fz_pb
+	jsr fz_ppath
+	lda #$c1
+	jmp fz_mli
+
+fz_mkfile:			; FZ_PATH: a new empty file of the type A and aux type D1 (one
+	sta fv_tmp3		; there of that type is replaced; carry and A = the error)
+	lda d1
+	sta fv_tmp3+2
+	jsr fz_getinfo
+	bcc @th
+	cmp #$46
+	beq @new
+	sec
+	rts
+@th:	lda fv_parm+8		; it's there: a file of that type?
+	and #$00ff
+	cmp #$0d
+	bcs @4a
+	lda fv_parm+5
+	eor fv_tmp3
+	and #$00ff
+	bne @4a
+	jsr fz_destroy
+	bcs @r
+@new:	lda #7
+	ldy #0
+	jsr fz_pb
+	jsr fz_ppath
+	lda #$c3
+	ldy #4
+	jsr fz_pb
+	lda fv_tmp3
+	ldy #5
+	jsr fz_pb
+	lda fv_tmp3+2
+	sta fv_parm+6
+	lda #1
+	ldy #8
+	jsr fz_pb
+	stz fv_parm+9		; (the dates: now)
+	stz fv_parm+11
+	lda #$c0
+	jmp fz_mli
+@4a:	lda #$4a
+	sec
+@r:	rts
+
+; ---------------------------------------------------------------- the words
+
+; ---- the stack
+
+	+HEADI 0, "DUP", fzx_dup_r-fzx_dup
+fzx_dup:
+	+PUSHS
+	lda 4,x
+	sta 0,x
+	lda 6,x
+	sta 2,x
+fzx_dup_r:	rtl
+
+	+HEADI 0, "DROP", fzx_drop_r-fzx_drop
+fzx_drop:
+	+POPS
+fzx_drop_r:	rtl
+
+	+HEADI 0, "SWAP", fzx_swap_r-fzx_swap
+fzx_swap:
+	lda 0,x
+	ldy 4,x
+	sta 4,x
+	sty 0,x
+	lda 2,x
+	ldy 6,x
+	sta 6,x
+	sty 2,x
+fzx_swap_r:	rtl
+
+	+HEADI 0, "OVER", fzx_over_r-fzx_over
+fzx_over:
+	+PUSHS
+	lda 8,x
+	sta 0,x
+	lda 10,x
+	sta 2,x
+fzx_over_r:	rtl
+
+	+HEADI 0, "NIP", fzx_nip_r-fzx_nip
+fzx_nip:
+	lda 0,x
+	sta 4,x
+	lda 2,x
+	sta 6,x
+	+POPS
+fzx_nip_r:	rtl
+
+	+HEADI 0, "TUCK", fzx_tuck_r-fzx_tuck
+fzx_tuck:
+	+PUSHS
+	lda 4,x
+	sta 0,x
+	ldy 8,x
+	sta 8,x
+	sty 4,x
+	lda 6,x
+	sta 2,x
+	ldy 10,x
+	sta 10,x
+	sty 6,x
+fzx_tuck_r:	rtl
+
+	+HEADI 0, "ROT", fzx_rot_r-fzx_rot
+fzx_rot:
+	lda 8,x
+	ldy 4,x
+	sty 8,x
+	ldy 0,x
+	sty 4,x
+	sta 0,x
+	lda 10,x
+	ldy 6,x
+	sty 10,x
+	ldy 2,x
+	sty 6,x
+	sta 2,x
+fzx_rot_r:	rtl
+
+	+HEADI 0, "-ROT", fzx_mrot_r-fzx_mrot
+fzx_mrot:
+	lda 0,x
+	ldy 4,x
+	sty 0,x
+	ldy 8,x
+	sty 4,x
+	sta 8,x
+	lda 2,x
+	ldy 6,x
+	sty 2,x
+	ldy 10,x
+	sty 6,x
+	sta 10,x
+fzx_mrot_r:	rtl
+
+	+HEADI 0, "?DUP", fzx_qdup_r-fzx_qdup
+fzx_qdup:
+	lda 0,x
+	ora 2,x
+	beq @z
+	+PUSHS
+	lda 4,x
+	sta 0,x
+	lda 6,x
+	sta 2,x
+@z:
+fzx_qdup_r:	rtl
+
+	+HEADI 0, "2DUP", fzx_2dup_r-fzx_2dup
+fzx_2dup:
+	+PUSHS
+	+PUSHS
+	lda 8,x
+	sta 0,x
+	lda 10,x
+	sta 2,x
+	lda 12,x
+	sta 4,x
+	lda 14,x
+	sta 6,x
+fzx_2dup_r:	rtl
+
+	+HEADI 0, "2DROP", fzx_2drop_r-fzx_2drop
+fzx_2drop:
+	txa
+	clc
+	adc #8
+	tax
+fzx_2drop_r:	rtl
+
+	+HEADI 0, "2SWAP", fzx_2swap_r-fzx_2swap
+fzx_2swap:
+	lda 0,x
+	ldy 8,x
+	sta 8,x
+	sty 0,x
+	lda 2,x
+	ldy 10,x
+	sta 10,x
+	sty 2,x
+	lda 4,x
+	ldy 12,x
+	sta 12,x
+	sty 4,x
+	lda 6,x
+	ldy 14,x
+	sta 14,x
+	sty 6,x
+fzx_2swap_r:	rtl
+
+	+HEADI 0, "2OVER", fzx_2over_r-fzx_2over
+fzx_2over:
+	+PUSHS
+	+PUSHS
+	lda 16,x
+	sta 0,x
+	lda 18,x
+	sta 2,x
+	lda 20,x
+	sta 4,x
+	lda 22,x
+	sta 6,x
+fzx_2over_r:	rtl
+
+	+HEADI 0, "PICK", fzx_pick_r-fzx_pick
+fzx_pick:
+	lda 0,x
+	asl
+	asl
+	adc #4
+	stx w0
+	adc w0
+	tay
+	lda FDP,y
+	sta 0,x
+	lda FDP+2,y
+	sta 2,x
+fzx_pick_r:	rtl
+
+	+HEAD 0, "ROLL"		; ( x[u] ... x[0] u -- x[u-1] ... x[0] x[u] )
+fzx_roll:
+	lda 0,x
+	+POPS
+	asl
+	asl
+	beq @r
+	sta w1			; the offset of x[u]
+	stx w0
+	clc
+	adc w0
+	tay
+	lda FDP,y		; x[u]
+	sta w2
+	lda FDP+2,y
+	sta w2+2
+@l:	lda FDP-4,y		; each one below it up one place
+	sta FDP,y
+	lda FDP-2,y
+	sta FDP+2,y
+	dey
+	dey
+	dey
+	dey
+	cpy w0
+	bne @l
+	+STOS w2
+@r:	rtl
+
+	+HEADI 0, "DEPTH", fzx_depth_r-fzx_depth
+fzx_depth:
+	stx w0
+	lda #DSX0
+	sec
+	sbc w0
+	lsr
+	lsr
+	+PUSHS
+	sta 0,x
+	stz 2,x
+fzx_depth_r:	rtl
+
+	+HEADI $40, ">R", fzx_tor_r-fzx_tor
+fzx_tor:
+	lda 2,x
+	pha
+	lda 0,x
+	pha
+	+POPS
+fzx_tor_r:	rtl
+
+	+HEADI $40, "R>", fzx_rfrom_r-fzx_rfrom
+fzx_rfrom:
+	+PUSHS
+	pla
+	sta 0,x
+	pla
+	sta 2,x
+fzx_rfrom_r:	rtl
+
+	+HEADI $40, "R@", fzx_rfetch_r-fzx_rfetch
+fzx_rfetch:
+	+PUSHS
+	lda 1,s
+	sta 0,x
+	lda 3,s
+	sta 2,x
+fzx_rfetch_r:	rtl
+
+	+HEADI $40, "2>R", fzx_2tor_r-fzx_2tor
+fzx_2tor:
+	lda 6,x
+	pha
+	lda 4,x
+	pha
+	lda 2,x
+	pha
+	lda 0,x
+	pha
+	txa
+	clc
+	adc #8
+	tax
+fzx_2tor_r:	rtl
+
+	+HEADI $40, "2R>", fzx_2rfrom_r-fzx_2rfrom
+fzx_2rfrom:
+	+PUSHS
+	+PUSHS
+	pla
+	sta 0,x
+	pla
+	sta 2,x
+	pla
+	sta 4,x
+	pla
+	sta 6,x
+fzx_2rfrom_r:	rtl
+
+	+HEADI $40, "2R@", fzx_2rfetch_r-fzx_2rfetch
+fzx_2rfetch:
+	+PUSHS
+	+PUSHS
+	lda 1,s
+	sta 0,x
+	lda 3,s
+	sta 2,x
+	lda 5,s
+	sta 4,x
+	lda 7,s
+	sta 6,x
+fzx_2rfetch_r:	rtl
+
+; ---- arithmetic
+
+	+HEADI 0, "+", fzx_plus_r-fzx_plus
+fzx_plus:
+	clc
+	lda 0,x
+	adc 4,x
+	sta 4,x
+	lda 2,x
+	adc 6,x
+	sta 6,x
+	+POPS
+fzx_plus_r:	rtl
+
+	+HEADI 0, "-", fzx_minus_r-fzx_minus
+fzx_minus:
+	sec
+	lda 4,x
+	sbc 0,x
+	sta 4,x
+	lda 6,x
+	sbc 2,x
+	sta 6,x
+	+POPS
+fzx_minus_r:	rtl
+
+	+HEADI 0, "AND", fzx_and_r-fzx_and
+fzx_and:
+	lda 0,x
+	and 4,x
+	sta 4,x
+	lda 2,x
+	and 6,x
+	sta 6,x
+	+POPS
+fzx_and_r:	rtl
+
+	+HEADI 0, "OR", fzx_or_r-fzx_or
+fzx_or:
+	lda 0,x
+	ora 4,x
+	sta 4,x
+	lda 2,x
+	ora 6,x
+	sta 6,x
+	+POPS
+fzx_or_r:	rtl
+
+	+HEADI 0, "XOR", fzx_xor_r-fzx_xor
+fzx_xor:
+	lda 0,x
+	eor 4,x
+	sta 4,x
+	lda 2,x
+	eor 6,x
+	sta 6,x
+	+POPS
+fzx_xor_r:	rtl
+
+	+HEADI 0, "INVERT", fzx_invert_r-fzx_invert
+fzx_invert:
+	lda 0,x
+	eor #$ffff
+	sta 0,x
+	lda 2,x
+	eor #$ffff
+	sta 2,x
+fzx_invert_r:	rtl
+
+	+HEADI 0, "NEGATE", fzx_negate_r-fzx_negate
+fzx_negate:
+	sec
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+fzx_negate_r:	rtl
+
+	+HEADI 0, "1+", fzx_1plus_r-fzx_1plus
+fzx_1plus:
+	inc 0,x
+	bne @r
+	inc 2,x
+@r:
+fzx_1plus_r:	rtl
+
+	+HEADI 0, "1-", fzx_1minus_r-fzx_1minus
+fzx_1minus:
+	lda 0,x
+	bne @n
+	dec 2,x
+@n:	dec 0,x
+fzx_1minus_r:	rtl
+
+	+HEADI 0, "2*", fzx_2star_r-fzx_2star
+fzx_2star:
+	asl 0,x
+	rol 2,x
+fzx_2star_r:	rtl
+
+	+HEADI 0, "2/", fzx_2slash_r-fzx_2slash
+fzx_2slash:
+	lda 2,x
+	cmp #$8000
+	ror 2,x
+	ror 0,x
+fzx_2slash_r:	rtl
+
+	+HEADI 0, "LSHIFT", fzx_lshift_r-fzx_lshift
+fzx_lshift:
+	ldy 0,x
+	+POPS
+	cpy #32
+	bcc @s
+	stz 0,x
+	stz 2,x
+	bra @r
+@s:	cpy #0
+	beq @r
+@l:	asl 0,x
+	rol 2,x
+	dey
+	bne @l
+@r:
+fzx_lshift_r:	rtl
+
+	+HEADI 0, "RSHIFT", fzx_rshift_r-fzx_rshift
+fzx_rshift:
+	ldy 0,x
+	+POPS
+	cpy #32
+	bcc @s
+	stz 0,x
+	stz 2,x
+	bra @r
+@s:	cpy #0
+	beq @r
+@l:	lsr 2,x
+	ror 0,x
+	dey
+	bne @l
+@r:
+fzx_rshift_r:	rtl
+
+	+HEADI 0, "ABS", fzx_abs_r-fzx_abs
+fzx_abs:
+	lda 2,x
+	bpl @p
+	sec
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+@p:
+fzx_abs_r:	rtl
+
+	+HEADI 0, "MAX", fzx_max_r-fzx_max
+fzx_max:
+	sec			; a < b: b
+	lda 4,x
+	sbc 0,x
+	lda 6,x
+	sbc 2,x
+	bvc @v
+	eor #$8000
+@v:	bpl @k
+	lda 0,x
+	sta 4,x
+	lda 2,x
+	sta 6,x
+@k:	+POPS
+fzx_max_r:	rtl
+
+	+HEADI 0, "MIN", fzx_min_r-fzx_min
+fzx_min:
+	sec			; b < a: b
+	lda 0,x
+	sbc 4,x
+	lda 2,x
+	sbc 6,x
+	bvc @v
+	eor #$8000
+@v:	bpl @k
+	lda 0,x
+	sta 4,x
+	lda 2,x
+	sta 6,x
+@k:	+POPS
+fzx_min_r:	rtl
+
+	+HEAD 0, "*"
+fzx_star:
+	+POPR d0
+	+TOS d1
+	jsr fz_umul
+	lda dq
+	sta 0,x
+	lda dq+2
+	sta 2,x
+	rtl
+
+	+HEAD 0, "UM*"
+fzx_umstar:
+	+TOS d1
+	lda 4,x
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_umul
+fz_dqout:			; ( -- lo hi ) DQ into the top two cells
+	lda dq
+	sta 4,x
+	lda dq+2
+	sta 6,x
+	lda dq+4
+	sta 0,x
+	lda dq+6
+	sta 2,x
+	rtl
+
+	+HEAD 0, "M*"
+fzx_mstar:
+	+TOS d1
+	lda 4,x
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_smul
+	bra fz_dqout
+
+fz_dqin:			; ( d u -- d ) D2 = the top (dropped), DQ = d (it stays)
+	+POPR d2
+	lda 4,x
+	sta dq
+	lda 6,x
+	sta dq+2
+	lda 0,x
+	sta dq+4
+	lda 2,x
+	sta dq+6
+	rts
+
+fz_rqout:			; ( d -- r q ) D0 = the remainder, D1 = the quotient
+	lda d0
+	sta 4,x
+	lda d0+2
+	sta 6,x
+	+STOS d1
+	rtl
+
+	+HEAD 0, "UM/MOD"	; ( ud u -- r q )
+fzx_ummod:
+	jsr fz_dqin
+	jsr fz_udiv
+	bcc fz_rqout
+	+TST32 d2
+	bne @11
+	jmp fz_div0
+@11:	+THROWN -11
+
+	+HEAD 0, "SM/REM"	; ( d n -- r q )
+fzx_smrem:
+	jsr fz_dqin
+	jsr fz_sdiv
+	bra fz_rqout
+
+	+HEAD 0, "FM/MOD"
+fzx_fmmod:
+	jsr fz_dqin
+	jsr fz_fdiv
+	bra fz_rqout
+
+fz_ndiv:			; D1 = second / top (32 bits, symmetric), D0 = the remainder; the
+	+POPR d2		; divisor dropped
+	lda 0,x
+	sta dq
+	lda 2,x
+	sta dq+2
+	asl
+	lda #0
+	adc #$ffff
+	eor #$ffff
+	sta dq+4
+	sta dq+6
+	jmp fz_sdiv
+
+	+HEAD 0, "/MOD"
+fzx_slmod:
+	jsr fz_ndiv
+	+STOS d0		; ( r q )
+	+PUSHR d1
+	rtl
+
+	+HEAD 0, "/"
+fzx_slash:
+	jsr fz_ndiv
+	+STOS d1
+	rtl
+
+	+HEAD 0, "MOD"
+fzx_mod:
+	jsr fz_ndiv
+	+STOS d0
+	rtl
+
+fz_ssmod:			; ( n1 n2 n3 -- n1 ) D1 = n1*n2/n3, D0 = the remainder
+	+POPR w3
+	+POPR d1
+	+TOS d0
+	jsr fz_smul
+	+MOV32 w3, d2
+	jmp fz_sdiv
+
+	+HEAD 0, "*/MOD"
+fzx_ssmod:
+	jsr fz_ssmod
+	+STOS d0
+	+PUSHR d1
+	rtl
+
+	+HEAD 0, "*/"
+fzx_ssl:
+	jsr fz_ssmod
+	+STOS d1
+	rtl
+
+	+HEADI 0, "S>D", fzx_stod_r-fzx_stod
+fzx_stod:
+	+PUSHS
+	lda 6,x
+	asl
+	lda #0
+	adc #$ffff
+	eor #$ffff
+	sta 0,x
+	sta 2,x
+fzx_stod_r:	rtl
+
+	+HEADI 0, "D>S", fzx_dtos_r-fzx_dtos
+fzx_dtos:
+	+POPS
+fzx_dtos_r:	rtl
+
+	+HEADI 0, "D+", fzx_dplus_r-fzx_dplus
+fzx_dplus:
+	clc
+	lda 12,x
+	adc 4,x
+	sta 12,x
+	lda 14,x
+	adc 6,x
+	sta 14,x
+	lda 8,x
+	adc 0,x
+	sta 8,x
+	lda 10,x
+	adc 2,x
+	sta 10,x
+	txa
+	clc
+	adc #8
+	tax
+fzx_dplus_r:	rtl
+
+	+HEADI 0, "D-", fzx_dminus_r-fzx_dminus
+fzx_dminus:
+	sec
+	lda 12,x
+	sbc 4,x
+	sta 12,x
+	lda 14,x
+	sbc 6,x
+	sta 14,x
+	lda 8,x
+	sbc 0,x
+	sta 8,x
+	lda 10,x
+	sbc 2,x
+	sta 10,x
+	txa
+	clc
+	adc #8
+	tax
+fzx_dminus_r:	rtl
+
+	+HEADI 0, "DNEGATE", fzx_dnegate_r-fzx_dnegate
+fzx_dnegate:
+	sec
+	lda #0
+	sbc 4,x
+	sta 4,x
+	lda #0
+	sbc 6,x
+	sta 6,x
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+fzx_dnegate_r:	rtl
+
+	+HEADI 0, "DABS", fzx_dabs_r-fzx_dabs
+fzx_dabs:
+	lda 2,x
+	bpl @p
+	sec
+	lda #0
+	sbc 4,x
+	sta 4,x
+	lda #0
+	sbc 6,x
+	sta 6,x
+	lda #0
+	sbc 0,x
+	sta 0,x
+	lda #0
+	sbc 2,x
+	sta 2,x
+@p:
+fzx_dabs_r:	rtl
+
+	+HEADI 0, "D0=", fzx_dzeq_r-fzx_dzeq
+fzx_dzeq:
+	lda 0,x
+	ora 2,x
+	ora 4,x
+	ora 6,x
+	cmp #1
+	lda #0
+	sbc #0
+	sta 4,x
+	sta 6,x
+	+POPS
+fzx_dzeq_r:	rtl
+
+fz_flag:			; the top = -1 if carry is set, else 0
+	lda #0
+	adc #$ffff
+	eor #$ffff
+	sta 0,x
+	sta 2,x
+	rtl
+
+	+HEAD 0, "D="		; ( d1lo d1hi d2lo d2hi -- f )
+fzx_deq:
+	ldy #0
+	lda 0,x
+	cmp 8,x
+	bne @f
+	lda 2,x
+	cmp 10,x
+	bne @f
+	lda 4,x
+	cmp 12,x
+	bne @f
+	lda 6,x
+	cmp 14,x
+	bne @f
+	dey
+@f:	txa
+	clc
+	adc #12
+	tax
+	sty 0,x
+	sty 2,x
+	rtl
+
+	+HEAD 0, "D<"
+fzx_dless:
+	jsr fz_dsub		; d1 - d2 (signed): its sign
+	bvc @v
+	eor #$8000
+@v:	asl
+	php
+	txa
+	clc
+	adc #12
+	tax
+	plp
+	bra fz_flag
+
+fz_dsub:			; ( d1 d2 -- d1 d2 ) d1 - d2 in DQ: A = its top word, V and C as
+	sec			; the subtraction left them
+	lda 12,x
+	sbc 4,x
+	sta dq
+	lda 14,x
+	sbc 6,x
+	sta dq+2
+	lda 8,x
+	sbc 0,x
+	sta dq+4
+	lda 10,x
+	sbc 2,x
+	sta dq+6
+	rts
+
+	+HEAD 0, "M+"		; ( d n -- d' )
+fzx_mplus:
+	ldy #0
+	lda 2,x			; (n's high cell)
+	bpl @p
+	dey
+@p:	sty w0
+	clc
+	lda 8,x
+	adc 0,x
+	sta 8,x
+	lda 10,x
+	adc 2,x
+	sta 10,x
+	lda 4,x
+	adc w0
+	sta 4,x
+	lda 6,x
+	adc w0
+	sta 6,x
+	+POPS
+	rtl
+
+; ---- comparisons
+
+	+HEADI 0, "=", fzx_eq_r-fzx_eq
+fzx_eq:
+	ldy #0
+	lda 0,x
+	cmp 4,x
+	bne @f
+	lda 2,x
+	cmp 6,x
+	bne @f
+	dey
+@f:	sty 4,x
+	sty 6,x
+	+POPS
+fzx_eq_r:	rtl
+
+	+HEADI 0, "<>", fzx_ne_r-fzx_ne
+fzx_ne:
+	ldy #$ffff
+	lda 0,x
+	cmp 4,x
+	bne @f
+	lda 2,x
+	cmp 6,x
+	bne @f
+	iny
+@f:	sty 4,x
+	sty 6,x
+	+POPS
+fzx_ne_r:	rtl
+
+	+HEADI 0, "<", fzx_less_r-fzx_less
+fzx_less:
+	ldy #0
+	sec
+	lda 4,x
+	sbc 0,x
+	lda 6,x
+	sbc 2,x
+	bvc @v
+	eor #$8000
+@v:	bpl @f
+	dey
+@f:	sty 4,x
+	sty 6,x
+	+POPS
+fzx_less_r:	rtl
+
+	+HEADI 0, ">", fzx_greater_r-fzx_greater
+fzx_greater:
+	ldy #0
+	sec
+	lda 0,x
+	sbc 4,x
+	lda 2,x
+	sbc 6,x
+	bvc @v
+	eor #$8000
+@v:	bpl @f
+	dey
+@f:	sty 4,x
+	sty 6,x
+	+POPS
+fzx_greater_r:	rtl
+
+	+HEADI 0, "U<", fzx_uless_r-fzx_uless
+fzx_uless:
+	sec
+	lda 4,x
+	sbc 0,x
+	lda 6,x
+	sbc 2,x
+	lda #0
+	sbc #0
+	sta 4,x
+	sta 6,x
+	+POPS
+fzx_uless_r:	rtl
+
+	+HEADI 0, "U>", fzx_ugreater_r-fzx_ugreater
+fzx_ugreater:
+	sec
+	lda 0,x
+	sbc 4,x
+	lda 2,x
+	sbc 6,x
+	lda #0
+	sbc #0
+	sta 4,x
+	sta 6,x
+	+POPS
+fzx_ugreater_r:	rtl
+
+	+HEADI 0, "0=", fzx_zeq_r-fzx_zeq
+fzx_zeq:
+	lda 0,x
+	ora 2,x
+	cmp #1
+	lda #0
+	sbc #0
+	sta 0,x
+	sta 2,x
+fzx_zeq_r:	rtl
+
+	+HEADI 0, "0<>", fzx_zne_r-fzx_zne
+fzx_zne:
+	lda 0,x
+	ora 2,x
+	cmp #1
+	lda #0
+	sbc #0
+	eor #$ffff
+	sta 0,x
+	sta 2,x
+fzx_zne_r:	rtl
+
+	+HEADI 0, "0<", fzx_zless_r-fzx_zless
+fzx_zless:
+	lda 2,x
+	asl
+	lda #0
+	sbc #0
+	eor #$ffff
+	sta 0,x
+	sta 2,x
+fzx_zless_r:	rtl
+
+	+HEADI 0, "0>", fzx_zgreater_r-fzx_zgreater
+fzx_zgreater:
+	ldy #0
+	lda 2,x
+	bmi @f
+	ora 0,x
+	beq @f
+	dey
+@f:	sty 0,x
+	sty 2,x
+fzx_zgreater_r:	rtl
+
+	+HEADI 0, "WITHIN", fzx_within_r-fzx_within	; ( n lo hi -- f ): (n-lo) u< (hi-lo)
+fzx_within:
+	sec
+	lda 8,x
+	sbc 4,x
+	sta w0
+	lda 10,x
+	sbc 6,x
+	sta w0+2
+	sec
+	lda 0,x
+	sbc 4,x
+	sta w1
+	lda 2,x
+	sbc 6,x
+	sta w1+2
+	sec
+	lda w0
+	sbc w1
+	lda w0+2
+	sbc w1+2
+	lda #0
+	sbc #0
+	sta 8,x
+	sta 10,x
+	txa
+	clc
+	adc #8
+	tax
+fzx_within_r:	rtl
+
+; ---- memory
+
+	+HEADI 0, "@", fzx_fetch_r-fzx_fetch
+fzx_fetch:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda [w0]
+	sta 0,x
+	ldy #2
+	lda [w0],y
+	sta 2,x
+fzx_fetch_r:	rtl
+
+	+HEADI 0, "!", fzx_store_r-fzx_store
+fzx_store:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda 4,x
+	sta [w0]
+	lda 6,x
+	ldy #2
+	sta [w0],y
+	txa
+	clc
+	adc #8
+	tax
+fzx_store_r:	rtl
+
+	+HEADI 0, "C@", fzx_cfetch_r-fzx_cfetch
+fzx_cfetch:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda [w0]
+	and #$00ff
+	sta 0,x
+	stz 2,x
+fzx_cfetch_r:	rtl
+
+	+HEADI 0, "C!", fzx_cstore_r-fzx_cstore
+fzx_cstore:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda 4,x
+	sep #$20
+	sta [w0]
+	rep #$20
+	txa
+	clc
+	adc #8
+	tax
+fzx_cstore_r:	rtl
+
+	+HEADI 0, "W@", fzx_wfetch_r-fzx_wfetch
+fzx_wfetch:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda [w0]
+	sta 0,x
+	stz 2,x
+fzx_wfetch_r:	rtl
+
+	+HEADI 0, "W!", fzx_wstore_r-fzx_wstore
+fzx_wstore:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda 4,x
+	sta [w0]
+	txa
+	clc
+	adc #8
+	tax
+fzx_wstore_r:	rtl
+
+	+HEADI 0, "S@", fzx_sfetch_r-fzx_sfetch	; ( addr -- n ) a short, sign extended
+fzx_sfetch:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda [w0]
+	sta 0,x
+	asl
+	lda #0
+	adc #$ffff
+	eor #$ffff
+	sta 2,x
+fzx_sfetch_r:	rtl
+
+	+HEADI 0, "S!", fzx_sstore_r-fzx_sstore	; ( n addr -- ) the low 16 bits
+fzx_sstore:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda 4,x
+	sta [w0]
+	txa
+	clc
+	adc #8
+	tax
+fzx_sstore_r:	rtl
+
+	+HEADI 0, "+!", fzx_pstore_r-fzx_pstore
+fzx_pstore:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	clc
+	lda [w0]
+	adc 4,x
+	sta [w0]
+	ldy #2
+	lda [w0],y
+	adc 6,x
+	sta [w0],y
+	txa
+	clc
+	adc #8
+	tax
+fzx_pstore_r:	rtl
+
+	+HEADI 0, "2!", fzx_2store_r-fzx_2store
+fzx_2store:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda 4,x
+	sta [w0]
+	ldy #2
+	lda 6,x
+	sta [w0],y
+	ldy #4
+	lda 8,x
+	sta [w0],y
+	ldy #6
+	lda 10,x
+	sta [w0],y
+	txa
+	clc
+	adc #12
+	tax
+fzx_2store_r:	rtl
+
+	+HEADI 0, "2@", fzx_2fetch_r-fzx_2fetch
+fzx_2fetch:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	+PUSHS
+	ldy #4
+	lda [w0],y
+	sta 4,x
+	ldy #6
+	lda [w0],y
+	sta 6,x
+	lda [w0]
+	sta 0,x
+	ldy #2
+	lda [w0],y
+	sta 2,x
+fzx_2fetch_r:	rtl
+
+	+HEAD 0, "FILL"		; ( addr u c -- )
+fzx_fill:
+	lda 0,x
+	sta d0
+	lda 4,x
+	sta d1
+	lda 6,x
+	sta d1+2
+	lda 8,x
+	sta a0
+	lda 10,x
+	sta a0+2
+	txa
+	clc
+	adc #12
+	tax
+	jsr fz_fill
+	rtl
+fz_fill:			; D1 bytes at A0 = D0's low byte
+@l:	+TST32 d1
+	beq @r
+	lda d0
+	+SB
+	sta [a0]
+	+WB
+	+INC32 a0
+	+DEC32 d1
+	bra @l
+@r:	rts
+
+	+HEAD 0, "ERASE"
+fzx_erase:
+	lda #0
+	bra fz_fill2
+	+HEAD 0, "BLANK"
+fzx_blank:
+	lda #' '
+fz_fill2:
+	sta d0
+	+POPR d1
+	+POPR a0
+	jsr fz_fill
+	rtl
+
+fz_mvargs:			; ( from to u -- ) D0 = u, A1 = to, A0 = from
+	+POPR d0
+	+POPR a1
+	+POPR a0
+	rts
+
+	+HEAD 0, "MOVE"		; ( from to u -- )
+fzx_move:
+	jsr fz_mvargs
+	lda a1+2		; to above from: the last first
+	cmp a0+2
+	bne @c
+	lda a1
+	cmp a0
+@c:	beq @f
+	bcs @up
+@f:	jsr fz_cmove
+	rtl
+@up:	jsr fz_cmoveup
+	rtl
+
+; copy D0 bytes from A0 to A1, the first first ([dp],y carries into the bank, so 32K at
+; a time)
+fz_cmove:
+@l:	+TST32 d0
+	beq @r
+	ldy #$8000
+	lda d0+2
+	bne @1
+	lda d0
+	cmp #$8000
+	bcs @1
+	tay
+@1:	sty w0
+	ldy #0
+	+SB
+@c:	lda [a0],y
+	sta [a1],y
+	iny
+	cpy w0
+	bne @c
+	+WB
+	lda w0
+	sta w1
+	stz w1+2
+	+ADD32 w1, a0
+	+ADD32 w1, a1
+	+SUB32 w1, d0
+	bra @l
+@r:	rts
+
+fz_cmoveup:			; the last first
+@l:	+TST32 d0
+	beq @r
+	ldy #$8000
+	lda d0+2
+	bne @1
+	lda d0
+	cmp #$8000
+	bcs @1
+	tay
+@1:	sty w1			; this piece: the last w1 bytes
+	stz w1+2
+	+SUB32 w1, d0
+	clc			; from + d0, to + d0
+	lda a0
+	adc d0
+	sta w2
+	lda a0+2
+	adc d0+2
+	sta w2+2
+	clc
+	lda a1
+	adc d0
+	sta w3
+	lda a1+2
+	adc d0+2
+	sta w3+2
+	ldy w1
+	+SB
+@c:	dey
+	lda [w2],y
+	sta [w3],y
+	cpy #0
+	bne @c
+	+WB
+	bra @l
+@r:	rts
+
+	+HEAD 0, "CMOVE"
+fzx_cmove:
+	jsr fz_mvargs
+	jsr fz_cmove
+	rtl
+
+	+HEAD 0, "CMOVE>"
+fzx_cmoveb:
+	jsr fz_mvargs
+	jsr fz_cmoveup
+	rtl
+
+	+HEADI 0, "COUNT", fzx_count_r-fzx_count
+fzx_count:
+	lda 0,x
+	sta w0
+	lda 2,x
+	sta w0+2
+	lda [w0]
+	and #$00ff
+	tay
+	inc 0,x
+	bne @1
+	inc 2,x
+@1:	+PUSHS
+	sty 0,x
+	stz 2,x
+fzx_count_r:	rtl
+
+	+HEADI 0, "HERE", fzx_here_r-fzx_here
+fzx_here:
+	+PUSHS
+	lda hp
+	sta 0,x
+	lda hp+2
+	sta 2,x
+fzx_here_r:	rtl
+
+	+HEAD 0, "ALLOT"
+fzx_allot:
+	clc
+	lda hp
+	adc 0,x
+	sta hp
+	lda hp+2
+	adc 2,x
+	sta hp+2
+	+POPS
+	jsr fz_room
+	rtl
+
+	+HEAD 0, ","
+fzx_comma:
+	+POPR a0
+	jsr fz_cl
+	jsr fz_room
+	rtl
+
+	+HEAD 0, "C,"
+fzx_ccomma:
+	lda 0,x
+	jsr fz_cb
+	+POPS
+	jsr fz_room
+	rtl
+
+	+HEAD 0, "W,"
+fzx_wcomma:
+	lda 0,x
+	jsr fz_cw
+	+POPS
+	jsr fz_room
+	rtl
+
+	+HEAD 0, "UNUSED"
+fzx_unused:
+	+PUSHS
+	sec
+	lda #FZ_LIMIT & $ffff
+	sbc hp
+	sta 0,x
+	lda #FZ_LIMIT >> 16
+	sbc hp+2
+	sta 2,x
+	rtl
+
+	+HEADI 0, "CELL+", fzx_cellp_r-fzx_cellp
+fzx_cellp:
+	clc
+	lda 0,x
+	adc #4
+	sta 0,x
+	bcc @r
+	inc 2,x
+@r:
+fzx_cellp_r:	rtl
+
+	+HEADI 0, "CELLS", fzx_cells_r-fzx_cells
+fzx_cells:
+	asl 0,x
+	rol 2,x
+	asl 0,x
+	rol 2,x
+fzx_cells_r:	rtl
+
+	+HEADI 0, "CHAR+", fzx_charp_r-fzx_charp
+fzx_charp:
+	inc 0,x
+	bne @r
+	inc 2,x
+@r:
+fzx_charp_r:	rtl
+
+	+HEAD $80, "CHARS"	; (nothing to do)
+fzx_chars:
+	rtl
+
+	+HEAD $80, "ALIGN"	; (nothing to do: the 65816 has no alignment)
+fzx_align:
+	rtl
+
+	+HEAD $80, "ALIGNED"
+fzx_aligned:
+	rtl
+
+; ---- constants and variables of the system (a constant compiles as a literal: its code
+; is what fz_lit compiles, so COMPILE, sees it)
+
+!macro CONST .n, .v {
+	+HEADI 0, .n, .e - .c
+.c	dex
+	dex
+	dex
+	dex
+	lda #(.v) & $ffff
+	sta 0,x
+	!if (((.v) >> 16) & $ffff) = ((.v) & $ffff) {
+	sta 2,x
+	} else {
+	!if (((.v) >> 16) & $ffff) = 0 {
+	stz 2,x
+	} else {
+	lda #((.v) >> 16) & $ffff
+	sta 2,x
+	}
+	}
+.e	rtl
+}
+
+	+CONST "BL", 32
+	+CONST "TRUE", -1
+	+CONST "FALSE", 0
+	+CONST "STATE", fv_state
+	+CONST "BASE", fv_base
+	+CONST ">IN", fv_in
+	+CONST "PAD", FZ_PAD
+
+	+HEAD 0, "SOURCE-ID"
+fzx_sourceid:
+	+PUSHR fv_sid
+	rtl
+
+	+HEAD 0, "SOURCE"
+fzx_source:
+	+PUSHR fv_src
+	+PUSHR fv_slen
+	rtl
+
+	+HEAD 0, "DECIMAL"
+fzx_decimal:
+	lda #10
+	bra fz_setbase
+	+HEAD 0, "HEX"
+fzx_hex:
+	lda #16
+fz_setbase:
+	sta fv_base
+	stz fv_base+2
+	rtl
+
+; ---- CATCH and THROW
+
+	+HEAD 0, "CATCH"	; ( xt -- n ): the frame is X, the frame before
+fzx_catch:
+	+POPR xtp
+	phx
+	lda fv_hand
+	pha
+	tsc
+	sta fv_hand
+	jsl KB+fz_jx
+	pla
+	sta fv_hand
+	pla			; (X)
+	+PUSHS
+	stz 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, "THROW"	; ( n -- ): back to the newest CATCH, which returns n
+fzx_throw:
+	+POPR d0
+	lda d0
+	ora d0+2
+	bne @t
+	rtl
+@t:	lda fv_hand
+	beq @none
+	tcs
+	pla
+	sta fv_hand
+	plx
+	+PUSHR d0
+	rtl
+@none:	jsr fz_error
+	jmp fz_quit
+
+	+HEAD 0, "ABORT"
+fzx_abort:
+	lda #$ffff
+	sta d0
+	sta d0+2
+	jmp fz_throwd0
+
+	+HEAD 0, "EXECUTE"
+fzx_execute:
+	+POPR xtp
+	jml [FDP+xtp]
+
+	+HEAD 0, "BYE"
+fzx_bye:
+	jsr fz_crx
+	jsr fz_sync
+	lda fv_osp
+	tcs
+	jmp fz_leave
+
+	+HEAD 0, "QUIT"
+fzx_quit:
+	jmp fz_quit
+
+; ---- compiling: definitions
+
+	+HEAD 0, ":"
+fzx_colon:
+	jsr fz_savedef
+	lda #$20		; (hidden until ;)
+	jsr fz_phdr
+	+MOV32 lt, fv_lhdr
+	+MOV32 hp, fv_lxt
+	jsr fz_startdef
+	rtl
+
+	+HEAD 0, ":NONAME"
+fzx_noname:
+	jsr fz_savedef
+	lda #64+2
+	jsr fz_croomn
+	lda #0			; (the inline length before the xt)
+	jsr fz_cw
+	stz fv_lhdr
+	stz fv_lhdr+2
+	+PUSHR hp
+	+MOV32 hp, fv_lxt
+	jsr fz_startdef
+	rtl
+
+	+HEAD $c0, ";"
+fzx_semi:
+	jsr fz_cret
+	cpx fv_csp
+	bne @bad
+	+MOV32 fv_lhdr, a0	; it can be found now
+	+TST32 a0
+	beq @1
+	ldy #4
+	lda [a0],y
+	and #$ffdf
+	+SB
+	sta [a0],y
+	+WB
+@1:	stz fv_state
+	stz fv_state+2
+	rtl
+@bad:	+THROWN -22
+
+	+HEAD $80, "["
+fzx_lbrack:
+	stz fv_state
+	stz fv_state+2
+	rtl
+
+	+HEAD 0, "]"
+fzx_rbrack:
+	lda #$ffff
+	sta fv_state
+	sta fv_state+2
+	rtl
+
+	+HEAD 0, "IMMEDIATE"
+fzx_immed:
+	ldy #4
+	lda [lt],y
+	ora #$80
+	+SB
+	sta [lt],y
+	+WB
+	rtl
+
+	+HEAD $c0, "RECURSE"
+fzx_recurse:
+	+MOV32 fv_lxt, a0
+	jsr fz_compxt
+	rtl
+
+	+HEAD $c0, "EXIT"
+fzx_exit:
+	jsr fz_cret
+	rtl
+
+	+HEAD $c0, "LITERAL"
+fzx_literal:
+	+POPR d0
+	jsr fz_lit
+	rtl
+
+	+HEAD $c0, "2LITERAL"
+fzx_2literal:
+	lda 4,x
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_lit
+	+POPR d0
+	jsr fz_lit
+	+POPS
+	rtl
+
+	+HEAD 0, "COMPILE,"
+fzx_compilec:
+	+POPR a0
+	jsr fz_compxt
+	rtl
+
+	+HEAD 0, "'"
+fzx_tick:
+	jsr fz_tick
+	+PUSHR a0
+	rtl
+
+	+HEAD $c0, "[']"
+fzx_btick:
+	jsr fz_tick
+	+MOV32 a0, d0
+	jsr fz_lit
+	rtl
+
+	+HEAD $c0, "POSTPONE"
+fzx_postpone:
+	jsr fz_tick
+	lda d1
+	bit #$80
+	beq @c
+	jsr fz_compxt		; immediate: compiled now
+	rtl
+@c:	+MOV32 a0, d0		; else: code that compiles it
+	jsr fz_lit
+	+LDI32 KB+fzx_compilec, a0
+	jsr fz_cjsl
+	rtl
+
+	+HEAD 0, "CHAR"
+fzx_char:
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	lda [a0]
+	and #$00ff
+	+PUSHS
+	sta 0,x
+	stz 2,x
+	rtl
+
+	+HEAD $c0, "[CHAR]"
+fzx_bchar:
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	lda [a0]
+	and #$00ff
+	sta d0
+	stz d0+2
+	jsr fz_lit
+	rtl
+
+; ---- control structures (compiling)
+;
+; IF and UNTIL: pop the flag, then BNE over a JML (taken when the flag is 0). A DO loop's
+; frame on the return stack: (index - limit) EOR $80000000 on top, limit EOR $80000000
+; under it, so the index is their sum and the loop ends when adding to the top overflows
+; (BVS out, else JML back).
+
+fz_ctest:			; compile the test of IF, WHILE and UNTIL and the BNE over the JML
+	jsr fz_croom		; that follows
+	+CBYTES 11
+	lda 0,x
+	ora 2,x
+	inx
+	inx
+	inx
+	inx
+	tay
+	bne *+6
+	rts
+
+	+HEAD $c0, "IF"
+fzx_if:
+	jsr fz_ctest
+	jsr fz_fwd
+	rtl
+
+	+HEAD $c0, "ELSE"
+fzx_else:
+	jsr fz_croom
+	jsr fz_fwd
+	jsl KB+fzx_swap
+	jsr fz_then
+	rtl
+
+	+HEAD $c0, "THEN"
+fzx_then:
+	jsr fz_then
+	rtl
+
+	+HEAD $c0, "BEGIN"
+fzx_begin:
+	+PUSHR hp
+	+MOV32 hp, fv_lbl
+	rtl
+
+	+HEAD $c0, "UNTIL"
+fzx_until:
+	jsr fz_ctest
+fz_cback:			; compile JML back to TOS (dropped)
+	+POPR a0
+	jsr fz_cjml
+	rtl
+
+	+HEAD $c0, "AGAIN"
+fzx_again:
+	jsr fz_croom
+	bra fz_cback
+
+	+HEAD $c0, "WHILE"
+fzx_while:
+	jsl KB+fzx_if
+	jsl KB+fzx_swap
+	rtl
+
+	+HEAD $c0, "REPEAT"
+fzx_repeat:
+	jsl KB+fzx_again
+	jsr fz_then
+	rtl
+
+fz_cdo:				; compile DO's code: the frame from ( limit index )
+	jsr fz_croom
+	+CBYTES fz_docode_e-fz_docode
+fz_docode:
+	lda 6,x			; limit EOR $80000000
+	eor #$8000
+	pha
+	lda 4,x
+	pha
+	sec			; (index - limit) EOR $80000000
+	lda 0,x
+	sbc 4,x
+	tay
+	lda 2,x
+	sbc 6,x
+	eor #$8000
+	pha
+	phy
+	txa
+	clc
+	adc #8
+	tax
+fz_docode_e:
+	+PUSHR fv_leave		; ( leaves dest )
+	stz fv_leave
+	stz fv_leave+2
+	+PUSHR hp
+	+MOV32 hp, fv_lbl
+	rts
+
+fz_cleave:			; compile JML to the loop's end (a LEAVE: chained through the
+	lda #$5c		; JMLs' addresses)
+	jsr fz_cb
+	+MOV32 fv_leave, a0
+	+MOV32 hp, fv_leave
+	jmp fz_c24
+
+	+HEAD $c0, "DO"
+fzx_do:
+	jsr fz_cdo
+	rtl
+
+	+HEAD $c0, "?DO"
+fzx_qdo:
+	jsr fz_cdo
+	jsr fz_croom
+	+CBYTES 11
+	lda 1,s			; the index the limit (the top $80000000): leave
+	bne *+13
+	lda 3,s
+	cmp #$8000
+	bne *+6
+	jsr fz_cleave
+	rtl
+
+	+HEAD $c0, "LEAVE"
+fzx_leave:
+	jsr fz_croom
+	jsr fz_cleave
+	rtl
+
+fz_cloop:			; the end of a loop: the branch back, the LEAVEs, UNLOOP
+	jsr fz_croom
+	+CBYTES 2
+	bvs *+6
+	+POPR a0
+	jsr fz_cjml
+	+MOV32 hp, fv_lbl	; the LEAVEs: here
+	+MOV32 fv_leave, a1
+@l:	+TST32 a1
+	beq @e
+	lda [a1]		; the next one
+	sta a2
+	ldy #2
+	lda [a1],y
+	and #$00ff
+	sta a2+2
+	lda hp
+	sta [a1]
+	+SB
+	lda hp+2
+	sta [a1],y
+	+WB
+	+MOV32 a2, a1
+	bra @l
+@e:	+POPR fv_leave
+	jsr fz_croom
+	+CBYTES 6
+	tsc
+	clc
+	adc #8
+	tcs
+	rts
+
+	+HEAD $c0, "LOOP"
+fzx_loop:
+	jsr fz_croom
+	+CBYTES 15
+	clc
+	lda 1,s
+	adc #1
+	sta 1,s
+	lda 3,s
+	adc #0
+	sta 3,s
+	jsr fz_cloop
+	rtl
+
+	+HEAD $c0, "+LOOP"
+fzx_ploop:
+	jsr fz_croom
+	+CBYTES 17
+	clc
+	lda 1,s
+	adc 0,x
+	sta 1,s
+	lda 3,s
+	adc 2,x
+	sta 3,s
+	inx			; (V stays)
+	inx
+	inx
+	inx
+	jsr fz_cloop
+	rtl
+
+	+HEADI $40, "UNLOOP", fzx_unloop_r-fzx_unloop
+fzx_unloop:
+	tsc
+	clc
+	adc #8
+	tcs
+fzx_unloop_r:	rtl
+
+	+HEADI $40, "I", fzx_i_r-fzx_i
+fzx_i:
+	+PUSHS
+	clc
+	lda 1,s
+	adc 5,s
+	sta 0,x
+	lda 3,s
+	adc 7,s
+	sta 2,x
+fzx_i_r:	rtl
+
+	+HEADI $40, "J", fzx_j_r-fzx_j
+fzx_j:
+	+PUSHS
+	clc
+	lda 9,s
+	adc 13,s
+	sta 0,x
+	lda 11,s
+	adc 15,s
+	sta 2,x
+fzx_j_r:	rtl
+
+	+HEAD $c0, "CASE"
+fzx_case:
+	+PUSHS
+	stz 0,x
+	stz 2,x
+	rtl
+
+	+HEAD $c0, "OF"
+fzx_of:
+	jsr fz_croom
+	+CBYTES 23
+	ldy #0			; equal: both dropped; else just the top, and on
+	lda 0,x
+	cmp 4,x
+	bne *+9
+	lda 2,x
+	cmp 6,x
+	bne *+3
+	iny
+	inx
+	inx
+	inx
+	inx
+	tya
+	bne *+6
+	jsr fz_fwd
+	jsr fz_croom
+	+CBYTES 4
+	inx
+	inx
+	inx
+	inx
+	rtl
+
+	+HEAD $c0, "ENDOF"
+fzx_endof:
+	jml KB+fzx_else
+
+	+HEAD $c0, "ENDCASE"
+fzx_endcase:
+	jsr fz_croom
+	+CBYTES 4
+	inx
+	inx
+	inx
+	inx
+@l:	lda 0,x
+	ora 2,x
+	beq @e
+	jsr fz_then
+	bra @l
+@e:	+POPS
+	rtl
+
+; ---- defining words
+
+fz_hdrxt:			; A0 = the xt of the header A0
+	ldy #4
+	lda [a0],y
+	and #$001f
+	clc
+	adc #7
+	adc a0
+	sta a0
+	bcc @r
+	inc a0+2
+@r:	rts
+
+fz_ilen:			; the inline length of the newest word = A
+	pha
+	+MOV32 lt, a0
+	jsr fz_hdrxt
+	+SUBI32 2, a0
+	pla
+	sta [a0]
+	rts
+
+fz_lit14:			; compile the literal D0 in its long form (14 bytes: CREATE's)
+	jsr fz_croom
+	+CBYTES 5
+	dex
+	dex
+	dex
+	dex
+	!byte $a9
+	lda d0
+	jsr fz_cw
+	lda #$0095
+	jsr fz_cw
+	lda #$a9
+	jsr fz_cb
+	lda d0+2
+	jsr fz_cw
+	lda #$0295
+	jmp fz_cw
+
+	+HEAD 0, "CREATE"	; (the body's address: a literal) RTL NOP NOP NOP (DOES>
+fzx_create:			; makes the RTL a JML)
+	lda #0
+	jsr fz_phdr
+	jsr fz_create
+	rtl
+fz_create:
+	clc
+	lda hp
+	adc #18
+	sta d0
+	lda hp+2
+	adc #0
+	sta d0+2
+	jsr fz_lit14
+	lda #$ea6b		; RTL NOP
+	jsr fz_cw
+	lda #$eaea
+	jsr fz_cw
+	lda #14
+	jmp fz_ilen
+
+	+HEAD $c0, "DOES>"
+fzx_does:
+	+LDI32 KB+fz_does, a0
+	jsr fz_cjsl
+	+MOV32 hp, fv_lbl	; (code jumps here)
+	stz fv_lcall
+	stz fv_lcall+2
+	rtl
+fz_does:			; (the defining word runs this) the newest word jumps to the
+	pla			; code after DOES>, and the defining word returns
+	sta d0
+	+SB
+	pla
+	+WB
+	and #$00ff
+	sta d0+2
+	+INC32 d0
+	+MOV32 lt, a0
+	jsr fz_hdrxt
+	ldy #14
+	lda #$5c
+	+SB
+	sta [a0],y
+	+WB
+	iny
+	lda d0
+	sta [a0],y
+	iny
+	iny
+	lda d0+2
+	+SB
+	sta [a0],y
+	+WB
+	+SUBI32 2, a0		; (it's called now, not copied)
+	lda #0
+	sta [a0]
+	rtl
+
+	+HEAD 0, ">BODY"
+fzx_tobody:
+	clc
+	lda 0,x
+	adc #18
+	sta 0,x
+	bcc @r
+	inc 2,x
+@r:	rtl
+
+	+HEAD 0, "VARIABLE"
+fzx_variable:
+	jsl KB+fzx_create
+	stz a0
+	stz a0+2
+	jsr fz_cl
+	rtl
+
+	+HEAD 0, "2VARIABLE"
+fzx_2variable:
+	jsl KB+fzx_create
+	stz a0
+	stz a0+2
+	jsr fz_cl
+	jsr fz_cl
+	rtl
+
+	+HEAD 0, "SVARIABLE"	; a short variable (2 bytes: S@ S!)
+fzx_svariable:
+	jsl KB+fzx_create
+	lda #0
+	jsr fz_cw
+	rtl
+
+	+HEAD 0, "BUFFER:"	; ( u "name" -- )
+fzx_buffer:
+	jsl KB+fzx_create
+	jml KB+fzx_allot
+
+	+HEAD 0, "CONSTANT"	; a literal, RTL
+fzx_constant:
+	lda #0
+	jsr fz_phdr
+	+POPR d0
+	jsr fz_lit
+	lda #$6b
+	jsr fz_cb
+	sec
+	lda hp
+	sbc fv_llst
+	dec
+	jsr fz_ilen
+	rtl
+
+	+HEAD 0, "2CONSTANT"
+fzx_2constant:
+	lda #0
+	jsr fz_phdr
+	+MOV32 hp, fv_tmp
+	lda 4,x
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_lit
+	+POPR d0
+	jsr fz_lit
+	+POPS
+	lda #$6b
+	jsr fz_cb
+	sec
+	lda hp
+	sbc fv_tmp
+	dec
+	jsr fz_ilen
+	rtl
+
+; VALUE: dex*4  lda body  sta 0,x  lda body+2  sta 2,x  RTL, then the value
+	+HEAD 0, "VALUE"
+fzx_value:
+	lda #0
+	jsr fz_phdr
+	clc
+	lda hp
+	adc #17
+	sta a0
+	lda hp+2
+	adc #0
+	sta a0+2
+	jsr fz_cfetch
+	lda #$6b
+	jsr fz_cb
+	+POPR a0
+	jsr fz_cl
+	lda #16
+	jsr fz_ilen
+	rtl
+
+fz_cfetch:			; compile: push the cell at A0 (16 bytes)
+	jsr fz_croom
+	+CBYTES 5
+	dex
+	dex
+	dex
+	dex
+	!byte $af
+	jsr fz_c24
+	lda #$0095
+	jsr fz_cw
+	lda #$af
+	jsr fz_cb
+	+MOV32 a0, d0
+	+ADDI32 2, a0
+	jsr fz_c24
+	+MOV32 d0, a0
+	lda #$0295
+	jmp fz_cw
+
+fz_cstore:			; compile: pop the top into the cell at A0
+	jsr fz_croom
+	+CBYTES 3
+	lda 0,x
+	!byte $8f
+	jsr fz_c24
+	+CBYTES 2
+	lda 2,x
+	lda #$8f
+	jsr fz_cb
+	+MOV32 a0, d0
+	+ADDI32 2, a0
+	jsr fz_c24
+	+MOV32 d0, a0
+	+CBYTES 4
+	inx
+	inx
+	inx
+	inx
+	rts
+
+fz_valaddr:			; parse a VALUE's name: A0 = where its value is
+	jsr fz_tick
+	lda [a0]
+	cmp #$caca
+	bne fz_notval
+	ldy #2
+	lda [a0],y
+	cmp #$caca
+	bne fz_notval
+	ldy #4
+	lda [a0],y
+	and #$00ff
+	cmp #$af
+	bne fz_notval
+	ldy #5
+fz_ptrat:			; A0 = the 24 bit address at A0+Y
+	lda [a0],y
+	sta w0
+	iny
+	lda [a0],y
+	xba
+	and #$00ff
+	sta a0+2
+	lda w0
+	sta a0
+	rts
+fz_notval:
+	+THROWN -32
+
+fz_defaddr:			; parse a DEFER's name: A0 = where its xt is
+	jsr fz_tick
+	lda [a0]
+	and #$00ff
+	cmp #$5c
+	bne fz_notval
+	+INC32 a0
+	rts
+
+fz_storeto:			; store the top at A0 (interpreting), or compile code that does
+	lda fv_state
+	bne @c
+	+POPR d0
+	lda d0
+	sta [a0]
+	ldy #2
+	lda d0+2
+	sta [a0],y
+	rtl
+@c:	jsr fz_cstore
+	rtl
+
+fz_fetchfrom:			; push the cell at A0 (interpreting), or compile code that does
+	lda fv_state
+	bne @c
+	+PUSHS
+	lda [a0]
+	sta 0,x
+	ldy #2
+	lda [a0],y
+	sta 2,x
+	rtl
+@c:	jsr fz_cfetch
+	rtl
+
+	+HEAD $80, "TO"
+fzx_to:
+	jsr fz_valaddr
+	bra fz_storeto
+
+	+HEAD 0, "DEFER"	; JML xt, and a 0 (so the xt is a cell)
+fzx_defer:
+	lda #0
+	jsr fz_phdr
+	lda #$5c
+	jsr fz_cb
+	+LDI32 KB+fz_dnset, a0
+	jsr fz_cl
+	rtl
+fz_dnset:
+	+THROWN -21
+
+	+HEAD 0, "DEFER!"	; ( xt2 xt1 -- )
+fzx_defers:
+	+POPR a0
+	+INC32 a0
+	+POPR d0
+	lda d0
+	sta [a0]
+	ldy #2
+	lda d0+2
+	sta [a0],y
+	rtl
+
+	+HEAD 0, "DEFER@"
+fzx_deferf:
+	+TOS a0
+	+INC32 a0
+	lda [a0]
+	sta 0,x
+	ldy #2
+	lda [a0],y
+	sta 2,x
+	rtl
+
+	+HEAD $80, "IS"
+fzx_is:
+	jsr fz_defaddr
+	brl fz_storeto
+
+	+HEAD $80, "ACTION-OF"
+fzx_actionof:
+	jsr fz_defaddr
+	jmp fz_fetchfrom
+
+	+HEAD 0, "MARKER"	; D0 = here, D1 = latest, JML fz_domark
+fzx_marker:
+	+MOV32 hp, fv_tmp
+	+MOV32 lt, fv_ptmp
+	lda #0
+	jsr fz_phdr
+	jsr fz_croom
+	lda fv_tmp
+	ldy #d0
+	jsr fz_cldp
+	lda fv_tmp+2
+	ldy #d0+2
+	jsr fz_cldp
+	lda fv_ptmp
+	ldy #d1
+	jsr fz_cldp
+	lda fv_ptmp+2
+	ldy #d1+2
+	jsr fz_cldp
+	+LDI32 KB+fz_domark, a0
+	jsr fz_cjml
+	rtl
+fz_cldp:			; compile lda #A  sta Y (a direct page cell)
+	pha
+	lda #$a9
+	jsr fz_cb
+	pla
+	jsr fz_cw
+	lda #$85
+	jsr fz_cb
+	tya
+	jmp fz_cb
+fz_domark:
+	+MOV32 d0, hp
+	+MOV32 d1, lt
+	rtl
+
+; ---- strings and comments
+
+fz_cstr:			; compile JSL A0 and the string up to the delimiter " (counted)
+	jsr fz_cjsl
+	lda #'"'
+	jsr fz_parse
+fz_cstr2:			; (the string A0, length D0)
+	lda d0+2
+	bne @255
+	lda d0
+	cmp #256
+	bcc @1
+@255:	lda #255
+	sta d0
+@1:	lda d0
+	jsr fz_cb
+	ldy #0
+@c:	cpy d0
+	bcs @e
+	lda [a0],y
+	jsr fz_cb
+	iny
+	bra @c
+@e:	jmp fz_room
+
+fz_inline:			; (JSR'd by a routine the code before an inline string JSLs) A0 =
+	lda 3,s			; the string: the JSL's return address + 1
+	sta a0
+	lda 5,s
+	and #$00ff
+	sta a0+2
+	+INC32 a0
+	rts
+
+fz_skipstr:			; return past the counted string A0 (the RTL that follows this
+	lda [a0]		; JSR's return goes there): A1 = A0 + 1, D0 = its length
+	and #$00ff
+	sta d0
+	stz d0+2
+	clc
+	adc a0
+	sta w0
+	lda a0+2
+	adc #0
+	+SB
+	sta 5,s
+	+WB
+	lda w0
+	sta 3,s
+	clc
+	lda a0
+	adc #1
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	rts
+
+fz_slit:			; ( -- c-addr u ) the string after the JSL
+	jsr fz_inline
+	jsr fz_skipstr
+	+PUSHR a1
+	+PUSHR d0
+	rtl
+
+fz_clit:			; ( -- c-addr ) the counted string after the JSL
+	jsr fz_inline
+	jsr fz_skipstr
+	+PUSHR a0
+	rtl
+
+fz_dotq:			; print the string after the JSL
+	jsr fz_inline
+	jsr fz_skipstr
+	+MOV32 a1, a0
+	jsr fz_ptype
+	rtl
+
+fz_abq:				; ( flag -- ) ABORT" with the string after the JSL
+	jsr fz_inline
+	jsr fz_skipstr
+	+POPR d0
+	+TST32 d0
+	bne @t
+	rtl
+@t:	+MOV32 a0, fv_abqa
+	lda #-2
+	ldy #$ffff
+	jmp fz_throway
+
+	+HEAD $80, "S\""
+fzx_squote:
+	lda fv_state
+	beq @i
+	+LDI32 KB+fz_slit, a0
+	jsr fz_cstr
+	rtl
+@i:	lda #'"'		; interpreting: into one of two buffers, in turn
+	jsr fz_parse
+	lda d0+2
+	bne @255
+	lda d0
+	cmp #256
+	bcc @1
+@255:	lda #255
+	sta d0
+	stz d0+2
+@1:	+LDI32 FZ_SBUF, a1
+	lda fv_sbn
+	eor #1
+	+SB
+	sta fv_sbn
+	+WB
+	and #1
+	bne @2
+	inc a1+1
+@2:	+PUSHR a1
+	+PUSHR d0
+	jsr fz_cmove
+	rtl
+
+	+HEAD $c0, "C\""
+fzx_cquote:
+	+LDI32 KB+fz_clit, a0
+	jsr fz_cstr
+	rtl
+
+	+HEAD $80, ".\""
+fzx_dotquote:
+	lda fv_state
+	beq @i
+	+LDI32 KB+fz_dotq, a0
+	jsr fz_cstr
+	rtl
+@i:	lda #'"'
+	jsr fz_parse
+	jsr fz_ptype
+	rtl
+
+	+HEAD $c0, "ABORT\""
+fzx_abortq:
+	+LDI32 KB+fz_abq, a0
+	jsr fz_cstr
+	rtl
+
+	+HEAD $80, "("
+fzx_paren:
+	lda #')'
+	jsr fz_parse
+	rtl
+
+	+HEAD $80, "\\"
+fzx_bslash:
+	+MOV32 fv_slen, fv_in
+	rtl
+
+	+HEAD $80, ".("
+fzx_dotparen:
+	lda #')'
+	jsr fz_parse
+	jsr fz_ptype
+	rtl
+
+	+HEAD 0, "PARSE"	; ( char -- c-addr u )
+fzx_parse:
+	lda 0,x
+	+POPS
+	jsr fz_parse
+	+PUSHR a0
+	+PUSHR d0
+	rtl
+
+	+HEAD 0, "PARSE-NAME"
+fzx_parsename:
+	jsr fz_pname
+	+PUSHR a0
+	+PUSHR d0
+	rtl
+
+	+HEAD 0, "WORD"		; ( char -- c-addr )
+fzx_word:
+	lda 0,x
+	jsr fz_skipdlm
+	lda 0,x
+	jsr fz_parse
+	lda d0+2
+	bne @254
+	lda d0
+	cmp #255
+	bcc @1
+@254:	lda #254
+	sta d0
+@1:	+LDI32 FZ_WBUF, a1
+	+STOS a1
+	lda d0
+	+SB
+	sta [a1]
+	+WB
+	+INC32 a1
+	ldy #0
+@c:	cpy d0
+	bcs @e
+	lda [a0],y
+	+SB
+	sta [a1],y
+	+WB
+	iny
+	bra @c
+@e:	lda #' '
+	+SB
+	sta [a1],y
+	+WB
+	rtl
+
+	+HEAD 0, "FIND"		; ( c-addr -- c-addr 0 | xt 1 | xt -1 )
+fzx_find:
+	+TOS a0
+	lda [a0]
+	and #$00ff
+	sta d0
+	stz d0+2
+	+INC32 a0
+	jsr fz_find
+	bcs @no
+	+STOS a0
+	+PUSHS
+	ldy #1
+	lda d1
+	bit #$80
+	bne @p
+	ldy #$ffff
+@p:	sty 0,x
+	tya
+	and #$8000
+	beq @z
+	lda #$ffff
+@z:	sta 2,x
+	rtl
+@no:	+PUSHS
+	stz 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, ">NUMBER"	; ( ud1 c-addr1 u1 -- ud2 c-addr2 u2 )
+fzx_tonumber:
+	lda 0,x
+	sta d2
+	lda 2,x
+	sta d2+2
+	lda 4,x
+	sta a0
+	lda 6,x
+	sta a0+2
+	lda 12,x
+	sta dq
+	lda 14,x
+	sta dq+2
+	lda 8,x
+	sta dq+4
+	lda 10,x
+	sta dq+6
+	lda fv_base
+	sta d5
+@l:	+TST32 d2
+	beq @e
+	lda [a0]
+	jsr fz_digit
+	bcs @e
+	jsr fz_accmul
+	+INC32 a0
+	+DEC32 d2
+	bra @l
+@e:	lda dq
+	sta 12,x
+	lda dq+2
+	sta 14,x
+	lda dq+4
+	sta 8,x
+	lda dq+6
+	sta 10,x
+	lda a0
+	sta 4,x
+	lda a0+2
+	sta 6,x
+	+STOS d2
+	rtl
+
+!macro PUSHSRC {			; the input's state on the return stack
+	lda fv_sid+2
+	pha
+	lda fv_sid
+	pha
+	lda fv_src+2
+	pha
+	lda fv_src
+	pha
+	lda fv_slen+2
+	pha
+	lda fv_slen
+	pha
+	lda fv_in+2
+	pha
+	lda fv_in
+	pha
+	lda fv_line+2
+	pha
+	lda fv_line
+	pha
+}
+!macro POPSRC {				; and back
+	pla
+	sta fv_line
+	pla
+	sta fv_line+2
+	pla
+	sta fv_in
+	pla
+	sta fv_in+2
+	pla
+	sta fv_slen
+	pla
+	sta fv_slen+2
+	pla
+	sta fv_src
+	pla
+	sta fv_src+2
+	pla
+	sta fv_sid
+	pla
+	sta fv_sid+2
+}
+
+fz_xinterp:			; fz_interpret as an xt
+	jsr fz_interpret
+	rtl
+
+	+HEAD 0, "EVALUATE"	; ( i*x c-addr u -- j*x )
+fzx_evaluate:
+	+PUSHSRC
+	+POPR fv_slen
+	+POPR fv_src
+	stz fv_in
+	stz fv_in+2
+	lda #$ffff
+	sta fv_sid
+	sta fv_sid+2
+	+PUSHI KB+fz_xinterp
+	jsl KB+fzx_catch
+	+POPR d0
+	+POPSRC
+	+PUSHR d0
+	jml KB+fzx_throw
+
+	+HEAD 0, "REFILL"
+fzx_refill:
+	jsr fz_refill
+	+PUSHS
+	lda #0
+	sbc #0
+	sta 0,x
+	sta 2,x
+	rtl
+
+; ---- output
+
+	+HEAD 0, "EMIT"
+fzx_emit:
+	lda 0,x
+	jsr putc
+	+POPS
+	rtl
+
+	+HEAD 0, "CR"
+fzx_cr:
+	jsr fz_crx
+	rtl
+
+	+HEAD 0, "SPACE"
+fzx_space:
+	lda #' '
+	jsr putc
+	rtl
+
+	+HEAD 0, "SPACES"
+fzx_spaces:
+	+POPR d1
+@l:	lda d1+2
+	bmi @r
+	ora d1
+	beq @r
+	lda #' '
+	jsr putc
+	+DEC32 d1
+	bra @l
+@r:	rtl
+
+	+HEAD 0, "TYPE"
+fzx_type:
+	+POPR d0
+	+POPR a0
+	jsr fz_ptype
+	rtl
+
+	+HEAD 0, "KEY"
+fzx_key:
+	jsr getc
+	+PUSHS
+	sta 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, "KEY?"
+fzx_keyq:
+	+PUSHS
+	lda IO_KEYQ_SIZE
+	and #$00ff
+	cmp #1
+	jmp fz_flag
+
+	+HEAD 0, "ACCEPT"	; ( c-addr n1 -- n2 ): a line from the keyboard
+fzx_accept:			; (backspace edits)
+	+POPR d2
+	+TOS a1
+	stz d3
+	stz d3+2
+@l:	jsr getc
+	cmp #13
+	beq @d
+	cmp #8
+	beq @bs
+	cmp #127
+	beq @bs
+	cmp #' '
+	bcc @l
+	pha
+	lda d3+2		; full?
+	cmp d2+2
+	bne @f
+	lda d3
+	cmp d2
+@f:	pla
+	bcs @l
+	+SB
+	sta [a1]
+	+WB
+	+INC32 a1
+	+INC32 d3
+	jsr putc
+	bra @l
+@bs:	+TST32 d3
+	beq @l
+	+DEC32 a1
+	+DEC32 d3
+	jsr fz_pstr
+	!byte 8, 32, 8, 0
+	bra @l
+@d:	+STOS d3
+	lda #' '
+	jsr putc
+	rtl
+
+; ---- numbers out
+
+	+HEAD 0, "<#"
+fzx_lthash:
+	jsr fz_lthash
+	rtl
+fz_lthash:
+	lda #FZ_HOLD & $ffff
+	sta fv_hld
+	lda #FZ_HOLD >> 16
+	sta fv_hld+2
+	rts
+
+	+HEAD 0, "HOLD"
+fzx_hold:
+	lda 0,x
+	+POPS
+	jsr fz_hold
+	rtl
+
+	+HEAD 0, "HOLDS"	; ( c-addr u -- )
+fzx_holds:
+	+POPR d1
+	+POPR a1
+	+ADD32 d1, a1
+@c:	+TST32 d1
+	beq @r
+	+DEC32 a1
+	lda [a1]
+	jsr fz_hold
+	+DEC32 d1
+	bra @c
+@r:	rtl
+
+	+HEAD 0, "#"		; ( ud -- ud' )
+fzx_hash:
+	jsr fz_hash
+	rtl
+fz_hash:
+	lda fv_base
+	sta d2
+	lda fv_base+2
+	sta d2+2
+	stz dq+4		; the high cell / base
+	stz dq+6
+	lda 0,x
+	sta dq
+	lda 2,x
+	sta dq+2
+	jsr fz_udiv
+	+STOS d1
+	+MOV32 d0, dq+4		; (the remainder : the low cell) / base
+	lda 4,x
+	sta dq
+	lda 6,x
+	sta dq+2
+	jsr fz_udiv
+	lda d1
+	sta 4,x
+	lda d1+2
+	sta 6,x
+	lda d0
+	cmp #10
+	bcc @d
+	adc #6
+@d:	adc #'0'
+	jmp fz_hold
+
+	+HEAD 0, "#S"
+fzx_hashs:
+	jsr fz_hashs
+	rtl
+fz_hashs:
+	jsr fz_hash
+	lda 0,x
+	ora 2,x
+	ora 4,x
+	ora 6,x
+	bne fz_hashs
+	rts
+
+	+HEAD 0, "#>"		; ( ud -- c-addr u )
+fzx_hashgt:
+	jsr fz_hashgt
+	rtl
+fz_hashgt:
+	+POPS
+	+STOS fv_hld
+	+PUSHS
+	sec
+	lda #FZ_HOLD & $ffff
+	sbc fv_hld
+	sta 0,x
+	lda #FZ_HOLD >> 16
+	sbc fv_hld+2
+	sta 2,x
+	rts
+
+	+HEAD 0, "SIGN"
+fzx_sign:
+	lda 2,x
+	php
+	+POPS
+	plp
+	bpl @r
+	lda #'-'
+	jsr fz_hold
+@r:	rtl
+
+fz_fmtd:			; ( d -- c-addr u ) signed
+	lda 2,x
+	pha
+	bpl @p
+	jsl KB+fzx_dnegate
+@p:	jsr fz_lthash
+	jsr fz_hashs
+	pla
+	bpl @q
+	lda #'-'
+	jsr fz_hold
+@q:	jmp fz_hashgt
+
+fz_fmtu:			; ( u -- c-addr u )
+	+PUSHS
+	stz 0,x
+	stz 2,x
+fz_fmtud:			; ( ud -- c-addr u )
+	jsr fz_lthash
+	jsr fz_hashs
+	jmp fz_hashgt
+
+fz_typesp:			; TYPE then a space
+	jsl KB+fzx_type
+	lda #' '
+	jmp putc
+
+	+HEAD 0, "."
+fzx_dot:
+	jsl KB+fzx_stod
+	jsr fz_fmtd
+	jsr fz_typesp
+	rtl
+
+	+HEAD 0, "U."
+fzx_udot:
+	jsr fz_fmtu
+	jsr fz_typesp
+	rtl
+
+fz_typer:			; ( c-addr u n -- ) TYPE right aligned in n characters
+	sec
+	lda 0,x
+	sbc 4,x
+	sta d1
+	lda 2,x
+	sbc 6,x
+	sta d1+2
+	+POPS
+@l:	lda d1+2
+	bmi @t
+	ora d1
+	beq @t
+	lda #' '
+	jsr putc
+	+DEC32 d1
+	bra @l
+@t:	jsl KB+fzx_type
+	rts
+
+!macro WIDTHR {				; ( x w -- x ) w to the return stack (via w3)
+	+POPR w3
+}
+
+	+HEAD 0, ".R"		; ( n w -- )
+fzx_dotr:
+	+WIDTHR
+	lda w3+2
+	pha
+	lda w3
+	pha
+	jsl KB+fzx_stod
+	jsr fz_fmtd
+fz_typerw:
+	pla
+	sta w3
+	pla
+	sta w3+2
+	+PUSHR w3
+	jsr fz_typer
+	rtl
+
+	+HEAD 0, "U.R"
+fzx_udotr:
+	+WIDTHR
+	lda w3+2
+	pha
+	lda w3
+	pha
+	jsr fz_fmtu
+	bra fz_typerw
+
+	+HEAD 0, "D."
+fzx_ddot:
+	jsr fz_fmtd
+	jsr fz_typesp
+	rtl
+
+	+HEAD 0, "D.R"
+fzx_ddotr:
+	+WIDTHR
+	lda w3+2
+	pha
+	lda w3
+	pha
+	jsr fz_fmtd
+	bra fz_typerw
+
+	+HEAD 0, "UD."
+fzx_uddot:
+	jsr fz_fmtud
+	jsr fz_typesp
+	rtl
+
+; ---- files (fileid: the MLI's reference number; ior: 0, or the MLI's error)
+
+	+CONST "R/O", 1
+	+CONST "W/O", 2
+	+CONST "R/W", 3
+
+	+HEADI 0, "BIN", fzx_bin_r-fzx_bin
+fzx_bin:
+	lda 0,x
+	ora #$100
+	sta 0,x
+fzx_bin_r:	rtl
+
+fz_fidior:			; ( -- fileid ior ): A = the fileid, or carry and A = the error
+	pha
+	php
+	+PUSHS
+	+PUSHS
+	stz 2,x
+	stz 6,x
+	plp
+	pla
+	and #$00ff
+	bcs @e
+	sta 4,x
+	stz 0,x
+	rtl
+@e:	sta 0,x
+	stz 4,x
+	rtl
+
+	+HEAD 0, "OPEN-FILE"	; ( c-addr u fam -- fileid ior )
+fzx_openf:
+	+POPS
+	jsr fz_pathds
+	jsr fz_open
+	bra fz_fidior
+
+	+HEAD 0, "CREATE-FILE"	; ( c-addr u fam -- fileid ior )
+fzx_createf:
+	lda 0,x
+	sta d2
+	+POPS
+	jsr fz_pathds
+	stz d1
+	lda #$04		; TXT, or BIN
+	ldy d2
+	cpy #$100
+	bcc @t
+	lda #$06
+@t:	jsr fz_mkfile
+	bcs @e
+	jsr fz_open
+@e:	bra fz_fidior
+
+	+HEAD 0, "CLOSE-FILE"	; ( fileid -- ior )
+fzx_closef:
+	lda 0,x
+	+POPS
+	jsr fz_close
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "READ-FILE"	; ( c-addr u1 fileid -- u2 ior )
+fzx_readf:
+	lda 0,x
+	+SB
+	sta fv_rref
+	+WB
+	+POPS
+	+POPR d1
+	+POPR a0
+	lda #$ca
+fz_rwf:
+	jsr fz_rwall
+	bcc @ok
+	cmp #$4c		; the end of the file: what was read, no error
+	beq @ok
+	pha
+	+PUSHR d1
+	pla
+	sec
+	jsr fz_ior
+	rtl
+@ok:	+PUSHR d1
+	clc
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "WRITE-FILE"	; ( c-addr u fileid -- ior )
+fzx_writef:
+	lda 0,x
+	+SB
+	sta fv_rref
+	+WB
+	+POPS
+	+POPR d1
+	+POPR a0
+	lda #$cb
+	jsr fz_rwall
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "READ-LINE"	; ( c-addr u1 fileid -- u2 flag ior )
+fzx_readline:
+	lda 0,x
+	sta w2
+	+POPS
+	+POPR d1
+	+POPR a0
+	lda w2
+	jsr fz_rdline
+	bcc @ok
+	+PUSHS			; the end (ior 0) or an error
+	stz 0,x
+	stz 2,x
+	+PUSHS
+	stz 0,x
+	stz 2,x
+	+PUSHS
+	lda d0
+	and #$00ff
+	sta 0,x
+	stz 2,x
+	rtl
+@ok:	+PUSHR d1
+	+PUSHI -1
+	+PUSHI 0
+	rtl
+
+	+HEAD 0, "WRITE-LINE"	; ( c-addr u fileid -- ior )
+fzx_writeline:
+	lda 0,x
+	+SB
+	sta fv_rref
+	+WB
+	+POPS
+	+POPR d1
+	+POPR a0
+	lda #$cb
+	jsr fz_rwall
+	bcs @e
+	+LDI32 fv_cr, a0
+	lda #1
+	sta d1
+	stz d1+2
+	lda #$cb
+	jsr fz_rw
+@e:	jsr fz_ior
+	rtl
+
+fz_ref:				; fv_parm+1 = the fileid (the top, dropped), +0 = 2
+	lda #2
+	ldy #0
+	jsr fz_pb
+	lda 0,x
+	ldy #1
+	jsr fz_pb
+	lda 0,x
+	+SB
+	sta fv_rref
+	+WB
+	+POPS
+	rts
+
+fz_posres:			; ( -- ud ior ) the 24 bit number at fv_parm+2 (or the error)
+	bcs @e
+	ldy #2
+	jsr fz_g24
+	+PUSHR d0
+	+PUSHI 0
+	+PUSHI 0
+	rtl
+@e:	and #$00ff
+	sta w0
+	+PUSHI 0
+	+PUSHI 0
+	+PUSHR w0
+	stz 2,x
+	rtl
+
+	+HEAD 0, "FILE-SIZE"	; ( fileid -- ud ior )
+fzx_filesize:
+	jsr fz_ref
+	lda #$d1		; GET_EOF
+	jsr fz_mli
+	bra fz_posres
+
+	+HEAD 0, "FILE-POSITION"	; ( fileid -- ud ior )
+fzx_filepos:
+	jsr fz_ref
+	lda #$cf		; GET_MARK
+	jsr fz_mli
+	brl fz_posres
+
+fz_setpos:			; ( ud fileid -- ior ) the call A with the position
+	sta w2
+	jsr fz_ref
+	+POPS			; (the low cell; the high one must be 0)
+	+POPR d0
+	ldy #2
+	jsr fz_p24
+	lda w2
+	jsr fz_mli
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "REPOSITION-FILE"
+fzx_reposf:
+	lda #$ce		; SET_MARK
+	bra fz_setpos
+
+	+HEAD 0, "RESIZE-FILE"
+fzx_resizef:
+	lda #$d0		; SET_EOF
+	bra fz_setpos
+
+	+HEAD 0, "FLUSH-FILE"	; ( fileid -- ior )
+fzx_flushf:
+	jsr fz_ref
+	lda #1
+	ldy #0
+	jsr fz_pb
+	lda #$cd
+	jsr fz_mli
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "DELETE-FILE"	; ( c-addr u -- ior )
+fzx_deletef:
+	jsr fz_pathds
+	jsr fz_destroy
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "RENAME-FILE"	; ( c-addr1 u1 c-addr2 u2 -- ior )
+fzx_renamef:
+	+POPR d0
+	+POPR a0
+	jsr fz_setpath2
+	jsr fz_pathds
+	lda #2
+	ldy #0
+	jsr fz_pb
+	jsr fz_ppath
+	+LDI32 FZ_PATH2, d0
+	ldy #4
+	jsr fz_p24
+	lda #$c2
+	jsr fz_mli
+	jsr fz_ior
+	rtl
+
+	+HEAD 0, "INCLUDE-FILE"	; ( fileid -- ): interpret the file's lines, then close it
+fzx_inclf:
+	lda fv_incd
+	and #$00ff
+	cmp #3
+	bcc @1
+	+THROWN -256
+@1:	sta d2
+	+PUSHSRC
+	lda 0,x
+	sta fv_sid
+	stz fv_sid+2
+	ldy d2			; the file in fv_iref, the line buffer for this depth
+	+SB
+	sta fv_iref,y
+	+WB
+	lda d2
+	xba
+	clc
+	adc #FZ_LNB & $ffff
+	sta fv_src
+	lda #FZ_LNB >> 16
+	sta fv_src+2
+	+SB
+	inc fv_incd
+	+WB
+	stz fv_slen
+	stz fv_slen+2
+	stz fv_in
+	stz fv_in+2
+	stz fv_line
+	stz fv_line+2
+	+POPS
+	+PUSHI KB+fz_incl
+	jsl KB+fzx_catch
+	+POPR d0		; an error: where (unless a file inside said already)
+	+TST32 d0
+	beq @4
+	lda fv_eline
+	ora fv_eline+2
+	bne @4
+	+MOV32 fv_line, fv_eline
+	+MOV32 fv_src, fv_elsrc
+	+MOV32 fv_slen, fv_ellen
+@4:	lda d0+2
+	pha
+	lda d0
+	pha
+	+SB
+	dec fv_incd
+	+WB
+	lda fv_incd
+	and #$00ff
+	tay
+	+SB
+	lda #0
+	sta fv_iref,y
+	+WB
+	lda fv_sid
+	jsr fz_close
+	pla
+	sta d0
+	pla
+	sta d0+2
+	+POPSRC
+	jmp fz_throwd0
+
+fz_incl:			; interpret lines until the end of the file (an xt)
+	jsr fz_refill
+	bcs @r
+	jsr fz_interpret
+	bra fz_incl
+@r:	rtl
+
+	+HEAD 0, "INCLUDED"	; ( c-addr u -- )
+fzx_included:
+	jsr fz_pathds
+	phx			; (the name is the one EDIT edits next)
+	ldx #0
+@c:	lda FZ_PATH,x
+	sta FZ_LASTF,x
+	inx
+	inx
+	cpx #80
+	bcc @c
+	plx
+	jsr fz_open
+	bcc @ok
+	and #$00ff
+	ldy #0
+	jmp fz_throway
+@ok:	+PUSHS
+	sta 0,x
+	stz 2,x
+	jml KB+fzx_inclf
+
+	+HEAD 0, "INCLUDE"
+fzx_include:
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	+PUSHR a0
+	+PUSHR d0
+	jml KB+fzx_included
+
+; ---- saving programs
+
+	+HEAD 0, "SAVE"		; SAVE name: the dictionary as a program that starts Forth
+fzx_save:
+	stz d2
+	stz d2+2
+	bra fz_saveimg
+
+	+HEAD 0, "TURNKEY"	; ( xt "name" -- ) the dictionary as a program that runs xt
+fzx_turnkey:
+	+POPR d2
+fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0),
+	+MOV32 d2, fv_tmp	; to run the xt D2 (0: the interpreter)
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	jsr fz_setpath
+	jsr fz_sync
+	+MOV32 fv_tmp, d0
+	lda d0
+	sta FZI_BOOT
+	lda d0+2
+	sta FZI_BOOT+2
+	stz d1
+	lda #$06
+	jsr fz_mkfile
+	bcs @e
+	jsr fz_open
+	bcs @e
+	+SB
+	sta fv_rref
+	+WB
+	+LDI32 FZ_IMG, a0
+	sec
+	lda hp
+	sbc #FZ_IMG & $ffff
+	sta d1
+	lda hp+2
+	sbc #FZ_IMG >> 16
+	sta d1+2
+	lda #$cb
+	jsr fz_rwall
+	pha
+	lda fv_rref
+	jsr fz_close
+	pla
+	and #$00ff
+	bne @e
+	lda #0
+	sta FZI_BOOT
+	sta FZI_BOOT+2
+	+PSTR "Saved "
+	+PUSHS
+	sec
+	lda hp
+	sbc #FZ_IMG & $ffff
+	sta 0,x
+	lda hp+2
+	sbc #FZ_IMG >> 16
+	sta 2,x
+	jsl KB+fzx_udot
+	+PSTR "bytes\r"
+	rtl
+@e:	pha
+	lda #0
+	sta FZI_BOOT
+	sta FZI_BOOT+2
+	pla
+	and #$00ff
+	ldy #0
+	jmp fz_throway
+
+; ---- the IML
+
+!macro OSCALL {				; around a call into the system: X, D and DB kept
+	phx
+	phd
+	phb
+}
+!macro OSBACK {
+	rep #$30
+	plb
+	pld
+	plx
+}
+
+FZ_ETRAMP	= $0c30		; JSL the editor's +3, the table (24 bits), RTL
+
+	+HEAD 0, "EDIT"		; EDIT [name]: the screen editor on a file (the last one
+fzx_edit:			; INCLUDEd or EDITed if there's no name), in the free memory
+	jsr fz_pname
+	beq @1
+	jsr fz_setlast
+@1:	lda FZ_LASTF
+	and #$00ff
+	bne @2
+	jmp fz_noname
+@2:	lda EDITVEC		; an editor? (JML to "IMLEDITR" at +8)
+	and #$00ff
+	cmp #$5c
+	beq *+5
+	brl @no
+	lda EDITVEC+1
+	sta a1
+	lda EDITVEC+3
+	and #$00ff
+	sta a1+2
+	ldy #8
+	lda [a1],y
+	cmp #$4d49		; "IM"
+	beq *+5
+	brl @no
+	ldy #10
+	lda [a1],y
+	cmp #$454c		; "LE"
+	beq *+5
+	brl @no
+	clc			; the buffer: from HERE + 256 (a page) to FZ_LIMIT
+	lda hp
+	adc #$1ff
+	and #$ff00
+	sta d0
+	lda hp+2
+	adc #0
+	sta d0+2
+	+MOV32 d0, a0
+	lda #0
+	+SB
+	sta [a0]
+	+WB
+	lda d0
+	sta fv_etab
+	lda d0+1
+	sta fv_etab+1
+	sec
+	lda #FZ_LIMIT & $ffff
+	sbc d0
+	sta d1
+	lda #FZ_LIMIT >> 16
+	sbc d0+2
+	sta d1+2
+	bne @big
+	lda d1
+	cmp #$400
+	bcs @big
+	jmp fz_dfull
+@big:	lda d1
+	sta fv_etab+3
+	lda d1+1
+	sta fv_etab+4
+	lda #FZ_LASTF & $ffff
+	sta fv_etab+9
+	lda #FZ_LASTF >> 16
+	+SB
+	sta fv_etab+11
+	lda #$22		; the trampoline: JSL editor+3, the table, RTL
+	sta FZ_ETRAMP
+	+WB
+	clc
+	lda a1
+	adc #3
+	sta FZ_ETRAMP+1
+	lda a1+2
+	adc #0
+	+SB
+	sta FZ_ETRAMP+3
+	+WB
+	lda #fv_etab
+	sta FZ_ETRAMP+4
+	lda #$6b00		; (bank 0), RTL
+	sta FZ_ETRAMP+6
+	+OSCALL
+	jsl FZ_ETRAMP
+	+OSBACK
+	rtl
+@no:	+PSTR "No editor\r"
+	rtl
+
+	+HEAD 0, "FILER"
+fzx_filer:
+	lda #FZ_NEST
+	sta fv_nest
+	+OSCALL
+	jsl FILERVEC
+	+OSBACK
+	stz fv_nest
+	rtl
+
+	+HEAD 0, "CAT"		; CAT [path]: a catalog
+fzx_cat:
+	jsr fz_pname
+	beq @0
+	jsr fz_setpath
+	lda #FZ_PATH & $ffff
+	ldy #FZ_PATH >> 16
+	bra @1
+@0:	lda #0
+	tay
+@1:	+OSCALL
+	tyx
+	jsl CATVEC
+	+OSBACK
+	rtl
+
+	+HEAD 0, "MODE"
+fzx_mode:
+	lda 0,x
+	+POPS
+	jsr fz_setmode
+	rtl
+
+	+HEAD 0, "PAGE"
+fzx_page:
+	+SB
+	lda #0
+	sta IO_CON_CURSORH
+	sta IO_CON_CURSORV
+	lda #' '
+	sta IO_CON_CHAROUT
+	sta IO_CON_CLS
+	+WB
+	rtl
+
+	+HEAD 0, "AT-XY"
+fzx_atxy:
+	lda 0,x
+	+SB
+	sta IO_CON_CURSORV
+	+WB
+	+POPS
+	lda 0,x
+	+SB
+	sta IO_CON_CURSORH
+	+WB
+	+POPS
+	rtl
+
+	+HEAD 0, "COLOR"
+fzx_color:
+	lda 0,x
+	+SB
+	sta IO_CON_COLOR
+	+WB
+	+POPS
+	rtl
+
+	+HEAD 0, "COLD"
+fzx_cold:
+	jsr fz_fresh
+	jsr fz_init
+	+PSTR "Dictionary empty\r"
+	jmp fz_quit
+
+; ---- tools
+
+	+HEAD 0, ".S"		; <depth> and the items, the top last
+fzx_dots:
+	jsl KB+fzx_depth
+	lda #'<'
+	jsr putc
+	jsr fz_fmtu
+	jsl KB+fzx_type
+	+PSTR "> "
+	stx w3
+	ldy #DSX0-4
+@l:	sty w3+2
+	cpy w3			; (w3: X, set below)
+	bcc @e
+	+PUSHS
+	lda FDP,y
+	sta 0,x
+	lda FDP+2,y
+	sta 2,x
+	jsl KB+fzx_dot
+	ldy w3+2
+	dey
+	dey
+	dey
+	dey
+	bra @l
+@e:	rtl
+
+	+HEAD 0, "?"
+fzx_quest:
+	jsl KB+fzx_fetch
+	jml KB+fzx_dot
+
+	+HEAD 0, "DUMP"		; ( addr u -- ) in hex, 16 bytes a line
+fzx_dump:
+	+POPR d2
+	+POPR a2
+@l:	+TST32 d2
+	bne *+5
+	brl @r
+	jsr fz_crx
+	+MOV32 a2, d0
+	jsr phex24
+	lda #':'
+	jsr putc
+	+MOV32 a2, a3
+	lda #16
+	sta d3
+	+MOV32 d2, d4
+@h:	+TST32 d4
+	beq @p
+	lda #' '
+	jsr putc
+	lda [a3]
+	jsr phex8
+	+INC32 a3
+	+DEC32 d4
+	dec d3
+	bne @h
+	bra @t
+@p:	+PSTR "   "		; (pad a short line)
+	dec d3
+	bne @p
+@t:	+PSTR "  "
+	lda #16
+	sta d3
+@c:	+TST32 d2
+	beq @r
+	lda [a2]
+	and #$00ff
+	cmp #' '
+	bcc @d
+	cmp #127
+	bcc @o
+@d:	lda #'.'
+@o:	jsr putc
+	+INC32 a2
+	+DEC32 d2
+	dec d3
+	bne @c
+	brl @l
+@r:	jsr fz_crx
+	rtl
+
+	+HEAD 0, "WORDS"	; the names, the newest first
+fzx_words:
+	jsr fz_crx
+	+MOV32 lt, a2
+	stz d2			; (the column)
+@l:	+TST32 a2
+	beq @x
+	ldy #4
+	lda [a2],y
+	bit #$20
+	bne @n
+	and #$1f
+	sta d3
+	sec			; past column 70: a new line first
+	adc d2
+	cmp #72
+	bcc @1
+	jsr fz_crx
+	lda d3
+	inc
+@1:	sta d2
+	clc
+	lda a2
+	adc #5
+	sta a0
+	lda a2+2
+	adc #0
+	sta a0+2
+	lda d3
+	sta d0
+	stz d0+2
+	jsr fz_ptype
+	lda #' '
+	jsr putc
+@n:	ldy #2
+	lda [a2],y
+	tay
+	lda [a2]
+	sta a2
+	sty a2+2
+	bra @l
+@x:	jsr fz_crx
+	rtl
+
+; ---- conditional compiling
+
+fz_streq:			; Z if the name A0 (length D0) is the counted string at KB+A (upper
+	sta a1			; case; the name's case ignored)
+	lda #KB >> 16
+	sta a1+2
+fz_streq2:			; the same, the counted string at A1. Keeps A1
+	lda [a1]
+	and #$00ff
+	cmp d0
+	bne @x
+	lda d0
+	beq @n
+	ldy #0
+@l:	lda [a0],y
+	and #$00ff
+	cmp #'a'
+	bcc @1
+	cmp #'z'+1
+	bcs @1
+	sbc #$1f
+@1:	sta w1
+	iny
+	lda [a1],y
+	and #$00ff
+	cmp w1
+	bne @x
+	cpy d0
+	bcc @l
+	lda #0
+@x:	rts
+@n:	lda #1
+	rts
+
+fz_skip:			; skip words (and lines) up to the [THEN] (or with A nonzero,
+	+SB			; [ELSE]) that matches
+	sta fv_selse
+	+WB
+	stz fv_sdep
+	stz fv_sdep+2
+@l:	jsr fz_pname
+	bne @2
+	jsr fz_refill
+	bcc @l
+	rts
+@2:	lda #fzs_if
+	jsr fz_streq
+	bne @3
+	inc fv_sdep
+	bra @l
+@3:	lda #fzs_else
+	jsr fz_streq
+	bne @4
+	lda fv_sdep
+	bne @l
+	lda fv_selse
+	and #$00ff
+	beq @l
+	rts
+@4:	lda #fzs_then
+	jsr fz_streq
+	bne @l
+	lda fv_sdep
+	beq @x
+	dec fv_sdep
+	bra @l
+@x:	rts
+fzs_if:		!tx 4, "[IF]"
+fzs_else:	!tx 6, "[ELSE]"
+fzs_then:	!tx 6, "[THEN]"
+
+	+HEAD $80, "[IF]"
+fzx_bif:
+	lda 0,x
+	ora 2,x
+	php
+	+POPS
+	plp
+	bne @r
+	lda #1
+	jsr fz_skip
+@r:	rtl
+
+	+HEAD $80, "[ELSE]"
+fzx_belse:
+	lda #0
+	jsr fz_skip
+	rtl
+
+	+HEAD $80, "[THEN]"
+fzx_bthen:
+	rtl
+
+	+HEAD $80, "[DEFINED]"
+fzx_bdef:
+	jsr fz_pname
+	jsr fz_find
+	+PUSHS
+	lda #0			; (found: carry clear: -1)
+	sbc #0
+	sta 0,x
+	sta 2,x
+	rtl
+
+	+HEAD $80, "[UNDEFINED]"
+fzx_bundef:
+	jsr fz_pname
+	jsr fz_find
+	+PUSHS
+	jmp fz_flag
+
+; ---- strings
+
+	+HEAD 0, "COMPARE"	; ( c-addr1 u1 c-addr2 u2 -- n )
+fzx_compare:
+	+POPR d2		; u2
+	+POPR a1		; c-addr2
+	+POPR d1		; u1
+	+TOS a0			; c-addr1
+@l:	+TST32 d1		; either one ended?
+	beq @e1
+	+TST32 d2
+	beq @gt
+	lda [a0]
+	and #$00ff
+	sta w0
+	lda [a1]
+	and #$00ff
+	cmp w0
+	bcc @gt			; the first's byte is bigger
+	bne @lt
+	+INC32 a0
+	+INC32 a1
+	+DEC32 d1
+	+DEC32 d2
+	bra @l
+@e1:	+TST32 d2		; the first ended: equal if the second did too
+	beq @eq
+@lt:	lda #$ffff
+	bra @s
+@eq:	lda #0
+@s:	sta 0,x
+	sta 2,x
+	rtl
+@gt:	lda #1
+	sta 0,x
+	stz 2,x
+	rtl
+
+	+HEADI 0, "/STRING", fzx_sstring_r-fzx_sstring	; ( c-addr u n -- c-addr+n u-n )
+fzx_sstring:
+	sec
+	lda 4,x
+	sbc 0,x
+	sta 4,x
+	lda 6,x
+	sbc 2,x
+	sta 6,x
+	clc
+	lda 8,x
+	adc 0,x
+	sta 8,x
+	lda 10,x
+	adc 2,x
+	sta 10,x
+	inx
+	inx
+	inx
+	inx
+fzx_sstring_r:	rtl
+
+	+HEAD 0, "-TRAILING"	; ( c-addr u -- c-addr u2 )
+fzx_trailing:
+	lda 4,x
+	sta a0
+	lda 6,x
+	sta a0+2
+@l:	lda 0,x
+	ora 2,x
+	beq @r
+	clc
+	lda a0
+	adc 0,x
+	sta w0
+	lda a0+2
+	adc 2,x
+	sta w0+2
+	+DEC32 w0
+	lda [w0]
+	and #$00ff
+	cmp #' '
+	bne @r
+	lda 0,x
+	bne @d
+	dec 2,x
+@d:	dec 0,x
+	bra @l
+@r:	rtl
+
+	+HEAD 0, "SEARCH"	; ( c-addr1 u1 c-addr2 u2 -- c-addr3 u3 flag )
+fzx_search:
+	+TOS d2			; u2
+	lda 4,x			; c-addr2
+	sta a2
+	lda 6,x
+	sta a2+2
+	lda 8,x			; u1
+	sta d1
+	lda 10,x
+	sta d1+2
+	lda 12,x		; c-addr1
+	sta a0
+	lda 14,x
+	sta a0+2
+@l:	lda d1+2		; u1 < u2: not there
+	cmp d2+2
+	bne @c0
+	lda d1
+	cmp d2
+@c0:	bcc @no
+	+MOV32 a0, a3		; here?
+	+MOV32 a2, a1
+	+MOV32 d2, d3
+@c:	+TST32 d3
+	beq @yes
+	lda [a1]
+	eor [a3]
+	and #$00ff
+	bne @n
+	+INC32 a1
+	+INC32 a3
+	+DEC32 d3
+	bra @c
+@n:	+INC32 a0
+	+DEC32 d1
+	bra @l
+@yes:	+POPS
+	lda a0
+	sta 8,x
+	lda a0+2
+	sta 10,x
+	lda d1
+	sta 4,x
+	lda d1+2
+	sta 6,x
+	lda #$ffff
+	sta 0,x
+	sta 2,x
+	rtl
+@no:	+POPS
+	stz 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, "ENVIRONMENT?"	; ( c-addr u -- false ): nothing is answered
+fzx_env:
+	+POPS
+	stz 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, "MS"		; ( u -- ) wait u milliseconds (the clock's)
+fzx_ms:
+@l:	lda 0,x
+	ora 2,x
+	beq @r
+	+SB
+	sta IO_CLOCK_UPD
+	lda IO_CLOCK_MS+1
+	sta w0
+@w:	sta IO_CLOCK_UPD
+	lda IO_CLOCK_MS+1
+	cmp w0
+	beq @w
+	+WB
+	lda 0,x
+	bne @d
+	dec 2,x
+@d:	dec 0,x
+	bra @l
+@r:	+POPS
+	rtl
+
+	+HEAD 0, "TIME&DATE"	; ( -- sec min hour day month year )
+fzx_timedate:
+	+SB
+	sta IO_CLOCK_UPD
+	+WB
+	lda IO_CLOCK_SEC
+	jsr @p
+	lda IO_CLOCK_MIN
+	jsr @p
+	lda IO_CLOCK_HOUR
+	jsr @p
+	lda IO_CLOCK_DOM
+	jsr @p
+	lda IO_CLOCK_MON
+	inc
+	jsr @p
+	+PUSHS
+	lda IO_CLOCK_YEAR
+	sta 0,x
+	stz 2,x
+	rtl
+@p:	and #$00ff
+	+PUSHS
+	sta 0,x
+	stz 2,x
+	rts
+
+; ---- 64 bit integers (doubles: two cells, the high one on top)
+
+fz_dpop2:			; ( d1 d2 -- ) DQ = d1, DR = d2
+	lda 12,x
+	sta dq
+	lda 14,x
+	sta dq+2
+	lda 8,x
+	sta dq+4
+	lda 10,x
+	sta dq+6
+	lda 4,x
+	sta dr
+	lda 6,x
+	sta dr+2
+	lda 0,x
+	sta dr+4
+	lda 2,x
+	sta dr+6
+	txa
+	clc
+	adc #16
+	tax
+	rts
+
+fz_dpushq:			; ( -- d ) DQ
+	+PUSHS
+	+PUSHS
+	lda dq
+	sta 4,x
+	lda dq+2
+	sta 6,x
+	lda dq+4
+	sta 0,x
+	lda dq+6
+	sta 2,x
+	rts
+
+fz_dpushs:			; ( -- d ) DS
+	+PUSHS
+	+PUSHS
+	lda ds
+	sta 4,x
+	lda ds+2
+	sta 6,x
+	lda ds+4
+	sta 0,x
+	lda ds+6
+	sta 2,x
+	rts
+
+fz_dudiv:			; DQ / DR unsigned: DQ = the quotient, DS = the remainder. THROW
+	lda dr			; -10 if DR is 0
+	ora dr+2
+	ora dr+4
+	ora dr+6
+	bne @1
+	jmp fz_div0
+@1:	jmp fz_udivq
+
+fz_drneg:			; DR = -DR
+	sec
+	lda #0
+	sbc dr
+	sta dr
+	lda #0
+	sbc dr+2
+	sta dr+2
+	lda #0
+	sbc dr+4
+	sta dr+4
+	lda #0
+	sbc dr+6
+	sta dr+6
+	rts
+
+fz_ddiv:			; DQ / DR signed, symmetric: DQ = the quotient, DS = the remainder
+	lda dq+6		; (the dividend's sign)
+	sta w2
+	eor dr+6
+	sta w2+2
+	lda dq+6
+	bpl @1
+	jsr fz_dqneg
+@1:	lda dr+6
+	bpl @2
+	jsr fz_drneg
+@2:	jsr fz_dudiv
+	lda w2+2
+	bpl @3
+	jsr fz_dqneg
+@3:	lda w2
+	bpl @4
+	sec
+	lda #0
+	sbc ds
+	sta ds
+	lda #0
+	sbc ds+2
+	sta ds+2
+	lda #0
+	sbc ds+4
+	sta ds+4
+	lda #0
+	sbc ds+6
+	sta ds+6
+@4:	rts
+
+	+HEAD 0, "D*"		; ( d1 d2 -- d3 ) the low 64 bits of the product
+fzx_dstar:
+	jsr fz_dpop2		; lo1*lo2 (64), plus (hi1*lo2 + lo1*hi2) << 32
+	+MOV32 dq, fv_tmp	; lo1
+	+MOV32 dq+4, fv_tmp2	; hi1
+	+MOV32 dr, fv_tmp3	; lo2
+	+MOV32 dr+4, fv_ptmp	; hi2
+	+MOV32 fv_tmp2, d0	; hi1 * lo2
+	+MOV32 fv_tmp3, d1
+	jsr fz_umul
+	+MOV32 dq, w3
+	+MOV32 fv_tmp, d0	; lo1 * hi2
+	+MOV32 fv_ptmp, d1
+	jsr fz_umul
+	+ADD32 dq, w3
+	+MOV32 fv_tmp, d0	; lo1 * lo2
+	+MOV32 fv_tmp3, d1
+	jsr fz_umul
+	clc
+	lda dq+4
+	adc w3
+	sta dq+4
+	lda dq+6
+	adc w3+2
+	sta dq+6
+	jsr fz_dpushq
+	rtl
+
+	+HEAD 0, "D/"
+fzx_dslash:
+	jsr fz_dpop2
+	jsr fz_ddiv
+	jsr fz_dpushq
+	rtl
+
+	+HEAD 0, "DMOD"
+fzx_dmod:
+	jsr fz_dpop2
+	jsr fz_ddiv
+	jsr fz_dpushs
+	rtl
+
+	+HEAD 0, "D/MOD"	; ( d1 d2 -- drem dquot )
+fzx_dslmod:
+	jsr fz_dpop2
+	jsr fz_ddiv
+fz_dpush2:
+	jsr fz_dpushs
+	jsr fz_dpushq
+	rtl
+
+	+HEAD 0, "UD/MOD"	; ( ud1 ud2 -- urem uquot )
+fzx_udslmod:
+	jsr fz_dpop2
+	jsr fz_dudiv
+	bra fz_dpush2
+
+fz_dlt:				; ( d1 d2 -- d1 d2 ) N set if d1 < d2 (signed)
+	jsr fz_dsub
+	bvc @v
+	eor #$8000
+@v:	ora #0
+	rts
+
+fz_dkeep2:			; ( d1 d2 -- d2 )
+	lda 0,x
+	sta 8,x
+	lda 2,x
+	sta 10,x
+	lda 4,x
+	sta 12,x
+	lda 6,x
+	sta 14,x
+fz_dkeep1:			; ( d1 d2 -- d1 )
+	txa
+	clc
+	adc #8
+	tax
+	rtl
+
+	+HEAD 0, "DMAX"
+fzx_dmax:
+	jsr fz_dlt
+	bmi fz_dkeep2
+	bra fz_dkeep1
+
+	+HEAD 0, "DMIN"
+fzx_dmin:
+	jsr fz_dlt
+	bmi fz_dkeep1
+	bra fz_dkeep2
+
+	+HEADI 0, "D2*", fzx_d2star_r-fzx_d2star
+fzx_d2star:
+	asl 4,x
+	rol 6,x
+	rol 0,x
+	rol 2,x
+fzx_d2star_r:	rtl
+
+	+HEADI 0, "D2/", fzx_d2slash_r-fzx_d2slash
+fzx_d2slash:
+	lda 2,x
+	cmp #$8000
+	ror 2,x
+	ror 0,x
+	ror 6,x
+	ror 4,x
+fzx_d2slash_r:	rtl
+
+	+HEADI 0, "D0<", fzx_dzless_r-fzx_dzless
+fzx_dzless:
+	lda 2,x
+	inx
+	inx
+	inx
+	inx
+	asl
+	lda #0
+	sbc #0
+	eor #$ffff
+	sta 0,x
+	sta 2,x
+fzx_dzless_r:	rtl
+
+fz_dflag:			; ( d1 d2 -- f ): the flag carry (set: true)
+	php
+	txa
+	clc
+	adc #12
+	tax
+	plp
+	jmp fz_flag
+
+	+HEAD 0, "DU<"
+fzx_duless:
+	jsr fz_dsub		; (carry clear: d1 < d2: make it set)
+	lda #0
+	rol
+	eor #1
+	lsr
+	bra fz_dflag
+
+	+HEAD 0, "D>"
+fzx_dgreater:			; d2 < d1
+	sec
+	lda 4,x
+	sbc 12,x
+	lda 6,x
+	sbc 14,x
+	lda 0,x
+	sbc 8,x
+	lda 2,x
+	sbc 10,x
+	bvc @v
+	eor #$8000
+@v:	asl
+	bra fz_dflag
+
+	+HEAD 0, "D<>"
+fzx_dne:
+	jsr fz_dsub
+	lda dq
+	ora dq+2
+	ora dq+4
+	ora dq+6
+	cmp #1
+	bra fz_dflag
+
+	+HEAD 0, "UD.R"		; ( ud n -- )
+fzx_uddotr:
+	+WIDTHR
+	lda w3+2
+	pha
+	lda w3
+	pha
+	jsr fz_fmtud
+	jmp fz_typerw
+
+; ---- reals: 80 bit (the FPU's Intel extended format), three cells on the data stack
+;
+; In memory a real is 12 bytes: the 10 bytes as the FPU's FACC holds them (little endian),
+; then 2 zero bytes. On the stack it's those bytes as three cells, the first cell (the
+; lowest address) on top, as 2@ does: so the stack holds the 12 bytes in order. The FPU
+; (README "Floating point") does the work.
+
+FACC		= IO+$e0
+FARG		= IO+$f0
+FPINT		= IO+$d8
+FPASCII		= IO+$c0
+FPCOND		= IO+$bf
+FP_CONST	= IO+$40
+FP_MUL		= IO+$42
+FP_DIV		= IO+$43
+FP_ADD		= IO+$44
+FP_SUB		= IO+$45
+FP_LN		= IO+$46
+FP_ILOAD	= IO+$47
+FP_EXP		= IO+$49
+FP_SIN		= IO+$4a
+FP_COS		= IO+$4b
+FP_TAN		= IO+$4c
+FP_ATN		= IO+$4d
+FP_POW		= IO+$4e
+FP_CMP		= IO+$4f
+FP_FROMA	= IO+$50
+FP_TOAG		= IO+$51
+FP_FUNC		= IO+$52
+FP_CLASS	= IO+$53
+FP_ISAVEC	= IO+$54
+FP_TOAF		= IO+$55
+FP_TOAE		= IO+$56
+FPX		= $20		; a command's bit 5: extended (80 bit); bit 6: FARG
+
+!macro FPCMD .reg, .v {			; the FPU command v to the register reg
+	+SB
+	lda #.v
+	sta .reg
+	+WB
+}
+
+fz_fpopa:			; pop a real into FACC
+	lda 0,x
+	sta FACC
+	lda 2,x
+	sta FACC+2
+	lda 4,x
+	sta FACC+4
+	lda 6,x
+	sta FACC+6
+	lda 8,x
+	sta FACC+8
+	txa
+	clc
+	adc #12
+	tax
+	rts
+
+fz_fpopb:			; pop a real into FARG
+	lda 0,x
+	sta FARG
+	lda 2,x
+	sta FARG+2
+	lda 4,x
+	sta FARG+4
+	lda 6,x
+	sta FARG+6
+	lda 8,x
+	sta FARG+8
+	txa
+	clc
+	adc #12
+	tax
+	rts
+
+fz_fpusha:			; push FACC
+	txa
+	sec
+	sbc #12
+	tax
+	lda FACC
+	sta 0,x
+	lda FACC+2
+	sta 2,x
+	lda FACC+4
+	sta 4,x
+	lda FACC+6
+	sta 6,x
+	lda FACC+8
+	sta 8,x
+	stz 10,x
+	rts
+
+fz_fop2:			; ( r1 r2 -- r3 ): r1 to FACC, r2 to FARG, the operation at A2
+	jsr fz_fpopb
+	jsr fz_fpopa
+	lda #FPX
+	+SB
+	sta [a2]
+	+WB
+	jsr fz_fpusha
+	rtl
+
+fz_fop1:			; ( r1 -- r2 ): the unary operation D2 at A2 on FACC
+	jsr fz_fpopa
+	lda d2
+	+SB
+	sta [a2]
+	+WB
+	jsr fz_fpusha
+	rtl
+
+!macro FOP2 .n, .reg {
+	+HEAD 0, .n
+	+LDI32 .reg, a2
+	bra fz_fop2
+}
+
+	+FOP2 "F+", FP_ADD
+	+FOP2 "F-", FP_SUB
+	+FOP2 "F*", FP_MUL
+
+	+HEAD 0, "F/"
+fzx_fslash:
+	jsr fz_fpopb
+	jsr fz_fpopa
+	+FPCMD FP_DIV, FPX
+	lda FPCOND
+	and #$0080
+	bne @z
+	jsr fz_fpusha
+	rtl
+@z:	+THROWN -42
+
+	+HEAD 0, "F**"
+fzx_fpow:
+	+LDI32 FP_POW, a2
+	brl fz_fop2
+
+!macro FUN .n, .reg, .c {
+	+HEAD 0, .n
+	+LDI32 .reg, a2
+	lda #.c
+	sta d2
+	brl fz_fop1
+}
+
+	+FUN "FNEGATE", FP_FUNC, FPX+3
+	+FUN "FABS", FP_FUNC, FPX+2
+	+FUN "FSQRT", FP_FUNC, FPX+1
+	+FUN "FLOOR", FP_FUNC, FPX+4
+	+FUN "FCEIL", FP_FUNC, FPX+5
+	+FUN "FTRUNC", FP_FUNC, FPX+6
+	+FUN "FROUND", FP_FUNC, FPX+7
+	+FUN "FASIN", FP_FUNC, FPX+8
+	+FUN "FACOS", FP_FUNC, FPX+9
+	+FUN "FLOG", FP_FUNC, FPX+0
+	+FUN "FLN", FP_LN, FPX
+	+FUN "FEXP", FP_EXP, FPX
+	+FUN "FSIN", FP_SIN, FPX
+	+FUN "FCOS", FP_COS, FPX
+	+FUN "FTAN", FP_TAN, FPX
+	+FUN "FATAN", FP_ATN, FPX
+
+	+HEAD 0, "PI"
+fzx_pi:
+	+FPCMD FP_CONST, FPX+16	; (memio_driver.c: 0-5, 10, 100, -1..-5, -10, then pi = 16)
+	jsr fz_fpusha
+	rtl
+
+fz_fcmp:			; ( r1 r2 -- ) A = FPCOND after FACC (r1) vs FARG (r2):
+	jsr fz_fpopb		; 1 equal, 2 less, 4 greater, 8 unordered
+	jsr fz_fpopa
+	+FPCMD FP_CMP, FPX
+	lda FPCOND
+	and #$00ff
+	rts
+
+!macro FCMP .n, .m {
+	+HEAD 0, .n
+	jsr fz_fcmp
+	and #.m
+	cmp #1
+	+PUSHS
+	jmp fz_flag
+}
+
+	+FCMP "F=", 1
+	+FCMP "F<", 2
+	+FCMP "F>", 4
+
+	+HEAD 0, "F0="
+fzx_fzeq:
+	jsr fz_fpopa
+	+FPCMD FP_CLASS, FPX
+	lda FPCOND
+	and #1
+	cmp #1
+	+PUSHS
+	jmp fz_flag
+
+	+HEAD 0, "F0<"
+fzx_fzless:
+	jsr fz_fpopa
+	+FPCMD FP_CLASS, FPX
+	lda FPCOND
+	and #2
+	cmp #1
+	+PUSHS
+	jmp fz_flag
+
+fz_fcmp2:			; ( r1 r2 -- r1 r2 ) A = FPCOND for r1 vs r2 (both kept)
+	lda 12,x
+	sta FACC
+	lda 14,x
+	sta FACC+2
+	lda 16,x
+	sta FACC+4
+	lda 18,x
+	sta FACC+6
+	lda 20,x
+	sta FACC+8
+	lda 0,x
+	sta FARG
+	lda 2,x
+	sta FARG+2
+	lda 4,x
+	sta FARG+4
+	lda 6,x
+	sta FARG+6
+	lda 8,x
+	sta FARG+8
+	+FPCMD FP_CMP, FPX
+	lda FPCOND
+	and #$00ff
+	rts
+
+	+HEAD 0, "FMAX"		; ( r1 r2 ): r1 < r2: r2
+fzx_fmax:
+	jsr fz_fcmp2
+	and #2
+	bne fzx_fnip
+	bra fzx_fdrop
+
+	+HEAD 0, "FMIN"
+fzx_fmin:
+	jsr fz_fcmp2
+	and #2
+	bne fzx_fdrop
+	bra fzx_fnip
+
+	+HEADI 0, "FDUP", fzx_fdup_r-fzx_fdup
+fzx_fdup:
+	txa
+	sec
+	sbc #12
+	tax
+	lda 12,x
+	sta 0,x
+	lda 14,x
+	sta 2,x
+	lda 16,x
+	sta 4,x
+	lda 18,x
+	sta 6,x
+	lda 20,x
+	sta 8,x
+	lda 22,x
+	sta 10,x
+fzx_fdup_r:	rtl
+
+	+HEADI 0, "FDROP", fzx_fdrop_r-fzx_fdrop
+fzx_fdrop:
+	txa
+	clc
+	adc #12
+	tax
+fzx_fdrop_r:	rtl
+
+	+HEADI 0, "FNIP", fzx_fnip_r-fzx_fnip	; ( r1 r2 -- r2 )
+fzx_fnip:
+	lda 0,x
+	sta 12,x
+	lda 2,x
+	sta 14,x
+	lda 4,x
+	sta 16,x
+	lda 6,x
+	sta 18,x
+	lda 8,x
+	sta 20,x
+	lda 10,x
+	sta 22,x
+	txa
+	clc
+	adc #12
+	tax
+fzx_fnip_r:	rtl
+
+	+HEAD 0, "FSWAP"
+fzx_fswap:
+	ldy #6
+	phx
+@l:	lda 0,x
+	pha
+	lda 12,x
+	sta 0,x
+	pla
+	sta 12,x
+	inx
+	inx
+	dey
+	bne @l
+	plx
+	rtl
+
+	+HEAD 0, "FOVER"
+fzx_fover:
+	txa
+	sec
+	sbc #12
+	tax
+	ldy #6
+	phx
+@l:	lda 24,x
+	sta 0,x
+	inx
+	inx
+	dey
+	bne @l
+	plx
+	rtl
+
+	+HEAD 0, "FROT"		; ( r1 r2 r3 -- r2 r3 r1 )
+fzx_frot:
+	stx w1			; r1 out (to the return stack), r2 r3 up 12 bytes, r1 on top
+	ldy #6
+@o:	lda 24,x
+	pha
+	inx
+	inx
+	dey
+	bne @o
+	lda w1			; (from the high end)
+	clc
+	adc #22
+	tax
+	ldy #12
+@m:	lda 0,x
+	sta 12,x
+	dex
+	dex
+	dey
+	bne @m
+	lda w1			; r1's words: the last one comes off first
+	clc
+	adc #10
+	tax
+	ldy #6
+@i:	pla
+	sta 0,x
+	dex
+	dex
+	dey
+	bne @i
+	ldx w1
+	rtl
+
+	+HEAD 0, "F@"		; ( addr -- r )
+fzx_ffetch:
+	+POPR w0
+	txa
+	sec
+	sbc #12
+	tax
+	lda [w0]
+	sta 0,x
+	ldy #2
+	lda [w0],y
+	sta 2,x
+	ldy #4
+	lda [w0],y
+	sta 4,x
+	ldy #6
+	lda [w0],y
+	sta 6,x
+	ldy #8
+	lda [w0],y
+	sta 8,x
+	ldy #10
+	lda [w0],y
+	sta 10,x
+	rtl
+
+	+HEAD 0, "F!"		; ( r addr -- )
+fzx_fstore:
+	+POPR w0
+fz_fstw0:			; (the real to W0)
+	lda 0,x
+	sta [w0]
+	ldy #2
+	lda 2,x
+	sta [w0],y
+	ldy #4
+	lda 4,x
+	sta [w0],y
+	ldy #6
+	lda 6,x
+	sta [w0],y
+	ldy #8
+	lda 8,x
+	sta [w0],y
+	ldy #10
+	lda 10,x
+	sta [w0],y
+	txa
+	clc
+	adc #12
+	tax
+	rtl
+
+	+HEAD 0, "F,"
+fzx_fcomma:
+	+MOV32 hp, w0
+	+ADDI32 12, hp
+	jsr fz_room
+	bra fz_fstw0
+
+	+HEAD 0, "FLOAT+"
+fzx_floatp:
+	clc
+	lda 0,x
+	adc #12
+	sta 0,x
+	bcc @r
+	inc 2,x
+@r:	rtl
+
+	+HEAD 0, "FLOATS"
+fzx_floats:
+	+TOS w0			; * 12
+	asl w0
+	rol w0+2
+	clc
+	lda 0,x
+	adc w0
+	sta w0
+	lda 2,x
+	adc w0+2
+	sta w0+2
+	asl w0
+	rol w0+2
+	asl w0
+	rol w0+2
+	+STOS w0
+	rtl
+
+	+HEAD $80, "FALIGN"	; (nothing to do)
+fzx_falign:
+	rtl
+
+	+HEAD $80, "FALIGNED"
+fzx_faligned:
+	rtl
+
+	+HEAD 0, "FVARIABLE"
+fzx_fvariable:
+	jsl KB+fzx_create
+	stz a0
+	stz a0+2
+	jsr fz_cl
+	jsr fz_cl
+	jsr fz_cl
+	rtl
+
+	+HEAD 0, "FCONSTANT"	; the code of FLITERAL, then RTL (copied in when it's compiled)
+fzx_fconstant:
+	lda #0
+	jsr fz_phdr
+	+MOV32 hp, fv_tmp
+	jsr fz_flit
+	lda #$6b
+	jsr fz_cb
+	sec
+	lda hp
+	sbc fv_tmp
+	dec
+	jsr fz_ilen
+	rtl
+
+	+HEAD $c0, "FLITERAL"
+fzx_fliteral:
+	jsr fz_flit
+	rtl
+fz_flit:			; compile the real on the stack as three literals (the deepest
+	lda 8,x			; first)
+	sta d0
+	lda 10,x
+	sta d0+2
+	jsr fz_lit
+	lda 4,x
+	sta d0
+	lda 6,x
+	sta d0+2
+	jsr fz_lit
+	+POPR d0
+	jsr fz_lit
+	+POPS
+	+POPS
+	stz fv_llit		; (not one literal: no peephole)
+	stz fv_llit+2
+	rts
+
+fz_fint:			; FPINT = the 64 bit integer DQ
+	lda dq
+	sta FPINT
+	lda dq+2
+	sta FPINT+2
+	lda dq+4
+	sta FPINT+4
+	lda dq+6
+	sta FPINT+6
+	rts
+
+	+HEAD 0, "S>F"
+fzx_stof:
+	jsl KB+fzx_stod
+	jml KB+fzx_dtof
+
+	+HEAD 0, "D>F"
+fzx_dtof:
+	lda 4,x
+	sta dq
+	lda 6,x
+	sta dq+2
+	lda 0,x
+	sta dq+4
+	lda 2,x
+	sta dq+6
+	+POPS
+	+POPS
+	jsr fz_fint
+	+FPCMD FP_ILOAD, FPX
+	jsr fz_fpusha
+	rtl
+
+fz_ftoint:			; ( r -- ) DQ = its integer part (truncated, 64 bits)
+	jsr fz_fpopa
+	+FPCMD FP_ISAVEC, FPX
+	lda FPCOND
+	and #$00ff
+	bne @big
+	lda FPINT
+	sta dq
+	lda FPINT+2
+	sta dq+2
+	lda FPINT+4
+	sta dq+4
+	lda FPINT+6
+	sta dq+6
+	rts
+@big:	+THROWN -43
+
+	+HEAD 0, "F>D"
+fzx_ftod:
+	jsr fz_ftoint
+	jsr fz_dpushq
+	rtl
+
+	+HEAD 0, "F>S"
+fzx_ftos:
+	jsr fz_ftoint
+	+PUSHR dq
+	rtl
+
+; text: >FLOAT and the number reader use the FPU's FP_FROM_ASCII on a cleaned up copy
+
+fz_realnum:			; the name A0 (length D0) as a real: carry clear, the real
+	lda fv_base		; pushed and D1 = 3; carry set if it isn't one. Only in
+	cmp #10			; decimal: [-|+]digits[.digits][E[-|+][digits]][R], with
+	bne @no			; an E or an R
+	jsr fz_rtext
+	bcs @no
+	lda d3
+	beq @no
+	+FPCMD FP_FROMA, FPX
+	lda FPCOND
+	and #$40
+	bne @no
+	jsr fz_fpusha
+	lda #3
+	sta d1
+	clc
+	rts
+@no:	sec
+	rts
+
+; the real A0 (length D0) to FPASCII, made up for strtold: carry set if its form is wrong.
+; D3 nonzero if it had an E or R. A2 = the end; D4 = the digits
+fz_rtext:
+	+LDI32 FPASCII, a1
+	stz d3
+	stz d4
+	lda d0+2
+	beq *+5
+	brl @bad
+	lda d0
+	bne *+5
+	brl @bad
+	cmp #31
+	bcc *+5
+	brl @bad
+	clc
+	adc a0
+	sta a2
+	lda a0+2
+	adc #0
+	sta a2+2
+	+DEC32 a2		; R at the end
+	lda [a2]
+	+INC32 a2
+	and #$00df
+	cmp #'R'
+	bne @s
+	+DEC32 a2
+	inc d3
+@s:	jsr @end
+	bne *+5
+	brl @bad
+	lda [a0]		; a sign
+	and #$00ff
+	cmp #'-'
+	beq @sg
+	cmp #'+'
+	bne @m
+@sg:	jsr @copy
+@m:	jsr @dig		; digits
+	jsr @end
+	beq @e
+	lda [a0]
+	and #$00ff
+	cmp #'.'
+	bne @x
+	jsr @copy
+	jsr @dig
+@x:	lda d4
+	beq @bad
+	jsr @end
+	beq @e
+	lda [a0]		; E
+	+INC32 a0
+	and #$00df
+	cmp #'E'
+	bne @bad
+	jsr @put
+	inc d3
+	stz d4
+	jsr @end
+	beq @z
+	lda [a0]
+	and #$00ff
+	cmp #'-'
+	beq @es
+	cmp #'+'
+	bne @ed
+@es:	jsr @copy
+@ed:	jsr @dig
+	lda d4
+	bne @y
+@z:	lda #'0'		; (no exponent digits: 0)
+	jsr @put
+@y:	jsr @end
+	bne @bad
+	bra @ok
+@e:	lda d4			; (a mantissa without digits)
+	beq @bad
+@ok:	lda #0
+	jsr @put
+	clc
+	rts
+@bad:	sec
+	rts
+@end:	lda a0			; Z at the end
+	cmp a2
+	bne @r
+	lda a0+2
+	cmp a2+2
+@r:	rts
+@copy:	lda [a0]		; copy one character
+	+INC32 a0
+@put:	+SB
+	sta [a1]
+	+WB
+	+INC32 a1
+	rts
+@dig:	jsr @end
+	beq @r
+	lda [a0]
+	and #$00ff
+	cmp #'0'
+	bcc @r
+	cmp #'9'+1
+	bcs @r
+	jsr @copy
+	inc d4
+	bra @dig
+
+	+HEAD 0, ">FLOAT"	; ( c-addr u -- r true | false )
+fzx_tofloat:
+	+POPR d0
+	+POPR a0
+	+MOV32 a0, a2		; (blanks: 0)
+	+MOV32 d0, d1
+@b:	+TST32 d1
+	beq @zero
+	lda [a2]
+	and #$00ff
+	cmp #' '
+	bne @n
+	+INC32 a2
+	+DEC32 d1
+	bra @b
+@n:	jsr fz_rtext		; (an E or an R isn't needed here)
+	bcs @no
+	+FPCMD FP_FROMA, FPX
+	lda FPCOND
+	and #$40
+	bne @no
+	jsr fz_fpusha
+	+PUSHI -1
+	rtl
+@zero:	+FPCMD FP_CONST, FPX+0
+	jsr fz_fpusha
+	+PUSHI -1
+	rtl
+@no:	+PUSHI 0
+	rtl
+
+	+HEAD 0, "PRECISION"
+fzx_precision:
+	+PUSHR fv_fdig
+	rtl
+
+	+HEAD 0, "SET-PRECISION"
+fzx_setprec:
+	+POPR d0
+	lda d0+2
+	bne @1
+	lda d0
+	beq @1
+	cmp #19
+	bcc @2
+@1:	lda #17
+@2:	sta fv_fdig
+	stz fv_fdig+2
+	rtl
+
+fz_fout:			; ( r -- ) print the real with the conversion at A2 (D2 the digits
+	jsr fz_fpopa		; field), then a space
+	lda d2
+	+SB
+	sta [a2]
+	+WB
+	+LDI32 FPASCII, a0
+	jsr puts
+	lda #' '
+	jsr putc
+	rtl
+
+	+HEAD 0, "F."		; the shortest form, PRECISION significant digits
+fzx_fdot:
+	+LDI32 FP_TOAG, a2
+	lda fv_fdig
+	ora #FPX
+	sta d2
+	bra fz_fout
+
+	+HEAD 0, "FS."		; with an exponent, PRECISION digits in all
+fzx_fsdot:
+	+LDI32 FP_TOAE, a2
+	lda fv_fdig
+	dec
+	ora #FPX
+	sta d2
+	bra fz_fout
+
+	+HEAD 0, "FE."		; the same (engineering form isn't done)
+fzx_fedot:
+	bra fzx_fsdot
+
+	+HEAD 0, "F.R"		; ( r n -- ) fixed point, n digits after the point
+fzx_fdotf:
+	lda 0,x
+	and #$1f
+	ora #FPX
+	sta d2
+	+POPS
+	+LDI32 FP_TOAF, a2
+	brl fz_fout
+
+; ---- graphics: BASIC's Graphics section, drawn by the system ROM (sysgfx816.a, its SYS
+; functions 32-47: docs/mouse.md). The parameter block is FZ_GBLK: +0 D1 ... +20 D6, +24 A0
+
+GFX_SIZE	= 32
+GFX_CLS		= 33
+GFX_PEN		= 34
+GFX_GETPEN	= 35
+GFX_PLOT	= 36
+GFX_LINE	= 37
+GFX_RECT	= 38
+GFX_FILLRECT	= 39
+GFX_CIRCLE	= 40
+GFX_FILLCIRCLE	= 41
+GFX_GRADRECT	= 42
+GFX_GRADCIRCLE	= 43
+GFX_DITHER	= 44
+GFX_TEXT	= 45
+GFX_TEXTWIDTH	= 46
+
+fg_fc:	+THROWN -24
+
+fz_gsys:			; the SYS call A: an error is a THROW (5: not a graphics mode -260,
+	jsr fz_sys		; 2: a coordinate out of range -24, 1: no system ROM -260)
+	bcs @e
+	rts
+@e:	cmp #2
+	beq fg_fc
+	+THROWN -260
+
+fz_gpop:			; pop A cells into the block: the deepest to +0 (D1)
+	asl
+	asl
+	sta w1			; (the bytes)
+	phx
+	txa
+	clc
+	adc w1
+	tax			; (past the deepest)
+	ldy #0
+@l:	dex
+	dex
+	dex
+	dex
+	lda 0,x
+	sta FZ_GBLK,y
+	lda 2,x
+	sta FZ_GBLK+2,y
+	iny
+	iny
+	iny
+	iny
+	cpy w1
+	bcc @l
+	pla
+	clc
+	adc w1
+	tax
+	rts
+
+	+HEAD 0, "GR"		; ( mode -- ) 0-6, and a clear screen
+fzx_gr:
+	lda 2,x
+	bne fg_fc
+	lda 0,x
+	cmp #7
+	bcs fg_fc
+	+SB
+	sta IO_VIDMODE
+	+WB
+	+POPS
+	jml KB+fzx_grcls
+
+	+HEAD 0, "TEXT"		; ( mode -- ) 8, 9 or 10, and a clear screen
+fzx_text:
+	lda 2,x
+	beq *+5
+	brl fg_fc
+	lda 0,x
+	cmp #8
+	bcs *+5
+	brl fg_fc
+	cmp #11
+	bcc *+5
+	brl fg_fc
+	+POPS
+	jsr fz_setmode
+	rtl
+
+	+HEAD 0, "GRCLS"	; clear the graphics screen (DRAWPAGE) to black
+fzx_grcls:
+	lda #GFX_CLS
+	jsr fz_gsys
+	rtl
+
+fz_scrsz:			; the screen's size: D1 = width, D2 = height (pixels or characters)
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #7
+	bcs @t
+	lda #GFX_SIZE
+	jsr fz_gsys
+	+MOV32 FZ_GBLK, d1
+	+MOV32 FZ_GBLK+4, d2
+	rts
+@t:	stz d1+2
+	stz d2+2
+	ldy #80
+	sty d1
+	ldy #34
+	sty d2
+	cmp #9
+	beq @r
+	cmp #10
+	beq @x
+	ldy #40
+	sty d1
+	ldy #17
+	sty d2
+@r:	rts
+@x:	ldy #160
+	sty d1
+	ldy #68
+	sty d2
+	rts
+
+	+HEAD 0, "SCRW"
+fzx_scrw:
+	jsr fz_scrsz
+	+PUSHR d1
+	rtl
+
+	+HEAD 0, "SCRH"
+fzx_scrh:
+	jsr fz_scrsz
+	+PUSHR d2
+	rtl
+
+	+HEAD 0, "GRCOLOR"	; ( c -- ) 0-15, or 16 bits $RGB in modes 4-6
+fzx_grcolor:
+	lda 2,x
+	beq @1
+	jmp fg_fc
+@1:	lda #1
+	jsr fz_gpop
+	lda #GFX_PEN
+	jsr fz_gsys
+	rtl
+
+	+HEAD 0, "GRCOLOR@"
+fzx_grcolorf:
+	lda #GFX_GETPEN
+	jsr fz_gsys
+	+PUSHR FZ_GBLK
+	rtl
+
+	+HEAD 0, "PLOT"		; ( x y -- )
+fzx_plot:
+	lda #2
+	jsr fz_gpop
+	lda #GFX_PLOT
+	jsr fz_gsys
+	rtl
+
+!macro GFOUR .n, .f {			; ( x1 y1 x2 y2 -- )
+	+HEAD 0, .n
+	lda #.f
+	brl fz_gfour
+}
+
+fz_gfour:
+	pha
+	lda #4
+	jsr fz_gpop
+	pla
+	jsr fz_gsys
+	rtl
+
+	+GFOUR "LINE", GFX_LINE
+	+GFOUR "RECTANGLE", GFX_RECT
+	+GFOUR "FILLRECTANGLE", GFX_FILLRECT
+	+GFOUR "CIRCLE", GFX_CIRCLE
+	+GFOUR "FILLCIRCLE", GFX_FILLCIRCLE
+
+	+HEAD 0, "GRADRECTANGLE"	; ( x1 y1 x2 y2 start end degrees -- )
+fzx_gradrect:
+	lda #GFX_GRADRECT
+	bra fz_ggrad
+	+HEAD 0, "GRADCIRCLE"
+fzx_gradcirc:
+	lda #GFX_GRADCIRCLE
+fz_ggrad:
+	pha
+	lda 2,x			; the angle: 0-360 degrees, made a real (FPU form)
+	bne @fc
+	lda 0,x
+	cmp #361
+	bcs @fc
+	sta dq
+	stz dq+2
+	stz dq+4
+	stz dq+6
+	jsr fz_fint
+	+FPCMD FP_ILOAD, FPX
+	+POPS
+	lda 2,x			; the colours
+	ora 6,x
+	bne @fc
+	lda #6
+	jsr fz_gpop
+	+LDI32 FACC, FZ_GBLK+24
+	pla
+	jsr fz_gsys
+	rtl
+@fc:	jmp fg_fc
+
+	+HEAD 0, "DITHER"	; ( flag -- ) gradients dithered (true, the start) or banded
+fzx_dither:
+	lda #1
+	jsr fz_gpop
+	lda #GFX_DITHER
+	jsr fz_gsys
+	rtl
+
+	+HEAD 0, "DRAWTEXT"	; ( x y c-addr u -- ) in the system font, colour GRCOLOR
+fzx_drawtext:
+	lda 4,x			; c-addr: A0
+	sta FZ_GBLK+24
+	lda 6,x
+	sta FZ_GBLK+26
+	lda 0,x			; u: the third cell
+	sta 4,x
+	lda 2,x
+	sta 6,x
+	+POPS
+	lda #3
+	jsr fz_gpop
+	lda #GFX_TEXT
+	jsr fz_gsys
+	rtl
+
+	+HEAD 0, "TEXTWIDTH"	; ( c-addr u -- n ) DRAWTEXT's width in pixels
+fzx_textwidth:
+	+POPR FZ_GBLK+8
+	+POPR FZ_GBLK+24
+	lda #GFX_TEXTWIDTH
+	jsr fz_gsys
+	+PUSHR FZ_GBLK
+	rtl
+
+fz_pgarg:			; ( n -- ) A = n, 0-3
+	lda 2,x
+	bne @fc
+	lda 0,x
+	cmp #4
+	bcs @fc
+	+POPS
+	rts
+@fc:	jmp fg_fc
+
+	+HEAD 0, "VIEWPAGE"	; ( n -- ) the video page shown
+fzx_viewpage:
+	jsr fz_pgarg
+	+SB
+	sta IO_VIEWPAGE
+	+WB
+	rtl
+
+	+HEAD 0, "DRAWPAGE"	; ( n -- ) the page drawn on
+fzx_drawpage:
+	jsr fz_pgarg
+	+SB
+	sta IO_DRAWPAGE
+	+WB
+	rtl
+
+	+HEAD 0, "GRPAGE"	; ( n -- ) both (BASIC's PAGE n)
+fzx_grpage:
+	jsr fz_pgarg
+	+SB
+	sta IO_VIEWPAGE
+	sta IO_DRAWPAGE
+	+WB
+	rtl
+
+	+HEAD 0, "VIEWPAGE@"
+fzx_viewpagef:
+	lda IO_VIEWPAGE
+	bra fz_pgout
+	+HEAD 0, "DRAWPAGE@"
+fzx_drawpagef:
+	lda IO_DRAWPAGE
+fz_pgout:
+	and #3
+	+PUSHS
+	sta 0,x
+	stz 2,x
+	rtl
+
+; ---- HELP: the help text (forthhelp.txt made into forthhelp.bin, loaded at FZ_HELP)
+
+FZ_HELP		= $fb0000	; "IMLFHELP", then: a counted name, its text (13 ends a line), a 0
+
+	+HEAD 0, "HELP"		; ( "name" -- ) HELP alone: the topics
+fzx_help:
+	jsr fz_pname
+	bne @n
+	lda #(KB+fzx_htop) & $ffff
+	sta a0
+	lda #(KB+fzx_htop) >> 16
+	sta a0+2
+	lda #6
+	sta d0
+	stz d0+2
+@n:	lda FZ_HELP
+	cmp #$4d49		; "IMLFHELP"
+	beq *+5
+	brl @none
+	lda FZ_HELP+2
+	cmp #$464c
+	beq *+5
+	brl @none
+	lda FZ_HELP+4
+	cmp #$4548
+	beq *+5
+	brl @none
+	+LDI32 FZ_HELP+8, a1
+@l:	lda [a1]		; each entry
+	and #$00ff
+	bne @1
+	jmp @nf
+@1:	sta d1
+	jsr fz_streq2
+	beq @got
+	lda d1			; past the name and its text
+	sec
+	adc a1
+	sta a1
+	bcc @s
+	inc a1+2
+@s:	lda [a1]
+	+INC32 a1
+	and #$00ff
+	bne @s
+	bra @l
+@got:	lda d1			; its text, a screenful at a time
+	sec
+	adc a1
+	sta a2
+	lda a1+2
+	adc #0
+	sta a2+2
+	lda #34			; (the rows less 1, the columns: long lines wrap)
+	sta d4
+	lda #80
+	sta d6
+	lda IO_VIDMODE
+	and #$00ff
+	cmp #10
+	bne @r9
+	lda #68
+	sta d4
+	lda #160
+	sta d6
+@r9:	lda IO_VIDMODE
+	and #$00ff
+	cmp #8
+	bne @r8
+	lda #17
+	sta d4
+	lda #40
+	sta d6
+@r8:	dec d4
+	stz d3
+	jsr fz_crx
+@c0:	stz d5			; the column
+@c:	lda [a2]
+	+INC32 a2
+	and #$00ff
+	beq @done
+	cmp #13
+	beq @eol
+	jsr putc
+	inc d5
+	lda d5
+	cmp d6
+	bcc @c
+	inc d3			; (wrapped onto the next row)
+	stz d5
+	bra @c
+@eol:	inc d3
+	jsr fz_crx
+	lda d3
+	cmp d4
+	bcc @c0
+	lda [a2]
+	and #$00ff
+	beq @done
+	+PSTR "-- more --"
+	jsr getc
+	pha
+	+SB
+	lda #0
+	sta IO_CON_CURSORH	; (the prompt rubbed out)
+	+WB
+	+PSTR "          "
+	+SB
+	lda #0
+	sta IO_CON_CURSORH
+	+WB
+	pla
+	cmp #27			; Esc: stop
+	beq @done
+	stz d3
+	bra @c0
+@done:	rtl
+@nf:	+PSTR "No help for "
+	jsr fz_ptype
+	+PSTR " (HELP lists the topics)\r"
+	rtl
+@none:	+PSTR "No help text (forthhelp.bin)\r"
+	rtl
+fzx_htop:	!tx "TOPICS"
+
+fz_lastrom	= LASTH		; the newest word in the ROM: the dictionary starts here
+
+fz_kend:

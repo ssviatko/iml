@@ -1,20 +1,38 @@
-IML Forth (Z80)
-==============
+IML Forth
+=========
 
-The Z80 machine has a Forth in ROM (zforth.z80). It's a native code compiler: a colon
-definition becomes Z80 machine code, with no inner interpreter. Programs compiled with
-it can be saved as ordinary BIN files, and the filer's RU runs them directly. This
-document covers the design, the memory it uses, how it compiles, saving and running
-programs, and every word (the language reference is at the end).
+Each of the IML's three machines has a Forth in ROM:
+
+- **Z80:** zforth.z80 and its banks (zfh.z80 ... zfx.z80).
+- **68000:** forth68.s, at $FF4000.
+- **65816:** forth816.a, at $FF4000.
+
+All three are the same language, word for word, with the same stack effects: 32 bit
+cells, 64 bit doubles, 80 bit reals, BASIC's graphics and a HELP system. The same source
+runs on all three. All three are native code compilers: a colon definition becomes the
+CPU's own machine code, with no inner interpreter. Programs compiled with them can be saved
+as ordinary BIN files, and the filer's RU runs them directly.
+
+What differs is the machine underneath. The Z80 has 64K of memory, so an address on it is
+a cell like anywhere else but must be $0000-$FFFF (a bigger one is error -9), and its
+dictionary is about 24K. The 68000 and 65816 have a flat 16MB.
+
+This document describes the Z80 Forth first: starting it, the workflow, saving and running
+programs, how it compiles, and the memory it uses. Almost all of it holds for the 68000
+and 65816 too. "Numbers, reals, graphics and HELP" covers what all three have beyond the
+basics, and "The 68000 and 65816" what's different on them. "Working with files" and
+"Working with strings" apply to all three. The language reference is at the end.
 
 It follows Forth 2012. It has the whole Core word set, most of Core Extensions, the
-Exception, File Access and String word sets (with a few words left out), parts of
-Double-Number, Facility, Programming-Tools and Search-Order (FIND only), and words of its
-own for the IML (EDIT, FILER, CAT, MODE, SAVE, TURNKEY ...). Cells are 16 bits.
+Exception, File Access and String word sets (with a few words left out), Double-Number,
+Floating-Point (most of it), parts of Facility, Programming-Tools and Search-Order (FIND
+only), and words of its own for the IML (EDIT, FILER, CAT, MODE, SAVE, TURNKEY, the
+graphics, HELP ...).
 
 Contents: Starting Forth / A first session / From source to a program (the workflow) /
-Source files and the editor / Saving programs / How it works / Memory / Errors / Differences from Forth 2012 / Language
-reference.
+Source files and the editor / Saving programs / Working with files / Working with
+strings / How it works / Memory / Errors / Differences from Forth 2012 / Numbers, reals,
+graphics and HELP / The 68000 and 65816 / Language reference.
 
 
 Starting Forth
@@ -26,16 +44,24 @@ Starting Forth
 - From a program: CALL $0030, with HL = a counted pathname to INCLUDE first, or HL = 0.
   The vector pages Forth's ROM banks in, runs it, and puts the banks back when BYE
   returns. Every register can change.
+- On the 68000 and the 65816, FO works the same way in the monitor and in the filer.
+  From a program:
+  - 68000: `jsr $ff4000`, with A0 = a counted pathname or 0.
+  - 65816: `jsl $ff4000` in any mode, with A = the pathname's address bits 0-15 and
+    X = its bank (A = X = 0: no file).
+
+  BYE returns to the caller. On the 65816, P (the modes), the emulation flag, D and DB
+  come back as they were; A, X and Y can change.
 
 Forth prints its banner and the free dictionary space, then waits for a line:
 
-    IML Forth  26496 bytes free
+    IML Forth  24704 bytes free
 
 BYE goes back to the monitor or the filer (whichever started it). The dictionary stays in
 memory ($6000 up). Start Forth again later and your words are still there, as long as
 nothing has overwritten that memory. COLD empties the dictionary.
 
-The input line takes up to 159 characters; Backspace (or Delete) edits it and Return ends
+The input line takes up to 255 characters; Backspace (or Delete) edits it and Return ends
 it. After each line Forth prints " ok", or " compiled" when a colon definition is still
 open. Names are matched without regard to case: dup, DUP and Dup are the same word.
 Words are stored and listed in upper case.
@@ -151,7 +177,7 @@ file INCLUDE or EDIT used last, so the usual cycle is:
     edit                      \ fix it, ^O S to save, ^O X to leave
     include game.fs           \ again
 
-The editor's buffer is the free memory above the dictionary (HERE + 256 up to $C800). It
+The editor's buffer is the free memory above the dictionary (HERE + 256 up to $C100). It
 needs at least 1K free there. The editor's keys are the same as everywhere else on the IML:
 WordStar keys, ^O S saves, ^O X leaves (docs/editor.md). After EDIT, Forth's screen is
 back as it was.
@@ -205,18 +231,260 @@ loads the file at $6000, over the running dictionary. The program then refuses t
 ("Forth is running already"), but the dictionary has already been overwritten.
 
 
+Working with files
+------------------
+
+Forth's file words (Forth 2012's File Access set: the list is in the Language reference)
+work through the MLI, the IML's ProDOS-style file system (docs/mli.md). They're the same
+on all three machines, and so are the examples below. Here's how they map onto the MLI:
+
+- **Names** are ProDOS pathnames. A name without a leading / is looked up in the prefix,
+  which you set in the filer (P /FORTH) or by giving full names. Case doesn't matter.
+  Files are typed: CREATE-FILE makes a TXT file, or a BIN file if the access method has
+  BIN in it (`w/o bin create-file`). It replaces a file of the same name and type. A file
+  of another type isn't touched (MLI error $4A).
+- **A fileid** is the MLI's reference number for the open file. Up to three files can be
+  open at once in Forth, and each INCLUDE level holds one of them.
+- **An ior** is 0, or the MLI's error number (docs/mli.md lists them). The usual ones:
+
+  | Error | Meaning |
+  |-------|---------|
+  | $40 | bad pathname |
+  | $42 | too many files open |
+  | $44 | path not found |
+  | $45 | volume not found |
+  | $46 | file not found |
+  | $47 | duplicate name |
+  | $48 | disk full |
+  | $4A | a file of another type is in the way |
+  | $4C | end of file |
+
+  An ior passed to THROW prints as a message, for example
+  `MLI error $46 (file not found)`, and CATCH can catch it like any other error.
+- **Access methods** (R/O, W/O, R/W) are accepted but not checked: every open file can be
+  read and written.
+- **Lines.** WRITE-LINE ends a line with a return ($0D), as the screen editor does.
+  READ-LINE takes a return, a line feed, or both as a line's end, so Unix and DOS files
+  read correctly. A line longer than the buffer comes back in pieces.
+- **Positions and sizes** are unsigned doubles (ud): two cells. FILE-SIZE and FILE-POSITION return one, REPOSITION-FILE and RESIZE-FILE take one.
+  Files can be up to 16MB.
+
+**The usual pattern** is open, work, close. THROW turns every nonzero ior into an error,
+so a word doesn't need to check each result:
+
+    : wf  s" OUT.TXT" w/o create-file throw >r     \ the fileid on the return stack
+          s" first line" r@ write-line throw
+          s" second line" r@ write-line throw
+          r> close-file throw ;
+
+If an error happens between the open and the close, the file stays open (and holds one
+of the three slots) until it's closed. Where that matters, CATCH the work and close the
+file either way:
+
+    : with-file ( xt fileid -- )      \ run xt ( fileid -- ), then close the file
+          >r r@ swap catch  r> close-file drop  throw ;
+
+**Reading lines.** READ-LINE returns the line's length, a flag that's false at the end
+of the file, and an ior:
+
+    create lbuf 256 allot
+    : show ( c-addr u -- )            \ type a text file
+          r/o open-file throw >r
+          begin lbuf 256 r@ read-line throw while  lbuf swap type cr  repeat drop
+          r> close-file throw ;
+    : lines ( c-addr u -- n )         \ count its lines
+          r/o open-file throw >r 0
+          begin lbuf 256 r@ read-line throw nip while 1+ repeat
+          r> close-file throw ;
+    s" OUT.TXT" show  s" OUT.TXT" lines .
+
+**Appending.** Open the file (or make it if it isn't there), move to its end, write:
+
+    : open-log ( -- fileid )
+          s" LOG.TXT" r/w open-file
+          if drop s" LOG.TXT" w/o create-file throw then ;
+    : log ( c-addr u -- )             \ add a line to LOG.TXT
+          open-log >r
+          r@ file-size throw r@ reposition-file throw
+          r@ write-line throw  r> close-file throw ;
+    s" started" log
+
+**Blocks of bytes.** READ-FILE returns how many bytes it read: fewer than asked at the
+end of the file, and 0 after it. This copies a file 1K at a time (the copy is a BIN file):
+
+    create cbuf 1024 allot
+    : copy-file ( c-addr1 u1 c-addr2 u2 -- )     \ from the first name to the second
+          w/o bin create-file throw >r
+          r/o open-file throw
+          begin dup cbuf 1024 rot read-file throw ?dup while
+                cbuf swap r@ write-file throw
+          repeat
+          close-file throw  r> close-file throw ;
+    s" LOG.TXT" s" LOG.BAK" copy-file
+
+**A whole file in memory.** FILE-SIZE says how much to ALLOT:
+
+    : slurp ( c-addr u -- addr n )   \ the file's bytes, at HERE (kept: they're ALLOTted)
+          r/o open-file throw >r
+          r@ file-size throw drop    \ (the size's low cell)
+          here swap 2dup r@ read-file throw nip  dup allot
+          r> close-file throw ;
+    s" LOG.TXT" slurp type
+
+On the Z80 that's limited by the dictionary's free space (UNUSED); on the 68000 and
+65816, by the megabytes above HERE.
+
+**Records.** Fixed-size records go anywhere in a file with REPOSITION-FILE. UM*
+gives the position as the double it takes:
+
+    16 constant /rec   create rec /rec allot
+    : rec-pos ( n -- ud )         /rec um* ;
+    : put-rec ( n fileid -- )     >r rec-pos r@ reposition-file throw
+                                  rec /rec r> write-file throw ;
+    : get-rec ( n fileid -- )     >r rec-pos r@ reposition-file throw
+                                  rec /rec r> read-file throw drop ;
+    s" DATA.BIN" r/w bin create-file throw value data
+    rec /rec blank  s" first" rec swap move   0 data put-rec
+    rec /rec blank  s" second" rec swap move  1 data put-rec
+    0 data get-rec  rec /rec -trailing type           \ first
+    data close-file throw
+
+**Handling errors yourself.** Look at the ior instead of throwing it:
+
+    : try-open ( c-addr u -- )
+          r/o open-file ?dup if ." can't open it: MLI error $" hex . decimal drop exit then
+          ." opened " close-file throw ;
+    s" NOFILE" try-open               \ can't open it: MLI error $46
+
+DELETE-FILE and RENAME-FILE take names. RENAME-FILE renames within a directory, as the
+MLI does. Anything else, such as directories, catalogs or file types, is the filer's job:
+use FILER (Q comes back to Forth) or CAT.
+
+
+Working with strings
+--------------------
+
+Forth has no string type. A string is a block of characters (bytes) somewhere in memory,
+and words work on it through two numbers on the stack: its address and its length
+(`c-addr u`). Nothing marks where it ends, and nothing stops a word from writing past its
+end, so keep track of how big each buffer is.
+
+**Representations:**
+
+- **c-addr u**, the address and the length on the stack. Almost every word uses this
+  form: TYPE, COMPARE, SEARCH, the file words, and the words below.
+- **A counted string:** a length byte, then up to 255 characters. C" text" compiles one,
+  WORD returns one, and COUNT ( c-addr -- c-addr+1 u ) turns one into c-addr u. It's the
+  usual way to keep a string in a variable-like buffer, because the length goes with it.
+- Strings ending in a zero byte (as in C) aren't used by Forth or the MLI, though a
+  program can make them: write the characters, then a 0.
+
+**Where strings live:**
+
+- `S" text"` in a definition compiles the text into the definition. It's there for good,
+  and each run of the word gives the same address. Don't change it.
+- `S" text"` typed at the keyboard (interpreting) goes into one of two buffers, used in
+  turn. It survives the next S" but not the one after, so copy what you want to keep.
+  The buffers hold 256 characters each.
+- WORD's buffer, the pictured number buffer (<# ... #>) and PAD are reused by the words
+  that use them. Copy results out of them.
+- Your own buffers: `create name 256 allot` (or `256 buffer: name`) reserves space in the
+  dictionary for as long as the word exists.
+
+**The C library (string.h), word by word:**
+
+| C | Forth |
+|---|-------|
+| `strlen(s)` | the u of c-addr u (COUNT gives it for a counted string) |
+| `strcpy`, `memcpy`, `memmove` | MOVE ( from to u ), safe when the two overlap. CMOVE and CMOVE> copy upward and downward |
+| `strcmp`, `memcmp` | COMPARE ( c-addr1 u1 c-addr2 u2 -- -1/0/1 ) |
+| `strstr` | SEARCH ( c-addr1 u1 c-addr2 u2 -- c-addr3 u3 flag ): flag true and the rest of the string from the match, or false and the whole string |
+| `strchr` | SCAN (below) |
+| `strncpy`, a substring | /STRING ( c-addr u n -- c-addr+n u-n ) drops n from the front; `u min` (or `n min`) cuts the length |
+| trimming | -TRAILING drops spaces at the end; SKIP (below) drops them at the front |
+| `memset` | FILL ( c-addr u char ), ERASE (zeros), BLANK (spaces) |
+| `strcat` | $+! (below) |
+| `atoi`, `strtol` | >NUMBER, or STR>N (below) |
+| `itoa`, `sprintf("%d")` | <# #S #> (N>STR below), or . to print directly |
+| `toupper` on a string | UPCASE (below) |
+
+**A small string library.** These definitions work on all three Forths. $! and $+! keep
+counted strings in 256-byte buffers:
+
+    : $! ( c-addr u $ -- )       \ strcpy: set the counted string $ (up to 255)
+          >r 255 min dup r@ c! r> char+ swap move ;
+    : $+! ( c-addr u $ -- )      \ strcat: add to its end (it stops at 255)
+          >r r@ c@ 255 swap - min  r@ count + swap dup >r move
+          r> r@ c@ + r> c! ;
+    : scan ( c-addr u c -- c-addr' u' )    \ strchr: from the first c (u' = 0: none)
+          >r begin dup while over c@ r@ <> while 1 /string repeat then r> drop ;
+    : skip ( c-addr u c -- c-addr' u' )    \ past the leading c's
+          >r begin dup while over c@ r@ = while 1 /string repeat then r> drop ;
+    : upcase ( c-addr u -- )               \ in place
+          over + swap ?do
+            i c@ [char] a [char] z 1+ within if i c@ 32 - i c! then
+          loop ;
+    : str>n ( c-addr u -- n )    \ the digits at the front, in BASE (no sign)
+          0. 2swap >number 2drop d>s ;
+    : n>str ( n -- c-addr u )    \ in the pictured number buffer: copy it to keep it
+          dup abs s>d <# #s rot sign #> ;
+
+Using them:
+
+    create name 256 allot   create greeting 256 allot
+    s" Ada" name $!
+    s" Hello, " greeting $!  name count greeting $+!  s" !" greeting $+!
+    greeting count type                       \ Hello, Ada!
+    s" key=value" char = scan 1 /string type  \ value
+    s"    padded   " bl skip -trailing type   \ padded
+    s" 1234" str>n 1+ .                       \ 1235
+    -567 n>str greeting $!  greeting count type
+
+**Splitting a string** (as strtok does), with SCAN:
+
+    : fields ( c-addr u -- )     \ print each comma separated field on its own line
+          begin dup while
+            2dup [char] , scan  2swap drop  2 pick over - type cr
+            dup if 1 /string then
+          repeat 2drop ;
+    s" red,green,blue" fields
+
+**Building text** for a file or the screen: make it in a buffer with $! and $+!, then
+use `count`. For example, to write a numbered line to a file:
+
+    : numbered ( n fileid -- )
+          >r n>str greeting $!  s" : " greeting $+!  name count greeting $+!
+          greeting count r> write-line throw ;
+
+Two cautions:
+
+- MOVE, FILL and the words above trust the lengths you give them. Writing past a
+  buffer's end overwrites whatever comes next in memory. $! and $+! stop at 255
+  characters, but they assume a 256-byte buffer.
+- Words that read strings never change them, except UPCASE and anything else that
+  stores into the string. Don't use those on an `S" text"` inside a definition, because
+  that would change the definition.
+
+
 How it works
 ------------
 
+This is the Z80's Forth; the 68000's and 65816's work the same way with their own
+instructions.
+
 ### Registers
 
-    HL   the top of the data stack (TOS), always in a register
-    IX   the data stack pointer: (IX) is the second item; the stack grows down
-    SP   the return stack: CALL and RET use it, so it holds return addresses,
-         DO loop frames and >R values
-    A, BC, DE, IY, the flags and the alternate registers are free in every word
+    DE:HL  the top of the data stack (TOS), always in registers: HL the low 16 bits,
+           DE the high 16
+    IX     the data stack pointer: (IX) is the second item, 4 bytes, its low byte
+           first; the stack grows down
+    SP     the return stack: CALL and RET use it, so it holds return addresses,
+           DO loop frames and >R values (a cell is 4 bytes there too)
+    A, BC, IY, the flags and the alternate registers are free in every word
 
-So DUP is "push HL", DROP is "pop into HL", and + adds the second item to HL.
+So DUP stores DE:HL at IX-4, DROP loads DE:HL from (IX), and + adds the second item to
+DE:HL. Every cell is 32 bits, an address too: one above $FFFF is error -9 wherever an
+address is used (@, !, MOVE, TYPE, a file buffer ...). S@ and S! read and write 16 bits.
 
 ### The dictionary
 
@@ -230,33 +498,35 @@ Each word is a header followed by its code:
              compiles a CALL)
     +4+len   the code. The execution token (xt) is this address.
 
-The kernel's 247 words are a list in the ROM (banks $7B and $7C), and the dictionary in RAM
-links to its newest word. FIND searches the RAM words first, newest first, then the ROM.
+The kernel's 347 words are a list in the ROM (bank $7C), and the dictionary in RAM links
+to its newest word. FIND searches the RAM words first, newest first, then the ROM. A
+kernel word's xt is always in the core bank at $2000-$3FFF: a word whose code is in
+another bank has a 6 byte stub there (CALL far / the bank / its address), so an xt works
+from anywhere.
 
 ### Compiling
 
 `:` makes a header (hidden until `;`) and starts compiling at HERE. Each word in the
 definition compiles one of three ways:
 
-- An inline word (its inline length isn't 0) is copied: + becomes
-  CALL popde / ADD HL,DE, and @ becomes four instructions. These are the
-  small, common words: + - AND OR XOR INVERT NEGATE 1+ 1- 2* 2/ CELLS CELL+ CHAR+
-  @ C@ NIP HERE >BODY, and the return stack words (>R R> R@ 2>R 2R> 2R@ I J UNLOOP),
-  which must be inline because a CALL would push its own return address on top of
-  the return stack.
-- A constant, a variable or anything CREATEd (code CALL DUP / LD HL,n) compiles as a
-  literal.
+- An inline word (its inline length isn't 0) is copied: DUP, 1+, INVERT, @ and the like
+  become a few instructions. These are the small, common words, and the return stack
+  words (>R R> R@ 2>R 2R> I J UNLOOP), which must be inline because a CALL would push its
+  own return address on top of the return stack.
+- A constant, a variable or anything CREATEd (code CALL DUP / LD HL,lo / LD DE,hi)
+  compiles as a literal.
 - Anything else compiles CALL xt.
 
-A literal n compiles CALL DUP / LD HL,n (6 bytes). After a literal, the compiler folds
-the next word into it where it can (a peephole optimisation):
+A literal n compiles CALL DUP / LD HL,low / LD DE,high (9 bytes). After a literal whose
+high 16 bits are 0 (an address, a small number), the compiler folds the next word into it
+where it can (a peephole optimisation):
 
-    n @    ->  CALL DUP / LD HL,(n)        (a variable's value)
-    n !    ->  LD (n),HL / CALL DROP
-    n +    ->  LD DE,n / ADD HL,DE         (1 + and 2 + become INC HL)
-    n -    ->  LD DE,n / OR A / SBC HL,DE  (1 - becomes DEC HL)
+    n @    ->  CALL DUP / LD HL,(n) / LD DE,(n+2)        (a variable's value)
+    n !    ->  LD (n),HL / LD (n+2),DE / CALL DROP
+    n +    ->  LD BC,n / ADD HL,BC / JR NC,$+3 / INC DE
+    n -    ->  LD BC,n / OR A / SBC HL,BC / JR NC,$+3 / DEC DE
 
-so `count @ 1+ count !` is five instructions. The fold is never made across a place
+so `count @ 1+ count !` is eight instructions. The fold is never made across a place
 that's jumped to (a THEN or BEGIN between the literal and the word).
 
 Control structures compile to jumps:
@@ -268,12 +538,12 @@ Control structures compile to jumps:
     DO          CALL do                    (pushes a loop frame)
     LOOP        CALL loop / JP NZ,body     (+LOOP likewise)
     ?DO         CALL qdo / JP Z,end
-    LEAVE       POP DE / POP DE / JP end
+    LEAVE       POP BC (4 times) / JP end
     OF          CALL of / JP NZ,next
 
 A DO loop's frame on the return stack is two cells: the index minus the limit plus
-$8000 on top, and the limit plus $8000. I adds them. A loop ends when adding the step
-to the first cell overflows, which is exactly Forth's rule for crossing the boundary
+$80000000 on top, and the limit plus $80000000. I adds them. A loop ends when adding the
+step to the first cell overflows, which is exactly Forth's rule for crossing the boundary
 between limit-1 and limit, in either direction for +LOOP.
 
 `;` compiles a RET. If the definition's last word was compiled as a CALL, that CALL
@@ -282,31 +552,49 @@ RECURSE at the end of a definition is a loop that doesn't use the return stack. 
 consequence: a word called last in a definition that does R> DROP to "exit its caller"
 exits one level further than without the JP. Standard code doesn't do that.)
 
-CREATE compiles CALL DUP / LD HL,body / RET / NOP / NOP, and DOES> overwrites the RET
-and the NOPs with JP to the code after DOES>. A word CREATEd and then given DOES> is no
-longer inlined.
+CREATE compiles CALL DUP / LD HL,body / LD DE,0 / RET / NOP / NOP (12 bytes), and DOES>
+turns the RET and the NOPs into JP to the code after DOES>. A word CREATEd and then given
+DOES> is no longer inlined.
 
-VALUE compiles CALL DUP / LD HL,(body) / RET followed by the value: TO compiles
-LD (body),HL / CALL DROP. DEFER compiles JP action; IS changes the JP.
+VALUE compiles CALL DUP / LD HL,(body) / LD DE,(body+2) / RET followed by the value: TO
+compiles stores into the body. DEFER compiles JP action; IS changes the JP.
 
 ### Running
 
 Interpreting, the text interpreter calls each word's xt, then checks the stacks: an
-empty data stack popped (Stack underflow), more than 250 or so items (Stack overflow), or
-the return stack within 16 bytes of the data stack (Return stack overflow). Compiled code
-runs with no checks at all (that's where the speed comes from). A runaway recursion that
-isn't a tail call overruns the return stack, then Forth's variables, and the machine
-crashes; the monitor's reset (Ctrl-Alt-End in the consoles) gets you back.
+empty data stack popped (Stack underflow), more than 190 or so items (Stack overflow), or
+the return stack within 32 bytes of its end (Return stack overflow). Compiled code runs
+with no checks at all (that's where the speed comes from). A runaway recursion that isn't
+a tail call overruns the return stack, then Forth's variables, and the machine crashes;
+the monitor's reset (Ctrl-Alt-End in the consoles) gets you back.
 
 ### The ROM
 
-Forth is ROM banks $7B and $7C ($FF6000 and $FF8000), assembled for $2000-$5FFF as one
-16K block (about 10.5K of it used). The vector at $0030 pages both in, like the other
-vectors (docs/z80-rom-enlargement.md). While Forth runs, the MLI's vector pages the MLI
-in at $2000 for each call, and EDIT, FILER and CAT use their vectors, so Forth's code is
-paged out only inside those calls.
+The kernel is too big for the Z80's two 8K ROM windows, so it's in banks, made by
+zfgen.py from the sources (zfgen.py also checks that every word the 65816 Forth has is
+here, and that no bank refers to another's labels):
 
-The kernel starts with a jump table and its signature:
+    $7B  zforth.z80  the core, at $2000-$3FFF all the time Forth runs: the entries,
+                     the small words compiled code calls or inlines, the run time
+                     pieces, CATCH and THROW, and a stub for every banked word
+    $7C  zfh.z80     the word list (headers), FIND, WORDS
+    $7D  zfa.z80     the interpreter and the compiler
+    $7E  zfn.z80     numbers, arithmetic, doubles, the console, strings, tools
+    $7F  zff.z80     files, INCLUDE, SAVE and TURNKEY, the IML words
+    $74  zfr.z80     reals
+    $75  zfg.z80     graphics
+    $76  zfx.z80     HELP
+
+The banks other than the core are paged in at $4000-$5FFF, one at a time, by the stubs:
+a call into a bank pages it in, calls the code there and puts the bank that was there
+back, keeping every register and the flags. CATCH saves the $4000 bank and THROW puts it
+back. The vector at $0030 pages in banks $7B and $7C, like the other vectors
+(docs/z80-rom-enlargement.md). While Forth runs, the MLI's vector pages the MLI in at
+$2000 for each call, and EDIT, FILER and CAT use their vectors, so the core is paged out
+only inside those calls. HELP's text is in the Z80's ROM at $FD0000, outside the banks;
+HELP reads it by DMA.
+
+The core starts with a jump table and its signature:
 
     $2000  JP cold      (the vector's entry: HL = a counted path or 0)
     $2003  JP image     (a saved program's entry)
@@ -323,27 +611,32 @@ Memory
     $6070-$607F  the image header: the signature the program was saved with
                  ($6070, $6072), HERE ($6074), the newest word ($6076), the word
                  a TURNKEY program runs ($6078; 0 for SAVE)
-    $6080-$C7FF  the dictionary (about 26K); EDIT's buffer above HERE
-    $C800-$D3FF  three 1K I/O buffers: up to three files open at once
-    $D400-$D5DF  three line buffers, one for each INCLUDE level (160 each)
-    $D600-$D69F  the keyboard's input line
-    $D6A0-$D73F  two pathnames for the MLI
-    $D740-$D83F  WORD's buffer
-    $D840-$D907  two buffers for S" while interpreting (100 characters each)
-    $D908-$D957  the file EDIT edits next
-    $D958-$D97F  pictured numbers (<# ... #>), built down from $D980
-    $D980-$D9FF  PAD
-    $DA00-$DAFF  the kernel's variables
-    $DB00-$DCFF  the data stack (256 cells)
+    $6080-$C0FF  the dictionary (about 24K); EDIT's buffer, and a gradient's
+                 colour table (771 bytes), above HERE
+    $C100-$C3FF  three line buffers, one for each INCLUDE level (256 each)
+    $C400-$CFFF  three 1K I/O buffers: up to three files open at once
+    $D000-$D0FF  the keyboard's input line
+    $D100-$D2FF  two buffers for S" while interpreting (256 characters each)
+    $D300-$D39F  two pathnames for the MLI
+    $D3A0-$D49F  WORD's buffer
+    $D4A0-$D4EF  the file EDIT edits next
+    $D540-$D57F  reals: text in and out
+    $D580-$D67F  HELP: a piece of the help text
+    $D680-$D77F  pictured numbers (<# ... #>), built down from $D780
+    $D780-$D7FF  PAD
+    $D800-$D9FF  the kernel's variables (graphics and HELP have theirs here too)
+    $DA00-$DCFF  the data stack (192 cells)
     $DD00-$DFFF  the return stack
     $E000-$FFFF  as always: the soft switches, the system RAM (the MLI, the filer
-                 and the editor use theirs; Forth uses none)
+                 and the editor use theirs; Forth uses none, but HELP borrows the
+                 MLI's DMA block)
 
 $6000-$DFFF is the Z80's user RAM, through the four memory windows. Forth expects the
 windows mapped onto themselves, as they are at reset. A program may remap the $6000,
 $8000 and $A000 windows while it runs (to reach memory above 64K), as long as its own
 code and data aren't in them, but not the $C000 window: Forth's stacks and buffers are
-there.
+there. (The video windows, IO_Z80_ACROM, swap the $C000 window too, so Forth can't use
+them; the graphics words draw with the blitter instead.)
 
 The soft switches are memory, so C@ and C! reach them: $E011 C@ is the text color,
 $E000 C@ the number of keys waiting, and so on (memio_driver.h, docs/mouse.md,
@@ -364,15 +657,24 @@ message and the program ends.
     -4   Stack underflow
     -5   Return stack overflow
     -8   Dictionary full
+    -9   Invalid memory address  (on the Z80: an address above $FFFF)
     -10  Division by zero
+    -11  Result out of range
     -13  name ?                (an undefined word)
     -14  name is compile only
     -16  Name expected
     -19  Name too long         (31 characters at most)
     -21  DEFER not set
     -22  Control structures don't match
+    -23  Address alignment     (68000 only)
+    -24  Invalid number        (out of range for its type; a coordinate out of range)
     -32  Not a VALUE or a DEFER
+    -42  Real division by zero
+    -43  Real result out of range   (F>D, F>S)
+    -46  Invalid real
     -256 INCLUDE nested too deep
+    -258 Definition too long
+    -260 Not in a graphics mode
     1-255  MLI error $xx (file not found) ...: the ProDOS error from the MLI
            (docs/mli.md); the file words return these as their ior
 
@@ -382,8 +684,9 @@ Any other number prints "Error n".
 Differences from Forth 2012
 ---------------------------
 
-- Cells and addresses are 16 bits. Characters are bytes. There's no alignment: ALIGN,
-  ALIGNED and CHARS do nothing.
+- Cells and addresses are 32 bits (on the Z80 an address must be below $10000).
+  Characters are bytes. CHARS does nothing; ALIGN and ALIGNED round up to an even
+  address on the 68000 and do nothing on the Z80 and the 65816.
 - /MOD, / and MOD divide symmetrically (SM/REM). FM/MOD is there for floored division.
 - File names are ProDOS pathnames (the prefix applies to partial ones). WRITE-LINE ends a
   line with a return; READ-LINE (and INCLUDE) takes a return, a line feed or a return
@@ -393,12 +696,150 @@ Differences from Forth 2012
 - At most three files are open at once (each INCLUDE level counts as one).
 - READ-LINE treats a line longer than the buffer as several lines.
 - Words that aren't here: SAVE-INPUT RESTORE-INPUT, FILE-STATUS INCLUDE? REQUIRE REQUIRED, S\" [COMPILE] CONVERT EXPECT SPAN, the
-  floating point, locals, memory-allocation and search-order word sets (but FIND),
-  SEE, FORGET (use MARKER).
+  floating point stack (reals share the data stack), locals, memory-allocation and
+  search-order word sets (but FIND), SEE, FORGET (use MARKER).
 - ENVIRONMENT? answers false to everything.
 - A trailing tail call (see How it works) changes what R> DROP does in a word called
   last.
 - MS counts the clock's milliseconds ($E0A8): it's accurate to a millisecond.
+
+
+Numbers, reals, graphics and HELP
+---------------------------------
+
+All three Forths have these.
+
+**Cells and numbers.** A cell is 32 bits; a double is 64 bits (two cells, the high cell on
+top); a real is an 80 bit floating point number (three cells). A suffix on a number says
+its type, in any base:
+
+    123        a cell (32 bits, signed)
+    123U       unsigned 32 bit (0..4294967295)
+    123S       a short: a cell that must fit 16 bits (-32768..65535); S alone
+    123L       a signed 64 bit double
+    123UL      an unsigned 64 bit double (LU too)
+    1.5E3 2R   an 80 bit real: an E exponent or an R suffix
+    100000.    a double, the standard way (a point at the end)
+    $FFFFFFFFUL  a suffix works in hex too (U and L are never digits; nor is S)
+
+A number out of range for its type is error -24. Reals are read only in decimal.
+
+**Shorts** are for 16 bit values in memory: S@ ( addr -- n ) reads 16 bits sign
+extended to a cell, S! ( n addr -- ) writes the low 16 bits, and SVARIABLE name makes a
+2 byte variable for them. W@ and W! are the unsigned 16 bit versions. On the stack a short
+is an ordinary cell.
+
+**Doubles** have the full set of words: D+ D- D* D/ DMOD D/MOD UD/MOD DNEGATE DABS
+DMAX DMIN D2* D2/ M+ D0= D0< D= D<> D< D> DU<, and D. D.R UD. UD.R to print them.
+
+**Reals.** A real takes three cells on the data stack (12 bytes in memory: the FPU's 10
+byte form, then 2 zero bytes). It shares the stack with cells and doubles. The ordinary
+stack words don't know a real is three cells, so use FDUP FDROP FSWAP FOVER FROT FNIP.
+The FPU (README "Floating point") does the arithmetic:
+
+    2e0 fsqrt f.                       \ 1.414213562373095
+    : hyp ( r1 r2 -- r3 )  fdup f* fswap fdup f* f+ fsqrt ;
+    3e0 4e0 hyp f.                     \ 5
+    fvariable total  0e0 total f!
+    1.5e0 total f@ f+ total f!  total f@ f.
+    pi 4e0 f/ fsin f.                  \ 0.70710678118654752
+    7 s>f 2e0 f/ f.  10 s>f 3e0 f/ f>s .
+    8 set-precision  pi f.             \ 3.1415927
+
+The words are F+ F- F* F/ F** FNEGATE FABS FSQRT FLOOR FCEIL FTRUNC FROUND FSIN FCOS
+FTAN FASIN FACOS FATAN FLN FEXP FLOG PI, the comparisons F= F< F> F0= F0< FMAX FMIN,
+F@ F! F, FVARIABLE FCONSTANT FLITERAL FLOAT+ FLOATS FALIGN FALIGNED, the conversions S>F
+D>F F>S F>D >FLOAT, and the output words F. FS. FE. F.R PRECISION SET-PRECISION. F.
+prints PRECISION (at first 17) significant digits in the shortest form. FS. always uses an
+exponent. F.R ( r n -- ) prints n digits after the point.
+
+**Graphics.** The graphics words draw as BASIC's graphics statements do. On the 68000 and
+65816 both use the system ROM's graphics (docs/mouse.md, "Graphics"); the Z80 Forth has
+its own copy of the same routines (bank $75), which draw with the blitter, and makes the
+same pictures pixel for pixel. GR ( mode -- ) picks a graphics mode and clears it. Modes 0-3 have colours 0-15; modes 4-6 have 4096 colours ($RGB).
+TEXT ( mode -- ) goes back to a text mode (8, 9 or 10). Coordinates are cells, and
+anything off the screen is left out; on the Z80 they must be -8192 to 8191 (error -24).
+An error while a graphics mode is showing switches back to text so the message can be
+read. On the Z80 a gradient needs 771 bytes free above HERE for a colour table, and it
+takes its time: about 2 seconds for the whole of a mode 4 screen.
+
+    4 gr                                   \ 120 x 68, 4096 colours
+    $f00 grcolor  0 0 119 67 line          \ a red diagonal
+    $0f0 grcolor  10 10 50 40 fillrectangle
+    0 0 119 67 $00f $ff0 270 gradrectangle \ blue at the left to yellow
+    $fff grcolor  5 30 s" Hello" drawtext
+    key drop 9 text
+
+The words are GR TEXT GRCLS SCRW SCRH GRCOLOR GRCOLOR@ PLOT LINE RECTANGLE
+FILLRECTANGLE CIRCLE FILLCIRCLE GRADRECTANGLE GRADCIRCLE DITHER DRAWTEXT TEXTWIDTH, and
+the page words VIEWPAGE DRAWPAGE GRPAGE VIEWPAGE@ DRAWPAGE@. Draw on one page while
+showing another, then switch, for animation without flicker.
+
+**HELP.** Forth has its own help, as BASIC does:
+
+    HELP              the topics (STACK, ARITHMETIC, FILES, REALS, GRAPHICS ...)
+    HELP topic        a topic: an introduction and its words
+    HELP word         one word: its stack effect, what it does, an example
+
+A long entry stops at each screenful with "-- more --": any key goes on, and Esc stops.
+The text is forthhelp.txt, which make turns into forthhelp.bin. The 68000 and 65816
+servers load it into ROM bank $FB; on the Z80 it's in zromx.bin at $FD0000. HELP lists
+every word in the kernel: make checks that each one has an entry.
+
+
+The 68000 and 65816
+-------------------
+
+The 68000's Forth (forth68.s) and the 65816's (forth816.a) are the Z80's Forth on a bigger
+machine. A program written for one runs on the others unchanged, unless it depends on
+addresses above $FFFF (not on the Z80), byte order or alignment (below). Everything
+earlier in this document holds for them, except for what this section says.
+
+**Starting and leaving.** Use FO in the monitor or the filer, as on the Z80; the program
+entries are in "Starting Forth". The banner gives the free dictionary space,
+`IML Forth  13500160 bytes free`. BYE returns, and COLD empties the dictionary.
+
+**Memory** is flat: addresses are 24 bits, and code, data, strings and buffers can be
+anywhere and any size (the 65816 Forth crosses its 64K banks freely).
+
+| 68000 | 65816 | What |
+|-------|-------|------|
+| $010000-$0101FF | $000A00-$000BFF | the kernel's variables |
+| $010200-$0113FF | $010200-$0113FF | the input line, pathnames, WORD's and S"'s buffers, PAD, line buffers, 3 I/O buffers |
+| $018000-$01BFFF | $002000-$007FFF | the data stack |
+| $01C000-$01FFFF | $008040-$00DFFF | the return stack |
+| | $000900-$0009FF | the direct page (its work registers) |
+| | $000C00-$000C3F | the MLI call, the system ROM's parameter block, EDIT's call |
+| $020000-$0200FF | $020000-$0200FF | the image header: the stub a saved program starts with, HERE, the newest word |
+| $020100-$CFFFFF | $020100-$CFFFFF | the dictionary, about 13MB; EDIT's buffer above HERE |
+| $FF4000-$FFFFFF | $FF4000-$FFFFFF | the kernel (ROM) |
+| $FB0000-$FBFFFF | $FB0000-$FBFFFF | HELP's text (ROM) |
+
+The 65816's return stack begins just below the caller's stack when that is in
+$9000-$DFFF. That covers the monitor and BASIC, whose stacks are at $DFFF, so their frames
+are kept. Called from anywhere else (a program RU runs, with its stack in page 1), the
+return stack begins at $BFFF, which leaves $C000-$DFFF to the filer and monitor
+underneath.
+
+**Saving programs.** SAVE and TURNKEY work as on the Z80, but save memory from $020000
+to HERE. RU loads such a file at $020000 (the 68000 and 65816 filers' default) and runs
+it. A
+saved program is 68000 or 65816 code, so it runs only on the CPU, and the kernel, it was
+saved with. Elsewhere it prints "This program needs another Forth ROM". Don't RU one with
+FILER from inside Forth: RU would load it over the dictionary. FO in the filer that FILER
+started is refused ("Forth is running already").
+
+**EDIT** gives the editor all the memory from HERE + 256 up to $CFFFFF (it needs at least
+1K).
+
+**Byte order and alignment.** The 68000 is big endian; the 65816 and the Z80 are little
+endian. `@` and `!` on a cell agree on all three, but taking a cell apart with C@
+doesn't. Files of
+cells (WRITE-FILE from a cell array) written on one CPU read back byte-swapped on the
+other. The 68000 also needs cells and W@ W! S@ S! values on even addresses: `3 @` is
+error -23, "Address alignment". ALIGN and ALIGNED round up to an even address there and
+do nothing on the others. A program that runs on all three keeps cells aligned and
+doesn't depend on byte order.
 
 
 Language reference
@@ -409,6 +850,9 @@ any cell, d (and ud) a double cell (two cells, the high one on top), c a charact
 c-addr a character address, flag 0 (false) or -1 (true), xt an execution token. An
 inline word (I) is copied into definitions; a compile-only word (C) can only be used in
 definitions; an immediate word (Imm) runs while compiling.
+
+Doubles, reals and the graphics words are described in "Numbers, reals, graphics and
+HELP"; HELP gives every word's stack effect.
 
 ### Stack
 
@@ -479,6 +923,8 @@ definitions; an immediate word (Imm) runs while compiling.
 
     @  !     ( addr -- x )  ( x addr -- )            @ is I
     C@ C!    ( addr -- c )  ( c addr -- )            C@ is I
+    W@ W!    ( addr -- u )  ( x addr -- )            16 bits, unsigned
+    S@ S!    ( addr -- n )  ( n addr -- )            16 bits, signed (a short)
     +!       ( n addr -- )
     2@ 2!    ( addr -- x1 x2 )  ( x1 x2 addr -- )    x2 at addr, x1 after it
     FILL     ( addr u c -- )
@@ -490,10 +936,11 @@ definitions; an immediate word (Imm) runs while compiling.
     COUNT    ( c-addr -- c-addr+1 u )
     HERE     ( -- addr )                             the next free byte
     ALLOT    ( n -- )
-    ,  C,    ( x -- )  ( c -- )                      compile a cell, a byte
+    ,  C,  W,  ( x -- )                              compile a cell, a byte, 16 bits
     UNUSED   ( -- u )                                free dictionary bytes
-    CELL+ CELLS CHAR+ CHARS ALIGN ALIGNED            2 + / 2 * / 1 + / nothing
-    PAD      ( -- addr )                             128 bytes at $D980
+    CELL+ CELLS CHAR+ CHARS                          4 + / 4 * / 1 + / nothing
+    ALIGN ALIGNED                                    even (68000), else nothing
+    PAD      ( -- addr )                             128 bytes ($D780 on the Z80)
     BL       ( -- 32 )
 
 ### Defining words
@@ -504,7 +951,7 @@ definitions; an immediate word (Imm) runs while compiling.
     CREATE name  ( -- )                              name: ( -- addr ) its body
     DOES>    ( -- )                                  Imm C: what CREATEd words do
     >BODY    ( xt -- addr )                          I
-    VARIABLE name  2VARIABLE name
+    VARIABLE name  2VARIABLE name  SVARIABLE name     SVARIABLE: 2 bytes (S@ S!)
     CONSTANT name ( x -- )  2CONSTANT name ( x1 x2 -- )
     VALUE name ( x -- )      TO name ( x -- )        TO: Imm
     DEFER name               IS name ( xt -- )       IS: Imm

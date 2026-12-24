@@ -1,0 +1,2112 @@
+; zfa.z80 - the Z80 Forth's bank $7D (at $4000): starting, the interpreter, parsing, the
+; compiler and the defining words (zforth.z80 has the conventions)
+;
+; The routines here that take a name use fv_wa (where) and fv_wl (its length), as
+; fz_pname leaves them: DE:HL is TOS everywhere, so they don't pass things in DE.
+
+; ---------------------------------------------------------------- starting
+
+;@stub
+fzb_cold:			; HL = a counted pathname to INCLUDE first, or 0 (SP is Forth's)
+	push hl
+	call fz_valid		; a dictionary at $6000 already? Then it's kept
+	call nz,fz_fresh
+	call fz_init
+	call fz_pstr
+	defm "IML Forth  ",0
+	call fzx_unused
+	call fzx_udot
+	call fz_pstr
+	defm "bytes free",13,0
+	pop bc
+	ld a,b
+	or c
+	jp z,fz_quit
+	ld a,(bc)		; ( c-addr u ) of the name
+	inc bc
+	call fz_pushbc
+	call fz_pusha
+	ld bc,fzx_included
+	call fz_try
+	jp fz_quit
+
+;@stub
+fzb_image:			; a saved program: its word, or the interpreter
+	call fz_init
+	ld bc,(FZI_BOOT)
+	ld a,b
+	or c
+	jp z,fz_quit
+	call fz_try
+	jp fzx_bye
+
+fz_valid:			; Z if $6000 holds this kernel's dictionary
+	ld hl,(FZI_SIG1)
+	ld de,(fz_ksig1)
+	or a
+	sbc hl,de
+	ret nz
+	ld hl,(FZI_SIG2)
+	ld de,(fz_ksig2)
+	or a
+	sbc hl,de
+	ret nz
+	ld hl,(FZI_DP)		; HERE in FZ_DICT..FZ_LIMIT
+	ld de,FZ_DICT
+	or a
+	sbc hl,de
+	jr c,fzv_no
+	ld hl,(FZI_DP)
+	ld de,FZ_LIMIT
+	or a
+	sbc hl,de
+	jr nc,fzv_no
+	xor a
+	ret
+fzv_no:	or 1
+	ret
+
+fz_fresh:			; an empty dictionary: the stub and the header at $6000
+	ld hl,fzs_start
+	ld de,FZ_IMG
+	ld bc,fzs_end-fzs_start
+	ldir
+	ld hl,(fz_ksig1)
+	ld (FZI_SIG1),hl
+	ld hl,(fz_ksig2)
+	ld (FZI_SIG2),hl
+	ld hl,FZ_DICT
+	ld (FZI_DP),hl
+	ld hl,fz_lastrom
+	ld (FZI_LATEST),hl
+	ld hl,0
+	ld (FZI_BOOT),hl
+	ret
+
+fz_dsz:				; an empty data stack: what's below it reads as 0 (as on the
+	ld ix,FZ_DS0		; 68000), so does the TOS
+	ld hl,FZ_DS0
+	ld b,16
+fzdz_1:	ld (hl),0
+	inc hl
+	djnz fzdz_1
+	ld hl,0
+	ld de,0
+	ret
+
+fz_init:			; the variables, an empty data stack, input from the keyboard
+	ld hl,FV+2		; (everything 0 first, but fv_osp)
+	ld de,FV+3
+	ld bc,fv_end-FV-3
+	ld (hl),0
+	ldir
+	ld a,$c3		; (fz_far's JP)
+	ld (fv_fj),a
+	call fz_dsz
+	ld hl,10
+	ld (fv_base),hl
+	ld hl,17		; reals: 17 digits
+	ld (fv_fdig),hl
+	ld a,13
+	ld (fv_cr),a
+	xor a
+	ld (FZ_LASTF),a
+	call fzf_ginit		; graphics: the pen white, gradients dithered
+fz_kbsrc:			; input from the keyboard (an empty line)
+	push hl
+	ld hl,0
+	ld (fv_sid),hl
+	ld (fv_slen),hl
+	ld (fv_in),hl
+	ld (fv_in+2),hl
+	ld hl,FZ_TIB
+	ld (fv_src),hl
+	pop hl
+	ret
+
+; ---------------------------------------------------------------- QUIT and the interpreter
+
+;@stub
+fzb_quit:
+fz_quit:			; QUIT: an empty return stack, lines from the keyboard
+	ld sp,FZ_RS0
+	ld hl,0
+	ld (fv_hand),hl
+	ld (fv_state),hl
+	ld (fv_state+2),hl
+	call fzf_closeinc
+	call fz_kbsrc
+fzq_lp:	ld bc,fz_qline
+	call fz_try
+	jr fzq_lp
+
+fz_qline:			; read a line, interpret it, then " ok" (an xt: bank A is in)
+	call fz_kbsrc
+	call fz_refill
+	call fz_interpret
+	ld a,(fv_state)
+	or a
+	jr nz,fzq_c
+	call fz_pstr
+	defm " ok",13,0
+	ret
+fzq_c:	call fz_pstr
+	defm " compiled",13,0
+	ret
+
+fz_try:				; run the xt BC; an error (a THROW nothing CATCHes): print it
+	call fz_pushbc		; and start again with an empty stack
+	call fzx_catch
+	ld a,h
+	or l
+	or e
+	or d
+	jp z,fz_drop
+	jp fz_error
+
+;@stub
+fzb_interpret:
+fz_interpret:			; interpret the rest of the input line
+fzi_lp:	call fz_pname
+	ret z
+	call fzf_find
+	jr c,fzi_num
+	ld (fv_xt),bc
+	ld c,a			; (the flags)
+	ld a,(fv_state)
+	or a
+	jr z,fzi_exec
+	bit 7,c
+	jr nz,fzi_exec
+	ld bc,(fv_xt)		; compiling, and it isn't immediate
+	call fz_compxt
+	jr fzi_lp
+fzi_exec:
+	bit 6,c
+	jr z,fzi_x1
+	ld a,(fv_state)
+	or a
+	jp z,fz_conly
+fzi_x1:	ld bc,fzi_back
+	push bc
+	ld bc,(fv_xt)
+	push bc
+	ret
+fzi_back:			; the stacks still in range?
+	push hl
+	push ix
+	pop hl
+	ld bc,FZ_DS0+1
+	or a
+	sbc hl,bc
+	jr nc,fzi_under
+	push ix
+	pop hl
+	ld bc,FZ_DSLIM
+	or a
+	sbc hl,bc
+	jr c,fzi_over
+	ld hl,0
+	add hl,sp
+	ld bc,FZ_RSLIM
+	or a
+	sbc hl,bc
+	jr c,fzi_rover
+	pop hl
+	jr fzi_lp
+fzi_under:
+	ld a,-4
+	jp fz_thra
+fzi_over:
+	ld a,-3
+	jp fz_thra
+fzi_rover:
+	ld a,-5
+	jp fz_thra
+fzi_num:
+	call fzf_number
+	jp c,fz_undef
+	ld c,a
+	ld a,(fv_state)
+	or a
+	jr z,fzi_lp
+	ld a,c			; compiling: literals
+	cp 2
+	jr z,fzi_dbl
+	cp 3
+	jr z,fzi_real
+	call fz_lit
+	jp fzi_lp
+fzi_dbl:
+	call fzx_swap		; (the low cell first)
+	call fz_lit
+	call fz_lit
+	jp fzi_lp
+fzi_real:
+	call fzf_flit
+	jp fzi_lp
+
+fz_undef:			; THROW -13 (the word isn't defined) or -14 (it's compile only),
+	ld a,-13		; with the word for the message
+	jr fzu_1
+fz_conly:
+	ld a,-14
+fzu_1:	push af
+	push hl
+	push de
+	ld bc,(fv_wl)
+	ld a,b
+	or a
+	ld a,c
+	jr z,fzu_2
+	ld a,31
+fzu_2:	cp 32
+	jr c,fzu_3
+	ld a,31
+fzu_3:	ld de,fv_ewrd
+	ld (de),a
+	inc de
+	ld c,a
+	ld b,0
+	ld hl,(fv_wa)
+	or a
+	jr z,fzu_4
+	ldir
+fzu_4:	pop de
+	pop hl
+	pop af
+	jp fz_thra
+
+; ---------------------------------------------------------------- parsing
+
+;@stub
+fzb_pname:
+fz_pname:			; the next name in the input (blank delimited): fv_wa, and its
+	push hl			; length in fv_wl and BC; >IN goes past it and one delimiter.
+	push de			; Z if there's none (a character up to $20 is a blank). Keeps
+	ld hl,(fv_slen)		; DE:HL
+	ld de,(fv_in)
+	or a
+	sbc hl,de
+	jr c,fzp_none
+	jr z,fzp_none
+	ld b,h
+	ld c,l
+	ld hl,(fv_src)
+	add hl,de
+fzp_skip:
+	ld a,(hl)
+	cp ' '+1
+	jr nc,fzp_word
+	inc hl
+	dec bc
+	ld a,b
+	or c
+	jr nz,fzp_skip
+	jr fzp_none
+fzp_word:
+	ld (fv_wa),hl
+fzp_w1:	inc hl
+	dec bc
+	ld a,b
+	or c
+	jr z,fzp_e
+	ld a,(hl)
+	cp ' '+1
+	jr nc,fzp_w1
+fzp_e:	ld de,(fv_wa)
+	push hl
+	or a
+	sbc hl,de
+	ld (fv_wl),hl
+	pop hl
+	ld a,b
+	or c
+	jr z,fzp_e2
+	inc hl
+fzp_e2:	ld de,(fv_src)
+	or a
+	sbc hl,de
+	ld (fv_in),hl
+	ld bc,(fv_wl)
+	pop de
+	pop hl
+	ld a,1
+	or a
+	ret
+fzp_none:
+	ld hl,(fv_slen)
+	ld (fv_in),hl
+	ld hl,(fv_src)
+	add hl,de
+	ld (fv_wa),hl
+	ld bc,0
+	ld (fv_wl),bc
+	pop de
+	pop hl
+	xor a
+	ret
+
+fz_parse:			; the input up to the delimiter A (BL: any blank): fv_wa, and BC
+	push hl			; = its length; >IN goes past the delimiter. Keeps DE:HL
+	push de
+	ld (fv_dlm),a
+	ld hl,(fv_slen)
+	ld de,(fv_in)
+	or a
+	sbc hl,de
+	jr c,fzpa_0
+	jr nz,fzpa_s
+fzpa_0:	ld hl,(fv_slen)		; nothing left
+	ld (fv_in),hl
+	ld de,(fv_src)
+	add hl,de
+	ld (fv_wa),hl
+	ld bc,0
+	jr fzpa_x
+fzpa_s:	ld b,h
+	ld c,l
+	ld hl,(fv_src)
+	add hl,de
+	ld (fv_wa),hl
+fzpa_1:	call fz_isdlm
+	jr z,fzpa_d
+	inc hl
+	dec bc
+	ld a,b
+	or c
+	jr nz,fzpa_1
+	ld de,(fv_wa)		; the end and no delimiter
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,(fv_slen)
+	ld (fv_in),hl
+	jr fzpa_x
+fzpa_d:	push hl
+	ld de,(fv_wa)
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	pop hl
+	inc hl
+	ld de,(fv_src)
+	or a
+	sbc hl,de
+	ld (fv_in),hl
+fzpa_x:	ld (fv_wl),bc
+	pop de
+	pop hl
+	ret
+
+fz_isdlm:			; Z if (HL) is the delimiter fv_dlm (BL: any blank)
+	ld a,(fv_dlm)
+	cp ' '
+	jr nz,fzid_1
+	ld a,(hl)
+	cp ' '+1
+	jr nc,fzid_n
+	cp a
+	ret
+fzid_1:	cp (hl)
+	ret
+fzid_n:	or 1
+	ret
+
+fz_skipdlm:			; >IN past the delimiters A. Keeps DE:HL
+	push hl
+	push de
+	ld (fv_dlm),a
+fzsd_1:	ld hl,(fv_in)
+	ld de,(fv_slen)
+	or a
+	sbc hl,de
+	jr nc,fzsd_x
+	ld hl,(fv_src)
+	ld de,(fv_in)
+	add hl,de
+	call fz_isdlm
+	jr nz,fzsd_x
+	inc de
+	ld (fv_in),de
+	jr fzsd_1
+fzsd_x:	pop de
+	pop hl
+	ret
+
+;@stub
+fzb_refill:
+fz_refill:			; the next line of the input: carry set if there isn't one
+	push hl			; (EVALUATE, the end of a file). Keeps DE:HL
+	push de
+	ld hl,(fv_sid)
+	ld a,h
+	or l
+	jr z,fzr_kb
+	ld a,h
+	and l
+	inc a
+	jr z,fzr_no
+	ld a,l			; a file: into its line buffer
+	ld hl,(fv_src)
+	ld (fv_rbuf),hl
+	ld hl,FZ_LNLEN
+	ld (fv_rmax),hl
+	call fzf_rdline
+	jr nc,fzr_ok
+	or a
+	jr z,fzr_no
+	pop de			; an error
+	pop hl
+	jp fz_thrm
+fzr_ok:	ld (fv_slen),bc
+	ld hl,0
+	ld (fv_in),hl
+	ld hl,(fv_line)
+	inc hl
+	ld (fv_line),hl
+	pop de
+	pop hl
+	or a
+	ret
+fzr_no:	pop de
+	pop hl
+	scf
+	ret
+fzr_kb:	pop de
+	pop hl
+	ld bc,FZ_TIB
+	ld (fv_src),bc
+	call fz_pushbc
+	ld bc,FZ_LNLEN-1
+	call fz_pushbc
+	call fzx_accept
+	ld (fv_slen),hl
+	ld hl,0
+	ld (fv_in),hl
+	call fz_drop
+	or a
+	ret
+
+; ---------------------------------------------------------------- the dictionary
+
+fz_tick:			; parse a name and find it: BC = its xt, A = its flags. THROW
+	call fz_pname		; -16 if there's no name, -13 if it isn't defined
+	jp z,fz_noname
+	call fzf_find
+	jp c,fz_undef
+	ret
+
+fz_noname:
+	ld a,-16
+	jp fz_thra
+
+fz_header:			; a header for the name fv_wa (length fv_wl), linked in as the
+	push hl			; newest word, with the flags A, its xt HERE (after the inline
+	push de			; length byte, 0). Keeps DE:HL
+	ld (fv_hflg),a
+	ld bc,(fv_wl)
+	ld a,b
+	or a
+	jr nz,fzhd_long
+	ld a,c
+	or a
+	jp z,fz_noname
+	cp 32
+	jr nc,fzhd_long
+	ld hl,(FZI_DP)
+	ld (fv_hdr),hl
+	ld bc,(FZI_LATEST)
+	call fz_cw
+	ld bc,(fv_wl)
+	ld a,(fv_hflg)
+	or c
+	call fz_cb
+	ld b,c
+	ld de,(fv_wa)
+fzhd_1:	ld a,(de)
+	cp 'a'
+	jr c,fzhd_2
+	cp 'z'+1
+	jr nc,fzhd_2
+	sub $20
+fzhd_2:	call fz_cb
+	inc de
+	djnz fzhd_1
+	ld bc,(FZI_DP)		; the xt: past itself and the inline length
+	inc bc
+	inc bc
+	inc bc
+	call fz_cw
+	xor a
+	call fz_cb
+	ld hl,(fv_hdr)
+	ld (FZI_LATEST),hl
+	pop de
+	pop hl
+	ret
+fzhd_long:
+	ld a,-19
+	jp fz_thra
+
+;@stub
+fzb_phdr:
+fz_phdr:			; parse a name and make a header for it (flags A)
+	push af
+	call fz_pname
+	pop af
+	jr fz_header
+
+fz_latxt:			; HL = the newest word's xt field
+	ld hl,(FZI_LATEST)
+fz_hxt:				; HL = the header HL's xt field
+	inc hl
+	inc hl
+	ld a,(hl)
+	and $1f
+	inc a
+	add a,l
+	ld l,a
+	ret nc
+	inc h
+	ret
+
+; ---------------------------------------------------------------- compiling
+
+;@stub
+fzb_cb:
+fz_cb:				; compile the byte A. Keeps BC, DE, HL
+	push hl
+	ld hl,(FZI_DP)
+	ld (hl),a
+	inc hl
+	ld (FZI_DP),hl
+	ld a,h
+	pop hl
+	cp FZ_LIMIT/256
+	ret c
+fz_dfull:
+	ld a,-8
+	jp fz_thra
+
+fz_cw:				; compile the word BC. Keeps BC, DE, HL
+	ld a,c
+	call fz_cb
+	ld a,b
+	jr fz_cb
+
+fz_ccall:			; compile CALL BC (the kernel's own: no tail call made of it)
+	ld a,$cd
+	call fz_cb
+	jr fz_cw
+
+fz_litbc:			; compile the literal BC (0 high). Keeps DE:HL
+	call fz_pushbc
+;@stub
+fzb_lit:
+fz_lit:				; compile the literal TOS (and drop it): CALL DUP, LD HL,low,
+	ld bc,fz_dup		; LD DE,high
+	call fz_ccall
+	ld a,$21
+	call fz_cb
+	ld b,h
+	ld c,l
+	call fz_cw
+	ld a,$11
+	call fz_cb
+	ld b,d
+	ld c,e
+	call fz_cw
+	ld bc,(FZI_DP)
+	ld (fv_llit),bc
+	jp fz_drop
+
+fz_fwd:				; push HERE, and compile a 0 word there (to be resolved)
+	ld bc,(FZI_DP)
+	call fz_pushbc
+	ld bc,0
+	jr fz_cw
+
+fz_then:			; resolve the forward reference TOS to HERE
+	ld bc,(FZI_DP)
+	ld (hl),c
+	inc hl
+	ld (hl),b
+	ld (fv_lbl),bc
+	jp fz_drop
+
+fz_atlit:			; Z if the last thing compiled is a literal (and nothing jumps
+	push hl			; to HERE). Keeps DE:HL
+	push de
+	ld hl,(FZI_DP)
+	ld de,(fv_llit)
+	or a
+	sbc hl,de
+	jr nz,fzal_x
+	ld hl,(FZI_DP)
+	ld de,(fv_lbl)
+	or a
+	sbc hl,de
+	jr z,fzal_n
+	xor a
+fzal_x:	pop de
+	pop hl
+	ret
+fzal_n:	or 1
+	jr fzal_x
+
+fz_cmpbc:			; Z if BC = the word after the CALL (it's fzx_fetch etc.)
+	ex (sp),hl
+	ld a,(hl)
+	inc hl
+	cp c
+	jr nz,fzcb_1
+	ld a,(hl)
+	cp b
+fzcb_1:	inc hl
+	ex (sp),hl
+	ret
+
+fz_compxt:			; COMPILE, the xt BC: copy its code (an inline word), or a CALL.
+	push hl			; Keeps DE:HL. After a literal, @ ! + - become a few
+	push de			; instructions
+	call fz_atlit
+	jr nz,fzc_np
+	call fz_cmpbc
+	defw fzx_fetch
+	jp z,fzc_pfetch
+	call fz_cmpbc
+	defw fzx_store
+	jp z,fzc_pstore
+	call fz_cmpbc
+	defw fzx_plus
+	jp z,fzc_pplus
+	call fz_cmpbc
+	defw fzx_minus
+	jp z,fzc_pminus
+fzc_np:	ld (fv_wtmp),bc
+	ld h,b
+	ld l,c
+	dec hl
+	ld a,(hl)
+	inc hl
+	or a
+	jr z,fzc_call
+	cp 9			; CALL DUP, LD HL,n, LD DE,n (a constant, a variable): a
+	jr nz,fzc_copy		; literal
+	ld a,(hl)
+	cp $cd
+	jr nz,fzc_nl
+	inc hl
+	ld a,(hl)
+	cp fz_dup&$ff
+	jr nz,fzc_nl
+	inc hl
+	ld a,(hl)
+	cp fz_dup/256
+	jr nz,fzc_nl
+	inc hl
+	ld a,(hl)
+	cp $21
+	jr nz,fzc_nl
+	inc hl
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	ld a,(hl)
+	cp $11
+	jr nz,fzc_nl
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (fv_tmp2),bc		; (the value)
+	ld (fv_tmp2+2),de
+	pop de
+	pop hl
+	call fz_dup		; (the TOS is on the stack under it, and back after)
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	jp fz_lit
+fzc_nl:	ld hl,(fv_wtmp)		; (the xt)
+	ld a,9
+fzc_copy:
+	ld c,a
+	ld b,0
+	ld de,(FZI_DP)
+	ldir
+	ld (FZI_DP),de
+	ld a,d
+	cp FZ_LIMIT/256
+	jp nc,fz_dfull
+	pop de
+	pop hl
+	ret
+fzc_call:
+	ld hl,(FZI_DP)
+	ld (fv_lcall),hl
+	call fz_ccall
+	pop de
+	pop hl
+	ret
+fzc_pfetch:			; n @  ->  CALL DUP, LD HL,(n), LD DE,(n+2)
+	call fzc_unlit
+	jr nz,fzc_np
+	push bc
+	ld bc,fz_dup
+	call fz_ccall
+	pop bc
+	ld a,$2a
+	call fz_cb
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$5b
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	jr fzc_pend
+fzc_pstore:			; n !  ->  LD (n),HL, LD (n+2),DE, CALL DROP
+	call fzc_unlit
+	jp nz,fzc_np
+	ld a,$22
+	call fz_cb
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$53
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	ld bc,fz_drop
+	call fz_ccall
+	jr fzc_pend
+fzc_pplus:			; n +  ->  LD BC,n, ADD HL,BC, JR NC,$+3, INC DE
+	call fzc_unlit
+	jp nz,fzc_np
+	ld a,$01
+	call fz_cb
+	call fz_cw
+	ld a,$09
+	call fz_cb
+	ld bc,$0130
+	call fz_cw
+	ld a,$13
+	call fz_cb
+	jr fzc_pend
+fzc_pminus:			; n -  ->  LD BC,n, OR A, SBC HL,BC, JR NC,$+3, DEC DE
+	call fzc_unlit
+	jp nz,fzc_np
+	ld a,$01
+	call fz_cb
+	call fz_cw
+	ld a,$b7
+	call fz_cb
+	ld bc,$42ed
+	call fz_cw
+	ld bc,$0130
+	call fz_cw
+	ld a,$1b
+	call fz_cb
+fzc_pend:
+	ld hl,0
+	ld (fv_llit),hl
+	pop de
+	pop hl
+	ret
+
+fzc_unlit:			; the literal just compiled: its high word 0? Then Z, it's taken
+	push bc			; back out (HERE back 9) and BC = its value; else NZ, BC kept
+	ld hl,(FZI_DP)
+	dec hl
+	ld a,(hl)
+	dec hl
+	or (hl)
+	jr nz,fzcu_n
+	dec hl
+	dec hl
+	ld b,(hl)
+	dec hl
+	ld c,(hl)
+	ld de,-4
+	add hl,de
+	ld (FZI_DP),hl
+	pop af			; (the xt: not needed now)
+	xor a
+	ret
+fzcu_n:	pop bc
+	ret
+
+fz_cret:			; compile EXIT: a RET, and a CALL just before it becomes a JP
+	push hl
+	push de
+	ld hl,(FZI_DP)
+	dec hl
+	dec hl
+	dec hl
+	ld de,(fv_lcall)
+	or a
+	sbc hl,de
+	jr nz,fzr_1
+	ex de,hl
+	ld (hl),$c3
+fzr_1:	pop de
+	pop hl
+	ld a,$c9
+	jp fz_cb
+
+fz_startdef:			; start compiling a definition
+	ld bc,0
+	ld (fv_lcall),bc
+	ld (fv_llit),bc
+	ld (fv_lbl),bc
+	ld (fv_leave),bc
+	ld (fv_csp),ix
+	dec bc
+	ld (fv_state),bc
+	ld (fv_state+2),bc
+	ret
+
+fz_savedef:			; remember HERE and the newest word (an error takes the definition
+	ld bc,(FZI_DP)		; out again)
+	ld (fv_lstart),bc
+	ld bc,(FZI_LATEST)
+	ld (fv_lprev),bc
+	ret
+
+; ---------------------------------------------------------------- errors
+
+;@stub
+fzb_error:
+fz_error:			; print the message for the error TOS, and start again: an empty
+	ld a,(fv_state)		; data stack, interpreting, the keyboard. A definition being
+	or a			; compiled is taken out
+	jr z,fze_1
+	ld bc,(fv_lstart)
+	ld (FZI_DP),bc
+	ld bc,(fv_lprev)
+	ld (FZI_LATEST),bc
+fze_1:	ld a,(IO_VIDMODE)	; a graphics mode: back to text (as BASIC does)
+	cp 8
+	jr nc,fze_t
+	ld a,9
+	call setmode
+	xor a
+	ld (IO_VIEWPAGE),a
+	ld (IO_DRAWPAGE),a
+fze_t:	call fz_pmsg
+	ld hl,(fv_eline)	; in a file: the line
+	ld a,h
+	or l
+	jr z,fze_2
+	call fz_pstr
+	defm "Line ",0
+	ld b,h
+	ld c,l
+	call fz_pushbc
+	call fzf_utype
+	ld a,':'
+	call putc
+	call fz_crx
+	ld bc,(fv_elsrc)
+	call fz_pushbc
+	ld bc,(fv_ellen)
+	call fz_pushbc
+	call fzx_type
+	call fz_crx
+fze_2:	call fz_dsz
+	ld hl,0
+	ld (fv_state),hl
+	ld (fv_state+2),hl
+	ld (fv_eline),hl
+	ld (fv_hand),hl
+	jp fz_kbsrc
+
+fz_pmsg:			; print the message for the error TOS (and a return); drop it
+	ld a,h
+	and l
+	and e
+	and d
+	inc a
+	jp z,fz_drop		; ABORT (-1): none
+	ld a,d			; a 16 bit number? (signed) Else "Error n"
+	and e
+	inc a
+	jr z,fzpm_m
+	ld a,d
+	or e
+	jp nz,fzpm_n
+	jr fzpm_p
+fzpm_m:	bit 7,h
+	jp z,fzpm_n
+	ld bc,-2
+	call fzpm_eq
+	jr nz,fzpm_1
+	push hl			; ABORT": its own
+	ld hl,(fv_abqa)
+	ld b,(hl)
+	inc hl
+	call fz_ptype
+	pop hl
+	call fz_crx
+	jp fz_drop
+fzpm_1:	ld bc,-13
+	call fzpm_eq
+	jr nz,fzpm_2
+	call fzpm_w
+	call fz_pstr
+	defm " ?",13,0
+	jp fz_drop
+fzpm_2:	ld bc,-14
+	call fzpm_eq
+	jr nz,fzpm_t
+	call fzpm_w
+	call fz_pstr
+	defm " is compile only",13,0
+	jp fz_drop
+fzpm_p:	bit 7,h			; positive: 1-255 is an MLI error
+	jr nz,fzpm_n
+	ld a,h
+	or a
+	jr nz,fzpm_t
+	ld a,l
+	or a
+	jr z,fzpm_t
+	call fz_pstr
+	defm "MLI error $",0
+	ld a,l
+	call phex8
+fzpm_t:	push hl			; the table
+	ld bc,fz_msgs
+fzpm_4:	ld a,(bc)
+	ld l,a
+	inc bc
+	ld a,(bc)
+	ld h,a
+	inc bc
+	or l
+	jr z,fzpm_nf
+	ex (sp),hl		; (sp) = the entry's number, HL = the error
+	ex de,hl		; (DE: the high word, out of the way)
+	ex (sp),hl
+	or a
+	sbc hl,de
+	ex de,hl
+	ex (sp),hl
+	ex de,hl		; HL = the error, DE = the high word again
+	jr z,fzpm_5
+fzpm_6:	ld a,(bc)		; (past its text)
+	inc bc
+	or a
+	jr nz,fzpm_6
+	jr fzpm_4
+fzpm_5:	pop af			; (the error: HL already)
+	bit 7,d
+	jr nz,fzpm_7
+	ld a,' '
+	call putc
+fzpm_7:	push hl
+	ld h,b
+	ld l,c
+	call puts
+	pop hl
+	call fz_crx
+	jp fz_drop
+fzpm_nf:
+	pop hl			; not in the table
+	ld a,h
+	or l
+	or e
+	or d
+	jr z,fzpm_cr
+	bit 7,d
+	jr nz,fzpm_n
+	ld a,d
+	or e
+	or h
+	jr z,fzpm_cr		; (an MLI error without a message: "MLI error $nn" said it)
+fzpm_n:	call fz_pstr
+	defm "Error ",0
+	call fzx_dot
+	jp fz_crx
+fzpm_cr:
+	call fz_crx
+	jp fz_drop
+fzpm_eq:			; Z if HL = BC
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	ret
+fzpm_w:	push hl
+	ld hl,fv_ewrd
+	ld b,(hl)
+	inc hl
+	call fz_ptype
+	pop hl
+	ret
+
+fz_msgs:
+	defw -3
+	defm "Stack overflow",0
+	defw -4
+	defm "Stack underflow",0
+	defw -5
+	defm "Return stack overflow",0
+	defw -8
+	defm "Dictionary full",0
+	defw -9
+	defm "Invalid memory address",0
+	defw -10
+	defm "Division by zero",0
+	defw -11
+	defm "Result out of range",0
+	defw -16
+	defm "Name expected",0
+	defw -19
+	defm "Name too long",0
+	defw -21
+	defm "DEFER not set",0
+	defw -22
+	defm "Control structures don't match",0
+	defw -23
+	defm "Address alignment",0
+	defw -24
+	defm "Invalid number",0
+	defw -32
+	defm "Not a VALUE or a DEFER",0
+	defw -42
+	defm "Real division by zero",0
+	defw -43
+	defm "Real result out of range",0
+	defw -46
+	defm "Invalid real",0
+	defw -256
+	defm "INCLUDE nested too deep",0
+	defw -258
+	defm "Definition too long",0
+	defw -260
+	defm "Not in a graphics mode",0
+	defw $27
+	defm "(I/O error)",0
+	defw $28
+	defm "(no device)",0
+	defw $2b
+	defm "(write protected)",0
+	defw $40
+	defm "(bad pathname)",0
+	defw $42
+	defm "(too many files open)",0
+	defw $43
+	defm "(not an open file)",0
+	defw $44
+	defm "(path not found)",0
+	defw $45
+	defm "(volume not found)",0
+	defw $46
+	defm "(file not found)",0
+	defw $47
+	defm "(duplicate name)",0
+	defw $48
+	defm "(disk full)",0
+	defw $49
+	defm "(directory full)",0
+	defw $4a
+	defm "(not that kind of file)",0
+	defw $4b
+	defm "(unsupported storage type)",0
+	defw $4c
+	defm "(end of file)",0
+	defw $4d
+	defm "(position out of range)",0
+	defw $4e
+	defm "(locked)",0
+	defw $50
+	defm "(file is open)",0
+	defw $53
+	defm "(invalid parameter)",0
+	defw $56
+	defm "(bad buffer address)",0
+	defw 0
+
+; ---------------------------------------------------------------- the words
+
+;@ ABORT
+fzb_abort:
+	ld a,-1
+	jp fz_thra
+
+;@ BYE
+fzb_bye:
+	call fz_crx
+	ld sp,(fv_osp)
+	ret
+
+;@ QUIT
+fzb_quitw:
+	jp fz_quit
+
+;@ COLD
+fzb_cold2:
+	call fz_fresh
+	call fz_init
+	call fz_pstr
+	defm "Dictionary empty",13,0
+	jp fz_quit
+
+;@ SOURCE-ID
+fzb_srcid:
+	call fz_dup
+	ld hl,(fv_sid)
+	ld de,0
+	bit 7,h
+	ret z
+	dec de
+	ret
+
+;@ SOURCE
+fzb_source:
+	ld bc,(fv_src)
+	call fz_pushbc
+	ld bc,(fv_slen)
+	jp fz_pushbc
+
+;@ DECIMAL
+fzb_decimal:
+	ld bc,10
+fzdc_1:	ld (fv_base),bc
+	ld bc,0
+	ld (fv_base+2),bc
+	ret
+
+;@ HEX
+fzb_hex:
+	ld bc,16
+	jr fzdc_1
+
+;@ ALLOT
+fzb_allot:			; ( n -- )
+	ld bc,(FZI_DP)
+	add hl,bc
+	jr c,fzal_neg
+	ld a,d			; (n up to 64K, either way)
+	or e
+	jr z,fzal_1
+fzal_bad:
+	jp fz_dfull
+fzal_neg:
+	ld a,d
+	and e
+	inc a
+	jr nz,fzal_bad
+fzal_1:	ld a,h
+	cp FZ_LIMIT/256
+	jr nc,fzal_bad
+	cp FZ_DICT/256
+	jr c,fzal_bad
+	ld (FZI_DP),hl
+	jp fz_drop
+
+;@ ,
+fzb_comma:
+	ld b,h
+	ld c,l
+	call fz_cw
+	ld b,d
+	ld c,e
+	call fz_cw
+	jp fz_drop
+
+;@ C,
+fzb_ccomma:
+	ld a,l
+	call fz_cb
+	jp fz_drop
+
+;@ W,
+fzb_wcomma:
+	ld b,h
+	ld c,l
+	call fz_cw
+	jp fz_drop
+
+; ---- compiling: definitions
+
+;@ :
+fzb_colon:
+	call fz_savedef
+	ld a,$20		; (hidden until ;)
+	call fz_phdr
+	ld bc,(FZI_LATEST)
+	ld (fv_lhdr),bc
+	ld bc,(FZI_DP)
+	ld (fv_lxt),bc
+	jp fz_startdef
+
+;@ :NONAME
+fzb_noname:
+	call fz_savedef
+	xor a			; (the inline length before the xt)
+	call fz_cb
+	ld bc,0
+	ld (fv_lhdr),bc
+	ld bc,(FZI_DP)
+	ld (fv_lxt),bc
+	call fz_pushbc
+	jp fz_startdef
+
+;@ ; $c0
+fzb_semi:
+	call fz_cret
+	push hl
+	push ix
+	pop hl
+	ld bc,(fv_csp)
+	or a
+	sbc hl,bc
+	jr nz,fzsm_bad
+	ld hl,(fv_lhdr)		; it can be found now
+	ld a,h
+	or l
+	jr z,fzsm_1
+	inc hl
+	inc hl
+	res 5,(hl)
+fzsm_1:	ld hl,0
+	ld (fv_state),hl
+	ld (fv_state+2),hl
+	pop hl
+	ret
+fzsm_bad:
+	pop hl
+fz_ctlbad:
+	ld a,-22
+	jp fz_thra
+
+;@ [ $80
+fzb_lbrack:
+	ld bc,0
+fzlb_1:	ld (fv_state),bc
+	ld (fv_state+2),bc
+	ret
+
+;@ ]
+fzb_rbrack:
+	ld bc,-1
+	jr fzlb_1
+
+;@ IMMEDIATE
+fzb_immed:
+	push hl
+	ld hl,(FZI_LATEST)
+	inc hl
+	inc hl
+	set 7,(hl)
+	pop hl
+	ret
+
+;@ RECURSE $c0
+fzb_recurse:
+	ld bc,(fv_lxt)
+	jp fz_compxt
+
+;@ EXIT $c0
+fzb_exit:
+	jp fz_cret
+
+;@ LITERAL $c0
+fzb_literal:
+	jp fz_lit
+
+;@ 2LITERAL $c0
+fzb_2literal:
+	call fzx_swap
+	call fz_lit
+	jp fz_lit
+
+;@ COMPILE,
+fzb_compilec:
+	call fz_chkad
+	ld b,h
+	ld c,l
+	call fz_drop
+	jp fz_compxt
+
+;@ '
+fzb_tick:
+	call fz_tick
+	jp fz_pushbc
+
+;@ ['] $c0
+fzb_btick:
+	call fz_tick
+	jp fz_litbc
+
+;@ POSTPONE $c0
+fzb_postpone:
+	call fz_tick
+	bit 7,a
+	jp nz,fz_compxt		; immediate: compiled now
+	call fz_litbc		; else: code that compiles it
+	ld bc,fzx_compilec
+	jp fz_ccall
+
+;@ CHAR
+fzb_char:
+	call fz_pname
+	jp z,fz_noname
+	ld bc,(fv_wa)
+	ld a,(bc)
+	jp fz_pusha
+
+;@ [CHAR] $c0
+fzb_bchar:
+	call fz_pname
+	jp z,fz_noname
+	ld bc,(fv_wa)
+	ld a,(bc)
+	ld c,a
+	ld b,0
+	jp fz_litbc
+
+; ---- control structures (compiling)
+
+;@ IF $c0
+fzb_if:
+	ld bc,fz_zpop		; CALL zpop, JP Z,orig
+	call fz_ccall
+	ld a,$ca
+	call fz_cb
+	jp fz_fwd
+
+;@ ELSE $c0
+fzb_else:
+	ld a,$c3
+	call fz_cb
+	call fz_fwd
+	call fzx_swap
+	jp fz_then
+
+;@ THEN $c0
+fzb_then:
+	jp fz_then
+
+;@ BEGIN $c0
+fzb_begin:
+	ld bc,(FZI_DP)
+	ld (fv_lbl),bc
+	jp fz_pushbc
+
+;@ UNTIL $c0
+fzb_until:
+	ld bc,fz_zpop
+	call fz_ccall
+	ld a,$ca
+fzut_1:	call fz_cb
+	ld b,h
+	ld c,l
+	call fz_cw
+	jp fz_drop
+
+;@ AGAIN $c0
+fzb_again:
+	ld a,$c3
+	jr fzut_1
+
+;@ WHILE $c0
+fzb_while:
+	call fzb_if
+	jp fzx_swap
+
+;@ REPEAT $c0
+fzb_repeat:
+	call fzb_again
+	jp fz_then
+
+;@ DO $c0
+fzb_do:
+	ld bc,fz_do
+	call fz_ccall
+	ld bc,(fv_leave)	; ( -- leaves dest )
+	call fz_pushbc
+	ld bc,0
+	ld (fv_leave),bc
+fzdo_1:	ld bc,(FZI_DP)
+	ld (fv_lbl),bc
+	jp fz_pushbc
+
+;@ ?DO $c0
+fzb_qdo:
+	ld bc,fz_qdo		; CALL qdo, JP Z,(the end: a LEAVE)
+	call fz_ccall
+	ld bc,(fv_leave)
+	call fz_pushbc
+	ld a,$ca
+	call fz_cb
+	ld bc,(FZI_DP)
+	ld (fv_leave),bc
+	ld bc,0
+	call fz_cw
+	jr fzdo_1
+
+;@ LEAVE $c0
+fzb_leave:
+	ld bc,$c1c1		; POP BC (4 times), JP (the end)
+	call fz_cw
+	call fz_cw
+	ld a,$c3
+	call fz_cb
+	ld bc,(fv_leave)
+	push bc
+	ld bc,(FZI_DP)
+	ld (fv_leave),bc
+	pop bc
+	jp fz_cw
+
+;@ LOOP $c0
+fzb_loop:
+	ld bc,fz_loop
+fzlp_c:	call fz_ccall		; CALL loop, JP NZ,dest
+	ld a,$c2
+	call fz_cb
+	ld b,h
+	ld c,l
+	call fz_cw
+	call fz_drop
+	push hl			; the LEAVEs jump here
+	ld hl,(fv_leave)
+	ld bc,(FZI_DP)
+	ld (fv_lbl),bc
+fzlp_r:	ld a,h
+	or l
+	jr z,fzlp_d
+	ld a,(hl)
+	ld (hl),c
+	inc hl
+	push af
+	ld a,(hl)
+	ld (hl),b
+	ld h,a
+	pop af
+	ld l,a
+	jr fzlp_r
+fzlp_d:	pop hl
+	ld (fv_leave),hl
+	jp fz_drop
+
+;@ +LOOP $c0
+fzb_ploop:
+	ld bc,fz_ploop
+	jr fzlp_c
+
+;@ CASE $c0
+fzb_case:
+	ld bc,0
+	jp fz_pushbc
+
+;@ OF $c0
+fzb_of:
+	ld bc,fz_of		; CALL of, JP NZ,(the next OF)
+	call fz_ccall
+	ld a,$c2
+	call fz_cb
+	jp fz_fwd
+
+;@ ENDOF $c0
+fzb_endof:
+	ld a,$c3
+	call fz_cb
+	call fz_fwd
+	call fzx_swap
+	jp fz_then
+
+;@ ENDCASE $c0
+fzb_endcase:
+	ld bc,fz_drop
+	call fz_ccall
+fzec_1:	ld a,h
+	or l
+	jp z,fz_drop
+	call fz_then
+	jr fzec_1
+
+; ---- defining words
+
+;@ CREATE
+fzb_create:			; CALL DUP, LD HL,body, LD DE,0, RET, NOP, NOP: the body follows.
+	xor a			; DOES> makes the RET a JP
+	call fz_phdr
+fz_create:
+	ld a,9			; (the inline length: compiled as a literal)
+	call fz_setil
+	ld bc,fz_dup
+	call fz_ccall
+	ld a,$21
+	call fz_cb
+	ld bc,(FZI_DP)
+	push hl
+	ld hl,8
+	add hl,bc
+	ld b,h
+	ld c,l
+	pop hl
+	call fz_cw
+	ld a,$11
+	call fz_cb
+	ld bc,0
+	call fz_cw
+	ld a,$c9
+	call fz_cb
+	call fz_cw
+	ret
+
+;@stub
+fzb_setil:
+fz_setil:			; the inline length A for the word just made (HERE is its xt)
+	push hl
+	ld hl,(FZI_DP)
+	dec hl
+	ld (hl),a
+	pop hl
+	ret
+
+;@ DOES> $c0
+fzb_does:
+	ld bc,fz_dodoes
+	jp fz_ccall
+
+;@ >BODY
+fzb_tobody:
+	ld bc,12
+	add hl,bc
+	ret nc
+	inc de
+	ret
+
+;@ VARIABLE
+fzb_variable:
+	call fzb_create
+	ld bc,0
+	call fz_cw
+	jp fz_cw
+
+;@ 2VARIABLE
+fzb_2variable:
+	call fzb_variable
+	call fz_cw
+	jp fz_cw
+
+;@ SVARIABLE
+fzb_svariable:			; a short variable (2 bytes: S@ S!)
+	call fzb_create
+	ld bc,0
+	jp fz_cw
+
+;@ BUFFER:
+fzb_buffer:			; ( u "name" -- )
+	call fzb_create
+	jp fzb_allot
+
+;@ CONSTANT
+fzb_constant:			; CALL DUP, LD HL,low, LD DE,high, RET: compiled as the literal
+	xor a
+	call fz_phdr
+fz_konst:
+	ld a,9
+	call fz_setil
+	call fz_lit
+	ld a,$c9
+	jp fz_cb
+
+;@ 2CONSTANT
+fzb_2constant:
+	call fzb_create
+	call fzb_comma
+	call fzb_comma
+	ld bc,fzx_2fetch
+	push bc
+	jp fz_dodoes
+
+;@ VALUE
+fzb_value:			; CALL DUP, LD HL,(body), LD DE,(body+2), RET, then the body: TO
+	xor a			; changes it
+	call fz_phdr
+	ld bc,fz_dup
+	call fz_ccall
+	ld a,$2a
+	call fz_cb
+	ld bc,(FZI_DP)
+	push hl
+	ld hl,7
+	add hl,bc
+	ld b,h
+	ld c,l
+	pop hl
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$5b
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	ld a,$c9
+	call fz_cb
+	jp fzb_comma
+
+;@ TO $80
+fzb_to:
+	call fz_tick
+	push hl
+	ld h,b			; a VALUE? (LD HL,(nn) at +3)
+	ld l,c
+	inc hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	cp $2a
+	jr nz,fzto_bad
+	inc hl
+	ld c,(hl)
+	inc hl
+	ld b,(hl)		; BC = its body
+	pop hl
+	ld a,(fv_state)
+	or a
+	jr nz,fzto_c
+	ld a,l
+	ld (bc),a
+	inc bc
+	ld a,h
+	ld (bc),a
+	inc bc
+	ld a,e
+	ld (bc),a
+	inc bc
+	ld a,d
+	ld (bc),a
+	jp fz_drop
+fzto_c:	ld a,$22		; compiling: LD (body),HL, LD (body+2),DE, CALL DROP
+	call fz_cb
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$53
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	ld bc,fz_drop
+	jp fz_ccall
+fzto_bad:
+	pop hl
+fz_notval:
+	ld a,-32
+	jp fz_thra
+
+;@ DEFER
+fzb_defer:			; JP action, and a 0 (so the xt is a cell)
+	xor a
+	call fz_phdr
+	ld a,$c3
+	call fz_cb
+	ld bc,fz_noact
+	call fz_cw
+	ld bc,0
+	jp fz_cw
+
+fz_isdefer:			; BC = the xt: carry set unless it's a DEFER
+	ld a,(bc)
+	cp $c3
+	ret z
+	scf
+	ret
+
+;@ DEFER!
+fzb_deferst:			; ( xt2 xt1 -- )
+	call fz_toad		; BC = xt1
+	inc bc
+	ld a,l
+	ld (bc),a
+	inc bc
+	ld a,h
+	ld (bc),a
+	jp fz_drop
+
+;@ DEFER@
+fzb_deferat:
+	call fz_chkad
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ret
+
+;@ IS $80
+fzb_is:
+	call fz_tick
+	call fz_isdefer
+	jr c,fz_notval
+	ld a,(fv_state)
+	or a
+	jr nz,fzis_c
+	call fz_pushbc
+	jr fzb_deferst
+fzis_c:	call fz_litbc
+	ld bc,fzx_deferst
+	jp fz_ccall
+
+;@ ACTION-OF $80
+fzb_actionof:
+	call fz_tick
+	call fz_isdefer
+	jr c,fz_notval
+	ld a,(fv_state)
+	or a
+	jr nz,fzao_c
+	call fz_pushbc
+	jr fzb_deferat
+fzao_c:	call fz_litbc
+	ld bc,fzx_deferat
+	jp fz_ccall
+
+;@ MARKER
+fzb_marker:			; CALL domark, then HERE and the newest word before it
+	ld bc,(FZI_DP)
+	ld (fv_tmp2),bc
+	ld bc,(FZI_LATEST)
+	ld (fv_tmp2+2),bc
+	xor a
+	call fz_phdr
+	ld bc,fz_domark
+	call fz_ccall
+	ld bc,(fv_tmp2)
+	call fz_cw
+	ld bc,(fv_tmp2+2)
+	jp fz_cw
+
+; ---- strings and comments
+
+fz_sbuf:			; BC = the S" buffer to use, the string fv_wa (length fv_wl, at most
+	push hl			; 256) copied to it; fv_wl = how many. Keeps DE:HL
+	push de
+	ld a,(fv_sbn)
+	xor 1
+	ld (fv_sbn),a
+	ld de,FZ_SBUF
+	jr z,fzsb_1
+	ld de,FZ_SBUF+FZ_SBLEN
+fzsb_1:	ld bc,(fv_wl)
+	push hl
+	ld hl,FZ_SBLEN
+	or a
+	sbc hl,bc
+	pop hl
+	jr nc,fzsb_2
+	ld bc,FZ_SBLEN
+fzsb_2:	ld (fv_wl),bc
+	push de
+	ld hl,(fv_wa)
+	ld a,b
+	or c
+	jr z,fzsb_3
+	ldir
+fzsb_3:	pop bc
+	pop de
+	pop hl
+	ret
+
+fz_cstr:			; compile the string fv_wa (length fv_wl, at most 255) counted
+	push hl
+	ld bc,(fv_wl)
+	ld a,b
+	or a
+	jr z,fzcs_1
+	ld c,255
+fzcs_1:	ld a,c
+	call fz_cb
+	ld b,c
+	ld hl,(fv_wa)
+	ld a,b
+	or a
+	jr z,fzcs_3
+fzcs_2:	ld a,(hl)
+	call fz_cb
+	inc hl
+	djnz fzcs_2
+fzcs_3:	pop hl
+	ret
+
+fz_pushs:			; push fv_wa and fv_wl ( -- c-addr u )
+	ld bc,(fv_wa)
+	call fz_pushbc
+	ld bc,(fv_wl)
+	jp fz_pushbc
+
+;@ S" $80
+fzb_squote:
+	ld a,'"'
+	call fz_parse
+	ld a,(fv_state)
+	or a
+	jr nz,fzsq_c
+	call fz_sbuf		; interpreting: a copy in a buffer
+	ld (fv_wa),bc
+	jr fz_pushs
+fzsq_c:	ld bc,fz_slit
+	call fz_ccall
+	jr fz_cstr
+
+;@ C" $c0
+fzb_cquote:
+	ld a,'"'
+	call fz_parse
+	ld bc,fz_clit
+	call fz_ccall
+	jr fz_cstr
+
+;@ ." $80
+fzb_dotq:
+	ld a,'"'
+	call fz_parse
+	ld a,(fv_state)
+	or a
+	jr nz,fzdq_c
+	call fz_pushs		; interpreting: type it
+	jp fzx_type
+fzdq_c:	ld bc,fz_dotq
+	call fz_ccall
+	jr fz_cstr
+
+;@ ABORT" $c0
+fzb_abortq:
+	ld a,'"'
+	call fz_parse
+	ld bc,fz_abq
+	call fz_ccall
+	jr fz_cstr
+
+;@ ( $80
+fzb_paren:
+	ld a,')'
+	jp fz_parse
+
+;@ \ $80
+fzb_bslash:
+	ld bc,(fv_slen)
+	ld (fv_in),bc
+	ret
+
+;@ .( $80
+fzb_dotparen:
+	ld a,')'
+	call fz_parse
+	call fz_pushs
+	jp fzx_type
+
+;@ PARSE
+fzb_parse:			; ( char -- c-addr u )
+	ld a,l
+	call fz_drop
+	call fz_parse
+	jr fz_pushs
+
+;@ PARSE-NAME
+fzb_parsename:
+	call fz_pname
+	jp fz_pushs
+
+;@ WORD
+fzb_word:			; ( char -- c-addr ): counted, with a space after it
+	ld a,l
+	push af
+	call fz_skipdlm
+	pop af
+	call fz_parse
+	ld a,b
+	or a
+	jr z,fzwd_1
+	ld c,254
+fzwd_1:	ld a,c
+	cp 255
+	jr c,fzwd_0
+	ld c,254
+fzwd_0:	push hl
+	push de
+	ld de,FZ_WBUF
+	ld a,c
+	ld (de),a
+	inc de
+	ld b,0
+	ld hl,(fv_wa)
+	or a
+	jr z,fzwd_2
+	ldir
+fzwd_2:	ld a,' '
+	ld (de),a
+	pop de
+	pop hl
+	ld hl,FZ_WBUF
+	ret
+
+;@ FIND
+fzb_findw:			; ( c-addr -- c-addr 0 | xt 1 | xt -1 )
+	call fz_chkad
+	ld c,(hl)
+	ld b,0
+	ld (fv_wl),bc
+	inc hl
+	ld (fv_wa),hl
+	dec hl
+	call fzf_find
+	jr c,fzfd_no
+	ld h,b
+	ld l,c
+	call fz_dup
+	ld hl,1
+	bit 7,a
+	ret nz
+	ld hl,-1
+	ld de,-1
+	ret
+fzfd_no:
+	call fz_dup
+	ld hl,0
+	ret
+
+;@ EVALUATE
+fzb_evaluate:			; ( i*x c-addr u -- j*x )
+	call fz_pushsrc
+	ld (fv_slen),hl
+	call fz_drop
+	call fz_chkad
+	ld (fv_src),hl
+	call fz_drop
+	ld bc,0
+	ld (fv_in),bc
+	dec bc
+	ld (fv_sid),bc
+	ld bc,fz_interpret
+	call fz_pushbc
+	call fzx_catch
+	jp fz_popsrc_t
+
+;@ REFILL
+fzb_refillw:
+	call fz_refill
+	ccf
+	call fz_dup
+	jp fz_flag
+
+; ---- conditional compiling
+
+fz_streq:			; Z if the name fv_wa (length fv_wl) is the counted string BC
+	push hl			; (upper case; the name's case ignored). Keeps DE:HL
+	push de
+	ld a,(fv_wl+1)
+	or a
+	jr nz,fzse_x
+	ld a,(fv_wl)
+	ld h,b
+	ld l,c
+	cp (hl)
+	jr nz,fzse_x
+	or a
+	jr z,fzse_x
+	ld b,a
+	ld de,(fv_wa)
+fzse_1:	inc hl
+	ld a,(de)
+	cp 'a'
+	jr c,fzse_2
+	cp 'z'+1
+	jr nc,fzse_2
+	sub $20
+fzse_2:	cp (hl)
+	jr nz,fzse_x
+	inc de
+	djnz fzse_1
+fzse_x:	pop de
+	pop hl
+	ret
+
+fz_skip:			; skip words (and lines) up to the [THEN] (or with A nonzero,
+	ld (fv_selse),a		; [ELSE]) that matches
+	ld bc,0
+	ld (fv_sdep),bc
+fzsk_1:	call fz_pname
+	jr nz,fzsk_2
+	call fz_refill
+	jr nc,fzsk_1
+	ret
+fzsk_2:	ld bc,fzs_if
+	call fz_streq
+	jr nz,fzsk_3
+	ld bc,(fv_sdep)
+	inc bc
+	ld (fv_sdep),bc
+	jr fzsk_1
+fzsk_3:	ld bc,fzs_else
+	call fz_streq
+	jr nz,fzsk_4
+	ld bc,(fv_sdep)
+	ld a,b
+	or c
+	jr nz,fzsk_1
+	ld a,(fv_selse)
+	or a
+	jr z,fzsk_1
+	ret
+fzsk_4:	ld bc,fzs_then
+	call fz_streq
+	jr nz,fzsk_1
+	ld bc,(fv_sdep)
+	ld a,b
+	or c
+	ret z
+	dec bc
+	ld (fv_sdep),bc
+	jr fzsk_1
+fzs_if:		defb 4
+	defm "[IF]"
+fzs_else:	defb 6
+	defm "[ELSE]"
+fzs_then:	defb 6
+	defm "[THEN]"
+
+;@ [IF] $80
+fzb_bif:
+	call fz_zpop
+	ret nz
+	ld a,1
+	jp fz_skip
+
+;@ [ELSE] $80
+fzb_belse:
+	xor a
+	jp fz_skip
+
+;@ [THEN] $80
+fzb_bthen:
+	ret
+
+;@ [DEFINED] $80
+fzb_bdef:
+	call fz_pname
+	call fzf_find
+	ccf
+	call fz_dup
+	jp fz_flag
+
+;@ [UNDEFINED] $80
+fzb_bundef:
+	call fz_pname
+	call fzf_find
+	call fz_dup
+	jp fz_flag

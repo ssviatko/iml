@@ -1,0 +1,246 @@
+; zfx.z80 - the Z80 Forth's bank $76 (at $4000): HELP. The help text is forthhelp.bin (made
+; by forthhelp.py from forthhelp.txt, the same text as the 68000 and 65816 Forths'), put
+; in the Z80's ROM at $FD0000. The Z80 can't see it there: it's read by DMA, 256 bytes
+; at a time, into FZ_HBUF.
+;
+; The image: "IMLFHELP", then entries: a length byte (0 ends them), the name (upper case),
+; the text (lines ending in 13), a 0.
+
+FZ_HELPROM:	equ $fd0000	; where the image is (physical)
+FZ_DMAB:	equ $e5f0	; a DMA parameter block (the MLI's: it's not running now)
+IO_WIN_C000:	equ $e032	; the switch of the window at $C000 (FZ_HBUF is in it)
+
+h_phys:		equ fv_h+0	; the next piece's physical address (3)
+h_idx:		equ fv_h+3	; the next byte in FZ_HBUF (0: read a piece first)
+h_rows:		equ fv_h+4	; the screen's rows less 1,
+h_cols:		equ fv_h+5	; its columns
+h_row:		equ fv_h+6	; the row and column printing is at
+h_col:		equ fv_h+7
+h_back:		equ fv_h+8	; nonzero: h_getb gives h_bbyte first
+h_bbyte:	equ fv_h+9
+
+h_start:			; read from the start of the image
+	push hl
+	ld hl,FZ_HELPROM & $ffff
+	ld (h_phys),hl
+	ld a,FZ_HELPROM >> 16
+	ld (h_phys+2),a
+	xor a
+	ld (h_idx),a
+	ld (h_back),a
+	pop hl
+	ret
+
+h_getb:				; A = the next byte of the image. Keeps BC, DE, HL
+	ld a,(h_back)
+	or a
+	jr z,hgb_1
+	xor a
+	ld (h_back),a
+	ld a,(h_bbyte)
+	ret
+hgb_1:	push hl
+	ld a,(h_idx)
+	or a
+	call z,h_fill
+	ld l,a
+	inc a
+	ld (h_idx),a
+	push bc
+	ld h,0
+	ld bc,FZ_HBUF
+	add hl,bc
+	pop bc
+	ld a,(hl)
+	pop hl
+	ret
+
+h_fill:				; the next 256 bytes into FZ_HBUF (A = 0)
+	push bc
+	push de
+	ld hl,(h_phys)		; the source
+	ld (FZ_DMAB+2),hl
+	ld a,(h_phys+2)
+	ld (FZ_DMAB+4),a
+	ld bc,256
+	add hl,bc
+	ld (h_phys),hl
+	adc a,0
+	ld (h_phys+2),a
+	ld a,(IO_WIN_C000)	; the destination: the window's 8K page, << 13, + the offset
+	ld d,a
+	and 7
+	rrca
+	rrca
+	rrca
+	or (FZ_HBUF-$c000) >> 8
+	ld (FZ_DMAB+7),a
+	ld a,FZ_HBUF & $ff
+	ld (FZ_DMAB+6),a
+	ld a,d
+	srl a
+	srl a
+	srl a
+	ld (FZ_DMAB+8),a
+	ld hl,256		; the length
+	ld (FZ_DMAB+10),hl
+	xor a
+	ld (FZ_DMAB+1),a
+	ld (FZ_DMAB+5),a
+	ld (FZ_DMAB+9),a
+	ld (FZ_DMAB+12),a
+	ld (FZ_DMAB+13),a
+	inc a
+	ld (FZ_DMAB),a		; copy
+	ld hl,FZ_DMAB
+	ld (IO_DMA_TABLE),hl
+	xor a
+	ld (IO_DMA_TABLE+2),a
+	ld (IO_DMA),a
+	pop de
+	pop bc
+	xor a
+	ret
+
+;@ HELP
+fzb_help:			; ( "name" -- ) HELP alone: the topics
+	push hl
+	push de
+	call h_go
+	pop de
+	pop hl
+	ret
+
+h_go:	call fzf_pname
+	jr nz,hg_n
+	ld hl,h_topics
+	ld (fv_wa),hl
+	ld hl,6
+	ld (fv_wl),hl
+hg_n:	call h_start
+	ld hl,h_magic		; "IMLFHELP"
+	ld b,8
+hg_m:	call h_getb
+	cp (hl)
+	jp nz,hg_none
+	inc hl
+	djnz hg_m
+hg_e:	call h_getb		; each entry: its name
+	or a
+	jp z,hg_nf
+	ld c,a
+	ld b,a
+	ld a,(fv_wl+1)
+	or a
+	jr nz,hg_skn
+	ld a,(fv_wl)
+	cp c
+	jr nz,hg_skn
+	ld hl,(fv_wa)
+hg_c:	call h_getb
+	ld e,a
+	ld a,(hl)
+	inc hl
+	cp 'a'
+	jr c,hg_c1
+	cp 'z'+1
+	jr nc,hg_c1
+	sub 32
+hg_c1:	cp e
+	jr nz,hg_sk1
+	djnz hg_c
+	jr hg_got
+hg_sk1:	dec b			; (the rest of the name)
+	jr z,hg_skt
+hg_skn:	call h_getb
+	djnz hg_skn
+hg_skt:	call h_getb		; and its text
+	or a
+	jr nz,hg_skt
+	jr hg_e
+hg_got:	ld a,34			; its text, a screenful at a time (the rows less 1, the
+	ld b,80			; columns: long lines wrap)
+	ld c,a
+	ld a,(IO_VIDMODE)
+	cp 10
+	jr nz,hg_r9
+	ld c,68
+	ld b,160
+hg_r9:	cp 8
+	jr nz,hg_r8
+	ld c,17
+	ld b,40
+hg_r8:	dec c
+	ld a,c
+	ld (h_rows),a
+	ld a,b
+	ld (h_cols),a
+	xor a
+	ld (h_row),a
+	call fz_crx
+hg_c0:	xor a
+	ld (h_col),a
+hg_ch:	call h_getb
+	or a
+	ret z
+	cp 13
+	jr z,hg_eol
+	call putc
+	ld a,(h_cols)
+	ld b,a
+	ld a,(h_col)
+	inc a
+	ld (h_col),a
+	cp b
+	jr c,hg_ch
+	ld a,(h_row)		; (wrapped onto the next row)
+	inc a
+	ld (h_row),a
+	xor a
+	ld (h_col),a
+	jr hg_ch
+hg_eol:	call fz_crx
+	ld a,(h_rows)
+	ld b,a
+	ld a,(h_row)
+	inc a
+	ld (h_row),a
+	cp b
+	jr c,hg_c0
+	call h_getb		; (at the end anyway: no prompt)
+	or a
+	ret z
+	ld (h_bbyte),a		; (that byte again)
+	ld (h_back),a
+	call fz_pstr
+	defb "-- more --",0
+	call getc
+	push af
+	xor a
+	ld (IO_CON_CURSORH),a	; (the prompt rubbed out)
+	call fz_pstr
+	defb "          ",0
+	xor a
+	ld (IO_CON_CURSORH),a
+	pop af
+	cp 27			; Esc: stop
+	ret z
+	xor a
+	ld (h_row),a
+	jr hg_c0
+hg_nf:	call fz_pstr
+	defb "No help for ",0
+	ld hl,(fv_wa)
+	ld a,(fv_wl)
+	ld b,a
+	call fz_ptype
+	call fz_pstr
+	defb " (HELP lists the topics)",13,0
+	ret
+hg_none:
+	call fz_pstr
+	defb "No help text (forthhelp.bin)",13,0
+	ret
+
+h_magic:	defb "IMLFHELP"
+h_topics:	defb "TOPICS"

@@ -81,6 +81,9 @@ IO_DRAWPAGE: equ $e019	; the video page drawn on (0-3)
 IO_POWEROFF: equ $e0bd
 IO_Z80_ROM_2: equ $e034	; the ROM bank at $2000-$3fff
 IO_Z80_ROM_4: equ $e035	; and at $4000-$5fff
+IO_Z80_ACROM: equ $e036	; $80: windows A and C show video memory (memio_driver.h)
+IO_Z80_WINDOW_A_VIDEO: equ $e037	; the video page (8K, 0-$7f) in window A
+IO_Z80_WINDOW_C_VIDEO: equ $e038	; and in window C
 
 ; RAM: the monitor's variables, $e400-$e4dd in the system RAM (the ROM is $0000-$5fff; the
 ; MLI and the filer use $e500 up, docs/mli.md)
@@ -128,6 +131,7 @@ romstart:
 	inc a
 	ld (IO_Z80_ROM_4),a
 	dec a
+	ld (IO_Z80_ACROM),a	; (A = 0) windows A and C: the usual windowing
 	ld (mlimagic),a		; (A = 0) the MLI sets itself up again at its next call:
 	ld (mlimagic+1),a	; nothing open, the boot prefix
 	ld a,9
@@ -2194,10 +2198,48 @@ filerend:
 editend:
 	ds $4000-editend,$ff
 
-; ---------------------------------------------------------------- banks $7B-$7C: Forth
+; ---------------------------------------------------------------- banks $7B-$7F, $74-$77: Forth
 
 	org $2000
-	include "zforth.z80"	; Forth (docs/forth.md): 16K, $2000-$5fff
+	include "zforth.z80"	; Forth (docs/forth.md): its core, always at $2000 while it runs
 forthend:
-	ds $6000-forthend,$ff
+	ds $4000-forthend,$ff
+
+	org $4000		; bank $7C
+	include "zfh.z80"
+zfhend:
+	ds $6000-zfhend,$ff
+
+	org $4000		; bank $7D
+	include "zfa.z80"
+zfaend:
+	ds $6000-zfaend,$ff
+
+	org $4000		; bank $7E
+	include "zfn.z80"
+zfnend:
+	ds $6000-zfnend,$ff
+
+	org $4000		; bank $7F
+	include "zff.z80"
+zffend:
+	ds $6000-zffend,$ff
+
+	org $4000		; bank $74
+	include "zfr.z80"
+zfrend:
+	ds $6000-zfrend,$ff
+
+	org $4000		; bank $75
+	include "zfg.z80"
+zfgend:
+	ds $6000-zfgend,$ff
+
+	org $4000		; bank $76
+	include "zfx.z80"
+zfxend:
+	ds $6000-zfxend,$ff
+
+	org $4000		; bank $77: (free)
+	ds $2000,$ff
 

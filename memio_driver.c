@@ -383,6 +383,9 @@ unsigned char *mem_driver_buffer()
 // shadowed memory windows. g_window[0..3] holds the 8K section number mapped at
 // 0x6000, 0x8000, 0xa000 and 0xc000. Defaults map each window onto itself (unmapped).
 static uint8_t g_window[4];
+// IO_Z80_ACROM: windows A and C show video memory, the 8K pages g_vwindow[0] and [1]
+static uint8_t g_acrom = 0;
+static uint8_t g_vwindow[2];
 
 // the Z80's ROM banks shown at 0x2000 and 0x4000 (IO_Z80_ROM_2/4: banks of 0xf00000-0xffffff)
 static uint8_t g_zrom[2];
@@ -395,6 +398,11 @@ static void window_defaults(void)
 		g_window[i] = 3 + i; // section 3 = 0x6000, 4 = 0x8000, 5 = 0xa000, 6 = 0xc000
 		g_shm_ptr[IOSTART + IO_Z80_WINDOW_8 + ((i + 3) & 3)] = g_window[i];
 	}
+	g_acrom = 0; // windows A and C: the usual windowing; video pages 0
+	g_vwindow[0] = g_vwindow[1] = 0;
+	g_shm_ptr[IOSTART + IO_Z80_ACROM] = 0;
+	g_shm_ptr[IOSTART + IO_Z80_WINDOW_A_VIDEO] = 0;
+	g_shm_ptr[IOSTART + IO_Z80_WINDOW_C_VIDEO] = 0;
 }
 
 // translate a CPU address to a physical address. Only 0x6000-0xe3ff is ever translated:
@@ -406,6 +414,8 @@ uint32_t mem_driver_effadr(uint32_t a_address)
 		return a_address;
 	if (a_address >= IOSHADOWSTART)
 		return IOSTART + (a_address - IOSHADOWSTART);
+	if ((g_acrom & 0x80) && (a_address >= 0xa000)) // windows A and C onto video memory
+		return VIDSTART + ((uint32_t)g_vwindow[(a_address >> 14) & 1] << 13) + (a_address & 0x1fff);
 	return ((uint32_t)g_window[(a_address >> 13) - 3] << 13) | (a_address & 0x1fff);
 }
 
@@ -917,6 +927,12 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		g_window[2] = a_byte;
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_C) {
 		g_window[3] = a_byte;
+	} else if (a_address == IOSTART + IO_Z80_ACROM) {
+		a_byte &= 0x80;
+		g_acrom = a_byte;
+	} else if ((a_address == IOSTART + IO_Z80_WINDOW_A_VIDEO) || (a_address == IOSTART + IO_Z80_WINDOW_C_VIDEO)) {
+		a_byte &= 0x7f;	// 128 pages of 8K: 0xe00000-0xefffff
+		g_vwindow[a_address - (IOSTART + IO_Z80_WINDOW_A_VIDEO)] = a_byte;
 	} else if ((a_address == IOSTART + IO_Z80_ROM_2) || (a_address == IOSTART + IO_Z80_ROM_4)) {
 		a_byte &= 0x7f;	// 128 banks of 8K
 		g_zrom[a_address - (IOSTART + IO_Z80_ROM_2)] = a_byte;

@@ -1,0 +1,830 @@
+# forthhelp.txt - HELP for the Forths (forth68.s, forth816.a, zforth.z80 and its banks).
+# forthhelp.py makes forthhelp.bin from it; m68k and 65816 load that at $FB0000, and
+# the Z80's zromx.bin has it at $FD0000.
+#
+# "== NAME title" starts a topic. A line starting in column 0 is a word: its name, then
+# its stack effect. The indented lines after it describe it. HELP lists the topics,
+# HELP topic lists a topic's words, HELP word shows one. Lines up to 78 columns;
+# comments only up here.
+
+== STACK Stack operations (cells are 32 bits)
+DUP ( x -- x x )
+  Copy the top item.
+DROP ( x -- )
+  Throw the top item away.
+SWAP ( x1 x2 -- x2 x1 )
+  Exchange the top two items.
+OVER ( x1 x2 -- x1 x2 x1 )
+  Copy the second item to the top.
+NIP ( x1 x2 -- x2 )
+  Throw away the second item.
+TUCK ( x1 x2 -- x2 x1 x2 )
+  Copy the top item under the second.
+ROT ( x1 x2 x3 -- x2 x3 x1 )
+  Bring the third item to the top.
+-ROT ( x1 x2 x3 -- x3 x1 x2 )
+  Put the top item third (ROT backwards).
+?DUP ( x -- 0 | x x )
+  Copy the top item if it isn't zero.
+2DUP ( x1 x2 -- x1 x2 x1 x2 )
+  Copy the top two items (a double, or two cells).
+2DROP ( x1 x2 -- )
+  Throw away the top two items.
+2SWAP ( x1 x2 x3 x4 -- x3 x4 x1 x2 )
+  Exchange the top two pairs.
+2OVER ( x1 x2 x3 x4 -- x1 x2 x3 x4 x1 x2 )
+  Copy the second pair to the top.
+PICK ( xu ... x0 u -- xu ... x0 xu )
+  Copy item u to the top: 0 PICK is DUP, 1 PICK is OVER.
+    10 20 30  2 pick .   prints 10
+ROLL ( xu xu-1 ... x0 u -- xu-1 ... x0 xu )
+  Move item u to the top: 1 ROLL is SWAP, 2 ROLL is ROT.
+    10 20 30  2 roll .s   shows 20 30 10
+DEPTH ( -- n )
+  How many items were on the data stack before DEPTH.
+>R ( x -- ) ( R: -- x )
+  Move the top item to the return stack. Compile only: every >R needs an R>
+  in the same definition (and not across a DO loop's frame).
+R> ( -- x ) ( R: x -- )
+  Move the top of the return stack back. Compile only.
+R@ ( -- x ) ( R: x -- x )
+  Copy the top of the return stack. Compile only.
+2>R ( x1 x2 -- ) ( R: -- x1 x2 )
+  Move a pair to the return stack. Compile only.
+2R> ( -- x1 x2 ) ( R: x1 x2 -- )
+  Move a pair back. Compile only.
+2R@ ( -- x1 x2 ) ( R: x1 x2 -- x1 x2 )
+  Copy a pair from the return stack. Compile only.
+
+== ARITHMETIC Integer arithmetic (32 bit cells; HELP DOUBLES for 64 bits)
++ ( n1 n2 -- n3 )
+  Add. Wraps round at 32 bits.
+- ( n1 n2 -- n3 )
+  Subtract n2 from n1.
+* ( n1 n2 -- n3 )
+  Multiply (the low 32 bits of the product).
+/ ( n1 n2 -- n3 )
+  Divide, rounding toward zero. Dividing by 0 is an error (-10).
+MOD ( n1 n2 -- n3 )
+  The remainder of n1 / n2, with the sign of n1.
+/MOD ( n1 n2 -- rem quot )
+  The remainder and the quotient.
+    7 -2 /mod .s   shows 1 -3
+*/ ( n1 n2 n3 -- n4 )
+  n1 * n2 / n3, the product kept to 64 bits so it doesn't overflow.
+    1000000 3 7 */ .   prints 428571
+*/MOD ( n1 n2 n3 -- rem quot )
+  The same, with the remainder too.
+1+ ( n -- n+1 )
+  Add 1.
+1- ( n -- n-1 )
+  Subtract 1.
+2* ( x -- x*2 )
+  Shift left one place.
+2/ ( x -- x/2 )
+  Shift right one place, keeping the sign (rounds down).
+NEGATE ( n -- -n )
+  Change the sign.
+ABS ( n -- u )
+  The absolute value.
+MAX ( n1 n2 -- n3 )
+  The larger (signed).
+MIN ( n1 n2 -- n3 )
+  The smaller (signed).
+AND ( x1 x2 -- x3 )
+  Bitwise and.
+OR ( x1 x2 -- x3 )
+  Bitwise or.
+XOR ( x1 x2 -- x3 )
+  Bitwise exclusive or.
+INVERT ( x -- x' )
+  Flip every bit (0 INVERT is -1).
+LSHIFT ( x u -- x' )
+  Shift left u places (zeros come in).
+RSHIFT ( x u -- x' )
+  Shift right u places, zeros coming in at the top (unsigned).
+M* ( n1 n2 -- d )
+  Multiply, the whole 64 bit signed product.
+UM* ( u1 u2 -- ud )
+  Multiply, the whole 64 bit unsigned product.
+UM/MOD ( ud u -- urem uquot )
+  Divide a 64 bit unsigned number by a cell.
+SM/REM ( d n -- rem quot )
+  Divide a double by a cell, rounding toward zero.
+FM/MOD ( d n -- rem quot )
+  Divide a double by a cell, rounding down (floored).
+WITHIN ( n lo hi -- flag )
+  True if lo <= n < hi (it wraps round if hi < lo).
+    5 1 10 within .   prints -1
+
+== COMPARISON Comparisons (a flag is 0 false, -1 true)
+= ( x1 x2 -- flag )
+  True if they're equal.
+<> ( x1 x2 -- flag )
+  True if they're different.
+< ( n1 n2 -- flag )
+  True if n1 is less than n2 (signed).
+> ( n1 n2 -- flag )
+  True if n1 is greater than n2 (signed).
+U< ( u1 u2 -- flag )
+  Less than, unsigned.
+U> ( u1 u2 -- flag )
+  Greater than, unsigned.
+0= ( x -- flag )
+  True if x is 0 (it also turns a flag round).
+0<> ( x -- flag )
+  True if x isn't 0.
+0< ( n -- flag )
+  True if n is negative.
+0> ( n -- flag )
+  True if n is positive.
+TRUE ( -- -1 )
+  The true flag.
+FALSE ( -- 0 )
+  The false flag.
+
+== MEMORY Memory (cells 4 bytes; Z80 addresses $0000-$FFFF, else error -9)
+@ ( addr -- x )
+  Fetch the cell (4 bytes) at addr. On the 68000 addr must be even.
+! ( x addr -- )
+  Store a cell at addr.
+C@ ( addr -- c )
+  Fetch a byte.
+C! ( c addr -- )
+  Store a byte.
+W@ ( addr -- u )
+  Fetch a 16 bit word (in the CPU's byte order; even address on the 68000).
+W! ( u addr -- )
+  Store a 16 bit word.
+S@ ( addr -- n )
+  Fetch a short: 16 bits, sign extended (SVARIABLE, the S suffix).
+S! ( n addr -- )
+  Store a short: n's low 16 bits.
++! ( n addr -- )
+  Add n to the cell at addr.
+    variable hits  1 hits +!
+2@ ( addr -- x1 x2 )
+  Fetch a pair: x2 from addr, x1 from addr+4 (a double: the high cell first).
+2! ( x1 x2 addr -- )
+  Store a pair the way 2@ fetches it.
+FILL ( addr u c -- )
+  Set u bytes at addr to c.
+ERASE ( addr u -- )
+  Set u bytes to 0.
+BLANK ( addr u -- )
+  Set u bytes to spaces.
+MOVE ( from to u -- )
+  Copy u bytes; the two areas may overlap.
+CMOVE ( from to u -- )
+  Copy u bytes one at a time from the lowest address up.
+CMOVE> ( from to u -- )
+  Copy u bytes one at a time from the highest address down.
+COUNT ( c-addr -- c-addr+1 u )
+  A counted string's text and length (the length is the byte at c-addr).
+HERE ( -- addr )
+  The next free byte of the dictionary.
+ALLOT ( n -- )
+  Reserve n bytes at HERE (a negative n gives them back).
+    create table 100 cells allot
+, ( x -- )
+  Store a cell at HERE and move past it.
+C, ( c -- )
+  Store a byte at HERE.
+W, ( u -- )
+  Store a 16 bit word at HERE.
+UNUSED ( -- u )
+  How many bytes of the dictionary are free.
+CELL+ ( addr -- addr+4 )
+  The next cell.
+CELLS ( n -- n*4 )
+  The bytes in n cells.
+CHAR+ ( addr -- addr+1 )
+  The next character.
+CHARS ( n -- n )
+  The bytes in n characters (does nothing).
+ALIGN ( -- )
+  Make HERE even (needed before , or W, after C, or string data).
+ALIGNED ( addr -- addr' )
+  Round addr up to an even address.
+PAD ( -- addr )
+  A scratch area that nothing in Forth uses (256 bytes; 128 on the Z80).
+BL ( -- 32 )
+  A space character.
+
+== DEFINING Defining words
+: ( "name" -- )
+  Start a definition: the words up to ; are compiled into name.
+    : square ( n -- n*n ) dup * ;
+; ( -- )
+  End a definition. Immediate.
+:NONAME ( -- xt )
+  Start a definition with no name; ; leaves its xt.
+CREATE ( "name" -- )
+  Make a word that pushes the address of its data (its body); add the data
+  with , C, or ALLOT.
+    create primes 2 , 3 , 5 , 7 ,   primes 2 cells + @ .   prints 5
+DOES> ( -- )
+  In a defining word: what the words it creates do with their body.
+    : array ( n "name" -- ) create cells allot
+      does> ( i -- addr ) swap cells + ;
+    10 array scores   99 3 scores !
+>BODY ( xt -- addr )
+  The body of a CREATEd word.
+VARIABLE ( "name" -- )
+  A one cell variable: name pushes its address.
+    variable count  5 count !  count @ .
+2VARIABLE ( "name" -- )
+  A two cell (double) variable.
+SVARIABLE ( "name" -- )
+  A short variable: 2 bytes, used with S@ and S!.
+    svariable lives  3 lives s!  lives s@ .
+CONSTANT ( x "name" -- )
+  name pushes x.
+    1024 constant k
+2CONSTANT ( x1 x2 "name" -- )
+  name pushes the pair (a double constant).
+VALUE ( x "name" -- )
+  Like a constant you can change with TO.
+    0 value score  10 to score  score .
+TO ( x "name" -- )
+  Give a VALUE a new value. Immediate.
+DEFER ( "name" -- )
+  A word whose action is set later with IS (until then it's error -21).
+IS ( xt "name" -- )
+  Set what a DEFERred word does. Immediate.
+    defer greet  :noname ." hello" ; is greet  greet
+DEFER! ( xt2 xt1 -- )
+  Set the deferred word xt1 to run xt2.
+DEFER@ ( xt1 -- xt2 )
+  What the deferred word xt1 runs.
+ACTION-OF ( "name" -- xt )
+  What a deferred word runs. Immediate.
+BUFFER: ( u "name" -- )
+  name pushes the address of u bytes reserved for it.
+    256 buffer: line
+MARKER ( "name" -- )
+  name forgets itself and every word defined after it. Put one at the top of a
+  file to reload it cleanly (HELP FILES).
+IMMEDIATE ( -- )
+  Make the newest word immediate: it runs while compiling.
+RECURSE ( -- )
+  Call the word being defined. Immediate, compile only.
+    : fact ( n -- n! ) dup 1 > if dup 1- recurse * then ;
+[ ( -- )
+  Stop compiling (interpret the rest of the definition's line). Immediate.
+] ( -- )
+  Start compiling again.
+LITERAL ( x -- )
+  Compile x as a number. Immediate.
+    : secs-a-day [ 60 60 * 24 * ] literal ;
+2LITERAL ( x1 x2 -- )
+  Compile a double as a number. Immediate.
+' ( "name" -- xt )
+  The execution token of name.
+['] ( "name" -- )
+  Compile name's xt as a number. Immediate.
+POSTPONE ( "name" -- )
+  Compile name's compilation: an immediate word is compiled, not run.
+  Immediate.
+COMPILE, ( xt -- )
+  Compile a call to xt (or copy it in, if it's a small inline word).
+EXECUTE ( i*x xt -- j*x )
+  Run the word xt.
+    ' . execute
+CHAR ( "name" -- c )
+  The first character of the next word.
+[CHAR] ( "name" -- )
+  Compile the first character of the next word as a number. Immediate.
+FIND ( c-addr -- c-addr 0 | xt 1 | xt -1 )
+  Look up a counted name: 1 if the word is immediate, -1 if not, 0 if there's
+  no such word.
+STATE ( -- addr )
+  0 while interpreting, true while compiling.
+
+== CONTROL Control structures (compile only, all immediate)
+IF ( flag -- )
+  IF ... THEN runs the words between if flag isn't 0.
+    : sign. ( n -- ) dup 0< if ." minus " then abs . ;
+ELSE ( -- )
+  IF ... ELSE ... THEN: the ELSE part runs when the flag is 0.
+THEN ( -- )
+  Ends an IF.
+BEGIN ( -- )
+  Starts a loop: BEGIN ... UNTIL, BEGIN ... AGAIN, BEGIN ... WHILE ... REPEAT.
+UNTIL ( flag -- )
+  Go back to BEGIN while flag is 0.
+    : countdown ( n -- ) begin dup . 1- dup 0= until drop ;
+AGAIN ( -- )
+  Go back to BEGIN for ever (leave with EXIT or THROW).
+WHILE ( flag -- )
+  In BEGIN ... WHILE ... REPEAT: leave the loop if flag is 0.
+REPEAT ( -- )
+  Go back to BEGIN.
+DO ( limit start -- )
+  DO ... LOOP counts I from start up to limit-1 (always one pass at least).
+    : stars ( n -- ) 0 do [char] * emit loop ;
+?DO ( limit start -- )
+  Like DO, but no pass at all if limit = start.
+LOOP ( -- )
+  Add 1 to the index; go back to DO unless it reached the limit.
++LOOP ( n -- )
+  Add n to the index; go back unless it crossed the limit.
+    : evens 10 0 do i . 2 +loop ;
+LEAVE ( -- )
+  Leave the loop now (carry on after LOOP).
+UNLOOP ( -- )
+  Drop the loop's frame: needed before EXIT inside a DO loop.
+I ( -- n )
+  The index of the innermost DO loop.
+J ( -- n )
+  The index of the next loop out.
+CASE ( x -- )
+  CASE  v1 OF ... ENDOF  v2 OF ... ENDOF  default...  ENDCASE
+    : day ( n -- )
+      case 0 of ." Sun" endof 6 of ." Sat" endof ." weekday" endcase ;
+OF ( x v -- | x )
+  If x = v: drop both and run up to ENDOF; otherwise keep x and skip.
+ENDOF ( -- )
+  Ends an OF: carry on after ENDCASE.
+ENDCASE ( x -- )
+  Ends a CASE (dropping the value no OF took).
+EXIT ( -- )
+  Return from the word now (UNLOOP first inside a DO loop).
+
+== EXCEPTIONS Errors and exceptions
+CATCH ( i*x xt -- j*x 0 | i*x n )
+  Run xt; if it THROWs n, the stack depth goes back as it was and n is left;
+  otherwise 0.
+    : safe/ ( a b -- ) ['] / catch if 2drop ." can't" else . then ;
+THROW ( k*x n -- k*x | i*x n )
+  0 THROW does nothing; any other n goes back to the latest CATCH (or, with
+  none, prints the error and goes back to the keyboard).
+ABORT ( -- )
+  -1 THROW: empty the stacks, back to the keyboard.
+ABORT" ( flag "text<quote>" -- )
+  If flag isn't 0, print the text and abort. Immediate, compile only.
+    : check ( n -- ) 0< abort" negative!" ;
+QUIT ( -- )
+  Empty the return stack and go back to the keyboard.
+
+== NUMBERS Numbers: reading and printing them
+.NUMBERS ( -- )
+  How numbers are read: digits in BASE, then a suffix for the type:
+    123        a cell (32 bits, signed)
+    123U       unsigned 32 bit (0..4294967295)
+    123S       a short: a cell that must fit 16 bits (-32768..65535)
+    123L       a signed 64 bit double (two cells)
+    123UL      an unsigned 64 bit double (LU too)
+    1.5E3 2R   an 80 bit real (three cells): an E exponent or an R suffix
+    1.         a double, the standard way (a point at the end)
+  Prefixes: $FF hex, #99 decimal, %1010 binary, 'A' a character. A suffix
+  works in any base (U and L are never digits): $FFFFFFFFUL. Out of range is
+  error -24. Reals are only read in decimal (BASE 10).
+. ( n -- )
+  Print n and a space.
+U. ( u -- )
+  Print u, unsigned.
+.R ( n width -- )
+  Print n right aligned in width characters.
+U.R ( u width -- )
+  Print u right aligned.
+D. ( d -- )
+  Print a double.
+D.R ( d width -- )
+  Print a double right aligned.
+UD. ( ud -- )
+  Print an unsigned double.
+<# ( -- )
+  Start a pictured number (built right to left in a buffer).
+    : .time ( secs -- ) s>d <# # 6 base ! # decimal [char] : hold #s #> type ;
+# ( ud -- ud' )
+  Add the next digit.
+#S ( ud -- 0 0 )
+  Add all the remaining digits (at least one).
+HOLD ( c -- )
+  Add the character c.
+HOLDS ( c-addr u -- )
+  Add a string.
+SIGN ( n -- )
+  Add a - if n is negative.
+#> ( ud -- c-addr u )
+  End the pictured number: the text.
+BASE ( -- addr )
+  The variable holding the number base (2 to 36).
+DECIMAL ( -- )
+  Base 10.
+HEX ( -- )
+  Base 16.
+>NUMBER ( ud1 c-addr1 u1 -- ud2 c-addr2 u2 )
+  Add the digits of a string to ud1, stopping at the first that isn't a digit
+  in BASE (u2 characters were left over).
+
+== IO Characters in and out, the screen
+EMIT ( c -- )
+  Print the character c.
+CR ( -- )
+  Go to the next line.
+SPACE ( -- )
+  Print a space.
+SPACES ( n -- )
+  Print n spaces.
+TYPE ( c-addr u -- )
+  Print a string.
+KEY ( -- c )
+  Wait for a key, its character.
+KEY? ( -- flag )
+  True if a key is waiting.
+ACCEPT ( c-addr n1 -- n2 )
+  Read a line from the keyboard into c-addr (at most n1 characters); n2 is
+  how many were typed.
+    create name 40 allot  name 40 accept  name swap type
+." ( "text<quote>" -- )
+  Print the text (in a definition: when it runs).
+.( ( "text<paren>" -- )
+  Print the text now. Immediate.
+PAGE ( -- )
+  Clear the text screen, the cursor to the top left.
+AT-XY ( column row -- )
+  Move the cursor.
+COLOR ( c -- )
+  The text colour.
+MODE ( n -- )
+  Change the video mode and clear the screen (8: 40 columns, 9: 80, 10: 160;
+  HELP GRAPHICS for the graphics modes).
+
+== INPUT The input stream, comments, conditional compiling
+( ( "text<paren>" -- )
+  A comment up to ). Immediate.
+\ ( "text" -- )
+  A comment to the end of the line. Immediate.
+SOURCE ( -- c-addr u )
+  The line being interpreted.
+>IN ( -- addr )
+  The variable holding where in SOURCE the interpreter is.
+SOURCE-ID ( -- 0 | -1 | fileid )
+  Where the input comes from: 0 the keyboard, -1 EVALUATE, or a file.
+PARSE ( c "text<c>" -- c-addr u )
+  The input up to the character c.
+PARSE-NAME ( "name" -- c-addr u )
+  The next word of the input (blanks skipped).
+WORD ( c "<c>text<c>" -- c-addr )
+  The next word, delimited by c, as a counted string (in WORD's buffer).
+REFILL ( -- flag )
+  Read the next line of the input (the keyboard or a file); false at the end.
+EVALUATE ( i*x c-addr u -- j*x )
+  Interpret a string as if it were typed.
+    s" 2 3 + ." evaluate
+[IF] ( flag -- )
+  Interpret or skip up to [ELSE] or [THEN]. Immediate.
+[ELSE] ( -- )
+  The other part of [IF]. Immediate.
+[THEN] ( -- )
+  Ends [IF]. Immediate.
+[DEFINED] ( "name" -- flag )
+  True if name is a word. Immediate.
+    [defined] --game [if] --game [then] marker --game
+[UNDEFINED] ( "name" -- flag )
+  True if name isn't a word. Immediate.
+
+== STRINGS Strings (c-addr u pairs; HELP COUNT for counted strings)
+S" ( "text<quote>" -- c-addr u )
+  A string. In a definition it's compiled in; typed at the keyboard it goes in
+  one of two buffers that take turns.
+    : greeting s" Hello" ;  greeting type
+C" ( "text<quote>" -- c-addr )
+  A counted string (its length byte first). Immediate, compile only.
+COMPARE ( c-addr1 u1 c-addr2 u2 -- n )
+  0 if the strings are the same, -1 if the first sorts before, 1 after (like
+  C's strcmp, byte by byte).
+SEARCH ( c-addr1 u1 c-addr2 u2 -- c-addr3 u3 flag )
+  Look for string 2 in string 1: true and the rest of string 1 from where it
+  was found, or false and string 1 (like strstr).
+/STRING ( c-addr u n -- c-addr+n u-n )
+  Skip the first n characters.
+-TRAILING ( c-addr u -- c-addr u2 )
+  Without the spaces at the end.
+
+== FILES Files through the MLI (ior: 0, or the MLI's error number)
+R/O ( -- fam )
+  Open for reading.
+W/O ( -- fam )
+  Open for writing.
+R/W ( -- fam )
+  Open for both.
+BIN ( fam -- fam' )
+  A binary (BIN) file rather than text (TXT).
+OPEN-FILE ( c-addr u fam -- fileid ior )
+  Open the file named (a ProDOS path, relative to the prefix).
+    s" NOTES.TXT" r/o open-file throw value fid
+CREATE-FILE ( c-addr u fam -- fileid ior )
+  Make a new empty file (TXT, or BIN with BIN), replacing one of that type,
+  and open it.
+CLOSE-FILE ( fileid -- ior )
+  Close it (writing out what's buffered).
+READ-FILE ( c-addr u1 fileid -- u2 ior )
+  Read up to u1 bytes; u2 = how many (0 at the end of the file).
+WRITE-FILE ( c-addr u fileid -- ior )
+  Write u bytes.
+READ-LINE ( c-addr u1 fileid -- u2 flag ior )
+  Read a line (up to u1 characters, without its end: CR, LF or CR LF); flag
+  is false at the end of the file.
+    create buf 256 allot
+    : show ( fid -- ) begin dup buf 256 rot read-line throw
+                      while buf swap type cr repeat 2drop ;
+WRITE-LINE ( c-addr u fileid -- ior )
+  Write the string and a return.
+FILE-SIZE ( fileid -- ud ior )
+  The file's size in bytes (a double).
+FILE-POSITION ( fileid -- ud ior )
+  Where the next read or write happens.
+REPOSITION-FILE ( ud fileid -- ior )
+  Move to that position.
+RESIZE-FILE ( ud fileid -- ior )
+  Make the file that size.
+FLUSH-FILE ( fileid -- ior )
+  Write out what's buffered.
+DELETE-FILE ( c-addr u -- ior )
+  Delete the file named.
+RENAME-FILE ( c-addr1 u1 c-addr2 u2 -- ior )
+  Rename file 1 to name 2.
+INCLUDE-FILE ( fileid -- )
+  Interpret the open file, line by line.
+INCLUDED ( c-addr u -- )
+  Interpret the file named.
+INCLUDE ( "name" -- )
+  Interpret the file named next.
+    include game.fs
+
+== SYSTEM The IML: the editor, the filer, saving programs, time
+EDIT ( "name" -- )
+  The screen editor on the file (EDIT alone: an empty buffer). Save with the
+  editor, then INCLUDE the file.
+FILER ( -- )
+  The ROM filer; Q comes back to Forth.
+CAT ( "path" -- )
+  A catalog of the prefix, or of the path.
+SAVE ( "name" -- )
+  Save the dictionary as a program (BIN): RU from the filer starts Forth with
+  every word you defined.
+TURNKEY ( xt "name" -- )
+  Save a program that runs xt (and leaves Forth when xt returns).
+    ' main turnkey game.bin
+BYE ( -- )
+  Leave Forth (back to the monitor or the filer).
+COLD ( -- )
+  Start again with an empty dictionary.
+MS ( u -- )
+  Wait u milliseconds.
+TIME&DATE ( -- sec min hour day month year )
+  The time and date now (month 1-12).
+
+== TOOLS Looking at things
+.S ( -- )
+  Show the stack without changing it: <depth> then the items, the top last.
+? ( addr -- )
+  Print the cell at addr.
+DUMP ( addr u -- )
+  Show u bytes in hex and as characters.
+WORDS ( -- )
+  List every word, the newest first.
+ENVIRONMENT? ( c-addr u -- false )
+  Ask about the system (no queries are answered).
+HELP ( "name" -- )
+  HELP alone lists the topics; HELP topic lists a topic's words; HELP word
+  explains a word. Space or Return for more when the screen fills, Esc stops.
+
+== DOUBLES 64 bit integers (doubles: two cells, the high cell on top)
+S>D ( n -- d )
+  A cell to a double (sign extended).
+D>S ( d -- n )
+  A double to a cell (its low cell).
+D+ ( d1 d2 -- d3 )
+  Add.
+D- ( d1 d2 -- d3 )
+  Subtract.
+D* ( d1 d2 -- d3 )
+  Multiply (the low 64 bits).
+    100000L 100000L d* d.   prints 10000000000
+D/ ( d1 d2 -- d3 )
+  Divide, rounding toward zero (0 is error -10).
+DMOD ( d1 d2 -- d3 )
+  The remainder, with the sign of d1.
+D/MOD ( d1 d2 -- drem dquot )
+  The remainder and the quotient.
+UD/MOD ( ud1 ud2 -- udrem udquot )
+  Unsigned divide.
+DNEGATE ( d -- -d )
+  Change the sign.
+DABS ( d -- ud )
+  The absolute value.
+DMAX ( d1 d2 -- d3 )
+  The larger.
+DMIN ( d1 d2 -- d3 )
+  The smaller.
+D2* ( d -- d*2 )
+  Shift left one place.
+D2/ ( d -- d/2 )
+  Shift right one place, keeping the sign.
+M+ ( d n -- d' )
+  Add a cell to a double.
+D0= ( d -- flag )
+  True if d is 0.
+D0< ( d -- flag )
+  True if d is negative.
+D= ( d1 d2 -- flag )
+  Equal.
+D<> ( d1 d2 -- flag )
+  Different.
+D< ( d1 d2 -- flag )
+  Less than (signed).
+D> ( d1 d2 -- flag )
+  Greater than (signed).
+DU< ( ud1 ud2 -- flag )
+  Less than (unsigned).
+UD.R ( ud width -- )
+  Print an unsigned double right aligned.
+
+== REALS 80 bit reals (three cells on the data stack; the FPU does the work)
+.REALS ( -- )
+  A real is written with an exponent or an R: 1.5E3 -2.5e-3 1E 3.14R 2R. It
+  takes three cells on the data stack (12 bytes in memory: FLOATS, F@, F!),
+  so the usual stack words don't apply: use FDUP FSWAP etc. Real words and
+  integer words use the same stack, so mixing is fine (S>F, F>S).
+    2R fsqrt f.   prints 1.414213562373095
+F+ ( r1 r2 -- r3 )
+  Add.
+F- ( r1 r2 -- r3 )
+  Subtract.
+F* ( r1 r2 -- r3 )
+  Multiply.
+F/ ( r1 r2 -- r3 )
+  Divide (by 0: error -42).
+F** ( r1 r2 -- r3 )
+  r1 to the power r2.
+FNEGATE ( r -- -r )
+  Change the sign.
+FABS ( r -- r' )
+  The absolute value.
+FSQRT ( r -- r' )
+  The square root.
+FLOOR ( r -- r' )
+  Round down to a whole number.
+FCEIL ( r -- r' )
+  Round up.
+FTRUNC ( r -- r' )
+  Round toward zero.
+FROUND ( r -- r' )
+  Round to the nearest whole number.
+FSIN ( r -- r' )
+  The sine (radians).
+FCOS ( r -- r' )
+  The cosine.
+FTAN ( r -- r' )
+  The tangent.
+FASIN ( r -- r' )
+  The arc sine.
+FACOS ( r -- r' )
+  The arc cosine.
+FATAN ( r -- r' )
+  The arc tangent.
+FLN ( r -- r' )
+  The natural logarithm.
+FEXP ( r -- r' )
+  e to the power r.
+FLOG ( r -- r' )
+  The base 10 logarithm.
+PI ( -- r )
+  3.14159...
+F= ( r1 r2 -- flag )
+  Equal.
+F< ( r1 r2 -- flag )
+  Less than.
+F> ( r1 r2 -- flag )
+  Greater than.
+F0= ( r -- flag )
+  True if r is 0.
+F0< ( r -- flag )
+  True if r is negative.
+FMAX ( r1 r2 -- r3 )
+  The larger.
+FMIN ( r1 r2 -- r3 )
+  The smaller.
+FDUP ( r -- r r )
+  Copy a real.
+FDROP ( r -- )
+  Throw a real away.
+FNIP ( r1 r2 -- r2 )
+  Throw away the second real.
+FSWAP ( r1 r2 -- r2 r1 )
+  Exchange two reals.
+FOVER ( r1 r2 -- r1 r2 r1 )
+  Copy the second real.
+FROT ( r1 r2 r3 -- r2 r3 r1 )
+  Bring the third real to the top.
+F@ ( addr -- r )
+  Fetch a real (12 bytes).
+F! ( r addr -- )
+  Store a real.
+F, ( r -- )
+  Store a real at HERE.
+FLOAT+ ( addr -- addr+12 )
+  The next real.
+FLOATS ( n -- n*12 )
+  The bytes in n reals.
+FALIGN ( -- )
+  Align HERE for a real.
+FALIGNED ( addr -- addr' )
+  Align an address for a real.
+FVARIABLE ( "name" -- )
+  A real variable.
+    fvariable speed  2.5R speed f!  speed f@ f.
+FCONSTANT ( r "name" -- )
+  A real constant.
+    9.81R fconstant g
+FLITERAL ( r -- )
+  Compile a real as a number. Immediate.
+S>F ( n -- r )
+  A cell to a real.
+D>F ( d -- r )
+  A double to a real.
+F>S ( r -- n )
+  A real to a cell (toward zero).
+F>D ( r -- d )
+  A real to a double (toward zero; too big: error -43).
+>FLOAT ( c-addr u -- r true | false )
+  A string to a real (no E or R needed here; blanks are 0).
+    s" 1.5" >float drop f.
+PRECISION ( -- u )
+  The significant digits F. and FS. show.
+SET-PRECISION ( u -- )
+  Set them (1 to 18).
+F. ( r -- )
+  Print a real in the shortest form (no exponent unless it's needed).
+FS. ( r -- )
+  Print a real with an exponent: 1.5000000000000000E+03.
+FE. ( r -- )
+  The same as FS. for now.
+F.R ( r n -- )
+  Print a real with n digits after the point.
+    pi 2 f.r   prints 3.14
+
+== GRAPHICS Graphics (as BASIC's, the same pictures on every CPU)
+.GRAPHICS ( -- )
+  GR picks a graphics mode: 0-3 have 16 colours (0-15), 4-6 have 4096
+  ($RGB, 4 bits each; $1RGB is a fill mode pixel). Mode sizes: 0 120x68,
+  1 240x136, 2 480x272, 3 960x544, 4 120x68, 5 240x136, 6 480x272. Drawing
+  uses the colour GRCOLOR set, on the page DRAWPAGE picked; anything off the
+  screen (however far) is left out (Z80: coordinates -8192 to 8191). An
+  error in a graphics mode goes back to text so you can see it.
+    5 gr $F80 grcolor 10 10 200 120 fillcircle  key drop 9 text
+GR ( mode -- )
+  A graphics mode (0-6), and a clear screen.
+TEXT ( mode -- )
+  A text mode (8: 40 columns, 9: 80, 10: 160), and a clear screen.
+GRCLS ( -- )
+  Clear the graphics screen to black.
+SCRW ( -- n )
+  The screen's width (pixels; characters in a text mode).
+SCRH ( -- n )
+  The screen's height.
+GRCOLOR ( c -- )
+  The colour to draw with (0-15, or 16 bits in modes 4-6).
+GRCOLOR@ ( -- c )
+  The colour drawn with.
+PLOT ( x y -- )
+  A point.
+LINE ( x1 y1 x2 y2 -- )
+  A line.
+RECTANGLE ( x1 y1 x2 y2 -- )
+  A rectangle with those opposite corners.
+FILLRECTANGLE ( x1 y1 x2 y2 -- )
+  A filled rectangle.
+CIRCLE ( x1 y1 x2 y2 -- )
+  The circle (or ellipse) that fits in the rectangle.
+FILLCIRCLE ( x1 y1 x2 y2 -- )
+  The same, filled.
+GRADRECTANGLE ( x1 y1 x2 y2 start end degrees -- )
+  A filled rectangle blending from colour start to end ($RGB). degrees
+  (0-360, clockwise, 0 the top) says where the start colour is. Modes 4-6
+  only (nothing is drawn in 0-3).
+    4 gr 0 0 119 67 $F00 $00F 90 gradrectangle
+GRADCIRCLE ( x1 y1 x2 y2 start end degrees -- )
+  The same for a filled circle or ellipse.
+DITHER ( flag -- )
+  Gradients dithered (true, the start) or in plain bands (false).
+DRAWTEXT ( x y c-addr u -- )
+  Text in the system's proportional font (9 pixels high), its top left
+  corner at (x, y): only the letters' pixels are drawn.
+    4 gr 2 2 s" Hello" drawtext
+TEXTWIDTH ( c-addr u -- n )
+  How many pixels wide DRAWTEXT draws it.
+VIEWPAGE ( n -- )
+  The video page shown (0-3).
+DRAWPAGE ( n -- )
+  The page drawn on (0-3): draw on one while showing another, then switch.
+GRPAGE ( n -- )
+  Both (BASIC's PAGE n).
+VIEWPAGE@ ( -- n )
+  The page shown.
+DRAWPAGE@ ( -- n )
+  The page drawn on.

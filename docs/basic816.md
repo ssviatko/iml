@@ -284,16 +284,14 @@ HELP's text
 
 HELP's table and the manual (BASIC_README) are more than a bank and will grow, so
 b816gen.py writes them to b816man.bin in segments, each placed in a free part of memory
-(REGIONS in b816gen.py: $FF4000-$FFFFFF, then $FC4000-$FCFFFF, after BASIC's data, then
-$FEC000-$FEFFFF, after the sprite worker; the Makefile checks that bank $FC's data, with
-the MLI's part after it, ends below $FC4000 and that the sprite worker ends below
-$FEC000). The first segment starts with
+(REGIONS in b816gen.py: the ROM banks below $FB, from the top down: $FA0000-$FAFFFF, then
+$F90000, $F80000 and $F70000; $FB is the Forths' HELP). The first segment starts with
 a header: "IMLHELPD", the manual's address and the table's address (longs, little
 endian). A segment ends with $01 and a 3 byte address: the text goes on there. Cuts are
 only made between table entries and between manual lines, where b816hlp.a's hp_seg
 looks for them. b816man.bin is the segments one after another, each as its address and
 length (longs) then its bytes; 65816.c checks and loads each. The system ROM (sys816.bin)
-is limited to $FF0000-$FF3FFF. Without b816man.bin, HELP says the manual isn't loaded
+is limited to $FF0000-$FF3FFF; Forth's kernel is at $FF4000. Without b816man.bin, HELP says the manual isn't loaded
 and HELP keyword finds nothing.
 
 Checking a module

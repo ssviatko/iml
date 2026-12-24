@@ -352,13 +352,28 @@ sound.o: sound.c sound.h memio_driver.h
 syscur.i syscur.a &: cursorgen.py
 	python3 cursorgen.py .
 
-sys816.bin: sys816.a syscur.a
+# the 65816 system ROM: sys816.a padded to 8K, then the graphics (sysgfx816.a, at $FF2000)
+sys816.bin: sys816.a syscur.a sysgfx816.a b816mac.a b816rt.a b816help.a
 	acme sys816.a
+	@test $$(stat -c %s sys816.bin) -le 8192 || (echo "sys816.a runs into the graphics at FF2000"; false)
+	acme -r sysgfx816.r sysgfx816.a
+	truncate -s 8192 sys816.bin && cat sysgfx816.bin >> sys816.bin
+	@test $$(stat -c %s sys816.bin) -le 16384 || (echo "sys816.bin runs into Forth at FF4000"; false)
 
-sys68.bin: sys68.s syscur.i
+sys68.bin: sys68.s syscur.i sysgfx68.i
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -L sys68.lst -o sys68.bin sys68.s
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a sys816.bin
+# the 16 bit Forths' HELP text (loaded at $FB0000); checks every word has an entry
+ZFSRC = zforth.z80 zfh.z80 zfa.z80 zfn.z80 zff.z80 zfr.z80 zfg.z80 zfx.z80
+forthhelp.bin: forthhelp.txt forthhelp.py forth68.s forth816.a $(ZFSRC)
+	python3 forthhelp.py forthhelp.txt forthhelp.bin forth68.s forth816.a $(ZFSRC)
+
+# the 65816 Forth (docs/forth.md) at $FF4000, after the system ROM
+forth816.bin: forth816.a b816mac.a
+	acme -l forth816.lbl forth816.a
+	@test $$(stat -c %s forth816.bin) -le 49152 || (echo "forth816.bin is bigger than FF4000-FFFFFF"; false)
+
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a sys816.bin sysgfx68.i forth816.bin forthhelp.bin
 
 	acme -r e4.r e4.a
 	acme -r edit816.r edit816.a
@@ -369,26 +384,31 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	acme -r b816.r -l b816.lbl b816.a
 	sed -n 's/^[[:space:]]*\(fx_[A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$fd0000 + $$\2/p' b816.lbl > b816sx.sym
 	acme -r b816spr.r b816spr.a
-	@test $$(( 0xfe4000 + $$(stat -c %s b816spr.bin) )) -le $$(( 0xfec000 )) || (echo "bank FE: the sprite worker runs into HELP's text at FEC000 (see REGIONS in b816gen.py)"; false)
+	@test $$(( 0xfe4000 + $$(stat -c %s b816spr.bin) )) -le $$(( 0xff0000 )) || (echo "bank FE: the sprite worker runs past the bank"; false)
 	acme -DCORE=$$(( 0xfd0000 + (($$(stat -c %s b816code.bin) + 0xff) & ~0xff) )) -l mli816c.lbl -r mli816c.r mli816c.a
 	sed -n -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{1,4\}\)\([^0-9a-f].*\)\{0,1\}$$/\1 = $$fd0000 + $$\2/p' -e 't' -e 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]\{5,\}\).*/\1 = $$\2/p' mli816c.lbl | grep -v '^CORE ' > mli816c.sym
 	acme -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) )) -r mli816.r mli816.a
-	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfc4000 )) || (echo "bank FC: BASIC's data runs into HELP's text at FC4000 (see REGIONS in b816gen.py)"; false)
+	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfd0000 )) || (echo "bank FC: BASIC's data and the MLI run past the bank"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 zforth.z80
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 $(ZFSRC) zfgen.py forth816.a forthhelp.bin
 
+	python3 zfgen.py
 	z80asm zrom.z80 -o zrom24.bin -l 2> zrom.lst
-	@test $$(stat -c %s zrom24.bin) -eq 49152 || (echo "zrom24.bin isn't 48K (the fixed ROM, three 8K banks and Forth's 16K)"; false)
-	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0xfa000] = d[0x2000:0xc000]; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
+	@test $$(stat -c %s zrom24.bin) -eq 106496 || (echo "zrom24.bin isn't 104K (the fixed ROM, banks \$$78-\$$7F and \$$74-\$$77)"; false)
+	@test $$(stat -c %s forthhelp.bin) -le 98304 || (echo "forthhelp.bin is bigger than FD0000-FE7FFF"; false)
+	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s forthhelp.bin
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DEDBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) + (($$(stat -c %s mli68.bin) + 0xff) & ~0xff) )) -L edit68.lst -o edit68.bin edit68.s
+	@test $$(stat -c %s sys68.bin) -le 16384 || (echo "sys68.bin runs into Forth at FF4000"; false)
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -L forth68.lst -o forth68.bin forth68.s
+	@test $$(stat -c %s forth68.bin) -le 49152 || (echo "forth68.bin is bigger than FF4000-FFFFFF"; false)
 	$(LD) $(M68K_OBJS) -o $(M68K_TARGET) $(LDFLAGS)
 
 $(RV_TARGET): $(RV_OBJS)
@@ -447,7 +467,7 @@ clean:
 	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
 	rm -f $(SCONV_TARGET)
-	rm -f sys68.bin sys68.lst sys816.bin syscur.i syscur.a
+	rm -f sys68.bin sys68.lst forthhelp.bin zfstub.i zfhead.i sys816.bin syscur.i syscur.a sysgfx816.bin sysgfx816.r forth68.bin forth68.lst forth816.bin forth816.lbl
 	rm -rf qtconsole/build
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a

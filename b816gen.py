@@ -101,8 +101,9 @@ def dcb(args):
 # b816hlp.a looks for it (hp_seg). The first segment starts with a header: "IMLHELPD",
 # the manual's address, the table's address (longs, little endian).
 # b816man.bin is the segments one after another, each as its address and its length (longs,
-# little endian) then its bytes. The DRAWTEXT font goes to b816help.a (bank $FC, b816data.a).
-REGIONS = [(0xff4000, 0x1000000), (0xfc4000, 0xfd0000), (0xfec000, 0xff0000)]	# (the last: bank $FE past the sprite worker, which the Makefile keeps below $FEC000)
+# little endian) then its bytes. The DRAWTEXT font goes to b816help.a (for the system ROM,
+# sysgfx816.a).
+REGIONS = [(0xfa0000, 0xfb0000), (0xf90000, 0xfa0000), (0xf80000, 0xf90000), (0xf70000, 0xf80000)]	# ROM banks from the top down ($FB is the Forths' HELP, forthhelp.bin)
 start = find('helptab:')
 tabend = find('; HELPTAB end')
 
@@ -189,11 +190,14 @@ print('b816gen: help text %d bytes in %d segments (%s)' % (sum(len(d) for a, d i
       ', '.join('$%06X+%d' % (a, len(d)) for a, d in segs)))
 
 # the font
-out = ['; made by b816gen.py from basic.s: do not edit', '']
-fstart = find('; the font (made by a script)')
-for l in src[fstart:sprites]:
+# (the system ROM's font: sysgfx68.i, its labels g_font and g_fontend)
+out = ['; made by b816gen.py from sysgfx68.i: do not edit', '']
+gsrc = open('sysgfx68.i').read().split('\n')
+fstart = [i for i, l in enumerate(gsrc) if l.startswith('; the font (made by a script)')][0]
+fend = [i for i, l in enumerate(gsrc) if l.startswith('g_fontend:')][0] + 1
+for l in gsrc[fstart:fend]:
     s = l.strip()
-    m = re.match(r'^(\w+):\s*$', l)
+    m = re.match(r'^g_(\w+):\s*$', l)
     if m:
         out.append(m.group(1))
     elif s.startswith('dc.b'):

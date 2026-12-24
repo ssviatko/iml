@@ -323,6 +323,11 @@ filer:
 	beq .ed
 	cmp.b #'Q',d5
 	beq .q
+	cmp.b #'F',d5
+	bne .nf
+	cmp.b #'O',f_cmd2		; FO [path]: Forth
+	beq .fo
+.nf:
 	cmp.b #'?',d5
 	beq .h
 	PUTS <"Unknown command, ? for help",13>
@@ -467,6 +472,7 @@ filer:
 	PUTS <"TY path          show a file as text",13>
 	PUTS <"H path           show a file in hex (HEXDUMP)",13>
 	PUTS <"E path [addr len] edit a text file (the screen editor; hex: its buffer)",13>
+	PUTS <"FO [path]        Forth (INCLUDEing the file first)",13>
 	PUTS <"Q                quit",13>
 	PUTS <"?                these commands",13>
 	bra .loop
@@ -525,6 +531,27 @@ filer:
 	clr.b IO_VIEWPAGE		; (the program may have left another page showing)
 	clr.b IO_DRAWPAGE
 	clr.b IO_MOUSE_CELL
+	bra .loop
+
+	; FO [path]: Forth (forth68.s at $FF4000, docs/forth.md), INCLUDEing the file first.
+	; BYE comes back here
+.fo:
+	cmp.l #"IMLF",$ff4010
+	bne .nofo
+	movem.l d0-d7/a0-a6,-(sp)
+	sub.l a0,a0
+	tst.b f_arg
+	beq .f1
+	lea f_arg,a0			; (a counted pathname)
+.f1:
+	jsr $ff4000
+	movem.l (sp)+,d0-d7/a0-a6
+	clr.b IO_VIEWPAGE
+	clr.b IO_DRAWPAGE
+	clr.b IO_MOUSE_CELL
+	bra .loop
+.nofo:
+	PUTS <"No Forth",13>
 	bra .loop
 
 	; E path [addr len]: edit a text file in the screen editor (docs/editor.md), with the

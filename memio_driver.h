@@ -324,6 +324,16 @@ const static uint32_t IO_Z80_WINDOW_6 = 0x33;
 const static uint32_t IO_Z80_ROM_2 = 0x34;
 const static uint32_t IO_Z80_ROM_4 = 0x35;
 
+// Video windows (every CPU, like the windows above; made for the Z80's graphics). With
+// IO_Z80_ACROM $80, windows A (0xa000-0xbfff) and C (0xc000-0xdfff) show video memory
+// instead of their IO_Z80_WINDOW_A/C sections: the 8K page IO_Z80_WINDOW_A_VIDEO (0-0x7f,
+// 0xe00000 + N*0x2000) and the page IO_Z80_WINDOW_C_VIDEO, so all 1MB of video memory
+// (0xe00000-0xefffff, the four video pages) can be reached. IO_Z80_ACROM 0 is the usual
+// windowing. All three are 0 at power on; reading them gives their values.
+const static uint32_t IO_Z80_ACROM = 0x36;		// $80 video in windows A and C, 0 not
+const static uint32_t IO_Z80_WINDOW_A_VIDEO = 0x37;	// the video page in window A (0-0x7f)
+const static uint32_t IO_Z80_WINDOW_C_VIDEO = 0x38;	// in window C
+
 // command format for floating point operations:
 // bit 7: 0=float 1=double
 // bit 6: 0=accumulator, 1=argument

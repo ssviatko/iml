@@ -71,13 +71,16 @@ t4		= $c0
 t5		= $c4
 
 VERSION		= $0100
-NFUNCS		= 27
+NFUNCS		= 48
 NCURSORS	= 6
 
 E_FUNC		= 1			; no such function
 E_ARG		= 2			; a bad number or pointer
 E_FULL		= 3			; no free IRQ handler slot
 E_NOTFOUND	= 4			; no such IRQ handler
+E_MODE		= 5			; not a graphics mode (the graphics, sysgfx816.a)
+
+GFXLIB		= $ff2000		; the graphics (sysgfx816.a): +0 a call, +3 reset
 
 !macro A8 {
 	sep #$20
@@ -126,6 +129,11 @@ functab
 	!word f_callback-1		; 24 MOUSE_CALLBACK: X/Y = the callback, 0 = none
 	!word f_sprite-1		; 25 MOUSE_SPRITE: X/Y = the cursor's sprite
 	!word f_cursors-1		; 26 MOUSE_CURSORS: X/Y = the ROM cursor table
+	!word f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1	; 27-31
+	; 32-47 the graphics (sysgfx816.a): X/Y = a parameter block of seven longs, the
+	; 68000's D1-D6 and A0 (results come back in it)
+	!word f_g32-1,f_g33-1,f_g34-1,f_g35-1,f_g36-1,f_g37-1,f_g38-1,f_g39-1
+	!word f_g40-1,f_g41-1,f_g42-1,f_g43-1,f_g44-1,f_g45-1,f_g46-1,f_g47-1
 
 	!zone sys_call
 sys_call
@@ -500,6 +508,7 @@ sys_reset
 	ldx #cur_arrow
 	ldy #SYSB
 	jsr setcur
+	jsl GFXLIB+3			; the graphics: the pen white, dithered gradients
 	pld
 	plb
 	plp
@@ -863,6 +872,43 @@ m_irq
 .no
 	sec
 	rtl
+
+; the graphics: sysgfx816.a with A = the function (it may change D and DB: sys_call
+; puts them back)
+f_g32	lda #32
+	bra f_gfx
+f_g33	lda #33
+	bra f_gfx
+f_g34	lda #34
+	bra f_gfx
+f_g35	lda #35
+	bra f_gfx
+f_g36	lda #36
+	bra f_gfx
+f_g37	lda #37
+	bra f_gfx
+f_g38	lda #38
+	bra f_gfx
+f_g39	lda #39
+	bra f_gfx
+f_g40	lda #40
+	bra f_gfx
+f_g41	lda #41
+	bra f_gfx
+f_g42	lda #42
+	bra f_gfx
+f_g43	lda #43
+	bra f_gfx
+f_g44	lda #44
+	bra f_gfx
+f_g45	lda #45
+	bra f_gfx
+f_g46	lda #46
+	bra f_gfx
+f_g47	lda #47
+f_gfx	jsl GFXLIB
+	rts
+
 
 bits
 	!byte $01,$02,$04,$08,$10,$20,$40,$80

@@ -1,0 +1,2009 @@
+; zfg.z80 - the Z80 Forth's bank $75 (at $4000): graphics, the same words as the 68000 and
+; 65816 Forths (BASIC's Graphics section). Those call their system ROM (sysgfx68.i,
+; sysgfx816.a); the Z80 has its own copy here, drawing everything with the blitter's fill
+; (IO_GR_BLIT mode 5: a pixel is a 1 by 1 fill), so no video window is needed.
+;
+; Coordinates are cells, -8192 to 8191 (else THROW -24); anything off the screen is left
+; out. Not a graphics mode (0-6): THROW -260. Ellipses and gradients use the FPU.
+
+IO_GR_BLIT:	equ $e070	; (write any value) do it
+IO_GR_BLIT_MODE: equ $e071	; 5: fill
+IO_GR_BLIT_X1:	equ $e072
+IO_GR_BLIT_Y1:	equ $e074
+IO_GR_BLIT_X2:	equ $e076
+IO_GR_BLIT_Y2:	equ $e078
+IO_GR_BLIT_COLOR: equ $e08d	; 2 bytes: the fill's colour
+
+g_gw:		equ fv_g+0	; the screen: width,
+g_gh:		equ fv_g+2	; height (pixels),
+g_deep:		equ fv_g+4	; 1: 4096 colours
+g_grad:		equ fv_g+5	; drawing a gradient: each pixel's colour worked out
+g_nodi:		equ fv_g+6	; nonzero: gradients in plain bands
+g_pen:		equ fv_g+8	; the pen (GRCOLOR)
+g_col:		equ fv_g+10	; the pen as the blitter takes it
+g_x0:		equ fv_g+12	; the corners
+g_y0:		equ fv_g+14
+g_x1:		equ fv_g+16
+g_y1:		equ fv_g+18
+g_dx:		equ fv_g+20	; lines: dx,
+g_mdy:		equ fv_g+22	; -dy,
+g_sx:		equ fv_g+24	; the steps,
+g_sy:		equ fv_g+26
+g_err:		equ fv_g+28	; and the error
+g_gdx:		equ fv_g+30	; gradients: the change along x (4096 = 1)
+g_gdy:		equ fv_g+32	; and along y
+g_gmin:		equ fv_g+34	; 4: the value at the start colour
+g_grange:	equ fv_g+38	; 4: from there to the end colour
+g_gshift:	equ fv_g+42	; the shift that brings the range under 65536
+g_grng16:	equ fv_g+44	; the range, shifted
+g_gc1:		equ fv_g+46	; 4: the start colour's red, green, blue (0-255), bits 12-15
+g_gdr:		equ fv_g+50	; 3 words: end - start, red, green, blue
+g_ecx:		equ fv_g+56	; ellipses (reals, 10 bytes): the middle x,
+g_ecy:		equ fv_g+66	; the middle y,
+g_ea:		equ fv_g+76	; half the width,
+g_eb:		equ fv_g+86	; half the height,
+g_et:		equ fv_g+96	; scratch
+g_fill:		equ fv_g+106	; 1: fill the ellipse
+g_sp1:		equ fv_g+108	; g_span: the middle, the half size, the other middle, the
+g_sp2:		equ fv_g+110	; other half size
+g_sp3:		equ fv_g+112
+g_sp4:		equ fv_g+114
+g_cs:		equ fv_g+116	; a gradient's start colour,
+g_ce:		equ fv_g+118	; its end colour
+g_tx:		equ fv_g+120	; text: x,
+g_tw:		equ fv_g+122	; the letter's width,
+g_tr:		equ fv_g+123	; rows to go,
+g_tn:		equ fv_g+124	; characters to go,
+g_tp:		equ fv_g+126	; the next one
+g_vx:		equ fv_g2+0	; gradients: x * g_gdx (4) for x = g_lx,
+g_vy:		equ fv_g2+4	; y * g_gdy (4) for y = g_ly (so the next pixel along is
+g_lx:		equ fv_g2+8	; one addition)
+g_ly:		equ fv_g2+10
+g_tab:		equ fv_g2+12	; the channels' values for each fraction (g_gtab)
+g_dith:		equ fv_g2+14	; the pixel's dither
+m_dx:		equ fv_g+56	; small ellipses (Zingl's algorithm, in g_ecx etc.: 32 bits),
+m_dy:		equ fv_g+60
+m_err:		equ fv_g+64
+m_a8:		equ fv_g+68	; 8 a^2,
+m_b8:		equ fv_g+72	; 8 b^2,
+m_e2:		equ fv_g+76
+m_aa:		equ fv_g+80	; a^2
+m_a:		equ fv_g+84	; the width and height less 1 (16 bits),
+m_b:		equ fv_g+86
+m_b1:		equ fv_g+88	; b & 1
+
+;@stub
+fzb_ginit:			; at the start: the pen white, gradients dithered
+	push hl
+	ld hl,$fff
+	ld (g_pen),hl
+	xor a
+	ld (g_grad),a
+	ld (g_nodi),a
+	pop hl
+	ret
+
+; ---------------------------------------------------------------- the basics
+
+g_mode:				; the mode's size -> g_gw etc., the pen -> g_col: THROW -260 if
+	push hl			; it isn't a graphics mode. Keeps DE:HL
+	push de
+	ld a,(IO_VIDMODE)
+	cp 7
+	jr nc,g_nomode
+	ld l,a
+	ld h,0
+	add hl,hl
+	ld b,h
+	ld c,l
+	add hl,hl
+	add hl,bc
+	ld bc,g_mtab
+	add hl,bc
+	ld de,g_gw
+	ld bc,5
+	ldir
+	ld hl,(g_pen)
+	ld a,(g_deep)
+	or a
+	jr nz,gmo_1
+	ld a,l
+	and 15
+	ld l,a
+	ld h,0
+gmo_1:	ld (g_col),hl
+	pop de
+	pop hl
+	ret
+g_nomode:
+	pop de
+	pop hl
+g_e260:	ld hl,-260
+	ld de,-1
+	jp fz_throw
+g_mtab:	defw 120,68
+	defb 0,0
+	defw 240,136
+	defb 0,0
+	defw 480,272
+	defb 0,0
+	defw 960,544
+	defb 0,0
+	defw 120,68
+	defb 1,0
+	defw 240,136
+	defb 1,0
+	defw 480,272
+	defb 1,0
+
+g_popc:				; pop a coordinate into BC: -8192 to 8191, else THROW -24
+	ld a,d
+	or e
+	jr z,gpc_p
+	ld a,d
+	and e
+	inc a
+	jr nz,g_fc
+	ld a,h
+	cp $e0
+	jr c,g_fc
+	jr gpc_ok
+gpc_p:	ld a,h
+	cp $20
+	jr nc,g_fc
+gpc_ok:	ld b,h
+	ld c,l
+	jp fz_drop
+g_fc:	ld a,-24
+	jp fz_thra
+
+g_pop4:				; ( x0 y0 x1 y1 -- ) into g_x0 etc.
+	call g_popc
+	ld (g_y1),bc
+	call g_popc
+	ld (g_x1),bc
+	call g_popc
+	ld (g_y0),bc
+	call g_popc
+	ld (g_x0),bc
+	ret
+
+g_pop16:			; pop a number 0-65535 into BC (else THROW -24)
+	ld a,d
+	or e
+	jr nz,g_fc
+	ld b,h
+	ld c,l
+	jp fz_drop
+
+g_scmp:				; carry if HL < BC (signed). Keeps HL, BC
+	ld a,h
+	xor b
+	jp m,gsc_d
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	ret
+gsc_d:	ld a,h
+	rla
+	ret
+
+g_neghl:			; HL = -HL. Keeps the rest
+	xor a
+	sub l
+	ld l,a
+	sbc a,a
+	sub h
+	ld h,a
+	ret
+
+g_order:			; the corners in order: g_x0 <= g_x1, g_y0 <= g_y1
+	ld hl,(g_x1)
+	ld bc,(g_x0)
+	call g_scmp
+	jr nc,gor_1
+	ld (g_x0),hl
+	ld (g_x1),bc
+gor_1:	ld hl,(g_y1)
+	ld bc,(g_y0)
+	call g_scmp
+	ret nc
+	ld (g_y0),hl
+	ld (g_y1),bc
+	ret
+
+g_bfill:			; fill (BC, DE)-(HL, IY), on the screen and in order, with the pen
+	ld (IO_GR_BLIT_X1),bc
+	ld (IO_GR_BLIT_Y1),de
+	ld (IO_GR_BLIT_X2),hl
+	ld (IO_GR_BLIT_Y2),iy
+	push hl
+	ld hl,(g_col)
+	ld (IO_GR_BLIT_COLOR),hl
+	pop hl
+	ld a,5
+	ld (IO_GR_BLIT_MODE),a
+	ld (IO_GR_BLIT),a
+	ret
+
+g_pset:				; the point (BC, DE), if it's on the screen. Keeps BC, DE, HL
+	push hl
+	ld hl,(g_gw)
+	dec hl
+	or a
+	sbc hl,bc
+	jr c,gps_r
+	ld hl,(g_gh)
+	dec hl
+	or a
+	sbc hl,de
+	jr c,gps_r
+	ld a,(g_grad)
+	or a
+	ld hl,(g_col)
+	call nz,g_gradpix
+	ld (IO_GR_BLIT_COLOR),hl
+	ld (IO_GR_BLIT_X1),bc
+	ld (IO_GR_BLIT_X2),bc
+	ld (IO_GR_BLIT_Y1),de
+	ld (IO_GR_BLIT_Y2),de
+	ld a,5
+	ld (IO_GR_BLIT_MODE),a
+	ld (IO_GR_BLIT),a
+gps_r:	pop hl
+	ret
+
+g_hline:			; a line from BC to HL (BC <= HL) on row DE. Keeps BC, DE, HL
+	push hl
+	push bc
+	ld hl,(g_gh)
+	dec hl
+	or a
+	sbc hl,de
+	jr c,ghl_r
+	pop bc
+	pop hl
+	push hl
+	push bc
+	bit 7,b
+	jr z,ghl_1
+	ld bc,0
+ghl_1:	push bc
+	ld bc,(g_gw)
+	dec bc
+	call g_scmp
+	jr c,ghl_2
+	ld h,b
+	ld l,c
+ghl_2:	pop bc
+	call g_scmp
+	jr c,ghl_r
+	ld a,(g_grad)
+	or a
+	jr nz,ghl_px
+	push de			; (the whole run at once)
+	pop iy
+	call g_bfill
+	jr ghl_r
+ghl_px:	call g_pset		; (a gradient: pixel by pixel)
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	jr z,ghl_r
+	inc bc
+	jr ghl_px
+ghl_r:	pop bc
+	pop hl
+	ret
+
+g_line:				; a line from (g_x0, g_y0) to (g_x1, g_y1) (Bresenham)
+	ld hl,(g_x1)
+	ld bc,(g_x0)
+	or a
+	sbc hl,bc
+	ld de,1
+	jp p,gln_1
+	call g_neghl
+	ld de,-1
+gln_1:	ld (g_dx),hl
+	ld (g_sx),de
+	ld hl,(g_y1)
+	ld bc,(g_y0)
+	or a
+	sbc hl,bc
+	ld de,1
+	jp m,gln_2
+	call g_neghl
+	jr gln_3
+gln_2:	ld de,-1
+gln_3:	ld (g_mdy),hl
+	ld (g_sy),de
+	ld bc,(g_dx)
+	add hl,bc
+	ld (g_err),hl
+gln_l:	ld bc,(g_x0)
+	ld de,(g_y0)
+	call g_pset
+	ld hl,(g_x1)
+	or a
+	sbc hl,bc
+	jr nz,gln_s
+	ld hl,(g_y1)
+	or a
+	sbc hl,de
+	ret z
+gln_s:	ld hl,(g_err)
+	add hl,hl		; e2
+	push hl
+	ld bc,(g_mdy)
+	call g_scmp		; e2 >= -dy: a step along x
+	jr c,gln_n1
+	ld hl,(g_err)
+	add hl,bc
+	ld (g_err),hl
+	ld hl,(g_x0)
+	ld bc,(g_sx)
+	add hl,bc
+	ld (g_x0),hl
+gln_n1:	pop bc
+	ld hl,(g_dx)
+	call g_scmp		; e2 <= dx: a step along y
+	jr c,gln_l
+	ld bc,(g_err)
+	add hl,bc
+	ld (g_err),hl
+	ld hl,(g_y0)
+	ld bc,(g_sy)
+	add hl,bc
+	ld (g_y0),hl
+	jr gln_l
+
+g_frect:			; fill the rectangle g_x0 etc. (any order; what's on the screen)
+	call g_order
+	ld hl,(g_y0)		; the rows on the screen
+	bit 7,h
+	jr z,gfr_1
+	ld hl,0
+	ld (g_y0),hl
+gfr_1:	ld hl,(g_y1)
+	ld bc,(g_gh)
+	dec bc
+	call g_scmp
+	jr c,gfr_2
+	ld (g_y1),bc
+gfr_2:	ld hl,(g_y1)
+	ld bc,(g_y0)
+	call g_scmp
+	ret c
+	ld a,(g_grad)
+	or a
+	jr nz,gfr_rows
+	ld hl,(g_x0)		; and the columns: then the blitter fills it all
+	bit 7,h
+	jr z,gfr_3
+	ld hl,0
+	ld (g_x0),hl
+gfr_3:	ld hl,(g_x1)
+	ld bc,(g_gw)
+	dec bc
+	call g_scmp
+	jr c,gfr_4
+	ld (g_x1),bc
+gfr_4:	ld hl,(g_x1)
+	ld bc,(g_x0)
+	call g_scmp
+	ret c
+	ld de,(g_y0)
+	ld iy,(g_y1)
+	jp g_bfill
+gfr_rows:			; a gradient: row by row
+	ld de,(g_y0)
+gfr_l:	ld hl,(g_y1)
+	ld b,d
+	ld c,e
+	call g_scmp
+	ret c
+	ld bc,(g_x0)
+	ld hl,(g_x1)
+	call g_hline
+	inc de
+	jr gfr_l
+
+; ---------------------------------------------------------------- the FPU
+
+g_wint:				; FPINT = DE:HL, sign extended
+	ld (FPINT),hl
+	ld (FPINT+2),de
+	ld a,d
+	rla
+	sbc a,a
+	ld l,a
+	ld h,a
+	ld (FPINT+4),hl
+	ld (FPINT+6),hl
+	ret
+
+g_ild32:			; FACC = DE:HL
+	call g_wint
+	ld a,FPX
+	ld (FP_ILOAD),a
+	ret
+
+g_ild:				; FACC = HL (signed)
+	ld a,h
+	rla
+	sbc a,a
+	ld d,a
+	ld e,a
+	jr g_ild32
+
+g_ilda:				; FARG = HL (signed)
+	ld a,h
+	rla
+	sbc a,a
+	ld d,a
+	ld e,a
+	call g_wint
+	ld a,FPX+$40
+	ld (FP_ILOAD),a
+	ret
+
+g_half:				; FACC = FACC / 2
+	ld a,FPX+$40+2
+	ld (FP_CONST),a
+	ld a,FPX
+	ld (FP_DIV),a
+	ret
+
+g_fst:				; (DE) = FACC
+	ld hl,FACC
+	ld bc,10
+	ldir
+	ret
+
+g_farg:				; FARG = (HL)
+	ld de,FARG
+	ld bc,10
+	ldir
+	ret
+
+g_facc:				; FACC = (HL)
+	ld de,FACC
+	ld bc,10
+	ldir
+	ret
+
+g_sq:				; FACC = FACC squared
+	ld hl,FACC
+	call g_farg
+	ld a,FPX
+	ld (FP_MUL),a
+	ret
+
+g_fint:				; HL = FACC rounded, made -1 to 32767 (off the screen either way)
+	ld a,FPX+7
+	ld (FP_FUNC),a
+	ld a,FPX
+	ld (FP_ISAVEC),a
+	ld a,(FPINT+7)
+	rla
+	jr c,gfi_neg
+	ld hl,(FPINT+6)
+	ld a,h
+	or l
+	ld hl,(FPINT+4)
+	or h
+	or l
+	ld hl,(FPINT+2)
+	or h
+	or l
+	jr nz,gfi_big
+	ld hl,(FPINT)
+	bit 7,h
+	ret z
+gfi_big:
+	ld hl,32767
+	ret
+gfi_neg:
+	ld hl,-1
+	ret
+
+; ---------------------------------------------------------------- ellipses
+
+g_ell:				; the ellipse in the rectangle g_x0 etc. (A = 1: filled)
+	ld (g_fill),a
+	call g_order
+	ld hl,(g_x1)		; up to 512 across and down: Zingl's algorithm (as the 68000's
+	ld bc,(g_x0)		; and the 65816's), else the FPU, row by row
+	or a
+	sbc hl,bc
+	ld (m_a),hl
+	ld bc,513
+	or a
+	sbc hl,bc
+	jr nc,gel_big
+	ld hl,(g_y1)
+	ld bc,(g_y0)
+	or a
+	sbc hl,bc
+	ld (m_b),hl
+	ld bc,513
+	or a
+	sbc hl,bc
+	jp c,g_mid
+gel_big:
+	ld hl,(g_x0)
+	ld bc,(g_x1)
+	or a
+	sbc hl,bc
+	jp z,g_line		; no width: a line
+	ld hl,(g_y0)
+	ld bc,(g_y1)
+	or a
+	sbc hl,bc
+	jp z,g_line		; no height
+	ld hl,(g_x0)		; the middle and the half sizes
+	call g_ild
+	ld hl,(g_x1)
+	call g_ilda
+	ld a,FPX
+	ld (FP_ADD),a
+	call g_half
+	ld de,g_ecx
+	call g_fst
+	ld hl,(g_x1)
+	call g_ild
+	ld hl,(g_x0)
+	call g_ilda
+	ld a,FPX
+	ld (FP_SUB),a
+	call g_half
+	ld de,g_ea
+	call g_fst
+	ld hl,(g_y0)
+	call g_ild
+	ld hl,(g_y1)
+	call g_ilda
+	ld a,FPX
+	ld (FP_ADD),a
+	call g_half
+	ld de,g_ecy
+	call g_fst
+	ld hl,(g_y1)
+	call g_ild
+	ld hl,(g_y0)
+	call g_ilda
+	ld a,FPX
+	ld (FP_SUB),a
+	call g_half
+	ld de,g_eb
+	call g_fst
+	ld hl,g_ecy		; the rows: x = middle +- a * sqrt(1 - ((y - middle) / b)^2)
+	ld (g_sp1),hl
+	ld hl,g_eb
+	ld (g_sp2),hl
+	ld hl,g_ecx
+	ld (g_sp3),hl
+	ld hl,g_ea
+	ld (g_sp4),hl
+	ld de,(g_y0)
+	bit 7,d
+	jr z,ger_l
+	ld de,0
+ger_l:	ld b,d
+	ld c,e
+	ld hl,(g_gh)
+	dec hl
+	call g_scmp
+	jr c,ger_d
+	ld hl,(g_y1)
+	call g_scmp
+	jr c,ger_d
+	push de
+	ld h,d
+	ld l,e
+	call g_span
+	pop de
+	jr c,ger_n
+	ld a,(g_fill)
+	or a
+	jr z,ger_o
+	call g_hline
+	jr ger_n
+ger_o:	call g_pset
+	ld b,h
+	ld c,l
+	call g_pset
+ger_n:	inc de
+	jr ger_l
+ger_d:	ld a,(g_fill)
+	or a
+	ret nz
+	ld hl,g_ecx		; the outline needs the columns too (where it's steep, rows
+	ld (g_sp1),hl		; leave gaps)
+	ld hl,g_ea
+	ld (g_sp2),hl
+	ld hl,g_ecy
+	ld (g_sp3),hl
+	ld hl,g_eb
+	ld (g_sp4),hl
+	ld bc,(g_x0)
+	bit 7,b
+	jr z,gec_l
+	ld bc,0
+gec_l:	ld hl,(g_gw)
+	dec hl
+	call g_scmp
+	ret c
+	ld hl,(g_x1)
+	call g_scmp
+	ret c
+	push bc
+	ld h,b
+	ld l,c
+	call g_span
+	jr c,gec_n
+	ld d,b
+	ld e,c
+	pop bc
+	push bc
+	call g_pset
+	ex de,hl
+	call g_pset
+gec_n:	pop bc
+	inc bc
+	jr gec_l
+
+g_mid:				; the ellipse g_x0 etc. (in order, m_a and m_b up to 512)
+	ld a,(m_b)
+	and 1
+	ld (m_b1),a
+	ld hl,(m_a)		; a^2
+	ld d,h
+	ld e,l
+	call g_smul
+	ld bc,m_aa
+	call g_stp
+	add hl,hl		; dy = 4 (b1 + 1) a^2
+	rl e
+	rl d
+	add hl,hl
+	rl e
+	rl d
+	ld a,(m_b1)
+	or a
+	jr z,gmd_1
+	add hl,hl
+	rl e
+	rl d
+gmd_1:	ld bc,m_dy
+	call g_stp
+	ld hl,(m_b)		; dx = 4 (1 - a) b^2 (by the FPU: it's exact)
+	call g_ild
+	call g_sq
+	ld hl,(m_a)
+	dec hl
+	call g_ilda
+	ld a,FPX
+	ld (FP_MUL),a
+	ld hl,-4
+	call g_ilda
+	ld a,FPX
+	ld (FP_MUL),a
+	ld (FP_ISAVEC),a
+	ld hl,(FPINT)
+	ld de,(FPINT+2)
+	ld bc,m_dx
+	call g_stp
+	ld bc,m_dy		; err = dx + dy + b1 a^2
+	call g_addp
+	ld a,(m_b1)
+	or a
+	jr z,gmd_2
+	ld bc,m_aa
+	call g_addp
+gmd_2:	ld bc,m_err
+	call g_stp
+	ld hl,(m_b)		; y0 += (b + 1) / 2, y1 = y0 - b1
+	inc hl
+	srl h
+	rr l
+	ld bc,(g_y0)
+	add hl,bc
+	ld (g_y0),hl
+	ld a,(m_b1)
+	ld c,a
+	ld b,0
+	or a
+	sbc hl,bc
+	ld (g_y1),hl
+	ld bc,m_aa		; a8 = 8 a^2, b8 = 8 b^2
+	call g_ldp
+	call g_sl3
+	ld bc,m_a8
+	call g_stp
+	ld hl,(m_b)
+	ld d,h
+	ld e,l
+	call g_smul
+	call g_sl3
+	ld bc,m_b8
+	call g_stp
+gmd_l:	ld bc,(g_x0)
+	ld hl,(g_x1)
+	ld de,(g_y0)
+	call g_mrow
+	ld de,(g_y1)
+	call g_mrow
+	ld bc,m_err		; e2 = 2 err
+	call g_ldp
+	add hl,hl
+	rl e
+	rl d
+	ld bc,m_e2
+	call g_stp
+	ld bc,m_dy		; e2 <= dy: a step in y
+	call g_ldp
+	ld bc,m_e2
+	call g_cmpp
+	jr c,gmd_nx
+	ld hl,(g_y0)
+	inc hl
+	ld (g_y0),hl
+	ld hl,(g_y1)
+	dec hl
+	ld (g_y1),hl
+	ld bc,m_dy
+	call g_ldp
+	ld bc,m_a8
+	call g_addp
+	ld bc,m_dy
+	call g_stp
+	ld bc,m_err
+	call g_addp
+	ld bc,m_err
+	call g_stp
+gmd_nx:	ld bc,m_e2		; e2 >= dx, or 2 err > dy: a step in x
+	call g_ldp
+	ld bc,m_dx
+	call g_cmpp
+	jr nc,gmd_xs
+	ld bc,m_err
+	call g_ldp
+	add hl,hl
+	rl e
+	rl d
+	ld bc,m_e2
+	call g_stp
+	ld bc,m_dy
+	call g_ldp
+	ld bc,m_e2
+	call g_cmpp
+	jr nc,gmd_ny
+gmd_xs:	ld hl,(g_x0)
+	inc hl
+	ld (g_x0),hl
+	ld hl,(g_x1)
+	dec hl
+	ld (g_x1),hl
+	ld bc,m_dx
+	call g_ldp
+	ld bc,m_b8
+	call g_addp
+	ld bc,m_dx
+	call g_stp
+	ld bc,m_err
+	call g_addp
+	ld bc,m_err
+	call g_stp
+gmd_ny:	ld hl,(g_x1)		; while x0 <= x1
+	ld bc,(g_x0)
+	call g_scmp
+	jp nc,gmd_l
+gmd_t:	ld hl,(g_y0)		; flat ellipses: finish the tips
+	ld bc,(g_y1)
+	or a
+	sbc hl,bc
+	ld bc,(m_b)
+	call g_scmp
+	ret nc
+	ld bc,(g_x0)
+	dec bc
+	ld hl,(g_x1)
+	inc hl
+	ld de,(g_y0)
+	call g_mrow
+	inc de
+	ld (g_y0),de
+	ld de,(g_y1)
+	call g_mrow
+	dec de
+	ld (g_y1),de
+	jr gmd_t
+
+g_mrow:				; row DE: the points BC and HL, or all between them (g_fill)
+	ld a,(g_fill)
+	or a
+	jp nz,g_hline
+	call g_pset
+	push bc
+	ld b,h
+	ld c,l
+	call g_pset
+	pop bc
+	ret
+
+g_sl3:				; DE:HL * 8
+	ld b,3
+gsl_1:	add hl,hl
+	rl e
+	rl d
+	djnz gsl_1
+	ret
+
+g_span:				; row (or column) HL of the ellipse g_sp1-g_sp4: BC, HL = the two
+	call g_ild		; ends of the span across it; carry if it doesn't reach that far
+	ld hl,(g_sp1)
+	call g_farg
+	ld a,FPX
+	ld (FP_SUB),a
+	ld hl,(g_sp2)
+	call g_farg
+	ld a,FPX
+	ld (FP_DIV),a
+	call g_sq
+	ld de,g_et
+	call g_fst
+	ld a,FPX+1		; 1 - that
+	ld (FP_CONST),a
+	ld hl,g_et
+	call g_farg
+	ld a,FPX
+	ld (FP_SUB),a
+	ld (FP_CLASS),a
+	ld a,(FPCOND)
+	and 2
+	scf
+	ret nz			; negative: the ellipse doesn't reach this far
+	ld a,FPX+1		; sqrt * the other half: how far either side
+	ld (FP_FUNC),a
+	ld hl,(g_sp4)
+	call g_farg
+	ld a,FPX
+	ld (FP_MUL),a
+	ld de,g_et
+	call g_fst
+	ld hl,(g_sp3)
+	call g_facc
+	ld hl,g_et
+	call g_farg
+	ld a,FPX
+	ld (FP_SUB),a
+	call g_fint
+	push hl
+	ld hl,(g_sp3)
+	call g_facc
+	ld hl,g_et
+	call g_farg
+	ld a,FPX
+	ld (FP_ADD),a
+	call g_fint
+	pop bc
+	or a
+	ret
+
+; ---------------------------------------------------------------- gradients
+
+g_ldp:				; DE:HL = the cell at BC
+	push bc
+	pop iy
+	ld l,(iy+0)
+	ld h,(iy+1)
+	ld e,(iy+2)
+	ld d,(iy+3)
+	ret
+
+g_stp:				; the cell at BC = DE:HL
+	push bc
+	pop iy
+	ld (iy+0),l
+	ld (iy+1),h
+	ld (iy+2),e
+	ld (iy+3),d
+	ret
+
+g_addp:				; DE:HL += the cell at BC
+	push bc
+	pop iy
+	ld a,l
+	add a,(iy+0)
+	ld l,a
+	ld a,h
+	adc a,(iy+1)
+	ld h,a
+	ld a,e
+	adc a,(iy+2)
+	ld e,a
+	ld a,d
+	adc a,(iy+3)
+	ld d,a
+	ret
+
+g_subp:				; DE:HL -= the cell at BC (the flags: the high byte's SBC)
+	push bc
+	pop iy
+	ld a,l
+	sub (iy+0)
+	ld l,a
+	ld a,h
+	sbc a,(iy+1)
+	ld h,a
+	ld a,e
+	sbc a,(iy+2)
+	ld e,a
+	ld a,d
+	sbc a,(iy+3)
+	ld d,a
+	ret
+
+g_cmpp:				; carry if DE:HL < the cell at BC (signed). Keeps DE:HL
+	push de
+	push hl
+	call g_subp
+	pop hl
+	pop de
+	jp pe,gcp_v
+	rla
+	ret
+gcp_v:	rla
+	ccf
+	ret
+
+g_minp:				; DE:HL = the smaller of it and the cell at BC
+	call g_cmpp
+	ret c
+	jr g_ldp
+
+g_maxp:				; the larger
+	call g_cmpp
+	jr c,g_ldp
+	ret
+
+g_sar32:			; DE:HL / 2 (signed)
+	sra d
+	rr e
+	rr h
+	rr l
+	ret
+
+g_smul:				; DE:HL = HL * DE (signed)
+	ld a,h
+	xor d
+	push af
+	bit 7,h
+	call nz,g_neghl
+	ex de,hl
+	bit 7,h
+	call nz,g_neghl
+	ld b,h
+	ld c,l
+	ld hl,0
+	ld a,16
+gsm_l:	add hl,hl
+	rl e
+	rl d
+	jr nc,gsm_n
+	add hl,bc
+	jr nc,gsm_n
+	inc de
+gsm_n:	dec a
+	jr nz,gsm_l
+	pop af
+	ret p
+	jp fz_neg32
+
+g_gangle:			; the angle HL (degrees) -> g_gdx, g_gdy. The start colour at
+	call g_ild		; bearing a (0 = up, clockwise) means values grow toward the
+	ld a,FPX+$40+16		; other side, along (-sin a, cos a) (y goes down)
+	ld (FP_CONST),a		; (pi)
+	ld a,FPX
+	ld (FP_MUL),a
+	ld hl,180
+	call g_ilda
+	ld a,FPX
+	ld (FP_DIV),a		; radians
+	ld de,g_et
+	call g_fst
+	ld a,FPX
+	ld (FP_SIN),a
+	call g_fix
+	call g_neghl
+	ld (g_gdx),hl
+	ld hl,g_et
+	call g_facc
+	ld a,FPX
+	ld (FP_COS),a
+	call g_fix
+	ld (g_gdy),hl
+	ret
+g_fix:				; HL = FACC * 4096, rounded
+	ld hl,4096
+	call g_ilda
+	ld a,FPX
+	ld (FP_MUL),a
+	ld a,FPX+7
+	ld (FP_FUNC),a
+	ld a,FPX
+	ld (FP_ISAVEC),a
+	ld hl,(FPINT)
+	ret
+
+g_gch:				; one channel: A = the start, C = the end (their low 4 bits):
+	and 15			; (HL) = start * 17, (DE) = (end - start) * 17 (a word). HL + 1,
+	ld b,a			; DE + 2
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	add a,b
+	ld (hl),a
+	inc hl
+	ld b,a
+	ld a,c
+	and 15
+	ld c,a
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	add a,c
+	push hl
+	ld l,a
+	ld h,0
+	ld c,b
+	ld b,0
+	or a
+	sbc hl,bc
+	ex de,hl
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	inc hl
+	ex de,hl
+	pop hl
+	ret
+
+g_gcols:			; g_cs, g_ce -> g_gc1, g_gdr
+	ld hl,g_gc1
+	ld de,g_gdr
+	ld a,(g_ce+1)		; red
+	ld c,a
+	ld a,(g_cs+1)
+	call g_gch
+	ld a,(g_ce)		; green
+	rrca
+	rrca
+	rrca
+	rrca
+	ld c,a
+	ld a,(g_cs)
+	rrca
+	rrca
+	rrca
+	rrca
+	call g_gch
+	ld a,(g_ce)		; blue
+	ld c,a
+	ld a,(g_cs)
+	call g_gch
+	ld a,(g_cs+1)		; the start colour's bits 12-15
+	and $f0
+	ld (hl),a
+	ret
+
+g_gvals:			; the corners' values (g_fill: an ellipse) -> g_gmin, g_grange,
+	call g_order		; g_gshift, g_grng16. fv_w0-w3: x0*dx x1*dx y0*dy y1*dy
+	ld hl,(g_x0)
+	ld de,(g_gdx)
+	call g_smul
+	ld bc,fv_w0
+	call g_stp
+	ld hl,(g_x1)
+	ld de,(g_gdx)
+	call g_smul
+	ld bc,fv_w1
+	call g_stp
+	ld hl,(g_y0)
+	ld de,(g_gdy)
+	call g_smul
+	ld bc,fv_w2
+	call g_stp
+	ld hl,(g_y1)
+	ld de,(g_gdy)
+	call g_smul
+	ld bc,fv_w3
+	call g_stp
+	ld a,(g_fill)
+	or a
+	jr nz,ggv_e
+	ld bc,fv_w0		; a rectangle: the smallest and largest of the corners
+	call g_ldp
+	ld bc,fv_w1
+	call g_minp
+	ld bc,g_gmin
+	call g_stp
+	ld bc,fv_w0
+	call g_ldp
+	ld bc,fv_w1
+	call g_maxp
+	ld bc,g_grange
+	call g_stp
+	ld bc,fv_w2
+	call g_ldp
+	ld bc,fv_w3
+	call g_minp
+	ld bc,g_gmin
+	call g_addp
+	ld bc,g_gmin
+	call g_stp
+	ld bc,fv_w2
+	call g_ldp
+	ld bc,fv_w3
+	call g_maxp
+	ld bc,g_grange
+	call g_addp		; (the largest)
+	jp ggv_r
+ggv_e:	ld bc,fv_w1		; an ellipse: the middle +- sqrt(A^2 + B^2), A and B half
+	call g_ldp		; the x and y spans
+	ld bc,fv_w0
+	call g_subp
+	call g_sar32
+	call g_ild32
+	call g_sq
+	ld de,g_et
+	call g_fst
+	ld bc,fv_w3
+	call g_ldp
+	ld bc,fv_w2
+	call g_subp
+	call g_sar32
+	call g_ild32
+	call g_sq
+	ld hl,g_et
+	call g_farg
+	ld a,FPX
+	ld (FP_ADD),a
+	ld a,FPX+1		; sqrt
+	ld (FP_FUNC),a
+	ld a,FPX+7		; rounded
+	ld (FP_FUNC),a
+	ld a,FPX
+	ld (FP_ISAVEC),a
+	ld hl,(FPINT)
+	ld de,(FPINT+2)
+	ld bc,g_grange		; (e, for now)
+	call g_stp
+	ld bc,fv_w0		; the middle: the four added, halved
+	call g_ldp
+	ld bc,fv_w1
+	call g_addp
+	ld bc,fv_w2
+	call g_addp
+	ld bc,fv_w3
+	call g_addp
+	call g_sar32
+	push de
+	push hl
+	ld bc,g_grange
+	call g_subp
+	ld bc,g_gmin
+	call g_stp
+	pop hl
+	pop de
+	ld bc,g_grange
+	call g_addp
+ggv_r:	ld bc,g_gmin		; DE:HL = the largest: the range is that - the smallest
+	call g_subp
+	ld bc,g_grange
+	call g_stp
+	ld b,0			; the shift that brings it under 65536
+ggv_s:	ld a,d
+	or e
+	jr z,ggv_d
+	srl d
+	rr e
+	rr h
+	rr l
+	inc b
+	jr ggv_s
+ggv_d:	ld a,b
+	ld (g_gshift),a
+	ld (g_grng16),hl
+	ret
+
+g_gradpix:			; HL = the gradient's colour at (BC, DE). Keeps BC, DE
+	push bc
+	push de
+	ld a,(g_nodi)		; the dither for this pixel
+	or a
+	ld a,8			; (none: round to the nearest level)
+	jr nz,ggp_nd
+	ld a,e
+	and 3
+	add a,a
+	add a,a
+	ld l,a
+	ld a,c
+	and 3
+	add a,l
+	ld l,a
+	ld h,0
+	push de
+	ld de,g_bayer
+	add hl,de
+	pop de
+	ld a,(hl)
+ggp_nd:	ld (g_dith),a
+	ld hl,(g_ly)		; y * dy: the row's, or worked out
+	or a
+	sbc hl,de
+	jr z,ggp_y1
+	ld (g_ly),de
+	ex de,hl
+	ld de,(g_gdy)
+	call g_smul
+	ld (g_vy),hl
+	ld (g_vy+2),de
+	ld hl,$8000		; (and x * dx afresh)
+	ld (g_lx),hl
+ggp_y1:	pop de
+	pop bc
+	push bc
+	push de
+	ld hl,(g_lx)		; x * dx: the last one + dx for the next pixel along
+	inc hl
+	or a
+	sbc hl,bc
+	ld (g_lx),bc
+	jr nz,ggp_xr
+	ld hl,(g_vx)
+	ld de,(g_vx+2)
+	ld bc,(g_gdx)
+	ld a,b
+	add a,a
+	sbc a,a
+	add hl,bc
+	ld c,a
+	ld a,e
+	adc a,c
+	ld e,a
+	ld a,d
+	adc a,c
+	ld d,a
+	jr ggp_xs
+ggp_xr:	ld h,b
+	ld l,c
+	ld de,(g_gdx)
+	call g_smul
+ggp_xs:	ld (g_vx),hl
+	ld (g_vx+2),de
+	ld bc,(g_vy)		; the value here
+	add hl,bc
+	ex de,hl
+	ld bc,(g_vy+2)
+	adc hl,bc
+	ex de,hl
+	ld bc,(g_gmin)		; how far along from the start
+	or a
+	sbc hl,bc
+	ex de,hl
+	ld bc,(g_gmin+2)
+	sbc hl,bc
+	ex de,hl
+	bit 7,d
+	jr z,ggp_p
+	ld hl,0
+	ld de,0
+	jr ggp_q
+ggp_p:	ld a,(g_grange)		; no further than the end
+	sub l
+	ld a,(g_grange+1)
+	sbc a,h
+	ld a,(g_grange+2)
+	sbc a,e
+	ld a,(g_grange+3)
+	sbc a,d
+	jr nc,ggp_q
+	ld hl,(g_grange)
+	ld de,(g_grange+2)
+ggp_q:	ld a,(g_gshift)		; shifted: under 65536
+	cp 8
+	jr c,ggp_sb
+	ld l,h
+	ld h,e
+	ld e,d
+	ld d,0
+	sub 8
+	cp 8
+	jr c,ggp_sb
+	ld l,h
+	ld h,e
+	ld e,0
+	sub 8
+ggp_sb:	or a
+	jr z,ggp_s0
+	ld b,a
+ggp_sl:	srl e
+	rr h
+	rr l
+	djnz ggp_sl
+ggp_s0:	ld bc,(g_grng16)	; the fraction: HL * 256 / BC, 0-256
+	ld a,b
+	or c
+	jr z,ggp_f0
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	jr nc,ggp_f256
+	ld de,$0800		; (E: the quotient, D: 8 bits of it)
+ggp_dl:	add hl,hl
+	jr c,ggp_ds
+	or a
+	sbc hl,bc
+	jr nc,ggp_d1
+	add hl,bc
+	or a
+	jr ggp_dn
+ggp_ds:	or a
+	sbc hl,bc
+ggp_d1:	scf
+ggp_dn:	rl e
+	dec d
+	jr nz,ggp_dl
+	ld l,e
+	ld h,0
+	jr ggp_f
+ggp_f256:
+	ld hl,256
+	jr ggp_f
+ggp_f0:	ld hl,0
+ggp_f:	ld d,h			; the channels for that fraction: g_tab + 3 f
+	ld e,l
+	add hl,hl
+	add hl,de
+	ld de,(g_tab)
+	add hl,de
+	ld a,(g_dith)
+	ld c,a
+	ld a,(hl)		; red
+	call g_ch4
+	ld d,a
+	inc hl
+	ld a,(hl)		; green
+	call g_ch4
+	rlca
+	rlca
+	rlca
+	rlca
+	ld e,a
+	inc hl
+	ld a,(hl)		; blue
+	call g_ch4
+	or e
+	ld l,a
+	ld a,(g_gc1+3)		; and the start colour's bits 12-15
+	or d
+	ld h,a
+	pop de
+	pop bc
+	ret
+
+g_ch4:				; A = a channel (0-255) + the dither C, 8 bits -> 4
+	add a,c
+	jr c,gc4_f
+	rrca
+	rrca
+	rrca
+	rrca
+	and 15
+	ret
+gc4_f:	ld a,15
+	ret
+
+g_gtab:				; g_tab (just past HERE: 771 bytes) = each fraction's channels:
+	ld hl,(FZI_DP)		; start + (end - start) * f / 256, f = 0-256
+	ld bc,32
+	add hl,bc
+	ld (g_tab),hl
+	ld (fv_w2),hl
+	ld bc,771
+	add hl,bc
+	jr c,ggt_f
+	ld a,h
+	cp FZ_LIMIT/256
+	jr nc,ggt_f
+	ld hl,0
+	ld (fv_w1),hl
+ggt_l:	ld hl,(g_gdr)
+	call g_cmul
+	ld a,(g_gc1)
+	add a,l
+	call ggt_put
+	ld hl,(g_gdr+2)
+	call g_cmul
+	ld a,(g_gc1+1)
+	add a,l
+	call ggt_put
+	ld hl,(g_gdr+4)
+	call g_cmul
+	ld a,(g_gc1+2)
+	add a,l
+	call ggt_put
+	ld hl,(fv_w1)
+	inc hl
+	ld (fv_w1),hl
+	ld bc,257
+	or a
+	sbc hl,bc
+	jr c,ggt_l
+	ret
+ggt_put:
+	ld hl,(fv_w2)
+	ld (hl),a
+	inc hl
+	ld (fv_w2),hl
+	ret
+ggt_f:	ld a,-8			; (no room)
+	jp fz_thra
+
+g_cmul:				; HL = HL (-255 to 255) * f (fv_w1: 0-256) / 256, rounded down
+	ld a,(fv_w1+1)
+	or a
+	ret nz			; (f = 256)
+	ld a,(fv_w1)
+	ld e,a
+	ld d,0
+	bit 7,h
+	jr nz,gcm_n
+	ld a,l
+	call g_mul8
+	ld l,h
+	ld h,0
+	ret
+gcm_n:	call g_neghl		; negative: -((|n| f + 255) / 256)
+	ld a,l
+	call g_mul8
+	ld bc,255
+	add hl,bc
+	ld l,h
+	ld h,0
+	jp g_neghl
+
+g_mul8:				; HL = A * DE (8 by 16 bits)
+	ld hl,0
+	ld b,8
+gm8_1:	add hl,hl
+	rla
+	jr nc,gm8_2
+	add hl,de
+gm8_2:	djnz gm8_1
+	ret
+
+g_bayer:
+	defb 0,8,2,10, 12,4,14,6, 3,11,1,9, 15,7,13,5
+
+; ---------------------------------------------------------------- text
+
+g_glyph:			; HL = the character A's place in g_font. Keeps BC, DE
+	sub 32
+	jr c,ggl_b
+	cp 95
+	jr c,ggl_1
+ggl_b:	ld a,95			; not in it: a box
+ggl_1:	ld l,a
+	ld h,0
+	add hl,hl
+	push de
+	ld d,h
+	ld e,l
+	add hl,hl
+	add hl,hl
+	add hl,de
+	ld de,g_font
+	add hl,de
+	pop de
+	ret
+
+g_text:				; the text g_tp (g_tn characters) at (g_tx, DE) with the pen
+gtx_ch:	ld hl,(g_tn)
+	ld a,h
+	or l
+	ret z
+	dec hl
+	ld (g_tn),hl
+	ld hl,(g_tp)
+	ld a,(hl)
+	inc hl
+	ld (g_tp),hl
+	call g_glyph
+	ld a,(hl)
+	ld (g_tw),a
+	inc hl
+	push de
+	ld a,9
+	ld (g_tr),a
+gtx_r:	ld a,(hl)
+	inc hl
+	or a
+	jr z,gtx_rn		; nothing on this row
+	push hl
+	ld bc,(g_tx)
+	ld h,a
+	ld a,(g_tw)
+	ld l,a
+gtx_c:	sla h			; bit 7 is the left pixel
+	call c,g_pset
+	inc bc
+	dec l
+	jr nz,gtx_c
+	pop hl
+gtx_rn:	inc de
+	ld a,(g_tr)
+	dec a
+	ld (g_tr),a
+	jr nz,gtx_r
+	pop de
+	ld a,(g_tw)		; on to the next letter, a pixel further
+	inc a
+	ld c,a
+	ld b,0
+	ld hl,(g_tx)
+	add hl,bc
+	ld (g_tx),hl
+	jr gtx_ch
+
+; ---------------------------------------------------------------- the words
+
+;@ GR
+fzb_gr:				; ( mode -- ) 0-6, and a clear screen
+	ld a,d
+	or e
+	or h
+	jp nz,g_fc
+	ld a,l
+	cp 7
+	jp nc,g_fc
+	ld (IO_VIDMODE),a
+	call fz_drop
+	jr fzb_grcls
+
+;@ TEXT
+fzb_text:			; ( mode -- ) 8, 9 or 10, and a clear screen
+	ld a,d
+	or e
+	or h
+	jp nz,g_fc
+	ld a,l
+	cp 8
+	jp c,g_fc
+	cp 11
+	jp nc,g_fc
+	call setmode
+	jp fz_drop
+
+;@ GRCLS
+fzb_grcls:			; clear the graphics screen (DRAWPAGE) to black
+	call g_mode
+	push hl
+	push de
+	ld bc,0
+	ld (g_col),bc
+	ld d,b
+	ld e,c
+	ld hl,(g_gh)
+	dec hl
+	push hl
+	pop iy
+	ld hl,(g_gw)
+	dec hl
+	call g_bfill
+	pop de
+	pop hl
+	ret
+
+g_scrsz:			; BC = the screen's width, IY = its height (pixels or characters)
+	ld a,(IO_VIDMODE)
+	cp 7
+	jr nc,gsz_t
+	call g_mode
+	ld bc,(g_gw)
+	ld iy,(g_gh)
+	ret
+gsz_t:	ld bc,80
+	ld iy,34
+	cp 9
+	ret z
+	ld bc,160
+	ld iy,68
+	cp 10
+	ret z
+	ld bc,40
+	ld iy,17
+	ret
+
+;@ SCRW
+fzb_scrw:
+	call g_scrsz
+	jp fz_pushbc
+
+;@ SCRH
+fzb_scrh:
+	call g_scrsz
+	push iy
+	pop bc
+	jp fz_pushbc
+
+;@ GRCOLOR
+fzb_grcolor:			; ( c -- ) 0-15, or $RGB in modes 4-6
+	call g_pop16
+	ld (g_pen),bc
+	ret
+
+;@ GRCOLOR@
+fzb_grcolorf:
+	ld bc,(g_pen)
+	jp fz_pushbc
+
+;@ PLOT
+fzb_plot:			; ( x y -- )
+	call g_mode
+	call g_popc
+	ld (g_y0),bc
+	call g_popc
+	push de
+	ld de,(g_y0)
+	call g_pset
+	pop de
+	ret
+
+g_four:				; ( x1 y1 x2 y2 -- ) the mode and the corners. Keeps the new TOS
+	call g_mode		; (on the return stack: the caller's caller is the word)
+	call g_pop4
+	ld (fv_tmp),hl
+	ld (fv_tmp+2),de
+	ret
+
+g_back:				; DE:HL back as g_four left them
+	ld hl,(fv_tmp)
+	ld de,(fv_tmp+2)
+	ret
+
+;@ LINE
+fzb_line:
+	call g_four
+	call g_line
+	jr g_back
+
+;@ RECTANGLE
+fzb_rectangle:
+	call g_four
+	call g_order
+	ld bc,(g_x0)
+	ld hl,(g_x1)
+	ld de,(g_y0)
+	call g_hline		; top
+	ld de,(g_y1)
+	call g_hline		; bottom
+	ld hl,(g_x1)		; the sides
+	push hl
+	ld hl,(g_x0)
+	ld (g_x1),hl
+	ld hl,(g_y0)
+	push hl
+	ld hl,(g_y1)
+	push hl
+	call g_frect		; left
+	pop hl
+	ld (g_y1),hl
+	pop hl
+	ld (g_y0),hl
+	pop hl
+	ld (g_x0),hl
+	ld (g_x1),hl
+	call g_frect		; right
+	jr g_back
+
+;@ FILLRECTANGLE
+fzb_fillrect:
+	call g_four
+	call g_frect
+	jr g_back
+
+;@ CIRCLE
+fzb_circle:
+	call g_four
+	xor a
+	call g_ell
+	jr g_back
+
+;@ FILLCIRCLE
+fzb_fillcircle:
+	call g_four
+	ld a,1
+	call g_ell
+	jr g_back
+
+;@ GRADRECTANGLE
+fzb_gradrect:			; ( x1 y1 x2 y2 start end degrees -- )
+	xor a
+	jr g_ggrad
+
+;@ GRADCIRCLE
+fzb_gradcirc:
+	ld a,1
+g_ggrad:
+	ld (g_fill),a
+	call g_mode
+	ld a,d			; the angle: 0-360 degrees
+	or e
+	jp nz,g_fc
+	push hl
+	ld bc,361
+	or a
+	sbc hl,bc
+	pop hl
+	jp nc,g_fc
+	ld a,(g_fill)
+	push af
+	push de
+	push hl
+	call g_gangle
+	pop hl
+	pop de
+	call fz_drop
+	call g_pop16		; the colours
+	ld (g_ce),bc
+	call g_pop16
+	ld (g_cs),bc
+	call g_four
+	pop af
+	ld (g_fill),a
+	ld a,(g_deep)
+	or a
+	jp z,g_back		; modes 0-3: nothing is drawn
+	call g_gcols
+	call g_gvals
+	call g_gtab
+	ld hl,$8000		; (no row or column worked out yet)
+	ld (g_lx),hl
+	ld (g_ly),hl
+	ld a,1
+	ld (g_grad),a
+	ld a,(g_fill)
+	or a
+	jr nz,ggr_c
+	call g_frect
+	jr ggr_d
+ggr_c:	ld a,1
+	call g_ell
+ggr_d:	xor a
+	ld (g_grad),a
+	jp g_back
+
+;@ DITHER
+fzb_dither:			; ( flag -- ) gradients dithered (true, the start) or banded
+	ld a,d
+	or e
+	or h
+	or l
+	sub 1
+	sbc a,a
+	ld (g_nodi),a
+	jp fz_drop
+
+;@ DRAWTEXT
+fzb_drawtext:			; ( x y c-addr u -- ) in the system font, colour GRCOLOR
+	call g_mode
+	call g_pop16
+	ld (g_tn),bc
+	call fz_toad
+	ld (g_tp),bc
+	call g_popc
+	push bc
+	call g_popc
+	ld (g_tx),bc
+	pop bc
+	push hl
+	push de
+	ld d,b
+	ld e,c
+	call g_text
+	pop de
+	pop hl
+	ret
+
+;@ TEXTWIDTH
+fzb_textwidth:			; ( c-addr u -- n ) DRAWTEXT's width in pixels
+	call g_pop16
+	push bc
+	call fz_toad
+	ld (g_tp),bc
+	pop bc
+	push hl
+	push de
+	ld de,0
+gtw_l:	ld a,b
+	or c
+	jr z,gtw_e
+	ld hl,(g_tp)
+	ld a,(hl)
+	inc hl
+	ld (g_tp),hl
+	push de
+	call g_glyph
+	pop de
+	ld a,(hl)
+	inc a			; and the gap after it
+	add a,e
+	ld e,a
+	jr nc,gtw_1
+	inc d
+gtw_1:	dec bc
+	jr gtw_l
+gtw_e:	ld a,d
+	or e
+	jr z,gtw_0
+	dec de
+gtw_0:	ld b,d
+	ld c,e
+	pop de
+	pop hl
+	jp fz_pushbc
+
+g_pgarg:			; ( n -- ) A = n, 0-3
+	ld a,d
+	or e
+	or h
+	jp nz,g_fc
+	ld a,l
+	cp 4
+	jp nc,g_fc
+	push af
+	call fz_drop
+	pop af
+	ret
+
+;@ VIEWPAGE
+fzb_viewpage:			; ( n -- ) the video page shown
+	call g_pgarg
+	ld (IO_VIEWPAGE),a
+	ret
+
+;@ DRAWPAGE
+fzb_drawpage:			; ( n -- ) the page drawn on
+	call g_pgarg
+	ld (IO_DRAWPAGE),a
+	ret
+
+;@ GRPAGE
+fzb_grpage:			; ( n -- ) both (BASIC's PAGE n)
+	call g_pgarg
+	ld (IO_VIEWPAGE),a
+	ld (IO_DRAWPAGE),a
+	ret
+
+;@ VIEWPAGE@
+fzb_viewpagef:
+	ld a,(IO_VIEWPAGE)
+	jr g_pgout
+
+;@ DRAWPAGE@
+fzb_drawpagef:
+	ld a,(IO_DRAWPAGE)
+g_pgout:
+	and 3
+	jp fz_pusha
+
+; the font (from sysgfx68.i): for each character from 32 to 126, then a box for anything
+; else: its width (1-8 pixels), then 9 rows (bit 7 is the left pixel). Rows 0-6 are above
+; the baseline, 7-8 below it; letters are 1 pixel apart
+g_font:
+	defb 3,$00,$00,$00,$00,$00,$00,$00,$00,$00	; space
+	defb 2,$c0,$c0,$c0,$c0,$c0,$00,$c0,$00,$00	; !
+	defb 5,$d8,$d8,$00,$00,$00,$00,$00,$00,$00	; "
+	defb 6,$48,$fc,$48,$48,$fc,$48,$00,$00,$00	; #
+	defb 6,$20,$78,$d0,$78,$2c,$78,$20,$00,$00	; $
+	defb 6,$c4,$c8,$10,$20,$4c,$8c,$00,$00,$00	; %
+	defb 7,$70,$d8,$70,$76,$dc,$cc,$76,$00,$00	; &
+	defb 2,$c0,$c0,$00,$00,$00,$00,$00,$00,$00	; '
+	defb 3,$20,$60,$c0,$c0,$c0,$60,$20,$00,$00	; (
+	defb 3,$80,$c0,$60,$60,$60,$c0,$80,$00,$00	; )
+	defb 5,$00,$a8,$70,$f8,$70,$a8,$00,$00,$00	; *
+	defb 6,$00,$30,$30,$fc,$30,$30,$00,$00,$00	; +
+	defb 2,$00,$00,$00,$00,$00,$c0,$c0,$40,$80	; ,
+	defb 4,$00,$00,$00,$f0,$00,$00,$00,$00,$00	; -
+	defb 2,$00,$00,$00,$00,$00,$c0,$c0,$00,$00	; .
+	defb 5,$18,$10,$30,$20,$60,$40,$c0,$00,$00	; /
+	defb 6,$78,$cc,$dc,$ec,$cc,$cc,$78,$00,$00	; 0
+	defb 4,$30,$70,$f0,$30,$30,$30,$30,$00,$00	; 1
+	defb 6,$78,$cc,$0c,$38,$60,$c0,$fc,$00,$00	; 2
+	defb 6,$78,$cc,$0c,$38,$0c,$cc,$78,$00,$00	; 3
+	defb 6,$18,$38,$78,$d8,$fc,$18,$18,$00,$00	; 4
+	defb 6,$fc,$c0,$f8,$0c,$0c,$cc,$78,$00,$00	; 5
+	defb 6,$38,$60,$c0,$f8,$cc,$cc,$78,$00,$00	; 6
+	defb 6,$fc,$0c,$18,$30,$30,$60,$60,$00,$00	; 7
+	defb 6,$78,$cc,$cc,$78,$cc,$cc,$78,$00,$00	; 8
+	defb 6,$78,$cc,$cc,$7c,$0c,$18,$70,$00,$00	; 9
+	defb 2,$00,$00,$c0,$c0,$00,$c0,$c0,$00,$00	; :
+	defb 2,$00,$00,$c0,$c0,$00,$c0,$c0,$40,$80	; ;
+	defb 5,$18,$30,$60,$c0,$60,$30,$18,$00,$00	; <
+	defb 5,$00,$00,$f8,$00,$f8,$00,$00,$00,$00	; =
+	defb 5,$c0,$60,$30,$18,$30,$60,$c0,$00,$00	; >
+	defb 6,$78,$cc,$0c,$18,$30,$00,$30,$00,$00	; ?
+	defb 7,$7c,$c6,$de,$da,$de,$c0,$7c,$00,$00	; @
+	defb 6,$30,$78,$cc,$cc,$fc,$cc,$cc,$00,$00	; A
+	defb 6,$f8,$cc,$cc,$f8,$cc,$cc,$f8,$00,$00	; B
+	defb 6,$78,$cc,$c0,$c0,$c0,$cc,$78,$00,$00	; C
+	defb 6,$f0,$d8,$cc,$cc,$cc,$d8,$f0,$00,$00	; D
+	defb 5,$f8,$c0,$c0,$f0,$c0,$c0,$f8,$00,$00	; E
+	defb 5,$f8,$c0,$c0,$f0,$c0,$c0,$c0,$00,$00	; F
+	defb 6,$78,$cc,$c0,$dc,$cc,$cc,$7c,$00,$00	; G
+	defb 6,$cc,$cc,$cc,$fc,$cc,$cc,$cc,$00,$00	; H
+	defb 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; I
+	defb 5,$18,$18,$18,$18,$18,$d8,$70,$00,$00	; J
+	defb 6,$cc,$d8,$f0,$e0,$f0,$d8,$cc,$00,$00	; K
+	defb 5,$c0,$c0,$c0,$c0,$c0,$c0,$f8,$00,$00	; L
+	defb 7,$c6,$ee,$fe,$d6,$c6,$c6,$c6,$00,$00	; M
+	defb 7,$c6,$e6,$f6,$de,$ce,$c6,$c6,$00,$00	; N
+	defb 6,$78,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; O
+	defb 6,$f8,$cc,$cc,$f8,$c0,$c0,$c0,$00,$00	; P
+	defb 6,$78,$cc,$cc,$cc,$dc,$d8,$6c,$00,$00	; Q
+	defb 6,$f8,$cc,$cc,$f8,$f0,$d8,$cc,$00,$00	; R
+	defb 6,$78,$cc,$c0,$78,$0c,$cc,$78,$00,$00	; S
+	defb 6,$fc,$30,$30,$30,$30,$30,$30,$00,$00	; T
+	defb 6,$cc,$cc,$cc,$cc,$cc,$cc,$78,$00,$00	; U
+	defb 6,$cc,$cc,$cc,$cc,$cc,$78,$30,$00,$00	; V
+	defb 7,$c6,$c6,$c6,$d6,$fe,$ee,$c6,$00,$00	; W
+	defb 6,$cc,$cc,$78,$30,$78,$cc,$cc,$00,$00	; X
+	defb 6,$cc,$cc,$cc,$78,$30,$30,$30,$00,$00	; Y
+	defb 6,$fc,$0c,$18,$30,$60,$c0,$fc,$00,$00	; Z
+	defb 3,$e0,$c0,$c0,$c0,$c0,$c0,$e0,$00,$00	; [
+	defb 5,$c0,$40,$60,$20,$30,$10,$18,$00,$00	; \
+	defb 3,$e0,$60,$60,$60,$60,$60,$e0,$00,$00	; ]
+	defb 6,$30,$78,$cc,$00,$00,$00,$00,$00,$00	; ^
+	defb 6,$00,$00,$00,$00,$00,$00,$00,$00,$fc	; _
+	defb 3,$c0,$60,$00,$00,$00,$00,$00,$00,$00	; `
+	defb 6,$00,$00,$78,$0c,$7c,$cc,$7c,$00,$00	; a
+	defb 6,$c0,$c0,$f8,$cc,$cc,$cc,$f8,$00,$00	; b
+	defb 5,$00,$00,$78,$c0,$c0,$c0,$78,$00,$00	; c
+	defb 6,$0c,$0c,$7c,$cc,$cc,$cc,$7c,$00,$00	; d
+	defb 6,$00,$00,$78,$cc,$fc,$c0,$78,$00,$00	; e
+	defb 4,$30,$60,$f0,$60,$60,$60,$60,$00,$00	; f
+	defb 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$78	; g
+	defb 6,$c0,$c0,$f8,$cc,$cc,$cc,$cc,$00,$00	; h
+	defb 2,$c0,$00,$c0,$c0,$c0,$c0,$c0,$00,$00	; i
+	defb 4,$30,$00,$30,$30,$30,$30,$30,$30,$e0	; j
+	defb 6,$c0,$c0,$cc,$d8,$f0,$d8,$cc,$00,$00	; k
+	defb 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$00,$00	; l
+	defb 8,$00,$00,$fe,$db,$db,$db,$db,$00,$00	; m
+	defb 6,$00,$00,$f8,$cc,$cc,$cc,$cc,$00,$00	; n
+	defb 6,$00,$00,$78,$cc,$cc,$cc,$78,$00,$00	; o
+	defb 6,$00,$00,$f8,$cc,$cc,$cc,$f8,$c0,$c0	; p
+	defb 6,$00,$00,$7c,$cc,$cc,$cc,$7c,$0c,$0c	; q
+	defb 5,$00,$00,$d8,$e0,$c0,$c0,$c0,$00,$00	; r
+	defb 6,$00,$00,$7c,$c0,$78,$0c,$f8,$00,$00	; s
+	defb 4,$60,$60,$f0,$60,$60,$60,$30,$00,$00	; t
+	defb 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$00,$00	; u
+	defb 6,$00,$00,$cc,$cc,$cc,$78,$30,$00,$00	; v
+	defb 8,$00,$00,$c3,$db,$db,$db,$66,$00,$00	; w
+	defb 6,$00,$00,$cc,$78,$30,$78,$cc,$00,$00	; x
+	defb 6,$00,$00,$cc,$cc,$cc,$cc,$7c,$0c,$78	; y
+	defb 6,$00,$00,$fc,$18,$30,$60,$fc,$00,$00	; z
+	defb 4,$30,$60,$60,$c0,$60,$60,$30,$00,$00	; {
+	defb 2,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0,$c0	; |
+	defb 4,$c0,$60,$60,$30,$60,$60,$c0,$00,$00	; }
+	defb 6,$00,$00,$64,$98,$00,$00,$00,$00,$00	; ~
+	defb 5,$f8,$88,$88,$88,$88,$88,$f8,$00,$00	; box

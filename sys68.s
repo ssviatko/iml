@@ -52,13 +52,14 @@ SPRTAB		equ	$1090		; our sprite table: count, pad, then the cursor's sprite
 SPR		equ	SPRTAB+2	; the cursor's sprite (18 bytes, little endian)
 
 VERSION		equ	$0100
-NFUNCS		equ	27
+NFUNCS		equ	48
 
 ; errors
 E_FUNC		equ	1		; no such function
 E_ARG		equ	2		; a bad number or pointer
 E_FULL		equ	3		; no free IRQ handler slot
 E_NOTFOUND	equ	4		; no such IRQ handler
+E_MODE		equ	5		; not a graphics mode
 
 	org SYSBASE
 
@@ -93,6 +94,23 @@ functab:
 	dc.l f_callback			; 24 MOUSE_CALLBACK: A0 = the callback, 0 = none
 	dc.l f_sprite			; 25 MOUSE_SPRITE: A0 = the cursor's sprite
 	dc.l f_cursors			; 26 MOUSE_CURSORS: A0 = the ROM cursor table
+	dcb.l 5,0			; 27-31
+	dc.l f_gsize			; 32 GFX_SIZE: D1 = width, D2 = height
+	dc.l f_gcls			; 33 GFX_CLS
+	dc.l f_gpen			; 34 GFX_PEN: D1.W = the colour
+	dc.l f_ggetpen			; 35 GFX_GETPEN: D1 = the colour
+	dc.l f_gplot			; 36 GFX_PLOT: (D1, D2)
+	dc.l f_gline			; 37 GFX_LINE: (D1, D2)-(D3, D4)
+	dc.l f_grect			; 38 GFX_RECT
+	dc.l f_gfillrect		; 39 GFX_FILLRECT
+	dc.l f_gcircle			; 40 GFX_CIRCLE
+	dc.l f_gfillcircle		; 41 GFX_FILLCIRCLE
+	dc.l f_ggradrect		; 42 GFX_GRADRECT: D5.W start, D6.W end, A0 the angle
+	dc.l f_ggradcircle		; 43 GFX_GRADCIRCLE
+	dc.l f_gdither			; 44 GFX_DITHER: D1 = 0 off
+	dc.l f_gtext			; 45 GFX_TEXT: (D1, D2), A0 = text, D3 = length
+	dc.l f_gtextwidth		; 46 GFX_TEXTWIDTH: A0, D3 -> D1
+	dc.l f_gfont			; 47 GFX_FONT: A0 = the font
 
 sys_call:
 	move.l a1,-(sp)
@@ -304,6 +322,7 @@ sys_reset:
 	dbra d0,.z
 	lea cur_arrow,a0
 	bsr setcur
+	bsr g_reset
 	movem.l (sp)+,d0-d1/a0-a1
 	rts
 
@@ -531,6 +550,8 @@ m_irq:
 	rts
 
 ; ---------------------------------------------------------------- the ROM cursors
+
+	include "sysgfx68.i"
 
 NCURSORS	equ	6
 	even

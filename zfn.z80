@@ -1,0 +1,2079 @@
+; zfn.z80 - the Z80 Forth's bank $7E (at $4000): numbers in and out, multiply and divide,
+; the double (64 bit) words, the console, strings and the tools (zforth.z80 has the
+; conventions)
+;
+; 64 bit numbers are worked on in memory: fv_dq, fv_dr and fv_ds (8 bytes each, little
+; endian); 32 bit ones in fv_w0-fv_w3.
+
+; ---------------------------------------------------------------- work in memory
+
+fz_clr:				; B bytes at HL = 0 (HL past them)
+	ld (hl),0
+	inc hl
+	djnz fz_clr
+	ret
+
+fz_rl:				; RL the B bytes at HL (the low byte first), carry in and out
+	rl (hl)
+	inc hl
+	djnz fz_rl
+	ret
+
+fz_rr:				; RR the B bytes ending before HL (the high byte first)
+	dec hl
+	rr (hl)
+	djnz fz_rr
+	ret
+
+fz_sbc8:			; (HL) = (HL) - (DE) - carry, B bytes (HL, DE past them)
+	ex de,hl
+fzs8_1:	ld a,(de)
+	sbc a,(hl)
+	ld (de),a
+	inc hl
+	inc de
+	djnz fzs8_1
+	ex de,hl
+	ret
+
+fz_adc8:			; (HL) = (HL) + (DE) + carry, B bytes
+	ld a,(de)
+	adc a,(hl)
+	ld (hl),a
+	inc hl
+	inc de
+	djnz fz_adc8
+	ret
+
+fz_neg8:			; the B bytes at HL negated
+	or a
+fzng_1:	ld a,0
+	sbc a,(hl)
+	ld (hl),a
+	inc hl
+	djnz fzng_1
+	ret
+
+fz_zero8:			; Z if the B bytes at HL are 0
+	xor a
+fzz_1:	or (hl)
+	inc hl
+	djnz fzz_1
+	or a
+	ret
+
+fz_ix4:				; 4 bytes from IX+A to DE (DE past them)
+	push ix
+	pop hl
+	ld c,a
+	ld b,0
+	add hl,bc
+	ld bc,4
+	ldir
+	ret
+
+fz_dpop:			; ( d -- ) the double into the 8 bytes at BC (the low cell first)
+	call fz_dup
+	ld d,b
+	ld e,c
+	ld a,4
+	call fz_ix4
+	xor a
+	call fz_ix4
+	ld bc,8
+	add ix,bc
+	jp fz_drop
+
+fz_dpop2:			; ( d1 d2 -- ) DQ = d1, DR = d2
+	call fz_dup
+	ld de,fv_dq
+	ld a,12
+	call fz_ix4
+	ld a,8
+	call fz_ix4
+	ld de,fv_dr
+	ld a,4
+	call fz_ix4
+	xor a
+	call fz_ix4
+	ld bc,16
+	add ix,bc
+	jp fz_drop
+
+fz_dpush:			; ( -- d ) the double in the 8 bytes at BC
+	call fz_dup
+	ld h,b
+	ld l,c
+	ld bc,-4
+	add ix,bc
+	push ix
+	pop de
+	ld bc,4
+	ldir
+	jp fz_fetch4
+
+fz_dpushq:			; ( -- d ) DQ
+	ld bc,fv_dq
+	jr fz_dpush
+fz_dpushs:			; ( -- d ) DS
+	ld bc,fv_ds
+	jr fz_dpush
+
+fz_tow0:			; ( n -- ) w0 = n
+	ld (fv_w0),hl
+	ld (fv_w0+2),de
+	jp fz_drop
+fz_tow1:
+	ld (fv_w1),hl
+	ld (fv_w1+2),de
+	jp fz_drop
+fz_tow2:
+	ld (fv_w2),hl
+	ld (fv_w2+2),de
+	jp fz_drop
+
+fz_pushw:			; ( -- n ) the 4 bytes at BC
+	call fz_dup
+	ld h,b
+	ld l,c
+	jp fz_fetch4
+
+; ---------------------------------------------------------------- multiply and divide
+
+fz_umul:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_umul
+	pop de
+	pop hl
+	ret
+fzk_umul:			; DQ = w0 * w1 (unsigned 64 bit product)
+	ld hl,fv_dq
+	ld b,8
+	call fz_clr
+	ld hl,fv_w1+3		; (the multiplier's bits, the top first)
+	ld c,4
+fzmu_b:	push hl
+	ld e,(hl)
+	ld d,8
+fzmu_1:	ld hl,fv_dq
+	ld b,8
+	or a
+	call fz_rl
+	sla e
+	jr nc,fzmu_2
+	push de
+	ld hl,fv_dq
+	ld de,fv_w0
+	ld b,4
+	or a
+	call fz_adc8
+	ld b,4
+fzmu_c:	ld a,(hl)
+	adc a,0
+	ld (hl),a
+	inc hl
+	djnz fzmu_c
+	pop de
+fzmu_2:	dec d
+	jr nz,fzmu_1
+	pop hl
+	dec hl
+	dec c
+	jr nz,fzmu_b
+	ret
+
+fz_smul:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_smul
+	pop de
+	pop hl
+	ret
+fzk_smul:			; DQ = w0 * w1, signed
+	call fz_umul
+	ld a,(fv_w0+3)		; (a negative factor: take the other one off the high part)
+	rla
+	jr nc,fzsx_1
+	ld hl,fv_dq+4
+	ld de,fv_w1
+	ld b,4
+	or a
+	call fz_sbc8
+fzsx_1:	ld a,(fv_w1+3)
+	rla
+	ret nc
+	ld hl,fv_dq+4
+	ld de,fv_w0
+	ld b,4
+	or a
+	jp fz_sbc8
+
+fz_udivq:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_udivq
+	pop de
+	pop hl
+	ret
+fzk_udivq:			; DQ / DR, unsigned 64 bits: DQ = the quotient, DS = the remainder
+	ld hl,fv_ds		; (DR mustn't be 0)
+	ld b,8
+	call fz_clr
+	ld c,64
+fzdq_1:	ld hl,fv_dq
+	ld b,8
+	or a
+	call fz_rl
+	ld hl,fv_ds
+	ld b,8
+	call fz_rl
+	jr c,fzdq_s		; (65 bits: bigger than DR)
+	ld hl,fv_ds
+	ld de,fv_dr
+	ld b,8
+	or a
+	call fz_sbc8
+	jr nc,fzdq_y
+	ld hl,fv_ds
+	ld de,fv_dr
+	ld b,8
+	or a
+	call fz_adc8
+	jr fzdq_n
+fzdq_s:	ld hl,fv_ds
+	ld de,fv_dr
+	ld b,8
+	or a
+	call fz_sbc8
+fzdq_y:	ld hl,fv_dq
+	set 0,(hl)
+fzdq_n:	dec c
+	jr nz,fzdq_1
+	ret
+
+fz_udiv:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_udiv
+	pop de
+	pop hl
+	ret
+fzk_udiv:			; DQ (64 bits) / w2 (unsigned): w1 = the quotient, w0 = the
+	ld hl,fv_w2		; remainder. Carry set if it overflows (or w2 = 0)
+	ld b,4
+	call fz_zero8
+	scf
+	ret z
+	ld hl,fv_dq+4		; the high part must be below w2
+	ld de,fv_w2
+	ld b,4
+	or a
+	ex de,hl
+fzud_c:	ld a,(de)		; (DQ+4 - w2: no borrow means it isn't below)
+	sbc a,(hl)
+	inc hl
+	inc de
+	djnz fzud_c
+	ccf
+	ret c
+	ld hl,fv_dq+4		; the remainder starts as the high part; the quotient's bits
+	ld de,fv_ds		; go into DQ's low part
+	ld bc,4
+	ldir
+	ld c,32
+fzud_1:	ld hl,fv_dq
+	ld b,4
+	or a
+	call fz_rl
+	ld hl,fv_ds
+	ld b,4
+	call fz_rl
+	jr c,fzud_s
+	ld hl,fv_ds
+	ld de,fv_w2
+	ld b,4
+	or a
+	call fz_sbc8
+	jr nc,fzud_y
+	ld hl,fv_ds
+	ld de,fv_w2
+	ld b,4
+	or a
+	call fz_adc8
+	jr fzud_n
+fzud_s:	ld hl,fv_ds
+	ld de,fv_w2
+	ld b,4
+	or a
+	call fz_sbc8
+fzud_y:	ld hl,fv_dq
+	set 0,(hl)
+fzud_n:	dec c
+	jr nz,fzud_1
+	ld hl,fv_dq
+	ld de,fv_w1
+	ld bc,4
+	ldir
+	ld hl,fv_ds
+	ld de,fv_w0
+	ld bc,4
+	ldir
+	or a
+	ret
+
+fz_sdiv:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_sdiv
+	pop de
+	pop hl
+	ret
+fzk_sdiv:			; DQ / w2, signed and symmetric: w1 = the quotient, w0 = the
+	ld a,(fv_dq+7)		; remainder (the dividend's sign). THROW -10 for 0, -11 if the
+	ld (fv_nsign),a		; quotient doesn't fit
+	ld c,a
+	ld a,(fv_w2+3)
+	xor c
+	ld (fv_nsign+1),a
+	bit 7,c
+	jr z,fzsn_1
+	ld hl,fv_dq
+	ld b,8
+	call fz_neg8
+fzsn_1:	ld a,(fv_w2+3)
+	rla
+	jr nc,fzsd_2
+	ld hl,fv_w2
+	ld b,4
+	call fz_neg8
+fzsd_2:	call fz_udiv
+	jr c,fzsd_ov
+	ld a,(fv_nsign+1)
+	rla
+	jr nc,fzsd_3
+	ld hl,fv_w1
+	ld b,4
+	call fz_neg8
+fzsd_3:	ld a,(fv_nsign)
+	rla
+	ret nc
+	ld hl,fv_w0
+	ld b,4
+	jp fz_neg8
+fzsd_ov:
+	ld hl,fv_w2
+	ld b,4
+	call fz_zero8
+	jr z,fz_div0
+	ld a,-11
+	jp fz_thra
+fz_div0:
+	ld a,-10
+	jp fz_thra
+
+fz_fdiv:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_fdiv
+	pop de
+	pop hl
+	ret
+fzk_fdiv:			; DQ / w2, floored: w1 = the quotient, w0 = the remainder
+	ld hl,fv_w2
+	ld de,fv_w3
+	ld bc,4
+	ldir
+	call fz_sdiv
+	ld hl,fv_w0
+	ld b,4
+	call fz_zero8
+	ret z
+	ld a,(fv_w0+3)		; (remainder and divisor of different signs: one down)
+	ld c,a
+	ld a,(fv_w3+3)
+	xor c
+	ret p
+	ld hl,fv_w1		; w1 - 1
+	ld b,4
+	scf
+fzfd_1:	ld a,(hl)
+	sbc a,0
+	ld (hl),a
+	inc hl
+	djnz fzfd_1
+	ld hl,fv_w0		; w0 + w3
+	ld de,fv_w3
+	ld b,4
+	or a
+	jp fz_adc8
+
+fz_dqin:			; ( d u -- d ) w2 = the top (dropped), DQ = d (it stays, in
+	call fz_tow2		; memory: the TOS is pushed)
+	call fz_dup
+	ld de,fv_dq
+	ld a,4
+	call fz_ix4
+	xor a
+	jp fz_ix4
+
+fz_rqout:			; ( d -- r q ): w0 = the remainder, w1 = the quotient
+	ld hl,(fv_w0)		; (the stack in memory, as fz_dqin left it)
+	ld (ix+4),l
+	ld (ix+5),h
+	ld hl,(fv_w0+2)
+	ld (ix+6),l
+	ld (ix+7),h
+	inc ix
+	inc ix
+	inc ix
+	inc ix
+	ld hl,(fv_w1)
+	ld de,(fv_w1+2)
+	ret
+
+;@ *
+fzb_star:
+	call fz_tow0
+	ld (fv_w1),hl
+	ld (fv_w1+2),de
+	call fz_umul
+	ld hl,(fv_dq)
+	ld de,(fv_dq+2)
+	ret
+
+;@ UM*
+fzb_umstar:
+	call fz_tow1
+	ld (fv_w0),hl
+	ld (fv_w0+2),de
+	call fz_umul
+fz_dqout:			; ( n -- lo hi ): DQ in place of the TOS
+	call fz_drop
+	ld bc,fv_dq
+	jp fz_dpush
+
+;@ M*
+fzb_mstar:
+	call fz_tow1
+	ld (fv_w0),hl
+	ld (fv_w0+2),de
+	call fz_smul
+	jr fz_dqout
+
+;@ UM/MOD
+fzb_ummod:			; ( ud u -- r q )
+	call fz_dqin
+	call fz_udiv
+	jr nc,fz_rqout
+	ld hl,fv_w2
+	ld b,4
+	call fz_zero8
+	jp z,fz_div0
+	ld a,-11
+	jp fz_thra
+
+;@ SM/REM
+fzb_smrem:			; ( d n -- r q )
+	call fz_dqin
+	call fz_sdiv
+	jr fz_rqout
+
+;@ FM/MOD
+fzb_fmmod:
+	call fz_dqin
+	call fz_fdiv
+	jp fz_rqout
+
+fz_ndiv:			; w1 = second / top (32 bits, symmetric), w0 = the remainder; both
+	call fz_tow2		; dropped
+	ld (fv_dq),hl
+	ld (fv_dq+2),de
+	ld a,d
+	rla
+	sbc a,a
+	ld l,a
+	ld h,a
+	ld (fv_dq+4),hl
+	ld (fv_dq+6),hl
+	call fz_drop
+	jp fz_sdiv
+
+;@ /MOD
+fzb_slmod:
+	call fz_ndiv
+fz_slm2:
+	ld bc,fv_w0		; ( r q )
+	call fz_pushw
+	ld bc,fv_w1
+	jp fz_pushw
+
+;@ /
+fzb_slash:
+	call fz_ndiv
+fz_sl2:	ld bc,fv_w1
+	jp fz_pushw
+
+;@ MOD
+fzb_mod:
+	call fz_ndiv
+	ld bc,fv_w0
+	jp fz_pushw
+
+fz_ssmod:			; ( n1 n2 n3 -- ) w1 = n1*n2/n3, w0 = the remainder
+	ld (fv_w3),hl
+	ld (fv_w3+2),de
+	call fz_drop
+	call fz_tow1
+	call fz_tow0
+	call fz_smul
+	push hl
+	push de
+	ld hl,fv_w3
+	ld de,fv_w2
+	ld bc,4
+	ldir
+	pop de
+	pop hl
+	jp fz_sdiv
+
+;@ */MOD
+fzb_ssmod:
+	call fz_ssmod
+	jr fz_slm2
+
+;@ */
+fzb_ssl:
+	call fz_ssmod
+	jr fz_sl2
+
+;@ LSHIFT
+fzb_lshift:			; ( x u -- x' )
+	call fz_sha
+	jr z,fzls_0
+fzls_1:	add hl,hl
+	rl e
+	rl d
+	djnz fzls_1
+	ret
+fzls_0:	ret nc
+fzsh_z:	ld hl,0
+	ld de,0
+	ret
+
+fz_sha:				; B = the count TOS (dropped): Z if it's 0 (carry clear) or 32
+	ld a,d			; or more (carry set)
+	or e
+	or h
+	jr nz,fzsha_b
+	ld a,l
+	cp 32
+	jr nc,fzsha_b
+	ld b,a
+	call fz_drop
+	ld a,b
+	or a			; (Z if 0, carry clear)
+	ret
+fzsha_b:
+	call fz_drop
+	xor a
+	scf
+	ret
+
+;@ RSHIFT
+fzb_rshift:
+	call fz_sha
+	jr z,fzrs_0
+fzrs_1:	srl d
+	rr e
+	rr h
+	rr l
+	djnz fzrs_1
+	ret
+fzrs_0:	ret nc
+	jr fzsh_z
+
+;@ ROLL
+fzb_roll:			; ( xu ... x0 u -- xu-1 ... x0 xu )
+	ld a,h
+	or l
+	jp z,fz_drop
+	add hl,hl
+	add hl,hl
+	ld b,h			; BC = u * 4
+	ld c,l
+	push ix
+	pop de
+	add hl,de		; HL = xu's address
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld (fv_tmp2),de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (fv_tmp2+2),de
+	ld d,h			; the cells above it up 4
+	ld e,l
+	dec hl
+	dec hl
+	dec hl
+	dec hl
+	lddr
+	call fz_nip
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	ret
+
+; ---------------------------------------------------------------- numbers in
+
+;@stub
+fzb_number:			; convert the name fv_wa (length fv_wl): carry clear and the number
+	ld bc,(fv_wa)		; pushed, A = 1 (a single), 2 (a double) or 3 (a real); carry
+	ld (fv_tmp2),bc		; set if it isn't a number. Prefixes: $ hex, # decimal, %
+	ld bc,(fv_wl)		; binary; 'c' is a character. Suffixes: a point (a double), U
+	ld (fv_tmp3),bc		; (unsigned single), L (double), UL or LU (unsigned double), S (a
+	ld a,b			; short: a cell that fits 16 bits); R or an E exponent make it a
+	or a			; real (fz_realnum)
+	jp nz,fzn_fail
+	ld a,c
+	or a
+	jp z,fzn_fail
+	ld (fv_ncnt),a
+	ld a,(fv_base)
+	ld (fv_nbase),a
+	xor a
+	ld (fv_nflg),a
+	push hl
+	ld hl,fv_dq
+	ld b,8
+	call fz_clr
+	pop hl
+	ld bc,(fv_wa)
+	ld (fv_nptr),bc
+	ld a,(fv_ncnt)
+	cp 3
+	jr nz,fzn_pfx
+	ld a,(bc)
+	cp $27
+	jr nz,fzn_pfx
+	inc bc
+	inc bc
+	ld a,(bc)
+	cp $27
+	jr nz,fzn_pfx
+	dec bc
+	ld a,(bc)
+	ld (fv_dq),a
+	jp fzn_end
+fzn_pfx:
+	ld bc,(fv_nptr)
+	ld a,(bc)
+	ld c,16
+	cp '$'
+	jr z,fzn_p1
+	ld c,10
+	cp '#'
+	jr z,fzn_p1
+	ld c,2
+	cp '%'
+	jr nz,fzn_sg
+fzn_p1:	ld a,c
+	ld (fv_nbase),a
+	call fzn_next
+	jp z,fzn_fail
+fzn_sg:	ld bc,(fv_nptr)
+	ld a,(bc)
+	cp '-'
+	jr nz,fzn_sf
+	ld a,1
+	ld (fv_nflg),a
+	call fzn_next
+	jp z,fzn_fail
+fzn_sf:	call fzn_last		; S alone: a short (a cell that fits 16 bits)
+	cp 'S'
+	jr nz,fzn_sf2
+	call fz_digit
+	jr nc,fzn_sf2
+	ld a,(fv_nflg)
+	or $40
+	ld (fv_nflg),a
+	ld a,(fv_ncnt)
+	dec a
+	ld (fv_ncnt),a
+	jr nz,fzn_lp
+	jp fzn_fail
+fzn_sf2:
+	ld a,2			; the suffixes: up to two of U and L at the end, each not a
+	ld (fv_nsfx),a		; digit in the base
+fzn_s1:	call fzn_last
+	cp 'U'
+	jr nz,fzn_s2
+	call fz_digit
+	jr nc,fzn_lp
+	ld c,$10
+	jr fzn_s3
+fzn_s2:	cp 'L'
+	jr nz,fzn_lp
+	call fz_digit
+	jr nc,fzn_lp
+	ld c,$20
+fzn_s3:	ld a,(fv_nflg)
+	and c
+	jp nz,fzn_fail
+	ld a,(fv_nflg)
+	or c
+	ld (fv_nflg),a
+	ld a,(fv_ncnt)
+	dec a
+	ld (fv_ncnt),a
+	jp z,fzn_fail
+	ld a,(fv_nsfx)
+	dec a
+	ld (fv_nsfx),a
+	jr nz,fzn_s1
+fzn_lp:	ld bc,(fv_nptr)
+	ld a,(bc)
+	cp '.'
+	jr nz,fzn_dg
+	ld a,(fv_ncnt)		; a point: only at the end, and no suffix
+	cp 1
+	jp nz,fzn_fail
+	ld a,(fv_nflg)
+	and $70
+	jp nz,fzn_fail
+	ld a,(fv_nflg)
+	or 2
+	ld (fv_nflg),a
+	jr fzn_chk
+fzn_dg:	call fz_digit
+	jp c,fzn_fail
+	call fz_accmul
+	ld a,(fv_nflg)
+	jr nc,fzn_d1
+	or 8
+fzn_d1:	or 4
+	ld (fv_nflg),a
+	call fzn_next
+	jr nz,fzn_lp
+fzn_chk:
+	ld a,(fv_nflg)
+	bit 2,a
+	jp z,fzn_fail
+	bit 6,a			; S: -32768 to 65535
+	jr z,fzn_c0
+	bit 3,a
+	jp nz,fzn_bad
+	push hl
+	ld hl,fv_dq+2
+	ld b,6
+	call fz_zero8
+	pop hl
+	jp nz,fzn_bad
+	ld a,(fv_nflg)
+	bit 0,a
+	jr z,fzn_end
+	push hl
+	ld hl,(fv_dq)		; (minus: at most $8000)
+	ld bc,$8001
+	or a
+	sbc hl,bc
+	pop hl
+	jp nc,fzn_bad
+	jr fzn_end
+fzn_c0:	bit 4,a			; unsigned: no minus, no overflow
+	jr z,fzn_c1
+	and 9
+	jr nz,fzn_bad
+	ld a,(fv_nflg)
+	bit 5,a
+	jr nz,fzn_c2
+	push hl			; U: it fits 32 bits
+	ld hl,fv_dq+4
+	ld b,4
+	call fz_zero8
+	pop hl
+	jr nz,fzn_bad
+	jr fzn_end
+fzn_c1:	bit 5,a			; L: no overflow, and in the signed range
+	jr z,fzn_end
+	bit 3,a
+	jr nz,fzn_bad
+	ld a,(fv_dq+7)
+	bit 7,a
+	jr z,fzn_c2
+	ld a,(fv_nflg)		; (-2^63 is the only one with the top bit set)
+	bit 0,a
+	jr z,fzn_bad
+	ld a,(fv_dq+7)
+	cp $80
+	jr nz,fzn_bad
+	push hl
+	ld hl,fv_dq
+	ld b,7
+	call fz_zero8
+	pop hl
+	jr nz,fzn_bad
+fzn_c2:	ld a,(fv_nflg)		; U L: a double
+	or 2
+	ld (fv_nflg),a
+fzn_end:
+	ld a,(fv_nflg)		; the sign
+	bit 0,a
+	jr z,fzn_e1
+	push hl
+	ld hl,fv_dq
+	ld b,8
+	call fz_neg8
+	pop hl
+fzn_e1:	ld a,(fv_nflg)
+	bit 1,a
+	jr nz,fzn_e2
+	ld bc,fv_dq		; a single
+	push bc
+	call fz_dup
+	pop hl
+	call fz_fetch4
+	ld a,1
+	or a
+	ret
+fzn_e2:	ld bc,fv_dq		; a double
+	call fz_dpush
+	ld a,2
+	or a
+	ret
+fzn_bad:			; a number, but out of its type's range
+	ld a,-24
+	jp fz_thra
+fzn_fail:			; a real, then?
+	ld bc,(fv_tmp2)
+	ld (fv_wa),bc
+	ld bc,(fv_tmp3)
+	ld (fv_wl),bc
+	jp fzf_realnum
+
+fzn_next:			; past a character: Z if none are left
+	ld bc,(fv_nptr)
+	inc bc
+	ld (fv_nptr),bc
+	ld a,(fv_ncnt)
+	dec a
+	ld (fv_ncnt),a
+	ret
+
+fzn_last:			; A = the last character, upper case (as AND $DF does)
+	push hl
+	ld hl,(fv_nptr)
+	ld a,(fv_ncnt)
+	dec a
+	add a,l
+	ld l,a
+	jr nc,fznl_1
+	inc h
+fznl_1:	ld a,(hl)
+	and $df
+	pop hl
+	ret
+
+fz_digit:			; A = the digit A's value in the base fv_nbase (carry: not one)
+	sub '0'
+	ret c
+	cp 10
+	jr c,fzdg_1
+	sub 'A'-'0'
+	ret c
+	cp 26
+	jr c,fzdg_0
+	sub 'a'-'A'
+	ret c
+	cp 26
+	ccf
+	ret c
+fzdg_0:	add a,10
+fzdg_1:	push hl
+	ld hl,fv_nbase
+	cp (hl)
+	ccf
+	pop hl
+	ret
+
+fz_accmul:			; DQ = DQ * fv_nbase + A (64 bits). Carry set if it overflowed.
+	push hl			; Keeps DE:HL
+	push de
+	ld c,a			; (the carry in: the digit)
+	ld b,0
+	ld hl,fv_dq
+	ld a,8
+fzam_1:	push af
+	push hl
+	ld e,(hl)		; BC = the byte * the base + BC
+	ld a,(fv_nbase)
+	ld d,0
+	ld h,d
+	ld l,d
+fzam_2:	srl a
+	jr nc,fzam_3
+	add hl,de
+fzam_3:	sla e
+	rl d
+	or a
+	jr nz,fzam_2
+	add hl,bc
+	ld b,0
+	ld c,h
+	ld a,l
+	pop hl
+	ld (hl),a
+	inc hl
+	pop af
+	dec a
+	jr nz,fzam_1
+	ld a,c
+	pop de
+	pop hl
+	cp 1			; (carry if C is 0: no overflow, so make it the other way)
+	ccf
+	ret
+
+;@ >NUMBER
+fzb_tonumber:			; ( ud1 c-addr1 u1 -- ud2 c-addr2 u2 )
+	ld a,(fv_base)
+	ld (fv_nbase),a
+	call fz_toad		; BC = u1
+	ld (fv_ncnt),bc		; (16 bits here)
+	call fz_toad		; BC = c-addr1
+	ld (fv_nptr),bc
+	ld bc,fv_dq		; DQ = ud1
+	call fz_dpop
+fztn_1:	ld bc,(fv_ncnt)
+	ld a,b
+	or c
+	jr z,fztn_x
+	ld bc,(fv_nptr)
+	ld a,(bc)
+	call fz_digit
+	jr c,fztn_x
+	call fz_accmul
+	ld bc,(fv_nptr)
+	inc bc
+	ld (fv_nptr),bc
+	ld bc,(fv_ncnt)
+	dec bc
+	ld (fv_ncnt),bc
+	jr fztn_1
+fztn_x:	ld bc,fv_dq
+	call fz_dpush
+	ld bc,(fv_nptr)
+	call fz_pushbc
+	ld bc,(fv_ncnt)
+	jp fz_pushbc
+
+; ---------------------------------------------------------------- numbers out
+
+fz_hold:			; put the character A in front of the pictured number
+	push hl
+	ld hl,(fv_hld)
+	dec hl
+	ld (hl),a
+	ld (fv_hld),hl
+	pop hl
+	ret
+
+;@ <#
+fzb_lthash:
+fz_lthash:
+	push hl
+	ld hl,FZ_HOLD
+	ld (fv_hld),hl
+	pop hl
+	ret
+
+;@ HOLD
+fzb_hold:
+	ld a,l
+	call fz_hold
+	jp fz_drop
+
+;@ HOLDS
+fzb_holds:			; ( c-addr u -- )
+	call fz_toad		; BC = u
+	ld (fv_wtmp),bc
+	call fz_toad		; BC = c-addr
+	push hl
+	ld h,b
+	ld l,c
+	ld bc,(fv_wtmp)
+	add hl,bc		; (from the end)
+fzhs_1:	ld a,b
+	or c
+	jr z,fzhs_x
+	dec hl
+	ld a,(hl)
+	call fz_hold
+	dec bc
+	jr fzhs_1
+fzhs_x:	pop hl
+	ret
+
+;@ #
+fzb_hash:			; ( ud -- ud' )
+fz_hash:
+	ld bc,fv_dq		; (the 8 bytes in DQ, divided by the base in place)
+	call fz_dpop
+	push hl
+	push de
+	call fz_div8
+	ld a,l			; (the remainder)
+	cp 10
+	jr c,fzhh_1
+	add a,7
+fzhh_1:	add a,'0'
+	call fz_hold
+	pop de
+	pop hl
+	ld bc,fv_dq
+	jp fz_dpush
+
+fz_div8:			; DQ /= BASE (16 bits, not 0), by the byte: HL = the remainder
+	ld bc,(fv_base)
+	ld hl,0
+	ld iy,fv_dq+7
+	exx
+	ld b,8
+	exx
+fzd8_1:	ld e,(iy+0)
+	ld d,8
+fzd8_2:	sla e
+	adc hl,hl
+	jr c,fzd8_s
+	or a
+	sbc hl,bc
+	jr nc,fzd8_y
+	add hl,bc
+	jr fzd8_n
+fzd8_s:	or a
+	sbc hl,bc
+fzd8_y:	inc e
+fzd8_n:	dec d
+	jr nz,fzd8_2
+	ld (iy+0),e
+	dec iy
+	exx
+	dec b
+	exx
+	jr nz,fzd8_1
+	ret
+
+;@ #S
+fzb_hashs:
+fz_hashs:
+	call fz_hash
+	ld a,h
+	or l
+	or e
+	or d
+	or (ix+0)
+	or (ix+1)
+	or (ix+2)
+	or (ix+3)
+	jr nz,fz_hashs
+	ret
+
+;@ #>
+fzb_hashgt:			; ( ud -- c-addr u )
+fz_hashgt:
+	call fz_drop
+	ld bc,(fv_hld)
+	ld h,b
+	ld l,c
+	ld de,0
+	call fz_dup
+	ld hl,FZ_HOLD
+	or a
+	sbc hl,bc
+	ret
+
+;@ SIGN
+fzb_sign:
+	bit 7,d
+	ld a,'-'
+	call nz,fz_hold
+	jp fz_drop
+
+fz_fmtd:			; ( d -- c-addr u ) signed
+	ld a,d
+	push af
+	bit 7,d
+	call nz,fzb_dnegate
+	call fz_lthash
+	call fz_hashs
+	pop af
+	rla
+	ld a,'-'
+	call c,fz_hold
+	jr fz_hashgt
+
+fz_fmtu:			; ( u -- c-addr u )
+	ld bc,0
+	call fz_pushbc
+fz_fmtud:			; ( ud -- c-addr u )
+	call fz_lthash
+	call fz_hashs
+	jr fz_hashgt
+
+fz_typesp:			; TYPE then a space
+	call fzb_type
+	ld a,' '
+	jp putc
+
+;@stub
+fzb_utype:			; ( u -- ) u, and no space
+	call fz_fmtu
+	jp fzb_type
+
+;@ .
+fzb_dot:
+	call fzx_stod
+	call fz_fmtd
+	jr fz_typesp
+
+;@ U.
+fzb_udot:
+	call fz_fmtu
+	jr fz_typesp
+
+fz_typer:			; ( c-addr u n -- ) TYPE right aligned in n characters
+	call fzx_over
+	call fzx_minus
+	call fzb_spaces
+	jp fzb_type
+
+fz_wpop:			; ( x w -- x ) w to fv_w3 (the formatting doesn't use it)
+	ld (fv_w3),hl
+	ld (fv_w3+2),de
+	jp fz_drop
+
+;@ .R
+fzb_dotr:			; ( n w -- )
+	call fz_wpop
+	call fzx_stod
+	call fz_fmtd
+fz_typerw:
+	ld bc,fv_w3
+	call fz_pushw
+	jr fz_typer
+
+;@ U.R
+fzb_udotr:
+	call fz_wpop
+	call fz_fmtu
+	jr fz_typerw
+
+;@ D.
+fzb_ddot:
+	call fz_fmtd
+	jr fz_typesp
+
+;@ D.R
+fzb_ddotr:
+	call fz_wpop
+	call fz_fmtd
+	jr fz_typerw
+
+;@ UD.
+fzb_uddot:
+	call fz_fmtud
+	jr fz_typesp
+
+;@ UD.R
+fzb_uddotr:			; ( ud n -- )
+	call fz_wpop
+	call fz_fmtud
+	jr fz_typerw
+
+; ---------------------------------------------------------------- doubles
+
+fz_dsub:			; DQ = d1 - d2 (the stack's top two doubles, kept): A = its top
+	push hl			; byte, P/V and carry as SBC leaves them. Keeps DE:HL
+	push de
+	call fz_dup
+	push ix
+	pop iy
+	ld a,(iy+12)
+	sub (iy+4)
+	ld (fv_dq),a
+	ld a,(iy+13)
+	sbc a,(iy+5)
+	ld (fv_dq+1),a
+	ld a,(iy+14)
+	sbc a,(iy+6)
+	ld (fv_dq+2),a
+	ld a,(iy+15)
+	sbc a,(iy+7)
+	ld (fv_dq+3),a
+	ld a,(iy+8)
+	sbc a,(iy+0)
+	ld (fv_dq+4),a
+	ld a,(iy+9)
+	sbc a,(iy+1)
+	ld (fv_dq+5),a
+	ld a,(iy+10)
+	sbc a,(iy+2)
+	ld (fv_dq+6),a
+	ld a,(iy+11)
+	sbc a,(iy+3)
+	ld (fv_dq+7),a
+	inc ix			; (the TOS back: it's in DE:HL already)
+	inc ix
+	inc ix
+	inc ix
+	pop de
+	pop hl
+	ret
+
+fz_dlt:				; carry set if d1 < d2 (signed); the stack kept
+	call fz_dsub
+	jp po,fzdl_1
+	xor $80
+fzdl_1:	rla
+	ret
+
+fz_dflag:			; ( d1 d2 -- f ): the flag carry (set: true)
+	push af
+	ld bc,8
+	add ix,bc
+	call fz_drop
+	pop af
+	jp fz_flag
+
+;@ D>S
+fzb_dtos:
+	jp fz_drop
+
+;@ D+
+fzb_dplus:			; ( d1 d2 -- d3 )
+	call fz_dpop2
+	push hl
+	push de
+	ld hl,fv_dq
+	ld de,fv_dr
+	ld b,8
+	or a
+	call fz_adc8
+	pop de
+	pop hl
+	jp fz_dpushq
+
+;@ D-
+fzb_dminus:
+	call fz_dsub
+	ld bc,8
+	add ix,bc
+	call fz_drop2
+	jp fz_dpushq
+
+;@ DNEGATE
+fzb_dnegate:
+	ld bc,fv_dq
+	call fz_dpop
+	push hl
+	ld hl,fv_dq
+	ld b,8
+	call fz_neg8
+	pop hl
+	jp fz_dpushq
+
+;@ DABS
+fzb_dabs:
+	bit 7,d
+	ret z
+	jr fzb_dnegate
+
+;@ D0=
+fzb_dzeq:
+	ld a,h
+	or l
+	or e
+	or d
+	or (ix+0)
+	or (ix+1)
+	or (ix+2)
+	or (ix+3)
+	call fz_nip
+	sub 1
+	jp fz_flag
+
+;@ D=
+fzb_deq:
+	call fz_dsub
+	ld hl,fv_dq
+	ld b,8
+	call fz_zero8
+	sub 1			; (A is 0 if they're equal: carry)
+	jr fz_dflag
+
+;@ D<
+fzb_dless:
+	call fz_dlt
+	jr fz_dflag
+
+;@ M+
+fzb_mplus:			; ( d n -- d' )
+	call fzx_stod
+	jr fzb_dplus
+
+;@ D*
+fzb_dstar:			; ( d1 d2 -- d3 ) the low 64 bits of the product
+	call fz_dpop2		; lo1*lo2 (64), plus (hi1*lo2 + lo1*hi2) << 32
+	push hl
+	push de
+	ld hl,fv_dq		; DQ, DR -> the stack's work: lo1 hi1 lo2 hi2 in fv_ds and
+	ld de,fv_ds		; fv_ds+8 (16 bytes)
+	ld bc,16
+	ldir
+	ld hl,fv_ds+4		; hi1 * lo2
+	ld de,fv_w0
+	ld bc,4
+	ldir
+	ld hl,fv_ds+8
+	ld de,fv_w1
+	ld bc,4
+	ldir
+	call fz_umul
+	ld hl,fv_dq
+	ld de,fv_w3
+	ld bc,4
+	ldir
+	ld hl,fv_ds		; lo1 * hi2
+	ld de,fv_w0
+	ld bc,4
+	ldir
+	ld hl,fv_ds+12
+	ld de,fv_w1
+	ld bc,4
+	ldir
+	call fz_umul
+	ld hl,fv_w3
+	ld de,fv_dq
+	ld b,4
+	or a
+	call fz_adc8
+	ld hl,fv_ds		; lo1 * lo2
+	ld de,fv_w0
+	ld bc,4
+	ldir
+	ld hl,fv_ds+8
+	ld de,fv_w1
+	ld bc,4
+	ldir
+	ld hl,fv_w3		; (the cross terms, before DQ is overwritten)
+	ld de,fv_tmp2
+	ld bc,4
+	ldir
+	call fz_umul
+	ld hl,fv_dq+4
+	ld de,fv_tmp2
+	ld b,4
+	or a
+	call fz_adc8
+	pop de
+	pop hl
+	jp fz_dpushq
+
+fz_dudiv:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_dudiv
+	pop de
+	pop hl
+	ret
+fzk_dudiv:			; DQ / DR unsigned: DQ = the quotient, DS = the remainder. THROW
+	ld hl,fv_dr		; -10 if DR is 0
+	ld b,8
+	call fz_zero8
+	jp z,fz_div0
+	jp fz_udivq
+
+fz_ddiv:			; (keeps DE:HL)
+	push hl
+	push de
+	call fzk_ddiv
+	pop de
+	pop hl
+	ret
+fzk_ddiv:			; DQ / DR signed, symmetric: DQ = the quotient, DS = the remainder
+	ld a,(fv_dq+7)		; (the dividend's sign)
+	ld (fv_nsign),a
+	ld c,a
+	ld a,(fv_dr+7)
+	xor c
+	ld (fv_nsign+1),a
+	bit 7,c
+	jr z,fzdn_1
+	ld hl,fv_dq
+	ld b,8
+	call fz_neg8
+fzdn_1:	ld a,(fv_dr+7)
+	rla
+	jr nc,fzdd_2
+	ld hl,fv_dr
+	ld b,8
+	call fz_neg8
+fzdd_2:	call fz_dudiv
+	ld a,(fv_nsign+1)
+	rla
+	jr nc,fzdd_3
+	ld hl,fv_dq
+	ld b,8
+	call fz_neg8
+fzdd_3:	ld a,(fv_nsign)
+	rla
+	ret nc
+	ld hl,fv_ds
+	ld b,8
+	jp fz_neg8
+
+;@ D/
+fzb_dslash:
+	call fz_dpop2
+	call fz_ddiv
+	jp fz_dpushq
+
+;@ DMOD
+fzb_dmod:
+	call fz_dpop2
+	call fz_ddiv
+	jp fz_dpushs
+
+;@ D/MOD
+fzb_dslmod:			; ( d1 d2 -- drem dquot )
+	call fz_dpop2
+	call fz_ddiv
+fz_dpush2:
+	call fz_dpushs
+	jp fz_dpushq
+
+;@ UD/MOD
+fzb_udslmod:			; ( ud1 ud2 -- urem uquot )
+	call fz_dpop2
+	call fz_dudiv
+	jr fz_dpush2
+
+fz_dkeep2:			; ( d1 d2 -- d2 )
+	ld a,(ix+0)
+	ld (ix+8),a
+	ld a,(ix+1)
+	ld (ix+9),a
+	ld a,(ix+2)
+	ld (ix+10),a
+	ld a,(ix+3)
+	ld (ix+11),a
+	ld bc,8
+	add ix,bc
+	ret
+fz_dkeep1:			; ( d1 d2 -- d1 )
+	ld bc,4
+	add ix,bc
+	jp fz_drop
+
+;@ DMAX
+fzb_dmax:
+	call fz_dlt
+	jr c,fz_dkeep2
+	jr fz_dkeep1
+
+;@ DMIN
+fzb_dmin:
+	call fz_dlt
+	jr c,fz_dkeep1
+	jr fz_dkeep2
+
+;@ D2*
+fzb_d2star:
+	sla (ix+0)
+	rl (ix+1)
+	rl (ix+2)
+	rl (ix+3)
+	adc hl,hl
+	rl e
+	rl d
+	ret
+
+;@ D2/
+fzb_d2slash:
+	sra d
+	rr e
+	rr h
+	rr l
+	rr (ix+3)
+	rr (ix+2)
+	rr (ix+1)
+	rr (ix+0)
+	ret
+
+;@ D0<
+fzb_dzless:
+	ld a,d
+	call fz_nip
+	rla
+	jp fz_flag
+
+;@ DU<
+fzb_duless:
+	call fz_dsub		; (carry: d1 < d2)
+	jp fz_dflag
+
+;@ D>
+fzb_dgreater:			; d2 < d1
+	call fz_dup
+	push ix
+	pop iy
+	ld a,(iy+4)
+	sub (iy+12)
+	ld a,(iy+5)
+	sbc a,(iy+13)
+	ld a,(iy+6)
+	sbc a,(iy+14)
+	ld a,(iy+7)
+	sbc a,(iy+15)
+	ld a,(iy+0)
+	sbc a,(iy+8)
+	ld a,(iy+1)
+	sbc a,(iy+9)
+	ld a,(iy+2)
+	sbc a,(iy+10)
+	ld a,(iy+3)
+	sbc a,(iy+11)
+	jp po,fzdg_v
+	xor $80
+fzdg_v:	rla
+	call fz_drop		; (keeps the flags)
+	jp fz_dflag
+
+;@ D<>
+fzb_dne:
+	call fz_dsub
+	ld hl,fv_dq
+	ld b,8
+	call fz_zero8
+	add a,$ff		; (carry unless it's 0)
+	jp fz_dflag
+
+; ---------------------------------------------------------------- memory
+
+;@ FILL
+fzb_fill:			; ( addr u c -- )
+	ld a,l
+	ld (fv_nsign),a
+	call fz_drop
+	call fz_toad		; BC = u
+	ld (fv_wtmp),bc
+	call fz_toad		; BC = addr
+	push hl
+	push de
+	ld h,b
+	ld l,c
+	ld bc,(fv_wtmp)
+	ld a,(fv_nsign)
+	ld e,a
+	ld a,b
+	or c
+	jr z,fzfl_x
+	ld (hl),e
+	dec bc
+	ld a,b
+	or c
+	jr z,fzfl_x
+	ld d,h
+	ld e,l
+	inc de
+	ldir
+fzfl_x:	pop de
+	pop hl
+	ret
+
+;@ ERASE
+fzb_erase:
+	ld bc,0
+	call fz_pushbc
+	jr fzb_fill
+
+;@ BLANK
+fzb_blank:
+	ld bc,' '
+	call fz_pushbc
+	jr fzb_fill
+
+;@ MOVE
+fzb_move:			; ( from to u -- )
+	call fz_m3s
+	ld a,b
+	or c
+	jr z,fzmv_x
+	push hl
+	or a
+	sbc hl,de
+	pop hl
+	jr nc,fzmv_f
+fzmv_b:	add hl,bc
+	dec hl
+	ex de,hl
+	add hl,bc
+	dec hl
+	ex de,hl
+	lddr
+	jr fzmv_x
+fzmv_f:	ldir
+fzmv_x:	jp fz_m3r
+
+fz_m3s:				; ( a1 a2 u -- ): HL = a1, DE = a2, BC = u, the TOS saved in
+	call fz_toad		; fv_tmp2 (fz_m3r gets it back)
+	ld (fv_wtmp),bc
+	call fz_toad
+	push bc
+	call fz_toad
+	ld (fv_tmp2),hl
+	ld (fv_tmp2+2),de
+	ld h,b
+	ld l,c
+	pop de
+	ld bc,(fv_wtmp)
+	ret
+fz_m3r:
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	ret
+
+;@ CMOVE
+fzb_cmove:
+	call fz_m3s
+	ld a,b
+	or c
+	jr nz,fzmv_f
+	jr fzmv_x
+
+;@ CMOVE>
+fzb_cmoveu:
+	call fz_m3s
+	ld a,b
+	or c
+	jr nz,fzmv_b
+	jr fzmv_x
+
+;@ UNUSED
+fzb_unused:
+	push hl
+	ld hl,FZ_LIMIT
+	ld bc,(FZI_DP)
+	or a
+	sbc hl,bc
+	ld b,h
+	ld c,l
+	pop hl
+	jp fz_pushbc
+
+; ---------------------------------------------------------------- the console
+
+;@ EMIT
+fzb_emit:
+	ld a,l
+	call putc
+	jp fz_drop
+
+;@ CR
+fzb_cr:
+	jp fz_crx
+
+;@ SPACE
+fzb_space:
+	ld a,' '
+	jp putc
+
+;@ SPACES
+fzb_spaces:
+	bit 7,d
+	jp nz,fz_drop
+fzsp_lp:
+	ld a,h
+	or l
+	or e
+	or d
+	jp z,fz_drop
+	ld a,' '
+	call putc
+	call fzx_1minus
+	jr fzsp_lp
+
+;@ TYPE
+fzb_type:			; ( c-addr u -- )
+	call fz_toad		; BC = u
+	ld (fv_wtmp),bc
+	call fz_toad		; BC = c-addr
+	push hl
+	ld h,b
+	ld l,c
+	ld bc,(fv_wtmp)
+fzty_1:	ld a,b
+	or c
+	jr z,fzty_x
+	ld a,(hl)
+	call putc
+	inc hl
+	dec bc
+	jr fzty_1
+fzty_x:	pop hl
+	ret
+
+;@ KEY
+fzb_key:
+	call getc
+	jp fz_pusha
+
+;@ KEY?
+fzb_keyq:
+	call fz_dup
+	ld a,(IO_KEYQ_SIZE)
+	cp 1
+	ccf
+	jp fz_flag
+
+;@ ACCEPT
+fzb_accept:			; ( c-addr n1 -- n2 ): a line from the keyboard (backspace edits)
+	call fz_toad		; BC = n1
+	push bc
+	call fz_chkad
+	pop bc
+	ld de,0			; (DE: the count)
+fzac_1:	call getc
+	cp 13
+	jr z,fzac_d
+	cp 8
+	jr z,fzac_bs
+	cp 127
+	jr z,fzac_bs
+	cp ' '
+	jr c,fzac_1
+	push hl
+	ld h,d
+	ld l,e
+	or a
+	sbc hl,bc
+	pop hl
+	jr nc,fzac_1
+	ld (hl),a
+	inc hl
+	inc de
+	call putc
+	jr fzac_1
+fzac_bs:
+	ld a,d
+	or e
+	jr z,fzac_1
+	dec hl
+	dec de
+	call fz_pstr
+	defb 8,' ',8,0
+	jr fzac_1
+fzac_d:	ex de,hl
+	ld de,0
+	ld a,' '
+	jp putc
+
+; ---------------------------------------------------------------- strings
+
+;@ COMPARE
+fzb_compare:			; ( c-addr1 u1 c-addr2 u2 -- n )
+	call fz_toad		; u2
+	ld (fv_w0),bc
+	call fz_toad		; c-addr2
+	ld (fv_w1),bc
+	call fz_toad		; u1
+	ld (fv_w2),bc
+	call fz_chkad		; c-addr1 (the TOS: n goes there)
+	ld de,(fv_w1)
+	exx
+	ld bc,(fv_w2)		; BC' = u1
+	ld de,(fv_w0)		; DE' = u2
+	exx
+fzcm_1:	exx			; either one ended?
+	ld a,b
+	or c
+	jr z,fzcm_e1
+	ld a,d
+	or e
+	jr z,fzcm_gt1
+	dec bc
+	dec de
+	exx
+	ld a,(de)
+	cp (hl)
+	jr c,fzcm_gt		; the first's byte is bigger
+	jr nz,fzcm_lt
+	inc hl
+	inc de
+	jr fzcm_1
+fzcm_e1:			; the first ended: equal if the second did too
+	ld a,d
+	or e
+	exx
+	ld hl,0
+	ld de,0
+	ret z
+fzcm_lt:
+	ld hl,-1
+	ld de,-1
+	ret
+fzcm_gt1:
+	exx
+fzcm_gt:
+	ld hl,1
+	ld de,0
+	ret
+
+;@ /STRING
+fzb_sstring:			; ( c-addr u n -- c-addr+n u-n )
+	call fz_tow0
+	ld bc,(fv_w0)		; u - n
+	or a
+	sbc hl,bc
+	ex de,hl
+	ld bc,(fv_w0+2)
+	sbc hl,bc
+	ex de,hl
+	push hl			; c-addr + n
+	ld l,(ix+0)
+	ld h,(ix+1)
+	ld bc,(fv_w0)
+	add hl,bc
+	ld (ix+0),l
+	ld (ix+1),h
+	ld l,(ix+2)
+	ld h,(ix+3)
+	ld bc,(fv_w0+2)
+	adc hl,bc
+	ld (ix+2),l
+	ld (ix+3),h
+	pop hl
+	ret
+
+;@ -TRAILING
+fzb_trailing:			; ( c-addr u -- c-addr u2 )
+	call fz_chkad
+	ld c,(ix+0)
+	ld b,(ix+1)
+fztr_1:	ld a,h
+	or l
+	ret z
+	push hl
+	add hl,bc
+	dec hl
+	ld a,(hl)
+	pop hl
+	cp ' '
+	ret nz
+	dec hl
+	jr fztr_1
+
+;@ SEARCH
+fzb_search:			; ( c-addr1 u1 c-addr2 u2 -- c-addr3 u3 flag )
+	call fz_chkad
+	ld (fv_w0),hl		; u2
+	ld a,(ix+2)
+	or (ix+3)
+	or (ix+6)
+	or (ix+7)
+	or (ix+10)
+	or (ix+11)
+	jp nz,fz_badad
+	ld c,(ix+0)
+	ld b,(ix+1)
+	ld (fv_w1),bc		; c-addr2
+	ld c,(ix+4)
+	ld b,(ix+5)		; BC = u1
+	ld l,(ix+8)
+	ld h,(ix+9)		; HL = c-addr1
+fzsr_1:	push hl			; u1 < u2: not there
+	ld h,b
+	ld l,c
+	ld de,(fv_w0)
+	or a
+	sbc hl,de
+	pop hl
+	jr c,fzsr_no
+	push hl			; here?
+	push bc
+	ld de,(fv_w1)
+	ld bc,(fv_w0)
+fzsr_2:	ld a,b
+	or c
+	jr z,fzsr_yes
+	ld a,(de)
+	cp (hl)
+	jr nz,fzsr_3
+	inc hl
+	inc de
+	dec bc
+	jr fzsr_2
+fzsr_3:	pop bc
+	pop hl
+	inc hl
+	dec bc
+	jr fzsr_1
+fzsr_yes:
+	pop bc
+	pop hl
+	ld (ix+8),l
+	ld (ix+9),h
+	ld (ix+4),c
+	ld (ix+5),b
+	call fz_nip
+	ld hl,-1
+	ld de,-1
+	ret
+fzsr_no:
+	call fz_nip
+	ld hl,0
+	ld de,0
+	ret
+
+; ---------------------------------------------------------------- tools
+
+;@ .S
+fzb_dots:			; <depth> and the items, the top last
+	call fzx_depth
+	ld a,'<'
+	call putc
+	call fz_fmtu
+	call fzb_type
+	call fz_pstr
+	defm "> ",0
+	call fz_dup		; (now every item is in memory)
+	push ix
+	pop bc
+	ld de,FZ_DS0-8
+fzds_1:	ld h,d			; DE < BC: done
+	ld l,e
+	or a
+	sbc hl,bc
+	jp c,fz_drop
+	push bc
+	push de
+	ld b,d
+	ld c,e
+	call fz_pushw
+	call fzb_dot
+	pop de
+	pop bc
+	dec de
+	dec de
+	dec de
+	dec de
+	jr fzds_1
+
+;@ ?
+fzb_quest:
+	call fzx_fetch
+	jp fzb_dot
+
+;@ DUMP
+fzb_dump:			; ( addr u -- ) in hex, 16 bytes a line
+	call fz_toad		; BC = u
+	push bc
+	call fz_toad		; BC = addr
+	ld (fv_tmp2),hl		; (the TOS)
+	ld (fv_tmp2+2),de
+	ld h,b
+	ld l,c
+	pop bc
+fzdu_1:	ld a,b
+	or c
+	jr z,fzdu_r
+	call fz_crx
+	call phex16
+	ld a,':'
+	call putc
+	push hl
+	push bc
+	ld e,16
+fzdu_2:	ld a,b
+	or c
+	jr z,fzdu_3
+	ld a,' '
+	call putc
+	ld a,(hl)
+	call phex8
+	inc hl
+	dec bc
+	dec e
+	jr nz,fzdu_2
+	jr fzdu_5
+fzdu_3:	call fz_pstr		; (pad a short line)
+	defm "   ",0
+	dec e
+	jr nz,fzdu_3
+fzdu_5:	pop bc
+	pop hl
+	call fz_pstr
+	defm "  ",0
+	ld e,16
+fzdu_6:	ld a,b
+	or c
+	jr z,fzdu_r
+	ld a,(hl)
+	cp ' '
+	jr c,fzdu_7
+	cp 127
+	jr c,fzdu_8
+fzdu_7:	ld a,'.'
+fzdu_8:	call putc
+	inc hl
+	dec bc
+	dec e
+	jr nz,fzdu_6
+	jr fzdu_1
+fzdu_r:	call fz_crx
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	ret
+
+;@ ENVIRONMENT?
+fzb_env:			; ( c-addr u -- false ): nothing is answered
+	call fz_drop
+	ld hl,0
+	ld de,0
+	ret
+
+;@ MS
+fzb_ms:				; ( u -- ) wait u milliseconds (the clock's)
+	ld a,h
+	or l
+	or e
+	or d
+	jp z,fz_drop
+	ld (IO_CLOCK_UPD),a
+	ld a,(IO_CLOCK_MS)
+	ld b,a
+fzms_1:	ld (IO_CLOCK_UPD),a
+	ld a,(IO_CLOCK_MS)
+	cp b
+	jr z,fzms_1
+	call fzx_1minus
+	jr fzb_ms
+
+;@ TIME&DATE
+fzb_timedate:			; ( -- sec min hour day month year )
+	ld (IO_CLOCK_UPD),a
+	ld a,(IO_CLOCK_SEC)
+	call fz_pusha
+	ld a,(IO_CLOCK_MIN)
+	call fz_pusha
+	ld a,(IO_CLOCK_HOUR)
+	call fz_pusha
+	ld a,(IO_CLOCK_DOM)
+	call fz_pusha
+	ld a,(IO_CLOCK_MON)
+	inc a
+	call fz_pusha
+	ld bc,(IO_CLOCK_YEAR)
+	jp fz_pushbc

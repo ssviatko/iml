@@ -1,0 +1,112 @@
+; zfh.z80 - the Z80 Forth's bank $7C (at $4000): the ROM's headers (zfhead.i, made by
+; zfgen.py), and what reads them: FIND and WORDS. The headers of the words in RAM link to
+; these, so the dictionary is searched with this bank in
+
+;@stub
+fzb_find:			; find the name fv_wa (length fv_wl, case ignored): carry clear, BC
+	push hl			; = its xt and A = its flags ($80 immediate, $40 compile only);
+	push de			; carry set if it isn't there. Keeps DE:HL
+	ld bc,(fv_wl)
+	ld a,b
+	or a
+	jr nz,fzfh_no
+	ld a,c
+	or a
+	jr z,fzfh_no
+	cp 32
+	jr nc,fzfh_no
+	ld hl,(FZI_LATEST)
+fzfh_lp:
+	ld a,h
+	or l
+	jr z,fzfh_no
+	push hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	and $3f			; (a hidden word's length never matches)
+	cp c
+	jr nz,fzfh_nx
+	inc hl
+	ld de,(fv_wa)
+	ld b,c
+fzfh_c:	ld a,(de)
+	cp 'a'
+	jr c,fzfh_c1
+	cp 'z'+1
+	jr nc,fzfh_c1
+	sub $20
+fzfh_c1:
+	cp (hl)
+	jr nz,fzfh_nx
+	inc hl
+	inc de
+	djnz fzfh_c
+	ld c,(hl)		; found: HL = the xt field
+	inc hl
+	ld b,(hl)
+	pop hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	and $c0
+	pop de
+	pop hl
+	or a
+	ret
+fzfh_nx:
+	pop hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ld bc,(fv_wl)
+	jr fzfh_lp
+fzfh_no:
+	pop de
+	pop hl
+	scf
+	ret
+
+;@ WORDS
+fzb_words:			; the names, the newest first
+	push hl
+	push de
+	call fz_crx
+	ld hl,(FZI_LATEST)
+	ld c,0			; (the column)
+fzwo_1:	ld a,h
+	or l
+	jr z,fzwo_x
+	push hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	bit 5,a
+	jr nz,fzwo_3
+	and $1f
+	ld b,a
+	add a,c			; past column 70: a new line first
+	inc a
+	cp 72
+	jr c,fzwo_2
+	call fz_crx
+	ld a,b
+	inc a
+fzwo_2:	ld c,a
+	inc hl
+	call fz_ptype
+	ld a,' '
+	call putc
+fzwo_3:	pop hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	jr fzwo_1
+fzwo_x:	call fz_crx
+	pop de
+	pop hl
+	ret
+
+	include "zfhead.i"	; the headers (zfgen.py)

@@ -43,7 +43,7 @@ sx_there:
 
 ; HELP's text (b816man.bin, made by b816gen.py): its header at HELPHDR is "IMLHELPD", the
 ; manual's address, the table's address
-HELPHDR		= $ff4000
+HELPHDR		= $fa0000
 ; is it there? Z clear if so
 sx_hthere:
 	lda+3 HELPHDR

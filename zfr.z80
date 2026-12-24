@@ -1,0 +1,819 @@
+; zfr.z80 - the Z80 Forth's bank $74 (at $4000): reals, 80 bit (the FPU's Intel extended
+; format), three cells on the data stack (zforth.z80 has the conventions)
+;
+; In memory a real is 12 bytes: the 10 bytes as the FPU's FACC holds them (little endian),
+; then 2 zero bytes. On the stack it's those bytes as three cells, the first cell (the
+; lowest address) on top, as 2@ does: the TOS is bytes 0-3, (IX) bytes 4-7, (IX+4) bytes
+; 8-11. The FPU (README "Floating point") does the work.
+
+; (the FPU's addresses are in zforth.z80)
+
+fz_fpopa:			; pop a real into FACC
+	ld (FACC),hl
+	ld (FACC+2),de
+	ld de,FACC+4
+fz_fpop1:
+	push ix
+	pop hl
+	ld bc,6
+	ldir
+	ld bc,8
+	add ix,bc
+	jp fz_drop
+
+fz_fpopb:			; pop a real into FARG
+	ld (FARG),hl
+	ld (FARG+2),de
+	ld de,FARG+4
+	jr fz_fpop1
+
+fz_fpusha:			; push FACC
+	call fz_dup
+	ld bc,-8
+	add ix,bc
+	ld hl,FACC+4
+	push ix
+	pop de
+	ld bc,6
+	ldir
+	xor a
+	ld (de),a
+	inc de
+	ld (de),a
+	ld hl,(FACC)
+	ld de,(FACC+2)
+	ret
+
+fz_fop2:			; ( r1 r2 -- r3 ): r1 to FACC, r2 to FARG, the operation at BC
+	push bc
+	call fz_fpopb
+	call fz_fpopa
+	pop bc
+	ld a,FPX
+	ld (bc),a
+	jr fz_fpusha
+
+fz_fop1:			; ( r1 -- r2 ): the unary operation A at BC on FACC
+	push af
+	push bc
+	call fz_fpopa
+	pop bc
+	pop af
+	ld (bc),a
+	jr fz_fpusha
+
+;@ F+
+fzb_fplus:
+	ld bc,FP_ADD
+	jr fz_fop2
+
+;@ F-
+fzb_fminus:
+	ld bc,FP_SUB
+	jr fz_fop2
+
+;@ F*
+fzb_fstar:
+	ld bc,FP_MUL
+	jr fz_fop2
+
+;@ F/
+fzb_fslash:
+	call fz_fpopb
+	call fz_fpopa
+	ld a,FPX
+	ld (FP_DIV),a
+	ld a,(FPCOND)
+	and $80
+	jr z,fz_fpusha
+	ld a,-42
+	jp fz_thra
+
+;@ F**
+fzb_fpow:
+	ld bc,FP_POW
+	jr fz_fop2
+
+;@ FNEGATE
+fzb_fnegate:
+	ld a,FPX+3
+fz_ffunc:
+	ld bc,FP_FUNC
+	jr fz_fop1
+
+;@ FABS
+fzb_fabs:
+	ld a,FPX+2
+	jr fz_ffunc
+
+;@ FSQRT
+fzb_fsqrt:
+	ld a,FPX+1
+	jr fz_ffunc
+
+;@ FLOOR
+fzb_floor:
+	ld a,FPX+4
+	jr fz_ffunc
+
+;@ FCEIL
+fzb_fceil:
+	ld a,FPX+5
+	jr fz_ffunc
+
+;@ FTRUNC
+fzb_ftrunc:
+	ld a,FPX+6
+	jr fz_ffunc
+
+;@ FROUND
+fzb_fround:
+	ld a,FPX+7
+	jr fz_ffunc
+
+;@ FASIN
+fzb_fasin:
+	ld a,FPX+8
+	jr fz_ffunc
+
+;@ FACOS
+fzb_facos:
+	ld a,FPX+9
+	jr fz_ffunc
+
+;@ FLOG
+fzb_flog:
+	ld a,FPX+0
+	jr fz_ffunc
+
+;@ FLN
+fzb_fln:
+	ld bc,FP_LN
+fz_fone:
+	ld a,FPX
+	jr fz_fop1
+
+;@ FEXP
+fzb_fexp:
+	ld bc,FP_EXP
+	jr fz_fone
+
+;@ FSIN
+fzb_fsin:
+	ld bc,FP_SIN
+	jr fz_fone
+
+;@ FCOS
+fzb_fcos:
+	ld bc,FP_COS
+	jr fz_fone
+
+;@ FTAN
+fzb_ftan:
+	ld bc,FP_TAN
+	jr fz_fone
+
+;@ FATAN
+fzb_fatan:
+	ld bc,FP_ATN
+	jr fz_fone
+
+;@ PI
+fzb_pi:
+	ld a,FPX+16		; (memio_driver.c: 0-5, 10, 100, -1..-5, -10, then pi = 16)
+	ld (FP_CONST),a
+	jp fz_fpusha
+
+fz_fcmp:			; ( r1 r2 -- ) A = FPCOND after FACC (r1) vs FARG (r2):
+	call fz_fpopb		; 1 equal, 2 less, 4 greater, 8 unordered
+	call fz_fpopa
+	ld a,FPX
+	ld (FP_CMP),a
+	ld a,(FPCOND)
+	ret
+
+fz_fflag:			; push the flag: A nonzero
+	call fz_dup
+	add a,$ff
+	jp fz_flag
+
+;@ F=
+fzb_feq:
+	call fz_fcmp
+	and 1
+	jr fz_fflag
+
+;@ F<
+fzb_fless:
+	call fz_fcmp
+	and 2
+	jr fz_fflag
+
+;@ F>
+fzb_fgreater:
+	call fz_fcmp
+	and 4
+	jr fz_fflag
+
+;@ F0=
+fzb_fzeq:
+	call fz_fpopa
+	ld a,FPX
+	ld (FP_CLASS),a
+	ld a,(FPCOND)
+	and 1
+	jr fz_fflag
+
+;@ F0<
+fzb_fzless:
+	call fz_fpopa
+	ld a,FPX
+	ld (FP_CLASS),a
+	ld a,(FPCOND)
+	and 2
+	jr fz_fflag
+
+fz_fcmp2:			; ( r1 r2 -- r1 r2 ) A = FPCOND for r1 vs r2 (both kept)
+	call fz_dup
+	push ix
+	pop hl
+	ld bc,12
+	add hl,bc
+	ld de,FACC
+	ld bc,10
+	ldir
+	push ix
+	pop hl
+	ld de,FARG
+	ld bc,10
+	ldir
+	ld a,FPX
+	ld (FP_CMP),a
+	ld a,(FPCOND)
+	jp fz_drop
+
+;@ FMAX
+fzb_fmax:			; ( r1 r2 ): r1 < r2: r2
+	call fz_fcmp2
+	and 2
+	jr nz,fzb_fnip
+	jr fzb_fdrop
+
+;@ FMIN
+fzb_fmin:
+	call fz_fcmp2
+	and 2
+	jr nz,fzb_fdrop
+	jr fzb_fnip
+
+;@ FDUP
+fzb_fdup:
+	call fz_dup
+	ld bc,-8
+	add ix,bc
+	push hl
+	push de
+	push ix
+	pop hl
+	ld bc,12
+	add hl,bc
+	push ix
+	pop de
+	ld bc,8
+	ldir
+	pop de
+	pop hl
+	ret
+
+;@ FDROP
+fzb_fdrop:
+	ld bc,8
+	add ix,bc
+	jp fz_drop
+
+;@ FNIP
+fzb_fnip:			; ( r1 r2 -- r2 )
+	push hl
+	push de
+	push ix
+	pop hl
+	ld bc,12
+	add hl,bc
+	ex de,hl
+	push ix
+	pop hl
+	ld bc,8
+	ldir
+	ld bc,12
+	add ix,bc
+	pop de
+	pop hl
+	ret
+
+;@ FSWAP
+fzb_fswap:
+	call fz_dup
+	push ix
+	ld b,12
+fzfs_1:	ld a,(ix+0)
+	ld c,(ix+12)
+	ld (ix+0),c
+	ld (ix+12),a
+	inc ix
+	djnz fzfs_1
+	pop ix
+	jp fz_drop
+
+;@ FOVER
+fzb_fover:
+	call fz_dup
+	ld bc,-12
+	add ix,bc
+	push ix
+	pop hl
+	ld bc,24
+	add hl,bc
+	push ix
+	pop de
+	ld bc,12
+	ldir
+	jp fz_drop
+
+;@ FROT
+fzb_frot:			; ( r1 r2 r3 -- r2 r3 r1 )
+	call fz_dup		; r3 at IX, r2 at IX+12, r1 at IX+24
+	push ix
+	pop hl
+	ld bc,24
+	add hl,bc
+	ld de,fv_ds		; r1 out
+	ld bc,12
+	ldir
+	dec hl			; r3 r2 up 12 bytes
+	ld d,h
+	ld e,l
+	ld bc,-12
+	add hl,bc
+	ld bc,24
+	lddr
+	ld hl,fv_ds		; r1 on top
+	push ix
+	pop de
+	ld bc,12
+	ldir
+	jp fz_drop
+
+;@ F@
+fzb_ffetch:			; ( addr -- r )
+	call fz_chkad
+	ld bc,-8
+	add ix,bc
+	push hl
+	ld bc,4
+	add hl,bc
+	push ix
+	pop de
+	ld bc,8
+	ldir
+	pop hl
+	jp fz_fetch4
+
+;@ F!
+fzb_fstore:			; ( r addr -- )
+	call fz_chkad
+	ex de,hl
+	push ix
+	pop hl
+	ld bc,12
+	ldir
+	push hl
+	pop ix
+	jp fz_drop
+
+;@ F,
+fzb_fcomma:
+	ld bc,(FZI_DP)
+	push bc
+	call fz_room12
+	pop bc
+	call fz_pushbc
+	jr fzb_fstore
+
+fz_room12:			; HERE + 12 (THROW -8 if that's past the dictionary)
+	push hl
+	ld hl,(FZI_DP)
+	ld bc,12
+	add hl,bc
+	ld (FZI_DP),hl
+	ld a,h
+	pop hl
+	cp FZ_LIMIT/256
+	ret c
+	ld a,-8
+	jp fz_thra
+
+;@ FLOAT+
+fzb_floatp:
+	ld bc,12
+	add hl,bc
+	ret nc
+	inc de
+	ret
+
+;@ FLOATS
+fzb_floats:			; * 12
+	add hl,hl
+	rl e
+	rl d
+	push de
+	push hl
+	add hl,hl
+	rl e
+	rl d
+	pop bc
+	add hl,bc
+	ex de,hl
+	pop bc
+	adc hl,bc
+	ex de,hl
+	add hl,hl
+	rl e
+	rl d
+	ret
+
+;@ FALIGN $80
+fzb_falign:			; (nothing to do)
+	ret
+
+;@ FALIGNED $80
+fzb_faligned:
+	ret
+
+;@ FVARIABLE
+fzb_fvariable:
+	call fzx_create
+	ld bc,(FZI_DP)
+	push bc
+	call fz_room12
+	pop bc
+	push hl
+	ld h,b
+	ld l,c
+	ld b,12
+fzfv_1:	ld (hl),0
+	inc hl
+	djnz fzfv_1
+	pop hl
+	ret
+
+;@ FCONSTANT
+fzb_fconstant:			; the code of FLITERAL, then RET (copied in when it's compiled)
+	xor a
+	call fzf_phdr
+	ld a,27			; (three literals)
+	call fzf_setil
+	call fz_flit
+	ld a,$c9
+	jp fzf_cb
+
+;@ FLITERAL $c0
+fzb_fliteral:
+;@stub
+fzb_flit:
+fz_flit:			; compile the real on the stack as three literals (the deepest
+	call fzx_swap		; first)
+	call fzx_rot
+	call fzf_lit
+	call fzf_lit
+	call fzf_lit
+	ld bc,0			; (not one literal: no peephole)
+	ld (fv_llit),bc
+	ret
+
+fz_fint:			; FPINT = the 64 bit integer DQ
+	push hl
+	push de
+	ld hl,fv_dq
+	ld de,FPINT
+	ld bc,8
+	ldir
+	pop de
+	pop hl
+	ret
+
+;@ S>F
+fzb_stof:
+	call fzx_stod
+;@ D>F
+fzb_dtof:
+	ld (fv_dq+4),hl
+	ld (fv_dq+6),de
+	call fz_drop
+	ld (fv_dq),hl
+	ld (fv_dq+2),de
+	call fz_drop
+	call fz_fint
+	ld a,FPX
+	ld (FP_ILOAD),a
+	jp fz_fpusha
+
+fz_ftoint:			; ( r -- ) DQ = its integer part (truncated, 64 bits)
+	call fz_fpopa
+	ld a,FPX
+	ld (FP_ISAVEC),a
+	ld a,(FPCOND)
+	or a
+	jr nz,fzfi_big
+	push hl
+	push de
+	ld hl,FPINT
+	ld de,fv_dq
+	ld bc,8
+	ldir
+	pop de
+	pop hl
+	ret
+fzfi_big:
+	ld a,-43
+	jp fz_thra
+
+;@ F>D
+fzb_ftod:
+	call fz_ftoint
+	call fz_dup
+	ld hl,(fv_dq)
+	ld de,(fv_dq+2)
+	call fz_dup
+	ld hl,(fv_dq+4)
+	ld de,(fv_dq+6)
+	ret
+
+;@ F>S
+fzb_ftos:
+	call fz_ftoint
+	call fz_dup
+	ld hl,(fv_dq)
+	ld de,(fv_dq+2)
+	ret
+
+; text: >FLOAT and the number reader use the FPU's FP_FROM_ASCII on a cleaned up copy
+
+;@stub
+fzb_realnum:			; the name fv_wa (length fv_wl) as a real: carry clear, the real
+	ld a,(fv_base)		; pushed and A = 3; carry set if it isn't one. Only in decimal:
+	cp 10			; [-|+]digits[.digits][E[-|+][digits]][R], with an E or an R
+	jr nz,fzrn_no
+	ld a,(fv_base+1)
+	or a
+	jr nz,fzrn_no
+	call fz_rtext
+	jr c,fzrn_no
+	ld a,(fv_nsfx)
+	or a
+	jr z,fzrn_no
+	ld a,FPX
+	ld (FP_FROMA),a
+	ld a,(FPCOND)
+	and $40
+	jr nz,fzrn_no
+	call fz_fpusha
+	ld a,3
+	or a
+	ret
+fzrn_no:
+	scf
+	ret
+
+; the real fv_wa (length fv_wl) to FPASCII, made up for strtold: carry set if its form is
+; wrong. fv_nsfx nonzero if it had an E or R; fv_ncnt = the digits. Keeps DE:HL
+fz_rtext:
+	push hl
+	push de
+	call fzrt_0
+	pop de
+	pop hl
+	ret
+fzrt_0:	ld de,FPASCII		; DE: the copy, HL: the text, BC: its end
+	xor a
+	ld (fv_nsfx),a
+	ld (fv_ncnt),a
+	ld bc,(fv_wl)
+	ld a,b
+	or a
+	jp nz,fzrt_bad
+	ld a,c
+	or a
+	jp z,fzrt_bad
+	cp 31
+	jp nc,fzrt_bad
+	ld hl,(fv_wa)
+	add hl,bc
+	ld b,h
+	ld c,l
+	dec bc			; R at the end
+	ld a,(bc)
+	inc bc
+	and $df
+	cp 'R'
+	jr nz,fzrt_s
+	dec bc
+	ld a,1
+	ld (fv_nsfx),a
+fzrt_s:	ld hl,(fv_wa)
+	call fzrt_end
+	jp z,fzrt_bad
+	ld a,(hl)		; a sign
+	cp '-'
+	jr z,fzrt_sg
+	cp '+'
+	jr nz,fzrt_m
+fzrt_sg:
+	call fzrt_cp
+fzrt_m:	call fzrt_dig		; digits
+	call fzrt_end
+	jr z,fzrt_e
+	ld a,(hl)
+	cp '.'
+	jr nz,fzrt_x
+	call fzrt_cp
+	call fzrt_dig
+fzrt_x:	ld a,(fv_ncnt)
+	or a
+	jr z,fzrt_bad
+	call fzrt_end
+	jr z,fzrt_e
+	ld a,(hl)		; E
+	inc hl
+	and $df
+	cp 'E'
+	jr nz,fzrt_bad
+	call fzrt_put
+	ld a,1
+	ld (fv_nsfx),a
+	xor a
+	ld (fv_ncnt),a
+	call fzrt_end
+	jr z,fzrt_z
+	ld a,(hl)
+	cp '-'
+	jr z,fzrt_es
+	cp '+'
+	jr nz,fzrt_ed
+fzrt_es:
+	call fzrt_cp
+fzrt_ed:
+	call fzrt_dig
+	ld a,(fv_ncnt)
+	or a
+	jr nz,fzrt_y
+fzrt_z:	ld a,'0'		; (no exponent digits: 0)
+	call fzrt_put
+fzrt_y:	call fzrt_end
+	jr nz,fzrt_bad
+	jr fzrt_ok
+fzrt_e:	ld a,(fv_ncnt)		; (a mantissa without digits)
+	or a
+	jr z,fzrt_bad
+fzrt_ok:
+	xor a
+	call fzrt_put
+	or a
+	ret
+fzrt_bad:
+	scf
+	ret
+fzrt_end:			; Z at the end
+	ld a,h
+	cp b
+	ret nz
+	ld a,l
+	cp c
+	ret
+fzrt_cp:			; copy one character
+	ld a,(hl)
+	inc hl
+fzrt_put:
+	ld (de),a
+	inc de
+	ret
+fzrt_dig:
+	call fzrt_end
+	ret z
+	ld a,(hl)
+	cp '0'
+	ret c
+	cp '9'+1
+	ret nc
+	call fzrt_cp
+	ld a,(fv_ncnt)
+	inc a
+	ld (fv_ncnt),a
+	jr fzrt_dig
+
+;@ >FLOAT
+fzb_tofloat:			; ( c-addr u -- r true | false )
+	call fz_toad		; BC = u
+	ld (fv_wl),bc
+	call fz_toad		; BC = c-addr
+	push hl
+	ld h,b
+	ld l,c
+	ld bc,(fv_wl)
+fztf_b:	ld a,b			; (blanks: 0)
+	or c
+	jr z,fztf_z
+	ld a,(hl)
+	cp ' '
+	jr nz,fztf_n
+	inc hl
+	dec bc
+	jr fztf_b
+fztf_n:	ld (fv_wa),hl
+	ld (fv_wl),bc
+	pop hl
+	call fz_rtext		; (an E or an R isn't needed here)
+	jr c,fztf_no
+	ld a,FPX
+	ld (FP_FROMA),a
+	ld a,(FPCOND)
+	and $40
+	jr nz,fztf_no
+fztf_y:	call fz_fpusha
+	ld bc,-1
+	call fz_pushbc
+	ld d,h
+	ld e,l
+	ret
+fztf_z:	pop hl
+	ld a,FPX+0
+	ld (FP_CONST),a
+	jr fztf_y
+fztf_no:
+	ld bc,0
+	jp fz_pushbc
+
+;@ PRECISION
+fzb_precision:
+	ld bc,(fv_fdig)
+	jp fz_pushbc
+
+;@ SET-PRECISION
+fzb_setprec:
+	ld a,d
+	or e
+	or h
+	jr nz,fzsq_1
+	ld a,l
+	or a
+	jr z,fzsq_1
+	cp 19
+	jr c,fzsq_2
+fzsq_1:	ld a,17
+fzsq_2:	ld l,a
+	ld h,0
+	ld (fv_fdig),hl
+	jp fz_drop
+
+fz_fout:			; ( r -- ) print the real with the conversion at BC (A the digits
+	push af			; field), then a space
+	push bc
+	call fz_fpopa
+	pop bc
+	pop af
+	ld (bc),a
+	push hl
+	ld hl,FPASCII
+	call puts
+	pop hl
+	ld a,' '
+	jp putc
+
+;@ F.
+fzb_fdot:			; the shortest form, PRECISION significant digits
+	ld bc,FP_TOAG
+	ld a,(fv_fdig)
+	or FPX
+	jr fz_fout
+
+;@ FS.
+fzb_fsdot:			; with an exponent, PRECISION digits in all
+	ld bc,FP_TOAE
+	ld a,(fv_fdig)
+	dec a
+	or FPX
+	jr fz_fout
+
+;@ FE.
+fzb_fedot:			; the same (engineering form isn't done)
+	jr fzb_fsdot
+
+;@ F.R
+fzb_fdotf:			; ( r n -- ) fixed point, n digits after the point
+	ld a,l
+	and $1f
+	or FPX
+	push af
+	call fz_drop
+	pop af
+	ld bc,FP_TOAF
+	jr fz_fout

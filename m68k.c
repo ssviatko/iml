@@ -137,7 +137,7 @@ int main(int argc, char **argv)
 		fprintf(stderr, "m68k: no sys68.bin, so no mouse or interrupt support.\n");
 	} else {
 		uint8_t *l_s = mem + 0xff0000;
-		size_t l_ssize = fread(l_s, 1, 0x10000, srom);
+		size_t l_ssize = fread(l_s, 1, 0x4000, srom);
 		fclose(srom);
 		uint32_t l_sorg = (l_s[16] << 24) | (l_s[17] << 16) | (l_s[18] << 8) | l_s[19];
 		if ((l_ssize < 36) || memcmp(l_s + 8, "IMLSYSTM", 8) || (l_sorg != 0xff0000)) {
@@ -145,6 +145,34 @@ int main(int argc, char **argv)
 			memset(l_s, 0, l_ssize);
 		} else {
 			printf("m68k: read $%lx bytes of system ROM at $FF0000.\n", l_ssize);
+		}
+	}
+	// Forth (forth68.s, docs/forth.md) at $FF4000, after the system ROM (16K): "IMLFORTH" at +16
+	FILE *from = fopen("forth68.bin", "r");
+	if (from == NULL) {
+		fprintf(stderr, "m68k: no forth68.bin, so no Forth.\n");
+	} else {
+		uint8_t *l_f = mem + 0xff4000;
+		size_t l_fsize = fread(l_f, 1, 0xc000, from);
+		fclose(from);
+		if ((l_fsize < 24) || memcmp(l_f + 16, "IMLFORTH", 8)) {
+			fprintf(stderr, "m68k: forth68.bin isn't Forth (rebuild it with make), not loaded.\n");
+			memset(l_f, 0, l_fsize);
+		} else {
+			printf("m68k: read $%lx bytes of Forth at $FF4000.\n", l_fsize);
+		}
+	}
+	// Forth's HELP text (forthhelp.txt made into forthhelp.bin) at $FB0000: "IMLFHELP" at +0
+	FILE *fhelp = fopen("forthhelp.bin", "r");
+	if (fhelp == NULL) {
+		fprintf(stderr, "m68k: no forthhelp.bin, so no Forth HELP.\n");
+	} else {
+		uint8_t *l_h = mem + 0xfb0000;
+		size_t l_hsize = fread(l_h, 1, 0x10000, fhelp);
+		fclose(fhelp);
+		if ((l_hsize < 9) || memcmp(l_h, "IMLFHELP", 8)) {
+			fprintf(stderr, "m68k: forthhelp.bin isn't Forth's help (rebuild it with make), not loaded.\n");
+			memset(l_h, 0, l_hsize);
 		}
 	}
 
