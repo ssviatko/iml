@@ -289,8 +289,7 @@ int main(int argc, char **argv)
 			break;
 		}
 		if (!engine_65816_halted()) {
-			for (int c=0; c < 1000; ++c)
-				engine_65816_step();
+			engine_65816_run(1000);
 			io_throttle(engine_65816_cycle_count()); // IO_SPEED
 			tempo_poll();
 			speed_report_track(engine_65816_cycle_count());

@@ -476,7 +476,14 @@ The 65816 emulator has the block moves MVN and MVP (a byte each time the instruc
 runs, 7 cycles, until C counts past 0, as the real chip does), the IRQ (the vectors at
 $FFEE native and $FFFE emulation mode point at the IRQ vectors in RAM, $001038 and
 $001040), RTI, and WAI, which waits for the IRQ (docs/mouse.md). COP isn't there yet,
-and BRK halts the processor.
+and BRK halts the processor (a reset starts it again).
+The CPU (65816_engine.c) was rewritten for speed in December 2026: one switch on the
+opcode with the addressing modes folded in, plain RAM read and written directly, and
+engine_65816_run() for a batch of instructions. It runs about twice as fast as the old
+engine (now legacy/65816_engine.c) and does exactly what that did: the same results, the
+same cycle counts, the same memory writes in the same order. That was checked by running
+the two side by side, instruction by instruction, on random code and on the ROM, BASIC,
+Forth, the editor and the 65816 games and demos.
 The system ROM (sys816.bin, docs/mouse.md) is loaded at $FF0000; the monitor sets up
 its vectors at reset.
 The 65816 BASIC is the same as the 68000 one (see BASIC_README, docs/basic816.md).

@@ -1,0 +1,14 @@
+e65816test - checks the 65816 engine (65816_engine.c) against the old one (legacy/65816_engine.c)
+
+Both engines are linked into one program, each with its own 16MB memory and the same fake
+memory driver (no I/O; the $E400-$FFFF ROM and $F00000 up can't be written). They start
+from the same random memory and random registers (emulation and native mode, any P, D often
+page aligned) and run side by side; after every instruction the registers, the cycle count,
+the halted and WAI states and the memory writes must be the same. The IRQ line is raised at
+random. A halted CPU, or an instruction that repeats (MVN/MVP), gets new random registers.
+
+  make e65816test          builds it and runs 20 million steps both ways
+
+e65816test_h compares every write, address and value, in order (the new engine built with
+-DE65816_HOOKED, so every access goes through the driver); e65816test_f runs the new
+engine as the server does, with its direct RAM paths, and compares the memories.

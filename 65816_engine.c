@@ -1,1766 +1,1220 @@
+// 65816_engine.c - the 65816 CPU.
+//
+// It does exactly what the old engine (legacy/65816_engine.c) did: the same instructions,
+// the same cycle counts, the same reads and the same writes in the same order, the same
+// quirks (BRK stops the CPU as STP does, COP is a one byte NOP, WDM a two byte one, MVN and
+// MVP move a byte each time they run). It's built for speed:
+//   - one switch on the opcode, no handler table: each case is its instruction, with its
+//     addressing mode and operation folded in at compile time (op_read, op_write, op_rmw
+//     and ea are inlined with constant arguments)
+//   - memory that's plain RAM is read and written directly; only the memory windows and
+//     the soft switch shadow ($6000-$E3FF), the ROM ($E400-$FFFF) and the I/O page and
+//     above go through the memory driver, as they must
+//   - engine_65816_run(n) runs a batch of steps in one call
+// Build with -DE65816_HOOKED to send every access through mem_driver_read/mem_driver_write
+// (the lockstep tests do, to compare it with the old engine access by access).
+
+#include <stdint.h>
 #include "65816_engine.h"
 
-// forward declarations for opcode handler functions
-static void inval_op(int amod);
-static void opc_asl(int amod);
-static void opc_rol(int amod);
-static void opc_ror(int amod);
-static void opc_lsr(int amod);
-static void opc_sta(int amod);
-static void opc_stxy(int amod);
-static void opc_lda(int amod);
-static void opc_ldxy(int amod);
-static void opc_rep(int amod);
-static void opc_nop(int amod);
-static void opc_stp(int amod);
-static void opc_sep(int amod);
-static void opc_xce(int amod);
-static void opc_bxx(int amod);
-static void opc_incdec(int amod);
-static void opc_inxydexy(int amod);
-static void opc_xfer(int amod);
-static void opc_logic(int amod);
-static void opc_pea(int amod);
-static void opc_pei(int amod);
-static void opc_push(int amod);
-static void opc_pop(int amod);
-static void opc_jmpjsr(int amod);
-static void opc_return(int amod);
-static void opc_adcsbccmp(int amod);
-static void opc_bit(int amod);
-static void opc_trbtsb(int amod);
-static void opc_wdm(int amod);
-static void opc_flagop(int amod);
-static void opc_wai(int amod);
-static void opc_rti(int amod);
-static void opc_brlper(int amod);
-static void opc_blockmove(int amod);
-
-// declarations for opcode table
-typedef void (*ptr_to_opc)(int amod); // typedef for opcode pointers
-static ptr_to_opc opc[256] = { NULL }; // opcode function pointer table
-static int opcamod[256]; // address modes
+#define AI static inline __attribute__((always_inline))
 
 // registers
-union reg {
-	unsigned short x;
-	struct {
-		unsigned char l;
-		unsigned char h;
-	};
-};
+static uint16_t rA, rX, rY, rS, rD, rPC;	// C (B:A), X, Y, S, D, PC
+static uint8_t rP, rB, rK, rE;			// P, the data bank, the program bank, the emulation bit
+static uint8_t opc;				// the opcode running
 
-static union reg a,x,y,s,d,pc; // A, X, Y, Stack, Direct
-static unsigned char p,b,k; // PSR, Data Bank, Program Bank
-static unsigned char e; // emulation mode "hidden bit"
-static union reg work; // internal work register
-static unsigned char wb_b; // writeback bank (fetch/writeback)
-static union reg wb_a; // writeback address (fetch/writeback)
-static unsigned char im_b; // intermediate bank
-static union reg im_a; // intermediate address
+static uint8_t *mem = 0;
+static long cyc;				// cycles
+static int halt;				// STP or BRK has stopped the CPU
+static int waiting;				// WAI: waiting for the IRQ line
+static int traceflag;
 
-// long address calculation
-union longaddr {
-	unsigned int xx;
-	struct {
-		unsigned short xl;
-		unsigned short xh;
-	};
-	struct {
-		unsigned char l;
-		unsigned char h;
-		unsigned char xhl;
-		unsigned char xhh;
-	};
-};
-
-static union longaddr la,savela; // for long address calculation
-static int boundcross; // flag for page boundary crossings
-
-// utility
-static unsigned char traceflag = 0; // trace mode
-static unsigned char opcload; // currently executing instruction
-static unsigned char *mem = 0;
-static long engine_65816_cycles; // clock cycle counter
-static int engine_65816_halt; // halts execution when = 1; STP instruction sets this
-static int engine_65816_waiting; // WAI: waiting for an interrupt
-
-
-static unsigned char rmem(unsigned char bank, unsigned short address)
-{
-	unsigned int a = ((unsigned int)bank << 16) | address;
-
-	// Read straight from the shared memory buffer, except for the shadowed range of low memory
-	// (memory windows and the soft switch shadow), which the memory driver has to translate.
-	if ((a - SHADOWSTART) <= (SHADOWEND - SHADOWSTART))
-		return mem_driver_read(a);
-	return mem[a & MEMTOP];
-}
-
-static void wmem(unsigned char bank, unsigned short address, unsigned char value)
-{
-	if (traceflag)
-		printf("W%02X/%04X=%02X ",bank,address,value);
-
-	mem_driver_write(((unsigned int)bank << 16) | address, value);
-}
-
-static int noread = 0; // set while fetching for instructions that only write/jump (no data read)
-
-static unsigned char drmem(unsigned char bank, unsigned short address)
-{
-	// data read for operand fetch; skipped for stores/jumps to avoid I/O read side effects
-	if (noread)
-		return 0;
-	return rmem(bank,address);
-}
-
-// e=1 and DL=0: direct page addressing wraps within the page
-static int dpwrap(void)
-{
-	return (e==1) && (d.l==0);
-}
-
-static void inc_pc(int howmuch)
-{
-	pc.x+=howmuch;
-	pc.x%=0x10000;
-}
-
-static void writeback(int amod,int size) // write back work register to wb_b/wb_a.x
-{
-	wmem(wb_b,wb_a.x,work.l);
-	if (size==16)
-	{
-		wb_a.x++;
-		switch(amod)
-		{
-			case ABSOLUTE:
-			case ABSOLUTELONG:
-			case ABSOLUTEINDEXEDX:
-			case ABSOLUTEINDEXEDY:
-			case ABSOLUTELONGINDEXEDX:
-			case DIRECTINDIRECT:
-			case DIRECTINDIRECTLONG:
-			case DIRECTINDIRECTINDEXEDY:
-			case DIRECTINDIRECTLONGINDEXEDY:
-			case DIRECTINDEXEDINDIRECTX:
-			case STACKINDIRECTINDEXEDY:
-				if (wb_a.x == 0)
-					wb_b++; // all of these wrap around banks
-				break;
-			default:
-				break; // everything else stays on the same bank
-		}
-		wmem(wb_b,wb_a.x,work.h);
-	}
-}
-
-static void fetch(int amod,int size)
-{
-	switch(amod) {
-		case IMMEDIATE: // #imm
-			work.l = rmem(k,pc.x);
-			inc_pc(1);
-			if (size==16)
-			{
-				work.h = rmem(k,pc.x);
-				inc_pc(1);
-			}
-			break;
-		case ABSOLUTE: // abs
-		case ABSOLUTELONG: // abslong
-		case ABSOLUTEINDEXEDX: // abs,X
-		case ABSOLUTEINDEXEDY: // abs,Y
-		case ABSOLUTELONGINDEXEDX: // abslong,X
-			wb_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			wb_a.h = rmem(k,pc.x);
-			inc_pc(1);
-			if ((amod==ABSOLUTE) || (amod==ABSOLUTEINDEXEDX) || (amod==ABSOLUTEINDEXEDY))
-				wb_b = b; // absolute takes the DBR
-			if ((amod==ABSOLUTELONG) || (amod==ABSOLUTELONGINDEXEDX))
-			{
-				wb_b = rmem(k,pc.x);
-				inc_pc(1);
-			}
-			if ((amod==ABSOLUTEINDEXEDX) || (amod==ABSOLUTEINDEXEDY) || (amod==ABSOLUTELONGINDEXEDX))
-			{
-				la.xhh = 0; // highest byte is always 0 (keep it < 16mb)
-				la.xhl = wb_b; // our bank
-				la.xl = wb_a.x; // our address
-				savela.xx = la.xx; // save our original address
-				if (amod==ABSOLUTEINDEXEDY)
-					im_a.x = y.x; // get offset from Y
-				else
-					im_a.x = x.x; // or just X
-				if ((e==1) || ((e==0) && ((p & 0x10) == 0x10))) // if 8-bit indexes, then..
-					im_a.h = 0; // zero the high byte of our offset
-				la.xx += im_a.x; // add our offset, rolling over banks if necessary
-				la.xx &= 0x00ffffff; // if we rolled over $ff/ffff then mask off the excess
-				wb_b = la.xhl; // put our computed address back in the writeback
-				wb_a.x = la.xl;
-				if ((savela.xx & 0x00ffff00) != (la.xx & 0x00ffff00))
-					boundcross = 1; // if the bank/page doesn't match, a page boundary was crossed
-				else
-					boundcross = 0;
-			}
-			work.l = drmem(wb_b,wb_a.x);
-			if (size==16)
-			{
-				im_b = wb_b; // don't destroy the writeback address
-				im_a.x = wb_a.x;
-				im_a.x++;
-				if (im_a.x == 0)
-					im_b++; // wrap around to next bank if wb_a is $FFFF
-				work.h = drmem(im_b,im_a.x);
-			}
-			else
-				work.h = 0;
-			break;
-		case DIRECT: // dp
-		case DIRECTINDEXEDX: // dp,X
-		case DIRECTINDEXEDY: // dp,Y
-			wb_b = 0; // direct page is always in bank 0
-			wb_a.h = 0;
-			wb_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			wb_a.x += d.x; // D applies in emulation mode too
-			if ((amod == DIRECTINDEXEDX) || (amod == DIRECTINDEXEDY))
-			{
-				if (amod == DIRECTINDEXEDX)
-					im_a.x = x.x; // DIRECTINDEXEDX
-				else
-					im_a.x = y.x; // DIRECTINDEXEDY
-				if (dpwrap())
-					wb_a.l += im_a.l; // e=1 and DL=0: 8-bit offset wraps within the page
-				else if ((e==1) || ((p & 0x10) == 0x10))
-					wb_a.x += im_a.l; // 8-bit index, spans pages
-				else
-					wb_a.x += im_a.x; // 16 bit index, wraps within bank 0
-			}
-			work.l = drmem(0,wb_a.x);
-			if (size==16)
-				work.h = drmem(0,wb_a.x + 1); // will wrap to 00/0000 because the argument is a short
-			else
-				work.h = 0;
-			break;
-		case DIRECTINDEXEDINDIRECTX: // (dp,X)
-			// get location of address on direct page
-			im_b = 0; // direct page is always in bank 0
-			im_a.h = 0;
-			im_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			im_a.x += d.x;
-			if (dpwrap())
-				im_a.l += x.l; // e=1 and DL=0: wrap within the page
-			else if (e==1)
-				im_a.x += x.l;
-			else
-				im_a.x += x.x; // add X to get location of address
-			wb_a.l = rmem(0,im_a.x); // get low byte of address
-			if (dpwrap())
-				im_a.l++; // wrap to beginning of page
-			else
-				im_a.x++;
-			wb_a.h = rmem(0,im_a.x); // get high byte of address
-			wb_b = b; // assume DBR
-			work.l = drmem(wb_b,wb_a.x); // get byte at address
-			if (size == 16)
-			{
-				im_b = wb_b; // don't destroy the writeback address
-				im_a.x = wb_a.x;
-				im_a.x++;
-				if (im_a.x == 0)
-					im_b++; // wrap around to next bank if wb_a is $FFFF
-				work.h = drmem(im_b,im_a.x);
-			}
-			else
-				work.h = 0;
-			break;
-		case DIRECTINDIRECT: // (dp)
-		case DIRECTINDIRECTLONG: // [dp]
-		case DIRECTINDIRECTINDEXEDY: // (dp),Y
-		case DIRECTINDIRECTLONGINDEXEDY: // [dp],Y
-			// get location of address on direct page
-			im_b = 0; // direct page is always in bank 0
-			im_a.h = 0;
-			im_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			im_a.x += d.x;
-			wb_a.l = rmem(0,im_a.x); // get low byte of address
-			if (dpwrap())
-				im_a.l++; // e=1 and DL=0: wrap to beginning of page
-			else
-				im_a.x++;
-			wb_a.h = rmem(0,im_a.x); // get high byte of address
-			if ((amod == DIRECTINDIRECT) || (amod == DIRECTINDIRECTINDEXEDY))
-			{
-				wb_b = b; // assume DBR for DIRECTINDIRECT and DIRECTINDIRECTINDEXEDY
-			}
-			else
-			{
-				if (dpwrap())
-					im_a.l++;
-				else
-					im_a.x++;
-				wb_b = rmem(0,im_a.x); // get third byte of address for DIRECTINDIRECTLONG and DIRECTINDIRECTLONGINDEXEDY
-			}
-			if ((amod == DIRECTINDIRECTINDEXEDY) || (amod == DIRECTINDIRECTLONGINDEXEDY))
-			{
-				la.xhh = 0; // highest byte is always 0 (keep it < 16mb)
-				la.xhl = wb_b; // our bank
-				la.xl = wb_a.x; // our address
-				savela.xx = la.xx; // save our original address
-				im_a.x = y.x; // get offset from Y
-				if ((e==1) || ((e==0) && ((p & 0x10) == 0x10))) // if 8-bit indexes, then..
-					im_a.h = 0; // zero the high byte of our offset
-				la.xx += im_a.x; // add our offset, rolling over banks if necessary
-				la.xx &= 0x00ffffff; // if we rolled over $ff/ffff then mask off the excess
-				wb_b = la.xhl; // put our computed address back in the writeback
-				wb_a.x = la.xl;
-				if ((savela.xx & 0x00ffff00) != (la.xx & 0x00ffff00))
-					boundcross = 1; // if the bank/page doesn't match, a page boundary was crossed
-				else
-					boundcross = 0;
-			}
-			work.l = drmem(wb_b,wb_a.x);
-			if (size == 16)
-			{
-				im_b = wb_b; // don't destroy the writeback address
-				im_a.x = wb_a.x;
-				im_a.x++;
-				if (im_a.x == 0)
-					im_b++; // wrap around to next bank if wb_a is $FFFF
-				work.h = drmem(im_b,im_a.x);
-			}
-			else
-				work.h = 0;
-			break;
-		case STACKRELATIVE: // (sr,S)
-		case STACKINDIRECTINDEXEDY: // (sr,S),Y
-			// get location on stack
-			im_b = 0; // stack is always in bank 0
-			im_a.l = rmem(k,pc.x); // get sr offset byte
-			im_a.h = 0;
-			im_a.x += s.x; // add our sr value (high byte zero) to the stack pointer
-			inc_pc(1);
-			if (amod == STACKRELATIVE)
-			{
-				wb_b = 0;
-				wb_a.x = im_a.x; // set our writeback to the low byte on stack
-				work.l = drmem(wb_b,wb_a.x); // get the byte off the stack
-				if (size == 16)
-					work.h = drmem(wb_b,wb_a.x + 1); // don't wrap banks
-				else
-					work.h = 0;
-			}
-			else // STACKINDIRECTINDEXEDY
-			{
-				wb_b = b; // assume DBR
-				wb_a.l = rmem(im_b,im_a.x); // get low byte of address off stack
-				wb_a.h = rmem(im_b,im_a.x + 1); // get high byte, crossing pages but not banks
-				la.xhh = 0; // highest byte is always 0 (keep it < 16mb)
-				la.xhl = wb_b; // our bank
-				la.xl = wb_a.x; // our address
-				savela.xx = la.xx; // save our original address
-				im_a.x = y.x; // get offset from Y
-				if ((e==1) || ((e==0) && ((p & 0x10) == 0x10))) // if 8-bit indexes, then..
-					im_a.h = 0; // zero the high byte of our offset
-				la.xx += im_a.x; // add our offset, rolling over banks if necessary
-				la.xx &= 0x00ffffff; // if we rolled over $ff/ffff then mask off the excess
-				wb_b = la.xhl; // put our computed address back in the writeback
-				wb_a.x = la.xl;
-				if ((savela.xx & 0x00ffff00) != (la.xx & 0x00ffff00))
-					boundcross = 1; // if the bank/page doesn't match, a page boundary was crossed
-				else
-					boundcross = 0;
-				work.l = drmem(wb_b,wb_a.x);
-				if (size == 16)
-				{
-					im_b = wb_b; // don't destroy the writeback address
-					im_a.x = wb_a.x;
-					im_a.x++;
-					if (im_a.x == 0)
-						im_b++; // wrap around to next bank if wb_a is $FFFF
-					work.h = drmem(im_b,im_a.x);
-				}
-				else
-					work.h = 0;
-			}
-			break;
-		case ABSOLUTEINDIRECT:
-			im_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			im_a.h = rmem(k,pc.x);
-			inc_pc(1);
-			wb_a.l = rmem(0,im_a.x);
-			wb_a.h = rmem(0,im_a.x + 1);
-			wb_b = k; // 16-bit pointer is in bank 0; address it jumps to is located in current program bank
-			break;
-		case ABSOLUTEINDEXEDINDIRECT:
-			im_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			im_a.h = rmem(k,pc.x);
-			inc_pc(1);
-			if (size == 8) // bump the address by X
-				im_a.x += x.l;
-			else
-				im_a.x += x.x;
-			wb_a.l = rmem(k,im_a.x);
-			wb_a.h = rmem(k,im_a.x + 1);
-			wb_b = k;
-			break;
-		case ABSOLUTEINDIRECTLONG:
-			im_a.l = rmem(k,pc.x);
-			inc_pc(1);
-			im_a.h = rmem(k,pc.x);
-			inc_pc(1);
-			wb_a.l = rmem(0,im_a.x); // the pointer lives in bank 0
-			wb_a.h = rmem(0,im_a.x + 1);
-			wb_b = rmem(0,im_a.x + 2);
-			break;
-		default:
-			printf("fatal: undefined addressing mode %d in fetch.\n",amod);
-			exit(1);
-			break;
-	}
-}
-
-static void initops(void)
-{
-	int i;
-
-	// assign all members of the table to inval_op by default
-	// and give them an IMPLIED addressing mode
-	for (i=0; i<=255; i++)
-	{
-		opc[i] = &inval_op;
-		opcamod[i] = IMPLIED;
-	}
-
-	// opcodes and corresponding functions, addressing modes, etc
-	// missing: 02,40 (COP, RTI)
-	opc[0x00] = &opc_stp;       opcamod[0x00] = IMPLIED;			// brk halts the processor
-	opc[0x01] = &opc_logic;		opcamod[0x01] = DIRECTINDEXEDINDIRECTX;		// ORA (dp,X)
-	opc[0x03] = &opc_logic;		opcamod[0x03] = STACKRELATIVE;			// ORA sr,S
-	opc[0x04] = &opc_trbtsb;	opcamod[0x04] = DIRECT;				// TSB dp
-	opc[0x05] = &opc_logic;		opcamod[0x05] = DIRECT;				// ORA dp
-	opc[0x06] = &opc_asl;		opcamod[0x06] = DIRECT;				// ASL dp
-	opc[0x07] = &opc_logic;		opcamod[0x07] = DIRECTINDIRECTLONG;		// ORA [dp]
-	opc[0x08] = &opc_push;		opcamod[0x08] = IMPLIED;			// PHP
-	opc[0x09] = &opc_logic;		opcamod[0x09] = IMMEDIATE;			// ORA #imm
-	opc[0x0a] = &opc_asl;		opcamod[0x0a] = ACCUMULATOR;			// ASL
-	opc[0x0b] = &opc_push;		opcamod[0x0b] = IMPLIED;			// PHD
-	opc[0x0c] = &opc_trbtsb;	opcamod[0x0c] = ABSOLUTE;			// TSB $abs
-	opc[0x0d] = &opc_logic;		opcamod[0x0d] = ABSOLUTE;			// ORA $abs
-	opc[0x0e] = &opc_asl;		opcamod[0x0e] = ABSOLUTE;			// ASL $abs
-	opc[0x0f] = &opc_logic;		opcamod[0x0f] = ABSOLUTELONG;			// ORA $abslong
-	opc[0x10] = &opc_bxx;		opcamod[0x10] = BPL;				// BPL rel
-	opc[0x11] = &opc_logic;		opcamod[0x11] = DIRECTINDIRECTINDEXEDY;		// ORA (dp),Y
-	opc[0x12] = &opc_logic;		opcamod[0x12] = DIRECTINDIRECT;			// ORA (dp)
-	opc[0x13] = &opc_logic;		opcamod[0x13] = STACKINDIRECTINDEXEDY;		// ORA (sr,S),Y
-	opc[0x14] = &opc_trbtsb;	opcamod[0x14] = DIRECT;				// TRB dp
-	opc[0x15] = &opc_logic;		opcamod[0x15] = DIRECTINDEXEDX;			// ORA dp,X
-	opc[0x16] = &opc_asl;		opcamod[0x16] = DIRECTINDEXEDX;			// ASL dp,X
-	opc[0x17] = &opc_logic;		opcamod[0x17] = DIRECTINDIRECTLONGINDEXEDY;	// ORA [dp],Y
-	opc[0x18] = &opc_flagop;		opcamod[0x18] = IMPLIED;			// CLC
-	opc[0x19] = &opc_logic;		opcamod[0x19] = ABSOLUTEINDEXEDY;		// ORA $abs,Y
-	opc[0x1a] = &opc_incdec;	opcamod[0x1a] = ACCUMULATOR;			// INC
-	opc[0x1b] = &opc_xfer;		opcamod[0x1b] = IMPLIED;			// TCS
-	opc[0x1c] = &opc_trbtsb;	opcamod[0x1c] = ABSOLUTE;			// TRB $abs
-	opc[0x1d] = &opc_logic;		opcamod[0x1d] = ABSOLUTEINDEXEDX;		// ORA $abs,X
-	opc[0x1e] = &opc_asl;		opcamod[0x1e] = ABSOLUTEINDEXEDX;		// ASL $abs,X
-	opc[0x1f] = &opc_logic;		opcamod[0x1f] = ABSOLUTELONGINDEXEDX;		// ORA $abslong,X
-	opc[0x20] = &opc_jmpjsr;	opcamod[0x20] = ABSOLUTE;			// JSR $abs
-	opc[0x21] = &opc_logic;		opcamod[0x21] = DIRECTINDEXEDINDIRECTX;		// AND (dp,X)
-	opc[0x22] = &opc_jmpjsr;	opcamod[0x22] = ABSOLUTELONG;			// JSL $abslong
-	opc[0x23] = &opc_logic;		opcamod[0x23] = STACKRELATIVE;			// AND sr,S
-	opc[0x24] = &opc_bit;		opcamod[0x24] = DIRECT;				// BIT dp
-	opc[0x25] = &opc_logic;		opcamod[0x25] = DIRECT;				// AND dp
-	opc[0x26] = &opc_rol;		opcamod[0x26] = DIRECT;				// ROL dp
-	opc[0x27] = &opc_logic;		opcamod[0x27] = DIRECTINDIRECTLONG;		// AND [dp]
-	opc[0x28] = &opc_pop;		opcamod[0x28] = IMPLIED;			// PLP
-	opc[0x29] = &opc_logic;		opcamod[0x29] = IMMEDIATE;			// AND #imm
-	opc[0x2a] = &opc_rol;		opcamod[0x2a] = ACCUMULATOR;			// ROL
-	opc[0x2b] = &opc_pop;		opcamod[0x2b] = IMPLIED;			// PLD
-	opc[0x2c] = &opc_bit;		opcamod[0x2c] = ABSOLUTE;			// BIT $abs
-	opc[0x2d] = &opc_logic;		opcamod[0x2d] = ABSOLUTE;			// AND $abs
-	opc[0x2e] = &opc_rol;		opcamod[0x2e] = ABSOLUTE;			// ROL $abs
-	opc[0x2f] = &opc_logic;		opcamod[0x2f] = ABSOLUTELONG;			// AND $abslong
-	opc[0x30] = &opc_bxx;		opcamod[0x30] = BMI;				// BMI rel
-	opc[0x31] = &opc_logic;		opcamod[0x31] = DIRECTINDIRECTINDEXEDY;		// AND (dp),Y
-	opc[0x32] = &opc_logic;		opcamod[0x32] = DIRECTINDIRECT;			// AND (dp)
-	opc[0x33] = &opc_logic;		opcamod[0x33] = STACKINDIRECTINDEXEDY;		// AND (sr,S),Y
-	opc[0x34] = &opc_bit;		opcamod[0x34] = DIRECTINDEXEDX;			// BIT dp,X
-	opc[0x35] = &opc_logic;		opcamod[0x35] = DIRECTINDEXEDX;			// AND dp,X
-	opc[0x36] = &opc_rol;		opcamod[0x36] = DIRECTINDEXEDX;			// ROL dp,X
-	opc[0x37] = &opc_logic;		opcamod[0x37] = DIRECTINDIRECTLONGINDEXEDY;	// AND [dp],Y
-	opc[0x38] = &opc_flagop;		opcamod[0x38] = IMPLIED;			// SEC
-	opc[0x39] = &opc_logic;		opcamod[0x39] = ABSOLUTEINDEXEDY;		// AND $abs,Y
-	opc[0x3a] = &opc_incdec;	opcamod[0x3a] = ACCUMULATOR;			// DEC
-	opc[0x3b] = &opc_xfer;		opcamod[0x3b] = IMPLIED;			// TSC
-	opc[0x3c] = &opc_bit;		opcamod[0x3c] = ABSOLUTEINDEXEDX;		// BIT $abs,X
-	opc[0x3d] = &opc_logic;		opcamod[0x3d] = ABSOLUTEINDEXEDX;		// AND $abs,X
-	opc[0x3e] = &opc_rol;		opcamod[0x3e] = ABSOLUTEINDEXEDX;		// ROL $abs,X
-	opc[0x3f] = &opc_logic;		opcamod[0x3f] = ABSOLUTELONGINDEXEDX;		// AND $abs,X
-	opc[0x41] = &opc_logic;		opcamod[0x41] = DIRECTINDEXEDINDIRECTX;		// EOR (dp,X)
-	opc[0x42] = &opc_wdm;		opcamod[0x42] = IMPLIED;			// WDM
-	opc[0x43] = &opc_logic;		opcamod[0x43] = STACKRELATIVE;			// EOR sr,S
-	opc[0x45] = &opc_logic;		opcamod[0x45] = DIRECT;				// EOR dp
-	opc[0x46] = &opc_lsr;		opcamod[0x46] = DIRECT;				// LSR dp
-	opc[0x47] = &opc_logic;		opcamod[0x47] = DIRECTINDIRECTLONG;		// EOR [dp]
-	opc[0x48] = &opc_push;		opcamod[0x48] = IMPLIED;			// PHA
-	opc[0x49] = &opc_logic;		opcamod[0x49] = IMMEDIATE;			// EOR #imm
-	opc[0x4a] = &opc_lsr;		opcamod[0x4a] = ACCUMULATOR;			// LSR
-	opc[0x4b] = &opc_push;		opcamod[0x4b] = IMPLIED;			// PHK
-	opc[0x4c] = &opc_jmpjsr;	opcamod[0x4c] = ABSOLUTE;			// JMP $abs
-	opc[0x4d] = &opc_logic;		opcamod[0x4d] = ABSOLUTE;			// EOR $abs
-	opc[0x4e] = &opc_lsr;		opcamod[0x4e] = ABSOLUTE;			// LSR $abs
-	opc[0x4f] = &opc_logic;		opcamod[0x4f] = ABSOLUTELONG;			// EOR $abslong
-	opc[0x50] = &opc_bxx;		opcamod[0x50] = BVC;				// BVC rel
-	opc[0x51] = &opc_logic;		opcamod[0x51] = DIRECTINDIRECTINDEXEDY;		// EOR (dp),Y
-	opc[0x52] = &opc_logic;		opcamod[0x52] = DIRECTINDIRECT;			// EOR (dp)
-	opc[0x53] = &opc_logic;		opcamod[0x53] = STACKINDIRECTINDEXEDY;		// EOR (sr,S),Y
-	opc[0x55] = &opc_logic;		opcamod[0x55] = DIRECTINDEXEDX;			// EOR dp,X
-	opc[0x56] = &opc_lsr;		opcamod[0x56] = DIRECTINDEXEDX;			// LSR dp,X
-	opc[0x57] = &opc_logic;		opcamod[0x57] = DIRECTINDIRECTLONGINDEXEDY;	// EOR [dp],Y
-	opc[0x58] = &opc_flagop;		opcamod[0x58] = IMPLIED;			// CLI
-	opc[0x59] = &opc_logic;		opcamod[0x59] = ABSOLUTEINDEXEDY;		// EOR $abs,Y
-	opc[0x5a] = &opc_push;		opcamod[0x5a] = IMPLIED;			// PHY
-	opc[0x5b] = &opc_xfer;		opcamod[0x5b] = IMPLIED;			// TCD
-	opc[0x5c] = &opc_jmpjsr;	opcamod[0x5c] = ABSOLUTELONG;			// JML $abslong
-	opc[0x5d] = &opc_logic;		opcamod[0x5d] = ABSOLUTEINDEXEDX;		// EOR $abs,X
-	opc[0x5e] = &opc_lsr;		opcamod[0x5e] = ABSOLUTEINDEXEDX;		// LSR $abs,X
-	opc[0x5f] = &opc_logic;		opcamod[0x5f] = ABSOLUTELONGINDEXEDX;		// EOR $abslong,X
-	opc[0x60] = &opc_return;	opcamod[0x60] = IMPLIED;			// RTS
-	opc[0x61] = &opc_adcsbccmp;	opcamod[0x61] = DIRECTINDEXEDINDIRECTX;		// ADC (dp,X)
-	opc[0x62] = &opc_brlper;	opcamod[0x62] = BRLPER;				// PER $longrel
-	opc[0x63] = &opc_adcsbccmp;	opcamod[0x63] = STACKRELATIVE;			// ADC sr,S
-	opc[0x64] = &opc_sta;		opcamod[0x64] = DIRECT;				// STZ dp
-	opc[0x65] = &opc_adcsbccmp;	opcamod[0x65] = DIRECT;				// ADC dp
-	opc[0x66] = &opc_ror;		opcamod[0x66] = DIRECT;				// ROR dp
-	opc[0x67] = &opc_adcsbccmp;	opcamod[0x67] = DIRECTINDIRECTLONG;		// ADC [dp]
-	opc[0x68] = &opc_pop;		opcamod[0x68] = IMPLIED;			// PLA
-	opc[0x69] = &opc_adcsbccmp;	opcamod[0x69] = IMMEDIATE;			// ADC #imm
-	opc[0x6a] = &opc_ror;		opcamod[0x6a] = ACCUMULATOR;			// ROR
-	opc[0x6b] = &opc_return;	opcamod[0x6b] = IMPLIED;			// RTL
-	opc[0x6c] = &opc_jmpjsr;	opcamod[0x6c] = ABSOLUTEINDIRECT;		// JMP ($abs)
-	opc[0x6d] = &opc_adcsbccmp;	opcamod[0x6d] = ABSOLUTE;			// ADC $abs
-	opc[0x6e] = &opc_ror;		opcamod[0x6e] = ABSOLUTE;			// ROR $abs
-	opc[0x6f] = &opc_adcsbccmp;	opcamod[0x6f] = ABSOLUTELONG;			// ADC $abslong
-	opc[0x70] = &opc_bxx;		opcamod[0x70] = BVS;				// BVS rel
-	opc[0x71] = &opc_adcsbccmp;	opcamod[0x71] = DIRECTINDIRECTINDEXEDY;		// ADC (dp),Y
-	opc[0x72] = &opc_adcsbccmp;	opcamod[0x72] = DIRECTINDIRECT;			// ADC (dp)
-	opc[0x73] = &opc_adcsbccmp;	opcamod[0x73] = STACKINDIRECTINDEXEDY;		// ADC (sr,S),Y
-	opc[0x74] = &opc_sta;		opcamod[0x74] = DIRECTINDEXEDX;			// STZ dp,X
-	opc[0x75] = &opc_adcsbccmp;	opcamod[0x75] = DIRECTINDEXEDX;			// ADC dp,X
-	opc[0x76] = &opc_ror;		opcamod[0x76] = DIRECTINDEXEDX;			// ROR dp,X
-	opc[0x77] = &opc_adcsbccmp;	opcamod[0x77] = DIRECTINDIRECTLONGINDEXEDY;	// ADC [dp],Y
-	opc[0x78] = &opc_flagop;		opcamod[0x78] = IMPLIED;			// SEI
-	opc[0x79] = &opc_adcsbccmp;	opcamod[0x79] = ABSOLUTEINDEXEDY;		// ADC $abs,Y
-	opc[0x7a] = &opc_pop;		opcamod[0x7a] = IMPLIED;			// PLY
-	opc[0x7b] = &opc_xfer;		opcamod[0x7b] = IMPLIED;			// TDC
-	opc[0x7c] = &opc_jmpjsr;	opcamod[0x7c] = ABSOLUTEINDEXEDINDIRECT;	// JMP ($abs,X)
-	opc[0x7d] = &opc_adcsbccmp;	opcamod[0x7d] = ABSOLUTEINDEXEDX;		// ADC $abs,X
-	opc[0x7e] = &opc_ror;		opcamod[0x7e] = ABSOLUTEINDEXEDX;		// ROR $abs,X
-	opc[0x7f] = &opc_adcsbccmp;	opcamod[0x7f] = ABSOLUTELONGINDEXEDX;		// ADC $abslong,X
-	opc[0x80] = &opc_bxx;		opcamod[0x80] = BRA;				// BRA rel
-	opc[0x81] = &opc_sta;		opcamod[0x81] = DIRECTINDEXEDINDIRECTX;		// STA (dp,X)
-	opc[0x82] = &opc_brlper;	opcamod[0x82] = BRLPER;				// BRL $longrel
-	opc[0x83] = &opc_sta;		opcamod[0x83] = STACKRELATIVE;			// STA sr,S
-	opc[0x84] = &opc_stxy;		opcamod[0x84] = DIRECT;				// STY dp
-	opc[0x85] = &opc_sta;		opcamod[0x85] = DIRECT;				// STA dp
-	opc[0x86] = &opc_stxy;		opcamod[0x86] = DIRECT;				// STX dp
-	opc[0x87] = &opc_sta;		opcamod[0x87] = DIRECTINDIRECTLONG;		// STA [dp]
-	opc[0x88] = &opc_inxydexy;	opcamod[0x88] = IMPLIED;			// DEY
-	opc[0x89] = &opc_bit;		opcamod[0x89] = IMMEDIATE;			// BIT #imm
-	opc[0x8a] = &opc_xfer;		opcamod[0x8a] = IMPLIED;			// TXA
-	opc[0x8b] = &opc_push;		opcamod[0x8b] = IMPLIED;			// PHB
-	opc[0x8c] = &opc_stxy;		opcamod[0x8c] = ABSOLUTE;			// STY $abs
-	opc[0x8d] = &opc_sta;		opcamod[0x8d] = ABSOLUTE;			// STA $abs
-	opc[0x8e] = &opc_stxy;		opcamod[0x8e] = ABSOLUTE;			// STX $abs
-	opc[0x8f] = &opc_sta;		opcamod[0x8f] = ABSOLUTELONG;			// STA $abslong
-	opc[0x90] = &opc_bxx;		opcamod[0x90] = BCC;				// BCC rel
-	opc[0x91] = &opc_sta;		opcamod[0x91] = DIRECTINDIRECTINDEXEDY;		// STA (dp),Y
-	opc[0x92] = &opc_sta;		opcamod[0x92] = DIRECTINDIRECT;			// STA (dp)
-	opc[0x93] = &opc_sta;		opcamod[0x93] = STACKINDIRECTINDEXEDY;		// STA (sr,S),Y
-	opc[0x94] = &opc_stxy;		opcamod[0x94] = DIRECTINDEXEDX;			// STY dp,X
-	opc[0x95] = &opc_sta;		opcamod[0x95] = DIRECTINDEXEDX;			// STA dp,X
-	opc[0x96] = &opc_stxy;		opcamod[0x96] = DIRECTINDEXEDY;			// STX dp,Y
-	opc[0x97] = &opc_sta;		opcamod[0x97] = DIRECTINDIRECTLONGINDEXEDY;	// STA [dp],Y
-	opc[0x98] = &opc_xfer;		opcamod[0x98] = IMPLIED;			// TYA
-	opc[0x99] = &opc_sta;		opcamod[0x99] = ABSOLUTEINDEXEDY;		// STA $abs,Y
-	opc[0x9a] = &opc_xfer;		opcamod[0x9a] = IMPLIED;			// TXS
-	opc[0x9b] = &opc_xfer;		opcamod[0x9b] = IMPLIED;			// TXY
-	opc[0x9c] = &opc_sta;		opcamod[0x9c] = ABSOLUTE;			// STZ $abs
-	opc[0x9d] = &opc_sta;		opcamod[0x9d] = ABSOLUTEINDEXEDX;		// STA $abs,X
-	opc[0x9e] = &opc_sta;		opcamod[0x9e] = ABSOLUTEINDEXEDX;		// STZ $abs,X
-	opc[0x9f] = &opc_sta;		opcamod[0x9f] = ABSOLUTELONGINDEXEDX;		// STA $abslong,X
-	opc[0xa0] = &opc_ldxy;		opcamod[0xa0] = IMMEDIATE;			// LDY #imm
-	opc[0xa1] = &opc_lda;		opcamod[0xa1] = DIRECTINDEXEDINDIRECTX;		// LDA (dp,X)
-	opc[0xa2] = &opc_ldxy;		opcamod[0xa2] = IMMEDIATE;			// LDX #imm
-	opc[0xa3] = &opc_lda;		opcamod[0xa3] = STACKRELATIVE;			// LDA sr,S
-	opc[0xa4] = &opc_ldxy;		opcamod[0xa4] = DIRECT;				// LDY dp
-	opc[0xa5] = &opc_lda;		opcamod[0xa5] = DIRECT;				// LDA dp
-	opc[0xa6] = &opc_ldxy;		opcamod[0xa6] = DIRECT;				// LDX dp
-	opc[0xa7] = &opc_lda;		opcamod[0xa7] = DIRECTINDIRECTLONG;		// LDA [dp]
-	opc[0xa8] = &opc_xfer;		opcamod[0xa8] = IMPLIED;			// TAY
-	opc[0xa9] = &opc_lda;		opcamod[0xa9] = IMMEDIATE;			// LDA #imm
-	opc[0xaa] = &opc_xfer;		opcamod[0xaa] = IMPLIED;			// TAX
-	opc[0xab] = &opc_pop;		opcamod[0xab] = IMPLIED;			// PLB
-	opc[0xac] = &opc_ldxy;		opcamod[0xac] = ABSOLUTE;			// LDY $abs
-	opc[0xad] = &opc_lda;		opcamod[0xad] = ABSOLUTE;			// LDA $abs
-	opc[0xae] = &opc_ldxy;		opcamod[0xae] = ABSOLUTE;			// LDX $abs
-	opc[0xaf] = &opc_lda;		opcamod[0xaf] = ABSOLUTELONG;			// LDA $abslong
-	opc[0xb0] = &opc_bxx;		opcamod[0xb0] = BCS;				// BCS rel
-	opc[0xb1] = &opc_lda;		opcamod[0xb1] = DIRECTINDIRECTINDEXEDY;		// LDA (dp),Y
-	opc[0xb2] = &opc_lda;		opcamod[0xb2] = DIRECTINDIRECT;			// LDA (dp)
-	opc[0xb3] = &opc_lda;		opcamod[0xb3] = STACKINDIRECTINDEXEDY;		// LDA (sr,S),Y
-	opc[0xb4] = &opc_ldxy;		opcamod[0xb4] = DIRECTINDEXEDX;			// LDY dp,X
-	opc[0xb5] = &opc_lda;		opcamod[0xb5] = DIRECTINDEXEDX;			// LDA dp,X
-	opc[0xb6] = &opc_ldxy;		opcamod[0xb6] = DIRECTINDEXEDY;			// LDX dp,Y
-	opc[0xb7] = &opc_lda;		opcamod[0xb7] = DIRECTINDIRECTLONGINDEXEDY;	// LDA [dp],Y
-	opc[0xb8] = &opc_flagop;		opcamod[0xb8] = IMPLIED;			// CLV
-	opc[0xb9] = &opc_lda;		opcamod[0xb9] = ABSOLUTEINDEXEDY;		// LDA $abs,Y
-	opc[0xba] = &opc_xfer;		opcamod[0xba] = IMPLIED;			// TSX
-	opc[0xbb] = &opc_xfer;		opcamod[0xbb] = IMPLIED;			// TYX
-	opc[0xbc] = &opc_ldxy;		opcamod[0xbc] = ABSOLUTEINDEXEDX;		// LDY $abs,X
-	opc[0xbd] = &opc_lda;		opcamod[0xbd] = ABSOLUTEINDEXEDX;		// LDA $abs,X
-	opc[0xbe] = &opc_ldxy;		opcamod[0xbe] = ABSOLUTEINDEXEDY;		// LDX $abs,Y
-	opc[0xbf] = &opc_lda;		opcamod[0xbf] = ABSOLUTELONGINDEXEDX;		// LDA $abslong,X
-	opc[0xc0] = &opc_adcsbccmp;	opcamod[0xc0] = IMMEDIATE;			// CPY #imm
-	opc[0xc1] = &opc_adcsbccmp;	opcamod[0xc1] = DIRECTINDEXEDINDIRECTX;		// CMP (dp,X)
-	opc[0xc2] = &opc_rep;		opcamod[0xc2] = IMMEDIATE;			// REP #imm
-	opc[0xc3] = &opc_adcsbccmp;	opcamod[0xc3] = STACKRELATIVE;			// CMP sr,S
-	opc[0xc4] = &opc_adcsbccmp;	opcamod[0xc4] = DIRECT;				// CPY dp
-	opc[0xc5] = &opc_adcsbccmp;	opcamod[0xc5] = DIRECT;				// CMP dp
-	opc[0xc6] = &opc_incdec;	opcamod[0xc6] = DIRECT;				// DEC dp
-	opc[0xc7] = &opc_adcsbccmp;	opcamod[0xc7] = DIRECTINDIRECTLONG;		// CMP [dp]
-	opc[0xc8] = &opc_inxydexy;	opcamod[0xc8] = IMPLIED;			// INY
-	opc[0xc9] = &opc_adcsbccmp;	opcamod[0xc9] = IMMEDIATE;			// CMP #imm
-	opc[0xca] = &opc_inxydexy;	opcamod[0xca] = IMPLIED;			// DEX
-	opc[0xcb] = &opc_wai;		opcamod[0xcb] = IMPLIED;			// WAI
-	opc[0x40] = &opc_rti;		opcamod[0x40] = IMPLIED;			// RTI
-	opc[0xcc] = &opc_adcsbccmp;	opcamod[0xcc] = ABSOLUTE;			// CPY $abs
-	opc[0xcd] = &opc_adcsbccmp;	opcamod[0xcd] = ABSOLUTE;			// CMP $abs
-	opc[0xce] = &opc_incdec;	opcamod[0xce] = ABSOLUTE;			// DEC $abs
-	opc[0xcf] = &opc_adcsbccmp;	opcamod[0xcf] = ABSOLUTELONG;			// CMP $abslong
-	opc[0xd0] = &opc_bxx;		opcamod[0xd0] = BNE;				// BNE rel
-	opc[0xd1] = &opc_adcsbccmp;	opcamod[0xd1] = DIRECTINDIRECTINDEXEDY; 	// CMP (dp),Y
-	opc[0xd2] = &opc_adcsbccmp;	opcamod[0xd2] = DIRECTINDIRECT;			// CMP (dp)
-	opc[0xd3] = &opc_adcsbccmp;	opcamod[0xd3] = STACKINDIRECTINDEXEDY;		// CMP (sr,S),Y
-	opc[0xd4] = &opc_pei;		opcamod[0xd4] = DIRECT;				// PEI (dp)
-	opc[0xd5] = &opc_adcsbccmp;	opcamod[0xd5] = DIRECTINDEXEDX;			// CMP dp,X
-	opc[0xd6] = &opc_incdec;	opcamod[0xd6] = DIRECTINDEXEDX;			// DEC dp,X
-	opc[0xd7] = &opc_adcsbccmp;	opcamod[0xd7] = DIRECTINDIRECTLONGINDEXEDY;	// CMP [dp],Y
-	opc[0xd8] = &opc_flagop;		opcamod[0xd8] = IMPLIED;			// CLD
-	opc[0xd9] = &opc_adcsbccmp;	opcamod[0xd9] = ABSOLUTEINDEXEDY;		// CMP $abs,Y
-	opc[0xda] = &opc_push;		opcamod[0xda] = IMPLIED;			// PHX
-	opc[0xdb] = &opc_stp;		opcamod[0xdb] = IMPLIED;			// STP
-	opc[0xdc] = &opc_jmpjsr;	opcamod[0xdc] = ABSOLUTEINDIRECTLONG;		// JML [$abs]
-	opc[0xdd] = &opc_adcsbccmp;	opcamod[0xdd] = ABSOLUTEINDEXEDX;		// CMP $abs,X
-	opc[0xde] = &opc_incdec;	opcamod[0xde] = ABSOLUTEINDEXEDX;		// DEC $abs,X
-	opc[0xdf] = &opc_adcsbccmp;	opcamod[0xdf] = ABSOLUTELONGINDEXEDX;		// CMP $abslong,X
-	opc[0xe0] = &opc_adcsbccmp;	opcamod[0xe0] = IMMEDIATE;			// CPX #imm
-	opc[0xe1] = &opc_adcsbccmp;	opcamod[0xe1] = DIRECTINDEXEDINDIRECTX;		// SBC (dp,X)
-	opc[0xe2] = &opc_sep;		opcamod[0xe2] = IMMEDIATE;			// SEP #imm
-	opc[0xe3] = &opc_adcsbccmp;	opcamod[0xe3] = STACKRELATIVE;			// SBC sr,S
-	opc[0xe4] = &opc_adcsbccmp;	opcamod[0xe4] = DIRECT;				// CPX dp
-	opc[0xe5] = &opc_adcsbccmp;	opcamod[0xe5] = DIRECT;				// SBC dp
-	opc[0xe6] = &opc_incdec;	opcamod[0xe6] = DIRECT;				// INC dp
-	opc[0xe7] = &opc_adcsbccmp;	opcamod[0xe7] = DIRECTINDIRECTLONG;		// SBC [dp]
-	opc[0xe8] = &opc_inxydexy;	opcamod[0xe8] = IMPLIED;			// INX
-	opc[0xe9] = &opc_adcsbccmp;	opcamod[0xe9] = IMMEDIATE;			// SBC #imm
-	opc[0xea] = &opc_nop;		opcamod[0xea] = IMPLIED;			// NOP
-	opc[0xeb] = &opc_xfer;		opcamod[0xeb] = IMPLIED;			// XBA
-	opc[0xec] = &opc_adcsbccmp;	opcamod[0xec] = ABSOLUTE;			// CPX $abs
-	opc[0xed] = &opc_adcsbccmp;	opcamod[0xed] = ABSOLUTE;			// SBC $abs
-	opc[0xee] = &opc_incdec;	opcamod[0xee] = ABSOLUTE;			// INC $abs
-	opc[0xef] = &opc_adcsbccmp;	opcamod[0xef] = ABSOLUTELONG;			// SBC $abslong
-	opc[0xf0] = &opc_bxx;		opcamod[0xf0] = BEQ;				// BEQ rel
-	opc[0xf1] = &opc_adcsbccmp;	opcamod[0xf1] = DIRECTINDIRECTINDEXEDY; 	// SBC (dp),Y
-	opc[0xf2] = &opc_adcsbccmp;	opcamod[0xf2] = DIRECTINDIRECT;			// SBC (dp)
-	opc[0xf3] = &opc_adcsbccmp;	opcamod[0xf3] = STACKINDIRECTINDEXEDY;		// SBC (sr,S),Y
-	opc[0xf4] = &opc_pea;		opcamod[0xf4] = ABSOLUTE;			// PEA $abs
-	opc[0xf5] = &opc_adcsbccmp;	opcamod[0xf5] = DIRECTINDEXEDX;			// SBC dp,X
-	opc[0xf6] = &opc_incdec;	opcamod[0xf6] = DIRECTINDEXEDX;			// INC dp,X
-	opc[0xf7] = &opc_adcsbccmp;	opcamod[0xf7] = DIRECTINDIRECTLONGINDEXEDY;	// SBC [dp],Y
-	opc[0xf8] = &opc_flagop;		opcamod[0xf8] = IMPLIED;			// SED
-	opc[0xf9] = &opc_adcsbccmp;	opcamod[0xf9] = ABSOLUTEINDEXEDY;		// SBC $abs,Y
-	opc[0xfa] = &opc_pop;		opcamod[0xfa] = IMPLIED;			// PLX
-	opc[0xfb] = &opc_xce;		opcamod[0xfb] = IMPLIED;			// XCE
-	opc[0xfc] = &opc_jmpjsr;	opcamod[0xfc] = ABSOLUTEINDEXEDINDIRECT;	// JSR ($abs,X)
-	opc[0xfd] = &opc_adcsbccmp;	opcamod[0xfd] = ABSOLUTEINDEXEDX;		// SBC $abs,X
-	opc[0xfe] = &opc_incdec;	opcamod[0xfe] = ABSOLUTEINDEXEDX;		// INC $abs,X
-	opc[0xff] = &opc_adcsbccmp;	opcamod[0xff] = ABSOLUTELONGINDEXEDX;		// SBC $abslong,X
-	opc[0x44] = &opc_blockmove;	opcamod[0x44] = IMPLIED;			// MVP srcbk,dstbk
-	opc[0x54] = &opc_blockmove;	opcamod[0x54] = IMPLIED;			// MVN srcbk,dstbk
-}
-
-static void push(unsigned char topush)
-{
-	wmem(0,s.x,topush);
-	s.x--;
-	if (e==1)
-		if (s.x==0x00ff)
-			s.x=0x1ff; // wrap the stack if in emulation mode
-}
-
-static void push16(unsigned short topush)
-{
-	union reg temp;
-
-	temp.x = topush;
-	push(temp.h);
-	push(temp.l);
-}
-
-static unsigned char pop(void)
-{
-	s.x++;
-	if (e==1)
-		if (s.x==0x200)
-			s.x=0x100; // wrap the stack if in emulation mode
-	return rmem(0,s.x);
-}
-
-static unsigned short pop16(void)
-{
-	union reg temp;
-
-	temp.l=pop();
-	temp.h=pop();
-
-	return temp.x;
-}
-
-static void cpu_reset(void)
-{
-	s.x=0x1ff; // stack to default
-	a.x=0; // registers cleared for determinism (index high bytes must be 0 in emulation mode)
-	x.x=0;
-	y.x=0;
-	d.x=0; // direct reg to zero page
-	p=0x34; // PSR clear except IRQ disable, unimplemented bit and break bit set
-	e=1; // hidden bit 1
-	pc.x=(mem[0xfffd]*256)+mem[0xfffc]; // set PC to reset address
-	b=0; // data bank to 0
-	k=0; // program bank to 0
-}
-
-// side-effect free memory read for the trace/disassembler
-static unsigned char peek(unsigned char bank, unsigned short address)
-{
-	return mem[(((unsigned int)bank << 16) | address) & MEMTOP];
-}
-
-static void show_trace(void)
-{
-	printf("A=%04X X=%04X Y=%04X S=%04X D=%04X P=%02X B=%02X e=%d cyc=%ld\n",a.x,x.x,y.x,s.x,d.x,p,b,e,engine_65816_cycles);
-}
-
-static void disass(void)
-{
-	printf("%02X/%04X: %02X %02X%02X%02X ",k,pc.x,peek(k,pc.x),peek(k,pc.x+1),peek(k,pc.x+2),peek(k,pc.x+3));
-}
-
-void engine_65816_reset()
-{
-	cpu_reset();
-	engine_65816_waiting = 0;
-}
-
-// the IRQ line (g_mem_irq_line) is up and interrupts aren't disabled: push the return
-// address and P, and go to the IRQ vector ($FFEE native, $FFFE emulation)
-static void cpu_irq(void)
-{
-	if (e == 0) {
-		push(k);
-		push16(pc.x);
-		push(p);
-		pc.x = mem[0xffee] | (mem[0xffef] << 8);
-		engine_65816_cycles += 8;
-	} else {
-		push16(pc.x);
-		push(p & ~0x10);	// the B flag is clear: an IRQ, not a BRK
-		pc.x = mem[0xfffe] | (mem[0xffff] << 8);
-		engine_65816_cycles += 7;
-	}
-	p |= 0x04;	// I
-	p &= ~0x08;	// D
-	k = 0;
-}
-
-int engine_65816_init(unsigned char *a_memory, int a_traceflag)
-{
-	engine_65816_cycles = 0;
-	engine_65816_halt = 0;
-	traceflag = a_traceflag;
-
-	mem = a_memory;
-	initops();
-
-	// initiate reset cycle
-	engine_65816_reset();
-
-	return 0;
-}
-
-void engine_65816_step()
-{
-	if (engine_65816_halt)
-		return; // STP/BRK halted the processor
-	if (engine_65816_waiting) {
-		if (!g_mem_irq_line) {
-			engine_65816_cycles += 3;
-			return; // WAI: still waiting
-		}
-		engine_65816_waiting = 0; // (with interrupts disabled it just goes on)
-	}
-	if (g_mem_irq_line && !(p & 0x04)) {
-		cpu_irq();
-		return;
-	}
-	if (traceflag) disass();
-	opcload = rmem(k,pc.x);
-	opc[opcload](opcamod[opcload]);
-	if (traceflag) show_trace();
-}
-
-long engine_65816_cycle_count()
-{
-	return engine_65816_cycles;
-}
-
-int engine_65816_halted()
-{
-	if (engine_65816_waiting && !g_mem_irq_line)
-		return 1; // WAI: nothing to do until an interrupt
-	return engine_65816_halt;
-}
-
-/*
-Handler routines for opcodes
-
-These are loaded up and called by pointer via the opcode table.
-*/
-
-// processor status flag bits
+// P
 #define FLAG_C 0x01
 #define FLAG_Z 0x02
 #define FLAG_I 0x04
 #define FLAG_D 0x08
-#define FLAG_X 0x10 // index registers 8-bit (native mode)
-#define FLAG_M 0x20 // accumulator/memory 8-bit (native mode)
+#define FLAG_X 0x10	// index registers 8 bit (native mode)
+#define FLAG_M 0x20	// accumulator and memory 8 bit (native mode)
 #define FLAG_V 0x40
 #define FLAG_N 0x80
 
-// width tests: emulation mode is always 8-bit
-static int acc8(void)
+// ---- memory
+
+// a read: plain memory, except the windows and the soft switch shadow ($6000-$E3FF), which the
+// memory driver translates (reads have no side effects, so nothing else needs it)
+AI uint8_t rd(uint32_t a)
 {
-	return (e==1) || ((p & FLAG_M) != 0);
+#ifdef E65816_HOOKED
+	return mem_driver_read(a);
+#else
+	if ((a - 0x6000u) <= (0xe3ffu - 0x6000u))
+		return mem_driver_read(a);
+	return mem[a];
+#endif
 }
 
-static int idx8(void)
+// a write: plain RAM below $6000 and from $010000 up to the I/O page; the rest (the windows,
+// the shadow, the ROM at $E400-$FFFF, the I/O page, the video memory and the ROM banks) goes
+// to the memory driver
+AI void wr(uint32_t a, uint8_t v)
 {
-	return (e==1) || ((p & FLAG_X) != 0);
+#ifdef E65816_HOOKED
+	mem_driver_write(a, v);
+#else
+	if ((a < 0x6000u) || ((a >= 0x10000u) && (a < 0xdffc00u)))
+		mem[a] = v;
+	else
+		mem_driver_write(a, v);
+#endif
 }
 
-// flag helpers
-static void set_flag(unsigned char mask, int cond)
+// 16 bits: the high byte at the next address, carrying into the bank (L) or wrapping
+// within bank 0 (W: direct page, direct page indexed and stack relative)
+AI uint16_t rd16L(uint32_t a)
+{
+	uint16_t lo = rd(a);
+	return lo | (rd((a + 1) & 0xffffff) << 8);
+}
+
+AI uint16_t rd16W(uint32_t a)
+{
+	uint16_t lo = rd(a);
+	return lo | (rd((a + 1) & 0xffff) << 8);
+}
+
+AI void wr16L(uint32_t a, uint16_t v)
+{
+	wr(a, v & 0xff);
+	wr((a + 1) & 0xffffff, v >> 8);
+}
+
+AI void wr16W(uint32_t a, uint16_t v)
+{
+	wr(a, v & 0xff);
+	wr((a + 1) & 0xffff, v >> 8);
+}
+
+// the instruction stream
+AI uint8_t fetch8(void)
+{
+	uint8_t v = rd(((uint32_t)rK << 16) | rPC);
+	rPC++;
+	return v;
+}
+
+AI uint16_t fetch16(void)
+{
+	uint16_t lo = fetch8();
+	return lo | (fetch8() << 8);
+}
+
+// the stack (in emulation mode it stays in page 1)
+AI void push(uint8_t v)
+{
+	wr(rS, v);
+	rS--;
+	if (rE && (rS == 0x00ff))
+		rS = 0x01ff;
+}
+
+AI void push16(uint16_t v)
+{
+	push(v >> 8);
+	push(v & 0xff);
+}
+
+AI uint8_t pop(void)
+{
+	rS++;
+	if (rE && (rS == 0x0200))
+		rS = 0x0100;
+	return rd(rS);
+}
+
+AI uint16_t pop16(void)
+{
+	uint16_t lo = pop();
+	return lo | (pop() << 8);
+}
+
+// ---- flags and widths
+
+AI int m8(void) { return rE || (rP & FLAG_M); }	// emulation mode is always 8 bit
+AI int x8(void) { return rE || (rP & FLAG_X); }
+
+AI void setf(uint8_t mask, int cond)
 {
 	if (cond)
-		p |= mask;
+		rP |= mask;
 	else
-		p &= (unsigned char)~mask;
+		rP &= (uint8_t)~mask;
 }
 
-static void set_nz8(unsigned char v)
+AI void nz8(uint8_t v)
 {
-	set_flag(FLAG_Z, v == 0);
-	set_flag(FLAG_N, (v & 0x80) != 0);
+	rP = (rP & (uint8_t)~(FLAG_N | FLAG_Z)) | (v & 0x80) | (v ? 0 : FLAG_Z);
 }
 
-static void set_nz16(unsigned short v)
+AI void nz16(uint16_t v)
 {
-	set_flag(FLAG_Z, v == 0);
-	set_flag(FLAG_N, (v & 0x8000) != 0);
+	rP = (rP & (uint8_t)~(FLAG_N | FLAG_Z)) | ((v >> 8) & 0x80) | (v ? 0 : FLAG_Z);
 }
 
-static void set_nz(unsigned short v, int is8)
+AI void nz(uint16_t v, int is8)
 {
 	if (is8)
-		set_nz8((unsigned char)v);
+		nz8((uint8_t)v);
 	else
-		set_nz16(v);
+		nz16(v);
 }
 
-// cycle counting for the common addressing modes
-enum { CYC_READ, CYC_WRITE, CYC_RMW };
+// e=1 and DL=0: direct page addressing wraps within the page
+AI int dpwrap(void) { return rE && !(rD & 0xff); }
 
-static void addr_cycles(int amod, int kind, int is8)
+// ---- addressing modes
+
+enum { M_IMM, M_ABS, M_ABSL, M_DP, M_DPX, M_DPY, M_ABSX, M_ABSY, M_ABSLX, M_DPI, M_DPIL, M_DPXI,
+	M_DPIY, M_DPILY, M_SR, M_SRIY, M_ACC };
+
+// does 16 bit data wrap within bank 0 (W) rather than carry into the next bank (L)?
+AI int wrapw(const int mode)
+{
+	return (mode == M_DP) || (mode == M_DPX) || (mode == M_DPY) || (mode == M_SR);
+}
+
+// does the mode take a cycle more when DL isn't 0?
+AI int dpmode(const int mode)
+{
+	return (mode == M_DP) || (mode == M_DPX) || (mode == M_DPY) || (mode == M_DPI) ||
+	    (mode == M_DPIL) || (mode == M_DPXI) || (mode == M_DPIY) || (mode == M_DPILY);
+}
+
+// the next address on the direct page, as the pointer modes step through it
+AI uint16_t dpnext(uint16_t t)
+{
+	if (dpwrap())
+		return (t & 0xff00) | ((t + 1) & 0xff);
+	return t + 1;
+}
+
+// base + the index register (only its low byte when the index registers are 8 bit), within
+// 24 bits; *bc: the page (or bank) changed
+AI uint32_t indexed(uint32_t base, uint16_t idx, int *bc)
+{
+	uint32_t ea;
+	if (x8())
+		idx &= 0xff;
+	ea = (base + idx) & 0xffffff;
+	*bc = (base & 0xffff00) != (ea & 0xffff00);
+	return ea;
+}
+
+// the effective address of the operand (its operand bytes follow PC)
+AI uint32_t ea(const int mode, int *bc)
+{
+	uint16_t w, t;
+	uint8_t o, lo, hi;
+	uint32_t base;
+
+	switch (mode) {
+	case M_ABS:
+		w = fetch16();
+		return ((uint32_t)rB << 16) | w;
+	case M_ABSL:
+		w = fetch16();
+		return ((uint32_t)fetch8() << 16) | w;
+	case M_ABSX:
+		w = fetch16();
+		return indexed(((uint32_t)rB << 16) | w, rX, bc);
+	case M_ABSY:
+		w = fetch16();
+		return indexed(((uint32_t)rB << 16) | w, rY, bc);
+	case M_ABSLX:
+		w = fetch16();
+		base = ((uint32_t)fetch8() << 16) | w;
+		return indexed(base, rX, bc);
+	case M_DP:
+		o = fetch8();
+		return (uint16_t)(o + rD);
+	case M_DPX:
+	case M_DPY: {
+		uint16_t i = (mode == M_DPX) ? rX : rY;
+		o = fetch8();
+		t = o + rD;
+		if (dpwrap())
+			t = (t & 0xff00) | ((t + i) & 0xff);	// an 8 bit offset wraps within the page
+		else if (rE || (rP & FLAG_X))
+			t += i & 0xff;			// an 8 bit index spans pages
+		else
+			t += i;				// a 16 bit index wraps within bank 0
+		return t;
+	}
+	case M_DPXI:
+		o = fetch8();
+		t = o + rD;
+		if (dpwrap())
+			t = (t & 0xff00) | ((t + rX) & 0xff);
+		else if (rE)
+			t += rX & 0xff;
+		else
+			t += rX;
+		lo = rd(t);
+		t = dpnext(t);
+		hi = rd(t);
+		return ((uint32_t)rB << 16) | ((uint16_t)hi << 8) | lo;
+	case M_DPI:
+	case M_DPIL:
+	case M_DPIY:
+	case M_DPILY:
+		o = fetch8();
+		t = o + rD;
+		lo = rd(t);
+		t = dpnext(t);
+		hi = rd(t);
+		if ((mode == M_DPI) || (mode == M_DPIY))
+			base = (uint32_t)rB << 16;
+		else {
+			t = dpnext(t);
+			base = (uint32_t)rd(t) << 16;
+		}
+		base |= ((uint16_t)hi << 8) | lo;
+		if ((mode == M_DPIY) || (mode == M_DPILY))
+			return indexed(base, rY, bc);
+		return base;
+	case M_SR:
+		o = fetch8();
+		return (uint16_t)(o + rS);
+	case M_SRIY:
+		o = fetch8();
+		t = o + rS;
+		lo = rd(t);
+		hi = rd((uint16_t)(t + 1));
+		return indexed(((uint32_t)rB << 16) | ((uint16_t)hi << 8) | lo, rY, bc);
+	}
+	return 0;
+}
+
+// the cycles of a read or a write
+AI int cycles_rw(const int mode, const int write, int is8, int bc)
 {
 	int c = 0;
-	int dp = 0; // direct page mode: +1 cycle if DL != 0
-
-	if (kind == CYC_RMW)
-	{
-		switch (amod)
-		{
-			case ACCUMULATOR: c = 2; break;
-			case ABSOLUTE: c = 6; break;
-			case DIRECT: c = 5; dp = 1; break;
-			case DIRECTINDEXEDX: c = 6; dp = 1; break;
-			case ABSOLUTEINDEXEDX: c = 7; break;
-		}
-		if ((amod != ACCUMULATOR) && !is8)
-			c += 2; // 16-bit read-modify-write does an extra read and write
+	switch (mode) {
+	case M_IMM: c = 2; break;
+	case M_ABS: c = 4; break;
+	case M_ABSL: c = 5; break;
+	case M_DP: c = 3; break;
+	case M_DPX: case M_DPY: c = 4; break;
+	case M_ABSX: case M_ABSY: c = write ? 5 : 4 + bc; break;
+	case M_ABSLX: c = 5; break;
+	case M_DPI: c = 5; break;
+	case M_DPIL: c = 6; break;
+	case M_DPXI: c = 6; break;
+	case M_DPIY: c = write ? 6 : 5 + bc; break;
+	case M_DPILY: c = 6; break;
+	case M_SR: c = 4; break;
+	case M_SRIY: c = 7; break;
 	}
-	else
-	{
-		switch (amod)
-		{
-			case IMMEDIATE: c = 2; break;
-			case ABSOLUTE: c = 4; break;
-			case ABSOLUTELONG: c = 5; break;
-			case DIRECT: c = 3; dp = 1; break;
-			case DIRECTINDEXEDX:
-			case DIRECTINDEXEDY: c = 4; dp = 1; break;
-			case ABSOLUTEINDEXEDX:
-			case ABSOLUTEINDEXEDY:
-				if (kind == CYC_WRITE)
-					c = 5;
-				else
-					c = 4 + (boundcross == 1);
-				break;
-			case ABSOLUTELONGINDEXEDX: c = 5; break;
-			case DIRECTINDIRECT: c = 5; dp = 1; break;
-			case DIRECTINDIRECTLONG: c = 6; dp = 1; break;
-			case DIRECTINDEXEDINDIRECTX: c = 6; dp = 1; break;
-			case DIRECTINDIRECTINDEXEDY:
-				if (kind == CYC_WRITE)
-					c = 6;
-				else
-					c = 5 + (boundcross == 1);
-				dp = 1;
-				break;
-			case DIRECTINDIRECTLONGINDEXEDY: c = 6; dp = 1; break;
-			case STACKRELATIVE: c = 4; break;
-			case STACKINDIRECTINDEXEDY: c = 7; break;
-		}
-		if (!is8)
-			c++; // 16-bit data takes an extra cycle
-	}
-	if (dp && (d.l != 0))
+	if (!is8)
+		c++;				// 16 bit data takes a cycle more
+	if (dpmode(mode) && (rD & 0xff))
 		c++;
-	engine_65816_cycles += c;
+	return c;
 }
 
-// store 8 or 16 bits of work through the writeback address
-static void store_work(int amod, unsigned short v, int is8)
+// the cycles of a read-modify-write
+AI int cycles_rmw(const int mode, int is8)
 {
-	work.x = v;
-	writeback(amod, is8 ? 8 : 16);
+	int c = 0;
+	switch (mode) {
+	case M_ACC: c = 2; break;
+	case M_ABS: c = 6; break;
+	case M_DP: c = 5; break;
+	case M_DPX: c = 6; break;
+	case M_ABSX: c = 7; break;
+	}
+	if ((mode != M_ACC) && !is8)
+		c += 2;				// 16 bits: a read and a write more
+	if (dpmode(mode) && (rD & 0xff))
+		c++;
+	return c;
 }
 
-static void opc_wdm(int amod)
-{
-	// WDM is currently unimplemented and acts like a 2-byte NOP (opcode + signature byte).
-	inc_pc(2);
-	engine_65816_cycles += 2;
-}
+// ---- ADC, SBC and the compares
 
-static void opc_stp(int amod)
-{
-	// BRK is also mapped here, so it halts the processor too
-	engine_65816_halt = 1;
-	inc_pc(1);
-	engine_65816_cycles += 3;
-}
-
-static void opc_flagop(int amod)
-{
-	switch (opcload)
-	{
-		case 0x18: p &= (unsigned char)~FLAG_C; break; // CLC
-		case 0x38: p |= FLAG_C; break; // SEC
-		case 0x58: p &= (unsigned char)~FLAG_I; break; // CLI
-		case 0x78: p |= FLAG_I; break; // SEI
-		case 0xb8: p &= (unsigned char)~FLAG_V; break; // CLV
-		case 0xd8: p &= (unsigned char)~FLAG_D; break; // CLD
-		case 0xf8: p |= FLAG_D; break; // SED
-	}
-	inc_pc(1);
-	engine_65816_cycles += 2;
-}
-
-static void push_reg(const union reg *r, int is8)
-{
-	if (is8)
-	{
-		push(r->l);
-		engine_65816_cycles += 3;
-	}
-	else
-	{
-		push16(r->x);
-		engine_65816_cycles += 4;
-	}
-}
-
-static void opc_push(int amod)
-{
-	union reg tmp;
-
-	inc_pc(1);
-	switch (opcload)
-	{
-		case 0x48: push_reg(&a, acc8()); break; // PHA
-		case 0xda: push_reg(&x, idx8()); break; // PHX
-		case 0x5a: push_reg(&y, idx8()); break; // PHY
-		case 0x08: tmp.l = p; push_reg(&tmp, 1); break; // PHP
-		case 0x8b: tmp.l = b; push_reg(&tmp, 1); break; // PHB
-		case 0x4b: tmp.l = k; push_reg(&tmp, 1); break; // PHK
-		case 0x0b: push_reg(&d, 0); break; // PHD
-	}
-}
-
-static void pop_reg(union reg *r, int is8)
-{
-	if (is8)
-	{
-		r->l = pop();
-		set_nz8(r->l);
-		engine_65816_cycles += 4;
-	}
-	else
-	{
-		r->x = pop16();
-		set_nz16(r->x);
-		engine_65816_cycles += 5;
-	}
-}
-
-static void opc_pop(int amod)
-{
-	union reg tmp;
-
-	inc_pc(1);
-	switch (opcload)
-	{
-		case 0x68: pop_reg(&a, acc8()); break; // PLA
-		case 0xfa: pop_reg(&x, idx8()); break; // PLX
-		case 0x7a: pop_reg(&y, idx8()); break; // PLY
-		case 0x2b: pop_reg(&d, 0); break; // PLD
-		case 0xab: // PLB
-			pop_reg(&tmp, 1);
-			b = tmp.l;
-			break;
-		case 0x28: // PLP
-			p = pop(); // conditions all flags, obviously
-			if (e==1)
-				p |= 0x30; // M and X bits are forced to 1 in emulation mode
-			else if ((p & FLAG_X) != 0)
-			{
-				x.h = 0; // 8-bit index registers lose their high bytes
-				y.h = 0;
-			}
-			engine_65816_cycles += 4;
-			break;
-	}
-}
-
-// transfer into an index register (width set by X)
-static void xfer_to_index(union reg *dst, const union reg *src)
-{
-	if (idx8())
-	{
-		dst->l = src->l;
-		set_nz8(dst->l);
-	}
-	else
-	{
-		dst->x = src->x;
-		set_nz16(dst->x);
-	}
-}
-
-// transfer into the accumulator (width set by M)
-static void xfer_to_acc(const union reg *src)
-{
-	if (acc8())
-	{
-		a.l = src->l;
-		set_nz8(a.l);
-	}
-	else
-	{
-		a.x = src->x;
-		set_nz16(a.x);
-	}
-}
-
-static void opc_xfer(int amod)
-{
-	unsigned char t;
-
-	inc_pc(1);
-
-	switch(opcload)
-	{
-		case 0xaa: xfer_to_index(&x, &a); break; // TAX
-		case 0xa8: xfer_to_index(&y, &a); break; // TAY
-		case 0xba: xfer_to_index(&x, &s); break; // TSX
-		case 0x9b: xfer_to_index(&y, &x); break; // TXY
-		case 0xbb: xfer_to_index(&x, &y); break; // TYX
-		case 0x8a: xfer_to_acc(&x); break; // TXA
-		case 0x98: xfer_to_acc(&y); break; // TYA
-		case 0x9a: // TXS - affects no flags
-			if (e==1)
-				s.l = x.l; // stack high byte stays at $01
-			else
-				s.x = x.x;
-			break;
-		case 0x1b: // TCS - affects no flags
-			if (e==1)
-				s.l = a.l; // stack high byte stays at $01
-			else
-				s.x = a.x;
-			break;
-		case 0x5b: // TCD
-			d.x = a.x;
-			set_nz16(d.x);
-			break;
-		case 0x7b: // TDC
-			a.x = d.x;
-			set_nz16(a.x);
-			break;
-		case 0x3b: // TSC
-			a.x = s.x;
-			set_nz16(a.x);
-			break;
-		case 0xeb: // XBA
-			t = a.h;
-			a.h = a.l;
-			a.l = t;
-			set_nz8(a.l);
-			engine_65816_cycles++; // XBA takes 3
-			break;
-	}
-
-	engine_65816_cycles+=2; // for all instructions
-}
-
-static void opc_logic(int amod)
-{
-	int is8 = acc8();
-	unsigned short v, m;
-
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	v = is8 ? a.l : a.x;
-	m = is8 ? work.l : work.x;
-	switch (opcload >> 5) // bits 7-5 pick the operation within the standard ALU opcode group
-	{
-		case 0: v |= m; break; // ORA
-		case 1: v &= m; break; // AND
-		case 2: v ^= m; break; // EOR
-	}
-	if (is8)
-		a.l = (unsigned char)v;
-	else
-		a.x = v;
-	set_nz(v, is8);
-	addr_cycles(amod, CYC_READ, is8);
-}
-
-static void opc_lda(int amod)
-{
-	int is8 = acc8();
-
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	if (is8)
-	{
-		a.l = work.l;
-		set_nz8(a.l);
-	}
-	else
-	{
-		a.x = work.x;
-		set_nz16(a.x);
-	}
-	addr_cycles(amod, CYC_READ, is8);
-}
-
-static void opc_ldxy(int amod)
-{
-	int is8 = idx8();
-	union reg *r = (opcload & 0x02) ? &x : &y; // LDX opcodes (a2,a6,ae,b6,be) have bit 1 set, LDY don't
-
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	if (is8)
-	{
-		r->l = work.l;
-		set_nz8(r->l);
-	}
-	else
-	{
-		r->x = work.x;
-		set_nz16(r->x);
-	}
-	addr_cycles(amod, CYC_READ, is8);
-}
-
-static void opc_sta(int amod)
-{
-	int is8 = acc8();
-	int stz = (opcload == 0x64) || (opcload == 0x74) || (opcload == 0x9c) || (opcload == 0x9e);
-
-	inc_pc(1);
-	noread = 1; // stores never read the target
-	fetch(amod, is8 ? 8 : 16); // set up writeback address
-	noread = 0;
-	store_work(amod, stz ? 0 : (is8 ? a.l : a.x), is8);
-	addr_cycles(amod, CYC_WRITE, is8);
-}
-
-static void opc_stxy(int amod)
-{
-	int is8 = idx8();
-	union reg *r = (opcload & 0x02) ? &x : &y; // STX opcodes (86,8e,96) have bit 1 set, STY don't
-
-	inc_pc(1);
-	noread = 1;
-	fetch(amod, is8 ? 8 : 16); // set up writeback address
-	noread = 0;
-	store_work(amod, is8 ? r->l : r->x, is8);
-	addr_cycles(amod, CYC_WRITE, is8);
-}
-
-// ASL, ROL, LSR and ROR share this routine
-enum { SH_ASL, SH_ROL, SH_LSR, SH_ROR };
-
-static void do_shift(int amod, int kind)
-{
-	int is8 = acc8();
-	unsigned msb = is8 ? 0x80 : 0x8000;
-	unsigned mask = is8 ? 0xff : 0xffff;
-	unsigned cin = (p & FLAG_C) ? 1 : 0;
-	unsigned v, r = 0;
-
-	inc_pc(1);
-	if (amod == ACCUMULATOR)
-		v = is8 ? a.l : a.x;
-	else
-	{
-		fetch(amod, is8 ? 8 : 16);
-		v = is8 ? work.l : work.x;
-	}
-	switch (kind)
-	{
-		case SH_ASL:
-			set_flag(FLAG_C, (v & msb) != 0);
-			r = (v << 1) & mask;
-			break;
-		case SH_ROL:
-			set_flag(FLAG_C, (v & msb) != 0);
-			r = ((v << 1) | cin) & mask;
-			break;
-		case SH_LSR:
-			set_flag(FLAG_C, (v & 1) != 0);
-			r = v >> 1;
-			break;
-		case SH_ROR:
-			set_flag(FLAG_C, (v & 1) != 0);
-			r = (v >> 1) | (cin ? msb : 0);
-			break;
-	}
-	set_nz(r, is8); // LSR always clears N since bit 7/15 is shifted out
-	if (amod == ACCUMULATOR)
-	{
-		if (is8)
-			a.l = (unsigned char)r;
-		else
-			a.x = (unsigned short)r;
-	}
-	else
-		store_work(amod, (unsigned short)r, is8);
-	addr_cycles(amod, CYC_RMW, is8);
-}
-
-static void opc_asl(int amod) { do_shift(amod, SH_ASL); }
-static void opc_rol(int amod) { do_shift(amod, SH_ROL); }
-static void opc_lsr(int amod) { do_shift(amod, SH_LSR); }
-static void opc_ror(int amod) { do_shift(amod, SH_ROR); }
-
-static void opc_inxydexy(int amod)
-{
-	union reg *r = ((opcload == 0xe8) || (opcload == 0xca)) ? &x : &y; // INX/DEX : INY/DEY
-	int delta = ((opcload == 0xe8) || (opcload == 0xc8)) ? 1 : -1; // INX/INY : DEX/DEY
-
-	inc_pc(1);
-	if (idx8())
-	{
-		r->l += delta;
-		set_nz8(r->l);
-	}
-	else
-	{
-		r->x += delta;
-		set_nz16(r->x);
-	}
-	engine_65816_cycles+=2; // for all 4 instructions
-}
-
-static void opc_incdec(int amod)
-{
-	int is8 = acc8();
-	int delta = (opcload == 0x3a) || ((opcload & 0xe0) == 0xc0) ? -1 : 1; // DEC: 3a,c6,ce,d6,de  INC: the rest
-	unsigned v;
-
-	inc_pc(1);
-	if (amod == ACCUMULATOR)
-		v = is8 ? a.l : a.x;
-	else
-	{
-		fetch(amod, is8 ? 8 : 16);
-		v = is8 ? work.l : work.x;
-	}
-	v += delta;
-	if (is8)
-		v &= 0xff;
-	else
-		v &= 0xffff;
-	set_nz(v, is8);
-	if (amod == ACCUMULATOR)
-	{
-		if (is8)
-			a.l = (unsigned char)v;
-		else
-			a.x = (unsigned short)v;
-	}
-	else
-		store_work(amod, (unsigned short)v, is8);
-	addr_cycles(amod, CYC_RMW, is8);
-}
-
-static void inval_op(int amod)
-{
-	inc_pc(1);
-	engine_65816_cycles += 2;
-}
-
-static void opc_wai(int amod)
-{
-	// wait for the IRQ line: the CPU stops until it's up, then takes the interrupt (or,
-	// with I set, goes on with the next instruction)
-	inc_pc(1);
-	engine_65816_cycles += 3;
-	if (!g_mem_irq_line)
-		engine_65816_waiting = 1;
-}
-
-static void opc_rti(int amod)
-{
-	p = pop();
-	if (e == 1)
-		p |= 0x30;
-	else if ((p & FLAG_X) != 0) {
-		x.h = 0;
-		y.h = 0;
-	}
-	pc.x = pop16();
-	engine_65816_cycles += 6;
-	if (e == 0) {
-		k = pop();
-		engine_65816_cycles += 1;
-	}
-}
-
-static void opc_jmpjsr(int amod)
-{
-	inc_pc(1);
-	noread = 1; // we only want the target address, not the data there
-	fetch(amod,16);
-	noread = 0;
-	switch(opcload)
-	{
-		case 0x20: // JSR $abs
-			push16(pc.x - 1);
-			pc.x = wb_a.x;
-			engine_65816_cycles += 6;
-			break;
-		case 0x22: // JSL $abslong
-			push(k);
-			push16(pc.x - 1);
-			k = wb_b;
-			pc.x = wb_a.x;
-			engine_65816_cycles += 8;
-			break;
-		case 0x4c: // JMP $abs
-			pc.x = wb_a.x;
-			engine_65816_cycles += 3;
-			break;
-		case 0x5c: // JML $abslong
-			k = wb_b;
-			pc.x = wb_a.x;
-			engine_65816_cycles += 4;
-			break;
-		case 0x6c: // JMP ($abs)
-			pc.x = wb_a.x;
-			engine_65816_cycles += 5;
-			break;
-		case 0x7c: // JMP ($abs,X)
-			pc.x = wb_a.x;
-			engine_65816_cycles += 6;
-			break;
-		case 0xdc: // JMP [$abslong]
-			pc.x = wb_a.x;
-			k = wb_b;
-			engine_65816_cycles += 6;
-			break;
-		case 0xfc: // JSR ($abs,X)
-			push16(pc.x - 1);
-			pc.x = wb_a.x;
-			engine_65816_cycles += 8;
-			break;
-	}
-}
-
-static void opc_return(int amod)
-{
-	pc.x = pop16();
-	pc.x++;
-	if (opcload==0x6b)
-		k=pop(); // pop k if this is RTL
-	engine_65816_cycles += 6; // both types run 6 engine_65816_cycles
-}
-
-static void opc_pei(int amod)
-{
-	// Note: This instruction is advertised as Direct Indirect, but the way it behaves,
-	// it is actually just Direct. It pushes the 16-bit contents of the DP location.
-	inc_pc(1);
-	fetch(amod,16);
-	push16(work.x);
-	engine_65816_cycles += 6;
-	if (d.l != 0)
-		engine_65816_cycles++; // extra engine_65816_cycles if dp is not page aligned
-}
-
-static void opc_pea(int amod)
-{
-	inc_pc(1);
-	noread = 1;
-	fetch(amod,16);
-	noread = 0;
-	push16(wb_a.x);
-	engine_65816_cycles += 5;
-}
-
-static void opc_brlper(int amod)
-{
-	union reg offset;
-
-	// get 16-bit offset
-	inc_pc(1);
-	offset.l = rmem(k,pc.x);
-	inc_pc(1);
-	offset.h = rmem(k,pc.x);
-	inc_pc(1); // point to next instruction for PER
-
-	switch (opcload)
-	{
-		case 0x62: // PER
-			push16(pc.x + offset.x);
-			engine_65816_cycles += 6;
-			break;
-		case 0x82: // BRL
-			pc.x += offset.x;
-			engine_65816_cycles += 4;
-			break;
-	}
-}
-
-static void opc_bxx(int amod)
-{
-	union reg offset;
-	int taken=0;
-
-	// get offset byte
-	inc_pc(1);
-	offset.l = rmem(k,pc.x);
-	if (offset.l > 127) // sign extend to a 16-bit value
-		offset.h = 0xff;
-	else
-		offset.h = 0;
-	inc_pc(1); // point to next instruction jic branch not taken
-
-	// determine if to take the branch
-	switch (amod)
-	{
-		case BRA:
-			taken=1;
-			break;
-		case BCC:
-			taken = ((p & 0x01) == 0x00);
-			break;
-		case BCS:
-			taken = ((p & 0x01) == 0x01);
-			break;
-		case BNE:
-			taken = ((p & 0x02) == 0x00);
-			break;
-		case BEQ:
-			taken = ((p & 0x02) == 0x02);
-			break;
-		case BVC:
-			taken = ((p & 0x40) == 0x00);
-			break;
-		case BVS:
-			taken = ((p & 0x40) == 0x40);
-			break;
-		case BPL:
-			taken = ((p & 0x80) == 0x00);
-			break;
-		case BMI:
-			taken = ((p & 0x80) == 0x80);
-			break;
-	}
-
-	// compute clock engine_65816_cycles used
-	engine_65816_cycles += 2; // will always use at least 2
-	if (taken)
-	{
-		unsigned short oldpc = pc.x;
-		pc.x += offset.x; // move program counter if we take the branch
-		engine_65816_cycles++; // add one if branch taken
-		if ((e==1) && ((oldpc & 0xff00) != (pc.x & 0xff00)))
-			engine_65816_cycles++; // add one for a page crossing in emulation mode
-	}
-}
-
-// MVN ($54) / MVP ($44): the instruction bytes are the opcode, the destination bank, then
-// the source bank. Each execution moves one byte, from the source bank at X to the
-// destination bank at Y, and counts C (the whole 16 bit accumulator, whatever M says)
-// down; MVN then steps X and Y up, MVP down. Until C has gone past 0 ($FFFF, C+1 bytes
-// moved), PC stays on the instruction, so it runs again (as the real chip does, a byte
-// at a time, 7 cycles each). The data bank is left as the destination bank. X and Y wrap
-// within their bank, at 8 bits when the index registers are 8 bit.
-static void opc_blockmove(int amod)
-{
-	unsigned char dstbk = rmem(k, (unsigned short)(pc.x + 1));
-	unsigned char srcbk = rmem(k, (unsigned short)(pc.x + 2));
-	int delta = (opcload == 0x54) ? 1 : -1; // MVN : MVP
-
-	wmem(dstbk, y.x, rmem(srcbk, x.x));
-	b = dstbk;
-	if (idx8())
-	{
-		x.l += delta;
-		y.l += delta;
-	}
-	else
-	{
-		x.x += delta;
-		y.x += delta;
-	}
-	a.x--;
-	if (a.x == 0xffff)
-		inc_pc(3); // done: on to the next instruction
-	engine_65816_cycles += 7;
-}
-
-static void opc_nop(int amod)
-{
-	inc_pc(1);
-	engine_65816_cycles += 2;
-}
-
-static void opc_rep(int amod)
-{
-	inc_pc(1);
-	fetch(amod,8);
-	work.l = ~work.l; // negate to make AND mask
-	p &= work.l;
-	if (e==1)
-		p |= 0x30; // M and X bits can't be cleared in emulation mode
-	engine_65816_cycles += 3;
-}
-
-static void opc_sep(int amod)
-{
-	inc_pc(1);
-	fetch(amod,8);
-	p |= work.l;
-	if ((e==0) && ((p & 0x10) == 0x10))
-	{
-		x.h = 0; // 8-bit index registers lose their high bytes
-		y.h = 0;
-	}
-	engine_65816_cycles += 3;
-}
-
-static void opc_xce(int amod)
-{
-	int hold;
-
-	hold = (p & 0x01); // save carry bit
-	if (e)
-		p |= 1;
-	else
-		p &= 0xfe;
-	e = hold; // set e to what carry was
-	if (e==1)
-	{
-		p |= 0x30; // set unimplemented and break bits
-		s.h = 0x01; // high byte of stack ptr is 01
-		x.h = 0; // index registers become 8-bit
-		y.h = 0;
-	}
-	inc_pc(1);
-	engine_65816_cycles += 2;
-}
-
-// ADC, SBC and CMP/CPX/CPY share this routine
 enum { ALU_ADC, ALU_SBC, ALU_CMP };
 
 static unsigned alu(int op, unsigned acc, unsigned m, int is8)
 {
 	unsigned mask = is8 ? 0xff : 0xffff;
 	unsigned sign = is8 ? 0x80 : 0x8000;
-	unsigned carry = (p & FLAG_C) ? 1 : 0;
-	int decimal = ((p & FLAG_D) != 0) && (op != ALU_CMP);
-	int nibbles = is8 ? 2 : 4;
-	int i;
-	unsigned opnd, sum, res, n, part;
-	int borrow;
+	unsigned carry = (rP & FLAG_C) ? 1 : 0;
+	unsigned opnd, sum, res;
 
-	// subtraction is addition of the inverted operand; a compare is a subtraction with carry set
+	// subtraction adds the inverted operand; a compare subtracts with the carry set
 	opnd = (op == ALU_ADC) ? m : (~m & mask);
 	if (op == ALU_CMP)
 		carry = 1;
 	sum = acc + opnd + carry;
 	res = sum & mask;
+	if (op != ALU_CMP)			// the compares leave V alone
+		setf(FLAG_V, ((acc ^ res) & ~(acc ^ opnd) & sign) != 0);
 
-	if (op != ALU_CMP) // CMP, CPX, CPY don't condition the V flag
-		set_flag(FLAG_V, ((acc ^ res) & ~(acc ^ opnd) & sign) != 0);
-
-	if (!decimal)
-		set_flag(FLAG_C, sum > mask);
-	else if (op == ALU_ADC)
-	{
+	if ((op == ALU_CMP) || !(rP & FLAG_D))
+		setf(FLAG_C, sum > mask);
+	else if (op == ALU_ADC) {
 		// BCD add, digit by digit
+		int nibbles = is8 ? 2 : 4, i;
+		unsigned n, part;
 		res = 0;
-		for (i = 0; i < nibbles; i++)
-		{
-			n = ((acc >> (4*i)) & 0x0f) + ((m >> (4*i)) & 0x0f) + carry;
-			if (i == nibbles - 1)
-			{
-				// V is conditioned from the result before the top digit's decimal adjust
-				part = res | ((n & 0x0f) << (4*i));
-				set_flag(FLAG_V, ((acc ^ part) & ~(acc ^ m) & sign) != 0);
+		for (i = 0; i < nibbles; i++) {
+			n = ((acc >> (4 * i)) & 0x0f) + ((m >> (4 * i)) & 0x0f) + carry;
+			if (i == nibbles - 1) {
+				// V comes from the result before the top digit's decimal adjust
+				part = res | ((n & 0x0f) << (4 * i));
+				setf(FLAG_V, ((acc ^ part) & ~(acc ^ m) & sign) != 0);
 			}
 			if (n > 9)
 				n += 6;
 			carry = (n > 0x0f);
-			res |= (n & 0x0f) << (4*i);
+			res |= (n & 0x0f) << (4 * i);
 		}
-		set_flag(FLAG_C, carry);
-	}
-	else
-	{
+		setf(FLAG_C, carry);
+	} else {
 		// BCD subtract, digit by digit (V keeps its binary value)
+		int nibbles = is8 ? 2 : 4, i, borrow = !carry;
 		res = 0;
-		borrow = !carry;
-		for (i = 0; i < nibbles; i++)
-		{
-			int dn = (int)((acc >> (4*i)) & 0x0f) - (int)((m >> (4*i)) & 0x0f) - borrow;
+		for (i = 0; i < nibbles; i++) {
+			int dn = (int)((acc >> (4 * i)) & 0x0f) - (int)((m >> (4 * i)) & 0x0f) - borrow;
 			borrow = (dn < 0);
 			if (borrow)
 				dn -= 6;
-			res |= ((unsigned)dn & 0x0f) << (4*i);
+			res |= ((unsigned)dn & 0x0f) << (4 * i);
 		}
-		set_flag(FLAG_C, !borrow);
+		setf(FLAG_C, !borrow);
 	}
-
-	set_nz(res, is8);
+	nz(res, is8);
 	return res;
 }
 
-static void opc_adcsbccmp(int amod)
+// ---- the instruction groups
+
+enum { O_ORA, O_AND, O_EOR, O_LDA, O_LDX, O_LDY, O_ADC, O_SBC, O_CMP, O_CPX, O_CPY, O_BIT };
+
+// set the low byte (8 bit) or all of a register
+AI void setreg(uint16_t *r, uint16_t v, int is8)
 {
-	int op;
-	union reg *r = &a;
-	int is8;
-	unsigned acc, m, res;
-
-	// decide which instruction this is
-	switch (opcload)
-	{
-		case 0xc0: case 0xc4: case 0xcc: r = &y; op = ALU_CMP; break; // CPY
-		case 0xe0: case 0xe4: case 0xec: r = &x; op = ALU_CMP; break; // CPX
-		default:
-			switch (opcload >> 5) // bits 7-5 pick the operation within the standard ALU opcode group
-			{
-				case 3: op = ALU_ADC; break;
-				case 7: op = ALU_SBC; break;
-				default: op = ALU_CMP; break; // 6
-			}
-			break;
+	if (is8) {
+		*r = (*r & 0xff00) | (v & 0xff);
+		nz8(v);
+	} else {
+		*r = v;
+		nz16(v);
 	}
-	is8 = (r == &a) ? acc8() : idx8();
+}
 
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	acc = is8 ? r->l : r->x;
-	m = is8 ? work.l : work.x;
-	res = alu(op, acc, m, is8);
-	if (op != ALU_CMP)
-	{
+// the instructions that read an operand
+AI void op_read(const int mode, const int op)
+{
+	const int isx = (op == O_LDX) || (op == O_LDY) || (op == O_CPX) || (op == O_CPY);
+	int is8 = isx ? x8() : m8();
+	int bc = 0;
+	uint16_t m, v;
+
+	rPC++;
+	if (mode == M_IMM) {
+		m = fetch8();
+		if (!is8)
+			m |= fetch8() << 8;
+	} else {
+		uint32_t a = ea(mode, &bc);
 		if (is8)
-			a.l = (unsigned char)res;
+			m = rd(a);
 		else
-			a.x = (unsigned short)res;
+			m = wrapw(mode) ? rd16W(a) : rd16L(a);
 	}
-	addr_cycles(amod, CYC_READ, is8);
+	v = is8 ? (rA & 0xff) : rA;
+	switch (op) {
+	case O_LDA: setreg(&rA, m, is8); break;
+	case O_LDX: setreg(&rX, m, is8); break;
+	case O_LDY: setreg(&rY, m, is8); break;
+	case O_ORA: setreg(&rA, v | m, is8); break;
+	case O_AND: setreg(&rA, v & m, is8); break;
+	case O_EOR: setreg(&rA, v ^ m, is8); break;
+	case O_ADC:
+	case O_SBC: {
+		uint16_t res = alu((op == O_ADC) ? ALU_ADC : ALU_SBC, v, m, is8);
+		if (is8)
+			rA = (rA & 0xff00) | (res & 0xff);
+		else
+			rA = res;
+		break;
+	}
+	case O_CMP: alu(ALU_CMP, v, m, is8); break;
+	case O_CPX: alu(ALU_CMP, is8 ? (rX & 0xff) : rX, m, is8); break;
+	case O_CPY: alu(ALU_CMP, is8 ? (rY & 0xff) : rY, m, is8); break;
+	case O_BIT:
+		if (mode != M_IMM) {		// BIT #imm only sets Z
+			setf(FLAG_V, (m & (is8 ? 0x40 : 0x4000)) != 0);
+			setf(FLAG_N, (m & (is8 ? 0x80 : 0x8000)) != 0);
+		}
+		setf(FLAG_Z, (m & v) == 0);
+		break;
+	}
+	cyc += cycles_rw(mode, 0, is8, bc);
 }
 
-static void opc_bit(int amod)
+enum { W_STA, W_STZ, W_STX, W_STY };
+
+// the stores (they don't read the target)
+AI void op_write(const int mode, const int w)
 {
-	int is8 = acc8();
-	unsigned m, acc;
+	int is8 = ((w == W_STX) || (w == W_STY)) ? x8() : m8();
+	int bc = 0;
+	uint32_t a;
+	uint16_t v;
 
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	m = is8 ? work.l : work.x;
-	acc = is8 ? a.l : a.x;
-	if (amod != IMMEDIATE) // BIT #imm only affects Z
-	{
-		set_flag(FLAG_V, (m & (is8 ? 0x40 : 0x4000)) != 0); // V = bit 6/14 of memory
-		set_flag(FLAG_N, (m & (is8 ? 0x80 : 0x8000)) != 0); // N = bit 7/15 of memory
-	}
-	set_flag(FLAG_Z, (m & acc) == 0);
-	addr_cycles(amod, CYC_READ, is8);
-}
-
-static void opc_trbtsb(int amod)
-{
-	int is8 = acc8();
-	unsigned m, acc;
-
-	inc_pc(1);
-	fetch(amod, is8 ? 8 : 16);
-	m = is8 ? work.l : work.x;
-	acc = is8 ? a.l : a.x;
-	set_flag(FLAG_Z, (m & acc) == 0);
-	if (opcload & 0x10)
-		m &= ~acc; // TRB: 14,1c
+	rPC++;
+	a = ea(mode, &bc);
+	v = (w == W_STA) ? rA : (w == W_STX) ? rX : (w == W_STY) ? rY : 0;
+	if (is8)
+		wr(a, v & 0xff);
+	else if (wrapw(mode))
+		wr16W(a, v);
 	else
-		m |= acc; // TSB: 04,0c
-	store_work(amod, (unsigned short)m, is8);
-	addr_cycles(amod, CYC_RMW, is8);
+		wr16L(a, v);
+	cyc += cycles_rw(mode, 1, is8, bc);
+}
+
+enum { R_ASL, R_ROL, R_LSR, R_ROR, R_INC, R_DEC, R_TSB, R_TRB };
+
+// read-modify-write: the accumulator or memory
+AI void op_rmw(const int mode, const int op)
+{
+	int is8 = m8();
+	unsigned msb = is8 ? 0x80 : 0x8000;
+	unsigned mask = is8 ? 0xff : 0xffff;
+	unsigned cin = (rP & FLAG_C) ? 1 : 0;
+	unsigned v, r = 0;
+	uint32_t a = 0;
+
+	rPC++;
+	if (mode == M_ACC)
+		v = is8 ? (rA & 0xff) : rA;
+	else {
+		int bc;
+		a = ea(mode, &bc);
+		if (is8)
+			v = rd(a);
+		else
+			v = wrapw(mode) ? rd16W(a) : rd16L(a);
+	}
+	switch (op) {
+	case R_ASL: setf(FLAG_C, (v & msb) != 0); r = (v << 1) & mask; nz(r, is8); break;
+	case R_ROL: setf(FLAG_C, (v & msb) != 0); r = ((v << 1) | cin) & mask; nz(r, is8); break;
+	case R_LSR: setf(FLAG_C, (v & 1) != 0); r = v >> 1; nz(r, is8); break;
+	case R_ROR: setf(FLAG_C, (v & 1) != 0); r = (v >> 1) | (cin ? msb : 0); nz(r, is8); break;
+	case R_INC: r = (v + 1) & mask; nz(r, is8); break;
+	case R_DEC: r = (v - 1) & mask; nz(r, is8); break;
+	case R_TSB:
+	case R_TRB: {
+		unsigned acc = is8 ? (rA & 0xff) : rA;
+		setf(FLAG_Z, (v & acc) == 0);
+		r = (op == R_TSB) ? (v | acc) : (v & ~acc & mask);
+		break;
+	}
+	}
+	if (mode == M_ACC) {
+		if (is8)
+			rA = (rA & 0xff00) | (r & 0xff);
+		else
+			rA = r;
+	} else if (is8)
+		wr(a, r & 0xff);
+	else if (wrapw(mode))
+		wr16W(a, r);
+	else
+		wr16L(a, r);
+	cyc += cycles_rmw(mode, is8);
+}
+
+// the conditional branches and BRA
+AI void op_branch(int taken)
+{
+	int8_t off;
+	rPC++;
+	off = (int8_t)fetch8();
+	cyc += 2;
+	if (taken) {
+		uint16_t old = rPC;
+		rPC += off;
+		cyc++;
+		if (rE && ((old ^ rPC) & 0xff00))
+			cyc++;			// a page crossing costs a cycle in emulation mode
+	}
+}
+
+// pushes and pulls of the registers
+AI void push_r(uint16_t v, int is8)
+{
+	if (is8) {
+		push(v & 0xff);
+		cyc += 3;
+	} else {
+		push16(v);
+		cyc += 4;
+	}
+}
+
+AI void pull_r(uint16_t *r, int is8)
+{
+	if (is8) {
+		uint8_t v = pop();
+		*r = (*r & 0xff00) | v;
+		nz8(v);
+		cyc += 4;
+	} else {
+		*r = pop16();
+		nz16(*r);
+		cyc += 5;
+	}
+}
+
+// P changed: the 8 bit index registers lose their high bytes (emulation mode keeps M and X)
+AI void p_changed(void)
+{
+	if (rE)
+		rP |= 0x30;
+	else if (rP & FLAG_X) {
+		rX &= 0xff;
+		rY &= 0xff;
+	}
+}
+
+// ---- reset, interrupts, tracing
+
+static void cpu_reset(void)
+{
+	rS = 0x01ff;
+	rA = rX = rY = 0;	// cleared for determinism (the index high bytes must be 0 in emulation mode)
+	rD = 0;
+	rP = 0x34;		// I, and the unused and break bits
+	rE = 1;
+	rPC = mem[0xfffc] | (mem[0xfffd] << 8);
+	rB = 0;
+	rK = 0;
+}
+
+// the IRQ line is up and I is clear: push the return address and P, and go to the IRQ
+// vector ($FFEE native, $FFFE emulation)
+static void cpu_irq(void)
+{
+	if (!rE) {
+		push(rK);
+		push16(rPC);
+		push(rP);
+		rPC = mem[0xffee] | (mem[0xffef] << 8);
+		cyc += 8;
+	} else {
+		push16(rPC);
+		push(rP & ~0x10);	// the B flag clear: an IRQ, not a BRK
+		rPC = mem[0xfffe] | (mem[0xffff] << 8);
+		cyc += 7;
+	}
+	rP |= FLAG_I;
+	rP &= ~FLAG_D;
+	rK = 0;
+}
+
+// side effect free reads for the trace
+static uint8_t peek(uint8_t bank, uint16_t address)
+{
+	return mem[(((uint32_t)bank << 16) | address) & MEMTOP];
+}
+
+static void show_trace(void)
+{
+	printf("A=%04X X=%04X Y=%04X S=%04X D=%04X P=%02X B=%02X e=%d cyc=%ld\n", rA, rX, rY, rS, rD, rP, rB, rE, cyc);
+}
+
+static void disass(void)
+{
+	printf("%02X/%04X: %02X %02X%02X%02X ", rK, rPC, peek(rK, rPC), peek(rK, rPC + 1), peek(rK, rPC + 2), peek(rK, rPC + 3));
+}
+
+// ---- one instruction
+
+AI void execute(void)
+{
+	opc = rd(((uint32_t)rK << 16) | rPC);
+	switch (opc) {
+	case 0x01: op_read(M_DPXI, O_ORA); break;
+	case 0x03: op_read(M_SR, O_ORA); break;
+	case 0x04: op_rmw(M_DP, R_TSB); break;
+	case 0x05: op_read(M_DP, O_ORA); break;
+	case 0x06: op_rmw(M_DP, R_ASL); break;
+	case 0x07: op_read(M_DPIL, O_ORA); break;
+	case 0x09: op_read(M_IMM, O_ORA); break;
+	case 0x0a: op_rmw(M_ACC, R_ASL); break;
+	case 0x0c: op_rmw(M_ABS, R_TSB); break;
+	case 0x0d: op_read(M_ABS, O_ORA); break;
+	case 0x0e: op_rmw(M_ABS, R_ASL); break;
+	case 0x0f: op_read(M_ABSL, O_ORA); break;
+	case 0x11: op_read(M_DPIY, O_ORA); break;
+	case 0x12: op_read(M_DPI, O_ORA); break;
+	case 0x13: op_read(M_SRIY, O_ORA); break;
+	case 0x14: op_rmw(M_DP, R_TRB); break;
+	case 0x15: op_read(M_DPX, O_ORA); break;
+	case 0x16: op_rmw(M_DPX, R_ASL); break;
+	case 0x17: op_read(M_DPILY, O_ORA); break;
+	case 0x19: op_read(M_ABSY, O_ORA); break;
+	case 0x1a: op_rmw(M_ACC, R_INC); break;
+	case 0x1c: op_rmw(M_ABS, R_TRB); break;
+	case 0x1d: op_read(M_ABSX, O_ORA); break;
+	case 0x1e: op_rmw(M_ABSX, R_ASL); break;
+	case 0x1f: op_read(M_ABSLX, O_ORA); break;
+	case 0x21: op_read(M_DPXI, O_AND); break;
+	case 0x23: op_read(M_SR, O_AND); break;
+	case 0x24: op_read(M_DP, O_BIT); break;
+	case 0x25: op_read(M_DP, O_AND); break;
+	case 0x26: op_rmw(M_DP, R_ROL); break;
+	case 0x27: op_read(M_DPIL, O_AND); break;
+	case 0x29: op_read(M_IMM, O_AND); break;
+	case 0x2a: op_rmw(M_ACC, R_ROL); break;
+	case 0x2c: op_read(M_ABS, O_BIT); break;
+	case 0x2d: op_read(M_ABS, O_AND); break;
+	case 0x2e: op_rmw(M_ABS, R_ROL); break;
+	case 0x2f: op_read(M_ABSL, O_AND); break;
+	case 0x31: op_read(M_DPIY, O_AND); break;
+	case 0x32: op_read(M_DPI, O_AND); break;
+	case 0x33: op_read(M_SRIY, O_AND); break;
+	case 0x34: op_read(M_DPX, O_BIT); break;
+	case 0x35: op_read(M_DPX, O_AND); break;
+	case 0x36: op_rmw(M_DPX, R_ROL); break;
+	case 0x37: op_read(M_DPILY, O_AND); break;
+	case 0x39: op_read(M_ABSY, O_AND); break;
+	case 0x3a: op_rmw(M_ACC, R_DEC); break;
+	case 0x3c: op_read(M_ABSX, O_BIT); break;
+	case 0x3d: op_read(M_ABSX, O_AND); break;
+	case 0x3e: op_rmw(M_ABSX, R_ROL); break;
+	case 0x3f: op_read(M_ABSLX, O_AND); break;
+	case 0x41: op_read(M_DPXI, O_EOR); break;
+	case 0x43: op_read(M_SR, O_EOR); break;
+	case 0x45: op_read(M_DP, O_EOR); break;
+	case 0x46: op_rmw(M_DP, R_LSR); break;
+	case 0x47: op_read(M_DPIL, O_EOR); break;
+	case 0x49: op_read(M_IMM, O_EOR); break;
+	case 0x4a: op_rmw(M_ACC, R_LSR); break;
+	case 0x4d: op_read(M_ABS, O_EOR); break;
+	case 0x4e: op_rmw(M_ABS, R_LSR); break;
+	case 0x4f: op_read(M_ABSL, O_EOR); break;
+	case 0x51: op_read(M_DPIY, O_EOR); break;
+	case 0x52: op_read(M_DPI, O_EOR); break;
+	case 0x53: op_read(M_SRIY, O_EOR); break;
+	case 0x55: op_read(M_DPX, O_EOR); break;
+	case 0x56: op_rmw(M_DPX, R_LSR); break;
+	case 0x57: op_read(M_DPILY, O_EOR); break;
+	case 0x59: op_read(M_ABSY, O_EOR); break;
+	case 0x5d: op_read(M_ABSX, O_EOR); break;
+	case 0x5e: op_rmw(M_ABSX, R_LSR); break;
+	case 0x5f: op_read(M_ABSLX, O_EOR); break;
+	case 0x61: op_read(M_DPXI, O_ADC); break;
+	case 0x63: op_read(M_SR, O_ADC); break;
+	case 0x64: op_write(M_DP, W_STZ); break;
+	case 0x65: op_read(M_DP, O_ADC); break;
+	case 0x66: op_rmw(M_DP, R_ROR); break;
+	case 0x67: op_read(M_DPIL, O_ADC); break;
+	case 0x69: op_read(M_IMM, O_ADC); break;
+	case 0x6a: op_rmw(M_ACC, R_ROR); break;
+	case 0x6d: op_read(M_ABS, O_ADC); break;
+	case 0x6e: op_rmw(M_ABS, R_ROR); break;
+	case 0x6f: op_read(M_ABSL, O_ADC); break;
+	case 0x71: op_read(M_DPIY, O_ADC); break;
+	case 0x72: op_read(M_DPI, O_ADC); break;
+	case 0x73: op_read(M_SRIY, O_ADC); break;
+	case 0x74: op_write(M_DPX, W_STZ); break;
+	case 0x75: op_read(M_DPX, O_ADC); break;
+	case 0x76: op_rmw(M_DPX, R_ROR); break;
+	case 0x77: op_read(M_DPILY, O_ADC); break;
+	case 0x79: op_read(M_ABSY, O_ADC); break;
+	case 0x7d: op_read(M_ABSX, O_ADC); break;
+	case 0x7e: op_rmw(M_ABSX, R_ROR); break;
+	case 0x7f: op_read(M_ABSLX, O_ADC); break;
+	case 0x81: op_write(M_DPXI, W_STA); break;
+	case 0x83: op_write(M_SR, W_STA); break;
+	case 0x84: op_write(M_DP, W_STY); break;
+	case 0x85: op_write(M_DP, W_STA); break;
+	case 0x86: op_write(M_DP, W_STX); break;
+	case 0x87: op_write(M_DPIL, W_STA); break;
+	case 0x89: op_read(M_IMM, O_BIT); break;
+	case 0x8c: op_write(M_ABS, W_STY); break;
+	case 0x8d: op_write(M_ABS, W_STA); break;
+	case 0x8e: op_write(M_ABS, W_STX); break;
+	case 0x8f: op_write(M_ABSL, W_STA); break;
+	case 0x91: op_write(M_DPIY, W_STA); break;
+	case 0x92: op_write(M_DPI, W_STA); break;
+	case 0x93: op_write(M_SRIY, W_STA); break;
+	case 0x94: op_write(M_DPX, W_STY); break;
+	case 0x95: op_write(M_DPX, W_STA); break;
+	case 0x96: op_write(M_DPY, W_STX); break;
+	case 0x97: op_write(M_DPILY, W_STA); break;
+	case 0x99: op_write(M_ABSY, W_STA); break;
+	case 0x9c: op_write(M_ABS, W_STZ); break;
+	case 0x9d: op_write(M_ABSX, W_STA); break;
+	case 0x9e: op_write(M_ABSX, W_STZ); break;
+	case 0x9f: op_write(M_ABSLX, W_STA); break;
+	case 0xa0: op_read(M_IMM, O_LDY); break;
+	case 0xa1: op_read(M_DPXI, O_LDA); break;
+	case 0xa2: op_read(M_IMM, O_LDX); break;
+	case 0xa3: op_read(M_SR, O_LDA); break;
+	case 0xa4: op_read(M_DP, O_LDY); break;
+	case 0xa5: op_read(M_DP, O_LDA); break;
+	case 0xa6: op_read(M_DP, O_LDX); break;
+	case 0xa7: op_read(M_DPIL, O_LDA); break;
+	case 0xa9: op_read(M_IMM, O_LDA); break;
+	case 0xac: op_read(M_ABS, O_LDY); break;
+	case 0xad: op_read(M_ABS, O_LDA); break;
+	case 0xae: op_read(M_ABS, O_LDX); break;
+	case 0xaf: op_read(M_ABSL, O_LDA); break;
+	case 0xb1: op_read(M_DPIY, O_LDA); break;
+	case 0xb2: op_read(M_DPI, O_LDA); break;
+	case 0xb3: op_read(M_SRIY, O_LDA); break;
+	case 0xb4: op_read(M_DPX, O_LDY); break;
+	case 0xb5: op_read(M_DPX, O_LDA); break;
+	case 0xb6: op_read(M_DPY, O_LDX); break;
+	case 0xb7: op_read(M_DPILY, O_LDA); break;
+	case 0xb9: op_read(M_ABSY, O_LDA); break;
+	case 0xbc: op_read(M_ABSX, O_LDY); break;
+	case 0xbd: op_read(M_ABSX, O_LDA); break;
+	case 0xbe: op_read(M_ABSY, O_LDX); break;
+	case 0xbf: op_read(M_ABSLX, O_LDA); break;
+	case 0xc0: op_read(M_IMM, O_CPY); break;
+	case 0xc1: op_read(M_DPXI, O_CMP); break;
+	case 0xc3: op_read(M_SR, O_CMP); break;
+	case 0xc4: op_read(M_DP, O_CPY); break;
+	case 0xc5: op_read(M_DP, O_CMP); break;
+	case 0xc6: op_rmw(M_DP, R_DEC); break;
+	case 0xc7: op_read(M_DPIL, O_CMP); break;
+	case 0xc9: op_read(M_IMM, O_CMP); break;
+	case 0xcc: op_read(M_ABS, O_CPY); break;
+	case 0xcd: op_read(M_ABS, O_CMP); break;
+	case 0xce: op_rmw(M_ABS, R_DEC); break;
+	case 0xcf: op_read(M_ABSL, O_CMP); break;
+	case 0xd1: op_read(M_DPIY, O_CMP); break;
+	case 0xd2: op_read(M_DPI, O_CMP); break;
+	case 0xd3: op_read(M_SRIY, O_CMP); break;
+	case 0xd5: op_read(M_DPX, O_CMP); break;
+	case 0xd6: op_rmw(M_DPX, R_DEC); break;
+	case 0xd7: op_read(M_DPILY, O_CMP); break;
+	case 0xd9: op_read(M_ABSY, O_CMP); break;
+	case 0xdd: op_read(M_ABSX, O_CMP); break;
+	case 0xde: op_rmw(M_ABSX, R_DEC); break;
+	case 0xdf: op_read(M_ABSLX, O_CMP); break;
+	case 0xe0: op_read(M_IMM, O_CPX); break;
+	case 0xe1: op_read(M_DPXI, O_SBC); break;
+	case 0xe3: op_read(M_SR, O_SBC); break;
+	case 0xe4: op_read(M_DP, O_CPX); break;
+	case 0xe5: op_read(M_DP, O_SBC); break;
+	case 0xe6: op_rmw(M_DP, R_INC); break;
+	case 0xe7: op_read(M_DPIL, O_SBC); break;
+	case 0xe9: op_read(M_IMM, O_SBC); break;
+	case 0xec: op_read(M_ABS, O_CPX); break;
+	case 0xed: op_read(M_ABS, O_SBC); break;
+	case 0xee: op_rmw(M_ABS, R_INC); break;
+	case 0xef: op_read(M_ABSL, O_SBC); break;
+	case 0xf1: op_read(M_DPIY, O_SBC); break;
+	case 0xf2: op_read(M_DPI, O_SBC); break;
+	case 0xf3: op_read(M_SRIY, O_SBC); break;
+	case 0xf5: op_read(M_DPX, O_SBC); break;
+	case 0xf6: op_rmw(M_DPX, R_INC); break;
+	case 0xf7: op_read(M_DPILY, O_SBC); break;
+	case 0xf9: op_read(M_ABSY, O_SBC); break;
+	case 0xfd: op_read(M_ABSX, O_SBC); break;
+	case 0xfe: op_rmw(M_ABSX, R_INC); break;
+	case 0xff: op_read(M_ABSLX, O_SBC); break;
+
+	// BRK and STP stop the CPU
+	case 0x00:
+	case 0xdb:
+		halt = 1;
+		rPC++;
+		cyc += 3;
+		break;
+
+	// COP isn't implemented: a one byte NOP
+	case 0x02:
+		rPC++;
+		cyc += 2;
+		break;
+
+	// WDM: a two byte NOP
+	case 0x42:
+		rPC += 2;
+		cyc += 2;
+		break;
+
+	case 0xea:	// NOP
+		rPC++;
+		cyc += 2;
+		break;
+
+	// the flags
+	case 0x18: rP &= ~FLAG_C; rPC++; cyc += 2; break;	// CLC
+	case 0x38: rP |= FLAG_C; rPC++; cyc += 2; break;	// SEC
+	case 0x58: rP &= ~FLAG_I; rPC++; cyc += 2; break;	// CLI
+	case 0x78: rP |= FLAG_I; rPC++; cyc += 2; break;	// SEI
+	case 0xb8: rP &= ~FLAG_V; rPC++; cyc += 2; break;	// CLV
+	case 0xd8: rP &= ~FLAG_D; rPC++; cyc += 2; break;	// CLD
+	case 0xf8: rP |= FLAG_D; rPC++; cyc += 2; break;	// SED
+
+	case 0xc2:	// REP #imm
+		rPC++;
+		rP &= ~fetch8();
+		if (rE)
+			rP |= 0x30;	// M and X can't be cleared in emulation mode
+		cyc += 3;
+		break;
+	case 0xe2:	// SEP #imm
+		rPC++;
+		rP |= fetch8();
+		if (!rE && (rP & FLAG_X)) {
+			rX &= 0xff;
+			rY &= 0xff;
+		}
+		cyc += 3;
+		break;
+	case 0xfb: {	// XCE
+		uint8_t c = rP & FLAG_C;
+		if (rE)
+			rP |= FLAG_C;
+		else
+			rP &= ~FLAG_C;
+		rE = c;
+		if (rE) {
+			rP |= 0x30;
+			rS = (rS & 0xff) | 0x0100;
+			rX &= 0xff;
+			rY &= 0xff;
+		}
+		rPC++;
+		cyc += 2;
+		break;
+	}
+
+	// the pushes
+	case 0x48: rPC++; push_r(rA, m8()); break;	// PHA
+	case 0xda: rPC++; push_r(rX, x8()); break;	// PHX
+	case 0x5a: rPC++; push_r(rY, x8()); break;	// PHY
+	case 0x08: rPC++; push_r(rP, 1); break;		// PHP
+	case 0x8b: rPC++; push_r(rB, 1); break;		// PHB
+	case 0x4b: rPC++; push_r(rK, 1); break;		// PHK
+	case 0x0b: rPC++; push_r(rD, 0); break;		// PHD
+
+	// the pulls
+	case 0x68: rPC++; pull_r(&rA, m8()); break;	// PLA
+	case 0xfa: rPC++; pull_r(&rX, x8()); break;	// PLX
+	case 0x7a: rPC++; pull_r(&rY, x8()); break;	// PLY
+	case 0x2b: rPC++; pull_r(&rD, 0); break;	// PLD
+	case 0xab: {	// PLB
+		uint16_t t = 0;
+		rPC++;
+		pull_r(&t, 1);
+		rB = t & 0xff;
+		break;
+	}
+	case 0x28:	// PLP
+		rPC++;
+		rP = pop();
+		p_changed();
+		cyc += 4;
+		break;
+
+	// the transfers
+	case 0xaa: rPC++; setreg(&rX, rA, x8()); cyc += 2; break;	// TAX
+	case 0xa8: rPC++; setreg(&rY, rA, x8()); cyc += 2; break;	// TAY
+	case 0xba: rPC++; setreg(&rX, rS, x8()); cyc += 2; break;	// TSX
+	case 0x9b: rPC++; setreg(&rY, rX, x8()); cyc += 2; break;	// TXY
+	case 0xbb: rPC++; setreg(&rX, rY, x8()); cyc += 2; break;	// TYX
+	case 0x8a: rPC++; setreg(&rA, rX, m8()); cyc += 2; break;	// TXA
+	case 0x98: rPC++; setreg(&rA, rY, m8()); cyc += 2; break;	// TYA
+	case 0x9a:	// TXS (no flags; in emulation mode S stays in page 1)
+		rPC++;
+		rS = rE ? ((rS & 0xff00) | (rX & 0xff)) : rX;
+		cyc += 2;
+		break;
+	case 0x1b:	// TCS
+		rPC++;
+		rS = rE ? ((rS & 0xff00) | (rA & 0xff)) : rA;
+		cyc += 2;
+		break;
+	case 0x5b: rPC++; rD = rA; nz16(rD); cyc += 2; break;	// TCD
+	case 0x7b: rPC++; rA = rD; nz16(rA); cyc += 2; break;	// TDC
+	case 0x3b: rPC++; rA = rS; nz16(rA); cyc += 2; break;	// TSC
+	case 0xeb:	// XBA
+		rPC++;
+		rA = (rA << 8) | (rA >> 8);
+		nz8(rA & 0xff);
+		cyc += 3;
+		break;
+
+	// INX INY DEX DEY
+	case 0xe8: rPC++; setreg(&rX, rX + 1, x8()); cyc += 2; break;
+	case 0xc8: rPC++; setreg(&rY, rY + 1, x8()); cyc += 2; break;
+	case 0xca: rPC++; setreg(&rX, rX - 1, x8()); cyc += 2; break;
+	case 0x88: rPC++; setreg(&rY, rY - 1, x8()); cyc += 2; break;
+
+	// the branches
+	case 0x80: op_branch(1); break;				// BRA
+	case 0x90: op_branch(!(rP & FLAG_C)); break;		// BCC
+	case 0xb0: op_branch(rP & FLAG_C); break;		// BCS
+	case 0xd0: op_branch(!(rP & FLAG_Z)); break;		// BNE
+	case 0xf0: op_branch(rP & FLAG_Z); break;		// BEQ
+	case 0x50: op_branch(!(rP & FLAG_V)); break;		// BVC
+	case 0x70: op_branch(rP & FLAG_V); break;		// BVS
+	case 0x10: op_branch(!(rP & FLAG_N)); break;		// BPL
+	case 0x30: op_branch(rP & FLAG_N); break;		// BMI
+	case 0x82: {	// BRL
+		uint16_t off;
+		rPC++;
+		off = fetch16();
+		rPC += off;
+		cyc += 4;
+		break;
+	}
+	case 0x62: {	// PER
+		uint16_t off;
+		rPC++;
+		off = fetch16();
+		push16(rPC + off);
+		cyc += 6;
+		break;
+	}
+
+	// the jumps and calls
+	case 0x4c:	// JMP $abs
+		rPC++;
+		rPC = fetch16();
+		cyc += 3;
+		break;
+	case 0x5c: {	// JML $abslong
+		uint16_t w;
+		rPC++;
+		w = fetch16();
+		rK = fetch8();
+		rPC = w;
+		cyc += 4;
+		break;
+	}
+	case 0x20: {	// JSR $abs
+		uint16_t w;
+		rPC++;
+		w = fetch16();
+		push16(rPC - 1);
+		rPC = w;
+		cyc += 6;
+		break;
+	}
+	case 0x22: {	// JSL $abslong
+		uint16_t w;
+		uint8_t bk;
+		rPC++;
+		w = fetch16();
+		bk = fetch8();
+		push(rK);
+		push16(rPC - 1);
+		rK = bk;
+		rPC = w;
+		cyc += 8;
+		break;
+	}
+	case 0x6c: {	// JMP ($abs): the pointer is in bank 0
+		uint16_t p, lo;
+		rPC++;
+		p = fetch16();
+		lo = rd(p);
+		rPC = lo | (rd((uint16_t)(p + 1)) << 8);
+		cyc += 5;
+		break;
+	}
+	case 0x7c:	// JMP ($abs,X): the pointer is in the program bank
+	case 0xfc: {	// JSR ($abs,X)
+		uint16_t p, lo, w;
+		rPC++;
+		p = fetch16() + rX;
+		lo = rd(((uint32_t)rK << 16) | p);
+		w = lo | (rd(((uint32_t)rK << 16) | (uint16_t)(p + 1)) << 8);
+		if (opc == 0xfc) {
+			push16(rPC - 1);
+			cyc += 8;
+		} else
+			cyc += 6;
+		rPC = w;
+		break;
+	}
+	case 0xdc: {	// JML [$abs]: the pointer is in bank 0
+		uint16_t p, lo, hi;
+		rPC++;
+		p = fetch16();
+		lo = rd(p);
+		hi = rd((uint16_t)(p + 1));
+		rK = rd((uint16_t)(p + 2));
+		rPC = lo | (hi << 8);
+		cyc += 6;
+		break;
+	}
+	case 0x60:	// RTS
+		rPC = pop16() + 1;
+		cyc += 6;
+		break;
+	case 0x6b:	// RTL
+		rPC = pop16() + 1;
+		rK = pop();
+		cyc += 6;
+		break;
+	case 0x40:	// RTI
+		rP = pop();
+		p_changed();
+		rPC = pop16();
+		cyc += 6;
+		if (!rE) {
+			rK = pop();
+			cyc += 1;
+		}
+		break;
+
+	case 0xf4:	// PEA $abs
+		rPC++;
+		push16(fetch16());
+		cyc += 5;
+		break;
+	case 0xd4: {	// PEI (dp): pushes the 16 bits at the direct page address
+		uint8_t o;
+		uint16_t t;
+		rPC++;
+		o = fetch8();
+		t = o + rD;
+		push16(rd16W(t));
+		cyc += 6;
+		if (rD & 0xff)
+			cyc++;
+		break;
+	}
+
+	case 0xcb:	// WAI: stop until the IRQ line is up (then take it, or with I set, go on)
+		rPC++;
+		cyc += 3;
+		if (!g_mem_irq_line)
+			waiting = 1;
+		break;
+
+	// MVN ($54) and MVP ($44): the opcode, the destination bank, the source bank. Each time
+	// it runs it moves one byte, from the source bank at X to the destination bank at Y, and
+	// counts C (all 16 bits) down; MVN then steps X and Y up, MVP down. PC stays on the
+	// instruction until C has gone past 0. The data bank is left as the destination bank.
+	case 0x44:
+	case 0x54: {
+		uint8_t dstbk = rd(((uint32_t)rK << 16) | (uint16_t)(rPC + 1));
+		uint8_t srcbk = rd(((uint32_t)rK << 16) | (uint16_t)(rPC + 2));
+		int delta = (opc == 0x54) ? 1 : -1;
+		wr(((uint32_t)dstbk << 16) | rY, rd(((uint32_t)srcbk << 16) | rX));
+		rB = dstbk;
+		if (x8()) {
+			rX = (rX & 0xff00) | ((rX + delta) & 0xff);
+			rY = (rY & 0xff00) | ((rY + delta) & 0xff);
+		} else {
+			rX += delta;
+			rY += delta;
+		}
+		rA--;
+		if (rA == 0xffff)
+			rPC += 3;
+		cyc += 7;
+		break;
+	}
+	}
+}
+
+// ---- the interface
+
+// one step: an instruction, the interrupt, or a cycle of waiting (WAI)
+AI void one_step(void)
+{
+	if (halt)
+		return;			// STP/BRK stopped the processor
+	if (waiting) {
+		if (!g_mem_irq_line) {
+			cyc += 3;
+			return;		// WAI: still waiting
+		}
+		waiting = 0;		// (with interrupts disabled it just goes on)
+	}
+	if (g_mem_irq_line && !(rP & FLAG_I)) {
+		cpu_irq();
+		return;
+	}
+	if (traceflag) {
+		disass();
+		execute();
+		show_trace();
+	} else
+		execute();
+}
+
+int engine_65816_run(int a_steps)
+{
+	int i;
+	for (i = 0; i < a_steps; ++i)
+		one_step();
+	return a_steps;
+}
+
+void engine_65816_step()
+{
+	one_step();
+}
+
+void engine_65816_reset()
+{
+	cpu_reset();
+	waiting = 0;
+	halt = 0;		// a reset starts a stopped CPU again
+}
+
+int engine_65816_init(unsigned char *a_memory, int a_traceflag)
+{
+	cyc = 0;
+	halt = 0;
+	traceflag = a_traceflag;
+	mem = a_memory;
+	engine_65816_reset();
+	return 0;
+}
+
+long engine_65816_cycle_count()
+{
+	return cyc;
+}
+
+int engine_65816_halted()
+{
+	if (waiting && !g_mem_irq_line)
+		return 1;		// WAI: nothing to do until an interrupt
+	return halt;
+}
+
+void engine_65816_get_regs(engine_65816_regs *a_r)
+{
+	a_r->a = rA; a_r->x = rX; a_r->y = rY; a_r->s = rS; a_r->d = rD; a_r->pc = rPC;
+	a_r->p = rP; a_r->b = rB; a_r->k = rK; a_r->e = rE;
+	a_r->halted = halt; a_r->waiting = waiting;
+	a_r->cycles = cyc;
+}
+
+void engine_65816_set_regs(const engine_65816_regs *a_r)
+{
+	rA = a_r->a; rX = a_r->x; rY = a_r->y; rS = a_r->s; rD = a_r->d; rPC = a_r->pc;
+	rP = a_r->p; rB = a_r->b; rK = a_r->k; rE = a_r->e ? 1 : 0;
+	halt = a_r->halted; waiting = a_r->waiting;
+	cyc = a_r->cycles;
 }

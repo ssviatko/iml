@@ -482,3 +482,11 @@ clean:
 	rm -rf vinecrown/__pycache__
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 
+
+# the 65816 engine against the old one (test/e65816/README)
+E65816T = test/e65816
+e65816test: 65816_engine.c legacy/65816_engine.c $(E65816T)/rtest.c $(E65816T)/old_wrap.c $(E65816T)/new_wrap.c $(E65816T)/common.h
+	$(CC) -O2 -w -I. -I$(E65816T) $(E65816T)/rtest.c $(E65816T)/old_wrap.c $(E65816T)/new_wrap.c -DE65816_HOOKED -o $(E65816T)/e65816test_h
+	$(CC) -O2 -w -I. -I$(E65816T) $(E65816T)/rtest.c $(E65816T)/old_wrap.c $(E65816T)/new_wrap.c -o $(E65816T)/e65816test_f
+	$(E65816T)/e65816test_h 20000000 1
+	$(E65816T)/e65816test_f 20000000 0
