@@ -62,6 +62,7 @@ fvariable rr  fvariable ri
 
 \ One point: (x, y) of the run_xsize by run_ysize picture
 : point ( -- )
+  escape?
   run_blocksize @ 1 = if
     x @ run_blocksize @ *  y @ run_blocksize @ *
     run_blocksize @ run_blocksize @ $0fff fillRect then
@@ -81,7 +82,6 @@ fvariable rr  fvariable ri
 : generate ( -- )
   0 y !
   begin y @ run_ysize @ < while
-    escape?
     0 x !
     begin x @ run_xsize @ < while
       point
@@ -95,8 +95,9 @@ fvariable rr  fvariable ri
   runc @ run_count @ 1- <
   if run_blocksize @ 4 < 0= else run_blocksize @ 1 < 0= then ;
 
-: mandelzoom_gen ( frac_centerx frac_centery frac_size frac_aspectr
-                   xsize ysize blocksize run_count -- )
+\ ( frac_centerx frac_centery frac_size frac_aspectr
+\   xsize ysize blocksize run_count -- )
+: mandelzoom_gen
   run_count ! blocksize ! ysize ! xsize !
   frac_aspectr f! frac_size f! frac_centery f! frac_centerx f!
   \ generate color map
