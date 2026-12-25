@@ -57,6 +57,8 @@ IO_VIEWPAGE	= IO+$18
 IO_DRAWPAGE	= IO+$19
 IO_VIDMODE	= IO+$20
 IO_TICKS	= IO+$24
+IO_GR_NEARCOLOR	= IO+$6d	; the color stepper: the color (2 bytes)
+IO_GR_NEARLATCH	= IO+$6f	; (write) the next nearest color
 IO_CLOCK_MS	= IO+$a8
 IO_CLOCK_HOUR	= IO+$aa
 IO_CLOCK_MIN	= IO+$ab
@@ -3045,6 +3047,133 @@ fzx_invert:
 	sta 2,x
 fzx_invert_r:	rtl
 
+; CAND COR CXOR CINVERT, SAND SOR SXOR SINVERT ( x1 x2 -- x3 ) ( x -- x' ): the logic on
+; the low 8 (C) or 16 (S) bits only, x1's other bits left as they are. 2AND 2OR 2XOR
+; ( d1 d2 -- d3 ), 2INVERT ( d -- d' ): on doubles (64 bits)
+	+HEAD 0, "CAND"
+fzx_cand:
+	lda 0,x
+	ora #$ff00
+	and 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "COR"
+fzx_cor:
+	lda 0,x
+	and #$00ff
+	ora 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "CXOR"
+fzx_cxor:
+	lda 0,x
+	and #$00ff
+	eor 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "CINVERT"
+fzx_cinvert:
+	lda 0,x
+	eor #$00ff
+	sta 0,x
+	rtl
+	+HEAD 0, "SAND"
+fzx_sand:
+	lda 0,x
+	and 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "SOR"
+fzx_sor:
+	lda 0,x
+	ora 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "SXOR"
+fzx_sxor:
+	lda 0,x
+	eor 4,x
+	sta 4,x
+	+POPS
+	rtl
+	+HEAD 0, "SINVERT"
+fzx_sinvert:
+	lda 0,x
+	eor #$ffff
+	sta 0,x
+	rtl
+	+HEAD 0, "2AND"
+fzx_2and:
+	lda 0,x
+	and 8,x
+	sta 8,x
+	lda 2,x
+	and 10,x
+	sta 10,x
+	lda 4,x
+	and 12,x
+	sta 12,x
+	lda 6,x
+	and 14,x
+	sta 14,x
+	+POPS
+	+POPS
+	rtl
+	+HEAD 0, "2OR"
+fzx_2or:
+	lda 0,x
+	ora 8,x
+	sta 8,x
+	lda 2,x
+	ora 10,x
+	sta 10,x
+	lda 4,x
+	ora 12,x
+	sta 12,x
+	lda 6,x
+	ora 14,x
+	sta 14,x
+	+POPS
+	+POPS
+	rtl
+	+HEAD 0, "2XOR"
+fzx_2xor:
+	lda 0,x
+	eor 8,x
+	sta 8,x
+	lda 2,x
+	eor 10,x
+	sta 10,x
+	lda 4,x
+	eor 12,x
+	sta 12,x
+	lda 6,x
+	eor 14,x
+	sta 14,x
+	+POPS
+	+POPS
+	rtl
+	+HEAD 0, "2INVERT"
+fzx_2invert:
+	lda 0,x
+	eor #$ffff
+	sta 0,x
+	lda 2,x
+	eor #$ffff
+	sta 2,x
+	lda 4,x
+	eor #$ffff
+	sta 4,x
+	lda 6,x
+	eor #$ffff
+	sta 6,x
+	rtl
+
 	+HEADI 0, "NEGATE", fzx_negate_r-fzx_negate
 fzx_negate:
 	sec
@@ -3121,6 +3250,111 @@ fzx_rshift:
 	bne @l
 @r:
 fzx_rshift_r:	rtl
+
+; CLSHIFT CRSHIFT SLSHIFT SRSHIFT ( x u -- x' ): x's low 8 (C) or 16 (S) bits shifted u
+; places, zeros coming in (logical), the rest of x left as it is. 2LSHIFT 2RSHIFT
+; ( d u -- d' ): the 64 bit double d shifted u places (logical)
+	+HEAD 0, "CLSHIFT"
+fzx_clshift:
+	lda #$00ff
+	brl fz_nlsh
+	+HEAD 0, "SLSHIFT"
+fzx_slshift:
+	lda #$ffff
+fz_nlsh:
+	sta w1
+	jsr fz_ncnt		; Y = the count, A = x AND w1; carry: 16 or more
+	bcs fz_nshz
+	cpy #0
+	beq fz_nmrg
+@l:	asl
+	dey
+	bne @l
+	bra fz_nmrg
+fz_nshz:
+	lda #0
+fz_nmrg:			; x's low word = its bits outside w1 + A's in it
+	and w1
+	pha
+	lda w1
+	eor #$ffff
+	and 0,x
+	ora 1,s
+	sta 0,x
+	pla
+	rtl
+fz_ncnt:			; drop the count u into Y (carry set if it's 16 or more); A = the
+	lda 2,x			; new TOS's low word AND w1
+	bne @b
+	ldy 0,x
+	+POPS
+	lda 0,x
+	and w1
+	cpy #16
+	rts
+@b:	+POPS
+	sec
+	rts
+	+HEAD 0, "CRSHIFT"
+fzx_crshift:
+	lda #$00ff
+	brl fz_nrsh
+	+HEAD 0, "SRSHIFT"
+fzx_srshift:
+	lda #$ffff
+fz_nrsh:
+	sta w1
+	jsr fz_ncnt
+	bcs fz_nshz
+	cpy #0
+	beq fz_nmrg
+@l:	lsr
+	dey
+	bne @l
+	bra fz_nmrg
+
+	+HEAD 0, "2LSHIFT"	; ( d u -- d' ): the high cell at 0,x, the low one at 4,x
+fzx_2lshift:
+	jsr fz_2cnt
+	bcs fz_2shz
+	cpy #0
+	beq @r
+@l:	asl 4,x
+	rol 6,x
+	rol 0,x
+	rol 2,x
+	dey
+	bne @l
+@r:	rtl
+fz_2shz:
+	stz 0,x
+	stz 2,x
+	stz 4,x
+	stz 6,x
+	rtl
+fz_2cnt:			; drop the count into Y: carry set if it's 64 or more
+	lda 2,x
+	bne @b
+	ldy 0,x
+	+POPS
+	cpy #64
+	rts
+@b:	+POPS
+	sec
+	rts
+	+HEAD 0, "2RSHIFT"
+fzx_2rshift:
+	jsr fz_2cnt
+	bcs fz_2shz
+	cpy #0
+	beq @r
+@l:	lsr 2,x
+	ror 0,x
+	ror 6,x
+	ror 4,x
+	dey
+	bne @l
+@r:	rtl
 
 	+HEADI 0, "ABS", fzx_abs_r-fzx_abs
 fzx_abs:
@@ -3306,7 +3540,7 @@ fzx_ssl:
 	+STOS d1
 	rtl
 
-	+HEADI 0, "S>D", fzx_stod_r-fzx_stod
+	+HEADI 0, "G>D", fzx_stod_r-fzx_stod
 fzx_stod:
 	+PUSHS
 	lda 6,x
@@ -3318,10 +3552,102 @@ fzx_stod:
 	sta 2,x
 fzx_stod_r:	rtl
 
-	+HEADI 0, "D>S", fzx_dtos_r-fzx_dtos
+	+HEADI 0, "D>G", fzx_dtos_r-fzx_dtos
 fzx_dtos:
 	+POPS
 fzx_dtos_r:	rtl
+
+; The conversions between the sizes: C a character (8 bits), S a short (16), G a single
+; cell (32), D a double (64). Each reads only its source's bits. Widening sign extends
+; (C>S C>G C>D S>G S>D G>D), or zero extends with a U in front (UC>S UC>G UC>D US>G US>D
+; UG>D); narrowing keeps the low bits, the rest of the cell 0 (S>C G>C D>C G>S D>S D>G)
+	+HEAD 0, "C>G"
+fzx_ctog:
+	jsr fz_c2g
+	rtl
+fz_c2g:	lda 0,x			; the low byte, sign extended
+	and #$00ff
+	bit #$0080
+	beq fz_sxa
+	ora #$ff00
+fz_sxa:	sta 0,x			; A = the low word: the high word its sign
+	asl
+	lda #0
+	adc #$ffff
+	eor #$ffff
+	sta 2,x
+	rts
+	+HEAD 0, "C>S"
+fzx_ctos:
+	jsr fz_c2g
+	rtl
+	+HEAD 0, "S>G"
+fzx_stog:
+	lda 0,x
+	jsr fz_sxa
+	rtl
+	+HEAD 0, "C>D"
+fzx_ctod:
+	jsr fz_c2g
+	bra fz_g2d
+	+HEAD 0, "S>D"
+fzx_sstod:
+	lda 0,x
+	jsr fz_sxa
+fz_g2d:	+PUSHS			; the high cell: the sign
+	lda 6,x
+	sta 0,x
+	sta 2,x
+	rtl
+	+HEAD 0, "UC>G"
+fzx_uctog:
+	lda 0,x
+	and #$00ff
+	sta 0,x
+	stz 2,x
+	rtl
+	+HEAD 0, "UC>S"
+fzx_uctos:
+	brl fzx_uctog
+	+HEAD 0, "S>C"
+fzx_stoc:
+	brl fzx_uctog
+	+HEAD 0, "G>C"
+fzx_gtoc:
+	brl fzx_uctog
+	+HEAD 0, "US>G"
+fzx_ustog:
+	stz 2,x
+	rtl
+	+HEAD 0, "G>S"
+fzx_gtos:
+	stz 2,x
+	rtl
+	+HEAD 0, "UC>D"
+fzx_uctod:
+	lda 0,x
+	and #$00ff
+	sta 0,x
+	bra fzx_ustod
+	+HEAD 0, "US>D"
+fzx_ustod:
+	stz 2,x
+	bra fzx_ugtod
+	+HEAD 0, "UG>D"
+fzx_ugtod:
+	+PUSHS
+	stz 0,x
+	stz 2,x
+	rtl
+	+HEAD 0, "D>C"
+fzx_dtoc:
+	+POPS
+	brl fzx_uctog
+	+HEAD 0, "D>S"
+fzx_dtosh:
+	+POPS
+	stz 2,x
+	rtl
 
 	+HEADI 0, "D+", fzx_dplus_r-fzx_dplus
 fzx_dplus:
@@ -7794,7 +8120,7 @@ fz_fint:			; FPINT = the 64 bit integer DQ
 	sta FPINT+6
 	rts
 
-	+HEAD 0, "S>F"
+	+HEAD 0, "G>F"
 fzx_stof:
 	jsl KB+fzx_stod
 	jml KB+fzx_dtof
@@ -7839,7 +8165,7 @@ fzx_ftod:
 	jsr fz_dpushq
 	rtl
 
-	+HEAD 0, "F>S"
+	+HEAD 0, "F>G"
 fzx_ftos:
 	jsr fz_ftoint
 	+PUSHR dq
@@ -8088,6 +8414,7 @@ GFX_GRADCIRCLE	= 43
 GFX_DITHER	= 44
 GFX_TEXT	= 45
 GFX_TEXTWIDTH	= 46
+GFX_PIXAT	= 48
 
 fg_fc:	+THROWN -24
 
@@ -8223,6 +8550,27 @@ fzx_grcolorf:
 	lda #GFX_GETPEN
 	jsr fz_gsys
 	+PUSHR FZ_GBLK
+	rtl
+
+	+HEAD 0, "PIXAT"	; ( x y -- c ) the colour of a pixel (12 bits: no fill bits)
+fzx_pixat:
+	lda #2
+	jsr fz_gpop
+	lda #GFX_PIXAT
+	jsr fz_gsys
+	+PUSHR FZ_GBLK
+	rtl
+
+	+HEAD 0, "NEARCOLOR"	; ( c -- c' ) a color near c: the color stepper (IO_GR_NEARCOLOR)
+fzx_nearcolor:
+	lda 0,x
+	sta IO_GR_NEARCOLOR	; (16 bits: the low byte, then the high one)
+	+SB
+	sta IO_GR_NEARLATCH
+	+WB
+	lda IO_GR_NEARCOLOR
+	sta 0,x
+	stz 2,x
 	rtl
 
 	+HEAD 0, "PLOT"		; ( x y -- )

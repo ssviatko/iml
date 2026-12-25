@@ -99,10 +99,52 @@ XOR ( x1 x2 -- x3 )
   Bitwise exclusive or.
 INVERT ( x -- x' )
   Flip every bit (0 INVERT is -1).
+CAND ( x1 x2 -- x3 )
+  AND on the low 8 bits only: x1's other bits stay as they are (and x2's
+  high bits count for nothing). $1234 $0F CAND is $1204.
+COR ( x1 x2 -- x3 )
+  OR on the low 8 bits only: $1234 $FF00 COR is $1234, $1234 $0F COR $123F.
+CXOR ( x1 x2 -- x3 )
+  XOR on the low 8 bits only: $1234 $FFFF CXOR is $12CB.
+CINVERT ( x -- x' )
+  Flip the low 8 bits only: $1234 CINVERT is $12CB.
+SAND ( x1 x2 -- x3 )
+  AND on the low 16 bits (a short): x1's high 16 bits stay as they are.
+SOR ( x1 x2 -- x3 )
+  OR on the low 16 bits only.
+SXOR ( x1 x2 -- x3 )
+  XOR on the low 16 bits only.
+SINVERT ( x -- x' )
+  Flip the low 16 bits only: 0 SINVERT is $FFFF.
+2AND ( d1 d2 -- d3 )
+  AND on doubles (64 bits).
+2OR ( d1 d2 -- d3 )
+  OR on doubles.
+2XOR ( d1 d2 -- d3 )
+  XOR on doubles.
+2INVERT ( d -- d' )
+  Flip all 64 bits of a double.
 LSHIFT ( x u -- x' )
   Shift left u places (zeros come in).
 RSHIFT ( x u -- x' )
   Shift right u places, zeros coming in at the top (unsigned).
+CLSHIFT ( x u -- x' )
+  Shift x's low 8 bits (a character) left u places, zeros coming in. Only
+  those 8 bits change: the rest of x stays as it is. 200 1 CLSHIFT is 144
+  (200 1 LSHIFT is 400); $12FF 4 CLSHIFT is $12F0.
+CRSHIFT ( x u -- x' )
+  Shift x's low 8 bits right u places, zeros coming in; the rest of x stays.
+  $1280 7 CRSHIFT is $1201.
+SLSHIFT ( x u -- x' )
+  As CLSHIFT for a short: x's low 16 bits shift, the high 16 stay.
+SRSHIFT ( x u -- x' )
+  As CRSHIFT for a short: $FFFE 1 SRSHIFT is $7FFF, and -2 1 SRSHIFT is
+  $FFFF7FFF (the high 16 bits stay). A short from S@ is sign extended, so
+  $FFFE stored with S! comes back as -2: SRSHIFT then S! gives $7FFF.
+2LSHIFT ( d u -- d' )
+  Shift the double d (64 bits) left u places, zeros coming in.
+2RSHIFT ( d u -- d' )
+  Shift the double d right u places, zeros coming in at the top (unsigned).
 M* ( n1 n2 -- d )
   Multiply, the whole 64 bit signed product.
 UM* ( u1 u2 -- ud )
@@ -432,7 +474,7 @@ UD. ( ud -- )
   Print an unsigned double.
 <# ( -- )
   Start a pictured number (built right to left in a buffer).
-    : .time ( secs -- ) s>d <# # 6 base ! # decimal [char] : hold #s #> type ;
+    : .time ( secs -- ) g>d <# # 6 base ! # decimal [char] : hold #s #> type ;
 # ( ud -- ud' )
   Add the next digit.
 #S ( ud -- 0 0 )
@@ -660,10 +702,47 @@ HELP ( "name" -- )
   2! stores it, 2@ fetches it, 2CONSTANT names one, 2LITERAL compiles one.
     2variable big  $c0edbabedeadbeefUL big 2!  big 2@ hex ud. decimal
   On the stack: 2DUP 2DROP 2SWAP 2OVER, and 2>R 2R@ 2R>.
-S>D ( n -- d )
-  A cell to a double (sign extended).
-D>S ( d -- n )
-  A double to a cell (its low cell).
+C>S ( c -- s )
+  The conversions between the sizes: C a character (8 bits), S a short (16),
+  G a single cell (32, the G is used only where a size must be named), D a
+  double (64), F a real. Each reads only its source's bits. Widening sign
+  extends; with a U in front it zero extends. Narrowing keeps the low bits
+  (the rest of the cell 0). C>S: the low 8 bits, sign extended: $FF C>S is -1.
+C>G ( c -- n )
+  The low 8 bits, sign extended: $80 C>G is -128.
+C>D ( c -- d )
+  The low 8 bits, sign extended to a double.
+S>G ( s -- n )
+  The low 16 bits, sign extended: $FFFE S>G is -2.
+S>D ( s -- d )
+  The low 16 bits, sign extended to a double.
+G>D ( n -- d )
+  A cell to a double, sign extended (standard Forth calls this S>D).
+    : .time ( secs -- ) g>d <# # 6 base ! # decimal [char] : hold #s #> type ;
+UC>S ( c -- s )
+  The low 8 bits, zero extended: $FF UC>S is 255.
+UC>G ( c -- u )
+  The low 8 bits, zero extended.
+UC>D ( c -- ud )
+  The low 8 bits, zero extended to a double.
+US>G ( s -- u )
+  The low 16 bits, zero extended: -2 US>G is 65534.
+US>D ( s -- ud )
+  The low 16 bits, zero extended to a double.
+UG>D ( u -- ud )
+  A cell to a double, zero extended: -1 UG>D is 4294967295.
+S>C ( s -- c )
+  The low 8 bits: $1234 S>C is $34.
+G>C ( n -- c )
+  The low 8 bits: -1 G>C is 255.
+D>C ( d -- c )
+  The low 8 bits of a double.
+G>S ( n -- s )
+  The low 16 bits: -2 G>S is 65534.
+D>S ( d -- s )
+  The low 16 bits of a double.
+D>G ( d -- n )
+  A double to a cell: its low cell (standard Forth calls this D>S).
 D+ ( d1 d2 -- d3 )
   Add.
 D- ( d1 d2 -- d3 )
@@ -715,7 +794,7 @@ UD.R ( ud width -- )
   A real is written with an exponent or an R: 1.5E3 -2.5e-3 1E 3.14R 2R. It
   takes three cells on the data stack (12 bytes in memory: FLOATS, F@, F!),
   so the usual stack words don't apply: use FDUP FSWAP etc. Real words and
-  integer words use the same stack, so mixing is fine (S>F, F>S).
+  integer words use the same stack, so mixing is fine (G>F, F>G).
     2R fsqrt f.   prints 1.414213562373095
 F+ ( r1 r2 -- r3 )
   Add.
@@ -809,12 +888,12 @@ FCONSTANT ( r "name" -- )
     9.81R fconstant g
 FLITERAL ( r -- )
   Compile a real as a number. Immediate.
-S>F ( n -- r )
-  A cell to a real.
+G>F ( n -- r )
+  A cell to a real (standard Forth calls this S>F).
 D>F ( d -- r )
   A double to a real.
-F>S ( r -- n )
-  A real to a cell (toward zero).
+F>G ( r -- n )
+  A real to a cell, toward zero (standard Forth calls this F>S).
 F>D ( r -- d )
   A real to a double (toward zero; too big: error -43).
 >FLOAT ( c-addr u -- r true | false )
@@ -857,6 +936,18 @@ GRCOLOR ( c -- )
   The colour to draw with (0-15, or 16 bits in modes 4-6).
 GRCOLOR@ ( -- c )
   The colour drawn with.
+PIXAT ( x y -- c )
+  The colour of the pixel (x, y) on DRAWPAGE: 0-15 in modes 0-3, the 12
+  bits $RGB in modes 4-6 (a pixel's other bits, such as fill mode's, are
+  left out). Off the screen: THROW -24.
+    6 gr $f00 grcolor 10 10 plot 10 10 pixat . 9 text
+NEARCOLOR ( c -- c' )
+  A colour near c ($RGB): red, green and blue each stay the same half the
+  time, or move 1 up or down (kept 0-15), and c' is never c itself. The
+  hardware's colour stepper (IO_GR_NEARCOLOR, $DFFC6D; $E06D on the Z80).
+  A palette that drifts from colour to colour:
+    6 gr $048 16 0 do dup grcolor i 20 * 0 over 19 + 40 fillrectangle
+    nearcolor loop drop key drop 9 text
 PLOT ( x y -- )
   A point.
 LINE ( x1 y1 x2 y2 -- )

@@ -51,6 +51,8 @@ IO_CLOCK_DOM	equ IO+$ae
 IO_CLOCK_YEAR	equ IO+$af
 IO_CLOCK_UPD	equ IO+$b2
 IO_TICKS	equ IO+$24
+IO_GR_NEARCOLOR	equ IO+$6d	; the color stepper: the color (2 bytes, little endian)
+IO_GR_NEARLATCH	equ IO+$6f	; (write) the next nearest color
 
 MLIVEC		equ $1010	; the MLI (JSR; D6.B the call, A6 the parameters)
 FILERVEC	equ $1018	; the ROM filer
@@ -2039,6 +2041,62 @@ fzx_xor_r:	rts
 	not.l d7
 fzx_invert_r:	rts
 
+; CAND COR CXOR CINVERT, SAND SOR SXOR SINVERT ( x1 x2 -- x3 ) ( x -- x' ): the logic on
+; the low 8 (C) or 16 (S) bits only, x1's other bits left as they are. 2AND 2OR 2XOR
+; ( d1 d2 -- d3 ), 2INVERT ( d -- d' ): on doubles (64 bits)
+	HEAD fzx_cand,0,"CAND"
+	or.l #$ffffff00,d7
+	and.l (a5)+,d7
+	rts
+	HEAD fzx_cor,0,"COR"
+	and.l #$ff,d7
+	or.l (a5)+,d7
+	rts
+	HEAD fzx_cxor,0,"CXOR"
+	and.l #$ff,d7
+	move.l (a5)+,d0
+	eor.l d0,d7
+	rts
+	HEAD fzx_cinvert,0,"CINVERT"
+	eor.l #$ff,d7
+	rts
+	HEAD fzx_sand,0,"SAND"
+	or.l #$ffff0000,d7
+	and.l (a5)+,d7
+	rts
+	HEAD fzx_sor,0,"SOR"
+	and.l #$ffff,d7
+	or.l (a5)+,d7
+	rts
+	HEAD fzx_sxor,0,"SXOR"
+	and.l #$ffff,d7
+	move.l (a5)+,d0
+	eor.l d0,d7
+	rts
+	HEAD fzx_sinvert,0,"SINVERT"
+	eor.l #$ffff,d7
+	rts
+	HEAD fzx_2and,0,"2AND"
+	move.l (a5)+,d0		; (d2's low cell; d7 its high one)
+	and.l (a5)+,d7
+	and.l d0,(a5)
+	rts
+	HEAD fzx_2or,0,"2OR"
+	move.l (a5)+,d0		; (d2's low cell; d7 its high one)
+	or.l (a5)+,d7
+	or.l d0,(a5)
+	rts
+	HEAD fzx_2xor,0,"2XOR"
+	move.l (a5)+,d0
+	move.l (a5)+,d1
+	eor.l d1,d7
+	eor.l d0,(a5)
+	rts
+	HEAD fzx_2invert,0,"2INVERT"
+	not.l d7
+	not.l (a5)
+	rts
+
 	HEADI fzx_negate,0,"NEGATE"
 	neg.l d7
 fzx_negate_r:	rts
@@ -2070,6 +2128,77 @@ fzx_lshift_r:	rts
 	move.l (a5)+,d7
 	lsr.l d0,d7
 fzx_rshift_r:	rts
+
+; CLSHIFT CRSHIFT SLSHIFT SRSHIFT ( x u -- x' ): x's low 8 (C) or 16 (S) bits shifted u
+; places, zeros coming in (logical), the rest of x left as it is. 2LSHIFT 2RSHIFT
+; ( d u -- d' ): the 64 bit double d shifted u places (logical)
+	HEAD fzx_clshift,0,"CLSHIFT"
+	move.l #$ff,d1
+	bra.s fz_nlsh
+	HEAD fzx_slshift,0,"SLSHIFT"
+	move.l #$ffff,d1
+fz_nlsh:
+	bsr.s fz_ncnt
+	bcc.s fz_nmrg
+	lsl.l d0,d2
+	bra.s fz_nmrg
+	HEAD fzx_crshift,0,"CRSHIFT"
+	move.l #$ff,d1
+	bra.s fz_nrsh
+	HEAD fzx_srshift,0,"SRSHIFT"
+	move.l #$ffff,d1
+fz_nrsh:
+	bsr.s fz_ncnt
+	bcc.s fz_nmrg
+	lsr.l d0,d2
+fz_nmrg:			; x = x's other bits (outside the mask D1) + D2's in it
+	and.l d1,d2
+	not.l d1
+	and.l d1,d7
+	or.l d2,d7
+	rts
+fz_ncnt:			; D0 = the count (dropped), D7 = x, D2 = x AND D1. carry clear (and
+	move.l d7,d0		; D2 = 0) if the count is 16 or more
+	move.l (a5)+,d7
+	move.l d7,d2
+	and.l d1,d2
+	cmp.l #16,d0
+	bcs.s .r
+	moveq #0,d2		; (carry clear)
+.r:	rts
+
+	HEAD fzx_2lshift,0,"2LSHIFT"	; ( d u -- d' )
+	move.l d7,d0
+	move.l (a5)+,d7		; the high cell
+	move.l (a5),d1		; the low one
+	cmp.l #64,d0
+	bcc.s fz_2shz
+	tst.l d0
+	beq.s .r
+.l:	add.l d1,d1
+	addx.l d7,d7
+	subq.l #1,d0
+	bne.s .l
+.r:	move.l d1,(a5)
+	rts
+fz_2shz:
+	moveq #0,d7
+	clr.l (a5)
+	rts
+	HEAD fzx_2rshift,0,"2RSHIFT"	; ( d u -- d' )
+	move.l d7,d0
+	move.l (a5)+,d7
+	move.l (a5),d1
+	cmp.l #64,d0
+	bcc.s fz_2shz
+	tst.l d0
+	beq.s .r
+.l:	lsr.l #1,d7
+	roxr.l #1,d1
+	subq.l #1,d0
+	bne.s .l
+.r:	move.l d1,(a5)
+	rts
 
 	HEADI fzx_abs,0,"ABS"
 	tst.l d7
@@ -2199,15 +2328,71 @@ fz_ssmod:			; ( n1 n2 n3 -- ) D1 = n1*n2/n3, D0 = the remainder
 	move.l d1,d7
 	rts
 
-	HEADI fzx_stod,0,"S>D"
+	HEADI fzx_stod,0,"G>D"
 	move.l d7,-(a5)
 	add.l d7,d7
 	subx.l d7,d7
 fzx_stod_r:	rts
 
-	HEADI fzx_dtos,0,"D>S"
+	HEADI fzx_dtos,0,"D>G"
 	move.l (a5)+,d7
 fzx_dtos_r:	rts
+
+; The conversions between the sizes: C a character (8 bits), S a short (16), G a single
+; cell (32), D a double (64). Each reads only its source's bits. Widening sign extends
+; (C>S C>G C>D S>G S>D G>D), or zero extends with a U in front (UC>S UC>G UC>D US>G US>D
+; UG>D); narrowing keeps the low bits, the rest of the cell 0 (S>C G>C D>C G>S D>S D>G)
+	HEAD fzx_ctog,0,"C>G"
+fz_c2g:	ext.w d7
+	ext.l d7
+	rts
+	HEAD fzx_ctos,0,"C>S"
+	bra.s fz_c2g
+	HEAD fzx_stog,0,"S>G"
+	ext.l d7
+	rts
+	HEAD fzx_ctod,0,"C>D"
+	ext.w d7
+	ext.l d7
+	bra.s fz_g2d
+	HEAD fzx_sstod,0,"S>D"
+	ext.l d7
+fz_g2d:	move.l d7,-(a5)		; (the high cell: the sign)
+	add.l d7,d7
+	subx.l d7,d7
+	rts
+	HEAD fzx_uctog,0,"UC>G"
+fz_lo8:	and.l #$ff,d7
+	rts
+	HEAD fzx_uctos,0,"UC>S"
+	bra.s fz_lo8
+	HEAD fzx_stoc,0,"S>C"
+	bra.s fz_lo8
+	HEAD fzx_gtoc,0,"G>C"
+	bra.s fz_lo8
+	HEAD fzx_ustog,0,"US>G"
+fz_lo16:
+	and.l #$ffff,d7
+	rts
+	HEAD fzx_gtos,0,"G>S"
+	bra.s fz_lo16
+	HEAD fzx_uctod,0,"UC>D"
+	and.l #$ff,d7
+	bra.s fz_ug2d
+	HEAD fzx_ustod,0,"US>D"
+	and.l #$ffff,d7
+	bra.s fz_ug2d
+	HEAD fzx_ugtod,0,"UG>D"
+fz_ug2d:
+	move.l d7,-(a5)
+	moveq #0,d7
+	rts
+	HEAD fzx_dtoc,0,"D>C"
+	move.l (a5)+,d7
+	bra fz_lo8
+	HEAD fzx_dtosh,0,"D>S"
+	move.l (a5)+,d7
+	bra fz_lo16
 
 	HEADI fzx_dplus,0,"D+"
 	move.l (a5)+,d0
@@ -4975,7 +5160,7 @@ fz_fint:			; FPINT = the 64 bit integer D0:D1 (high:low)
 	dbra d2,.b
 	rts
 
-	HEAD fzx_stof,0,"S>F"
+	HEAD fzx_stof,0,"G>F"
 	move.l d7,d1
 	move.l (a5)+,d7
 	move.l d1,d0
@@ -5013,7 +5198,7 @@ fz_ftoint:			; ( r -- ) D0:D1 = its integer part (truncated, 64 bits)
 	bsr fz_ftoint
 	bra fz_dpush
 
-	HEAD fzx_ftos,0,"F>S"
+	HEAD fzx_ftos,0,"F>G"
 	bsr fz_ftoint
 	move.l d7,-(a5)
 	move.l d1,d7
@@ -5211,6 +5396,7 @@ GFX_GRADCIRCLE	equ 43
 GFX_DITHER	equ 44
 GFX_TEXT	equ 45
 GFX_TEXTWIDTH	equ 46
+GFX_PIXAT	equ 48
 IO_VIEWPAGE	equ IO+$18
 IO_DRAWPAGE	equ IO+$19
 
@@ -5295,6 +5481,25 @@ fz_scrsz:			; the screen's size: D1 = width, D2 = height (pixels or characters)
 	bsr fz_gsys
 	move.l d7,-(a5)
 	move.l d1,d7
+	rts
+
+	HEAD fzx_pixat,0,"PIXAT"	; ( x y -- c ) the colour of a pixel (12 bits: no fill bits)
+	move.l d7,d2
+	move.l (a5)+,d1
+	moveq #GFX_PIXAT,d0
+	bsr fz_gsys
+	move.l d1,d7
+	rts
+
+	HEAD fzx_nearcolor,0,"NEARCOLOR"	; ( c -- c' ) a color near c: the color stepper
+	move.b d7,IO_GR_NEARCOLOR	; (little endian)
+	lsr.w #8,d7
+	move.b d7,IO_GR_NEARCOLOR+1
+	move.b d7,IO_GR_NEARLATCH
+	moveq #0,d7
+	move.b IO_GR_NEARCOLOR+1,d7
+	lsl.w #8,d7
+	move.b IO_GR_NEARCOLOR,d7
 	rts
 
 	HEAD fzx_plot,0,"PLOT"		; ( x y -- )

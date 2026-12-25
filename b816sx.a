@@ -783,7 +783,7 @@ sx_mfn:
 	jmp (sx_mfntab,x)
 sx_mfntab:
 	!word fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
-	!word fn_scrw,fn_scrh
+	!word fn_scrw,fn_scrh,fn_nearcolor,fn_pixat,fn_redcomp,fn_greencomp,fn_bluecomp
 
 ; MOUSEX, MOUSEY: where the mouse is (the ROM's MOUSE_STATE). MOUSEB: the button held,
 ; numbered as X does (1 left, 2 middle, 3 right; the lowest if more than one), or 0.
@@ -842,6 +842,74 @@ fn_mouseevent:
 	jmp fu_setw
 +	+LDD D_EVK
 	jmp fu_setw
+
+; NEARCOLOR(c): a color near c (0-$FFFF), from the color stepper (IO_GR_NEARCOLOR): red,
+; green and blue each stay the same half the time, or move 1 up or down (kept 0-15)
+fn_nearcolor:
+	+EXPECT '('
+	jsr evalint
+	lda d0
+	ora d0+2
+	ora d1+2
+	bne @fc
+	+EXPECT ')'
+	lda d1
+	sta IO_GR_NEARCOLOR		; (16 bits: the low byte, then the high one)
+	+A8
+	sta IO_GR_NEARLATCH
+	+A16
+	lda IO_GR_NEARCOLOR
+	jmp fu_setw
+@fc:
+	jmp fcerr
+
+; PIXAT(x, y): the color of the pixel (x, y) on DRAWPAGE (system ROM GFX_PIXAT): 0-15 in
+; modes 0-3, the 12 bits $RGB in modes 4-6 (no fill mode bits). Off the screen, or not a
+; graphics mode: Illegal function call
+fn_pixat:
+	lda #2
+	tax
+	jsr gf_ga
+	+LDD32 D_GARG,d1
+	+LDD32 D_GARG+4,d2
+	lda #48				; GFX_PIXAT
+	jsr gsys
+	lda d1
+	jmp fu_setw
+
+; REDCOMP(c), GREENCOMP(c), BLUECOMP(c): red, green or blue of the color c ($RGB,
+; 0-&HFFFF), 0-15
+fn_redcomp:
+	lda #8
+	bra fn_comp
+fn_greencomp:
+	lda #4
+	bra fn_comp
+fn_bluecomp:
+	lda #0
+fn_comp:
+	pha
+	+EXPECT '('
+	jsr evalint
+	lda d0
+	ora d0+2
+	ora d1+2
+	bne @fc
+	+EXPECT ')'
+	plx				; the shift
+	lda d1
+	cpx #0
+	beq @m
+@s:
+	lsr
+	dex
+	bne @s
+@m:
+	and #$000f
+	jmp fu_setw
+@fc:
+	pla
+	jmp fcerr
 
 ; SCRW, SCRH: the screen's size in the mode now in use, in the units the mouse and the
 ; drawing use: pixels in a graphics mode, characters in a text mode (0: no such mode)

@@ -1,7 +1,7 @@
-; sysgfx816.a - the 65816 system ROM's graphics: SYS functions 32-47 (docs/mouse.md,
+; sysgfx816.a - the 65816 system ROM's graphics: SYS functions 32-48 (docs/mouse.md,
 ; "Graphics"), the same as the 68000's (sysgfx68.i). Assembled on its own for $FF2000
 ; (the Makefile puts it after sys816.bin, padded to 8K, to make the system ROM image);
-; sys816.a's functions 32-47 call +0 here with A = the function number.
+; sys816.a's functions 32-48 call +0 here with A = the function number.
 ;
 ; The drawing routines are BASIC's (b816gfx.a, b816pack.a; made into this file once by a
 ; script), which now calls these. They run as BASIC's do: native mode, A/X/Y 16 bits at
@@ -455,7 +455,7 @@ gx_blk		= $e4			; 4: the parameter block
 
 ; ---------------------------------------------------------------- the calls
 
-; A = the function (32-47), X/Y = the block. Called with JSL; D and DB may be changed
+; A = the function (32-48), X/Y = the block. Called with JSL; D and DB may be changed
 ; (sys816's sys_call puts them back)
 gx_call:
 	pea GDP
@@ -495,7 +495,7 @@ gx_call:
 gx_tab:
 	!word gx_size, gx_cls, gx_pen, gx_getpen, gx_plot, gx_line, gx_rect, gx_fillrect
 	!word gx_circle, gx_fillcircle, gx_gradrect, gx_gradcircle, gx_dither, gx_text
-	!word gx_textwidth, gx_font
+	!word gx_textwidth, gx_font, gx_pixat
 
 gx_ok:
 	lda #0
@@ -662,6 +662,66 @@ gx_getpen:
 	ldy #2
 	sta [gx_blk],y
 	jmp gx_ok
+
+; GFX_PIXAT: +0 = the colour of the pixel (+0, +4) on DRAWPAGE: 0-15 in modes 0-3, the
+; 12 bits $RGB in modes 4-6 (the pixel's other bits, such as fill mode's, are left out).
+; E_ARG if it's off the screen
+gx_pixat:
+	jsr gx_setup
+	bcc @g
+	jmp gx_mode
+@g:
+	lda d1+2
+	ora d2+2
+	bne @arg
+	ldy #G_GW
+	lda d1
+	cmp [a6],y
+	bcs @arg
+	ldy #G_GH
+	lda d2
+	cmp [a6],y
+	bcs @arg
+	sta rt_x
+	ldy #G_GROW
+	lda [a6],y
+	sta rt_y
+	jsr rt_mulu16
+	lda rt_r
+	sta a0
+	jsr vidhi			; (the page drawn on)
+	clc
+	adc rt_r+2
+	sta a0+2
+	+LDDB G_GDEEP
+	beq @n
+	lda d1
+	asl
+	tay
+	lda [a0],y
+	and #$0fff
+	bra @s
+@n:
+	lda d1
+	lsr
+	tay				; carry: the odd pixel, the low nibble
+	lda [a0],y
+	bcs @o
+	lsr
+	lsr
+	lsr
+	lsr
+@o:
+	and #$000f
+@s:
+	ldy #0
+	sta [gx_blk],y
+	lda #0
+	ldy #2
+	sta [gx_blk],y
+	jmp gx_ok
+@arg:
+	jmp gx_arg
 
 ; GFX_PLOT: (+0, +4)
 gx_plot:

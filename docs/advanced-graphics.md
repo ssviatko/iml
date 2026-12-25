@@ -17,6 +17,15 @@ Video modes
 
 There is no mode 7, and no 4096 color mode at 960x544. A text character is 2 bytes, the code then the colors (foreground in the low nibble, background in the high one), with the 6x8 font (ASCII, and the IBM PC's code page 437 characters at $80-$FF), so modes 3 and 10 are both 960x544 pixels. IO_VIDMODE is $DFFC20.
 
+The Color Stepper
+
+The color stepper makes a color near another one, for palettes that drift from color to color (Forth's NEARCOLOR word, BASIC's NEARCOLOR(c) function, and the Mandelbrot example docs/examples/mandel.fs):
+
+    $6D IO_GR_NEARCOLOR - 2 bytes, little endian: the color, $0RGB
+    $6F IO_GR_NEARCOLOR_LATCH - write any value: IO_GR_NEARCOLOR becomes a color near it
+
+Each of red, green and blue stays the same half the time, or moves 1 up or down (a quarter of the time each), kept 0-15. The result is 12 bits ($DFFC6E's high nibble is cleared) and always differs from the color you wrote (its low 12 bits): a step that changes nothing is drawn again. Write the latch again to step again from the result. On the Z80 the switches are $E06D and $E06F.
+
 Block Transfer
 
 The blitter moves graphics around the screen. Its soft switches (offsets from $DFFC00, so IO_GR_BLIT is $DFFC70):

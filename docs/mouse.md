@@ -32,7 +32,7 @@ Contents
 * Interrupts
 * The system ROM
 * Calling it
-* Graphics (functions 32-47)
+* Graphics (functions 32-48)
 * IRQ handlers
 * Fatal errors
 * The mouse API
@@ -262,7 +262,7 @@ Errors:
 | 5   | graphics: not a graphics mode (IO_VIDMODE isn't 0-6) |
 
 
-Graphics (functions 32-47)
+Graphics (functions 32-48)
 --------------------------
 
 The system ROM draws in the graphics modes for any program. BASIC's graphics statements
@@ -300,8 +300,8 @@ out as the 68000's registers:
 
 To call it, put X = the block's address bits 0-15 and Y = its bank, then
 `jsl $001030` with A = the function. The block can be anywhere in memory. Results come
-back in the block: GFX_SIZE in +0 and +4; GFX_GETPEN and GFX_TEXTWIDTH in +0; GFX_FONT in
-+24. X, Y, D and DB are kept.
+back in the block: GFX_SIZE in +0 and +4; GFX_GETPEN, GFX_TEXTWIDTH and GFX_PIXAT in +0; GFX_FONT
+in +24. X, Y, D and DB are kept.
 
 | No. | Function       | Takes | Returns |
 |-----|----------------|-------|---------|
@@ -321,6 +321,7 @@ back in the block: GFX_SIZE in +0 and +4; GFX_GETPEN and GFX_TEXTWIDTH in +0; GF
 | 45  | GFX_TEXT       | at (D1, D2) (the text's top left corner), the text at A0, D3 = its length | |
 | 46  | GFX_TEXTWIDTH  | the text at A0, D3 = its length | its width in pixels: D1 |
 | 47  | GFX_FONT       | | the font: A0 |
+| 48  | GFX_PIXAT      | x D1, y D2 (on DRAWPAGE) | the pixel's colour: D1 (0-15 in modes 0-3; $RGB, 12 bits, in modes 4-6) |
 
 Notes:
 
@@ -335,6 +336,9 @@ Notes:
   as a box. GFX_FONT returns the font so a program can draw it its own way. For each
   character from 32 to 126, then the box, the font holds its width (1-8), then 9 row
   bytes (bit 7 is the left pixel).
+* **GFX_PIXAT** (48) reads back what's drawn. In modes 4-6 it returns only the 12 bit
+  colour: the pixel word's other bits (such as fill mode's) are left out. A point off the
+  screen is error 2, E_ARG (the drawing functions just leave such points out).
 
 Example, a red line across the screen in mode 4 (both CPUs):
 

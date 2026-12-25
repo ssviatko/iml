@@ -1657,6 +1657,127 @@ fzb_grcolorf:
 	ld bc,(g_pen)
 	jp fz_pushbc
 
+;@ PIXAT
+fzb_pixat:			; ( x y -- c ) the colour of the pixel (x, y) on DRAWPAGE: 0-15 in
+	call g_mode		; modes 0-3, the 12 bits $RGB in modes 4-6 (no fill bits). It's
+	call g_popc		; read through window A with IO_Z80_ACROM $80, interrupts off and
+	ld (g_y0),bc		; no stack use while that's in (the return stack is in window C)
+	call g_popc		; BC = x
+	ld (fv_tmp+2),bc
+	push de			; (the new TOS; a THROW resets the return stack)
+	push hl
+	ld hl,(g_gw)
+	dec hl
+	or a
+	sbc hl,bc
+	jp c,g_fc
+	ld bc,(g_y0)
+	ld hl,(g_gh)
+	dec hl
+	or a
+	sbc hl,bc
+	jp c,g_fc
+	ld hl,(g_gw)		; HL = the row's bytes
+	ld a,(g_deep)
+	or a
+	jr z,gpx_1
+	add hl,hl
+	jr gpx_2
+gpx_1:	srl h
+	rr l
+gpx_2:	ld de,(g_y0)
+	call g_smul		; DE:HL = y * the row
+	ld bc,(fv_tmp+2)	; x
+	ld a,(g_deep)
+	or a
+	jr z,gpx_3
+	sla c
+	rl b			; x * 2
+	jr gpx_4
+gpx_3:	srl b
+	rr c			; x / 2, carry: the odd pixel (the low nibble)
+	ld a,0
+	rla
+gpx_4:	ld (fv_tmp),a		; (1: odd)
+	add hl,bc
+	jr nc,gpx_5
+	inc de
+gpx_5:	ld a,(IO_DRAWPAGE)	; the 8K video page: DRAWPAGE * 32 + the offset >> 13
+	and 3
+	rrca
+	rrca
+	rrca
+	ld b,a
+	ld a,e
+	add a,a
+	add a,a
+	add a,a
+	add a,b
+	ld b,a
+	ld a,h
+	rlca
+	rlca
+	rlca
+	and 7
+	add a,b
+	ld c,a			; C = the page
+	ld a,h
+	and $1f
+	or $a0
+	ld h,a			; HL = the pixel in window A
+	ld a,i			; (P/V: interrupts were on)
+	push af
+	di
+	ld a,(IO_Z80_WINDOW_A_VIDEO)
+	ld b,a
+	ld a,(IO_Z80_ACROM)
+	ld d,a
+	ld a,c
+	ld (IO_Z80_WINDOW_A_VIDEO),a
+	ld a,d
+	or $80
+	ld (IO_Z80_ACROM),a
+	ld e,(hl)		; the pixel's bytes (low first)
+	inc hl
+	ld c,(hl)
+	ld a,d
+	ld (IO_Z80_ACROM),a
+	ld a,b
+	ld (IO_Z80_WINDOW_A_VIDEO),a
+	pop af
+	jp po,gpx_6
+	ei
+gpx_6:	ld a,(g_deep)
+	or a
+	jr z,gpx_7
+	ld a,c
+	and $0f
+	ld b,a
+	ld c,e
+	jr gpx_8
+gpx_7:	ld a,(fv_tmp)
+	or a
+	ld a,e
+	jr nz,gpx_o
+	rrca
+	rrca
+	rrca
+	rrca
+gpx_o:	and $0f
+	ld c,a
+	ld b,0
+gpx_8:	pop hl
+	pop de
+	jp fz_pushbc
+
+;@ NEARCOLOR
+fzb_nearcolor:			; ( c -- c' ) a color near c: the color stepper (IO_GR_NEARCOLOR)
+	ld (IO_GR_NEARCOLOR),hl	; (L, then H)
+	ld (IO_GR_NEARLATCH),a
+	ld hl,(IO_GR_NEARCOLOR)
+	ld de,0
+	ret
+
 ;@ PLOT
 fzb_plot:			; ( x y -- )
 	call g_mode

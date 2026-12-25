@@ -17,13 +17,6 @@ create mcolors max_iterations 2* allot   \ uint16_t mcolors[max_iterations]
 \ A random 12 bit RGB colour
 : rand_color ( -- c )  $1000 random ;
 
-\ near_color: each of red, green and blue moves by -1, 0 or 1 (kept 0-15)
-: near1 ( n -- n' )  3 random 1- +  0 max 15 min ;
-: near_color ( a_color -- c )
-  dup 8 rshift 15 and near1 8 lshift
-  over 4 rshift 15 and near1 4 lshift or
-  swap 15 and near1 or ;
-
 \ fillRect with a relative width and height, made absolute
 : fillRect ( x y w h color -- )
   grcolor  >r >r 2dup r> + 1- swap r> + 1- swap fillrectangle ;
@@ -72,8 +65,8 @@ fvariable rr  fvariable ri
   frac_centerx f@  frac_size f@ frac_aspectr f@ f*  f-  cxmin f!
   frac_centery f@  frac_size f@  f+  cymax f!
   frac_centery f@  frac_size f@  f-  cymin f!
-  cxmin f@  x @ s>f  run_xsize @ s>f 1e f-  f/  cxmax f@ cxmin f@ f-  f*  f+  cr f!
-  cymin f@  y @ s>f  run_ysize @ s>f 1e f-  f/  cymax f@ cymin f@ f-  f*  f+  ci f!
+  cxmin f@  x @ g>f  run_xsize @ g>f 1e f-  f/  cxmax f@ cxmin f@ f-  f*  f+  cr f!
+  cymin f@  y @ g>f  run_ysize @ g>f 1e f-  f/  cymax f@ cymin f@ f-  f*  f+  ci f!
   cr f@ zr f!
   ci f@ zi f!
   iterate
@@ -107,7 +100,7 @@ fvariable rr  fvariable ri
   rand_color 1 mcolors!
   2 i !
   begin i @ max_iterations < while
-    i @ 1- mcolors@ near_color  i @ mcolors!
+    i @ 1- mcolors@ nearcolor  i @ mcolors!   \ the hardware colour stepper
     1 i +!
   repeat
   0 0 WIDTH HEIGHT $0000 fillRect   \ fill screen completely black
@@ -155,7 +148,7 @@ fvariable mz_aspectr
   4 mz_blocksize !
   WIDTH mz_blocksize @ / mz_xsize !
   HEIGHT mz_blocksize @ / mz_ysize !
-  WIDTH s>f HEIGHT s>f f/ mz_aspectr f!   \ (float)WIDTH / (float)HEIGHT
+  WIDTH g>f HEIGHT g>f f/ mz_aspectr f!   \ (float)WIDTH / (float)HEIGHT
   6 gr
   ['] zooms catch  9 text
   ?dup if dup -28 = if drop else throw then then ;

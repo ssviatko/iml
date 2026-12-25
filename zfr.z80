@@ -501,7 +501,7 @@ fz_fint:			; FPINT = the 64 bit integer DQ
 	pop hl
 	ret
 
-;@ S>F
+;@ G>F
 fzb_stof:
 	call fzx_stod
 ;@ D>F
@@ -548,7 +548,7 @@ fzb_ftod:
 	ld de,(fv_dq+6)
 	ret
 
-;@ F>S
+;@ F>G
 fzb_ftos:
 	call fz_ftoint
 	call fz_dup

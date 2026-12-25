@@ -1240,7 +1240,14 @@ fishowfile:
 	ld (fiscrw),a
 	ld a,16
 	ld (firows),a
-sh1:	ld hl,FI_ARG
+sh1:	ld a,(IO_VIDMODE)	; (mode 10: 160 x 68)
+	cp 10
+	jr nz,sh1a
+	ld a,160
+	ld (fiscrw),a
+	ld a,67
+	ld (firows),a
+sh1a:	ld hl,FI_ARG
 	ld de,FI_IOBUF
 	call fiopen
 	ret c
@@ -1500,7 +1507,21 @@ fidocat:
 	jr nz,dc1
 	ld a,1
 	ld (fishort),a
-dc1:	ld hl,FI_SAVEPFX
+dc1:	ld a,33			; a page: 33 lines (mode 9), 67 (10), 16 (8), then "-- press
+	ld (firows),a		; space to continue --"
+	ld a,(IO_VIDMODE)
+	cp 10
+	jr nz,dc1a
+	ld a,67
+	ld (firows),a
+dc1a:	ld a,(fishort)
+	or a
+	jr z,dc1b
+	ld a,16
+	ld (firows),a
+dc1b:	ld a,4			; (the path, a blank line, the header and a blank line)
+	ld (firow),a
+	ld hl,FI_SAVEPFX
 	call figetpfx
 	ld hl,(ficpath)
 	ld a,h
@@ -1597,8 +1618,11 @@ dc5:	ld hl,(FI_PARM+6)
 dc_e:	ld hl,(fient)
 	ld a,(hl)
 	and $f0
-	call nz,ficatent
-	ld hl,(fient)
+	jr z,dc_e2
+	call ficatent
+	call fiprow		; a full page: carry set if the reader stopped
+	jp c,dc_stop
+dc_e2:	ld hl,(fient)
 	ld de,39
 	add hl,de
 	ld (fient),hl
@@ -1660,6 +1684,10 @@ dc_short:
 	call dc_total
 dc_done:
 	call ficr
+	xor a
+	ret
+dc_stop:			; stopped at a pause: no totals, no error
+	call dc_close
 	xor a
 	ret
 dc_free:			; total - used

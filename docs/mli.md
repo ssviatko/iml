@@ -291,7 +291,8 @@ REL SYS.
     H path       (HEXDUMP) show a file in hex: "oooooo- hh hh ...  - text", 16 bytes
                  a line (8, and no text, in 40 columns)
                  Both stop at a full screen: "-- press space to continue --" (any other
-                 key stops)
+                 key stops), after 16, 33 or 67 lines in text modes 8, 9 and 10. The
+                 catalog (C, BASIC's CATALOG, Forth's CAT) pages the same way
     E path [addr len]
                  edit a text file in the screen editor (docs/editor.md): it's loaded
                  (a file that isn't there is a new, empty one), ^O S saves it, and ^O X

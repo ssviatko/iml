@@ -161,6 +161,56 @@ f_ggetpen:
 	move.w GFX+G_PEN,d1
 	bra ok
 
+; GFX_PIXAT: D1 = the colour of the pixel (D1, D2) on DRAWPAGE: 0-15 in modes 0-3, the 12
+; bits $RGB in modes 4-6 (the pixel's other bits, such as fill mode's, are left out).
+; E_ARG if it's off the screen
+f_gpixat:
+	movem.l d0/d2-d3/a0/a6,-(sp)
+	lea GFX,a6
+	bsr g_setup
+	bcs.s .mode
+	moveq #0,d0
+	move.w G_GW(a6),d0
+	cmp.l d0,d1
+	bcc.s .arg
+	move.w G_GH(a6),d0
+	cmp.l d0,d2
+	bcc.s .arg
+	move.w d2,d0
+	mulu G_GROW(a6),d0
+	bsr g_vidbase
+	add.l d0,a0
+	move.l d1,d3
+	moveq #0,d1
+	tst.b G_GDEEP(a6)
+	beq.s .n
+	add.l d3,d3			; (low byte first)
+	move.b 1(a0,d3.l),d1
+	lsl.w #8,d1
+	move.b (a0,d3.l),d1
+	and.w #$0fff,d1
+	bra.s .ok
+.n:
+	lsr.l #1,d3			; (carry: the odd pixel, the low nibble)
+	bcs.s .o
+	move.b (a0,d3.l),d1
+	lsr.b #4,d1
+	bra.s .ok
+.o:
+	move.b (a0,d3.l),d1
+	and.b #15,d1
+.ok:
+	movem.l (sp)+,d0/d2-d3/a0/a6
+	bra ok
+.arg:
+	movem.l (sp)+,d0/d2-d3/a0/a6
+	bra err_arg
+.mode:
+	movem.l (sp)+,d0/d2-d3/a0/a6
+	moveq #E_MODE,d0
+	ori #1,ccr
+	rts
+
 ; GFX_PLOT: the point (D1, D2)
 f_gplot:
 	moveq #2,d0

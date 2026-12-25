@@ -394,7 +394,8 @@ kwtab2:
 	!tx "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	!tx "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
 	!tx "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
-	!tx "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0
+	!tx "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0,"NEARCOLOR",0
+	!tx "PIXAT",0,"REDCOMP",0,"GREENCOMP",0,"BLUECOMP",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly

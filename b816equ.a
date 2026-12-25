@@ -21,6 +21,8 @@ IO_CON_REGISTER = IO+$13
 IO_CON_CURSORH = IO+$14
 IO_CON_CURSORV = IO+$15
 IO_VIDMODE = IO+$20
+IO_GR_NEARCOLOR = IO+$6d	; the color stepper: the color (2 bytes, little endian)
+IO_GR_NEARLATCH = IO+$6f	; (write) the next nearest color
 IO_VIEWPAGE = IO+$18	; the video page shown (0-3)
 IO_DRAWPAGE = IO+$19	; the video page drawn on (0-3)
 IO_RANDBYTE = IO+$21
@@ -543,7 +545,12 @@ TX_MOUSESHAPE = 105	; a statement
 TX_MOUSEX = 106	; functions, in the order of mfntab
 TX_EVENTB = 112
 TX_SCRW = 113	; functions: the screen's size (in mfntab too)
-TX_SCRH = 114	; (the last two byte token)
+TX_SCRH = 114
+TX_NEARCOLOR = 115	; functions (in mfntab too)
+TX_PIXAT = 116
+TX_REDCOMP = 117
+TX_GREENCOMP = 118
+TX_BLUECOMP = 119	; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of

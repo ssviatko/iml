@@ -179,6 +179,8 @@ FPX:		equ $20		; a command's bit 5: extended (80 bit); bit 6: FARG
 
 IO_KEYQ_WAITINGF: equ $e001
 IO_CLOCK_MS:	equ $e0a8
+IO_GR_NEARCOLOR: equ $e06d	; the color stepper: the color (2 bytes)
+IO_GR_NEARLATCH: equ $e06f	; (write) the next nearest color
 IO_CLOCK_HOUR:	equ $e0aa
 IO_CLOCK_MIN:	equ $e0ab
 IO_CLOCK_SEC:	equ $e0ac
@@ -944,7 +946,7 @@ fzx_min:
 	jp nc,fz_nip
 	jp fz_drop
 
-;@ S>D
+;@ G>D
 	defb 0
 fzx_stod:
 	call fz_dup

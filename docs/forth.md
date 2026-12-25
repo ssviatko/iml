@@ -425,9 +425,9 @@ counted strings in 256-byte buffers:
             i c@ [char] a [char] z 1+ within if i c@ 32 - i c! then
           loop ;
     : str>n ( c-addr u -- n )    \ the digits at the front, in BASE (no sign)
-          0. 2swap >number 2drop d>s ;
+          0. 2swap >number 2drop d>g ;
     : n>str ( n -- c-addr u )    \ in the pictured number buffer: copy it to keep it
-          dup abs s>d <# #s rot sign #> ;
+          dup abs g>d <# #s rot sign #> ;
 
 Using them:
 
@@ -680,7 +680,7 @@ message and the program ends.
     -28  User interrupt        (Esc during SPACES, or the padding of .R U.R D.R UD.R)
     -32  Not a VALUE or a DEFER
     -42  Real division by zero
-    -43  Real result out of range   (F>D, F>S)
+    -43  Real result out of range   (F>D, F>G)
     -46  Invalid real
     -256 INCLUDE nested too deep
     -258 Definition too long
@@ -762,13 +762,13 @@ The FPU (README "Floating point") does the arithmetic:
     fvariable total  0e0 total f!
     1.5e0 total f@ f+ total f!  total f@ f.
     pi 4e0 f/ fsin f.                  \ 0.70710678118654752
-    7 s>f 2e0 f/ f.  10 s>f 3e0 f/ f>s .
+    7 g>f 2e0 f/ f.  10 g>f 3e0 f/ f>g .
     8 set-precision  pi f.             \ 3.1415927
 
 The words are F+ F- F* F/ F** FNEGATE FABS FSQRT FLOOR FCEIL FTRUNC FROUND FSIN FCOS
 FTAN FASIN FACOS FATAN FLN FEXP FLOG PI, the comparisons F= F< F> F0= F0< FMAX FMIN,
-F@ F! F, FVARIABLE FCONSTANT FLITERAL FLOAT+ FLOATS FALIGN FALIGNED, the conversions S>F
-D>F F>S F>D >FLOAT, and the output words F. FS. FE. F.R PRECISION SET-PRECISION. F.
+F@ F! F, FVARIABLE FCONSTANT FLITERAL FLOAT+ FLOATS FALIGN FALIGNED, the conversions G>F
+D>F F>G F>D >FLOAT, and the output words F. FS. FE. F.R PRECISION SET-PRECISION. F.
 prints PRECISION (at first 17) significant digits in the shortest form. FS. always uses an
 exponent. F.R ( r n -- ) prints n digits after the point.
 
@@ -883,6 +883,30 @@ do nothing on the others. A program that runs on all three keeps cells aligned a
 doesn't depend on byte order.
 
 
+Data sizes and conversions
+--------------------------
+
+Four integer sizes, each with a letter: C a character (8 bits), S a short (16), G a single
+cell (32), D a double (64); F is a real. G is used only where a size has to be named (a
+cell is what every word uses otherwise), so S always means a short: S@ S! SVARIABLE, the
+S suffix, SLSHIFT, SAND. That makes three words differ from standard Forth, which uses S
+for a single cell: here G>D and D>G are the standard S>D and D>S, and G>F and F>G are
+the standard S>F and F>S. S>D, D>S, S>F and F>S mean the short versions here (S>F and F>S
+don't exist: convert through G).
+
+The conversions, A>B for every pair of C S G D:
+
+    widening, sign extended:   C>S C>G C>D S>G S>D G>D
+    widening, zero extended:   UC>S UC>G UC>D US>G US>D UG>D
+    narrowing (low bits):      S>C G>C D>C G>S D>S D>G
+    reals:                     G>F F>G D>F F>D
+
+Each reads only its source's bits (C>G looks at the low 8 bits of the cell), and a
+narrowed result has the rest of the cell 0: $FF C>G is -1, $FF UC>G is 255, -2 G>S is
+65534. For the low 8 or 16 bits there are also CLSHIFT CRSHIFT SLSHIFT SRSHIFT, CAND COR
+CXOR CINVERT and SAND SOR SXOR SINVERT, which change only those bits and leave the rest of
+the cell as it is; 2LSHIFT 2RSHIFT 2AND 2OR 2XOR 2INVERT work on doubles.
+
 Language reference
 ------------------
 
@@ -938,13 +962,18 @@ HELP"; HELP gives every word's stack effect.
     AND OR XOR ( x1 x2 -- x3 )                       I
     INVERT   ( x -- ~x )                             I
     LSHIFT RSHIFT ( x u -- x' )                      logical shifts
+    CLSHIFT CRSHIFT SLSHIFT SRSHIFT ( x u -- x' )    the low 8 / 16 bits only
+    2LSHIFT 2RSHIFT ( d u -- d' )                    64 bit logical shifts
+    CAND COR CXOR SAND SOR SXOR ( x1 x2 -- x3 )      the low 8 / 16 bits only
+    CINVERT SINVERT ( x -- x' )                      the low 8 / 16 bits only
+    2AND 2OR 2XOR ( d1 d2 -- d3 )  2INVERT ( d -- d' )
     M*       ( n1 n2 -- d )
     UM*      ( u1 u2 -- ud )
     UM/MOD   ( ud u -- remainder quotient )          unsigned
     SM/REM   ( d n -- remainder quotient )           symmetric
     FM/MOD   ( d n -- remainder quotient )           floored
-    S>D      ( n -- d )
-    D>S      ( d -- n )
+    G>D      ( n -- d )                              standard S>D (see below)
+    D>G      ( d -- n )                              standard D>S
     D+ D-    ( d1 d2 -- d3 )
     DNEGATE  ( d -- -d )
     DABS     ( d -- ud )

@@ -1069,7 +1069,7 @@ xp_ptok:
 @x5:
 	cmp #TX_MOUSEX			; the mouse: b816sx.a
 	bcc @x4
-	cmp #TX_SCRH+1
+	cmp #TX_BLUECOMP+1
 	bcs @x4
 	jmp sx_mfn
 @x4:

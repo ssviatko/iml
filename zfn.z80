@@ -686,6 +686,313 @@ fzrs_1:	srl d
 fzrs_0:	ret nc
 	jr fzsh_z
 
+; CLSHIFT CRSHIFT SLSHIFT SRSHIFT ( x u -- x' ): x's low 8 (C) or 16 (S) bits shifted u
+; places, zeros coming in (logical), the rest of x left as it is. 2LSHIFT 2RSHIFT
+; ( d u -- d' ): the 64 bit double d shifted u places (logical)
+;@ CLSHIFT
+fzb_clshift:
+	call fz_sha		; (keeps DE:HL but L)
+	ld a,l
+	jr c,fzqcs_z		; (32 or more)
+	ret z
+fzqcl_1:	sla a
+	djnz fzqcl_1
+	ld l,a
+	ret
+fzqcs_z:	ld l,0
+	ret
+
+;@ CRSHIFT
+fzb_crshift:
+	call fz_sha
+	ld a,l
+	jr c,fzqcs_z
+	ret z
+fzqcr_1:	srl a
+	djnz fzqcr_1
+	ld l,a
+	ret
+
+;@ SLSHIFT
+fzb_slshift:
+	call fz_sha		; (keeps DE)
+	jr c,fzqss_z
+	ret z
+fzqsl_1:	add hl,hl
+	djnz fzqsl_1
+	ret
+fzqss_z:	ld hl,0
+	ret
+
+;@ SRSHIFT
+fzb_srshift:
+	call fz_sha
+	jr c,fzqss_z
+	ret z
+fzqsrx_1:	srl h
+	rr l
+	djnz fzqsrx_1
+	ret
+
+fz_2cnt:			; ( d u -- d ): B = the count; carry set if it's 64 or more, Z if 0
+	ld a,d
+	or e
+	or h
+	jr nz,fzq2c_b
+	ld a,l
+	cp 64
+	jr nc,fzq2c_b
+	ld b,a
+	call fz_drop
+	ld a,b
+	or a
+	ret
+fzq2c_b:	call fz_drop
+	scf
+	ret
+
+;@ 2LSHIFT
+fzb_2lshift:			; ( d u -- d' ): the high cell DE:HL, the low one at (IX)
+	call fz_2cnt
+	jr c,fzq2s_z
+	ret z
+fzq2l_1:	sla (ix+0)
+	rl (ix+1)
+	rl (ix+2)
+	rl (ix+3)
+	rl l
+	rl h
+	rl e
+	rl d
+	djnz fzq2l_1
+	ret
+fzq2s_z:	xor a
+	ld (ix+0),a
+	ld (ix+1),a
+	ld (ix+2),a
+	ld (ix+3),a
+	jp fzsh_z
+
+;@ 2RSHIFT
+fzb_2rshift:
+	call fz_2cnt
+	jr c,fzq2s_z
+	ret z
+fzq2r_1:	srl d
+	rr e
+	rr h
+	rr l
+	rr (ix+3)
+	rr (ix+2)
+	rr (ix+1)
+	rr (ix+0)
+	djnz fzq2r_1
+	ret
+
+; CAND COR CXOR CINVERT, SAND SOR SXOR SINVERT ( x1 x2 -- x3 ) ( x -- x' ): the logic on
+; the low 8 (C) or 16 (S) bits only, x1's other bits left as they are. 2AND 2OR 2XOR
+; ( d1 d2 -- d3 ), 2INVERT ( d -- d' ): on doubles (64 bits)
+;@ CAND
+fzb_cand:
+	ld a,l
+	and (ix+0)
+	ld l,a
+	ld h,(ix+1)
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ COR
+fzb_cor:
+	ld a,l
+	or (ix+0)
+	ld l,a
+	ld h,(ix+1)
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ CXOR
+fzb_cxor:
+	ld a,l
+	xor (ix+0)
+	ld l,a
+	ld h,(ix+1)
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ CINVERT
+fzb_cinvert:
+	ld a,l
+	cpl
+	ld l,a
+	ret
+
+;@ SAND
+fzb_sand:
+	ld a,l
+	and (ix+0)
+	ld l,a
+	ld a,h
+	and (ix+1)
+	ld h,a
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ SOR
+fzb_sor:
+	ld a,l
+	or (ix+0)
+	ld l,a
+	ld a,h
+	or (ix+1)
+	ld h,a
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ SXOR
+fzb_sxor:
+	ld a,l
+	xor (ix+0)
+	ld l,a
+	ld a,h
+	xor (ix+1)
+	ld h,a
+	ld e,(ix+2)
+	ld d,(ix+3)
+	jp fz_nip
+
+;@ SINVERT
+fzb_sinvert:
+	ld a,l
+	cpl
+	ld l,a
+	ld a,h
+	cpl
+	ld h,a
+	ret
+
+;@ 2AND
+fzb_2and:			; d2: the high cell DE:HL, the low (IX+0); d1: (IX+4), (IX+8)
+	ld a,l
+	and (ix+4)
+	ld l,a
+	ld a,h
+	and (ix+5)
+	ld h,a
+	ld a,e
+	and (ix+6)
+	ld e,a
+	ld a,d
+	and (ix+7)
+	ld d,a
+	ld a,(ix+8)
+	and (ix+0)
+	ld (ix+8),a
+	ld a,(ix+9)
+	and (ix+1)
+	ld (ix+9),a
+	ld a,(ix+10)
+	and (ix+2)
+	ld (ix+10),a
+	ld a,(ix+11)
+	and (ix+3)
+	ld (ix+11),a
+	ld bc,8
+	add ix,bc
+	ret
+
+;@ 2OR
+fzb_2or:			; d2: the high cell DE:HL, the low (IX+0); d1: (IX+4), (IX+8)
+	ld a,l
+	or (ix+4)
+	ld l,a
+	ld a,h
+	or (ix+5)
+	ld h,a
+	ld a,e
+	or (ix+6)
+	ld e,a
+	ld a,d
+	or (ix+7)
+	ld d,a
+	ld a,(ix+8)
+	or (ix+0)
+	ld (ix+8),a
+	ld a,(ix+9)
+	or (ix+1)
+	ld (ix+9),a
+	ld a,(ix+10)
+	or (ix+2)
+	ld (ix+10),a
+	ld a,(ix+11)
+	or (ix+3)
+	ld (ix+11),a
+	ld bc,8
+	add ix,bc
+	ret
+
+;@ 2XOR
+fzb_2xor:			; d2: the high cell DE:HL, the low (IX+0); d1: (IX+4), (IX+8)
+	ld a,l
+	xor (ix+4)
+	ld l,a
+	ld a,h
+	xor (ix+5)
+	ld h,a
+	ld a,e
+	xor (ix+6)
+	ld e,a
+	ld a,d
+	xor (ix+7)
+	ld d,a
+	ld a,(ix+8)
+	xor (ix+0)
+	ld (ix+8),a
+	ld a,(ix+9)
+	xor (ix+1)
+	ld (ix+9),a
+	ld a,(ix+10)
+	xor (ix+2)
+	ld (ix+10),a
+	ld a,(ix+11)
+	xor (ix+3)
+	ld (ix+11),a
+	ld bc,8
+	add ix,bc
+	ret
+
+;@ 2INVERT
+fzb_2invert:
+	ld a,l
+	cpl
+	ld l,a
+	ld a,h
+	cpl
+	ld h,a
+	ld a,e
+	cpl
+	ld e,a
+	ld a,d
+	cpl
+	ld d,a
+	ld a,(ix+0)
+	cpl
+	ld (ix+0),a
+	ld a,(ix+1)
+	cpl
+	ld (ix+1),a
+	ld a,(ix+2)
+	cpl
+	ld (ix+2),a
+	ld a,(ix+3)
+	cpl
+	ld (ix+3),a
+	ret
+
 ;@ ROLL
 fzb_roll:			; ( xu ... x0 u -- xu-1 ... x0 xu )
 	ld a,h
@@ -1340,9 +1647,99 @@ fz_dflag:			; ( d1 d2 -- f ): the flag carry (set: true)
 	pop af
 	jp fz_flag
 
-;@ D>S
+;@ D>G
 fzb_dtos:
 	jp fz_drop
+
+; The conversions between the sizes: C a character (8 bits), S a short (16), G a single
+; cell (32), D a double (64). Each reads only its source's bits. Widening sign extends
+; (C>S C>G C>D S>G S>D G>D), or zero extends with a U in front (UC>S UC>G UC>D US>G US>D
+; UG>D); narrowing keeps the low bits, the rest of the cell 0 (S>C G>C D>C G>S D>S D>G)
+;@ C>G
+fzb_ctog:
+	ld a,l			; the low byte, sign extended
+	rla
+	sbc a,a
+	ld h,a
+	ld e,a
+	ld d,a
+	ret
+
+;@ C>S
+fzb_ctos:
+	jr fzb_ctog
+
+;@ S>G
+fzb_stog:
+	ld a,h
+	rla
+	sbc a,a
+	ld e,a
+	ld d,a
+	ret
+
+;@ C>D
+fzb_ctod:
+	call fzb_ctog
+	jr fzq_g2d
+
+;@ S>D
+fzb_sstod:
+	call fzb_stog
+fzq_g2d:			; the high cell: the sign (D)
+	call fz_dup
+	ld a,d
+	ld l,a
+	ld h,a
+	ld e,a
+	ret
+
+;@ UC>G
+fzb_uctog:
+	ld h,0
+;@ US>G
+fzb_ustog:
+	ld de,0
+	ret
+
+;@ UC>S
+fzb_uctos:
+	jr fzb_uctog
+
+;@ S>C
+fzb_stoc:
+	jr fzb_uctog
+
+;@ G>C
+fzb_gtoc:
+	jr fzb_uctog
+
+;@ G>S
+fzb_gtos:
+	jr fzb_ustog
+
+;@ UC>D
+fzb_uctod:
+	ld h,0
+;@ US>D
+fzb_ustod:
+	ld de,0
+;@ UG>D
+fzb_ugtod:
+	call fz_dup
+	ld hl,0
+	ld de,0
+	ret
+
+;@ D>C
+fzb_dtoc:
+	call fz_drop
+	jr fzb_uctog
+
+;@ D>S
+fzb_dtosh:
+	call fz_drop
+	jr fzb_ustog
 
 ;@ D+
 fzb_dplus:			; ( d1 d2 -- d3 )
@@ -1404,12 +1801,12 @@ fzb_deq:
 	ld b,8
 	call fz_zero8
 	sub 1			; (A is 0 if they're equal: carry)
-	jr fz_dflag
+	jp fz_dflag
 
 ;@ D<
 fzb_dless:
 	call fz_dlt
-	jr fz_dflag
+	jp fz_dflag
 
 ;@ M+
 fzb_mplus:			; ( d n -- d' )

@@ -195,6 +195,13 @@ const static uint32_t IO_POWEROFF = 0xbd;	// (write any value) power the machine
 						// stops, tells the console (IO_CMD_POWEROFF), and
 						// removes the shared memory and the message queues
 
+// The color stepper (docs/advanced-graphics.md): write a 12 bit $RGB color to
+// IO_GR_NEARCOLOR (2 bytes, little endian), then write any value to IO_GR_NEARCOLOR_LATCH:
+// IO_GR_NEARCOLOR becomes a color near it (each of red, green and blue stays the same half
+// the time, or moves 1 up or down, kept 0-15), and never the same color: a step that
+// changes nothing is drawn again. Each latch steps again from the result
+const static uint32_t IO_GR_NEARCOLOR = 0x6d;	// 2 bytes: the color
+const static uint32_t IO_GR_NEARCOLOR_LATCH = 0x6f; // (write any value) the next nearest color
 // Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number is little
 // endian, also on the 68000.
 // The blitter: set the mode and the corners (inclusive, pixels of the current video mode),

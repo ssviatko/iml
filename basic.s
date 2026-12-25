@@ -40,6 +40,8 @@ IO_CON_REGISTER	equ	IO+$13
 IO_CON_CURSORH	equ	IO+$14
 IO_CON_CURSORV	equ	IO+$15
 IO_VIDMODE	equ	IO+$20
+IO_GR_NEARCOLOR	equ	IO+$6d		; the color stepper: the color (2 bytes, little endian)
+IO_GR_NEARLATCH	equ	IO+$6f		; (write) the next nearest color
 IO_VIEWPAGE	equ	IO+$18		; the video page shown (0-3)
 IO_DRAWPAGE	equ	IO+$19		; the video page drawn on (0-3)
 IO_RANDBYTE	equ	IO+$21
@@ -566,7 +568,12 @@ TX_MOUSESHAPE	equ	105		; a statement
 TX_MOUSEX	equ	106		; functions, in the order of mfntab
 TX_EVENTB	equ	112
 TX_SCRW		equ	113		; functions: the screen's size (in mfntab too)
-TX_SCRH		equ	114		; (the last two byte token)
+TX_SCRH		equ	114
+TX_NEARCOLOR	equ	115		; functions (in mfntab too)
+TX_PIXAT	equ	116
+TX_REDCOMP	equ	117
+TX_GREENCOMP	equ	118
+TX_BLUECOMP	equ	119		; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1975,7 +1982,8 @@ kwtab2:
 	dc.b "PLAYING",0,"VOICEPOS",0,"SOUNDLEN",0,"SOUNDADDR",0,"SOUNDAVAIL",0,"VOICEEND",0
 	dc.b "TYPE",0,"ASSETMEM",0,"PAGE",0,"VIEWPAGE",0,"DRAWPAGE",0,"MAKEDATA",0
 	dc.b "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
-	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0
+	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0,"NEARCOLOR",0
+	dc.b "PIXAT",0,"REDCOMP",0,"GREENCOMP",0,"BLUECOMP",0
 	dc.b 0
 	even
 
@@ -4987,7 +4995,7 @@ primary:
 .x4:
 	cmp.b #TX_MOUSEX,d0
 	bcs .x3
-	cmp.b #TX_SCRH,d0
+	cmp.b #TX_BLUECOMP,d0
 	bhi .sn
 	sub.b #TX_MOUSEX,d0
 	add.w d0,d0
@@ -5369,18 +5377,38 @@ st_grcls:
 	moveq #33,d0			; GFX_CLS
 	bra gsys
 
-; GRCOLOR(color): the color for drawing when none is given
+; GRCOLOR(color) or GRCOLOR(red, green, blue) (each 0-15): the color for drawing when
+; none is given
 st_grcolor:
 	moveq #1,d0
-	moveq #1,d1
+	moveq #3,d1
 	bsr gargs
 	move.l D_GARG(a6),d0
+	cmp.w #3,D_GCNT(a6)
+	beq .rgb
+	cmp.w #1,D_GCNT(a6)
+	bne .sn
 	cmp.l #$10000,d0
 	bcc .fc
 	move.w d0,D_GRCOLOR(a6)
 	rts
+.rgb:
+	lea D_GARG(a6),a0
+	moveq #0,d0
+	moveq #2,d2
+.l:
+	move.l (a0)+,d1
+	cmp.l #16,d1			; (unsigned: below 0 is too big)
+	bcc .fc
+	lsl.w #4,d0
+	or.w d1,d0
+	dbra d2,.l
+	move.w d0,D_GRCOLOR(a6)
+	rts
 .fc:
 	ERROR E_FC
+.sn:
+	ERROR E_SN
 
 ; the system ROM's pen: argument D0 if there are more than D0 arguments (0-15 in modes
 ; 0-3, 16 bits in 4-6), otherwise GRCOLOR. gsetup done. Keeps D2-D7/A0-A6
@@ -12123,8 +12151,9 @@ helptab:
 	dc.b "Clear the graphics screen to black.",10
 	dc.b 0
 	dc.b "GRCOLOR",0,0
-	dc.b "GRCOLOR(color)",10
-	dc.b "The color used when a drawing command doesn't give one.",10
+	dc.b "GRCOLOR(color)  or  GRCOLOR(red, green, blue)",10
+	dc.b "The color used when a drawing command doesn't give one. With three arguments",10
+	dc.b "(each 0-15) it's the color $RGB, for modes 4-6: GRCOLOR(15, 8, 0) is orange.",10
 	dc.b 0
 	dc.b "PLOT",0,0
 	dc.b "PLOT(x, y [, color])",10
@@ -12403,6 +12432,28 @@ helptab:
 	dc.b "The screen's width and height in the mode now in use: pixels in a graphics",10
 	dc.b "mode (GR 2: 480, 272), characters in a text mode (TEXT 9: 80, 34).",10
 	dc.b "  10 GR(1): LINE(0, 0, SCRW - 1, SCRH - 1)",10
+	dc.b 0
+	dc.b "PIXAT",0,0
+	dc.b "PIXAT(x, y)",10
+	dc.b "The color of the pixel (x, y) on the page drawn on: 0-15 in modes 0-3, the 12",10
+	dc.b "bits $RGB in modes 4-6 (a pixel's other bits, such as fill mode's, are left",10
+	dc.b "out). Off the screen: Illegal function call.",10
+	dc.b "  10 GR(6): PLOT(10, 10, &HF80): PRINT HEX$(PIXAT(10, 10))",10
+	dc.b 0
+	dc.b "REDCOMP",0,"GREENCOMP",0,"BLUECOMP",0,0
+	dc.b "REDCOMP(c), GREENCOMP(c), BLUECOMP(c)",10
+	dc.b "The red, green or blue part of the color c ($RGB, 0-&HFFFF), 0-15.",10
+	dc.b "  PRINT GREENCOMP(&H345)                      (prints 4)",10
+	dc.b "  GRCOLOR(REDCOMP(C%), 0, BLUECOMP(C%))       (C% without its green)",10
+	dc.b 0
+	dc.b "NEARCOLOR",0,0
+	dc.b "NEARCOLOR(c)",10
+	dc.b "A color near c ($RGB, 0-&HFFFF): red, green and blue each stay the same half",10
+	dc.b "the time, or move 1 up or down (kept 0-15), and the result is never c itself.",10
+	dc.b "Each call steps again, so a palette drifts from color to color (the",10
+	dc.b "hardware's color stepper).",10
+	dc.b "  10 GR(6): C% = &H48: FOR I = 0 TO 23",10
+	dc.b "  20 FILLRECTANGLE(I * 20, 0, I * 20 + 19, 40, C%): C% = NEARCOLOR(C%): NEXT",10
 	dc.b 0
 	dc.b "RESUME",0,0
 	dc.b "RESUME / RESUME NEXT / RESUME line",10
@@ -15601,7 +15652,7 @@ mpoll:
 ; the functions, from TX_MOUSEX on
 mfntab:
 	dc.l fn_mousex,fn_mousey,fn_mouseb,fn_mouseevent,fn_eventx,fn_eventy,fn_eventb
-	dc.l fn_scrw,fn_scrh
+	dc.l fn_scrw,fn_scrh,fn_nearcolor,fn_pixat,fn_redcomp,fn_greencomp,fn_bluecomp
 
 ; an event was taken (D_EVK, D_EVB): MOUSEB's next answer is its button if it's a press
 ; or a release (a released button isn't held, a wheel notch never is), not the latest
@@ -15690,6 +15741,74 @@ fn_mouseevent:
 .r:
 	moveq #0,d0
 	jmp setint
+
+; NEARCOLOR(c): a color near c (0-$FFFF), from the color stepper (IO_GR_NEARCOLOR): red,
+; green and blue each stay the same half the time, or move 1 up or down (kept 0-15)
+fn_nearcolor:
+	moveq #'(',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne .fc
+	cmp.l #$10000,d1
+	bcc .fc
+	moveq #')',d0
+	jsr expect
+	move.b d1,IO_GR_NEARCOLOR	; (little endian)
+	lsr.w #8,d1
+	move.b d1,IO_GR_NEARCOLOR+1
+	move.b d1,IO_GR_NEARLATCH
+	moveq #0,d1
+	move.b IO_GR_NEARCOLOR+1,d1
+	lsl.w #8,d1
+	move.b IO_GR_NEARCOLOR,d1
+	moveq #0,d0
+	jmp setint
+.fc:
+	jmp spfc
+
+; PIXAT(x, y): the color of the pixel (x, y) on DRAWPAGE (system ROM GFX_PIXAT): 0-15 in
+; modes 0-3, the 12 bits $RGB in modes 4-6 (no fill mode bits). Off the screen, or not a
+; graphics mode: Illegal function call
+fn_pixat:
+	moveq #2,d0
+	moveq #2,d1
+	jsr gargs
+	move.l D_GARG(a6),d1
+	move.l D_GARG+4(a6),d2
+	moveq #48,d0			; GFX_PIXAT
+	jsr gsys
+	moveq #0,d0
+	jmp setint
+
+; REDCOMP(c), GREENCOMP(c), BLUECOMP(c): red, green or blue of the color c ($RGB,
+; 0-&HFFFF), 0-15
+fn_redcomp:
+	moveq #8,d2
+	bra.s fn_comp
+fn_greencomp:
+	moveq #4,d2
+	bra.s fn_comp
+fn_bluecomp:
+	moveq #0,d2
+fn_comp:
+	move.w d2,-(sp)
+	moveq #'(',d0
+	jsr expect
+	jsr evalint
+	tst.l d0
+	bne .fc
+	cmp.l #$10000,d1
+	bcc .fc
+	moveq #')',d0
+	jsr expect
+	move.w (sp)+,d2
+	lsr.l d2,d1
+	and.l #15,d1
+	moveq #0,d0
+	jmp setint
+.fc:
+	jmp spfc
 
 ; SCRW, SCRH: the screen's size in the mode now in use, in the units the mouse and the
 ; drawing use: pixels in a graphics mode, characters in a text mode (0: no such mode)

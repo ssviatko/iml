@@ -148,8 +148,8 @@ f_stype		equ	$1267		; S, T: the file type given (TYPE=xx; S: $06 if none)
 f_tset		equ	$1268		; 1 if a TYPE= was given
 f_row		equ	$1269		; TYPE, HEXDUMP: rows since the last pause,
 f_col		equ	$126a		; the column (TYPE),
-f_rows		equ	$126b		; the rows on a page (33 or 16),
-f_width		equ	$126c		; the screen's width (80 or 40),
+f_rows		equ	$126b		; the rows on a page (16, 33 or 67: modes 8, 9, 10),
+f_width		equ	$126c		; the screen's width (40, 80 or 160),
 f_lastcr	equ	$126d		; TYPE: the last byte was a return,
 f_hex		equ	$126e		; 1: HEXDUMP
 f_hn		equ	$126f		; HEXDUMP: the bytes in f_hl so far
@@ -1037,6 +1037,11 @@ showfile:
 	move.b #40,f_width
 	move.b #16,f_rows
 .w:
+	cmp.b #10,IO_VIDMODE		; (mode 10: 160 x 68)
+	bne .w10
+	move.b #160,f_width
+	move.b #67,f_rows
+.w10:
 	lea f_arg,a0
 	move.l #f_iobuf,d1
 	bsr kopen
@@ -1635,6 +1640,16 @@ catalog:
 	beq .x				; no path and no prefix
 	cmp.b #8,IO_VIDMODE
 	seq f_short
+	move.b #33,f_rows		; a page: 33 lines (mode 9), 67 (10), 16 (8), then
+	cmp.b #10,IO_VIDMODE		; "-- press space to continue --"
+	bne .r1
+	move.b #67,f_rows
+.r1:
+	tst.b f_short
+	beq .r2
+	move.b #16,f_rows
+.r2:
+	move.b #4,f_row			; (the path, the header and two blank lines)
 	; the directory's path
 	lea f_cpath,a0
 	moveq #0,d1
@@ -1699,6 +1714,8 @@ catalog:
 	beq .ne
 	move.l a0,a2
 	bsr pentry
+	bsr prow			; a full page: carry set if the reader stopped
+	bcs .st
 .ne:
 	addq.w #1,d5
 	cmp.w #ENTPB,d5
@@ -1759,6 +1776,10 @@ catalog:
 	ori.b #1,ccr
 .r:
 	rts
+.st:
+	bsr .close			; stopped at a pause: no totals, no error
+	moveq #0,d0
+	bra .x
 .free:
 	move.l d3,d0
 	sub.l d4,d0

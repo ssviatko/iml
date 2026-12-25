@@ -71,7 +71,7 @@ t4		= $c0
 t5		= $c4
 
 VERSION		= $0100
-NFUNCS		= 48
+NFUNCS		= 49
 NCURSORS	= 6
 
 E_FUNC		= 1			; no such function
@@ -130,10 +130,11 @@ functab
 	!word f_sprite-1		; 25 MOUSE_SPRITE: X/Y = the cursor's sprite
 	!word f_cursors-1		; 26 MOUSE_CURSORS: X/Y = the ROM cursor table
 	!word f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1	; 27-31
-	; 32-47 the graphics (sysgfx816.a): X/Y = a parameter block of seven longs, the
+	; 32-48 the graphics (sysgfx816.a): X/Y = a parameter block of seven longs, the
 	; 68000's D1-D6 and A0 (results come back in it)
 	!word f_g32-1,f_g33-1,f_g34-1,f_g35-1,f_g36-1,f_g37-1,f_g38-1,f_g39-1
 	!word f_g40-1,f_g41-1,f_g42-1,f_g43-1,f_g44-1,f_g45-1,f_g46-1,f_g47-1
+	!word f_g48-1						; 48 GFX_PIXAT
 
 	!zone sys_call
 sys_call
@@ -906,6 +907,8 @@ f_g45	lda #45
 f_g46	lda #46
 	bra f_gfx
 f_g47	lda #47
+	bra f_gfx
+f_g48	lda #48
 f_gfx	jsl GFXLIB
 	rts
 

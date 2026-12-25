@@ -291,17 +291,61 @@ vidhi:
 	adc #VIDSTART >> 16
 	rts
 
-; GRCOLOR(color): the color for drawing when none is given
+; GRCOLOR(color) or GRCOLOR(red, green, blue) (each 0-15): the color for drawing when
+; none is given
 st_grcolor:
-	jsr gf_arg1
+	lda #1
+	ldx #3
+	jsr gf_ga
+	ldy #D_GCNT
+	lda [a6],y
+	cmp #3
+	beq @rgb
+	cmp #1
+	bne @sn
+	+LDD32 D_GARG,d0
 	lda d0+2
 	bne @fc
 	lda d0
+	bra @st
+@rgb:
+	stz t0
+	ldx #3
+	ldy #D_GARG
+@l:
+	iny
+	iny
+	lda [a6],y			; (the high word: below 0 is too big)
+	bne @fc
+	dey
+	dey
+	lda [a6],y
+	cmp #16
+	bcs @fc
+	pha
+	lda t0
+	asl
+	asl
+	asl
+	asl
+	ora 1,s
+	sta t0
+	pla
+	iny
+	iny
+	iny
+	iny
+	dex
+	bne @l
+	lda t0
+@st:
 	ldy #D_GRCOLOR
 	sta [a6],y
 	rts
 @fc:
 	jmp fcerr
+@sn:
+	+ERROR E_SN
 
 ; a system ROM graphics call (sysgfx816.a, docs/mouse.md): A = the function, its
 ; parameter block the pseudo registers D1-D7 (results come back in them), D7 holding

@@ -501,6 +501,31 @@ static void gr_put(int a_deep, int a_w, int a_x, int a_y, unsigned a_c)
 }
 
 // IO_GR_BLIT: copy (or XOR) the region X1,Y1-X2,Y2 to DX,DY
+// IO_GR_NEARCOLOR_LATCH: IO_GR_NEARCOLOR becomes a color near it (the nearcolor test
+// program's step): red, green and blue each stay the same half the time, or move 1 up or
+// down (a quarter of the time each), kept 0-15. The result is 12 bits, $0RGB, and always
+// differs from the starting color's 12 bits: a step that changes nothing is drawn again
+static int near_step(int a_v)
+{
+	a_v += (rand() & 1) * ((rand() & 1) ? -1 : 1);
+	return (a_v < 0) ? 0 : ((a_v > 0xf) ? 0xf : a_v);
+}
+
+static void gr_nearcolor(void)
+{
+	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
+	int l_old = (l_io[IO_GR_NEARCOLOR] | (l_io[IO_GR_NEARCOLOR + 1] << 8)) & 0xfff;
+	int l_c;
+	do {
+		int l_r = near_step((l_old >> 8) & 0xf);
+		int l_g = near_step((l_old >> 4) & 0xf);
+		int l_b = near_step(l_old & 0xf);
+		l_c = (l_r << 8) | (l_g << 4) | l_b;
+	} while (l_c == l_old);
+	l_io[IO_GR_NEARCOLOR] = l_c & 0xff;
+	l_io[IO_GR_NEARCOLOR + 1] = l_c >> 8;
+}
+
 static void gr_blit(void)
 {
 	static uint16_t l_tmp[960 * 544];	// (mode 3 is the biggest)
@@ -983,6 +1008,8 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		clock_update();
 	} else if (a_address == IOSTART + IO_GR_BLIT) {
 		gr_blit();
+	} else if (a_address == IOSTART + IO_GR_NEARCOLOR_LATCH) {
+		gr_nearcolor();
 	} else if (a_address == IOSTART + IO_GR_CHAR) {
 		gr_char(a_byte);
 	} else if (a_address == IOSTART + IO_MATH_OP) {

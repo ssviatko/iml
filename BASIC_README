@@ -777,11 +777,33 @@ SCRW, SCRH
     is: pixels in a graphics mode (GR 2: 480 and 272), characters in a text
     mode (TEXT 9: 80 and 34). The same units as PLOT, LOCATE and the mouse.
       10 GR(1): LINE(0, 0, SCRW - 1, SCRH - 1)
+PIXAT(x, y)
+    The color of the pixel (x, y) on the page drawn on (DRAWPAGE): 0-15 in
+    modes 0-3, the 12 bits $RGB in modes 4-6. A pixel's other bits, such as
+    fill mode's, are left out. Off the screen, or in a text mode: Illegal
+    function call.
+      10 GR(6): PLOT(10, 10, &HF80): PRINT HEX$(PIXAT(10, 10))
+REDCOMP(c), GREENCOMP(c), BLUECOMP(c)
+    The red, green or blue part of the color c ($RGB, 0-&HFFFF), 0-15:
+    GREENCOMP(&H345) is 4.
+      GRCOLOR(REDCOMP(C%), 0, BLUECOMP(C%))       (C% without its green)
+NEARCOLOR(c)
+    A color near c ($RGB, 0-&HFFFF): red, green and blue each stay the same
+    half the time, or move 1 up or down (kept 0-15); the result is 12 bits
+    and never c itself.
+    It comes from the hardware's color stepper (IO_GR_NEARCOLOR,
+    docs/advanced-graphics.md). Call it again on its result and a palette
+    drifts from color to color, as the Mandelbrot example's does.
+      10 GR(6): C% = &H48: FOR I = 0 TO 23
+      20 FILLRECTANGLE(I * 20, 0, I * 20 + 19, 40, C%): C% = NEARCOLOR(C%): NEXT
 GRCLS
     Clear the graphics screen to black.
 GRCOLOR(c)
+GRCOLOR(red, green, blue)
     The color used when a drawing command doesn't give one (at the start: $FFF,
     white). In modes 4-6 it takes 16 bits, 0-$FFFF (see fill mode below).
+    With three arguments, each 0-15 (else Illegal function call), it's the
+    color $RGB: GRCOLOR(15, 8, 0) is orange, for modes 4-6.
 PLOT(x, y [, c])
     Set one pixel.
 LINE(x1, y1, x2, y2 [, c])

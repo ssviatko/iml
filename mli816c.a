@@ -3418,8 +3418,8 @@ fikerr		= $58			; ficlose: the first error
 fishex		= $5a			; TYPE, HEXDUMP: 1 = HEXDUMP
 firow		= $5c			; the rows since the last pause,
 ficol		= $5e			; the column (TYPE),
-firows		= $60			; the rows on a page (33 or 16),
-fiscrw		= $62			; the screen's width (80 or 40),
+firows		= $60			; the rows on a page (16, 33 or 67: modes 8, 9, 10),
+fiscrw		= $62			; the screen's width (40, 80 or 160),
 filastcr	= $64			; TYPE: the last byte was a return,
 fihn		= $66			; HEXDUMP: the bytes in fihl so far,
 fioff		= $68			; (4) the offset of the line,
@@ -3540,7 +3540,7 @@ fifiler				; JSL here (native mode): the filer's command line, until Q
 	jmp .cmd
 +	jsr firename
 	jmp .cmd
-+	cmp #'S'
+++	cmp #'S'
 	bne +
 	jsr fisavecmd
 	jmp .cmd
@@ -4772,6 +4772,12 @@ fishowfile			; TYPE (fishex 0) or HEXDUMP (fishex 1) the file FI_ARG, a screen
 	sta fiscrw
 	lda #16
 	sta firows
++	cmp #10			; (mode 10: 160 x 68)
+	bne +
+	lda #160
+	sta fiscrw
+	lda #67
+	sta firows
 +	ldx #FI_ARG
 	lda #FI_IOBUF & $ffff
 	jsr fiopen
@@ -5015,7 +5021,21 @@ fidocat
 	cmp #$0008
 	bne +
 	inc fishort
-+	lda #FI_SAVEPFX
++	lda #33			; a page: 33 lines (mode 9), 67 (10), 16 (8), then "-- press
+	sta firows		; space to continue --"
+	lda FI_VIDMODE
+	and #$00ff
+	cmp #10
+	bne +
+	lda #67
+	sta firows
++	lda fishort
+	beq +
+	lda #16
+	sta firows
++	lda #4			; (the path, a blank line, the header and a blank line)
+	sta firow
+	lda #FI_SAVEPFX
 	jsr figetpfx
 	lda ficpath
 	ora ficpath+2
@@ -5123,6 +5143,9 @@ fidocat
 	and #$00f0
 	beq +
 	jsr ficatent
+	jsr fiprow		; a full page: carry set if the reader stopped
+	bcc +
+	jmp .stop
 +	lda fient
 	clc
 	adc #39
@@ -5175,6 +5198,9 @@ fidocat
 	+PUTS fitotal40
 	jsr .total
 .done	jsr ficr
+	lda #0
+	rts
+.stop	jsr .close		; stopped at a pause: no totals, no error
 	lda #0
 	rts
 .free	lda FI_PARM+6		; total - used

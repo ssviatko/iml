@@ -52,7 +52,7 @@ SPRTAB		equ	$1090		; our sprite table: count, pad, then the cursor's sprite
 SPR		equ	SPRTAB+2	; the cursor's sprite (18 bytes, little endian)
 
 VERSION		equ	$0100
-NFUNCS		equ	48
+NFUNCS		equ	49
 
 ; errors
 E_FUNC		equ	1		; no such function
@@ -111,6 +111,7 @@ functab:
 	dc.l f_gtext			; 45 GFX_TEXT: (D1, D2), A0 = text, D3 = length
 	dc.l f_gtextwidth		; 46 GFX_TEXTWIDTH: A0, D3 -> D1
 	dc.l f_gfont			; 47 GFX_FONT: A0 = the font
+	dc.l f_gpixat			; 48 GFX_PIXAT: (D1, D2) -> D1 = the pixel's colour
 
 sys_call:
 	move.l a1,-(sp)
