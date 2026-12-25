@@ -1,6 +1,8 @@
-\ Mandelbrot zoom: docs/mandelc.txt in Forth, step by step, with the C
-\ names. Graphics mode 6 (480x272, 4096 colours); the reals go through
-\ the FPU. Esc or Q quits.
+\ Mandelbrot: docs/mandelc.txt in Forth, step by step, with the C names.
+\ Graphics mode 6 (480x272, 4096 colours); the reals go through the FPU.
+\ It doesn't zoom: each of the popular zooms is drawn once, at its deepest
+\ (frac_size shrunk by 0.9 run_count-1 times), first in 4x4 blocks, then
+\ pixel by pixel. Esc or Q quits.
 \ The C loops are written as BEGIN WHILE REPEAT with the C loop
 \ variables, so i is a variable here and DO LOOP's I isn't used.
 decimal
@@ -109,20 +111,22 @@ fvariable rr  fvariable ri
     1 i +!
   repeat
   0 0 WIDTH HEIGHT $0000 fillRect   \ fill screen completely black
+  \ no zoom: go straight to the last run's frac_size ...
   0 runc !
-  begin runc @ run_count @ < while
-    xsize @ run_xsize !
-    ysize @ run_ysize !
-    blocksize @ run_blocksize !
-    begin
-      generate
-      run_blocksize @ 4 / run_blocksize !
-      run_xsize @ 4 * run_xsize !
-      run_ysize @ 4 * run_ysize !
-    again? 0= until
+  begin runc @ run_count @ 1- < while
     frac_size f@ 0.9e f* frac_size f!
     1 runc +!
-  repeat ;
+  repeat
+  \ ... and draw only that run (runc = run_count - 1), all block sizes
+  xsize @ run_xsize !
+  ysize @ run_ysize !
+  blocksize @ run_blocksize !
+  begin
+    generate
+    run_blocksize @ 4 / run_blocksize !
+    run_xsize @ 4 * run_xsize !
+    run_ysize @ 4 * run_ysize !
+  again? 0= until ;
 
 \ delay(5 secs), stopped by Esc or Q too
 : delay5 ( -- )  50 0 do escape? 100 ms loop ;
