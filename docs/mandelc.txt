@@ -1,0 +1,91 @@
+unsigned int max_iterations = 1024;
+uint16_t mcolors[max_iterations];
+#define WIDTH 480
+#define HEIGHT 272
+
+uint16_t near_color(a_color);   // this is a function that takes a 16 bit RGB color and returns a color "nearby" that color,
+                                // i.e. each red, green, and blue segment is incremented by a random value between -1 and 1.
+
+void mandelzoom_gen(float frac_centerx, float frac_centery, float frac_size, float frac_aspectr, int xsize, int ysize, int blocksize, int run_count) {
+  float cxmax;
+  float cxmin;
+  float cymax;
+  float cymin;
+  int runc, i, x, y;
+  float zr, zi, cr, ci;
+  int run_xsize, run_ysize, run_blocksize;
+
+  // generate color map
+  mcolors[0] = 0x0000; // black
+  mcolors[1] = rand_color();
+  for (i = 2; i < max_iterations; ++i) {
+    mcolors[i] = near_color(mcolors[i-1]);
+  }
+
+  fillrect(0,0, WIDTH, HEIGHT, 0x0000); // fill screen completely black; fillrect here uses relative values not absolute values
+  // or, simply call GRCLS when in mode 6
+  for (runc = 0; runc < run_count; ++runc) {
+    run_xsize = xsize;
+    run_ysize = ysize;
+    run_blocksize = blocksize;
+    do {
+      // generate the fractal
+      for (y = 0; y < run_ysize; ++y) {
+        for (x = 0; x < run_xsize; ++x) {
+          if (run_blocksize == 1)
+            fillRect(x * run_blocksize, y * run_blocksize, run_blocksize, run_blocksize, 0x0fff); // fillrect here uses relative values for the destination argument, convert to absolute
+    	    cxmax = frac_centerx + (frac_size * frac_aspectr);
+	        cxmin = frac_centerx - (frac_size * frac_aspectr);;
+	        cymax = frac_centery + frac_size;
+	        cymin = frac_centery - frac_size;
+			    cr = cxmin + x/(run_xsize - 1.0f) * (cxmax - cxmin);
+			    ci = cymin + y/(run_ysize - 1.0f) * (cymax - cymin);
+          zr = cr;
+          zi = ci;
+          for (i = 0; i < max_iterations - 1; ++i) {
+            float rr, ri;
+            // square Z
+            rr = (zr * zr) - (zi * zi);
+            ri = (zr * zi) + (zr * zi);
+            // add the constant
+            rr += cr;
+            ri += ci;
+            zr = rr;
+            zi = ri;
+            // check for bailout
+            if (sqrtf((rr * rr) + (ri * ri)) > 2.0f)
+              break;
+          }
+          fillRect(x * run_blocksize, y * run_blocksize, run_blocksize, run_blocksize, mcolors[i]); // this fillrect uses relative values for the destination argument; convert them to absolute coordinates
+        }
+      }
+      run_blocksize /= 4;
+      run_xsize *= 4;
+      run_ysize *= 4;
+    } while ((runc < run_count - 1) ? (run_blocksize >= 4) : (run_blocksize >= 1));
+    frac_size *= 0.9f;
+  }
+}
+
+void mandelzoom() {
+  int blocksize = 4;
+  int xsize = WIDTH;
+  int ysize = HEIGHT;
+  float frac_aspectr = (float)xsize / (float)ysize;
+
+   // Some popular zooms
+  mandelzoom_gen(-0.746, 0.1, 1.25, frac_aspectr, xsize, ysize, blocksize, 120);
+  delay(5 secs);
+  mandelzoom_gen(-0.738778, -0.151493, 0.004892, frac_aspectr, xsize, ysize, blocksize, 68);
+  delay(5 secs);
+  mandelzoom_gen(0.134313, -0.6332, 0.015261, frac_aspectr, xsize, ysize, blocksize, 70);
+  delay(5 secs);
+  mandelzoom_gen(0.268282, 0.00443294, 0.00963, frac_aspectr, xsize, ysize, blocksize, 59);
+  delay(5 secs);
+  mandelzoom_gen(-1.632385, 0.0, 0.137, frac_aspectr, xsize, ysize, blocksize, 95);
+  delay(5 secs);
+  mandelzoom_gen(-1.63035, -0.000661521, 0.04, frac_aspectr, xsize, ysize, blocksize, 85);
+  delay(5 secs);
+  mandelzoom_gen(-1.62368, 0.00083394, 0.000229, frac_aspectr, xsize, ysize, blocksize, 29);
+  delay(5 secs);
+}
