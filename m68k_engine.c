@@ -13,7 +13,29 @@ with a 24 bit address bus.
 
 Opcodes are classified once at startup into a 64K table of handlers; anything the
 classifier rejects is an illegal instruction.
+
+This is the second engine; the first is in legacy/m68k_engine.c, and this one does exactly
+what it did (registers, flags, cycles, exceptions, the order of the writes), faster:
+
+- Specialized handlers: every instruction's handler (op_move, op_alu, ...) and the helpers
+  under it (effective addresses, the ALU, the condition codes) are inlined into small
+  wrapper functions, one for each class of opcodes that differ only in their register
+  fields. A wrapper calls its handler with (op & the register bits) | the class's other
+  bits, which is op itself, but with the size, the addressing modes and the condition
+  known at compile time, so their decoding folds away. The wrappers are in m68k_inst.i,
+  which make writes with this file built with -DM68K_GEN (the generator: it classifies
+  every opcode with the same code as here, so the two can't disagree).
+- Direct memory: plain RAM (below the soft switches, and the video memory) is read and
+  written here; the soft switches and the ROM go through the m68k driver. With
+  -DM68K_HOOKED every access goes through the driver (the differential test, test/em68k,
+  uses it).
+- engine_m68k_run(n) runs up to n instructions with one setjmp (an address error's
+  longjmp lands there and the batch goes on), where engine_m68k_step needs one each.
+
+make em68ktest checks the engine against the old one.
 */
+
+#define AI static inline __attribute__((always_inline))
 
 // status register
 #define SR_T 0x8000
@@ -68,7 +90,7 @@ static void exception(int vec);
 
 // ---------------------------------------------------------------- memory access
 
-static void address_error(uint32_t addr, int write, int program)
+static void __attribute__((noinline, noreturn)) address_error(uint32_t addr, int write, int program)
 {
 	uint16_t old = sr;
 	uint16_t fc;
@@ -103,50 +125,130 @@ static void address_error(uint32_t addr, int write, int program)
 	longjmp(abort_jmp, 1);
 }
 
-static inline uint8_t rd8(uint32_t a)
+// the memory (m68k_mem_base). Reads have no side effects, so they're all done here (a long
+// at $FFFFFE wraps to $000000, through the driver); writes below the soft switches and to
+// the video memory are plain stores, the rest goes to the driver byte by byte, high byte
+// first, as m68k_mem_write16/32 do
+static uint8_t *mem;
+
+AI uint8_t m_rd8(uint32_t a)
 {
-	return m68k_mem_read8(a & 0xffffff);
+#ifdef M68K_HOOKED
+	return m68k_mem_read8(a);
+#else
+	return mem[a];
+#endif
 }
 
-static inline uint16_t rd16(uint32_t a)
+AI uint16_t m_rd16(uint32_t a) // a even
+{
+#ifdef M68K_HOOKED
+	return m68k_mem_read16(a);
+#else
+	uint16_t v;
+	memcpy(&v, mem + a, 2);
+	return __builtin_bswap16(v);
+#endif
+}
+
+AI uint32_t m_rd32(uint32_t a) // a even
+{
+#ifdef M68K_HOOKED
+	return m68k_mem_read32(a);
+#else
+	if (__builtin_expect(a > 0xfffffc, 0))
+		return m68k_mem_read32(a);
+	uint32_t v;
+	memcpy(&v, mem + a, 4);
+	return __builtin_bswap32(v);
+#endif
+}
+
+// a write of n bytes from a that's a plain store
+#define PLAIN(a, n) (((a) + (n) - 1 < IOSTART) || (((a) > IOEND) && ((a) + (n) - 1 < ROMSTART)))
+
+AI void m_wr8(uint32_t a, uint8_t v)
+{
+#ifndef M68K_HOOKED
+	if (PLAIN(a, 1))
+	{
+		mem[a] = v;
+		return;
+	}
+#endif
+	m68k_mem_write8(a, v);
+}
+
+AI void m_wr16(uint32_t a, uint16_t v) // a even
+{
+#ifndef M68K_HOOKED
+	if (PLAIN(a, 2))
+	{
+		v = __builtin_bswap16(v);
+		memcpy(mem + a, &v, 2);
+		return;
+	}
+#endif
+	m68k_mem_write16(a, v);
+}
+
+AI void m_wr32(uint32_t a, uint32_t v) // a even
+{
+#ifndef M68K_HOOKED
+	if (PLAIN(a, 4))
+	{
+		v = __builtin_bswap32(v);
+		memcpy(mem + a, &v, 4);
+		return;
+	}
+#endif
+	m68k_mem_write32(a, v);
+}
+
+AI uint8_t rd8(uint32_t a)
+{
+	return m_rd8(a & 0xffffff);
+}
+
+AI uint16_t rd16(uint32_t a)
 {
 	if (a & 1)
 		address_error(a, 0, 0);
-	return m68k_mem_read16(a & 0xffffff);
+	return m_rd16(a & 0xffffff);
 }
 
-static inline uint32_t rd32(uint32_t a)
+AI uint32_t rd32(uint32_t a)
 {
 	if (a & 1)
 		address_error(a, 0, 0);
-	return m68k_mem_read32(a & 0xffffff);
+	return m_rd32(a & 0xffffff);
 }
 
-static inline void wr8(uint32_t a, uint8_t v)
+AI void wr8(uint32_t a, uint8_t v)
 {
-	m68k_mem_write8(a & 0xffffff, v);
+	m_wr8(a & 0xffffff, v);
 }
 
-static inline void wr16(uint32_t a, uint16_t v)
-{
-	if (a & 1)
-		address_error(a, 1, 0);
-	m68k_mem_write16(a & 0xffffff, v);
-}
-
-static inline void wr32(uint32_t a, uint32_t v)
+AI void wr16(uint32_t a, uint16_t v)
 {
 	if (a & 1)
 		address_error(a, 1, 0);
-	m68k_mem_write32(a & 0xffffff, v);
+	m_wr16(a & 0xffffff, v);
 }
 
-static inline uint32_t rd_sz(uint32_t a, int sz)
+AI void wr32(uint32_t a, uint32_t v)
+{
+	if (a & 1)
+		address_error(a, 1, 0);
+	m_wr32(a & 0xffffff, v);
+}
+
+AI uint32_t rd_sz(uint32_t a, int sz)
 {
 	return (sz == 0) ? rd8(a) : ((sz == 1) ? rd16(a) : rd32(a));
 }
 
-static inline void wr_sz(uint32_t a, int sz, uint32_t v)
+AI void wr_sz(uint32_t a, int sz, uint32_t v)
 {
 	if (sz == 0)
 		wr8(a, v);
@@ -156,43 +258,43 @@ static inline void wr_sz(uint32_t a, int sz, uint32_t v)
 		wr32(a, v);
 }
 
-static inline uint16_t fetch16(void)
+AI uint16_t fetch16(void)
 {
 	uint16_t v;
 
 	if (pc & 1)
 		address_error(pc, 0, 1);
-	v = m68k_mem_read16(pc & 0xffffff);
+	v = m_rd16(pc & 0xffffff);
 	pc += 2;
 	return v;
 }
 
-static inline uint32_t fetch32(void)
+AI uint32_t fetch32(void)
 {
 	uint32_t v = fetch16() << 16;
 	return v | fetch16();
 }
 
-static inline void push16(uint16_t v)
+AI void push16(uint16_t v)
 {
 	A[7] -= 2;
 	wr16(A[7], v);
 }
 
-static inline void push32(uint32_t v)
+AI void push32(uint32_t v)
 {
 	A[7] -= 4;
 	wr32(A[7], v);
 }
 
-static inline uint16_t pop16(void)
+AI uint16_t pop16(void)
 {
 	uint16_t v = rd16(A[7]);
 	A[7] += 2;
 	return v;
 }
 
-static inline uint32_t pop32(void)
+AI uint32_t pop32(void)
 {
 	uint32_t v = rd32(A[7]);
 	A[7] += 4;
@@ -213,12 +315,12 @@ static void set_sr(uint16_t v)
 	sr = v;
 }
 
-static inline void set_ccr(uint8_t v)
+AI void set_ccr(uint8_t v)
 {
 	sr = (sr & 0xff00) | (v & 0x1f);
 }
 
-static int test_cc(int cc)
+AI int test_cc(int cc)
 {
 	int c = sr & SR_C, v = sr & SR_V, z = sr & SR_Z, n = sr & SR_N;
 
@@ -247,7 +349,7 @@ static int test_cc(int cc)
 
 // mode index of a 6 bit mode/register field: 0-6 for modes 0-6, 7-11 for abs.W, abs.L,
 // d16(PC), d8(PC,Xn), #imm. -1 if invalid.
-static inline int eai(int ea)
+AI int eai(int ea)
 {
 	int m = (ea >> 3) & 7;
 
@@ -257,7 +359,7 @@ static inline int eai(int ea)
 	return (m <= 4) ? 7 + m : -1;
 }
 
-static inline int ea_ok(int ea, int cat)
+AI int ea_ok(int ea, int cat)
 {
 	int i = eai(ea);
 	return (i >= 0) && ((cat >> i) & 1);
@@ -269,7 +371,7 @@ static const uint8_t ea_clk[12][2] = {
 	{ 10, 14 }, { 8, 12 }, { 12, 16 }, { 8, 12 }, { 10, 14 }, { 4, 8 }
 };
 
-static uint32_t index_ext(uint32_t base)
+AI uint32_t index_ext(uint32_t base)
 {
 	uint16_t ext = fetch16();
 	int r = (ext >> 12) & 15;
@@ -281,7 +383,7 @@ static uint32_t index_ext(uint32_t base)
 }
 
 // address of a memory operand (modes 2-7, not immediate); applies (An)+ and -(An)
-static uint32_t ea_addr(int ea, int sz)
+AI uint32_t ea_addr(int ea, int sz)
 {
 	int reg = ea & 7;
 	uint32_t a, b;
@@ -324,14 +426,14 @@ typedef struct {
 	uint32_t addr;
 } ea_t;
 
-static void ea_resolve(ea_t *e, int ea, int sz)
+AI void ea_resolve(ea_t *e, int ea, int sz)
 {
 	e->ea = ea;
 	if (ea >= 0x10 && ea != 0x3c)
 		e->addr = ea_addr(ea, sz);
 }
 
-static uint32_t ea_get(ea_t *e, int sz)
+AI uint32_t ea_get(ea_t *e, int sz)
 {
 	int ea = e->ea;
 
@@ -349,7 +451,7 @@ static uint32_t ea_get(ea_t *e, int sz)
 	return rd_sz(e->addr, sz);
 }
 
-static void ea_put(ea_t *e, int sz, uint32_t v)
+AI void ea_put(ea_t *e, int sz, uint32_t v)
 {
 	int ea = e->ea;
 
@@ -361,7 +463,7 @@ static void ea_put(ea_t *e, int sz, uint32_t v)
 		wr_sz(e->addr, sz, v);
 }
 
-static uint32_t ea_read(int ea, int sz)
+AI uint32_t ea_read(int ea, int sz)
 {
 	ea_t e;
 
@@ -369,7 +471,7 @@ static uint32_t ea_read(int ea, int sz)
 	return ea_get(&e, sz);
 }
 
-static void ea_write(int ea, int sz, uint32_t v)
+AI void ea_write(int ea, int sz, uint32_t v)
 {
 	ea_t e;
 
@@ -379,7 +481,7 @@ static void ea_write(int ea, int sz, uint32_t v)
 
 // ---------------------------------------------------------------- arithmetic
 
-static inline void flags_logic(uint32_t r, int sz)
+AI void flags_logic(uint32_t r, int sz)
 {
 	r &= szmask[sz];
 	sr &= ~(SR_N | SR_Z | SR_V | SR_C);
@@ -390,7 +492,7 @@ static inline void flags_logic(uint32_t r, int sz)
 }
 
 // d + s + x. keepz: Z is only cleared (ADDX)
-static uint32_t alu_add(uint32_t s, uint32_t d, int sz, int x, int keepz)
+AI uint32_t alu_add(uint32_t s, uint32_t d, int sz, int x, int keepz)
 {
 	uint32_t m = szmask[sz], msb = szmsb[sz];
 	uint64_t r64;
@@ -415,7 +517,7 @@ static uint32_t alu_add(uint32_t s, uint32_t d, int sz, int x, int keepz)
 }
 
 // d - s - x. keepz: Z is only cleared (SUBX, NEGX). setx = 0: X is not affected (CMP)
-static uint32_t alu_sub(uint32_t s, uint32_t d, int sz, int x, int keepz, int setx)
+AI uint32_t alu_sub(uint32_t s, uint32_t d, int sz, int x, int keepz, int setx)
 {
 	uint32_t m = szmask[sz], msb = szmsb[sz];
 	uint32_t r;
@@ -511,7 +613,7 @@ static uint8_t bcd_neg(uint8_t d)
 }
 
 // shift/rotate. type: 0 AS, 1 LS, 2 ROX, 3 RO
-static uint32_t do_shift(int type, int left, uint32_t v, int cnt, int sz)
+AI uint32_t do_shift(int type, int left, uint32_t v, int cnt, int sz)
 {
 	uint32_t m = szmask[sz], msb = szmsb[sz];
 	int c = 0, ov = 0, x = (sr & SR_X) ? 1 : 0, i;
@@ -572,7 +674,7 @@ static uint32_t do_shift(int type, int left, uint32_t v, int cnt, int sz)
 
 // ---------------------------------------------------------------- instructions
 
-static void op_illegal(uint16_t op)
+AI void op_illegal(uint16_t op)
 {
 	pc = ppc;
 	if ((op & 0xf000) == 0xa000)
@@ -593,7 +695,7 @@ static int privileged(void)
 }
 
 // ORI/ANDI/EORI to CCR and SR
-static void op_logi_sr(uint16_t op)
+AI void op_logi_sr(uint16_t op)
 {
 	uint16_t v = fetch16();
 	uint16_t cur = (op & 0x40) ? sr : (sr & 0xff);
@@ -614,7 +716,7 @@ static void op_logi_sr(uint16_t op)
 }
 
 // ORI, ANDI, SUBI, ADDI, EORI, CMPI
-static void op_imm(uint16_t op)
+AI void op_imm(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	uint32_t s = (sz == 2) ? fetch32() : (fetch16() & szmask[sz]);
@@ -638,7 +740,7 @@ static void op_imm(uint16_t op)
 		cycles += 4;
 }
 
-static void bit_op(uint16_t op, uint32_t bit)
+AI void bit_op(uint16_t op, uint32_t bit)
 {
 	int ea = op & 0x3f;
 	int type = (op >> 6) & 3;
@@ -665,19 +767,19 @@ static void bit_op(uint16_t op, uint32_t bit)
 	ea_put(&e, sz, v);
 }
 
-static void op_bit_dyn(uint16_t op)
+AI void op_bit_dyn(uint16_t op)
 {
 	bit_op(op, D[(op >> 9) & 7]);
 }
 
-static void op_bit_st(uint16_t op)
+AI void op_bit_st(uint16_t op)
 {
 	uint32_t bit = fetch16() & 0xff;
 	cycles += 4;
 	bit_op(op, bit);
 }
 
-static void op_movep(uint16_t op)
+AI void op_movep(uint16_t op)
 {
 	int dn = (op >> 9) & 7;
 	uint32_t a = A[op & 7] + (int16_t)fetch16();
@@ -710,7 +812,7 @@ static void op_movep(uint16_t op)
 
 static const int move_sz[4] = { 0, 0, 2, 1 }; // line 1 = byte, 2 = long, 3 = word
 
-static void op_move(uint16_t op)
+AI void op_move(uint16_t op)
 {
 	int sz = move_sz[op >> 12];
 	uint32_t v = ea_read(op & 0x3f, sz);
@@ -721,7 +823,7 @@ static void op_move(uint16_t op)
 	cycles += 4;
 }
 
-static void op_movea(uint16_t op)
+AI void op_movea(uint16_t op)
 {
 	int sz = move_sz[op >> 12];
 	uint32_t v = ea_read(op & 0x3f, sz);
@@ -731,7 +833,7 @@ static void op_movea(uint16_t op)
 }
 
 // NEGX, CLR, NEG, NOT
-static void op_unary(uint16_t op)
+AI void op_unary(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	ea_t e;
@@ -751,19 +853,19 @@ static void op_unary(uint16_t op)
 		cycles += (sz == 2) ? 6 : 4;
 }
 
-static void op_move_from_sr(uint16_t op)
+AI void op_move_from_sr(uint16_t op)
 {
 	ea_write(op & 0x3f, 1, sr);
 	cycles += 6;
 }
 
-static void op_move_to_ccr(uint16_t op)
+AI void op_move_to_ccr(uint16_t op)
 {
 	set_ccr(ea_read(op & 0x3f, 1));
 	cycles += 12;
 }
 
-static void op_move_to_sr(uint16_t op)
+AI void op_move_to_sr(uint16_t op)
 {
 	if (!privileged())
 		return;
@@ -771,7 +873,7 @@ static void op_move_to_sr(uint16_t op)
 	cycles += 12;
 }
 
-static void op_nbcd(uint16_t op)
+AI void op_nbcd(uint16_t op)
 {
 	ea_t e;
 
@@ -780,7 +882,7 @@ static void op_nbcd(uint16_t op)
 	cycles += 6;
 }
 
-static void op_swap(uint16_t op)
+AI void op_swap(uint16_t op)
 {
 	uint32_t v = D[op & 7];
 
@@ -790,14 +892,14 @@ static void op_swap(uint16_t op)
 	cycles += 4;
 }
 
-static void op_pea(uint16_t op)
+AI void op_pea(uint16_t op)
 {
 	uint32_t a = ea_addr(op & 0x3f, 2);
 	push32(a);
 	cycles += 8;
 }
 
-static void op_ext(uint16_t op)
+AI void op_ext(uint16_t op)
 {
 	int r = op & 7;
 
@@ -814,7 +916,7 @@ static void op_ext(uint16_t op)
 	cycles += 4;
 }
 
-static void op_movem(uint16_t op)
+AI void op_movem(uint16_t op)
 {
 	uint16_t list = fetch16();
 	int sz = (op & 0x40) ? 2 : 1;
@@ -887,14 +989,14 @@ static void op_movem(uint16_t op)
 	}
 }
 
-static void op_tst(uint16_t op)
+AI void op_tst(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	flags_logic(ea_read(op & 0x3f, sz), sz);
 	cycles += 4;
 }
 
-static void op_tas(uint16_t op)
+AI void op_tas(uint16_t op)
 {
 	ea_t e;
 	uint32_t v;
@@ -906,12 +1008,12 @@ static void op_tas(uint16_t op)
 	cycles += (e.ea < 8) ? 4 : 14;
 }
 
-static void op_trap(uint16_t op)
+AI void op_trap(uint16_t op)
 {
 	exception(V_TRAP + (op & 15));
 }
 
-static void op_link(uint16_t op)
+AI void op_link(uint16_t op)
 {
 	int r = op & 7;
 	int16_t d;
@@ -923,7 +1025,7 @@ static void op_link(uint16_t op)
 	cycles += 16;
 }
 
-static void op_unlk(uint16_t op)
+AI void op_unlk(uint16_t op)
 {
 	int r = op & 7;
 
@@ -932,7 +1034,7 @@ static void op_unlk(uint16_t op)
 	cycles += 12;
 }
 
-static void op_move_usp(uint16_t op)
+AI void op_move_usp(uint16_t op)
 {
 	if (!privileged())
 		return;
@@ -943,19 +1045,19 @@ static void op_move_usp(uint16_t op)
 	cycles += 4;
 }
 
-static void op_reset(uint16_t op)
+AI void op_reset(uint16_t op)
 {
 	if (!privileged())
 		return;
 	cycles += 132; // asserts RESET for external devices; nothing to do here
 }
 
-static void op_nop(uint16_t op)
+AI void op_nop(uint16_t op)
 {
 	cycles += 4;
 }
 
-static void op_stop(uint16_t op)
+AI void op_stop(uint16_t op)
 {
 	uint16_t v;
 
@@ -967,7 +1069,7 @@ static void op_stop(uint16_t op)
 	cycles += 4;
 }
 
-static void op_rte(uint16_t op)
+AI void op_rte(uint16_t op)
 {
 	uint16_t v;
 
@@ -979,27 +1081,27 @@ static void op_rte(uint16_t op)
 	cycles += 20;
 }
 
-static void op_rts(uint16_t op)
+AI void op_rts(uint16_t op)
 {
 	pc = pop32();
 	cycles += 16;
 }
 
-static void op_trapv(uint16_t op)
+AI void op_trapv(uint16_t op)
 {
 	cycles += 4;
 	if (sr & SR_V)
 		exception(V_TRAPV);
 }
 
-static void op_rtr(uint16_t op)
+AI void op_rtr(uint16_t op)
 {
 	set_ccr(pop16());
 	pc = pop32();
 	cycles += 20;
 }
 
-static void op_jsr(uint16_t op)
+AI void op_jsr(uint16_t op)
 {
 	uint32_t a = ea_addr(op & 0x3f, 2);
 	push32(pc);
@@ -1007,13 +1109,13 @@ static void op_jsr(uint16_t op)
 	cycles += 8;
 }
 
-static void op_jmp(uint16_t op)
+AI void op_jmp(uint16_t op)
 {
 	pc = ea_addr(op & 0x3f, 2);
 	cycles += 4;
 }
 
-static void op_chk(uint16_t op)
+AI void op_chk(uint16_t op)
 {
 	int16_t bound = ea_read(op & 0x3f, 1);
 	int16_t v = D[(op >> 9) & 7];
@@ -1031,14 +1133,14 @@ static void op_chk(uint16_t op)
 	}
 }
 
-static void op_lea(uint16_t op)
+AI void op_lea(uint16_t op)
 {
 	A[(op >> 9) & 7] = ea_addr(op & 0x3f, 2);
 	cycles += 4;
 }
 
 // ADDQ, SUBQ
-static void op_addq(uint16_t op)
+AI void op_addq(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	uint32_t q = (op >> 9) & 7;
@@ -1069,13 +1171,13 @@ static void op_addq(uint16_t op)
 		cycles += 4;
 }
 
-static void op_scc(uint16_t op)
+AI void op_scc(uint16_t op)
 {
 	ea_write(op & 0x3f, 0, test_cc((op >> 8) & 15) ? 0xff : 0);
 	cycles += 6;
 }
 
-static void op_dbcc(uint16_t op)
+AI void op_dbcc(uint16_t op)
 {
 	int16_t disp = fetch16();
 	int r = op & 7;
@@ -1097,7 +1199,7 @@ static void op_dbcc(uint16_t op)
 		cycles += 14;
 }
 
-static void op_bcc(uint16_t op)
+AI void op_bcc(uint16_t op)
 {
 	int cc = (op >> 8) & 15;
 	int32_t disp = (int8_t)op;
@@ -1122,7 +1224,7 @@ static void op_bcc(uint16_t op)
 		cycles += 8;
 }
 
-static void op_moveq(uint16_t op)
+AI void op_moveq(uint16_t op)
 {
 	uint32_t v = (int8_t)op;
 
@@ -1132,7 +1234,7 @@ static void op_moveq(uint16_t op)
 }
 
 // OR, AND, SUB, ADD, CMP, EOR between a data register and an effective address
-static void op_alu(uint16_t op)
+AI void op_alu(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	int dn = (op >> 9) & 7;
@@ -1182,7 +1284,7 @@ static void op_alu(uint16_t op)
 }
 
 // ADDA, SUBA, CMPA
-static void op_alua(uint16_t op)
+AI void op_alua(uint16_t op)
 {
 	int sz = (op & 0x100) ? 2 : 1;
 	uint32_t s = ea_read(op & 0x3f, sz);
@@ -1200,7 +1302,7 @@ static void op_alua(uint16_t op)
 }
 
 // ADDX, SUBX, ABCD, SBCD
-static void op_xop(uint16_t op)
+AI void op_xop(uint16_t op)
 {
 	int line = op >> 12;
 	int sz = (line == 0x8 || line == 0xc) ? 0 : ((op >> 6) & 3);
@@ -1235,7 +1337,7 @@ static void op_xop(uint16_t op)
 		D[rx] = (D[rx] & ~szmask[sz]) | (r & szmask[sz]);
 }
 
-static void op_cmpm(uint16_t op)
+AI void op_cmpm(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	int rx = (op >> 9) & 7, ry = op & 7;
@@ -1249,7 +1351,7 @@ static void op_cmpm(uint16_t op)
 	cycles += (sz == 2) ? 20 : 12;
 }
 
-static void op_exg(uint16_t op)
+AI void op_exg(uint16_t op)
 {
 	int rx = (op >> 9) & 7, ry = op & 7;
 	uint32_t t;
@@ -1263,7 +1365,7 @@ static void op_exg(uint16_t op)
 	cycles += 6;
 }
 
-static void op_mul(uint16_t op)
+AI void op_mul(uint16_t op)
 {
 	uint16_t s = ea_read(op & 0x3f, 1);
 	int dn = (op >> 9) & 7;
@@ -1278,7 +1380,7 @@ static void op_mul(uint16_t op)
 	cycles += 70;
 }
 
-static void op_div(uint16_t op)
+AI void op_div(uint16_t op)
 {
 	uint16_t s = ea_read(op & 0x3f, 1);
 	int dn = (op >> 9) & 7;
@@ -1326,7 +1428,7 @@ static void op_div(uint16_t op)
 	}
 }
 
-static void op_shift_reg(uint16_t op)
+AI void op_shift_reg(uint16_t op)
 {
 	int sz = (op >> 6) & 3;
 	int cnt = (op >> 9) & 7;
@@ -1342,7 +1444,7 @@ static void op_shift_reg(uint16_t op)
 	cycles += ((sz == 2) ? 8 : 6) + 2 * cnt;
 }
 
-static void op_shift_mem(uint16_t op)
+AI void op_shift_mem(uint16_t op)
 {
 	ea_t e;
 
@@ -1353,7 +1455,92 @@ static void op_shift_mem(uint16_t op)
 
 // ---------------------------------------------------------------- decoding
 
-static handler_t classify(uint16_t op)
+// the instruction kinds: each its handler (op_kind), the bits of the opcode that are
+// registers (or other numbers the handler reads at run time: a quick value, a branch
+// displacement, a trap number), and whether bits 0-5 are an effective address, whose
+// register bits are run time too unless it's mode 7 (where they choose the mode)
+#define KINDS(X) \
+	X(logi_sr, 0x0000, 0) \
+	X(movep, 0x0e07, 0) \
+	X(bit_dyn, 0x0e00, 1) \
+	X(bit_st, 0x0000, 1) \
+	X(imm, 0x0000, 1) \
+	X(move, 0x0000, 1) \
+	X(movea, 0x0e00, 1) \
+	X(reset, 0x0000, 0) \
+	X(nop, 0x0000, 0) \
+	X(stop, 0x0000, 0) \
+	X(rte, 0x0000, 0) \
+	X(rts, 0x0000, 0) \
+	X(trapv, 0x0000, 0) \
+	X(rtr, 0x0000, 0) \
+	X(trap, 0x000f, 0) \
+	X(link, 0x0007, 0) \
+	X(unlk, 0x0007, 0) \
+	X(move_usp, 0x0007, 0) \
+	X(jsr, 0x0000, 1) \
+	X(jmp, 0x0000, 1) \
+	X(chk, 0x0e00, 1) \
+	X(lea, 0x0e00, 1) \
+	X(move_from_sr, 0x0000, 1) \
+	X(move_to_ccr, 0x0000, 1) \
+	X(move_to_sr, 0x0000, 1) \
+	X(unary, 0x0000, 1) \
+	X(nbcd, 0x0000, 1) \
+	X(swap, 0x0007, 0) \
+	X(pea, 0x0000, 1) \
+	X(ext, 0x0007, 0) \
+	X(movem, 0x0000, 1) \
+	X(tst, 0x0000, 1) \
+	X(tas, 0x0000, 1) \
+	X(dbcc, 0x0007, 0) \
+	X(scc, 0x0000, 1) \
+	X(addq, 0x0e00, 1) \
+	X(bcc, 0x00ff, 0) \
+	X(moveq, 0x0eff, 0) \
+	X(div, 0x0e00, 1) \
+	X(mul, 0x0e00, 1) \
+	X(xop, 0x0e07, 0) \
+	X(exg, 0x0e07, 0) \
+	X(alu, 0x0e00, 1) \
+	X(alua, 0x0e00, 1) \
+	X(cmpm, 0x0e07, 0) \
+	X(shift_reg, 0x0e07, 0) \
+	X(shift_mem, 0x0000, 1) \
+	X(illegal, 0xffff, 0)
+
+enum {
+	K_none = -1,
+#define X(k, m, e) K_##k,
+	KINDS(X)
+#undef X
+	K_count
+};
+
+static const uint16_t kind_mask[K_count] = {
+#define X(k, m, e) m,
+	KINDS(X)
+#undef X
+};
+static const uint8_t kind_ea[K_count] = {
+#define X(k, m, e) e,
+	KINDS(X)
+#undef X
+};
+
+// the run time bits of op (its kind k): the rest is the same for all of its class
+static uint16_t run_bits(int k, uint16_t op)
+{
+	uint16_t m = kind_mask[k];
+
+	if (kind_ea[k] && (((op >> 3) & 7) != 7))
+		m |= 0x0007;
+	if ((k == K_move) && (((op >> 6) & 7) != 7))
+		m |= 0x0e00; // MOVE's destination register
+	return m;
+}
+
+static int classify(uint16_t op)
 {
 	int ea = op & 0x3f;
 	int sz = (op >> 6) & 3;
@@ -1364,19 +1551,19 @@ static handler_t classify(uint16_t op)
 	{
 		case 0x0:
 			if (op == 0x003c || op == 0x023c || op == 0x0a3c || op == 0x007c || op == 0x027c || op == 0x0a7c)
-				return op_logi_sr;
+				return K_logi_sr;
 			if ((op & 0xf138) == 0x0108)
-				return op_movep;
+				return K_movep;
 			if (op & 0x100)
-				return ea_ok(ea, (sz == 0) ? C_DATA : C_DALT) ? op_bit_dyn : 0;
+				return ea_ok(ea, (sz == 0) ? C_DATA : C_DALT) ? K_bit_dyn : K_none;
 			switch ((op >> 9) & 7)
 			{
 				case 4:
-					return ea_ok(ea, (sz == 0) ? (C_DATA & ~EM_IMM) : C_DALT) ? op_bit_st : 0;
+					return ea_ok(ea, (sz == 0) ? (C_DATA & ~EM_IMM) : C_DALT) ? K_bit_st : K_none;
 				case 7:
-					return 0;
+					return K_none;
 				default:
-					return (sz != 3 && ea_ok(ea, C_DALT)) ? op_imm : 0;
+					return (sz != 3 && ea_ok(ea, C_DALT)) ? K_imm : K_none;
 			}
 
 		case 0x1:
@@ -1387,122 +1574,118 @@ static handler_t classify(uint16_t op)
 			int dst = ((op >> 9) & 7) | (dmode << 3);
 
 			if (!ea_ok(ea, C_ALL) || (line == 1 && mode == 1))
-				return 0;
+				return K_none;
 			if (dmode == 1)
-				return (line == 1) ? 0 : op_movea;
-			return ea_ok(dst, C_DALT) ? op_move : 0;
+				return (line == 1) ? K_none : K_movea;
+			return ea_ok(dst, C_DALT) ? K_move : K_none;
 		}
 
 		case 0x4:
 			switch (op)
 			{
-				case 0x4e70: return op_reset;
-				case 0x4e71: return op_nop;
-				case 0x4e72: return op_stop;
-				case 0x4e73: return op_rte;
-				case 0x4e75: return op_rts;
-				case 0x4e76: return op_trapv;
-				case 0x4e77: return op_rtr;
-				case 0x4afc: return 0;
+				case 0x4e70: return K_reset;
+				case 0x4e71: return K_nop;
+				case 0x4e72: return K_stop;
+				case 0x4e73: return K_rte;
+				case 0x4e75: return K_rts;
+				case 0x4e76: return K_trapv;
+				case 0x4e77: return K_rtr;
+				case 0x4afc: return K_none;
 			}
-			if ((op & 0xfff0) == 0x4e40) return op_trap;
-			if ((op & 0xfff8) == 0x4e50) return op_link;
-			if ((op & 0xfff8) == 0x4e58) return op_unlk;
-			if ((op & 0xfff0) == 0x4e60) return op_move_usp;
-			if ((op & 0xffc0) == 0x4e80) return ea_ok(ea, C_CTRL) ? op_jsr : 0;
-			if ((op & 0xffc0) == 0x4ec0) return ea_ok(ea, C_CTRL) ? op_jmp : 0;
-			if ((op & 0xf1c0) == 0x4180) return ea_ok(ea, C_DATA) ? op_chk : 0;
-			if ((op & 0xf1c0) == 0x41c0) return ea_ok(ea, C_CTRL) ? op_lea : 0;
-			if ((op & 0xffc0) == 0x40c0) return ea_ok(ea, C_DALT) ? op_move_from_sr : 0;
-			if ((op & 0xffc0) == 0x44c0) return ea_ok(ea, C_DATA) ? op_move_to_ccr : 0;
-			if ((op & 0xffc0) == 0x46c0) return ea_ok(ea, C_DATA) ? op_move_to_sr : 0;
-			if ((op & 0xf900) == 0x4000 && sz != 3) return ea_ok(ea, C_DALT) ? op_unary : 0;
-			if ((op & 0xffc0) == 0x4800) return ea_ok(ea, C_DALT) ? op_nbcd : 0;
-			if ((op & 0xfff8) == 0x4840) return op_swap;
-			if ((op & 0xffc0) == 0x4840) return ea_ok(ea, C_CTRL) ? op_pea : 0;
-			if ((op & 0xffb8) == 0x4880) return op_ext;
-			if ((op & 0xff80) == 0x4880) return ea_ok(ea, (C_CTRL & C_ALT) | EM_PD) ? op_movem : 0;
-			if ((op & 0xff80) == 0x4c80) return ea_ok(ea, C_CTRL | EM_PI) ? op_movem : 0;
-			if ((op & 0xff00) == 0x4a00 && sz != 3) return ea_ok(ea, C_DALT) ? op_tst : 0;
-			if ((op & 0xffc0) == 0x4ac0) return ea_ok(ea, C_DALT) ? op_tas : 0;
-			return 0;
+			if ((op & 0xfff0) == 0x4e40) return K_trap;
+			if ((op & 0xfff8) == 0x4e50) return K_link;
+			if ((op & 0xfff8) == 0x4e58) return K_unlk;
+			if ((op & 0xfff0) == 0x4e60) return K_move_usp;
+			if ((op & 0xffc0) == 0x4e80) return ea_ok(ea, C_CTRL) ? K_jsr : K_none;
+			if ((op & 0xffc0) == 0x4ec0) return ea_ok(ea, C_CTRL) ? K_jmp : K_none;
+			if ((op & 0xf1c0) == 0x4180) return ea_ok(ea, C_DATA) ? K_chk : K_none;
+			if ((op & 0xf1c0) == 0x41c0) return ea_ok(ea, C_CTRL) ? K_lea : K_none;
+			if ((op & 0xffc0) == 0x40c0) return ea_ok(ea, C_DALT) ? K_move_from_sr : K_none;
+			if ((op & 0xffc0) == 0x44c0) return ea_ok(ea, C_DATA) ? K_move_to_ccr : K_none;
+			if ((op & 0xffc0) == 0x46c0) return ea_ok(ea, C_DATA) ? K_move_to_sr : K_none;
+			if ((op & 0xf900) == 0x4000 && sz != 3) return ea_ok(ea, C_DALT) ? K_unary : K_none;
+			if ((op & 0xffc0) == 0x4800) return ea_ok(ea, C_DALT) ? K_nbcd : K_none;
+			if ((op & 0xfff8) == 0x4840) return K_swap;
+			if ((op & 0xffc0) == 0x4840) return ea_ok(ea, C_CTRL) ? K_pea : K_none;
+			if ((op & 0xffb8) == 0x4880) return K_ext;
+			if ((op & 0xff80) == 0x4880) return ea_ok(ea, (C_CTRL & C_ALT) | EM_PD) ? K_movem : K_none;
+			if ((op & 0xff80) == 0x4c80) return ea_ok(ea, C_CTRL | EM_PI) ? K_movem : K_none;
+			if ((op & 0xff00) == 0x4a00 && sz != 3) return ea_ok(ea, C_DALT) ? K_tst : K_none;
+			if ((op & 0xffc0) == 0x4ac0) return ea_ok(ea, C_DALT) ? K_tas : K_none;
+			return K_none;
 
 		case 0x5:
 			if (sz == 3)
 			{
 				if (mode == 1)
-					return op_dbcc;
-				return ea_ok(ea, C_DALT) ? op_scc : 0;
+					return K_dbcc;
+				return ea_ok(ea, C_DALT) ? K_scc : K_none;
 			}
 			if (sz == 0 && mode == 1)
-				return 0;
-			return ea_ok(ea, C_ALT) ? op_addq : 0;
+				return K_none;
+			return ea_ok(ea, C_ALT) ? K_addq : K_none;
 
 		case 0x6:
-			return op_bcc;
+			return K_bcc;
 
 		case 0x7:
-			return (op & 0x100) ? 0 : op_moveq;
+			return (op & 0x100) ? K_none : K_moveq;
 
 		case 0x8:
 		case 0xc:
 			if ((op & 0x1c0) == 0x0c0)
-				return ea_ok(ea, C_DATA) ? ((line == 8) ? op_div : op_mul) : 0;
+				return ea_ok(ea, C_DATA) ? ((line == 8) ? K_div : K_mul) : K_none;
 			if ((op & 0x1c0) == 0x1c0)
-				return ea_ok(ea, C_DATA) ? ((line == 8) ? op_div : op_mul) : 0;
+				return ea_ok(ea, C_DATA) ? ((line == 8) ? K_div : K_mul) : K_none;
 			if ((op & 0x1f0) == 0x100)
-				return op_xop; // SBCD, ABCD
+				return K_xop; // SBCD, ABCD
 			if (line == 0xc && ((op & 0x1f8) == 0x140 || (op & 0x1f8) == 0x148 || (op & 0x1f8) == 0x188))
-				return op_exg;
+				return K_exg;
 			if (op & 0x100)
-				return ea_ok(ea, C_MALT) ? op_alu : 0;
-			return ea_ok(ea, C_DATA) ? op_alu : 0;
+				return ea_ok(ea, C_MALT) ? K_alu : K_none;
+			return ea_ok(ea, C_DATA) ? K_alu : K_none;
 
 		case 0x9:
 		case 0xd:
 			if (sz == 3)
-				return ea_ok(ea, C_ALL) ? op_alua : 0;
+				return ea_ok(ea, C_ALL) ? K_alua : K_none;
 			if ((op & 0x130) == 0x100)
-				return op_xop; // SUBX, ADDX
+				return K_xop; // SUBX, ADDX
 			if (op & 0x100)
-				return ea_ok(ea, C_MALT) ? op_alu : 0;
+				return ea_ok(ea, C_MALT) ? K_alu : K_none;
 			if (sz == 0 && mode == 1)
-				return 0;
-			return ea_ok(ea, C_ALL) ? op_alu : 0;
+				return K_none;
+			return ea_ok(ea, C_ALL) ? K_alu : K_none;
 
 		case 0xb:
 			if (sz == 3)
-				return ea_ok(ea, C_ALL) ? op_alua : 0;
+				return ea_ok(ea, C_ALL) ? K_alua : K_none;
 			if (op & 0x100)
 			{
 				if (mode == 1)
-					return op_cmpm;
-				return ea_ok(ea, C_DALT) ? op_alu : 0;
+					return K_cmpm;
+				return ea_ok(ea, C_DALT) ? K_alu : K_none;
 			}
 			if (sz == 0 && mode == 1)
-				return 0;
-			return ea_ok(ea, C_ALL) ? op_alu : 0;
+				return K_none;
+			return ea_ok(ea, C_ALL) ? K_alu : K_none;
 
 		case 0xe:
 			if (sz == 3)
-				return (!(op & 0x800) && ea_ok(ea, C_MALT)) ? op_shift_mem : 0;
-			return op_shift_reg;
+				return (!(op & 0x800) && ea_ok(ea, C_MALT)) ? K_shift_mem : K_none;
+			return K_shift_reg;
 
 		default:
-			return 0;
+			return K_none;
 	}
 }
 
-static void init_tables(void)
-{
-	int i;
 
-	for (i = 0; i < 65536; i++)
-	{
-		optab[i] = classify(i);
-		if (!optab[i])
-			optab[i] = op_illegal;
-	}
+// the kind of every opcode (K_illegal for what classify rejects)
+static int kind_of(uint16_t op)
+{
+	int k = classify(op);
+	return (k == K_none) ? K_illegal : k;
 }
 
 // ---------------------------------------------------------------- exceptions
@@ -1520,6 +1703,101 @@ static void exception(int vec)
 	cycles += 34;
 }
 
+#ifdef M68K_GEN
+// (the generator runs no instructions: the driver it doesn't call)
+volatile int g_mem_irq_line;
+void m68k_driver_startup() {}
+uint8_t *m68k_mem_base(void) { return 0; }
+uint8_t m68k_mem_read8(uint32_t a) { return 0; }
+uint16_t m68k_mem_read16(uint32_t a) { return 0; }
+uint32_t m68k_mem_read32(uint32_t a) { return 0; }
+void m68k_mem_write8(uint32_t a, uint8_t v) {}
+void m68k_mem_write16(uint32_t a, uint16_t v) {}
+void m68k_mem_write32(uint32_t a, uint32_t v) {}
+
+// the generator: m68k_inst.i, a wrapper for each class (kind, and the opcode's bits that
+// aren't run time), and the table of them, sorted
+int main(void)
+{
+	static const char *names[K_count] = {
+#define X(k, m, e) #k,
+		KINDS(X)
+#undef X
+	};
+	static uint8_t used[K_count][65536];
+	static uint32_t cls[65536]; // kind << 16 | key, in order
+	static uint16_t mask[65536];
+	int n = 0;
+
+	for (int k = 0; k < K_count; k++)
+		for (int key = 0; key < 65536; key++)
+			used[k][key] = 0;
+	for (int op = 0; op < 65536; op++)
+	{
+		int k = kind_of(op);
+		uint16_t m = run_bits(k, op);
+		used[k][op & ~m] = 1;
+	}
+	for (int op = 0; op < 65536; op++) // the run time bits of each class (its first opcode)
+	{
+		int k = kind_of(op);
+		uint16_t m = run_bits(k, op), key = op & ~m;
+		if (used[k][key] == 1)
+		{
+			used[k][key] = 2;
+			mask[n] = m;
+			cls[n++] = ((uint32_t)k << 16) | key;
+		}
+	}
+	for (int i = 1; i < n; i++) // sort (kind, key)
+		for (int j = i; (j > 0) && (cls[j - 1] > cls[j]); j--)
+		{
+			uint32_t t = cls[j]; cls[j] = cls[j - 1]; cls[j - 1] = t;
+			uint16_t u = mask[j]; mask[j] = mask[j - 1]; mask[j - 1] = u;
+		}
+	printf("// m68k_inst.i - written by m68k_engine.c built with -DM68K_GEN (make does it): don't edit\n");
+	for (int i = 0; i < n; i++)
+		printf("static void h%d(uint16_t op) { op_%s((op & 0x%04x) | 0x%04x); }\n", i, names[cls[i] >> 16], mask[i], cls[i] & 0xffff);
+	printf("static const struct { int kind; uint16_t key; handler_t f; } inst[%d] = {\n", n);
+	for (int i = 0; i < n; i++)
+		printf("\t{ %d, 0x%04x, h%d },\n", cls[i] >> 16, cls[i] & 0xffff, i);
+	printf("};\n");
+	return 0;
+}
+#else
+#include "m68k_inst.i"
+
+static void init_tables(void)
+{
+	int n = sizeof inst / sizeof inst[0];
+
+	for (int op = 0; op < 65536; op++)
+	{
+		int k = kind_of(op);
+		uint16_t key = op & ~run_bits(k, op);
+		int lo = 0, hi = n - 1;
+
+		optab[op] = 0;
+		while (lo <= hi) // inst is sorted by kind, then key
+		{
+			int mid = (lo + hi) / 2;
+			if ((inst[mid].kind == k) && (inst[mid].key == key))
+			{
+				optab[op] = inst[mid].f;
+				break;
+			}
+			if ((inst[mid].kind < k) || ((inst[mid].kind == k) && (inst[mid].key < key)))
+				lo = mid + 1;
+			else
+				hi = mid - 1;
+		}
+		if (!optab[op])
+		{
+			fprintf(stderr, "m68k: m68k_inst.i doesn't match m68k_engine.c (opcode %04X): rebuild it with make\n", op);
+			exit(1);
+		}
+	}
+}
 void engine_m68k_reset()
 {
 	stopped = 0;
@@ -1538,6 +1816,7 @@ int engine_m68k_init()
 	int i;
 
 	m68k_driver_startup();
+	mem = m68k_mem_base();
 	init_tables();
 	for (i = 0; i < 8; i++)
 		D[i] = A[i] = 0;
@@ -1546,17 +1825,10 @@ int engine_m68k_init()
 	return 0;
 }
 
-void engine_m68k_step()
+// one instruction (or an interrupt taken, or a STOPped cycle), with abort_jmp set
+AI void step_body(void)
 {
 	int trace;
-
-	if (halted)
-		return;
-	if (setjmp(abort_jmp))
-	{
-		in_exception = 0;
-		return; // an address error (or double fault) cut the instruction short
-	}
 
 	// interrupts: level 7 is non-maskable. The machine's IRQ line (g_mem_irq_line: the
 	// mouse) is level 1, autovector 25; it stays up until the program deals with it
@@ -1590,6 +1862,41 @@ void engine_m68k_step()
 		exception(V_TRACE);
 }
 
+void engine_m68k_step()
+{
+	if (halted)
+		return;
+	if (setjmp(abort_jmp))
+	{
+		in_exception = 0;
+		return; // an address error (or double fault) cut the instruction short
+	}
+	step_body();
+}
+
+AI int is_halted(void)
+{
+	// STOP waits for an interrupt: one that would be taken wakes the CPU
+	if (stopped && !halted && g_mem_irq_line && (M68K_IRQ_LEVEL > ((sr >> 8) & 7)))
+		return 0;
+	return stopped || halted;
+}
+
+static int run_left; // (not a local: it must survive the longjmp)
+
+int engine_m68k_run(int a_n)
+{
+	run_left = a_n;
+	if (setjmp(abort_jmp))
+		in_exception = 0; // an address error cut that instruction short: go on with the next
+	while ((run_left > 0) && !is_halted())
+	{
+		run_left--;
+		step_body();
+	}
+	return a_n - run_left;
+}
+
 void engine_m68k_irq(int level)
 {
 	irq_level = level & 7;
@@ -1602,8 +1909,36 @@ long engine_m68k_cycle_count()
 
 int engine_m68k_halted()
 {
-	// STOP waits for an interrupt: one that would be taken wakes the CPU
-	if (stopped && !halted && g_mem_irq_line && (M68K_IRQ_LEVEL > ((sr >> 8) & 7)))
-		return 0;
-	return stopped || halted;
+	return is_halted();
 }
+
+void engine_m68k_get_regs(engine_m68k_regs *a_r)
+{
+	memcpy(a_r->d, D, sizeof D);
+	memcpy(a_r->a, A, sizeof A);
+	a_r->other_sp = other_sp;
+	a_r->pc = pc;
+	a_r->ppc = ppc;
+	a_r->sr = sr;
+	a_r->ir = ir;
+	a_r->stopped = stopped;
+	a_r->halted = halted;
+	a_r->irq_level = irq_level;
+	a_r->cycles = cycles;
+}
+
+void engine_m68k_set_regs(const engine_m68k_regs *a_r)
+{
+	memcpy(D, a_r->d, sizeof D);
+	memcpy(A, a_r->a, sizeof A);
+	other_sp = a_r->other_sp;
+	pc = a_r->pc;
+	ppc = a_r->ppc;
+	sr = a_r->sr;
+	ir = a_r->ir;
+	stopped = a_r->stopped;
+	halted = a_r->halted;
+	irq_level = a_r->irq_level;
+	cycles = a_r->cycles;
+}
+#endif // M68K_GEN

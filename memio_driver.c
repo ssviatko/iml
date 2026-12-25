@@ -390,6 +390,12 @@ static uint8_t g_vwindow[2];
 // the Z80's ROM banks shown at 0x2000 and 0x4000 (IO_Z80_ROM_2/4: banks of 0xf00000-0xffffff)
 static uint8_t g_zrom[2];
 
+// the Z80's page map (memio_driver.h), rebuilt by z80_map_update when a window or ROM bank
+// changes
+int32_t g_z80_roff[64];
+int32_t g_z80_woff[64];
+static void z80_map_update(void);
+
 static void window_defaults(void)
 {
 	int i;
@@ -403,6 +409,7 @@ static void window_defaults(void)
 	g_shm_ptr[IOSTART + IO_Z80_ACROM] = 0;
 	g_shm_ptr[IOSTART + IO_Z80_WINDOW_A_VIDEO] = 0;
 	g_shm_ptr[IOSTART + IO_Z80_WINDOW_C_VIDEO] = 0;
+	z80_map_update();
 }
 
 // translate a CPU address to a physical address. Only 0x6000-0xe3ff is ever translated:
@@ -421,6 +428,24 @@ uint32_t mem_driver_effadr(uint32_t a_address)
 
 static void mem_write_phys(uint32_t a_address, uint8_t a_byte);
 static int g_poweroff = 0;
+
+// the Z80's page map: where each 1K page reads from (as z80_mem_read does), and where it
+// writes to when that's a plain store (mem_write_phys: RAM above the fixed ROM and below the
+// soft switches, $E400-$FFFF, the video memory), or Z80_WSLOW
+static void z80_map_update(void)
+{
+	for (int k = 0; k < 64; ++k) {
+		uint32_t l_a = (uint32_t)k << 10, l_p;
+		if ((l_a >= 0x2000) && (l_a < 0x6000)) // the ROM banks
+			l_p = Z80_XROM + ((uint32_t)g_zrom[(l_a >> 13) - 1] << 13) + (l_a & 0x1fff);
+		else
+			l_p = mem_driver_effadr(l_a);
+		g_z80_roff[k] = (int32_t)l_p - (int32_t)l_a;
+		int l_fast = (l_a >= 0x6000) && (l_a < IOSHADOWSTART || l_a >= 0xe400)
+		    && (((l_p > Z80_ROM_END) && (l_p + 0x3ff < IOSTART)) || ((l_p > IOEND) && (l_p < ROMSTART)));
+		g_z80_woff[k] = l_fast ? g_z80_roff[k] : Z80_WSLOW;
+	}
+}
 
 // ---- graphics: the blitter and the sprites (docs/advanced-graphics.md) ----
 
@@ -928,21 +953,28 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		a_byte &= VIDPAGES - 1;	// pages 0-3
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_6) {
 		g_window[0] = a_byte;
+		z80_map_update();
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_8) {
 		g_window[1] = a_byte;
+		z80_map_update();
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_A) {
 		g_window[2] = a_byte;
+		z80_map_update();
 	} else if (a_address == IOSTART + IO_Z80_WINDOW_C) {
 		g_window[3] = a_byte;
+		z80_map_update();
 	} else if (a_address == IOSTART + IO_Z80_ACROM) {
 		a_byte &= 0x80;
 		g_acrom = a_byte;
+		z80_map_update();
 	} else if ((a_address == IOSTART + IO_Z80_WINDOW_A_VIDEO) || (a_address == IOSTART + IO_Z80_WINDOW_C_VIDEO)) {
 		a_byte &= 0x7f;	// 128 pages of 8K: 0xe00000-0xefffff
 		g_vwindow[a_address - (IOSTART + IO_Z80_WINDOW_A_VIDEO)] = a_byte;
+		z80_map_update();
 	} else if ((a_address == IOSTART + IO_Z80_ROM_2) || (a_address == IOSTART + IO_Z80_ROM_4)) {
 		a_byte &= 0x7f;	// 128 banks of 8K
 		g_zrom[a_address - (IOSTART + IO_Z80_ROM_2)] = a_byte;
+		z80_map_update();
 	} else if (a_address == IOSTART + IO_BLOCK_READ) {
 		block_io(0);
 	} else if (a_address == IOSTART + IO_BLOCK_WRITE) {
@@ -1664,6 +1696,12 @@ void z80_driver_startup()
 	g_zrom[1] = 1;
 	g_shm_ptr[IOSTART + IO_Z80_ROM_2] = 0;
 	g_shm_ptr[IOSTART + IO_Z80_ROM_4] = 1;
+	z80_map_update();
+}
+
+uint8_t *z80_mem_base(void)
+{
+	return (uint8_t *)g_shm_ptr;
 }
 
 void z80_driver_shutdown()
@@ -1714,6 +1752,11 @@ void z80_io_write(uint8_t a_address, uint8_t a_byte)
 void m68k_driver_startup()
 {
 	window_defaults();
+}
+
+uint8_t *m68k_mem_base(void)
+{
+	return (uint8_t *)g_shm_ptr;
 }
 
 uint8_t m68k_mem_read8(uint32_t a_address)

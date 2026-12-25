@@ -558,6 +558,20 @@ to the monitor. TRAP #15 is a system call with the function number in D0.B:
 long, 6 newline, 7 getline -> A1, 8 key waiting -> D1.B (0 = none), 9 return
 to the monitor.
 
+The CPU (m68k_engine.c) was rewritten for speed in December 2026. Each instruction's
+handler and the helpers under it (effective addresses, the ALU, the condition codes) are
+inlined into small wrappers, one for each class of opcodes that differ only in their
+register fields, so the size, the addressing modes and the condition are constants and
+their decoding folds away (m68k_inst.i, which make writes by building m68k_engine.c as
+its own generator, with -DM68K_GEN). Plain RAM and the video memory are read and written
+directly, and engine_m68k_run() runs a batch of instructions with one setjmp. It runs
+about 2.75 times as fast as the old engine (now legacy/m68k_engine.c) and does exactly
+what that did: the same results, cycle counts, exceptions and memory writes in the same
+order. That was checked by running the two side by side, instruction by instruction, on
+random code (make em68ktest, test/em68k/README, which also checks that every opcode
+decodes to the same instruction) and on the ROM, BASIC, Forth and the 68000 games and
+demos.
+
 z80 - Zilog Z80 emulator. It loads zrom.bin at $0000 (the fixed ROM, 8K) and
 zromx.bin at $F00000-$FFFFFF (the banked ROM, 1MB), both made from zrom.z80
 (assembled with z80asm). The fixed ROM holds a machine language monitor with a
@@ -576,6 +590,18 @@ Forth compiler, the same language as the 68000's and 65816's (32 bit cells, doub
 reals, graphics, HELP; Forth 2012 core, files, exceptions) whose programs SAVE and
 TURNKEY save as BIN files that the filer's RU runs directly. docs/forth.md is its manual
 and language reference.
+The CPU (z80_engine.c) was rewritten for speed in December 2026: threaded dispatch (a
+label for every opcode of every prefix group, each ending in its own jump to the next),
+the registers in local variables, memory read (and plain RAM written) through a page map
+that memio_driver.c keeps as the windows and ROM banks change, and engine_z80_run() for a
+batch of instructions, which z80.c now runs 1000 at a time (it used to look at the
+console's messages after every instruction). Forth programs run about 28 times as fast
+as before: about 13 times from the batches, 2.2 times from the engine. It does exactly
+what the old engine (now legacy/z80_engine.c) did: the same results, flags (the
+undocumented ones too), cycle counts, R, MEMPTR and memory writes in the same order.
+That was checked by running the two side by side, instruction by instruction, on random
+code (make ez80test, test/ez80/README) and on the ROM, Forth and the editor. The engine
+is written by test/ez80/gen/gen.py.
 The Z80 sees a 64K window onto the 16MB space:
 
 0000-1FFF - Fixed ROM: vectors (0010 MLI, called with RST 10h; 0018 the filer;

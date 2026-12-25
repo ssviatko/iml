@@ -528,8 +528,18 @@ uint8_t z80_mem_read(uint16_t a_address);
 void z80_mem_write(uint16_t a_address, uint8_t a_byte);
 uint8_t z80_io_read(uint8_t a_address);
 void z80_io_write(uint8_t a_address, uint8_t a_byte);
+// the Z80's page map, for its engine: for each 1K page of the Z80's 64K, the offset that
+// turns a Z80 address into a g_shm_ptr index. Reads: g_shm_ptr[a + g_z80_roff[a >> 10]] is
+// what z80_mem_read(a) returns. Writes: g_z80_woff the same, or Z80_WSLOW where a write
+// must go through z80_mem_write (the ROM, the soft switches, a window onto them).
+// Kept up to date as the windows and the ROM banks change
+#define Z80_WSLOW INT32_MIN
+extern int32_t g_z80_roff[64];
+extern int32_t g_z80_woff[64];
+uint8_t *z80_mem_base(void); // g_shm_ptr, the memory the map indexes
 
 // m68k support (flat 24 bit big endian address space, 16MB).
+uint8_t *m68k_mem_base(void); // g_shm_ptr, for the engine's direct RAM paths
 // The ROM image is loaded at 0xfc0000 (the write protected ROM area) and begins with its
 // exception vector table. The 68000 fetches its reset vectors from address 0, so the first
 // M68K_VECTORS_SIZE bytes of the ROM are copied to 0x000000 at power on and warm reset.

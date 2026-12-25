@@ -218,8 +218,7 @@ int main(int argc, char **argv)
 		}
 		if (!engine_m68k_halted()) {
 			// run a batch of instructions between checks of the message queue
-			for (int i = 0; i < 1000 && !engine_m68k_halted(); ++i)
-				engine_m68k_step();
+			engine_m68k_run(1000);
 			io_throttle(engine_m68k_cycle_count()); // IO_SPEED
 			tempo_poll();
 			speed_report_track(engine_m68k_cycle_count());

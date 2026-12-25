@@ -1,0 +1,31 @@
+ez80test - checks the Z80 engine (z80_engine.c) against the old one (legacy/z80_engine.c)
+
+Both engines are linked into one program, each with its own 16MB memory and the same fake
+memory driver: a random page map (g_z80_roff/g_z80_woff, as memio_driver.c keeps them for
+the real machine) sends each 1K page of the Z80's 64K somewhere in the 16MB, and some
+pages' writes go through the driver (z80_mem_write) as the ROM's and the soft switches' do.
+I/O reads give a value made from the port; I/O writes are logged. They start from the same
+random memory and random registers and run side by side; after every instruction the
+registers (with R, MEMPTR, the interrupt state and EI's delay), the cycle count, the halt
+and the writes must be the same. Every so often the registers are made again, an
+instruction of a random group (none, CB, ED, DD, FD, DDCB, FDCB) is put at PC, and now and
+then the page map changes. A halted CPU, or an instruction that repeats past 300 times,
+gets new registers.
+
+  make ez80test            builds it and runs 20 million steps both ways
+
+ez80test_h compares every write, memory and I/O, address and value, in order (the new
+engine built with -DZ80_HOOKED, so every access goes through the driver); ez80test_f runs
+the new engine as the server does, with its page map paths, and compares the memories.
+
+A fourth argument, BATCH, makes the new engine run 1 to BATCH steps in one engine_z80_run
+(its threaded core, as the server runs it) while the old one single steps; they are
+compared after each batch:
+
+  test/ez80/ez80test_h 50000000 1 SEED 64
+
+z80_engine.c is written by a generator, test/ez80/gen/gen.py (its handlers, one per opcode
+of each group, between gen/pre.c and gen/post.c); change those and run it again rather than
+editing z80_engine.c:
+
+  python3 test/ez80/gen/gen.py z80_engine.c test/ez80/gen/pre.c test/ez80/gen/post.c

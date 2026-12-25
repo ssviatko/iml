@@ -444,6 +444,11 @@ fastconsole.o memio_driver.o: char_rom.h
 tconsole.o nconsole.o: cp437.h
 65816.o 65816_engine.o: 65816_engine.h
 m68k.o m68k_engine.o: m68k_engine.h
+# the 68000 engine's specialized handlers: m68k_engine.c built as their generator
+m68k_engine.o: m68k_inst.i
+m68k_inst.i: m68k_engine.c m68k_engine.h memio_driver.h
+	$(CC) -O1 -w -DM68K_GEN $(INCL) m68k_engine.c -o m68kgen
+	./m68kgen > m68k_inst.i
 z80.o z80_engine.o: z80_engine.h
 
 %.o: %.c
@@ -451,6 +456,7 @@ z80.o z80_engine.o: z80_engine.h
 
 clean:
 	rm -f *.o
+	rm -f m68kgen m68k_inst.i
 	rm -f *~
 	rm -f $(RV_TARGET)
 	rm -f $(NC_TARGET)
@@ -492,3 +498,23 @@ e65816test: 65816_engine.c legacy/65816_engine.c $(E65816T)/rtest.c $(E65816T)/o
 	$(E65816T)/e65816test_f 20000000 0
 	$(E65816T)/e65816test_h 20000000 1 1 64
 	$(E65816T)/e65816test_f 20000000 0 1 200
+
+# the Z80 engine against the old one (legacy/z80_engine.c): random differential test
+EZ80T = test/ez80
+ez80test: z80_engine.c legacy/z80_engine.c $(EZ80T)/rtest.c $(EZ80T)/old_wrap.c $(EZ80T)/new_wrap.c $(EZ80T)/common.h
+	$(CC) -O2 -w -I. -I$(EZ80T) $(EZ80T)/rtest.c $(EZ80T)/old_wrap.c $(EZ80T)/new_wrap.c -DZ80_HOOKED -o $(EZ80T)/ez80test_h
+	$(CC) -O2 -w -I. -I$(EZ80T) $(EZ80T)/rtest.c $(EZ80T)/old_wrap.c $(EZ80T)/new_wrap.c -o $(EZ80T)/ez80test_f
+	$(EZ80T)/ez80test_h 20000000 1
+	$(EZ80T)/ez80test_f 20000000 0
+	$(EZ80T)/ez80test_h 20000000 1 1 64
+	$(EZ80T)/ez80test_f 20000000 0 1 200
+
+# the 68000 engine against the old one (legacy/m68k_engine.c): random differential test
+EM68KT = test/em68k
+em68ktest: m68k_engine.c m68k_inst.i legacy/m68k_engine.c $(EM68KT)/rtest.c $(EM68KT)/old_wrap.c $(EM68KT)/new_wrap.c $(EM68KT)/common.h
+	$(CC) -O2 -w -I. -I$(EM68KT) $(EM68KT)/rtest.c $(EM68KT)/old_wrap.c $(EM68KT)/new_wrap.c -DM68K_HOOKED -o $(EM68KT)/em68ktest_h
+	$(CC) -O2 -w -I. -I$(EM68KT) $(EM68KT)/rtest.c $(EM68KT)/old_wrap.c $(EM68KT)/new_wrap.c -o $(EM68KT)/em68ktest_f
+	$(EM68KT)/em68ktest_h 20000000 1
+	$(EM68KT)/em68ktest_f 20000000 0
+	$(EM68KT)/em68ktest_h 20000000 1 1 64
+	$(EM68KT)/em68ktest_f 20000000 0 1 200

@@ -121,11 +121,9 @@ int main(int argc, char **argv)
 			break;
 		}
 		if (!engine_z80_halted()) {
-			engine_z80_step();
+			engine_z80_run(1000);
 			io_throttle(engine_z80_cycle_count()); // IO_SPEED
-			static unsigned s_tp = 0;
-			if ((++s_tp & 255) == 0)
-				tempo_poll();
+			tempo_poll();
 			speed_report_track(engine_z80_cycle_count());
 		} else {
 			// nighty night (but not past the tempo lock's next pulse)

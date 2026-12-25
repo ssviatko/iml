@@ -1,0 +1,26 @@
+em68ktest - checks the 68000 engine (m68k_engine.c) against the old one (legacy/m68k_engine.c)
+
+First every opcode, all 65536, is decoded by both: the old engine's handler for it must
+be the new one's instruction kind (the new engine's handlers are inlined into wrappers,
+m68k_inst.i, chosen by kind and the opcode's bits that aren't registers).
+
+Then both engines run side by side, each with its own 16MB memory and the same fake memory
+driver (the 24 bit space, big endian; a write is logged, and kept below the ROM at
+$F00000). They start from the same random memory and random registers (any SR, the trace
+bit now and then, addresses mostly in RAM and mostly even, so address errors happen but
+don't take over) and after every instruction the registers, the supervisor and user stack
+pointers, the cycle count, the STOP and halt states and the writes must be the same. The
+IRQ line is raised at random. A halted or STOPped CPU, or an instruction that repeats,
+gets new registers, and so does every 16th step at random.
+
+  make em68ktest           builds it and runs 20 million steps both ways
+
+em68ktest_h compares every write, address and value, in order (the new engine built with
+-DM68K_HOOKED, so every access goes through the driver); em68ktest_f runs the new engine
+as the server does, with its direct RAM paths, and compares the memories.
+
+A fourth argument, BATCH, makes the new engine run 1 to BATCH steps in one engine_m68k_run
+(one setjmp for the batch, as the server runs it) while the old one single steps; they are
+compared after each batch:
+
+  test/em68k/em68ktest_h 50000000 1 SEED 64
