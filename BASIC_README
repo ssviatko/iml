@@ -803,7 +803,9 @@ GRCOLOR(red, green, blue)
     The color used when a drawing command doesn't give one (at the start: $FFF,
     white). In modes 4-6 it takes 16 bits, 0-$FFFF (see fill mode below).
     With three arguments, each 0-15 (else Illegal function call), it's the
-    color $RGB: GRCOLOR(15, 8, 0) is orange, for modes 4-6.
+    color $RGB: GRCOLOR(15, 8, 0) is orange, for modes 4-6. As a function
+    it does the same and returns the color: C% = GRCOLOR(15, 8, 0) sets
+    orange and puts &HF80 in C%. GRCOLOR alone returns the color in use.
 PLOT(x, y [, c])
     Set one pixel.
 LINE(x1, y1, x2, y2 [, c])

@@ -291,6 +291,20 @@ vidhi:
 	adc #VIDSTART >> 16
 	rts
 
+; GRCOLOR as a function: GRCOLOR(...) does what the statement does and returns the color;
+; GRCOLOR alone returns it
+fn_grcolor:
+	jsr peek
+	lda d0
+	and #$00ff
+	cmp #'('
+	bne @g
+	jsr st_grcolor
+@g:
+	ldy #D_GRCOLOR
+	lda [a6],y
+	jmp fu_setw
+
 ; GRCOLOR(color) or GRCOLOR(red, green, blue) (each 0-15): the color for drawing when
 ; none is given
 st_grcolor:

@@ -4920,6 +4920,8 @@ primary:
 	beq fn_himem
 	cmp.b #TK_FN,d0
 	beq fn_user
+	cmp.b #TK_GRCOLOR,d0
+	beq fn_grcolor
 .sn:
 	ERROR E_SN
 .st:
@@ -5376,6 +5378,19 @@ st_grcls:
 	bsr gsetup
 	moveq #33,d0			; GFX_CLS
 	bra gsys
+
+; GRCOLOR as a function: GRCOLOR(...) does what the statement does and returns the color;
+; GRCOLOR alone returns it
+fn_grcolor:
+	bsr peek
+	cmp.b #'(',d0
+	bne.s .g
+	bsr.s st_grcolor
+.g:
+	moveq #0,d1
+	move.w D_GRCOLOR(a6),d1
+	moveq #0,d0
+	jmp setint
 
 ; GRCOLOR(color) or GRCOLOR(red, green, blue) (each 0-15): the color for drawing when
 ; none is given
@@ -12154,6 +12169,8 @@ helptab:
 	dc.b "GRCOLOR(color)  or  GRCOLOR(red, green, blue)",10
 	dc.b "The color used when a drawing command doesn't give one. With three arguments",10
 	dc.b "(each 0-15) it's the color $RGB, for modes 4-6: GRCOLOR(15, 8, 0) is orange.",10
+	dc.b "As a function it does the same and returns the color: C% = GRCOLOR(15, 8, 0)",10
+	dc.b "sets orange and puts &HF80 in C%. GRCOLOR alone returns the color in use.",10
 	dc.b 0
 	dc.b "PLOT",0,0
 	dc.b "PLOT(x, y [, color])",10
@@ -15770,16 +15787,34 @@ fn_nearcolor:
 ; PIXAT(x, y): the color of the pixel (x, y) on DRAWPAGE (system ROM GFX_PIXAT): 0-15 in
 ; modes 0-3, the 12 bits $RGB in modes 4-6 (no fill mode bits). Off the screen, or not a
 ; graphics mode: Illegal function call
-fn_pixat:
-	moveq #2,d0
-	moveq #2,d1
-	jsr gargs
-	move.l D_GARG(a6),d1
-	move.l D_GARG+4(a6),d2
+fn_pixat:				; (its own parsing, not gargs: it can be inside a
+	moveq #'(',d0			; graphics statement's arguments)
+	jsr expect
+	jsr evalint
+	bsr.s .chk
+	move.l d1,-(sp)
+	moveq #',',d0
+	jsr expect
+	jsr evalint
+	bsr.s .chk
+	move.l d1,d2
+	moveq #')',d0
+	jsr expect
+	move.l (sp)+,d1
 	moveq #48,d0			; GFX_PIXAT
 	jsr gsys
 	moveq #0,d0
 	jmp setint
+.chk:					; D0:D1 must fit in 32 bits, signed
+	move.l d1,d3
+	smi d3
+	ext.w d3
+	ext.l d3
+	cmp.l d3,d0
+	bne.s .fc
+	rts
+.fc:
+	jmp spfc
 
 ; REDCOMP(c), GREENCOMP(c), BLUECOMP(c): red, green or blue of the color c ($RGB,
 ; 0-&HFFFF), 0-15

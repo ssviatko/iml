@@ -1039,8 +1039,12 @@ xp_ptok:
 	jmp fn_himem
 @k3:
 	cmp #TK_FN
-	bne @sn
+	bne @k4
 	jmp fn_user
+@k4:
+	cmp #TK_GRCOLOR
+	bne @sn
+	jmp fn_grcolor
 @sn:
 	+ERROR E_SN
 ; a two byte token in an expression

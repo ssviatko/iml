@@ -866,12 +866,21 @@ fn_nearcolor:
 ; PIXAT(x, y): the color of the pixel (x, y) on DRAWPAGE (system ROM GFX_PIXAT): 0-15 in
 ; modes 0-3, the 12 bits $RGB in modes 4-6 (no fill mode bits). Off the screen, or not a
 ; graphics mode: Illegal function call
-fn_pixat:
-	lda #2
-	tax
-	jsr gf_ga
-	+LDD32 D_GARG,d1
-	+LDD32 D_GARG+4,d2
+fn_pixat:				; (its own parsing, not gargs: it can be inside a
+	+EXPECT '('			; graphics statement's arguments)
+	jsr gf_int32
+	lda d1+2
+	pha
+	lda d1
+	pha
+	+EXPECT ','
+	jsr gf_int32
+	+MOV32 d1,d2
+	+EXPECT ')'
+	pla
+	sta d1
+	pla
+	sta d1+2
 	lda #48				; GFX_PIXAT
 	jsr gsys
 	lda d1
