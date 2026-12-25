@@ -64,3 +64,5 @@
 ./filer vol0 -m forth
 ./filer vol0 -p forth -r ricochet.fs
 ./filer vol0 -p forth -e -s docs/examples/ricochet.fs -d ricochet.fs -t TXT --text
+./filer vol0 -p forth -r mandel.fs
+./filer vol0 -p forth -e -s docs/examples/mandel.fs -d mandel.fs -t TXT --text

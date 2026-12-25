@@ -144,6 +144,15 @@ FALSE ( -- 0 )
   The false flag.
 
 == MEMORY Memory (cells 4 bytes; Z80 addresses $0000-$FFFF, else error -9)
+.MEMORY ( -- )
+  What's in memory, by size:
+    a byte   (8 bits)     C@ C!          C,
+    a word   (16 bits)    W@ W! unsigned W,  S@ S! signed   SVARIABLE
+    a cell   (32 bits)    @ !            ,   VARIABLE CONSTANT VALUE
+    a double (64 bits)    2@ 2!              2VARIABLE 2CONSTANT
+    a real   (12 bytes)   F@ F!          F,  FVARIABLE FCONSTANT
+  CREATE name n ALLOT makes room for anything else (BUFFER: too). HELP
+  LOCALS says how to keep values for one word.
 @ ( addr -- x )
   Fetch the cell (4 bytes) at addr. On the 68000 addr must be even.
 ! ( x addr -- )
@@ -300,6 +309,32 @@ FIND ( c-addr -- c-addr 0 | xt 1 | xt -1 )
   no such word.
 STATE ( -- addr )
   0 while interpreting, true while compiling.
+
+== LOCALS Local variables (no locals words: what to use instead)
+.LOCALS ( -- )
+  This Forth has no locals ({: :} and LOCALS| aren't here). Use one of
+  these instead:
+  1. Keep the values on the stack and move them with DUP OVER SWAP ROT
+     PICK. It's the fastest way, and fine for two or three values.
+       : sq+ ( a b -- a*a+b*b )  dup * swap dup * + ;
+  2. The return stack holds values for a moment: >R moves one there, R@
+     copies it back, R> takes it back. Every >R needs its R> in the same
+     word; in a DO loop only use what was put there inside the loop (the
+     loop keeps I and J there). 2>R 2R@ 2R> do the same for a double.
+       : sum3 ( a b c -- n )  >r + r> + ;
+  3. A variable that one word uses: define it just before the word, named
+     after it so it clashes with nothing. VARIABLE holds a cell, 2VARIABLE
+     a double, SVARIABLE a short (S@ S!), FVARIABLE a real (F@ F!).
+       variable ones-n
+       : ones ( u -- n )  0 ones-n !
+         begin ?dup while  dup 1 and ones-n +!  1 rshift  repeat
+         ones-n @ ;
+  4. A VALUE reads by its name and changes with TO, so a word reads like
+     one with named locals:
+       0 value w  0 value h
+       : area ( w h -- a )  to h  to w  w h * ;
+  Variables and values aren't on a stack, so a word that calls itself
+  (RECURSE) shares them with the call it made: keep those on the stack.
 
 == CONTROL Control structures (compile only, all immediate)
 IF ( flag -- )
@@ -619,6 +654,12 @@ HELP ( "name" -- )
   explains a word. Space or Return for more when the screen fills, Esc stops.
 
 == DOUBLES 64 bit integers (doubles: two cells, the high cell on top)
+.DOUBLES ( -- )
+  A double is written with an L (123L), UL (unsigned) or a point at the end
+  (100000.). In memory it takes 8 bytes: 2VARIABLE makes a variable for one,
+  2! stores it, 2@ fetches it, 2CONSTANT names one, 2LITERAL compiles one.
+    2variable big  $c0edbabedeadbeefUL big 2!  big 2@ hex ud. decimal
+  On the stack: 2DUP 2DROP 2SWAP 2OVER, and 2>R 2R@ 2R>.
 S>D ( n -- d )
   A cell to a double (sign extended).
 D>S ( d -- n )

@@ -697,7 +697,8 @@ Differences from Forth 2012
 - At most three files are open at once (each INCLUDE level counts as one).
 - READ-LINE treats a line longer than the buffer as several lines.
 - Words that aren't here: SAVE-INPUT RESTORE-INPUT, FILE-STATUS INCLUDE? REQUIRE REQUIRED, S\" [COMPILE] CONVERT EXPECT SPAN, the
-  floating point stack (reals share the data stack), locals, memory-allocation and
+  floating point stack (reals share the data stack), locals (HELP LOCALS says what to use
+  instead), memory-allocation and
   search-order word sets (but FIND), SEE, FORGET (use MARKER).
 - ENVIRONMENT? answers false to everything.
 - A trailing tail call (see How it works) changes what R> DROP does in a word called
@@ -732,6 +733,14 @@ is an ordinary cell.
 
 **Doubles** have the full set of words: D+ D- D* D/ DMOD D/MOD UD/MOD DNEGATE DABS
 DMAX DMIN D2* D2/ M+ D0= D0< D= D<> D< D> DU<, and D. D.R UD. UD.R to print them.
+In memory a double takes 8 bytes: 2VARIABLE name makes a variable for one, 2! stores
+it, 2@ fetches it, 2CONSTANT names one and 2LITERAL compiles one:
+
+    2variable big  $c0edbabedeadbeefUL big 2!  big 2@ hex ud. decimal
+
+**Locals.** There's no locals word set. Keep a word's values on the stack, on the return
+stack for a moment (>R R@ R>), or in a VARIABLE or VALUE defined just before the word
+(HELP LOCALS has examples of each).
 
 **Reals.** A real takes three cells on the data stack (12 bytes in memory: the FPU's 10
 byte form, then 2 zero bytes). It shares the stack with cells and doubles. The ordinary
