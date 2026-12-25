@@ -1363,7 +1363,7 @@ fz_unlit:			; take the literal back out: D0 = its value, HERE back
 	jmp fz_litat
 
 ; COMPILE, the xt A0: copy its code (an inline word), or a JSL. After a literal, @ ! + -
-; become shorter code
+; F@ F! become shorter code
 fz_compxt:
 	jsr fz_atlit
 	bne @np
@@ -1381,8 +1381,14 @@ fz_compxt:
 	bne @3
 	jmp @pplus
 @3:	cmp #fzx_minus & $ffff
-	bne @np
+	bne @4
 	jmp @pminus
+@4:	cmp #fzx_ffetch & $ffff
+	bne @5
+	jmp @pffetch
+@5:	cmp #fzx_fstore & $ffff
+	bne @np
+	jmp @pfstore
 @np:	sec			; the inline length
 	lda a0
 	sbc #2
@@ -1440,6 +1446,16 @@ fz_compxt:
 	jsr fz_unlit
 	+NEG32 d0
 	jsr fz_caddi
+	bra @pend
+@pffetch:			; n F@  ->  make room, then 6 x  lda n+k  sta k,x
+	jsr fz_unlit
+	+MOV32 d0, a0
+	jsr fz_cffetch
+	bra @pend
+@pfstore:			; n F!  ->  6 x  lda k,x  sta n+k, then drop the real
+	jsr fz_unlit
+	+MOV32 d0, a0
+	jsr fz_cfstore
 @pend:	stz fv_llit
 	stz fv_llit+2
 	rts
@@ -4861,6 +4877,54 @@ fz_cfetch:			; compile: push the cell at A0 (16 bytes)
 	+MOV32 d0, a0
 	lda #$0295
 	jmp fz_cw
+
+fz_cffetch:			; compile: push the real (12 bytes) at A0 (42 bytes of code)
+	jsr fz_croom
+	+CBYTES 6
+	txa
+	sec
+	sbc #12
+	tax
+	stz d1			; the offset: 0, 2 .. 10
+@l:	lda #$af		; lda A0+offset (long)
+	jsr fz_cb
+	jsr fz_c24
+	lda d1			; sta offset,x
+	xba
+	ora #$0095
+	jsr fz_cw
+	+ADDI32 2, a0
+	inc d1
+	inc d1
+	lda d1
+	cmp #12
+	bcc @l
+	+MOV32 d0, a0
+	rts
+
+fz_cfstore:			; compile: pop the real into the 12 bytes at A0 (42 bytes)
+	jsr fz_croom
+	stz d1
+@l:	lda d1			; lda offset,x
+	xba
+	ora #$00b5
+	jsr fz_cw
+	lda #$8f		; sta A0+offset (long)
+	jsr fz_cb
+	jsr fz_c24
+	+ADDI32 2, a0
+	inc d1
+	inc d1
+	lda d1
+	cmp #12
+	bcc @l
+	+MOV32 d0, a0
+	+CBYTES 6
+	txa
+	clc
+	adc #12
+	tax
+	rts
 
 fz_cstore:			; compile: pop the top into the cell at A0
 	jsr fz_croom

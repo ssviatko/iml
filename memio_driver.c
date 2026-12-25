@@ -865,6 +865,13 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		return;
 	}
 		
+	// the FPU's data registers, $C0-$FF (FPASCII, FPINT, FACC, FARG), are plain memory:
+	// store them at once (each real operation writes 20 bytes here)
+	if ((a_address >= FPASCII) && (a_address <= FPARGUMENT + 15)) {
+		g_shm_ptr[a_address] = a_byte;
+		return;
+	}
+
 	// the mouse: $07-$0f. The event registers can't be written
 	if ((a_address >= IOSTART + IO_MOUSEQ_INT) && (a_address <= IOSTART + IO_MOUSEQ_CLEAR)) {
 		if (a_address == IOSTART + IO_MOUSEQ_INT) {

@@ -844,7 +844,7 @@ fz_unlit:			; take the literal back out: D0 = its value, HERE back
 
 fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	movem.l d1-d3/a1,-(sp)	; JSR/BSR. Keeps D7. After a literal, @ ! + - become one
-	bsr fz_atlit		; instruction
+	bsr fz_atlit		; instruction, F@ F! four
 	bne .np
 	cmp.l #fzx_fetch,a0
 	beq .pfetch
@@ -854,6 +854,10 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	beq .pplus
 	cmp.l #fzx_minus,a0
 	beq .pminus
+	cmp.l #fzx_ffetch,a0
+	beq .pffetch
+	cmp.l #fzx_fstore,a0
+	beq .pfstore
 .np:	move.w -2(a0),d1	; the inline length
 	beq .call
 	cmp.w #$2b07,(a0)	; a constant, a variable (MOVE.L D7,-(A5) MOVE.L #n,D7):
@@ -922,6 +926,48 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	bsr fz_unlit
 	neg.l d0
 	bsr fz_caddi
+	bra .pend
+.pffetch:			; n F@  ->  MOVE.L D7,-(A5) MOVE.L n+8,-(A5) MOVE.L n+4,-(A5)
+	bsr fz_unlit		;           MOVE.L n,D7
+	move.l d0,d2
+	move.w #$2b07,d0
+	bsr fz_cw
+	move.w #$2b39,d0
+	bsr fz_cw
+	move.l d2,d0
+	addq.l #8,d0
+	bsr fz_cl
+	move.w #$2b39,d0
+	bsr fz_cw
+	move.l d2,d0
+	addq.l #4,d0
+	bsr fz_cl
+	move.w #$2e39,d0
+	bsr fz_cw
+	move.l d2,d0
+	bsr fz_cl
+	bsr fz_room
+	bra .pend
+.pfstore:			; n F!  ->  MOVE.L D7,n MOVE.L (A5)+,n+4 MOVE.L (A5)+,n+8
+	bsr fz_unlit		;           MOVE.L (A5)+,D7
+	move.l d0,d2
+	move.w #$23c7,d0
+	bsr fz_cw
+	move.l d2,d0
+	bsr fz_cl
+	move.w #$23dd,d0
+	bsr fz_cw
+	move.l d2,d0
+	addq.l #4,d0
+	bsr fz_cl
+	move.w #$23dd,d0
+	bsr fz_cw
+	move.l d2,d0
+	addq.l #8,d0
+	bsr fz_cl
+	move.w #$2e1d,d0
+	bsr fz_cw
+	bsr fz_room
 .pend:	clr.l fv_llit(a4)
 .x:	movem.l (sp)+,d1-d3/a1
 	rts

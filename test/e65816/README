@@ -12,3 +12,9 @@ random. A halted CPU, or an instruction that repeats (MVN/MVP), gets new random 
 e65816test_h compares every write, address and value, in order (the new engine built with
 -DE65816_HOOKED, so every access goes through the driver); e65816test_f runs the new
 engine as the server does, with its direct RAM paths, and compares the memories.
+
+A fourth argument, BATCH, makes the new engine run 1 to BATCH steps in one
+engine_65816_run (its threaded core, as the server runs it) while the old one single
+steps; they are compared after each batch:
+
+  test/e65816/e65816test_h 50000000 1 SEED 64

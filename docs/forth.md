@@ -525,9 +525,18 @@ where it can (a peephole optimisation):
     n !    ->  LD (n),HL / LD (n+2),DE / CALL DROP
     n +    ->  LD BC,n / ADD HL,BC / JR NC,$+3 / INC DE
     n -    ->  LD BC,n / OR A / SBC HL,BC / JR NC,$+3 / DEC DE
+    n F@   ->  CALL DUP / LD HL,n+4 / LD BC,-8 / ADD IX,BC / PUSH IX / POP DE /
+               LD BC,8 / LDIR / LD HL,(n) / LD DE,(n+2)
+    n F!   ->  LD (n),HL / LD (n+2),DE / PUSH IX / POP HL / LD DE,n+4 / LD BC,8 /
+               LDIR / PUSH HL / POP IX / CALL DROP
 
-so `count @ 1+ count !` is eight instructions. The fold is never made across a place
-that's jumped to (a THEN or BEGIN between the literal and the word).
+so `count @ 1+ count !` is eight instructions, and `x F@` and `x F!` (an FVARIABLE) skip
+the call into the reals bank. The fold is never made across a place that's jumped to (a
+THEN or BEGIN between the literal and the word).
+
+The 68000 and 65816 compilers make the same folds. On the 68000 `n F@` is four MOVE.Ls
+with absolute addresses (and `n F!` the same, the other way); on the 65816 each is six
+LDA/STA pairs with long addresses, and the data stack pointer moved once.
 
 Control structures compile to jumps:
 

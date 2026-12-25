@@ -671,7 +671,7 @@ fzcb_1:	inc hl
 
 fz_compxt:			; COMPILE, the xt BC: copy its code (an inline word), or a CALL.
 	push hl			; Keeps DE:HL. After a literal, @ ! + - become a few
-	push de			; instructions
+	push de			; instructions, F@ F! a short copy
 	call fz_atlit
 	jr nz,fzc_np
 	call fz_cmpbc
@@ -686,6 +686,12 @@ fz_compxt:			; COMPILE, the xt BC: copy its code (an inline word), or a CALL.
 	call fz_cmpbc
 	defw fzx_minus
 	jp z,fzc_pminus
+	call fz_cmpbc
+	defw fzx_ffetch
+	jp z,fzc_pffetch
+	call fz_cmpbc
+	defw fzx_fstore
+	jp z,fzc_pfstore
 fzc_np:	ld (fv_wtmp),bc
 	ld h,b
 	ld l,c
@@ -769,7 +775,7 @@ fzc_pfetch:			; n @  ->  CALL DUP, LD HL,(n), LD DE,(n+2)
 	inc bc
 	inc bc
 	call fz_cw
-	jr fzc_pend
+	jp fzc_pend
 fzc_pstore:			; n !  ->  LD (n),HL, LD (n+2),DE, CALL DROP
 	call fzc_unlit
 	jp nz,fzc_np
@@ -785,7 +791,7 @@ fzc_pstore:			; n !  ->  LD (n),HL, LD (n+2),DE, CALL DROP
 	call fz_cw
 	ld bc,fz_drop
 	call fz_ccall
-	jr fzc_pend
+	jp fzc_pend
 fzc_pplus:			; n +  ->  LD BC,n, ADD HL,BC, JR NC,$+3, INC DE
 	call fzc_unlit
 	jp nz,fzc_np
@@ -798,7 +804,7 @@ fzc_pplus:			; n +  ->  LD BC,n, ADD HL,BC, JR NC,$+3, INC DE
 	call fz_cw
 	ld a,$13
 	call fz_cb
-	jr fzc_pend
+	jp fzc_pend
 fzc_pminus:			; n -  ->  LD BC,n, OR A, SBC HL,BC, JR NC,$+3, DEC DE
 	call fzc_unlit
 	jp nz,fzc_np
@@ -813,12 +819,79 @@ fzc_pminus:			; n -  ->  LD BC,n, OR A, SBC HL,BC, JR NC,$+3, DEC DE
 	call fz_cw
 	ld a,$1b
 	call fz_cb
+	jr fzc_pend
+fzc_pffetch:			; n F@  ->  CALL DUP, LD HL,n+4, LD BC,-8, ADD IX,BC, PUSH IX,
+	call fzc_unlit		; POP DE, LD BC,8, LDIR, LD HL,(n), LD DE,(n+2)
+	jp nz,fzc_np
+	push bc
+	ld bc,fz_dup
+	call fz_ccall
+	pop bc
+	ld a,$21
+	call fz_cb
+	ld hl,4
+	add hl,bc
+	push bc
+	ld b,h
+	ld c,l
+	call fz_cw
+	ld hl,fzc_ffb
+	ld d,fzc_ffe-fzc_ffb
+	call fzc_bytes
+	pop bc
+	ld a,$2a
+	call fz_cb
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$5b
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	jr fzc_pend
+fzc_pfstore:			; n F!  ->  LD (n),HL, LD (n+2),DE, PUSH IX, POP HL, LD DE,n+4,
+	call fzc_unlit		; LD BC,8, LDIR, PUSH HL, POP IX, CALL DROP
+	jp nz,fzc_np
+	ld a,$22
+	call fz_cb
+	call fz_cw
+	ld a,$ed
+	call fz_cb
+	ld a,$53
+	call fz_cb
+	inc bc
+	inc bc
+	call fz_cw
+	inc bc
+	inc bc
+	ld hl,fzc_fsb
+	ld d,fzc_fsm-fzc_fsb
+	call fzc_bytes
+	call fz_cw
+	ld d,fzc_fse-fzc_fsm
+	call fzc_bytes
+	ld bc,fz_drop
+	call fz_ccall
 fzc_pend:
 	ld hl,0
 	ld (fv_llit),hl
 	pop de
 	pop hl
 	ret
+
+fzc_bytes:			; compile D bytes from HL (HL after them)
+	ld a,(hl)
+	call fz_cb
+	inc hl
+	dec d
+	jr nz,fzc_bytes
+	ret
+fzc_ffb:	defb $01,$f8,$ff,$dd,$09,$dd,$e5,$d1,$01,$08,$00,$ed,$b0
+fzc_ffe:
+fzc_fsb:	defb $dd,$e5,$e1,$11
+fzc_fsm:	defb $01,$08,$00,$ed,$b0,$e5,$dd,$e1
+fzc_fse:
 
 fzc_unlit:			; the literal just compiled: its high word 0? Then Z, it's taken
 	push bc			; back out (HERE back 9) and BC = its value; else NZ, BC kept

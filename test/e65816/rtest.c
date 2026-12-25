@@ -1,7 +1,10 @@
 // e65816 differential test: the new 65816 engine against the old one (legacy/), instruction
 // by instruction, on random code and random states. make e65816test builds and runs it.
-// Usage: e65816test STEPS HOOKED [SEED]  (HOOKED 1: compare every write in order; 0: the
-// new engine with its direct RAM paths, memory compared). See test/e65816/README.
+// Usage: e65816test STEPS HOOKED [SEED [BATCH]]
+//   HOOKED 1: compare every write, in order; 0: the new engine with its direct RAM paths,
+//   memory compared. BATCH > 1: the new engine runs 1-BATCH steps in one engine_65816_run
+//   (the threaded core) while the old one single steps; compared after each batch.
+// See test/e65816/README.
 // random differential test: old engine vs new engine
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,7 +13,8 @@
 volatile int g_mem_irq_line = 0;
 static uint8_t *memO, *memN;
 typedef struct { uint32_t a; uint8_t v; } wlog;
-static wlog logO[64], logN[64]; static int nO, nN;
+#define LOGN 65536
+static wlog logO[LOGN], logN[LOGN]; static int nO, nN;
 static void fake_w(uint8_t *m, uint32_t a, uint8_t v) {
   a &= 0xffffff;
   if (a >= 0xe400 && a <= 0xffff) return;
@@ -18,11 +22,11 @@ static void fake_w(uint8_t *m, uint32_t a, uint8_t v) {
   m[a] = v;
 }
 uint8_t old_mrd(uint32_t a) { return memO[a & 0xffffff]; }
-void old_mwr(uint32_t a, uint8_t v) { if (nO < 64) { logO[nO].a = a; logO[nO].v = v; } nO++; fake_w(memO, a, v); }
+void old_mwr(uint32_t a, uint8_t v) { if (nO < LOGN) { logO[nO].a = a; logO[nO].v = v; } nO++; fake_w(memO, a, v); }
 uint8_t new_mrd(uint32_t a) { return memN[a & 0xffffff]; }
-void new_mwr(uint32_t a, uint8_t v) { if (nN < 64) { logN[nN].a = a; logN[nN].v = v; } nN++; fake_w(memN, a, v); }
+void new_mwr(uint32_t a, uint8_t v) { if (nN < LOGN) { logN[nN].a = a; logN[nN].v = v; } nN++; fake_w(memN, a, v); }
 int old_init(unsigned char *, int); void old_step(void); int old_halted(void); void old_get(xregs*); void old_set(const xregs*);
-int new_init(unsigned char *, int); void new_step(void); int new_halted(void); void new_get(xregs*); void new_set(const xregs*);
+int new_init(unsigned char *, int); void new_step(void); int new_run(int); int new_halted(void); void new_get(xregs*); void new_set(const xregs*);
 static uint64_t rs = 88172645463325252ull;
 static uint32_t rnd(void) { rs ^= rs << 13; rs ^= rs >> 7; rs ^= rs << 17; return (uint32_t)rs; }
 static void randregs(xregs *r) {
@@ -40,6 +44,7 @@ static void pr(const char *n, xregs *r) { printf("%s A=%04X X=%04X Y=%04X S=%04X
   n, r->a, r->x, r->y, r->s, r->d, r->k, r->pc, r->p, r->b, r->e, r->halted, r->waiting, r->cycles); }
 int main(int argc, char **argv) {
   long n = atol(argv[1]); int hooked = atoi(argv[2]); rs ^= argc > 3 ? atol(argv[3]) * 2654435761ull : 0;
+  int batch = argc > 4 ? atoi(argv[4]) : 1;   // steps per new_run (the old engine single steps)
   memO = malloc(1 << 24); memN = malloc(1 << 24);
   for (long i = 0; i < (1 << 24); i += 4) { uint32_t v = rnd(); memcpy(memO + i, &v, 4); }
   memcpy(memN, memO, 1 << 24);
@@ -55,11 +60,11 @@ int main(int argc, char **argv) {
     uint8_t op = memO[((uint32_t)ro.k << 16) | ro.pc]; cnt[op]++;
     xregs before = ro;
     nO = nN = 0;
-    old_step(); new_step();
+    if (batch == 1) { old_step(); new_step(); } else { int bs = 1 + rnd() % batch; for (int q = 0; q < bs; q++) old_step(); new_run(bs); i += bs - 1; }
     old_get(&ro); new_get(&rn);
     int bad = memcmp(&ro, &rn, sizeof ro) != 0 || old_halted() != new_halted();
-    if (hooked) { if (nO != nN) bad = 1; else for (int j = 0; j < nO && j < 64; j++) if (logO[j].a != logN[j].a || logO[j].v != logN[j].v) bad = 1; }
-    else for (int j = 0; j < nO && j < 64; j++) { uint32_t a = logO[j].a & 0xffffff; if (memO[a] != memN[a]) bad = 1; }
+    if (hooked) { if (nO != nN) bad = 1; else for (int j = 0; j < nO && j < LOGN; j++) if (logO[j].a != logN[j].a || logO[j].v != logN[j].v) bad = 1; }
+    else for (int j = 0; j < nO && j < LOGN; j++) { uint32_t a = logO[j].a & 0xffffff; if (memO[a] != memN[a]) bad = 1; }
     if (!hooked && (i % 2000000 == 0) && memcmp(memO, memN, 1 << 24)) { printf("memory differs at step %ld\n", i); bad = 1; }
     if (bad) {
       printf("MISMATCH step %ld opcode %02X irq %d\n", i, op, g_mem_irq_line); pr("before", &before); pr("old   ", &ro); pr("new   ", &rn);

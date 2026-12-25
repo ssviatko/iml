@@ -490,3 +490,5 @@ e65816test: 65816_engine.c legacy/65816_engine.c $(E65816T)/rtest.c $(E65816T)/o
 	$(CC) -O2 -w -I. -I$(E65816T) $(E65816T)/rtest.c $(E65816T)/old_wrap.c $(E65816T)/new_wrap.c -o $(E65816T)/e65816test_f
 	$(E65816T)/e65816test_h 20000000 1
 	$(E65816T)/e65816test_f 20000000 0
+	$(E65816T)/e65816test_h 20000000 1 1 64
+	$(E65816T)/e65816test_f 20000000 0 1 200
