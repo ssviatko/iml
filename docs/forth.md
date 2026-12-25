@@ -866,7 +866,12 @@ underneath.
 to HERE. RU loads such a file at $020000 (the 68000 and 65816 filers' default) and runs
 it. A
 saved program is 68000 or 65816 code, so it runs only on the CPU, and the kernel, it was
-saved with. Elsewhere it prints "This program needs another Forth ROM". Don't RU one with
+saved with. Elsewhere it prints "This program needs another Forth ROM". On the 65816 the
+program's first code (the stub at $020000) assumes nothing about how it's called: it saves
+the caller's P and mode, switches to native mode with 16 bit registers and binary
+arithmetic, checks the ROM using long addresses only, then sets up D, DB and its own
+stacks. It can be called with JSL from native or emulation mode, in any register width,
+even with decimal mode on, and it returns (RTL) with the caller's mode put back. Don't RU one with
 FILER from inside Forth: RU would load it over the dictionary. FO in the filer that FILER
 started is refused ("Forth is running already").
 

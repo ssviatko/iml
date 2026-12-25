@@ -279,28 +279,34 @@ fz_ksig1:	!32 KB+fz_kend	; $FF4008: the signature a saved	 its bank; 0 0: none)
 fz_ksig2:	!32 fz_lastrom	; $FF400C   program must match
 	!tx "IMLFORTH"		; $FF4010: what the monitors look for
 
-; the stub at the start of a saved program ($020000): RU in the filer calls it (JSL, 8 bit
-; A). It checks the kernel is the one it was saved with and jumps to fz_image. Copied to
-; $020000 by fz_fresh
+; the stub at the start of a saved program ($020000): RU in the filer calls it with JSL
+; (native, 8 bit A), but it assumes nothing: it saves the caller's P and mode as ENTER
+; does, goes native with 16 bit registers and binary arithmetic, and uses only long
+; addresses (D and DB don't matter). It checks the kernel is the one it was saved with,
+; puts the caller's mode back and jumps to fz_image (whose ENTER sets up D, DB and the
+; stacks), or prints why not and returns (RTL). Copied to $020000 by fz_fresh; it must
+; end before the header's fields at $020080
 fzs_start:
 !pseudopc FZ_IMG & $ffff {	; (bank-relative: older acme refuses branches above $FFFF)
 fzs_i:
-	rep #$30
-	lda+3 KB+fz_ksig1
-	cmp FZI_SIG1
+	php			; the caller's P
+	clc
+	xce			; native (carry: the old E)
+	php
+	rep #$38		; 16 bit A/X/Y, binary
+	ldx #6			; both signature longs, as saved
+@s:	lda+3 KB+fz_ksig1,x
+	cmp+3 FZI_SIG1,x
 	bne @bad
-	lda+3 KB+fz_ksig1+2
-	cmp FZI_SIG1+2
-	bne @bad
-	lda+3 KB+fz_ksig2
-	cmp FZI_SIG2
-	bne @bad
-	lda+3 KB+fz_ksig2+2
-	cmp FZI_SIG2+2
-	bne @bad
+	dex
+	dex
+	bpl @s
 	lda+3 KB+fz_base+$10
 	cmp #$4d49		; "IM"
 	bne @bad
+	plp			; the caller's mode and P back
+	xce
+	plp
 	jml KB+fz_base+4
 @bad:	ldx #0
 @l:	lda+3 FZ_IMG+fzs_msg-fzs_i,x
@@ -312,10 +318,14 @@ fzs_i:
 	+WB
 	inx
 	bra @l
-@r:	rtl
+@r:	plp
+	xce
+	plp
+	rtl
 fzs_msg:	!tx "This program needs another Forth ROM",13,0
 }
 fzs_end:
+!if fzs_end - fzs_start > FZI_SIG1 - FZ_IMG { !error "the stub runs into the header" }
 
 ; the caller's state is saved on its stack: P, P with the old E in its carry, D, DB.
 ; fz_leave takes it back
@@ -324,7 +334,7 @@ fzs_end:
 	clc
 	xce
 	php
-	rep #$30
+	rep #$38		; (16 bits, binary: P keeps the caller's D flag)
 	phd
 	phb
 	pea FDP
