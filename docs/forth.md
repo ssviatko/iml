@@ -669,6 +669,17 @@ Control structures compile to jumps:
     LEAVE       POP BC (4 times) / JP end
     OF          CALL of / JP NZ,next
 
+IF, UNTIL and WHILE right after a comparison (= <> < > U< U> 0= 0<> 0<) don't make a flag
+and then test it: the comparison is compiled as a test straight into the jump. On the
+Z80 `a b < IF` is CALL fz_tlt / JP NC,then (fz_tlt compares, drops both and leaves the
+answer in carry). On the 68000 it's CMP.L (A5)+,D7 / MOVEM.L (A5)+,D7 / BGE.W then
+(MOVEM drops the second item without touching the flags), and after a literal `x 10 <
+IF` is MOVEQ #10,D0 / CMP.L D0,D7 / MOVEM.L (A5)+,D7 / BGE.W. On the 65816 the test leaves
+the answer in carry, INX drops the items (it doesn't change carry), and BCS or BCC jumps
+over the JML; after a literal the comparison uses it as immediates (`c 13 = IF` is LDA
+0,X / EOR #13 / BNE / LDA 2,X / EOR #0 / CMP #1 / INX x4 / BCC *+6 / JML then). As with
+the other folds, it isn't made across a place that's jumped to.
+
 A DO loop's frame on the return stack is two cells: the index minus the limit plus
 $80000000 on top, and the limit plus $80000000. I adds them. A loop ends when adding the
 step to the first cell overflows, which is exactly Forth's rule for crossing the boundary
@@ -848,7 +859,8 @@ its type, in any base:
 
     123        a cell (32 bits, signed)
     123U       unsigned 32 bit (0..4294967295)
-    123S       a short: a cell that must fit 16 bits (-32768..65535); S alone
+    123S       a short: 16 bits (-32768..65535), the high 16 bits 0 (-2S is
+               65534); S alone
     123L       a signed 64 bit double
     123UL      an unsigned 64 bit double (LU too)
     1.5E3 2R   an 80 bit real: an E exponent or an R suffix
@@ -857,10 +869,12 @@ its type, in any base:
 
 A number out of range for its type is error -24. Reals are read only in decimal.
 
-**Shorts** are for 16 bit values in memory: S@ ( addr -- n ) reads 16 bits sign
-extended to a cell, S! ( n addr -- ) writes the low 16 bits, and SVARIABLE name makes a
-2 byte variable for them. W@ and W! are the unsigned 16 bit versions. On the stack a short
-is an ordinary cell. S+ S- S* S/ SMOD SNEGATE S1+ S1- do 16 bit arithmetic on shorts:
+**Shorts** are 16 bit values: on the stack a cell whose high 16 bits are always 0, in
+memory 2 bytes. S@ ( addr -- s ) reads 16 bits (the high 16 bits 0), S>G turns a short
+into a signed single ($FFFE S>G is -2), S! ( n addr -- ) writes the low 16 bits, and
+SVARIABLE name makes a 2 byte variable for them. The S suffix (`-2S` is 65534) and C>S
+make shorts too. W@ and W! are the same as S@ and S!. S+ S- S* S/ SMOD SNEGATE S1+ S1-
+do 16 bit arithmetic on shorts:
 they use only the low 16 bits of what they're given, and their answer is 16 bits with
 the high 16 bits of the cell 0 (`$FFFF 2 S+` is 1). S/ and SMOD treat their two shorts
 as signed 16 bit numbers and divide like / and MOD. S+ and S- compile as 16 bit code
@@ -1035,7 +1049,9 @@ The conversions, A>B for every pair of C S G D:
     reals:                     G>F F>G D>F F>D
 
 Each reads only its source's bits (C>G looks at the low 8 bits of the cell), and a
-narrowed result has the rest of the cell 0: $FF C>G is -1, $FF UC>G is 255, -2 G>S is
+narrowed result has the rest of the cell 0. A short always has its high 16 bits 0, so
+C>S sign extends only to 16 bits ($FF C>S is $FFFF) and S@ doesn't sign extend; S>G
+makes a short a signed single: $FF C>G is -1, $FF UC>G is 255, -2 G>S is
 65534. For the low 8 or 16 bits there are also CLSHIFT CRSHIFT SLSHIFT SRSHIFT, CAND COR
 CXOR CINVERT and SAND SOR SXOR SINVERT, which change only those bits and leave the rest of
 the cell as it is; 2LSHIFT 2RSHIFT 2AND 2OR 2XOR 2INVERT work on doubles.
@@ -1130,7 +1146,7 @@ HELP"; HELP gives every word's stack effect.
     @  !     ( addr -- x )  ( x addr -- )            @ is I
     C@ C!    ( addr -- c )  ( c addr -- )            C@ is I
     W@ W!    ( addr -- u )  ( x addr -- )            16 bits, unsigned
-    S@ S!    ( addr -- n )  ( n addr -- )            16 bits, signed (a short)
+    S@ S!    ( addr -- s )  ( n addr -- )            16 bits (a short: high 16 bits 0)
     +!       ( n addr -- )
     2@ 2!    ( addr -- x1 x2 )  ( x1 x2 addr -- )    x2 at addr, x1 after it
     FILL     ( addr u c -- )

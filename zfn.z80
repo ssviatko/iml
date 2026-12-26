@@ -1214,9 +1214,20 @@ fzn_chk:
 	ld bc,$8001
 	or a
 	sbc hl,bc
+	jp nc,fzn_badp
+	ld hl,0			; (a short is 16 bits, the high 16 bits 0)
+	ld bc,(fv_dq)
+	or a
+	sbc hl,bc
+	ld (fv_dq),hl
 	pop hl
-	jp nc,fzn_bad
+	ld a,(fv_nflg)
+	and $fe
+	ld (fv_nflg),a
 	jr fzn_end
+fzn_badp:
+	pop hl
+	jp fzn_bad
 fzn_c0:	bit 4,a			; unsigned: no minus, no overflow
 	jr z,fzn_c1
 	and 9
@@ -1702,7 +1713,9 @@ fzb_ctog:
 
 ;@ C>S
 fzb_ctos:
-	jr fzb_ctog
+	call fzb_ctog
+	ld de,0
+	ret
 
 ;@ S>G
 fzb_stog:

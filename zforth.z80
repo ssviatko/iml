@@ -431,6 +431,45 @@ fz_zpop:			; Z if TOS is 0, and drop it (IF, UNTIL, WHILE)
 	or d
 	jp fz_drop
 
+; IF, UNTIL and WHILE right after a comparison: CALL one of these, JP NC. Each sets carry
+; if the comparison is true and drops what it compared
+fz_teq:	call fz_eqz		; =
+	sub 1
+	jp fz_drop2
+fz_tne:	call fz_eqz		; <>
+	add a,$ff
+	jp fz_drop2
+fz_tlt:	call fz_scmp		; <
+	jp fz_drop2
+fz_tgt:	call fz_scmpr		; >
+	jp fz_drop2
+fz_tult:	call fz_ucmp		; U<
+	jp fz_drop2
+fz_tugt:	ld a,l			; U>
+	sub (ix+0)
+	ld a,h
+	sbc a,(ix+1)
+	ld a,e
+	sbc a,(ix+2)
+	ld a,d
+	sbc a,(ix+3)
+	jp fz_drop2
+fz_tzeq:	ld a,h			; 0=
+	or l
+	or e
+	or d
+	sub 1
+	jp fz_drop
+fz_tzne:	ld a,h			; 0<>
+	or l
+	or e
+	or d
+	add a,$ff
+	jp fz_drop
+fz_tzlt:	ld a,d			; 0<
+	rla
+	jp fz_drop
+
 fz_neg32:			; DE:HL = -DE:HL
 	xor a
 	sub l
@@ -1167,12 +1206,8 @@ fzx_wstore:			; ( x addr -- ) its low 16 bits
 
 ;@ S@
 	defb 0
-fzx_sfetch:			; ( addr -- n ) a short, sign extended
-	call fzx_wfetch
-	bit 7,h
-	ret z
-	dec de
-	ret
+fzx_sfetch:			; ( addr -- s ) a short: 16 bits, the high 16 bits 0
+	jr fzx_wfetch
 
 ;@ S!
 	defb 0

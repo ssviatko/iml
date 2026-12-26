@@ -1701,11 +1701,72 @@ fzb_bchar:
 
 ;@ IF $c0
 fzb_if:
-	ld bc,fz_zpop		; CALL zpop, JP Z,orig
-	call fz_ccall
-	ld a,$ca
+	call fz_ctest		; CALL zpop, JP Z,orig (or CALL fz_tlt etc., JP NC,orig)
 	call fz_cb
 	jp fz_fwd
+
+fz_ctest:			; compile the test of IF, UNTIL and WHILE: A = the jump's opcode.
+	push hl			; Right after CALL of a comparison (nothing jumping in): CALL
+	push de			; its fz_t routine (fz_ctab), JP NC. Else CALL zpop, JP Z
+	ld hl,(fv_lcall)
+	ld a,h
+	or l
+	jr z,fzct_n
+	ld de,(fv_lbl)
+	or a
+	sbc hl,de
+	jr c,fzct_n
+	ld hl,(fv_lcall)
+	inc hl
+	inc hl
+	inc hl
+	ld de,(FZI_DP)
+	or a
+	sbc hl,de
+	jr nz,fzct_n
+	ld hl,(fv_lcall)
+	inc hl
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	ld hl,fz_ctab
+fzct_l:	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,d
+	or e
+	jr z,fzct_n
+	ld a,e
+	cp c
+	jr nz,fzct_s
+	ld a,d
+	cp b
+	jr z,fzct_f
+fzct_s:	inc hl
+	inc hl
+	jr fzct_l
+fzct_f:	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	ld hl,(fv_lcall)
+	ld (FZI_DP),hl
+	ld hl,0
+	ld (fv_lcall),hl
+	call fz_ccall
+	ld a,$d2		; JP NC
+	jr fzct_x
+fzct_n:	ld bc,fz_zpop
+	call fz_ccall
+	ld a,$ca		; JP Z
+fzct_x:	pop de
+	pop hl
+	ret
+
+fz_ctab:			; the comparisons fz_ctest knows, and their fz_t routines
+	defw fzx_eq,fz_teq,fzx_ne,fz_tne,fzx_less,fz_tlt,fzx_greater,fz_tgt
+	defw fzx_uless,fz_tult,fzx_ugreater,fz_tugt,fzx_zeq,fz_tzeq,fzx_zne,fz_tzne
+	defw fzx_zless,fz_tzlt,0
 
 ;@ ELSE $c0
 fzb_else:
@@ -1727,9 +1788,7 @@ fzb_begin:
 
 ;@ UNTIL $c0
 fzb_until:
-	ld bc,fz_zpop
-	call fz_ccall
-	ld a,$ca
+	call fz_ctest
 fzut_1:	call fz_cb
 	ld b,h
 	ld c,l

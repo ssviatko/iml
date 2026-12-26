@@ -178,6 +178,8 @@ fv_tklh		equ $190	; TURNKEY: the program's newest word (its header)
 fv_pdp		equ $194	; a linked program: the image's HERE as it was (BYE puts it
 fv_prog		equ $198	; back; 0: BYE empties it), and whether it's one (1),
 fv_plt		equ $19c	; and the image's newest word as it was
+fv_lcpy		equ $1a0	; where COMPILE, last copied an inline word (0: none),
+fv_lcxt		equ $1a4	; and its xt (IF fuses a comparison into its branch)
 fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
 
@@ -952,6 +954,8 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	bsr fz_lit
 	bra .x
 .copy:	move.l FZI_DP,a1
+	move.l a1,fv_lcpy(a4)
+	move.l a0,fv_lcxt(a4)
 	lsr.w #1,d1
 	subq.w #1,d1
 .c:	move.w (a0)+,(a1)+
@@ -1197,6 +1201,7 @@ fz_startdef:			; start compiling a definition
 	clr.l fv_llit(a4)
 	clr.l fv_lbl(a4)
 	clr.l fv_leave(a4)
+	clr.l fv_lcpy(a4)
 	move.l a5,fv_csp(a4)
 	move.l #-1,fv_state(a4)
 	rts
@@ -1310,6 +1315,9 @@ fz_number:			; convert the name A0 (length D0): carry clear and the number
 	beq .end
 	cmp.l #$8000,d4
 	bhi .bad
+	neg.w d4		; (minus: a short is 16 bits, the high 16 bits 0)
+	and.l #$ffff,d4
+	bclr #0,d6
 	bra .end
 .c0:	btst #4,d6		; unsigned: no minus, no overflow
 	beq .c1
@@ -2568,14 +2576,17 @@ fzx_dtos_r:	rts
 
 ; The conversions between the sizes: C a character (8 bits), S a short (16), G a single
 ; cell (32), D a double (64). Each reads only its source's bits. Widening sign extends
-; (C>S C>G C>D S>G S>D G>D), or zero extends with a U in front (UC>S UC>G UC>D US>G US>D
+; (C>G C>D S>G S>D G>D; C>S to 16 bits, as a short always has its high 16 bits 0), or
+; zero extends with a U in front (UC>S UC>G UC>D US>G US>D
 ; UG>D); narrowing keeps the low bits, the rest of the cell 0 (S>C G>C D>C G>S D>S D>G)
 	HEAD fzx_ctog,0,"C>G"
 fz_c2g:	ext.w d7
 	ext.l d7
 	rts
 	HEAD fzx_ctos,0,"C>S"
-	bra.s fz_c2g
+	ext.w d7
+	and.l #$ffff,d7
+	rts
 	HEAD fzx_stog,0,"S>G"
 	ext.l d7
 	rts
@@ -2816,10 +2827,10 @@ fzx_wfetch_r:	rts
 	move.l (a5)+,d7
 fzx_wstore_r:	rts
 
-	HEADI fzx_sfetch,0,"S@"		; ( addr -- n ) a short: 16 bits, sign extended
+	HEADI fzx_sfetch,0,"S@"		; ( addr -- s ) a short: 16 bits, the high 16 bits 0
 	move.l d7,a0
+	moveq #0,d7
 	move.w (a0),d7
-	ext.l d7
 fzx_sfetch_r:	rts
 
 	HEADI fzx_sstore,0,"S!"		; ( n addr -- ) a short: the low 16 bits
@@ -3187,17 +3198,80 @@ fz_throwd0:			; (n in D0; 0: nothing)
 ; return stack: (index - limit) EOR $80000000 on top, limit EOR $80000000 under it, so the
 ; index is their sum and the loop ends when adding to the top overflows (BVC loops).
 
-fz_ctest:			; compile the test of IF, WHILE and UNTIL (the branch's opcode
-	move.w #$2007,d0	; is next)
+fz_ctest:			; compile the test of IF, WHILE and UNTIL: D0 = the branch's opcode.
+	move.l fv_lcpy(a4),d0	; A comparison just before it (an inline word that ends SCC D7
+	beq .n			; / EXT.W D7 / EXT.L D7, nothing jumping into it) keeps its
+	cmp.l fv_lbl(a4),d0	; test and drops the flag: CMP.L (A5)+,D7 / MOVEM.L (A5)+,D7 /
+	blo .n			; Bcc.W (the opposite condition). After a literal n it's
+	move.l d0,a0		; CMP.L #n,D7 (MOVEQ #n,D0 / CMP.L D0,D7) / MOVEM.L / Bcc.W
+	move.l fv_lcxt(a4),a1
+	cmp.w #8,-2(a1)
+	bne .n
+	lea 8(a0),a1
+	cmp.l FZI_DP,a1
+	bne .n
+	move.w 2(a0),d1
+	and.w #$f0ff,d1
+	cmp.w #$50c7,d1
+	bne .n
+	cmp.l #$488748c7,4(a0)
+	bne .n
+	moveq #0,d1		; the condition
+	move.b 2(a0),d1
+	and.w #$0f,d1
+	clr.l fv_lcpy(a4)
+	cmp.w #$be9d,(a0)	; CMP.L (A5)+,D7 right after a literal?
+	bne .r
+	cmp.l fv_llit(a4),d0
+	bne .r
+	move.l fv_llst(a4),d2
+	cmp.l fv_lbl(a4),d2
+	blo .r
+	move.b .swap(pc,d1.w),d1	; (the operands the other way round)
+	move.l d2,a0
+	bsr fz_litv
+	move.l d2,FZI_DP
+	clr.l fv_llit(a4)
+	move.l d0,d2
+	move.b d0,d0
+	ext.w d0
+	ext.l d0
+	cmp.l d2,d0
+	bne .big
+	and.w #$ff,d0		; MOVEQ #n,D0 / CMP.L D0,D7
+	or.w #$7000,d0
+	bsr fz_cw
+	move.w #$be80,d0
+	bsr fz_cw
+	bra .m
+.swap:	dc.b 0,1,5,4,3,2,6,7,8,9,10,11,15,14,13,12
+.big:	move.w #$0c87,d0	; CMP.L #n,D7
+	bsr fz_cw
+	move.l d2,d0
+	bsr fz_cl
+	bra .m
+.r:	addq.l #2,a0		; (the CMP or TST stays)
+	move.l a0,FZI_DP
+.m:	move.w #$4cdd,d0	; MOVEM.L (A5)+,D7 (the flags kept)
+	bsr fz_cw
+	move.w #$0080,d0
+	bsr fz_cw
+	eor.w #1,d1		; Bcc.W past the code when it's false
+	lsl.w #8,d1
+	move.w d1,d0
+	or.w #$6000,d0
+	rts
+.n:	move.w #$2007,d0	; MOVE.L D7,D0 / MOVE.L (A5)+,D7 / TST.L D0 / BEQ.W
 	bsr fz_cw
 	move.w #$2e1d,d0
 	bsr fz_cw
 	move.w #$4a80,d0
-	bra fz_cw
+	bsr fz_cw
+	move.w #$6700,d0
+	rts
 
 	HEAD fzx_if,$c0,"IF"
 	bsr fz_ctest
-	move.w #$6700,d0	; BEQ.W
 	bsr fz_cw
 	bra fz_fwd
 
@@ -3221,7 +3295,6 @@ fz_ctest:			; compile the test of IF, WHILE and UNTIL (the branch's opcode
 
 	HEAD fzx_until,$c0,"UNTIL"
 	bsr fz_ctest
-	move.w #$6700,d0
 fz_cback:			; compile the branch D0 back to TOS (dropped)
 	bsr fz_cw
 	move.l d7,d0
@@ -5348,7 +5421,8 @@ fz_tkint:	dc.l fz_dotq
 	dc.l 0
 
 fz_tklab:			; the label for the offset D0: pass 0 marks it, pass 1 writes
-	movem.l d0-d1/a0,-(sp)	; it (w_name for an xt, else Lnnnn)
+	movem.l d0-d1/a0,-(sp)	; it (w_name for an xt, else Lnnnn; an odd offset is the
+	bclr #0,d0		; label before it +1: labels are on words)
 	tst.b fv_tkps(a4)
 	bne .p
 	bsr fz_tkmark
@@ -5368,7 +5442,15 @@ fz_tklab:			; the label for the offset D0: pass 0 marks it, pass 1 writes
 	bsr fz_tkoff
 	bra .r
 .nm:	bsr fz_tkwname
-.r:	movem.l (sp)+,d0-d1/a0
+.r:	tst.b fv_tkps(a4)
+	beq .r2
+	btst #0,3(sp)
+	beq .r2
+	moveq #'+',d0
+	bsr fz_tkc
+	moveq #'1',d0
+	bsr fz_tkc
+.r2:	movem.l (sp)+,d0-d1/a0
 	rts
 
 fz_tkdef:			; the label at the offset D0, if there's one: a line

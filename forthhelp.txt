@@ -226,7 +226,8 @@ W@ ( addr -- u )
 W! ( u addr -- )
   Store a 16 bit word.
 S@ ( addr -- n )
-  Fetch a short: 16 bits, sign extended (SVARIABLE, the S suffix).
+  Fetch a short: 16 bits, the high 16 bits 0 (SVARIABLE). S>G makes a
+  short a signed single.
 S! ( n addr -- )
   Store a short: n's low 16 bits.
 +! ( n addr -- )
@@ -730,7 +731,8 @@ C>S ( c -- s )
   G a single cell (32, the G is used only where a size must be named), D a
   double (64), F a real. Each reads only its source's bits. Widening sign
   extends; with a U in front it zero extends. Narrowing keeps the low bits
-  (the rest of the cell 0). C>S: the low 8 bits, sign extended: $FF C>S is -1.
+  (the rest of the cell 0). A short's high 16 bits are always 0. C>S: the low
+  8 bits, sign extended to 16: $FF C>S is $FFFF.
 C>G ( c -- n )
   The low 8 bits, sign extended: $80 C>G is -128.
 C>D ( c -- d )
