@@ -135,12 +135,20 @@ The whole cycle, with the file names as examples (the comments say what each ste
     the words you've defined are seen) into an object file, GAME.O, and on the 68000 and
     65816 an assembler listing of it, GAME.S. The program runs the file's last word, so
     end the file with MAIN's definition, and don't put a line that runs MAIN at its end
-    (see Compiling programs). LINK makes the object into the program, for an address:
+    (see Compiling programs). Two lines at the top of the file say where the program
+    goes in memory, its ORG and HEAPTOP (without them: $010000 to $CFFFFF):
 
-        turnkey game.fs             \ GAME.O (and GAME.S): "Compiled n bytes, ..."
-        $8000 link game             \ GAME, a BIN file to run at $8000
+        ORG $10000                  \ GAME runs in $010000-$011FFF
+        HEAPTOP $11FFF
 
-    (On the 68000 and 65816 the address must be $020100 or above: $30000 link game.)
+    LINK makes the object into the program, for that place:
+
+        turnkey game.fs             \ GAME.O (and GAME.S): "Compiled code n ..."
+        link game                   \ GAME, a BIN file to run at $010000
+
+    (That's the 68000. The 65816 and Z80 Forths still link for an address you give,
+    `$30000 link game` (65816, $020100 or above) or `$8000 link game` (Z80), until
+    they're converted.)
 
     The source GAME.FS is unchanged.
 
@@ -148,7 +156,7 @@ The whole cycle, with the file names as examples (the comments say what each ste
 
         bye                         \ back to the monitor
         >P                          \ the filer
-        FILER>RU GAME 8000          \ loads it at $8000 and runs MAIN
+        FILER>RU GAME 10000         \ loads it at $010000 and runs MAIN
 
     When MAIN ends, you're back at the FILER> prompt. Don't RU a Forth program with
     the FILER word from inside Forth: it could load over Forth's dictionary.
@@ -203,11 +211,154 @@ Compiling programs
 A finished program is made in two steps, both inside Forth:
 
     TURNKEY name.FS          \ compile the file: name.O, the object (and name.S)
-    addr LINK name           \ make name.O into name, a program to run at addr
+    LINK name                \ make name.O into name, a program (a BIN file)
 
-and run with RU in the filer, at the same address:
+and run with RU in the filer, at the address it was linked for:
 
     FILER>RU name addr
+
+(The 68000 Forth works as this section describes. The 65816 and Z80 Forths still have
+the older form, `addr LINK name` with the program's stacks in Forth's own memory, until
+they are converted.)
+
+### A program's memory
+
+A compiled program is self-contained: everything it uses is in one block of memory of
+its own, from its ORG to its HEAPTOP, and nothing outside it. Forth's own variables and
+buffers are in bank $DE, which a program never needs to think about. From the bottom
+up:
+
+    ORG       the start: a short piece (148 bytes) that checks the ROM
+              the code: every word the file defines, with its header
+              the data: VARIABLE, 2VARIABLE, FVARIABLE, SVARIABLE, VALUE, and what
+                CREATE , C, W, F, and ALLOT put in the data space
+              the BSS: every BUFFER:. It isn't in the file: it's set to 0 (by DMA)
+                when the program starts, so a huge buffer costs nothing on disk
+    HERE      free memory (ALLOT at run time takes it from here)
+              ...
+              the heap: ALLOCATE takes blocks from here down
+              the data stack (DSTACK bytes)
+    HEAPTOP   the return stack (RSTACK bytes), ending at HEAPTOP
+
+The file says where all this goes with directives. Each takes a number after it, as
+`ORG $14000` does. They're for TURNKEY: when you INCLUDE the file to try it they set
+values nothing uses, so they do no harm there.
+
+| Directive      | What                                         | Default             |
+|----------------|----------------------------------------------|---------------------|
+| ORG addr       | where the program starts                     | $010000             |
+| HEAPTOP addr   | its last byte                                | $CFFFFF             |
+| DATAORG addr   | where the data goes                          | just after the code |
+| BSSORG addr    | where the BSS goes                           | just after the data |
+| DSTACK u       | the data stack's size in bytes (256 at least) | 1024                |
+| RSTACK u       | the return stack's size in bytes (256 at least) | 1024              |
+
+Usually ORG and HEAPTOP are all a file needs: the code, data and BSS then follow each
+other, and everything between HERE and the stacks is the heap. DATAORG and BSSORG put
+the data or the BSS somewhere else in the window. The data is stored in the file just
+after the code either way, and the program moves it to DATAORG (by DMA) the first time
+it starts. LINK checks that everything fits: ORG at $010000 or above, HEAPTOP below
+$D00000, the code, data and BSS inside the window and not over each other, and at
+least 256 bytes free between HERE and the heap's top.
+
+### Example: a small program in a small window
+
+HELLO10.FS prints "Hello world #1" to "Hello world #10" and lives in the 8K from
+$010000 to $011FFF:
+
+    \ HELLO10.FS: Hello world #1 to #10, in 8K at $10000-$11FFF
+    ORG $10000
+    HEAPTOP $11FFF
+    : main ( -- )
+      11 1 do ." Hello world #" i . cr loop ;
+
+Compile it, link it, run it:
+
+    turnkey hello10.fs  Compiled code 86 data 0 BSS 0 bytes, 0 addresses to relocate
+    link hello10        Linked 236 bytes at $010000, memory to $011FFF
+    bye
+    >P
+    FILER>RU HELLO10 10000
+    Hello world #1
+    ...
+    Hello world #10
+
+The program is 236 bytes (the 148 byte start and 86 bytes of code). The rest of the 8K
+holds its two 1K stacks at the top and nearly 6K of heap below them.
+
+It can be much smaller. The smallest window is the program, 256 free bytes and the two
+stacks at their least (256 bytes each). For HELLO10 that's 236 + 256 + 512 = 1004
+bytes, so 1K does it:
+
+    ORG $10000
+    HEAPTOP $103FF          \ 1K: $010000-$0103FF
+    DSTACK 256
+    RSTACK 256
+
+    link hellot         Linked 236 bytes at $010000, memory to $0103FF
+
+### Example: a 10MB array
+
+BIGARR.FS makes an array of 10MB (2,621,440 cells), stores each cell's index in it,
+then reads them all back to check:
+
+    \ BIGARR.FS: a 10MB array, every cell set to its index
+    ORG $18000
+    HEAPTOP $BFFFFF
+    10 1024 * 1024 * constant size     \ 10MB
+    size 4 / constant cells#           \ 2621440 cells
+    size buffer: arr                   \ in the BSS: no room in the file
+    : fill ( -- )  cells# 0 do i arr i cells + ! loop ;
+    : check ( -- flag )
+      true cells# 0 do arr i cells + @ i <> if drop false leave then loop ;
+    : main ( -- )
+      ." Filling " cells# . ." cells at $" arr hex u. decimal cr
+      fill
+      ." Last cell: " arr cells# 1- cells + @ . cr
+      check if ." All " cells# . ." cells check" else ." Mismatch" then cr ;
+
+    turnkey bigarr.fs   Compiled code 484 data 0 BSS 10485760 bytes, 10 addresses to relocate
+    link bigarr         Linked 632 bytes at $018000, memory to $BFFFFF
+
+The array is a BUFFER:, so it's in the BSS: the BIN file is 632 bytes (the start and
+the code; the constants are code too, so there's no data), and the 10MB are set to 0 by
+DMA when the program starts. The window is $018000-$BFFFFF, about 11.9MB:
+the code at $018000, the 10MB array just after it, then the heap and the stacks at the
+top, under $C00000.
+
+    FILER>RU BIGARR 18000
+    Filling 2621440 cells at $18278
+    Last cell: 2621439
+    All 2621440 cells check
+
+The array could come from the heap instead: `size allocate throw arr-ptr !` in MAIN,
+with `variable arr-ptr`. With HEAPTOP $BFFFFF the heap is everything in the window above
+the code, so a 10MB ALLOCATE fits there too. A BUFFER: is simpler when the size is fixed.
+
+### Two programs in memory at once
+
+HELLO10's window ($010000-$011FFF) and BIGARR's ($018000-$BFFFFF) don't overlap, so
+both can be loaded and stay loaded. Load them with the filer's L, which only loads,
+and run either one, as often as you like, with the monitor's G (its address is the
+program's ORG, where its start is):
+
+    >P
+    FILER>L /FORTH/HELLO10 10000
+    FILER>L /FORTH/BIGARR 18000
+    FILER>Q
+    >G 10000                \ Hello world #1 ... #10, then back to the monitor
+    >G 18000                \ the array, then back to the monitor
+    >G 10000                \ HELLO10 again
+
+HELLO10 prints its ten lines each time, and BIGARR fills and checks its 10MB each time
+("All 2621440 cells check"); each returns to the monitor's prompt.
+
+Each run starts the program afresh: new stacks, an empty heap and the BSS set to 0. Its
+data is left as the last run left it (a VARIABLE keeps its value, a VALUE what TO last
+stored), because the data is loaded only once. Load the file again (L or RU) to have it
+as it was compiled. A program's window must not overlap Forth's own memory (bank $DE)
+or the other program's: give each its own ORG and HEAPTOP, and LINK keeps the rest in
+place.
 
 ### TURNKEY
 
@@ -215,15 +366,21 @@ TURNKEY name.FS compiles the file into native code, as INCLUDE does, but on its 
 only the ROM's words are seen, not the ones in the dictionary, and the dictionary is
 left as it was (HERE too). It writes
 
-- name.O, the object file: the compiled code, with a list of the places in it that
-  hold an address of the program itself (for LINK to change). Any extension the source
-  file had is replaced: GAME.FS gives GAME.O.
-- name.S, the same code as assembler source, on the 68000 (for vasm) and the 65816 (for
-  acme). See "The listing" below. The Z80's TURNKEY doesn't write it yet.
+- name.O, the object file: the compiled code and data, with a list of the places in them
+  that hold an address of the program itself (for LINK to change), and the directives.
+  Any extension the source file had is replaced: GAME.FS gives GAME.O.
+- name.S, the same code and data as assembler source, on the 68000 (for vasm) and the
+  65816 (for acme). See "The listing" below. The Z80's TURNKEY doesn't write it yet.
 
-and prints the size:
+and prints the sizes:
 
-    turnkey game.fs Compiled 225 bytes, 19 addresses to relocate
+    turnkey game.fs Compiled code 142 data 20 BSS 0 bytes, 10 addresses to relocate
+
+While TURNKEY compiles, the data space is separate from the code: HERE, `,`, C, W, F,
+ALLOT and ALIGN work on the data segment, CREATE's body is there, and BUFFER: takes
+its memory from the BSS. A BUFFER: has memory while the file compiles, but what's
+stored in it then isn't kept (it's 0 when the program starts); store into VARIABLEs and
+CREATEd data instead.
 
 The program runs the file's last definition: make that the main word. Small words are
 compiled into the code that uses them, as always; everything else in the ROM (the
@@ -234,9 +391,9 @@ A file for TURNKEY must follow three rules:
 
 - It must not run its program at its end (a last line like `main`, as a file you load
   with FO often has). TURNKEY compiles the file three times (once to measure it, then
-  twice at different addresses, to find the addresses in it by comparing the two), and
-  that line would run the program while it compiles. Run it by hand after INCLUDE
-  instead.
+  twice with the code, data and BSS at different addresses, to find the addresses in it
+  by comparing the two), and that line would run the program while it compiles. Run it
+  by hand after INCLUDE instead.
 - It must define everything it uses, or INCLUDE what defines it: words already in the
   dictionary aren't seen.
 - It must compile the same way each time, apart from where it is. A file that stores
@@ -249,65 +406,70 @@ line), and nothing is written.
 
 ### LINK
 
-addr LINK name reads name.O and writes name, a BIN file (aux type addr) that loads and
-runs at addr: a short start (the ROM check), then the program, with its addresses made
-right for addr. Link it again for another address; the object doesn't change.
+LINK name reads name.O and writes name, a BIN file (aux type ORG / 256) that loads and
+runs at the file's ORG: the start (the ROM check and the program's parameters), then
+the code, then the data, with all their addresses made right for where they'll be.
+`addr LINKAT name` links it for addr instead of the ORG (the window then starts at addr
+and still ends at HEAPTOP). Link it again for another place; the object doesn't change.
 
-    $8000 link game Linked 340 bytes at $8000
-
-Where a program can go:
-
-- Z80: in the dictionary area, $6080 up to $C0FF with the whole program below $C100.
-  Forth's buffers and stacks have the rest of the user RAM.
-- 68000: anywhere from $020100, at an even address, in free memory.
-- 65816: anywhere from $020100, but a program can't run over the end of a bank (code
-  doesn't cross banks): one that fits in the rest of the bank from addr can go anywhere,
-  a bigger one must start at a bank's start (an address like $030000).
+    link game Linked 312 bytes at $030000, memory to $CFFFFF
 
 ### Running it
 
-RU name addr loads the program and runs it: the start checks the Forth ROM (another
-ROM: "This program needs another Forth ROM", and it returns), sets Forth up, with HERE
-just after the program (so ALLOT, CREATE and the rest work), and runs the main word.
-When it returns, or executes BYE, the program ends and RU goes back to the filer. An
-error nothing CATCHes prints its message and ends the program.
+RU name addr (or L, then G) loads the program and runs it. The start checks the Forth
+ROM (another ROM: "This program needs another Forth ROM", and it returns), then sets
+Forth up inside the program's window: the return stack at the top, the data stack under
+it, the heap under that, the data moved to DATAORG if it has one, the BSS set to 0, and
+HERE just past the BSS (so ALLOT and CREATE work). Then it runs the main word. When that
+returns, or executes BYE, the program ends and goes back to whatever called it (the
+filer, or the monitor's G). An error nothing CATCHes prints its message and ends it.
 
-The dictionary you had (it stays in memory between runs of Forth) is kept if it ends
-below the program's address, and is empty the next time you start Forth if the program
-was loaded over it. On the Z80 a program always goes in the dictionary area, so link it
-above HERE to keep your words; on the 68000 and 65816 any address above HERE keeps them.
+The dictionary you had (it stays in memory between runs of Forth, at $020000) is kept if
+the program's window is wholly above or below it. If the window covers it (the default
+window, $010000-$CFFFFF, always does), the next FO starts with an empty dictionary.
 
 ### The listing (name.S)
 
 name.S is the compiled program as assembler source, so you can read the code Forth made
 (and change it, if you like). The equates at the top are the ROM routines it calls
 (f_dot is `.`, f_cr CR, fz_dotq the routine behind ."), each with its word's name;
-labels w_name are your words, Lnnnn the places code jumps to or points at. It's the
-program as compiled at TURNKEY's address ($600000 on the 68000, $600000+$A4 on the
-65816), and it assembles back to exactly the bytes in the object file:
+labels w_name are your words, Lnnnn the places code jumps to or points at. It's laid
+out as if the three segments were together at the code's compile address: the code,
+then the data (DC lines), then the BSS's labels as equates past the end (`L1234 equ
+*+$000010`). It assembles back to exactly the bytes of the object's code and data:
 
     vasmm68k_mot -Fbin -m68000 -no-opt -o game.bin game.s      (68000)
-    acme -f plain -o game.bin game.s                             (65816)
-
-acme makes 64K at most, so a 65816 listing reassembles only if the program fits in one
-bank.
 
 ### The object file
 
-For other tools, name.O is: "IMLO"; the CPU (1 68000, 2 65816, 3 Z80) and the format
-(1), then two zero bytes; the ROM's signature (two longs); then longs: the address it
-was compiled at, its length, the main word's offset, the newest header's offset, and the
-number of relocations; then the program (padded to an even length), then the
-relocations, a long each: the offset of an address in the program (on the 65816 the high
-byte is a kind: 0 a 24 bit address, 6 or 7 a literal whose low half is here and high half
-6 or 7 bytes on). All little endian on the Z80 and 65816, big endian on the 68000.
+For other tools, name.O on the 68000 is (big endian):
+
+| Offset | What |
+|--------|------|
+| +0     | "IMLO" |
+| +4     | the CPU (1 68000, 2 65816, 3 Z80), the format (2), two zero bytes |
+| +8     | the ROM's signature (two longs) |
+| +16    | where the code was compiled, +20 its length |
+| +24    | the main word's offset, +28 the newest header's offset (in the code) |
+| +32    | the number of relocations |
+| +36    | where the data was compiled, +40 its length |
+| +44    | where the BSS was, +48 its length |
+| +52    | ORG (0: none), +56 HEAPTOP, +60 DATAORG (0: none), +64 BSSORG (0: none) |
+| +68    | DSTACK, +72 RSTACK |
+| +76    | the code (padded to 4), the data (padded to 4), then the relocations |
+
+A relocation is a long: bits 0-29 the offset (in the code and data as stored) of a
+cell that holds one of the program's addresses, bits 30-31 what it points at: 0 the
+code, 1 the data, 2 the BSS. LINK adds each segment's distance from where it was
+compiled to where it runs.
 
 ### What TURNKEY needs
 
-TURNKEY uses memory while it works: on the 68000 and 65816 $600000 and $900000 (the
-dictionary must end below $600000); on the Z80, room above HERE for the program, 256
-bytes more and its address list, and physical memory at $600000 by DMA (the memory
-windows must be as they are at reset).
+TURNKEY uses the free memory above the dictionary while it works, from the first 64K
+boundary past HERE up to the heap: room for the code and data twice, the BSS once (the
+two compiles share it), the object, and name.S. Each segment is rounded up to 64K, and
+about 200K more is needed; "TURNKEY: not enough memory to compile it" says when it
+doesn't fit. A 10MB BSS compiles from an empty dictionary on the 68000.
 
 ### SAVE
 
@@ -1020,7 +1182,7 @@ start of BASIC). Its stacks are at the top of its window, just below $D00000. Ba
 | $CF8000-$CFBFFF | $CFC000-$CFFFEF | the data stack |
 | $CFC000-$CFFFFF | $008040-$00DFFF | the return stack |
 | | $000900-$0009FF | the direct page (its work registers) |
-| $020000-$0200FF | $020000-$0200FF | the image header: the stub a saved program starts with, HERE, the newest word |
+| $020000-$0200FF | $020000-$0200FF | the image header: the stub a saved program starts with, HERE and the newest word as saved |
 | $020100-$CF7FFF | $020100-$CFBFFF | the dictionary, about 13MB; EDIT's buffer above HERE |
 | $FF4000-$FFFFFF | $FF4000-$FFFFFF | the kernel (ROM) |
 | $FB0000-$FBFFFF | $FB0000-$FBFFFF | HELP's text (ROM) |
@@ -1038,7 +1200,9 @@ underneath.
 **Saving and compiling programs.** SAVE works as on the Z80, but saves memory from
 $020000 to HERE; RU loads such a file at $020000 (the 68000 and 65816 filers' default)
 and runs it. TURNKEY and LINK are described in Compiling programs: here they also write
-name.S, and LINK takes any address from $020100. A saved or linked program is 68000 or
+name.S. On the 68000 a linked program's memory is its own window (ORG to HEAPTOP, from
+$010000); while Forth runs, HERE and the newest word are kept with its variables in bank
+$DE, and copied to the image header after each line and by BYE and SAVE. A saved or linked program is 68000 or
 65816 code, so it runs only on the CPU, and the kernel, it was made with. Elsewhere it
 prints "This program needs another Forth ROM". On the 65816 a saved program's first
 code (the stub at $020000), like a linked program's start, assumes nothing about how
@@ -1339,7 +1503,11 @@ For example, writing and reading a file:
     CAT [path]                                       a catalog
     SAVE name                                        save a program that starts Forth
     TURNKEY name                                     compile a file: name.O (name.S)
-    LINK name ( addr -- )                            name.O as a program to run at addr
+    LINK name                                        name.O as a program, at its ORG
+    LINKAT name ( addr -- )                          the same, at addr
+    ORG addr  HEAPTOP addr                           (TURNKEY) the program's memory
+    DATAORG addr  BSSORG addr                        (TURNKEY) its data, its BSS
+    DSTACK u  RSTACK u                               (TURNKEY) its stacks' sizes
     BYE                                              leave Forth
     COLD                                             an empty dictionary
     MS       ( u -- )                                wait u milliseconds

@@ -36,6 +36,9 @@ IO		equ $dffc00
 IO_KEYQ_SIZE	equ IO+$00
 IO_KEYQ_WAITING	equ IO+$01
 IO_KEYQ_DEQUEUE	equ IO+$02
+IO_DMA		equ IO+$2e	; (write) do the DMA (docs/accelerators.md)
+IO_DMA_STATUS	equ IO+$2f
+IO_DMA_TABLE	equ IO+$9d	; its parameter block's address (3 bytes, low first)
 IO_CON_CLS	equ IO+$10
 IO_CON_COLOR	equ IO+$11
 IO_CON_CHAROUT	equ IO+$12
@@ -65,17 +68,17 @@ FZ_KBASE	equ $ff4000	; the kernel
 FZ_IMG		equ $020000	; the image header (saved with a program): the stub, then
 FZI_SIG1	equ $020080	; the kernel's signature it was saved with (4)
 FZI_SIG2	equ $020084	; (4)
-FZI_DP		equ $020088	; HERE: the next free byte of the dictionary
-FZI_LATEST	equ $02008c	; the newest word's header
+FZH_DP		equ $020088	; HERE as the dictionary was saved (fz_sync)
+FZH_LATEST	equ $02008c	; and its newest word's header
 FZI_BOOT	equ $020090	; the word a saved program runs (0: the interpreter)
 FZ_DICT		equ $020100	; the dictionary starts here
 FZ_LIMIT	equ $cf8000	; and ends before here (the stacks)
-TK_A		equ $600000	; TURNKEY compiles a file twice, here
-TK_B		equ $900000	; and here: what differs by TK_B-TK_A is an address
 
 FZG		equ $de6000	; Forth's globals: $DE6000-$DE7DFF (bank $DE is the system's; Forth
 				; and BASIC never run together)
 FV		equ FZG		; the kernel's variables ($DE6000-$DE61FF), A4 points here
+FZI_DP		equ FV+$1c8	; HERE (fv_dp), absolute: a linked program never touches the
+FZI_LATEST	equ FV+$1cc	; image header at $020000 (fv_lt)
 FZ_TIB		equ FZG+$400	; the keyboard's input line (256)
 FZ_PATH		equ FZG+$500	; a counted pathname for the MLI (80)
 FZ_PATH2	equ FZG+$550	; and a second one (RENAME-FILE) (80)
@@ -178,9 +181,7 @@ fv_tkia		equ $184	; the instruction being written: where it starts
 fv_tkie		equ $188	; and ends,
 fv_tkps		equ $18c	; the pass (1): 0 finds the labels, 1 writes the text
 fv_tklh		equ $190	; TURNKEY: the program's newest word (its header)
-fv_pdp		equ $194	; a linked program: the image's HERE as it was (BYE puts it
-fv_prog		equ $198	; back; 0: BYE empties it), and whether it's one (1),
-fv_plt		equ $19c	; and the image's newest word as it was
+fv_prog		equ $198	; a linked program: whether it's one (1)
 fv_lcpy		equ $1a0	; where COMPILE, last copied an inline word (0: none),
 fv_lcxt		equ $1a4	; and its xt (IF fuses a comparison into its branch)
 fv_ds0		equ $1a8	; the data stack: A5 when it's empty,
@@ -191,8 +192,37 @@ fv_htop		equ $1b8	; the heap (ALLOCATE): its top (exclusive),
 fv_hbot		equ $1bc	; its bottom (it grows down from fv_htop),
 fv_hfree	equ $1c0	; its free blocks (a list in address order, 0 ends it),
 fv_dlim		equ $1c4	; and the dictionary's end: fv_hbot - 256
+fv_dp		equ $1c8	; HERE: the next free byte of the dictionary (the image's
+fv_lt		equ $1cc	; FZH_DP while interactive), and the newest word's header
 fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
+; (offsets $200-$3FF: TURNKEY's; fz_init clears only fv_split of them)
+fv_dtop		equ $200	; TURNKEY: the data segment's end (fv_split), and its HERE
+fv_ddp		equ $204	; (as fv_dlim and FZI_DP: fz_dpa)
+fv_btop		equ $208	; the BSS's end,
+fv_bdp		equ $20c	; and its HERE
+fv_split	equ $210	; whether data goes to the segments (1): TURNKEY compiling
+fv_tkca		equ $214	; the pass's code base, data base and BSS base
+fv_tkda		equ $218
+fv_tkba		equ $21c
+fv_tkcb		equ $220	; the second compile's (the first's: fv_tkca ...)
+fv_tkdb		equ $224
+fv_tkbb		equ $228
+fv_tkcl		equ $22c	; the lengths: code, data, BSS
+fv_tkdl		equ $230
+fv_tkbl		equ $234
+fv_org		equ $238	; the directives: ORG (0: none),
+fv_htopd	equ $23c	; HEAPTOP (inclusive),
+fv_dorg		equ $240	; DATAORG (0: after the code),
+fv_borg		equ $244	; BSSORG (0: after the data),
+fv_dss		equ $248	; DSTACK,
+fv_rss		equ $24c	; RSTACK
+fv_tkr		equ $250	; TURNKEY's memory: from here
+fv_tkre		equ $254	; to here,
+fv_tkdl0	equ $258	; and the dictionary's end before it (fv_dlim)
+fv_tkil		equ $25c	; name.S: the code and data's length (as stored)
+fv_tksb		equ $260	; and where they are (at the code's compile address)
+fv_dmab		equ $264	; the DMA's parameter block (16)
 
 ; ---------------------------------------------------------------- headers
 
@@ -286,6 +316,7 @@ fz_cold:			; A0 = a counted pathname to INCLUDE first, or 0
 	beq .k
 	bsr fz_fresh
 .k:	bsr fz_init
+	bsr fz_unsync
 	bsr fz_hook
 	PSTR <"IML Forth  ">
 	bsr fzx_unused
@@ -312,6 +343,7 @@ fz_image:			; a saved program: its word, or the interpreter
 	move.l sp,fv_osp(a4)
 	lea FZ_RS0,sp
 	bsr fz_init
+	bsr fz_unsync
 	bsr fz_hook
 	move.l FZI_BOOT,d0
 	beq fz_quit
@@ -320,38 +352,97 @@ fz_image:			; a saved program: its word, or the interpreter
 	bra fzx_bye
 .r:	rts
 
-fz_prog:			; a linked program (its start, fzl_start, jumps here): A0 = the
-	bsr fz_nested		; word it runs, A1 = where HERE starts, A2 = where it starts
-	bcs .r
-	movem.l d0-d7/a0-a6,-(sp)
+fz_prog:			; a linked program (its start, fzl_start, jumps here): A0 = its
+	bsr fz_nested		; parameters (fzl_entry), A2 = its start. Everything it uses
+	bcs .r			; is in its memory, from A2 to the top: the stacks at the top,
+	movem.l d0-d7/a0-a6,-(sp)	; the heap below them
 	lea FV,a4
 	move.l sp,fv_osp(a4)
-	lea FZ_RS0,sp
-	move.l a0,-(sp)
-	move.l a1,-(sp)
-	move.l a2,-(sp)
+	movem.l a0/a2,-(sp)
 	bsr fz_init
 	bsr fz_hook
-	move.l (sp)+,d0
-	move.l FZI_DP,fv_pdp(a4)	; the dictionary at $020000: kept if it ends below the
-	move.l FZI_LATEST,fv_plt(a4)	; program (BYE puts it back), else emptied
-	cmp.l fv_pdp(a4),d0
-	bcc .k
-	clr.l fv_pdp(a4)
-.k:	st fv_prog(a4)
-	move.l (sp)+,FZI_DP
+	movem.l (sp)+,a0/a2
+	st fv_prog(a4)
+	move.l 28(a0),d0	; the return stack: the top down
+	move.l d0,fv_rs0(a4)
+	sub.l 36(a0),d0
+	move.l d0,fv_ds0(a4)	; the data stack under it
+	move.l d0,d1
+	add.l #$40,d1
+	move.l d1,fv_rslim(a4)
+	sub.l 32(a0),d0
+	move.l d0,d1
+	add.l #$20,d1
+	move.l d1,fv_dslim(a4)
+	move.l d0,fv_htop(a4)	; the heap under them
+	move.l d0,fv_hbot(a4)
+	sub.l #$100,d0
+	move.l d0,fv_dlim(a4)
+	move.l fv_rs0(a4),sp
+	move.l fv_ds0(a4),a5
+	cmpa.l FZH_DP,a2	; over the dictionary at $020000? Then the next Forth starts
+	bcc .k			; with an empty one
+	cmp.l #FZ_IMG,28(a0)
+	bls .k
+	clr.l FZI_SIG1
+.k:	move.l a0,a6		; the data to where it runs, by DMA (the first time: then
+	move.l 8(a6),a0		; it's there, and G at the start again keeps what it holds,
+	move.l 12(a6),a1	; as when it's together with the code)
+	move.l a1,8(a6)
+	move.l 16(a6),d0
+	cmpa.l a0,a1
+	beq .z
+	moveq #1,d1
+	bsr fz_dma
+.z:	move.l 20(a6),a1	; the BSS: 0, by DMA
+	move.l 24(a6),d0
+	moveq #2,d1
+	moveq #0,d2
+	bsr fz_dma
+	move.l 4(a6),FZI_DP
 	move.l #fz_lastrom,FZI_LATEST
-	move.l (sp)+,a0
+	move.l (a6),a0
 	bsr fz_try
 	bra fzx_bye
 .r:	rts
 
+fz_dma:				; the DMA: D1 1 copies D0 bytes from A0 to A1 (they may
+	tst.l d0		; overlap), 2 fills D0 bytes at A1 with the byte D2. Uses A2
+	beq .r
+	lea fv_dmab(a4),a2
+	move.b d1,(a2)
+	clr.b 1(a2)
+	move.l d0,-(sp)
+	bsr .le
+	move.l d0,10(a2)
+	move.l a0,d0
+	bsr .le
+	move.l d0,2(a2)
+	move.l a1,d0
+	bsr .le
+	move.l d0,6(a2)
+	move.b d2,14(a2)
+	clr.b 15(a2)
+	move.l a2,d0
+	move.b d0,IO_DMA_TABLE
+	lsr.l #8,d0
+	move.b d0,IO_DMA_TABLE+1
+	lsr.l #8,d0
+	move.b d0,IO_DMA_TABLE+2
+	move.b d0,IO_DMA
+	move.l (sp)+,d0
+.r:	rts
+.le:	ror.w #8,d0		; (D0 little endian)
+	swap d0
+	ror.w #8,d0
+	rts
+
 fz_nested:			; carry set (and a message) if Forth is running already: the
-	lea 4(sp),a1		; caller's stack is Forth's return stack
-	cmp.l #FZ_DSLIM,a1
+	lea 4(sp),a1		; caller's stack is Forth's stacks (the last ones it had)
+	cmpa.l (FV+fv_dslim).l,a1
 	bcs .no
-	cmp.l #FZ_RS0+1,a1
-	bcc .no
+	cmpa.l (FV+fv_rs0).l,a1
+	bhi .no
 	PSTR <"Forth is running already",13>
 	ori.b #1,ccr
 	rts
@@ -365,7 +456,7 @@ fz_valid:			; Z if $020000 holds this kernel's dictionary
 	move.l FZI_SIG2,d0
 	cmp.l fz_ksig2,d0
 	bne .r
-	move.l FZI_DP,d0	; HERE in FZ_DICT..FZ_LIMIT
+	move.l FZH_DP,d0	; HERE in FZ_DICT..FZ_LIMIT
 	cmp.l #FZ_DICT,d0
 	bcs .no
 	cmp.l #FZ_LIMIT,d0
@@ -383,10 +474,22 @@ fz_fresh:			; an empty dictionary: the stub and the header at $020000
 	dbra d0,.c
 	move.l fz_ksig1,FZI_SIG1
 	move.l fz_ksig2,FZI_SIG2
-	move.l #FZ_DICT,FZI_DP
-	move.l #fz_lastrom,FZI_LATEST
+	move.l #FZ_DICT,FZH_DP
+	move.l #fz_lastrom,FZH_LATEST
 	clr.l FZI_BOOT
 	rts
+
+fz_unsync:			; HERE and the newest word from the image header
+	move.l FZH_DP,FZI_DP
+	move.l FZH_LATEST,FZI_LATEST
+	rts
+
+fz_sync:			; HERE and the newest word to the image header (not in a
+	tst.b fv_prog(a4)	; linked program)
+	bne .r
+	move.l FZI_DP,FZH_DP
+	move.l FZI_LATEST,FZH_LATEST
+.r:	rts
 
 fz_init:			; the variables, an empty data stack, input from the keyboard
 	lea 4(a4),a0		; (everything 0 first, but fv_osp and fv_ovec)
@@ -400,6 +503,7 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	move.l #FZ_LIMIT,fv_htop(a4)	; an empty heap
 	move.l #FZ_LIMIT,fv_hbot(a4)
 	move.l #FZ_LIMIT-$100,fv_dlim(a4)
+	clr.b fv_split(a4)
 	move.l fv_ds0(a4),a5
 	moveq #0,d7
 	moveq #10,d0
@@ -480,6 +584,7 @@ fz_qline:			; read a line, interpret it, then " ok"
 	bsr fz_interpret
 	tst.l fv_state(a4)
 	bne .c
+	bsr fz_sync
 	PSTR <" ok",13>
 	rts
 .c:	PSTR <" compiled",13>
@@ -838,6 +943,36 @@ fz_cl:				; compile the long D0 (HERE even). Keeps all but A0
 	cmpa.l fv_dlim(a4),a0
 	bcc fz_dfull
 	rts
+
+fz_dpa:				; A1 = where the data space's HERE is: FZI_DP, or fv_ddp while
+	lea FZI_DP,a1		; TURNKEY compiles (its end is at -4(A1) either way). Keeps all
+	tst.b fv_split(a4)	; else
+	beq .r
+	lea fv_ddp(a4),a1
+.r:	rts
+
+fz_dalign:			; the data space's HERE even. Keeps all but A1
+	bsr fz_dpa
+	btst #0,3(a1)
+	beq .r
+	addq.l #1,(a1)
+.r:	rts
+
+fz_dcl:				; the long D0 into the data space (aligned). Keeps all but A0/A1
+	bsr fz_dpa
+	move.l (a1),a0
+	move.l d0,(a0)+
+fz_dend:			; (A0: the data space's new HERE)
+	move.l a0,(a1)
+	cmpa.l -4(a1),a0
+	bcc fz_dfull
+	rts
+
+fz_dcw:				; the 16 bit word D0 into the data space (aligned)
+	bsr fz_dpa
+	move.l (a1),a0
+	move.w d0,(a0)+
+	bra fz_dend
 
 fz_cjsr:			; compile JSR D0 (the kernel's own: no tail call made of it)
 	move.l d0,-(sp)
@@ -2950,34 +3085,39 @@ fz_cmoveup:			; the last first
 	move.l a0,-(a5)
 fzx_count_r:	rts
 
-	HEADI fzx_here,0,"HERE"
-	move.l d7,-(a5)
-	move.l FZI_DP,d7
-fzx_here_r:	rts
+	HEAD fzx_here,0,"HERE"		; (the data space's: TURNKEY's data segment while it
+	move.l d7,-(a5)		; compiles)
+	bsr fz_dpa
+	move.l (a1),d7
+	rts
 
 	HEAD fzx_allot,0,"ALLOT"
-	add.l d7,FZI_DP
+	bsr fz_dpa
+	add.l d7,(a1)
 	move.l (a5)+,d7
-	bra fz_room
+	move.l (a1),a0
+	cmpa.l -4(a1),a0
+	bcc fz_dfull
+	rts
 
 	HEAD fzx_comma,0,","
-	bsr fz_align
+	bsr fz_dalign
 	move.l d7,d0
 	move.l (a5)+,d7
-	bra fz_cl
+	bra fz_dcl
 
 	HEAD fzx_ccomma,0,"C,"
-	move.l FZI_DP,a0
+	bsr fz_dpa
+	move.l (a1),a0
 	move.b d7,(a0)+
-	move.l a0,FZI_DP
 	move.l (a5)+,d7
-	bra fz_room
+	bra fz_dend
 
 	HEAD fzx_wcomma,0,"W,"
-	bsr fz_align
+	bsr fz_dalign
 	move.l d7,d0
 	move.l (a5)+,d7
-	bra fz_cw
+	bra fz_dcw
 
 	HEAD fzx_unused,0,"UNUSED"
 	move.l d7,-(a5)
@@ -3174,7 +3314,7 @@ fzx_charp_r:	rts
 	rts
 
 	HEAD fzx_align,0,"ALIGN"
-	bra fz_align
+	bra fz_dalign
 
 	HEADI fzx_aligned,0,"ALIGNED"
 	addq.l #1,d7
@@ -3265,15 +3405,9 @@ fz_throwd0:			; (n in D0; 0: nothing)
 
 	HEAD fzx_bye,0,"BYE"
 	bsr fz_crx
-	tst.b fv_prog(a4)	; (a linked program: the dictionary there was back, or an
-	beq .1			; empty one)
-	move.l fv_pdp(a4),d0
-	beq .e
-	move.l d0,FZI_DP
-	move.l fv_plt(a4),FZI_LATEST
-	bra .1
-.e:	move.l #FZ_DICT,FZI_DP
-	move.l #fz_lastrom,FZI_LATEST
+	tst.l fv_state(a4)	; (not halfway through a definition)
+	bne .1
+	bsr fz_sync
 .1:	bsr fz_vback
 	move.l fv_osp(a4),sp
 	movem.l (sp)+,d0-d7/a0-a6
@@ -3667,21 +3801,23 @@ fz_ilen:			; the inline length of the newest word = D0
 	rts
 
 	HEAD fzx_create,0,"CREATE"	; MOVE.L D7,-(A5) MOVE.L #body,D7 RTS NOP NOP (DOES>
-	moveq #0,d1		; makes the RTS a JMP)
-	bsr fz_phdr
-fz_create:
+	moveq #0,d1		; makes the RTS a JMP). The body: the data space's HERE (just
+	bsr fz_phdr		; after the code, or TURNKEY's data segment)
+	move.l FZI_DP,-(sp)
 	move.w #$2b07,d0
 	bsr fz_cw
 	move.w #$2e3c,d0
 	bsr fz_cw
-	move.l FZI_DP,d0
-	add.l #4+6,d0
+	moveq #0,d0
 	bsr fz_cl
 	move.w #$4e75,d0
 	bsr fz_cw
 	move.w #$4e71,d0
 	bsr fz_cw
 	bsr fz_cw
+	bsr fz_dalign
+	move.l (sp)+,a0
+	move.l (a1),4(a0)
 	moveq #8,d0
 	bra fz_ilen
 
@@ -3700,29 +3836,45 @@ fz_does:			; (the defining word runs this) the newest word jumps to the
 	clr.w -2(a0)		; (it's called now, not copied)
 	rts
 
-	HEADI fzx_tobody,0,">BODY"
-	add.l #14,d7
+	HEADI fzx_tobody,0,">BODY"	; (the address in CREATE's code)
+	move.l d7,a0
+	move.l 4(a0),d7
 fzx_tobody_r:	rts
 
 	HEAD fzx_variable,0,"VARIABLE"
 	bsr fzx_create
 	moveq #0,d0
-	bra fz_cl
+	bra fz_dcl
 
 	HEAD fzx_2variable,0,"2VARIABLE"
 	bsr fzx_create
 	moveq #0,d0
-	bsr fz_cl
-	bra fz_cl
+	bsr fz_dcl
+	bra fz_dcl
 
 	HEAD fzx_svariable,0,"SVARIABLE"	; a short variable (2 bytes: S@ S!)
 	bsr fzx_create
 	moveq #0,d0
-	bra fz_cw
+	bra fz_dcw
 
-	HEAD fzx_buffer,0,"BUFFER:"	; ( u "name" -- )
+	HEAD fzx_buffer,0,"BUFFER:"	; ( u "name" -- ) (TURNKEY: in the BSS, 0 when the
+	tst.b fv_split(a4)	; program starts)
+	bne .b
 	bsr fzx_create
 	bra fzx_allot
+.b:	bsr fzx_create
+	move.l FZI_LATEST,a0
+	bsr fz_hdrxt
+	move.l fv_bdp(a4),d0	; (aligned to 4)
+	addq.l #3,d0
+	and.b #$fc,d0
+	move.l d0,4(a0)
+	add.l d7,d0
+	move.l (a5)+,d7
+	move.l d0,fv_bdp(a4)
+	cmp.l fv_btop(a4),d0
+	bcc fz_dfull
+	rts
 
 	HEAD fzx_constant,0,"CONSTANT"	; MOVE.L D7,-(A5) MOVE.L #n,D7 RTS (a literal)
 	moveq #0,d1
@@ -3760,23 +3912,26 @@ fzx_tobody_r:	rts
 	moveq #16,d0
 	bra fz_ilen
 
-	HEAD fzx_value,0,"VALUE"	; MOVE.L D7,-(A5) MOVE.L body,D7 RTS NOP, then the value
-	moveq #0,d1
+	HEAD fzx_value,0,"VALUE"	; MOVE.L D7,-(A5) MOVE.L body,D7 RTS NOP; the value in the
+	moveq #0,d1		; data space
 	bsr fz_phdr
 	move.w #$2b07,d0
 	bsr fz_cw
 	move.w #$2e39,d0
 	bsr fz_cw
-	move.l FZI_DP,d0
-	addq.l #4+4,d0
+	move.l FZI_DP,-(sp)
+	moveq #0,d0
 	bsr fz_cl
 	move.w #$4e75,d0
 	bsr fz_cw
 	move.w #$4e71,d0
 	bsr fz_cw
+	bsr fz_dalign
+	move.l (sp)+,a0
+	move.l (a1),(a0)
 	move.l d7,d0
 	move.l (a5)+,d7
-	bsr fz_cl
+	bsr fz_dcl
 	moveq #8,d0
 	bra fz_ilen
 
@@ -4620,6 +4775,7 @@ fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0)
 	beq fz_noname
 	bsr fz_setpath
 	move.l fv_tmp(a4),FZI_BOOT
+	bsr fz_sync
 	moveq #$06,d0
 	moveq #0,d1
 	bsr fz_mkfile
@@ -4650,119 +4806,233 @@ fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0)
 	and.l #$ff,d0
 	bra fz_throwd0
 
-; ---- compiling programs: TURNKEY and LINK (docs/forth.md, "Compiling a program")
+; ---- compiling programs: TURNKEY and LINK (docs/forth.md, "Compiling programs")
 ;
-; TURNKEY name.FS compiles the file twice, with only the ROM's words: with HERE at TK_A,
-; then at TK_B. The two are the same but for the addresses of the program's own code and
-; data, which differ by TK_B-TK_A: those are its relocations. It writes name.O (the
+; TURNKEY name.FS compiles the file with only the ROM's words, into three segments: the
+; code (and the headers), the data (VARIABLE, VALUE, CREATE ... , ALLOT: the data space)
+; and the BSS (BUFFER:, not stored: 0 when the program starts). It compiles it once to
+; measure it, then twice with each segment somewhere else: the two are the same but for
+; the program's own addresses, which differ by each segment's distance (a multiple of
+; 64K, and not the same for any two): those are its relocations. It writes name.O (the
 ; object: below) and name.S (the code as vasm source). The ROM's routines the program
 ; calls stay where they are (JSR abs.l), so a linked program needs this Forth ROM.
 ;
-; name.O:  +0 "IMLO"  +4 the CPU (1: 68000), the format (1), 0, 0  +8 the ROM's
-;          signature (fz_ksig1, fz_ksig2)  +16 the address it was compiled at (TK_A)
-;          +20 the length  +24 the word it runs (an offset)  +28 the newest word's
-;          header (an offset)  +32 the number of relocations  +36 the program (padded
-;          even), then the relocations: offsets of the cells that hold its own addresses
+; name.O:  +0 "IMLO"  +4 the CPU (1: 68000), the format (2), 0, 0  +8 the ROM's
+;          signature (fz_ksig1, fz_ksig2)  +16 where the code was compiled  +20 its
+;          length  +24 the word it runs (an offset)  +28 the newest word's header (an
+;          offset)  +32 the number of relocations  +36 where the data was compiled
+;          +40 its length  +44 where the BSS was  +48 its length  +52 ORG (0: none)
+;          +56 HEAPTOP  +60 DATAORG (0: none)  +64 BSSORG (0: none)  +68 DSTACK
+;          +72 RSTACK  +76 the code (padded to 4), the data (padded to 4), then the
+;          relocations: the offset (in the code and data as stored) of a cell that holds
+;          one of the program's addresses, in bits 0-29, and what it points at in bits
+;          30-31 (0 the code, 1 the data, 2 the BSS)
 ;
-; addr LINK name reads name.O and writes the BIN file name to run at addr (RU name addr):
-; fzl_start, then the program with its addresses for addr (aux type: addr / 256).
+; LINK name (at the object's ORG) or addr LINKAT name writes the BIN file name to run
+; there (RU name addr): fzl_start, the code, the data, all with their addresses for
+; where they run (aux type: addr / 256).
 
-TKO_HDR		equ 36
+TKO_HDR		equ 76
+
+	HEAD fzx_org,0,"ORG"		; ORG addr: where LINK puts the program (TURNKEY)
+	move.w #fv_org,d2
+	bra fz_direct
+
+	HEAD fzx_heaptop,0,"HEAPTOP"	; HEAPTOP addr: the last byte of its memory
+	move.w #fv_htopd,d2
+	bra fz_direct
+
+	HEAD fzx_dataorg,0,"DATAORG"	; DATAORG addr: where its data goes
+	move.w #fv_dorg,d2
+	bra fz_direct
+
+	HEAD fzx_bssorg,0,"BSSORG"	; BSSORG addr: where its BSS goes
+	move.w #fv_borg,d2
+	bra fz_direct
+
+	HEAD fzx_dstack,0,"DSTACK"	; DSTACK u: its data stack's size
+	move.w #fv_dss,d2
+	bra fz_direct
+
+	HEAD fzx_rstack,0,"RSTACK"	; RSTACK u: its return stack's size
+	move.w #fv_rss,d2
+fz_direct:			; parse a number into the variable at D2(A4)
+	move.w d2,-(sp)
+	bsr fz_pname
+	beq fz_noname
+	bsr fz_number
+	bcs .bad
+	cmp.b #1,d1
+	bne .bad
+	move.w (sp)+,d2
+	move.l d7,(a4,d2.w)
+	move.l (a5)+,d7
+	rts
+.bad:	THROWN -24
+
+fz_tkdefs:			; the directives' defaults
+	clr.l fv_org(a4)
+	move.l #FZ_RS0-1,fv_htopd(a4)
+	clr.l fv_dorg(a4)
+	clr.l fv_borg(a4)
+	move.l #1024,fv_dss(a4)
+	move.l #1024,fv_rss(a4)
+	rts
 
 	HEAD fzx_turnkey,0,"TURNKEY"	; TURNKEY name: compile the file into name.O and name.S
 	bsr fz_pname
 	beq fz_noname
 	bsr fz_setpath2		; (the source's name stays in FZ_PATH2)
-	cmp.l #TK_A,FZI_DP
-	bcc fz_dfull
 	move.l FZI_DP,fv_tkdp(a4)
 	move.l FZI_LATEST,fv_tklt(a4)
-	move.l #TK_A,d0		; once to measure it: then both places are cleared (what
-	bsr fz_tkpass		; ALLOT leaves is 0) and it's compiled again in each
+	move.l fv_dlim(a4),fv_tkdl0(a4)
+	move.l FZI_DP,d0	; its memory: from a bank above HERE to the heap's bank
+	add.l #$1ffff,d0
+	clr.w d0
+	move.l d0,fv_tkr(a4)
+	move.l fv_dlim(a4),d1
+	clr.w d1
+	move.l d1,fv_tkre(a4)
+	sub.l d0,d1
+	bls fz_dfull
+	cmp.l #$80000,d1
+	bcs fz_dfull
+	lsr.l #1,d1		; to measure it: the code at the start, the data half way,
+	clr.w d1		; the BSS's addresses after that (no memory)
+	move.l d0,fv_tkca(a4)
+	add.l d1,d0
+	move.l d0,fv_tkda(a4)
+	sub.l #$100,d0
+	move.l d0,fv_dlim(a4)
 	add.l #$100,d0
-	lsr.l #2,d0
-	lea TK_A,a0
-	lea TK_B,a1
-.z:	clr.l (a0)+
-	clr.l (a1)+
-	subq.l #1,d0
-	bcc .z
-	move.l #TK_A,d0
+	lsr.l #1,d1
+	add.l d1,d0
+	move.l d0,fv_tkba(a4)
+	sub.l #$100,d0
+	move.l d0,fv_dtop(a4)
+	move.l #$7fffffff,fv_btop(a4)
+	lea fv_tkca(a4),a0
 	bsr fz_tkpass
-	move.l d0,fv_tklen(a4)
+	move.l fv_tkcl(a4),d0	; each segment's room: its length + 256, to 64K
+	bsr fz_tkround
+	move.l d0,d4		; D4: the code's
+	move.l fv_tkdl(a4),d0
+	bsr fz_tkround
+	move.l d0,d5		; D5: the data's
+	move.l fv_tkbl(a4),d0
+	bsr fz_tkround
+	move.l d0,d6		; D6: the BSS's
+	move.l d4,d0		; all it needs: both compiles of the code and data, the BSS
+	add.l d5,d0		; (its two places overlap), the object and name.S
+	add.l d0,d0
+	add.l d6,d0
+	add.l #$30000,d0
+	move.l fv_tkcl(a4),d1
+	add.l fv_tkdl(a4),d1
+	move.l d1,d2		; (x 12)
+	add.l d1,d1
+	add.l d2,d1
+	lsl.l #2,d1
+	add.l d1,d0
+	move.l fv_tkre(a4),d1
+	sub.l fv_tkr(a4),d1
+	cmp.l d1,d0
+	bhi .room
+	move.l fv_tkr(a4),d0	; the places: A's code, data, BSS; B's BSS 128K above A's
+	move.l d0,fv_tkca(a4)
+	add.l d4,d0
+	move.l d0,fv_tkda(a4)
+	add.l d5,d0
+	move.l d0,fv_tkba(a4)
+	add.l #$20000,d0
+	move.l d0,fv_tkbb(a4)
+	add.l d6,d0		; then B's code, and its data 64K further
+	move.l d0,fv_tkcb(a4)
+	add.l d4,d0
+	add.l #$10000,d0
+	move.l d0,fv_tkdb(a4)
+	move.l fv_tkca(a4),a0	; clear what the compiles use (what ALLOT leaves is 0)
+	move.l fv_tkcl(a4),d0
+	bsr fz_tkclr
+	move.l fv_tkcb(a4),a0
+	bsr fz_tkclr
+	move.l fv_tkda(a4),a0
+	move.l fv_tkdl(a4),d0
+	bsr fz_tkclr
+	move.l fv_tkdb(a4),a0
+	bsr fz_tkclr
+	movem.l d4-d6,-(sp)	; the first compile
+	lea fv_tkca(a4),a0
+	bsr fz_tklims
+	bsr fz_tkpass
+	movem.l fv_tkcl(a4),d1-d3	; (its lengths)
+	movem.l d1-d3,-(sp)
 	move.l FZI_LATEST,a0	; the word it runs: the file's last one
 	cmp.l #fz_lastrom,a0
 	beq .none
 	move.l a0,fv_tklh(a4)
 	bsr fz_hdrxt
 	move.l a0,fv_tkxt(a4)
-	move.l #TK_B,d0
+	movem.l 12(sp),d4-d6	; the second
+	lea fv_tkcb(a4),a0
+	bsr fz_tklims
 	bsr fz_tkpass
-	move.l d0,d4
 	bsr fz_tkback
-	cmp.l fv_tklen(a4),d4
+	movem.l (sp)+,d1-d3
+	lea 12(sp),sp
+	cmp.l fv_tkcl(a4),d1
 	bne fz_tkdiff
-	move.l #TK_B+3,d0	; the object goes after the second copy
-	add.l d4,d0
+	cmp.l fv_tkdl(a4),d2
+	bne fz_tkdiff
+	cmp.l fv_tkbl(a4),d3
+	bne fz_tkdiff
+	move.l fv_tkdb(a4),d0	; the object goes after the second compile's data
+	add.l fv_tkdl(a4),d0
+	add.l #$103,d0
 	and.b #$fc,d0
 	move.l d0,a2
 	move.l #"IMLO",(a2)
-	move.l #$01010000,4(a2)
+	move.l #$01020000,4(a2)
 	move.l fz_ksig1,8(a2)
 	move.l fz_ksig2,12(a2)
-	move.l #TK_A,16(a2)
-	move.l d4,20(a2)
+	move.l fv_tkca(a4),16(a2)
+	move.l fv_tkcl(a4),20(a2)
 	move.l fv_tkxt(a4),d0
-	sub.l #TK_A,d0
+	sub.l fv_tkca(a4),d0
 	move.l d0,24(a2)
 	move.l fv_tklh(a4),d0
-	sub.l #TK_A,d0
+	sub.l fv_tkca(a4),d0
 	move.l d0,28(a2)
-	lea TK_A,a0		; the program, as compiled at TK_A
-	lea TKO_HDR(a2),a1
-	move.l d4,d0
-	addq.l #1,d0
-	lsr.l #1,d0
-	bra .c1
-.c:	move.w (a0)+,(a1)+
-.c1:	subq.l #1,d0
-	bcc .c
+	move.l fv_tkda(a4),36(a2)
+	move.l fv_tkdl(a4),40(a2)
+	move.l fv_tkba(a4),44(a2)
+	move.l fv_tkbl(a4),48(a2)
+	lea fv_org(a4),a0
+	lea 52(a2),a1
+	moveq #5,d0
+.h:	move.l (a0)+,(a1)+
+	dbra d0,.h
+	move.l fv_tkca(a4),a0	; the code and data, as the first compile made them
+	move.l fv_tkcl(a4),d0
+	bsr fz_tkcopy
+	move.l fv_tkda(a4),a0
+	move.l fv_tkdl(a4),d0
+	bsr fz_tkcopy
 	move.l a1,a3		; the relocations
-	lea TK_A,a0
-	lea TK_B,a1
 	moveq #0,d5
-	moveq #0,d6
-	move.l #TK_B-TK_A,d3
-.dl:	move.l d6,d0		; a word the same in both: not an address
-	addq.l #4,d0
-	cmp.l d4,d0
-	bhi .dt
-	move.w (a0,d6.l),d0
-	cmp.w (a1,d6.l),d0
-	bne .dr
-	addq.l #2,d6
-	bra .dl
-.dr:	move.l (a0,d6.l),d0	; (an address's high word always differs)
-	move.l (a1,d6.l),d1
-	sub.l d0,d1
-	cmp.l d3,d1
-	bne fz_tkdiff
-	sub.l #TK_A,d0
-	bcs fz_tkdiff
-	cmp.l d4,d0
-	bhi fz_tkdiff
-	move.l d6,(a3)+
-	addq.l #1,d5
-	addq.l #4,d6
-	bra .dl
-.dt:	cmp.l d4,d6		; the last bytes: the same
-	bcc .dd
-	move.b (a0,d6.l),d0
-	cmp.b (a1,d6.l),d0
-	bne fz_tkdiff
-	addq.l #1,d6
-	bra .dt
-.dd:	move.l d5,32(a2)
+	move.l fv_tkca(a4),a0
+	move.l fv_tkcb(a4),a1
+	move.l fv_tkcl(a4),d4
+	moveq #0,d3
+	bsr fz_tkdscan
+	move.l fv_tkda(a4),a0
+	move.l fv_tkdb(a4),a1
+	move.l fv_tkdl(a4),d4
+	move.l fv_tkcl(a4),d3
+	addq.l #3,d3
+	and.b #$fc,d3
+	bsr fz_tkdscan
+	move.l d5,32(a2)
 	move.l d5,fv_tkn(a4)
 	moveq #'O',d0		; name.O
 	bsr fz_tkname
@@ -4774,9 +5044,17 @@ TKO_HDR		equ 36
 	bsr fz_wrbin		; (which uses A2)
 	move.l (sp)+,a2		; name.S
 	bsr fz_tksrc
-	PSTR <"Compiled ">
+	PSTR <"Compiled code ">
 	move.l d7,-(a5)
-	move.l fv_tklen(a4),d7
+	move.l fv_tkcl(a4),d7
+	bsr fzx_udot
+	PSTR <"data ">
+	move.l d7,-(a5)
+	move.l fv_tkdl(a4),d7
+	bsr fzx_udot
+	PSTR <"BSS ">
+	move.l d7,-(a5)
+	move.l fv_tkbl(a4),d7
 	bsr fzx_udot
 	PSTR <"bytes, ">
 	move.l d7,-(a5)
@@ -4787,16 +5065,124 @@ TKO_HDR		equ 36
 .none:	bsr fz_tkback
 	PSTR <"TURNKEY: the file defines no words",13>
 	THROWN -1
+.room:	bsr fz_tkback
+	PSTR <"TURNKEY: not enough memory to compile it",13>
+	THROWN -8
+
+fz_tkround:			; D0 = (D0 + 256) up to a multiple of 64K
+	add.l #$100+$ffff,d0
+	clr.w d0
+	rts
+
+fz_tkclr:			; clear D0 + 256 bytes at A0, by DMA (D0 kept)
+	movem.l d0-d2/a1,-(sp)
+	add.l #$100,d0
+	move.l a0,a1
+	moveq #2,d1
+	moveq #0,d2
+	bsr fz_dma
+	movem.l (sp)+,d0-d2/a1
+	rts
+
+fz_tkcopy:			; copy D0 bytes from A0 to A1, padded with 0 to 4
+	addq.l #3,d0
+	lsr.l #2,d0
+	bra .c1
+.c:	move.l (a0)+,(a1)+
+.c1:	subq.l #1,d0
+	bcc .c			; (the padding: the compiles leave 0 after the end)
+	rts
+
+fz_tklims:			; the segments' ends for the compile at A0 (code, data, BSS
+	move.l (a0),d0		; bases), from their room D4, D5, D6 (A0 kept)
+	add.l d4,d0
+	sub.l #$80,d0
+	move.l d0,fv_dlim(a4)
+	move.l 4(a0),d0
+	add.l d5,d0
+	sub.l #$80,d0
+	move.l d0,fv_dtop(a4)
+	move.l 8(a0),d0
+	add.l d6,d0
+	move.l d0,fv_btop(a4)
+	rts
+
+fz_tkdscan:			; the relocations in a segment: A0 and A1 its two compiles, D4
+	moveq #0,d6		; its length, D3 its offset in the object; A3 the list, D5 the
+.dl:	move.l d6,d0		; count (both advanced)
+	addq.l #4,d0
+	cmp.l d4,d0
+	bhi .dt
+	move.w (a0,d6.l),d0	; a word the same in both: not an address
+	cmp.w (a1,d6.l),d0
+	bne .dr
+	addq.l #2,d6
+	bra .dl
+.dr:	move.l (a0,d6.l),d0	; (an address's high word always differs)
+	move.l (a1,d6.l),d1
+	sub.l d0,d1
+	bsr fz_tkcls
+	bcs fz_tkdiff
+	move.l d6,d0
+	add.l d3,d0
+	or.l d2,d0
+	move.l d0,(a3)+
+	addq.l #1,d5
+	addq.l #4,d6
+	bra .dl
+.dt:	cmp.l d4,d6		; the last bytes: the same
+	bcc .r
+	move.b (a0,d6.l),d0
+	cmp.b (a1,d6.l),d0
+	bne fz_tkdiff
+	addq.l #1,d6
+	bra .dt
+.r:	rts
+
+fz_tkcls:			; the address D0 (the first compile's) that moved D1: D2 = its
+	move.l fv_tkcb(a4),d2	; segment (bits 30-31); carry set if it's none
+	sub.l fv_tkca(a4),d2
+	cmp.l d2,d1
+	bne .d
+	sub.l fv_tkca(a4),d0
+	cmp.l fv_tkcl(a4),d0
+	bhi .no
+	moveq #0,d2
+	rts
+.d:	move.l fv_tkdb(a4),d2
+	sub.l fv_tkda(a4),d2
+	cmp.l d2,d1
+	bne .b
+	sub.l fv_tkda(a4),d0
+	cmp.l fv_tkdl(a4),d0
+	bhi .no
+	move.l #$40000000,d2
+	rts
+.b:	move.l fv_tkbb(a4),d2
+	sub.l fv_tkba(a4),d2
+	cmp.l d2,d1
+	bne .no
+	sub.l fv_tkba(a4),d0
+	cmp.l fv_tkbl(a4),d0
+	bhi .no
+	move.l #$80000000,d2
+	rts
+.no:	ori.b #1,ccr
+	rts
 
 fz_tkdiff:			; the two compiles aren't the same but for addresses
 	bsr fz_tkback
 	PSTR <"TURNKEY: the file compiles differently each time",13>
 	THROWN -1
 
-fz_tkpass:			; compile the file FZ_PATH2 with HERE at D0, only the ROM's
-	move.l d0,-(sp)		; words seen: D0 = its length (HERE - D0 after it)
-	move.l d0,FZI_DP
+fz_tkpass:			; compile the file FZ_PATH2 with the segments at A0 (code, data
+	move.l a0,-(sp)		; and BSS bases: fv_tkca or fv_tkcb), only the ROM's words
+	move.l (a0)+,FZI_DP	; seen: fv_tkcl, fv_tkdl, fv_tkbl their lengths after it
+	move.l (a0)+,fv_ddp(a4)
+	move.l (a0),fv_bdp(a4)
 	move.l #fz_lastrom,FZI_LATEST
+	move.b #1,fv_split(a4)
+	bsr fz_tkdefs
 	move.l d7,-(a5)		; ( c-addr u ) INCLUDED, CATCHed
 	pea FZ_PATH2+1
 	move.l (sp)+,-(a5)
@@ -4804,14 +5190,21 @@ fz_tkpass:			; compile the file FZ_PATH2 with HERE at D0, only the ROM's
 	move.b FZ_PATH2,d7
 	lea fzx_included,a0
 	bsr fz_catcha0
+	clr.b fv_split(a4)
 	move.l d7,d0
 	move.l (a5)+,d7
 	tst.l d0
 	bne .err
 	tst.l fv_state(a4)
 	bne .open
+	move.l (sp)+,a0
 	move.l FZI_DP,d0
-	sub.l (sp)+,d0
+	move.l fv_ddp(a4),d1
+	move.l fv_bdp(a4),d2
+	sub.l (a0)+,d0
+	sub.l (a0)+,d1
+	sub.l (a0),d2
+	movem.l d0-d2,fv_tkcl(a4)
 	rts
 .open:	moveq #-22,d0		; (a definition left open: control structure mismatch)
 .err:	addq.l #4,sp
@@ -4824,6 +5217,8 @@ fz_tkpass:			; compile the file FZ_PATH2 with HERE at D0, only the ROM's
 fz_tkback:			; the dictionary back as it was before TURNKEY
 	move.l fv_tkdp(a4),FZI_DP
 	move.l fv_tklt(a4),FZI_LATEST
+	move.l fv_tkdl0(a4),fv_dlim(a4)
+	clr.b fv_split(a4)
 	rts
 
 fz_tkname:			; FZ_PATH = FZ_PATH2 with the extension D0.B (EX.FS: EX.O),
@@ -4893,16 +5288,56 @@ fz_wrfile:			; (the same, the file type D0.B)
 
 MONDIS		equ $fc0404	; the 68000 monitor's disassembler (mrom.s)
 
-fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
-	cmp.w #$6000,MONDIS	; (no disassembler: no name.S)
-	bne .r
-	move.l 20(a2),d4
+fz_tksrc:			; write name.S from the object at A2: its code and data together
+	cmp.w #$6000,MONDIS	; at the code's compile address (as if the data came after
+	bne .r			; the code, the BSS after the data)
+	move.l 16(a2),a1	; (the code's compile address)
+	move.l a1,fv_tksb(a4)
+	move.l 20(a2),d0	; the code and data, from the object
+	addq.l #3,d0
+	and.b #$fc,d0
+	move.l d0,d3		; D3: where the data starts
+	move.l 40(a2),d1
+	addq.l #3,d1
+	and.b #$fc,d1
+	add.l d0,d1
+	move.l d1,fv_tkil(a4)
 	lea TKO_HDR(a2),a0
-	move.l d4,d0
-	addq.l #1,d0
-	and.b #$fe,d0
-	add.l d0,a0
-	move.l a0,fv_tkrl(a4)
+	move.l a0,-(sp)
+	move.l d1,d0
+	lsr.l #2,d0
+	bra .cp1
+.cp:	move.l (a0)+,(a1)+
+.cp1:	subq.l #1,d0
+	bcc .cp
+	move.l a0,fv_tkrl(a4)	; the relocations: those into the data and BSS moved there
+	move.l 32(a2),d5	; (and only their offsets left)
+	move.l 36(a2),d1	; D1: how far the data moves,
+	sub.l fv_tksb(a4),d1
+	sub.l d3,d1
+	move.l 44(a2),d2	; D2: the BSS
+	sub.l fv_tksb(a4),d2
+	sub.l fv_tkil(a4),d2
+	move.l fv_tksb(a4),a1
+	bra .x1
+.x:	move.l (a0),d0
+	move.l d0,d6
+	and.l #$3fffffff,d0
+	move.l d0,(a0)+
+	btst #30,d6
+	beq .x2
+	sub.l d1,(a1,d0.l)
+.x2:	btst #31,d6
+	beq .x1
+	sub.l d2,(a1,d0.l)
+.x1:	subq.l #1,d5
+	bcc .x
+	move.l fv_tkil(a4),d4	; D4: how far labels go (the BSS's end)
+	add.l 48(a2),d4
+	move.l d4,fv_tklen(a4)
+	move.l (sp)+,a0
+	move.l 20(a2),fv_tkcl(a4)
+	move.l fv_tkrl(a4),a0
 	move.l 32(a2),d0
 	lsl.l #2,d0
 	add.l d0,a0
@@ -4912,10 +5347,10 @@ fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
 	move.l d0,a0
 	move.l a0,fv_tkhd(a4)	; the headers, newest first: (header, xt) offsets
 	move.l 28(a2),d0
-	add.l #TK_A,d0
+	add.l fv_tksb(a4),d0
 	moveq #0,d5
 .hw:	move.l d0,d1
-	sub.l #TK_A,d1
+	sub.l fv_tksb(a4),d1
 	bcs .hd
 	cmp.l d4,d1
 	bcc .hd
@@ -4924,7 +5359,7 @@ fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
 	move.l (a0),d6		; (the link)
 	bsr fz_hdrxt
 	move.l a0,d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	move.l a3,a0
 	move.l d1,(a0)+
 	move.l d0,(a0)+
@@ -4961,9 +5396,9 @@ fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
 	move.l 32(a2),d5
 	bra .m1
 .m:	move.l (a1)+,d0
-	lea TK_A,a0
+	move.l fv_tksb(a4),a0
 	move.l (a0,d0.l),d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	bsr fz_tkmark
 .m1:	subq.l #1,d5
 	bcc .m
@@ -5004,6 +5439,10 @@ fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
 	bcc .q
 	lea .org(pc),a0
 	bsr fz_tks
+	move.l fv_tksb(a4),d0
+	moveq #6,d1
+	bsr fz_tkhex
+	bsr fz_tknl
 	bsr fz_tkwalk
 	moveq #'S',d0		; write it: name.S
 	bsr fz_tkname
@@ -5015,13 +5454,15 @@ fz_tksrc:			; write name.S from the object at A2 (the program is at TK_A)
 	bra fz_wrfile
 .r:	rts
 .h1:	dc.b "; Compiled by IML Forth's TURNKEY (68000) from ",0
-.h2:	dc.b 13,"; The program as it was compiled, at $600000: LINK moves it (its",13
-	dc.b "; labels: w_ its words, L the places it jumps to and points at). It",13
-	dc.b "; calls the Forth ROM's routines (the equates). The same bytes again:",13
+.h2:	dc.b 13,"; The program as it was compiled: its code, then its data, with the",13
+	dc.b "; BSS's labels after them (as if the three were together at the code's",13
+	dc.b "; address: LINK moves each). Labels: w_ its words, L the places it",13
+	dc.b "; jumps to and points at. It calls the Forth ROM's routines (the",13
+	dc.b "; equates). The same bytes as the object's code and data:",13
 	dc.b ";   vasmm68k_mot -Fbin -m68000 -no-opt -o name.bin name.s",13,13,0
 .equ:	dc.b 9,"equ $",0
 .cmt:	dc.b 9,"; ",0
-.org:	dc.b 13,9,"org $600000",13,0
+.org:	dc.b 13,9,"org $",0
 	even
 
 fz_tkwalk:			; one pass over the program: its headers, code and data
@@ -5031,7 +5472,7 @@ fz_tkwalk:			; one pass over the program: its headers, code and data
 	moveq #-1,d0
 	move.l d0,fv_tkx(a4)
 	moveq #0,d0		; before the first header: data
-	move.l fv_tklen(a4),d1
+	move.l fv_tkcl(a4),d1
 	tst.l fv_tknh(a4)
 	beq .d0
 	move.l (a0),d1
@@ -5042,7 +5483,7 @@ fz_tkwalk:			; one pass over the program: its headers, code and data
 	move.l a0,fv_tkce(a4)
 	move.l (a0)+,d2		; D2: the header
 	move.l (a0)+,d3		; D3: the xt
-	move.l fv_tklen(a4),d4	; D4: the next header (or the end)
+	move.l fv_tkcl(a4),d4	; D4: the next header (or the code's end)
 	tst.l fv_tkhn(a4)
 	beq .1
 	move.l (a0),d4
@@ -5051,12 +5492,12 @@ fz_tkwalk:			; one pass over the program: its headers, code and data
 	move.l d2,d0
 	bsr fz_tkhdr
 	move.l d4,d5		; D5: the end of the code. CREATE, VARIABLE and DOES>
-	lea TK_A,a1		; (MOVE.L D7,-(A5) MOVE.L #body,D7 RTS NOP NOP, or a JMP)
+	move.l fv_tksb(a4),a1		; (MOVE.L D7,-(A5) MOVE.L #body,D7 RTS NOP NOP, or a JMP)
 	add.l d3,a1		; and VALUE (MOVE.L body,D7 RTS NOP): data after 14 or
 	cmp.w #$2b07,(a1)	; 12 bytes
 	bne .c
 	move.l 4(a1),d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	sub.l d3,d0
 	cmp.w #$2e3c,2(a1)
 	bne .v
@@ -5081,8 +5522,41 @@ fz_tkwalk:			; one pass over the program: its headers, code and data
 	move.l d4,d1
 	bsr fz_tkdata
 	bra .l
-.e:	move.l fv_tklen(a4),d0	; a label at the end
-	bra fz_tkdef
+.e:	move.l fv_tkcl(a4),d0	; the data segment (the code's padding first)
+	move.l fv_tkil(a4),d1
+	bsr fz_tkdata
+	move.l fv_tkil(a4),d2	; labels after it (the BSS): equates
+.b:	cmp.l fv_tklen(a4),d2
+	bhi .r
+	move.l d2,d0		; (32 words with no label: a long of the marks 0)
+	and.w #63,d0
+	bne .b1
+	move.l d2,d0
+	lsr.l #4,d0
+	move.l fv_tkmk(a4),a0
+	tst.l (a0,d0.l)
+	bne .b1
+	add.l #64,d2
+	bra .b
+.b1:	move.l d2,d0
+	bsr fz_tkmarked
+	beq .bn
+	moveq #'L',d0
+	bsr fz_tkc
+	move.l d2,d0
+	bsr fz_tkoff
+	lea .eq(pc),a0
+	bsr fz_tks
+	move.l d2,d0
+	sub.l fv_tkil(a4),d0
+	moveq #6,d1
+	bsr fz_tkhex
+	bsr fz_tknl
+.bn:	addq.l #2,d2
+	bra .b
+.r:	rts
+.eq:	dc.b 9,"equ *+$",0
+	even
 
 fz_tkhdr:			; a header (at the offset D0) as DC lines
 	movem.l d0-d6/a0-a3,-(sp)
@@ -5090,7 +5564,7 @@ fz_tkhdr:			; a header (at the offset D0) as DC lines
 	bsr fz_tknl
 	lea .sc(pc),a0
 	bsr fz_tks
-	lea TK_A,a3
+	move.l fv_tksb(a4),a3
 	add.l d2,a3
 	moveq #0,d3
 	move.b 4(a3),d3
@@ -5128,7 +5602,7 @@ fz_tkhdr:			; a header (at the offset D0) as DC lines
 	lea .dw(pc),a0		; the inline length
 	bsr fz_tks
 	move.l fv_tkx(a4),d0
-	lea TK_A,a0
+	move.l fv_tksb(a4),a0
 	move.w -2(a0,d0.l),d0
 	moveq #4,d1
 	bsr fz_tkhex
@@ -5150,7 +5624,7 @@ fz_tkcode:			; the code from the offset D0 to D1, disassembled
 	bcc .r
 	move.l d2,d0
 	bsr fz_tkdef
-	lea TK_A,a0
+	move.l fv_tksb(a4),a0
 	add.l d2,a0
 	move.l a0,fv_tkia(a4)
 	move.l a4,-(sp)
@@ -5159,7 +5633,7 @@ fz_tkcode:			; the code from the offset D0 to D1, disassembled
 	move.l a4,d0
 	move.l (sp)+,a4
 	move.l d0,fv_tkie(a4)
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	cmp.l d3,d0		; (past the end: the rest is data)
 	bhi .past
 	move.l d0,d4		; D4: the next instruction
@@ -5172,7 +5646,7 @@ fz_tkcode:			; the code from the offset D0 to D1, disassembled
 	beq .in
 	bsr fz_tkequ
 	bra .in
-.in2:	lea TK_A,a1		; JSR to a routine with a string after the call
+.in2:	move.l fv_tksb(a4),a1		; JSR to a routine with a string after the call
 	cmp.w #$4eb9,(a1,d2.l)
 	bne .n
 	move.l 2(a1,d2.l),d0
@@ -5229,7 +5703,7 @@ fz_tkequ:			; the label at the offset D0, inside the instruction that ends
 	lea .e(pc),a0
 	bsr fz_tks
 	move.l fv_tkie(a4),d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	sub.l d1,d0
 	moveq #2,d1
 	bsr fz_tkhex
@@ -5243,7 +5717,7 @@ fz_tkdata:			; the data from the offset D0 to D1: DC lines (DC.L for an
 	movem.l d0-d6/a0-a3,-(sp)	; address, DCB.B for a run of zeros)
 	move.l d0,d2
 	move.l d1,d3
-	lea TK_A,a3
+	move.l fv_tksb(a4),a3
 .l:	cmp.l d3,d2
 	bcc .r
 	move.l d2,d0
@@ -5340,12 +5814,12 @@ fz_tkdata:			; the data from the offset D0 to D1: DC lines (DC.L for an
 
 fz_tkdlong:			; the long at the offset D0: a label (an address) or hex
 	movem.l d0-d1/a0,-(sp)
-	lea TK_A,a0
+	move.l fv_tksb(a4),a0
 	move.l (a0,d0.l),d1
 	bsr fz_tkisrel
 	bne .h
 	move.l d1,d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	bsr fz_tklab
 	bra .r
 .h:	moveq #'$',d0
@@ -5460,7 +5934,7 @@ fz_tkins:			; the instruction text A0 (the disassembler's), its numbers
 	bcc .o
 	bra .copy
 .tgt:	move.l d1,d0		; in the program: a label
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	cmp.l fv_tklen(a4),d0
 	bhi .t2
 	bsr fz_tklab
@@ -5486,11 +5960,11 @@ fz_tkins:			; the instruction text A0 (the disassembler's), its numbers
 fz_tkaddr:			; the address D1 in the instruction: a label (in the program,
 	movem.l d0/a0,-(sp)	; with a relocation in the instruction) or the ROM's routine:
 	move.l d1,d0		; carry clear. Carry set: neither (nothing written)
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	cmp.l fv_tklen(a4),d0
 	bhi .rom
 	move.l fv_tkia(a4),d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	bsr fz_tklb
 	move.l fv_tkn(a4),d0
 	lsl.l #2,d0
@@ -5498,11 +5972,11 @@ fz_tkaddr:			; the address D1 in the instruction: a label (in the program,
 	cmp.l d0,a0
 	bcc .no
 	move.l fv_tkie(a4),d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	cmp.l (a0),d0
 	bls .no
 	move.l d1,d0
-	sub.l #TK_A,d0
+	sub.l fv_tksb(a4),d0
 	bsr fz_tklab
 	andi.b #$fe,ccr
 	bra .r
@@ -5673,7 +6147,7 @@ fz_tkwname:			; w_name of the program's word A0 (an entry: header, xt):
 	bsr fz_tkc
 	moveq #'_',d0
 	bsr fz_tkc
-	lea TK_A,a3
+	move.l fv_tksb(a4),a3
 	add.l (a2),a3
 	bsr fz_tksan
 	move.l fv_tkhd(a4),a0
@@ -5681,7 +6155,7 @@ fz_tkwname:			; w_name of the program's word A0 (an entry: header, xt):
 	bra .d1
 .d:	cmp.l a0,a2
 	beq .dn
-	lea TK_A,a1
+	move.l fv_tksb(a4),a1
 	add.l (a0),a1
 	moveq #0,d0		; the same name?
 	move.b 4(a1),d0
@@ -5946,17 +6420,20 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 .full:	move.l (sp)+,a0
 	bra fz_dfull
 
-	HEAD fzx_link,0,"LINK"		; ( addr "name" -- ) name.O as the BIN file name, to
-	bsr fz_pname		; run at addr
+	HEAD fzx_link,0,"LINK"		; LINK name: name.O as the BIN file name, to run at the
+	moveq #0,d0		; object's ORG ($010000 if it has none)
+	bra fz_link
+
+	HEAD fzx_linkat,0,"LINKAT"	; ( addr "name" -- ) the same, to run at addr
+	move.l d7,d0
+	move.l (a5)+,d7
+	tst.l d0
+	beq fz_lkbad
+fz_link:			; (D0: the address, 0 for the object's)
+	move.l d0,-(sp)
+	bsr fz_pname
 	beq fz_noname
 	bsr fz_setpath2
-	move.l d7,d6		; D6: the address
-	move.l (a5)+,d7
-	btst #0,d6
-	bne .bad
-	cmp.l #FZ_DICT,d6	; (not in Forth's system area or the image header)
-	bcs .low
-	move.l d6,-(sp)
 	moveq #'O',d0
 	bsr fz_tkname
 	bsr fz_open
@@ -5973,7 +6450,7 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	bcs .ec
 	cmp.l #"IMLO",(a2)
 	bne .notob
-	cmp.w #$0101,4(a2)
+	cmp.w #$0102,4(a2)
 	bne .notob
 	move.l fz_ksig1,d0	; for this ROM?
 	cmp.l 8(a2),d0
@@ -5981,9 +6458,14 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	move.l fz_ksig2,d0
 	cmp.l 12(a2),d0
 	bne .rom
-	move.l 20(a2),d1	; the program and the relocations
-	addq.l #1,d1
-	and.b #$fe,d1
+	move.l 20(a2),d4	; D4: the code's length, padded to 4
+	addq.l #3,d4
+	and.b #$fc,d4
+	move.l 40(a2),d1	; D1: the code, data and relocations
+	addq.l #3,d1
+	and.b #$fc,d1
+	add.l d4,d1
+	move.l d1,d5		; D5: the code and data
 	move.l 32(a2),d0
 	lsl.l #2,d0
 	add.l d0,d1
@@ -5999,75 +6481,180 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	bcs .ec
 	move.b fv_rref(a4),d0
 	bsr fz_close
-	moveq #0,d0		; FZ_PATH: name (the BIN)
-	bsr fz_tkname
-	move.l (sp)+,d6
-	; the BIN: fzl_start, then the program at addr + its length
-	move.l 20(a2),d4	; D4: the program's length
-	move.l a2,d0
-	add.l #TKO_HDR+1,d0
-	add.l d4,d0
-	and.b #$fe,d0
-	move.l 32(a2),d5	; D5: the relocations
-	move.l d0,a3		; A3: them
-	move.l d5,d1
-	lsl.l #2,d1
-	add.l d1,d0
+	move.l (sp)+,d6		; D6: where it goes (ORG)
+	bne .o
+	move.l 52(a2),d6
+	bne .o
+	move.l #$010000,d6
+.o:	btst #0,d6
+	bne fz_lkbad
+	cmp.l #$010000,d6
+	bcs .low
+	lea TKO_HDR(a2,d5.l),a6	; A6: the BIN, after the object (its relocations)
+	move.l 32(a2),d0
+	lsl.l #2,d0
+	add.l d0,a6
+	move.l a6,d0
 	addq.l #3,d0
 	and.b #$fc,d0
-	move.l d0,a1		; A1: the BIN
-	move.l a1,-(sp)
+	move.l d0,a6
 	lea fzl_start(pc),a0
-	move.w #(fzl_end-fzl_start)/2-1,d0
+	move.l a6,a1
+	move.w #FZL_LEN/2-1,d0
 .c:	move.w (a0)+,(a1)+
 	dbra d0,.c
-	move.l (sp),a0
-	move.l fz_ksig1,fzl_sig1-fzl_start(a0)
-	move.l fz_ksig2,fzl_sig2-fzl_start(a0)
-	move.l d6,d3		; D3: where the program goes
-	add.l #fzl_end-fzl_start,d3
+	move.l fz_ksig1,fzl_sig1-fzl_start(a6)
+	move.l fz_ksig2,fzl_sig2-fzl_start(a6)
+	lea fzl_entry-fzl_start(a6),a3	; A3: the parameters
+	move.l d6,d3		; D3: the code's address
+	add.l #FZL_LEN,d3
 	move.l 24(a2),d0
 	add.l d3,d0
-	move.l d0,fzl_entry-fzl_start(a0)
-	move.l d3,d0		; HERE: just past it
+	move.l d0,(a3)		; the word it runs
+	move.l d3,d0		; the data as loaded: after the code
 	add.l d4,d0
+	move.l d0,8(a3)
+	move.l 60(a2),d1	; where it runs (DATAORG, or there)
+	bne .d1
+	move.l d0,d1
+.d1:	btst #0,d1
+	bne fz_lkbad
+	move.l d1,12(a3)
+	move.l 40(a2),16(a3)
+	move.l 64(a2),d0	; the BSS (BSSORG, or after the data)
+	bne .b1
+	move.l d1,d0
+	add.l 40(a2),d0
+	addq.l #3,d0
+	and.b #$fc,d0
+.b1:	btst #0,d0
+	bne fz_lkbad
+	move.l d0,20(a3)
+	move.l 48(a2),24(a3)
+	move.l 56(a2),d0	; the top: HEAPTOP + 1, to 4 (and in $010000-$CFFFFF)
 	addq.l #1,d0
-	and.b #$fe,d0
-	move.l d0,fzl_here-fzl_start(a0)
-	lea TKO_HDR(a2),a0	; the program
-	move.l a1,a6
-	move.l d4,d0
-	addq.l #1,d0
-	lsr.l #1,d0
+	and.b #$fc,d0
+	cmp.l #FZ_RS0,d0
+	bhi .win
+	move.l d0,28(a3)
+	move.l 68(a2),d0	; the stacks' sizes, to 4 (256 at least)
+	bsr .sz
+	move.l d0,32(a3)
+	move.l 72(a2),d0
+	bsr .sz
+	move.l d0,36(a3)
+	move.l 28(a3),d2	; D2: the heap's top (the stacks below the top)
+	sub.l 32(a3),d2
+	bcs .win
+	sub.l 36(a3),d2
+	bcs .win
+	move.l d3,d0		; HERE: past the code, the data and the BSS (and the data as
+	add.l 20(a2),d0		; loaded), to 4
+	move.l 12(a3),d1
+	add.l 16(a3),d1
+	bsr .max
+	move.l 20(a3),d1
+	add.l 24(a3),d1
+	bsr .max
+	move.l 8(a3),d1
+	add.l 16(a3),d1
+	bsr .max
+	addq.l #3,d0
+	and.b #$fc,d0
+	move.l d0,4(a3)
+	add.l #$100,d0		; (and 256 bytes free under the heap at least)
+	cmp.l d2,d0
+	bhi .win
+	cmp.l 12(a3),d6		; the data and BSS in the window, and not over the code or
+	bhi .win		; each other
+	cmp.l 20(a3),d6
+	bhi .win
+	move.l d6,d0		; (the code: from the start)
+	move.l d3,d1
+	add.l 20(a2),d1
+	move.l 12(a3),d2
+	move.l 16(a3),d4
+	add.l d2,d4
+	bsr .ovl
+	move.l 20(a3),d2
+	move.l 24(a3),d4
+	add.l d2,d4
+	bsr .ovl
+	move.l 12(a3),d0
+	move.l 16(a3),d1
+	add.l d0,d1
+	bsr .ovl
+	lea TKO_HDR(a2),a0	; the code and data, then their addresses made right
+	lea FZL_LEN(a6),a1
+	move.l d5,d0
+	lsr.l #2,d0
 	bra .p1
-.p:	move.w (a0)+,(a1)+
+.p:	move.l (a0)+,(a1)+
 .p1:	subq.l #1,d0
 	bcc .p
-	move.l d3,d2		; its addresses: + (addr - TK_A)
-	sub.l 16(a2),d2
+	lea FZL_LEN(a6),a1
+	move.l 32(a2),d4
 	bra .r1
-.r:	move.l (a3)+,d0
-	add.l d2,(a6,d0.l)
-.r1:	subq.l #1,d5
+.r:	move.l (a0)+,d0
+	move.l d3,d1		; the code: + (its address - where it was compiled)
+	sub.l 16(a2),d1
+	btst #30,d0
+	beq .r2
+	move.l 12(a3),d1	; the data
+	sub.l 36(a2),d1
+.r2:	btst #31,d0
+	beq .r3
+	move.l 20(a3),d1	; the BSS
+	sub.l 44(a2),d1
+.r3:	and.l #$3fffffff,d0
+	add.l d1,(a1,d0.l)
+.r1:	subq.l #1,d4
 	bcc .r
-	move.l (sp)+,a0		; write it
-	move.l a1,d1
-	sub.l a0,d1
+	moveq #0,d0		; FZ_PATH: name (the BIN)
+	bsr fz_tkname
+	move.l a6,a0		; write it
+	move.l d5,d1
+	add.l #FZL_LEN,d1
+	move.l d1,-(sp)
 	move.l d6,d2
 	lsr.l #8,d2
 	bsr fz_wrbin
 	PSTR <"Linked ">
 	move.l d7,-(a5)
-	move.l d4,d7
-	add.l #fzl_end-fzl_start,d7
+	move.l (sp)+,d7
 	bsr fzx_udot
 	PSTR <"bytes at $">
 	move.l d6,d0
 	bsr phex24
+	PSTR <", memory to $">
+	move.l 28(a3),d0
+	subq.l #1,d0
+	bsr phex24
 	PSTR <13>
 	rts
-.bad:	THROWN -24		; (an odd address)
-.low:	PSTR <"LINK: the address must be $020100 or above",13>
+.sz:	addq.l #3,d0
+	and.b #$fc,d0
+	cmp.l #$100,d0
+	bcs fz_lkbad
+	rts
+.max:	cmp.l d1,d0		; D0 = the larger of D0 and D1
+	bcc .mr
+	move.l d1,d0
+.mr:	rts
+.ovl:	cmp.l d0,d1		; D0-D1 and D2-D4 overlap (neither empty): an error
+	beq .or
+	cmp.l d2,d4
+	beq .or
+	cmp.l d4,d0
+	bcc .or
+	cmp.l d1,d2
+	bcc .or
+	PSTR <"LINK: the program's code, data and BSS overlap",13>
+	THROWN -1
+.or:	rts
+.low:	PSTR <"LINK: the address must be $010000 or above",13>
+	THROWN -1
+.win:	PSTR <"LINK: the program doesn't fit in its memory (ORG to HEAPTOP)",13>
 	THROWN -1
 .notob:	moveq #-1,d0
 	lea fz_tknob(pc),a0
@@ -6096,11 +6683,13 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	bsr puts
 	move.l (sp)+,d0
 	bra fz_throwd0
-fz_tknob:	dc.b "LINK: not an object file from TURNKEY",13,0
+fz_lkbad:
+	THROWN -24		; (an odd address, a stack under 256 bytes)
+fz_tknob:	dc.b "LINK: not an object file from this TURNKEY",13,0
 fz_tkromm:	dc.b "LINK: the object was compiled for another Forth ROM",13,0
 	even
 
-; the start of a linked program (LINK copies it, then fills in the four cells): it checks
+; the start of a linked program (LINK copies it, then fills in the parameters): it checks
 ; the ROM is the one the program was compiled for and goes to fz_prog
 fzl_start:			; ((x).l: vasm would make them PC relative)
 	move.l (fz_ksig1).l,d0
@@ -6109,8 +6698,7 @@ fzl_start:			; ((x).l: vasm would make them PC relative)
 	move.l (fz_ksig2).l,d0
 	cmp.l fzl_sig2(pc),d0
 	bne.s .bad
-	move.l fzl_entry(pc),a0
-	move.l fzl_here(pc),a1
+	lea fzl_entry(pc),a0
 	lea fzl_start(pc),a2
 	jmp (fz_base+$18).l
 .bad:	lea fzl_msg(pc),a0
@@ -6122,11 +6710,20 @@ fzl_start:			; ((x).l: vasm would make them PC relative)
 .r:	rts
 fzl_sig1:	dc.l 0		; the ROM's signature
 fzl_sig2:	dc.l 0
-fzl_entry:	dc.l 0		; the word the program runs
-fzl_here:	dc.l 0		; HERE: just past the program
+fzl_entry:	dc.l 0		; +0 the word the program runs
+	dc.l 0			; +4 HERE: past the code, data and BSS
+	dc.l 0			; +8 the data as loaded,
+	dc.l 0			; +12 where it runs,
+	dc.l 0			; +16 its length
+	dc.l 0			; +20 the BSS,
+	dc.l 0			; +24 its length
+	dc.l 0			; +28 the top of the program's memory (HEAPTOP + 1)
+	dc.l 0			; +32 the data stack's size
+	dc.l 0			; +36 the return stack's size
 fzl_msg:	dc.b "This program needs another Forth ROM",13,0
 	even
 fzl_end:
+FZL_LEN		equ (fzl_end-fzl_start+3)&-4
 
 ; ---- the IML
 
@@ -6209,6 +6806,7 @@ fzl_end:
 	HEAD fzx_cold,0,"COLD"
 	bsr fz_fresh
 	bsr fz_init
+	bsr fz_unsync
 	PSTR <"Dictionary empty",13>
 	bra fz_quit
 
@@ -7064,10 +7662,11 @@ fzx_fnip_r:	rts
 	rts
 
 	HEAD fzx_fcomma,0,"F,"
-	bsr fz_align
-	move.l FZI_DP,d0
-	add.l #12,FZI_DP
-	bsr fz_room
+	bsr fz_dalign
+	move.l (a1),d0
+	move.l d0,a0
+	lea 12(a0),a0
+	bsr fz_dend
 	move.l d7,-(a5)
 	move.l d0,d7
 	bra fzx_fstore
@@ -7085,7 +7684,7 @@ fzx_floatp_r:	rts
 	rts
 
 	HEAD fzx_falign,0,"FALIGN"
-	bra fz_align
+	bra fz_dalign
 
 	HEADI fzx_faligned,0,"FALIGNED"
 	addq.l #1,d7
@@ -7095,9 +7694,9 @@ fzx_faligned_r:	rts
 	HEAD fzx_fvariable,0,"FVARIABLE"
 	bsr fzx_create
 	moveq #0,d0
-	bsr fz_cl
-	bsr fz_cl
-	bra fz_cl
+	bsr fz_dcl
+	bsr fz_dcl
+	bra fz_dcl
 
 	HEAD fzx_fconstant,0,"FCONSTANT"	; the code of FLITERAL, then RTS
 	moveq #0,d1

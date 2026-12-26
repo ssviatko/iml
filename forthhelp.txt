@@ -340,7 +340,8 @@ DEFER@ ( xt1 -- xt2 )
 ACTION-OF ( "name" -- xt )
   What a deferred word runs. Immediate.
 BUFFER: ( u "name" -- )
-  name pushes the address of u bytes reserved for it.
+  name pushes the address of u bytes reserved for it (in a compiled program:
+  the BSS, 0 when it starts).
     256 buffer: line
 MARKER ( "name" -- )
   name forgets itself and every word defined after it. Put one at the top of a
@@ -676,12 +677,33 @@ SAVE ( "name" -- )
   every word you defined.
 TURNKEY ( "file" -- )
   Compile a source file into file.O (the object) and file.S (its code as
-  assembler source). The program runs the file's last word. Then LINK it.
+  assembler source). The program runs the file's last word. Its code, data
+  (VARIABLE, VALUE, CREATE ,) and BSS (BUFFER:) are kept apart. Then LINK it.
     turnkey game.fs
-LINK ( addr "name" -- )
-  Make name.O (from TURNKEY) into the program name, to load and run at addr:
-  RU name addr in the filer. It calls this Forth ROM's routines.
-    $30000 link game
+LINK ( "name" -- )
+  Make name.O (from TURNKEY) into the program name, to load and run at the
+  file's ORG ($010000 if it has none): RU name addr in the filer.
+    link game
+LINKAT ( addr "name" -- )
+  LINK, to run at addr instead of the file's ORG.
+    $30000 linkat game
+ORG ( "addr" -- )
+  In a file for TURNKEY: where LINK puts the program, the start of its memory.
+    ORG $14000
+HEAPTOP ( "addr" -- )
+  In a file for TURNKEY: the last byte of the program's memory (default
+  $CFFFFF). Its stacks are at the top, the heap (ALLOCATE) below them.
+    HEAPTOP $15FFF
+DATAORG ( "addr" -- )
+  In a file for TURNKEY: where the program's data goes (default: after the
+  code).
+BSSORG ( "addr" -- )
+  In a file for TURNKEY: where the program's BSS (BUFFER:s) goes (default:
+  after the data).
+DSTACK ( "u" -- )
+  In a file for TURNKEY: the program's data stack size in bytes (1024).
+RSTACK ( "u" -- )
+  In a file for TURNKEY: the program's return stack size in bytes (1024).
 BYE ( -- )
   Leave Forth (back to the monitor or the filer).
 COLD ( -- )

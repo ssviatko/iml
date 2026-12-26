@@ -3,8 +3,9 @@
 \ It doesn't zoom: each of the popular zooms is drawn once, at its deepest
 \ (frac_size shrunk by 0.9 run_count-1 times), first in 4x4 blocks, then
 \ pixel by pixel. Esc or Q quits. MAIN runs it (FO MANDEL.FS, then MAIN),
-\ and it's the last word, so TURNKEY MANDEL.FS then $8000 LINK MANDEL makes it
-\ a program: RU MANDEL 8000 (on the 68000 and 65816 use $30000 and RU MANDEL 30000).
+\ and it's the last word, so TURNKEY MANDEL.FS then LINK MANDEL makes it a
+\ program: RU MANDEL 10000 (68000: at the default ORG, $010000). On the 65816 and
+\ Z80, until they're converted: $30000 LINK MANDEL (65816) or $8000 LINK MANDEL (Z80).
 \ The C loops are written as BEGIN WHILE REPEAT with the C loop
 \ variables, so i is a variable here and DO LOOP's I isn't used.
 decimal
