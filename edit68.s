@@ -54,6 +54,7 @@ CHUNK		equ	$8000		; READ and WRITE this much at a time
 
 ; RAM
 E_IOBUF		equ	$deb000		; OPEN's I/O buffer (1024)
+E_TABS		equ	$deb400		; the tab stops: a bit for each of columns 0-255 (32)
 E_SCR		equ	$df0000		; the screen as it was (SCRBYTES: 21760)
 E_FNAME		equ	$deca00		; the file name (counted)
 E_FIND		equ	$deca48		; the text to find (counted)
@@ -258,6 +259,11 @@ edstart:
 	move.b #1,e_showcr(a5)
 	move.b #1,e_ins(a5)
 	clr.b e_pfx(a5)
+	lea E_TABS,a0			; a tab stop every 8 columns (1, 9, 17 ...)
+	moveq #31,d0
+.tb:
+	move.b #1,(a0)+
+	dbra d0,.tb
 	clr.b E_FNAME
 	clr.b E_FIND
 	; keep the screen
@@ -362,8 +368,10 @@ edstart:
 	move.l e_cur(a5),d0		; anything but up and down: the column to keep
 	move.l d0,d2
 	bsr linestart
-	sub.l d0,d2
-	move.l d2,e_goal(a5)
+	move.l d0,d1
+	move.l d2,d0
+	bsr vcol
+	move.l d0,e_goal(a5)
 	bra .main
 
 ; ^O X: the end. Editing a file, with changes that haven't been saved: asks first
@@ -616,13 +624,10 @@ mpos:
 	subq.w #1,d2
 	bra .l
 .c:
+	move.l d4,d0
 	move.l d3,d1
 	add.l e_lcol(a5),d1
-	add.l d4,d1
-	cmp.l d0,d1
-	bcc .e
-	move.l d1,d0
-.e:
+	bsr vpos
 	movem.l (sp)+,d1-d4
 	rts
 
@@ -672,6 +677,7 @@ keytab:
 	dc.w $0c,k_again-keytab		; ^L
 	dc.w $11,k_quick-keytab		; ^Q
 	dc.w $0f,k_block-keytab		; ^O
+	dc.w $15,k_tab-keytab		; the Tab key (^U)
 	dc.w -1
 qtab:
 	dc.w 'S',k_home-keytab
@@ -693,6 +699,8 @@ otab:
 	dc.w 'S',k_save-keytab
 	dc.w 'W',k_write-keytab
 	dc.w 'D',k_crs-keytab
+	dc.w 'I',k_tset-keytab
+	dc.w 'N',k_tclr-keytab
 	dc.w 'X',k_exit-keytab
 	dc.w -1
 
@@ -742,18 +750,10 @@ k_up:
 	bsr linestart
 	tst.l d0
 	beq .r				; the first line
-	move.l d0,d2
 	subq.l #1,d0
 	bsr linestart			; the line above
-	move.l d2,d1
-	subq.l #1,d1
-	sub.l d0,d1			; its length
-	move.l e_goal(a5),d3
-	cmp.l d1,d3
-	bls .s
-	move.l d1,d3
-.s:
-	add.l d3,d0
+	move.l e_goal(a5),d1
+	bsr vpos
 	move.l d0,e_cur(a5)
 .r:
 	rts
@@ -764,17 +764,10 @@ k_down:
 	bsr lineend
 	cmp.l e_len(a5),d0
 	bcc .r				; the last line
-	addq.l #1,d0
-	move.l d0,d2			; the next line
-	bsr lineend
-	sub.l d2,d0			; its length
-	move.l e_goal(a5),d3
-	cmp.l d0,d3
-	bls .s
-	move.l d0,d3
-.s:
-	add.l d3,d2
-	move.l d2,e_cur(a5)
+	addq.l #1,d0			; the next line
+	move.l e_goal(a5),d1
+	bsr vpos
+	move.l d0,e_cur(a5)
 .r:
 	rts
 
@@ -1087,9 +1080,116 @@ k_ins:
 	eor.b #1,e_ins(a5)
 	rts
 
-; ^O D: returns shown or not
+; ^O D: returns and tabs shown or not
 k_crs:
 	eor.b #1,e_showcr(a5)
+	rts
+
+; the Tab key (^U): a tab ($09) typed
+k_tab:
+	moveq #9,d0
+	bra typechar
+
+; ^O I: a tab stop at a column (Escape: the cursor's)
+k_tset:
+	lea .p(pc),a0
+	bsr tcol
+	tst.l d0
+	bmi tbad
+	bsr tbit
+	bset d0,(a0)
+	bra tchg
+.p:
+	dc.b "Tab at column? (Esc: the cursor's) ",0
+	even
+
+; ^O N: the tab stop at a column cleared (Escape: the cursor's; A: all of them)
+k_tclr:
+	lea .p(pc),a0
+	bsr tcol
+	cmp.l #-2,d0
+	beq .all
+	tst.l d0
+	bmi tbad
+	bsr tbit
+	bclr d0,(a0)
+	bra tchg
+.all:
+	lea E_TABS,a0
+	moveq #31,d0
+.c:
+	clr.b (a0)+
+	dbra d0,.c
+	bra tchg
+.p:
+	dc.b "Clear tab at column? (Esc: the cursor's, A: all) ",0
+	even
+
+tbad:
+	MSG "No such column"
+	rts
+
+; the tab stops have changed: all of the screen is drawn again
+tchg:
+	moveq #-1,d0
+	move.l d0,e_rtop(a5)
+	rts
+
+; column D0 -> A0 = its byte in E_TABS (D0 & 7 its bit, as BSET takes it). Keeps all
+; but A0
+tbit:
+	move.l d0,-(sp)
+	lsr.w #3,d0
+	lea E_TABS,a0
+	adda.w d0,a0
+	move.l (sp)+,d0
+	rts
+
+; ask for a column, the prompt at A0 -> D0: the column (0 = the first; up to 255), the
+; cursor's for Escape, -2 for A, or -1 for anything else. Keeps all but D0, A0
+tcol:
+	movem.l d1-d2/a1,-(sp)
+	clr.b E_INP
+	lea E_INP,a1
+	bsr prompt
+	bcs .cur
+	moveq #0,d0
+	moveq #0,d1
+	move.b (a1)+,d1			; its length
+	beq .bad
+	move.b (a1),d2
+	or.b #$20,d2
+	cmp.b #'a',d2
+	bne .num
+	cmp.b #1,d1
+	bne .bad
+	moveq #-2,d0
+	bra .r
+.num:
+	subq.w #1,d1
+.d:
+	moveq #0,d2
+	move.b (a1)+,d2
+	sub.b #'0',d2
+	bcs .bad
+	cmp.b #10,d2
+	bcc .bad
+	mulu #10,d0
+	add.l d2,d0
+	cmp.l #256,d0
+	bhi .bad
+	dbra d1,.d
+	subq.l #1,d0			; (column 1 is 0)
+	bcs .bad
+	bra .r
+.cur:
+	move.l e_col(a5),d0
+	cmp.l #256,d0
+	bcs .r
+.bad:
+	moveq #-1,d0
+.r:
+	movem.l (sp)+,d1-d2/a1
 	rts
 
 ; ---------------------------------------------------------------- finding
@@ -1820,6 +1920,88 @@ lineend:
 .r:
 	rts
 
+; the columns a tab at column D0 (0 = the first) takes: to the next tab stop, or 1 when
+; there's none after it (E_TABS has columns 0-255) -> D0. Keeps all but D0
+tabw:
+	movem.l d1-d2/a0,-(sp)
+	lea E_TABS,a0
+	move.l d0,d1
+.l:
+	addq.l #1,d1
+	cmp.l #256,d1
+	bcc .one
+	move.l d1,d2
+	lsr.w #3,d2
+	btst d1,(a0,d2.w)		; (bit D1 & 7 of byte D1 / 8)
+	beq .l
+	sub.l d0,d1
+	move.l d1,d0
+	bra .r
+.one:
+	moveq #1,d0
+.r:
+	movem.l (sp)+,d1-d2/a0
+	rts
+
+; the column on the screen of the text's position D0, in the line starting at D1 (tabs
+; reach to their tab stops) -> D0. Keeps all but D0
+vcol:
+	movem.l d1-d3/a0,-(sp)
+	move.l d0,d2
+	moveq #0,d3			; the column
+	PHYS d1,a0
+.l:
+	cmp.l d2,d1
+	bcc .r
+	cmp.b #9,(a0)
+	bne .o
+	move.l d3,d0
+	bsr tabw
+	add.l d0,d3
+	bra .n
+.o:
+	addq.l #1,d3
+.n:
+	NEXT a0
+	addq.l #1,d1
+	bra .l
+.r:
+	move.l d3,d0
+	movem.l (sp)+,d1-d3/a0
+	rts
+
+; the position in the line starting at D0 that is at column D1 on the screen (on a tab
+; that covers it; the line's end if it's shorter) -> D0. Keeps all but D0
+vpos:
+	movem.l d1-d4/a0,-(sp)
+	move.l d1,d2			; the column wanted
+	move.l d0,d1			; the position
+	moveq #0,d3			; its column
+	move.l e_len(a5),d4
+	PHYS d1,a0
+.l:
+	cmp.l d4,d1
+	bcc .r
+	cmp.b #13,(a0)
+	beq .r
+	moveq #1,d0
+	cmp.b #9,(a0)
+	bne .w
+	move.l d3,d0
+	bsr tabw
+.w:
+	add.l d3,d0			; the column after it
+	cmp.l d2,d0
+	bhi .r
+	move.l d0,d3
+	NEXT a0
+	addq.l #1,d1
+	bra .l
+.r:
+	move.l d1,d0
+	movem.l (sp)+,d1-d4/a0
+	rts
+
 ; is there room for D1 more bytes? carry clear if so, else "Buffer full" and carry set
 room:
 	move.l d0,-(sp)
@@ -2044,7 +2226,8 @@ visible:
 .h:
 	move.l d5,e_row(a5)
 	move.l e_cur(a5),d0
-	sub.l d4,d0
+	move.l d4,d1
+	bsr vcol
 	move.l d0,e_col(a5)
 	move.l e_lcol(a5),d1		; the column: on the screen, or the screen moves
 	cmp.l d1,d0			; (to have the cursor 60 columns in)
@@ -2247,21 +2430,11 @@ rfin:
 ; draw a row at A1 (moved on to the next row): its text from D2 (A3 its address; both
 ; moved on to the next row's start). D5 the text's length, D7 set: the text has ended
 drow:
+	movem.l d4/d6,-(sp)
 	moveq #0,d3			; the column on the screen
+	moveq #0,d4			; the column in the line (left of the screen: not drawn)
 	tst.b d7
 	bne .fill
-	move.l e_lcol(a5),d1		; the columns left of the screen
-.sk:
-	tst.l d1
-	beq .ch
-	cmp.l d5,d2
-	bcc .ch
-	cmp.b #13,(a3)
-	beq .ch
-	addq.l #1,d2
-	NEXT a3
-	subq.l #1,d1
-	bra .sk
 .ch:
 	cmp.w e_cols+2(a5),d3
 	bcc .long
@@ -2281,13 +2454,43 @@ drow:
 	NEXT a3
 	cmp.b #13,d0
 	beq .cr
+	cmp.b #9,d0
+	beq .tab
+	cmp.l e_lcol(a5),d4
+	bcs .lf
 	move.b d0,(a1)+
 	move.b d1,(a1)+
 	addq.w #1,d3
+.lf:
+	addq.l #1,d4
+	bra .ch
+.tab:					; a tab: blanks to the next tab stop, the first its
+	move.l d4,d0			; symbol (character $09) when returns are shown
+	bsr tabw
+	move.l d0,d6			; (D6: the columns left)
+	moveq #' ',d0
+	tst.b e_showcr(a5)
+	beq .tl
+	moveq #9,d0
+.tl:
+	cmp.l e_lcol(a5),d4
+	bcs .tn
+	cmp.w e_cols+2(a5),d3
+	bcc .long
+	move.b d0,(a1)+
+	move.b d1,(a1)+
+	addq.w #1,d3
+.tn:
+	moveq #' ',d0
+	addq.l #1,d4
+	subq.l #1,d6
+	bne .tl
 	bra .ch
 .cr:
 	tst.b e_showcr(a5)		; a return: its symbol (character $0D)
 	beq .fill
+	cmp.l e_lcol(a5),d4
+	bcs .fill
 	move.b d0,(a1)+
 	move.b d1,(a1)+
 	addq.w #1,d3
@@ -2318,6 +2521,7 @@ drow:
 .le:
 	st d7
 .next:
+	movem.l (sp)+,d4/d6
 	rts
 
 ; the status bar: a message, the ^O or ^Q menu, or where the cursor is
@@ -2414,7 +2618,7 @@ st_cr:
 st_mn:
 	dc.b "^O ^Q menus",0
 omenu:
-	dc.b "^O B/K block H hide C copy V move Y del R read L load S save W write D CR X exit",0
+	dc.b "^O B/K blk H hide C copy V mov Y del R read L load S save W write I/N tab D CR X",0
 qmenu:
 	dc.b "^Q S start of line D end of line R top C bottom Y delete to end F find",0
 	even

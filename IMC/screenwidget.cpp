@@ -340,7 +340,9 @@ void ScreenWidget::redrawTimeout()
 void ScreenWidget::keyPressEvent(QKeyEvent *event)
 {
 //    qDebug() << "keyPressEvent ";
-    if (event->text().length() == 1) {
+    if ((event->key() == Qt::Key_Tab) || (event->key() == Qt::Key_Backtab)) {
+        MemIOController::get().hc_register_keypress(0x15);     // ctrl-U (0x09 is the up arrow)
+    } else if (event->text().length() == 1) {
         char l_char = event->text().at(0).toLatin1();
         MemIOController::get().hc_register_keypress(l_char);
 //        qDebug() << "(" << Qt::hex << (int)l_char << Qt::dec << ") " << l_char;

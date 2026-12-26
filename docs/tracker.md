@@ -197,9 +197,9 @@ The keys (Ctrl keys work in upper or lower case):
 | Ctrl-Q                    | quit                                              |
 
 A piano key puts a note at the cursor on the cursor's track, plays it, and moves the
-cursor down by the step. (tconsole has no key map, so there Backspace, Tab, Page Up/Down
-and Insert can't be told from Ctrl-H, Ctrl-I, Ctrl-R, Ctrl-C and Ctrl-V; fconsole and
-qconsole tell them apart.)
+cursor down by the step. (The consoles send Tab as Ctrl-U, which is the next track too.
+tconsole has no key map, so there Backspace, Page Up/Down and Insert can't be told from
+Ctrl-H, Ctrl-R, Ctrl-C and Ctrl-V; fconsole and qconsole tell them apart.)
 
 Paste puts the clipboard at the cursor, as much of it as fits, and selects it. Every edit
 can be undone, as far back as memory allows (see Memory).

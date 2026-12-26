@@ -145,6 +145,10 @@ e_lnew:		equ EV2+11	; (1) loadfile: a file that isn't there is a new one
 e_lcur:		equ EV2+12	; loadfile: the cursor as it was,
 e_llen:		equ EV2+14	; and the text's length
 e_rmod:		equ EV2+16	; (1) readopen: e_mod as it was
+edr_v:		equ EV2+18	; drow: the column in the line (left of the screen: not drawn),
+edr_t:		equ EV2+20	; (1) and a tab's columns left
+evp_w:		equ EV2+22	; vpos: the column wanted
+E_TABS:		equ EV2+32	; the tab stops: a bit for each of columns 0-255 (32, to EV2+63)
 
 EMSG:	macro mtxt_			; show the message m in the status bar (after this key)
 	ld hl,mtxt_
@@ -238,6 +242,11 @@ zed5:	ld (e_len),hl
 	inc a
 	ld (e_showcr),a
 	ld (e_ins),a
+	ld hl,E_TABS		; a tab stop every 8 columns (1, 9, 17 ...)
+	ld b,32
+ztb1:	ld (hl),a
+	inc hl
+	djnz ztb1
 	; keep the screen
 	ld a,(IO_VIDMODE)
 	ld (e_mode),a
@@ -367,8 +376,7 @@ edm3:	xor a
 	call linestart
 	ex de,hl
 	ld hl,(e_cur)
-	or a
-	sbc hl,de
+	call vcol
 	ld (e_goal),hl
 	jr edmain
 
@@ -663,21 +671,14 @@ mp2:	ld (emp_s),hl		; the line's start
 	dec a
 	ld (emp_r),a
 	jr mp2
-mp3:	push hl			; (the line's end)
-	ld a,(emp_c)
-	ld l,a
-	ld h,0
-	ld de,(e_lcol)
+mp3:	ld a,(emp_c)
+	ld e,a
+	ld d,0
+	ld hl,(e_lcol)
 	add hl,de
-	ld de,(emp_s)
-	add hl,de
-	ex de,hl		; (the column's place)
-	pop hl
-	call cphd
-	ret c
-	ret z
-	ex de,hl
-	ret
+	ex de,hl		; (the column)
+	ld hl,(emp_s)
+	jp vpos
 
 ; ---------------------------------------------------------------- the keys
 
@@ -762,6 +763,8 @@ keytab:	defb $09
 	defw k_quick		; ^Q
 	defb $0f
 	defw k_block		; ^O
+	defb $15
+	defw k_tab		; the Tab key (^U)
 	defb 0
 qtab:	defb 'S'
 	defw k_home
@@ -798,6 +801,10 @@ otab:	defb 'B'
 	defw k_write
 	defb 'D'
 	defw k_crs
+	defb 'I'
+	defw k_tset
+	defb 'N'
+	defw k_tclr
 	defb 'X'
 	defw k_exit
 	defb 0
@@ -841,21 +848,10 @@ k_up:	ld a,$ff
 	ld a,h
 	or l
 	ret z			; the first line
-	ld (et0),hl
 	dec hl
 	call linestart		; the line above
-	ld (et1),hl
-	ex de,hl
-	ld hl,(et0)
-	dec hl
-	or a
-	sbc hl,de		; its length
 	ld de,(e_goal)
-	call cphd
-	jr c,ku1
-	ex de,hl
-ku1:	ld de,(et1)
-	add hl,de
+	call vpos
 	ld (e_cur),hl
 	ret
 
@@ -866,18 +862,9 @@ k_down:	ld a,$ff
 	ld de,(e_len)
 	call cphd
 	ret nc			; the last line
-	inc hl
-	ld (et0),hl		; the next line
-	call lineend
-	ld de,(et0)
-	or a
-	sbc hl,de		; its length
+	inc hl			; the next line
 	ld de,(e_goal)
-	call cphd
-	jr c,kd1
-	ex de,hl
-kd1:	ld de,(et0)
-	add hl,de
+	call vpos
 	ld (e_cur),hl
 	ret
 
@@ -1214,10 +1201,137 @@ k_ins:	ld a,(e_ins)
 	ld (e_ins),a
 	ret
 
-; ^O D: returns shown or not
+; ^O D: returns and tabs shown or not
 k_crs:	ld a,(e_showcr)
 	xor 1
 	ld (e_showcr),a
+	ret
+
+; the Tab key (^U): a tab ($09) typed
+k_tab:	ld a,9
+	jp typechar
+
+; ^O I: a tab stop at a column (Escape: the cursor's)
+k_tset:	ld hl,p_tset
+	call tcol
+	ld a,h
+	or a
+	jr nz,tbad
+	call tbit
+	or (hl)
+	ld (hl),a
+	jr tchg
+
+; ^O N: the tab stop at a column cleared (Escape: the cursor's; A: all of them)
+k_tclr:	ld hl,p_tclr
+	call tcol
+	ld a,h
+	or a
+	jr z,ktc1
+	ld a,l
+	cp $fe
+	jr nz,tbad
+	ld hl,E_TABS
+	ld b,32
+ktc0:	ld (hl),0
+	inc hl
+	djnz ktc0
+	jr tchg
+ktc1:	call tbit
+	cpl
+	and (hl)
+	ld (hl),a
+	jr tchg
+
+tbad:	EMSG m_nocol
+	ret
+
+; the tab stops have changed: all of the screen is drawn again
+tchg:	ld hl,$ffff
+	ld (e_rtop),hl
+	ret
+
+; column L -> HL = its byte in E_TABS, A = its bit's mask
+tbit:	ld a,l
+	and 7
+	ld b,a
+	ld a,l
+	rrca
+	rrca
+	rrca
+	and $1f
+	ld e,a
+	ld d,0
+	ld hl,E_TABS
+	add hl,de
+	ld a,1
+	inc b
+tb1:	dec b
+	ret z
+	rlca
+	jr tb1
+
+; ask for a column, the prompt HL -> HL: the column (0 = the first; up to 255), the
+; cursor's for Escape, $FFFE for A, or $FFFF for anything else
+tcol:	xor a
+	ld (E_INP),a
+	ld de,E_INP
+	call prompt
+	jr c,tco_c
+	ld hl,E_INP
+	ld a,(hl)
+	or a
+	jr z,tco_b
+	ld b,a			; (its length)
+	inc hl
+	ld a,(hl)
+	or $20
+	cp 'a'
+	jr nz,tco_n
+	ld a,b
+	dec a
+	jr nz,tco_b
+	ld hl,$fffe
+	ret
+tco_n:	ld de,0			; the number
+tco_d:	ld a,(hl)
+	sub '0'
+	jr c,tco_b
+	cp 10
+	jr nc,tco_b
+	push hl
+	ld h,d			; (times 10)
+	ld l,e
+	add hl,hl
+	add hl,hl
+	add hl,de
+	add hl,hl
+	ld e,a
+	ld d,0
+	add hl,de
+	ex de,hl
+	pop hl
+	ld a,d			; (up to 256)
+	or a
+	jr z,tco_k
+	dec a
+	jr nz,tco_b
+	ld a,e
+	or a
+	jr nz,tco_b
+tco_k:	inc hl
+	djnz tco_d
+	ld a,d
+	or e
+	jr z,tco_b
+	ex de,hl
+	dec hl			; (column 1 is 0)
+	ret
+tco_c:	ld hl,(e_col)
+	ld a,h
+	or a
+	ret z
+tco_b:	ld hl,$ffff
 	ret
 
 ; ---------------------------------------------------------------- finding
@@ -2156,6 +2270,136 @@ le3:	pop bc
 	pop de
 	ret
 
+; the columns a tab at column HL (0 = the first) takes: to the next tab stop, or 1 when
+; there's none after it (E_TABS has columns 0-255) -> A. Keeps all but A
+tabw:	ld a,h
+	or a
+	jr nz,tw_one
+	ld a,l
+	cp 255
+	jr nc,tw_one
+	push hl
+	push de
+	push bc
+	ld b,l			; (B: the column it's at, E: the column looked at)
+	ld e,l
+tw1:	inc e
+	jr z,tw3		; (past 255)
+	ld a,e
+	rrca
+	rrca
+	rrca
+	and $1f
+	ld hl,E_TABS
+	add a,l
+	ld l,a
+	jr nc,$+3
+	inc h
+	ld a,e
+	and 7
+	ld d,a
+	ld a,(hl)
+	jr z,tw2b
+tw2:	rrca
+	dec d
+	jr nz,tw2
+tw2b:	rrca			; (bit E & 7 of byte E / 8)
+	jr nc,tw1
+	ld a,e
+	sub b
+	jr tw4
+tw3:	ld a,1
+tw4:	pop bc
+	pop de
+	pop hl
+	ret
+tw_one:	ld a,1
+	ret
+
+; the column on the screen of the text's position HL, in the line starting at DE (tabs
+; reach to their tab stops) -> HL. Keeps all but A
+vcol:	push bc
+	push de
+	or a
+	sbc hl,de
+	ld b,h			; (BC: the bytes to it)
+	ld c,l
+	ex de,hl
+	call phys
+	ld de,0			; the column
+vc1:	ld a,b
+	or c
+	jr z,vc3
+	ld a,(hl)
+	cp 9
+	jr nz,vc2
+	ex de,hl
+	call tabw
+	ex de,hl
+	add a,e
+	ld e,a
+	jr nc,vc2b
+	inc d
+	jr vc2b
+vc2:	inc de
+vc2b:	call nexthl
+	dec bc
+	jr vc1
+vc3:	ex de,hl
+	pop de
+	pop bc
+	ret
+
+; the position in the line starting at HL that is at column DE on the screen (on a tab
+; that covers it; the line's end if it's shorter) -> HL. Keeps all but A
+vpos:	push de
+	push bc
+	ld (evp_w),de
+	ex de,hl
+	ld hl,(e_len)
+	or a
+	sbc hl,de
+	ld b,h			; (BC: the text left)
+	ld c,l
+	ex de,hl
+	call phys
+	ld de,0			; its column
+vp1:	ld a,b
+	or c
+	jr z,vp4
+	ld a,(hl)
+	cp 13
+	jr z,vp4
+	cp 9
+	ld a,1
+	jr nz,vp2
+	ex de,hl
+	call tabw
+	ex de,hl
+vp2:	push hl
+	ld l,a
+	ld h,0
+	add hl,de		; (the column after it)
+	push de
+	ld de,(evp_w)
+	ex de,hl
+	call cphd
+	ex de,hl
+	pop de
+	jr c,vp3
+	ex de,hl
+	pop hl
+	call nexthl
+	dec bc
+	jr vp1
+vp3:	pop hl
+vp4:	ld hl,(e_len)		; (the position: the length - BC)
+	or a
+	sbc hl,bc
+	pop bc
+	pop de
+	ret
+
 ; is there room for DE more bytes? carry clear if so, else "Buffer full" and carry set.
 ; Keeps all but A
 room:	push hl
@@ -2443,8 +2687,7 @@ vs6:	ld a,c
 	ld (e_row),a
 	ld hl,(e_cur)
 	ld de,(evs_4)
-	or a
-	sbc hl,de
+	call vcol
 	ld (e_col),hl
 	ld de,(e_lcol)		; the column: on the screen, or the screen moves (to have
 	call cphd		; the cursor 60 columns in)
@@ -2747,33 +2990,19 @@ drow:	ld de,E_ROWBUF		; (DE: the cell, BC: the text left, HL: its address)
 	sbc hl,bc
 	ld b,h
 	ld c,l
+	ld hl,0
+	ld (edr_v),hl		; the column in the line
 	ld hl,(er_pos)
 	call phys
-	push de
-	ld de,(e_lcol)		; the columns left of the screen
-dr1:	ld a,d
-	or e
-	jr z,dr2
-	ld a,b
-	or c
-	jr z,dr2
-	ld a,(hl)
-	cp 13
-	jr z,dr2
-	call nexthl
-	dec bc
-	dec de
-	jr dr1
-dr2:	pop de
 dr3:	push hl
 	ld hl,edr_c
 	ld a,(e_cols)
 	cp (hl)
 	pop hl
-	jr z,dr8		; (the rest of the line is right of the screen)
+	jp z,dr8		; (the rest of the line is right of the screen)
 	ld a,b
 	or c
-	jr z,dr6
+	jp z,dr6
 	ld a,(e_blk)		; the block inverted
 	or a
 	jr z,dr4
@@ -2803,11 +3032,48 @@ dr4b:	ld (edr_a),a
 	pop af
 	cp 13
 	jr z,dr5
+	cp 9
+	jr z,drt
+	call drvis
+	call nc,drcell
+	call drinc
+	jp dr3
+drt:	push hl			; a tab: blanks to the next tab stop, the first its
+	ld hl,(edr_v)		; symbol (character $09) when returns are shown
+	call tabw
+	pop hl
+	ld (edr_t),a
+	ld a,(e_showcr)
+	or a
+	ld a,' '
+	jr z,drt1
+	ld a,9
+drt1:	call drvis
+	jr c,drt2
+	push hl
+	push af
+	ld hl,edr_c
+	ld a,(e_cols)
+	cp (hl)
+	jr z,drt3
+	pop af
+	pop hl
 	call drcell
-	jr dr3
+drt2:	call drinc
+	ld a,(edr_t)
+	dec a
+	ld (edr_t),a
+	ld a,' '
+	jr nz,drt1
+	jp dr3
+drt3:	pop af			; (the rest of the line is right of the screen)
+	pop hl
+	jr dr8
 dr5:	ld a,(e_showcr)		; a return: its symbol (character $0D)
 	or a
 	jr z,dr7p
+	call drvis
+	jr c,dr7p
 	ld a,13
 	call drcell
 	jr dr7p
@@ -2854,6 +3120,21 @@ drcell:	ld (de),a		; the character A in the color edr_a
 	ld a,(edr_c)
 	inc a
 	ld (edr_c),a
+	ret
+drvis:	push hl			; carry set if edr_v is left of the screen. Keeps all but F
+	push de
+	ld hl,(edr_v)
+	ld de,(e_lcol)
+	or a
+	sbc hl,de
+	pop de
+	pop hl
+	ret
+drinc:	push hl			; edr_v on a column. Keeps all
+	ld hl,(edr_v)
+	inc hl
+	ld (edr_v),hl
+	pop hl
 	ret
 drpos:	push hl			; er_pos = where it got to (the length - BC)
 	ld hl,(e_len)
@@ -3200,9 +3481,12 @@ st_in:	defm "  Ins",0
 st_ov:	defm "  Ovr",0
 st_cr:	defm "  CR",0
 st_mn:	defm "^O ^Q menus",0
-omenu:	defm "^O B/K block H hide C copy V move Y del R read L load S save W write D CR X exit",0
+omenu:	defm "^O B/K blk H hide C copy V mov Y del R read L load S save W write I/N tab D CR X",0
 qmenu:	defm "^Q S start of line D end of line R top C bottom Y delete to end F find",0
 m_full:	defm "Buffer full",0
+m_nocol: defm "No such column",0
+p_tset:	defm "Tab at column? (Esc: the cursor's) ",0
+p_tclr:	defm "Clear tab at column? (Esc: the cursor's, A: all) ",0
 m_notf:	defm "Not found",0
 m_noblk: defm "No block",0
 m_inblk: defm "The cursor is in the block",0

@@ -193,6 +193,8 @@ static void read_keys(void)
 			c = 0x08; // Backspace key
 		if ((c == 0x0a) && !g_stdin_tty)
 			c = 0x0d; // a newline from a pipe or file is Enter
+		if ((c == 0x09) && g_stdin_tty)
+			c = 0x15; // the Tab key is ctrl-U (0x09 is the up arrow); a pipe's bytes go as they are
 		io_driver_post_backchannel(IO_CMD_KEYPRESS, c);
 	}
 }

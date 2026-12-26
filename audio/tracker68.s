@@ -1377,7 +1377,8 @@ shifted:
 	rts
 
 ; a key D0. The codes the consoles share are told apart by the key map: 8 is Backspace or
-; Left, 9 Tab or Up, 3 Page Down or Ctrl-C, 18 Page Up or Ctrl-R, 22 Insert or Ctrl-V
+; Left, 9 Tab or Up (the consoles send Tab as 21, Ctrl-U), 3 Page Down or Ctrl-C, 18 Page
+; Up or Ctrl-R, 22 Insert or Ctrl-V
 keycmd:
 	cmp.b	#27,d0
 	beq	k_esc
@@ -1395,12 +1396,14 @@ keycmd:
 	moveq	#-1,d0
 	moveq	#0,d1
 	bra	k_move
-.k9:	cmp.b	#9,d0
+.k9:	cmp.b	#$15,d0			; (the consoles send the Tab key as Ctrl-U)
+	beq	.tab
+	cmp.b	#9,d0
 	bne	.k10
 	moveq	#$2b,d1
 	bsr	held
 	beq	.up
-	moveq	#1,d0			; Tab: the next track
+.tab:	moveq	#1,d0			; Tab: the next track
 	moveq	#0,d1
 	bra	k_move
 .up:	moveq	#0,d0

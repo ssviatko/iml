@@ -58,6 +58,7 @@ CHUNK		= $8000			; READ and WRITE this much at a time
 
 ; RAM (bank $DE)
 E_IOBUF		= $deb000		; OPEN's I/O buffer (1024)
+E_TABS		= $deb400		; the tab stops: a bit for each of columns 0-255 (32)
 E_SCR		= $df0000		; the screen as it was (SCRBYTES: 21760)
 E_FNAME		= $deca00		; the file name (counted)
 E_FIND		= $deca48		; the text to find (counted)
@@ -163,6 +164,7 @@ oblk		= $f8			; blk then
 ocr		= $fa			; showcr then
 dall		= $fc			; the change may go past the cursor's line (a return, a
 					; block, a file): the rows from dlo's down are drawn again
+tcn		= $fe			; tabw: the column it's looking at
 
 ; ---------------------------------------------------------------- macros
 
@@ -416,6 +418,10 @@ edmode:
 	sta ins
 	stz pfx
 	+A8
+	ldx #31				; a tab stop every 8 columns (1, 9, 17 ...)
+-	sta E_TABS,x
+	dex
+	bpl -
 	lda #0
 	sta E_FNAME
 	sta E_FIND
@@ -597,7 +603,10 @@ edmode:
 	bne .main
 	+LD32 cur, t0			; anything but up and down: the column to keep
 	jsr linestart
-	+SUB32 cur, t0, goal
+	+LD32 t0, t1
+	+LD32 cur, t0
+	jsr vcol
+	+LD32 t0, goal
 	bra .main
 
 ; ^O X: the end. Editing a file, with changes that haven't been saved: asks first
@@ -950,16 +959,12 @@ mpos:
 	lda ex
 	clc
 	adc lcol
-	sta t3
+	sta t1
 	lda lcol+2
 	adc #0
-	sta t3+2
-	+ADD32 t3, t2, t3
-	+CMP32 t3, t0
-	bcs .e
-	+LD32 t3, t0
-.e:
-	rts
+	sta t1+2
+	+LD32 t2, t0
+	jmp vpos
 
 ; ---------------------------------------------------------------- the keys
 
@@ -1020,6 +1025,7 @@ keytab:
 	!word $0c, k_again		; ^L
 	!word $11, k_quick		; ^Q
 	!word $0f, k_block		; ^O
+	!word $15, k_tab		; the Tab key (^U)
 	!word $ffff
 qtab:
 	!word 'S', k_home
@@ -1041,6 +1047,8 @@ otab:
 	!word 'S', k_save
 	!word 'W', k_write
 	!word 'D', k_crs
+	!word 'I', k_tset
+	!word 'N', k_tclr
 	!word 'X', k_exit
 	!word $ffff
 
@@ -1096,17 +1104,11 @@ k_up:
 	jsr linestart
 	+ZERO32 t0
 	beq .r				; the first line
-	+LD32 t0, t2
 	+DEC32 t0
 	jsr linestart			; the line above
-	+SUB32 t2, t0, t1
-	+DEC32 t1			; its length
-	+LD32 goal, t3
-	+CMP32 t1, t3
-	bcs .s
-	+LD32 t1, t3
-.s:
-	+ADD32 t0, t3, cur
+	+LD32 goal, t1
+	jsr vpos
+	+LD32 t0, cur
 .r:
 	rts
 
@@ -1118,16 +1120,10 @@ k_down:
 	jsr lineend
 	+CMP32 t0, len
 	bcs .r				; the last line
-	+INC32 t0
-	+LD32 t0, t2			; the next line
-	jsr lineend
-	+SUB32 t0, t2, t0		; its length
-	+LD32 goal, t3
-	+CMP32 t0, t3
-	bcs .s
-	+LD32 t0, t3
-.s:
-	+ADD32 t2, t3, cur
+	+INC32 t0			; the next line
+	+LD32 goal, t1
+	jsr vpos
+	+LD32 t0, cur
 .r:
 	rts
 
@@ -1491,11 +1487,152 @@ k_ins:
 	sta ins
 	rts
 
-; ^O D: returns shown or not
+; ^O D: returns and tabs shown or not
 k_crs:
 	lda showcr
 	eor #1
 	sta showcr
+	rts
+
+; the Tab key (^U): a tab ($09) typed
+k_tab:
+	lda #9
+	sta key
+	jmp typechar
+
+; ^O I: a tab stop at a column (Escape: the cursor's)
+	!zone k_tset
+k_tset:
+	lda #s_tset
+	jsr tcol
+	cmp #$8000
+	bcs tbad
+	jsr tbit
+	+A8
+	lda bitm,y
+	ora E_TABS,x
+	sta E_TABS,x
+	+A16
+	bra tchg
+
+; ^O N: the tab stop at a column cleared (Escape: the cursor's; A: all of them)
+	!zone k_tclr
+k_tclr:
+	lda #s_tclr
+	jsr tcol
+	cmp #$fffe
+	beq .all
+	cmp #$8000
+	bcs tbad
+	jsr tbit
+	+A8
+	lda bitm,y
+	eor #$ff
+	and E_TABS,x
+	sta E_TABS,x
+	+A16
+	bra tchg
+.all:
+	+A8
+	lda #0
+	ldx #31
+-	sta E_TABS,x
+	dex
+	bpl -
+	+A16
+	bra tchg
+
+tbad:
+	+MSG m_nocol
+	rts
+
+; the tab stops have changed: all of the screen is drawn again
+tchg:
+	lda #$ffff
+	sta rtop
+	sta rtop+2
+	rts
+
+; column A -> X = its byte in E_TABS, Y = its bit (bitm,y the mask)
+tbit:
+	pha
+	and #7
+	tay
+	pla
+	lsr
+	lsr
+	lsr
+	tax
+	rts
+
+; ask for a column, the prompt A (in this bank) -> A: the column (0 = the first; up to
+; 255), the cursor's for Escape, $FFFE for A, or $FFFF for anything else
+	!zone tcol
+tcol:
+	sta prmt
+	+A8
+	lda #0
+	sta E_INP
+	+A16
+	lda #E_INP & $ffff
+	sta pin
+	lda #E_INP >> 16
+	sta pin+2
+	jsr prompt
+	bcs .cur
+	lda E_INP
+	and #$00ff
+	beq .bad
+	sta t5				; its length
+	lda E_INP+1
+	and #$00ff
+	ora #$20
+	cmp #'a'
+	bne .num
+	lda t5
+	cmp #1
+	bne .bad
+	lda #$fffe
+	rts
+.num:
+	stz t4				; the number
+	ldx #0
+.d:
+	lda E_INP+1,x
+	and #$00ff
+	sec
+	sbc #'0'
+	bcc .bad
+	cmp #10
+	bcs .bad
+	sta t3
+	lda t4				; (times 10)
+	asl
+	sta t2
+	asl
+	asl
+	clc
+	adc t2
+	adc t3
+	sta t4
+	cmp #257
+	bcs .bad
+	inx
+	dec t5
+	bne .d
+	lda t4
+	beq .bad
+	dec				; (column 1 is 0)
+	rts
+.cur:
+	lda col+2
+	bne .bad
+	lda col
+	cmp #256
+	bcs .bad
+	rts
+.bad:
+	lda #$ffff
 	rts
 
 ; ---------------------------------------------------------------- finding
@@ -2362,6 +2499,111 @@ lineend:
 .r:
 	rts
 
+; the columns a tab at column t6 (0 = the first) takes: to the next tab stop, or 1 when
+; there's none after it (E_TABS has columns 0-255) -> A. Changes Y and tcn
+	!zone tabw
+tabw:
+	phx
+	lda t6+2
+	bne .one
+	lda t6
+	cmp #255
+	bcs .one
+	sta tcn
+.l:
+	inc tcn
+	lda tcn
+	cmp #256
+	bcs .one
+	and #7
+	tay
+	lda tcn
+	lsr
+	lsr
+	lsr
+	tax
+	+A8
+	lda E_TABS,x			; (bit tcn & 7 of byte tcn / 8)
+	and bitm,y
+	+A16
+	beq .l
+	lda tcn
+	sec
+	sbc t6
+	plx
+	rts
+.one:
+	lda #1
+	plx
+	rts
+bitm:
+	!byte 1, 2, 4, 8, 16, 32, 64, 128
+
+; the column on the screen of the text's position t0, in the line starting at t1 (tabs
+; reach to their tab stops) -> t0. Changes t1, t6, ptr
+	!zone vcol
+vcol:
+	+CLR32 t6			; the column
+	+PHYS t1, ptr
+.l:
+	+CMP32 t1, t0
+	bcs .r
+	lda [ptr]
+	and #$00ff
+	cmp #9
+	bne .o
+	jsr tabw
+	clc
+	adc t6
+	sta t6
+	bcc .n
+	inc t6+2
+	bra .n
+.o:
+	+INC32 t6
+.n:
+	+NEXT ptr
+	+INC32 t1
+	bra .l
+.r:
+	+LD32 t6, t0
+	rts
+
+; the position in the line starting at t0 that is at column t1 on the screen (on a tab
+; that covers it; the line's end if it's shorter) -> t0. Changes t2, t6, ptr
+	!zone vpos
+vpos:
+	+CLR32 t6			; its column
+	+PHYS t0, ptr
+.l:
+	+CMP32 t0, len
+	bcs .r
+	lda [ptr]
+	and #$00ff
+	cmp #13
+	beq .r
+	cmp #9
+	beq .t
+	lda #1
+	bra .w
+.t:
+	jsr tabw
+.w:
+	clc				; the column after it
+	adc t6
+	sta t2
+	lda t6+2
+	adc #0
+	sta t2+2
+	+CMP32 t1, t2
+	bcc .r
+	+LD32 t2, t6
+	+NEXT ptr
+	+INC32 t0
+	bra .l
+.r:
+	rts
+
 ; is there room for t1 more bytes? carry clear if so, else "Buffer full" and carry set.
 ; Changes t5 only
 	!zone room
@@ -2643,7 +2885,10 @@ visible:
 	bra .s
 .h:
 	+LD32 t4, row
-	+SUB32 cur, t3, col
+	+LD32 t3, t1
+	+LD32 cur, t0
+	jsr vcol
+	+LD32 t0, col
 	+CMP32 col, lcol		; the column: on the screen, or the screen moves
 	bcc .x				; (to have the cursor 60 columns in)
 	clc
@@ -2920,23 +3165,10 @@ rfin:
 	!zone drow
 drow:
 	stz vx				; the column on the screen
+	+CLR32 t2			; the column in the line (left of the screen: not drawn)
 	lda eot
-	beq +
+	beq .ch
 	jmp .fill
-+	+LD32 lcol, t2			; the columns left of the screen
-.sk:
-	+ZERO32 t2
-	beq .ch
-	+CMP32 t1, len
-	bcs .ch
-	lda [ptr]
-	and #$00ff
-	cmp #13
-	beq .ch
-	+NEXT ptr
-	+INC32 t1
-	+DEC32 t2
-	bra .sk
 .ch:
 	lda vx
 	cmp cols
@@ -2964,11 +3196,46 @@ drow:
 	lda t4
 	cmp #13
 	beq .cr
+	cmp #9
+	beq .tab
+	+CMP32 t2, lcol
+	bcc .lf
+	lda t4
 	jsr .put
-	bra .ch
+.lf:
+	+INC32 t2
+	jmp .ch
+.tab:					; a tab: blanks to the next tab stop, the first its
+	+LD32 t2, t6			; symbol (character $09) when returns are shown
+	jsr tabw
+	sta t0				; (t0: the columns left)
+	lda showcr
+	beq +
+	lda #9
+	bra ++
++	lda #' '
+++	sta t4
+.tl:
+	+CMP32 t2, lcol
+	bcc .tn
+	lda vx
+	cmp cols
+	bcc +
+	jmp .long
++	lda t4
+	jsr .put
+.tn:
+	lda #' '
+	sta t4
+	+INC32 t2
+	dec t0
+	bne .tl
+	jmp .ch
 .cr:
 	lda showcr			; a return: its symbol (character $0D)
 	beq .fill
+	+CMP32 t2, lcol
+	bcc .fill
 	lda t4
 	jsr .put
 	bra .fill
@@ -3117,7 +3384,7 @@ st_cr:
 st_mn:
 	!tx "^O ^Q menus",0
 omenu:
-	!tx "^O B/K block H hide C copy V move Y del R read L load S save W write D CR X exit",0
+	!tx "^O B/K blk H hide C copy V mov Y del R read L load S save W write I/N tab D CR X",0
 qmenu:
 	!tx "^Q S start of line D end of line R top C bottom Y delete to end F find",0
 s_find:
@@ -3146,6 +3413,12 @@ m_inblk:
 	!tx "The cursor is in the block",0
 m_full:
 	!tx "Buffer full",0
+m_nocol:
+	!tx "No such column",0
+s_tset:
+	!tx "Tab at column? (Esc: the cursor's) ",0
+s_tclr:
+	!tx "Clear tab at column? (Esc: the cursor's, A: all) ",0
 m_saved:
 	!tx "Saved",0
 

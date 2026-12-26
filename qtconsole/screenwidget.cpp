@@ -142,7 +142,7 @@ void ScreenWidget::keyPressEvent(QKeyEvent *a_e)
         case Qt::Key_Insert: l_code = 0x16; break;
         case Qt::Key_Return: case Qt::Key_Enter: l_code = 0x0d; break;
         case Qt::Key_Backspace: l_code = 0x08; break;
-        case Qt::Key_Tab: l_code = 0x09; break;
+        case Qt::Key_Tab: case Qt::Key_Backtab: l_code = 0x15; break;  // ctrl-U (0x09 is the up arrow)
         case Qt::Key_Escape: l_code = 0x1b; break;
         case Qt::Key_Delete: l_code = 0x7f; break;
         default:

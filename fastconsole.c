@@ -694,6 +694,8 @@ int main(int argc, char **argv)
                             xlat[0] = 0x3;
                         if (key_symbol == 0xff63)
                             xlat[0] = 0x16;
+                        if ((key_symbol == XK_Tab) || (key_symbol == XK_ISO_Left_Tab))
+                            xlat[0] = 0x15;     // the Tab key is ctrl-U (0x09 is the up arrow)
                         io_driver_post_backchannel(IO_CMD_KEYPRESS, xlat[0]);
                         break;
                 }

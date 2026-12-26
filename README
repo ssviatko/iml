@@ -156,8 +156,10 @@ tconsole - Text console for a terminal, no X11 needed. It prints the characters
 the server writes to the text console (IO_CON_REGISTER and IO_CON_CR) on stdout
 as they are written, in video modes 8, 9 and 10. Modes 0-7 show nothing, and the
 cursor position and clear screen soft switches are ignored. Keys are sent like
-fconsole sends them (Enter = 13, Backspace = 8, arrows = 8/9/10/11, Delete = 127, as
-the screen editor wants it); Ctrl-Alt-End
+fconsole sends them (Enter = 13, Backspace = 8, arrows = 8/9/10/11, Delete = 127, Tab
+= 21 (Ctrl-U: 9 is the up arrow), as the screen editor wants it; a terminal sends Tab
+and Ctrl-I as the same byte, so typed at the terminal both are 21, while piped input
+goes as it is); Ctrl-Alt-End
 is a warm reset, Ctrl-Alt-Q powers off and Ctrl-C quits (Ctrl-Z is passed on as a key: it's BASIC's break key).
 Input can also be piped in.
 

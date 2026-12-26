@@ -32,13 +32,16 @@ in inverted colors:
 
     Line 12  Col 5  Len 1234  Free 64301  Ins  CR                    ^O ^Q menus
 
-Line and Col give the cursor's position in the text, counting from 1. Len is the length
+Line and Col give the cursor's position in the text, counting from 1. Col is the column
+on the screen, so a tab before the cursor counts all the columns it covers. Len is the length
 of the text in bytes, and Free is the room left in the buffer. Ins or Ovr shows
 insert or overwrite mode, and CR appears while returns are being shown.
 
-A return shows as a small bent arrow (character $0D) at the end of its line. ^O D turns
-this on and off; it starts on. A marked block is shown inverted. Lines longer than 80
-columns don't wrap: the whole screen scrolls sideways to follow the cursor.
+A return shows as a small bent arrow (character $0D) at the end of its line. A tab
+($09) reaches to the next tab stop (see Tabs below): its first column shows the tab
+symbol (character $09, an up arrow) and the rest are blank. ^O D turns both symbols on
+and off; they start on. A marked block is shown inverted. Lines longer than 80 columns
+don't wrap: the whole screen scrolls sideways to follow the cursor.
 
 When the editor ends, the screen comes back exactly as it was: the video mode, its
 contents, the colors and the cursor.
@@ -48,7 +51,8 @@ scroll redraws just the status bar and the cursor; typing or deleting inside a l
 redraws that one row; a key that adds or removes a return (Return, ^N, Delete at the
 start of a line, ^Y, reading a file) redraws the rows from the change down. The whole
 screen is drawn only when it scrolls (up, down or sideways), when the block is marked,
-hidden, copied, moved or deleted, and when ^O D shows or hides the returns. While keys
+hidden, copied, moved or deleted, when ^O D shows or hides the returns and tabs, and
+when a tab stop is set or cleared. While keys
 are waiting (typing ahead, or a held key repeating) nothing is drawn until they've
 all been done.
 
@@ -63,8 +67,8 @@ as they were when the editor ends, and the queue is emptied.
 
 * The mouse cursor is the cell under the mouse, its background purple (color 3; text
   that's purple already turns white on it). It appears with the first event.
-* A left click puts the cursor where it is: on the end of the line if the line is
-  shorter, on the last line if it's below the text. A click anywhere, on the status bar
+* A left click puts the cursor where it is (on a tab, if the click is in the columns
+  the tab covers): on the end of the line if the line is shorter, on the last line if it's below the text. A click anywhere, on the status bar
   too, drops the block (as ^O H hides it).
 * Dragging with the left button held marks the block from where the drag started to
   where the mouse is, and the cursor follows the mouse.
@@ -79,7 +83,8 @@ Keys
 The editor uses the WordStar keys. "^X" means hold Ctrl and press X. The arrow keys work
 too. They're the same codes the monitor uses ($08 left, $09 up, $0A down, $0B right), so
 ^H, ^I, ^J and ^K are the arrows as well. Because ^K is the right arrow, the block and
-file commands that WordStar puts on ^K are on ^O here.
+file commands that WordStar puts on ^K are on ^O here. Since $09 is the up arrow, the
+consoles send the Tab key as ^U ($15), and the editor types a tab for it.
 
 ### Moving the cursor
 
@@ -115,6 +120,7 @@ Words end at spaces and returns.
 | ^Y                   | deletes the whole line, with its return                      |
 | ^Q Y                 | deletes from the cursor to the end of the line               |
 | ^V                   | switches between insert and overwrite - Also can use Ins key |
+| Tab or ^U            | types a tab ($09), as a printable key is typed               |
 
 The Delete key sends $7F, in both fconsole and tconsole. Backspace sends $08, which is
 the left arrow, so in the editor Backspace moves left without deleting (as ^H does in
@@ -167,6 +173,24 @@ empty text.) Starting on a file with the filer's E, a file that isn't there is a
 empty text, "New file". Errors show
 in the status bar, for example "Error $46: File not found".
 
+### Tabs
+
+A tab is the character $09 in the text, as other programs write it (Forth's .S files
+have them): the editor never turns tabs into spaces or spaces into tabs. On the screen a
+tab reaches from its column to the next tab stop. The stops start every 8 columns, at
+1, 9, 17, 25 and so on, each time the editor starts.
+
+| Keys                 | Does                                                        |
+|----------------------|-------------------------------------------------------------|
+| ^O I                 | asks "Tab at column? (Esc: the cursor's)" and sets a tab stop at that column. Escape sets it at the cursor's column |
+| ^O N                 | asks "Clear tab at column? (Esc: the cursor's, A: all)" and clears the stop at that column; Escape clears the one at the cursor's column, and A clears them all |
+
+Columns count from 1. Stops can be set in columns 1-256; a column outside that, or an
+answer that isn't a number, gives "No such column". A tab with no stop after it (past
+column 256, or after the last stop) takes one column. The cursor moves over a tab in one
+step, and up and down keep the column on the screen: on a line with a tab across that
+column, the cursor goes onto the tab.
+
 ### Answering a question
 
 When the status bar asks a question ("Find:", "Save as:", ...), type the answer and
@@ -179,7 +203,9 @@ question. An empty answer does nothing.
 |----------------------|-------------------------------------------------------------|
 | ^Q                   | shows the ^Q menu in the status bar and waits for the letter |
 | ^O                   | shows the ^O menu and waits for the letter                  |
-| ^O D                 | shows or hides the return symbols                           |
+| ^O D                 | shows or hides the return and tab symbols                   |
+| ^O I                 | sets a tab stop (see Tabs)                                  |
+| ^O N                 | clears a tab stop, or all of them (see Tabs)                |
 | ^O X                 | leaves the editor. Editing a file (the filer's E), if there are changes that haven't been saved, it asks "Save the changes (Y/N, Esc goes on editing)?" |
 
 The letter after ^Q or ^O can be typed in either case, or with Ctrl held down (^O ^X is
@@ -190,9 +216,10 @@ the same as ^O X). A letter that isn't in the menu does nothing.
     Cursor:  ^E ^X ^S ^D (or the arrows)   ^A ^F word   ^R ^C screen   ^W ^Z scroll
              ^Q S/D line start/end   ^Q R/C text start/end
     Delete:  Delete (left)  ^G (here)  ^T word  ^Y line  ^Q Y to end of line
-    Other:   Return  ^N split  ^V insert/overwrite  ^Q F find  ^L find again
+    Other:   Return  ^N split  ^V insert/overwrite  Tab (^U) tab  ^Q F find  ^L again
     ^O:      B/K block begin/end  H hide  C copy  V move  Y delete  W write block
-             S save  L load  R read  D show returns  X exit
+             S save  L load  R read  D show returns and tabs  I/N set/clear a tab
+             stop  X exit
     Mouse:   click: the cursor there   drag: a block   wheel: up/down
 
 
@@ -304,6 +331,7 @@ Memory the editor uses
     $DF0000-$DF54FF  the screen as it was (the first 21,760 bytes of video page 0:
                      enough for mode 10's 160 x 68)
     $000E00-$000EFF  (65816) the editor's direct page
+    $DEB400-$DEB41F  the tab stops (a bit for each of columns 1-256)
     $DECBD0          1 while it edits a file (the second entry)
     $DECBE0-$DECBE8  (65816) the parameter table of the monitor's X command (the
                      68000 monitor keeps its table in its own variables)
@@ -353,7 +381,8 @@ len, $6000 with $8000 bytes) call it. Its memory, besides the buffer:
 
     $EE00-$F6FF  the I/O buffer, a screen row and the status bar being built, the file
                  name, the find text, the prompt's input, the MLI table, the DMA block,
-                 E_ROWS and the variables (the filer's buffers: it isn't running then)
+                 E_ROWS, the variables and the tab stops ($F660-$F67F) (the filer's
+                 buffers: it isn't running then)
     $E4E0-$E4EB  the parameter table of the monitor's X command
     $E5DC-$E5E7  the parameter table of the filer's E command
     $DF0000-$DF54FF  the screen as it was (by DMA)

@@ -539,6 +539,8 @@ static void send_key(int a_key)
 		case 0x7f:          k = 0x08; break;	// Backspace, as most terminals send it
 		case KEY_ENTER:     k = 0x0d; break;
 		case '\n':          k = 0x0d; break;
+		case '\t':          k = 0x15; break;	// the Tab key is ctrl-U (0x09 is the up arrow)
+		case KEY_BTAB:      k = 0x15; break;
 		case KEY_NC_RESET:
 			io_driver_post_backchannel(IO_CMD_WARMRESET, 0);
 			return;
