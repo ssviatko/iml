@@ -1172,10 +1172,20 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	bsr fz_unlit
 	bsr fz_caddi
 	bra .pend
-.pminus:			; n -  ->  SUBQ.L #n,D7 or SUB.L #n,D7
-	bsr fz_unlit
+.pminus:			; n -  ->  SUBQ.L #n,D7 or SUB.L #n,D7 (n itself in the code,
+	bsr fz_unlit		; not -n: TURNKEY finds an address in it)
+	cmp.l #8,d0
+	bgt .pm1
+	cmp.l #-8,d0
+	blt .pm1
 	neg.l d0
 	bsr fz_caddi
+	bra .pend
+.pm1:	move.l d0,-(sp)		; SUBI.L #n,D7
+	move.w #$0487,d0
+	bsr fz_cw
+	move.l (sp)+,d0
+	bsr fz_cl
 	bra .pend
 .pffetch:			; n F@  ->  MOVE.L D7,-(A5) MOVE.L n+8,-(A5) MOVE.L n+4,-(A5)
 	bsr fz_unlit		;           MOVE.L n,D7

@@ -791,8 +791,12 @@ fz_direct:			; parse a number (16 bits) into the variable at BC
 	jr nz,fzdi_b
 	ld a,d
 	or e
+	jr z,fzdi_1
+	ld a,(fv_split)		; (over 16 bits: an error while TURNKEY compiles, else
+	or a			; ignored, so a file with the 68000's addresses still loads)
 	jr nz,fzdi_b
-	ld a,l
+	jp fz_drop
+fzdi_1:	ld a,l
 	ld (bc),a
 	inc bc
 	ld a,h

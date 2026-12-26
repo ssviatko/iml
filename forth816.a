@@ -1930,10 +1930,9 @@ fz_compxt:
 	jsr fz_unlit
 	jsr fz_caddi
 	bra @pend
-@pminus:			; n -
-	jsr fz_unlit
-	+NEG32 d0
-	jsr fz_caddi
+@pminus:			; n - (n itself in the code, not -n: TURNKEY finds an address
+	jsr fz_unlit		; in it)
+	jsr fz_csubi
 	bra @pend
 @pffetch:			; n F@  ->  make room, then 6 x  lda n+k  sta k,x
 	jsr fz_unlit
@@ -2067,6 +2066,29 @@ fz_caddi:			; compile TOS += D0
 	jsr fz_cw
 	+CBYTES 6
 	adc+2 2,x
+	sta+2 2,x
+@r:	rts
+
+fz_csubi:			; compile TOS -= D0
+	+TST32 d0
+	beq @r
+	jsr fz_croom
+	+CBYTES 5
+	sec
+	lda+2 0,x
+	!byte $e9		; sbc #
+	+MOV32 hp, fv_tklo	; (sec lda 0,x sbc #lo sta 0,x lda 2,x sbc #hi sta 2,x: the
+	lda #9			; high half 9 bytes on)
+	jsr fz_tklog
+	lda d0
+	jsr fz_cw
+	+CBYTES 7
+	sta+2 0,x
+	lda+2 2,x
+	!byte $e9
+	lda d0+2
+	jsr fz_cw
+	+CBYTES 3
 	sta+2 2,x
 @r:	rts
 
@@ -9034,11 +9056,14 @@ fz_tksrc:			; write name.S from the object a2: its code and data together at
 	jsr fz_sxaddr
 	jsr fz_sxmark
 	bra @r
-@lit:	ldy #2			; the low half (2: the high is 6 bytes on, 3: 7)
+@lit:	ldy #2			; the low half (2: the high is 6 bytes on, 3: 7, 6: 9)
 	lda d7
 	cmp #6
 	beq @l5
 	ldy #3
+	cmp #7
+	beq @l5
+	ldy #6
 @l5:	tya
 	jsr fz_sxkor
 	+PUSH32 d0
@@ -9048,9 +9073,11 @@ fz_tksrc:			; write name.S from the object a2: its code and data together at
 	sta d0
 	bcc @l6
 	inc d0+2
-@l6:	iny			; the high half (4: 6 bytes back, 5: 7)
+@l6:	iny			; the high half (4: 6 bytes back, 5: 7, 7: 9)
+	cpy #7
+	beq @l7
 	iny
-	tya
+@l7:	tya
 	jsr fz_sxkor
 	+POP32 d0
 	jsr fz_sxlit
@@ -9720,18 +9747,22 @@ fz_sximm:			; an immediate: half a literal (a label), or hex
 	and #7
 	cmp #2
 	bcc @h
+	cmp #6
+	beq @lo
+	cmp #7
+	beq @h9
 	cmp #4
 	bcs @hi
-	jsr fz_sxs
+@lo:	jsr fz_sxs
 	!tx "+2 #(TB+",0
 	jsr fz_sxlit
 	jsr fz_sxlab
 	jsr fz_sxs
 	!tx ") & $ffff",13,0
 	rts
-@hi:	cmp #6
-	bcs @h
-	ldy #6
+@h9:	ldy #9
+	bra @h1
+@hi:	ldy #6
 	cmp #4
 	beq @h1
 	ldy #7

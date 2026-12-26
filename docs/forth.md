@@ -394,9 +394,9 @@ which plays the part banks $D0-$DE play on the bigger machines. Everything else 
 above, in 16 bits:
 
 - The window's defaults are ORG $6000 and HEAPTOP $C0FF, all of it. LINK wants ORG at
-  $6000 or above and HEAPTOP below $C100. A directive's number must fit in 16 bits
-  (else -24), so a file written for the 68000's addresses needs its own ORG and HEAPTOP
-  here.
+  $6000 or above and HEAPTOP below $C100. Under TURNKEY a directive's number must fit
+  in 16 bits (else -24), so a file written for the 68000's addresses needs its own ORG
+  and HEAPTOP to be compiled here; loaded with FO or INCLUDE, it ignores bigger ones.
 - The start piece is 132 bytes. Both stacks are in the window, as on the 68000.
 - While TURNKEY compiles, a BUFFER: has addresses but no memory (the compiles share the
   dictionary's free space, which a big BSS wouldn't fit in): don't store into one while
@@ -1204,7 +1204,7 @@ docs/examples/ricochet.fs is a whole game: a paddle and 48 bricks in mode 4, the
 moving the paddle, faster waves. Its ball and paddle are drawn where they move, not
 the whole screen each frame, and it times itself by the clock (it counts the frames a
 second first), so it plays at the same speed on every CPU and console. make copies it
-to /FORTH/RICOCHET.FS on vol0: FO /FORTH/RICOCHET.FS plays it.
+to /FORTH/RICOCHET.FS on vol0: FO /FORTH/RICOCHET.FS, then MAIN, plays it.
 
 **HELP.** Forth has its own help, as BASIC does:
 

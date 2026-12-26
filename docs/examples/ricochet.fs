@@ -2,12 +2,22 @@
 \ 68000, the 65816 and the Z80). Graphics mode 4 (120x68, 4096 colours); the
 \ mouse moves the paddle (relative mode); the left button serves.
 \
-\   FO /FORTH/RICOCHET.FS        (it starts by itself; PLAY starts it again)
+\   FO /FORTH/RICOCHET.FS, then MAIN
+\
+\ As a program (68000, 65816): TURNKEY RICOCHET.FS, LINK RICOCHET, then in the
+\ filer RU RICOCHET 20000. It lives in $20000-$27FFF (the directives below; the
+\ Z80 ignores them when the file is only loaded, but can't link it there).
 \
 \ Clear a wave of 48 bricks and the next one comes, the ball faster each time.
 \ Three balls. Esc or Q quits.
 
 decimal
+
+\ ---- where it goes as a program: 32K at $20000-$27FFF
+ORG $20000                      \ the start and the code (under 11K), from here
+DATAORG $24000                  \ the variables and the colours
+BSSORG $24400                   \ the tables (BUFFER:s, 0 when it starts)
+HEAPTOP $27FFF                  \ the stacks under this (1K each), the heap below them
 
 \ ---- the screen
 62 constant pady                \ the paddle's top row (2 high, 16 wide)
@@ -19,7 +29,7 @@ $567 constant wallcol
 create rowcol  $f36 , $f73 , $fb2 , $8d3 , $3cc , $56f ,   \ the brick rows
 
 \ ---- the state
-create bricks 48 allot          \ 8 columns, 6 rows: 1 while the brick is there
+48 buffer: bricks               \ 8 columns, 6 rows: 1 while the brick is there
 variable left                   \ bricks left in this wave
 variable score
 variable balls
@@ -83,12 +93,11 @@ variable sps
   unball  2dup oby ! obx !  ballcol grcolor ballrect ;
 
 \ ---- the bricks: the row (1-6) for each y and the column (1-8) for each x, 0 for none
-create rowtab 72 allot
-create coltab 120 allot
-: tables ( -- )
+72 buffer: rowtab
+120 buffer: coltab
+: tables ( -- )                 \ (MAIN fills them)
   rowtab 72 erase   18 0 do  i 3 / 1+  rowtab 17 + i + c!  loop
   coltab 120 erase  112 0 do  i 14 / 1+  coltab 4 + i + c!  loop ;
-tables
 : cell ( x y -- addr true | false )   \ the brick at pixel (x, y), if any
   dup 71 u> if 2drop false exit then  rowtab + c@ ?dup 0= if drop false exit then
   1- 3 lshift  swap dup 119 u> if 2drop false exit then
@@ -161,9 +170,7 @@ tables
   s" GAME OVER" message  mouse-button drop
   begin frame drop keys mouse-button 1 = quitting @ or until
   quitting @ 0= ;
-: play ( -- )
-  4 gr  true mouse-rel  measure
+: main ( -- )
+  tables  4 gr  true mouse-rel  measure
   begin game  quitting @ if true else again? 0= then until
   false mouse-rel  9 text ;
-
-play
