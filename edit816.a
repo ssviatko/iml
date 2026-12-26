@@ -1220,7 +1220,7 @@ k_wleft:
 k_pgup:
 	lda rows
 	dec
-	sta t6
+	sta t4				; (t4: k_up's vpos changes t6)
 .l:
 	+ZERO32 top
 	beq .c
@@ -1231,7 +1231,7 @@ k_pgup:
 	+DEC32 topln
 .c:
 	jsr k_up
-	dec t6
+	dec t4
 	bne .l
 	rts
 
@@ -1242,7 +1242,7 @@ k_pgdn:
 	sta vert
 	lda rows
 	dec
-	sta t6
+	sta t4				; (t4: k_down's vpos changes t6)
 .l:
 	+LD32 cur, t0
 	jsr lineend
@@ -1254,7 +1254,7 @@ k_pgdn:
 	+INC32 t0
 	+LD32 t0, top
 	+INC32 topln
-	dec t6
+	dec t4
 	bne .l
 .r:
 	rts
