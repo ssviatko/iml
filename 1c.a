@@ -95,6 +95,9 @@ EDTBL = $decbe0			;X: the editor's table (docs/editor.md)
 
 	jmp+2 x1crominit		;$FC0000: power on (from the E4 ROM)
 	jmp+2 monreenter		;$FC0003: back to the monitor (JML here from BASIC, any mode)
+	!16 mnemlenmode			;$FC0006: the disassembler's tables, in bank $FC (Forth's
+	!16 mnemlist			;$FC0008  TURNKEY uses them to write name.S)
+	!16 mnems			;$FC000A
 
 x1crominit
 	phk

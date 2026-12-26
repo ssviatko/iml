@@ -40,6 +40,40 @@ fzb_image:			; a saved program: its word, or the interpreter
 	call fz_try
 	jp fzx_bye
 
+;@stub
+fzb_prog:			; a linked program: HL = its word, DE = HERE after it, BC = where
+	push hl			; it starts. The dictionary there was is kept if it ends below
+	push de			; the program (BYE puts it back), else BYE empties it
+	push bc
+	call fz_init
+	pop bc
+	ld hl,0
+	ld (fv_pdp),hl
+	call fz_valid
+	jr nz,fzpg_1
+	ld hl,(FZI_DP)
+	or a
+	sbc hl,bc
+	jr z,fzpg_0
+	jr nc,fzpg_1
+fzpg_0:	ld hl,(FZI_DP)
+	ld (fv_pdp),hl
+	ld hl,(FZI_LATEST)
+	ld (fv_plt),hl
+fzpg_1:	pop de
+	ld (FZI_DP),de
+	ld hl,fz_lastrom
+	ld (FZI_LATEST),hl
+	ld hl,(fz_ksig1)
+	ld (FZI_SIG1),hl
+	ld hl,(fz_ksig2)
+	ld (FZI_SIG2),hl
+	ld a,1
+	ld (fv_prog),a
+	pop bc
+	call fz_try
+	jp fzx_bye
+
 fz_valid:			; Z if $6000 holds this kernel's dictionary
 	ld hl,(FZI_SIG1)
 	ld de,(fz_ksig1)
@@ -1219,7 +1253,19 @@ fzb_abort:
 ;@ BYE
 fzb_bye:
 	call fz_crx
-	ld sp,(fv_osp)
+	ld a,(fv_prog)		; (a linked program: the dictionary there was back, or an
+	or a			; empty one)
+	jr z,fzby_1
+	ld hl,(fv_pdp)
+	ld a,h
+	or l
+	jr z,fzby_f
+	ld (FZI_DP),hl
+	ld hl,(fv_plt)
+	ld (FZI_LATEST),hl
+	jr fzby_1
+fzby_f:	call fz_fresh
+fzby_1:	ld sp,(fv_osp)
 	ret
 
 ;@ QUIT

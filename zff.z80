@@ -676,9 +676,6 @@ fzb_save:			; SAVE name: the dictionary as a program that starts Forth
 	ld bc,0
 	jr fz_saveimg
 
-;@ TURNKEY
-fzb_turnkey:			; ( xt "name" -- ) the dictionary as a program that runs xt
-	call fz_toad
 fz_saveimg:			; save $6000-HERE as the BIN file named next (aux type $6000),
 	ld (fv_xt),bc		; to run the xt BC (0: the interpreter)
 	call fzf_pname
@@ -730,6 +727,869 @@ fz_saveimg:			; save $6000-HERE as the BIN file named next (aux type $6000),
 fzsv_e:	ld bc,0
 	ld (FZI_BOOT),bc
 	jp fz_thrm
+
+; ---- compiling programs: TURNKEY and LINK
+
+TKZ_SAVE:	equ $600000	; (physical) the first compile, kept by DMA while the second
+				; is made over it
+IO_ZW8:		equ $e030	; the memory windows' switches (memio_driver.h): TURNKEY
+				; needs them showing themselves ($E030-$E033: 4, 5, 6, 3), as
+				; the DMA's addresses are physical
+FZ_TKDMAB:	equ $e5f0	; a DMA parameter block (the MLI's: it's not running now)
+TKO_HDR:	equ 36		; an object file's header (as the 68000's and 65816's): "IMLO",
+				; the CPU (3) and format (1), the kernel's signatures, where it
+				; was compiled, its length, its word, its newest header, how
+				; many relocations (4 bytes each); then the program (padded to
+				; even), then the relocations (where an address is: 4 bytes)
+
+;@ TURNKEY
+fzb_turnkey:			; TURNKEY name: compile the file into name.O and name.S
+	push hl
+	push de
+	call fzf_pname
+	jp z,fz_nonm
+	call fz_setpath2	; (the source's name stays in FZ_PATH2)
+	ld hl,IO_ZW8
+	ld a,(hl)
+	cp 4
+	jr nz,fztk_w
+	inc hl
+	ld a,(hl)
+	cp 5
+	jr nz,fztk_w
+	inc hl
+	ld a,(hl)
+	cp 6
+	jr nz,fztk_w
+	inc hl
+	ld a,(hl)
+	cp 3
+	jr z,fztk_1
+fztk_w:	call fz_pstr
+	defm "TURNKEY: the memory windows are moved",13,0
+	ld a,-1
+	jp fz_thra
+fztk_1:	ld hl,(FZI_DP)
+	ld (fv_tkdp),hl
+	ld (fv_tka),hl		; it's compiled at HERE, then 256 bytes on
+	ld hl,(FZI_LATEST)
+	ld (fv_tklt),hl
+	ld hl,(fv_tka)		; once to measure it: then that's cleared (what ALLOT
+	call fz_tkpass		; leaves is 0) before each compile
+	inc b
+	ld (fv_tkcl),bc
+	call fz_tkclr
+	ld hl,(fv_tka)
+	call fz_tkpass
+	ld (fv_tklen),bc
+	ld hl,(fv_tka)		; the first compile, kept by DMA
+	ld (fv_tkdma),hl
+	ld hl,TKZ_SAVE & $ffff
+	ld (fv_tkdma+4),hl
+	ld hl,TKZ_SAVE >> 16
+	ld (fv_tkdma+6),hl
+	ld hl,0
+	ld (fv_tkdma+2),hl
+	call fz_dma
+	call fz_tkclr
+	ld hl,(fv_tka)
+	inc h
+	ld (fv_tkb),hl
+	call fz_tkpass
+	ld hl,(fv_tklen)
+	or a
+	sbc hl,bc
+	jp nz,fz_tkdiff
+	ld hl,(FZI_LATEST)	; the word it runs: the file's last
+	ld bc,fz_lastrom
+	or a
+	sbc hl,bc
+	jp z,fztk_none
+	add hl,bc
+	ld (fv_tklh),hl
+	inc hl			; (its xt field: after the link, flags and name)
+	inc hl
+	ld a,(hl)
+	and $1f
+	inc a
+	add a,l
+	ld l,a
+	jr nc,fztk_x
+	inc h
+fztk_x:	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	ld (fv_tkxt),bc
+	call fz_tkback
+	ld hl,(fv_tkb)		; the first compile comes back 256 bytes at a time, into
+	ld bc,(fv_tklen)	; a buffer after the second: a byte that differs is an
+	add hl,bc		; address's high byte (one more in the second compile)
+	ld (fv_tkbuf),hl
+	inc h
+	ld (fv_tkrl),hl
+	ld (fv_tkrp),hl
+	call fz_tkroom
+	ld hl,0
+	ld (fv_tkn),hl
+	ld (fv_tkat),hl		; (fv_tkat: the next offset)
+	dec hl
+	ld (fv_tkld),hl
+fztk_c:	ld hl,(fv_tklen)	; the next piece: BC bytes
+	ld de,(fv_tkat)
+	or a
+	sbc hl,de
+	jr z,fztk_ce
+	ld b,h
+	ld c,l
+	ld a,h
+	or a
+	jr z,fztk_c1
+	ld bc,256
+fztk_c1:
+	ld hl,(fv_tkat)		; from TKZ_SAVE + the offset to the buffer
+	ld (fv_tkdma),hl
+	ld hl,TKZ_SAVE >> 16
+	ld (fv_tkdma+2),hl
+	ld hl,(fv_tkbuf)
+	ld (fv_tkdma+4),hl
+	ld hl,0
+	ld (fv_tkdma+6),hl
+	call fz_dma
+	ld hl,(fv_tkb)
+	ld de,(fv_tkat)
+	add hl,de
+	ex de,hl		; DE: the second compile
+	ld hl,(fv_tkbuf)	; HL: the first
+fztk_cl:
+	ld a,(de)
+	cp (hl)
+	call nz,fz_tkrel
+	ld a,(hl)
+	ld (fv_tkpb),a
+	inc hl
+	inc de
+	dec bc
+	ld a,b
+	or c
+	jr nz,fztk_cl
+	ex de,hl		; the next offset
+	ld bc,(fv_tkb)
+	or a
+	sbc hl,bc
+	ld (fv_tkat),hl
+	jr fztk_c
+fztk_ce:
+	ld hl,(fv_tkbuf)	; the object's header, in the buffer
+	ld b,TKO_HDR
+fztk_h0:
+	ld (hl),0
+	inc hl
+	djnz fztk_h0
+	push ix			; (IX: the data stack's, kept)
+	ld ix,(fv_tkbuf)
+	ld (ix+0),'I'
+	ld (ix+1),'M'
+	ld (ix+2),'L'
+	ld (ix+3),'O'
+	ld (ix+4),3		; the Z80, format 1
+	ld (ix+5),1
+	ld hl,(fz_ksig1)
+	ld (ix+8),l
+	ld (ix+9),h
+	ld hl,(fz_ksig2)
+	ld (ix+12),l
+	ld (ix+13),h
+	ld hl,(fv_tkb)
+	ld (ix+16),l
+	ld (ix+17),h
+	ld bc,(fv_tklen)
+	ld (ix+20),c
+	ld (ix+21),b
+	ld de,(fv_tkb)
+	ld hl,(fv_tkxt)
+	or a
+	sbc hl,de
+	ld (ix+24),l
+	ld (ix+25),h
+	ld hl,(fv_tklh)
+	or a
+	sbc hl,de
+	ld (ix+28),l
+	ld (ix+29),h
+	ld hl,(fv_tkn)
+	ld (ix+32),l
+	ld (ix+33),h
+	pop ix
+	ld a,'O'		; name.O
+	call fz_tkname
+	ld a,$06
+	ld bc,0
+	call fz_mkfile
+	jp c,fz_thrm
+	call fz_open
+	jp c,fz_thrm
+	ld (fv_rref),a
+	ld de,(fv_tkbuf)
+	ld bc,TKO_HDR
+	call fz_tkw
+	ld de,(fv_tkb)
+	ld bc,(fv_tklen)
+	call fz_tkw
+	ld a,(fv_tklen)		; (a 0 to make it even)
+	rrca
+	jr nc,fztk_h3
+	ld hl,(fv_tkbuf)
+	ld de,6
+	add hl,de
+	ex de,hl
+	ld bc,1
+	call fz_tkw
+fztk_h3:
+	ld de,(fv_tkrl)
+	ld hl,(fv_tkn)
+	add hl,hl
+	add hl,hl
+	ld b,h
+	ld c,l
+	call fz_tkw
+	ld a,(fv_rref)
+	call fz_close
+	jp c,fz_thrm
+	call fz_tksrc		; name.S
+	call fz_pstr
+	defm "Compiled ",0
+	ld bc,(fv_tklen)
+	call fz_pushbc
+	call fzx_udot
+	call fz_pstr
+	defm "bytes, ",0
+	ld bc,(fv_tkn)
+	call fz_pushbc
+	call fzx_udot
+	call fz_pstr
+	defm "addresses to relocate",13,0
+	pop de
+	pop hl
+	ret
+fztk_none:
+	call fz_tkback
+	call fz_pstr
+	defm "TURNKEY: the file defines no words",13,0
+	ld a,-1
+	jp fz_thra
+
+fz_tkdiff:			; the two compiles aren't the same but for addresses
+	call fz_tkback
+	call fz_pstr
+	defm "TURNKEY: the file compiles differently each time",13,0
+	ld a,-1
+	jp fz_thra
+
+fz_tkroom:			; HL is past FZ_LIMIT: there's no room. Keeps the registers
+	push hl			; but A
+	push de
+	ld de,FZ_LIMIT+1
+	or a
+	sbc hl,de
+	pop de
+	pop hl
+	ret c
+	call fz_tkback
+	call fz_pstr
+	defm "TURNKEY: no room for it",13,0
+	ld a,-1
+	jp fz_thra
+
+fz_tkrel:			; the bytes at HL (the first compile) and DE (the second)
+	push bc			; differ: the second must be one more, the high byte of an
+	push de			; address into the program, with its low byte just before:
+	push hl			; that's a relocation
+	ld a,(hl)
+	inc a
+	ex de,hl
+	cp (hl)
+	jp nz,fz_tkdiff
+	ld bc,(fv_tkb)		; BC = its offset, less 1 (where the address is)
+	or a
+	sbc hl,bc
+	jp z,fz_tkdiff
+	ld b,h
+	ld c,l
+	dec bc
+	ld hl,(fv_tkld)		; (its low byte didn't differ)
+	or a
+	sbc hl,bc
+	jp z,fz_tkdiff
+	inc bc
+	ld (fv_tkld),bc
+	dec bc
+	pop hl			; the address (in the first compile) - where it was compiled
+	push hl
+	ld d,(hl)
+	ld a,(fv_tkpb)
+	ld e,a
+	ld hl,(fv_tka)
+	ex de,hl
+	or a
+	sbc hl,de
+	ld de,(fv_tklen)	; (inside it, or just past its end)
+	ex de,hl
+	or a
+	sbc hl,de
+	jp c,fz_tkdiff
+	ld hl,(fv_tkrp)		; the relocation
+	ld (hl),c
+	inc hl
+	ld (hl),b
+	inc hl
+	ld (hl),0
+	inc hl
+	ld (hl),0
+	inc hl
+	call fz_tkroom
+	ld (fv_tkrp),hl
+	ld hl,(fv_tkn)
+	inc hl
+	ld (fv_tkn),hl
+	pop hl
+	pop de
+	pop bc
+	ret
+
+fz_tkpass:			; compile the file FZ_PATH2 with HERE at HL, only the ROM's
+	ld (fv_tkat),hl		; words seen: BC = its length. An error: the dictionary back,
+	ld (FZI_DP),hl		; and THROW it
+	ld hl,fz_lastrom
+	ld (FZI_LATEST),hl
+	call fz_dup		; ( c-addr u ) INCLUDED, CATCHed
+	ld hl,FZ_PATH2+1
+	ld de,0
+	call fz_dup
+	ld a,(FZ_PATH2)
+	ld l,a
+	ld h,0
+	call fz_dup
+	ld hl,fzx_included
+	call fzx_catch
+	ld a,h
+	or l
+	or e
+	or d
+	jr nz,fztp_e
+	call fz_drop
+	ld a,(fv_state)
+	or a
+	jr nz,fztp_o
+	ld hl,(FZI_DP)
+	ld bc,(fv_tkat)
+	or a
+	sbc hl,bc
+	ld b,h
+	ld c,l
+	ret
+fztp_o:	call fz_dup		; (a definition left open: control structure mismatch)
+	ld hl,-22
+	ld de,-1
+fztp_e:	ld bc,0			; (so the error doesn't take a definition out of the ROM's
+	ld (fv_state),bc	; dictionary)
+	ld (fv_state+2),bc
+	call fz_tkback
+	jp fz_throw
+
+fz_tkback:			; the dictionary back as it was before TURNKEY. Keeps the
+	push bc			; registers
+	ld bc,(fv_tkdp)
+	ld (FZI_DP),bc
+	ld bc,(fv_tklt)
+	ld (FZI_LATEST),bc
+	pop bc
+	ret
+
+fz_tkclr:			; fv_tkcl bytes from fv_tka: 0 (no room: an error)
+	ld hl,(fv_tka)
+	ld bc,(fv_tkcl)
+	add hl,bc
+	jp c,fz_tkroom
+	call fz_tkroom
+	ld hl,(fv_tka)
+	ld (hl),0
+	ld d,h
+	ld e,l
+	inc de
+	dec bc
+	ld a,b
+	or c
+	ret z
+	ldir
+	ret
+
+fz_dma:				; DMA BC bytes from the physical address fv_tkdma to the one
+	push hl			; at fv_tkdma+4. Keeps the registers but A
+	push de
+	push bc
+	ld hl,FZ_TKDMAB
+	ld (hl),1		; (copy)
+	inc hl
+	ld (hl),0
+	inc hl
+	ex de,hl
+	ld hl,fv_tkdma
+	ld bc,8
+	ldir
+	pop bc
+	push bc
+	ex de,hl
+	ld (hl),c
+	inc hl
+	ld (hl),b
+	inc hl
+	ld (hl),0
+	inc hl
+	ld (hl),0
+	ld hl,FZ_TKDMAB
+	ld (IO_DMA_TABLE),hl
+	xor a
+	ld (IO_DMA_TABLE+2),a
+	ld (IO_DMA),a
+	pop bc
+	pop de
+	pop hl
+	ret
+
+fz_tkw:				; write BC bytes at DE to the file fv_rref (an error: it's
+	ld a,b			; closed, and THROWn)
+	or c
+	ret z
+	ld a,$cb
+	call fz_rw
+	ret nc
+fz_tkfail:			; the error A: the file fv_rref closed, and THROW it
+	push af
+	ld a,(fv_rref)
+	call fz_close
+	pop af
+	jp fz_thrm
+
+fz_tkr:				; read BC bytes to DE from the file fv_rref: carry set if there
+	ld a,b			; weren't that many (other errors: closed, and THROWn)
+	or c
+	ret z
+	push bc
+	ld a,$ca
+	call fz_rw
+	jr nc,fztkr_1
+	cp $4c			; (the end of the file)
+	jr nz,fztkr_2
+	ld bc,0
+fztkr_1:	pop hl
+	or a
+	sbc hl,bc
+	ret z
+	scf
+	ret
+fztkr_2:	pop bc
+	jr fz_tkfail
+
+fz_tkname:			; FZ_PATH = FZ_PATH2 with the extension A (EX.FS: EX.O), or
+	push hl			; without one (A = 0). Keeps DE:HL
+	push de
+	ld (fv_tkx),a
+	ld hl,FZ_PATH2
+	ld a,(hl)
+	ld c,a			; C: the length
+	ld e,a			; E: where the extension starts (none: the end)
+	ld d,0			; D: the character
+	inc hl
+fzkn_s:	ld a,d
+	cp c
+	jr nc,fzkn_e
+	ld a,(hl)
+	cp '/'
+	jr nz,fzkn_1
+	ld e,c			; (a point before a / isn't an extension)
+fzkn_1:	cp '.'
+	jr nz,fzkn_2
+	ld e,d
+fzkn_2:	inc hl
+	inc d
+	jr fzkn_s
+fzkn_e:	ld a,e
+	cp 78
+	jr c,fzkn_3
+	ld e,77
+fzkn_3:	ld a,(fv_tkx)
+	or a
+	ld a,e
+	jr z,fzkn_4
+	add a,2
+fzkn_4:	ld (FZ_PATH),a
+	ld hl,FZ_PATH2+1
+	ld de,FZ_PATH+1
+	ld b,0
+	ld c,a
+	ld a,(fv_tkx)
+	or a
+	jr z,fzkn_5
+	dec c
+	dec c
+fzkn_5:	ld a,b
+	or c
+	jr z,fzkn_6
+	ldir
+fzkn_6:	ld a,(fv_tkx)
+	or a
+	jr z,fzkn_7
+	ex de,hl
+	ld (hl),'.'
+	inc hl
+	ld (hl),a
+fzkn_7:	pop de
+	pop hl
+	ret
+
+;@ LINK
+fzb_link:			; ( addr "name" -- ) name.O as the BIN file name, to run at
+	call fz_toad		; addr (RU name addr in the filer). It calls this Forth ROM's
+	ld (fv_tkla),bc		; routines
+	push hl
+	push de
+	call fzf_pname
+	jp z,fz_nonm
+	call fz_setpath2
+	ld a,'O'
+	call fz_tkname
+	call fz_open
+	jp c,fz_thrm
+	ld (fv_rref),a
+	ld hl,(FZI_DP)		; it's made at HERE: the start, the program, the relocations
+	ld (fv_tkbuf),hl
+	ld bc,fzl_end-fzl_start+TKO_HDR
+	add hl,bc
+	call fz_tkroom
+	ld de,(fv_tkbuf)	; the header (where the start goes)
+	ld bc,TKO_HDR
+	call fz_tkr
+	jp c,fzlk_nob
+	push ix
+	ld ix,(fv_tkbuf)
+	ld a,(ix+0)
+	cp 'I'
+	jr nz,fzlk_nx
+	ld a,(ix+1)
+	cp 'M'
+	jr nz,fzlk_nx
+	ld a,(ix+2)
+	cp 'L'
+	jr nz,fzlk_nx
+	ld a,(ix+3)
+	cp 'O'
+	jr nz,fzlk_nx
+	ld a,(ix+4)
+	cp 3
+	jr nz,fzlk_nx
+	ld a,(ix+5)
+	cp 1
+	jr nz,fzlk_nx
+	ld a,(ix+22)		; (the length: 16 bits)
+	or (ix+23)
+	jr nz,fzlk_nx
+	ld hl,(fz_ksig1)	; for this ROM?
+	ld a,(ix+8)
+	cp l
+	jr nz,fzlk_rx
+	ld a,(ix+9)
+	cp h
+	jr nz,fzlk_rx
+	ld hl,(fz_ksig2)
+	ld a,(ix+12)
+	cp l
+	jr nz,fzlk_rx
+	ld a,(ix+13)
+	cp h
+	jr nz,fzlk_rx
+	ld l,(ix+16)
+	ld h,(ix+17)
+	ld (fv_tka),hl
+	ld l,(ix+20)
+	ld h,(ix+21)
+	ld (fv_tklen),hl
+	ld l,(ix+24)
+	ld h,(ix+25)
+	ld (fv_tkxt),hl
+	ld l,(ix+32)
+	ld h,(ix+33)
+	ld (fv_tkn),hl
+	pop ix
+	jr fzlk_1
+fzlk_nx:
+	pop ix
+	jp fzlk_nob
+fzlk_rx:
+	pop ix
+	jp fzlk_rom
+fzlk_1:	ld hl,(fv_tkla)		; where it goes: in the dictionary, with HERE after it
+	ld de,FZ_DICT
+	or a
+	sbc hl,de
+	jp c,fzlk_adr
+	ld hl,(fv_tkla)
+	ld bc,fzl_end-fzl_start
+	add hl,bc
+	jp c,fzlk_adr
+	ld bc,(fv_tklen)
+	add hl,bc
+	jp c,fzlk_adr
+	ld de,FZ_LIMIT
+	ex de,hl
+	or a
+	sbc hl,de
+	jp c,fzlk_adr
+	ld hl,(fv_tklen)	; room for it all at HERE?
+	inc hl
+	res 0,l
+	ld (fv_tkcl),hl
+	ld de,(fv_tkn)
+	ex de,hl
+	add hl,hl
+	add hl,hl
+	jp c,fzlk_room
+	add hl,de
+	jp c,fzlk_room
+	ld de,(fv_tkbuf)
+	add hl,de
+	jp c,fzlk_room
+	ld de,fzl_end-fzl_start
+	add hl,de
+	jp c,fzlk_room
+	ld de,FZ_LIMIT+1
+	or a
+	sbc hl,de
+	jp nc,fzlk_room
+	ld hl,(fv_tkbuf)	; the program after the start
+	ld de,fzl_end-fzl_start
+	add hl,de
+	ld (fv_tkb),hl
+	ex de,hl
+	ld bc,(fv_tkcl)
+	call fz_tkr
+	jp c,fzlk_nob
+	ld hl,(fv_tkb)		; then the relocations
+	ld bc,(fv_tkcl)
+	add hl,bc
+	ld (fv_tkrl),hl
+	ex de,hl
+	ld hl,(fv_tkn)
+	add hl,hl
+	add hl,hl
+	ld b,h
+	ld c,l
+	call fz_tkr
+	jp c,fzlk_nob
+	ld a,(fv_rref)
+	call fz_close
+	xor a
+	ld (fv_rref),a
+	ld hl,(fv_tkla)		; each one: + where it goes - where it was compiled
+	ld de,fzl_end-fzl_start
+	add hl,de
+	ld (fv_tkat),hl
+	ld de,(fv_tka)
+	or a
+	sbc hl,de
+	ld (fv_tkcl),hl		; (fv_tkcl: the difference)
+	ld hl,(fv_tkrl)
+	ld bc,(fv_tkn)
+fzlk_r:	ld a,b
+	or c
+	jr z,fzlk_re
+	ld e,(hl)		; the offset
+	inc hl
+	ld d,(hl)
+	inc hl
+	inc hl
+	inc hl
+	push hl
+	ld hl,(fv_tklen)	; (inside the program)
+	dec hl
+	or a
+	sbc hl,de
+	jp c,fzlk_nob
+	ld hl,(fv_tkb)
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	push hl
+	ld hl,(fv_tkcl)
+	add hl,de
+	ex de,hl
+	pop hl
+	ld (hl),d
+	dec hl
+	ld (hl),e
+	pop hl
+	dec bc
+	jr fzlk_r
+fzlk_re:
+	ld hl,fzl_start		; the start, with its numbers
+	ld de,(fv_tkbuf)
+	ld bc,fzl_end-fzl_start
+	ldir
+	push ix
+	ld ix,(fv_tkbuf)
+	ld hl,(fz_ksig1)
+	ld (ix+fzl_s1+1-fzl_start),l
+	ld (ix+fzl_s1+2-fzl_start),h
+	ld hl,(fz_ksig2)
+	ld (ix+fzl_s2+1-fzl_start),l
+	ld (ix+fzl_s2+2-fzl_start),h
+	ld hl,(fv_tkat)		; its word
+	ld de,(fv_tkxt)
+	add hl,de
+	ld (ix+fzl_e+1-fzl_start),l
+	ld (ix+fzl_e+2-fzl_start),h
+	ld hl,(fv_tkat)		; HERE
+	ld de,(fv_tklen)
+	add hl,de
+	ld (ix+fzl_h+1-fzl_start),l
+	ld (ix+fzl_h+2-fzl_start),h
+	ld hl,(fv_tkla)		; where it starts
+	ld (ix+fzl_a+1-fzl_start),l
+	ld (ix+fzl_a+2-fzl_start),h
+	ld de,fzl_msg-fzl_start
+	add hl,de
+	ld (ix+fzl_m+1-fzl_start),l
+	ld (ix+fzl_m+2-fzl_start),h
+	pop ix
+	xor a			; name: the BIN file
+	call fz_tkname
+	ld a,$06
+	ld bc,(fv_tkla)
+	call fz_mkfile
+	jp c,fz_thrm
+	call fz_open
+	jp c,fz_thrm
+	ld (fv_rref),a
+	ld hl,(fv_tklen)
+	ld bc,fzl_end-fzl_start
+	add hl,bc
+	ld (fv_tkcl),hl
+	ld b,h
+	ld c,l
+	ld de,(fv_tkbuf)
+	call fz_tkw
+	ld a,(fv_rref)
+	call fz_close
+	jp c,fz_thrm
+	call fz_pstr
+	defm "Linked ",0
+	ld bc,(fv_tkcl)
+	call fz_pushbc
+	call fzx_udot
+	call fz_pstr
+	defm "bytes at $",0
+	ld hl,(fv_tkla)
+	ld a,h
+	call fz_tkhex
+	ld a,l
+	call fz_tkhex
+	call fz_crx
+	pop de
+	pop hl
+	ret
+fzlk_nob:
+	ld a,(fv_rref)
+	or a
+	call nz,fz_close
+	call fz_pstr
+	defm "LINK: not an object file from TURNKEY",13,0
+	ld a,-1
+	jp fz_thra
+fzlk_rom:
+	ld a,(fv_rref)
+	or a
+	call nz,fz_close
+	call fz_pstr
+	defm "LINK: the object was compiled for another Forth ROM",13,0
+	ld a,-1
+	jp fz_thra
+fzlk_adr:
+	ld a,(fv_rref)
+	or a
+	call nz,fz_close
+	call fz_pstr
+	defm "LINK: it must go in the dictionary ($6080 to $C0FF)",13,0
+	ld a,-1
+	jp fz_thra
+fzlk_room:
+	ld a,(fv_rref)
+	or a
+	call nz,fz_close
+	call fz_pstr
+	defm "LINK: no room for it above HERE",13,0
+	ld a,-1
+	jp fz_thra
+
+fz_tkhex:			; A in hex (2 digits). Keeps the registers but A
+	push af
+	rrca
+	rrca
+	rrca
+	rrca
+	call fztx_1
+	pop af
+fztx_1:	and 15
+	add a,$90
+	daa
+	adc a,$40
+	daa
+	jp putc
+
+fz_tksrc:			; name.S (to do)
+	ret
+
+; a linked program's start (LINK copies it before the program and fills in its numbers):
+; RU calls it. It pages in the kernel's banks, checks they're the ROM the program was
+; compiled for, runs it (fz_prog) and puts the banks back
+fzl_start:
+	ld a,(IO_Z80_ROM_2)
+	push af
+	ld a,(IO_Z80_ROM_4)
+	push af
+	ld a,FZBANK2
+	ld (IO_Z80_ROM_2),a
+	ld a,FZB_H
+	ld (IO_Z80_ROM_4),a
+	ld hl,(fz_ksig1)
+fzl_s1:	ld de,0
+	or a
+	sbc hl,de
+	jr nz,fzl_m
+	ld hl,(fz_ksig2)
+fzl_s2:	ld de,0
+	or a
+	sbc hl,de
+	jr nz,fzl_m
+fzl_e:	ld hl,0			; the word it runs,
+fzl_h:	ld de,0			; HERE after it,
+fzl_a:	ld bc,0			; and where it starts
+	call fz_base+$12
+fzl_back:
+	pop af
+	ld (IO_Z80_ROM_4),a
+	pop af
+	ld (IO_Z80_ROM_2),a
+	ret
+fzl_m:	ld hl,0			; (the message)
+fzl_b1:	ld a,(hl)
+	or a
+	jr z,fzl_back
+	ld (IO_CON_CHAROUT),a
+	ld (IO_CON_REGISTER),a
+	inc hl
+	jr fzl_b1
+fzl_msg:	defm "This program needs another Forth ROM",13,0
+fzl_end:
 
 ; ---- the IML
 

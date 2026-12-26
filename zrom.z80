@@ -60,6 +60,8 @@ pad28:	ds $28-pad28,$ff
 	jp editfv		; $002B: the screen editor on a file (the table's +9: its name)
 pad30:	ds $30-pad30,$ff
 	jp forthv		; $0030: Forth (HL = a counted pathname to INCLUDE, or 0)
+	jp dtext		; $0033: disassemble the instruction at HL: its text at
+				; outbuf ($E46C, zero terminated), HL = the next (Forth's TURNKEY)
 
 zpempty:
 	ds $100-zpempty,$ff

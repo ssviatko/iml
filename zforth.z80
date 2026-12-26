@@ -142,11 +142,32 @@ fv_tmp2:	equ FV+$dc	; work (4)
 fv_tmp3:	equ FV+$e0	; work (4)
 fv_nsign:	equ FV+$e4	; work (1)
 fv_wtmp:	equ FV+$e6	; work (2)
+fv_prog:	equ FV+$e8	; a linked program is running (1),
+fv_pdp:		equ FV+$ea	; the dictionary there was: HERE (0: BYE empties it),
+fv_plt:		equ FV+$ec	; and its newest word
 fv_g:		equ FV+$100	; graphics ($100-$17f, zfg.z80)
 fv_h:		equ FV+$180	; HELP ($180-$1bf, zfx.z80)
 fv_g2:		equ FV+$1c0	; graphics, more ($1c0-$1df, zfg.z80)
 fv_seed:	equ FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end:		equ FV+$1f0
+fv_tkdp:	equ fv_h+$00	; TURNKEY (it borrows HELP's variables): HERE before it,
+fv_tklt:	equ fv_h+$02	; and the newest word,
+fv_tka:		equ fv_h+$04	; where it's compiled first,
+fv_tkb:		equ fv_h+$06	; and second (256 bytes on: the object's),
+fv_tklen:	equ fv_h+$08	; the program's length,
+fv_tkxt:	equ fv_h+$0a	; the word it runs,
+fv_tklh:	equ fv_h+$0c	; its newest word (the header),
+fv_tkn:		equ fv_h+$0e	; its relocations,
+fv_tkat:	equ fv_h+$10	; work: where a compile starts,
+fv_tkbuf:	equ fv_h+$12	; a buffer after the second compile (256),
+fv_tkrl:	equ fv_h+$14	; the relocations after it (4 bytes each),
+fv_tkrp:	equ fv_h+$16	; the next one,
+fv_tkld:	equ fv_h+$18	; the last byte that differed,
+fv_tkpb:	equ fv_h+$1a	; the byte before (1),
+fv_tkx:		equ fv_h+$1b	; work (1),
+fv_tkla:	equ fv_h+$1c	; LINK: the address,
+fv_tkcl:	equ fv_h+$1e	; work,
+fv_tkdma:	equ fv_h+$20	; a DMA's source and destination (physical, 4 each)
 
 ; the FPU (README "Floating point"), at its Z80 addresses
 FACC:		equ $e0e0
@@ -197,6 +218,7 @@ fz_base:
 fz_ksig1:	defw fz_cend	; $2006: the signature a saved program must match
 fz_ksig2:	defw fz_lastrom	; $2008
 	defm "IMLFORTH"		; $200A
+	jp fz_prog		; $2012: a linked program's stub (LINK's)
 
 ; the stub at the start of a saved program ($6000): RU in the filer calls it. It pages in
 ; the kernel's banks, checks they're the kernel it was saved with, calls fz_image and puts
@@ -256,6 +278,15 @@ fz_image:			; a saved program: its word, or the interpreter
 	ld a,$c3
 	ld (fv_fj),a
 	jp fzf_image
+
+fz_prog:			; a linked program: HL = its word, DE = HERE after it, BC = where
+	call fz_nested		; it starts
+	ret c
+	ld (fv_osp),sp
+	ld sp,FZ_RS0
+	ld a,$c3
+	ld (fv_fj),a
+	jp fzf_prog
 
 fz_nested:			; carry set (and a message) if Forth is running already: the
 	push hl			; caller's stack is Forth's return stack

@@ -217,6 +217,16 @@ n	set n+1
 
 	org ROMBASE+$400
 
+	bra.w romstart			; $FC0400 (the reset vector goes to romstart itself)
+	bra.w mon_disasm		; $FC0404: the disassembler, for programs (Forth's TURNKEY)
+
+; disassemble the instruction at A4 (A4 advances to the next one): A0 = the text, zero
+; terminated (in the monitor's RAM: the next call replaces it). Keeps the other registers
+mon_disasm:
+	bsr disasm
+	lea outbuf,a0
+	rts
+
 romstart:
 	move.w #$2700,sr
 	lea STACK,sp

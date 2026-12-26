@@ -645,9 +645,14 @@ CAT ( "path" -- )
 SAVE ( "name" -- )
   Save the dictionary as a program (BIN): RU from the filer starts Forth with
   every word you defined.
-TURNKEY ( xt "name" -- )
-  Save a program that runs xt (and leaves Forth when xt returns).
-    ' main turnkey game.bin
+TURNKEY ( "file" -- )
+  Compile a source file into file.O (the object) and file.S (its code as
+  assembler source). The program runs the file's last word. Then LINK it.
+    turnkey game.fs
+LINK ( addr "name" -- )
+  Make name.O (from TURNKEY) into the program name, to load and run at addr:
+  RU name addr in the filer. It calls this Forth ROM's routines.
+    $30000 link game
 BYE ( -- )
   Leave Forth (back to the monitor or the filer).
 COLD ( -- )

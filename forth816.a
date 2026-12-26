@@ -86,6 +86,13 @@ FZI_LATEST	= $02008c	; the newest word's header
 FZI_BOOT	= $020090	; the word a saved program runs (0: the interpreter)
 FZ_DICT		= $020100	; the dictionary starts here
 FZ_LIMIT	= $d00000	; and ends before here
+TK_A		= $600000+fzl_end-fzl_start	; TURNKEY compiles a file twice, here (as a program
+TK_B		= $900000+fzl_end-fzl_start	; linked at a bank's start: after fzl_start) and here:
+TKD		= (TK_B-TK_A) >> 16		; they differ in the bank byte
+TKLOG		= $580000	; TURNKEY: the split literals of a compile (4 bytes each),
+TKLOGA		= $590000	; and the first compile's
+MONTAB		= $fc0006	; the monitor's disassembler tables (16 bit addresses in bank
+				; $FC): each opcode's length and mode, its mnemonic, the mnemonics
 
 FDP		= $0900	; the direct page
 FV		= $0a00	; the kernel's variables ($000A00-$000BFF)
@@ -179,6 +186,34 @@ fv_fdig		= FV+$fc	; real numbers: digits PRECISION (and F. etc.) show
 fv_gcol		= FV+$100	; graphics: the color (GRCOLOR)
 fv_gmode	= FV+$10d	; the mode GR set (1)
 fv_gtmp		= FV+$110	; graphics work (48)
+fv_tkdp		= FV+$140	; TURNKEY: HERE before it,
+fv_tklt		= FV+$144	; and the newest word,
+fv_tklen	= FV+$148	; the program's length,
+fv_tkxt		= FV+$14c	; the word it runs,
+fv_tkn		= FV+$150	; its relocations,
+fv_tklh		= FV+$154	; its newest word (the header),
+fv_tkon		= FV+$158	; compiling for TURNKEY: log the split literals (2),
+fv_tkli		= FV+$15a	; the log's length (2),
+fv_tkov		= FV+$15c	; it overflowed (2),
+fv_tklo		= FV+$15e	; where the literal's low half went (4),
+fv_tkla		= FV+$162	; the first compile's log's length (2),
+fv_tkbase	= FV+$164	; and where the compile starts (4)
+fv_tkk		= FV+$168	; fz_tklog: the distance (2)
+fv_prog		= FV+$16a	; a linked program is running (BYE leaves the image alone) (2)
+fv_sxk		= FV+$170	; name.S: a byte for each byte of the program (fz_sxka),
+fv_sxr		= FV+$174	; the ROM's routines it calls (address, header),
+fv_sxnr		= FV+$178	; their bytes (2),
+fv_sxt		= FV+$17c	; the text,
+fv_sxps		= FV+$180	; the pass (2),
+fv_sxx		= FV+$182	; X (2),
+fv_sxm		= FV+$184	; A is 8 bits (2),
+fv_sxxf		= FV+$186	; X and Y are (2),
+fv_sxml		= FV+$188	; the monitor's tables: each opcode's length and mode,
+fv_sxmi		= FV+$18c	; its mnemonic,
+fv_sxmn		= FV+$190	; the mnemonics (3 letters each),
+fv_sxop		= FV+$194	; the instruction: its opcode (2),
+fv_sxln		= FV+$196	; its length (2),
+fv_sxmd		= FV+$198	; its mode (2)
 fv_seed		= FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end		= FV+$1f0
 fv_nest		= FV+$1f0	; FZ_NEST while FILER runs (FO in it is refused); not cleared
@@ -278,6 +313,7 @@ fz_base:
 fz_ksig1:	!32 KB+fz_kend	; $FF4008: the signature a saved	 its bank; 0 0: none)
 fz_ksig2:	!32 fz_lastrom	; $FF400C   program must match
 	!tx "IMLFORTH"		; $FF4010: what the monitors look for
+	jml KB+fz_prog		; $FF4018: a linked program (LINK's fzl_start)
 
 ; the stub at the start of a saved program ($020000): RU in the filer calls it with JSL
 ; (native, 8 bit A), but it assumes nothing: it saves the caller's P and mode as ENTER
@@ -407,6 +443,35 @@ fz_image:			; a saved program: its word, or the interpreter
 	lda FZI_BOOT
 	jsr fz_tryay
 	jsl KB+fzx_bye
+
+fz_prog:			; a linked program: fzl_start did ENTER's work; a0 = the word it
+	jsr fz_nested		; runs, a1 = where HERE starts
+	bcs @l
+	jsr fz_rstack
+	lda a0+2
+	pha
+	lda a0
+	pha
+	lda a1+2
+	pha
+	lda a1
+	pha
+	jsr fz_init
+	lda #1
+	sta fv_prog
+	pla
+	sta hp
+	pla
+	sta hp+2
+	lda #fz_lastrom & $ffff
+	sta lt
+	lda #fz_lastrom >> 16
+	sta lt+2
+	pla
+	ply
+	jsr fz_tryay
+	jsl KB+fzx_bye
+@l:	jmp fz_leave
 
 fz_nested:			; carry set (and a message) if Forth is running already (FO in
 	lda fv_nest		; the filer FILER started)
@@ -1255,21 +1320,25 @@ fz_lit:
 	dex
 	dex
 	!byte $a9		; lda #
+	+MOV32 hp, fv_tklo
 	lda d0
 	jsr fz_cw
 	lda #$0095		; sta 0,x
 	jsr fz_cw
-	lda d0+2
-	cmp d0
-	beq @same
-	lda d0+2
+	lda d0+2		; (sta 2,x only for 0 and -1: an address is always the
+	beq @z			; long form, which TURNKEY relocates)
+	cmp #$ffff
 	bne @hi
-	lda #$0274		; stz 2,x
+	cmp d0
+	bne @hi
+	lda #$0295		; sta 2,x
 	bra @e
-@same:	lda #$0295		; sta 2,x
+@z:	lda #$0274		; stz 2,x
 @e:	jsr fz_cw
 	bra @x
-@hi:	lda #$a9
+@hi:	lda #5
+	jsr fz_tklog
+	lda #$a9
 	jsr fz_cb
 	lda d0+2
 	jsr fz_cw
@@ -1329,6 +1398,32 @@ fz_litat:
 	clc
 	rts
 @no:	sec
+	rts
+
+fz_tklog:			; TURNKEY: a literal split in halves, the low at fv_tklo and the
+	sta fv_tkk		; high A bytes after it: log it (the address, the distance)
+	lda fv_tkon
+	beq @n
+	phx
+	ldx fv_tkli
+	cpx #$fff0
+	bcs @o
+	lda fv_tkk
+	xba
+	and #$ff00
+	ora fv_tklo+2
+	sta+3 TKLOG+2,x
+	lda fv_tklo
+	sta+3 TKLOG,x
+	inx
+	inx
+	inx
+	inx
+	stx fv_tkli
+	plx
+@n:	rts
+@o:	sta fv_tkov
+	plx
 	rts
 
 fz_fwd:				; compile JML 0 (a branch to be resolved) and push where its
@@ -1480,6 +1575,9 @@ fz_caddi:			; compile TOS += D0
 	clc
 	lda 0,x
 	!byte $69		; adc #
+	+MOV32 hp, fv_tklo
+	lda #7
+	jsr fz_tklog
 	lda d0
 	jsr fz_cw
 	+CBYTES 5
@@ -4550,7 +4648,10 @@ fzx_execute:
 	+HEAD 0, "BYE"
 fzx_bye:
 	jsr fz_crx
+	lda fv_prog
+	bne @p
 	jsr fz_sync
+@p:
 	lda fv_osp
 	tcs
 	jmp fz_leave
@@ -5026,6 +5127,9 @@ fz_lit14:			; compile the literal D0 in its long form (14 bytes: CREATE's)
 	dex
 	dex
 	!byte $a9
+	+MOV32 hp, fv_tklo
+	lda #5
+	jsr fz_tklog
 	lda d0
 	jsr fz_cw
 	lda #$0095
@@ -6504,11 +6608,8 @@ fzx_save:
 	stz d2+2
 	bra fz_saveimg
 
-	+HEAD 0, "TURNKEY"	; ( xt "name" -- ) the dictionary as a program that runs xt
-fzx_turnkey:
-	+POPR d2
-fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0),
-	+MOV32 d2, fv_tmp	; to run the xt D2 (0: the interpreter)
+fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0)
+	+MOV32 d2, fv_tmp
 	jsr fz_pname
 	bne @1
 	jmp fz_noname
@@ -6567,6 +6668,2367 @@ fz_saveimg:			; save $020000-HERE as the BIN file named next (aux type 0),
 	and #$00ff
 	ldy #0
 	jmp fz_throway
+
+; ---- compiling programs: TURNKEY and LINK (docs/forth.md, "Compiling a program")
+;
+; As on the 68000 (forth68.s): TURNKEY name.FS compiles the file twice, at TK_A and at
+; TK_B, with only the ROM's words, and writes name.O and name.S; addr LINK name makes
+; name.O the BIN file name for addr. The two compiles differ only in the bank bytes of the
+; program's own addresses. A 24 or 32 bit address shows as its bank byte (relocation kind
+; 0: the 24 bits before it). A literal (lda #lo .. lda #hi) is in two halves, which the
+; compiler logs while it compiles (fz_tklog): kind 5 or 7, the high half that many bytes
+; after the low one. The code doesn't run over a bank's end (fz_croom), so a program links
+; at a bank's start (like TK_A, after fzl_start), or anywhere it fits in one bank.
+;
+; name.O:  +0 "IMLO"  +4 the CPU (2: 65816), the format (1), 0, 0  +8 the ROM's
+;          signature  +16 TK_A  +20 the length  +24 the word it runs (an offset)  +28 the
+;          newest word's header (an offset)  +32 the number of relocations  +36 the
+;          program (padded even), then the relocations (4 each: the kind << 24 | offset)
+
+TKO_HDR		= 36
+
+	+HEAD 0, "TURNKEY"	; TURNKEY name: compile the file into name.O and name.S
+fzx_turnkey:
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	jsr fz_setpath2
+	lda hp+2		; (the dictionary must end below the logs)
+	cmp #TKLOG >> 16
+	bcc @2
+	jmp fz_dfull
+@2:	+MOV32 hp, fv_tkdp
+	+MOV32 lt, fv_tklt
+	lda #1
+	sta fv_tkon
+	+LDI32 TK_A, fv_tkbase	; once to measure it, then both places are cleared (what
+	jsr fz_tkpass		; ALLOT leaves is 0) and it's compiled in each
+	+ADDI32 $100, d0
+	+LDI32 TK_A, a0
+	+LDI32 TK_B, a1
+@z:	lda #0
+	sta [a0]
+	sta [a1]
+	+ADDI32 2, a0
+	+ADDI32 2, a1
+	+SUBI32 2, d0
+	bcs @z
+	lda #1
+	sta fv_tkon
+	+LDI32 TK_A, fv_tkbase
+	jsr fz_tkpass
+	+MOV32 d0, fv_tklen
+	lda lt			; the word it runs: the file's last one
+	cmp #fz_lastrom & $ffff
+	bne @3
+	lda lt+2
+	cmp #fz_lastrom >> 16
+	bne @3
+	jsr fz_tkback
+	+PSTR "TURNKEY: the file defines no words\r"
+	+THROWN -1
+@3:	+MOV32 lt, fv_tklh
+	+MOV32 lt, a0
+	jsr fz_hdrxt
+	+MOV32 a0, fv_tkxt
+	lda fv_tkli		; keep the first compile's log
+	sta fv_tkla
+	phx
+	ldx #0
+@c:	cpx fv_tkla
+	bcs @c2
+	lda+3 TKLOG,x
+	sta+3 TKLOGA,x
+	inx
+	inx
+	bra @c
+@c2:	plx
+	lda #1
+	sta fv_tkon
+	+LDI32 TK_B, fv_tkbase
+	jsr fz_tkpass
+	stz fv_tkon
+	jsr fz_tkback
+	lda fv_tkov
+	beq @4
+	+PSTR "TURNKEY: too many literals\r"
+	+THROWN -1
+@4:	lda d0			; the same length, and the same literals
+	cmp fv_tklen
+	bne @d
+	lda d0+2
+	cmp fv_tklen+2
+	bne @d
+	lda fv_tkli
+	cmp fv_tkla
+	beq @5
+@d:	jmp fz_tkdiff
+@5:	jsr fz_tkobj		; the object: a2 .. a3
+	lda #'O'		; name.O
+	jsr fz_tkname
+	+MOV32 a2, a0
+	+MOV32 a3, d1
+	+SUB32 a2, d1
+	stz d2
+	+PUSH32 a2
+	lda #$06
+	jsr fz_wrfile
+	+POP32 a2
+	jsr fz_tksrc		; name.S
+	+PSTR "Compiled "
+	+PUSHR fv_tklen
+	jsl KB+fzx_udot
+	+PSTR "bytes, "
+	+PUSHR fv_tkn
+	jsl KB+fzx_udot
+	+PSTR "addresses to relocate\r"
+	rtl
+
+fz_tkdiff:			; the two compiles aren't the same but for addresses
+	+PSTR "TURNKEY: the file compiles differently each time\r"
+	+THROWN -1
+
+fz_tkpass:			; compile the file FZ_PATH2 with HERE at fv_tkbase, only the
+	stz fv_tkli		; ROM's words seen: d0 = its length
+	stz fv_tkov
+	+MOV32 fv_tkbase, hp
+	lda #fz_lastrom & $ffff
+	sta lt
+	lda #fz_lastrom >> 16
+	sta lt+2
+	+PUSHI FZ_PATH2+1	; ( c-addr u ) INCLUDED, CATCHed
+	+PUSHS
+	lda FZ_PATH2
+	and #$00ff
+	sta 0,x
+	stz 2,x
+	+PUSHI KB+fzx_included
+	jsl KB+fzx_catch
+	+POPR d0
+	lda d0
+	ora d0+2
+	bne @e
+	lda fv_state
+	bne @o
+	sec
+	lda hp
+	sbc fv_tkbase
+	sta d0
+	lda hp+2
+	sbc fv_tkbase+2
+	sta d0+2
+	rts
+@o:	lda #-22 & $ffff	; (a definition left open)
+	sta d0
+	lda #$ffff
+	sta d0+2
+@e:	stz fv_state		; (so the error doesn't take a definition out of the ROM's
+	stz fv_tkon		; dictionary)
+	jsr fz_tkback
+	jmp fz_throwd0
+
+fz_tkback:			; the dictionary back as it was before TURNKEY
+	+MOV32 fv_tkdp, hp
+	+MOV32 fv_tklt, lt
+	rts
+
+; the object, after the second copy: a2 = it, a3 = its end. The relocations: a byte that
+; differs is an address's bank byte (kind 0), or the high half of a logged literal
+fz_tkobj:
+	+LDI32 TK_B+3, a2
+	+ADD32 fv_tklen, a2
+	lda a2
+	and #$fffc
+	sta a2
+	ldy #0			; the header
+	lda #$4d49		; "IMLO"
+	sta [a2],y
+	ldy #2
+	lda #$4f4c
+	sta [a2],y
+	ldy #4
+	lda #$0102		; 65816, format 1
+	sta [a2],y
+	ldy #6
+	lda #0
+	sta [a2],y
+	ldy #8
+	lda+3 KB+fz_ksig1
+	sta [a2],y
+	ldy #10
+	lda+3 KB+fz_ksig1+2
+	sta [a2],y
+	ldy #12
+	lda+3 KB+fz_ksig2
+	sta [a2],y
+	ldy #14
+	lda+3 KB+fz_ksig2+2
+	sta [a2],y
+	ldy #16
+	lda #TK_A & $ffff
+	sta [a2],y
+	ldy #18
+	lda #TK_A >> 16
+	sta [a2],y
+	ldy #20
+	lda fv_tklen
+	sta [a2],y
+	ldy #22
+	lda fv_tklen+2
+	sta [a2],y
+	ldy #24
+	sec
+	lda fv_tkxt
+	sbc #TK_A & $ffff
+	sta [a2],y
+	ldy #26
+	lda fv_tkxt+2
+	sbc #TK_A >> 16
+	sta [a2],y
+	ldy #28
+	sec
+	lda fv_tklh
+	sbc #TK_A & $ffff
+	sta [a2],y
+	ldy #30
+	lda fv_tklh+2
+	sbc #TK_A >> 16
+	sta [a2],y
+	+LDI32 TK_A, a0		; the program
+	+MOV32 a2, a1
+	+ADDI32 TKO_HDR, a1
+	+MOV32 fv_tklen, d1
+	+ADDI32 1, d1
+	lda d1
+	and #$fffe
+	sta d1
+	+MOV32 d1, d2
+@cp:	+TST32 d2
+	beq @cpe
+	lda [a0]
+	sta [a1]
+	+ADDI32 2, a0
+	+ADDI32 2, a1
+	+SUBI32 2, d2
+	bra @cp
+@cpe:	+MOV32 a1, a3		; a3: the relocations
+	stz fv_tkn
+	stz fv_tkn+2
+	phx
+	ldx #0			; X: the log (the first compile's)
+	+CLR32 d4		; d4: the offset
+	lda #$ffff		; d5: the split literal's high half (a byte that may differ)
+	sta d5
+	sta d5+2
+	+LDI32 TK_A, a0
+	+LDI32 TK_B, a1
+@l:	+CMP32 fv_tklen, d4
+	bcc @l1
+	jmp @done
+@l1:	cpx fv_tkla		; the logged literals up to here
+	bcc @jx8
+	jmp @b
+@jx8:
+	lda+3 TKLOGA,x		; its low half's offset
+	sec
+	sbc #TK_A & $ffff
+	sta d6
+	lda+3 TKLOGA+2,x
+	and #$00ff
+	sbc #TK_A >> 16
+	sta d6+2
+	+CMP32 d4, d6
+	beq @lg
+	bcc @jx7			; (after here: later)
+	jmp @b
+@jx7:
+@lg:	lda+3 TKLOGA+3,x	; the distance to the high half
+	and #$00ff
+	sta d7
+	inx
+	inx
+	inx
+	inx
+	+MOV32 d6, a4		; the low halves the same, the high ones TKD apart?
+	+ADD32 a0, a4
+	+MOV32 d6, a5
+	+ADD32 a1, a5
+	lda [a4]
+	cmp [a5]
+	bne @l1
+	ldy d7
+	lda [a5],y
+	sec
+	sbc [a4],y
+	cmp #TKD
+	bne @l1
+	lda [a4],y		; and the address in the program?
+	sta d1+2
+	lda [a4]
+	sta d1
+	+SUBI32 TK_A, d1
+	+CMP32 fv_tklen, d1
+	beq @lok
+	bcc @lok
+	jmp @l1
+@lok:	lda d7			; a relocation: kind = the distance
+	xba
+	ora d6+2
+	ldy #2
+	sta [a3],y
+	lda d6
+	sta [a3]
+	+ADDI32 4, a3
+	+INC32 fv_tkn
+	+MOV32 d6, d5		; its high half
+	clc
+	lda d5
+	adc d7
+	sta d5
+	bcc @lj
+	inc d5+2
+@lj:	jmp @l1
+@b:	+MOV32 d4, a4		; this byte the same in both?
+	+ADD32 a0, a4
+	+MOV32 d4, a5
+	+ADD32 a1, a5
+	lda [a4]
+	eor [a5]
+	and #$00ff
+	bne @jx6
+	jmp @n
+@jx6:
+	+CMP32 d4, d5		; the split literal's high half
+	bne @jx5
+	jmp @n
+@jx5:
+	+MOV32 d5, d6
+	+INC32 d6
+	+CMP32 d4, d6
+	bne @jx4
+	jmp @n
+@jx4:
+	lda d4+2		; an address's bank byte: the 2 bytes before it the same
+	bne @k
+	lda d4
+	cmp #2
+	bcs @jx3
+	jmp @bad
+@jx3:
+@k:	lda [a5]
+	sec
+	sbc [a4]
+	and #$00ff
+	cmp #TKD
+	beq @jx2
+	jmp @bad
+@jx2:
+	+SUBI32 2, a4
+	+SUBI32 2, a5
+	lda [a4]
+	cmp [a5]
+	beq @jx1
+	jmp @bad
+@jx1:
+	lda [a4]		; and in the program?
+	sta d1
+	ldy #2
+	lda [a4],y
+	and #$00ff
+	sta d1+2
+	+SUBI32 TK_A, d1
+	+CMP32 fv_tklen, d1
+	beq @kok
+	bcs @bad
+@kok:	+MOV32 d4, d6		; a relocation, kind 0
+	+SUBI32 2, d6
+	lda d6
+	sta [a3]
+	lda d6+2
+	ldy #2
+	sta [a3],y
+	+ADDI32 4, a3
+	+INC32 fv_tkn
+@n:	+INC32 d4
+	jmp @l
+@done:	plx
+	ldy #32
+	lda fv_tkn
+	sta [a2],y
+	ldy #34
+	lda fv_tkn+2
+	sta [a2],y
+	rts
+@bad:	plx
+	jmp fz_tkdiff
+
+fz_tkname:			; FZ_PATH = FZ_PATH2 with the extension A (low byte; EX.FS:
+	sta w0			; EX.O), or without one (A = 0)
+	phx
+	lda FZ_PATH2		; w1: the length, w2: where the extension starts
+	and #$00ff
+	sta w1
+	sta w2
+	ldx #0
+@s:	cpx w1
+	bcs @e
+	lda FZ_PATH2+1,x
+	and #$00ff
+	cmp #'/'
+	bne @s1
+	lda w1
+	sta w2
+	bra @s2
+@s1:	cmp #'.'
+	bne @s2
+	stx w2
+@s2:	inx
+	bra @s
+@e:	lda w2
+	cmp #78
+	bcc @1
+	lda #77
+	sta w2
+@1:	ldx #0
+@c:	cpx w2
+	bcs @c2
+	lda FZ_PATH2+1,x
+	+SB
+	sta FZ_PATH+1,x
+	+WB
+	inx
+	bra @c
+@c2:	lda w0
+	and #$00ff
+	beq @c3
+	lda #'.'
+	+SB
+	sta FZ_PATH+1,x
+	+WB
+	inx
+	lda w0
+	+SB
+	sta FZ_PATH+1,x
+	+WB
+	inx
+@c3:	txa
+	+SB
+	sta FZ_PATH
+	+WB
+	plx
+	rts
+
+fz_wrfile:			; write d1 bytes at a0 as the file FZ_PATH of type A, aux type
+	sta w3			; d2 (THROWs an error)
+	+PUSH32 a0
+	+PUSH32 d1
+	lda d2
+	sta d1
+	lda w3
+	jsr fz_mkfile
+	bcs @e2
+	jsr fz_open
+	bcs @e2
+	+SB
+	sta fv_rref
+	+WB
+	+POP32 d1
+	+POP32 a0
+	lda #$cb
+	jsr fz_rwall
+	pha
+	lda fv_rref
+	jsr fz_close
+	pla
+	and #$00ff
+	bne @e
+	rts
+@e2:	sta w3
+	pla
+	pla
+	pla
+	pla
+	lda w3
+@e:	and #$00ff
+	ldy #0
+	jmp fz_throway
+
+fz_tksrc:			; write name.S from the object a2 (the program is at TK_A)
+	lda+3 MONTAB+4		; (the monitor's mnemonics, "BRK" first: else no name.S)
+	sta w0
+	lda #MONTAB >> 16
+	sta w0+2
+	lda [w0]
+	cmp #$5242
+	beq @0
+	rts
+@0:	stx fv_sxx
+	lda+3 MONTAB		; the tables' long addresses
+	sta fv_sxml
+	lda+3 MONTAB+2
+	sta fv_sxmi
+	lda w0
+	sta fv_sxmn
+	lda #MONTAB >> 16
+	sta fv_sxml+2
+	sta fv_sxmi+2
+	sta fv_sxmn+2
+	+MOV32 fv_tklen, d0	; a4: the relocations
+	+ADDI32 TKO_HDR+1, d0
+	lda d0
+	and #$fffe
+	sta d0
+	+ADD32 a2, d0
+	+MOV32 d0, a4
+	+MOV32 fv_tkn, d1	; then a byte for each byte of the program (and one for
+	+LSL32 d1		; the end): none marked yet
+	+LSL32 d1
+	+ADD32 d1, d0
+	+MOV32 d0, fv_sxk
+	+MOV32 d0, a0
+	+MOV32 fv_tklen, d1
+	+ADDI32 4, d1
+	lda d1
+	and #$fffe
+	sta d1
+@c:	+TST32 d1
+	beq @c2
+	lda #0
+	sta [a0]
+	+ADDI32 2, a0
+	+SUBI32 2, d1
+	bra @c
+@c2:	+MOV32 a0, fv_sxr	; then the ROM's routines it calls (512 at most),
+	stz fv_sxnr
+	+ADDI32 4096, a0
+	+MOV32 a0, fv_sxt	; then the text
+	+MOV32 fv_tkn, d5	; each relocation: its kind, and a label where it points
+@r:	+TST32 d5
+	bne @r1
+	jmp @rd
+@r1:	+DEC32 d5
+	ldy #2
+	lda [a4],y
+	xba
+	and #$00ff
+	sta d7			; d7: the kind (0: an address, 5 or 7: a literal's halves)
+	lda [a4],y
+	and #$00ff
+	sta d0+2
+	lda [a4]
+	sta d0			; d0: where
+	+ADDI32 4, a4
+	lda d7
+	bne @lit
+	lda #1
+	jsr fz_sxkor
+	jsr fz_sxaddr
+	jsr fz_sxmark
+	bra @r
+@lit:	ldy #2			; the low half (2: the high is 5 bytes on, 3: 7)
+	lda d7
+	cmp #5
+	beq @l5
+	ldy #3
+@l5:	tya
+	jsr fz_sxkor
+	+PUSH32 d0
+	clc
+	lda d0
+	adc d7
+	sta d0
+	bcc @l6
+	inc d0+2
+@l6:	iny			; the high half (4: 5 bytes back, 5: 7)
+	iny
+	tya
+	jsr fz_sxkor
+	+POP32 d0
+	jsr fz_sxlit
+	jsr fz_sxmark
+	jmp @r
+@rd:	+MOV32 fv_tklh, d0	; the headers, newest to oldest: and their xts
+	+SUBI32 TK_A, d0
+@h:	+CMP32 fv_tklen, d0
+	bcs @hd
+	lda #$40
+	jsr fz_sxkor
+	+PUSH32 d0
+	jsr fz_sxxt
+	lda #$08
+	jsr fz_sxkor
+	+POP32 d0
+	jsr fz_sxaddr		; (the link)
+	bra @h
+@hd:	+MOV32 fv_tklh, d1	; words with a name another word has too: _xt after it
+@d:	+MOV32 d1, d0
+	+SUBI32 TK_A, d0
+	+CMP32 fv_tklen, d0
+	bcs @dd
+	+MOV32 fv_tklh, d2
+@d2:	+MOV32 d2, d0
+	+SUBI32 TK_A, d0
+	+CMP32 fv_tklen, d0
+	bcs @dn
+	lda d1
+	cmp d2
+	bne @dc
+	lda d1+2
+	cmp d2+2
+	beq @dk
+@dc:	jsr fz_sxsame
+	bne @dk
+	+MOV32 d1, d0
+	+SUBI32 TK_A, d0
+	lda #$10
+	jsr fz_sxkor
+	bra @dn
+@dk:	ldy #2
+	lda [d2],y
+	tax
+	lda [d2]
+	sta d2
+	stx d2+2
+	bra @d2
+@dn:	ldy #2
+	lda [d1],y
+	tax
+	lda [d1]
+	sta d1
+	stx d1+2
+	brl @d
+@dd:	stz fv_sxps		; pass 0: the labels and the ROM's routines
+	jsr fz_sxwalk
+	inc fv_sxps		; pass 1: the text
+	+MOV32 fv_sxt, dq
+	jsr fz_sxs
+	!tx "; Compiled by IML Forth's TURNKEY (65816) from ",0
+	lda+3 FZ_PATH2
+	and #$00ff
+	sta w2
+	ldx #0
+@pn:	cpx w2
+	bcs @pe
+	inx
+	lda+3 FZ_PATH2,x
+	and #$00ff
+	jsr fz_sxc
+	bra @pn
+@pe:	jsr fz_sxs
+	!tx 13,"; The program as it was compiled, at $600000+$"
+	!tx 0
+	lda #TK_A & $ffff
+	jsr fz_sxh4
+	jsr fz_sxs
+	!tx ": LINK moves it (its",13
+	!tx "; labels: w_ its words, L the places it jumps to and points at). It",13
+	!tx "; calls the Forth ROM's routines (the equates). The same bytes again:",13
+	!tx ";   acme -f plain -o name.bin name.s   (acme makes 64K at most)",13,13
+	!tx 9,"!cpu 65816",13
+	!tx "TB",9,"= $",0
+	lda #TK_A >> 16
+	jsr fz_sxh2
+	jsr fz_sxs
+	!tx "0000",9,"; the program's bank (acme's program counter is 16 bits)",13,0
+	+MOV32 fv_sxr, a3	; the ROM's routines
+	ldy #0
+@q:	cpy fv_sxnr
+	bcs @qe
+	jsr fz_sxrname
+	jsr fz_sxs
+	!tx 9,"= $",0
+	iny
+	iny
+	lda [a3],y
+	jsr fz_sxh2
+	dey
+	dey
+	lda [a3],y
+	jsr fz_sxh4
+	iny
+	iny
+	iny
+	iny
+	lda [a3],y
+	sta a1
+	iny
+	iny
+	lda [a3],y
+	sta a1+2
+	iny
+	iny
+	lda a1
+	ora a1+2
+	beq @q2
+	jsr fz_sxs
+	!tx 9,"; ",0
+	phy
+	ldy #4
+	lda [a1],y
+	and #$001f
+	clc
+	adc #5
+	sta w2
+	ldy #5
+@qn:	cpy w2
+	bcs @qn2
+	lda [a1],y
+	and #$00ff
+	jsr fz_sxc
+	iny
+	bra @qn
+@qn2:	ply
+@q2:	jsr fz_sxnl
+	bra @q
+@qe:	jsr fz_sxs
+	!tx 13,9,"*= $",0
+	lda #TK_A & $ffff
+	jsr fz_sxh4
+	jsr fz_sxnl
+	jsr fz_sxwalk
+	lda #'S'		; write it: name.S
+	ldx fv_sxx
+	jsr fz_tkname
+	+MOV32 fv_sxt, a0
+	+MOV32 dq, d1
+	+SUB32 fv_sxt, d1
+	stz d2
+	lda #$04		; (TXT)
+	jmp fz_wrfile
+
+fz_sxwalk:			; one pass over the program: headers, code and data
+	stz d4			; d4: where
+	stz d4+2
+@l:	+CMP32 fv_tklen, d4
+	bcc @1
+	+MOV32 fv_tklen, d0	; (a label at the end)
+	jmp fz_sxdef
+@1:	+MOV32 d4, d0
+	jsr fz_sxkget
+	bit #$40
+	bne @h
+	jsr fz_sxnext		; data, up to the next header
+	+MOV32 d4, d2
+	+MOV32 d0, d3
+	+MOV32 d0, d4
+	jsr fz_sxdata
+	bra @l
+@h:	jsr fz_sxhdr		; a header: d5 = its xt
+	+MOV32 d5, d0
+	jsr fz_sxnext
+	+MOV32 d0, d6		; d6: the next header
+	jsr fz_sxcend		; d7: where its code ends
+	+MOV32 d5, d2
+	+MOV32 d7, d3
+	jsr fz_sxcode
+	+MOV32 d7, d2
+	+MOV32 d6, d3
+	jsr fz_sxdata
+	+MOV32 d6, d4
+	brl @l
+
+fz_sxnext:			; d0 = the next header after d0 (or the end)
+@l:	+INC32 d0
+	+CMP32 fv_tklen, d0
+	bcs @e
+	jsr fz_sxkget
+	bit #$40
+	beq @l
+	rts
+@e:	+MOV32 fv_tklen, d0
+	rts
+
+fz_sxcend:			; d7 = where the code of the word d5 ends: d6, or before the
+	+MOV32 d6, d7		; data of CREATE (DEX*4 LDA #lo STA 0,X LDA #hi STA 2,X, an
+	+MOV32 d5, d0		; RTL NOP*3 or a JML: 18 bytes) and VALUE (DEX*4 LDA body
+	jsr fz_sxat		; STA 0,X LDA body+2 STA 2,X RTL: 17)
+	lda [a1]
+	cmp #$caca
+	beq @jy9
+	jmp @r
+@jy9:
+	ldy #2
+	lda [a1],y
+	cmp #$caca
+	beq @jy8
+	jmp @r
+@jy8:
+	ldy #4
+	lda [a1],y
+	and #$00ff
+	cmp #$a9
+	beq @cr
+	cmp #$af
+	bne @r
+	ldy #5
+	lda [a1],y
+	sta w0
+	ldy #7
+	lda [a1],y
+	and #$00ff
+	sta w0+2
+	lda #17
+	bra @k
+@cr:	ldy #5
+	lda [a1],y
+	sta w0
+	ldy #10
+	lda [a1],y
+	sta w0+2
+	lda #18
+@k:	sta w1
+	+SUBI32 TK_A, w0	; (the body right after the code?)
+	+SUB32 d5, w0
+	lda w0+2
+	bne @r
+	lda w0
+	cmp w1
+	bne @r
+	clc
+	lda d5
+	adc w1
+	sta d0
+	lda d5+2
+	adc #0
+	sta d0+2
+	+CMP32 d6, d0
+	beq @2
+	bcs @r
+@2:	+MOV32 d0, d7
+@r:	rts
+
+fz_sxhdr:			; the header at d4 as lines: d5 = its xt
+	jsr fz_sxnl
+	jsr fz_sxs
+	!tx "; ",0
+	+MOV32 d4, d0
+	jsr fz_sxat
+	ldy #4
+	lda [a1],y
+	and #$001f
+	clc
+	adc #5
+	sta w2
+	ldy #5
+@n:	cpy w2
+	bcs @n2
+	lda [a1],y
+	and #$00ff
+	jsr fz_sxc
+	iny
+	bra @n
+@n2:	jsr fz_sxnl
+	jsr fz_sxdef
+	jsr fz_sxs		; the link
+	!tx 9,"!32 ",0
+	jsr fz_sxkget
+	and #7
+	cmp #1
+	bne @x
+	jsr fz_sxaddr
+	jsr fz_sxtb
+	bra @f
+@x:	lda #'$'
+	jsr fz_sxc
+	ldy #2
+	lda [a1],y
+	jsr fz_sxh4
+	lda [a1]
+	jsr fz_sxh4
+@f:	jsr fz_sxnl
+	+MOV32 d4, d0
+	jsr fz_sxat
+	jsr fz_sxs		; the flags and the length
+	!tx 9,"!byte $",0
+	ldy #4
+	lda [a1],y
+	jsr fz_sxh2
+	jsr fz_sxnl
+	lda [a1],y		; the name
+	and #$001f
+	sta w2
+	jsr fz_sxs
+	!tx 9,"!text ",0
+	+ADDI32 5, a1
+	jsr fz_sxbytes
+	jsr fz_sxnl
+	jsr fz_sxxt		; the inline length
+	+MOV32 d0, d5
+	jsr fz_sxat
+	+SUBI32 2, a1
+	jsr fz_sxs
+	!tx 9,"!word $",0
+	lda [a1]
+	jsr fz_sxh4
+	jsr fz_sxnl
+	+MOV32 d4, d0		; labels inside it
+	+MOV32 d5, d1
+	jmp fz_sxin
+
+fz_sxcode:			; the code from d2 to d3, disassembled (A, X and Y are 16
+	stz fv_sxm		; bits at the start)
+	stz fv_sxxf
+@l:	+CMP32 d3, d2
+	bcc @1
+	rts
+@1:	+MOV32 d2, d0
+	jsr fz_sxdef
+	jsr fz_sxat		; the opcode: its length and mode
+	lda [a1]
+	and #$00ff
+	sta fv_sxop
+	tay
+	+MOV32 fv_sxml, w0
+	lda [w0],y
+	and #$00ff
+	pha
+	and #$001f
+	sta fv_sxmd
+	pla
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	sta fv_sxln
+	lda fv_sxmd		; (an immediate can be 16 bits)
+	cmp #5
+	bne @2
+	lda fv_sxop
+	and #$001f
+	cmp #9
+	bne @x
+	lda fv_sxm
+	bne @2
+	inc fv_sxln
+	bra @2
+@x:	lda fv_sxop
+	cmp #$a0
+	beq @xi
+	cmp #$a2
+	beq @xi
+	cmp #$c0
+	beq @xi
+	cmp #$e0
+	bne @2
+@xi:	lda fv_sxxf
+	bne @2
+	inc fv_sxln
+@2:	clc			; d1: the next instruction
+	lda d2
+	adc fv_sxln
+	sta d1
+	lda d2+2
+	adc #0
+	sta d1+2
+	+CMP32 d3, d1		; (past the end: the rest is data)
+	beq @3
+	bcc @3
+	jmp fz_sxdata
+@3:	jsr fz_sxins
+	+MOV32 d2, d0		; labels inside it
+	jsr fz_sxin
+	+MOV32 d2, d0
+	jsr fz_sxat
+	ldy #1
+	lda [a1],y
+	and #$00ff
+	sta w0
+	lda fv_sxop		; REP and SEP: the sizes
+	cmp #$c2
+	bne @s
+	lda w0
+	bit #$20
+	beq @r1
+	stz fv_sxm
+@r1:	bit #$10
+	bne @jy7
+	jmp @n
+@jy7:
+	stz fv_sxxf
+	jmp @n
+@s:	cmp #$e2
+	bne @j
+	lda w0
+	bit #$20
+	beq @s1
+	sta fv_sxm
+@s1:	bit #$10
+	bne @jy5
+	jmp @n
+@jy5:
+	sta fv_sxxf
+	jmp @n
+@j:	cmp #$22		; JSL to a routine with a string after the call
+	beq @jy3
+	jmp @n
+@jy3:
+	ldy #3
+	lda [a1],y
+	and #$00ff
+	cmp #KB >> 16
+	bne @n
+	ldy #2
+	lda [a1],y		; (the address's low 16 bits: at 1)
+	xba
+	and #$ff00
+	ora w0
+	cmp #fz_dotq
+	beq @str
+	cmp #fz_slit
+	beq @str
+	cmp #fz_clit
+	beq @str
+	cmp #fz_abq
+	bne @n
+@str:	+MOV32 d1, d0		; the counted string
+	jsr fz_sxat
+	lda [a1]
+	and #$00ff
+	inc
+	sta w2
+	clc			; (dr: its end)
+	adc d1
+	sta dr
+	lda d1+2
+	adc #0
+	sta dr+2
+	+CMP32 d3, dr
+	beq @s2
+	bcs @n
+@s2:	jsr fz_sxdef
+	jsr fz_sxs
+	!tx 9,"!text ",0
+	jsr fz_sxbytes
+	jsr fz_sxnl
+	+MOV32 d1, d0
+	+MOV32 dr, d1
+	jsr fz_sxin
+@n:	+MOV32 d1, d2
+	jmp @l
+
+fz_sxins:			; the instruction at d2 (d1: the next)
+	+MOV32 d2, d0
+	jsr fz_sxat
+	lda fv_sxop
+	beq @byt
+	cmp #$42
+	bne @1
+@byt:	jsr fz_sxs		; (BRK and WDM: acme has no operand for them)
+	!tx 9,"!byte $",0
+	lda [a1]
+	jsr fz_sxh2
+	jsr fz_sxs
+	!tx ",$",0
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh2
+	jmp fz_sxnl
+@1:	lda #9
+	jsr fz_sxc
+	jsr fz_sxmnem
+	lda fv_sxmd
+	cmp #4
+	bne @2
+	jmp fz_sxnl
+@2:	cmp #8
+	bne @3
+	ldy #1			; a branch
+	lda [a1],y
+	and #$00ff
+	cmp #$80
+	bcc @b1
+	ora #$ff00
+@b1:	sta w0
+	lda #2
+	bra @br
+@3:	cmp #$11
+	bne @4
+	ldy #1
+	lda [a1],y
+	sta w0
+	lda #3
+@br:	sta w1
+	lda #' '
+	jsr fz_sxc
+	clc			; d0 = d2 + length + offset
+	lda d2
+	adc w1
+	sta d0
+	lda d2+2
+	adc #0
+	sta d0+2
+	lda w0
+	bpl @b2
+	dec d0+2
+@b2:	clc
+	adc d0
+	sta d0
+	bcc @b3
+	inc d0+2
+@b3:	+CMP32 fv_tklen, d0
+	beq @b4
+	bcs @b5
+@b4:	jsr fz_sxlab
+	jmp fz_sxnl
+@b5:	lda #'$'		; (outside the program)
+	jsr fz_sxc
+	lda d0
+	clc
+	adc #TK_A & $ffff
+	jsr fz_sxh4
+	jmp fz_sxnl
+@4:	cmp #$16
+	bne @5
+	jsr fz_sxs		; MVN, MVP: the source bank, the destination
+	!tx " $",0
+	ldy #2
+	lda [a1],y
+	jsr fz_sxh2
+	jsr fz_sxs
+	!tx ",$",0
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh2
+	jmp fz_sxnl
+@5:	cmp #5
+	bne @6
+	jmp fz_sximm
+@6:	lda #'+'		; the rest: +size, then the operand
+	jsr fz_sxc
+	lda fv_sxln
+	clc
+	adc #'0'-1
+	jsr fz_sxc
+	lda #' '
+	jsr fz_sxc
+	lda fv_sxmd
+	asl
+	adc fv_sxmd
+	tax
+	lda+3 KB+fz_sxmt,x	; ( or [
+	and #$00ff
+	beq @7
+	jsr fz_sxc
+@7:	lda fv_sxln
+	cmp #3
+	beq @w
+	bcs @l
+	lda #'$'
+	jsr fz_sxc
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh2
+	bra @sf
+@w:	lda #'$'
+	jsr fz_sxc
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh4
+	bra @sf
+@l:	+INC32 d0		; a long address: a label (a relocation), the ROM's
+	jsr fz_sxkget		; routine, or hex
+	and #7
+	cmp #1
+	bne @l1
+	jsr fz_sxaddr
+	jsr fz_sxtb
+	bra @sf
+@l1:	jsr fz_sxat
+	lda [a1]
+	sta w0
+	ldy #2
+	lda [a1],y
+	and #$00ff
+	sta w0+2
+	jsr fz_sxrom
+	bcc @sf
+	lda #'$'
+	jsr fz_sxc
+	lda w0+2
+	jsr fz_sxh2
+	lda w0
+	jsr fz_sxh4
+@sf:	lda fv_sxmd		; the rest: ,x) etc.
+	asl
+	adc fv_sxmd
+	tax
+	lda+3 KB+fz_sxmt+1,x
+	sta w0
+	lda #KB >> 16
+	sta w0+2
+@sl:	lda [w0]
+	and #$00ff
+	beq @se
+	jsr fz_sxc
+	+INC32 w0
+	bra @sl
+@se:	jmp fz_sxnl
+
+fz_sximm:			; an immediate: half a literal (a label), or hex
+	+INC32 d0
+	jsr fz_sxkget
+	and #7
+	cmp #2
+	bcc @h
+	cmp #4
+	bcs @hi
+	jsr fz_sxs
+	!tx "+2 #(TB+",0
+	jsr fz_sxlit
+	jsr fz_sxlab
+	jsr fz_sxs
+	!tx ") & $ffff",13,0
+	rts
+@hi:	cmp #6
+	bcs @h
+	ldy #5
+	cmp #4
+	beq @h1
+	ldy #7
+@h1:	sty w0
+	sec
+	lda d0
+	sbc w0
+	sta d0
+	bcs @h2
+	dec d0+2
+@h2:	jsr fz_sxs
+	!tx "+2 #(TB+",0
+	jsr fz_sxlit
+	jsr fz_sxlab
+	jsr fz_sxs
+	!tx ") >> 16",13,0
+	rts
+@h:	lda fv_sxln
+	cmp #3
+	beq @16
+	jsr fz_sxs
+	!tx "+1 #$",0
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh2
+	jmp fz_sxnl
+@16:	jsr fz_sxs
+	!tx "+2 #$",0
+	ldy #1
+	lda [a1],y
+	jsr fz_sxh4
+	jmp fz_sxnl
+
+; the operand of each mode: ( or [ first (or 0), and the text after it
+fz_sxmt:	!byte 0
+	!16 @n
+	!byte '('		; ($xx,X)
+	!16 @xp
+	!byte 0			; x,S
+	!16 @s
+	!byte '['		; [$xx]
+	!byte <@rb, >@rb
+	!byte 0, 0, 0		; (implied, immediate: not here)
+	!byte 0, 0, 0
+	!byte 0			; $yyxx
+	!16 @n
+	!byte 0			; $zzyyxx
+	!16 @n
+	!byte 0, 0, 0		; (rel8)
+	!byte '('		; ($xx),Y
+	!16 @py
+	!byte '('		; ($xx)
+	!16 @rp
+	!byte '('		; (xx,S),Y
+	!16 @spy
+	!byte 0			; $xx,X
+	!16 @x
+	!byte '['		; [$xx],Y
+	!16 @rby
+	!byte 0			; $yyxx,X
+	!16 @x
+	!byte 0			; $yyxx,Y
+	!16 @y
+	!byte 0			; $zzyyxx,X
+	!16 @x
+	!byte 0, 0, 0		; (rel16)
+	!byte '('		; ($yyxx)
+	!16 @rp
+	!byte '('		; ($yyxx,X)
+	!16 @xp
+	!byte 0			; $xx,Y
+	!16 @y
+	!byte '['		; [$yyxx]
+	!16 @rb
+@n:	!byte 0
+@xp:	!tx ",x)",0
+@s:	!tx ",s",0
+@rb:	!tx "]",0
+@py:	!tx "),y",0
+@rp:	!tx ")",0
+@spy:	!tx ",s),y",0
+@x:	!tx ",x",0
+@rby:	!tx "],y",0
+@y:	!tx ",y",0
+
+fz_sxmnem:			; the instruction's mnemonic (lower case)
+	ldy fv_sxop
+	+MOV32 fv_sxmi, w0
+	lda [w0],y
+	and #$00ff
+	sta w1
+	asl
+	adc w1
+	tay
+	+MOV32 fv_sxmn, w0
+	ldx #3
+@l:	lda [w0],y
+	and #$00ff
+	ora #$0020
+	jsr fz_sxc
+	iny
+	dex
+	bne @l
+	rts
+
+fz_sxdata:			; the data from d2 to d3: lines (!32 or !24 for an address,
+@l:	+CMP32 d3, d2		; !fill for 8 zeros or more, else !byte)
+	bcc @1
+	rts
+@1:	+MOV32 d2, d0
+	jsr fz_sxdef
+	jsr fz_sxkget
+	and #7
+	cmp #1
+	beq @jy2
+	jmp @z
+@jy2:
+	clc			; an address: room for it, no label inside it
+	lda d2
+	adc #3
+	sta d1
+	lda d2+2
+	adc #0
+	sta d1+2
+	+CMP32 d3, d1
+	beq @a1
+	bcc @jy1
+	jmp @z
+@jy1:
+@a1:	+INC32 d0
+	jsr fz_sxkget
+	bit #$80
+	bne @z
+	+INC32 d0
+	jsr fz_sxkget
+	bit #$80
+	bne @z
+	+MOV32 d2, d0		; 32 bits if its high byte is 0
+	jsr fz_sxat
+	ldy #3
+	lda [a1],y
+	and #$00ff
+	bne @24
+	+CMP32 d3, d1
+	bcs @24
+	+MOV32 d1, d0
+	jsr fz_sxkget
+	bit #$80
+	bne @24
+	jsr fz_sxs
+	!tx 9,"!32 TB+",0
+	+INC32 d1
+	bra @a
+@24:	jsr fz_sxs
+	!tx 9,"!24 TB+",0
+@a:	+MOV32 d2, d0
+	jsr fz_sxaddr
+	jsr fz_sxlab
+	jsr fz_sxnl
+	+MOV32 d1, d2
+	jmp @l
+@z:	+MOV32 d2, d0		; zeros: how many (to a label or a relocation)?
+@zl:	+CMP32 d3, d0
+	bcs @ze
+	jsr fz_sxat
+	lda [a1]
+	and #$00ff
+	bne @ze
+	+INC32 d0
+	jsr fz_sxkget
+	and #$87
+	beq @zl
+@ze:	sec
+	lda d0
+	sbc d2
+	sta w0
+	lda d0+2
+	sbc d2+2
+	sta w0+2
+	bne @f
+	lda w0
+	cmp #8
+	bcc @b
+@f:	jsr fz_sxs
+	!tx 9,"!fill $",0
+	lda w0+2
+	jsr fz_sxh2
+	lda w0
+	jsr fz_sxh4
+	jsr fz_sxs
+	!tx ", 0",13,0
+	+MOV32 d0, d2
+	jmp @l
+@b:	jsr fz_sxs		; bytes: up to 16 on a line
+	!tx 9,"!byte ",0
+	ldx #0
+@bl:	lda #'$'
+	jsr fz_sxc
+	+MOV32 d2, d0
+	jsr fz_sxat
+	lda [a1]
+	jsr fz_sxh2
+	+INC32 d2
+	inx
+	+CMP32 d3, d2
+	bcs @be
+	cpx #16
+	bcs @be
+	+MOV32 d2, d0
+	jsr fz_sxkget
+	and #$87
+	bne @be
+	lda #','
+	jsr fz_sxc
+	bra @bl
+@be:	jsr fz_sxnl
+	jmp @l
+
+fz_sxrom:			; w0 in the Forth ROM: pass 0 lists it, pass 1 writes its
+	+CMPI32 FZ_KBASE, w0	; name; carry clear. Carry set: not the ROM (nothing
+	bcc @no			; written)
+	+CMPI32 KB+fz_kend, w0
+	bcs @no
+	+MOV32 fv_sxr, a3
+	ldy #0
+@f:	cpy fv_sxnr
+	bcs @nf
+	lda [a3],y
+	cmp w0
+	bne @nx
+	iny
+	iny
+	lda [a3],y
+	dey
+	dey
+	cmp w0+2
+	beq @got
+@nx:	tya
+	clc
+	adc #8
+	tay
+	bra @f
+@got:	lda fv_sxps
+	beq @ok
+	jsr fz_sxrname
+@ok:	clc
+	rts
+@no:	sec
+	rts
+@nf:	lda fv_sxps		; (pass 1: not listed, no room for it)
+	bne @no
+	cpy #4096
+	bcs @no
+	lda w0			; list it, with the header of the ROM's word with this
+	sta [a3],y		; xt
+	iny
+	iny
+	lda w0+2
+	sta [a3],y
+	iny
+	iny
+	lda #0
+	sta [a3],y
+	iny
+	iny
+	sta [a3],y
+	dey
+	dey
+	phy
+	+LDI32 fz_lastrom, a1
+@w:	+TST32 a1
+	beq @wd
+	+MOV32 a1, a0
+	jsr fz_hdrxt
+	lda a0
+	cmp w0
+	bne @wn
+	lda a0+2
+	cmp w0+2
+	beq @wf
+@wn:	ldy #2
+	lda [a1],y
+	tax
+	lda [a1]
+	sta a1
+	stx a1+2
+	bra @w
+@wf:	ply
+	lda a1
+	sta [a3],y
+	iny
+	iny
+	lda a1+2
+	sta [a3],y
+	bra @ad
+@wd:	ply
+@ad:	lda fv_sxnr
+	clc
+	adc #8
+	sta fv_sxnr
+	clc
+	rts
+
+fz_sxrname:			; the name of the ROM's routine at a3+Y (an entry in the
+	phy			; list). Keeps Y
+	+PUSH32 a1
+	sty ds
+	iny
+	iny
+	iny
+	iny
+	lda [a3],y
+	sta a1
+	iny
+	iny
+	lda [a3],y
+	sta a1+2
+	ora a1
+	beq @i
+	jsr fz_sxs		; a word: f_name
+	!tx "f_",0
+	jsr fz_sxsan
+	bra @r
+@i:	ldy ds			; one of the others with a name
+	lda [a3],y
+	sta w1
+	ldx #0
+@il:	lda+3 KB+fz_sxint,x
+	beq @x
+	cmp w1
+	beq @is
+@is1:	inx
+	lda+3 KB+fz_sxint+1,x
+	and #$00ff
+	bne @is1
+	inx
+	inx
+	bra @il
+@is:	inx
+	inx
+@ip:	lda+3 KB+fz_sxint,x
+	and #$00ff
+	beq @r
+	jsr fz_sxc
+	inx
+	bra @ip
+@x:	jsr fz_sxs		; rom_nnnnnn
+	!tx "rom_",0
+	ldy ds
+	iny
+	iny
+	lda [a3],y
+	jsr fz_sxh2
+	dey
+	dey
+	lda [a3],y
+	jsr fz_sxh4
+@r:	+POP32 a1
+	ply
+	rts
+fz_sxint:	!16 fz_dotq
+	!tx "fz_dotq",0
+	!16 fz_slit
+	!tx "fz_slit",0
+	!16 fz_clit
+	!tx "fz_clit",0
+	!16 fz_abq
+	!tx "fz_abq",0
+	!16 fz_does
+	!tx "fz_does",0
+	!16 fz_dnset
+	!tx "fz_dnset",0
+	!16 fz_domark
+	!tx "fz_domark",0
+	!16 0
+
+fz_sxsan:			; the name of the header a1 as letters a label can have:
+	phy			; lower case, and a word for each other character. Keeps
+	phx			; X and Y
+	ldy #4
+	lda [a1],y
+	and #$001f
+	clc
+	adc #5
+	sta w2
+	ldy #5
+@l:	cpy w2
+	bcs @r
+	lda [a1],y
+	and #$00ff
+	iny
+	cmp #'A'
+	bcc @o
+	cmp #'Z'+1
+	bcs @lc
+	ora #$0020
+	bra @put
+@lc:	cmp #'_'
+	beq @put
+	cmp #'a'
+	bcc @o
+	cmp #'z'+1
+	bcc @put
+@o:	cmp #'0'
+	bcc @s
+	cmp #'9'+1
+	bcc @put
+@s:	sta w1			; a symbol: its word
+	ldx #0
+@sl:	lda+3 KB+fz_tksym,x
+	and #$00ff
+	beq @hx
+	cmp w1
+	beq @sw
+@ss:	inx
+	lda+3 KB+fz_tksym,x
+	and #$00ff
+	bne @ss
+	inx
+	bra @sl
+@sw:	inx
+	lda+3 KB+fz_tksym,x
+	and #$00ff
+	beq @l
+	jsr fz_sxc
+	bra @sw
+@hx:	lda w1			; (else its hex)
+	jsr fz_sxh2
+	bra @l
+@put:	jsr fz_sxc
+	bra @l
+@r:	plx
+	ply
+	rts
+fz_tksym:	!tx ".dot",0,"+plus",0,"-minus",0,"*star",0,"/slash",0,"@fetch",0
+	!tx "!store",0,"<lt",0,">gt",0,"=eq",0,39,"tick",0,34,"quote",0,",comma",0
+	!tx "?query",0,"#num",0,"(lp",0,")rp",0,"[lb",0,"]rb",0,":colon",0
+	!tx ";semi",0,"&amp",0,"%pct",0,"$dollar",0,"^hat",0,"~tilde",0,"|bar",0
+	!tx 92,"bslash",0,"{lc",0,"}rc",0,0
+
+fz_sxsame:			; Z set if the headers d1 and d2 have the same name
+	ldy #4
+	lda [d1],y
+	eor [d2],y
+	and #$001f
+	bne @r
+	lda [d1],y
+	and #$001f
+	clc
+	adc #4
+	sta w3
+@l:	iny
+	+SB
+	lda [d1],y
+	cmp [d2],y
+	+WB
+	bne @r
+	cpy w3
+	bcc @l
+	lda #0
+@r:	rts
+
+fz_sxin:			; labels at d0+1 to d1-1, inside what was just written (the
+	+PUSH32 d0		; program counter at d1): Lnnnn = *-n. Keeps d0 and d1
+@l:	+INC32 d0
+	+CMP32 d1, d0
+	bcs @r
+	jsr fz_sxkget
+	bit #$80
+	beq @l
+	lda #'L'
+	jsr fz_sxc
+	jsr fz_sxoff
+	jsr fz_sxs
+	!tx 9,"= *-$",0
+	sec
+	lda d1
+	sbc d0
+	jsr fz_sxh4
+	jsr fz_sxnl
+	bra @l
+@r:	+POP32 d0
+	rts
+
+fz_sxtb:			; TB+ and the label for d0
+	jsr fz_sxs
+	!tx "TB+",0
+				; (on into fz_sxlab)
+fz_sxlab:			; the label for d0: pass 0 marks it, pass 1 writes it
+	lda fv_sxps		; (w_name for an xt, else Lnnnn). Keeps d0
+	bne @p
+	jmp fz_sxmark
+@p:	jsr fz_sxkget
+	bit #$08
+	bne fz_sxwname
+	lda #'L'
+	jsr fz_sxc
+	jmp fz_sxoff
+
+fz_sxdef:			; the label at d0, if there's one: a line. Keeps d0
+	lda fv_sxps
+	beq @r
+	jsr fz_sxkget
+	and #$88
+	beq @r
+	jsr fz_sxlab
+	jmp fz_sxnl
+@r:	rts
+
+fz_sxwname:			; w_name of the word with the xt d0 (_xt after it if
+	phy			; another word has its name). Keeps d0 and Y
+	+PUSH32 d1
+	+PUSH32 a1
+	+MOV32 d0, d1
+	jsr fz_sxs
+	!tx "w_",0
+	ldy #0			; its header: 7 + the name's length before it
+@f:	sty w3
+	sec
+	lda d1
+	sbc #7
+	sta d0
+	lda d1+2
+	sbc #0
+	sta d0+2
+	sec
+	lda d0
+	sbc w3
+	sta d0
+	bcs @f1
+	dec d0+2
+@f1:	lda d0+2
+	bmi @nf
+	jsr fz_sxkget
+	bit #$40
+	beq @fn
+	jsr fz_sxat
+	phy
+	ldy #4
+	lda [a1],y
+	ply
+	and #$001f
+	cmp w3
+	beq @got
+@fn:	iny
+	cpy #32
+	bcc @f
+@nf:	+MOV32 d1, d0		; (none: its offset)
+	jsr fz_sxoff
+	bra @r
+@got:	jsr fz_sxsan
+	jsr fz_sxkget
+	bit #$10
+	beq @r
+	lda #'_'
+	jsr fz_sxc
+	+MOV32 d1, d0
+	jsr fz_sxoff
+@r:	+MOV32 d1, d0
+	+POP32 a1
+	+POP32 d1
+	ply
+	rts
+
+fz_sxbytes:			; w2 bytes at a1 for !text: "text" and $nn, with commas.
+	phy			; Keeps Y
+	stz w1			; w1: in quotes, w1+2: something written
+	stz w1+2
+	ldy #0
+@l:	cpy w2
+	bcs @e
+	lda [a1],y
+	and #$00ff
+	iny
+	cmp #' '
+	bcc @x
+	cmp #127
+	bcs @x
+	cmp #'"'
+	beq @x
+	cmp #92
+	beq @x
+	sta w0
+	lda w1
+	bne @p
+	lda w1+2
+	beq @q
+	lda #','
+	jsr fz_sxc
+@q:	lda #'"'
+	jsr fz_sxc
+	inc w1
+@p:	lda w0
+	jsr fz_sxc
+	sta w1+2
+	bra @l
+@x:	sta w0
+	lda w1
+	beq @x1
+	lda #'"'
+	jsr fz_sxc
+	stz w1
+@x1:	lda w1+2
+	beq @x2
+	lda #','
+	jsr fz_sxc
+@x2:	lda #'$'
+	jsr fz_sxc
+	lda w0
+	jsr fz_sxh2
+	sta w1+2
+	bra @l
+@e:	lda w1
+	beq @r
+	lda #'"'
+	jsr fz_sxc
+@r:	ply
+	rts
+
+fz_sxat:			; a1 = the program at d0. Keeps everything
+	pha
+	clc
+	lda d0
+	adc #TK_A & $ffff
+	sta a1
+	lda d0+2
+	adc #TK_A >> 16
+	sta a1+2
+	pla
+	rts
+
+fz_sxaddr:			; d0 = where the 24 bit address at d0 points (an offset).
+	phy			; Keeps X and Y
+	jsr fz_sxat
+	lda [a1]
+	sta d0
+	ldy #2
+	lda [a1],y
+	and #$00ff
+	sta d0+2
+	+SUBI32 TK_A, d0
+	ply
+	rts
+
+fz_sxlit:			; d0 = where the literal with its low half at d0 points
+	phy			; (the high half 5 bytes on, or 7). Keeps X and Y
+	jsr fz_sxkget
+	and #7
+	ldy #5
+	cmp #2
+	beq @1
+	ldy #7
+@1:	jsr fz_sxat
+	lda [a1],y
+	sta d0+2
+	lda [a1]
+	sta d0
+	+SUBI32 TK_A, d0
+	ply
+	rts
+
+fz_sxxt:			; d0 = the xt of the header at d0. Keeps X and Y
+	phy
+	jsr fz_sxat
+	ldy #4
+	lda [a1],y
+	and #$001f
+	clc
+	adc #7
+	adc d0
+	sta d0
+	bcc @1
+	inc d0+2
+@1:	ply
+	rts
+
+fz_sxka:			; a0 = d0's byte (bit 7: a label, 6: a header, 4: its name
+	pha			; isn't the only one, 3: an xt; 0-2: a relocation, 1 an
+	clc			; address, 2 a literal's low half (its high 5 bytes on),
+	lda d0			; 3 the same (7 on), 4 a high half (5 back), 5 (7 back))
+	adc fv_sxk		; Keeps everything
+	sta a0
+	lda d0+2
+	adc fv_sxk+2
+	sta a0+2
+	pla
+	rts
+
+fz_sxkget:			; A = d0's byte (0 past the end). Keeps X and Y
+	+CMP32 fv_tklen, d0
+	bcc @1
+	bne @0
+@1:	jsr fz_sxka
+	lda [a0]
+	and #$00ff
+	rts
+@0:	lda #0
+	rts
+
+fz_sxmark:			; a label at d0
+	lda #$80
+fz_sxkor:			; d0's byte |= A (not past the end). Keeps X and Y
+	sta w3
+	+CMP32 fv_tklen, d0
+	bcc @1
+	bne @r
+@1:	jsr fz_sxka
+	+SB
+	lda w3
+	ora [a0]
+	sta [a0]
+	+WB
+@r:	rts
+
+fz_sxoff:			; d0 in hex (4 digits, or 6). Keeps everything
+	pha
+	lda d0+2
+	beq @1
+	jsr fz_sxh2
+@1:	lda d0
+	jsr fz_sxh4
+	pla
+	rts
+
+fz_sxh4:			; A in hex (4 digits). Keeps everything
+	pha
+	xba
+	jsr fz_sxh2
+	pla
+				; (on into fz_sxh2)
+fz_sxh2:			; A's low byte in hex. Keeps everything
+	pha
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr @d
+	pla
+	jsr @d
+	pla
+	rts
+@d:	and #$000f
+	cmp #10
+	bcc @n
+	adc #6
+@n:	adc #'0'
+	jmp fz_sxc
+
+fz_sxs:				; the zero terminated text after the JSR. Keeps A, X and Y
+	sta w3
+	pla
+	sta ps
+	lda #KB >> 16
+	sta ps+2
+@l:	+INC32 ps
+	lda [ps]
+	and #$00ff
+	beq @e
+	jsr fz_sxc
+	bra @l
+@e:	lda ps
+	pha
+	lda w3
+	rts
+
+fz_sxnl:			; a return. Keeps everything
+	pha
+	lda #13
+	jsr fz_sxc
+	pla
+	rts
+
+fz_sxc:				; the character A (pass 1 only). Keeps everything
+	pha
+	lda fv_sxps
+	beq @r
+	lda dq+2		; (full: the rest is left out)
+	cmp #(FZ_LIMIT >> 16) - 1
+	bcs @r
+	pla
+	pha
+	+SB
+	sta [dq]
+	+WB
+	+INC32 dq
+@r:	pla
+	rts
+
+	+HEAD 0, "LINK"		; ( addr "name" -- ) name.O as the BIN file name, to run
+fzx_link:			; at addr
+	jsr fz_pname
+	bne @1
+	jmp fz_noname
+@1:	jsr fz_setpath2
+	+POPR fv_tkbase		; (the address: not in Forth's system area or the header)
+	+CMPI32 FZ_DICT, fv_tkbase
+	bcs @1b
+	+PSTR "LINK: the address must be $020100 or above\r"
+	+THROWN -1
+@1b:
+	lda #'O'
+	jsr fz_tkname
+	jsr fz_open
+	bcc @2
+	jmp @e
+@2:	+SB
+	sta fv_rref
+	+WB
+	+MOV32 hp, ds		; the object goes in the free memory
+	+ADDI32 $103, ds
+	lda ds
+	and #$fffc
+	sta ds
+	+MOV32 ds, a0		; the header
+	+LDI32 TKO_HDR, d1
+	lda #$ca
+	jsr fz_rwall
+	bcc @3
+	jmp @ec
+@3:	ldy #0
+	lda [ds],y
+	cmp #$4d49
+	bne @no
+	ldy #2
+	lda [ds],y
+	cmp #$4f4c
+	bne @no
+	ldy #4
+	lda [ds],y
+	cmp #$0102
+	beq @4
+@no:	jsr @cl
+	+PSTR "LINK: not an object file from TURNKEY\r"
+	+THROWN -1
+@4:	ldy #8			; for this ROM?
+	lda [ds],y
+	cmp+3 KB+fz_ksig1
+	bne @rom
+	ldy #10
+	lda [ds],y
+	cmp+3 KB+fz_ksig1+2
+	bne @rom
+	ldy #12
+	lda [ds],y
+	cmp+3 KB+fz_ksig2
+	bne @rom
+	ldy #14
+	lda [ds],y
+	cmp+3 KB+fz_ksig2+2
+	beq @5
+@rom:	jsr @cl
+	+PSTR "LINK: the object was compiled for another Forth ROM\r"
+	+THROWN -1
+@5:	ldy #20			; d4: the program's length, d5: the relocations
+	lda [ds],y
+	sta d4
+	ldy #22
+	lda [ds],y
+	sta d4+2
+	ldy #32
+	lda [ds],y
+	sta d5
+	ldy #34
+	lda [ds],y
+	sta d5+2
+	+MOV32 d4, d1		; read the program and the relocations
+	+INC32 d1
+	lda d1
+	and #$fffe
+	sta d1
+	+MOV32 d5, d0
+	+LSL32 d0
+	+LSL32 d0
+	+ADD32 d0, d1
+	+MOV32 ds, d0		; (room for it twice: the BIN goes after it)
+	+ADD32 d1, d0
+	+ADD32 d1, d0
+	+CMPI32 FZ_LIMIT-$1000, d0
+	bcc @6
+	jsr @cl
+	+THROWN -8
+@6:	+MOV32 ds, a0
+	+ADDI32 TKO_HDR, a0
+	lda #$ca
+	jsr fz_rwall
+	bcc @7
+	jmp @ec
+@7:	jsr @cl
+	ldy #20			; (fz_rwall used d4: the length again)
+	lda [ds],y
+	sta d4
+	ldy #22
+	lda [ds],y
+	sta d4+2
+	lda #0			; FZ_PATH: name (the BIN)
+	jsr fz_tkname
+	+MOV32 fv_tkbase, d3	; d3: where the program goes (after fzl_start)
+	+ADDI32 fzl_end-fzl_start, d3
+	lda d3			; at TK_A's place in a bank, or all in one bank (and
+	cmp #TK_A & $ffff	; compiled all in one)
+	beq @8
+	+MOV32 d4, d0
+	clc
+	lda d3
+	adc d0
+	sta d0
+	lda d0+2
+	adc #0
+	bne @bank
+	+CMPI32 $10000-(TK_A & $ffff)+1, d4
+	bcc @8
+@bank:	+PSTR "LINK: the program would run over a bank's end: link it at a bank's start\r"
+	+THROWN -1
+@8:	+MOV32 ds, a1		; a3: the relocations, a1: the BIN
+	+ADDI32 TKO_HDR+1, a1
+	+ADD32 d4, a1
+	lda a1
+	and #$fffe
+	sta a1
+	+MOV32 a1, a3
+	+MOV32 d5, d0
+	+LSL32 d0
+	+LSL32 d0
+	+ADD32 d0, a1
+	+ADDI32 3, a1
+	lda a1
+	and #$fffc
+	sta a1
+	+MOV32 a1, a4		; a4: the BIN's start
+	phx
+	ldx #0			; fzl_start
+@s:	lda+3 KB+fzl_start,x
+	sta [a1]
+	+ADDI32 2, a1
+	inx
+	inx
+	cpx #fzl_end-fzl_start
+	bcc @s
+	plx
+	ldy #fzl_s1+1-fzl_start	; its numbers: the ROM's signature,
+	lda+3 KB+fz_ksig1
+	sta [a4],y
+	ldy #fzl_s2+1-fzl_start
+	lda+3 KB+fz_ksig1+2
+	sta [a4],y
+	ldy #fzl_s3+1-fzl_start
+	lda+3 KB+fz_ksig2
+	sta [a4],y
+	ldy #fzl_s4+1-fzl_start
+	lda+3 KB+fz_ksig2+2
+	sta [a4],y
+	+MOV32 d3, d0		; the word it runs,
+	ldy #24
+	clc
+	lda [ds],y
+	adc d0
+	sta d0
+	ldy #26
+	lda [ds],y
+	adc d0+2
+	sta d0+2
+	ldy #fzl_e1+1-fzl_start
+	lda d0
+	sta [a4],y
+	ldy #fzl_e2+1-fzl_start
+	lda d0+2
+	sta [a4],y
+	+MOV32 d3, d0		; HERE: just past it
+	+ADD32 d4, d0
+	+INC32 d0
+	lda d0
+	and #$fffe
+	sta d0
+	ldy #fzl_h1+1-fzl_start
+	lda d0
+	sta [a4],y
+	ldy #fzl_h2+1-fzl_start
+	lda d0+2
+	sta [a4],y
+	+MOV32 ds, a0		; the program
+	+ADDI32 TKO_HDR, a0
+	+MOV32 a1, a5		; (a5: where it starts in the BIN)
+	+MOV32 d4, d2
+	+INC32 d2
+	lda d2
+	and #$fffe
+	sta d2
+@p:	+TST32 d2
+	beq @pe
+	lda [a0]
+	sta [a1]
+	+ADDI32 2, a0
+	+ADDI32 2, a1
+	+SUBI32 2, d2
+	bra @p
+@pe:	+MOV32 d3, d6		; d6: addr - TK_A, added to each address
+	ldy #16
+	sec
+	lda d6
+	sbc [ds],y
+	sta d6
+	ldy #18
+	lda d6+2
+	sbc [ds],y
+	sta d6+2
+@r:	+TST32 d5
+	bne @r0
+	jmp @w
+@r0:	+DEC32 d5
+	lda [a3]		; a6 = where (offset), d7 = the kind
+	sta a6
+	ldy #2
+	lda [a3],y
+	and #$00ff
+	sta a6+2
+	lda [a3],y
+	xba
+	and #$00ff
+	sta d7
+	+ADDI32 4, a3
+	+ADD32 a5, a6
+	lda d7
+	bne @sp
+	lda [a6]		; 24 bits
+	clc
+	adc d6
+	sta [a6]
+	ldy #2
+	lda [a6],y
+	and #$00ff
+	adc d6+2
+	+SB
+	sta [a6],y
+	+WB
+	bra @r
+@sp:	ldy d7			; a split literal: low half, then the high one at +kind
+	lda [a6]
+	clc
+	adc d6
+	sta [a6]
+	lda [a6],y
+	adc d6+2
+	sta [a6],y
+	bra @r
+@w:	+MOV32 a4, a0		; write it
+	+MOV32 a1, d1
+	+SUB32 a4, d1
+	lda fv_tkbase+1		; (aux type: addr / 256)
+	sta d2
+	lda #$06
+	jsr fz_wrfile
+	+PSTR "Linked "
+	+PUSHR d1
+	jsl KB+fzx_udot
+	+PSTR "bytes at $"
+	+MOV32 fv_tkbase, d0
+	jsr phex24
+	+PSTR "\r"
+	rtl
+@cl:	lda fv_rref		; (close the object)
+	jmp fz_close
+@ec:	pha
+	jsr @cl
+	pla
+@e:	and #$00ff
+	ldy #0
+	jmp fz_throway
+
+; the start of a linked program (LINK copies it and fills in its numbers): RU calls it
+; with JSL in any mode. ENTER's work (the caller's state on its stack), a check that the
+; ROM is the one the program was compiled for, then fz_prog
+fzl_start:
+!pseudopc 0 {			; (it runs anywhere: no absolute addresses of its own)
+fzl_i:
+	php
+	clc
+	xce
+	php
+	rep #$38
+	phd
+	phb
+	pea FDP
+	pld
+	pea 0
+	plb
+	plb
+	lda+3 KB+fz_ksig1
+fzl_s1 = * - fzl_i + fzl_start
+	cmp #0
+	bne @bad
+	lda+3 KB+fz_ksig1+2
+fzl_s2 = * - fzl_i + fzl_start
+	cmp #0
+	bne @bad
+	lda+3 KB+fz_ksig2
+fzl_s3 = * - fzl_i + fzl_start
+	cmp #0
+	bne @bad
+	lda+3 KB+fz_ksig2+2
+fzl_s4 = * - fzl_i + fzl_start
+	cmp #0
+	bne @bad
+fzl_e1 = * - fzl_i + fzl_start
+	lda #0			; the word it runs
+	sta a0
+fzl_e2 = * - fzl_i + fzl_start
+	lda #0
+	sta a0+2
+fzl_h1 = * - fzl_i + fzl_start
+	lda #0			; HERE
+	sta a1
+fzl_h2 = * - fzl_i + fzl_start
+	lda #0
+	sta a1+2
+	jml KB+fz_base+$18
+@bad:	per @msg-1		; (PC relative: the message)
+	pla
+	inc
+	sta a0
+	phk
+	+SB
+	pla
+	+WB
+	and #$00ff
+	sta a0+2
+	ldy #0
+@l:	lda [a0],y
+	and #$00ff
+	beq @r
+	+SB
+	sta IO_CON_CHAROUT
+	sta IO_CON_REGISTER
+	+WB
+	iny
+	bra @l
+@r:	plb
+	pld
+	plp
+	xce
+	plp
+	rtl
+@msg:	!tx "This program needs another Forth ROM",13,0
+	!align 1, 0
+}
+fzl_end:
 
 ; ---- the IML
 
