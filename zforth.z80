@@ -151,6 +151,12 @@ fv_llst3:	equ FV+$f2	; and the one before that
 fv_g:		equ FV+$100	; graphics ($100-$17f, zfg.z80)
 fv_h:		equ FV+$180	; HELP ($180-$1bf, zfx.z80)
 fv_g2:		equ FV+$1c0	; graphics, more ($1c0-$1df, zfg.z80)
+fv_htop:	equ FV+$f4	; the heap (ALLOCATE): its top (exclusive, 2),
+fv_hbot:	equ FV+$f6	; its bottom (it grows down from fv_htop, 2),
+fv_hfree:	equ FV+$f8	; its free blocks (a list in address order, 0 ends it, 2),
+fv_dlimh:	equ FV+$fa	; the page HERE must stay below (1)
+fv_hsc:		equ FV+$fc	; RESIZE's work (2)
+fv_hsd:		equ FV+$fe	; (2)
 fv_seed:	equ FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end:		equ FV+$1f0
 fv_tkdp:	equ fv_h+$00	; TURNKEY (it borrows HELP's variables): HERE before it,

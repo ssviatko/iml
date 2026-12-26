@@ -143,6 +143,11 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	ld (fv_fdig),hl
 	ld a,13
 	ld (fv_cr),a
+	ld hl,FZ_LIMIT		; an empty heap
+	ld (fv_htop),hl
+	ld (fv_hbot),hl
+	ld a,FZ_LIMIT/256	; (HERE below it)
+	ld (fv_dlimh),a
 	xor a
 	ld (FZ_LASTF),a
 	call fzf_ginit		; graphics: the pen white, gradients dithered
@@ -618,8 +623,9 @@ fz_cb:				; compile the byte A. Keeps BC, DE, HL
 	inc hl
 	ld (FZI_DP),hl
 	ld a,h
+	ld hl,fv_dlimh		; (below the heap)
+	cp (hl)
 	pop hl
-	cp FZ_LIMIT/256
 	ret c
 fz_dfull:
 	ld a,-8
@@ -820,7 +826,8 @@ fzc_copy:
 	ldir
 	ld (FZI_DP),de
 	ld a,d
-	cp FZ_LIMIT/256
+	ld hl,fv_dlimh
+	cp (hl)
 	jp nc,fz_dfull
 	pop de
 	pop hl
@@ -1528,7 +1535,10 @@ fzal_neg:
 	inc a
 	jr nz,fzal_bad
 fzal_1:	ld a,h
-	cp FZ_LIMIT/256
+	push hl
+	ld hl,fv_dlimh
+	cp (hl)
+	pop hl
 	jr nc,fzal_bad
 	cp FZ_DICT/256
 	jr c,fzal_bad

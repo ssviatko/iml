@@ -427,6 +427,28 @@ end of the file, and 0 after it. This copies a file 1K at a time (the copy is a 
 On the Z80 that's limited by the dictionary's free space (UNUSED); on the 68000 and
 65816, by the megabytes above HERE.
 
+**The heap.** ALLOCATE takes memory while a program runs, without making it part of the
+dictionary: `u ALLOCATE` leaves the address of u bytes and an ior of 0, or 0 and -59 if
+there's no room. FREE gives a block back, and RESIZE makes one bigger (moving it and its
+data if it has to; it keeps its place if it already fits):
+
+    : slurp2 ( c-addr u -- addr n )  \ the file's bytes, in a block FREE gives back
+          r/o open-file throw >r
+          r@ file-size throw drop  dup allocate throw  swap
+          2dup r@ read-file throw nip
+          r> close-file throw ;
+    s" LOG.TXT" slurp2  over swap type  free throw
+
+The heap is the free memory above HERE: blocks are taken from its top down, so the
+dictionary and the heap grow toward each other, and UNUSED is the space between them.
+Each block has 8 bytes of header in front of it (its size, rounded up to 8, and a mark).
+A freed block joins any free block next to it, and the lowest one goes back to the free
+memory, so a heap that's all freed is empty again. FREE of anything that isn't a block in
+use (freed already, or never allocated) is ior -60, and RESIZE of one is -61; neither
+changes anything. ALLOCATE leaves 256 bytes between HERE and the heap (512 on the Z80,
+whose dictionary checks are a page at a time). FO, COLD and a program's start empty the
+heap.
+
 **Records.** Fixed-size records go anywhere in a file with REPOSITION-FILE. UM*
 gives the position as the double it takes:
 
@@ -1170,7 +1192,10 @@ HELP"; HELP gives every word's stack effect.
     HERE     ( -- addr )                             the next free byte
     ALLOT    ( n -- )
     ,  C,  W,  ( x -- )                              compile a cell, a byte, 16 bits
-    UNUSED   ( -- u )                                free dictionary bytes
+    UNUSED   ( -- u )                                free dictionary bytes (up to the heap)
+    ALLOCATE ( u -- addr ior )                       u bytes from the heap (ior -59: no room)
+    FREE     ( addr -- ior )                         give a block back (-60: not one)
+    RESIZE   ( addr u -- addr' ior )                 grow or keep a block (-61: kept as it was)
     CELL+ CELLS CHAR+ CHARS                          4 + / 4 * / 1 + / nothing
     ALIGN ALIGNED                                    even (68000), else nothing
     PAD      ( -- addr )                             128 bytes ($D780 on the Z80)

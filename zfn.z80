@@ -2202,7 +2202,7 @@ fzb_cmoveu:
 ;@ UNUSED
 fzb_unused:
 	push hl
-	ld hl,FZ_LIMIT
+	ld hl,(fv_hbot)		; (up to the heap)
 	ld bc,(FZI_DP)
 	or a
 	sbc hl,bc
@@ -2210,6 +2210,421 @@ fzb_unused:
 	ld c,l
 	pop hl
 	jp fz_pushbc
+
+; ---- the heap: ALLOCATE, FREE, RESIZE (as forth68.s's). Blocks are taken from the top of
+; the free memory down (fv_htop to fv_hbot), above HERE. A block: +0 its size (the 8 byte
+; header included, a multiple of 8, at least 16; 2 bytes, then 2 zero bytes), +4 "HEAP"
+; (in use) or "FREE", then the data; a free block's +8 is the next free one (2). Free
+; blocks are in address order, a freed block joins its free neighbours, and the lowest
+; goes back to the free memory.
+
+;@ ALLOCATE
+fzb_allocate:
+	ld a,d
+	or e
+	jr nz,fzal_big
+	call fzhp_alloc
+	jr fzal_r
+fzal_big:
+	ld hl,0
+	ld a,-59
+fzal_r:	ld de,0
+	call fz_dup
+fzhp_ior:			; TOS = the ior A (0 or negative)
+	ld l,a
+	add a,a
+	sbc a,a
+	ld h,a
+	ld e,a
+	ld d,a
+	ret
+
+;@ FREE
+fzb_free:
+	ld a,d
+	or e
+	ld a,-60
+	jr nz,fzhp_ior
+	call fzhp_free
+	jr fzhp_ior
+
+;@ RESIZE
+fzb_resizem:
+	ld a,d
+	or e
+	jr nz,fzrs_bad
+	ld (fv_hsc),hl		; u
+	ld l,(ix+0)
+	ld h,(ix+1)
+	ld a,(ix+2)
+	or (ix+3)
+	jr nz,fzrs_bad
+	call fzhp_check
+	jr c,fzrs_bad
+	ld (fv_hsd),hl		; the old block
+	ld hl,(fv_hsc)
+	call fzhp_size
+	jr c,fzrs_bad
+	ex de,hl
+	ld hl,(fv_hsd)		; it fits: the same block
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	ld h,b
+	ld l,c
+	or a
+	sbc hl,de
+	jr nc,fzrs_ok
+	ld hl,(fv_hsc)
+	call fzhp_alloc
+	jr c,fzrs_bad
+	push hl			; copy the old data (as much as fits)
+	ex de,hl
+	ld hl,(fv_hsd)
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	ld hl,-8
+	add hl,bc
+	ld bc,(fv_hsc)
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	jr nc,fzrs_c
+	ld b,h
+	ld c,l
+fzrs_c:	ld hl,(fv_hsd)
+	push bc
+	ld bc,8
+	add hl,bc
+	pop bc
+	ld a,b
+	or c
+	jr z,fzrs_f
+	ldir
+fzrs_f:	ld hl,(fv_hsd)
+	ld de,8
+	add hl,de
+	call fzhp_free
+	pop hl
+	ld (ix+0),l
+	ld (ix+1),h
+	ld (ix+2),0
+	ld (ix+3),0
+fzrs_ok:
+	xor a
+	jp fzhp_ior
+fzrs_bad:
+	ld a,-61		; (the old block kept)
+	jp fzhp_ior
+
+fzhp_size:			; HL = the block size for HL bytes; carry set if too big
+	ld bc,15
+	add hl,bc
+	ret c
+	ld a,l
+	and $f8
+	ld l,a
+	ld a,h
+	or a
+	ret nz
+	ld a,l
+	cp 16
+	ret nc
+	ld l,16
+	or a
+	ret
+
+fzhp_alloc:			; ALLOCATE HL bytes: HL = the data, A = 0; or HL = 0, A = -59 and
+	call fzhp_size		; carry set. Changes BC, DE, IY
+	jr c,fzha_f
+	ld b,h			; BC: the size
+	ld c,l
+	ld iy,fv_hfree		; IY: the link to the block (the list's start or a block's +8)
+fzha_l:	ld l,(iy+0)
+	ld h,(iy+1)
+	ld a,h
+	or l
+	jr z,fzha_n
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	dec hl
+	ex de,hl
+	or a
+	sbc hl,bc
+	ex de,hl
+	jr nc,fzha_fit
+	ld de,8
+	add hl,de
+	push hl
+	pop iy
+	jr fzha_l
+fzha_fit:			; a free block big enough (DE left over): its top part, or all
+	ld a,d
+	or a
+	jr nz,fzha_top
+	ld a,e
+	cp 16
+	jr c,fzha_all
+fzha_top:
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	dec hl
+	add hl,de
+	jr fzha_sz
+fzha_all:
+	push hl
+	ld de,8
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	pop hl
+	ld (iy+0),e
+	ld (iy+1),d
+	jr fzha_u
+fzha_n:	ld hl,(fv_hbot)		; below the heap, if that leaves 512 bytes above HERE
+	or a
+	sbc hl,bc
+	jr c,fzha_f
+	push hl
+	ld de,(FZI_DP)
+	or a
+	sbc hl,de
+	jr c,fzha_fp
+	ld a,h
+	cp 2
+	jr c,fzha_fp
+	pop hl
+	ld (fv_hbot),hl
+	call fzhp_dlim
+fzha_sz:
+	ld (hl),c
+	inc hl
+	ld (hl),b
+	dec hl
+fzha_u:	inc hl
+	inc hl
+	ld (hl),0
+	inc hl
+	ld (hl),0
+	inc hl
+	ld (hl),'H'
+	inc hl
+	ld (hl),'E'
+	inc hl
+	ld (hl),'A'
+	inc hl
+	ld (hl),'P'
+	inc hl
+	xor a
+	ret
+fzha_fp:
+	pop hl
+fzha_f:	ld hl,0
+	ld a,-59
+	scf
+	ret
+
+fzhp_dlim:			; fv_dlimh: HERE below the heap (256 bytes below it, if there's a
+	push hl			; block). Keeps HL, DE
+	push de
+	ld hl,(fv_htop)
+	ld de,(fv_hbot)
+	or a
+	sbc hl,de
+	ld a,d
+	jr z,fzhq_1
+	dec a
+fzhq_1:	ld (fv_dlimh),a
+	pop de
+	pop hl
+	ret
+
+fzhp_check:			; HL = a block's data: HL = its header, carry clear if it's a block
+	ld de,-8		; in use. Changes A, DE
+	add hl,de
+	jr nc,fzhc_n
+	ld a,l
+	and 7
+	jr nz,fzhc_n
+	ld de,(fv_hbot)
+	push hl
+	or a
+	sbc hl,de
+	pop hl
+	jr c,fzhc_n
+	ld de,(fv_htop)
+	push hl
+	or a
+	sbc hl,de
+	pop hl
+	jr nc,fzhc_n
+	push hl
+	ld de,4
+	add hl,de
+	ld a,(hl)
+	cp 'H'
+	jr nz,fzhc_p
+	inc hl
+	ld a,(hl)
+	cp 'E'
+	jr nz,fzhc_p
+	inc hl
+	ld a,(hl)
+	cp 'A'
+	jr nz,fzhc_p
+	inc hl
+	ld a,(hl)
+	cp 'P'
+	jr nz,fzhc_p
+	pop hl
+	or a
+	ret
+fzhc_p:	pop hl
+fzhc_n:	scf
+	ret
+
+fzhp_free:			; FREE the block HL: A = 0 (carry clear), or -60 (carry set).
+	call fzhp_check		; Changes BC, DE, HL, IY
+	jp c,fzhf_bad
+	push hl			; "FREE"
+	ld de,4
+	add hl,de
+	ld (hl),'F'
+	inc hl
+	ld (hl),'R'
+	inc hl
+	ld (hl),'E'
+	inc hl
+	ld (hl),'E'
+	pop hl
+	ld iy,fv_hfree		; its place in the list: BC the free block before it (0: none)
+	ld bc,0
+fzhf_l:	ld e,(iy+0)
+	ld d,(iy+1)
+	ld a,d
+	or e
+	jr z,fzhf_i
+	push hl
+	or a
+	sbc hl,de
+	pop hl
+	jr c,fzhf_i
+	ld b,d
+	ld c,e
+	push de
+	pop iy
+	ld de,8
+	add iy,de
+	jr fzhf_l
+fzhf_i:	push hl			; its next: DE; the link: HL
+	push de
+	ld de,8
+	add hl,de
+	pop de
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	pop hl
+	ld (iy+0),l
+	ld (iy+1),h
+	ld a,d			; the one after it next to it? Then one block
+	or e
+	jr z,fzhf_b
+	push de
+	pop iy
+	push bc
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	dec hl
+	push hl
+	add hl,bc
+	or a
+	sbc hl,de
+	pop hl
+	jr nz,fzhf_nf
+	ld e,(iy+0)
+	ld d,(iy+1)
+	ex de,hl
+	add hl,bc
+	ex de,hl
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	dec hl
+	ld e,(iy+8)
+	ld d,(iy+9)
+	push hl
+	ld bc,8
+	add hl,bc
+	ld (hl),e
+	inc hl
+	ld (hl),d
+	pop hl
+fzhf_nf:
+	pop bc
+fzhf_b:	ld a,b			; and the one before it
+	or c
+	jr z,fzhf_bot
+	push bc
+	pop iy
+	ld e,(iy+0)
+	ld d,(iy+1)
+	push hl
+	push iy
+	pop hl
+	add hl,de
+	pop de
+	or a
+	sbc hl,de
+	ex de,hl
+	jr nz,fzhf_bot
+	ld e,(iy+0)
+	ld d,(iy+1)
+	ld c,(hl)
+	inc hl
+	ld b,(hl)
+	dec hl
+	ex de,hl
+	add hl,bc
+	ex de,hl
+	ld (iy+0),e
+	ld (iy+1),d
+	ld de,8
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ld (iy+8),e
+	ld (iy+9),d
+fzhf_bot:			; the lowest free block at the bottom: back to free memory
+	ld hl,(fv_hfree)
+	ld de,(fv_hbot)
+	or a
+	sbc hl,de
+	jr nz,fzhf_ok
+	ld iy,(fv_hfree)
+	ld e,(iy+8)
+	ld d,(iy+9)
+	ld (fv_hfree),de
+	ld e,(iy+0)
+	ld d,(iy+1)
+	ld hl,(fv_hbot)
+	add hl,de
+	ld (fv_hbot),hl
+	call fzhp_dlim
+fzhf_ok:
+	xor a
+	ret
+fzhf_bad:
+	ld a,-60
+	scf
+	ret
 
 ; ---------------------------------------------------------------- the console
 

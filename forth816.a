@@ -226,6 +226,10 @@ fv_lcxt		= FV+$1a4	; and its xt (IF fuses a comparison into its branch)
 fv_dsb		= FV+$1a8	; the data stack: its bank (DB while Forth runs),
 fv_ds0		= FV+$1aa	; X when it's empty,
 fv_dslim	= FV+$1ac	; and X's least (below: stack overflow)
+fv_htop		= FV+$1b0	; the heap (ALLOCATE): its top (exclusive),
+fv_hbot		= FV+$1b4	; its bottom (it grows down from fv_htop),
+fv_hfree	= FV+$1b8	; its free blocks (a list in address order, 0 ends it),
+fv_dlim		= FV+$1bc	; and the dictionary's end: fv_hbot - 256
 fv_seed		= FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end		= FV+$1f0
 fv_nest		= FV+$1f0	; FZ_NEST while FILER runs (FO in it is refused); not cleared
@@ -641,6 +645,9 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	sta fv_ds0
 	lda #FZ_DSLIM
 	sta fv_dslim
+	+LDI32 FZ_LIMIT, fv_htop	; an empty heap
+	+LDI32 FZ_LIMIT, fv_hbot
+	+LDI32 FZ_LIMIT-$100, fv_dlim
 	jsr fz_dsempty
 	lda FZI_DP		; HERE and LATEST from the image
 	sta hp
@@ -1300,10 +1307,13 @@ fz_phdr:			; parse a name and make a header for it (flags A)
 
 ; ---------------------------------------------------------------- compiling
 
-fz_room:			; THROW -8 if HERE is past the end of the dictionary
-	lda hp+2
-	cmp #(FZ_LIMIT-$100) >> 16
-	bcs fz_dfull
+fz_room:			; THROW -8 if HERE is past the end of the dictionary (fv_dlim:
+	lda hp+2		; 256 bytes below the heap)
+	cmp fv_dlim+2
+	bne @c
+	lda hp
+	cmp fv_dlim
+@c:	bcs fz_dfull
 	rts
 fz_dfull:
 	+THROWN -8
@@ -4943,14 +4953,396 @@ fzx_wcomma:
 	+HEAD 0, "UNUSED"
 fzx_unused:
 	+PUSHS
-	sec
-	lda #FZ_LIMIT & $ffff
+	sec			; (up to the heap)
+	lda fv_hbot
 	sbc hp
 	sta+2 0,x
-	lda #FZ_LIMIT >> 16
+	lda fv_hbot+2
 	sbc hp+2
 	sta+2 2,x
 	rtl
+
+; ---- the heap: ALLOCATE, FREE, RESIZE (as forth68.s's). Blocks are taken from the top of
+; the free memory down (fv_htop to fv_hbot), above HERE. A block: +0 its size (the 8 byte
+; header included, a multiple of 8, at least 16), +4 "HEAP" (in use) or "FREE", then the
+; data; a free block's +8 is the next free one. Free blocks are in address order, a freed
+; block joins its free neighbours, and the lowest goes back to the free memory.
+
+	+HEAD 0, "ALLOCATE"	; ( u -- a-addr ior )
+fzx_allocate:
+	+TOS d0
+	jsr fz_halloc
+	sta w0			; (the ior; carry is kept)
+	lda a0
+	sta+2 0,x
+	lda a0+2
+	sta+2 2,x
+	+PUSHS
+	lda w0
+	jmp fz_hior
+
+	+HEAD 0, "FREE"		; ( a-addr -- ior )
+fzx_free:
+	+TOS a0
+	jsr fz_hfree
+fz_hior:			; TOS = the ior A (carry set: not 0)
+	sta+2 0,x
+	lda #0
+	bcc @1
+	dec
+@1:	sta+2 2,x
+	rtl
+
+	+HEAD 0, "RESIZE"	; ( a-addr u -- a-addr2 ior )
+fzx_resize:
+	lda+2 4,x
+	sta a0
+	lda+2 6,x
+	sta a0+2
+	jsr fz_hcheck
+	bcc *+5
+	brl @bad
+	+TOS d0
+	jsr fz_hsize
+	bcc *+5
+	brl @bad
+	lda [a0]		; it fits: the same block
+	sta d2
+	ldy #2
+	lda [a0],y
+	sta d2+2
+	+CMP32 d0, d2
+	bcc *+5
+	brl @same
+	+MOV32 a0, a3
+	+TOS d0
+	jsr fz_halloc
+	bcc *+5
+	brl @bad
+	sec			; copy the old data (as much as fits), a word at a time
+	lda [a3]
+	sbc #8
+	sta d3
+	ldy #2
+	lda [a3],y
+	sbc #0
+	sta d3+2
+	+TOS d1
+	+CMP32 d1, d3
+	bcc @c
+	+MOV32 d1, d3
+@c:	+ADDI32 1, d3
+	+LSR32 d3
+	+MOV32 a0, a2
+	clc
+	lda a3
+	adc #8
+	sta a1
+	lda a3+2
+	adc #0
+	sta a1+2
+@cl:	lda d3
+	ora d3+2
+	beq @cd
+	lda [a1]
+	sta [a2]
+	+ADDI32 2, a1
+	+ADDI32 2, a2
+	+DEC32 d3
+	bra @cl
+@cd:	+PUSH32 a0
+	clc
+	lda a3
+	adc #8
+	sta a0
+	lda a3+2
+	adc #0
+	sta a0+2
+	jsr fz_hfree
+	+POP32 a0
+	lda a0
+	sta+2 4,x
+	lda a0+2
+	sta+2 6,x
+@same:	stz+2 0,x
+	stz+2 2,x
+	rtl
+@bad:	lda #-61		; (the old block kept)
+	sta+2 0,x
+	lda #$ffff
+	sta+2 2,x
+	rtl
+
+fz_hsize:			; D0 = the block size for D0 bytes; carry set if too big
+	lda d0+2
+	cmp #$7fff
+	bcs @r
+	clc
+	lda d0
+	adc #15
+	and #$fff8
+	sta d0
+	lda d0+2
+	adc #0
+	sta d0+2
+	bne @ok
+	lda d0
+	cmp #16
+	bcs @ok
+	lda #16
+	sta d0
+@ok:	clc
+@r:	rts
+
+fz_hdlim:			; fv_dlim = fv_hbot - 256
+	sec
+	lda fv_hbot
+	sbc #$100
+	sta fv_dlim
+	lda fv_hbot+2
+	sbc #0
+	sta fv_dlim+2
+	rts
+
+fz_halloc:			; ALLOCATE D0 bytes: A0 = the data, A = 0; or A0 = 0, A = -59 and
+	jsr fz_hsize		; carry set. Changes D0-D2, A1 (not A3)
+	bcc *+5
+	brl @fail
+	+LDI32 fv_hfree, a1	; A1: the link to the block (the list's start or a block's +8)
+@l:	ldy #2
+	lda [a1],y
+	sta a0+2
+	lda [a1]
+	sta a0
+	ora a0+2
+	beq @new
+	lda [a0]
+	sta d2
+	ldy #2
+	lda [a0],y
+	sta d2+2
+	+CMP32 d0, d2
+	bcs @fit
+	clc
+	lda a0
+	adc #8
+	sta a1
+	lda a0+2
+	adc #0
+	sta a1+2
+	bra @l
+@fit:	+SUB32 d0, d2		; a free block big enough: its top part, or all of it
+	lda d2+2
+	bne @top
+	lda d2
+	cmp #16
+	bcc @all
+@top:	lda d2
+	sta [a0]
+	ldy #2
+	lda d2+2
+	sta [a0],y
+	+ADD32 d2, a0
+	bra @size
+@all:	ldy #8
+	lda [a0],y
+	sta [a1]
+	ldy #10
+	lda [a0],y
+	ldy #2
+	sta [a1],y
+	bra @used
+@new:	sec			; below the heap, if that leaves 256 bytes above HERE
+	lda fv_hbot
+	sbc d0
+	sta d1
+	lda fv_hbot+2
+	sbc d0+2
+	sta d1+2
+	bcc @fail
+	clc
+	lda hp
+	adc #$100
+	sta d2
+	lda hp+2
+	adc #0
+	sta d2+2
+	+CMP32 d2, d1
+	bcc @fail
+	+MOV32 d1, a0
+	+MOV32 d1, fv_hbot
+	jsr fz_hdlim
+@size:	lda d0
+	sta [a0]
+	ldy #2
+	lda d0+2
+	sta [a0],y
+@used:	ldy #4			; "HEAP"
+	lda #$4548
+	sta [a0],y
+	ldy #6
+	lda #$5041
+	sta [a0],y
+	+ADDI32 8, a0
+	lda #0
+	clc
+	rts
+@fail:	stz a0
+	stz a0+2
+	lda #-59
+	sec
+	rts
+
+fz_hcheck:			; A0 = a block's data: A0 = its header, carry clear if it's a
+	+SUBI32 8, a0		; block in use
+	lda a0
+	and #7
+	bne @no
+	+CMP32 fv_hbot, a0
+	bcc @no
+	+CMP32 fv_htop, a0
+	bcs @no
+	ldy #4
+	lda [a0],y
+	cmp #$4548
+	bne @no
+	ldy #6
+	lda [a0],y
+	cmp #$5041
+	bne @no
+	clc
+	rts
+@no:	sec
+	rts
+
+fz_hfree:			; FREE the block A0: A = 0 (carry clear), or -60 (carry set).
+	jsr fz_hcheck		; Changes D1-D2, A0-A2 (not A3)
+	bcc *+5
+	brl @bad
+	ldy #4			; "FREE"
+	lda #$5246
+	sta [a0],y
+	ldy #6
+	lda #$4545
+	sta [a0],y
+	+LDI32 fv_hfree, a1	; its place in the list: A2 the free block before it (0: none)
+	stz a2
+	stz a2+2
+@l:	ldy #2
+	lda [a1],y
+	sta d1+2
+	lda [a1]
+	sta d1
+	ora d1+2
+	beq @ins
+	+CMP32 a0, d1
+	bcs @ins
+	+MOV32 d1, a2
+	clc
+	lda a2
+	adc #8
+	sta a1
+	lda a2+2
+	adc #0
+	sta a1+2
+	bra @l
+@ins:	ldy #8
+	lda d1
+	sta [a0],y
+	ldy #10
+	lda d1+2
+	sta [a0],y
+	lda a0
+	sta [a1]
+	ldy #2
+	lda a0+2
+	sta [a1],y
+	lda d1			; the one after it next to it? Then one block
+	ora d1+2
+	beq @b
+	clc
+	lda [a0]
+	adc a0
+	sta d2
+	ldy #2
+	lda [a0],y
+	adc a0+2
+	cmp d1+2
+	bne @b
+	lda d2
+	cmp d1
+	bne @b
+	clc
+	lda [a0]
+	adc [d1]
+	sta [a0]
+	ldy #2
+	lda [a0],y
+	adc [d1],y
+	sta [a0],y
+	ldy #8
+	lda [d1],y
+	sta [a0],y
+	ldy #10
+	lda [d1],y
+	sta [a0],y
+@b:	lda a2			; and the one before it
+	ora a2+2
+	beq @bot
+	clc
+	lda [a2]
+	adc a2
+	sta d2
+	ldy #2
+	lda [a2],y
+	adc a2+2
+	cmp a0+2
+	bne @bot
+	lda d2
+	cmp a0
+	bne @bot
+	clc
+	lda [a2]
+	adc [a0]
+	sta [a2]
+	ldy #2
+	lda [a2],y
+	adc [a0],y
+	sta [a2],y
+	ldy #8
+	lda [a0],y
+	sta [a2],y
+	ldy #10
+	lda [a0],y
+	sta [a2],y
+@bot:	lda fv_hfree		; the lowest free block at the bottom: back to free memory
+	cmp fv_hbot
+	bne @ok
+	lda fv_hfree+2
+	cmp fv_hbot+2
+	bne @ok
+	+MOV32 fv_hfree, a0
+	ldy #8
+	lda [a0],y
+	sta fv_hfree
+	ldy #10
+	lda [a0],y
+	sta fv_hfree+2
+	clc
+	lda [a0]
+	adc a0
+	sta fv_hbot
+	ldy #2
+	lda [a0],y
+	adc a0+2
+	sta fv_hbot+2
+	jsr fz_hdlim
+@ok:	lda #0
+	clc
+	rts
+@bad:	lda #-60
+	sec
+	rts
 
 	+HEADI 0, "CELL+", fzx_cellp_r-fzx_cellp
 fzx_cellp:
@@ -9332,8 +9724,11 @@ fz_sxc:				; the character A (pass 1 only). Keeps everything
 	lda fv_sxps
 	beq @r
 	lda dq+2		; (full: the rest is left out)
-	cmp #(FZ_LIMIT >> 16) - 1
-	bcs @r
+	cmp fv_dlim+2
+	bne @f
+	lda dq
+	cmp fv_dlim
+@f:	bcs @r
 	pla
 	pha
 	+SB
@@ -9432,7 +9827,14 @@ fzx_link:			; at addr
 	+MOV32 ds, d0		; (room for it twice: the BIN goes after it)
 	+ADD32 d1, d0
 	+ADD32 d1, d0
-	+CMPI32 FZ_LIMIT-$1000, d0
+	sec
+	lda fv_dlim
+	sbc #$f00
+	sta w0
+	lda fv_dlim+2
+	sbc #0
+	sta w0+2
+	+CMP32 w0, d0
 	bcc @6
 	jsr @cl
 	+THROWN -8
@@ -9758,7 +10160,7 @@ fzx_edit:			; INCLUDEd or EDITed if there's no name), in the free memory
 	cmp #$454c		; "LE"
 	beq *+5
 	brl @no
-	clc			; the buffer: from HERE + 256 (a page) to FZ_LIMIT
+	clc			; the buffer: from HERE + 256 (a page) to the heap
 	lda hp
 	adc #$1ff
 	and #$ff00
@@ -9776,10 +10178,10 @@ fzx_edit:			; INCLUDEd or EDITed if there's no name), in the free memory
 	lda d0+1
 	sta fv_etab+1
 	sec
-	lda #FZ_LIMIT & $ffff
+	lda fv_hbot
 	sbc d0
 	sta d1
-	lda #FZ_LIMIT >> 16
+	lda fv_hbot+2
 	sbc d0+2
 	sta d1+2
 	bne @big

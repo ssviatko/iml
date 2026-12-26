@@ -187,6 +187,10 @@ fv_ds0		equ $1a8	; the data stack: A5 when it's empty,
 fv_dslim	equ $1ac	; A5's least (below: stack overflow),
 fv_rs0		equ $1b0	; the return stack: SP when it's empty,
 fv_rslim	equ $1b4	; and SP's least
+fv_htop		equ $1b8	; the heap (ALLOCATE): its top (exclusive),
+fv_hbot		equ $1bc	; its bottom (it grows down from fv_htop),
+fv_hfree	equ $1c0	; its free blocks (a list in address order, 0 ends it),
+fv_dlim		equ $1c4	; and the dictionary's end: fv_hbot - 256
 fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
 
@@ -393,6 +397,9 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	move.l #FZ_DSLIM,fv_dslim(a4)	; program's)
 	move.l #FZ_RS0,fv_rs0(a4)
 	move.l #FZ_RSLIM,fv_rslim(a4)
+	move.l #FZ_LIMIT,fv_htop(a4)	; an empty heap
+	move.l #FZ_LIMIT,fv_hbot(a4)
+	move.l #FZ_LIMIT-$100,fv_dlim(a4)
 	move.l fv_ds0(a4),a5
 	moveq #0,d7
 	moveq #10,d0
@@ -800,8 +807,11 @@ fz_phdr:			; parse a name and make a header for it (flags D1)
 
 ; ---------------------------------------------------------------- compiling
 
-fz_room:			; THROW -8 if HERE is past the end of the dictionary
-	cmp.l #FZ_LIMIT-$100,FZI_DP
+fz_room:			; THROW -8 if HERE is past the end of the dictionary (fv_dlim:
+	move.l a0,-(sp)		; 256 bytes below the heap). Keeps every register
+	move.l FZI_DP,a0
+	cmpa.l fv_dlim(a4),a0
+	movem.l (sp)+,a0	; (the flags kept)
 	bcc fz_dfull
 	rts
 fz_dfull:
@@ -817,7 +827,7 @@ fz_cw:				; compile the 16 bit word D0 (HERE must be even). Keeps all but A0
 	move.l FZI_DP,a0
 	move.w d0,(a0)+
 	move.l a0,FZI_DP
-	cmp.l #FZ_LIMIT-$100,a0
+	cmpa.l fv_dlim(a4),a0
 	bcc fz_dfull
 	rts
 
@@ -825,7 +835,7 @@ fz_cl:				; compile the long D0 (HERE even). Keeps all but A0
 	move.l FZI_DP,a0
 	move.l d0,(a0)+
 	move.l a0,FZI_DP
-	cmp.l #FZ_LIMIT-$100,a0
+	cmpa.l fv_dlim(a4),a0
 	bcc fz_dfull
 	rts
 
@@ -2971,8 +2981,180 @@ fzx_here_r:	rts
 
 	HEAD fzx_unused,0,"UNUSED"
 	move.l d7,-(a5)
-	move.l #FZ_LIMIT,d7
+	move.l fv_hbot(a4),d7	; (up to the heap)
 	sub.l FZI_DP,d7
+	rts
+
+; ---- the heap: ALLOCATE, FREE, RESIZE. Blocks are taken from the top of the free memory
+; down (fv_htop to fv_hbot), above HERE. A block: +0 its size (the 8 byte header
+; included, a multiple of 8, at least 16), +4 "HEAP" (in use) or "FREE", then the data;
+; a free block's +8 is the next free one. Free blocks are in address order, a freed block
+; joins its free neighbours, and the lowest goes back to the free memory.
+
+	HEAD fzx_allocate,0,"ALLOCATE"	; ( u -- a-addr ior )
+	move.l d7,d0
+	bsr fz_halloc
+	move.l a0,-(a5)
+	move.l d1,d7
+	rts
+
+	HEAD fzx_free,0,"FREE"		; ( a-addr -- ior )
+	move.l d7,a0
+	bsr fz_hfree
+	move.l d1,d7
+	rts
+
+	HEAD fzx_resize,0,"RESIZE"	; ( a-addr u -- a-addr2 ior )
+	move.l (a5),a0
+	bsr fz_hcheck
+	bne .bad
+	move.l d7,d0
+	bsr fz_hsize
+	bcs .bad
+	cmp.l (a0),d0
+	bls .same		; (it fits: the same block)
+	move.l a0,a3
+	move.l d7,d0
+	bsr fz_halloc
+	tst.l d1
+	bne .bad
+	move.l (a3),d0		; copy the old data (as much as fits)
+	subq.l #8,d0
+	cmp.l d7,d0
+	bls .c
+	move.l d7,d0
+.c:	addq.l #3,d0
+	lsr.l #2,d0
+	lea 8(a3),a1
+	move.l a0,a2
+.cl:	subq.l #1,d0
+	bcs .cd
+	move.l (a1)+,(a2)+
+	bra .cl
+.cd:	move.l a0,-(sp)
+	lea 8(a3),a0
+	bsr fz_hfree
+	move.l (sp)+,(a5)
+.same:	moveq #0,d7
+	rts
+.bad:	moveq #-61,d7		; (the old block kept)
+	rts
+
+fz_hsize:			; D0 = the block size for D0 bytes; carry set if too big
+	cmp.l #$7ffffff0,d0
+	bhi .big
+	add.l #15,d0
+	and.b #$f8,d0
+	cmp.l #16,d0
+	bcc .r
+	moveq #16,d0
+.r:	andi.b #$fe,ccr
+	rts
+.big:	ori.b #1,ccr
+	rts
+
+fz_halloc:			; ALLOCATE D0 bytes: A0 = the data, D1 = 0; or A0 = 0, D1 = -59.
+	bsr fz_hsize		; Changes D0-D2, A1 (not A3)
+	bcs .fail
+	lea fv_hfree(a4),a1	; A1: the link to the block (the list's start or a block's +8)
+.l:	move.l (a1),d1
+	beq .new
+	move.l d1,a0
+	move.l (a0),d2
+	cmp.l d0,d2
+	bcc .fit
+	lea 8(a0),a1
+	bra .l
+.fit:	sub.l d0,d2		; a free block big enough: its top part, or all of it
+	cmp.l #16,d2
+	bcs .all
+	move.l d2,(a0)
+	add.l d2,a0
+	move.l d0,(a0)
+	bra .used
+.all:	move.l 8(a0),(a1)
+	bra .used
+.new:	move.l fv_hbot(a4),d1	; below the heap, if that leaves 256 bytes above HERE
+	sub.l d0,d1
+	bcs .fail
+	move.l FZI_DP,d2
+	add.l #$100,d2
+	cmp.l d2,d1
+	bcs .fail
+	move.l d1,a0
+	move.l d1,fv_hbot(a4)
+	sub.l #$100,d1
+	move.l d1,fv_dlim(a4)
+	move.l d0,(a0)
+.used:	move.l #"HEAP",4(a0)
+	addq.l #8,a0
+	moveq #0,d1
+	rts
+.fail:	sub.l a0,a0
+	moveq #-59,d1
+	rts
+
+fz_hcheck:			; A0 = a block's data: A0 = its header, Z if it's a block in use.
+	subq.l #8,a0		; Changes D1
+	move.l a0,d1
+	and.l #7,d1
+	bne .no
+	cmpa.l fv_hbot(a4),a0
+	bcs .no
+	cmpa.l fv_htop(a4),a0
+	bcc .no
+	cmp.l #"HEAP",4(a0)
+	bne .no
+	moveq #0,d1
+	rts
+.no:	moveq #1,d1
+	rts
+
+fz_hfree:			; FREE the block A0: D1 = 0, or -60. Changes D1-D2, A0-A2 (not A3)
+	bsr fz_hcheck
+	bne .bad
+	move.l #"FREE",4(a0)
+	lea fv_hfree(a4),a1	; its place in the list: A2 the free block before it (0: none)
+	sub.l a2,a2
+.l:	move.l (a1),d1
+	beq .ins
+	cmp.l a0,d1
+	bhi .ins
+	move.l d1,a2
+	lea 8(a2),a1
+	bra .l
+.ins:	move.l d1,8(a0)
+	move.l a0,(a1)
+	tst.l d1		; the one after it next to it? Then one block
+	beq .b
+	move.l a0,d2
+	add.l (a0),d2
+	cmp.l d1,d2
+	bne .b
+	move.l d1,a1
+	move.l (a1),d2
+	add.l d2,(a0)
+	move.l 8(a1),8(a0)
+.b:	move.l a2,d2		; and the one before it
+	beq .bot
+	add.l (a2),d2
+	cmp.l a0,d2
+	bne .bot
+	move.l (a0),d2
+	add.l d2,(a2)
+	move.l 8(a0),8(a2)
+.bot:	move.l fv_hfree(a4),d1	; the lowest free block at the bottom: back to free memory
+	cmp.l fv_hbot(a4),d1
+	bne .ok
+	move.l d1,a0
+	move.l 8(a0),fv_hfree(a4)
+	add.l (a0),d1
+	move.l d1,fv_hbot(a4)
+	sub.l #$100,d1
+	move.l d1,fv_dlim(a4)
+.ok:	moveq #0,d1
+	rts
+.bad:	moveq #-60,d1
 	rts
 
 	HEADI fzx_cellp,0,"CELL+"
@@ -5757,7 +5939,7 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	move.l fv_tkp(a4),a0
 	move.b d0,(a0)+
 	move.l a0,fv_tkp(a4)
-	cmp.l #FZ_LIMIT-$100,a0
+	cmpa.l fv_dlim(a4),a0
 	bcc .full
 	move.l (sp)+,a0
 .r:	rts
@@ -5808,7 +5990,8 @@ fz_tkc:				; the character D0 (pass 1 only). Keeps every register
 	move.l a2,d0		; (room for it, and for the BIN after it)
 	add.l d1,d0
 	add.l d1,d0
-	cmp.l #FZ_LIMIT-$1000,d0
+	add.l #$f00,d0
+	cmp.l fv_dlim(a4),d0
 	bcc .full
 	lea TKO_HDR(a2),a0
 	moveq #-$36,d0
@@ -5956,7 +6139,7 @@ fzl_end:
 	move.l EDITVEC+2,a1	; an editor?
 	cmp.l #"IMLE",8(a1)
 	bne .no
-	move.l FZI_DP,d0	; the buffer: from HERE + 256 to FZ_LIMIT
+	move.l FZI_DP,d0	; the buffer: from HERE + 256 to the heap
 	add.l #$1ff,d0
 	clr.b d0
 	move.l d0,a0
@@ -5964,7 +6147,7 @@ fzl_end:
 	lea fv_etab(a4),a6
 	move.l a6,a1
 	bsr fz_p24
-	move.l #FZ_LIMIT,d1
+	move.l fv_hbot(a4),d1
 	sub.l d0,d1
 	cmp.l #$400,d1
 	bcs fz_dfull

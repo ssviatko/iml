@@ -211,8 +211,9 @@ FALSE ( -- 0 )
     a cell   (32 bits)    @ !            ,   VARIABLE CONSTANT VALUE
     a double (64 bits)    2@ 2!              2VARIABLE 2CONSTANT
     a real   (12 bytes)   F@ F!          F,  FVARIABLE FCONSTANT
-  CREATE name n ALLOT makes room for anything else (BUFFER: too). HELP
-  LOCALS says how to keep values for one word.
+  CREATE name n ALLOT makes room for anything else (BUFFER: too), and
+  ALLOCATE takes memory while a program runs. HELP LOCALS says how to
+  keep values for one word.
 @ ( addr -- x )
   Fetch the cell (4 bytes) at addr. On the 68000 addr must be even.
 ! ( x addr -- )
@@ -263,7 +264,16 @@ C, ( c -- )
 W, ( u -- )
   Store a 16 bit word at HERE.
 UNUSED ( -- u )
-  How many bytes of the dictionary are free.
+  How many bytes of the dictionary are free (up to the heap).
+ALLOCATE ( u -- addr ior )
+  Take u bytes from the heap, the free memory above HERE: ior 0 and their
+  address, or ior -59 (no room) and 0. The heap grows down toward HERE.
+    1000 cells allocate throw value table
+FREE ( addr -- ior )
+  Give back a block ALLOCATE gave: ior 0, or -60 if addr isn't one.
+RESIZE ( addr u -- addr' ior )
+  Make the block at addr u bytes long, moving it (and its data) if it has
+  to: ior 0 and its address, or -61 and addr (the block as it was).
 CELL+ ( addr -- addr+4 )
   The next cell.
 CELLS ( n -- n*4 )
