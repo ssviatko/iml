@@ -146,9 +146,8 @@ The whole cycle, with the file names as examples (the comments say what each ste
         turnkey game.fs             \ GAME.O (and GAME.S): "Compiled code n ..."
         link game                   \ GAME, a BIN file to run at $010000
 
-    (That's the 68000. The 65816 and Z80 Forths still link for an address you give,
-    `$30000 link game` (65816, $020100 or above) or `$8000 link game` (Z80), until
-    they're converted.)
+    (That's the 68000 and the 65816. The Z80 Forth still links for an address you
+    give, `$8000 link game`, until it's converted.)
 
     The source GAME.FS is unchanged.
 
@@ -217,9 +216,9 @@ and run with RU in the filer, at the address it was linked for:
 
     FILER>RU name addr
 
-(The 68000 Forth works as this section describes. The 65816 and Z80 Forths still have
-the older form, `addr LINK name` with the program's stacks in Forth's own memory, until
-they are converted.)
+(The 68000 and 65816 Forths work as this section describes; "On the 65816" below has
+the 65816's few differences. The Z80 Forth still has the older form, `addr LINK name`
+with the program's stacks in Forth's own memory, until it's converted.)
 
 ### A program's memory
 
@@ -228,7 +227,8 @@ its own, from its ORG to its HEAPTOP, and nothing outside it. Forth's own variab
 buffers are in bank $DE, which a program never needs to think about. From the bottom
 up:
 
-    ORG       the start: a short piece (148 bytes) that checks the ROM
+    ORG       the start: a short piece (148 bytes; 210 on the 65816) that checks
+              the ROM
               the code: every word the file defines, with its header
               the data: VARIABLE, 2VARIABLE, FVARIABLE, SVARIABLE, VALUE, and what
                 CREATE , C, W, F, and ALLOT put in the data space
@@ -297,6 +297,10 @@ bytes, so 1K does it:
 
     link hellot         Linked 236 bytes at $010000, memory to $0103FF
 
+On the 65816 the code is 146 bytes and the start 210, so the program is 358 bytes
+("Linked 358 bytes at $010000"). Its return stack isn't in the window (see "On the
+65816"), so 1K still leaves it room: 358 + 256 + 256 = 870 bytes.
+
 ### Example: a 10MB array
 
 BIGARR.FS makes an array of 10MB (2,621,440 cells), stores each cell's index in it,
@@ -331,6 +335,10 @@ top, under $C00000.
     Last cell: 2621439
     All 2621440 cells check
 
+(Those are the 68000's numbers. On the 65816: "Compiled code 817 data 0 BSS 10485760
+bytes, 19 addresses to relocate", "Linked 1030 bytes at $018000", and the array at
+$18408.)
+
 The array could come from the heap instead: `size allocate throw arr-ptr !` in MAIN,
 with `variable arr-ptr`. With HEAPTOP $BFFFFF the heap is everything in the window above
 the code, so a 10MB ALLOCATE fits there too. A BUFFER: is simpler when the size is fixed.
@@ -359,6 +367,24 @@ stored), because the data is loaded only once. Load the file again (L or RU) to 
 as it was compiled. A program's window must not overlap Forth's own memory (bank $DE)
 or the other program's: give each its own ORG and HEAPTOP, and LINK keeps the rest in
 place.
+
+### On the 65816
+
+A linked program works the same way on the 65816, with three differences that come
+from the processor:
+
+- The return stack stays in bank 0, where the 65816's stack pointer (16 bits) must have
+  it: it begins below the caller's stack, as Forth's own does (see "The 68000 and
+  65816"). RSTACK is kept in the object but takes no room in the window, so the top of
+  the window holds only the data stack.
+- The data stack must be inside one 64K bank: HEAPTOP + 1 - DSTACK and HEAPTOP in the
+  same bank. LINK says "the data stack must be in one bank (HEAPTOP, DSTACK)" when they
+  aren't (a HEAPTOP ending in $FFFF and a DSTACK under 64K always are).
+- TURNKEY compiles the code at the start of a bank (after the start piece). Linked at a
+  bank's start (ORG $xx0000) the code can be any size and may run over bank ends, as it
+  did when it compiled. Linked anywhere else, the code must end before its bank's end,
+  or LINK says "the program would run over a bank's end: link it at a bank's start".
+  ORG $10000, the default, is a bank's start.
 
 ### TURNKEY
 
@@ -439,10 +465,15 @@ then the data (DC lines), then the BSS's labels as equates past the end (`L1234 
 *+$000010`). It assembles back to exactly the bytes of the object's code and data:
 
     vasmm68k_mot -Fbin -m68000 -no-opt -o game.bin game.s      (68000)
+    acme -f plain -o game.bin game.s                           (65816)
+
+On the 65816 the BSS's labels come at the end as plain equates (`L1234 = $041A30`), and
+TB is the bank the code was compiled in (acme's program counter is 16 bits). acme makes
+64K at most, so a listing of a bigger program doesn't assemble whole.
 
 ### The object file
 
-For other tools, name.O on the 68000 is (big endian):
+For other tools, name.O is (big endian on the 68000, little endian on the 65816):
 
 | Offset | What |
 |--------|------|
@@ -463,13 +494,17 @@ cell that holds one of the program's addresses, bits 30-31 what it points at: 0 
 code, 1 the data, 2 the BSS. LINK adds each segment's distance from where it was
 compiled to where it runs.
 
+On the 65816 bits 0-23 are the offset and bits 24-29 say what's there: 0 a 3-byte
+address, n an address the code loads in two halves (LDA #low ... LDA #high), the low
+16 bits at the offset and the high 16 bits n bytes on. Bits 30-31 are as above.
+
 ### What TURNKEY needs
 
 TURNKEY uses the free memory above the dictionary while it works, from the first 64K
-boundary past HERE up to the heap: room for the code and data twice, the BSS once (the
+boundary past HERE (two banks past it on the 65816) up to the heap: room for the code and data twice, the BSS once (the
 two compiles share it), the object, and name.S. Each segment is rounded up to 64K, and
 about 200K more is needed; "TURNKEY: not enough memory to compile it" says when it
-doesn't fit. A 10MB BSS compiles from an empty dictionary on the 68000.
+doesn't fit. A 10MB BSS compiles from an empty dictionary on the 68000 and the 65816.
 
 ### SAVE
 

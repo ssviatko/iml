@@ -704,6 +704,7 @@ DSTACK ( "u" -- )
   In a file for TURNKEY: the program's data stack size in bytes (1024).
 RSTACK ( "u" -- )
   In a file for TURNKEY: the program's return stack size in bytes (1024).
+  (The 65816's return stack stays in bank 0: RSTACK takes no room there.)
 BYE ( -- )
   Leave Forth (back to the monitor or the filer).
 COLD ( -- )
