@@ -98,6 +98,10 @@ FDP		= $0900	; the direct page
 FZG		= $de6000	; Forth's globals: $DE6000-$DE7DFF (bank $DE is the system's; Forth
 				; and BASIC never run together)
 FV		= FZG		; the kernel's variables ($DE6000-$DE61FF)
+FZ_DIRTY	= FZG+$3f0	; "DIRT": a linked program's window covered the dictionary at
+				; $020000, so the next FO starts an empty one (fz_init keeps it;
+				; nothing is written inside a program's window)
+FZ_DIRTM	= $44495254
 FZ_MLIT		= FZG+$200	; the MLI call (9 bytes: JSL MLIVEC, the call, fv_parm, RTL)
 FZ_GBLK		= FZG+$210	; a system ROM call's parameter block (28)
 FZ_TIB		= FZG+$400	; the keyboard's input line (256)
@@ -515,6 +519,9 @@ fz_image:			; a saved program: its word, or the interpreter
 	jsr fz_nested
 	bcs fz_leave
 	jsr fz_rstack
+	lda #0			; (RU just loaded this dictionary)
+	sta+3 FZ_DIRTY
+	sta+3 FZ_DIRTY+2
 	jsr fz_init
 	lda FZI_BOOT
 	ora FZI_BOOT+2
@@ -551,8 +558,10 @@ fz_prog:			; a linked program: fzl_start did ENTER's work; a0 = its
 	bcs @k
 	+CMPI32 FZ_IMG+1, d0
 	bcc @k
-	lda #0
-	sta+3 FZI_SIG1
+	lda #FZ_DIRTM & $ffff
+	sta+3 FZ_DIRTY
+	lda #FZ_DIRTM >> 16
+	sta+3 FZ_DIRTY+2
 @k:	+MOV32 d0, d1		; the data stack: from the top - 16 (its bank: DB)
 	+SUBI32 16, d1
 	lda d1
@@ -677,7 +686,13 @@ fz_valid:			; Z if $020000 holds this kernel's dictionary
 	lda FZI_SIG2+2
 	cmp+3 KB+fz_ksig2+2
 	bne @r
-	lda FZI_DP+2		; HERE in FZ_DICT..FZ_LIMIT
+	lda+3 FZ_DIRTY		; (a program was over it)
+	cmp #FZ_DIRTM & $ffff
+	bne @2
+	lda+3 FZ_DIRTY+2
+	cmp #FZ_DIRTM >> 16
+	beq @no
+@2:	lda FZI_DP+2		; HERE in FZ_DICT..FZ_LIMIT
 	cmp #FZ_DICT >> 16
 	bcc @no
 	bne @1
@@ -710,6 +725,9 @@ fz_fresh:			; an empty dictionary: the stub and the header at $020000
 	sta FZI_SIG2
 	lda+3 KB+fz_ksig2+2
 	sta FZI_SIG2+2
+	lda #0
+	sta+3 FZ_DIRTY
+	sta+3 FZ_DIRTY+2
 	lda #FZ_DICT & $ffff
 	sta FZI_DP
 	lda #FZ_DICT >> 16

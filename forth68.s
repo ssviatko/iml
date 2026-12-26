@@ -77,6 +77,10 @@ FZ_LIMIT	equ $cf8000	; and ends before here (the stacks)
 FZG		equ $de6000	; Forth's globals: $DE6000-$DE7DFF (bank $DE is the system's; Forth
 				; and BASIC never run together)
 FV		equ FZG		; the kernel's variables ($DE6000-$DE61FF), A4 points here
+FZ_DIRTY	equ FZG+$3f0	; "DIRT": a linked program's window covered the dictionary at
+				; $020000, so the next FO starts an empty one (fz_init keeps it;
+				; nothing is written inside a program's window)
+FZ_DIRTM	equ $44495254
 FZI_DP		equ FV+$1c8	; HERE (fv_dp), absolute: a linked program never touches the
 FZI_LATEST	equ FV+$1cc	; image header at $020000 (fv_lt)
 FZ_TIB		equ FZG+$400	; the keyboard's input line (256)
@@ -342,6 +346,7 @@ fz_image:			; a saved program: its word, or the interpreter
 	lea FV,a4
 	move.l sp,fv_osp(a4)
 	lea FZ_RS0,sp
+	clr.l FZ_DIRTY		; (RU just loaded this dictionary)
 	bsr fz_init
 	bsr fz_unsync
 	bsr fz_hook
@@ -384,7 +389,7 @@ fz_prog:			; a linked program (its start, fzl_start, jumps here): A0 = its
 	bcc .k			; with an empty one
 	cmp.l #FZ_IMG,28(a0)
 	bls .k
-	clr.l FZI_SIG1
+	move.l #FZ_DIRTM,FZ_DIRTY
 .k:	move.l a0,a6		; the data to where it runs, by DMA (the first time: then
 	move.l 8(a6),a0		; it's there, and G at the start again keeps what it holds,
 	move.l 12(a6),a1	; as when it's together with the code)
@@ -456,6 +461,8 @@ fz_valid:			; Z if $020000 holds this kernel's dictionary
 	move.l FZI_SIG2,d0
 	cmp.l fz_ksig2,d0
 	bne .r
+	cmp.l #FZ_DIRTM,FZ_DIRTY	; (a program was over it)
+	beq .no
 	move.l FZH_DP,d0	; HERE in FZ_DICT..FZ_LIMIT
 	cmp.l #FZ_DICT,d0
 	bcs .no
@@ -474,6 +481,7 @@ fz_fresh:			; an empty dictionary: the stub and the header at $020000
 	dbra d0,.c
 	move.l fz_ksig1,FZI_SIG1
 	move.l fz_ksig2,FZI_SIG2
+	clr.l FZ_DIRTY
 	move.l #FZ_DICT,FZH_DP
 	move.l #fz_lastrom,FZH_LATEST
 	clr.l FZI_BOOT

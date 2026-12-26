@@ -146,8 +146,8 @@ The whole cycle, with the file names as examples (the comments say what each ste
         turnkey game.fs             \ GAME.O (and GAME.S): "Compiled code n ..."
         link game                   \ GAME, a BIN file to run at $010000
 
-    (That's the 68000 and the 65816. The Z80 Forth still links for an address you
-    give, `$8000 link game`, until it's converted.)
+    (On the Z80 the window must be inside $6000-$C0FF, say `ORG $8000` and
+    `HEAPTOP $9FFF`: see "On the Z80" in Compiling programs.)
 
     The source GAME.FS is unchanged.
 
@@ -216,9 +216,9 @@ and run with RU in the filer, at the address it was linked for:
 
     FILER>RU name addr
 
-(The 68000 and 65816 Forths work as this section describes; "On the 65816" below has
-the 65816's few differences. The Z80 Forth still has the older form, `addr LINK name`
-with the program's stacks in Forth's own memory, until it's converted.)
+(All three Forths work as this section describes. The examples are the 68000's and
+65816's, with their 16MB; "On the 65816" and "On the Z80" below have what's different
+on those two.)
 
 ### A program's memory
 
@@ -246,8 +246,8 @@ values nothing uses, so they do no harm there.
 
 | Directive      | What                                         | Default             |
 |----------------|----------------------------------------------|---------------------|
-| ORG addr       | where the program starts                     | $010000             |
-| HEAPTOP addr   | its last byte                                | $CFFFFF             |
+| ORG addr       | where the program starts                     | $010000 (Z80 $6000) |
+| HEAPTOP addr   | its last byte                                | $CFFFFF (Z80 $C0FF) |
 | DATAORG addr   | where the data goes                          | just after the code |
 | BSSORG addr    | where the BSS goes                           | just after the data |
 | DSTACK u       | the data stack's size in bytes (256 at least) | 1024                |
@@ -386,6 +386,31 @@ from the processor:
   or LINK says "the program would run over a bank's end: link it at a bank's start".
   ORG $10000, the default, is a bank's start.
 
+### On the Z80
+
+The Z80 has 64K, so a program's window is inside the RAM the dictionary uses,
+$6000-$C0FF; Forth's own buffers, variables and interactive stacks are at $C100-$DFFF,
+which plays the part banks $D0-$DE play on the bigger machines. Everything else is as
+above, in 16 bits:
+
+- The window's defaults are ORG $6000 and HEAPTOP $C0FF, all of it. LINK wants ORG at
+  $6000 or above and HEAPTOP below $C100. A directive's number must fit in 16 bits
+  (else -24), so a file written for the 68000's addresses needs its own ORG and HEAPTOP
+  here.
+- The start piece is 132 bytes. Both stacks are in the window, as on the 68000.
+- While TURNKEY compiles, a BUFFER: has addresses but no memory (the compiles share the
+  dictionary's free space, which a big BSS wouldn't fit in): don't store into one while
+  the file compiles. The BSS still needs no room in the file or in TURNKEY's memory, so
+  a 16000 byte BUFFER: compiles in an empty dictionary.
+- TURNKEY doesn't write name.S on the Z80 yet.
+
+The examples in Z80 sizes: HELLO10 with `ORG $7000` and `HEAPTOP $7FFF` compiles to 64
+bytes of code ("Linked 196 bytes at $7000, memory to $7FFF"), and also runs in 1K
+(`HEAPTOP $73FF`, `DSTACK 256`, `RSTACK 256`). The array, as 16000 bytes (4000 cells)
+with `ORG $6000` and `HEAPTOP $C0FF`, is a 536 byte BIN ("Filling 4000 cells at $6218 /
+Last cell: 3999 / All 4000 cells check"). Loaded at $9000 and $7000 with L, two
+programs run in turn with G from the monitor, as above.
+
 ### TURNKEY
 
 TURNKEY name.FS compiles the file into native code, as INCLUDE does, but on its own:
@@ -450,7 +475,8 @@ HERE just past the BSS (so ALLOT and CREATE work). Then it runs the main word. W
 returns, or executes BYE, the program ends and goes back to whatever called it (the
 filer, or the monitor's G). An error nothing CATCHes prints its message and ends it.
 
-The dictionary you had (it stays in memory between runs of Forth, at $020000) is kept if
+The dictionary you had (it stays in memory between runs of Forth, at $020000; $6000 on
+the Z80) is kept if
 the program's window is wholly above or below it. If the window covers it (the default
 window, $010000-$CFFFFF, always does), the next FO starts with an empty dictionary.
 
@@ -494,7 +520,8 @@ cell that holds one of the program's addresses, bits 30-31 what it points at: 0 
 code, 1 the data, 2 the BSS. LINK adds each segment's distance from where it was
 compiled to where it runs.
 
-On the 65816 bits 0-23 are the offset and bits 24-29 say what's there: 0 a 3-byte
+On the Z80 every address is 2 bytes, so a relocation is just its offset (bits 0-15) and
+its segment (bits 30-31). On the 65816 bits 0-23 are the offset and bits 24-29 say what's there: 0 a 3-byte
 address, n an address the code loads in two halves (LDA #low ... LDA #high), the low
 16 bits at the offset and the high 16 bits n bytes on. Bits 30-31 are as above.
 
@@ -961,8 +988,8 @@ The core starts with a jump table and its signature:
     $2006  the kernel's signature: the address of its end, and of its newest
            word's header (a saved program compares these with its own copy)
     $200A  "IMLFORTH"
-    $2012  JP prog      (a linked program's start: HL its word, DE HERE after it,
-                        BC where it starts)
+    $2012  JP prog      (a linked program's start: HL its parameters, BC where it
+                        starts)
 
 
 Memory
@@ -988,7 +1015,9 @@ Memory
     $D680-$D77F  pictured numbers (<# ... #>), built down from $D780
     $D780-$D7FF  PAD
     $D800-$D9FF  the kernel's variables (graphics and HELP have theirs here too)
-    $DA00-$DCFF  the data stack (192 cells)
+    $DA00-$DA3F  more of them: HERE and the newest word (a linked program never
+                 touches the image header), where the stacks are, TURNKEY's
+    $DA40-$DCFF  the data stack (176 cells)
     $DD00-$DFFF  the return stack
     $E000-$FFFF  as always: the soft switches, the system RAM (the MLI, the filer
                  and the editor use theirs; Forth uses none, but HELP borrows the

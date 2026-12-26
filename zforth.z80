@@ -50,8 +50,8 @@ FZBANK2:	equ $7b		; the core's bank (at $2000)
 FZ_IMG:		equ $6000	; the image header (saved with a program): the stub, then
 FZI_SIG1:	equ $6070	; the kernel's signature it was saved with (2)
 FZI_SIG2:	equ $6072	; (2)
-FZI_DP:		equ $6074	; HERE: the next free byte of the dictionary
-FZI_LATEST:	equ $6076	; the newest word's header
+FZH_DP:		equ $6074	; HERE as the dictionary was saved (fz_sync)
+FZH_LATEST:	equ $6076	; and its newest word's header
 FZI_BOOT:	equ $6078	; the word a saved program runs (0: the interpreter)
 FZ_DICT:	equ $6080	; the dictionary starts here
 FZ_LIMIT:	equ $c100	; and ends before here
@@ -71,7 +71,8 @@ FZ_HBUF:	equ $d580	; HELP: a piece of the help text (256)
 FZ_HOLD:	equ $d780	; pictured numbers are built down from here (to $d680)
 FZ_PAD:		equ $d780	; PAD (128)
 FV:		equ $d800	; the kernel's variables ($d800-$d9ff)
-FZ_DSLIM:	equ $da10	; the data stack: $da00-$dcff (overflow below FZ_DSLIM)
+FV2:		equ $da00	; more variables ($da00-$da3f)
+FZ_DSLIM:	equ $da50	; the data stack: $da40-$dcff (overflow below FZ_DSLIM)
 FZ_DS0:		equ $dd00
 FZ_RS0:		equ $e000	; the return stack: $dd00-$dfff
 FZ_RSLIM:	equ $dd20
@@ -159,6 +160,45 @@ fv_hsc:		equ FV+$fc	; RESIZE's work (2)
 fv_hsd:		equ FV+$fe	; (2)
 fv_seed:	equ FV+$1e0	; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_end:		equ FV+$1f0
+fv_dp:		equ FV2+$00	; HERE (FZI_DP): a linked program never touches the image
+fv_lt:		equ FV2+$02	; header at $6000 (FZI_LATEST)
+fv_ds0:		equ FV2+$04	; the data stack: IX when it's empty,
+fv_dslim:	equ FV2+$06	; and IX's least (below: stack overflow);
+fv_rs0:		equ FV2+$08	; the return stack: SP when it's empty,
+fv_rslim:	equ FV2+$0a	; and SP's least (a program's are in its memory)
+fv_split:	equ FV2+$0c	; data goes to the segments (TURNKEY compiling) (1),
+fv_dtoph:	equ FV2+$0d	; the page the data segment's HERE stays below (1),
+fv_ddp:		equ FV2+$0e	; the data segment's HERE (fz_dsw swaps them with HERE and
+				; fv_dlimh),
+fv_bdp:		equ FV2+$10	; the BSS's HERE,
+fv_btop:	equ FV2+$12	; and its end (exclusive)
+fv_org:		equ FV2+$14	; the directives: ORG (0: none),
+fv_htopd:	equ FV2+$16	; HEAPTOP,
+fv_dorg:	equ FV2+$18	; DATAORG (0: none),
+fv_borg:	equ FV2+$1a	; BSSORG (0: none),
+fv_dss:		equ FV2+$1c	; DSTACK,
+fv_rss:		equ FV2+$1e	; RSTACK
+fv_tkda:	equ FV2+$20	; TURNKEY: the first compile's data,
+fv_tkba:	equ FV2+$22	; and BSS,
+fv_tkdl:	equ FV2+$24	; their lengths (the code's: fv_tklen),
+fv_tkbl:	equ FV2+$26
+fv_tkdlh:	equ FV2+$28	; fv_dlimh before it (1)
+fv_tkseg:	equ FV2+$29	; work: the segment being compared (1)
+fv_tkso:	equ FV2+$2a	; where it is in the object,
+fv_tksl:	equ FV2+$2c	; its length,
+fv_tksb:	equ FV2+$2e	; and the second compile's copy
+fv_tkcp:	equ FV2+$30	; the code's length, padded to 4
+fv_tkdp4:	equ FV2+$32	; and the data's
+fv_tkdb:	equ FV2+$34	; the second compile's data (LINK: the data as loaded),
+fv_tkm1:	equ FV2+$36	; work: a compile's lengths (LINK: where the data runs,
+fv_tkm2:	equ FV2+$38	; the BSS,
+fv_tkm3:	equ FV2+$3a	; and HERE)
+fv_end2:	equ FV2+$3c	; (fz_init clears FV2+4 up to here)
+FZ_DIRTY:	equ FV2+$3c	; "DIRT": a linked program's window covered the dictionary at
+				; $6000, so the next FO starts an empty one (fz_init keeps it;
+				; nothing is written inside a program's window) (4)
+FZI_DP:		equ fv_dp
+FZI_LATEST:	equ fv_lt
 fv_tkdp:	equ fv_h+$00	; TURNKEY (it borrows HELP's variables): HERE before it,
 fv_tklt:	equ fv_h+$02	; and the newest word,
 fv_tka:		equ fv_h+$04	; where it's compiled first,
@@ -298,19 +338,65 @@ fz_prog:			; a linked program: HL = its word, DE = HERE after it, BC = where
 	jp fzf_prog
 
 fz_nested:			; carry set (and a message) if Forth is running already: the
-	push hl			; caller's stack is Forth's return stack
-	ld hl,4
+	push hl			; caller's stack is Forth's (or the running program's) stacks.
+	push de			; Keeps HL, DE, BC
+	push bc
+	ld hl,8
 	add hl,sp
-	ld a,h
+	ex de,hl		; DE: the caller's SP
+	ld h,d
+	ld l,e
+	ld bc,(fv_dslim)
+	or a
+	sbc hl,bc
+	jr c,fznt_n
+	ld hl,(fv_rs0)
+	or a
+	sbc hl,de
+	jr c,fznt_n
+	pop bc
+	pop de
 	pop hl
-	cp FZ_DSLIM/256
-	ccf
-	ret nc
-	cp FZ_RS0/256
-	ret nc
 	call fz_pstr
 	defm "Forth is running already",13,0
 	scf
+	ret
+fznt_n:	pop bc
+	pop de
+	pop hl
+	or a
+	ret
+
+fz_sync:			; HERE and the newest word to the image header at $6000 (not
+	ld a,(fv_prog)		; in a linked program). Keeps the registers but A
+	or a
+	ret nz
+	push hl
+	ld hl,(fv_dp)
+	ld (FZH_DP),hl
+	ld hl,(fv_lt)
+	ld (FZH_LATEST),hl
+	pop hl
+	ret
+
+fz_dsw:				; while TURNKEY compiles (fv_split): HERE and fv_dlimh swapped
+	ld a,(fv_split)		; with the data segment's (fv_ddp, fv_dtoph), so the words
+	or a			; that put things in the data space use the data segment.
+	ret z			; Keeps the registers but A
+	push hl
+	push de
+	ld hl,(fv_dp)
+	ld de,(fv_ddp)
+	ld (fv_dp),de
+	ld (fv_ddp),hl
+	ld a,(fv_dlimh)
+	ld e,a
+	ld a,(fv_dtoph)
+	ld (fv_dlimh),a
+	ld a,e
+	ld (fv_dtoph),a
+	pop de
+	pop hl
 	ret
 
 ; ---------------------------------------------------------------- banks
@@ -739,7 +825,7 @@ fzx_depth:
 	call fz_dup
 	push ix
 	pop bc
-	ld hl,FZ_DS0
+	ld hl,(fv_ds0)
 	or a
 	sbc hl,bc
 	srl h
@@ -1347,12 +1433,16 @@ fzx_count:			; ( c-addr -- c-addr+1 u )
 	ret
 
 ;@ HERE
-	defb fze_here-fzx_here
-fzx_here:
+	defb 0
+fzx_here:			; (while TURNKEY compiles: the data segment's)
 	call fz_dup
 	ld hl,(FZI_DP)
-	ld de,0
-fze_here:	ret
+	ld a,(fv_split)
+	or a
+	jr z,fzhr_1
+	ld hl,(fv_ddp)
+fzhr_1:	ld de,0
+	ret
 
 ;@ CELL+
 	defb fze_cellp-fzx_cellp

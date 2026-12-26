@@ -2916,7 +2916,10 @@ fzb_dots:			; <depth> and the items, the top last
 	call fz_dup		; (now every item is in memory)
 	push ix
 	pop bc
-	ld de,FZ_DS0-8
+	ld hl,(fv_ds0)
+	ld de,-8
+	add hl,de
+	ex de,hl
 fzds_1:	ld h,d			; DE < BC: done
 	ld l,e
 	or a

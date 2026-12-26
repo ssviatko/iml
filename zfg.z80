@@ -1423,7 +1423,10 @@ g_gtab:				; g_tab (just past HERE: 771 bytes) = each fraction's channels:
 	add hl,bc
 	jr c,ggt_f
 	ld a,h
-	cp FZ_LIMIT/256
+	push hl
+	ld hl,fv_dlimh		; (below the heap)
+	cp (hl)
+	pop hl
 	jr nc,ggt_f
 	ld hl,0
 	ld (fv_w1),hl

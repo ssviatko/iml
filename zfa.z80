@@ -32,6 +32,9 @@ fzb_cold:			; HL = a counted pathname to INCLUDE first, or 0 (SP is Forth's)
 
 ;@stub
 fzb_image:			; a saved program: its word, or the interpreter
+	ld hl,0			; (RU just loaded this dictionary)
+	ld (FZ_DIRTY),hl
+	ld (FZ_DIRTY+2),hl
 	call fz_init
 	ld bc,(FZI_BOOT)
 	ld a,b
@@ -41,38 +44,102 @@ fzb_image:			; a saved program: its word, or the interpreter
 	jp fzx_bye
 
 ;@stub
-fzb_prog:			; a linked program: HL = its word, DE = HERE after it, BC = where
-	push hl			; it starts. The dictionary there was is kept if it ends below
-	push de			; the program (BYE puts it back), else BYE empties it
-	push bc
-	call fz_init
-	pop bc
-	ld hl,0
-	ld (fv_pdp),hl
-	call fz_valid
-	jr nz,fzpg_1
-	ld hl,(FZI_DP)
-	or a
-	sbc hl,bc
-	jr z,fzpg_0
-	jr nc,fzpg_1
-fzpg_0:	ld hl,(FZI_DP)
-	ld (fv_pdp),hl
-	ld hl,(FZI_LATEST)
-	ld (fv_plt),hl
-fzpg_1:	pop de
-	ld (FZI_DP),de
-	ld hl,fz_lastrom
-	ld (FZI_LATEST),hl
-	ld hl,(fz_ksig1)
-	ld (FZI_SIG1),hl
-	ld hl,(fz_ksig2)
-	ld (FZI_SIG2),hl
+fzb_prog:			; a linked program: HL = its parameters (fzl_p: its word, HERE,
+	push hl			; the data as loaded, where it runs, its length, the BSS, its
+	push bc			; length, the top, DSTACK, RSTACK; 2 bytes each), BC = where
+	call fz_init		; it starts. Everything it uses is in its memory, from BC to
+	pop bc			; the top: the return stack at the top, the data stack under
+	pop iy			; it, the heap under that
 	ld a,1
 	ld (fv_prog),a
-	pop bc
+	ld l,(iy+14)		; HL: the top
+	ld h,(iy+15)
+	push hl			; over the dictionary at $6000? Then the next FO starts an
+	push bc			; empty one
+	ld de,FZ_IMG+1
+	or a
+	sbc hl,de
+	jr c,fzpg_k
+	ld hl,(FZH_DP)
+	or a
+	sbc hl,bc
+	jr c,fzpg_k
+	jr z,fzpg_k
+	ld hl,'D'+'I'*256
+	ld (FZ_DIRTY),hl
+	ld hl,'R'+'T'*256
+	ld (FZ_DIRTY+2),hl
+fzpg_k:	pop bc
+	pop hl
+	ld (fv_rs0),hl		; the return stack: the top, RSTACK bytes
+	ld e,(iy+18)
+	ld d,(iy+19)
+	or a
+	sbc hl,de
+	push hl
+	ld de,$20
+	add hl,de
+	ld (fv_rslim),hl
+	pop hl
+	ld (fv_ds0),hl		; the data stack under it, DSTACK bytes
+	ld e,(iy+16)
+	ld d,(iy+17)
+	or a
+	sbc hl,de
+	push hl
+	ld de,$10
+	add hl,de
+	ld (fv_dslim),hl
+	pop hl
+	ld (fv_htop),hl		; the heap under that
+	ld (fv_hbot),hl
+	call fzhp_dlim2
+	ld hl,(fv_rs0)		; (fz_far's frame and the return aren't needed: this never
+	ld sp,hl		; returns, BYE leaves with fv_osp)
+	call fz_dsz
+	ld l,(iy+4)		; the data to where it runs, by DMA (the first time: then
+	ld h,(iy+5)		; it's there, and G at the start again keeps what it holds)
+	ld e,(iy+6)
+	ld d,(iy+7)
+	ld (iy+4),e
+	ld (iy+5),d
+	ld c,(iy+8)
+	ld b,(iy+9)
+	or a
+	sbc hl,de
+	add hl,de
+	jr z,fzpg_z
+	ld (fv_tkdma),hl
+	ld (fv_tkdma+4),de
+	ld hl,0
+	ld (fv_tkdma+2),hl
+	ld (fv_tkdma+6),hl
+	ld a,1
+	call fzf_dma
+fzpg_z:	ld e,(iy+10)		; the BSS: 0, by DMA
+	ld d,(iy+11)
+	ld (fv_tkdma+4),de
+	ld hl,0
+	ld (fv_tkdma+6),hl
+	ld c,(iy+12)
+	ld b,(iy+13)
+	ld a,2
+	call fzf_dma
+	ld l,(iy+2)		; HERE
+	ld h,(iy+3)
+	ld (FZI_DP),hl
+	ld hl,fz_lastrom
+	ld (FZI_LATEST),hl
+	ld c,(iy+0)		; the word it runs
+	ld b,(iy+1)
 	call fz_try
 	jp fzx_bye
+
+fzhp_dlim2:			; fv_dlimh from an empty heap: HERE stays a page below its top
+	ld a,(fv_htop+1)
+	dec a
+	ld (fv_dlimh),a
+	ret
 
 fz_valid:			; Z if $6000 holds this kernel's dictionary
 	ld hl,(FZI_SIG1)
@@ -85,12 +152,22 @@ fz_valid:			; Z if $6000 holds this kernel's dictionary
 	or a
 	sbc hl,de
 	ret nz
-	ld hl,(FZI_DP)		; HERE in FZ_DICT..FZ_LIMIT
+	ld hl,(FZ_DIRTY)	; (a program was over it)
+	ld de,'D'+'I'*256
+	or a
+	sbc hl,de
+	jr nz,fzv_1
+	ld hl,(FZ_DIRTY+2)
+	ld de,'R'+'T'*256
+	or a
+	sbc hl,de
+	jr z,fzv_no
+fzv_1:	ld hl,(FZH_DP)		; HERE in FZ_DICT..FZ_LIMIT
 	ld de,FZ_DICT
 	or a
 	sbc hl,de
 	jr c,fzv_no
-	ld hl,(FZI_DP)
+	ld hl,(FZH_DP)
 	ld de,FZ_LIMIT
 	or a
 	sbc hl,de
@@ -110,16 +187,20 @@ fz_fresh:			; an empty dictionary: the stub and the header at $6000
 	ld hl,(fz_ksig2)
 	ld (FZI_SIG2),hl
 	ld hl,FZ_DICT
+	ld (FZH_DP),hl
 	ld (FZI_DP),hl
 	ld hl,fz_lastrom
+	ld (FZH_LATEST),hl
 	ld (FZI_LATEST),hl
 	ld hl,0
 	ld (FZI_BOOT),hl
+	ld (FZ_DIRTY),hl
+	ld (FZ_DIRTY+2),hl
 	ret
 
 fz_dsz:				; an empty data stack: what's below it reads as 0 (as on the
-	ld ix,FZ_DS0		; 68000), so does the TOS
-	ld hl,FZ_DS0
+	ld ix,(fv_ds0)		; 68000), so does the TOS
+	ld hl,(fv_ds0)
 	ld b,16
 fzdz_1:	ld (hl),0
 	inc hl
@@ -136,6 +217,23 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	ldir
 	ld a,$c3		; (fz_far's JP)
 	ld (fv_fj),a
+	ld hl,FV2+4		; (and FV2's, from fv_ds0 on)
+	ld de,FV2+5
+	ld bc,fv_end2-FV2-5
+	ld (hl),0
+	ldir
+	ld hl,FZ_DS0		; the interactive Forth's stacks (fz_prog: a program's)
+	ld (fv_ds0),hl
+	ld hl,FZ_DSLIM
+	ld (fv_dslim),hl
+	ld hl,FZ_RS0
+	ld (fv_rs0),hl
+	ld hl,FZ_RSLIM
+	ld (fv_rslim),hl
+	ld hl,(FZH_DP)		; HERE and the newest word as the header has them
+	ld (fv_dp),hl
+	ld hl,(FZH_LATEST)
+	ld (fv_lt),hl
 	call fz_dsz
 	ld hl,10
 	ld (fv_base),hl
@@ -168,7 +266,8 @@ fz_kbsrc:			; input from the keyboard (an empty line)
 ;@stub
 fzb_quit:
 fz_quit:			; QUIT: an empty return stack, lines from the keyboard
-	ld sp,FZ_RS0
+	ld hl,(fv_rs0)
+	ld sp,hl
 	ld hl,0
 	ld (fv_hand),hl
 	ld (fv_state),hl
@@ -186,6 +285,7 @@ fz_qline:			; read a line, interpret it, then " ok" (an xt: bank A is in)
 	ld a,(fv_state)
 	or a
 	jr nz,fzq_c
+	call fz_sync
 	call fz_pstr
 	defm " ok",13,0
 	ret
@@ -235,19 +335,20 @@ fzi_back:			; the stacks still in range?
 	push hl
 	push ix
 	pop hl
-	ld bc,FZ_DS0+1
+	ld bc,(fv_ds0)
+	inc bc
 	or a
 	sbc hl,bc
 	jr nc,fzi_under
 	push ix
 	pop hl
-	ld bc,FZ_DSLIM
+	ld bc,(fv_dslim)
 	or a
 	sbc hl,bc
 	jr c,fzi_over
 	ld hl,0
 	add hl,sp
-	ld bc,FZ_RSLIM
+	ld bc,(fv_rslim)
 	or a
 	sbc hl,bc
 	jr c,fzi_rover
@@ -1462,19 +1563,10 @@ fzb_abort:
 ;@ BYE
 fzb_bye:
 	call fz_crx
-	ld a,(fv_prog)		; (a linked program: the dictionary there was back, or an
-	or a			; empty one)
-	jr z,fzby_1
-	ld hl,(fv_pdp)
-	ld a,h
-	or l
-	jr z,fzby_f
-	ld (FZI_DP),hl
-	ld hl,(fv_plt)
-	ld (FZI_LATEST),hl
-	jr fzby_1
-fzby_f:	call fz_fresh
-fzby_1:	ld sp,(fv_osp)
+	ld a,(fv_state)		; (HERE to the header, but in the middle of a definition or
+	or a			; in a linked program)
+	call z,fz_sync
+	ld sp,(fv_osp)
 	ret
 
 ;@ QUIT
@@ -1520,7 +1612,11 @@ fzb_hex:
 	jr fzdc_1
 
 ;@ ALLOT
-fzb_allot:			; ( n -- )
+fzb_allot:			; ( n -- ) (while TURNKEY compiles: in the data segment)
+	call fz_dsw
+	call fz_allot
+	jp fz_dsw
+fz_allot:
 	ld bc,(FZI_DP)
 	add hl,bc
 	jr c,fzal_neg
@@ -1547,25 +1643,31 @@ fzal_1:	ld a,h
 
 ;@ ,
 fzb_comma:
+	call fz_dsw
 	ld b,h
 	ld c,l
 	call fz_cw
 	ld b,d
 	ld c,e
 	call fz_cw
+	call fz_dsw
 	jp fz_drop
 
 ;@ C,
 fzb_ccomma:
+	call fz_dsw
 	ld a,l
 	call fz_cb
+	call fz_dsw
 	jp fz_drop
 
 ;@ W,
 fzb_wcomma:
+	call fz_dsw
 	ld b,h
 	ld c,l
 	call fz_cw
+	call fz_dsw
 	jp fz_drop
 
 ; ---- compiling: definitions
@@ -1940,13 +2042,8 @@ fz_create:
 	call fz_ccall
 	ld a,$21
 	call fz_cb
-	ld bc,(FZI_DP)
-	push hl
-	ld hl,8
-	add hl,bc
-	ld b,h
-	ld c,l
-	pop hl
+	ld a,8
+	call fz_bodyn
 	call fz_cw
 	ld a,$11
 	call fz_cb
@@ -1955,6 +2052,34 @@ fz_create:
 	ld a,$c9
 	call fz_cb
 	call fz_cw
+	ret
+
+fz_bodyn:			; BC = a body's address: HERE + A, or the data segment's HERE
+	ld c,a			; while TURNKEY compiles. Keeps DE, HL
+	ld a,(fv_split)
+	or a
+	ld a,c
+	ld bc,(fv_ddp)
+	ret nz
+	push hl
+	ld hl,(FZI_DP)
+	ld c,a
+	ld b,0
+	add hl,bc
+	ld b,h
+	ld c,l
+	pop hl
+	ret
+
+fz_bsw:				; the data segment's HERE and limit swapped with the BSS's (so
+	push hl			; CREATE and ALLOT make a BUFFER: there). Keeps the registers
+	push de			; but A
+	ld hl,(fv_ddp)
+	ld de,(fv_bdp)
+	ld (fv_ddp),de
+	ld (fv_bdp),hl
+	pop de
+	pop hl
 	ret
 
 ;@stub
@@ -1973,36 +2098,69 @@ fzb_does:
 	jp fz_ccall
 
 ;@ >BODY
-fzb_tobody:
-	ld bc,12
-	add hl,bc
-	ret nc
-	inc de
+fzb_tobody:			; (CREATE's LD HL,body at xt+3)
+	call fz_chkad
+	inc hl
+	inc hl
+	inc hl
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
 	ret
 
 ;@ VARIABLE
 fzb_variable:
 	call fzb_create
+	call fz_dsw
 	ld bc,0
 	call fz_cw
-	jp fz_cw
+	call fz_cw
+	jp fz_dsw
 
 ;@ 2VARIABLE
 fzb_2variable:
 	call fzb_variable
+	call fz_dsw
+	ld bc,0
 	call fz_cw
-	jp fz_cw
+	call fz_cw
+	jp fz_dsw
 
 ;@ SVARIABLE
 fzb_svariable:			; a short variable (2 bytes: S@ S!)
 	call fzb_create
+	call fz_dsw
 	ld bc,0
-	jp fz_cw
+	call fz_cw
+	jp fz_dsw
 
 ;@ BUFFER:
-fzb_buffer:			; ( u "name" -- )
+fzb_buffer:			; ( u "name" -- ) (while TURNKEY compiles: in the BSS, which
+	ld a,(fv_split)		; has no memory then)
+	or a
+	jr nz,fzbu_s
 	call fzb_create
 	jp fzb_allot
+fzbu_s:	call fz_bsw
+	call fzb_create
+	call fz_bsw
+	ld a,d
+	or e
+	jp nz,fz_dfull
+	ld bc,(fv_bdp)
+	add hl,bc
+	jp c,fz_dfull
+	ld bc,(fv_btop)
+	push hl
+	or a
+	sbc hl,bc
+	pop hl
+	jr z,fzbu_1
+	jp nc,fz_dfull
+fzbu_1:	ld (fv_bdp),hl
+	jp fz_drop
 
 ;@ CONSTANT
 fzb_constant:			; CALL DUP, LD HL,low, LD DE,high, RET: compiled as the literal
@@ -2032,13 +2190,8 @@ fzb_value:			; CALL DUP, LD HL,(body), LD DE,(body+2), RET, then the body: TO
 	call fz_ccall
 	ld a,$2a
 	call fz_cb
-	ld bc,(FZI_DP)
-	push hl
-	ld hl,7
-	add hl,bc
-	ld b,h
-	ld c,l
-	pop hl
+	ld a,7
+	call fz_bodyn
 	call fz_cw
 	ld a,$ed
 	call fz_cb

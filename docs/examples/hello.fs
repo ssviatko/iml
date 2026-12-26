@@ -5,7 +5,7 @@
 \ then on the Z80: FO HELLO.FS (or INCLUDE HELLO.FS in Forth), and MAIN runs it.
 \ As a program: TURNKEY HELLO.FS, then LINK HELLO, then RU HELLO 10000 in the filer
 \ (it runs MAIN, the file's last word; it's linked at $010000, the default ORG). On the
-\ Z80, until it's converted: $8000 LINK HELLO, then RU HELLO 8000.
+\ Z80 the default ORG is $6000: RU HELLO 6000.
 
 : greet ( -- )  ." Hello from IML Forth" cr ;
 

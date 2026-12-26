@@ -4,8 +4,8 @@
 \ (frac_size shrunk by 0.9 run_count-1 times), first in 4x4 blocks, then
 \ pixel by pixel. Esc or Q quits. MAIN runs it (FO MANDEL.FS, then MAIN),
 \ and it's the last word, so TURNKEY MANDEL.FS then LINK MANDEL makes it a
-\ program: RU MANDEL 10000 (at the default ORG, $010000). On the Z80, until it's
-\ converted: $8000 LINK MANDEL, then RU MANDEL 8000.
+\ program: RU MANDEL 10000 (at the default ORG, $010000; on the Z80 it's $6000, so
+\ RU MANDEL 6000).
 \ The C loops are written as BEGIN WHILE REPEAT with the C loop
 \ variables, so i is a variable here and DO LOOP's I isn't used.
 decimal

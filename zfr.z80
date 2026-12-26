@@ -392,23 +392,29 @@ fzb_fstore:			; ( r addr -- )
 
 ;@ F,
 fzb_fcomma:
-	ld bc,(FZI_DP)
-	push bc
 	call fz_room12
-	pop bc
 	call fz_pushbc
 	jr fzb_fstore
 
-fz_room12:			; HERE + 12 (THROW -8 if that's past the dictionary)
+fz_room12:			; BC = HERE, then HERE + 12 (THROW -8 if that's past the
+	call fz_dsw		; dictionary); while TURNKEY compiles, the data segment's
 	push hl
 	ld hl,(FZI_DP)
+	push hl
 	ld bc,12
 	add hl,bc
-	ld (FZI_DP),hl
+	jr c,fzrm_f
 	ld a,h
+	push hl
+	ld hl,fv_dlimh
+	cp (hl)
 	pop hl
-	cp FZ_LIMIT/256
-	ret c
+	jr nc,fzrm_f
+	ld (FZI_DP),hl
+	pop bc
+	pop hl
+	jp fz_dsw
+fzrm_f:	call fz_dsw
 	ld a,-8
 	jp fz_thra
 
@@ -452,10 +458,7 @@ fzb_faligned:
 ;@ FVARIABLE
 fzb_fvariable:
 	call fzx_create
-	ld bc,(FZI_DP)
-	push bc
 	call fz_room12
-	pop bc
 	push hl
 	ld h,b
 	ld l,c
