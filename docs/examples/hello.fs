@@ -3,7 +3,8 @@
 \ Put it on a volume (--text gives it returns, so the screen editor can edit it too):
 \   filer VOLFILE -e -s docs/examples/hello.fs -d HELLO.FS -t TXT --text
 \ then on the Z80: FO HELLO.FS (or INCLUDE HELLO.FS in Forth), and MAIN runs it.
-\ ' MAIN TURNKEY HELLO.BIN saves it as a program: RU HELLO.BIN in the filer.
+\ As a program: TURNKEY HELLO.FS, then $8000 LINK HELLO, then RU HELLO 8000 in the
+\ filer (it runs MAIN, the file's last word).
 
 : greet ( -- )  ." Hello from IML Forth" cr ;
 

@@ -613,6 +613,41 @@ fzb_mod:
 	ld bc,fv_w0
 	jp fz_pushw
 
+; S* S/ SMOD ( s1 s2 -- s3 ): shorts (S+ etc. are in zforth.z80): the answer's low 16 bits,
+; its high 16 bits 0. S/ SMOD: / and MOD on s1 and s2 as signed 16 bit numbers
+;@ S*
+fzb_sstar:
+	call fzb_star
+	ld de,0
+	ret
+
+;@ S/
+fzb_sslash:
+	call fz_sext2
+	call fzb_slash
+	ld de,0
+	ret
+
+;@ SMOD
+fzb_smod:
+	call fz_sext2
+	call fzb_mod
+	ld de,0
+	ret
+
+fz_sext2:			; the top two items' low 16 bits, sign extended
+	ld a,h
+	rla
+	sbc a,a
+	ld e,a
+	ld d,a
+	ld a,(ix+1)
+	rla
+	sbc a,a
+	ld (ix+2),a
+	ld (ix+3),a
+	ret
+
 fz_ssmod:			; ( n1 n2 n3 -- ) w1 = n1*n2/n3, w0 = the remainder
 	ld (fv_w3),hl
 	ld (fv_w3+2),de

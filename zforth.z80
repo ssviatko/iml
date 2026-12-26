@@ -145,6 +145,9 @@ fv_wtmp:	equ FV+$e6	; work (2)
 fv_prog:	equ FV+$e8	; a linked program is running (1),
 fv_pdp:		equ FV+$ea	; the dictionary there was: HERE (0: BYE empties it),
 fv_plt:		equ FV+$ec	; and its newest word
+fv_llst:	equ FV+$ee	; where the last literal compiled starts,
+fv_llst2:	equ FV+$f0	; the one just before it, if they're together (0: none),
+fv_llst3:	equ FV+$f2	; and the one before that
 fv_g:		equ FV+$100	; graphics ($100-$17f, zfg.z80)
 fv_h:		equ FV+$180	; HELP ($180-$1bf, zfx.z80)
 fv_g2:		equ FV+$1c0	; graphics, more ($1c0-$1df, zfg.z80)
@@ -1175,6 +1178,63 @@ fzx_sfetch:			; ( addr -- n ) a short, sign extended
 	defb 0
 fzx_sstore:			; ( n addr -- ) the low 16 bits
 	jr fzx_wstore
+
+; S+ S- ( s1 s2 -- s3 ), SNEGATE S1+ S1- ( s -- s' ): shorts, 16 bit arithmetic: the
+; answer's low 16 bits, its high 16 bits 0 (S* S/ SMOD are in zfn.z80)
+;@ S+
+	defb fze_splus-fzx_splus
+fzx_splus:
+	ld c,(ix+0)
+	ld b,(ix+1)
+	add hl,bc
+	ld de,0
+	inc ix
+	inc ix
+	inc ix
+	inc ix
+fze_splus:	ret
+
+;@ S-
+	defb fze_sminus-fzx_sminus
+fzx_sminus:
+	ld c,l
+	ld b,h
+	ld l,(ix+0)
+	ld h,(ix+1)
+	or a
+	sbc hl,bc
+	ld de,0
+	inc ix
+	inc ix
+	inc ix
+	inc ix
+fze_sminus:	ret
+
+;@ SNEGATE
+	defb fze_snegate-fzx_snegate
+fzx_snegate:
+	xor a
+	sub l
+	ld l,a
+	sbc a,a
+	sub h
+	ld h,a
+	ld de,0
+fze_snegate:	ret
+
+;@ S1+
+	defb fze_s1plus-fzx_s1plus
+fzx_s1plus:
+	inc hl
+	ld de,0
+fze_s1plus:	ret
+
+;@ S1-
+	defb fze_s1minus-fzx_s1minus
+fzx_s1minus:
+	dec hl
+	ld de,0
+fze_s1minus:	ret
 
 ;@ +!
 	defb 0

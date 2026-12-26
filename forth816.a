@@ -180,6 +180,8 @@ fv_sdep		= FV+$bc	; and the nesting
 fv_hdr		= FV+$c0	; header: where it starts
 fv_ewrd		= FV+$c4	; the word an error is about (counted, 32)
 fv_llst		= FV+$e4	; where the last literal compiled starts
+fv_llst2	= FV+$e8	; and the one just before it, if they're together (0: none),
+fv_llst3	= FV+$ec	; and the one before that
 fv_tmp2		= FV+$f4	; work
 fv_tmp3		= FV+$f8	; work
 fv_fdig		= FV+$fc	; real numbers: digits PRECISION (and F. etc.) show
@@ -445,9 +447,22 @@ fz_image:			; a saved program: its word, or the interpreter
 	jsl KB+fzx_bye
 
 fz_prog:			; a linked program: fzl_start did ENTER's work; a0 = the word it
-	jsr fz_nested		; runs, a1 = where HERE starts
+	jsr fz_nested		; runs, a1 = where HERE starts, a2 = where it starts
 	bcs @l
-	jsr fz_rstack
+	lda a2			; the dictionary at $020000 (BYE leaves it as it is): if
+	cmp+3 FZI_DP		; it ends past the program's start, the program was
+	lda a2+2		; loaded over it, so it's emptied
+	sbc+3 FZI_DP+2
+	bcs @k
+	lda #FZ_DICT & $ffff
+	sta+3 FZI_DP
+	lda #FZ_DICT >> 16
+	sta+3 FZI_DP+2
+	lda #fz_lastrom & $ffff
+	sta+3 FZI_LATEST
+	lda #fz_lastrom >> 16
+	sta+3 FZI_LATEST+2
+@k:	jsr fz_rstack
 	lda a0+2
 	pha
 	lda a0
@@ -1313,7 +1328,20 @@ fz_cjml:			; compile JML A0 (no fz_croom: it may follow a branch over it)
 ;   dex dex dex dex  lda #lo  sta 0,x  (sta 2,x | stz 2,x | lda #hi sta 2,x)
 fz_lit:
 	jsr fz_croom
-	+MOV32 hp, fv_llst
+	lda hp			; (right after another literal: remember them)
+	cmp fv_llit
+	bne @n
+	lda hp+2
+	cmp fv_llit+2
+	bne @n
+	+MOV32 fv_llst2, fv_llst3
+	+MOV32 fv_llst, fv_llst2
+	bra @m
+@n:	stz fv_llst3
+	stz fv_llst3+2
+	stz fv_llst2
+	stz fv_llst2+2
+@m:	+MOV32 hp, fv_llst
 	+CBYTES 5
 	dex
 	dex
@@ -1400,6 +1428,29 @@ fz_litat:
 @no:	sec
 	rts
 
+fz_tktrim:			; TURNKEY: HERE went back: forget the literals logged at or after
+	lda fv_tkon		; it
+	beq @r
+	phx
+@l:	ldx fv_tkli
+	beq @x
+	lda+3 TKLOG-2,x		; (the last entry: its bank)
+	and #$00ff
+	cmp hp+2
+	bcc @x
+	bne @d
+	lda+3 TKLOG-4,x
+	cmp hp
+	bcc @x
+@d:	dex
+	dex
+	dex
+	dex
+	stx fv_tkli
+	bra @l
+@x:	plx
+@r:	rts
+
 fz_tklog:			; TURNKEY: a literal split in halves, the low at fv_tklo and the
 	sta fv_tkk		; high A bytes after it: log it (the address, the distance)
 	lda fv_tkon
@@ -1467,17 +1518,69 @@ fz_atlit:			; Z if the last thing compiled is a literal (and nothing jumps
 fz_unlit:			; take the literal back out: D0 = its value, HERE back
 	+MOV32 fv_llst, a0
 	+MOV32 a0, hp
+	jsr fz_tktrim
 	jmp fz_litat
 
+fz_infold:			; carry clear if A0 is in the list at A (16 bit xts, 0 ends it)
+	phx
+	tax
+@l:	lda+3 KB,x
+	beq @n
+	cmp a0
+	beq @y
+	inx
+	inx
+	bra @l
+@y:	plx
+	clc
+	rts
+@n:	plx
+	sec
+	rts
+
+fz_fold2:			; ( n1 n2 -- n3 ) words with nothing but the answer
+	!16 fzx_plus, fzx_minus, fzx_star, fzx_and, fzx_or, fzx_xor, fzx_lshift, fzx_rshift
+	!16 fzx_eq, fzx_ne, fzx_less, fzx_greater, fzx_uless, fzx_ugreater, fzx_min, fzx_max
+	!16 fzx_splus, fzx_sminus, fzx_sstar, 0
+fz_fold1:			; ( n1 -- n2 )
+	!16 fzx_negate, fzx_invert, fzx_1plus, fzx_1minus, fzx_2star, fzx_2slash, fzx_cells
+	!16 fzx_cellp, fzx_abs, fzx_zeq, fzx_zne, fzx_zless, fzx_zgreater, fzx_snegate
+	!16 fzx_s1plus, fzx_s1minus, 0
+
 ; COMPILE, the xt A0: copy its code (an inline word), or a JSL. After a literal, @ ! + -
-; F@ F! become shorter code
+; F@ F! become shorter code. Words in fz_fold1 after a literal, fz_fold2 after two, are
+; worked out now (constant folding): the word runs, and its answer is the literal. Two
+; literals then ! store the one in the other
 fz_compxt:
 	jsr fz_atlit
-	bne @np
+	bne @np0
 	lda a0+2
 	cmp #FZ_KBASE >> 16
-	bne @np
-	lda a0
+	beq @k
+@np0:	jmp @np
+@k:	lda fv_llst2		; two literals (and nothing jumps between them)?
+	ora fv_llst2+2
+	beq @f1
+	lda fv_llst2+2
+	cmp fv_lbl+2
+	bcc @f1
+	bne @f2
+	lda fv_llst2
+	cmp fv_lbl
+	bcc @f1
+@f2:	lda #fz_fold2
+	jsr fz_infold
+	bcs @f3
+	jmp @fold2
+@f3:	lda a0
+	cmp #fzx_store & $ffff
+	bne @f1
+	jmp @lstore
+@f1:	lda #fz_fold1
+	jsr fz_infold
+	bcs @f4
+	jmp @fold1
+@f4:	lda a0
 	cmp #fzx_fetch & $ffff
 	bne @1
 	jmp @pfetch
@@ -1494,8 +1597,14 @@ fz_compxt:
 	bne @5
 	jmp @pffetch
 @5:	cmp #fzx_fstore & $ffff
-	bne @np
+	bne @6
 	jmp @pfstore
+@6:	cmp #fzx_splus & $ffff
+	bne @7
+	jmp @psplus
+@7:	cmp #fzx_sminus & $ffff
+	bne @np
+	jmp @psminus
 @np:	sec			; the inline length
 	lda a0
 	sbc #2
@@ -1566,6 +1675,97 @@ fz_compxt:
 @pend:	stz fv_llit
 	stz fv_llit+2
 	rts
+@fold2:				; n1 n2 op  ->  the literal n3
+	+MOV32 a0, xtp
+	+MOV32 fv_llst2, a0
+	jsr fz_litat
+	+PUSHR d0
+	+MOV32 fv_llst, a0
+	jsr fz_litat
+	+PUSHR d0
+	jsl KB+fz_jx
+	+POPR d0
+	+MOV32 fv_llst2, hp
+	jsr fz_tktrim
+	stz fv_llit
+	stz fv_llit+2
+	lda fv_llst3		; (still after the one before them)
+	ora fv_llst3+2
+	beq @f2n
+	+MOV32 hp, fv_llit
+	+MOV32 fv_llst3, fv_llst
+	stz fv_llst2
+	stz fv_llst2+2
+@f2n:	jmp fz_lit
+@fold1:				; n1 op  ->  the literal n2 (still after the one before it)
+	+MOV32 a0, xtp
+	+MOV32 fv_llst, a0
+	jsr fz_litat
+	+PUSHR d0
+	jsl KB+fz_jx
+	+POPR d0
+	+MOV32 fv_llst, hp
+	jsr fz_tktrim
+	stz fv_llit
+	stz fv_llit+2
+	lda fv_llst2
+	ora fv_llst2+2
+	beq @f1n
+	+MOV32 hp, fv_llit
+	+MOV32 fv_llst2, fv_llst
+	+MOV32 fv_llst3, fv_llst2
+@f1n:	jmp fz_lit
+@lstore:			; n1 n2 !  ->  lda #lo  sta n2  lda #hi  sta n2+2
+	+MOV32 fv_llst2, a0
+	jsr fz_litat
+	+MOV32 d0, fv_tmp2
+	+MOV32 fv_llst, a0
+	jsr fz_litat
+	+MOV32 d0, a0
+	+MOV32 fv_llst2, hp
+	jsr fz_tktrim
+	jsr fz_croom
+	lda #$a9
+	jsr fz_cb
+	+MOV32 hp, fv_tklo
+	lda #7
+	jsr fz_tklog
+	lda fv_tmp2
+	jsr fz_cw
+	lda #$8f
+	jsr fz_cb
+	jsr fz_c24
+	lda #$a9
+	jsr fz_cb
+	lda fv_tmp2+2
+	jsr fz_cw
+	lda #$8f
+	jsr fz_cb
+	+ADDI32 2, a0
+	jsr fz_c24
+	jmp @pend
+@psplus:			; n S+  ->  clc  lda 0,x  adc #n  sta 0,x  stz 2,x
+	jsr fz_unlit
+	jsr fz_croom
+	+CBYTES 3
+	clc
+	lda 0,x
+	lda #$69
+	bra @ps
+@psminus:			; n S-  ->  sec  lda 0,x  sbc #n  sta 0,x  stz 2,x
+	jsr fz_unlit
+	jsr fz_croom
+	+CBYTES 3
+	sec
+	lda 0,x
+	lda #$e9
+@ps:	jsr fz_cb
+	lda d0
+	jsr fz_cw
+	+CBYTES 4
+	sta 0,x
+	stz 2,x
+	jmp @pend
 
 fz_caddi:			; compile TOS += D0
 	+TST32 d0
@@ -3511,6 +3711,89 @@ fzx_min:
 	sta 6,x
 @k:	+POPS
 fzx_min_r:	rtl
+
+; S+ S- S* ( s1 s2 -- s3 ), SNEGATE S1+ S1- ( s -- s' ): shorts, 16 bit arithmetic: the
+; answer's low 16 bits, its high 16 bits 0. S/ SMOD: / and MOD on s1 and s2 as signed 16
+; bit numbers, the answer's low 16 bits
+	+HEADI 0, "S+", fzx_splus_r-fzx_splus
+fzx_splus:
+	clc
+	lda 0,x
+	adc 4,x
+	sta 4,x
+	stz 6,x
+	+POPS
+fzx_splus_r:	rtl
+
+	+HEADI 0, "S-", fzx_sminus_r-fzx_sminus
+fzx_sminus:
+	sec
+	lda 4,x
+	sbc 0,x
+	sta 4,x
+	stz 6,x
+	+POPS
+fzx_sminus_r:	rtl
+
+	+HEAD 0, "S*"
+fzx_sstar:
+	+POPR d0
+	+TOS d1
+	jsr fz_umul
+	lda dq
+	sta 0,x
+	stz 2,x
+	rtl
+
+	+HEAD 0, "S/"
+fzx_sslash:
+	jsr fz_sext2
+	jsl KB+fzx_slash
+	stz 2,x
+	rtl
+
+	+HEAD 0, "SMOD"
+fzx_smod:
+	jsr fz_sext2
+	jsl KB+fzx_mod
+	stz 2,x
+	rtl
+
+fz_sext2:			; the top two items' low 16 bits, sign extended
+	lda 0,x
+	asl
+	lda #0
+	sbc #0
+	eor #$ffff
+	sta 2,x
+	lda 4,x
+	asl
+	lda #0
+	sbc #0
+	eor #$ffff
+	sta 6,x
+	rts
+
+	+HEADI 0, "SNEGATE", fzx_snegate_r-fzx_snegate
+fzx_snegate:
+	lda #0
+	sec
+	sbc 0,x
+	sta 0,x
+	stz 2,x
+fzx_snegate_r:	rtl
+
+	+HEADI 0, "S1+", fzx_s1plus_r-fzx_s1plus
+fzx_s1plus:
+	inc 0,x
+	stz 2,x
+fzx_s1plus_r:	rtl
+
+	+HEADI 0, "S1-", fzx_s1minus_r-fzx_s1minus
+fzx_s1minus:
+	dec 0,x
+	stz 2,x
+fzx_s1minus_r:	rtl
 
 	+HEAD 0, "*"
 fzx_star:
@@ -8863,6 +9146,12 @@ fzx_link:			; at addr
 	ldy #fzl_h2+1-fzl_start
 	lda d0+2
 	sta [a4],y
+	ldy #fzl_a1+1-fzl_start	; where it starts
+	lda fv_tkbase
+	sta [a4],y
+	ldy #fzl_a2+1-fzl_start
+	lda fv_tkbase+2
+	sta [a4],y
 	+MOV32 ds, a0		; the program
 	+ADDI32 TKO_HDR, a0
 	+MOV32 a1, a5		; (a5: where it starts in the BIN)
@@ -8998,6 +9287,12 @@ fzl_h1 = * - fzl_i + fzl_start
 fzl_h2 = * - fzl_i + fzl_start
 	lda #0
 	sta a1+2
+fzl_a1 = * - fzl_i + fzl_start
+	lda #0			; where it starts
+	sta a2
+fzl_a2 = * - fzl_i + fzl_start
+	lda #0
+	sta a2+2
 	jml KB+fz_base+$18
 @bad:	per @msg-1		; (PC relative: the message)
 	pla

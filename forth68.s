@@ -141,6 +141,8 @@ fv_sdep		equ $bc		; and the nesting
 fv_hdr		equ $c0		; header: where it starts
 fv_ewrd		equ $c4		; the word an error is about (counted, 32)
 fv_llst		equ $e4		; where the last literal compiled starts
+fv_llst2	equ $e8		; and the one just before it, if they're together (0: none),
+fv_llst3	equ $ec		; and the one before that
 fv_tmp2		equ $f4		; work
 fv_tmp3		equ $f8		; work
 fv_fdig		equ $fc		; real numbers: digits PRECISION (and F. etc.) show
@@ -174,7 +176,8 @@ fv_tkie		equ $188	; and ends,
 fv_tkps		equ $18c	; the pass (1): 0 finds the labels, 1 writes the text
 fv_tklh		equ $190	; TURNKEY: the program's newest word (its header)
 fv_pdp		equ $194	; a linked program: the image's HERE as it was (BYE puts it
-fv_prog		equ $198	; back), and whether it's one (1)
+fv_prog		equ $198	; back; 0: BYE empties it), and whether it's one (1),
+fv_plt		equ $19c	; and the image's newest word as it was
 fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
 
@@ -305,7 +308,7 @@ fz_image:			; a saved program: its word, or the interpreter
 .r:	rts
 
 fz_prog:			; a linked program (its start, fzl_start, jumps here): A0 = the
-	bsr fz_nested		; word it runs, A1 = where HERE starts
+	bsr fz_nested		; word it runs, A1 = where HERE starts, A2 = where it starts
 	bcs .r
 	movem.l d0-d7/a0-a6,-(sp)
 	lea FV,a4
@@ -313,10 +316,16 @@ fz_prog:			; a linked program (its start, fzl_start, jumps here): A0 = the
 	lea FZ_RS0,sp
 	move.l a0,-(sp)
 	move.l a1,-(sp)
+	move.l a2,-(sp)
 	bsr fz_init
 	bsr fz_hook
-	move.l FZI_DP,fv_pdp(a4)	; (a dictionary saved at $020000 keeps its HERE)
-	st fv_prog(a4)
+	move.l (sp)+,d0
+	move.l FZI_DP,fv_pdp(a4)	; the dictionary at $020000: kept if it ends below the
+	move.l FZI_LATEST,fv_plt(a4)	; program (BYE puts it back), else emptied
+	cmp.l fv_pdp(a4),d0
+	bcc .k
+	clr.l fv_pdp(a4)
+.k:	st fv_prog(a4)
 	move.l (sp)+,FZI_DP
 	move.l #fz_lastrom,FZI_LATEST
 	move.l (sp)+,a0
@@ -816,7 +825,15 @@ fz_cjsr:			; compile JSR D0 (the kernel's own: no tail call made of it)
 
 fz_lit:				; compile the literal D0: MOVE.L D7,-(A5) then MOVEQ #n,D7 or
 	move.l d0,-(sp)		; MOVE.L #n,D7. Keeps D7
-	move.l FZI_DP,fv_llst(a4)
+	move.l FZI_DP,d0	; (right after another literal: remember them)
+	cmp.l fv_llit(a4),d0
+	bne .n
+	move.l fv_llst2(a4),fv_llst3(a4)
+	move.l fv_llst(a4),fv_llst2(a4)
+	bra .m
+.n:	clr.l fv_llst3(a4)
+	clr.l fv_llst2(a4)
+.m:	move.l d0,fv_llst(a4)
 	move.w #$2b07,d0
 	bsr fz_cw
 	move.l (sp)+,d0
@@ -881,6 +898,7 @@ fz_atlit:			; Z if the last thing compiled is a literal (and nothing jumps
 fz_unlit:			; take the literal back out: D0 = its value, HERE back
 	move.l fv_llst(a4),a0
 	move.l a0,FZI_DP
+fz_litv:			; the value of the literal code at A0: D0
 	cmp.w #$2e3c,2(a0)	; MOVE.L #n,D7 or MOVEQ #n,D7
 	bne .q
 	move.l 4(a0),d0
@@ -892,8 +910,20 @@ fz_unlit:			; take the literal back out: D0 = its value, HERE back
 
 fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	movem.l d1-d3/a1,-(sp)	; JSR/BSR. Keeps D7. After a literal, @ ! + - become one
-	bsr fz_atlit		; instruction, F@ F! four
-	bne .np
+	bsr fz_atlit		; instruction, F@ F! four. Words in fz_fold1 after a
+	bne .np			; literal, fz_fold2 after two, are worked out now (constant
+	move.l fv_llst2(a4),d1	; folding): the word runs, and its answer is the literal.
+	beq .f1			; Two literals then ! store the one in the other
+	cmp.l fv_lbl(a4),d1
+	blo .f1
+	lea fz_fold2(pc),a1
+	bsr fz_inlist
+	beq .fold2
+	cmp.l #fzx_store,a0
+	beq .lstore
+.f1:	lea fz_fold1(pc),a1
+	bsr fz_inlist
+	beq .fold1
 	cmp.l #fzx_fetch,a0
 	beq .pfetch
 	cmp.l #fzx_store,a0
@@ -906,6 +936,10 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	beq .pffetch
 	cmp.l #fzx_fstore,a0
 	beq .pfstore
+	cmp.l #fzx_splus,a0
+	beq .psplus
+	cmp.l #fzx_sminus,a0
+	beq .psminus
 .np:	move.w -2(a0),d1	; the inline length
 	beq .call
 	cmp.w #$2b07,(a0)	; a constant, a variable (MOVE.L D7,-(A5) MOVE.L #n,D7):
@@ -1016,9 +1050,101 @@ fz_compxt:			; COMPILE, the xt A0: copy its code (an inline word), or a
 	move.w #$2e1d,d0
 	bsr fz_cw
 	bsr fz_room
+	bra .pend
+.psplus:			; n S+  ->  ADDI.W #n,D7  ANDI.L #$FFFF,D7
+	move.w #$0647,d1
+	bra .ps
+.psminus:			; n S-  ->  SUBI.W #n,D7  ANDI.L #$FFFF,D7
+	move.w #$0447,d1
+.ps:	bsr fz_unlit
+	move.l d0,d2
+	move.w d1,d0
+	bsr fz_cw
+	move.w d2,d0
+	bsr fz_cw
+	move.w #$0287,d0
+	bsr fz_cw
+	move.l #$ffff,d0
+	bsr fz_cl
+	bra .pend
+.fold2:				; n1 n2 op  ->  the literal n3
+	move.l a0,a1
+	move.l fv_llst2(a4),a0
+	bsr fz_litv
+	move.l d0,d2
+	move.l fv_llst(a4),a0
+	bsr fz_litv
+	move.l d7,-(a5)
+	move.l d2,-(a5)
+	move.l d0,d7
+	jsr (a1)
+	move.l d7,d0
+	move.l (a5)+,d7
+	move.l fv_llst2(a4),a0
+	move.l a0,FZI_DP
+	clr.l fv_llit(a4)
+	move.l fv_llst3(a4),d1	; (still after the one before them)
+	beq .f2n
+	move.l a0,fv_llit(a4)
+	move.l d1,fv_llst(a4)
+	clr.l fv_llst2(a4)
+.f2n:	bsr fz_lit
+	bra .x
+.fold1:				; n1 op  ->  the literal n2 (still after the one before it)
+	move.l a0,a1
+	move.l fv_llst(a4),a0
+	bsr fz_litv
+	move.l d7,-(a5)
+	move.l d0,d7
+	jsr (a1)
+	move.l d7,d0
+	move.l (a5)+,d7
+	move.l fv_llst(a4),a0
+	move.l a0,FZI_DP
+	clr.l fv_llit(a4)
+	move.l fv_llst2(a4),d1
+	beq .f1n
+	move.l a0,fv_llit(a4)
+	move.l d1,fv_llst(a4)
+	move.l fv_llst3(a4),fv_llst2(a4)
+.f1n:	bsr fz_lit
+	bra .x
+.lstore:			; n1 n2 !  ->  MOVE.L #n1,n2
+	move.l fv_llst2(a4),a0
+	bsr fz_litv
+	move.l d0,d2
+	move.l fv_llst(a4),a0
+	bsr fz_litv
+	move.l d0,d3
+	move.l fv_llst2(a4),FZI_DP
+	move.w #$23fc,d0
+	bsr fz_cw
+	move.l d2,d0
+	bsr fz_cl
+	move.l d3,d0
+	bsr fz_cl
+	bsr fz_room
 .pend:	clr.l fv_llit(a4)
 .x:	movem.l (sp)+,d1-d3/a1
 	rts
+
+fz_inlist:			; Z if A0 is in the list at A1 (longs, 0 ends it)
+	move.l (a1)+,d0
+	beq .n
+	cmp.l d0,a0
+	bne fz_inlist
+	rts
+.n:	moveq #1,d0
+	rts
+
+fz_fold2:			; ( n1 n2 -- n3 ) words with nothing but the answer
+	dc.l fzx_plus,fzx_minus,fzx_star,fzx_and,fzx_or,fzx_xor,fzx_lshift,fzx_rshift
+	dc.l fzx_eq,fzx_ne,fzx_less,fzx_greater,fzx_uless,fzx_ugreater,fzx_min,fzx_max
+	dc.l fzx_splus,fzx_sminus,fzx_sstar,0
+fz_fold1:			; ( n1 -- n2 )
+	dc.l fzx_negate,fzx_invert,fzx_1plus,fzx_1minus,fzx_2star,fzx_2slash,fzx_cells
+	dc.l fzx_cellp,fzx_abs,fzx_zeq,fzx_zne,fzx_zless,fzx_zgreater,fzx_snegate,fzx_s1plus
+	dc.l fzx_s1minus,0
 
 fz_caddi:			; compile D7 += D0
 	tst.l d0
@@ -2269,6 +2395,62 @@ fzx_max_r:	rts
 .k:
 fzx_min_r:	rts
 
+; S+ S- S* ( s1 s2 -- s3 ), SNEGATE S1+ S1- ( s -- s' ): shorts, 16 bit arithmetic: the
+; answer's low 16 bits, its high 16 bits 0. S/ SMOD: / and MOD on s1 and s2 as signed 16
+; bit numbers, the answer's low 16 bits
+	HEADI fzx_splus,0,"S+"
+	move.l (a5)+,d0
+	add.w d0,d7
+	and.l #$ffff,d7
+fzx_splus_r:	rts
+
+	HEADI fzx_sminus,0,"S-"
+	move.l (a5)+,d0
+	sub.w d7,d0
+	moveq #0,d7
+	move.w d0,d7
+fzx_sminus_r:	rts
+
+	HEADI fzx_sstar,0,"S*"
+	move.l (a5)+,d0
+	mulu.w d0,d7
+	and.l #$ffff,d7
+fzx_sstar_r:	rts
+
+	HEAD fzx_sslash,0,"S/"
+	bsr fz_sext2
+	jsr fzx_slash
+	and.l #$ffff,d7
+	rts
+
+	HEAD fzx_smod,0,"SMOD"
+	bsr fz_sext2
+	jsr fzx_mod
+	and.l #$ffff,d7
+	rts
+
+fz_sext2:			; the top two items' low 16 bits, sign extended
+	ext.l d7
+	move.w 2(a5),d0
+	ext.l d0
+	move.l d0,(a5)
+	rts
+
+	HEADI fzx_snegate,0,"SNEGATE"
+	neg.w d7
+	and.l #$ffff,d7
+fzx_snegate_r:	rts
+
+	HEADI fzx_s1plus,0,"S1+"
+	addq.w #1,d7
+	and.l #$ffff,d7
+fzx_s1plus_r:	rts
+
+	HEADI fzx_s1minus,0,"S1-"
+	subq.w #1,d7
+	and.l #$ffff,d7
+fzx_s1minus_r:	rts
+
 	HEAD fzx_star,0,"*"
 	move.l (a5)+,d0
 	move.l d7,d1
@@ -2879,9 +3061,15 @@ fz_throwd0:			; (n in D0; 0: nothing)
 
 	HEAD fzx_bye,0,"BYE"
 	bsr fz_crx
-	tst.b fv_prog(a4)
-	beq .1
-	move.l fv_pdp(a4),FZI_DP
+	tst.b fv_prog(a4)	; (a linked program: the dictionary there was back, or an
+	beq .1			; empty one)
+	move.l fv_pdp(a4),d0
+	beq .e
+	move.l d0,FZI_DP
+	move.l fv_plt(a4),FZI_LATEST
+	bra .1
+.e:	move.l #FZ_DICT,FZI_DP
+	move.l #fz_lastrom,FZI_LATEST
 .1:	bsr fz_vback
 	move.l fv_osp(a4),sp
 	movem.l (sp)+,d0-d7/a0-a6
@@ -5647,6 +5835,7 @@ fzl_start:			; ((x).l: vasm would make them PC relative)
 	bne.s .bad
 	move.l fzl_entry(pc),a0
 	move.l fzl_here(pc),a1
+	lea fzl_start(pc),a2
 	jmp (fz_base+$18).l
 .bad:	lea fzl_msg(pc),a0
 .l:	move.b (a0)+,d0

@@ -2,7 +2,9 @@
 \ Graphics mode 6 (480x272, 4096 colours); the reals go through the FPU.
 \ It doesn't zoom: each of the popular zooms is drawn once, at its deepest
 \ (frac_size shrunk by 0.9 run_count-1 times), first in 4x4 blocks, then
-\ pixel by pixel. Esc or Q quits.
+\ pixel by pixel. Esc or Q quits. MAIN runs it (FO MANDEL.FS, then MAIN),
+\ and it's the last word, so TURNKEY MANDEL.FS then $8000 LINK MANDEL makes it
+\ a program: RU MANDEL 8000 (on the 68000 and 65816 use $30000 and RU MANDEL 30000).
 \ The C loops are written as BEGIN WHILE REPEAT with the C loop
 \ variables, so i is a variable here and DO LOOP's I isn't used.
 decimal
@@ -21,7 +23,7 @@ create mcolors max_iterations 2* allot   \ uint16_t mcolors[max_iterations]
 : fillRect ( x y w h color -- )
   grcolor  >r >r 2dup r> + 1- swap r> + 1- swap fillrectangle ;
 
-\ Esc or Q stops the program (error -28, caught by mandelzoom)
+\ Esc or Q stops the program (error -28, caught by main)
 : escape? ( -- )
   key? if key dup 27 = over [char] q = or swap [char] Q = or
           if -28 throw then then ;
@@ -144,7 +146,7 @@ fvariable mz_aspectr
   -1.63035e   -0.000661521e  0.04e       85 zoom delay5
   -1.62368e    0.00083394e   0.000229e   29 zoom delay5 ;
 
-: mandelzoom ( -- )
+: main ( -- )                  \ the C's mandelzoom()
   4 mz_blocksize !
   WIDTH mz_blocksize @ / mz_xsize !
   HEIGHT mz_blocksize @ / mz_ysize !
@@ -152,5 +154,3 @@ fvariable mz_aspectr
   6 gr
   ['] zooms catch  9 text
   ?dup if dup -28 = if drop else throw then then ;
-
-mandelzoom

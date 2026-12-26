@@ -307,8 +307,9 @@ REL SYS.
     FO [path]    Forth (docs/forth.md): calls $FF4000 (68000: JSR with A0 = the path,
                  counted, or 0; 65816: JSL with A/X = the path's address and bank, or
                  0/0), which INCLUDEs the file first; BYE comes back to the filer.
-                 Without Forth: "No Forth". A program Forth saved (SAVE, TURNKEY) is a
-                 BIN file for $020000, which RU runs
+                 Without Forth: "No Forth". A program Forth saved (SAVE) is a BIN
+                 file for $020000, which RU runs; one LINK made runs at its aux
+                 type's address (RU name addr)
     Q            back to where it was called from
     ?            these commands
 
@@ -419,8 +420,8 @@ time. E path [addr len] edits a text file in the screen editor (zedit.z80, docs/
 addr and len are 16 bits, and without them the buffer is $6000-$DFFF ($8000 bytes). The
 filer calls the editor's file entry ($002B) with the table at $E5DC. FO [path] (the ROM filer
 only) starts Forth (docs/forth.md) through its vector ($0030), INCLUDEing the file path first
-if there is one; BYE comes back to the filer. A program Forth saved (SAVE, TURNKEY) is a BIN
-file for $6000, which RU runs. The help (?) is short enough for 40 columns (M 8; the monitor
+if there is one; BYE comes back to the filer. A program Forth saved (SAVE) is a BIN file for
+$6000, which RU runs; one LINK made runs at the address it was linked for (RU name addr). The help (?) is short enough for 40 columns (M 8; the monitor
 starts in mode 9, 80 columns).
 
 BASIC

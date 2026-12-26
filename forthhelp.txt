@@ -91,6 +91,24 @@ MAX ( n1 n2 -- n3 )
   The larger (signed).
 MIN ( n1 n2 -- n3 )
   The smaller (signed).
+S+ ( s1 s2 -- s3 )
+  Add shorts: the low 16 bits of the sum, the high 16 bits 0 (16 bit code).
+    $FFFF 2 S+ .   prints 1
+S- ( s1 s2 -- s3 )
+  Subtract shorts: the low 16 bits, the high 16 bits 0.
+S* ( s1 s2 -- s3 )
+  Multiply shorts: the low 16 bits of the product, the high 16 bits 0.
+S/ ( s1 s2 -- s3 )
+  Divide shorts: s1 and s2 as signed 16 bit numbers, rounding toward zero
+  like /; the quotient's low 16 bits. Dividing by 0 is an error (-10).
+SMOD ( s1 s2 -- s3 )
+  The remainder of S/ (the sign of s1), its low 16 bits.
+SNEGATE ( s -- s' )
+  Change the sign of a short: the low 16 bits, the high 16 bits 0.
+S1+ ( s -- s' )
+  Add 1 to a short ($FFFF S1+ is 0).
+S1- ( s -- s' )
+  Subtract 1 from a short (0 S1- is $FFFF).
 AND ( x1 x2 -- x3 )
   Bitwise and.
 OR ( x1 x2 -- x3 )

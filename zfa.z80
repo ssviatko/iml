@@ -641,7 +641,24 @@ fz_litbc:			; compile the literal BC (0 high). Keeps DE:HL
 ;@stub
 fzb_lit:
 fz_lit:				; compile the literal TOS (and drop it): CALL DUP, LD HL,low,
-	ld bc,fz_dup		; LD DE,high
+	push hl			; LD DE,high
+	ld hl,(FZI_DP)		; (right after another literal: remember them)
+	ld bc,(fv_llit)
+	or a
+	sbc hl,bc
+	jr nz,fzli_n
+	ld bc,(fv_llst2)
+	ld (fv_llst3),bc
+	ld bc,(fv_llst)
+	ld (fv_llst2),bc
+	jr fzli_m
+fzli_n:	ld bc,0
+	ld (fv_llst3),bc
+	ld (fv_llst2),bc
+fzli_m:	ld bc,(FZI_DP)
+	ld (fv_llst),bc
+	pop hl
+	ld bc,fz_dup
 	call fz_ccall
 	ld a,$21
 	call fz_cb
@@ -705,9 +722,26 @@ fzcb_1:	inc hl
 
 fz_compxt:			; COMPILE, the xt BC: copy its code (an inline word), or a CALL.
 	push hl			; Keeps DE:HL. After a literal, @ ! + - become a few
-	push de			; instructions, F@ F! a short copy
-	call fz_atlit
-	jr nz,fzc_np
+	push de			; instructions, F@ F! a short copy. Words in fz_fold1 after a
+	call fz_atlit		; literal, fz_fold2 after two, are worked out now (constant
+	jp nz,fzc_np		; folding): the word runs, and its answer is the literal. Two
+	ld hl,(fv_llst2)	; literals then ! store the one in the other
+	ld a,h
+	or l
+	jr z,fzc_f1
+	ld de,(fv_lbl)		; (nothing jumps between them)
+	or a
+	sbc hl,de
+	jr c,fzc_f1
+	ld hl,fz_fold2
+	call fzc_inlist
+	jp z,fzc_fold2
+	call fz_cmpbc
+	defw fzx_store
+	jp z,fzc_lstore
+fzc_f1:	ld hl,fz_fold1
+	call fzc_inlist
+	jp z,fzc_fold1
 	call fz_cmpbc
 	defw fzx_fetch
 	jp z,fzc_pfetch
@@ -726,6 +760,12 @@ fz_compxt:			; COMPILE, the xt BC: copy its code (an inline word), or a CALL.
 	call fz_cmpbc
 	defw fzx_fstore
 	jp z,fzc_pfstore
+	call fz_cmpbc
+	defw fzx_splus
+	jp z,fzc_psplus
+	call fz_cmpbc
+	defw fzx_sminus
+	jp z,fzc_psminus
 fzc_np:	ld (fv_wtmp),bc
 	ld h,b
 	ld l,c
@@ -913,6 +953,168 @@ fzc_pend:
 	pop de
 	pop hl
 	ret
+
+fzc_fold2:			; n1 n2 op  ->  the literal n3
+	push bc
+	ld hl,(fv_llst2)
+	call fzc_litv
+	call fz_dup
+	ld hl,(fv_llst)
+	call fzc_litv
+	pop bc
+	call fzc_jpbc
+	ld (fv_tmp2),hl
+	ld (fv_tmp2+2),de
+	ld hl,(fv_llst2)
+	ld (FZI_DP),hl
+	ld bc,0
+	ld (fv_llit),bc
+	ld bc,(fv_llst3)	; (still after the one before them)
+	ld a,b
+	or c
+	jr z,fzc_lend
+	ld (fv_llit),hl
+	ld (fv_llst),bc
+	ld bc,0
+	ld (fv_llst2),bc
+fzc_lend:			; compile the literal fv_tmp2 (and return)
+	pop de
+	pop hl
+	call fz_dup
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	jp fz_lit
+fzc_fold1:			; n1 op  ->  the literal n2 (still after the one before it)
+	push bc
+	ld hl,(fv_llst)
+	call fzc_litv
+	pop bc
+	call fzc_jpbc
+	ld (fv_tmp2),hl
+	ld (fv_tmp2+2),de
+	ld hl,(fv_llst)
+	ld (FZI_DP),hl
+	ld bc,0
+	ld (fv_llit),bc
+	ld bc,(fv_llst2)
+	ld a,b
+	or c
+	jr z,fzc_lend
+	ld (fv_llit),hl
+	ld (fv_llst),bc
+	ld bc,(fv_llst3)
+	ld (fv_llst2),bc
+	jr fzc_lend
+fzc_lstore:			; n1 n2 !  ->  LD HL,low, LD (n2),HL, LD HL,high, LD (n2+2),HL
+	ld hl,(fv_llst)		; (the second LD HL only if the halves differ; n2 must be
+	call fzc_litv		; 16 bits)
+	ld a,d
+	or e
+	jp nz,fzc_f1
+	ld (fv_tmp3),hl
+	ld hl,(fv_llst2)
+	call fzc_litv
+	ld (fv_tmp2),hl
+	ld (fv_tmp2+2),de
+	ld hl,(fv_llst2)
+	ld (FZI_DP),hl
+	ld a,$21
+	call fz_cb
+	ld bc,(fv_tmp2)
+	call fz_cw
+	ld a,$22
+	call fz_cb
+	ld bc,(fv_tmp3)
+	call fz_cw
+	ld hl,(fv_tmp2)
+	ld de,(fv_tmp2+2)
+	or a
+	sbc hl,de
+	jr z,fzlt_1
+	ld a,$21
+	call fz_cb
+	ld bc,(fv_tmp2+2)
+	call fz_cw
+fzlt_1:	ld a,$22
+	call fz_cb
+	ld bc,(fv_tmp3)
+	inc bc
+	inc bc
+	call fz_cw
+	jp fzc_pend
+
+fzc_psplus:			; n S+  ->  LD BC,n, ADD HL,BC, LD DE,0
+	call fzc_slit
+	ld a,$09
+	call fz_cb
+	jr fzc_psde
+fzc_psminus:			; n S-  ->  LD BC,n, OR A, SBC HL,BC, LD DE,0
+	call fzc_slit
+	ld a,$b7
+	call fz_cb
+	ld bc,$42ed
+	call fz_cw
+fzc_psde:
+	ld a,$11
+	call fz_cb
+	ld bc,0
+	call fz_cw
+	jp fzc_pend
+fzc_slit:			; take the literal back out: LD BC,its low 16 bits
+	ld hl,(fv_llst)
+	ld (FZI_DP),hl
+	call fzc_litv
+	ld b,h
+	ld c,l
+	ld a,$01
+	call fz_cb
+	jp fz_cw
+
+fzc_litv:			; DE:HL = the value of the literal code at HL
+	ld de,4
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	inc hl
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	ex de,hl
+	ret
+
+fzc_jpbc:			; call BC
+	push bc
+	ret
+
+fzc_inlist:			; Z if BC is in the list at HL (words, 0 ends it)
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld a,d
+	or e
+	jr z,fzci_n
+	ld a,e
+	cp c
+	jr nz,fzc_inlist
+	ld a,d
+	cp b
+	jr nz,fzc_inlist
+	ret
+fzci_n:	or 1
+	ret
+
+fz_fold2:			; ( n1 n2 -- n3 ) words with nothing but the answer
+	defw fzx_plus,fzx_minus,fzx_star,fzx_and,fzx_or,fzx_xor,fzx_lshift,fzx_rshift
+	defw fzx_eq,fzx_ne,fzx_less,fzx_greater,fzx_uless,fzx_ugreater,fzx_min,fzx_max
+	defw fzx_splus,fzx_sminus,fzx_sstar,0
+fz_fold1:			; ( n1 -- n2 )
+	defw fzx_negate,fzx_invert,fzx_1plus,fzx_1minus,fzx_2star,fzx_2slash,fzx_cells
+	defw fzx_cellp,fzx_abs,fzx_zeq,fzx_zne,fzx_zless,fzx_zgreater,fzx_snegate
+	defw fzx_s1plus,fzx_s1minus,0
 
 fzc_bytes:			; compile D bytes from HL (HL after them)
 	ld a,(hl)

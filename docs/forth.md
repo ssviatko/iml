@@ -30,7 +30,7 @@ only), and words of its own for the IML (EDIT, FILER, CAT, MODE, SAVE, TURNKEY, 
 graphics, HELP ...).
 
 Contents: Starting Forth / A first session / From source to a program (the workflow) /
-Source files and the editor / Saving programs / Working with files / Working with
+Source files and the editor / Compiling programs / Working with files / Working with
 strings / How it works / Memory / Errors / Differences from Forth 2012 / Numbers, reals,
 graphics and HELP / The 68000 and 65816 / Language reference.
 
@@ -80,7 +80,7 @@ A first session
     words                         \ the dictionary, newest first
 
 docs/examples/hello.fs is a small program to start from: definitions, a loop, CASE, a
-file written and read back, and how to TURNKEY it.
+file written and read back, and how to compile it (TURNKEY and LINK).
 
 Numbers are read in BASE (decimal at the start). A prefix overrides it: $FF (hex),
 #255 (decimal), %1010 (binary). 'A' is a character's code (65). A leading - makes a
@@ -94,9 +94,9 @@ A Forth program exists in two forms, and you keep both:
 
 - The source: a text file (type TXT), for example GAME.FS. You write and change this.
   Forth compiles it each time it INCLUDEs it.
-- The compiled program: a BIN file, for example GAME.BIN, that TURNKEY writes. It's Z80
-  code: the filer's RU runs it with no source and no compiling. You can't edit it; to
-  change the program, change the source and make the BIN again.
+- The compiled program: a BIN file, for example GAME, that TURNKEY and LINK make from
+  the source. It's machine code: the filer's RU runs it with no source and no compiling.
+  You can't edit it; to change the program, change the source and make it again.
 
 The whole cycle, with the file names as examples (the comments say what each step does):
 
@@ -131,27 +131,32 @@ The whole cycle, with the file names as examples (the comments say what each ste
         include game.fs             \ compile the new version
         main
 
- 5. Make the compiled program. TURNKEY saves everything in the dictionary, so start
-    from an empty one to keep the program small, and load only the source:
+ 5. Compile the program, then link it. TURNKEY compiles the file on its own (none of
+    the words you've defined are seen) into an object file, GAME.O, and on the 68000 and
+    65816 an assembler listing of it, GAME.S. The program runs the file's last word, so
+    end the file with MAIN's definition, and don't put a line that runs MAIN at its end
+    (see Compiling programs). LINK makes the object into the program, for an address:
 
-        cold                        \ empty the dictionary
-        include game.fs
-        ' main turnkey game.bin     \ GAME.BIN: runs MAIN when it starts
+        turnkey game.fs             \ GAME.O (and GAME.S): "Compiled n bytes, ..."
+        $8000 link game             \ GAME, a BIN file to run at $8000
 
-    Forth prints "Saved n bytes". The source GAME.FS is unchanged.
+    (On the 68000 and 65816 the address must be $020100 or above: $30000 link game.)
 
- 6. Leave Forth and run the program from the filer:
+    The source GAME.FS is unchanged.
+
+ 6. Leave Forth and run the program from the filer, at the address it was linked for:
 
         bye                         \ back to the monitor
         >P                          \ the filer
-        FILER>RU GAME.BIN           \ loads it at $6000 and runs MAIN
+        FILER>RU GAME 8000          \ loads it at $8000 and runs MAIN
 
     When MAIN ends, you're back at the FILER> prompt. Don't RU a Forth program with
-    the FILER word from inside Forth: it would load over Forth's dictionary.
+    the FILER word from inside Forth: it could load over Forth's dictionary.
 
 Next time, start at step 3 or 4: FO GAME.FS (or FO, then INCLUDE GAME.FS) loads the
-source again. Make the BIN again after every change you want in it (step 5), and after a
-new Forth ROM: a BIN only runs with the ROM it was made with (see Saving programs).
+source again. Make the program again after every change you want in it (step 5), and
+after a new Forth ROM: a program only runs with the ROM it was compiled with, and an
+object file only links with it (see Compiling programs).
 
 
 Source files and the editor
@@ -192,43 +197,131 @@ returns, so put a file you'll EDIT on the volume with --text.
 they work across lines.
 
 
-Saving programs
----------------
+Compiling programs
+------------------
 
-There are two ways to save the dictionary as a program:
+A finished program is made in two steps, both inside Forth:
 
-    ' main TURNKEY name      \ a program that runs MAIN, then returns
-    SAVE name                \ a program that starts the Forth interpreter
+    TURNKEY name.FS          \ compile the file: name.O, the object (and name.S)
+    addr LINK name           \ make name.O into name, a program to run at addr
 
-Both save memory from $6000 to HERE as a BIN file with aux type $6000. An existing BIN
-file of that name is replaced; a file of another type isn't (MLI error $4A). Forth
-prints the size:
+and run with RU in the filer, at the same address:
 
-    ' main turnkey MAIN.BIN Saved 1217 bytes
+    FILER>RU name addr
 
-Run the program from the filer with RU (it loads at $6000 by default):
+### TURNKEY
 
-    FILER>RU MAIN.BIN
-    Loaded $04C1 bytes at $6000
-    Hello from a file
+TURNKEY name.FS compiles the file into native code, as INCLUDE does, but on its own:
+only the ROM's words are seen, not the ones in the dictionary, and the dictionary is
+left as it was (HERE too). It writes
 
-The program needs no Forth source and no compiling: its code is already Z80 code, and it
-calls the kernel's words in ROM. When MAIN returns (or the program executes BYE), RU
-returns to the filer. An error that nothing CATCHes prints its message and ends the
-program. A SAVEd program starts the interpreter with the saved dictionary instead (its
-words are all there), and BYE leaves it.
+- name.O, the object file: the compiled code, with a list of the places in it that
+  hold an address of the program itself (for LINK to change). Any extension the source
+  file had is replaced: GAME.FS gives GAME.O.
+- name.S, the same code as assembler source, on the 68000 (for vasm) and the 65816 (for
+  acme). See "The listing" below. The Z80's TURNKEY doesn't write it yet.
 
-A program from TURNKEY can also be started with the monitor's G 6000 once it's in
-memory, or by any program with CALL $6000.
+and prints the size:
 
-A saved program only works with the kernel it was saved with: its code calls the
-kernel's routines at fixed addresses. The program checks this when it starts. If the
-Forth ROM has changed since, it prints "This program needs another Forth ROM" and
-returns. (Recompile it from its source with the new ROM.)
+    turnkey game.fs Compiled 225 bytes, 19 addresses to relocate
 
-Don't RU a Forth program from the filer while Forth is running (FILER inside Forth). RU
-loads the file at $6000, over the running dictionary. The program then refuses to run
-("Forth is running already"), but the dictionary has already been overwritten.
+The program runs the file's last definition: make that the main word. Small words are
+compiled into the code that uses them, as always; everything else in the ROM (the
+console, files, reals, graphics, HELP) is called where it is, so a program needs the
+Forth ROM it was compiled with, and it checks that when it starts.
+
+A file for TURNKEY must follow three rules:
+
+- It must not run its program at its end (a last line like `main`, as a file you load
+  with FO often has). TURNKEY compiles the file three times (once to measure it, then
+  twice at different addresses, to find the addresses in it by comparing the two), and
+  that line would run the program while it compiles. Run it by hand after INCLUDE
+  instead.
+- It must define everything it uses, or INCLUDE what defines it: words already in the
+  dictionary aren't seen.
+- It must compile the same way each time, apart from where it is. A file that stores
+  part of an address (`HERE 8 RSHIFT C,`) or anything that changes between runs (the
+  time, RANDOM) into the dictionary while it compiles is refused ("compiles differently
+  each time"). Doing those things when the program runs is fine.
+
+An error in the file is shown as INCLUDE shows it (the word, the line number and the
+line), and nothing is written.
+
+### LINK
+
+addr LINK name reads name.O and writes name, a BIN file (aux type addr) that loads and
+runs at addr: a short start (the ROM check), then the program, with its addresses made
+right for addr. Link it again for another address; the object doesn't change.
+
+    $8000 link game Linked 340 bytes at $8000
+
+Where a program can go:
+
+- Z80: in the dictionary area, $6080 up to $C0FF with the whole program below $C100.
+  Forth's buffers and stacks have the rest of the user RAM.
+- 68000: anywhere from $020100, at an even address, in free memory.
+- 65816: anywhere from $020100, but a program can't run over the end of a bank (code
+  doesn't cross banks): one that fits in the rest of the bank from addr can go anywhere,
+  a bigger one must start at a bank's start (an address like $030000).
+
+### Running it
+
+RU name addr loads the program and runs it: the start checks the Forth ROM (another
+ROM: "This program needs another Forth ROM", and it returns), sets Forth up, with HERE
+just after the program (so ALLOT, CREATE and the rest work), and runs the main word.
+When it returns, or executes BYE, the program ends and RU goes back to the filer. An
+error nothing CATCHes prints its message and ends the program.
+
+The dictionary you had (it stays in memory between runs of Forth) is kept if it ends
+below the program's address, and is empty the next time you start Forth if the program
+was loaded over it. On the Z80 a program always goes in the dictionary area, so link it
+above HERE to keep your words; on the 68000 and 65816 any address above HERE keeps them.
+
+### The listing (name.S)
+
+name.S is the compiled program as assembler source, so you can read the code Forth made
+(and change it, if you like). The equates at the top are the ROM routines it calls
+(f_dot is `.`, f_cr CR, fz_dotq the routine behind ."), each with its word's name;
+labels w_name are your words, Lnnnn the places code jumps to or points at. It's the
+program as compiled at TURNKEY's address ($600000 on the 68000, $600000+$A4 on the
+65816), and it assembles back to exactly the bytes in the object file:
+
+    vasmm68k_mot -Fbin -m68000 -no-opt -o game.bin game.s      (68000)
+    acme -f plain -o game.bin game.s                             (65816)
+
+acme makes 64K at most, so a 65816 listing reassembles only if the program fits in one
+bank.
+
+### The object file
+
+For other tools, name.O is: "IMLO"; the CPU (1 68000, 2 65816, 3 Z80) and the format
+(1), then two zero bytes; the ROM's signature (two longs); then longs: the address it
+was compiled at, its length, the main word's offset, the newest header's offset, and the
+number of relocations; then the program (padded to an even length), then the
+relocations, a long each: the offset of an address in the program (on the 65816 the high
+byte is a kind: 0 a 24 bit address, 5 or 7 a literal whose low half is here and high half
+5 or 7 bytes on). All little endian on the Z80 and 65816, big endian on the 68000.
+
+### What TURNKEY needs
+
+TURNKEY uses memory while it works: on the 68000 and 65816 $600000 and $900000 (the
+dictionary must end below $600000); on the Z80, room above HERE for the program, 256
+bytes more and its address list, and physical memory at $600000 by DMA (the memory
+windows must be as they are at reset).
+
+### SAVE
+
+SAVE name saves the whole dictionary as a program that starts the Forth interpreter,
+with every word in it there:
+
+    SAVE name
+
+It writes memory from $6000 (the Z80) or $020000 (the 68000 and 65816) to HERE as a BIN
+file with that aux type; RU name runs it (that's RU's default address), and BYE leaves
+it. An existing BIN file of the name is replaced; a file of another type isn't (MLI error
+$4A). Like a linked program, it only runs with the ROM it was saved with. Don't RU it
+from the filer while Forth is running (FILER inside Forth): it loads over the running
+dictionary.
 
 
 Working with files
@@ -530,13 +623,39 @@ where it can (a peephole optimisation):
     n F!   ->  LD (n),HL / LD (n+2),DE / PUSH IX / POP HL / LD DE,n+4 / LD BC,8 /
                LDIR / PUSH HL / POP IX / CALL DROP
 
+    n S+   ->  LD BC,n / ADD HL,BC / LD DE,0           (any n: its low 16 bits)
+    n S-   ->  LD BC,n / OR A / SBC HL,BC / LD DE,0
+
 so `count @ 1+ count !` is eight instructions, and `x F@` and `x F!` (an FVARIABLE) skip
 the call into the reals bank. The fold is never made across a place that's jumped to (a
 THEN or BEGIN between the literal and the word).
 
+**Constant folding.** The compiler remembers the last three literals it compiled, if they
+follow one another. When one of these words comes after literals, it isn't compiled: it
+runs, there and then, on the literals' values, and the literals are taken back out and
+its answer compiled as one literal instead:
+
+    after two literals:  + - * AND OR XOR LSHIFT RSHIFT = <> < > U< U> MIN MAX S+ S- S*
+    after one literal:   NEGATE INVERT 1+ 1- 2* 2/ CELLS CELL+ ABS 0= 0<> 0< 0>
+                         SNEGATE S1+ S1-
+
+So `25 35 +` compiles exactly as `60` does, `3 CELLS 1+ NEGATE` as `-13`, and
+`table 3 CELLS +` as the one address table+12. That address then folds with what
+follows, so `table 3 CELLS + @` is a single fetch from table+12. The answer is the CPU's
+own (the word itself runs), so a folded word gives the same answer it would at run time.
+/ and MOD aren't folded (dividing by 0 would be an error while compiling).
+
+Two literals followed by ! store the one in the other directly: `5 count !` compiles as
+LD HL,5 / LD (count),HL / LD HL,0 / LD (count+2),HL (the second LD HL is left out when
+the two halves are the same). On the 68000 it's one MOVE.L #5,count; on the 65816 LDA #5
+/ STA count / LDA #0 / STA count+2. A run of literals folds as far as it can:
+`5 count 4 + 4 - !` is the same code as `5 count !`.
+
 The 68000 and 65816 compilers make the same folds. On the 68000 `n F@` is four MOVE.Ls
 with absolute addresses (and `n F!` the same, the other way); on the 65816 each is six
-LDA/STA pairs with long addresses, and the data stack pointer moved once.
+LDA/STA pairs with long addresses, and the data stack pointer moved once. `n S+` is
+ADDI.W #n,D7 / ANDI.L #$FFFF,D7 on the 68000, and CLC / LDA 0,X / ADC #n / STA 0,X /
+STZ 2,X on the 65816 (S- the same with SUBI.W, or SEC and SBC).
 
 Control structures compile to jumps:
 
@@ -589,7 +708,7 @@ here, and that no bank refers to another's labels):
     $7C  zfh.z80     the word list (headers), FIND, WORDS
     $7D  zfa.z80     the interpreter and the compiler
     $7E  zfn.z80     numbers, arithmetic, doubles, the console, strings, tools
-    $7F  zff.z80     files, INCLUDE, SAVE and TURNKEY, the IML words
+    $7F  zff.z80     files, INCLUDE, SAVE, TURNKEY and LINK, the IML words
     $74  zfr.z80     reals
     $75  zfg.z80     graphics
     $76  zfx.z80     HELP
@@ -609,6 +728,9 @@ The core starts with a jump table and its signature:
     $2003  JP image     (a saved program's entry)
     $2006  the kernel's signature: the address of its end, and of its newest
            word's header (a saved program compares these with its own copy)
+    $200A  "IMLFORTH"
+    $2012  JP prog      (a linked program's start: HL its word, DE HERE after it,
+                        BC where it starts)
 
 
 Memory
@@ -619,7 +741,7 @@ Memory
                  the banks back)
     $6070-$607F  the image header: the signature the program was saved with
                  ($6070, $6072), HERE ($6074), the newest word ($6076), the word
-                 a TURNKEY program runs ($6078; 0 for SAVE)
+                 a saved program runs ($6078; 0)
     $6080-$C0FF  the dictionary (about 24K); EDIT's buffer, and a gradient's
                  colour table (771 bytes), above HERE
     $C100-$C3FF  three line buffers, one for each INCLUDE level (256 each)
@@ -657,7 +779,7 @@ Errors
 
 Errors are exceptions: THROW with a number, which CATCH can catch. An error nothing
 catches prints a message, empties the data stack, takes out a definition that was
-being compiled, and goes back to the keyboard. Inside a TURNKEY program, it prints the
+being compiled, and goes back to the keyboard. Inside a linked program, it prints the
 message and the program ends.
 
     -1   ABORT                 (no message)
@@ -738,7 +860,11 @@ A number out of range for its type is error -24. Reals are read only in decimal.
 **Shorts** are for 16 bit values in memory: S@ ( addr -- n ) reads 16 bits sign
 extended to a cell, S! ( n addr -- ) writes the low 16 bits, and SVARIABLE name makes a
 2 byte variable for them. W@ and W! are the unsigned 16 bit versions. On the stack a short
-is an ordinary cell.
+is an ordinary cell. S+ S- S* S/ SMOD SNEGATE S1+ S1- do 16 bit arithmetic on shorts:
+they use only the low 16 bits of what they're given, and their answer is 16 bits with
+the high 16 bits of the cell 0 (`$FFFF 2 S+` is 1). S/ and SMOD treat their two shorts
+as signed 16 bit numbers and divide like / and MOD. S+ and S- compile as 16 bit code
+(on the 65816 one CLC / LDA / ADC / STA, and STZ for the high half).
 
 **Doubles** have the full set of words: D+ D- D* D/ DMOD D/MOD UD/MOD DNEGATE DABS
 DMAX DMIN D2* D2/ M+ D0= D0< D= D<> D< D> DU<, and D. D.R UD. UD.R to print them.
@@ -862,12 +988,14 @@ are kept. Called from anywhere else (a program RU runs, with its stack in page 1
 return stack begins at $BFFF, which leaves $C000-$DFFF to the filer and monitor
 underneath.
 
-**Saving programs.** SAVE and TURNKEY work as on the Z80, but save memory from $020000
-to HERE. RU loads such a file at $020000 (the 68000 and 65816 filers' default) and runs
-it. A
-saved program is 68000 or 65816 code, so it runs only on the CPU, and the kernel, it was
-saved with. Elsewhere it prints "This program needs another Forth ROM". On the 65816 the
-program's first code (the stub at $020000) assumes nothing about how it's called: it saves
+**Saving and compiling programs.** SAVE works as on the Z80, but saves memory from
+$020000 to HERE; RU loads such a file at $020000 (the 68000 and 65816 filers' default)
+and runs it. TURNKEY and LINK are described in Compiling programs: here they also write
+name.S, and LINK takes any address from $020100. A saved or linked program is 68000 or
+65816 code, so it runs only on the CPU, and the kernel, it was made with. Elsewhere it
+prints "This program needs another Forth ROM". On the 65816 a saved program's first
+code (the stub at $020000), like a linked program's start, assumes nothing about how
+it's called: it saves
 the caller's P and mode, switches to native mode with 16 bit registers and binary
 arithmetic, checks the ROM using long addresses only, then sets up D, DB and its own
 stacks. It can be called with JSL from native or emulation mode, in any register width,
@@ -964,6 +1092,9 @@ HELP"; HELP gives every word's stack effect.
     NEGATE   ( n -- -n )                             I
     ABS      ( n -- u )
     MIN MAX  ( n1 n2 -- n3 )                         signed
+    S+ S- S* ( s1 s2 -- s3 )                         shorts: 16 bits, high 16 bits 0
+    S/ SMOD  ( s1 s2 -- s3 )                         signed 16 bit, like / and MOD
+    SNEGATE S1+ S1- ( s -- s' )                      16 bits, high 16 bits 0
     AND OR XOR ( x1 x2 -- x3 )                       I
     INVERT   ( x -- ~x )                             I
     LSHIFT RSHIFT ( x u -- x' )                      logical shifts
@@ -1155,7 +1286,8 @@ For example, writing and reading a file:
     FILER                                            the ROM filer (Q comes back)
     CAT [path]                                       a catalog
     SAVE name                                        save a program that starts Forth
-    TURNKEY name ( xt -- )                           save a program that runs xt
+    TURNKEY name                                     compile a file: name.O (name.S)
+    LINK name ( addr -- )                            name.O as a program to run at addr
     BYE                                              leave Forth
     COLD                                             an empty dictionary
     MS       ( u -- )                                wait u milliseconds
