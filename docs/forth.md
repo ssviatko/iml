@@ -299,8 +299,8 @@ For other tools, name.O is: "IMLO"; the CPU (1 68000, 2 65816, 3 Z80) and the fo
 was compiled at, its length, the main word's offset, the newest header's offset, and the
 number of relocations; then the program (padded to an even length), then the
 relocations, a long each: the offset of an address in the program (on the 65816 the high
-byte is a kind: 0 a 24 bit address, 5 or 7 a literal whose low half is here and high half
-5 or 7 bytes on). All little endian on the Z80 and 65816, big endian on the 68000.
+byte is a kind: 0 a 24 bit address, 6 or 7 a literal whose low half is here and high half
+6 or 7 bytes on). All little endian on the Z80 and 65816, big endian on the 68000.
 
 ### What TURNKEY needs
 
@@ -655,7 +655,9 @@ The 68000 and 65816 compilers make the same folds. On the 68000 `n F@` is four M
 with absolute addresses (and `n F!` the same, the other way); on the 65816 each is six
 LDA/STA pairs with long addresses, and the data stack pointer moved once. `n S+` is
 ADDI.W #n,D7 / ANDI.L #$FFFF,D7 on the 68000, and CLC / LDA 0,X / ADC #n / STA 0,X /
-STZ 2,X on the 65816 (S- the same with SUBI.W, or SEC and SBC).
+STZ 2,X on the 65816 (S- the same with SUBI.W, or SEC and SBC). The 65816's stack
+accesses are absolute indexed (3 bytes each), never direct page: X is the stack's
+address in the data bank, so the stack can be in any bank.
 
 Control structures compile to jumps:
 
@@ -978,23 +980,32 @@ earlier in this document holds for them, except for what this section says.
 
 **Starting and leaving.** Use FO in the monitor or the filer, as on the Z80; the program
 entries are in "Starting Forth". The banner gives the free dictionary space,
-`IML Forth  13500160 bytes free`. BYE returns, and COLD empties the dictionary.
+`IML Forth  13467392 bytes free` (68000). BYE returns, and COLD empties the dictionary.
 
 **Memory** is flat: addresses are 24 bits, and code, data, strings and buffers can be
 anywhere and any size (the 65816 Forth crosses its 64K banks freely).
 
+Forth keeps nothing of its own in banks $01-$CE. Its variables and buffers are in bank
+$DE, the system's bank (Forth and BASIC never run together, so leaving Forth means a cold
+start of BASIC). Its stacks are at the top of its window, just below $D00000. Bank $01
+($010000-$01FFFF) is free RAM.
+
 | 68000 | 65816 | What |
 |-------|-------|------|
-| $010000-$0101FF | $000A00-$000BFF | the kernel's variables |
-| $010200-$0113FF | $010200-$0113FF | the input line, pathnames, WORD's and S"'s buffers, PAD, line buffers, 3 I/O buffers |
-| $018000-$01BFFF | $002000-$007FFF | the data stack |
-| $01C000-$01FFFF | $008040-$00DFFF | the return stack |
+| $DE6000-$DE61FF | $DE6000-$DE61FF | the kernel's variables |
+| | $DE6200-$DE623F | the MLI call, the system ROM's parameter block, EDIT's call |
+| $DE6400-$DE7DFF | $DE6400-$DE7DFF | the input line, pathnames, WORD's and S"'s buffers, PAD, line buffers, 3 I/O buffers |
+| $CF8000-$CFBFFF | $CFC000-$CFFFEF | the data stack |
+| $CFC000-$CFFFFF | $008040-$00DFFF | the return stack |
 | | $000900-$0009FF | the direct page (its work registers) |
-| | $000C00-$000C3F | the MLI call, the system ROM's parameter block, EDIT's call |
 | $020000-$0200FF | $020000-$0200FF | the image header: the stub a saved program starts with, HERE, the newest word |
-| $020100-$CFFFFF | $020100-$CFFFFF | the dictionary, about 13MB; EDIT's buffer above HERE |
+| $020100-$CF7FFF | $020100-$CFBFFF | the dictionary, about 13MB; EDIT's buffer above HERE |
 | $FF4000-$FFFFFF | $FF4000-$FFFFFF | the kernel (ROM) |
 | $FB0000-$FBFFFF | $FB0000-$FBFFFF | HELP's text (ROM) |
+
+The 65816 needs its return stack in bank 0 (the hardware's S), so only that stays
+low. Its data stack can be in any bank: X is the stack's address in the data bank
+register's bank, which is the data stack's bank while Forth runs.
 
 The 65816's return stack begins just below the caller's stack when that is in
 $9000-$DFFF. That covers the monitor and BASIC, whose stacks are at $DFFF, so their frames

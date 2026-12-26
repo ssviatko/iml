@@ -28,8 +28,9 @@
 ; branch or BSR out of them (a JSR or JMP to an absolute address is fine), and no jumps
 ; into them from outside. Its RTS follows (so it can be called too).
 ;
-; Memory: Forth's system area is $010000-$01FFFF (below); the dictionary and saved
-; programs start at $020000 (the image header) and go up to FZ_LIMIT.
+; Memory: Forth's variables and buffers are at $DE6000-$DE7DFF (FZG); the dictionary and
+; saved programs start at $020000 (the image header) and go up to FZ_LIMIT, the stacks
+; above it.
 
 IO		equ $dffc00
 IO_KEYQ_SIZE	equ IO+$00
@@ -68,27 +69,29 @@ FZI_DP		equ $020088	; HERE: the next free byte of the dictionary
 FZI_LATEST	equ $02008c	; the newest word's header
 FZI_BOOT	equ $020090	; the word a saved program runs (0: the interpreter)
 FZ_DICT		equ $020100	; the dictionary starts here
-FZ_LIMIT	equ $d00000	; and ends before here
+FZ_LIMIT	equ $cf8000	; and ends before here (the stacks)
 TK_A		equ $600000	; TURNKEY compiles a file twice, here
 TK_B		equ $900000	; and here: what differs by TK_B-TK_A is an address
 
-FV		equ $010000	; the kernel's variables ($010000-$0101ff), A4 points here
-FZ_TIB		equ $010200	; the keyboard's input line (256)
-FZ_PATH		equ $010300	; a counted pathname for the MLI (80)
-FZ_PATH2	equ $010350	; and a second one (RENAME-FILE) (80)
-FZ_WBUF		equ $010400	; WORD's buffer (256)
-FZ_SBUF		equ $010500	; two buffers for S" while interpreting (256 each)
-FZ_LASTF	equ $010700	; the file EDIT and INCLUDE used last (counted, 80)
-FZ_HOLD		equ $010800	; pictured numbers are built down from here (to $010780)
-FZ_PAD		equ $010800	; PAD (256)
-FZ_FBUF		equ $010900	; real numbers in and out: text (64)
-FZ_LNB		equ $010a00	; three line buffers, one for each INCLUDE level (256 each)
+FZG		equ $de6000	; Forth's globals: $DE6000-$DE7DFF (bank $DE is the system's; Forth
+				; and BASIC never run together)
+FV		equ FZG		; the kernel's variables ($DE6000-$DE61FF), A4 points here
+FZ_TIB		equ FZG+$400	; the keyboard's input line (256)
+FZ_PATH		equ FZG+$500	; a counted pathname for the MLI (80)
+FZ_PATH2	equ FZG+$550	; and a second one (RENAME-FILE) (80)
+FZ_WBUF		equ FZG+$600	; WORD's buffer (256)
+FZ_SBUF		equ FZG+$700	; two buffers for S" while interpreting (256 each)
+FZ_LASTF	equ FZG+$900	; the file EDIT and INCLUDE used last (counted, 80)
+FZ_HOLD		equ FZG+$a00	; pictured numbers are built down from here (to FZG+$980)
+FZ_PAD		equ FZG+$a00	; PAD (256)
+FZ_FBUF		equ FZG+$b00	; real numbers in and out: text (64)
+FZ_LNB		equ FZG+$c00	; three line buffers, one for each INCLUDE level (256 each)
 FZ_LNLEN	equ 256
-FZ_IOB		equ $011000	; three 1K I/O buffers for open files (OPEN's)
-FZ_DSLIM	equ $018020	; the data stack: $018000-$01bfff (overflow below FZ_DSLIM)
-FZ_DS0		equ $01c000
-FZ_RSLIM	equ $01c040	; the return stack: $01c000-$01ffff
-FZ_RS0		equ $020000
+FZ_IOB		equ FZG+$1200	; three 1K I/O buffers for open files (OPEN's)
+FZ_DSLIM	equ $cf8020	; the interactive Forth's stacks, the top of its window (a linked
+FZ_DS0		equ $cfc000	; program's: the top of its own; fv_ds0 ...): the data stack
+FZ_RSLIM	equ $cfc040	; $CF8000-$CFBFFF (overflow below FZ_DSLIM), the return stack
+FZ_RS0		equ $d00000	; $CFC000-$CFFFFF
 
 ; the variables: offsets from A4
 fv_osp		equ $00		; the caller's A7 (BYE goes back with it)
@@ -180,6 +183,10 @@ fv_prog		equ $198	; back; 0: BYE empties it), and whether it's one (1),
 fv_plt		equ $19c	; and the image's newest word as it was
 fv_lcpy		equ $1a0	; where COMPILE, last copied an inline word (0: none),
 fv_lcxt		equ $1a4	; and its xt (IF fuses a comparison into its branch)
+fv_ds0		equ $1a8	; the data stack: A5 when it's empty,
+fv_dslim	equ $1ac	; A5's least (below: stack overflow),
+fv_rs0		equ $1b0	; the return stack: SP when it's empty,
+fv_rslim	equ $1b4	; and SP's least
 fv_seed		equ $1e0		; RANDOM's seed (0: take one from IO_RANDBYTE)
 fv_ovec		equ $1f0	; the exception vectors 2-5 as they were (16: fz_init keeps them)
 
@@ -382,7 +389,11 @@ fz_init:			; the variables, an empty data stack, input from the keyboard
 	move.w #(fv_ovec-4)/4-1,d0
 .c:	clr.l (a0)+
 	dbra d0,.c
-	lea FZ_DS0,a5
+	move.l #FZ_DS0,fv_ds0(a4)	; the interactive Forth's stacks (fz_prog: a
+	move.l #FZ_DSLIM,fv_dslim(a4)	; program's)
+	move.l #FZ_RS0,fv_rs0(a4)
+	move.l #FZ_RSLIM,fv_rslim(a4)
+	move.l fv_ds0(a4),a5
 	moveq #0,d7
 	moveq #10,d0
 	move.l d0,fv_base(a4)
@@ -447,7 +458,7 @@ fz_xthrow:
 ; ---------------------------------------------------------------- QUIT and the interpreter
 
 fz_quit:			; QUIT: an empty return stack, lines from the keyboard
-	lea FZ_RS0,sp
+	move.l fv_rs0(a4),sp
 	clr.l fv_hand(a4)
 	clr.l fv_state(a4)
 	bsr fz_closeinc
@@ -503,11 +514,11 @@ fz_interpret:			; interpret the rest of the input line
 	tst.l fv_state(a4)
 	beq fz_conly
 .x1:	jsr (a0)
-	cmp.l #FZ_DS0,a5	; the stacks still in range?
+	cmp.l fv_ds0(a4),a5	; the stacks still in range?
 	bhi .under
-	cmp.l #FZ_DSLIM,a5
+	cmp.l fv_dslim(a4),a5
 	bcs .over
-	cmp.l #FZ_RSLIM,sp
+	cmp.l fv_rslim(a4),sp
 	bcs .rover
 	bra .l
 .r:	rts
@@ -1560,7 +1571,7 @@ fz_error:			; print the message for the error D0, and start again: an empty
 	move.l fv_ellen(a4),d7
 	bsr fzx_type
 	bsr fz_crx
-.2:	lea FZ_DS0,a5
+.2:	move.l fv_ds0(a4),a5
 	moveq #0,d7
 	clr.l fv_state(a4)
 	clr.l fv_eline(a4)
@@ -2154,7 +2165,7 @@ fzx_pick_r:	rts
 
 	HEADI fzx_depth,0,"DEPTH"
 	move.l d7,-(a5)
-	move.l #FZ_DS0,d7
+	move.l fv_ds0(a4),d7
 	sub.l a5,d7
 	asr.l #2,d7
 	subq.l #1,d7
@@ -6030,7 +6041,8 @@ fzl_end:
 	dc.b "> ",0
 	even
 	move.l d7,-(a5)		; (now every item is in memory)
-	lea FZ_DS0-8,a2
+	move.l fv_ds0(a4),a2
+	subq.l #8,a2
 .l:	cmp.l a5,a2
 	bcs .e
 	move.l (a2),d7
