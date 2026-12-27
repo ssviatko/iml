@@ -4321,6 +4321,20 @@ fz_brk:				; Esc waiting: take it and THROW -28 (else nothing, and every
 	move.l (a5)+,d7
 	bra fz_ptype
 
+	HEAD fzx_zcount,0,"ZCOUNT"	; ( z -- c-addr u ) a zero-terminated string's text and
+	move.l d7,a0		; length (the bytes before its 0)
+	move.l d7,-(a5)
+.l:	tst.b (a0)+
+	bne .l
+	move.l a0,d7
+	sub.l (a5),d7
+	subq.l #1,d7
+	rts
+
+	HEAD fzx_ztype,0,"ZTYPE"	; ( z -- ) print a zero-terminated string
+	bsr fzx_zcount
+	bra fzx_type
+
 	HEAD fzx_key,0,"KEY"
 	bsr getc
 	move.l d7,-(a5)
@@ -4365,6 +4379,19 @@ fz_brk:				; Esc waiting: take it and THROW -28 (else nothing, and every
 .d:	move.l d3,d7
 	moveq #' ',d0
 	bra putc
+
+	HEAD fzx_zaccept,0,"ZACCEPT"	; ( c-addr n -- u ) as ACCEPT, with a 0 after the text:
+	tst.l d7		; n is the buffer's size, the 0 included (u is at most n-1)
+	bgt .a
+	addq.l #4,a5		; (n under 1: nothing read or stored)
+	moveq #0,d7
+	rts
+.a:	move.l (a5),-(sp)	; (c-addr, for the 0)
+	subq.l #1,d7
+	bsr fzx_accept
+	move.l (sp)+,a0
+	clr.b (a0,d7.l)
+	rts
 
 ; ---- numbers out
 

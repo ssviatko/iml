@@ -541,6 +541,11 @@ SPACES ( n -- )
   U.R, D.R and UD.R.
 TYPE ( c-addr u -- )
   Print a string.
+ZCOUNT ( z -- c-addr u )
+  A zero-terminated string (a C string) as an address and length: the
+  bytes before its 0. Z ZCOUNT TYPE prints it.
+ZTYPE ( z -- )
+  Print a zero-terminated string (a C string): the bytes before its 0.
 KEY ( -- c )
   Wait for a key, its character.
 KEY? ( -- flag )
@@ -549,6 +554,10 @@ ACCEPT ( c-addr n1 -- n2 )
   Read a line from the keyboard into c-addr (at most n1 characters); n2 is
   how many were typed.
     create name 40 allot  name 40 accept  name swap type
+ZACCEPT ( c-addr n -- u )
+  As ACCEPT, with a 0 after the text (a C string): n is the buffer's size,
+  the 0 included, so at most n-1 characters are read; u is how many.
+    create name 40 allot  name 40 zaccept drop  name ztype
 ." ( "text<quote>" -- )
   Print the text (in a definition: when it runs).
 .( ( "text<paren>" -- )

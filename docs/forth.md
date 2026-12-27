@@ -715,8 +715,18 @@ end, so keep track of how big each buffer is.
 - **A counted string:** a length byte, then up to 255 characters. C" text" compiles one,
   WORD returns one, and COUNT ( c-addr -- c-addr+1 u ) turns one into c-addr u. It's the
   usual way to keep a string in a variable-like buffer, because the length goes with it.
-- Strings ending in a zero byte (as in C) aren't used by Forth or the MLI, though a
-  program can make them: write the characters, then a 0.
+- **A C string:** the characters, then a zero byte. Forth itself and the MLI don't use
+  them, but three words handle them for programs that do: ZCOUNT ( z -- c-addr u ) turns
+  one into c-addr u (the bytes before the 0), ZTYPE ( z -- ) prints one, and ZACCEPT
+  ( c-addr n -- u ) reads a line from the keyboard as ACCEPT does and puts a 0 after it.
+  ZACCEPT's n is the buffer's size with the 0 included, as with C's fgets: it reads at
+  most n-1 characters, so the 0 always fits (an n under 1 reads and stores nothing, and
+  gives 0). To make one yourself, write the characters, then a 0.
+
+        create name 40 allot
+        name 40 zaccept drop      \ type a line: it goes in name, with a 0 after it
+        name ztype                \ print it back
+        name zcount nip .         \ its length
 
 **Where strings live:**
 
@@ -734,7 +744,9 @@ end, so keep track of how big each buffer is.
 
 | C | Forth |
 |---|-------|
-| `strlen(s)` | the u of c-addr u (COUNT gives it for a counted string) |
+| `strlen(s)` | the u of c-addr u (COUNT gives it for a counted string, ZCOUNT for a C string) |
+| `puts`, `fputs(s, stdout)` | TYPE ( c-addr u ), or ZTYPE ( z ) for a C string |
+| `fgets(s, n, stdin)` | ZACCEPT ( c-addr n -- u ): a line, with a 0 after it (ACCEPT for c-addr u, without the 0) |
 | `strcpy`, `memcpy`, `memmove` | MOVE ( from to u ), safe when the two overlap. CMOVE and CMOVE> copy upward and downward |
 | `strcmp`, `memcmp` | COMPARE ( c-addr1 u1 c-addr2 u2 -- -1/0/1 ) |
 | `strstr` | SEARCH ( c-addr1 u1 c-addr2 u2 -- c-addr3 u3 flag ): flag true and the rest of the string from the match, or false and the whole string |

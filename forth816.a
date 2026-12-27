@@ -7225,6 +7225,41 @@ fzx_type:
 	jsr fz_ptype
 	rtl
 
+	+HEAD 0, "ZCOUNT"	; ( z -- c-addr u ) a zero-terminated string's text and length
+fzx_zcount:			; (the bytes before its 0)
+	jsr fz_zcnt
+	rtl
+
+	+HEAD 0, "ZTYPE"	; ( z -- ) print a zero-terminated string
+fzx_ztype:
+	jsr fz_zcnt
+	+POPR d0
+	+POPR a0
+	jsr fz_ptype
+	rtl
+
+fz_zcnt:			; ZCOUNT
+	lda+2 0,x
+	sta w0
+	lda+2 2,x
+	sta w0+2
+	stz w1			; (the length's high half)
+	ldy #0
+@1:	lda [w0],y
+	and #$00ff
+	beq @2
+	iny
+	bne @1
+	inc w0+2		; (64K on: the next bank)
+	inc w1
+	bra @1
+@2:	+PUSHS
+	tya
+	sta+2 0,x
+	lda w1
+	sta+2 2,x
+	rts
+
 	+HEAD 0, "KEY"
 fzx_key:
 	jsr getc
@@ -7243,6 +7278,9 @@ fzx_keyq:
 
 	+HEAD 0, "ACCEPT"	; ( c-addr n1 -- n2 ): a line from the keyboard
 fzx_accept:			; (backspace edits)
+	jsr fz_accept
+	rtl
+fz_accept:
 	+POPR d2
 	+TOS a1
 	stz d3
@@ -7280,7 +7318,39 @@ fzx_accept:			; (backspace edits)
 	bra @l
 @d:	+STOS d3
 	lda #' '
-	jsr putc
+	jmp putc
+
+	+HEAD 0, "ZACCEPT"	; ( c-addr n -- u ) as ACCEPT, with a 0 after the text: n is
+fzx_zaccept:			; the buffer's size, the 0 included (u is at most n-1)
+	lda+2 2,x
+	bmi @0
+	bne @1
+	lda+2 0,x
+	bne @1
+@0:	+POPS			; (n under 1: nothing read or stored)
+	stz+2 0,x
+	stz+2 2,x
+	rtl
+@1:	lda+2 6,x		; (c-addr, for the 0)
+	pha
+	lda+2 4,x
+	pha
+	lda+2 0,x		; n - 1
+	bne @2
+	dec+2 2,x
+@2:	dec+2 0,x
+	jsr fz_accept
+	pla
+	clc
+	adc+2 0,x
+	sta w0
+	pla
+	adc+2 2,x
+	sta w0+2
+	+SB
+	lda #0
+	sta [w0]
+	+WB
 	rtl
 
 ; ---- numbers out
