@@ -489,7 +489,8 @@ QUIT ( -- )
   works in any base (U and L are never digits): $FFFFFFFFUL. Out of range is
   error -24. Reals are only read in decimal (BASE 10).
 . ( n -- )
-  Print n and a space.
+  Print n and a space, signed in any base: -255 HEX . prints -FF, and
+  -2 HEX . prints -2 (U. prints the cell unsigned: FFFFFFFE).
 U. ( u -- )
   Print u, unsigned.
 .R ( n width -- )
