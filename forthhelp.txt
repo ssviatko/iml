@@ -157,8 +157,8 @@ SLSHIFT ( x u -- x' )
   As CLSHIFT for a short: x's low 16 bits shift, the high 16 stay.
 SRSHIFT ( x u -- x' )
   As CRSHIFT for a short: $FFFE 1 SRSHIFT is $7FFF, and -2 1 SRSHIFT is
-  $FFFF7FFF (the high 16 bits stay). A short from S@ is sign extended, so
-  $FFFE stored with S! comes back as -2: SRSHIFT then S! gives $7FFF.
+  $FFFF7FFF (the high 16 bits stay). A short from S@ has its high 16 bits
+  0, so $FFFE stored with S! and fetched with S@ shifts to $7FFF.
 2LSHIFT ( d u -- d' )
   Shift the double d (64 bits) left u places, zeros coming in.
 2RSHIFT ( d u -- d' )
@@ -183,7 +183,8 @@ WITHIN ( n lo hi -- flag )
 <> ( x1 x2 -- flag )
   True if they're different.
 < ( n1 n2 -- flag )
-  True if n1 is less than n2 (signed).
+  True if n1 is less than n2 (signed). A short is 0-65535 here: to compare
+  shorts as signed numbers, S>G them first (a S>G b S>G <).
 > ( n1 n2 -- flag )
   True if n1 is greater than n2 (signed).
 U< ( u1 u2 -- flag )
@@ -773,7 +774,9 @@ C>G ( c -- n )
 C>D ( c -- d )
   The low 8 bits, sign extended to a double.
 S>G ( s -- n )
-  The low 16 bits, sign extended: $FFFE S>G is -2.
+  The low 16 bits, sign extended: $FFFE S>G is -2. Use it to compare shorts
+  as signed numbers: x S@ S>G 0< is true for a negative short, and
+  x S@ S>G -2 = for -2 (or x S@ -2S =, without S>G).
 S>D ( s -- d )
   The low 16 bits, sign extended to a double.
 G>D ( n -- d )
