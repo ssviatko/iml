@@ -57,7 +57,7 @@ done
 initstring
 	!tx "IML 65816 E4 Firmware v00"
 	!byte 0x0d
-	!tx "(C) Good Neighbors LLC, 2019, 2024"
+	!tx "(C) Good Neighbors LLC, 2019-2027"
 	!byte 0x0d
 	!tx "Developed by Stephen Sviatko"
 	!byte 0x0d
