@@ -241,7 +241,9 @@ romstart:
 	clr.l MLIINIT			; power on/reset: the MLI starts over (nothing open, no
 	bsr mlivec			; prefix: its "set up" mark, see mli68.s)
 	bsr sysinstall			; the system ROM: interrupts and the mouse (docs/mouse.md)
+	move.b #14,IO_CON_COLOR
 	PUTS <"68000 Monitor, ? for help",13>
+	move.b #7,IO_CON_COLOR
 
 main:
 	lea STACK,sp

@@ -138,10 +138,14 @@ romstart:
 	ld (mlimagic+1),a	; nothing open, the boot prefix
 	ld a,9
 	call setmode		; 80 column text mode (M 8 for 40)
+	ld a,14
+	ld (IO_CON_COLOR),a
 	ld hl,$0000
 	ld (v_cur),hl
 	call pstr
 	defm "Z80 Monitor, ? for help",13,0
+	ld a,7
+	ld (IO_CON_COLOR),a
 
 main:
 	ld a,'>'
