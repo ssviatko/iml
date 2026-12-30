@@ -166,6 +166,7 @@ const static uint32_t IO_DRAWPAGE = 0x19;	// the page drawing goes to
 
 // Misc environment
 const static uint32_t IO_VIDMODE = 0x20;
+// write any value, then read: a byte from the host's cryptographically secure generator
 const static uint32_t IO_RANDBYTE = 0x21;
 // (read) $80 while the console is drawing a frame (from when it starts reading the video
 // memory until the frame is on the screen), $00 the rest of the time. The consoles that

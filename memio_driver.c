@@ -1,5 +1,6 @@
 #include "memio_driver.h"
 #include "g3d.h"
+#include <sys/random.h>
 
 // the machine's font, for the character plotter (fastconsole.c has its own copy of the
 // table, so this one is renamed)
@@ -498,6 +499,31 @@ static void gr_put(int a_deep, int a_w, int a_x, int a_y, unsigned a_c)
 		*l_b = (*l_b & 0xf0) | (a_c & 0x0f);
 	else
 		*l_b = (*l_b & 0x0f) | ((a_c & 0x0f) << 4);
+}
+
+// IO_RANDBYTE: the kernel's cryptographically secure generator, fetched a block at a time
+// so that most bytes cost no system call. There is no weaker fallback: if the kernel can't
+// supply them, the server stops
+static uint8_t secure_random_byte(void)
+{
+	static uint8_t l_pool[256];
+	static size_t l_used = sizeof(l_pool);
+	if (l_used == sizeof(l_pool)) {
+		size_t l_got = 0;
+		while (l_got < sizeof(l_pool)) {
+			ssize_t l_n = getrandom(l_pool + l_got, sizeof(l_pool) - l_got, 0);
+			if (l_n > 0) {
+				l_got += l_n;
+			} else if (errno != EINTR) {
+				perror("getrandom");
+				exit(-1);
+			}
+		}
+		l_used = 0;
+	}
+	uint8_t l_byte = l_pool[l_used];
+	l_pool[l_used++] = 0; // a byte handed out isn't kept
+	return l_byte;
 }
 
 // IO_GR_BLIT: copy (or XOR) the region X1,Y1-X2,Y2 to DX,DY
@@ -1019,8 +1045,7 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 	} else if (a_address == IOSTART + IO_POWEROFF) {
 		g_poweroff = 1;		// the server sees it after its batch of instructions
 	} else if (a_address == IOSTART + IO_RANDBYTE) {
-		// implement the random byte feature right here
-		a_byte = rand() % 256;
+		a_byte = secure_random_byte();
 		// and then fall through to where we write it out below
 	} else if (a_address == IOSTART + IO_FP_INIT_CONSTANT) {
 		fp_init_constant(a_byte);
