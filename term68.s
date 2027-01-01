@@ -26,6 +26,7 @@ CURSOR		equ	$16
 VIEWPAGE	equ	$18
 DRAWPAGE	equ	$19
 VIDMODE		equ	$20
+CLOCKEP		equ	$a0		; the epoch's seconds (little-endian)
 CLOCKMS		equ	$a8
 CLOCKUPD	equ	$b2
 DMAGO		equ	$2e
@@ -70,7 +71,7 @@ capref		equ	13
 sref		equ	14
 wrapped		equ	15		; (VT100) the next character goes on the next line
 emul		equ	16		; VT100, PCANSI or TTY
-full		equ	17		; the whole screen (else 24 lines VT100, 25 PC ANSI)
+; (17 is free)
 rows		equ	18
 top		equ	19		; the scroll region, rows from 0
 bot		equ	20
@@ -151,7 +152,10 @@ txpos		equ	568		; 2: TXBUF's first byte not yet sent, from A4
 txlen		equ	570		; 2: its end
 cols		equ	572		; 2: the screen's columns (80, or 160 in mode 10)
 srows		equ	574		; 2: and its lines (34, or 68)
-VARSIZE		equ	576
+xfsec		equ	576		; 4: (xfer68.s) when the file started: the epoch's seconds
+xfms		equ	580		; 2: and milliseconds
+xflast		equ	582		; the second the rate was last worked out in (its low byte)
+VARSIZE		equ	584
 TXOFF		equ	$280		; (from A4) 256: what the transfers send, gathered
 TXSIZE		equ	256
 RXOFF		equ	$600		; (from A4) 512: what they receive
@@ -656,15 +660,9 @@ put:				; show the glyph D0.B
 
 ; ---------------------------------------------------------------- the terminal's state
 
-setrows:			; rows(a4) from full and emul
+setrows:			; rows(a4): all the screen's, whatever the emulation
 		move.w	srows(a4),d0
-		tst.b	full(a4)
-		bne.s	.s
-		moveq	#24,d0
-		cmp.b	#PCANSI,emul(a4)
-		bne.s	.s
-		moveq	#25,d0
-.s:		move.b	d0,rows(a4)
+		move.b	d0,rows(a4)
 		rts
 
 reset:				; the modes and attributes as at the start (not the screen)
@@ -1774,9 +1772,7 @@ termset:
 .e:		cmp.b	#PCANSI,emul(a4)	; Backspace as the other end expects it
 		sne	bsdel(a4)
 		bra.s	.screen
-.na:		cmp.b	#'C',d0
-		bne.s	.nc
-		not.b	full(a4)
+.na:		bra.s	.nc
 .screen:	clr.b	DRAWPAGE(a3)		; the terminal's page, changed to suit
 		bsr	retype
 		move.b	#1,DRAWPAGE(a3)
@@ -1814,7 +1810,7 @@ t_term:		dc.b	2,"Terminal settings",0
 		dc.b	$ff
 s_ta:		dc.b	"A  Emulation                  ",0
 s_tb:		dc.b	"B  Backspace sends            ",0
-s_tc:		dc.b	"C  Lines                      ",0
+s_tc:		dc.b	"   Lines                      ",0
 s_td:		dc.b	"D  Line wrap                  ",0
 s_te:		dc.b	"E  Local echo                 ",0
 s_tf:		dc.b	"F  Add a line feed            ",0

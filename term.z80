@@ -68,7 +68,7 @@ tm_capref:	equ $f75f
 tm_sref:	equ $f760
 tm_wrapped:	equ $f761	; (VT100) the next character goes on the next line
 tm_emul:	equ $f762	; 0 VT100, 1 PC ANSI, 2 TTY (plain: no escape sequences)
-tm_full:	equ $f763	; the whole screen (else 24 lines VT100, 25 PC ANSI)
+; ($f763 is free)
 tm_rows:	equ $f764
 tm_top:		equ $f765	; the scroll region, rows from 0
 tm_bot:		equ $f766
@@ -761,17 +761,9 @@ tm_later:
 
 ; ---------------------------------------------------------------- the terminal's state
 
-tm_setrows:			; rows from full and emul
-	ld a,(tm_full)
-	or a
+tm_setrows:			; rows: all the screen's, whatever the emulation
 	ld a,(tm_srows)
-	jr nz,tm_sr1
-	ld a,(tm_emul)
-	cp 1			; (25 lines for PC ANSI)
-	ld a,24
-	jr nz,tm_sr1
-	inc a
-tm_sr1:	ld (tm_rows),a
+	ld (tm_rows),a
 	ret
 
 tm_reset:			; the modes and attributes as at the start (not the screen)
@@ -2221,11 +2213,7 @@ tm_tse:	ld (tm_emul),a
 	dec a
 tm_ts3:	ld (tm_bsdel),a
 	jr tm_screen
-tm_ts2:	cp 'C'
-	jr nz,tm_ts4
-	ld a,(tm_full)
-	cpl
-	ld (tm_full),a
+tm_ts2:	jr tm_ts4
 tm_screen:
 	xor a			; the terminal's page, changed to suit
 	ld (TM_DRAWPAGE),a
@@ -2275,7 +2263,7 @@ tm_t_term:
 	defb $ff
 tm_s_ta:	defm "A  Emulation                  ",0
 tm_s_tb:	defm "B  Backspace sends            ",0
-tm_s_tc:	defm "C  Lines                      ",0
+tm_s_tc:	defm "   Lines                      ",0
 tm_s_td:	defm "D  Line wrap                  ",0
 tm_s_te:	defm "E  Local echo                 ",0
 tm_s_tf:	defm "F  Add a line feed            ",0

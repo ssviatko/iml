@@ -132,6 +132,15 @@ xf_aet:		equ $f81d
 xf_decbuf:	equ $f820	; 12
 xf_pfx:		equ $f82c	; 68: the prefix, counted
 xf_xname:	equ $f870	; 16: the file's name, counted
+; past DATABUF, below the monitor's stack ($ff00): CPS and ETA
+xf_xfsec:	equ $fe80	; 4: when the file started: the epoch's seconds
+xf_xfms:	equ $fe84	; 2: and milliseconds
+xf_dvs:		equ $fe86	; 4: div32's divisor,
+xf_drem:	equ $fe8a	; 4: its remainder
+xf_cps:		equ $fe8e	; 4: the bytes a second
+xf_dtry:	equ $fe92	; 4: div32's trial remainder
+xf_xflast:	equ $fe96	; the second the rate was last worked out in (its low byte)
+XF_CLOCKEP:	equ $e0a0	; the epoch's seconds (little-endian)
 
 ; ---------------------------------------------------------------- Ctrl-A S and Ctrl-A R
 
@@ -576,8 +585,7 @@ xf_xui:				; the transfer's box ("ZMODEM: " and the string at HL), and its start
 	ld (xf_txp),hl
 	ld hl,0
 	ld (xf_xfiles),hl
-	ld hl,xf_xbytes
-	call xf_zero32
+	call xf_xstart
 	ld hl,xf_zpos
 	call xf_zero32
 xf_xprog:			; the file's name and the bytes so far. Keeps all
@@ -617,10 +625,187 @@ xf_xp2:	ld a,5
 xf_xpns:
 	ld hl,xf_s_pad
 	call xf_puts
+	ld a,6
+	call xf_at
+	call xf_xrate
 	pop hl
 	pop de
 	pop bc
 	pop af
+	ret
+
+xf_xstart:			; a file starts: no bytes yet, and the clock for CPS and ETA.
+	push af			; Keeps all
+	push bc
+	push de
+	push hl
+	ld hl,xf_xbytes
+	call xf_zero32
+	ld (TM_CLOCKUPD),a
+	ld hl,XF_CLOCKEP
+	ld de,xf_xfsec
+	ld bc,4
+	ldir
+	ld hl,(TM_CLOCKMS)
+	ld (xf_xfms),hl
+	ld a,(xf_xfsec)		; (a new second: the rate's line at once)
+	cpl
+	ld (xf_xflast),a
+	pop hl
+	pop de
+	pop bc
+	pop af
+	ret
+
+xf_xrate:			; "CPS: n   ETA: m:ss" for the file, once a second has gone by
+	ld (TM_CLOCKUPD),a	; (else blank); worked out once a second. Changes AF, BC, DE,
+	ld a,(XF_CLOCKEP)	; HL, IX
+	ld hl,xf_xflast
+	cp (hl)
+	ret z
+	ld (hl),a
+	ld ix,xf_num
+	ld hl,XF_CLOCKEP
+	ld de,xf_xfsec
+	call xf_sub32		; num = the seconds since it started
+	ld hl,(xf_num+2)
+	ld a,h
+	or l
+	jp nz,xf_xrpad		; (65536 or more, or the clock went back)
+	xor a
+	call xf_mul10
+	xor a
+	call xf_mul10
+	xor a
+	call xf_mul10		; * 1000
+	ld hl,xf_num
+	ld bc,(TM_CLOCKMS)
+	call xf_add32		; + the milliseconds now
+	ld hl,(xf_xfms)
+	ld (xf_drem),hl
+	ld hl,0
+	ld (xf_drem+2),hl
+	ld ix,xf_num
+	ld hl,xf_num
+	ld de,xf_drem
+	call xf_sub32		; - then
+	ld hl,(xf_num+2)
+	ld a,h
+	or l
+	jr nz,xf_xra1
+	ld hl,(xf_num)
+	ld de,1000
+	or a
+	sbc hl,de
+	jp c,xf_xrpad
+xf_xra1:	ld hl,10		; hundredths of a second
+	call xf_setdvs
+	call xf_div32
+	ld hl,xf_num
+	ld de,xf_dvs
+	ld bc,4
+	ldir
+	ld hl,xf_xbytes
+	ld de,xf_num
+	ld bc,4
+	ldir
+	xor a
+	call xf_mul10
+	xor a
+	call xf_mul10		; bytes * 100
+	call xf_div32		; the bytes a second
+	ld hl,xf_num
+	ld de,xf_cps
+	ld bc,4
+	ldir
+	ld hl,xf_s_cps
+	call xf_puts
+	ld hl,xf_cps
+	call xf_prdec
+	ld hl,xf_cps
+	call xf_is0
+	jr z,xf_xrpad
+	ld hl,xf_xsize
+	call xf_is0
+	jr z,xf_xrpad
+	ld ix,xf_num
+	ld hl,xf_xsize
+	ld de,xf_xbytes
+	call xf_sub32		; what's left
+	jr c,xf_xrpad
+	ld hl,xf_cps
+	ld de,xf_dvs
+	ld bc,4
+	ldir
+	call xf_div32		; the seconds to go
+	ld hl,60
+	call xf_setdvs
+	call xf_div32
+	ld hl,xf_s_eta
+	call xf_puts
+	ld hl,xf_num
+	call xf_prdec		; minutes,
+	ld a,':'
+	call xf_emit
+	ld a,(xf_drem)		; seconds
+	ld b,'0'
+xf_xra2:	cp 10
+	jr c,xf_xra3
+	sub 10
+	inc b
+	jr xf_xra2
+xf_xra3:	ld c,a
+	ld a,b
+	call xf_emit
+	ld a,c
+	add a,'0'
+	call xf_emit
+xf_xrpad:
+	ld hl,xf_s_pad
+	jp xf_puts
+
+xf_setdvs:			; dvs = HL
+	ld (xf_dvs),hl
+	ld hl,0
+	ld (xf_dvs+2),hl
+	ret
+
+xf_div32:			; num /= dvs: drem = the remainder. Changes AF, BC, DE, HL, IX
+	ld hl,xf_drem
+	call xf_zero32
+	ld b,32
+xf_d32a:
+	ld hl,xf_num
+	sla (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	ld hl,xf_drem
+	rl (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	inc hl
+	rl (hl)
+	push bc
+	ld ix,xf_dtry
+	ld hl,xf_drem
+	ld de,xf_dvs
+	call xf_sub32
+	jr c,xf_d32n
+	ld hl,xf_dtry
+	ld de,xf_drem
+	ld bc,4
+	ldir
+	ld hl,xf_num
+	inc (hl)
+xf_d32n:
+	pop bc
+	djnz xf_d32a
 	ret
 
 ; ---------------------------------------------------------------- the browser
@@ -1301,7 +1486,8 @@ xf_makefile:			; DESTROY PATH (if it's there), CREATE it with file type A: carry
 	ret
 
 xf_newfile:			; make the file PATH (TXT if it ends .TXT, else BIN) and open it
-	ld a,(TM_PATH)		; for writing: xref. Carry if not
+	call xf_xstart		; for writing: xref. Carry if not
+	ld a,(TM_PATH)
 	cp 4
 	ld c,6
 	jr c,xf_nft
@@ -3889,6 +4075,8 @@ xf_s_file:	defm "File:  ",0
 xf_s_bytes:	defm "Bytes: ",0
 xf_s_of:	defm " of ",0
 xf_s_pad:	defm "          ",0
+xf_s_cps:	defm "CPS: ",0
+xf_s_eta:	defm "     ETA: ",0
 xf_s_esccan:	defm "Esc cancels.",0
 xf_s_any:	defm "Press a key.",0
 xf_s_rz:	defm "rz",13,0

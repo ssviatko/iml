@@ -351,8 +351,6 @@ xui				; the transfer's box ("ZMODEM: " and the string at X), and its start
 	stz rxlen
 	stz txpos
 	stz txlen
-	stz xbytes
-	stz xbytes+2
 	stz xfiles
 	stz zpos
 	stz zpos+2
@@ -360,6 +358,7 @@ xui				; the transfer's box ("ZMODEM: " and the string at X), and its start
 	!as
 	jsr tick
 	stz xcancel
+	jsr xstart
 xprog				; the file's name and the bytes so far. Keeps A, X, Y
 	pha
 	phx
@@ -399,9 +398,237 @@ xprog				; the file's name and the bytes so far. Keeps A, X, Y
 	jsr prdec
 .ns	ldx #s_pad
 	jsr puts
+	lda #6
+	jsr at
+	jsr xrate
 	ply
 	plx
 	pla
+	rts
+
+	!zone
+xstart				; a file starts: no bytes yet, and the clock for CPS and ETA.
+	pha			; Keeps A, X, Y
+	sta+3 CLOCKUPD
+	rep #$20
+	!al
+	stz xbytes
+	stz xbytes+2
+	lda+3 CLOCKEP
+	sta xfsec
+	lda+3 CLOCKEP+2
+	sta xfsec+2
+	lda+3 CLOCKMS
+	sta xfms
+	sep #$20
+	!as
+	lda xfsec			; (a new second: the rate's line at once)
+	eor #$ff
+	sta xflast
+	pla
+	rts
+
+	!zone
+xrate				; "CPS: n   ETA: m:ss" for the file, once a second has gone by
+	sta+3 CLOCKUPD		; (else blank); worked out once a second
+	lda+3 CLOCKEP
+	cmp xflast
+	bne .new
+	rts
+.new	sta xflast
+	rep #$20
+	!al
+	lda+3 CLOCKEP
+	sec
+	sbc xfsec
+	sta dvs			; the seconds since it started,
+	lda+3 CLOCKEP+2
+	sbc xfsec+2
+	beq .s16		; (65536 or more, or the clock went back)
+	jmp .pad16
+.s16
+	stz dvs+2
+	ldx #3
+.m8	asl dvs
+	rol dvs+2
+	dex
+	bne .m8
+	lda dvs			; drem = s * 8
+	sta drem
+	lda dvs+2
+	sta drem+2
+	asl dvs
+	rol dvs+2
+	lda drem		; drem = s * 24
+	clc
+	adc dvs
+	sta drem
+	lda drem+2
+	adc dvs+2
+	sta drem+2
+	ldx #6
+.m1k	asl dvs			; dvs = s * 1024
+	rol dvs+2
+	dex
+	bne .m1k
+	lda dvs			; val = s * 1000 + the milliseconds now - then
+	sec
+	sbc drem
+	sta val
+	lda dvs+2
+	sbc drem+2
+	sta val+2
+	lda+3 CLOCKMS
+	clc
+	adc val
+	sta val
+	lda val+2
+	adc #0
+	sta val+2
+	lda val
+	sec
+	sbc xfms
+	sta val
+	lda val+2
+	sbc #0
+	sta val+2
+	bne .go
+	lda val
+	cmp #1000
+	bcs .s1k
+	jmp .pad16
+.s1k
+.go	lda #10			; hundredths of a second
+	sta dvs
+	stz dvs+2
+	jsr div32
+	lda val
+	sta dvs
+	lda val+2
+	sta dvs+2
+	lda xbytes		; val = bytes * 100
+	sta val
+	lda xbytes+2
+	sta val+2
+	ldx #2
+.m4	asl val
+	rol val+2
+	dex
+	bne .m4
+	lda val			; cps = * 4
+	sta cps
+	lda val+2
+	sta cps+2
+	ldx #3
+.m32	asl val
+	rol val+2
+	dex
+	bne .m32
+	lda cps			; cps = * 36
+	clc
+	adc val
+	sta cps
+	lda cps+2
+	adc val+2
+	sta cps+2
+	asl val			; * 64
+	rol val+2
+	lda val
+	clc
+	adc cps
+	sta val
+	lda val+2
+	adc cps+2
+	sta val+2
+	jsr div32		; the bytes a second
+	lda val
+	sta cps
+	lda val+2
+	sta cps+2
+	sep #$20
+	!as
+	ldx #s_cps
+	jsr puts
+	jsr prdec
+	rep #$20
+	!al
+	lda cps
+	ora cps+2
+	beq .pad16
+	lda xsize
+	ora xsize+2
+	beq .pad16
+	lda xsize		; val = what's left
+	sec
+	sbc xbytes
+	sta val
+	lda xsize+2
+	sbc xbytes+2
+	sta val+2
+	bcc .pad16
+	lda cps
+	sta dvs
+	lda cps+2
+	sta dvs+2
+	jsr div32		; the seconds to go
+	lda #60
+	sta dvs
+	stz dvs+2
+	jsr div32
+	sep #$20
+	!as
+	ldx #s_eta
+	jsr puts
+	jsr prdec		; minutes,
+	lda #':'
+	jsr emit
+	lda drem		; seconds
+	ldx #'0'
+.t	cmp #10
+	bcc .u
+	sbc #10
+	inx
+	bra .t
+.u	pha
+	txa
+	jsr emit
+	pla
+	ora #'0'
+	jsr emit
+	bra .pad
+.pad16	sep #$20
+	!as
+.pad	ldx #s_pad
+	jmp puts
+
+	!zone
+div32				; val / dvs: val the quotient, drem the remainder (16 bit A
+	php			; inside). Keeps Y
+	rep #$20
+	!al
+	stz drem
+	stz drem+2
+	ldx #32
+.l	asl val
+	rol val+2
+	rol drem
+	rol drem+2
+	lda drem
+	sec
+	sbc dvs
+	pha
+	lda drem+2
+	sbc dvs+2
+	bcc .n
+	sta drem+2
+	pla
+	sta drem
+	inc val
+	bra .d
+.n	pla
+.d	dex
+	bne .l
+	plp
 	rts
 
 	!zone
@@ -1114,7 +1341,8 @@ makefile			; DESTROY PATH (if it's there), CREATE it with file type A: carry
 
 	!zone
 newfile				; make the file PATH (TXT if it ends .TXT, else BIN) and open it
-	lda #6				; for writing: xref. Carry clear if done
+	jsr xstart			; for writing: xref. Carry clear if done
+	lda #6
 	sta ftype
 	lda PATH
 	cmp #4
@@ -3699,6 +3927,8 @@ s_file		!tx "File:  ",0
 s_bytes		!tx "Bytes: ",0
 s_of		!tx " of ",0
 s_pad		!tx "          ",0
+s_cps		!tx "CPS: ",0
+s_eta		!tx "     ETA: ",0
 s_esccan	!tx "Esc cancels.",0
 s_rz		!tx "rz",13,0
 s_recdef	!tx "RECEIVED",0

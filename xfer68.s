@@ -272,7 +272,7 @@ xui:				; the transfer's box ("ZMODEM: " and the string at A0), and its start
 		bsr	tick
 		clr.l	msnow(a4)
 		clr.b	xcancel(a4)
-		clr.l	xbytes(a4)
+		bsr	xstart
 		clr.w	xfiles(a4)
 		clr.l	zpos(a4)
 xprog:				; the file's name and the bytes so far. Keeps all
@@ -303,7 +303,111 @@ xprog:				; the file's name and the bytes so far. Keeps all
 		bsr	prdec
 .ns:		lea	s_pad(pc),a0
 		bsr	puts
+		moveq	#6,d0
+		bsr	at
+		bsr	xrate
 		movem.l	(sp)+,d0-d2/a0-a1
+		rts
+
+xstart:				; a file starts: no bytes yet, and the clock for CPS and ETA.
+		movem.l	d0-d1,-(sp)	; Keeps all
+		clr.l	xbytes(a4)
+		bsr	xclock
+		move.l	d0,xfsec(a4)
+		move.w	d1,xfms(a4)
+		not.b	d0
+		move.b	d0,xflast(a4)	; (a new second: the rate's line at once)
+		movem.l	(sp)+,d0-d1
+		rts
+
+xclock:				; D0.L = the epoch's seconds (their low 32 bits), D1.L = the
+		move.b	d0,CLOCKUPD(a3)	; milliseconds
+		move.b	CLOCKEP+3(a3),d0
+		lsl.l	#8,d0
+		move.b	CLOCKEP+2(a3),d0
+		lsl.l	#8,d0
+		move.b	CLOCKEP+1(a3),d0
+		lsl.l	#8,d0
+		move.b	CLOCKEP(a3),d0
+		moveq	#0,d1
+		move.b	CLOCKMS+1(a3),d1
+		lsl.w	#8,d1
+		move.b	CLOCKMS(a3),d1
+		rts
+
+xrate:				; "CPS: n   ETA: m:ss" for the file, once a second has gone by
+		move.b	d0,CLOCKUPD(a3)	; (else blank); worked out once a second. Changes D0-D2, A0
+		move.b	CLOCKEP(a3),d0
+		cmp.b	xflast(a4),d0
+		bne	.new
+		rts
+.new:		move.b	d0,xflast(a4)
+		bsr	xclock
+		sub.l	xfsec(a4),d0
+		cmp.l	#65536,d0
+		bcc	.pad
+		mulu	#1000,d0
+		add.l	d1,d0
+		moveq	#0,d1
+		move.w	xfms(a4),d1
+		sub.l	d1,d0		; D0 = the milliseconds since it started
+		cmp.l	#1000,d0
+		bcs	.pad
+		moveq	#10,d1
+		bsr	div32
+		move.l	d0,d1		; hundredths of a second
+		move.l	xbytes(a4),d0
+		move.l	d0,d2
+		lsl.l	#2,d2		; * 4
+		lsl.l	#5,d0		; * 32
+		add.l	d0,d2
+		add.l	d0,d0		; * 64
+		add.l	d2,d0		; * 100
+		bsr	div32		; D0 = the bytes a second
+		move.l	d0,-(sp)
+		lea	s_cps(pc),a0
+		bsr	puts
+		move.l	(sp),d0
+		bsr	prdec
+		move.l	(sp)+,d1
+		beq	.pad
+		move.l	xsize(a4),d0
+		beq	.pad
+		sub.l	xbytes(a4),d0
+		bcs	.pad
+		bsr	div32		; D0 = the seconds to go
+		moveq	#60,d1
+		bsr	div32
+		movem.l	d0-d1,-(sp)
+		lea	s_eta(pc),a0
+		bsr	puts
+		move.l	(sp)+,d0
+		bsr	prdec		; minutes,
+		moveq	#':',d0
+		bsr	emit
+		move.l	(sp)+,d0	; seconds
+		divu	#10,d0
+		add.b	#'0',d0
+		bsr	emit
+		swap	d0
+		add.b	#'0',d0
+		bsr	emit
+.pad:		lea	s_pad(pc),a0
+		bra	puts
+
+div32:				; D0.L / D1.L: D0.L the quotient, D1.L the remainder. Keeps the
+		movem.l	d2-d3,-(sp)	; rest
+		moveq	#0,d2
+		moveq	#31,d3
+.l:		add.l	d0,d0
+		addx.l	d2,d2
+		cmp.l	d1,d2
+		bcs	.n
+		sub.l	d1,d2
+		addq.l	#1,d0
+.n:		dbra	d3,.l
+		move.l	d2,d1
+		movem.l	(sp)+,d2-d3
 		rts
 
 putcount:			; the counted string at A0
@@ -767,7 +871,8 @@ makefile:			; DESTROY path (if it's there), CREATE it with file type D2: Z if do
 		bra	mli
 
 newfile:			; make the file path (TXT if it ends .TXT, else BIN) and open it
-		moveq	#6,d2			; for writing: xref. Z if done
+		bsr	xstart			; for writing: xref. Z if done
+		moveq	#6,d2
 		moveq	#0,d0
 		move.b	path(a4),d0
 		cmp.b	#4,d0
@@ -2682,6 +2787,8 @@ s_file:		dc.b	"File:  ",0
 s_bytes:	dc.b	"Bytes: ",0
 s_of:		dc.b	" of ",0
 s_pad:		dc.b	"          ",0
+s_cps:		dc.b	"CPS: ",0
+s_eta:		dc.b	"     ETA: ",0
 s_esccan:	dc.b	"Esc cancels.",0
 s_rz:		dc.b	"rz",13,0
 s_recdef:	dc.b	"RECEIVED",0

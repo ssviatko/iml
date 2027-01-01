@@ -30,6 +30,7 @@ DRAWPAGE	= IO+$19
 VIDMODE		= IO+$20
 DMAGO		= IO+$2e
 DMATAB		= IO+$9d
+CLOCKEP		= IO+$a0		; the epoch's seconds (little-endian)
 CLOCKMS		= IO+$a8
 CLOCKUPD	= IO+$b2
 SERDATA		= IO+$160		; 4 per port: status, rx, tx, waiting
@@ -69,7 +70,7 @@ capref		= $0f
 sref		= $10
 wrapped		= $11			; (VT100) the next character goes on the next line
 emul		= $12
-full		= $13			; the whole screen (else 24 lines VT100, 25 PC ANSI)
+; ($13 is free)
 rows		= $14
 top		= $15			; the scroll region, rows from 0
 bot		= $16
@@ -194,7 +195,13 @@ eoff		= $e1			; 2
 cols		= $e3			; 2: the screen's columns (80, or 160 in mode 10)
 srows		= $e5			; 2: and its lines (34, or 68)
 wide		= $e7			; 2: $8000 in mode 10, else 0
-DPEND		= $e9
+xfsec		= $e9			; 4: (xfer816.a) when the file started: the epoch's seconds
+xfms		= $ed			; 2: and milliseconds
+dvs		= $ef			; 4: div32's divisor
+drem		= $f3			; 4: and remainder
+cps		= $f7			; 4: the bytes a second
+xflast		= $fb			; the second the rate was last worked out in (its low byte)
+DPEND		= $fc
 HELPCOL		= $2d			; the boxes: yellow on dark blue
 BOXTOP		= 3			; their top row
 bx_l		= sc_n			; a box: its column,
@@ -986,19 +993,10 @@ put				; show the glyph A
 ; ---------------------------------------------------------------- the terminal's state
 
 	!zone
-setrows				; rows from full and emul
+setrows				; rows: all the screen's, whatever the emulation
 	lda srows
 	sta rows
-	lda full
-	bne .r
-	lda #24
-	sta rows
-	lda emul
-	cmp #PCANSI
-	bne .r
-	lda #25
-	sta rows
-.r	rts
+	rts
 
 	!zone
 reset				; the modes and attributes as at the start (not the screen)
@@ -2622,11 +2620,7 @@ termset				; Ctrl-A T: the terminal's settings
 .vt	lda #$ff
 	sta bsdel
 	bra .screen
-.na	cmp #'C'
-	bne .nc
-	lda full
-	eor #$ff
-	sta full
+.na	bra .nc
 .screen	lda #0				; the terminal's page, changed to suit
 	sta+3 DRAWPAGE
 	jsr retype
@@ -2683,7 +2677,7 @@ s_ta	!tx "A  Emulation                  ",0
 	!zone
 s_tb	!tx "B  Backspace sends            ",0
 	!zone
-s_tc	!tx "C  Lines                      ",0
+s_tc	!tx "   Lines                      ",0
 	!zone
 s_td	!tx "D  Line wrap                  ",0
 	!zone

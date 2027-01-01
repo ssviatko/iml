@@ -74,7 +74,7 @@ as minicom's are; the screen comes back as it was when they close. In a menu, a 
 changes its item at once; Enter or Esc leaves.
 
 The port's speed and format stay as set after you leave; the terminal settings start
-fresh each time (TTY, 24 lines).
+fresh each time (TTY).
 
 Files are on the IML's volumes (paths as in the filer; the prefix applies).
 
@@ -96,7 +96,9 @@ with a slash and files with their types. Up and Down move, PgUp and PgDn go a wi
 entries) at a time, Enter opens a directory or sends the file, P types a new prefix, and
 Esc leaves. A directory can have any number of entries: the window reads the ones it shows
 again as it moves. The transfer shows the file, the bytes so far of its
-size, and the result; Esc (or Ctrl-A) cancels it, and the other end is told.
+size, the speed in characters a second (CPS, once a second has gone by) and the time left
+(ETA, minutes and seconds, when the size is known: always in a send, and in a ZMODEM or
+YMODEM receive, whose sender gives it), and the result; Esc (or Ctrl-A) cancels it, and the other end is told.
 
 **Receive** first shows where the files go, the prefix: Enter starts, D opens the window to
 choose another directory ("(receive here)" at its top picks the one shown), Esc leaves.
@@ -124,18 +126,18 @@ A real line at 115200 baud carries 11.5 KB/s, about 6 seconds for that file.
 
 ### Emulation
 
-Ctrl-A T, then A, goes from TTY to VT100 to PC ANSI and round again. Ctrl-A T, C changes
-between the standard number of lines and all of the screen's.
+Ctrl-A T, then A, goes from TTY to VT100 to PC ANSI and round again. Whatever the
+emulation, the terminal uses all of the screen's lines: it scrolls only at the bottom of
+the screen (or of a scroll region the other end sets).
 
 The screen follows the video mode TE starts in. In mode 10 (M A at the monitor, then TE) it
-is 160 x 68; in any other mode TE changes to mode 9, 80 x 34. The sizes below are the
-columns and the standard lines; with C, all 34 or 68 lines. Cursor reports give rows and
+is 160 x 68; in any other mode TE changes to mode 9, 80 x 34. Cursor reports give rows and
 columns past 99 as three digits. Leaving TE puts back the mode it started in.
 
 Text is the system's colour (7, light blue) until the other end picks one; bold text in
 that colour is white.
 
-**TTY** (the default, 80 or 160 x 24), a plain teletype:
+**TTY** (the default), a plain teletype:
 
 * no escape sequences: ESC and what follows it are shown as they come
 * CR, LF, BS and Tab act; the other control codes and DEL do nothing
@@ -143,7 +145,7 @@ that colour is white.
 * the wrap happens at once
 * Backspace sends DEL, Delete sends DEL (127)
 
-**VT100** (80 or 160 x 24):
+**VT100**:
 
 * cursor movement and reports, erasing, the scroll region (ESC [ t ; b r), origin mode,
   index and reverse index, ESC 7 and ESC 8
@@ -153,10 +155,10 @@ that colour is white.
 * also the VT102's insert and delete of lines and characters, and ANSI colours
 * Backspace sends DEL, Delete sends ESC [ 3 ~
 
-On a Linux host: `export TERM=vt100` (or `linux` for the colours). With all lines, also
-`stty rows 34`; in mode 10, `stty cols 160 rows 68` (or `rows 24` with the standard lines).
+On a Linux host: `export TERM=vt100` (or `linux` for the colours), and `stty rows 34`; in
+mode 10, `stty cols 160 rows 68`.
 
-**PC ANSI** (80 or 160 x 25), as on a DOS BBS:
+**PC ANSI**, as on a DOS BBS:
 
 * CP437, including the glyphs of the control codes that aren't BEL, BS, TAB, LF, FF, CR
   or ESC
@@ -194,7 +196,7 @@ Memory:
   packets, the browser's entries on show, and the send and receive buffers. On the 68000
   the variables are there too. On the 65816 they are in the direct page, the ROM filer's at
   $001200, because the CPU needs its direct page in bank 0.
-* Z80: its own RAM, $EE00-$FE7F, as the terminal runs from the monitor. The filer's buffers
+* Z80: its own RAM, $EE00-$FE96, as the terminal runs from the monitor. The filer's buffers
   are free then. The memory windows ($6000-$DFFF) aren't used.
 * All three: the CRC table is in the ROM. The transfers gather what they send and read
   what arrives in blocks, through the port's commands 5 and 6 (below).
