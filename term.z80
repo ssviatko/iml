@@ -36,8 +36,8 @@ TM_SERCMD:	equ $e178
 TM_SERLEN:	equ $e17a
 TM_SERADDR:	equ $e17c
 
-TM_COLS:	equ 80
-TM_ROWS:	equ 34		; the screen's: the terminal uses (rows) of them
+; the screen: 80 x 34 in mode 9, 160 x 68 in mode 10 (cols and srows); the terminal uses
+; (rows) of its lines
 
 ; ---- the variables: in the ROM filer's buffers (nothing of the filer's runs meanwhile)
 TM_IOCAP:	equ $ee00	; the I/O buffers (1024 each) of the capture
@@ -110,6 +110,9 @@ tm_left:	equ $f7a5	; (2)
 tm_rcount:	equ $f7a7
 tm_scount:	equ $f7a8
 tm_modeval:	equ $f7a9
+tm_cols:	equ $f7aa	; the screen's columns (80, or 160 in mode 10)
+tm_srows:	equ $f7ab	; and its lines (34, or 68)
+tm_wide:	equ $f7ac	; nonzero in mode 10
 TM_VARSIZE:	equ $60
 
 ; ---------------------------------------------------------------- the entry
@@ -155,8 +158,18 @@ tm_given:
 	ld (TM_VIEWPAGE),a
 	ld (TM_DRAWPAGE),a
 	ld (TM_MCELL),a
+	ld hl,34*256+80		; mode 10 stays (160 x 68), anything else becomes
+	ld (tm_cols),hl		; mode 9 (80 x 34)
+	ld (tm_wide),a
+	ld a,(tm_oldmode)
+	cp 10
 	ld a,9
-	ld (TM_VIDMODE),a
+	jr nz,tm_m9
+	ld hl,68*256+160
+	ld (tm_cols),hl
+	ld (tm_wide),a
+	ld a,10
+tm_m9:	ld (TM_VIDMODE),a
 	call tm_setrows
 	call tm_reset
 	call tm_clear
@@ -316,8 +329,32 @@ tm_csi:				; send ESC [
 	ld a,'['
 	jr tm_send
 
-tm_sendnum:			; send A (0-99) in decimal
-	ld b,'0'
+tm_sendnum:			; send A (0-255) in decimal
+	cp 100
+	jr c,tm_sn0
+	ld b,'0'		; the hundreds,
+tm_snh:	cp 100
+	jr c,tm_snj
+	sub 100
+	inc b
+	jr tm_snh
+tm_snj:	ld c,a
+	ld a,b
+	call tm_send
+	ld a,c
+	ld b,'0'		; then the tens, even a 0
+tm_st1:	cp 10
+	jr c,tm_st2
+	sub 10
+	inc b
+	jr tm_st1
+tm_st2:	ld c,a
+	ld a,b
+	call tm_send
+	ld a,c
+	add a,'0'
+	jp tm_send
+tm_sn0:	ld b,'0'
 tm_sn1:	cp 10
 	jr c,tm_sn2
 	sub 10
@@ -377,8 +414,8 @@ tm_clear:			; clear the page being drawn on, cursor home
 	ret
 
 ; ---------------------------------------------------------------- the terminal's screen
-; Page 0, 80 columns, (rows) lines. Our own cursor (cx, cy). Scrolling, erasing and
-; inserting are DMA copies and fills of video memory; a cell is its row * 80 + column
+; Page 0, (cols) columns, (rows) lines. Our own cursor (cx, cy). Scrolling, erasing and
+; inserting are DMA copies and fills of video memory; a cell is its row * (cols) + column
 
 tm_rowcell:			; A = a row -> HL = its first cell. Keeps BC, DE
 	push de
@@ -392,8 +429,14 @@ tm_rowcell:			; A = a row -> HL = its first cell. Keeps BC, DE
 	ld e,l
 	add hl,hl
 	add hl,hl		; * 64
-	add hl,de
+	add hl,de		; (* 80)
 	pop de
+	push af
+	ld a,(tm_wide)
+	or a
+	jr z,tm_rc1
+	add hl,hl		; (* 160)
+tm_rc1:	pop af
 	ret
 
 tm_curcell:			; (dst) = HL = the cursor's cell. Changes A, DE
@@ -567,10 +610,13 @@ tm_goto:			; HL = column, DE = row (signed), clipped to the terminal
 tm_g1:	ld a,h
 	or a
 	jr nz,tm_g2
-	ld a,l
-	cp TM_COLS
-	jr c,tm_g3
-tm_g2:	ld l,TM_COLS-1
+	ld a,(tm_cols)
+	dec a
+	cp l
+	jr nc,tm_g3
+tm_g2:	ld a,(tm_cols)
+	dec a
+	ld l,a
 tm_g3:	ld a,l
 	ld (tm_cx),a
 	bit 7,d
@@ -621,7 +667,7 @@ tm_creturn:
 	xor a
 	ld (tm_cx),a
 	ld (tm_wrapped),a
-	jr tm_home
+	jp tm_home
 
 tm_index:			; down a line, scrolling the region at its bottom
 	xor a
@@ -672,10 +718,14 @@ tm_pt1:	call tm_home
 	cp 32
 	jr c,tm_ptd
 	ld a,(tm_cy)
-	cp TM_ROWS-1		; the screen's corner: writing there would
+	inc a
+	ld hl,tm_srows
+	cp (hl)			; the screen's corner: writing there would
 	jr nz,tm_pte		; scroll it all
 	ld a,(tm_cx)
-	cp TM_COLS-1
+	inc a
+	ld hl,tm_cols
+	cp (hl)
 	jr nz,tm_pte
 tm_ptd:	call tm_curcell		; (control codes' glyphs too)
 	ld hl,1
@@ -687,9 +737,10 @@ tm_ptd:	call tm_curcell		; (control codes' glyphs too)
 tm_pte:	ld a,(tm_ch)
 	call tm_emit
 tm_pta:	ld a,(tm_cx)
-	cp TM_COLS-1
-	jr nc,tm_edge
 	inc a
+	ld hl,tm_cols
+	cp (hl)
+	jr nc,tm_edge
 	ld (tm_cx),a
 	jp tm_home
 tm_edge:
@@ -713,7 +764,7 @@ tm_later:
 tm_setrows:			; rows from full and emul
 	ld a,(tm_full)
 	or a
-	ld a,TM_ROWS
+	ld a,(tm_srows)
 	jr nz,tm_sr1
 	ld a,(tm_emul)
 	cp 1			; (25 lines for PC ANSI)
@@ -762,7 +813,8 @@ tm_retype:			; the emulation or the lines have changed
 	call tm_rowcell
 	ld (tm_dst),hl
 	ex de,hl
-	ld hl,TM_ROWS*TM_COLS
+	ld a,(tm_srows)
+	call tm_rowcell
 	or a
 	sbc hl,de
 	ld (tm_cnt),hl
@@ -1379,7 +1431,9 @@ tm_c_el:
 	ld a,(tm_cy)
 	call tm_rowcell
 	ld (tm_dst),hl
-	ld hl,TM_COLS
+	ld a,(tm_cols)
+	ld l,a
+	ld h,0
 	ld (tm_cnt),hl
 	ld a,(tm_args)
 	cp 2
@@ -1398,7 +1452,9 @@ tm_el1:	or a
 	ld hl,(tm_dst)
 	add hl,de
 	ld (tm_dst),hl
-	ld hl,TM_COLS
+	ld a,(tm_cols)
+	ld l,a
+	ld h,0
 	or a
 	sbc hl,de
 	ld (tm_cnt),hl
@@ -1409,7 +1465,7 @@ tm_rest:			; (n) = the argument, at most what's left of the line;
 	call tm_curcell
 	ld a,(tm_cx)
 	ld e,a
-	ld a,TM_COLS
+	ld a,(tm_cols)
 	sub e
 	ld (tm_left),a
 	cp c
@@ -1941,7 +1997,9 @@ tm_overlay:			; page 1: a copy of the terminal's, shown
 	ld (TM_DMAB+4),hl
 	ld hl,$00e4
 	ld (TM_DMAB+8),hl
-	ld hl,TM_COLS*TM_ROWS*2
+	ld a,(tm_srows)
+	call tm_rowcell
+	add hl,hl
 	ld (TM_DMAB+10),hl
 	ld a,1
 	call tm_dmago

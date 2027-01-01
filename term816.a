@@ -44,8 +44,8 @@ SERADDR		= IO+$17c
 
 MLIVEC		= $001010
 
-COLS		= 80
-ROWS		= 34			; the screen's: the terminal uses rows of them
+; the screen: 80 x 34 in mode 9, 160 x 68 in mode 10 (cols and srows); the terminal uses
+; rows of its lines
 VT100		= 0
 PCANSI		= 1
 TTY		= 2			; plain: no escape sequences
@@ -191,7 +191,10 @@ kchk		= $de
 kerr		= $df
 rem		= $e0
 eoff		= $e1			; 2
-DPEND		= $e3
+cols		= $e3			; 2: the screen's columns (80, or 160 in mode 10)
+srows		= $e5			; 2: and its lines (34, or 68)
+wide		= $e7			; 2: $8000 in mode 10, else 0
+DPEND		= $e9
 HELPCOL		= $2d			; the boxes: yellow on dark blue
 BOXTOP		= 3			; their top row
 bx_l		= sc_n			; a box: its column,
@@ -284,8 +287,32 @@ start
 	sta+3 VIEWPAGE
 	sta+3 DRAWPAGE
 	sta+3 MCELL
+	rep #$20			; mode 10 stays (160 x 68), anything else
+	!al				; becomes mode 9 (80 x 34)
+	lda #80
+	sta cols
+	lda #34
+	sta srows
+	stz wide
+	sep #$20
+	!as
+	lda oldmode
+	cmp #10
+	beq .m10
 	lda #9
-	sta+3 VIDMODE
+	bra .m9
+.m10	rep #$20
+	!al
+	lda #160
+	sta cols
+	lda #68
+	sta srows
+	lda #$8000
+	sta wide
+	sep #$20
+	!as
+	lda #10
+.m9	sta+3 VIDMODE
 	jsr setrows
 	jsr reset
 	jsr clear
@@ -473,8 +500,33 @@ csi				; send ESC [
 	jmp send
 
 	!zone
-sendnum				; send A (0-99) in decimal
-	ldy #'0'
+sendnum				; send A (0-255) in decimal
+	cmp #100
+	bcc .two
+	ldy #'0'			; the hundreds,
+.h	cmp #100
+	bcc .hd
+	sbc #100
+	iny
+	bra .h
+.hd	pha
+	tya
+	jsr send
+	pla
+	ldy #'0'			; then the tens, even a 0
+.t2	cmp #10
+	bcc .td
+	sbc #10
+	iny
+	bra .t2
+.td	pha
+	tya
+	jsr send
+	pla
+	clc
+	adc #'0'
+	jmp send
+.two	ldy #'0'
 .t	cmp #10
 	bcc .o
 	sbc #10
@@ -541,8 +593,8 @@ clear				; clear the page being drawn on, cursor home
 	rts
 
 ; ---------------------------------------------------------------- the terminal's screen
-; Page 0, 80 columns, rows lines. Our own cursor (cx, cy). Scrolling, erasing and
-; inserting are DMA copies and fills of video memory; a cell is its row * 80 + column
+; Page 0, cols columns, rows lines. Our own cursor (cx, cy). Scrolling, erasing and
+; inserting are DMA copies and fills of video memory; a cell is its row * cols + column
 
 	!zone
 rowcell				; A (16 bits) = a row -> its first cell. Changes tmp
@@ -555,8 +607,11 @@ rowcell				; A (16 bits) = a row -> its first cell. Changes tmp
 	asl
 	asl
 	clc
-	adc tmp
-	rts
+	adc tmp				; (* 80)
+	bit wide
+	bpl .r
+	asl				; (* 160)
+.r	rts
 	!as
 
 	!zone
@@ -784,9 +839,10 @@ goto				; X = column, Y = row (signed), clipped to the terminal
 	txa
 	bpl .x0
 	lda #0
-.x0	cmp #COLS
+.x0	cmp cols
 	bcc .x1
-	lda #COLS-1
+	lda cols
+	dec
 .x1	sep #$20
 	!as
 	sta cx
@@ -888,10 +944,12 @@ put				; show the glyph A
 	cmp #32
 	bcc .direct
 	lda cy
-	cmp #ROWS-1			; the screen's corner: writing there would
+	inc
+	cmp srows			; the screen's corner: writing there would
 	bne .emit			; scroll it all
 	lda cx
-	cmp #COLS-1
+	inc
+	cmp cols
 	bne .emit
 .direct
 	jsr curcell			; (control codes' glyphs too)
@@ -908,7 +966,8 @@ put				; show the glyph A
 .emit	lda ch
 	jsr emit
 .adv	lda cx
-	cmp #COLS-1
+	inc
+	cmp cols
 	bcs .edge
 	inc cx
 	jmp home
@@ -928,7 +987,7 @@ put				; show the glyph A
 
 	!zone
 setrows				; rows from full and emul
-	lda #ROWS
+	lda srows
 	sta rows
 	lda full
 	bne .r
@@ -989,9 +1048,10 @@ retype				; the emulation or the lines have changed
 	and #$00ff
 	jsr rowcell
 	sta t_dst
-	eor #$ffff
+	lda srows
+	jsr rowcell
 	sec
-	adc #ROWS*COLS
+	sbc t_dst
 	sta t_cnt
 	sep #$20
 	!as
@@ -1683,7 +1743,7 @@ c_el
 	and #$00ff
 	jsr rowcell
 	sta t_dst
-	lda #COLS
+	lda cols
 	sta t_cnt
 	sep #$20
 	!as
@@ -1712,7 +1772,7 @@ c_el
 	clc
 	adc t_dst
 	sta t_dst
-	lda #COLS
+	lda cols
 	sec
 	sbc tmp
 	sta t_cnt
@@ -1731,7 +1791,7 @@ rest				; tmp2 = the argument, at most what's left of the line; count =
 	and #$00ff
 	eor #$ffff
 	sec
-	adc #COLS
+	adc cols
 	sta count
 	cmp tmp2
 	bcs .r
@@ -2326,7 +2386,9 @@ overlay				; page 1: a copy of the terminal's, shown
 	sta+3 DMAB+4
 	lda #$00e4
 	sta+3 DMAB+8
-	lda #COLS*ROWS*2
+	lda srows
+	jsr rowcell
+	asl
 	sta+3 DMAB+10
 	sep #$20
 	!as

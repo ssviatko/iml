@@ -124,13 +124,18 @@ A real line at 115200 baud carries 11.5 KB/s, about 6 seconds for that file.
 
 ### Emulation
 
-Ctrl-A T, then A, goes from TTY to VT100 to PC ANSI and round again. The screen is 80
-columns in all three; Ctrl-A T, C changes between the standard number of lines and all 34.
+Ctrl-A T, then A, goes from TTY to VT100 to PC ANSI and round again. Ctrl-A T, C changes
+between the standard number of lines and all of the screen's.
+
+The screen follows the video mode TE starts in. In mode 10 (M A at the monitor, then TE) it
+is 160 x 68; in any other mode TE changes to mode 9, 80 x 34. The sizes below are the
+columns and the standard lines; with C, all 34 or 68 lines. Cursor reports give rows and
+columns past 99 as three digits. Leaving TE puts back the mode it started in.
 
 Text is the system's colour (7, light blue) until the other end picks one; bold text in
 that colour is white.
 
-**TTY** (the default, 80 x 24), a plain teletype:
+**TTY** (the default, 80 or 160 x 24), a plain teletype:
 
 * no escape sequences: ESC and what follows it are shown as they come
 * CR, LF, BS and Tab act; the other control codes and DEL do nothing
@@ -138,7 +143,7 @@ that colour is white.
 * the wrap happens at once
 * Backspace sends DEL, Delete sends DEL (127)
 
-**VT100** (80 x 24):
+**VT100** (80 or 160 x 24):
 
 * cursor movement and reports, erasing, the scroll region (ESC [ t ; b r), origin mode,
   index and reverse index, ESC 7 and ESC 8
@@ -148,10 +153,10 @@ that colour is white.
 * also the VT102's insert and delete of lines and characters, and ANSI colours
 * Backspace sends DEL, Delete sends ESC [ 3 ~
 
-On a Linux host: `export TERM=vt100` (or `linux` for the colours). With 34 lines, also
-`stty rows 34`.
+On a Linux host: `export TERM=vt100` (or `linux` for the colours). With all lines, also
+`stty rows 34`; in mode 10, `stty cols 160 rows 68` (or `rows 24` with the standard lines).
 
-**PC ANSI** (80 x 25), as on a DOS BBS:
+**PC ANSI** (80 or 160 x 25), as on a DOS BBS:
 
 * CP437, including the glyphs of the control codes that aren't BEL, BS, TAB, LF, FF, CR
   or ESC
@@ -161,7 +166,7 @@ On a Linux host: `export TERM=vt100` (or `linux` for the colours). With 34 lines
 * ESC [ s and ESC [ u save and restore the cursor
 * Backspace sends BS, Delete sends DEL (127)
 
-Not emulated: VT52 mode, double width and height, 132 columns, tab stops other than every
+Not emulated: VT52 mode, double width and height, 132 columns (ESC [ ? 3 h), tab stops other than every
 8, ANSI music, and UTF-8.
 
 ### Keys

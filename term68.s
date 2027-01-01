@@ -42,8 +42,8 @@ SERADDR		equ	$17c
 
 MLIVEC		equ	$1010
 
-COLS		equ	80
-ROWS		equ	34		; the screen's: the terminal uses rows(a4) of them
+; the screen: 80 x 34 in mode 9, 160 x 68 in mode 10 (cols and srows); the terminal uses
+; rows(a4) of its lines
 VIDEO		equ	$e00000		; page 0, the terminal's
 VT100		equ	0
 PCANSI		equ	1
@@ -149,7 +149,9 @@ rxpos		equ	564		; 2: RXBUF's next byte, from A4 (RXOFF on)
 rxlen		equ	566		; 2: its end
 txpos		equ	568		; 2: TXBUF's first byte not yet sent, from A4
 txlen		equ	570		; 2: its end
-VARSIZE		equ	572
+cols		equ	572		; 2: the screen's columns (80, or 160 in mode 10)
+srows		equ	574		; 2: and its lines (34, or 68)
+VARSIZE		equ	576
 TXOFF		equ	$280		; (from A4) 256: what the transfers send, gathered
 TXSIZE		equ	256
 RXOFF		equ	$600		; (from A4) 512: what they receive
@@ -185,12 +187,21 @@ start:
 		bsr	setport
 		move.b	#TTY,emul(a4)
 		st	bsdel(a4)
-		move.b	VIDMODE(a3),oldmode(a4)
-		move.b	COLOR(a3),oldcolor(a4)
+		move.b	VIDMODE(a3),d0		; mode 10 stays (160 x 68), anything else
+		move.b	d0,oldmode(a4)		; becomes mode 9 (80 x 34)
+		move.w	#80,cols(a4)
+		move.w	#34,srows(a4)
+		moveq	#9,d1
+		cmp.b	#10,d0
+		bne.s	.m9
+		move.w	#160,cols(a4)
+		move.w	#68,srows(a4)
+		moveq	#10,d1
+.m9:		move.b	COLOR(a3),oldcolor(a4)
 		clr.b	VIEWPAGE(a3)
 		clr.b	DRAWPAGE(a3)
 		clr.b	MCELL(a3)
-		move.b	#9,VIDMODE(a3)
+		move.b	d1,VIDMODE(a3)
 		bsr	setrows
 		bsr	reset
 		bsr	clear
@@ -368,8 +379,8 @@ clear:				; clear the page being drawn on, cursor home
 		rts
 
 ; ---------------------------------------------------------------- the terminal's screen
-; Page 0, 80 columns, rows(a4) lines. Our own cursor (cx, cy). Scrolling, erasing and
-; inserting are DMA copies and fills of video memory; a cell is its row * 80 + column
+; Page 0, cols(a4) columns, rows(a4) lines. Our own cursor (cx, cy). Scrolling, erasing and
+; inserting are DMA copies and fills of video memory; a cell is its row * cols + column
 
 dmago:				; the block dmab: type D0.B, source D1, destination D2, length
 		lea	dmab(a4),a0	; D3 (bytes), fill D4.W (character in the low byte)
@@ -407,13 +418,13 @@ celladdr:			; D0.W = a cell -> D0 = its address
 		rts
 
 rowcell:			; D0.W = a row -> D0.W = its first cell
-		mulu	#COLS,d0
+		mulu	cols(a4),d0
 		rts
 
 curcell:			; D0.W = the cursor's cell
 		moveq	#0,d0
 		move.b	cy(a4),d0
-		mulu	#COLS,d0
+		mulu	cols(a4),d0
 		moveq	#0,d1
 		move.b	cx(a4),d1
 		add.w	d1,d0
@@ -469,7 +480,7 @@ scrollup:
 		sub.w	d6,d2
 		addq.w	#1,d2
 		sub.w	d5,d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		move.w	d5,-(sp)
 		bsr.s	copy
 		move.w	(sp)+,d5
@@ -478,7 +489,7 @@ scrollup:
 		sub.w	d5,d0
 		bsr	rowcell
 		move.w	d5,d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		bra.s	blank
 
 scrclip:			; D5 = at most the rows there are
@@ -504,14 +515,14 @@ scrolldown:
 		sub.w	d6,d2
 		addq.w	#1,d2
 		sub.w	d5,d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		move.w	d5,-(sp)
 		bsr	copy
 		move.w	(sp)+,d5
 		move.w	d6,d0
 		bsr	rowcell
 		move.w	d5,d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		bra	blank
 
 region:				; D6, D7 = the scroll region
@@ -535,9 +546,11 @@ goto:				; D0.W = column, D1.W = row, clipped to the terminal
 		tst.w	d0
 		bge.s	.x0
 		moveq	#0,d0
-.x0:		cmp.w	#COLS-1,d0
+.x0:		move.w	cols(a4),d2
+		subq.w	#1,d2
+		cmp.w	d2,d0
 		ble.s	.x1
-		moveq	#COLS-1,d0
+		move.w	d2,d0
 .x1:		tst.w	d1
 		bge.s	.y0
 		moveq	#0,d1
@@ -606,9 +619,15 @@ put:				; show the glyph D0.B
 		move.b	(sp),d0
 		cmp.b	#32,d0
 		bcs.s	.direct
-		cmp.b	#ROWS-1,cy(a4)		; the screen's corner: writing there would
-		bne.s	.emit			; scroll it all
-		cmp.b	#COLS-1,cx(a4)
+		moveq	#0,d1		; the screen's corner: writing there would scroll it all
+		move.b	cy(a4),d1
+		addq.w	#1,d1
+		cmp.w	srows(a4),d1
+		bne.s	.emit
+		moveq	#0,d1
+		move.b	cx(a4),d1
+		addq.w	#1,d1
+		cmp.w	cols(a4),d1
 		bne.s	.emit
 .direct:	bsr	curcell			; (control codes' glyphs too)
 		moveq	#1,d2
@@ -617,7 +636,10 @@ put:				; show the glyph D0.B
 		bra.s	.adv
 .emit:		bsr	emit
 .adv:		addq.l	#2,sp
-		cmp.b	#COLS-1,cx(a4)
+		moveq	#0,d1
+		move.b	cx(a4),d1
+		addq.w	#1,d1
+		cmp.w	cols(a4),d1
 		bcc.s	.edge
 		addq.b	#1,cx(a4)
 		bra	home
@@ -635,7 +657,7 @@ put:				; show the glyph D0.B
 ; ---------------------------------------------------------------- the terminal's state
 
 setrows:			; rows(a4) from full and emul
-		moveq	#ROWS,d0
+		move.w	srows(a4),d0
 		tst.b	full(a4)
 		bne.s	.s
 		moveq	#24,d0
@@ -666,7 +688,7 @@ reset:				; the modes and attributes as at the start (not the screen)
 clearterm:			; blank the terminal's lines, cursor to the top left
 		moveq	#0,d2
 		move.b	rows(a4),d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		moveq	#0,d0
 		bsr	blank
 		moveq	#0,d0
@@ -678,9 +700,9 @@ retype:				; the emulation or the lines have changed
 		bsr	reset
 		moveq	#0,d0			; blank what's under the terminal's lines
 		move.b	rows(a4),d0
-		move.w	#ROWS,d2
+		move.w	srows(a4),d2
 		sub.w	d0,d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		bsr	rowcell
 		bsr	blank
 		moveq	#0,d0
@@ -1083,7 +1105,7 @@ c_ed:		cmp.b	#2,args(a4)
 		bne.s	.n2
 		moveq	#0,d2
 		move.b	rows(a4),d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		moveq	#0,d0
 		bsr	blank
 		tst.b	emul(a4)		; PC ANSI homes the cursor too
@@ -1102,7 +1124,7 @@ c_ed:		cmp.b	#2,args(a4)
 		bne.s	.r
 		moveq	#0,d2			; from the cursor
 		move.b	rows(a4),d2
-		mulu	#COLS,d2
+		mulu	cols(a4),d2
 		sub.w	d0,d2
 		bra	blank
 .r:		rts
@@ -1110,7 +1132,7 @@ c_ed:		cmp.b	#2,args(a4)
 c_el:		moveq	#0,d0
 		move.b	cy(a4),d0
 		bsr	rowcell
-		moveq	#COLS,d2
+		move.w	cols(a4),d2
 		cmp.b	#2,args(a4)
 		beq	blank
 		moveq	#0,d1
@@ -1130,7 +1152,7 @@ c_el:		moveq	#0,d0
 rest:				; D2 = the argument, at most what's left of the line; D6 = that
 		bsr	arg1		; rest; D0 = the cursor's cell
 		bsr	curcell
-		moveq	#COLS,d6
+		move.w	cols(a4),d6
 		moveq	#0,d1
 		move.b	cx(a4),d1
 		sub.w	d1,d6
@@ -1542,7 +1564,9 @@ overlay:			; page 1: a copy of the terminal's, shown
 		moveq	#1,d0
 		move.l	#VIDEO,d1
 		move.l	#VIDEO+$40000,d2
-		move.l	#COLS*ROWS*2,d3
+		move.w	cols(a4),d3
+		mulu	srows(a4),d3
+		add.l	d3,d3
 		bsr	dmago
 		move.b	#1,DRAWPAGE(a3)
 		move.b	#1,VIEWPAGE(a3)

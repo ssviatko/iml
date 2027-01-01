@@ -317,7 +317,12 @@ xf_menu:			; the box, empty, over a copy of the terminal's screen. Changes A
 	ld (TM_DMAB+4),hl
 	ld hl,$00e4
 	ld (TM_DMAB+8),hl
-	ld hl,TM_COLS*TM_ROWS*2
+	ld hl,80*34*2		; (the page's size: mode 9 or mode 10)
+	ld a,(tm_wide)
+	or a
+	jr z,xf_mn1
+	ld hl,160*68*2
+xf_mn1:
 	ld (TM_DMAB+10),hl
 	ld a,1			; page 0 copied to page 1
 	ld (TM_DMAB),a
