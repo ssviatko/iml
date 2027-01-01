@@ -1,8 +1,9 @@
 ; term816.a - the serial terminal in ROM: TE [port] in the monitor (docs/serial.md)
 ;
 ; Assemble with acme: acme term816.a
-; Loaded at $f60000 by 65816.c. minicom's keys (Ctrl-A, then a letter) and VT100 or PC
-; ANSI emulation. The same as term68.s and term.z80, routine for routine.
+; Loaded at $f60000 by 65816.c. minicom's keys (Ctrl-A, then a letter) and plain TTY (the
+; default), VT100 or PC ANSI emulation. The same as term68.s and term.z80, routine for
+; routine.
 ;
 ; Entry: jsl $f60000 in native mode with A (8 bits) = the port, or $ff: the first open
 ; one. P, D and DB come back as they were; A, X and Y can change. Inside: A 8 bits, X and
@@ -47,6 +48,7 @@ COLS		= 80
 ROWS		= 34			; the screen's: the terminal uses rows of them
 VT100		= 0
 PCANSI		= 1
+TTY		= 2			; plain: no escape sequences
 
 ; ---- the variables: in the direct page,
 port		= $00
@@ -174,6 +176,8 @@ start
 	bra .have
 .given	sta port
 .have	jsr setport
+	lda #TTY
+	sta emul
 	lda #$ff
 	sta bsdel
 	lda+3 VIDMODE
@@ -253,7 +257,7 @@ mainloop
 	!zone
 s_hello		!tx "IML terminal.  Ctrl-A Z for help.",13,0
 	!zone
-s_closed	!tx "The port isn't open: start the console with -S device.",13,0
+s_closed	!tx "The port isn't open. qconsole: Preferences, Serial. Other consoles: -S device.",13,0
 	!zone
 s_2sp		!tx "  ",0
 
@@ -835,7 +839,8 @@ setrows				; rows from full and emul
 	lda #24
 	sta rows
 	lda emul
-	beq .r
+	cmp #PCANSI
+	bne .r
 	lda #25
 	sta rows
 .r	rts
@@ -846,7 +851,7 @@ reset				; the modes and attributes as at the start (not the screen)
 .a	stz attrs,x
 	dex
 	bpl .a
-	lda #7
+	lda #8
 	sta fgi
 	stz top
 	lda rows
@@ -923,7 +928,8 @@ ink				; IO_CON_COLOR from the attributes (background * 16 + foreground)
 	sep #$20
 	!as
 	lda emul			; (PC ANSI: blink is a bright background)
-	beq .nb
+	cmp #PCANSI
+	bne .nb
 	lda blink
 	bne .br
 .nb	lda bghi
@@ -952,9 +958,9 @@ ink				; IO_CON_COLOR from the attributes (background * 16 + foreground)
 	rts
 
 	!zone
-ansi	!byte 0,1,12,13,6,3,14,10	; ANSI's 8 colours in the console's,
+ansi	!byte 0,1,12,13,6,3,14,10,7	; ANSI's 8 colours in the console's (the default
 	!zone
-light	!byte 5,11,12,13,7,3,14,15	; and bright
+light	!byte 5,11,12,13,7,3,14,15,15	; foreground: 7), and bright
 
 	!zone
 savecur				; ESC 7: the attributes and the cursor
@@ -1029,7 +1035,11 @@ receive				; take what has arrived (up to 64), capture it, show it
 	!zone
 show				; one received byte A
 	sta ch
-	lda state
+	lda emul
+	cmp #TTY
+	bne .nt
+	jmp textbyte			; (TTY: no sequences)
+.nt	lda state
 	bne .s
 	jmp textbyte
 .s	cmp #6
@@ -1121,7 +1131,11 @@ textbyte			; the byte in ch
 	sep #$20
 	!as
 	jmp goto
-.n9	cmp #27
+.n9	lda emul			; TTY: the other controls do nothing
+	cmp #TTY
+	beq .r
+	lda ch
+	cmp #27
 	bne .n27
 	lda #1
 	sta state
@@ -1152,7 +1166,12 @@ textbyte			; the byte in ch
 .gl	jmp put
 .print	lda emul
 	beq .vt
+	cmp #TTY			; TTY: DEL does nothing
+	bne .pp
 	lda ch
+	cmp #127
+	beq .r
+.pp	lda ch
 	jmp put
 .vt	lda ch
 	cmp #127
@@ -1845,7 +1864,7 @@ sgr1				; one SGR parameter A. Keeps X
 	dex
 	bpl .z
 	plx
-	lda #7
+	lda #8
 	sta fgi
 	rts
 .n0	phx
@@ -1914,7 +1933,7 @@ sgr1				; one SGR parameter A. Keeps X
 ; parameter, variable, its value
 	!zone
 sgrtab	!byte 1,bold,1, 2,bold,0, 22,bold,0, 5,blink,1, 6,blink,1, 25,blink,0
-	!byte 7,inverse,1, 27,inverse,0, 39,fgi,7, 49,bgi,0
+	!byte 7,inverse,1, 27,inverse,0, 39,fgi,8, 49,bgi,0
 	!byte 0
 
 	!zone
@@ -2159,22 +2178,90 @@ back				; to the terminal's page
 
 	!zone
 at				; column 10, row A (menus)
-	sta+3 CURSV
-	lda #10
+	ldy #10
+atx	sta+3 CURSV			; column Y, row A
+	tya
 	sta+3 CURSH
 	rts
 
 	!zone
 lines				; (row, string, 0) ... $ff from X, each at column 10
+	ldy #10
+linesx				; (column Y)
 .l	lda $0000,x
 	cmp #$ff
 	beq .r
 	inx
-	jsr at
+	jsr atx
 	jsr puts
 	inx
 	bra .l
 .r	rts
+
+HELPCOL		= $2d			; the help box: yellow on dark blue
+bx_l		= sc_n			; the box: its column,
+bx_w		= tmp			; its width inside,
+bx_t		= sc_top		; its top row
+bx_b		= sc_bot		; and its bottom row
+
+	!zone
+overlay				; page 1: a copy of the terminal's, shown
+	lda #0
+	sta+3 CURSOR
+	rep #$20
+	!al
+	lda #$0000
+	sta+3 DMAB+2
+	sta+3 DMAB+6
+	sta+3 DMAB+12
+	lda #$00e0
+	sta+3 DMAB+4
+	lda #$00e4
+	sta+3 DMAB+8
+	lda #COLS*ROWS*2
+	sta+3 DMAB+10
+	sep #$20
+	!as
+	lda #1
+	jsr dmago
+	lda #1
+	sta+3 DRAWPAGE
+	sta+3 VIEWPAGE
+	lda #HELPCOL
+	sta+3 COLOR
+	rts
+
+	!zone
+box				; a double line box, blank inside: column bx_l, bx_w wide inside,
+	lda bx_t			; rows bx_t (top) to bx_b (bottom)
+	sta tmp2+1			; (the row)
+	ldx #.top
+	jsr .row
+.mid	inc tmp2+1
+	lda tmp2+1
+	cmp bx_b
+	bcs .bot
+	ldx #.side
+	jsr .row
+	bra .mid
+.bot	ldx #.end
+.row	lda bx_l			; X: the left corner or side, the fill, the right
+	sta+3 CURSH
+	lda tmp2+1
+	sta+3 CURSV
+	lda $0000,x
+	jsr emit
+	lda bx_w
+	sta tmp2
+.f	lda $0001,x
+	jsr emit
+	dec tmp2
+	bne .f
+	lda $0002,x
+	jmp emit
+.top	!byte $c9,$cd,$bb
+.side	!byte $ba,$20,$ba
+.end	!byte $c8,$cd,$bc
 
 	!zone
 say2				; menu, then the string at X on row 2
@@ -2212,12 +2299,23 @@ say				; show the string at X and wait for a key
 s_any	!tx "Press a key.",0
 
 	!zone
-help
-	jsr menu
+help				; in a box over the terminal's screen, as minicom's
+	jsr overlay
+	lda #5
+	sta bx_l
+	lda #68
+	sta bx_w
+	lda #3
+	sta bx_t
+	lda #20
+	sta bx_b
+	jsr box
 	ldx #t_help
-	jsr lines
-	lda #14
-	jsr at
+	ldy #8
+	jsr linesx
+	lda #16
+	ldy #8
+	jsr atx
 	jsr showport
 	ldx #s_2sp
 	jsr puts
@@ -2225,26 +2323,31 @@ help
 	ldx #s_2sp
 	jsr puts
 	jsr showfmt
-	lda #15
-	jsr at
+	lda #17
+	ldy #8
+	jsr atx
 	jsr showemul
 	ldx #s_cap
 	jsr puts
 	lda capturing
 	jsr onoff
-	lda #17
-	jsr at
+	lda #19
+	ldy #8
+	jsr atx
 	ldx #s_any
 	jsr puts
 	jsr getkey
 	jmp back
 
 	!zone
-showemul			; "VT100" or "PC ANSI"
+showemul			; "VT100", "PC ANSI" or "TTY"
 	ldx #s_vt
 	lda emul
 	beq .p
 	ldx #s_pc
+	cmp #PCANSI
+	beq .p
+	ldx #s_tty
 .p	jmp puts
 
 	!zone
@@ -2263,29 +2366,31 @@ s_vt	!tx "VT100",0
 	!zone
 s_pc	!tx "PC ANSI",0
 	!zone
+s_tty	!tx "TTY",0
+	!zone
 s_cap	!tx "    capture ",0
 
 	!zone
 t_help
-	!byte 2
-	!tx "IML terminal - commands follow Ctrl-A (as minicom's)",0
 	!byte 4
-	!tx "Z  this help                     O  port and flow control",0
-	!byte 5
-	!tx "P  speed and parity              T  terminal settings",0
+	!tx "IML terminal - commands follow Ctrl-A (as minicom's)",0
 	!byte 6
-	!tx "C  clear the screen              E  local echo on/off",0
+	!tx "Z  this help                     O  port and flow control",0
 	!byte 7
-	!tx "W  line wrap on/off              F  send a break",0
+	!tx "P  speed and parity              T  terminal settings",0
 	!byte 8
-	!tx "A  add a line feed on/off        U  add a carriage return on/off",0
+	!tx "C  clear the screen              E  local echo on/off",0
 	!byte 9
-	!tx "S  send a file                   L  capture to a file on/off",0
+	!tx "W  line wrap on/off              F  send a break",0
 	!byte 10
-	!tx "H  hang up (drop DTR)            X  exit (hangs up)",0
+	!tx "A  add a line feed on/off        U  add a carriage return on/off",0
 	!byte 11
-	!tx "Q  quit (leaves the line as it is)",0
+	!tx "S  send a file                   L  capture to a file on/off",0
 	!byte 12
+	!tx "H  hang up (drop DTR)            X  exit (hangs up)",0
+	!byte 13
+	!tx "Q  quit (leaves the line as it is)",0
+	!byte 14
 	!tx "Ctrl-A Ctrl-A sends a Ctrl-A",0
 	!byte $ff
 
@@ -2334,10 +2439,14 @@ termset				; Ctrl-A T: the terminal's settings
 .out	jmp back
 .key	cmp #'A'
 	bne .na
-	lda emul
-	eor #1
-	sta emul
-	beq .vt				; Backspace as the other end expects it
+	lda emul			; VT100, PC ANSI, TTY in turn
+	inc
+	cmp #TTY+1
+	bcc .e
+	lda #0
+.e	sta emul
+	cmp #PCANSI			; Backspace as the other end expects it
+	bne .vt
 	stz bsdel
 	bra .screen
 .vt	lda #$ff

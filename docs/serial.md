@@ -19,6 +19,11 @@ it. A program in the machine can't choose a device.
 * **qconsole** also has Edit > Preferences > Serial: a device for each port, saved, and
   taking effect at once. `-S` overrides it for that run.
 
+If TE says "The port isn't open", choose a device in Preferences (qconsole) or start the
+console with -S. TE doesn't need restarting: it uses the port as soon as it opens. If the
+port still doesn't open, the reason (no such device, no permission) is on the server's
+standard error.
+
 -S only opens the device. The speed and format are set by the program (the defaults are
 9600, 8N1, no flow control).
 
@@ -46,7 +51,7 @@ Its commands are Ctrl-A, then a letter, as in minicom:
 
 | Key | What |
 |-----|------|
-| Z | help, and the port's settings |
+| Z | help, and the port's settings: a box over the screen, which comes back after |
 | O | port and flow control (RTS/CTS, XON/XOFF) |
 | P | speed, parity, data and stop bits |
 | T | terminal settings: emulation, what Backspace sends, lines, wrap, echo, CR/LF |
@@ -64,17 +69,28 @@ Its commands are Ctrl-A, then a letter, as in minicom:
 | Ctrl-A | send a Ctrl-A |
 
 The port's speed and format stay as set after you leave; the terminal settings start
-fresh each time (VT100, 24 lines).
+fresh each time (TTY, 24 lines).
 
 Files are on the IML's volumes (paths as in the filer; the prefix applies). They are sent
 as they are, so a TXT file's line ends go out as CR.
 
 ### Emulation
 
-Ctrl-A T, then A, changes between the two. The screen is 80 columns in both; Ctrl-A T, C
-changes between the standard number of lines and all 34.
+Ctrl-A T, then A, goes from TTY to VT100 to PC ANSI and round again. The screen is 80
+columns in all three; Ctrl-A T, C changes between the standard number of lines and all 34.
 
-**VT100** (the default, 80 x 24):
+Text is the system's colour (7, light blue) until the other end picks one; bold text in
+that colour is white.
+
+**TTY** (the default, 80 x 24), a plain teletype:
+
+* no escape sequences: ESC and what follows it are shown as they come
+* CR, LF, BS and Tab act; the other control codes and DEL do nothing
+* the bytes from $80 up are CP437's glyphs
+* the wrap happens at once
+* Backspace sends DEL, Delete sends DEL (127)
+
+**VT100** (80 x 24):
 
 * cursor movement and reports, erasing, the scroll region (ESC [ t ; b r), origin mode,
   index and reverse index, ESC 7 and ESC 8

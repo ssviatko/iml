@@ -2,7 +2,8 @@
 ;
 ; Assemble with vasm: vasmm68k_mot -Fbin -m68000 -o term68.bin term68.s
 ; Loaded at $fa0000 by m68k.c. minicom's keys (Ctrl-A, then a letter) and enough VT100 to
-; use a Linux login or a BBS: VT100 or PC ANSI. The same as term816.a and term.z80.
+; use a Linux login or a BBS: plain TTY (the default), VT100 or PC ANSI. The same as
+; term816.a and term.z80.
 ;
 ; Entry: jsr $fa0000 with D0.B = the port, or $ff: the first open one. A4 = the variables
 ; and A3 = the soft switches throughout; A2 = the port's data registers.
@@ -46,6 +47,7 @@ ROWS		equ	34		; the screen's: the terminal uses rows(a4) of them
 VIDEO		equ	$e00000		; page 0, the terminal's
 VT100		equ	0
 PCANSI		equ	1
+TTY		equ	2		; plain: no escape sequences
 
 ; ---- the variables: in the ROM filer's COPY buffer (nothing of the filer's runs meanwhile)
 VARS		equ	$dea800
@@ -67,7 +69,7 @@ capturing	equ	12
 capref		equ	13
 sref		equ	14
 wrapped		equ	15		; (VT100) the next character goes on the next line
-emul		equ	16		; VT100 or PCANSI
+emul		equ	16		; VT100, PCANSI or TTY
 full		equ	17		; the whole screen (else 24 lines VT100, 25 PC ANSI)
 rows		equ	18
 top		equ	19		; the scroll region, rows from 0
@@ -83,7 +85,7 @@ cx		equ	28
 cy		equ	29
 ; the attributes: what ESC 7 saves (ATTRS bytes)
 attrs		equ	30
-fgi		equ	30		; ANSI colour 0-7
+fgi		equ	30		; ANSI colour 0-7, 8 the default (the system's, 7)
 bgi		equ	31
 bold		equ	32
 blink		equ	33
@@ -134,6 +136,7 @@ start:
 .nf:		dbra	d1,.find
 .given:		move.b	d0,port(a4)
 		bsr	setport
+		move.b	#TTY,emul(a4)
 		st	bsdel(a4)
 		move.b	VIDMODE(a3),oldmode(a4)
 		move.b	COLOR(a3),oldcolor(a4)
@@ -186,7 +189,7 @@ mainloop:
 		rts
 
 s_hello:	dc.b	"IML terminal.  Ctrl-A Z for help.",13,0
-s_closed:	dc.b	"The port isn't open: start the console with -S device.",13,0
+s_closed:	dc.b	"The port isn't open. qconsole: Preferences, Serial. Other consoles: -S device.",13,0
 s_2sp:		dc.b	"  ",0
 		even
 
@@ -589,8 +592,8 @@ setrows:			; rows(a4) from full and emul
 		tst.b	full(a4)
 		bne.s	.s
 		moveq	#24,d0
-		tst.b	emul(a4)
-		beq.s	.s
+		cmp.b	#PCANSI,emul(a4)
+		bne.s	.s
 		moveq	#25,d0
 .s:		move.b	d0,rows(a4)
 		rts
@@ -600,7 +603,7 @@ reset:				; the modes and attributes as at the start (not the screen)
 		moveq	#ATTRS-1,d0
 .a:		clr.b	(a0)+
 		dbra	d0,.a
-		move.b	#7,fgi(a4)
+		move.b	#8,fgi(a4)
 		clr.b	top(a4)
 		move.b	rows(a4),d0
 		subq.b	#1,d0
@@ -666,8 +669,8 @@ ink:				; IO_CON_COLOR from the attributes (background * 16 + foreground)
 		movem.l	(sp)+,d0-d3/a0-a1
 		rts
 
-ansi:		dc.b	0,1,12,13,6,3,14,10	; ANSI's 8 colours in the console's,
-light:		dc.b	5,11,12,13,7,3,14,15	; and bright
+ansi:		dc.b	0,1,12,13,6,3,14,10,7	; ANSI's 8 colours in the console's (the
+light:		dc.b	5,11,12,13,7,3,14,15,15	; default foreground: 7), and bright
 		even
 
 savecur:			; ESC 7: the attributes and the cursor
@@ -723,6 +726,8 @@ receive:			; take what has arrived (up to 64), capture it, show it
 .r:		rts
 
 show:				; one received byte D0.B. Changes d0-d7/a0-a1
+		cmp.b	#TTY,emul(a4)
+		beq	textbyte		; (TTY: no sequences)
 		move.b	state(a4),d1
 		beq	textbyte
 		cmp.b	#6,d1
@@ -793,7 +798,9 @@ textbyte:
 		moveq	#0,d1
 		move.b	cy(a4),d1
 		bra	goto
-.n9:		cmp.b	#27,d0
+.n9:		cmp.b	#TTY,emul(a4)		; TTY: the other controls do nothing
+		beq	.r
+		cmp.b	#27,d0
 		bne.s	.n27
 		move.b	#1,state(a4)
 		rts
@@ -818,9 +825,14 @@ textbyte:
 		cmp.b	#12,d0
 		beq	clearterm
 		bra	put
-.print:		tst.b	emul(a4)
+.print:		move.b	emul(a4),d1
+		beq.s	.vt
+		cmp.b	#TTY,d1			; TTY: DEL does nothing
 		bne	put
 		cmp.b	#127,d0
+		bne	put
+		rts
+.vt:		cmp.b	#127,d0
 		beq.s	.r
 		cmp.b	#$5f,d0			; the VT100's line drawing set
 		bcs	put
@@ -1207,7 +1219,7 @@ sgr1:				; one SGR parameter D0.W. Keeps d4/a0
 		moveq	#bghi-fgi,d1
 .z:		clr.b	(a1)+
 		dbra	d1,.z
-		move.b	#7,fgi(a4)
+		move.b	#8,fgi(a4)
 		rts
 .n0:		lea	sgrtab(pc),a1
 .f:		tst.b	(a1)
@@ -1254,7 +1266,7 @@ sgr1:				; one SGR parameter D0.W. Keeps d4/a0
 
 ; parameter, variable, its value
 sgrtab:		dc.b	1,bold,1, 2,bold,0, 22,bold,0, 5,blink,1, 6,blink,1, 25,blink,0
-		dc.b	7,inverse,1, 27,inverse,0, 39,fgi,7, 49,bgi,0
+		dc.b	7,inverse,1, 27,inverse,0, 39,fgi,8, 49,bgi,0
 		dc.b	0
 		even
 
@@ -1444,24 +1456,71 @@ back:				; to the terminal's page
 		rts
 
 at:				; column 10, row D0 (menus)
-		move.b	#10,CURSH(a3)
+		moveq	#10,d1
+atx:		move.b	d1,CURSH(a3)	; column D1, row D0
 		move.b	d0,CURSV(a3)
 		rts
 
 lines:				; (row.b, string, 0) ... $ff from A0, each at column 10
+		moveq	#10,d1
+linesx:				; (column D1)
 .l:		move.b	(a0)+,d0
 		cmp.b	#$ff,d0
 		beq.s	.r
-		bsr.s	at
+		bsr.s	atx
 		bsr	puts
 		bra.s	.l
 .r:		rts
 
+HELPCOL		equ	$2d		; the help box: yellow on dark blue
+
+overlay:			; page 1: a copy of the terminal's, shown
+		clr.b	CURSOR(a3)
+		moveq	#1,d0
+		move.l	#VIDEO,d1
+		move.l	#VIDEO+$40000,d2
+		move.l	#COLS*ROWS*2,d3
+		bsr	dmago
+		move.b	#1,DRAWPAGE(a3)
+		move.b	#1,VIEWPAGE(a3)
+		move.b	#HELPCOL,COLOR(a3)
+		rts
+
+box:				; a double line box, blank inside: column D4, D5 wide inside,
+		movem.l	d0-d3/d6,-(sp)	; rows D6 (top) to D7 (bottom)
+		move.w	#$c9cd,d2	; (the left corner or side, and the fill)
+		move.b	#$bb,d3		; (the right)
+		bsr.s	.row
+.mid:		addq.b	#1,d6
+		cmp.b	d7,d6
+		bcc.s	.bot
+		move.w	#$ba20,d2
+		move.b	#$ba,d3
+		bsr.s	.row
+		bra.s	.mid
+.bot:		move.w	#$c8cd,d2
+		move.b	#$bc,d3
+		bsr.s	.row
+		movem.l	(sp)+,d0-d3/d6
+		rts
+.row:		move.b	d4,CURSH(a3)
+		move.b	d6,CURSV(a3)
+		move.w	d2,d0
+		lsr.w	#8,d0
+		bsr	emit
+		move.w	d5,d1
+		subq.w	#1,d1
+.f:		move.b	d2,d0
+		bsr	emit
+		dbra	d1,.f
+		move.b	d3,d0
+		bra	emit
+
 sure:				; ask the question at A0; Z if the answer is Y
 		move.l	a0,-(sp)
-		bsr.s	menu
+		bsr	menu
 		moveq	#2,d0
-		bsr.s	at
+		bsr	at
 		move.l	(sp)+,a0
 		bsr	puts
 		lea	s_yn(pc),a0
@@ -1476,13 +1535,13 @@ s_yn:		dc.b	"  (y/n)",0
 
 say:				; show the string at A0 and wait for a key
 		move.l	a0,-(sp)
-		bsr.s	menu
+		bsr	menu
 		moveq	#2,d0
-		bsr.s	at
+		bsr	at
 		move.l	(sp)+,a0
 		bsr	puts
 		moveq	#4,d0
-		bsr.s	at
+		bsr	at
 		lea	s_any(pc),a0
 		bsr	puts
 		bsr	getkey
@@ -1490,12 +1549,19 @@ say:				; show the string at A0 and wait for a key
 s_any:		dc.b	"Press a key.",0
 		even
 
-help:
-		bsr	menu
+help:				; in a box over the terminal's screen, as minicom's
+		bsr	overlay
+		moveq	#5,d4
+		moveq	#68,d5
+		moveq	#3,d6
+		moveq	#20,d7
+		bsr	box
 		lea	t_help(pc),a0
-		bsr	lines
-		moveq	#14,d0
-		bsr	at
+		moveq	#8,d1
+		bsr	linesx
+		moveq	#16,d0
+		moveq	#8,d1
+		bsr	atx
 		bsr	showport
 		lea	s_2sp(pc),a0
 		bsr	puts
@@ -1503,25 +1569,30 @@ help:
 		lea	s_2sp(pc),a0
 		bsr	puts
 		bsr	showfmt
-		moveq	#15,d0
-		bsr	at
+		moveq	#17,d0
+		moveq	#8,d1
+		bsr	atx
 		bsr	showemul
 		lea	s_cap(pc),a0
 		bsr	puts
 		move.b	capturing(a4),d0
 		bsr	onoff
-		moveq	#17,d0
-		bsr	at
+		moveq	#19,d0
+		moveq	#8,d1
+		bsr	atx
 		lea	s_any(pc),a0
 		bsr	puts
 		bsr	getkey
 		bra	back
 
-showemul:			; "VT100" or "PC ANSI"
+showemul:			; "VT100", "PC ANSI" or "TTY"
 		lea	s_vt(pc),a0
-		tst.b	emul(a4)
+		move.b	emul(a4),d0
 		beq	puts
 		lea	s_pc(pc),a0
+		subq.b	#1,d0
+		beq	puts
+		lea	s_tty(pc),a0
 		bra	puts
 
 onoff:		lea	s_on(pc),a0
@@ -1533,18 +1604,19 @@ s_on:		dc.b	"on",0
 s_off:		dc.b	"off",0
 s_vt:		dc.b	"VT100",0
 s_pc:		dc.b	"PC ANSI",0
+s_tty:		dc.b	"TTY",0
 s_cap:		dc.b	"    capture ",0
 
-t_help:		dc.b	2,"IML terminal - commands follow Ctrl-A (as minicom's)",0
-		dc.b	4,"Z  this help                     O  port and flow control",0
-		dc.b	5,"P  speed and parity              T  terminal settings",0
-		dc.b	6,"C  clear the screen              E  local echo on/off",0
-		dc.b	7,"W  line wrap on/off              F  send a break",0
-		dc.b	8,"A  add a line feed on/off        U  add a carriage return on/off",0
-		dc.b	9,"S  send a file                   L  capture to a file on/off",0
-		dc.b	10,"H  hang up (drop DTR)            X  exit (hangs up)",0
-		dc.b	11,"Q  quit (leaves the line as it is)",0
-		dc.b	12,"Ctrl-A Ctrl-A sends a Ctrl-A",0
+t_help:		dc.b	4,"IML terminal - commands follow Ctrl-A (as minicom's)",0
+		dc.b	6,"Z  this help                     O  port and flow control",0
+		dc.b	7,"P  speed and parity              T  terminal settings",0
+		dc.b	8,"C  clear the screen              E  local echo on/off",0
+		dc.b	9,"W  line wrap on/off              F  send a break",0
+		dc.b	10,"A  add a line feed on/off        U  add a carriage return on/off",0
+		dc.b	11,"S  send a file                   L  capture to a file on/off",0
+		dc.b	12,"H  hang up (drop DTR)            X  exit (hangs up)",0
+		dc.b	13,"Q  quit (leaves the line as it is)",0
+		dc.b	14,"Ctrl-A Ctrl-A sends a Ctrl-A",0
 		dc.b	$ff
 		even
 
@@ -1606,9 +1678,12 @@ termset:
 		beq	back
 		cmp.b	#'A',d0
 		bne.s	.na
-		eor.b	#1,emul(a4)
-		tst.b	emul(a4)		; Backspace as the other end expects it
-		seq	bsdel(a4)
+		addq.b	#1,emul(a4)		; VT100, PC ANSI, TTY in turn
+		cmp.b	#TTY+1,emul(a4)
+		bcs.s	.e
+		clr.b	emul(a4)
+.e:		cmp.b	#PCANSI,emul(a4)	; Backspace as the other end expects it
+		sne	bsdel(a4)
 		bra.s	.screen
 .na:		cmp.b	#'C',d0
 		bne.s	.nc

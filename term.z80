@@ -1,8 +1,8 @@
 ; term.z80 - the serial terminal in ROM: TE [port] in the monitor (docs/serial.md)
 ;
 ; Part of zrom.z80: ROM bank $73 ($fe6000), shown at $4000 while it runs. minicom's keys
-; (Ctrl-A, then a letter) and VT100 or PC ANSI emulation. The same as term68.s and
-; term816.a, routine for routine. The MLI's vector pages its bank in at $2000, so this
+; (Ctrl-A, then a letter) and plain TTY (the default), VT100 or PC ANSI emulation. The
+; same as term68.s and term816.a, routine for routine. The MLI's vector pages its bank in at $2000, so this
 ; bank stays.
 ;
 ; Entry: CALL $4000 with A = the port, or $ff: the first open one. Every register can
@@ -67,7 +67,7 @@ tm_capturing:	equ $f75e
 tm_capref:	equ $f75f
 tm_sref:	equ $f760
 tm_wrapped:	equ $f761	; (VT100) the next character goes on the next line
-tm_emul:	equ $f762	; 0 VT100, 1 PC ANSI
+tm_emul:	equ $f762	; 0 VT100, 1 PC ANSI, 2 TTY (plain: no escape sequences)
 tm_full:	equ $f763	; the whole screen (else 24 lines VT100, 25 PC ANSI)
 tm_rows:	equ $f764
 tm_top:		equ $f765	; the scroll region, rows from 0
@@ -83,7 +83,7 @@ tm_cx:		equ $f76e
 tm_cy:		equ $f76f
 ; the attributes: what ESC 7 saves (TM_ATTRS bytes)
 tm_attrs:	equ $f770
-tm_fgi:		equ $f770	; ANSI colour 0-7
+tm_fgi:		equ $f770	; ANSI colour 0-7, 8 the default (the system's, 7)
 tm_bgi:		equ $f771
 tm_bold:	equ $f772
 tm_blink:	equ $f773
@@ -143,6 +143,8 @@ tm_nf:	add hl,de
 tm_given:
 	ld (tm_port),a
 	call tm_setport
+	ld a,2			; TTY
+	ld (tm_emul),a
 	ld a,$ff
 	ld (tm_bsdel),a
 	ld a,(TM_VIDMODE)
@@ -208,7 +210,7 @@ tm_nk:	ld a,(tm_done)
 	ret
 
 tm_s_hello:	defm "IML terminal.  Ctrl-A Z for help.",13,0
-tm_s_closed:	defm "The port isn't open: start the console with -S device.",13,0
+tm_s_closed:	defm "The port isn't open. qconsole: Preferences, Serial. Other consoles: -S device.",13,0
 tm_s_2sp:	defm "  ",0
 
 ; ---------------------------------------------------------------- the port
@@ -714,9 +716,9 @@ tm_setrows:			; rows from full and emul
 	ld a,TM_ROWS
 	jr nz,tm_sr1
 	ld a,(tm_emul)
-	or a
+	cp 1			; (25 lines for PC ANSI)
 	ld a,24
-	jr z,tm_sr1
+	jr nz,tm_sr1
 	inc a
 tm_sr1:	ld (tm_rows),a
 	ret
@@ -727,7 +729,7 @@ tm_reset:			; the modes and attributes as at the start (not the screen)
 tm_rs1:	ld (hl),0
 	inc hl
 	djnz tm_rs1
-	ld a,7
+	ld a,8
 	ld (tm_fgi),a
 	xor a
 	ld (tm_top),a
@@ -786,8 +788,8 @@ tm_ik1:	add hl,de
 	ld a,(tm_bgi)
 	ld e,a
 	ld a,(tm_emul)		; (PC ANSI: blink is a bright background)
-	or a
-	jr z,tm_ik2
+	cp 1
+	jr nz,tm_ik2
 	ld a,(tm_blink)
 	or a
 	jr nz,tm_ik3
@@ -817,8 +819,8 @@ tm_ik5:	ld a,b
 	pop hl
 	ret
 
-tm_ansi:	defb 0,1,12,13,6,3,14,10	; ANSI's 8 colours in the console's,
-tm_light:	defb 5,11,12,13,7,3,14,15	; and bright
+tm_ansi:	defb 0,1,12,13,6,3,14,10,7	; ANSI's 8 colours in the console's (the
+tm_light:	defb 5,11,12,13,7,3,14,15,15	; default foreground: 7), and bright
 
 tm_savecur:			; ESC 7: the attributes and the cursor
 	ld hl,tm_attrs
@@ -886,6 +888,9 @@ tm_rv3:	push bc
 
 tm_show:			; one received byte A
 	ld (tm_ch),a
+	ld a,(tm_emul)
+	cp 2
+	jp z,tm_text		; (TTY: no sequences)
 	ld a,(tm_state)
 	or a
 	jp z,tm_text
@@ -971,7 +976,11 @@ tm_tx3:	cp 9
 	add a,8
 	ld l,a
 	jp tm_goto
-tm_tx4:	cp 27
+tm_tx4:	ld a,(tm_emul)		; TTY: the other controls do nothing
+	cp 2
+	ret z
+	ld a,(tm_ch)
+	cp 27
 	jr nz,tm_tx5
 	ld a,1
 	ld (tm_state),a
@@ -1005,8 +1014,14 @@ tm_pc:	ld a,(tm_ch)		; PC ANSI: FF clears, NUL and BEL do nothing,
 tm_print:
 	ld a,(tm_emul)
 	or a
+	jr z,tm_pvt
+	cp 2			; TTY: DEL does nothing
 	ld a,(tm_ch)
 	jp nz,tm_put
+	cp 127
+	ret z
+	jp tm_put
+tm_pvt:	ld a,(tm_ch)
 	cp 127
 	ret z
 	cp $5f			; the VT100's line drawing set
@@ -1585,7 +1600,7 @@ tm_sgr1:			; one SGR parameter A
 tm_s0:	ld (hl),0
 	inc hl
 	djnz tm_s0
-	ld a,7
+	ld a,8
 	ld (tm_fgi),a
 	ret
 tm_s1:	ld c,a
@@ -1665,7 +1680,7 @@ tm_sgrtab:
 	defw tm_inverse
 	defb 0, 39
 	defw tm_fgi
-	defb 7, 49
+	defb 8, 49
 	defw tm_bgi
 	defb 0, 0
 
@@ -1879,20 +1894,79 @@ tm_back:			; to the terminal's page
 	ret
 
 tm_at:				; column 10, row A (menus)
-	ld (TM_CURSV),a
-	ld a,10
+	ld c,10
+tm_atx:	ld (TM_CURSV),a		; column C, row A
+	ld a,c
 	ld (TM_CURSH),a
 	ret
 
 tm_lines:			; (row, string, 0) ... $ff from HL, each at column 10
+	ld c,10
+tm_linesx:			; (column C)
 	ld a,(hl)
 	cp $ff
 	ret z
 	inc hl
-	call tm_at
+	call tm_atx
 	call tm_puts
 	inc hl
-	jr tm_lines
+	jr tm_linesx
+
+TM_HELPCOL:	equ $2d		; the help box: yellow on dark blue
+
+tm_overlay:			; page 1: a copy of the terminal's, shown
+	xor a
+	ld (TM_CURSOR),a
+	ld hl,0
+	ld (TM_DMAB+2),hl
+	ld (TM_DMAB+6),hl
+	ld (TM_DMAB+12),hl
+	ld hl,$00e0
+	ld (TM_DMAB+4),hl
+	ld hl,$00e4
+	ld (TM_DMAB+8),hl
+	ld hl,TM_COLS*TM_ROWS*2
+	ld (TM_DMAB+10),hl
+	ld a,1
+	call tm_dmago
+	ld a,1
+	ld (TM_DRAWPAGE),a
+	ld (TM_VIEWPAGE),a
+	ld a,TM_HELPCOL
+	ld (TM_COLOR),a
+	ret
+
+tm_box:				; a double line box, blank inside: column D, E wide inside,
+	ld hl,tm_bxtop		; rows B (top) to C (bottom). Changes A, B, HL
+	call tm_bxrow
+tm_bx1:	inc b
+	ld a,b
+	cp c
+	jr nc,tm_bx2
+	ld hl,tm_bxside
+	call tm_bxrow
+	jr tm_bx1
+tm_bx2:	ld hl,tm_bxend
+tm_bxrow:			; HL: the left corner or side, the fill, the right
+	ld a,d
+	ld (TM_CURSH),a
+	ld a,b
+	ld (TM_CURSV),a
+	ld a,(hl)
+	call tm_emit
+	inc hl
+	push bc
+	ld b,e
+tm_bx3:	ld a,(hl)
+	call tm_emit
+	djnz tm_bx3
+	pop bc
+	inc hl
+	ld a,(hl)
+	jp tm_emit
+tm_bxtop:	defb $c9,$cd,$bb
+tm_bxside:	defb $ba,$20,$ba
+tm_bxend:	defb $c8,$cd,$bc
 
 tm_row:				; at row A, the label at HL
 	call tm_at
@@ -1923,15 +1997,20 @@ tm_say:				; show the string at HL and wait for a key
 	ld hl,tm_s_any
 	call tm_row
 	call tm_getkey
-	jr tm_back
+	jp tm_back
 tm_s_any:	defm "Press a key.",0
 
-tm_help:
-	call tm_menu
+tm_help:			; in a box over the terminal's screen, as minicom's
+	call tm_overlay
+	ld de,5*256+68
+	ld bc,3*256+20
+	call tm_box
 	ld hl,tm_t_help
-	call tm_lines
-	ld a,14
-	call tm_at
+	ld c,8
+	call tm_linesx
+	ld a,16
+	ld c,8
+	call tm_atx
 	call tm_showport
 	ld hl,tm_s_2sp
 	call tm_puts
@@ -1939,25 +2018,31 @@ tm_help:
 	ld hl,tm_s_2sp
 	call tm_puts
 	call tm_showfmt
-	ld a,15
-	call tm_at
+	ld a,17
+	ld c,8
+	call tm_atx
 	call tm_showemul
 	ld hl,tm_s_cap
 	call tm_puts
 	ld a,(tm_capturing)
 	call tm_onoff
-	ld a,17
+	ld a,19
+	ld c,8
+	call tm_atx
 	ld hl,tm_s_any
-	call tm_row
+	call tm_puts
 	call tm_getkey
 	jp tm_back
 
-tm_showemul:			; "VT100" or "PC ANSI"
+tm_showemul:			; "VT100", "PC ANSI" or "TTY"
 	ld a,(tm_emul)
 	or a
 	ld hl,tm_s_vt
 	jp z,tm_puts
+	cp 1
 	ld hl,tm_s_pc
+	jp z,tm_puts
+	ld hl,tm_s_tty
 	jp tm_puts
 
 tm_onoff:			; A: nonzero "on"
@@ -1970,28 +2055,29 @@ tm_s_on:	defm "on",0
 tm_s_off:	defm "off",0
 tm_s_vt:	defm "VT100",0
 tm_s_pc:	defm "PC ANSI",0
+tm_s_tty:	defm "TTY",0
 tm_s_cap:	defm "    capture ",0
 
 tm_t_help:
-	defb 2
-	defm "IML terminal - commands follow Ctrl-A (as minicom's)",0
 	defb 4
-	defm "Z  this help                     O  port and flow control",0
-	defb 5
-	defm "P  speed and parity              T  terminal settings",0
+	defm "IML terminal - commands follow Ctrl-A (as minicom's)",0
 	defb 6
-	defm "C  clear the screen              E  local echo on/off",0
+	defm "Z  this help                     O  port and flow control",0
 	defb 7
-	defm "W  line wrap on/off              F  send a break",0
+	defm "P  speed and parity              T  terminal settings",0
 	defb 8
-	defm "A  add a line feed on/off        U  add a carriage return on/off",0
+	defm "C  clear the screen              E  local echo on/off",0
 	defb 9
-	defm "S  send a file                   L  capture to a file on/off",0
+	defm "W  line wrap on/off              F  send a break",0
 	defb 10
-	defm "H  hang up (drop DTR)            X  exit (hangs up)",0
+	defm "A  add a line feed on/off        U  add a carriage return on/off",0
 	defb 11
-	defm "Q  quit (leaves the line as it is)",0
+	defm "S  send a file                   L  capture to a file on/off",0
 	defb 12
+	defm "H  hang up (drop DTR)            X  exit (hangs up)",0
+	defb 13
+	defm "Q  quit (leaves the line as it is)",0
+	defb 14
 	defm "Ctrl-A Ctrl-A sends a Ctrl-A",0
 	defb $ff
 
@@ -2045,11 +2131,15 @@ tm_ts1:	call tm_puts
 	jp z,tm_back
 	cp 'A'
 	jr nz,tm_ts2
-	ld a,(tm_emul)
-	xor 1
-	ld (tm_emul),a
-	ld a,0			; Backspace as the other end expects it
-	jr nz,tm_ts3
+	ld a,(tm_emul)		; VT100, PC ANSI, TTY in turn
+	inc a
+	cp 3
+	jr c,tm_tse
+	xor a
+tm_tse:	ld (tm_emul),a
+	cp 1			; Backspace as the other end expects it
+	ld a,0
+	jr z,tm_ts3
 	dec a
 tm_ts3:	ld (tm_bsdel),a
 	jr tm_screen
