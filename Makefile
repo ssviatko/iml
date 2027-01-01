@@ -402,7 +402,7 @@ $(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 term.z80 $(ZFS
 	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xe6000:0xe8000] = d[0x1a000:0x1c000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s term68.s forthhelp.bin
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s term68.s xfer68.s forthhelp.bin
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s

@@ -63,7 +63,8 @@ Its commands are Ctrl-A, then a letter, as in minicom:
 | F | send a break |
 | H | hang up: drop DTR for half a second |
 | L | capture what arrives to a file, on/off (default CAPTURE.TXT) |
-| S | send a file; Ctrl-A stops it |
+| S | send files: ZMODEM, YMODEM, XMODEM, Kermit or ASCII (below) |
+| R | receive files, the same protocols |
 | X | leave, hanging up |
 | Q | leave, without hanging up |
 | Ctrl-A | send a Ctrl-A |
@@ -75,8 +76,43 @@ changes its item at once; Enter or Esc leaves.
 The port's speed and format stay as set after you leave; the terminal settings start
 fresh each time (TTY, 24 lines).
 
-Files are on the IML's volumes (paths as in the filer; the prefix applies). They are sent
-as they are, so a TXT file's line ends go out as CR.
+Files are on the IML's volumes (paths as in the filer; the prefix applies).
+
+### File transfers
+
+(The 68000 terminal has these so far; the 65816 and Z80 ones are still to come, and there
+Ctrl-A S sends a file as ASCII.)
+
+Ctrl-A S and Ctrl-A R first ask for the protocol, as minicom does:
+
+| Key | Protocol |
+|-----|----------|
+| Z | ZMODEM: CRC-16, streaming, a batch of files; the other end's `rz` starts by itself |
+| Y | YMODEM: 1K blocks, CRC, a batch, the name and size sent in block 0 |
+| X | XMODEM: 1K blocks with CRC, or 128 with a checksum if the other end asks for that |
+| K | Kermit: 94 byte packets, a checksum, a batch |
+| A | ASCII: the bytes as they are (a TXT file's line ends go out as CR) |
+
+**Send** then opens a file window onto the prefix: the directories first, `..` (the parent,
+or at a volume's root the list of volumes), then the files with their types. Up and Down
+move, PgUp and PgDn go a window at a time, Enter opens a directory or sends the file, P
+types a new prefix, and Esc leaves. The transfer shows the file, the bytes so far of its
+size, and the result; Esc (or Ctrl-A) cancels it, and the other end is told.
+
+**Receive** first shows where the files go, the prefix: Enter starts, D opens the window to
+choose another directory ("(receive here)" at its top picks the one shown), Esc leaves.
+ZMODEM, YMODEM and Kermit get each file's name from the sender; XMODEM and ASCII ask for one
+(ASCII is the capture: Ctrl-A L ends it). A received name is made a ProDOS one (letters,
+digits and periods, a letter first, 15 at most, upper case); a file of that name is
+replaced. A name ending in .TXT makes a TXT file, anything else BIN. XMODEM can't say how
+long a file is, so what it receives is padded to a whole block (lrzsz pads with Ctrl-Z).
+
+On a Linux host these go with lrzsz's `sz`/`rz`, `sb`/`rb`, `sx`/`rx` and C-Kermit (`kermit
+-i -s file` and `kermit -i -r`), as minicom runs them. lrzsz and Kermit make the IML's upper
+case names lower case.
+
+Over a pty between two programs a ZMODEM receive measured 23-25 KB/s (the IML's work per
+byte, not the line); a real line at 115200 baud carries 11.5 KB/s.
 
 ### Emulation
 
@@ -132,6 +168,13 @@ The terminal's source is term68.s, term816.a and term.z80, routine for routine. 
 $FA0000 (68000), $F60000 (65816) and ROM bank $73 (Z80). Its entry is `jsr $fa0000` with
 D0.B = the port ($FF: the first open one), `jsl $f60000` with A (8 bits) the same, and on
 the Z80 bank $73 at $4000, `call $4000` with A the same.
+
+Its memory on the 68000 and the 65816 is $DED000-$DEFFFF in bank $DE, the system's, which
+nothing else uses: the variables, the capture's and the sent file's I/O buffers, and the
+transfers' blocks, packets, file list and CRC table. The file transfers gather what they
+send and read what arrives in blocks, through the port's commands 5 and 6 (below). The
+65816's direct page is the ROM filer's at $001200 (the CPU needs it in bank 0). The Z80's
+windows reach only the lowest 2MB, so its terminal keeps its memory in the Z80's own RAM.
 
 
 BASIC

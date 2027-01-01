@@ -58,6 +58,8 @@ Memory (68000 and 65816; the Z80's is in "The Z80" below)
     $DEA400-$DEA7FF  BASIC: the I/O buffer of SAVE, LOAD, SAVETEXT and LOADTEXT; the
                      ROM filer's second I/O buffer (COPY)
     $DEA800-$DEB7FF  the ROM filer's COPY buffer; BASIC LOADTEXT's line (2048 bytes)
+    $DED000-$DEFFFF  the serial terminal's (TE, docs/serial.md): its variables, buffers
+                     and file transfers' memory; nothing else uses it
 
 (Bank $DE is the system's: these buffers, and the screen editor's at $DEB000-$DECFFF.)
 

@@ -121,14 +121,14 @@ bx_t		= sc_top		; its top row
 bx_b		= sc_bot		; and its bottom row
 
 ; ---- and in bank $DE, in the ROM filer's COPY buffer
-PATH		= $dea800		; 68: counted
-PARMS		= $dea850		; 16: the MLI's
-DMAB		= $dea860		; 16: the DMA's
-DEVNAME		= $dea870		; 32
-FILEBUF		= $dea900		; 128
-INBUF		= $dea980		; 64
-IOCAP		= $dea000		; the I/O buffers (1024 each) of the capture
-IOSEND		= $dea400		; and the file being sent
+PATH		= $def800		; 68: counted
+PARMS		= $def850		; 16: the MLI's
+DMAB		= $def860		; 16: the DMA's
+DEVNAME		= $def870		; 32
+FILEBUF		= $def900		; 128
+INBUF		= $def980		; 64
+IOCAP		= $def000		; the I/O buffers (1024 each) of the capture
+IOSEND		= $def400		; and the file being sent
 
 	*= $0000
 

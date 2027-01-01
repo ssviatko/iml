@@ -49,10 +49,10 @@ VT100		equ	0
 PCANSI		equ	1
 TTY		equ	2		; plain: no escape sequences
 
-; ---- the variables: in the ROM filer's COPY buffer (nothing of the filer's runs meanwhile)
-VARS		equ	$dea800
-IOCAP		equ	$dea000		; the I/O buffers (1024 each) of the capture
-IOSEND		equ	$dea400		; and the file being sent
+; ---- the variables: TE has $DED000-$DEFFFF to itself (bank $DE, the system's)
+VARS		equ	$def800
+IOCAP		equ	$def000		; the I/O buffers (1024 each) of the capture
+IOSEND		equ	$def400		; and the file being sent
 port		equ	0
 baud		equ	1		; the codes of IO_SER_BAUD,
 databits	equ	2
@@ -106,7 +106,54 @@ numbuf		equ	184		; 8
 dmab		equ	192		; 16: the DMA's
 filebuf		equ	208		; 128
 inbuf		equ	336		; 64
-VARSIZE		equ	400
+; the file transfers' (xfer68.s)
+msnow		equ	400		; 4: milliseconds, counted by tick
+deadline	equ	404		; 4
+xbytes		equ	408		; 4: bytes moved
+xsize		equ	412		; 4: the file's size (0: not known)
+zpos		equ	416		; 4: where in the file
+mslast		equ	420		; 2
+dcount		equ	422		; 2: the browser's entries,
+dsel		equ	424		; 2: the one chosen,
+dtop		equ	426		; 2: the first on show
+zbuflen		equ	428		; 2: the ZMODEM receiver's buffer (0: streaming)
+xfiles		equ	430		; 2: files received
+dbpos		equ	432		; 2: (Kermit) DATABUF's next byte,
+dblen		equ	434		; 2: how many it holds
+kslen		equ	436		; 2
+kraw		equ	438		; 2
+zhdr		equ	440		; 8: a ZMODEM header: the type, P0-P3 (and its CRC)
+xref		equ	448		; the file's ref_num (0: none open)
+xproto		equ	449		; Z, Y, X, K or A
+xcancel		equ	450		; Esc or Ctrl-A typed
+crcmode		equ	451		; (XMODEM) a CRC, not a checksum
+blk		equ	452		; the block expected or sent
+rbnum		equ	453		; the block that came
+xtries		equ	454
+dmode		equ	455		; the browser: 0 files, else directories
+dvols		equ	456		; it shows the volumes
+zflags		equ	457
+xresult		equ	458
+xeof		equ	459
+kseq		equ	460
+krseq		equ	461
+ktype		equ	462
+ksave		equ	463
+kmaxl		equ	464		; the other end's MAXL, EOL and QCTL
+keol		equ	465
+kqctl		equ	466
+decbuf		equ	468		; 12
+pfx		equ	480		; 68: the prefix, counted
+xname		equ	548		; 16: the file's name, counted
+rxpos		equ	564		; 2: RXBUF's next byte, from A4 (RXOFF on)
+rxlen		equ	566		; 2: its end
+txpos		equ	568		; 2: TXBUF's first byte not yet sent, from A4
+txlen		equ	570		; 2: its end
+VARSIZE		equ	572
+TXOFF		equ	$280		; (from A4) 256: what the transfers send, gathered
+TXSIZE		equ	256
+RXOFF		equ	$600		; (from A4) 512: what they receive
+RXSIZE		equ	512
 
 ; ---------------------------------------------------------------- the entry
 
@@ -1394,6 +1441,8 @@ cmd:		cmp.b	#1,d0		; (the key D0, as a capital)
 		beq	capture
 		cmp.b	#'S',d0
 		beq	sendfile
+		cmp.b	#'R',d0
+		beq	recvfile
 		cmp.b	#'X',d0
 		bne.s	.nx
 		lea	s_exit(pc),a0
@@ -1630,9 +1679,9 @@ t_help:		dc.b	4,"IML terminal - commands follow Ctrl-A (as minicom's)",0
 		dc.b	8,"C  clear the screen              E  local echo on/off",0
 		dc.b	9,"W  line wrap on/off              F  send a break",0
 		dc.b	10,"A  add a line feed on/off        U  add a carriage return on/off",0
-		dc.b	11,"S  send a file                   L  capture to a file on/off",0
+		dc.b	11,"S  send files                    R  receive files",0
 		dc.b	12,"H  hang up (drop DTR)            X  exit (hangs up)",0
-		dc.b	13,"Q  quit (leaves the line as it is)",0
+		dc.b	13,"Q  quit (line left as it is)     L  capture to a file on/off",0
 		dc.b	14,"Ctrl-A Ctrl-A sends a Ctrl-A",0
 		dc.b	$ff
 		even
@@ -1969,9 +2018,10 @@ putptr:				; the 24 bit address D0 to (A0)+, low byte first
 		rts
 
 openfile:			; OPEN path with the I/O buffer D1; D0.B = ref_num, Z if done
+		lea	path(a4),a1
+openpath:			; (the counted path at A1)
 		lea	parms(a4),a0
 		move.b	#3,(a0)+
-		lea	path(a4),a1
 		move.l	a1,d0
 		bsr.s	putptr
 		move.l	d1,d0
@@ -2012,7 +2062,8 @@ askname:			; ask (A0) for a file name: path, counted. Z if none
 		bsr	puts
 		moveq	#4,d0		; (the name on the line below)
 		bsr	at
-		move.b	#$80,CURSOR(a3)
+getline:			; a line typed at the cursor into path (counted, 64 at most): Z if
+		move.b	#$80,CURSOR(a3)	; it's empty
 		lea	path+1(a4),a0
 		moveq	#0,d3
 .l:		bsr	getkey
@@ -2028,7 +2079,7 @@ askname:			; ask (A0) for a file name: path, counted. Z if none
 		beq.s	.bs
 		cmp.b	#32,d0
 		bls.s	.l
-		cmp.w	#50,d3
+		cmp.w	#64,d3
 		bcc.s	.l
 		move.b	d0,(a0,d3.w)
 		addq.w	#1,d3
@@ -2062,34 +2113,14 @@ capture:			; Ctrl-A L: start or stop
 		bra	say
 .start:		lea	s_capq(pc),a0
 		bsr	askname
-		bne.s	.have
+		bne.s	capopen
 		lea	s_capdef(pc),a0		; Enter: CAPTURE.TXT
 		lea	path(a4),a1
 .c:		move.b	(a0)+,(a1)+
 		bne.s	.c
-.have:		lea	parms(a4),a0		; DESTROY (it may not be there)
-		move.b	#1,(a0)+
-		lea	path(a4),a1
-		move.l	a1,d0
-		bsr	putptr
-		move.b	#$c1,d6
-		bsr	mli
-		lea	parms(a4),a0		; CREATE a TXT file
-		move.b	#7,(a0)+
-		lea	path(a4),a1
-		move.l	a1,d0
-		bsr	putptr
-		move.b	#$c3,(a0)+		; access
-		move.b	#$04,(a0)+		; TXT
-		clr.b	(a0)+
-		clr.b	(a0)+
-		move.b	#1,(a0)+		; a file
-		clr.b	(a0)+
-		clr.b	(a0)+
-		clr.b	(a0)+
-		clr.b	(a0)
-		move.b	#$c0,d6
-		bsr	mli
+capopen:			; capture to path (a TXT file, made afresh)
+		moveq	#4,d2
+		bsr	makefile
 		bne.s	.no
 		move.l	#IOCAP,d1
 		bsr	openfile
@@ -2112,49 +2143,11 @@ capwrite:			; D3.W bytes of inbuf to the capture file
 		bsr	capclose		; (the disk is full, say)
 .r:		rts
 
-sendfile:			; Ctrl-A S
-		lea	s_sendq(pc),a0
-		bsr	askname
-		beq	back
-		move.l	#IOSEND,d1
-		bsr	openfile
-		beq.s	.open
-		lea	s_noopen(pc),a0
-		bra	say
-.open:		move.b	d0,sref(a4)
-		bsr	back
-.l:		btst	#0,(a2)			; what comes back is shown meanwhile
-		beq.s	.nr
-		bsr	receive
-.nr:		move.b	sref(a4),d0
-		move.w	#128,d1
-		lea	filebuf(a4),a1
-		move.b	#$ca,d6
-		bsr	rw
-		bne.s	.end
-		moveq	#0,d5
-		move.b	parms+8(a4),d5
-		lsl.w	#8,d5
-		move.b	parms+7(a4),d5
-		tst.w	d5
-		beq.s	.end
-		lea	filebuf(a4),a6
-.s:		move.b	(a6)+,d0
-		bsr	send
-		subq.w	#1,d5
-		bne.s	.s
-		tst.b	KEYSIZE(a3)		; Ctrl-A stops
-		beq.s	.l
-		bsr	getkey
-		cmp.b	#1,d0
-		bne.s	.l
-.end:		move.b	sref(a4),d0
-		bra	closeref
-
 s_closedc:	dc.b	"Capture closed.",0
 s_capq:		dc.b	"Capture to which file? (Enter: CAPTURE.TXT) ",0
 s_capdef:	dc.b	11,"CAPTURE.TXT",0
 s_nomake:	dc.b	"That file can't be made.",0
-s_sendq:	dc.b	"Send which file? ",0
 s_noopen:	dc.b	"That file can't be opened.",0
 		even
+
+		include	"xfer68.s"

@@ -98,6 +98,7 @@ Leave these alone:
                      (only matters when BASIC or the filer is in use)
     $DEB000-$DECFFF  the screen editor's memory, while it runs (docs/editor.md),
     $DF0000-$DF54FF  and the screen it saves
+    $DED000-$DEFFFF  the serial terminal's memory, while it runs (docs/serial.md)
 
 plus, as usual, the monitor's and (if it's running) BASIC's memory: LOMEM-HIMEM,
 $10000-$CFFFFF by default. On the 65816 also $000000-$0002FF (the monitor's and
