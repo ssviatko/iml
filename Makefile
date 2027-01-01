@@ -374,7 +374,7 @@ forth816.bin: forth816.a b816mac.a
 	acme -l forth816.lbl forth816.a
 	@test $$(stat -c %s forth816.bin) -le 49152 || (echo "forth816.bin is bigger than FF4000-FFFFFF"; false)
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a term816.a sys816.bin sysgfx68.i forth816.bin forthhelp.bin
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a term816.a xfer816.a sys816.bin sysgfx68.i forth816.bin forthhelp.bin
 
 	acme -r e4.r e4.a
 	acme -r edit816.r edit816.a
@@ -393,13 +393,13 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfd0000 )) || (echo "bank FC: BASIC's data and the MLI run past the bank"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 term.z80 $(ZFSRC) zfgen.py forth816.a forthhelp.bin
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 term.z80 xfer.z80 $(ZFSRC) zfgen.py forth816.a forthhelp.bin
 
 	python3 zfgen.py
 	z80asm zrom.z80 -o zrom24.bin -l 2> zrom.lst
-	@test $$(stat -c %s zrom24.bin) -eq 114688 || (echo "zrom24.bin isn't 112K (the fixed ROM, banks \$$78-\$$7F, \$$74-\$$77 and \$$73)"; false)
+	@test $$(stat -c %s zrom24.bin) -eq 131072 || (echo "zrom24.bin isn't 128K (the fixed ROM, banks \$$78-\$$7F, \$$74-\$$77, \$$73, \$$72 and \$$71)"; false)
 	@test $$(stat -c %s forthhelp.bin) -le 98304 || (echo "forthhelp.bin is bigger than FD0000-FE7FFF"; false)
-	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xe6000:0xe8000] = d[0x1a000:0x1c000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
+	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xe6000:0xe8000] = d[0x1a000:0x1c000]; x[0xe4000:0xe6000] = d[0x1c000:0x1e000]; x[0xe2000:0xe4000] = d[0x1e000:0x20000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
 $(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s term68.s xfer68.s forthhelp.bin

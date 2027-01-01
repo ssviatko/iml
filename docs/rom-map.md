@@ -28,6 +28,7 @@ At a glance
     $FC     monitor, BASIC            monitor, BASIC and MLI    $60-$67: free
                                       headers
     $FD     BASIC (help, manual)      BASIC, MLI, filer         $68-$6E: Forth's HELP
+                                                                $71-$72: its transfers
                                                                 $73: serial terminal
     $FE     BASIC, MLI, filer,        editor, sprite worker     $74-$76: Forth
             editor
@@ -228,7 +229,7 @@ pages it in. Both are 0 and 1 at power on and reset.
 
 The fixed ROM, $0000-$1FFF, is not part of the megabyte. It holds the monitor and the
 vectors that page the banks in, call the code and restore the banks that were there
-(about 4.4K used). See docs/z80-rom-enlargement.md.
+(about 4.5K used). See docs/z80-rom-enlargement.md.
 
 ### The banks
 
@@ -236,8 +237,10 @@ vectors that page the banks in, call the code and restore the banks that were th
     $00-$67  $F00000-$FCFFFF                          free
     $68-$6D  $FD0000-$FDBFFF  (DMA)     8,192      0  Forth's HELP text
     $6E      $FDC000          (DMA)     3,632  4,560  Forth's HELP text, end
-    $6F-$72  $FDE000-$FE5FFF                          free
-    $73      $FE6000          $4000                   serial terminal
+    $6F-$70  $FDE000-$FE1FFF                          free
+    $71      $FE2000          $4000       512  7,680  the terminal's file transfers: CRC tables
+    $72      $FE4000          $2000     7,586    606  the terminal's file transfers
+    $73      $FE6000          $4000     6,472  1,720  serial terminal
     $74      $FE8000          $4000     1,246  6,946  Forth: reals
     $75      $FEA000          $4000     4,786  3,406  Forth: graphics
     $76      $FEC000          $4000       528  7,664  Forth: HELP and the rest
@@ -257,6 +260,9 @@ outgrows the fixed ROM.
 ### What each part is
 
 * **$73, the serial terminal** (term.z80): the monitor's TE pages it in at $4000.
+* **$72 and $71, its file transfers** (xfer.z80): Ctrl-A S and Ctrl-A R. Vector $0036
+  pages both in, at $2000 and $4000, in place of the terminal's bank. $71 holds the CRC
+  tables at its end, $5E00-$5FFF, and room for the code to grow.
 * **$68-$6E, Forth's HELP** (forthhelp.bin): the same file as at $FB0000 on the other
   machines. It is never paged in. Forth copies it to RAM by DMA, 256 bytes at a time.
 * **$78, the MLI** (zmli.z80): a port of the file system interface. Vector $0010, or

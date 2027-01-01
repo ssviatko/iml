@@ -62,6 +62,7 @@ pad30:	ds $30-pad30,$ff
 	jp forthv		; $0030: Forth (HL = a counted pathname to INCLUDE, or 0)
 	jp dtext		; $0033: disassemble the instruction at HL: its text at
 				; outbuf ($E46C, zero terminated), HL = the next (Forth's TURNKEY)
+	jp xferv		; $0036: the terminal's file transfers (A = 'S' or 'R': xfer.z80)
 
 zpempty:
 	ds $100-zpempty,$ff
@@ -2142,6 +2143,8 @@ t_ed7:
 ; they don't return something in is kept, the flags too
 
 TEBANK: equ $73			; $fe6000: the serial terminal, at $4000
+XFBANK2: equ $72		; $fe4000 and $fe2000: its file transfers, at $2000-$5fff
+XFBANK4: equ $71
 MLIBANK: equ $78		; $ff0000: the MLI, at $2000 (IO_Z80_ROM_2)
 FIBANK: equ $79			; $ff2000: the ROM filer and CATALOG, at $4000 (IO_Z80_ROM_4)
 EDBANK: equ $7a			; $ff4000: the screen editor, at $2000
@@ -2191,6 +2194,13 @@ catv:				; $0020: CATALOG
 	ld hl,catalog
 fcv:	ld (bk_tr+1),hl
 	ld hl,MLIBANK+FIBANK*256
+	jr bankv
+xferv:				; $0036: the terminal's file transfers, banks $72 and $71 at
+	ld (bk_a),a		; $2000-$5fff (the terminal's bank is paged out meanwhile)
+	push hl
+	ld hl,xf_entry
+	ld (bk_tr+1),hl
+	ld hl,XFBANK2+XFBANK4*256
 	jr bankv
 editv:				; $0028: the screen editor (HL = the table)
 	ld (bk_a),a
@@ -2306,4 +2316,10 @@ zfxend:
 	include "term.z80"	; the serial terminal (TE, docs/serial.md)
 termend:
 	ds $6000-termend,$ff
+
+; ---------------------------------------------------------------- banks $72 and $71: the
+; terminal's file transfers, at $2000-$3fff and $4000-$5fff
+
+	org $2000
+	include "xfer.z80"	; (16K exactly: its CRC tables end it)
 

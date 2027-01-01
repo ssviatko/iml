@@ -1818,6 +1818,8 @@ tm_cm1:	cp 'H'
 	jp z,tm_capture
 	cp 'S'
 	jp z,tm_sendfile
+	cp 'R'
+	jp z,tm_recvfile
 	cp 'X'
 	jr nz,tm_cm2
 	ld hl,tm_s_exit
@@ -2091,11 +2093,11 @@ tm_t_help:
 	defb 10
 	defm "A  add a line feed on/off        U  add a carriage return on/off",0
 	defb 11
-	defm "S  send a file                   L  capture to a file on/off",0
+	defm "S  send files                    R  receive files",0
 	defb 12
 	defm "H  hang up (drop DTR)            X  exit (hangs up)",0
 	defb 13
-	defm "Q  quit (leaves the line as it is)",0
+	defm "Q  quit (line left as it is)     L  capture to a file on/off",0
 	defb 14
 	defm "Ctrl-A Ctrl-A sends a Ctrl-A",0
 	defb $ff
@@ -2549,7 +2551,7 @@ tm_an2:	cp 8
 	jr c,tm_an1
 	ld b,a
 	ld a,c
-	cp 50
+	cp 64
 	jr nc,tm_an1
 	ld (hl),b
 	inc hl
@@ -2601,12 +2603,12 @@ tm_capture:			; Ctrl-A L: start or stop
 tm_cpstart:
 	ld hl,tm_s_capq
 	call tm_askname
-	jr nz,tm_cphave
+	jr nz,tm_capopen
 	ld hl,tm_s_capdef	; Enter: CAPTURE.TXT
 	ld de,TM_PATH
 	ld bc,12
 	ldir
-tm_cphave:
+tm_capopen:			; capture to PATH (a TXT file, made afresh)
 	ld a,1			; DESTROY (it may not be there)
 	call tm_pathparm
 	rst $10
@@ -2650,17 +2652,20 @@ tm_capwrite:			; (rcount) bytes of INBUF to the capture file
 	ret nc
 	jp tm_capclose		; (the disk is full, say)
 
-tm_sendfile:			; Ctrl-A S
-	ld hl,tm_s_sendq
-	call tm_askname
-	jp z,tm_back
-	ld hl,TM_IOSEND
-	call tm_open_file
-	jr nc,tm_sfopen
-	ld hl,tm_s_noopen
-	jp tm_say
-tm_sfopen:
-	ld (tm_sref),a
+tm_sendfile:			; Ctrl-A S and Ctrl-A R: the file transfers (xfer.z80, ROM banks
+	ld a,'S'		; $72 and $71, paged in by the vector at $0036 in place of this
+	jr tm_xfer		; bank)
+tm_recvfile:
+	ld a,'R'
+tm_xfer:
+	call $0036
+	cp 1
+	jr z,tm_asend		; ASCII: the file tm_sref, sent here
+	cp 2
+	jp z,tm_capopen		; ASCII: capture to PATH
+	jp tm_back
+
+tm_asend:			; ASCII: the file as it is, what comes back shown meanwhile
 	call tm_back
 tm_sf1:	ld hl,(tm_pbase)	; what comes back is shown meanwhile
 	bit 0,(hl)
@@ -2682,11 +2687,13 @@ tm_sf2:	ld a,(hl)
 	call tm_send
 	inc hl
 	djnz tm_sf2
-	ld a,(TM_KEYSIZE)	; Ctrl-A stops
+	ld a,(TM_KEYSIZE)	; Esc or Ctrl-A stops
 	or a
 	jr z,tm_sf1
 	call tm_getkey
 	cp 1
+	jr z,tm_sfend
+	cp 27
 	jr nz,tm_sf1
 tm_sfend:
 	ld a,(tm_sref)
@@ -2697,5 +2704,4 @@ tm_s_capq:	defm "Capture to which file? (Enter: CAPTURE.TXT) ",0
 tm_s_capdef:	defb 11
 		defm "CAPTURE.TXT"
 tm_s_nomake:	defm "That file can't be made.",0
-tm_s_sendq:	defm "Send which file? ",0
 tm_s_noopen:	defm "That file can't be opened.",0

@@ -6,13 +6,11 @@
 ; registers. A routine here can change D0-D7, A0, A1 and A6 unless it says otherwise.
 ; Results: 0 done, R_CANCEL, R_FAIL or R_FILE, in D0 with the flags set from it.
 
-DATABUF		equ	$ded000		; 1024: a block of the file
-PKTBUF		equ	$ded400		; 1100: a packet as it came, or a directory block
-KSBUF		equ	$deda00		; 256: a Kermit packet's data as it goes
-DIRBUF		equ	$dedc00		; the browser's list: DIRENT bytes an entry
-CRCTAB		equ	$defc00		; 512: the CRC of each byte (past the variables)
+DATABUF		equ	$ded000		; 1024: a block of the file, a ZMODEM subpacket, a directory block
+PKTBUF		equ	$ded400		; 128: a Kermit packet's data as it came
+KSBUF		equ	$ded480		; 128: a Kermit packet's data as it goes
+DIRBUF		equ	$ded500		; the browser's entries on show: LISTROWS of DIRENT bytes
 DIRENT		equ	20		; the kind, the name's length, the name (15), the type
-DIRMAX		equ	256
 LISTROWS	equ	11		; the entries the browser shows at once
 SELCOL		equ	$d2		; the browser's choice: dark blue on yellow
 
@@ -267,7 +265,6 @@ xui:				; the transfer's box ("ZMODEM: " and the string at A0), and its start
 		bsr	at
 		lea	s_esccan(pc),a0
 		bsr	puts
-		bsr	crcinit
 		move.w	#RXOFF,rxpos(a4)
 		move.w	#RXOFF,rxlen(a4)
 		move.w	#TXOFF,txpos(a4)
@@ -322,9 +319,9 @@ putcount:			; the counted string at A0
 
 browse:				; choose a file (dmode 0: path = its name, in the prefix) or a
 		clr.b	dvols(a4)	; directory (dmode 1: the prefix is set to it). Z set if Esc
-.list:		bsr	listdir
-		clr.w	dsel(a4)
+.list:		clr.w	dsel(a4)
 		clr.w	dtop(a4)
+		bsr	listdir
 .draw:		bsr	menu
 		moveq	#2,d0
 		bsr	at
@@ -389,6 +386,7 @@ browse:				; choose a file (dmode 0: path = its name, in the prefix) or a
 .enter:		move.w	dsel(a4),d0
 		cmp.w	dcount(a4),d0
 		bcc	.key
+		sub.w	dtop(a4),d0		; (it's on show)
 		mulu	#DIRENT,d0
 		lea	DIRBUF,a6
 		add.l	d0,a6
@@ -468,14 +466,18 @@ browse:				; choose a file (dmode 0: path = its name, in the prefix) or a
 		bra	.list
 
 drawlist:			; the part of the list on show, the choice highlighted
+		move.w	dtop(a4),d1
 		move.w	dsel(a4),d0		; (the choice kept in view)
 		cmp.w	dtop(a4),d0
 		bcc	.a
 		move.w	d0,dtop(a4)
 .a:		sub.w	#LISTROWS-1,d0
 		cmp.w	dtop(a4),d0
-		ble	.b
+		ble	.a2
 		move.w	d0,dtop(a4)
+.a2:		cmp.w	dtop(a4),d1		; moved: those entries, read again
+		beq	.b
+		bsr	listdir
 .b:		moveq	#0,d4			; the row
 .r:		move.w	dtop(a4),d5
 		add.w	d4,d5			; its entry
@@ -506,6 +508,7 @@ entline:			; entry D5's line (44 characters, zero ended) in filebuf: A0
 		cmp.w	dcount(a4),d5
 		bcc	.r
 		move.w	d5,d0
+		sub.w	dtop(a4),d0
 		mulu	#DIRENT,d0
 		lea	DIRBUF,a6
 		add.l	d0,a6
@@ -569,7 +572,8 @@ hex2:				; D0.B as two hex digits at (A0)+
 .s:		move.b	d0,(a0)+
 		rts
 
-listdir:			; DIRBUF from the prefix's directory, or the volumes: dcount
+listdir:			; the entries dtop on (LISTROWS of them) in DIRBUF, from the prefix's
+				; directory or the volumes; dcount = how many there are in all
 		clr.w	dcount(a4)
 		tst.b	dvols(a4)
 		bne	.vols
@@ -591,12 +595,12 @@ listdir:			; DIRBUF from the prefix's directory, or the volumes: dcount
 		moveq	#0,d4			; the entry (0: the directory's header)
 .blk:		move.b	xref(a4),d0
 		move.w	#512,d1
-		lea	PKTBUF,a1
+		lea	DATABUF,a1
 		move.b	#$ca,d6
 		bsr	rw
 		bne	.done
 		moveq	#0,d5			; the entry in this block
-.ent:		lea	PKTBUF+4,a0
+.ent:		lea	DATABUF+4,a0
 		move.w	d5,d0
 		mulu	#39,d0
 		add.l	d0,a0
@@ -629,13 +633,13 @@ listdir:			; DIRBUF from the prefix's directory, or the volumes: dcount
 .vols:		lea	parms(a4),a0		; ON_LINE, every device
 		move.b	#2,(a0)+
 		clr.b	(a0)+
-		move.l	#PKTBUF,d0
+		move.l	#DATABUF,d0
 		bsr	putptr
 		move.b	#$c5,d6
 		bsr	mli
 		bne	.r
 		moveq	#0,d5
-.v:		lea	PKTBUF,a0
+.v:		lea	DATABUF,a0
 		add.w	d5,a0
 		moveq	#0,d1
 		move.b	(a0),d1
@@ -654,10 +658,13 @@ listdir:			; DIRBUF from the prefix's directory, or the volumes: dcount
 		bcs	.v
 .r:		rts
 
-addent:				; a new entry: kind D0, name A0 (D1 characters), file type D2
-		cmp.w	#DIRMAX,dcount(a4)
+addent:				; the next entry: kind D0, name A0 (D1 characters), file type D2. Kept
+		move.w	dcount(a4),d3	; in DIRBUF if it's one of those on show
+		addq.w	#1,dcount(a4)
+		sub.w	dtop(a4),d3
+		bcs	.r
+		cmp.w	#LISTROWS,d3
 		bcc	.r
-		move.w	dcount(a4),d3
 		mulu	#DIRENT,d3
 		lea	DIRBUF,a1
 		add.l	d3,a1
@@ -668,7 +675,7 @@ addent:				; a new entry: kind D0, name A0 (D1 characters), file type D2
 		bmi	.e
 .c:		move.b	(a0)+,(a1)+
 		dbra	d1,.c
-.e:		addq.w	#1,dcount(a4)
+.e:
 .r:		rts
 
 ; ---------------------------------------------------------------- files
@@ -778,7 +785,7 @@ newfile:			; make the file path (TXT if it ends .TXT, else BIN) and open it
 		moveq	#4,d2
 .t:		bsr	makefile
 		bne	.r
-		move.l	#IOCAP,d1
+		move.l	#IOSEND,d1
 		bsr	openfile
 		bne	.r
 		move.b	d0,xref(a4)
@@ -1020,27 +1027,11 @@ crc16:				; the byte D0.B into the CRC D7.W (XMODEM's, $1021). Keeps the rest
 		add.w	d1,d1
 		lsl.w	#8,d7
 		move.l	a0,-(sp)
-		lea	CRCTAB,a0
+		lea	crctab(pc),a0
 		move.w	(a0,d1.w),d1
 		eor.w	d1,d7
 		move.l	(sp)+,a0
 		move.l	(sp)+,d1
-		rts
-
-crcinit:			; CRCTAB: each byte's CRC
-		lea	CRCTAB,a0
-		moveq	#0,d2
-.i:		move.w	d2,d7
-		lsl.w	#8,d7
-		moveq	#7,d1
-.b:		add.w	d7,d7
-		bcc	.n
-		eor.w	#$1021,d7
-.n:		dbra	d1,.b
-		move.w	d7,(a0)+
-		addq.w	#1,d2
-		cmp.w	#256,d2
-		bcs	.i
 		rts
 
 div10:				; D0.L / 10: D0.L the quotient, D1.L the remainder. Changes D2
@@ -1766,10 +1757,10 @@ zrecv:				; ZMODEM: files until ZFIN
 .file:		bsr	zrecvdata
 		bmi	.err
 		bsr	xclose
-		lea	PKTBUF,a0
+		lea	DATABUF,a0
 		clr.b	(a0,d5.w)
 		bsr	cleanname
-		lea	PKTBUF,a0
+		lea	DATABUF,a0
 .z:		tst.b	(a0)+
 		bne	.z
 		bsr	parsedec
@@ -1797,7 +1788,7 @@ zrecv:				; ZMODEM: files until ZFIN
 		move.l	d0,-(sp)
 		move.w	d5,d1
 		beq	.nw
-		lea	PKTBUF,a1
+		lea	DATABUF,a1
 		bsr	fwrite
 		bne	.ferr
 		and.l	#$ffff,d1
@@ -2168,8 +2159,8 @@ zpeek:				; the next byte within D0.L ms, left where it is: D0.L, or -1
 		tst.l	d0
 .r:		rts
 
-zrecvdata:			; a data subpacket into PKTBUF: D5.W its length, D0.L its end (ZCRCE
-		lea	PKTBUF,a0	; ...), or -1 the time ran out, -2 cancelled, -3 bad
+zrecvdata:			; a data subpacket into DATABUF: D5.W its length, D0.L its end (ZCRCE
+		lea	DATABUF,a0	; ...), or -1 the time ran out, -2 cancelled, -3 bad
 		moveq	#0,d5
 		moveq	#0,d7
 .b:		bsr	zgetc
@@ -2696,6 +2687,40 @@ s_rz:		dc.b	"rz",13,0
 s_recdef:	dc.b	"RECEIVED",0
 s_kparams:	dc.b	"~* @-#N1 ",0
 s_kcan:		dc.b	"Cancelled",0
+		even
+crctab:				; each byte's CRC-16 ($1021), for crc16
+		dc.w	$0000,$1021,$2042,$3063,$4084,$50a5,$60c6,$70e7
+		dc.w	$8108,$9129,$a14a,$b16b,$c18c,$d1ad,$e1ce,$f1ef
+		dc.w	$1231,$0210,$3273,$2252,$52b5,$4294,$72f7,$62d6
+		dc.w	$9339,$8318,$b37b,$a35a,$d3bd,$c39c,$f3ff,$e3de
+		dc.w	$2462,$3443,$0420,$1401,$64e6,$74c7,$44a4,$5485
+		dc.w	$a56a,$b54b,$8528,$9509,$e5ee,$f5cf,$c5ac,$d58d
+		dc.w	$3653,$2672,$1611,$0630,$76d7,$66f6,$5695,$46b4
+		dc.w	$b75b,$a77a,$9719,$8738,$f7df,$e7fe,$d79d,$c7bc
+		dc.w	$48c4,$58e5,$6886,$78a7,$0840,$1861,$2802,$3823
+		dc.w	$c9cc,$d9ed,$e98e,$f9af,$8948,$9969,$a90a,$b92b
+		dc.w	$5af5,$4ad4,$7ab7,$6a96,$1a71,$0a50,$3a33,$2a12
+		dc.w	$dbfd,$cbdc,$fbbf,$eb9e,$9b79,$8b58,$bb3b,$ab1a
+		dc.w	$6ca6,$7c87,$4ce4,$5cc5,$2c22,$3c03,$0c60,$1c41
+		dc.w	$edae,$fd8f,$cdec,$ddcd,$ad2a,$bd0b,$8d68,$9d49
+		dc.w	$7e97,$6eb6,$5ed5,$4ef4,$3e13,$2e32,$1e51,$0e70
+		dc.w	$ff9f,$efbe,$dfdd,$cffc,$bf1b,$af3a,$9f59,$8f78
+		dc.w	$9188,$81a9,$b1ca,$a1eb,$d10c,$c12d,$f14e,$e16f
+		dc.w	$1080,$00a1,$30c2,$20e3,$5004,$4025,$7046,$6067
+		dc.w	$83b9,$9398,$a3fb,$b3da,$c33d,$d31c,$e37f,$f35e
+		dc.w	$02b1,$1290,$22f3,$32d2,$4235,$5214,$6277,$7256
+		dc.w	$b5ea,$a5cb,$95a8,$8589,$f56e,$e54f,$d52c,$c50d
+		dc.w	$34e2,$24c3,$14a0,$0481,$7466,$6447,$5424,$4405
+		dc.w	$a7db,$b7fa,$8799,$97b8,$e75f,$f77e,$c71d,$d73c
+		dc.w	$26d3,$36f2,$0691,$16b0,$6657,$7676,$4615,$5634
+		dc.w	$d94c,$c96d,$f90e,$e92f,$99c8,$89e9,$b98a,$a9ab
+		dc.w	$5844,$4865,$7806,$6827,$18c0,$08e1,$3882,$28a3
+		dc.w	$cb7d,$db5c,$eb3f,$fb1e,$8bf9,$9bd8,$abbb,$bb9a
+		dc.w	$4a75,$5a54,$6a37,$7a16,$0af1,$1ad0,$2ab3,$3a92
+		dc.w	$fd2e,$ed0f,$dd6c,$cd4d,$bdaa,$ad8b,$9de8,$8dc9
+		dc.w	$7c26,$6c07,$5c64,$4c45,$3ca2,$2c83,$1ce0,$0cc1
+		dc.w	$ef1f,$ff3e,$cf5d,$df7c,$af9b,$bfba,$8fd9,$9ff8
+		dc.w	$6e17,$7e36,$4e55,$5e74,$2e93,$3eb2,$0ed1,$1ef0
 t_types:	dc.b	$04,"TXT",$06,"BIN",$0f,"DIR",$fc,"BAS",$ff,"SYS",$fa,"INT"
 t_results:	dc.w	s_r0-t_results,s_r1-t_results,s_r2-t_results,s_r3-t_results
 s_r0:		dc.b	"Transfer complete.",0

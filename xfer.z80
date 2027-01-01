@@ -1,0 +1,3950 @@
+; xfer.z80 - the terminal's file transfers: Ctrl-A S and Ctrl-A R, by ZMODEM, YMODEM,
+; XMODEM, Kermit or ASCII, and the file browser. The same as xfer68.s and xfer816.a,
+; routine for routine (docs/serial.md).
+;
+; ROM banks $72 (at $2000) and $71 (at $4000), paged in together by the fixed ROM's vector
+; at $0036 (zrom.z80), which the terminal (term.z80, bank $73, paged out meanwhile) calls
+; with A = 'S' (send) or 'R' (receive). Back: A = 0 (the terminal's page again), 1 (ASCII
+; send: the terminal sends the file tm_sref) or 2 (ASCII receive: it captures to TM_PATH).
+; So the box, key and file helpers the terminal has are here as well.
+;
+; Memory: the Z80's own RAM only, inside the terminal's $EE00-$FEFF (its variables are
+; term.z80's). Results: 0 done, XF_RCANCEL, XF_RFAIL or XF_RFILE, in A with Z set from it.
+; getc and the like: carry clear and A the byte, or carry set and A = $ff (the time ran
+; out), $fe (cancelled) or $fd (nonsense).
+
+XF_DATABUF:	equ $fa80	; 1024: a block of the file, a ZMODEM subpacket, a directory block
+XF_PKTBUF:	equ $f880	; 128: a Kermit packet's data as it came
+XF_KSBUF:	equ $f900	; 128: a Kermit packet's data as it goes
+XF_DIRBUF:	equ $f880	; 220: the browser's entries on show (no packets meanwhile)
+XF_RXBUF:	equ $f980	; 128: what has arrived
+XF_RXSIZE:	equ 128
+XF_TXBUF:	equ $fa00	; 128: what goes, gathered
+XF_TXSIZE:	equ 128
+XF_DIRENT:	equ 20		; the kind, the name's length, the name (15), the type
+XF_LISTROWS:	equ 11		; the entries the browser shows at once
+XF_SELCOL:	equ $d2		; the browser's choice: dark blue on yellow
+
+XF_KFILE:	equ 0		; the kinds of entry
+XF_KDIR:	equ 1
+XF_KVOL:	equ 2
+XF_KUP:		equ 3		; ".."
+XF_KHERE:	equ 4		; "(receive here)"
+
+XF_RCANCEL:	equ 1
+XF_RFAIL:	equ 2
+XF_RFILE:	equ 3
+
+XF_SOH:		equ $01
+XF_STX:		equ $02
+XF_EOT:		equ $04
+XF_ACK:		equ $06
+XF_NAK:		equ $15
+XF_CAN:		equ $18
+
+XF_ZPAD:	equ '*'
+XF_ZDLE:	equ $18
+XF_ZBIN:	equ 'A'
+XF_ZHEX:	equ 'B'
+XF_ZRQINIT:	equ 0
+XF_ZRINIT:	equ 1
+XF_ZSINIT:	equ 2
+XF_ZACK:	equ 3
+XF_ZFILE:	equ 4
+XF_ZSKIP:	equ 5
+XF_ZABORT:	equ 7
+XF_ZFIN:	equ 8
+XF_ZRPOS:	equ 9
+XF_ZDATA:	equ 10
+XF_ZEOF:	equ 11
+XF_ZCHALLENGE:	equ 14
+XF_ZCAN:	equ 16
+XF_ZCRCE:	equ 'h'		; a data subpacket's ends
+XF_ZCRCG:	equ 'i'
+XF_ZCRCQ:	equ 'j'
+XF_ZCRCW:	equ 'k'
+
+; ---- the variables ($f7b0-$f87f; the terminal's end at $f7af)
+xf_left:	equ $f7b0	; 2: the milliseconds getc has left
+xf_mslast:	equ $f7b2	; 2
+xf_xbytes:	equ $f7b4	; 4: bytes moved
+xf_xsize:	equ $f7b8	; 4: the file's size (0: not known)
+xf_zpos:	equ $f7bc	; 4: where in the file
+xf_num:		equ $f7c0	; 4: decstr's and parsedec's number
+xf_tmp:		equ $f7c4	; 4
+xf_tmp2:	equ $f7c8	; 4
+xf_dcount:	equ $f7cc	; 2: the browser's entries,
+xf_dsel:	equ $f7ce	; 2: the one chosen,
+xf_dtop:	equ $f7d0	; 2: the first on show
+xf_zbuflen:	equ $f7d2	; 2: the ZMODEM receiver's buffer (0: streaming)
+xf_xfiles:	equ $f7d4	; 2: files received
+xf_dbpos:	equ $f7d6	; 2: (Kermit) DATABUF's next byte,
+xf_dblen:	equ $f7d8	; 2: how many it holds
+xf_kraw:	equ $f7da	; 2
+xf_bsz:		equ $f7dc	; 2: (XMODEM) the block's size
+xf_rcnt:	equ $f7de	; 2: what was read
+xf_entno:	equ $f7e0	; 2: listdir's entry
+xf_zms:		equ $f7e2	; 2: zgethdr's wait
+xf_zjunk:	equ $f7e4	; 2: the rubbish it will pass over
+xf_zp:		equ $f7e6	; 2: a pointer
+xf_rxp:		equ $f7e8	; 2: RXBUF's next byte
+xf_txs:		equ $f7ea	; 2: TXBUF's first byte not yet sent
+xf_txp:		equ $f7ec	; 2: its end
+xf_aen:		equ $f7ee	; 2: addent's name
+xf_zhdr:	equ $f7f0	; 8: a ZMODEM header: the type, P0-P3 (and its CRC)
+xf_xref:	equ $f7f8	; the file's ref_num (0: none open)
+xf_xproto:	equ $f7f9	; Z, Y, X, K or A
+xf_xcancel:	equ $f7fa	; Esc or Ctrl-A typed
+xf_crcmode:	equ $f7fb	; (XMODEM) a CRC, not a checksum
+xf_blk:		equ $f7fc	; the block expected or sent
+xf_rbnum:	equ $f7fd	; the block that came
+xf_xtries:	equ $f7fe
+xf_dmode:	equ $f7ff	; the browser: 0 files, else directories
+xf_dvols:	equ $f800	; it shows the volumes
+xf_zflags:	equ $f801
+xf_xresult:	equ $f802
+xf_xeof:	equ $f803
+xf_kseq:	equ $f804
+xf_krseq:	equ $f805
+xf_ktype:	equ $f806
+xf_ksave:	equ $f807
+xf_kmaxl:	equ $f808	; the other end's MAXL, EOL and QCTL
+xf_keol:	equ $f809
+xf_kqctl:	equ $f80a
+xf_kn:		equ $f80b	; a Kermit packet's data length
+xf_kslen:	equ $f80c
+xf_kt:		equ $f80d
+xf_kms:		equ $f80e	; 2
+xf_klim:	equ $f810
+xf_kleft:	equ $f811
+xf_rxn:		equ $f812	; the bytes RXBUF holds still
+xf_sum:		equ $f813
+xf_rbbad:	equ $f814
+xf_btries:	equ $f815
+xf_zend:	equ $f816
+xf_zend2:	equ $f817
+xf_zcans:	equ $f818
+xf_hx:		equ $f819
+xf_kind:	equ $f81a
+xf_aek:		equ $f81b	; addent's kind, length and type
+xf_ael:		equ $f81c
+xf_aet:		equ $f81d
+xf_decbuf:	equ $f820	; 12
+xf_pfx:		equ $f82c	; 68: the prefix, counted
+xf_xname:	equ $f870	; 16: the file's name, counted
+
+; ---------------------------------------------------------------- Ctrl-A S and Ctrl-A R
+
+xf_entry:			; A = 'S' or 'R' (from the vector at $0036)
+	cp 'R'
+	jp z,xf_recvfile
+
+xf_sendfile:			; Ctrl-A S: the protocol, then the file
+	ld hl,xf_s_sendp
+	call xf_pickproto
+	jp z,xf_ret0
+	ld (xf_xproto),a
+	xor a
+	ld (xf_dmode),a
+	call xf_browse
+	jp z,xf_ret0
+	ld hl,TM_IOSEND
+	call xf_openfile
+	jr nc,xf_sopen
+	ld hl,xf_s_noopen
+	jp xf_say
+xf_sopen:
+	ld (xf_xref),a
+	call xf_pathname
+	call xf_geteof
+	ld a,(xf_xproto)
+	cp 'A'
+	jr nz,xf_sproto
+	ld a,(xf_xref)		; ASCII: the terminal sends it (asend)
+	ld (tm_sref),a
+	ld a,1
+	ret
+xf_sproto:
+	ld hl,xf_s_sending
+	call xf_xui
+	ld a,(xf_xproto)
+	cp 'Z'
+	jr nz,xf_snz
+	call xf_zsend
+	jr xf_send
+xf_snz:	cp 'Y'
+	jr nz,xf_sny
+	call xf_ysend
+	jr xf_send
+xf_sny:	cp 'X'
+	jr nz,xf_snx
+	call xf_xsend
+	jr xf_send
+xf_snx:	call xf_ksend
+xf_send:
+	ld (xf_xresult),a
+	ld a,(xf_xref)
+	call xf_closeref
+	jp xf_xdone
+
+xf_recvfile:			; Ctrl-A R: the protocol, where to, then receive
+	ld hl,xf_s_recvp
+	call xf_pickproto
+	jp z,xf_ret0
+	ld (xf_xproto),a
+xf_rwhere:
+	call xf_menu
+	ld a,2
+	call xf_at
+	ld hl,xf_s_recvinto
+	call xf_puts
+	ld a,3
+	call xf_at
+	call xf_getprefix
+	ld hl,xf_pfx
+	call xf_putcount
+	ld hl,xf_t_recv
+	call xf_lines
+xf_rk:	call xf_upkey
+	cp 27
+	jp z,xf_ret0
+	cp 13
+	jr z,xf_rgo
+	cp 'D'
+	jr nz,xf_rk
+	ld a,$ff
+	ld (xf_dmode),a
+	call xf_browse
+	jr xf_rwhere
+xf_rgo:	xor a
+	ld (xf_xref),a
+	ld a,(xf_xproto)
+	cp 'X'
+	jr z,xf_rname
+	cp 'A'
+	jr nz,xf_rstart
+xf_rname:			; XMODEM and ASCII: the name
+	ld hl,xf_s_saveas
+	call xf_askname
+	jp z,xf_ret0
+	ld a,(xf_xproto)
+	cp 'A'
+	jr nz,xf_rnew
+	ld a,2			; ASCII: the terminal captures to it (capopen)
+	ret
+xf_rnew:
+	call xf_newfile
+	jr nc,xf_rmade
+	ld hl,xf_s_nomake
+	jp xf_say
+xf_rmade:
+	call xf_pathname
+xf_rstart:
+	ld hl,xf_s_receiving
+	call xf_xui
+	ld a,(xf_xproto)
+	cp 'Z'
+	jr nz,xf_rnz
+	call xf_zrecv
+	jr xf_rend
+xf_rnz:	cp 'Y'
+	jr nz,xf_rny
+	call xf_yrecv
+	jr xf_rend
+xf_rny:	cp 'X'
+	jr nz,xf_rnx
+	call xf_xrecv
+	jr xf_rend
+xf_rnx:	call xf_krecv
+xf_rend:
+	ld (xf_xresult),a
+	call xf_xclose
+	jp xf_xdone
+
+xf_ret0:			; back to the terminal
+	xor a
+	ret
+
+xf_xclose:			; close the file being received, if one is open
+	ld a,(xf_xref)
+	or a
+	ret z
+	push af
+	xor a
+	ld (xf_xref),a
+	pop af
+	jp xf_closeref
+
+xf_xdone:			; say how it went (xresult), then back to the terminal
+	call xf_txflush
+	ld a,(xf_xresult)
+	add a,a
+	ld e,a
+	ld d,0
+	ld hl,xf_t_results
+	add hl,de
+	ld a,(hl)
+	inc hl
+	ld h,(hl)
+	ld l,a
+	jp xf_say
+
+xf_pathname:			; xname = PATH (a name in the prefix), for the box
+	ld hl,TM_PATH
+	ld de,xf_xname
+	ld bc,16
+	ldir
+	ld a,(xf_xname)
+	cp 16
+	ret c
+	ld a,15
+	ld (xf_xname),a
+	ret
+
+; ---------------------------------------------------------------- the boxes (as term.z80's)
+
+xf_menu:			; the box, empty, over a copy of the terminal's screen. Changes A
+	push bc
+	push de
+	push hl
+	xor a
+	ld (TM_CURSOR),a
+	ld hl,0
+	ld (TM_DMAB+2),hl
+	ld (TM_DMAB+6),hl
+	ld (TM_DMAB+12),hl
+	ld hl,$00e0
+	ld (TM_DMAB+4),hl
+	ld hl,$00e4
+	ld (TM_DMAB+8),hl
+	ld hl,TM_COLS*TM_ROWS*2
+	ld (TM_DMAB+10),hl
+	ld a,1			; page 0 copied to page 1
+	ld (TM_DMAB),a
+	xor a
+	ld (TM_DMAB+1),a
+	ld hl,TM_DMAB
+	ld (TM_DMATAB),hl
+	ld (TM_DMATAB+2),a
+	ld (TM_DMAGO),a
+	ld a,1
+	ld (TM_DRAWPAGE),a
+	ld (TM_VIEWPAGE),a
+	ld a,TM_HELPCOL
+	ld (TM_COLOR),a
+	ld de,5*256+68
+	ld bc,TM_BOXTOP*256+20
+	call xf_box
+	pop hl
+	pop de
+	pop bc
+	ret
+
+xf_box:				; a double line box, blank inside: column D, E wide inside,
+	ld hl,xf_bxtop		; rows B (top) to C (bottom). Changes A, B, HL
+	call xf_bxrow
+xf_bx1:	inc b
+	ld a,b
+	cp c
+	jr nc,xf_bx2
+	ld hl,xf_bxside
+	call xf_bxrow
+	jr xf_bx1
+xf_bx2:	ld hl,xf_bxend
+xf_bxrow:			; HL: the left corner or side, the fill, the right
+	ld a,d
+	ld (TM_CURSH),a
+	ld a,b
+	ld (TM_CURSV),a
+	ld a,(hl)
+	call xf_emit
+	inc hl
+	push bc
+	ld b,e
+xf_bx3:	ld a,(hl)
+	call xf_emit
+	djnz xf_bx3
+	pop bc
+	inc hl
+	ld a,(hl)
+	jp xf_emit
+xf_bxtop:	defb $c9,$cd,$bb
+xf_bxside:	defb $ba,$20,$ba
+xf_bxend:	defb $c8,$cd,$bc
+
+xf_at:				; column 10, row A of a menu (from the box's top - 1). Keeps the rest
+	add a,TM_BOXTOP-1
+	ld (TM_CURSV),a
+	ld a,10
+	ld (TM_CURSH),a
+	ret
+
+xf_lines:			; (row, string, 0) ... $ff from HL, each at column 10 (as xf_at)
+	ld a,(hl)
+	cp $ff
+	ret z
+	inc hl
+	call xf_at
+	call xf_puts
+	inc hl
+	jr xf_lines
+
+xf_emit:			; A to the console. Keeps all
+	ld (TM_CHAROUT),a
+	ld (TM_CHARREG),a
+	ret
+
+xf_puts:			; the zero terminated string at HL. HL past it
+	ld a,(hl)
+	or a
+	ret z
+	call xf_emit
+	inc hl
+	jr xf_puts
+
+xf_putcount:			; the counted string at HL
+	ld a,(hl)
+	or a
+	ret z
+	push bc
+	ld b,a
+xf_pc1:	inc hl
+	ld a,(hl)
+	call xf_emit
+	djnz xf_pc1
+	pop bc
+	ret
+
+xf_getkey:			; wait for a key: A
+	ld a,(TM_KEYSIZE)
+	or a
+	jr z,xf_getkey
+	ld a,(TM_KEYWAIT)
+	ld (TM_KEYDEQ),a
+	ret
+
+xf_upkey:			; a key, as a capital
+	call xf_getkey
+xf_upcase:			; A as a capital
+	cp 'a'
+	ret c
+	cp 'z'+1
+	ret nc
+	sub 32
+	ret
+
+xf_say2:			; the menu page, then the string at HL on row 2
+	push hl
+	call xf_menu
+	pop hl
+	ld a,2
+xf_row:				; at row A, the string at HL
+	call xf_at
+	jp xf_puts
+
+xf_say:				; show the string at HL and wait for a key: A = 0 (back to the
+	call xf_say2		; terminal)
+	ld a,4
+	ld hl,xf_s_any
+	call xf_row
+	call xf_getkey
+	xor a
+	ret
+
+xf_askname:			; ask (HL) for a file name: PATH, counted. Z if none
+	call xf_say2
+	ld a,4			; (the name on the line below)
+	call xf_at
+xf_getline:			; a line typed at the cursor into PATH (counted, 64 at most): Z if
+	ld a,$80		; it's empty
+	ld (TM_CURSOR),a
+	ld hl,TM_PATH+1
+	ld c,0			; the length
+xf_gl1:	call xf_getkey
+	cp 13
+	jr z,xf_gldone
+	cp 27
+	jr nz,xf_gl2
+	ld c,0
+	jr xf_gldone
+xf_gl2:	cp 8
+	jr z,xf_glbs
+	cp 127
+	jr z,xf_glbs
+	cp 33
+	jr c,xf_gl1
+	ld b,a
+	ld a,c
+	cp 64
+	jr nc,xf_gl1
+	ld (hl),b
+	inc hl
+	inc c
+	ld a,b
+	call xf_emit
+	jr xf_gl1
+xf_glbs:
+	ld a,c
+	or a
+	jr z,xf_gl1
+	dec c
+	dec hl
+	call xf_left1
+	ld a,' '
+	call xf_emit
+	call xf_left1
+	jr xf_gl1
+xf_gldone:
+	xor a
+	ld (TM_CURSOR),a
+	ld a,c
+	ld (TM_PATH),a
+	or a
+	ret
+
+xf_left1:			; the console's cursor back one
+	ld a,(TM_CURSH)
+	dec a
+	ld (TM_CURSH),a
+	ret
+
+xf_pickproto:			; the protocol for HL's question: A = Z, Y, X, K or A (Z clear);
+	push hl			; Z set if Esc
+	call xf_menu
+	ld a,2
+	call xf_at
+	pop hl
+	call xf_puts
+	ld hl,xf_t_proto
+	call xf_lines
+xf_pp1:	call xf_upkey
+	cp 27
+	jr z,xf_ppno
+	ld hl,xf_s_protos
+	ld b,a
+xf_pp2:	ld a,(hl)
+	or a
+	jr z,xf_pp1
+	inc hl
+	cp b
+	jr nz,xf_pp2
+	or a
+	ret
+xf_ppno:
+	xor a
+	ret
+
+xf_protoname:			; HL = the name of protocol xproto
+	ld hl,xf_s_pnames
+	ld a,(xf_xproto)
+	ld b,a
+xf_pn1:	ld a,(hl)
+	inc hl
+	cp b
+	ret z
+xf_pn2:	ld a,(hl)
+	inc hl
+	or a
+	jr nz,xf_pn2
+	jr xf_pn1
+
+xf_xui:				; the transfer's box ("ZMODEM: " and the string at HL), and its start
+	push hl
+	call xf_menu
+	ld a,2
+	call xf_at
+	call xf_protoname
+	call xf_puts
+	ld hl,xf_s_colon
+	call xf_puts
+	pop hl
+	call xf_puts
+	ld a,8
+	call xf_at
+	ld hl,xf_s_esccan
+	call xf_puts
+	xor a
+	ld (xf_rxn),a
+	ld (xf_xcancel),a
+	ld hl,XF_TXBUF
+	ld (xf_txs),hl
+	ld (xf_txp),hl
+	ld hl,0
+	ld (xf_xfiles),hl
+	ld hl,xf_xbytes
+	call xf_zero32
+	ld hl,xf_zpos
+	call xf_zero32
+xf_xprog:			; the file's name and the bytes so far. Keeps all
+	push af
+	push bc
+	push de
+	push hl
+	ld a,4
+	call xf_at
+	ld hl,xf_s_file
+	call xf_puts
+	ld hl,xf_xname
+	call xf_putcount
+	ld a,(xf_xname)
+	ld b,a
+	ld a,15
+	sub b
+	jr z,xf_xp2
+	jr c,xf_xp2
+	ld b,a
+xf_xp1:	ld a,' '
+	call xf_emit
+	djnz xf_xp1
+xf_xp2:	ld a,5
+	call xf_at
+	ld hl,xf_s_bytes
+	call xf_puts
+	ld hl,xf_xbytes
+	call xf_prdec
+	ld hl,xf_xsize
+	call xf_is0
+	jr z,xf_xpns
+	ld hl,xf_s_of
+	call xf_puts
+	ld hl,xf_xsize
+	call xf_prdec
+xf_xpns:
+	ld hl,xf_s_pad
+	call xf_puts
+	pop hl
+	pop de
+	pop bc
+	pop af
+	ret
+
+; ---------------------------------------------------------------- the browser
+
+xf_browse:			; choose a file (dmode 0: PATH = its name, in the prefix) or a
+	xor a			; directory (dmode 1: the prefix is set to it). Z set if Esc
+	ld (xf_dvols),a
+xf_blist:
+	ld hl,0
+	ld (xf_dsel),hl
+	ld (xf_dtop),hl
+	call xf_listdir
+xf_bdraw:
+	call xf_menu
+	ld a,2
+	call xf_at
+	ld hl,xf_s_bfile
+	ld a,(xf_dmode)
+	or a
+	jr z,xf_bt
+	ld hl,xf_s_bdir
+xf_bt:	call xf_puts
+	ld a,3
+	call xf_at
+	ld a,(xf_dvols)
+	or a
+	jr nz,xf_bv
+	ld hl,xf_s_prefix
+	call xf_puts
+	ld hl,xf_pfx
+	call xf_putcount
+	jr xf_bk0
+xf_bv:	ld hl,xf_s_volumes
+	call xf_puts
+xf_bk0:	ld a,17
+	call xf_at
+	ld hl,xf_s_bkeys
+	call xf_puts
+xf_bshow:
+	call xf_drawlist
+xf_bkey:
+	call xf_upkey
+	cp 27
+	jr z,xf_besc
+	cp 13
+	jr z,xf_benter
+	ld hl,(xf_dsel)
+	cp 9			; up
+	jr nz,xf_bnu
+	dec hl
+	jr xf_bmove
+xf_bnu:	cp 10			; down
+	jr nz,xf_bnd
+	inc hl
+	jr xf_bmove
+xf_bnd:	ld de,-XF_LISTROWS
+	cp $12			; page up
+	jr z,xf_bmv2
+	ld de,XF_LISTROWS
+	cp 3			; page down
+	jr z,xf_bmv2
+	cp 'P'
+	jp z,xf_bprefix
+	jr xf_bkey
+xf_bmv2:
+	add hl,de
+xf_bmove:
+	bit 7,h
+	jr z,xf_bm1
+	ld hl,0
+xf_bm1:	ld de,(xf_dcount)
+	or a
+	sbc hl,de
+	add hl,de
+	jr c,xf_bm2
+	ld hl,(xf_dcount)
+	ld a,h
+	or l
+	jr z,xf_bkey
+	dec hl
+xf_bm2:	ld (xf_dsel),hl
+	jr xf_bshow
+xf_besc:
+	xor a
+	ret
+xf_benter:
+	ld hl,(xf_dsel)
+	ld de,(xf_dcount)
+	or a
+	sbc hl,de
+	jr nc,xf_bkey
+	add hl,de
+	ld de,(xf_dtop)		; (it's on show)
+	or a
+	sbc hl,de
+	call xf_entaddr
+	ld a,(hl)
+	ld (xf_kind),a
+	cp XF_KHERE
+	jr z,xf_bchosen
+	cp XF_KUP
+	jr z,xf_bup
+	inc hl			; PATH = the name
+	ld a,(hl)
+	ld (TM_PATH),a
+	ld c,a
+	ld b,0
+	inc hl
+	ld de,TM_PATH+1
+	ld a,(xf_kind)
+	cp XF_KVOL
+	jr nz,xf_bnv
+	ld a,'/'		; ("/NAME" for a volume)
+	ld (de),a
+	inc de
+	ld a,(TM_PATH)
+	inc a
+	ld (TM_PATH),a
+xf_bnv:	ldir
+	ld a,(xf_kind)
+	cp XF_KFILE
+	jr z,xf_bchosen
+	xor a			; a directory or a volume: go in
+	ld (xf_dvols),a
+	ld hl,TM_PATH
+	call xf_setprefix
+	jp xf_blist
+xf_bchosen:
+	ld a,1
+	or a
+	ret
+xf_bup:	ld hl,xf_pfx		; the prefix's parent, or the volumes
+	ld b,(hl)
+	ld c,0			; its slashes
+	ld de,0			; D: where the last but one is, E: where the last is
+	ld a,b
+	or a
+	jr z,xf_bu3
+xf_bu1:	inc hl
+	ld a,(hl)
+	cp '/'
+	jr nz,xf_bu2
+	inc c
+	ld d,e
+	ld a,l
+	sub xf_pfx & $ff
+	ld e,a
+xf_bu2:	djnz xf_bu1
+xf_bu3:	ld a,c
+	cp 3
+	jr c,xf_bvols
+	ld a,d			; "/VOL/DIR/" -> "/VOL/"
+	ld (xf_pfx),a
+	ld hl,xf_pfx
+	call xf_setprefix
+	jp xf_blist
+xf_bvols:
+	ld a,$ff
+	ld (xf_dvols),a
+	jp xf_blist
+xf_bprefix:			; P: type a prefix
+	ld a,17
+	call xf_at
+	ld hl,xf_s_blank
+	call xf_puts
+	ld a,17
+	call xf_at
+	ld hl,xf_s_prefix
+	call xf_puts
+	call xf_getline
+	jp z,xf_bdraw
+	ld hl,TM_PATH
+	call xf_setprefix
+	jr nc,xf_bpset
+	ld a,17
+	call xf_at
+	ld hl,xf_s_blank
+	call xf_puts
+	ld a,17
+	call xf_at
+	ld hl,xf_s_badpfx
+	call xf_puts
+	call xf_getkey
+	jp xf_bdraw
+xf_bpset:
+	xor a
+	ld (xf_dvols),a
+	jp xf_blist
+
+xf_entaddr:			; HL = DIRBUF's entry L (0-10). Changes DE
+	ld a,l
+	add a,a
+	add a,a
+	ld l,a			; 4
+	add a,a
+	add a,a			; 16
+	add a,l			; 20
+	ld l,a
+	ld h,0
+	ld de,XF_DIRBUF
+	add hl,de
+	ret
+
+xf_drawlist:			; the part of the list on show, the choice highlighted
+	ld hl,(xf_dtop)
+	push hl
+	ld hl,(xf_dsel)		; (the choice kept in view)
+	ld de,(xf_dtop)
+	or a
+	sbc hl,de
+	jr nc,xf_dl1
+	ld hl,(xf_dsel)
+	ld (xf_dtop),hl
+xf_dl1:	ld hl,(xf_dsel)
+	ld de,XF_LISTROWS-1
+	or a
+	sbc hl,de
+	jr c,xf_dl2
+	ex de,hl		; DE = dsel - 10
+	ld hl,(xf_dtop)
+	or a
+	sbc hl,de
+	jr nc,xf_dl2
+	ld (xf_dtop),de
+xf_dl2:	pop hl			; moved: those entries, read again
+	ld de,(xf_dtop)
+	or a
+	sbc hl,de
+	call nz,xf_listdir
+	ld b,0			; the row
+xf_dl3:	push bc
+	ld a,b
+	add a,5
+	call xf_at
+	ld a,TM_HELPCOL
+	ld (TM_COLOR),a
+	ld l,b
+	ld h,0
+	ld de,(xf_dtop)
+	add hl,de		; its entry
+	push hl
+	ld de,(xf_dsel)
+	or a
+	sbc hl,de
+	jr nz,xf_dl4
+	ld hl,(xf_dsel)
+	ld de,(xf_dcount)
+	or a
+	sbc hl,de
+	jr nc,xf_dl4
+	ld a,XF_SELCOL
+	ld (TM_COLOR),a
+xf_dl4:	pop hl
+	call xf_entline
+	call xf_puts
+	pop bc
+	inc b
+	ld a,b
+	cp XF_LISTROWS
+	jr c,xf_dl3
+	ld a,TM_HELPCOL
+	ld (TM_COLOR),a
+	ret
+
+xf_entline:			; entry HL's line (44 characters, zero ended) in FILEBUF: HL
+	push hl
+	ld hl,TM_FILEBUF
+	ld b,44
+xf_el0:	ld (hl),' '
+	inc hl
+	djnz xf_el0
+	ld (hl),0
+	pop hl
+	ld de,(xf_dcount)
+	or a
+	sbc hl,de
+	jr nc,xf_elr
+	add hl,de
+	ld de,(xf_dtop)
+	or a
+	sbc hl,de
+	call xf_entaddr
+	ld de,TM_FILEBUF
+	ld a,(hl)		; the kind
+	ld c,a
+	cp XF_KUP
+	jr nz,xf_el1
+	ld a,'.'
+	ld (de),a
+	inc de
+	ld (de),a
+	jr xf_elr
+xf_el1:	cp XF_KHERE
+	jr nz,xf_el2
+	ld hl,xf_s_here
+xf_elh:	ld a,(hl)
+	or a
+	jr z,xf_elr
+	ld (de),a
+	inc hl
+	inc de
+	jr xf_elh
+xf_el2:	cp XF_KVOL
+	jr nz,xf_el3
+	ld a,'/'
+	ld (de),a
+	inc de
+xf_el3:	push hl
+	inc hl
+	ld b,(hl)
+xf_el4:	inc hl
+	ld a,(hl)
+	ld (de),a
+	inc de
+	djnz xf_el4
+	pop hl
+	ld a,c
+	cp XF_KFILE
+	jr z,xf_el5
+	ld a,'/'
+	ld (de),a
+	jr xf_elr
+xf_el5:	ld de,17		; a file's type, as the catalog shows it
+	add hl,de
+	ld a,(hl)
+	ld hl,TM_FILEBUF+18
+	call xf_typename
+xf_elr:	ld hl,TM_FILEBUF
+	ret
+
+xf_typename:			; the file type A as 3 characters at (HL)+
+	ld de,xf_t_types
+	ld b,6
+	ld c,a
+xf_tn1:	ld a,(de)
+	cp c
+	jr z,xf_tn2
+	inc de
+	inc de
+	inc de
+	inc de
+	djnz xf_tn1
+	ld (hl),'$'
+	inc hl
+	ld a,c
+	jr xf_hex2
+xf_tn2:	ld b,3
+xf_tn3:	inc de
+	ld a,(de)
+	ld (hl),a
+	inc hl
+	djnz xf_tn3
+	ret
+
+xf_hex2:			; A as two hex digits at (HL)+
+	push af
+	rrca
+	rrca
+	rrca
+	rrca
+	call xf_hx1
+	pop af
+xf_hx1:	and $0f
+	add a,'0'
+	cp '9'+1
+	jr c,xf_hx2
+	add a,7
+xf_hx2:	ld (hl),a
+	inc hl
+	ret
+
+xf_listdir:			; the entries dtop on (LISTROWS of them) in DIRBUF, from the prefix's
+	ld hl,0			; directory or the volumes; dcount = how many there are in all
+	ld (xf_dcount),hl
+	ld a,(xf_dvols)
+	or a
+	jp nz,xf_ldvols
+	call xf_getprefix
+	jp z,xf_ldgovols
+	ld a,(xf_dmode)
+	or a
+	jr z,xf_ld1
+	ld a,XF_KHERE
+	ld c,0
+	call xf_addent
+xf_ld1:	ld a,XF_KUP
+	ld c,0
+	call xf_addent
+	ld de,xf_pfx
+	ld hl,TM_IOSEND
+	call xf_openpath
+	jp c,xf_ldgovols
+	ld (xf_xref),a
+	ld hl,0			; the entry (0: the directory's header)
+	ld (xf_entno),hl
+xf_ldblk:
+	ld a,(xf_xref)
+	ld bc,512
+	ld hl,XF_DATABUF
+	call xf_read
+	jr c,xf_lddone
+	ld hl,XF_DATABUF+4
+	ld b,13			; the entries in a block
+xf_ldent:
+	push bc
+	push hl
+	ld de,(xf_entno)
+	ld a,d
+	or e
+	jr z,xf_ldnext
+	ld a,(hl)
+	and $0f			; the name's length
+	jr z,xf_ldnext		; (an empty entry)
+	ld c,a
+	ld a,(hl)
+	and $f0
+	cp $d0
+	jr z,xf_lddir
+	ld a,(xf_dmode)		; (choosing a directory: no files)
+	or a
+	jr nz,xf_ldnext
+	ld a,XF_KFILE
+	jr xf_ldadd
+xf_lddir:
+	ld a,XF_KDIR
+xf_ldadd:
+	push hl
+	ld de,$10
+	add hl,de
+	ld b,(hl)		; the file type
+	pop hl
+	inc hl
+	call xf_addent
+xf_ldnext:
+	ld hl,(xf_entno)
+	inc hl
+	ld (xf_entno),hl
+	pop hl
+	ld de,39
+	add hl,de
+	pop bc
+	djnz xf_ldent
+	jr xf_ldblk
+xf_lddone:
+	ld a,(xf_xref)
+	jp xf_closeref
+xf_ldgovols:
+	ld a,$ff
+	ld (xf_dvols),a
+xf_ldvols:			; ON_LINE, every device
+	ld a,2
+	ld (TM_PARMS),a
+	xor a
+	ld (TM_PARMS+1),a
+	ld hl,XF_DATABUF
+	ld (TM_PARMS+2),hl
+	rst $10
+	defb $c5
+	defw TM_PARMS
+	ret c
+	ld hl,XF_DATABUF
+	ld b,16
+xf_lv1:	ld a,(hl)
+	or a
+	jr nz,xf_lv2
+	inc hl
+	ld a,(hl)
+	dec hl
+	or a
+	ret z			; (the end)
+	jr xf_lv3
+xf_lv2:	and $0f
+	jr z,xf_lv3		; (a volume file it can't use)
+	ld c,a
+	push hl
+	push bc
+	inc hl
+	ld a,XF_KVOL
+	ld b,0
+	call xf_addent
+	pop bc
+	pop hl
+xf_lv3:	ld de,16
+	add hl,de
+	djnz xf_lv1
+	ret
+
+xf_addent:			; the next entry: kind A, name HL (C characters), file type B. Kept
+	ld (xf_aek),a		; in DIRBUF if it's one of those on show. Keeps BC, DE, HL
+	ld (xf_aen),hl
+	ld a,c
+	ld (xf_ael),a
+	ld a,b
+	ld (xf_aet),a
+	push bc
+	push de
+	push hl
+	ld hl,(xf_dcount)
+	push hl
+	inc hl
+	ld (xf_dcount),hl
+	pop hl
+	ld de,(xf_dtop)
+	or a
+	sbc hl,de
+	jr c,xf_aer
+	ld a,h
+	or a
+	jr nz,xf_aer
+	ld a,l
+	cp XF_LISTROWS
+	jr nc,xf_aer
+	call xf_entaddr
+	ld a,(xf_aek)
+	ld (hl),a
+	inc hl
+	ld a,(xf_ael)
+	ld (hl),a
+	inc hl
+	push hl
+	ld de,15
+	add hl,de
+	ld a,(xf_aet)
+	ld (hl),a
+	pop hl
+	ex de,hl
+	ld hl,(xf_aen)
+	ld a,(xf_ael)
+	or a
+	jr z,xf_aer
+	ld c,a
+	ld b,0
+	ldir
+xf_aer:	pop hl
+	pop de
+	pop bc
+	ret
+
+; ---------------------------------------------------------------- files (the MLI)
+
+xf_openfile:			; OPEN PATH with the I/O buffer HL: A = ref_num; carry if not
+	ld de,TM_PATH
+xf_openpath:			; (the counted path at DE)
+	ld (TM_PARMS+1),de
+	ld (TM_PARMS+3),hl
+	ld a,3
+	ld (TM_PARMS),a
+	rst $10
+	defb $c8
+	defw TM_PARMS
+	ret c
+	ld a,(TM_PARMS+5)
+	or a
+	ret
+
+xf_closeref:			; CLOSE A
+	ld (TM_PARMS+1),a
+	ld a,1
+	ld (TM_PARMS),a
+	rst $10
+	defb $cc
+	defw TM_PARMS
+	ret
+
+xf_rwparms:			; READ/WRITE: ref A, count BC, buffer HL
+	ld (TM_PARMS+1),a
+	ld a,4
+	ld (TM_PARMS),a
+	ld (TM_PARMS+2),hl
+	ld (TM_PARMS+4),bc
+	ld hl,0
+	ld (TM_PARMS+6),hl
+	ret
+
+xf_read:			; READ BC bytes of file A into HL: carry (and A) if not
+	call xf_rwparms
+	rst $10
+	defb $ca
+	defw TM_PARMS
+	ret
+
+xf_fwrite:			; WRITE BC bytes at HL to xref: carry if not. Keeps BC, DE, HL
+	push bc
+	push hl
+	ld a,(xf_xref)
+	call xf_rwparms
+	rst $10
+	defb $cb
+	defw TM_PARMS
+	pop hl
+	pop bc
+	ret
+
+xf_getprefix:			; pfx = the prefix, counted; Z if there's none
+	ld a,1
+	ld (TM_PARMS),a
+	ld hl,xf_pfx
+	ld (TM_PARMS+1),hl
+	rst $10
+	defb $c7
+	defw TM_PARMS
+	jr c,xf_gpnone
+	ld a,(xf_pfx)
+	or a
+	ret
+xf_gpnone:
+	xor a
+	ld (xf_pfx),a
+	ret
+
+xf_setprefix:			; SET_PREFIX to the counted path at HL: carry if not
+	ld a,1
+	ld (TM_PARMS),a
+	ld (TM_PARMS+1),hl
+	rst $10
+	defb $c6
+	defw TM_PARMS
+	ret
+
+xf_geteof:			; GET_EOF xref: xsize
+	ld a,2
+	ld (TM_PARMS),a
+	ld a,(xf_xref)
+	ld (TM_PARMS+1),a
+	rst $10
+	defb $d1
+	defw TM_PARMS
+	ld hl,(TM_PARMS+2)
+	ld (xf_xsize),hl
+	ld a,(TM_PARMS+4)
+	ld l,a
+	ld h,0
+	ld (xf_xsize+2),hl
+	ret
+
+xf_seek:			; SET_MARK xref to zpos: carry if not
+	ld a,2
+	ld (TM_PARMS),a
+	ld a,(xf_xref)
+	ld (TM_PARMS+1),a
+	ld hl,(xf_zpos)
+	ld (TM_PARMS+2),hl
+	ld a,(xf_zpos+2)
+	ld (TM_PARMS+4),a
+	rst $10
+	defb $ce
+	defw TM_PARMS
+	ret
+
+xf_mlipath:			; PARMS: the count A, then PATH
+	ld (TM_PARMS),a
+	ld hl,TM_PATH
+	ld (TM_PARMS+1),hl
+	ret
+
+xf_makefile:			; DESTROY PATH (if it's there), CREATE it with file type A: carry
+	push af			; if not
+	ld a,1
+	call xf_mlipath
+	rst $10
+	defb $c1
+	defw TM_PARMS
+	ld a,7
+	call xf_mlipath
+	ld a,$c3		; access
+	ld (TM_PARMS+3),a
+	pop af			; file type
+	ld (TM_PARMS+4),a
+	ld hl,0
+	ld (TM_PARMS+5),hl	; aux type
+	ld (TM_PARMS+8),hl	; now
+	ld (TM_PARMS+10),hl
+	ld a,1			; a file
+	ld (TM_PARMS+7),a
+	rst $10
+	defb $c0
+	defw TM_PARMS
+	ret
+
+xf_newfile:			; make the file PATH (TXT if it ends .TXT, else BIN) and open it
+	ld a,(TM_PATH)		; for writing: xref. Carry if not
+	cp 4
+	ld c,6
+	jr c,xf_nft
+	ld e,a
+	ld d,0
+	ld hl,TM_PATH-3
+	add hl,de
+	ld a,(hl)
+	cp '.'
+	jr nz,xf_nft
+	inc hl
+	ld a,(hl)
+	cp 'T'
+	jr nz,xf_nft
+	inc hl
+	ld a,(hl)
+	cp 'X'
+	jr nz,xf_nft
+	inc hl
+	ld a,(hl)
+	cp 'T'
+	jr nz,xf_nft
+	ld c,4
+xf_nft:	ld a,c
+	call xf_makefile
+	ret c
+	ld hl,TM_IOSEND
+	call xf_openfile
+	ret c
+	ld (xf_xref),a
+	or a
+	ret
+
+xf_cleanname:			; PATH = a ProDOS name from the zero ended name at HL: its
+	ld d,h			; directories dropped, upper case, a letter first, the other
+	ld e,l			; characters periods, 15 at most
+xf_cn1:	ld a,(hl)
+	inc hl
+	or a
+	jr z,xf_cn3
+	cp '/'
+	jr z,xf_cn2
+	cp $5c
+	jr nz,xf_cn1
+xf_cn2:	ld d,h
+	ld e,l
+	jr xf_cn1
+xf_cn3:	ld hl,TM_PATH+1
+	ld c,0			; the length
+xf_cn4:	ld a,(de)
+	inc de
+	or a
+	jr z,xf_cn9
+	ld b,a
+	ld a,c
+	cp 15
+	jr nc,xf_cn9
+	ld a,b
+	call xf_upcase
+	cp 'A'
+	jr c,xf_cn5
+	cp 'Z'+1
+	jr c,xf_cn8
+xf_cn5:	ld b,a
+	ld a,c
+	or a
+	jr nz,xf_cn6
+	ld (hl),'F'		; (the first must be a letter)
+	inc hl
+	inc c
+xf_cn6:	ld a,b
+	cp '0'
+	jr c,xf_cn7
+	cp '9'+1
+	jr c,xf_cn8
+xf_cn7:	ld a,'.'
+xf_cn8:	ld (hl),a
+	inc hl
+	inc c
+	jr xf_cn4
+xf_cn9:	ld a,c
+	or a
+	jr nz,xf_cnr
+	ex de,hl		; no name: RECEIVED
+	ld hl,xf_s_recdef
+	ld bc,8
+	ldir
+	ld a,8
+	ld c,a
+xf_cnr:	ld a,c
+	ld (TM_PATH),a
+	ret
+
+; ---------------------------------------------------------------- time, bytes, numbers
+
+xf_tick:			; DE = the milliseconds since the last tick. Keeps BC, HL
+	push hl
+	ld (TM_CLOCKUPD),a
+	ld hl,(TM_CLOCKMS)
+	ld de,(xf_mslast)
+	ld (xf_mslast),hl
+	or a
+	sbc hl,de
+	jr nc,xf_tk1
+	ld de,1000
+	add hl,de
+xf_tk1:	ex de,hl
+	pop hl
+	ret
+
+xf_getc:			; a byte within HL ms: A, carry clear; carry set if none: A = $ff
+	ld a,(xf_rxn)		; the time ran out, $fe cancelled. Keeps BC, DE, HL
+	or a
+	jr z,xf_gcw
+xf_gctake:
+	dec a			; (one waiting: no need for the clock)
+	ld (xf_rxn),a
+	push hl
+	ld hl,(xf_rxp)
+	ld a,(hl)
+	inc hl
+	ld (xf_rxp),hl
+	pop hl
+	or a
+	ret
+xf_gcw:	call xf_txflush		; (what's gathered goes before any wait)
+	push bc
+	push de
+	push hl
+	ld (xf_left),hl
+	call xf_tick
+xf_gc1:	ld hl,(tm_pbase)
+	bit 0,(hl)
+	jr nz,xf_gcfill
+	call xf_keycancel
+	jr nz,xf_gccan
+	call xf_tick
+	ld hl,(xf_left)
+	or a
+	sbc hl,de
+	ld (xf_left),hl
+	jr nc,xf_gc1
+	pop hl
+	pop de
+	pop bc
+	ld a,$ff
+	scf
+	ret
+xf_gccan:
+	pop hl
+	pop de
+	pop bc
+	ld a,$fe
+	scf
+	ret
+xf_gcfill:
+	call xf_rxfill
+	pop hl
+	pop de
+	pop bc
+	ld a,(xf_rxn)
+	or a
+	jr nz,xf_gctake
+	jr xf_gcw
+
+xf_rxfill:			; RXBUF from the port's queue: what has come, RXSIZE at most.
+	push hl			; Keeps BC, DE, HL
+	call xf_select
+	ld hl,XF_RXBUF
+	ld (TM_SERADDR),hl
+	xor a
+	ld (TM_SERADDR+2),a
+	ld (TM_SERADDR+3),a
+	ld hl,XF_RXSIZE
+	ld (TM_SERLEN),hl
+	ld a,5
+	ld (TM_SERCMD),a
+	ld a,(TM_SERLEN)
+	ld (xf_rxn),a
+	ld hl,XF_RXBUF
+	ld (xf_rxp),hl
+	pop hl
+	ret
+
+xf_select:			; IO_SER_SELECT = our port
+	ld a,(tm_port)
+	ld (TM_SERSEL),a
+	ret
+
+xf_rxany:			; a byte has come (in RXBUF or the port): Z clear. Keeps the rest
+	ld a,(xf_rxn)
+	or a
+	ret nz
+	push hl
+	ld hl,(tm_pbase)
+	ld a,(hl)
+	and 1
+	pop hl
+	ret
+
+xf_tx:				; A to go: gathered in TXBUF, sent when it's full or a reply is
+	push hl			; awaited (getc). Keeps all
+	push af
+	ld hl,(xf_txp)
+	ld (hl),a
+	inc hl
+	ld (xf_txp),hl
+	ld a,l
+	cp (XF_TXBUF+XF_TXSIZE) & $ff
+	call z,xf_txflush
+	pop af
+	pop hl
+	ret
+
+xf_txflush:			; send what TXBUF holds, waiting for room as need be. Keeps all
+	push af
+	push bc
+	push de
+	push hl
+xf_tf1:	ld hl,(xf_txp)
+	ld de,(xf_txs)
+	or a
+	sbc hl,de
+	jr z,xf_tfdone
+	ld b,h
+	ld c,l
+	ld hl,(tm_pbase)	; (the port has closed: it goes nowhere)
+	bit 2,(hl)
+	jr z,xf_tfdone
+	call xf_select
+	ld (TM_SERADDR),de
+	xor a
+	ld (TM_SERADDR+2),a
+	ld (TM_SERADDR+3),a
+	ld (TM_SERLEN),bc
+	ld a,6
+	ld (TM_SERCMD),a
+	ld bc,(TM_SERLEN)
+	ld hl,(xf_txs)
+	add hl,bc
+	ld (xf_txs),hl
+	ld a,b
+	or c
+	jr nz,xf_tf1
+	call xf_keycancel	; no room yet (flow control): Esc gives up
+	jr z,xf_tf1
+xf_tfdone:
+	ld hl,XF_TXBUF
+	ld (xf_txs),hl
+	ld (xf_txp),hl
+	pop hl
+	pop de
+	pop bc
+	pop af
+	ret
+
+xf_keycancel:			; Esc or Ctrl-A typed (now or before): Z clear. Changes A
+	ld a,(xf_xcancel)
+	or a
+	ret nz
+	ld a,(TM_KEYSIZE)
+	or a
+	ret z
+	ld a,(TM_KEYWAIT)
+	ld (TM_KEYDEQ),a
+	cp 27
+	jr z,xf_kc1
+	cp 1
+	jr nz,xf_kc2
+xf_kc1:	ld a,$ff
+	ld (xf_xcancel),a
+xf_kc2:	ld a,(xf_xcancel)
+	or a
+	ret
+
+xf_purge:			; take what arrives until nothing has for HL ms
+	call xf_getc
+	jr nc,xf_purge
+	ret
+
+xf_drain:			; drop what has arrived already. Keeps BC, DE, HL
+	push hl
+	xor a
+	ld (xf_rxn),a
+	ld hl,(tm_pbase)
+xf_dr1:	bit 0,(hl)
+	jr z,xf_dr2
+	inc hl
+	ld (hl),a
+	dec hl
+	jr xf_dr1
+xf_dr2:	pop hl
+	ret
+
+xf_can2:			; after a CAN: another within a second? Z if so. Keeps BC, DE
+	ld hl,1000
+	call xf_getc
+	jr c,xf_c2n
+	cp XF_CAN
+	ret
+xf_c2n:	or a
+	ret
+
+xf_sendcan:			; 8 CANs and 8 backspaces: the other end stops
+	ld b,8
+xf_sc1:	ld a,XF_CAN
+	call xf_tx
+	djnz xf_sc1
+	ld b,8
+xf_sc2:	ld a,8
+	call xf_tx
+	djnz xf_sc2
+	ret
+
+xf_crc16:			; the byte A into the CRC DE (XMODEM's, $1021). Keeps A, BC, HL
+	push hl
+	push af
+	xor d
+	ld l,a
+	ld h,xf_crch >> 8
+	ld a,(hl)
+	xor e
+	ld d,a
+	inc h
+	ld e,(hl)
+	pop af
+	pop hl
+	ret
+
+xf_zero32:			; the 4 bytes at HL = 0
+	xor a
+	ld (hl),a
+	inc hl
+	ld (hl),a
+	inc hl
+	ld (hl),a
+	inc hl
+	ld (hl),a
+	ret
+
+xf_is0:				; Z if the 4 bytes at HL are 0
+	ld a,(hl)
+	inc hl
+	or (hl)
+	inc hl
+	or (hl)
+	inc hl
+	or (hl)
+	ret
+
+xf_add32:			; the 4 bytes at HL += BC. Keeps BC, DE
+	ld a,(hl)
+	add a,c
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	adc a,b
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	adc a,0
+	ld (hl),a
+	inc hl
+	ld a,(hl)
+	adc a,0
+	ld (hl),a
+	ret
+
+xf_sub32:			; the 4 bytes at IX = those at HL - those at DE: carry if negative
+	ld b,4
+	or a
+xf_sb1:	ld a,(de)
+	ld c,a
+	ld a,(hl)
+	sbc a,c
+	ld (ix+0),a
+	inc hl
+	inc de
+	inc ix
+	djnz xf_sb1
+	ret
+
+xf_cmp32:			; Z if the 4 bytes at HL and at DE are the same. Changes B
+	ld b,4
+xf_cm1:	ld a,(de)
+	cp (hl)
+	ret nz
+	inc hl
+	inc de
+	djnz xf_cm1
+	ret
+
+xf_div10:			; num /= 10: A = the remainder
+	ld ix,xf_num
+	ld b,32
+	xor a
+xf_dv1:	sla (ix+0)
+	rl (ix+1)
+	rl (ix+2)
+	rl (ix+3)
+	rla
+	cp 10
+	jr c,xf_dv2
+	sub 10
+	inc (ix+0)
+xf_dv2:	djnz xf_dv1
+	ret
+
+xf_decstr:			; the 4 bytes at HL in decimal, zero ended, in decbuf: HL
+	ld de,xf_num
+	ld bc,4
+	ldir
+	ld hl,xf_decbuf+11
+	ld (hl),0
+xf_ds1:	push hl
+	call xf_div10
+	pop hl
+	add a,'0'
+	dec hl
+	ld (hl),a
+	push hl
+	ld hl,xf_num
+	call xf_is0
+	pop hl
+	jr nz,xf_ds1
+	ret
+
+xf_prdec:			; the 4 bytes at HL in decimal to the console
+	call xf_decstr
+	jp xf_puts
+
+xf_parsedec:			; the number at HL (after spaces): num
+	push hl
+	ld hl,xf_num
+	call xf_zero32
+	pop hl
+xf_pd0:	ld a,(hl)
+	cp ' '
+	jr nz,xf_pd1
+	inc hl
+	jr xf_pd0
+xf_pd1:	ld a,(hl)
+	sub '0'
+	cp 10
+	ret nc
+	inc hl
+	push hl
+	call xf_mul10
+	pop hl
+	jr xf_pd1
+
+xf_mul10:			; num = num * 10 + A
+	push af
+	ld hl,(xf_num)
+	ld de,(xf_num+2)
+	add hl,hl		; 2
+	ex de,hl
+	adc hl,hl
+	ex de,hl
+	push de
+	push hl
+	add hl,hl		; 4
+	ex de,hl
+	adc hl,hl
+	ex de,hl
+	add hl,hl		; 8
+	ex de,hl
+	adc hl,hl
+	ex de,hl
+	pop bc			; 10
+	add hl,bc
+	ex de,hl
+	pop bc
+	adc hl,bc
+	ex de,hl
+	pop af
+	ld c,a
+	ld b,0
+	add hl,bc
+	jr nc,xf_m10
+	inc de
+xf_m10:	ld (xf_num),hl
+	ld (xf_num+2),de
+	ret
+
+xf_sends:			; the zero terminated string at HL, to go
+	ld a,(hl)
+	or a
+	ret z
+	call xf_tx
+	inc hl
+	jr xf_sends
+
+; ---------------------------------------------------------------- XMODEM and YMODEM
+
+xf_xsend:			; XMODEM: the file xref
+	call xf_drain		; (Cs from before are stale)
+	call xf_xwaitc
+	ret nz
+	ld a,1
+	ld (xf_blk),a
+	jp xf_xdata
+
+xf_ysend:			; YMODEM: block 0 (the name and size), the file, then an empty block 0
+	call xf_drain
+	call xf_xwaitc
+	ret nz
+	call xf_clr128
+	ex de,hl
+	ld hl,xf_xname
+	ld c,(hl)
+	ld b,0
+	inc hl
+	ldir
+	inc de			; (the name's zero)
+	push de
+	ld hl,xf_xsize
+	call xf_decstr
+	pop de
+xf_ys1:	ld a,(hl)
+	ld (de),a
+	inc hl
+	inc de
+	or a
+	jr nz,xf_ys1
+	xor a
+	ld (xf_blk),a
+	ld bc,128
+	call xf_xputblk
+	ret nz
+	call xf_xwaitc
+	ret nz
+	ld a,1
+	ld (xf_blk),a
+	call xf_xdata
+	ret nz
+	call xf_xwaitc		; the end of the batch: an empty block 0, sent
+	ret nz			; once (lrzsz's rb doesn't acknowledge it)
+	call xf_clr128
+	xor a
+	ld (xf_blk),a
+	ld bc,128
+	ld (xf_bsz),bc
+	call xf_xsendblk
+	ld hl,2000
+	call xf_getc
+	xor a
+	ret
+
+xf_clr128:			; DATABUF's first 128 bytes zeroed: HL = DATABUF
+	ld hl,XF_DATABUF
+	ld b,128
+	xor a
+xf_cl1:	ld (hl),a
+	inc hl
+	djnz xf_cl1
+	ld hl,XF_DATABUF
+	ret
+
+xf_xwaitc:			; the receiver's C (CRC) or NAK (checksum), within a minute: A = 0
+	ld b,60			; or XF_R...
+xf_xw1:	ld hl,1000
+	call xf_getc
+	jr c,xf_xwt
+	cp 'C'
+	jr z,xf_xwcrc
+	cp XF_NAK
+	jr z,xf_xwsum
+	cp XF_CAN
+	jr nz,xf_xw1
+	call xf_can2
+	jr nz,xf_xw1
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xwt:	cp $fe
+	jr z,xf_xwcan
+	djnz xf_xw1
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_xwcan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xwcrc:
+	ld a,$ff
+	jr xf_xwok
+xf_xwsum:
+	xor a
+xf_xwok:
+	ld (xf_crcmode),a
+	call xf_drain
+	xor a
+	ret
+
+xf_xdata:			; the file from its mark, block blk on (1K with the CRC, else 128),
+	ld bc,1024		; then EOT: A = 0 or XF_R...
+	ld a,(xf_crcmode)
+	or a
+	jr nz,xf_xd1
+	ld bc,128
+xf_xd1:	ld (xf_bsz),bc
+	ld a,(xf_xref)
+	ld hl,XF_DATABUF
+	call xf_read
+	jr nc,xf_xdgot
+	cp $4c			; the end of the file
+	jr z,xf_xdeot
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+xf_xdgot:
+	ld bc,(TM_PARMS+6)	; what was read
+	ld a,b
+	or c
+	jr z,xf_xdeot
+	ld (xf_rcnt),bc
+	ld hl,128
+	or a
+	sbc hl,bc
+	jr c,xf_xd2
+	ld hl,128
+	ld (xf_bsz),hl
+xf_xd2:	ld hl,XF_DATABUF	; padded with ^Z to the block's end
+	add hl,bc
+	ex de,hl
+	ld hl,(xf_bsz)
+	or a
+	sbc hl,bc
+	ld b,h
+	ld c,l
+	ex de,hl
+xf_xd3:	ld a,b
+	or c
+	jr z,xf_xd4
+	ld (hl),$1a
+	inc hl
+	dec bc
+	jr xf_xd3
+xf_xd4:	ld bc,(xf_bsz)
+	call xf_xputblk
+	ret nz
+	ld bc,(xf_rcnt)
+	ld hl,xf_xbytes
+	call xf_add32
+	ld hl,xf_blk
+	inc (hl)
+	call xf_xprog
+	jr xf_xdata
+xf_xdeot:
+	ld b,10
+xf_xe1:	ld a,XF_EOT
+	call xf_tx
+	ld hl,5000
+	call xf_getc
+	jr c,xf_xe2
+	cp XF_ACK
+	jr z,xf_xedone
+	jr xf_xe3
+xf_xe2:	cp $fe
+	jr z,xf_xecan
+xf_xe3:	djnz xf_xe1
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_xecan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xedone:
+	xor a
+	ret
+
+xf_xputblk:			; send the block (blk, BC bytes of DATABUF) until the receiver takes
+	ld (xf_bsz),bc		; it: A = 0 or XF_R...
+	ld a,10
+	ld (xf_btries),a
+xf_xptry:
+	call xf_keycancel
+	jr nz,xf_xpcan
+	call xf_xsendblk
+xf_xpwait:
+	ld hl,10000
+	call xf_getc
+	jr c,xf_xpto
+	cp XF_ACK
+	jr z,xf_xpok
+	cp XF_NAK
+	jr z,xf_xpagain
+	cp XF_CAN
+	jr nz,xf_xpwait
+	call xf_can2
+	jr nz,xf_xpwait
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xpto:
+	cp $fe
+	jr z,xf_xpcan
+xf_xpagain:
+	ld hl,xf_btries
+	dec (hl)
+	jr nz,xf_xptry
+	call xf_sendcan
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_xpok:
+	xor a
+	ret
+xf_xpcan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+
+xf_xsendblk:			; block blk: SOH or STX, the number, its complement, bsz bytes of
+	ld bc,(xf_bsz)		; DATABUF, the CRC or checksum
+	ld a,b
+	or a
+	ld a,XF_SOH
+	jr z,xf_xs1
+	ld a,XF_STX
+xf_xs1:	call xf_tx
+	ld a,(xf_blk)
+	call xf_tx
+	cpl
+	call xf_tx
+	ld hl,XF_DATABUF
+	ld de,0
+	xor a
+	ld (xf_sum),a
+xf_xs2:	ld a,(hl)
+	inc hl
+	call xf_tx
+	call xf_crc16
+	push hl
+	ld hl,xf_sum
+	add a,(hl)
+	ld (hl),a
+	pop hl
+	dec bc
+	ld a,b
+	or c
+	jr nz,xf_xs2
+	ld a,(xf_crcmode)
+	or a
+	jr z,xf_xssum
+	ld a,d
+	call xf_tx
+	ld a,e
+	jp xf_tx
+xf_xssum:
+	ld a,(xf_sum)
+	jp xf_tx
+
+xf_xrecv:			; XMODEM into the file xref
+	ld hl,xf_xsize
+	call xf_zero32
+	ld a,1
+	ld (xf_blk),a
+	ld a,$ff
+	ld (xf_crcmode),a
+	ld b,0
+xf_xrstart:
+	ld a,(xf_crcmode)
+	or a
+	ld a,'C'
+	jr nz,xf_xr1
+	ld a,XF_NAK
+xf_xr1:	call xf_tx
+	ld hl,3000
+	call xf_getc
+	jr c,xf_xrt
+	cp XF_SOH
+	jp z,xf_xblocks
+	cp XF_STX
+	jp z,xf_xblocks
+	cp XF_CAN
+	jr nz,xf_xrstart
+	call xf_can2
+	jr nz,xf_xrstart
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xrt:	cp $fe
+	jr z,xf_xrcan
+	inc b
+	ld a,b
+	cp 3			; (three Cs unanswered: a checksum instead)
+	jr nz,xf_xr2
+	xor a
+	ld (xf_crcmode),a
+xf_xr2:	ld a,b
+	cp 20
+	jr c,xf_xrstart
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_xrcan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+
+xf_yrecv:			; YMODEM: files until an empty block 0
+	ld a,$ff
+	ld (xf_crcmode),a
+	xor a
+	ld (xf_btries),a
+xf_yrc:	ld a,'C'
+	call xf_tx
+	ld hl,3000
+	call xf_getc
+	jr c,xf_yrct
+	cp XF_SOH
+	jr z,xf_yrb0
+	cp XF_STX
+	jr z,xf_yrb0
+	cp XF_CAN
+	jr nz,xf_yrc
+	call xf_can2
+	jr nz,xf_yrc
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_yrct:
+	cp $fe
+	jr z,xf_yrcan
+	ld hl,xf_btries
+	inc (hl)
+	ld a,(hl)
+	cp 20
+	jr c,xf_yrc
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_yrcan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_yrb0:
+	call xf_rblock
+	jr c,xf_yrbad
+	ld a,(xf_rbnum)
+	or a
+	jr nz,xf_yrbad
+	ld a,(XF_DATABUF)
+	or a
+	jr z,xf_yrend		; no name: the batch is over
+	xor a
+	ld (XF_DATABUF+127),a
+	ld hl,XF_DATABUF
+	call xf_cleanname
+	ld hl,XF_DATABUF
+xf_yrz:	ld a,(hl)
+	inc hl
+	or a
+	jr nz,xf_yrz
+	call xf_parsedec
+	ld hl,xf_num
+	ld de,xf_xsize
+	ld bc,4
+	ldir
+	call xf_newfile
+	jr nc,xf_yropen
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+xf_yropen:
+	call xf_pathname
+	ld hl,xf_zpos
+	call xf_zero32
+	call xf_xprog
+	ld a,XF_ACK
+	call xf_tx
+	ld a,1
+	ld (xf_blk),a
+	ld a,'C'
+	call xf_tx
+	call xf_xblocks0
+	push af
+	call xf_xclose
+	pop af
+	or a
+	ret nz
+	ld hl,(xf_xfiles)
+	inc hl
+	ld (xf_xfiles),hl
+	jp xf_yrecv
+xf_yrend:
+	ld a,XF_ACK
+	call xf_tx
+	xor a
+	ret
+xf_yrbad:
+	ld a,(xf_xcancel)
+	or a
+	jr nz,xf_yrcan
+	ld hl,500
+	call xf_purge
+	jp xf_yrc
+
+xf_xblocks:			; blocks from blk on, until EOT, into xref (at most xsize bytes if
+	push af			; it isn't 0). xblocks: A = the first block's header; xblocks0:
+	xor a			; none yet. A = 0 or XF_R...
+	ld (xf_btries),a
+	pop af
+	jr xf_xbblk
+xf_xblocks0:
+	xor a
+	ld (xf_btries),a
+xf_xbnext:
+	call xf_keycancel
+	jp nz,xf_xbcan
+	ld hl,10000
+	call xf_getc
+	jp c,xf_xbto
+	cp XF_SOH
+	jr z,xf_xbblk
+	cp XF_STX
+	jr z,xf_xbblk
+	cp XF_EOT
+	jp z,xf_xbeot
+	cp XF_CAN
+	jr nz,xf_xbnext
+	call xf_can2
+	jr nz,xf_xbnext
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xbblk:
+	call xf_rblock
+	jp c,xf_xbbad
+	ld a,(xf_rbnum)
+	ld hl,xf_blk
+	cp (hl)
+	jr z,xf_xbnew
+	inc a
+	cp (hl)
+	jr z,xf_xback		; (the last one again)
+	call xf_sendcan
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_xbnew:
+	ld bc,(xf_bsz)
+	ld hl,xf_xsize
+	call xf_is0
+	jr z,xf_xbw
+	push bc			; no further than the size
+	ld hl,xf_xsize
+	ld de,xf_zpos
+	ld ix,xf_tmp
+	call xf_sub32
+	pop bc
+	jr nc,xf_xbl
+	ld bc,0
+	jr xf_xbw
+xf_xbl:	ld hl,(xf_tmp+2)
+	ld a,h
+	or l
+	jr nz,xf_xbw
+	ld hl,(xf_tmp)
+	or a
+	sbc hl,bc
+	jr nc,xf_xbw
+	ld bc,(xf_tmp)
+xf_xbw:	ld a,b
+	or c
+	jr z,xf_xbcnt
+	ld hl,XF_DATABUF
+	call xf_fwrite
+	jr nc,xf_xbcnt
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+xf_xbcnt:
+	ld hl,xf_zpos
+	call xf_add32
+	ld hl,xf_xbytes
+	call xf_add32
+	ld hl,xf_blk
+	inc (hl)
+	call xf_xprog
+xf_xback:
+	ld a,XF_ACK
+	call xf_tx
+	xor a
+	ld (xf_btries),a
+	jp xf_xbnext
+xf_xbeot:
+	ld a,XF_ACK
+	call xf_tx
+	xor a
+	ret
+xf_xbto:
+	cp $fe
+	jr z,xf_xbcan
+xf_xbbad:
+	ld a,(xf_xcancel)
+	or a
+	jr nz,xf_xbcan
+	ld hl,500
+	call xf_purge
+	ld hl,xf_btries
+	inc (hl)
+	ld a,(hl)
+	cp 10
+	jr nc,xf_xbfail
+	ld a,(xf_blk)		; (nothing yet: ask again for a CRC)
+	cp 1
+	ld a,XF_NAK
+	jr nz,xf_xbnak
+	ld a,(xf_crcmode)
+	or a
+	ld a,XF_NAK
+	jr z,xf_xbnak
+	ld a,'C'
+xf_xbnak:
+	call xf_tx
+	jp xf_xbnext
+xf_xbcan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_xbfail:
+	call xf_sendcan
+	ld a,XF_RFAIL
+	or a
+	ret
+
+xf_rblock:			; the rest of a block after its header A (SOH or STX): its number
+	ld bc,128		; in rbnum, the data in DATABUF, bsz its size. Carry if it's bad
+	cp XF_SOH
+	jr z,xf_rb1
+	ld bc,1024
+xf_rb1:	ld (xf_bsz),bc
+	ld hl,1000
+	call xf_getc
+	ret c
+	ld (xf_rbnum),a
+	call xf_getc
+	ret c
+	cpl
+	ld hl,xf_rbnum
+	cp (hl)
+	ld a,0
+	jr z,xf_rb2
+	dec a
+xf_rb2:	ld (xf_rbbad),a
+	ld hl,XF_DATABUF
+	ld de,0
+	xor a
+	ld (xf_sum),a
+xf_rb3:	push hl
+	ld hl,1000
+	call xf_getc
+	pop hl
+	ret c
+	ld (hl),a
+	inc hl
+	call xf_crc16
+	push hl
+	ld hl,xf_sum
+	add a,(hl)
+	ld (hl),a
+	pop hl
+	dec bc
+	ld a,b
+	or c
+	jr nz,xf_rb3
+	ld hl,1000
+	call xf_getc
+	ret c
+	ld c,a
+	ld a,(xf_crcmode)
+	or a
+	jr z,xf_rbsum
+	ld a,c
+	call xf_crc16
+	call xf_getc
+	ret c
+	call xf_crc16
+	ld a,d
+	or e
+	jr nz,xf_rbbad1
+	jr xf_rbchk
+xf_rbsum:
+	ld a,(xf_sum)
+	cp c
+	jr nz,xf_rbbad1
+xf_rbchk:
+	ld a,(xf_rbbad)
+	or a
+	jr nz,xf_rbbad1
+	ret
+xf_rbbad1:
+	scf
+	ret
+
+; ---------------------------------------------------------------- ZMODEM
+
+xf_zsend:			; ZMODEM: the file xref
+	ld hl,xf_s_rz
+	call xf_sends
+	ld a,10
+	ld (xf_xtries),a
+xf_zsrq:
+	call xf_zpos0
+	ld a,XF_ZRQINIT
+	call xf_zsendhex
+xf_zsw:	ld hl,5000
+	call xf_zgethdr
+	jr c,xf_zswerr
+	cp XF_ZRINIT
+	jr z,xf_zsinit
+	cp XF_ZCHALLENGE	; (answered with its number)
+	jr nz,xf_zsw
+	ld a,XF_ZACK
+	call xf_zsendhex
+	jr xf_zsw
+xf_zswerr:
+	cp $fe
+	jp z,xf_zscan
+	ld hl,xf_xtries
+	dec (hl)
+	jr nz,xf_zsrq
+	jp xf_zsfail
+xf_zsinit:
+	ld a,(xf_zhdr+4)
+	ld (xf_zflags),a
+	ld hl,(xf_zhdr+1)	; the receiver's buffer (0: it streams)
+	ld (xf_zbuflen),hl
+	ld a,10
+	ld (xf_xtries),a
+xf_zsfile:			; ZFILE, binary, then "name", 0, the size, 0
+	call xf_zpos0
+	ld a,1			; (ZCBIN)
+	ld (xf_zhdr+4),a
+	ld a,XF_ZFILE
+	call xf_zsendbin
+	ld de,XF_PKTBUF
+	ld hl,xf_xname
+	ld c,(hl)
+	ld b,0
+	inc hl
+	ldir
+	xor a
+	ld (de),a
+	inc de
+	push de
+	ld hl,xf_xsize
+	call xf_decstr
+	pop de
+xf_zss:	ld a,(hl)
+	ld (de),a
+	inc hl
+	inc de
+	or a
+	jr nz,xf_zss
+	ex de,hl
+	ld de,XF_PKTBUF
+	or a
+	sbc hl,de
+	ld b,h
+	ld c,l
+	ld hl,XF_PKTBUF
+	ld a,XF_ZCRCW
+	call xf_zsenddata
+xf_zsfw:
+	ld hl,10000
+	call xf_zgethdr
+	jr c,xf_zsferr
+	cp XF_ZRPOS
+	jr z,xf_zsrpos
+	cp XF_ZSKIP
+	jp z,xf_zsfin
+	cp XF_ZRINIT		; (it didn't get the ZFILE)
+	jr nz,xf_zsfw
+xf_zsferr:
+	cp $fe
+	jp z,xf_zscan
+	ld hl,xf_xtries
+	dec (hl)
+	jr nz,xf_zsfile
+	jp xf_zsfail
+xf_zsrpos:			; start (again) from where it says
+	ld hl,xf_zhdr+1
+	ld de,xf_zpos
+	ld bc,4
+	ldir
+	ld hl,xf_zpos
+	ld de,xf_xbytes
+	ld bc,4
+	ldir
+	call xf_seek
+	jp c,xf_zsffail
+	ld hl,xf_xtries
+	dec (hl)
+	jp z,xf_zsfail
+xf_zsdata:
+	ld hl,xf_zpos
+	call xf_zsetpos
+	ld a,XF_ZDATA
+	call xf_zsendbin
+xf_zsdl:
+	call xf_keycancel
+	jp nz,xf_zscan
+	call xf_rxany		; something from the receiver: ZRPOS?
+	jr z,xf_zsrd
+	ld hl,200
+	call xf_zgethdr
+	jr nc,xf_zsdl1
+	cp $fe
+	jp z,xf_zscan
+	jr xf_zsrd
+xf_zsdl1:
+	cp XF_ZRPOS
+	jr z,xf_zsrpos
+xf_zsrd:
+	ld a,(xf_xref)
+	ld bc,1024
+	ld hl,XF_DATABUF
+	call xf_read
+	jr nc,xf_zsgot
+	cp $4c
+	jp nz,xf_zsffail
+	ld bc,0
+	jr xf_zslast
+xf_zsgot:
+	ld bc,(TM_PARMS+6)
+	ld hl,xf_zpos		; the end of the file?
+	ld de,xf_tmp
+	push bc
+	ld bc,4
+	ldir
+	pop bc
+	ld hl,xf_tmp
+	call xf_add32
+	push bc
+	ld hl,xf_tmp
+	ld de,xf_xsize
+	ld ix,xf_tmp2
+	call xf_sub32
+	pop bc
+	jr nc,xf_zslast
+	ld hl,(xf_zbuflen)	; (streaming, or an ACK each time)
+	ld a,h
+	or l
+	ld a,XF_ZCRCG
+	jr z,xf_zssd
+	ld a,XF_ZCRCW
+xf_zssd:
+	ld (xf_zend),a
+	ld hl,XF_DATABUF
+	call xf_zsenddata
+	ld hl,xf_zpos
+	call xf_add32
+	ld hl,xf_xbytes
+	call xf_add32
+	call xf_xprog
+	ld a,(xf_zend)
+	cp XF_ZCRCW
+	jp nz,xf_zsdl
+xf_zsaw:
+	ld hl,10000
+	call xf_zgethdr
+	jr c,xf_zsaerr
+	cp XF_ZACK
+	jp z,xf_zsdl
+	cp XF_ZRPOS
+	jp z,xf_zsrpos
+	jr xf_zsaw
+xf_zsaerr:
+	cp $fe
+	jp z,xf_zscan
+	jp xf_zsfail
+xf_zslast:
+	ld a,XF_ZCRCE
+	ld hl,XF_DATABUF
+	call xf_zsenddata
+	ld hl,xf_zpos
+	call xf_add32
+	ld hl,xf_xbytes
+	call xf_add32
+	call xf_xprog
+	ld a,10
+	ld (xf_xtries),a
+xf_zseof:
+	ld hl,xf_zpos
+	call xf_zsetpos
+	ld a,XF_ZEOF
+	call xf_zsendbin
+xf_zsew:
+	ld hl,10000
+	call xf_zgethdr
+	jr c,xf_zseerr
+	cp XF_ZRINIT
+	jr z,xf_zsfin
+	cp XF_ZRPOS
+	jp z,xf_zsrpos
+	jr xf_zsew
+xf_zseerr:
+	cp $fe
+	jr z,xf_zscan
+	ld hl,xf_xtries
+	dec (hl)
+	jr nz,xf_zseof
+	jr xf_zsfail
+xf_zsfin:
+	ld a,4
+	ld (xf_xtries),a
+xf_zsfl:
+	call xf_zpos0
+	ld a,XF_ZFIN
+	call xf_zsendhex
+	ld hl,5000
+	call xf_zgethdr
+	jr c,xf_zsfe
+	cp XF_ZFIN
+	jr z,xf_zsoo
+	jr xf_zsfn
+xf_zsfe:
+	cp $fe
+	jr z,xf_zscan
+xf_zsfn:
+	ld hl,xf_xtries
+	dec (hl)
+	jr nz,xf_zsfl
+xf_zsoo:
+	ld a,'O'
+	call xf_tx
+	call xf_tx
+	xor a
+	ret
+xf_zscan:
+	call xf_sendcan
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_zsfail:
+	call xf_sendcan
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_zsffail:
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+
+xf_zrecv:			; ZMODEM: files until ZFIN
+	xor a
+	ld (xf_xref),a
+	ld a,10
+	ld (xf_xtries),a
+xf_zrinit:
+	call xf_zpos0
+	ld a,3			; ZF0: CANFDX | CANOVIO (no CRC-32)
+	ld (xf_zhdr+4),a
+	ld a,XF_ZRINIT
+	call xf_zsendhex
+xf_zrhdr:
+	ld hl,10000
+	call xf_zgethdr
+	jr c,xf_zrerr
+	cp XF_ZRQINIT
+	jr z,xf_zrinit
+	cp XF_ZSINIT
+	jr z,xf_zrsinit
+	cp XF_ZFILE
+	jr z,xf_zrfile
+	cp XF_ZDATA
+	jp z,xf_zrdata
+	cp XF_ZEOF
+	jp z,xf_zreof
+	cp XF_ZFIN
+	jp z,xf_zrfin
+	cp XF_ZCAN
+	jp z,xf_zrrcan
+	cp XF_ZABORT
+	jp z,xf_zrrcan
+	jr xf_zrhdr
+xf_zrerr:
+	cp $fe
+	jp z,xf_zrcan
+	ld hl,xf_xtries
+	dec (hl)
+	jp z,xf_zrfail
+	ld a,(xf_xref)		; in a file: ask for the data again
+	or a
+	jr z,xf_zrinit
+	jp xf_zrrpos
+xf_zrsinit:
+	call xf_zrecvdata	; (its attention string isn't used)
+	call xf_zpos0
+	ld a,1
+	ld (xf_zhdr+1),a
+	ld a,XF_ZACK
+	call xf_zsendhex
+	jr xf_zrhdr
+xf_zrfile:
+	call xf_zrecvdata
+	jr c,xf_zrerr
+	push bc
+	call xf_xclose
+	pop bc
+	ld hl,XF_DATABUF
+	add hl,bc
+	ld (hl),0
+	ld hl,XF_DATABUF
+	call xf_cleanname
+	ld hl,XF_DATABUF
+xf_zrz:	ld a,(hl)
+	inc hl
+	or a
+	jr nz,xf_zrz
+	call xf_parsedec
+	ld hl,xf_num
+	ld de,xf_xsize
+	ld bc,4
+	ldir
+	call xf_newfile
+	jp c,xf_zrnofile
+	call xf_pathname
+	ld hl,xf_zpos
+	call xf_zero32
+	call xf_xprog
+	ld a,10
+	ld (xf_xtries),a
+xf_zrrpos:
+	ld hl,xf_zpos
+	call xf_zsetpos
+	ld a,XF_ZRPOS
+	call xf_zsendhex
+	jp xf_zrhdr
+xf_zrdata:
+	ld a,(xf_xref)
+	or a
+	jp z,xf_zrhdr
+	ld hl,xf_zhdr+1
+	ld de,xf_zpos
+	call xf_cmp32
+	jr nz,xf_zrrpos
+xf_zrsub:
+	call xf_keycancel
+	jp nz,xf_zrcan
+	call xf_zrecvdata
+	jr c,xf_zrsuberr
+	ld (xf_zend),a
+	ld a,b
+	or c
+	jr z,xf_zrnw
+	ld hl,XF_DATABUF
+	call xf_fwrite
+	jr c,xf_zrferr
+	ld hl,xf_zpos
+	call xf_add32
+	ld hl,xf_xbytes
+	call xf_add32
+	call xf_xprog
+xf_zrnw:
+	ld a,10
+	ld (xf_xtries),a
+	ld a,(xf_zend)
+	cp XF_ZCRCG
+	jr z,xf_zrsub
+	cp XF_ZCRCE
+	jp z,xf_zrhdr
+	ld hl,xf_zpos		; ZCRCQ and ZCRCW want a ZACK
+	call xf_zsetpos
+	ld a,XF_ZACK
+	call xf_zsendhex
+	ld a,(xf_zend)
+	cp XF_ZCRCQ
+	jr z,xf_zrsub
+	jp xf_zrhdr
+xf_zrferr:
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+xf_zrsuberr:
+	cp $fe
+	jr z,xf_zrcan
+	ld hl,xf_xtries
+	dec (hl)
+	jr z,xf_zrfail
+	ld hl,200
+	call xf_purge
+	jp xf_zrrpos
+xf_zreof:
+	ld a,(xf_xref)
+	or a
+	jp z,xf_zrinit
+	ld hl,xf_zhdr+1
+	ld de,xf_zpos
+	call xf_cmp32
+	jp nz,xf_zrhdr
+	call xf_xclose
+	ld hl,(xf_xfiles)
+	inc hl
+	ld (xf_xfiles),hl
+	ld a,10
+	ld (xf_xtries),a
+	jp xf_zrinit
+xf_zrfin:
+	call xf_zpos0
+	ld a,XF_ZFIN
+	call xf_zsendhex
+	ld hl,500		; ("OO")
+	call xf_purge
+	xor a
+	ret
+xf_zrnofile:
+	call xf_sendcan
+	ld a,XF_RFILE
+	or a
+	ret
+xf_zrcan:
+	call xf_sendcan
+xf_zrrcan:
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_zrfail:
+	call xf_sendcan
+	ld a,XF_RFAIL
+	or a
+	ret
+
+xf_zsetpos:			; zhdr+1..4 = the 4 bytes at HL
+	ld de,xf_zhdr+1
+	ld bc,4
+	ldir
+	ret
+
+xf_zpos0:			; zhdr+1..4 = 0
+	ld hl,xf_zhdr+1
+	jp xf_zero32
+
+xf_zsendhex:			; a hex header: type A, zhdr+1..4
+	ld (xf_zhdr),a
+	ld a,XF_ZPAD
+	call xf_tx
+	call xf_tx
+	ld a,XF_ZDLE
+	call xf_tx
+	ld a,XF_ZHEX
+	call xf_tx
+	ld de,0
+	ld hl,xf_zhdr
+	ld b,5
+xf_zh1:	ld a,(hl)
+	inc hl
+	call xf_crc16
+	call xf_sendhex
+	djnz xf_zh1
+	ld a,d
+	call xf_sendhex
+	ld a,e
+	call xf_sendhex
+	ld a,13
+	call xf_tx
+	ld a,$8a
+	call xf_tx
+	ld a,(xf_zhdr)
+	cp XF_ZFIN
+	ret z
+	cp XF_ZACK
+	ret z
+	ld a,$11		; XON
+	jp xf_tx
+
+xf_sendhex:			; A as two lower case hex digits. Keeps all
+	push af
+	rrca
+	rrca
+	rrca
+	rrca
+	call xf_shd
+	pop af
+	push af
+	call xf_shd
+	pop af
+	ret
+xf_shd:	and $0f
+	add a,'0'
+	cp '9'+1
+	jr c,xf_shd1
+	add a,'a'-'9'-1
+xf_shd1:
+	jp xf_tx
+
+xf_zsendbin:			; a binary header, CRC-16: type A, zhdr+1..4
+	ld (xf_zhdr),a
+	ld a,XF_ZPAD
+	call xf_tx
+	ld a,XF_ZDLE
+	call xf_tx
+	ld a,XF_ZBIN
+	call xf_tx
+	ld de,0
+	ld hl,xf_zhdr
+	ld b,5
+xf_zb1:	ld a,(hl)
+	inc hl
+	call xf_crc16
+	call xf_zsendesc
+	djnz xf_zb1
+	ld a,d
+	call xf_zsendesc
+	ld a,e
+	jp xf_zsendesc
+
+xf_zsendesc:			; A, after a ZDLE if it needs one. Keeps all
+	push af
+	and $7f
+	cp $10
+	jr z,xf_ze1
+	cp $11
+	jr z,xf_ze1
+	cp $13
+	jr z,xf_ze1
+	cp $0d
+	jr z,xf_ze1
+	cp XF_ZDLE
+	jr z,xf_ze1
+	pop af
+	jp xf_tx
+xf_ze1:	ld a,XF_ZDLE
+	call xf_tx
+	pop af
+	push af
+	xor $40
+	call xf_tx
+	pop af
+	ret
+
+xf_zsenddata:			; a data subpacket: BC bytes at HL, the end A (ZCRCE ...), CRC-16.
+	push bc			; Keeps BC
+	ld (xf_zend2),a
+	ld de,0
+xf_zd1:	ld a,b
+	or c
+	jr z,xf_zd2
+	ld a,(hl)
+	inc hl
+	call xf_crc16
+	call xf_zsendesc
+	dec bc
+	jr xf_zd1
+xf_zd2:	ld a,XF_ZDLE
+	call xf_tx
+	ld a,(xf_zend2)
+	call xf_tx
+	call xf_crc16
+	ld a,d
+	call xf_zsendesc
+	ld a,e
+	call xf_zsendesc
+	ld a,(xf_zend2)
+	cp XF_ZCRCW
+	jr nz,xf_zd3
+	ld a,$11
+	call xf_tx
+xf_zd3:	pop bc
+	ret
+
+xf_zraw:			; a byte within HL ms, XON and XOFF dropped (as getc)
+	call xf_getc
+	ret c
+	cp $11
+	jr z,xf_zraw
+	cp $13
+	jr z,xf_zraw
+	cp $91
+	jr z,xf_zraw
+	cp $93
+	jr z,xf_zraw
+	or a
+	ret
+
+xf_zgetc:			; a data byte, ZDLE undone, within 2 s: carry clear, and A with Z
+	ld hl,2000		; set (a byte) or Z clear (a subpacket's end, ZCRCE ...); carry
+	call xf_zraw		; set for trouble, as getc. Keeps BC, DE
+	ret c
+	cp XF_ZDLE
+	jr z,xf_zgz
+	cp a
+	ret
+xf_zgz:	call xf_zraw
+	ret c
+	cp XF_ZDLE		; CAN CAN ...: five of them cancel
+	jr nz,xf_zgnc
+	push bc
+	ld b,3
+xf_zgcc:
+	call xf_zraw
+	jr c,xf_zgccr
+	cp XF_ZDLE
+	jr nz,xf_zgccb
+	djnz xf_zgcc
+	pop bc
+	ld a,$fe
+	scf
+	ret
+xf_zgccr:
+	pop bc
+	ret
+xf_zgccb:
+	pop bc
+	jr xf_zgbad
+xf_zgnc:
+	cp XF_ZCRCE
+	jr c,xf_zgx
+	cp XF_ZCRCW+1
+	jr nc,xf_zgx
+	or a
+	ret
+xf_zgx:	cp 'l'
+	jr nz,xf_zgnl
+	ld a,$7f
+	cp a
+	ret
+xf_zgnl:
+	cp 'm'
+	jr nz,xf_zgnm
+	ld a,$ff
+	cp a
+	ret
+xf_zgnm:
+	bit 6,a
+	jr z,xf_zgbad
+	bit 5,a
+	jr nz,xf_zgbad
+	xor $40
+	cp a
+	ret
+xf_zgbad:
+	ld a,$fd
+	scf
+	ret
+
+xf_zhexbyte:			; two hex digits: A the byte (carry for trouble, as zgetc). Keeps
+	call xf_zhd		; BC, DE
+	ret c
+	rlca
+	rlca
+	rlca
+	rlca
+	ld (xf_hx),a
+	call xf_zhd
+	ret c
+	ld hl,xf_hx
+	or (hl)
+	ret
+xf_zhd:	ld hl,2000
+	call xf_zraw
+	ret c
+	sub '0'
+	cp 10
+	jr c,xf_zhok
+	sub 'a'-'0'
+	cp 6
+	jr nc,xf_zhbad
+	add a,10
+xf_zhok:
+	or a
+	ret
+xf_zhbad:
+	ld a,$fd
+	scf
+	ret
+
+xf_zgethdr:			; a header, each byte within HL ms: carry clear and A its type
+	ld (xf_zms),hl		; (zhdr), or carry set: A = $ff nothing, $fe cancelled, $fd
+	ld hl,1400		; a bad one. (1400: the rubbish it will pass over)
+	ld (xf_zjunk),hl
+	xor a
+	ld (xf_zcans),a		; (CANs in a row)
+xf_zghs:
+	ld hl,(xf_zms)
+	call xf_zraw
+	ret c
+xf_zghs1:
+	cp XF_ZPAD
+	jr z,xf_zghpad
+	cp XF_CAN
+	jr nz,xf_zghnc
+	ld hl,xf_zcans
+	inc (hl)
+	ld a,(hl)
+	cp 5
+	jr c,xf_zghcnt
+	ld a,$fe
+	scf
+	ret
+xf_zghnc:
+	xor a
+	ld (xf_zcans),a
+xf_zghcnt:
+	ld hl,(xf_zjunk)
+	dec hl
+	ld (xf_zjunk),hl
+	ld a,h
+	or l
+	jr nz,xf_zghs
+	ld a,$ff
+	scf
+	ret
+xf_zghpad:
+	ld hl,(xf_zms)
+	call xf_zraw
+	ret c
+	cp XF_ZPAD
+	jr z,xf_zghpad
+	cp XF_ZDLE
+	jr nz,xf_zghs1
+	ld hl,(xf_zms)
+	call xf_zraw
+	ret c
+	cp XF_ZBIN
+	jr z,xf_zghbin
+	cp XF_ZHEX
+	jr nz,xf_zghs1
+	ld hl,xf_zhdr		; hex: 5 bytes and the CRC, as 14 digits
+	ld (xf_zp),hl
+	ld de,0
+	ld b,7
+xf_zghhb:
+	push bc
+	call xf_zhexbyte
+	pop bc
+	ret c
+	call xf_zghput
+	djnz xf_zghhb
+	ld a,d
+	or e
+	jr nz,xf_zghbad
+	ld hl,100		; then CR LF, if they've come
+	call xf_zpeek
+	jr c,xf_zghgot
+	and $7f
+	cp 13
+	jr nz,xf_zghgot
+	call xf_take1
+	ld hl,100
+	call xf_zpeek
+	jr c,xf_zghgot
+	and $7f
+	cp 10
+	jr nz,xf_zghgot
+	call xf_take1
+	jr xf_zghgot
+xf_zghbin:
+	ld hl,xf_zhdr		; binary: 5 bytes and the CRC
+	ld (xf_zp),hl
+	ld de,0
+	ld b,7
+xf_zghbb:
+	push bc
+	call xf_zgetc
+	pop bc
+	ret c
+	jr nz,xf_zghbad
+	call xf_zghput
+	djnz xf_zghbb
+	ld a,d
+	or e
+	jr nz,xf_zghbad
+xf_zghgot:
+	ld a,(xf_zhdr)
+	or a
+	ret
+xf_zghbad:
+	ld a,$fd
+	scf
+	ret
+xf_zghput:			; A into the CRC and the header
+	call xf_crc16
+	ld hl,(xf_zp)
+	ld (hl),a
+	inc hl
+	ld (xf_zp),hl
+	ret
+
+xf_zpeek:			; the next byte within HL ms, left where it is (as getc)
+	call xf_getc
+	ret c
+	push af
+	push hl
+	ld hl,(xf_rxp)		; (it stays)
+	dec hl
+	ld (xf_rxp),hl
+	ld hl,xf_rxn
+	inc (hl)
+	pop hl
+	pop af
+	ret
+
+xf_take1:			; take the byte zpeek left
+	push hl
+	ld hl,xf_rxn
+	dec (hl)
+	ld hl,(xf_rxp)
+	inc hl
+	ld (xf_rxp),hl
+	pop hl
+	ret
+
+xf_zrecvdata:			; a data subpacket into DATABUF: BC its length, A its end (ZCRCE
+	ld hl,XF_DATABUF	; ...), carry clear; or carry set, A as getc ($fd bad)
+	ld (xf_zp),hl
+	ld bc,0
+	ld de,0
+xf_zrd1:
+	call xf_zgetc
+	ret c
+	jr nz,xf_zrdend
+	ld l,a
+	ld a,b
+	cp 4			; (1024 at most)
+	jr nc,xf_zrdbad
+	ld a,l
+	ld hl,(xf_zp)
+	ld (hl),a
+	inc hl
+	ld (xf_zp),hl
+	inc bc
+	call xf_crc16
+	jr xf_zrd1
+xf_zrdend:
+	ld (xf_zend2),a
+	call xf_crc16
+	call xf_zgetc
+	ret c
+	jr nz,xf_zrdbad
+	call xf_crc16
+	call xf_zgetc
+	ret c
+	jr nz,xf_zrdbad
+	call xf_crc16
+	ld a,d
+	or e
+	jr nz,xf_zrdbad
+	ld a,(xf_zend2)
+	or a
+	ret
+xf_zrdbad:
+	ld a,$fd
+	scf
+	ret
+
+; ---------------------------------------------------------------- Kermit
+
+xf_ksend:			; Kermit: S, F, the file in D packets, Z, B
+	call xf_kdefaults
+	call xf_kparams
+	ld a,'S'
+	call xf_kwaitack
+	ret nz
+	call xf_ktheirs
+	call xf_knext
+	ld hl,xf_xname		; F: the name
+	ld a,(hl)
+	ld (xf_kn),a
+	ld c,a
+	ld b,0
+	inc hl
+	ld de,XF_KSBUF
+	ldir
+	ld a,'F'
+	call xf_kwaitack
+	ret nz
+	call xf_knext
+	ld hl,0
+	ld (xf_dbpos),hl
+	ld (xf_dblen),hl
+	xor a
+	ld (xf_xeof),a
+xf_ksd:	call xf_kfill
+	ret nz
+	ld a,(xf_kn)
+	or a
+	jr z,xf_ksz
+	ld a,'D'
+	call xf_kwaitack
+	ret nz
+	ld bc,(xf_kraw)
+	ld hl,xf_xbytes
+	call xf_add32
+	call xf_xprog
+	call xf_knext
+	jr xf_ksd
+xf_ksz:	xor a
+	ld (xf_kn),a
+	ld a,'Z'
+	call xf_kwaitack
+	ret nz
+	call xf_knext
+	xor a
+	ld (xf_kn),a
+	ld a,'B'
+	jp xf_kwaitack
+
+xf_krecv:			; Kermit: files until B
+	call xf_kdefaults
+	ld a,20
+	ld (xf_xtries),a
+xf_krs:	ld hl,5000		; the S packet
+	call xf_krpack
+	jp c,xf_krserr
+	cp 'S'
+	jr nz,xf_krs
+	call xf_ktheirs
+	ld a,(xf_krseq)
+	ld (xf_kseq),a
+	call xf_kparams
+	ld a,'Y'
+	call xf_kspack
+	call xf_knext
+	ld a,10
+	ld (xf_xtries),a
+xf_krp:	call xf_keycancel
+	jp nz,xf_krcan
+	ld hl,5000
+	call xf_krpack
+	jp c,xf_krperr
+	ld (xf_kt),a
+	ld a,(xf_krseq)
+	ld hl,xf_kseq
+	cp (hl)
+	jr z,xf_krcur
+	inc a			; the last one again: acknowledge it again
+	and 63
+	cp (hl)
+	jr nz,xf_krp
+	ld a,(xf_kseq)
+	push af
+	ld a,(xf_krseq)
+	ld (xf_kseq),a
+	xor a
+	ld (xf_kn),a
+	ld a,(xf_kt)
+	cp 'S'
+	call z,xf_kparams
+	ld a,'Y'
+	call xf_kspack
+	pop af
+	ld (xf_kseq),a
+	jr xf_krp
+xf_krcur:
+	ld a,10
+	ld (xf_xtries),a
+	ld a,(xf_kt)
+	cp 'F'
+	jr z,xf_krf
+	cp 'D'
+	jr z,xf_krd
+	cp 'Z'
+	jr z,xf_krz
+	cp 'B'
+	jr z,xf_krb
+	cp 'E'
+	jp z,xf_krfail
+	jr xf_krack
+xf_krf:	call xf_kdecode
+	ld hl,XF_DATABUF
+	add hl,bc
+	ld (hl),0
+	call xf_xclose
+	ld hl,XF_DATABUF
+	call xf_cleanname
+	call xf_newfile
+	jr c,xf_krnofile
+	call xf_pathname
+	ld hl,xf_xsize
+	call xf_zero32
+	call xf_xprog
+	jr xf_krack
+xf_krd:	ld a,(xf_xref)
+	or a
+	jr z,xf_krack
+	call xf_kdecode
+	ld a,b
+	or c
+	jr z,xf_krack
+	ld hl,XF_DATABUF
+	call xf_fwrite
+	jr c,xf_krnofile
+	ld hl,xf_xbytes
+	call xf_add32
+	call xf_xprog
+	jr xf_krack
+xf_krz:	ld a,(xf_xref)
+	or a
+	jr z,xf_krack
+	call xf_xclose
+	ld hl,(xf_xfiles)
+	inc hl
+	ld (xf_xfiles),hl
+xf_krack:
+	xor a
+	ld (xf_kn),a
+	ld a,'Y'
+	call xf_kspack
+	call xf_knext
+	jp xf_krp
+xf_krb:	xor a
+	ld (xf_kn),a
+	ld a,'Y'
+	call xf_kspack
+	xor a
+	ret
+xf_krperr:
+	cp $fe
+	jr z,xf_krcan
+	ld hl,xf_xtries
+	dec (hl)
+	jr z,xf_krfail
+	xor a
+	ld (xf_kn),a
+	ld a,'N'
+	call xf_kspack
+	jp xf_krp
+xf_krserr:
+	cp $fe
+	jr z,xf_krcan
+	ld hl,xf_xtries
+	dec (hl)
+	jr z,xf_krfail
+	jp xf_krs
+xf_krnofile:
+	call xf_kerror
+	ld a,XF_RFILE
+	or a
+	ret
+xf_krcan:
+	call xf_kerror
+	ld a,XF_RCANCEL
+	or a
+	ret
+xf_krfail:
+	ld a,XF_RFAIL
+	or a
+	ret
+
+xf_kdefaults:			; before the other end's parameters are known
+	xor a
+	ld (xf_kseq),a
+	ld a,80
+	ld (xf_kmaxl),a
+	ld a,13
+	ld (xf_keol),a
+	ld a,'#'
+	ld (xf_kqctl),a
+	ret
+
+xf_knext:			; the next sequence number
+	ld a,(xf_kseq)
+	inc a
+	and 63
+	ld (xf_kseq),a
+	ret
+
+xf_kparams:			; ours in KSBUF: kn. MAXL 94, TIME 10, no padding, EOL CR, QCTL #,
+	ld hl,xf_s_kparams	; no 8th bit quoting, the 1 character check, no repeats
+	ld de,XF_KSBUF
+	ld bc,9
+	ldir
+	ld a,9
+	ld (xf_kn),a
+	ret
+
+xf_ktheirs:			; the other end's, from the S packet or its ACK (PKTBUF, kn bytes)
+	ld a,(xf_kn)
+	or a
+	ret z
+	ld c,a
+	ld a,(XF_PKTBUF)	; MAXL
+	sub 32
+	cp 10
+	jr c,xf_ktm
+	cp 95
+	jr nc,xf_ktm
+	ld (xf_kmaxl),a
+xf_ktm:	ld a,c
+	cp 5
+	ret c
+	ld a,(XF_PKTBUF+4)	; EOL
+	sub 32
+	jr z,xf_kte
+	ld (xf_keol),a
+xf_kte:	ld a,c
+	cp 6
+	ret c
+	ld a,(XF_PKTBUF+5)	; QCTL
+	cp ' '
+	ret z
+	ld (xf_kqctl),a
+	ret
+
+xf_kspack:			; send a packet: type A, sequence kseq, kn bytes of data at KSBUF
+	ld (xf_ktype),a
+	ld a,XF_SOH
+	call xf_tx
+	ld a,(xf_kn)
+	add a,3+32
+	ld c,a			; the checksum
+	call xf_tx
+	ld a,(xf_kseq)
+	add a,32
+	call xf_tx
+	add a,c
+	ld c,a
+	ld a,(xf_ktype)
+	call xf_tx
+	add a,c
+	ld c,a
+	ld hl,XF_KSBUF
+	ld a,(xf_kn)
+	or a
+	jr z,xf_ksp2
+	ld b,a
+xf_ksp1:
+	ld a,(hl)
+	inc hl
+	call xf_tx
+	add a,c
+	ld c,a
+	djnz xf_ksp1
+xf_ksp2:
+	ld a,c
+	and $c0
+	rlca
+	rlca
+	add a,c
+	and $3f
+	add a,32
+	call xf_tx
+	ld a,(xf_keol)
+	jp xf_tx
+
+xf_krpack:			; a packet within HL ms: carry clear and A its type, krseq, kn data
+	ld (xf_kms),hl		; bytes at PKTBUF; carry set as getc ($fd bad)
+xf_kpsoh:
+	ld hl,(xf_kms)
+	call xf_getc
+	ret c
+	cp XF_SOH
+	jr nz,xf_kpsoh
+xf_kplen:
+	ld hl,2000
+	call xf_getc
+	ret c
+	cp XF_SOH
+	jr z,xf_kplen
+	ld c,a			; the checksum
+	sub 32
+	cp 3
+	jr c,xf_kpbad
+	cp 95
+	jr nc,xf_kpbad
+	sub 3
+	ld (xf_kn),a
+	call xf_getc
+	ret c
+	cp XF_SOH
+	jr z,xf_kplen
+	ld b,a
+	add a,c
+	ld c,a
+	ld a,b
+	sub 32
+	ld (xf_krseq),a
+	call xf_getc
+	ret c
+	cp XF_SOH
+	jr z,xf_kplen
+	ld (xf_ktype),a
+	add a,c
+	ld c,a
+	ld de,XF_PKTBUF
+	ld a,(xf_kn)
+	or a
+	jr z,xf_kpde
+	ld b,a
+xf_kpd:	call xf_getc
+	ret c
+	cp XF_SOH
+	jr z,xf_kplen
+	ld (de),a
+	inc de
+	add a,c
+	ld c,a
+	djnz xf_kpd
+xf_kpde:
+	call xf_getc
+	ret c
+	ld b,a
+	ld a,c
+	and $c0
+	rlca
+	rlca
+	add a,c
+	and $3f
+	add a,32
+	cp b
+	jr nz,xf_kpbad
+	ld a,(xf_ktype)
+	or a
+	ret
+xf_kpbad:
+	ld a,$fd
+	scf
+	ret
+
+xf_kwaitack:			; send the packet (type A, kn bytes of KSBUF) until it's acknowledged:
+	ld (xf_ksave),a		; A = 0 (the ACK's data in PKTBUF, kn) or XF_R...
+	ld a,(xf_kn)
+	ld (xf_kslen),a
+	ld a,10
+	ld (xf_xtries),a
+xf_kws:	ld a,(xf_kslen)
+	ld (xf_kn),a
+	ld a,(xf_ksave)
+	call xf_kspack
+xf_kww:	ld hl,5000
+	call xf_krpack
+	jr c,xf_kwerr
+	cp 'Y'
+	jr nz,xf_kwnn
+	ld a,(xf_krseq)
+	ld hl,xf_kseq
+	cp (hl)
+	jr nz,xf_kww
+xf_kwok:
+	xor a
+	ret
+xf_kwnn:
+	cp 'N'
+	jr nz,xf_kwne
+	ld a,(xf_kseq)		; a NAK for the next one: this one arrived
+	inc a
+	and 63
+	ld hl,xf_krseq
+	cp (hl)
+	jr z,xf_kwok
+	jr xf_kwagain
+xf_kwne:
+	cp 'E'
+	jr nz,xf_kww
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_kwerr:
+	cp $fe
+	jr z,xf_kwcan
+xf_kwagain:
+	ld hl,xf_xtries
+	dec (hl)
+	jr nz,xf_kws
+	ld a,XF_RFAIL
+	or a
+	ret
+xf_kwcan:
+	call xf_kerror
+	ld a,XF_RCANCEL
+	or a
+	ret
+
+xf_kerror:			; an E packet: the other end stops
+	ld hl,xf_s_kcan
+	ld de,XF_KSBUF
+	ld bc,9
+	ldir
+	ld a,9
+	ld (xf_kn),a
+	ld a,'E'
+	jp xf_kspack
+
+xf_kfill:			; KSBUF from the file, quoted: kn its length (0 at the end), kraw the
+	ld de,XF_KSBUF		; bytes it holds. A = 0 or XF_RFILE
+	ld c,0
+	ld hl,0
+	ld (xf_kraw),hl
+	ld a,(xf_kmaxl)
+	sub 5			; (room for one more, quoted)
+	ld (xf_klim),a
+xf_kfl:	ld a,(xf_klim)
+	cp c
+	jr c,xf_kfr
+	call xf_kbyte
+	jr c,xf_kfend
+	ld hl,(xf_kraw)
+	inc hl
+	ld (xf_kraw),hl
+	ld b,a
+	and $7f
+	cp 32
+	jr c,xf_kfctl
+	cp 127
+	jr z,xf_kfctl
+	cp '#'
+	jr nz,xf_kfp
+	ld a,'#'
+	ld (de),a
+	inc de
+	inc c
+	jr xf_kfp
+xf_kfctl:
+	ld a,'#'
+	ld (de),a
+	inc de
+	inc c
+	ld a,b
+	xor $40
+	ld b,a
+xf_kfp:	ld a,b
+	ld (de),a
+	inc de
+	inc c
+	jr xf_kfl
+xf_kfend:
+	cp $ff
+	jr nz,xf_kfferr
+xf_kfr:	ld a,c
+	ld (xf_kn),a
+	xor a
+	ret
+xf_kfferr:
+	ld a,XF_RFILE
+	or a
+	ret
+
+xf_kbyte:			; the file's next byte: carry clear and A, or carry set and A = $ff
+	ld hl,(xf_dbpos)	; at its end, $fd if it can't be read. Keeps BC, DE
+	push de
+	ld de,(xf_dblen)
+	or a
+	sbc hl,de
+	pop de
+	jr c,xf_kbhave
+	ld a,(xf_xeof)
+	or a
+	jr nz,xf_kbend
+	push bc
+	push de
+	ld a,(xf_xref)
+	ld bc,1024
+	ld hl,XF_DATABUF
+	call xf_read
+	push af
+	ld hl,(TM_PARMS+6)
+	ld (xf_dblen),hl
+	ld hl,0
+	ld (xf_dbpos),hl
+	pop af
+	pop de
+	pop bc
+	jr nc,xf_kbh0
+	push af
+	ld a,$ff
+	ld (xf_xeof),a
+	pop af
+	cp $4c
+	jr z,xf_kbend
+	ld a,$fd
+	scf
+	ret
+xf_kbh0:
+	ld hl,(xf_dblen)
+	ld a,h
+	or l
+	jr nz,xf_kbhave
+	ld a,$ff
+	ld (xf_xeof),a
+xf_kbend:
+	ld a,$ff
+	scf
+	ret
+xf_kbhave:
+	ld hl,(xf_dbpos)
+	push hl
+	inc hl
+	ld (xf_dbpos),hl
+	pop hl
+	push de
+	ld de,XF_DATABUF
+	add hl,de
+	pop de
+	ld a,(hl)
+	or a
+	ret
+
+xf_kdecode:			; PKTBUF's kn bytes, unquoted, into DATABUF: BC of them
+	ld hl,XF_PKTBUF
+	ld de,XF_DATABUF
+	ld bc,0
+	ld a,(xf_kn)
+	ld (xf_kleft),a
+xf_kdl:	ld a,(xf_kleft)
+	or a
+	ret z
+	dec a
+	ld (xf_kleft),a
+	ld a,(xf_kqctl)
+	cp (hl)
+	ld a,(hl)
+	inc hl
+	jr nz,xf_kds
+	ld a,(xf_kleft)
+	or a
+	ret z
+	dec a
+	ld (xf_kleft),a
+	ld a,(hl)
+	inc hl
+	push af
+	and $7f
+	cp $3f
+	jr c,xf_kds0
+	cp $60
+	jr nc,xf_kds0
+	pop af
+	xor $40
+	jr xf_kds
+xf_kds0:
+	pop af
+xf_kds:	ld (de),a
+	inc de
+	inc bc
+	jr xf_kdl
+
+; ---------------------------------------------------------------- the words
+
+xf_s_sendp:	defm "Send a file: which protocol?",0
+xf_s_recvp:	defm "Receive files: which protocol?",0
+xf_s_protos:	defm "ZYXKA",0
+xf_s_pnames:	defm "ZZMODEM",0,"YYMODEM",0,"XXMODEM",0,"KKermit",0,"AASCII",0
+xf_t_proto:	defb 4
+		defm "Z  ZMODEM",0
+		defb 5
+		defm "Y  YMODEM",0
+		defb 6
+		defm "X  XMODEM",0
+		defb 7
+		defm "K  Kermit",0
+		defb 8
+		defm "A  ASCII",0
+		defb 10
+		defm "Esc to leave.",0
+		defb $ff
+xf_s_bfile:	defm "Send which file?",0
+xf_s_bdir:	defm "Receive into which directory?",0
+xf_s_prefix:	defm "Prefix: ",0
+xf_s_volumes:	defm "The volumes",0
+xf_s_bkeys:	defm "Enter: open or choose   P: set the prefix   Esc: leave",0
+xf_s_blank:	defm "                                                          ",0
+xf_s_badpfx:	defm "That prefix can't be set. Press a key.",0
+xf_s_here:	defm "(receive here)",0
+xf_s_recvinto:	defm "Receive into",0
+xf_t_recv:	defb 5
+		defm "Enter  start",0
+		defb 6
+		defm "D      choose another directory",0
+		defb 7
+		defm "Esc    leave",0
+		defb $ff
+xf_s_saveas:	defm "Save as which file? ",0
+xf_s_sending:	defm "sending",0
+xf_s_receiving:	defm "receiving",0
+xf_s_colon:	defm ": ",0
+xf_s_file:	defm "File:  ",0
+xf_s_bytes:	defm "Bytes: ",0
+xf_s_of:	defm " of ",0
+xf_s_pad:	defm "          ",0
+xf_s_esccan:	defm "Esc cancels.",0
+xf_s_any:	defm "Press a key.",0
+xf_s_rz:	defm "rz",13,0
+xf_s_recdef:	defm "RECEIVED"
+xf_s_kparams:	defm "~* @-#N1 "
+xf_s_kcan:	defm "Cancelled"
+xf_s_nomake:	defm "That file can't be made.",0
+xf_s_noopen:	defm "That file can't be opened.",0
+xf_t_types:	defb $04
+		defm "TXT"
+		defb $06
+		defm "BIN"
+		defb $0f
+		defm "DIR"
+		defb $fc
+		defm "BAS"
+		defb $ff
+		defm "SYS"
+		defb $fa
+		defm "INT"
+xf_t_results:	defw xf_s_r0,xf_s_r1,xf_s_r2,xf_s_r3
+xf_s_r0:	defm "Transfer complete.",0
+xf_s_r1:	defm "Transfer cancelled.",0
+xf_s_r2:	defm "Transfer failed: no answer, or too many errors.",0
+xf_s_r3:	defm "Transfer stopped: a file couldn't be read or written.",0
+
+xf_codeend:
+	ds $5e00-xf_codeend,$ff
+
+; ---- each byte's CRC-16 ($1021), for xf_crc16: the high bytes, then the low (a page each)
+xf_crch:
+	defb $00,$10,$20,$30,$40,$50,$60,$70,$81,$91,$a1,$b1,$c1,$d1,$e1,$f1
+	defb $12,$02,$32,$22,$52,$42,$72,$62,$93,$83,$b3,$a3,$d3,$c3,$f3,$e3
+	defb $24,$34,$04,$14,$64,$74,$44,$54,$a5,$b5,$85,$95,$e5,$f5,$c5,$d5
+	defb $36,$26,$16,$06,$76,$66,$56,$46,$b7,$a7,$97,$87,$f7,$e7,$d7,$c7
+	defb $48,$58,$68,$78,$08,$18,$28,$38,$c9,$d9,$e9,$f9,$89,$99,$a9,$b9
+	defb $5a,$4a,$7a,$6a,$1a,$0a,$3a,$2a,$db,$cb,$fb,$eb,$9b,$8b,$bb,$ab
+	defb $6c,$7c,$4c,$5c,$2c,$3c,$0c,$1c,$ed,$fd,$cd,$dd,$ad,$bd,$8d,$9d
+	defb $7e,$6e,$5e,$4e,$3e,$2e,$1e,$0e,$ff,$ef,$df,$cf,$bf,$af,$9f,$8f
+	defb $91,$81,$b1,$a1,$d1,$c1,$f1,$e1,$10,$00,$30,$20,$50,$40,$70,$60
+	defb $83,$93,$a3,$b3,$c3,$d3,$e3,$f3,$02,$12,$22,$32,$42,$52,$62,$72
+	defb $b5,$a5,$95,$85,$f5,$e5,$d5,$c5,$34,$24,$14,$04,$74,$64,$54,$44
+	defb $a7,$b7,$87,$97,$e7,$f7,$c7,$d7,$26,$36,$06,$16,$66,$76,$46,$56
+	defb $d9,$c9,$f9,$e9,$99,$89,$b9,$a9,$58,$48,$78,$68,$18,$08,$38,$28
+	defb $cb,$db,$eb,$fb,$8b,$9b,$ab,$bb,$4a,$5a,$6a,$7a,$0a,$1a,$2a,$3a
+	defb $fd,$ed,$dd,$cd,$bd,$ad,$9d,$8d,$7c,$6c,$5c,$4c,$3c,$2c,$1c,$0c
+	defb $ef,$ff,$cf,$df,$af,$bf,$8f,$9f,$6e,$7e,$4e,$5e,$2e,$3e,$0e,$1e
+xf_crcl:
+	defb $00,$21,$42,$63,$84,$a5,$c6,$e7,$08,$29,$4a,$6b,$8c,$ad,$ce,$ef
+	defb $31,$10,$73,$52,$b5,$94,$f7,$d6,$39,$18,$7b,$5a,$bd,$9c,$ff,$de
+	defb $62,$43,$20,$01,$e6,$c7,$a4,$85,$6a,$4b,$28,$09,$ee,$cf,$ac,$8d
+	defb $53,$72,$11,$30,$d7,$f6,$95,$b4,$5b,$7a,$19,$38,$df,$fe,$9d,$bc
+	defb $c4,$e5,$86,$a7,$40,$61,$02,$23,$cc,$ed,$8e,$af,$48,$69,$0a,$2b
+	defb $f5,$d4,$b7,$96,$71,$50,$33,$12,$fd,$dc,$bf,$9e,$79,$58,$3b,$1a
+	defb $a6,$87,$e4,$c5,$22,$03,$60,$41,$ae,$8f,$ec,$cd,$2a,$0b,$68,$49
+	defb $97,$b6,$d5,$f4,$13,$32,$51,$70,$9f,$be,$dd,$fc,$1b,$3a,$59,$78
+	defb $88,$a9,$ca,$eb,$0c,$2d,$4e,$6f,$80,$a1,$c2,$e3,$04,$25,$46,$67
+	defb $b9,$98,$fb,$da,$3d,$1c,$7f,$5e,$b1,$90,$f3,$d2,$35,$14,$77,$56
+	defb $ea,$cb,$a8,$89,$6e,$4f,$2c,$0d,$e2,$c3,$a0,$81,$66,$47,$24,$05
+	defb $db,$fa,$99,$b8,$5f,$7e,$1d,$3c,$d3,$f2,$91,$b0,$57,$76,$15,$34
+	defb $4c,$6d,$0e,$2f,$c8,$e9,$8a,$ab,$44,$65,$06,$27,$c0,$e1,$82,$a3
+	defb $7d,$5c,$3f,$1e,$f9,$d8,$bb,$9a,$75,$54,$37,$16,$f1,$d0,$b3,$92
+	defb $2e,$0f,$6c,$4d,$aa,$8b,$e8,$c9,$26,$07,$64,$45,$a2,$83,$e0,$c1
+	defb $1f,$3e,$5d,$7c,$9b,$ba,$d9,$f8,$17,$36,$55,$74,$93,$b2,$d1,$f0

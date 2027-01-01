@@ -1,0 +1,3756 @@
+; xfer816.a - the terminal's file transfers (included by term816.a): Ctrl-A S and Ctrl-A R,
+; by ZMODEM, YMODEM, XMODEM, Kermit or ASCII, and the file browser. The same as xfer68.s
+; and xfer.z80, routine for routine (docs/serial.md).
+;
+; As in term816.a: A 8 bits, X and Y 16 bits, D = $1200 (the variables), DB = this bank;
+; the buffers are in bank $DE (long addressing). A routine here can change A, X and Y
+; unless it says otherwise.
+; Results: 0 done, R_CANCEL, R_FAIL or R_FILE, in A with Z set from it.
+; getc and the like: carry clear and A the byte; carry set and A = 1 the time ran out,
+; 2 cancelled, 3 nonsense.
+
+DIRENT		= 20			; the kind, the name's length, the name (15), the type
+LISTROWS	= 11			; the entries the browser shows at once
+SELCOL		= $d2			; the browser's choice: dark blue on yellow
+
+K_FILE		= 0			; the kinds of entry
+K_DIR		= 1
+K_VOL		= 2
+K_UP		= 3			; ".."
+K_HERE		= 4			; "(receive here)"
+
+R_CANCEL	= 1
+R_FAIL		= 2
+R_FILE		= 3
+
+SOH		= $01
+XSTX		= $02
+EOT		= $04
+ACK		= $06
+NAK		= $15
+CAN		= $18
+
+ZPAD		= '*'
+ZDLE		= $18
+ZBIN		= 'A'
+ZHEX		= 'B'
+ZRQINIT		= 0
+ZRINIT		= 1
+ZSINIT		= 2
+ZACK		= 3
+ZFILE		= 4
+ZSKIP		= 5
+ZNAK		= 6
+ZABORT		= 7
+ZFIN		= 8
+ZRPOS		= 9
+ZDATA		= 10
+ZEOF		= 11
+ZFERR		= 12
+ZCHALLENGE	= 14
+ZCAN		= 16
+ZCRCE		= 'h'			; a data subpacket's ends
+ZCRCG		= 'i'
+ZCRCQ		= 'j'
+ZCRCW		= 'k'
+
+; tmo = .n ms (getc's wait)
+!macro TMO .n {
+	rep #$20
+	!al
+	lda #.n
+	sta tmo
+	sep #$20
+	!as
+}
+
+; a byte within .n ms (getc)
+!macro GETC .n {
+	+TMO .n
+	jsr getc
+}
+
+; .d (4 bytes) += the 16 bit .s
+!macro ADD32 .d, .s {
+	rep #$20
+	!al
+	lda .d
+	clc
+	adc .s
+	sta .d
+	lda .d+2
+	adc #0
+	sta .d+2
+	sep #$20
+	!as
+}
+
+; .d = .s (4 bytes)
+!macro MOV32 .d, .s {
+	rep #$20
+	!al
+	lda .s
+	sta .d
+	lda .s+2
+	sta .d+2
+	sep #$20
+	!as
+}
+
+; ---------------------------------------------------------------- Ctrl-A S and Ctrl-A R
+
+	!zone
+sendfile			; Ctrl-A S: the protocol, then the file
+	ldx #s_sendp
+	jsr pickproto
+	bne +
+	jmp back
++	sta xproto
+	stz dmode
+	jsr browse
+	bne +
+	jmp back
++	ldy #IOSEND & $ffff
+	jsr openfile
+	bcc .open
+	ldx #s_noopen
+	jmp say
+.open	sta xref
+	jsr pathname
+	jsr geteof
+	lda xproto
+	cmp #'A'
+	bne +
+	jmp asend
++	ldx #s_sending
+	jsr xui
+	lda xproto
+	cmp #'Z'
+	bne .nz
+	jsr zsend
+	bra .end
+.nz	cmp #'Y'
+	bne .ny
+	jsr ysend
+	bra .end
+.ny	cmp #'X'
+	bne .nx
+	jsr xsend
+	bra .end
+.nx	jsr ksend
+.end	sta xresult
+	lda xref
+	jsr closeref
+	jmp xdone
+
+	!zone
+recvfile			; Ctrl-A R: the protocol, where to, then receive
+	ldx #s_recvp
+	jsr pickproto
+	bne +
+	jmp back
++	sta xproto
+.where	jsr menu
+	lda #2
+	jsr at
+	ldx #s_recvinto
+	jsr puts
+	lda #3
+	jsr at
+	jsr getprefix
+	ldx #PFX & $ffff
+	jsr putcount
+	ldx #t_recv
+	jsr lines
+.k	jsr upkey
+	cmp #27
+	bne +
+	jmp back
++	cmp #13
+	beq .go
+	cmp #'D'
+	bne .k
+	lda #$ff
+	sta dmode
+	jsr browse
+	bra .where
+.go	stz xref
+	lda xproto
+	cmp #'X'
+	beq .name
+	cmp #'A'
+	bne .start
+.name	ldx #s_saveas			; XMODEM and ASCII: the name
+	jsr askname
+	bne +
+	jmp back
++	lda xproto
+	cmp #'A'
+	bne +
+	jmp capopen
++	jsr newfile
+	bcc .made
+	ldx #s_nomake
+	jmp say
+.made	jsr pathname
+.start	ldx #s_receiving
+	jsr xui
+	lda xproto
+	cmp #'Z'
+	bne .nz
+	jsr zrecv
+	bra .end
+.nz	cmp #'Y'
+	bne .ny
+	jsr yrecv
+	bra .end
+.ny	cmp #'X'
+	bne .nx
+	jsr xrecv
+	bra .end
+.nx	jsr krecv
+.end	sta xresult
+	jsr xclose
+	jmp xdone
+
+	!zone
+xclose				; close the file being received, if one is open
+	lda xref
+	beq .r
+	stz xref
+	jmp closeref
+.r	rts
+
+	!zone
+xdone				; say how it went (xresult), then back to the terminal
+	jsr txflush
+	lda xresult
+	rep #$20
+	!al
+	and #$00ff
+	asl
+	tax
+	lda t_results,x
+	tax
+	sep #$20
+	!as
+	jmp say
+
+	!zone
+pathname			; XNAME = PATH (a name in the prefix), for the box
+	ldx #15
+.c	lda PATH,x
+	sta XNAME,x
+	dex
+	bpl .c
+	lda XNAME
+	cmp #16
+	bcc .r
+	lda #15
+	sta XNAME
+.r	rts
+
+	!zone
+asend				; ASCII: the file as it is, what comes back shown meanwhile
+	lda xref
+	sta sref
+	jsr back
+.l	ldx px
+	lda+3 SERDATA,x
+	and #$01
+	beq .nr
+	jsr receive
+.nr	lda sref
+	ldx #128
+	ldy #FILEBUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	bcs .end
+	jsr transcount
+	beq .end
+	ldx #0
+.s	lda FILEBUF,x
+	jsr send
+	inx
+	cpx cnt
+	bcc .s
+	lda+3 KEYSIZE			; Esc or Ctrl-A stops
+	beq .l
+	jsr getkey
+	cmp #1
+	beq .end
+	cmp #27
+	bne .l
+.end	lda sref
+	jmp closeref
+
+; ---------------------------------------------------------------- the boxes
+
+	!zone
+pickproto			; the protocol for X's question: A = Z, Y, X, K or A; Z set if Esc
+	phx
+	jsr menu
+	lda #2
+	jsr at
+	plx
+	jsr puts
+	ldx #t_proto
+	jsr lines
+.k	jsr upkey
+	cmp #27
+	beq .no
+	ldx #0
+.f	pha
+	lda s_protos,x
+	beq .nf
+	cmp 1,s
+	beq .got
+	pla
+	inx
+	bra .f
+.nf	pla
+	bra .k
+.got	pla
+	rts
+.no	lda #0
+	rts
+
+	!zone
+protoname			; X = the name of protocol xproto
+	ldx #s_pnames
+.f	lda $0000,x
+	inx
+	cmp xproto
+	beq .r
+.s	lda $0000,x
+	inx
+	cmp #0
+	bne .s
+	bra .f
+.r	rts
+
+	!zone
+xui				; the transfer's box ("ZMODEM: " and the string at X), and its start
+	phx
+	jsr menu
+	lda #2
+	jsr at
+	jsr protoname
+	jsr puts
+	ldx #s_colon
+	jsr puts
+	plx
+	jsr puts
+	lda #8
+	jsr at
+	ldx #s_esccan
+	jsr puts
+	rep #$20
+	!al
+	stz rxpos
+	stz rxlen
+	stz txpos
+	stz txlen
+	stz xbytes
+	stz xbytes+2
+	stz xfiles
+	stz zpos
+	stz zpos+2
+	sep #$20
+	!as
+	jsr tick
+	stz xcancel
+xprog				; the file's name and the bytes so far. Keeps A, X, Y
+	pha
+	phx
+	phy
+	lda #4
+	jsr at
+	ldx #s_file
+	jsr puts
+	ldx #XNAME & $ffff
+	jsr putcount
+	lda #15
+	sec
+	sbc XNAME
+	sta pcnt
+.p	lda pcnt
+	beq .pe
+	lda #' '
+	jsr emit
+	dec pcnt
+	bra .p
+.pe	lda #5
+	jsr at
+	ldx #s_bytes
+	jsr puts
+	+MOV32 val, xbytes
+	jsr prdec
+	rep #$20
+	!al
+	lda xsize
+	ora xsize+2
+	sep #$20
+	!as
+	beq .ns
+	ldx #s_of
+	jsr puts
+	+MOV32 val, xsize
+	jsr prdec
+.ns	ldx #s_pad
+	jsr puts
+	ply
+	plx
+	pla
+	rts
+
+	!zone
+putcount			; the counted string at X (bank $DE)
+	lda $de0000,x
+	sta pcnt
+.l	lda pcnt
+	beq .r
+	inx
+	lda $de0000,x
+	jsr emit
+	dec pcnt
+	bra .l
+.r	rts
+
+	!zone
+putz				; the zero ended string at X (bank $DE)
+	lda $de0000,x
+	beq .r
+	jsr emit
+	inx
+	bra putz
+.r	rts
+
+	!zone
+mul20				; (A 16 bits) A = A * 20
+	!al
+	asl
+	asl
+	sta mtmp
+	asl
+	asl
+	clc
+	adc mtmp
+	rts
+	!as
+
+; ---------------------------------------------------------------- the browser
+
+	!zone
+browse				; choose a file (dmode 0: PATH = its name, in the prefix) or a
+	stz dvols			; directory (dmode 1: the prefix is set to it). Z set if Esc
+.list	rep #$20
+	!al
+	stz dsel
+	stz dtop
+	sep #$20
+	!as
+	jsr listdir
+.draw	jsr menu
+	lda #2
+	jsr at
+	ldx #s_bfile
+	lda dmode
+	beq .t
+	ldx #s_bdir
+.t	jsr puts
+	lda #3
+	jsr at
+	lda dvols
+	bne .v
+	ldx #s_prefix
+	jsr puts
+	ldx #PFX & $ffff
+	jsr putcount
+	bra .k0
+.v	ldx #s_volumes
+	jsr puts
+.k0	lda #17
+	jsr at
+	ldx #s_bkeys
+	jsr puts
+.show	jsr drawlist
+.key	jsr upkey
+	cmp #27
+	bne +
+	lda #0
+	rts
++	cmp #13
+	bne +
+	jmp .enter
++	ldx dsel
+	cmp #9				; up
+	bne .nu
+	dex
+	bra .move
+.nu	cmp #10				; down
+	bne .nd
+	inx
+	bra .move
+.nd	cmp #$12			; page up
+	bne .npu
+	rep #$20
+	!al
+	txa
+	sec
+	sbc #LISTROWS
+	tax
+	sep #$20
+	!as
+	bra .move
+.npu	cmp #3				; page down
+	bne .npd
+	rep #$20
+	!al
+	txa
+	clc
+	adc #LISTROWS
+	tax
+	sep #$20
+	!as
+	bra .move
+.npd	cmp #'P'
+	bne .key
+	jmp .prefix
+.move	cpx #$8000
+	bcc .m1
+	ldx #0
+.m1	cpx dcount
+	bcc .m2
+	ldx dcount
+	beq .key
+	dex
+.m2	stx dsel
+	bra .show
+.enter	rep #$20
+	!al
+	lda dsel
+	cmp dcount
+	bcc +
+	sep #$20
+	!as
+	jmp .key
++	!al
+	sec				; (it's on show)
+	sbc dtop
+	jsr mul20
+	tax
+	sep #$20
+	!as
+	lda DIRBUF,x
+	sta kind
+	cmp #K_HERE
+	beq .chosen
+	cmp #K_UP
+	beq .up
+	lda DIRBUF+1,x			; PATH = the name
+	sta PATH
+	ldy #1
+	lda kind
+	cmp #K_VOL
+	bne .nv
+	lda PATH			; ("/NAME" for a volume)
+	inc
+	sta PATH
+	lda #'/'
+	sta PATH+1
+	ldy #2
+.nv	lda DIRBUF+1,x
+	sta pcnt
+.c	lda DIRBUF+2,x
+	phx
+	tyx
+	sta PATH,x
+	plx
+	inx
+	iny
+	dec pcnt
+	bne .c
+	lda kind
+	cmp #K_FILE
+	beq .chosen
+	stz dvols			; a directory or a volume: go in
+	ldx #PATH & $ffff
+	jsr setprefix
+	jmp .list
+.chosen	lda #1
+	rts
+.up	rep #$20			; the prefix's parent, or the volumes
+	!al
+	stz w1				; where the last but one slash is
+	stz n3				; where the last is
+	sep #$20
+	!as
+	stz sum				; the slashes
+	ldx #1
+.s	txa
+	cmp PFX
+	beq .s0
+	bcs .se
+.s0	lda PFX,x
+	cmp #'/'
+	bne .sn
+	inc sum
+	lda n3
+	sta w1
+	txa
+	sta n3
+.sn	inx
+	bra .s
+.se	lda sum
+	cmp #3
+	bcc .vols
+	lda w1				; "/VOL/DIR/" -> "/VOL/"
+	sta PFX
+	ldx #PFX & $ffff
+	jsr setprefix
+	jmp .list
+.vols	lda #$ff
+	sta dvols
+	jmp .list
+.prefix	lda #17				; P: type a prefix
+	jsr at
+	ldx #s_blank
+	jsr puts
+	lda #17
+	jsr at
+	ldx #s_prefix
+	jsr puts
+	jsr getline
+	bne +
+	jmp .draw
++	ldx #PATH & $ffff
+	jsr setprefix
+	bcc .pset
+	lda #17
+	jsr at
+	ldx #s_blank
+	jsr puts
+	lda #17
+	jsr at
+	ldx #s_badpfx
+	jsr puts
+	jsr getkey
+	jmp .draw
+.pset	stz dvols
+	jmp .list
+
+	!zone
+drawlist			; the part of the list on show, the choice highlighted
+	rep #$20
+	!al
+	lda dtop
+	sta w1
+	lda dsel			; (the choice kept in view)
+	cmp dtop
+	bcs .a
+	sta dtop
+.a	sec
+	sbc #LISTROWS-1
+	bmi .a2
+	cmp dtop
+	bcc .a2
+	beq .a2
+	sta dtop
+.a2	lda dtop			; moved: those entries, read again
+	cmp w1
+	sep #$20
+	!as
+	beq .b
+	jsr listdir
+.b	rep #$20
+	!al
+	stz w2				; the row
+	sep #$20
+	!as
+.r	rep #$20
+	!al
+	lda dtop
+	clc
+	adc w2
+	sta n3				; its entry
+	sep #$20
+	!as
+	lda w2
+	clc
+	adc #5
+	jsr at
+	lda #HELPCOL
+	sta+3 COLOR
+	rep #$20
+	!al
+	lda n3
+	cmp dsel
+	bne .c16
+	cmp dcount
+	bcs .c16
+	sep #$20
+	!as
+	lda #SELCOL
+	sta+3 COLOR
+	bra .c
+.c16	sep #$20
+.c	jsr entline
+	jsr putz
+	inc w2
+	lda w2
+	cmp #LISTROWS
+	bcc .r
+	lda #HELPCOL
+	sta+3 COLOR
+	rts
+
+	!zone
+entline				; entry n3's line (44 characters, zero ended) in FILEBUF: X
+	ldx #43
+	lda #' '
+.sp	sta FILEBUF,x
+	dex
+	bpl .sp
+	lda #0
+	sta FILEBUF+44
+	rep #$20
+	!al
+	lda n3
+	cmp dcount
+	bcc +
+	sep #$20
+	!as
+	bra .r0
++	!al
+	sec
+	sbc dtop
+	jsr mul20
+	tax
+	stx eoff
+	sep #$20
+	!as
+	ldy #0
+	lda DIRBUF,x			; the kind
+	sta kind
+	cmp #K_UP
+	bne .nu
+	lda #'.'
+	sta FILEBUF
+	sta FILEBUF+1
+	bra .r0
+.nu	cmp #K_HERE
+	bne .nh
+	ldx #0
+.h	lda s_here,x
+	beq .r0
+	sta FILEBUF,x
+	inx
+	bra .h
+.nh	cmp #K_VOL
+	bne .nv
+	lda #'/'
+	sta FILEBUF
+	ldy #1
+.nv	lda DIRBUF+1,x
+	sta pcnt
+.n	lda DIRBUF+2,x
+	jsr fput
+	inx
+	dec pcnt
+	bne .n
+	lda kind
+	cmp #K_FILE
+	beq .ty
+	lda #'/'
+	jsr fput
+	bra .r0
+.ty	ldx eoff			; a file's type, as the catalog shows it
+	lda DIRBUF+17,x
+	ldy #18
+	jsr typename
+.r0	ldx #FILEBUF & $ffff
+	rts
+
+	!zone
+fput				; A to FILEBUF+Y, Y + 1. Keeps A, X
+	phx
+	tyx
+	sta FILEBUF,x
+	plx
+	iny
+	rts
+
+	!zone
+typename			; the file type A as 3 characters at FILEBUF+Y on
+	ldx #0
+.f	cmp t_types,x
+	beq .got
+	inx
+	inx
+	inx
+	inx
+	cpx #24
+	bcc .f
+	pha
+	lda #'$'
+	jsr fput
+	pla
+	bra hex2
+.got	lda t_types+1,x
+	jsr fput
+	lda t_types+2,x
+	jsr fput
+	lda t_types+3,x
+	jmp fput
+
+	!zone
+hex2				; A as two hex digits at FILEBUF+Y on
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr .d
+	pla
+.d	and #$0f
+	cmp #10
+	bcc .s
+	adc #6
+.s	adc #'0'
+	jmp fput
+
+	!zone
+listdir				; the entries dtop on (LISTROWS of them) in DIRBUF, from the prefix's
+	rep #$20			; directory or the volumes; dcount = how many there are in all
+	!al
+	stz dcount
+	sep #$20
+	!as
+	lda dvols
+	beq +
+	jmp .vols
++	jsr getprefix
+	bne +
+	jmp .govols
++	stz ale_len
+	stz ale_type
+	lda dmode
+	beq .nh
+	lda #K_HERE
+	jsr addent
+.nh	lda #K_UP
+	jsr addent
+	ldx #PFX & $ffff
+	ldy #IOSEND & $ffff
+	jsr openpath
+	bcc +
+	jmp .govols
++	sta xref
+	rep #$20
+	!al
+	stz le_n			; the entry (0: the directory's header)
+	sep #$20
+	!as
+.blk	lda xref
+	ldx #512
+	ldy #DATABUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	bcs .done
+	stz le_b			; the entry in this block
+.ent	rep #$20			; X = 4 + le_b * 39
+	!al
+	lda le_b
+	and #$00ff
+	sta mtmp
+	asl
+	asl
+	asl
+	sta mtmp2
+	asl
+	asl
+	clc
+	adc mtmp2
+	sec
+	sbc mtmp
+	clc
+	adc #4
+	tax
+	lda le_n
+	sep #$20
+	!as
+	beq .next
+	lda DATABUF,x
+	and #$0f			; the name's length
+	beq .next			; (an empty entry)
+	sta ale_len
+	lda DATABUF+$10,x		; the file type
+	sta ale_type
+	lda DATABUF,x
+	lsr
+	lsr
+	lsr
+	lsr
+	cmp #$d
+	beq .dir
+	lda dmode			; (choosing a directory: no files)
+	bne .next
+	lda #K_FILE
+	bra .add
+.dir	lda #K_DIR
+.add	inx
+	jsr addent
+.next	rep #$20
+	!al
+	inc le_n
+	sep #$20
+	!as
+	inc le_b
+	lda le_b
+	cmp #13
+	bcc .ent
+	bra .blk
+.done	lda xref
+	jmp closeref
+.govols	lda #$ff
+	sta dvols
+.vols	lda #2				; ON_LINE, every device
+	sta+3 PARMS
+	lda #0
+	sta+3 PARMS+1
+	rep #$20
+	!al
+	lda #DATABUF & $ffff
+	sta+3 PARMS+2
+	sep #$20
+	!as
+	lda #$de
+	sta+3 PARMS+4
+	+MLI $c5
+	bcs .r
+	ldx #0
+.v	lda DATABUF,x
+	bne .v1
+	lda DATABUF+1,x
+	beq .r				; (the end)
+	bra .vn
+.v1	and #$0f
+	beq .vn				; (a volume file it can't use)
+	sta ale_len
+	stz ale_type
+	phx
+	inx
+	lda #K_VOL
+	jsr addent
+	plx
+.vn	rep #$20
+	!al
+	txa
+	clc
+	adc #16
+	tax
+	sep #$20
+	!as
+	cpx #256
+	bcc .v
+.r	rts
+
+	!zone
+addent				; the next entry: kind A, name at DATABUF+X (ale_len characters),
+	sta kind2			; file type ale_type. Kept in DIRBUF if it's one of those on show
+	rep #$20
+	!al
+	lda dcount
+	inc dcount
+	sec
+	sbc dtop
+	bcc .r16
+	cmp #LISTROWS
+	bcs .r16
+	jsr mul20
+	tay
+	sep #$20
+	!as
+	phx
+	tyx
+	lda kind2
+	sta DIRBUF,x
+	lda ale_len
+	sta DIRBUF+1,x
+	lda ale_type
+	sta DIRBUF+17,x
+	plx
+	lda ale_len
+	beq .r
+	sta pcnt
+.c	lda DATABUF,x
+	phx
+	tyx
+	sta DIRBUF+2,x
+	plx
+	inx
+	iny
+	dec pcnt
+	bne .c
+.r	rts
+.r16	sep #$20
+	rts
+
+; ---------------------------------------------------------------- files
+
+	!zone
+getprefix			; PFX = the prefix, counted; Z if there's none
+	lda #1
+	sta+3 PARMS
+	rep #$20
+	!al
+	lda #PFX & $ffff
+	sta+3 PARMS+1
+	sep #$20
+	!as
+	lda #$de
+	sta+3 PARMS+3
+	+MLI $c7
+	bcs .none
+	lda PFX
+	rts
+.none	lda #0
+	sta PFX
+	rts
+
+	!zone
+setprefix			; SET_PREFIX to the counted path at X (bank $DE): carry clear if done
+	lda #1
+	sta+3 PARMS
+	rep #$20
+	!al
+	txa
+	sta+3 PARMS+1
+	sep #$20
+	!as
+	lda #$de
+	sta+3 PARMS+3
+	+MLI $c6
+	rts
+
+	!zone
+geteof				; GET_EOF xref: xsize
+	lda #2
+	sta+3 PARMS
+	lda xref
+	sta+3 PARMS+1
+	+MLI $d1
+	rep #$20
+	!al
+	lda+3 PARMS+2
+	sta xsize
+	lda+3 PARMS+4
+	and #$00ff
+	sta xsize+2
+	sep #$20
+	!as
+	rts
+
+	!zone
+seek				; SET_MARK xref to zpos: carry clear if done
+	lda #2
+	sta+3 PARMS
+	lda xref
+	sta+3 PARMS+1
+	rep #$20
+	!al
+	lda zpos
+	sta+3 PARMS+2
+	sep #$20
+	!as
+	lda zpos+2
+	sta+3 PARMS+4
+	+MLI $ce
+	rts
+
+	!zone
+transcount			; a READ's or WRITE's count: cnt, Z if it's 0. Keeps X, Y
+	rep #$20
+	!al
+	lda+3 PARMS+7
+	sta cnt
+	sep #$20
+	!as
+	rts
+
+	!zone
+fwrite				; WRITE X bytes at Y (bank $DE) to xref: carry clear if done.
+	lda xref			; Keeps X, Y
+	jsr rwparms
+	+MLI $cb
+	rts
+
+	!zone
+makefile			; DESTROY PATH (if it's there), CREATE it with file type A: carry
+	sta ftype			; clear if done
+	lda #1
+	sta+3 PARMS
+	jsr pathptr
+	+MLI $c1
+	lda #7
+	sta+3 PARMS
+	jsr pathptr
+	lda #$c3			; access
+	sta+3 PARMS+4
+	lda ftype			; file type
+	sta+3 PARMS+5
+	lda #0
+	sta+3 PARMS+6			; aux type
+	sta+3 PARMS+7
+	sta+3 PARMS+9			; now
+	sta+3 PARMS+10
+	sta+3 PARMS+11
+	sta+3 PARMS+12
+	lda #1				; a file
+	sta+3 PARMS+8
+	+MLI $c0
+	rts
+
+	!zone
+newfile				; make the file PATH (TXT if it ends .TXT, else BIN) and open it
+	lda #6				; for writing: xref. Carry clear if done
+	sta ftype
+	lda PATH
+	cmp #4
+	bcc .t
+	rep #$20
+	!al
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda PATH-3,x
+	cmp #'.'
+	bne .t
+	lda PATH-2,x
+	cmp #'T'
+	bne .t
+	lda PATH-1,x
+	cmp #'X'
+	bne .t
+	lda PATH,x
+	cmp #'T'
+	bne .t
+	lda #4
+	sta ftype
+.t	lda ftype
+	jsr makefile
+	bcs .r
+	ldy #IOSEND & $ffff
+	jsr openfile
+	bcs .r
+	sta xref
+	clc
+.r	rts
+
+	!zone
+cleanname			; PATH = a ProDOS name from the zero ended name at DATABUF+X: its
+	stx w1				; directories dropped, upper case, a letter first, the other
+.f	lda DATABUF,x			; characters periods, 15 at most
+	beq .e
+	inx
+	cmp #'/'
+	beq .sl
+	cmp #$5c
+	bne .f
+.sl	stx w1
+	bra .f
+.e	ldx w1
+	ldy #0				; the length
+.c	lda DATABUF,x
+	beq .done
+	cpy #15
+	bcs .done
+	inx
+	cmp #'a'
+	bcc .uc
+	cmp #'z'+1
+	bcs .uc
+	and #$df
+.uc	cmp #'A'
+	bcc .na
+	cmp #'Z'+1
+	bcc .ok
+.na	cpy #0
+	bne .mid
+	pha				; (the first must be a letter)
+	lda #'F'
+	jsr .put
+	pla
+.mid	cmp #'0'
+	bcc .dot
+	cmp #'9'+1
+	bcc .ok
+.dot	lda #'.'
+.ok	jsr .put
+	bra .c
+.put	phx
+	tyx
+	sta PATH+1,x
+	plx
+	iny
+	rts
+.done	cpy #0
+	bne .r
+	ldx #0				; no name: RECEIVED
+.d	lda s_recdef,x
+	beq .r
+	sta PATH+1,x
+	inx
+	iny
+	bra .d
+.r	tya
+	sta PATH
+	rts
+
+; ---------------------------------------------------------------- time, bytes, numbers
+
+	!zone
+tick				; msnow += the milliseconds since the last tick. Keeps A, X, Y
+	pha
+	sta+3 CLOCKUPD
+	rep #$20
+	!al
+	lda+3 CLOCKMS
+	pha
+	sec
+	sbc mslast
+	bcs .p
+	adc #1000
+.p	clc
+	adc msnow
+	sta msnow
+	pla
+	sta mslast
+	sep #$20
+	!as
+	pla
+	rts
+
+	!zone
+getc				; a byte within tmo ms (see the top). Keeps X, Y
+	phx
+	rep #$20
+	!al
+	lda rxpos
+	cmp rxlen
+	sep #$20
+	!as
+	bcc .got			; (one waiting: no need for the clock)
+	jsr txflush			; (what's gathered goes before any wait)
+	ldx px
+	lda+3 SERDATA,x
+	and #$01
+	bne .fill
+	jsr tick
+	rep #$20
+	!al
+	lda msnow
+	sta mstart
+	sep #$20
+	!as
+.w	ldx px
+	lda+3 SERDATA,x
+	and #$01
+	bne .fill
+	jsr keycancel
+	bne .can
+	jsr tick
+	rep #$20
+	!al
+	lda msnow
+	sec
+	sbc mstart
+	cmp tmo
+	sep #$20
+	!as
+	bcc .w
+	plx
+	lda #1
+	sec
+	rts
+.can	plx
+	lda #2
+	sec
+	rts
+.fill	jsr rxfill
+.got	rep #$20
+	!al
+	lda rxpos
+	inc rxpos
+	tax
+	sep #$20
+	!as
+	lda RXBUF,x
+	plx
+	clc
+	rts
+
+	!zone
+rxfill				; RXBUF from the port's queue: what has come, RXSIZE at most.
+	pha				; Keeps A, X, Y
+	jsr select
+	rep #$20
+	!al
+	lda #RXBUF & $ffff
+	sta+3 SERADDR
+	lda #RXSIZE
+	sta+3 SERLEN
+	sep #$20
+	!as
+	lda #^RXBUF
+	sta+3 SERADDR+2
+	lda #0
+	sta+3 SERADDR+3
+	lda #5
+	sta+3 SERCMD
+	rep #$20
+	!al
+	lda+3 SERLEN
+	sta rxlen
+	stz rxpos
+	sep #$20
+	!as
+	pla
+	rts
+
+	!zone
+rxany				; a byte has come (in RXBUF or the port): Z clear. Keeps X, Y
+	phx
+	rep #$20
+	!al
+	lda rxpos
+	cmp rxlen
+	sep #$20
+	!as
+	lda #1
+	bcc .r
+	ldx px
+	lda+3 SERDATA,x
+	and #$01
+.r	plx
+	cmp #0
+	rts
+
+	!zone
+tx				; A to go: gathered in TXBUF, sent when it's full or a reply is
+	phx				; awaited (getc). Keeps A, X, Y
+	pha
+	rep #$20
+	!al
+	lda txlen
+	inc txlen
+	tax
+	sep #$20
+	!as
+	lda 1,s
+	sta TXBUF,x
+	rep #$20
+	!al
+	lda txlen
+	cmp #TXSIZE
+	sep #$20
+	!as
+	bcc .r
+	jsr txflush
+.r	pla
+	plx
+	rts
+
+	!zone
+txflush				; send what TXBUF holds, waiting for room as need be. Keeps A, X, Y
+	pha
+	phx
+.l	rep #$20
+	!al
+	lda txlen
+	sec
+	sbc txpos
+	beq .done16
+	sta tflen
+	sep #$20
+	!as
+	ldx px				; (the port has closed: it goes nowhere)
+	lda+3 SERDATA,x
+	and #$04
+	beq .done
+	jsr select
+	rep #$20
+	!al
+	lda txpos
+	clc
+	adc #TXBUF & $ffff
+	sta+3 SERADDR
+	lda tflen
+	sta+3 SERLEN
+	sep #$20
+	!as
+	lda #^TXBUF
+	sta+3 SERADDR+2
+	lda #0
+	sta+3 SERADDR+3
+	lda #6
+	sta+3 SERCMD
+	rep #$20
+	!al
+	lda+3 SERLEN
+	beq .none
+	clc
+	adc txpos
+	sta txpos
+	sep #$20
+	!as
+	bra .l
+.none	sep #$20
+	jsr keycancel			; no room yet (flow control): Esc gives up
+	beq .l
+	bra .done
+.done16	sep #$20
+.done	rep #$20
+	!al
+	stz txpos
+	stz txlen
+	sep #$20
+	!as
+	plx
+	pla
+	rts
+
+	!zone
+keycancel			; Esc or Ctrl-A typed (now or before): Z clear (A = xcancel).
+	lda xcancel			; Keeps X, Y
+	bne .r
+	lda+3 KEYSIZE
+	beq .r
+	lda+3 KEYWAIT
+	sta+3 KEYDEQ
+	cmp #27
+	beq .c
+	cmp #1
+	bne .n
+.c	lda #$ff
+	sta xcancel
+.n	lda xcancel
+.r	rts
+
+	!zone
+purge				; take what arrives until nothing has for tmo ms
+.l	jsr getc
+	bcc .l
+	rts
+
+	!zone
+drain				; drop what has arrived already. Keeps A, X, Y
+	pha
+	phx
+	rep #$20
+	!al
+	lda rxlen
+	sta rxpos
+	sep #$20
+	!as
+	ldx px
+.l	lda+3 SERDATA,x
+	and #$01
+	beq .r
+	sta+3 SERDATA+1,x
+	bra .l
+.r	plx
+	pla
+	rts
+
+	!zone
+can2				; after a CAN: another within a second? Z if so
+	+GETC 1000
+	cmp #CAN
+	rts
+
+	!zone
+sendcan				; 8 CANs and 8 backspaces: the other end stops
+	ldx #8
+	lda #CAN
+.c	jsr tx
+	dex
+	bne .c
+	ldx #8
+	lda #8
+.b	jsr tx
+	dex
+	bne .b
+	rts
+
+	!zone
+crc16				; the byte A into the CRC crc (XMODEM's, $1021). Keeps A, X, Y
+	phx
+	pha
+	eor crc+1
+	rep #$20
+	!al
+	and #$00ff
+	asl
+	tax
+	lda crc
+	xba
+	and #$ff00
+	eor crctab,x
+	sta crc
+	sep #$20
+	!as
+	pla
+	plx
+	rts
+
+	!zone
+div10				; val / 10: val the quotient, A the remainder. Keeps Y
+	ldx #32
+	stz rem
+.l	rep #$20
+	!al
+	asl val
+	rol val+2
+	sep #$20
+	!as
+	rol rem
+	lda rem
+	cmp #10
+	bcc .n
+	sbc #10
+	sta rem
+	inc val
+.n	dex
+	bne .l
+	lda rem
+	rts
+
+	!zone
+decstr				; val in decimal, zero ended, in DECBUF: X = where it starts in it
+	ldx #11
+	lda #0
+	sta DECBUF,x
+.l	phx
+	jsr div10
+	plx
+	ora #'0'
+	dex
+	sta DECBUF,x
+	rep #$20
+	!al
+	lda val
+	ora val+2
+	sep #$20
+	!as
+	bne .l
+	rts
+
+	!zone
+prdec				; val in decimal to the console
+	jsr decstr
+.l	lda DECBUF,x
+	beq .r
+	jsr emit
+	inx
+	bra .l
+.r	rts
+
+	!zone
+parsedec			; the number at DATABUF+X (after spaces): val
+	rep #$20
+	!al
+	stz val
+	stz val+2
+	sep #$20
+	!as
+.sp	lda DATABUF,x
+	cmp #' '
+	bne .l
+	inx
+	bra .sp
+.l	lda DATABUF,x
+	sec
+	sbc #'0'
+	cmp #10
+	bcs .r
+	inx
+	pha
+	rep #$20
+	!al
+	lda val				; val * 10
+	sta mtmp
+	lda val+2
+	sta mtmp2
+	asl val
+	rol val+2
+	asl val
+	rol val+2
+	lda val
+	clc
+	adc mtmp
+	sta val
+	lda val+2
+	adc mtmp2
+	sta val+2
+	asl val
+	rol val+2
+	sep #$20
+	!as
+	pla				; + the digit
+	rep #$20
+	!al
+	and #$00ff
+	clc
+	adc val
+	sta val
+	lda val+2
+	adc #0
+	sta val+2
+	sep #$20
+	!as
+	bra .l
+.r	rts
+
+; ---------------------------------------------------------------- XMODEM and YMODEM
+
+	!zone
+xsend				; XMODEM: the file xref
+	jsr drain			; (Cs from before are stale)
+	jsr xwaitc
+	bne .r
+	lda #1
+	sta blk
+	jmp xdata
+.r	rts
+
+	!zone
+ysend				; YMODEM: block 0 (the name and size), the file, then an empty block 0
+	jsr drain
+	jsr xwaitc
+	beq +
+	rts
++	jsr clr128
+	lda XNAME
+	sta pcnt
+.n	lda XNAME+1,x
+	sta DATABUF,x
+	inx
+	dec pcnt
+	bne .n
+	inx				; (the name's zero)
+	phx
+	+MOV32 val, xsize
+	jsr decstr
+	ply
+.s	lda DECBUF,x
+	phx
+	tyx
+	sta DATABUF,x
+	plx
+	inx
+	iny
+	cmp #0
+	bne .s
+	stz blk
+	ldx #128
+	stx cnt
+	jsr xputblk
+	bne .r
+	jsr xwaitc
+	bne .r
+	lda #1
+	sta blk
+	jsr xdata
+	bne .r
+	jsr xwaitc			; the end of the batch: an empty block 0, sent
+	bne .r				; once (lrzsz's rb doesn't acknowledge it)
+	jsr clr128
+	stz blk
+	ldx #128
+	stx cnt
+	jsr xsendblk
+	+GETC 2000
+	lda #0
+.r	rts
+
+	!zone
+clr128				; DATABUF's first 128 bytes zeroed: X = 0
+	ldx #127
+	lda #0
+.z	sta DATABUF,x
+	dex
+	bpl .z
+	ldx #0
+	rts
+
+	!zone
+xwaitc				; the receiver's C (CRC) or NAK (checksum), within a minute: A = 0
+	lda #60				; or R_...
+	sta n4
+.w	+GETC 1000
+	bcs .t
+	cmp #'C'
+	beq .crc
+	cmp #NAK
+	beq .sum
+	cmp #CAN
+	bne .w
+	jsr can2
+	bne .w
+	lda #R_CANCEL
+	rts
+.t	cmp #2
+	beq .can
+	dec n4
+	bne .w
+	lda #R_FAIL
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+.crc	lda #$ff
+	sta crcmode
+	bra .ok
+.sum	stz crcmode
+.ok	jsr drain
+	lda #0
+	rts
+
+	!zone
+xdata				; the file from its mark, block blk on (1K with the CRC, else 128),
+.next	ldx #1024			; then EOT: A = 0 or R_...
+	lda crcmode
+	bne .rd
+	ldx #128
+.rd	stx cnt
+	lda xref
+	ldy #DATABUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	bcc .got
+	cmp #$4c			; the end of the file
+	beq .eot
+.ferr	jsr sendcan
+	lda #R_FILE
+	rts
+.got	rep #$20			; rdcnt = what was read, cnt = the block's size
+	!al
+	lda+3 PARMS+7
+	sta rdcnt
+	beq .eot16
+	cmp #129
+	bcs .pad
+	lda #128
+	sta cnt
+.pad	ldx rdcnt
+	sep #$20
+	!as
+.p	cpx cnt
+	bcs .send
+	lda #$1a
+	sta DATABUF,x
+	inx
+	bra .p
+.send	jsr xputblk
+	bne .r
+	+ADD32 xbytes, rdcnt
+	inc blk
+	jsr xprog
+	bra .next
+.eot16	sep #$20
+	!as
+.eot	lda #10
+	sta n4b
+.e	lda #EOT
+	jsr tx
+	+GETC 5000
+	bcs .et
+	cmp #ACK
+	beq .done
+	bra .en
+.et	cmp #2
+	beq .can
+.en	dec n4b
+	bne .e
+	lda #R_FAIL
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+.done	lda #0
+.r	rts
+
+	!zone
+xputblk				; send the block (blk, cnt bytes of DATABUF) until the receiver
+	lda #10				; takes it: A = 0 or R_...
+	sta n4
+.try	jsr keycancel
+	bne .can
+	jsr xsendblk
+.wait	+GETC 10000
+	bcs .to
+	cmp #ACK
+	beq .ok
+	cmp #NAK
+	beq .again
+	cmp #CAN
+	bne .wait
+	jsr can2
+	bne .wait
+	lda #R_CANCEL
+	rts
+.to	cmp #2
+	beq .can
+.again	dec n4
+	bne .try
+	jsr sendcan
+	lda #R_FAIL
+	rts
+.ok	lda #0
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+
+	!zone
+xsendblk			; block blk: SOH or XSTX, the number, its complement, cnt bytes of
+	lda #SOH			; DATABUF, the CRC or checksum
+	ldx cnt
+	cpx #128
+	beq .h
+	lda #XSTX
+.h	jsr tx
+	lda blk
+	jsr tx
+	eor #$ff
+	jsr tx
+	rep #$20
+	!al
+	stz crc
+	sep #$20
+	!as
+	stz sum
+	ldx #0
+.b	lda DATABUF,x
+	jsr tx
+	jsr crc16
+	clc
+	adc sum
+	sta sum
+	inx
+	cpx cnt
+	bcc .b
+	lda crcmode
+	beq .sum
+	lda crc+1
+	jsr tx
+	lda crc
+	jmp tx
+.sum	lda sum
+	jmp tx
+
+	!zone
+xrecv				; XMODEM into the file xref
+	rep #$20
+	!al
+	stz xsize
+	stz xsize+2
+	sep #$20
+	!as
+	lda #1
+	sta blk
+	lda #$ff
+	sta crcmode
+	stz n4
+.start	lda crcmode
+	beq .nak
+	lda #'C'
+	bra .s
+.nak	lda #NAK
+.s	jsr tx
+	+GETC 3000
+	bcs .t
+	cmp #SOH
+	beq .blk
+	cmp #XSTX
+	beq .blk
+	cmp #CAN
+	bne .start
+	jsr can2
+	bne .start
+	lda #R_CANCEL
+	rts
+.blk	clc
+	jmp xblocks
+.t	cmp #2
+	beq .can
+	inc n4
+	lda n4
+	cmp #3				; (three Cs unanswered: a checksum instead)
+	bne .n3
+	stz crcmode
+.n3	lda n4
+	cmp #20
+	bcc .start
+	lda #R_FAIL
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+
+	!zone
+yrecv				; YMODEM: files until an empty block 0
+.file	lda #$ff
+	sta crcmode
+	stz n4
+.c	lda #'C'
+	jsr tx
+	+GETC 3000
+	bcs .ct
+	cmp #SOH
+	beq .b0
+	cmp #XSTX
+	beq .b0
+	cmp #CAN
+	bne .c
+	jsr can2
+	bne .c
+	lda #R_CANCEL
+	rts
+.ct	cmp #2
+	beq .can
+	inc n4
+	lda n4
+	cmp #20
+	bcc .c
+	lda #R_FAIL
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+.b0	jsr rblock
+	bcs .bad
+	lda rbnum
+	bne .bad
+	lda DATABUF
+	beq .end			; no name: the batch is over
+	lda #0
+	sta DATABUF+127
+	ldx #0
+	jsr cleanname
+	ldx #0
+.z	lda DATABUF,x
+	inx
+	cmp #0
+	bne .z
+	jsr parsedec
+	+MOV32 xsize, val
+	jsr newfile
+	bcc .open
+	jsr sendcan
+	lda #R_FILE
+	rts
+.open	jsr pathname
+	rep #$20
+	!al
+	stz zpos
+	stz zpos+2
+	sep #$20
+	!as
+	jsr xprog
+	lda #ACK
+	jsr tx
+	lda #1
+	sta blk
+	lda #'C'
+	jsr tx
+	sec
+	jsr xblocks
+	pha
+	jsr xclose
+	pla
+	bne .r
+	rep #$20
+	!al
+	inc xfiles
+	sep #$20
+	!as
+	jmp .file
+.end	lda #ACK
+	jsr tx
+	lda #0
+.r	rts
+.bad	lda xcancel
+	beq +
+	jmp .can
++	+TMO 500
+	jsr purge
+	jmp .c
+
+	!zone
+xblocks				; blocks from blk on, until EOT, into xref (at most xsize bytes if
+	stz n4				; it isn't 0). Carry clear: A = the first block's header; carry
+	bcc .blk			; set: none yet. A = 0 or R_...
+.next	jsr keycancel
+	beq .j18_1998
+	jmp .can
+.j18_1998
+	+GETC 10000
+	bcc .j16_2000
+	jmp .to
+.j16_2000
+	cmp #SOH
+	beq .blk
+	cmp #XSTX
+	beq .blk
+	cmp #EOT
+	bne .j14_2006
+	jmp .eot
+.j14_2006
+	cmp #CAN
+	bne .next
+	jsr can2
+	bne .next
+	lda #R_CANCEL
+	rts
+.blk	jsr rblock
+	bcc .j12_2014
+	jmp .bad
+.j12_2014
+	lda rbnum
+	cmp blk
+	beq .new
+	inc
+	cmp blk
+	beq .ack			; (the last one again)
+	jsr sendcan
+	lda #R_FAIL
+	rts
+.new	rep #$20
+	!al
+	lda cnt
+	sta w1
+	lda xsize
+	ora xsize+2
+	beq .w
+	lda xsize			; no further than the size
+	sec
+	sbc zpos
+	sta val
+	lda xsize+2
+	sbc zpos+2
+	sta val+2
+	bpl .l
+	stz val
+	stz val+2
+.l	lda val+2
+	bne .w
+	lda val
+	cmp w1
+	bcs .w
+	sta w1
+.w	lda w1
+	sep #$20
+	!as
+	beq .cnt
+	ldx w1
+	ldy #DATABUF & $ffff
+	jsr fwrite
+	bcc .cnt
+	jsr sendcan
+	lda #R_FILE
+	rts
+.cnt	+ADD32 zpos, w1
+	+ADD32 xbytes, w1
+	inc blk
+	jsr xprog
+.ack	lda #ACK
+	jsr tx
+	stz n4
+	jmp .next
+.eot	lda #ACK
+	jsr tx
+	lda #0
+	rts
+.to	cmp #2
+	beq .can
+.bad	lda xcancel
+	bne .can
+	+TMO 500
+	jsr purge
+	inc n4
+	lda n4
+	cmp #10
+	bcs .fail
+	lda blk				; (nothing yet: ask again for a CRC)
+	cmp #1
+	bne .nak0
+	lda crcmode
+	beq .nak0
+	lda #'C'
+	bra .nak
+.nak0	lda #NAK
+.nak	jsr tx
+	jmp .next
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+.fail	jsr sendcan
+	lda #R_FAIL
+	rts
+
+	!zone
+rblock				; the rest of a block after its header A (SOH or XSTX): its number
+	ldx #128			; in rbnum, the data in DATABUF, cnt its size. Carry clear if
+	cmp #SOH			; it's good
+	beq .n
+	ldx #1024
+.n	stx cnt
+	+GETC 1000
+	bcc .j10_2105
+	jmp .bad
+.j10_2105
+	sta rbnum
+	+GETC 1000
+	bcs .bad
+	eor #$ff
+	stz bad
+	cmp rbnum
+	beq +
+	inc bad
++	rep #$20
+	!al
+	stz crc
+	sep #$20
+	!as
+	stz sum
+	ldx #0
+.b	+GETC 1000
+	bcs .bad
+	sta DATABUF,x
+	jsr crc16
+	clc
+	adc sum
+	sta sum
+	inx
+	cpx cnt
+	bcc .b
+	+GETC 1000
+	bcs .bad
+	pha
+	lda crcmode
+	beq .sum
+	pla
+	jsr crc16
+	+GETC 1000
+	bcs .bad
+	jsr crc16
+	rep #$20
+	!al
+	lda crc
+	sep #$20
+	!as
+	bne .bad
+	bra .chk
+.sum	pla
+	cmp sum
+	bne .bad
+.chk	lda bad
+	bne .bad
+	clc
+	rts
+.bad	sec
+	rts
+
+; ---------------------------------------------------------------- ZMODEM
+
+	!zone
+zsend				; ZMODEM: the file xref
+	ldx #s_rz
+	jsr sends
+	lda #10
+	sta xtries
+.rq	jsr zpos0
+	lda #ZRQINIT
+	jsr zsendhex
+.w	+TMO 5000
+	jsr zgethdr
+	bcs .werr
+	cmp #ZRINIT
+	beq .init
+	cmp #ZCHALLENGE			; (answered with its number)
+	bne .w
+	lda #ZACK
+	jsr zsendhex
+	bra .w
+.werr	cmp #2
+	bne +
+	jmp .can
++	dec xtries
+	bne .rq
+	jmp .fail
+.init	lda zhdr+4
+	sta zflags
+	rep #$20			; the receiver's buffer (0: it streams)
+	!al
+	lda zhdr+1
+	sta zbuflen
+	sep #$20
+	!as
+	lda #10
+	sta xtries
+.file	jsr zpos0			; ZFILE, binary, then "name", 0, the size, 0
+	lda #1				; (ZCBIN)
+	sta zhdr+4
+	lda #ZFILE
+	jsr zsendbin
+	lda XNAME
+	sta pcnt
+	ldx #0
+.n	lda XNAME+1,x
+	sta PKTBUF,x
+	inx
+	dec pcnt
+	bne .n
+	lda #0
+	sta PKTBUF,x
+	inx
+	phx
+	+MOV32 val, xsize
+	jsr decstr
+	ply
+.s	lda DECBUF,x
+	phx
+	tyx
+	sta PKTBUF,x
+	plx
+	inx
+	iny
+	cmp #0
+	bne .s
+	sty cnt
+	lda #ZCRCW
+	sta zendc
+	ldx #PKTBUF & $ffff
+	jsr zsenddata
+.fw	+TMO 10000
+	jsr zgethdr
+	bcs .ferr
+	cmp #ZRPOS
+	beq .rpos
+	cmp #ZSKIP
+	bne +
+	jmp .fin
++	cmp #ZRINIT			; (it didn't get the ZFILE)
+	bne .fw
+.ferr	cmp #2
+	bne +
+	jmp .can
++	dec xtries
+	bne .file
+	jmp .fail
+.rpos	jsr zgetpos			; start (again) from where it says
+	+MOV32 zpos, val
+	+MOV32 xbytes, val
+	jsr seek
+	bcc +
+	jmp .ffail
++	dec xtries
+	bne .data
+	jmp .fail
+.data	jsr zposz
+	lda #ZDATA
+	jsr zsendbin
+.dl	jsr keycancel
+	beq +
+	jmp .can
++	jsr rxany			; something from the receiver: ZRPOS?
+	beq .rd
+	+TMO 200
+	jsr zgethdr
+	bcc .dh
+	cmp #2
+	bne .rd
+	jmp .can
+.dh	cmp #ZRPOS
+	beq .rpos
+.rd	lda xref
+	ldx #1024
+	ldy #DATABUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	bcc .got
+	cmp #$4c
+	beq +
+	jmp .ffail
++	ldx #0
+	stx cnt
+	jmp .last
+.got	jsr transcount
+	rep #$20			; zpos + cnt >= xsize: the last
+	!al
+	lda zpos
+	clc
+	adc cnt
+	sta val
+	lda zpos+2
+	adc #0
+	sta val+2
+	cmp xsize+2
+	bne .cmp
+	lda val
+	cmp xsize
+.cmp	sep #$20
+	!as
+	bcs .last
+	lda #ZCRCG			; (streaming, or an ACK each time)
+	ldx zbuflen
+	beq .sd
+	lda #ZCRCW
+.sd	sta zendc
+	ldx #DATABUF & $ffff
+	jsr zsenddata
+	+ADD32 zpos, cnt
+	+ADD32 xbytes, cnt
+	jsr xprog
+	lda zendc
+	cmp #ZCRCW
+	beq .aw
+	jmp .dl
+.aw	+TMO 10000
+	jsr zgethdr
+	bcs .aerr
+	cmp #ZACK
+	bne +
+	jmp .dl
++	cmp #ZRPOS
+	bne .aw
+	jmp .rpos
+.aerr	cmp #2
+	bne +
+	jmp .can
++	jmp .fail
+.last	lda #ZCRCE
+	sta zendc
+	ldx #DATABUF & $ffff
+	jsr zsenddata
+	+ADD32 zpos, cnt
+	+ADD32 xbytes, cnt
+	jsr xprog
+	lda #10
+	sta xtries
+.eof	jsr zposz
+	lda #ZEOF
+	jsr zsendbin
+.ew	+TMO 10000
+	jsr zgethdr
+	bcs .eerr
+	cmp #ZRINIT
+	beq .fin
+	cmp #ZRPOS
+	bne .ew
+	jmp .rpos
+.eerr	cmp #2
+	beq .can
+	dec xtries
+	bne .eof
+	bra .fail
+.fin	lda #4
+	sta xtries
+.fl	jsr zpos0
+	lda #ZFIN
+	jsr zsendhex
+	+TMO 5000
+	jsr zgethdr
+	bcs .fe
+	cmp #ZFIN
+	beq .oo
+	bra .fn
+.fe	cmp #2
+	beq .can
+.fn	dec xtries
+	bne .fl
+.oo	lda #'O'
+	jsr tx
+	jsr tx
+	lda #0
+	rts
+.can	jsr sendcan
+	lda #R_CANCEL
+	rts
+.fail	jsr sendcan
+	lda #R_FAIL
+	rts
+.ffail	jsr sendcan
+	lda #R_FILE
+	rts
+
+	!zone
+zrecv				; ZMODEM: files until ZFIN
+	stz xref
+	lda #10
+	sta xtries
+.init	jsr zpos0
+	lda #3				; ZF0: CANFDX | CANOVIO (no CRC-32)
+	sta zhdr+4
+	lda #ZRINIT
+	jsr zsendhex
+.hdr	+TMO 10000
+	jsr zgethdr
+	bcs .err
+	cmp #ZRQINIT
+	beq .init
+	cmp #ZSINIT
+	beq .sinit
+	cmp #ZFILE
+	beq .file
+	cmp #ZDATA
+	bne +
+	jmp .data
++	cmp #ZEOF
+	bne +
+	jmp .eof
++	cmp #ZFIN
+	bne +
+	jmp .fin
++	cmp #ZCAN
+	bne +
+	jmp .rcan
++	cmp #ZABORT
+	bne .hdr
+	jmp .rcan
+.err	cmp #2
+	bne +
+	jmp .can
++	dec xtries
+	bne +
+	jmp .fail
++	lda xref			; in a file: ask for the data again
+	beq .init
+	jmp .rpos
+.sinit	jsr zrecvdata			; (its attention string isn't used)
+	jsr zpos0
+	lda #1
+	sta zhdr+1
+	lda #ZACK
+	jsr zsendhex
+	bra .hdr
+.file	jsr zrecvdata
+	bcs .err
+	jsr xclose
+	ldx cnt
+	lda #0
+	sta DATABUF,x
+	ldx #0
+	jsr cleanname
+	ldx #0
+.z	lda DATABUF,x
+	inx
+	cmp #0
+	bne .z
+	jsr parsedec
+	+MOV32 xsize, val
+	jsr newfile
+	bcc +
+	jmp .nofile
++	jsr pathname
+	rep #$20
+	!al
+	stz zpos
+	stz zpos+2
+	sep #$20
+	!as
+	jsr xprog
+	lda #10
+	sta xtries
+.rpos	jsr zposz
+	lda #ZRPOS
+	jsr zsendhex
+	jmp .hdr
+.data	lda xref
+	bne +
+	jmp .hdr
++	jsr zgetpos
+	jsr zposeq
+	bne .rpos
+.sub	jsr keycancel
+	beq +
+	jmp .can
++	jsr zrecvdata
+	bcs .suberr
+	ldx cnt
+	beq .nw
+	ldy #DATABUF & $ffff
+	jsr fwrite
+	bcs .ferr
+	+ADD32 zpos, cnt
+	+ADD32 xbytes, cnt
+	jsr xprog
+.nw	lda #10
+	sta xtries
+	lda zrend
+	cmp #ZCRCG
+	beq .sub
+	cmp #ZCRCE
+	bne +
+	jmp .hdr
++	jsr zposz			; ZCRCQ and ZCRCW want a ZACK
+	lda #ZACK
+	jsr zsendhex
+	lda zrend
+	cmp #ZCRCQ
+	beq .sub
+	jmp .hdr
+.ferr	jsr sendcan
+	lda #R_FILE
+	rts
+.suberr	cmp #2
+	beq .can
+	dec xtries
+	beq .fail
+	+TMO 200
+	jsr purge
+	jmp .rpos
+.eof	lda xref
+	bne +
+	jmp .init
++	jsr zgetpos
+	jsr zposeq
+	beq +
+	jmp .hdr
++	jsr xclose
+	rep #$20
+	!al
+	inc xfiles
+	sep #$20
+	!as
+	lda #10
+	sta xtries
+	jmp .init
+.fin	jsr zpos0
+	lda #ZFIN
+	jsr zsendhex
+	+TMO 500			; ("OO")
+	jsr purge
+	lda #0
+	rts
+.nofile	jsr sendcan
+	lda #R_FILE
+	rts
+.can	jsr sendcan
+.rcan	lda #R_CANCEL
+	rts
+.fail	jsr sendcan
+	lda #R_FAIL
+	rts
+
+	!zone
+zpos0				; zhdr+1..4 = 0
+	rep #$20
+	!al
+	stz zhdr+1
+	stz zhdr+3
+	sep #$20
+	!as
+	rts
+
+	!zone
+zposz				; zhdr+1..4 = zpos, low byte first
+	rep #$20
+	!al
+	lda zpos
+	sta zhdr+1
+	lda zpos+2
+	sta zhdr+3
+	sep #$20
+	!as
+	rts
+
+	!zone
+zgetpos				; val = zhdr+1..4
+	rep #$20
+	!al
+	lda zhdr+1
+	sta val
+	lda zhdr+3
+	sta val+2
+	sep #$20
+	!as
+	rts
+
+	!zone
+zposeq				; val = zpos? Z if so
+	rep #$20
+	!al
+	lda val
+	cmp zpos
+	bne .r
+	lda val+2
+	cmp zpos+2
+.r	sep #$20
+	!as
+	rts
+
+	!zone
+zsendhex			; a hex header: type A, zhdr+1..4
+	sta zhdr
+	lda #ZPAD
+	jsr tx
+	jsr tx
+	lda #ZDLE
+	jsr tx
+	lda #ZHEX
+	jsr tx
+	rep #$20
+	!al
+	stz crc
+	sep #$20
+	!as
+	ldx #0
+.b	lda zhdr,x
+	jsr crc16
+	jsr sendhex
+	inx
+	cpx #5
+	bcc .b
+	lda crc+1
+	jsr sendhex
+	lda crc
+	jsr sendhex
+	lda #13
+	jsr tx
+	lda #$8a
+	jsr tx
+	lda zhdr
+	cmp #ZFIN
+	beq .r
+	cmp #ZACK
+	beq .r
+	lda #$11			; XON
+	jsr tx
+.r	rts
+
+	!zone
+sendhex				; A as two lower case hex digits. Keeps A, X, Y
+	pha
+	lsr
+	lsr
+	lsr
+	lsr
+	jsr .d
+	lda 1,s
+	jsr .d
+	pla
+	rts
+.d	and #$0f
+	cmp #10
+	bcc .s
+	adc #'a'-'0'-10-1
+.s	adc #'0'
+	jmp tx
+
+	!zone
+zsendbin			; a binary header, CRC-16: type A, zhdr+1..4
+	sta zhdr
+	lda #ZPAD
+	jsr tx
+	lda #ZDLE
+	jsr tx
+	lda #ZBIN
+	jsr tx
+	rep #$20
+	!al
+	stz crc
+	sep #$20
+	!as
+	ldx #0
+.b	lda zhdr,x
+	jsr crc16
+	jsr zsendesc
+	inx
+	cpx #5
+	bcc .b
+	lda crc+1
+	jsr zsendesc
+	lda crc
+	jmp zsendesc
+
+	!zone
+zsendesc			; A, after a ZDLE if it needs one. Keeps A, X, Y
+	pha
+	and #$7f
+	cmp #$10
+	beq .e
+	cmp #$11
+	beq .e
+	cmp #$13
+	beq .e
+	cmp #$0d
+	beq .e
+	cmp #ZDLE
+	beq .e
+	pla
+	jmp tx
+.e	lda #ZDLE
+	jsr tx
+	pla
+	eor #$40
+	jsr tx
+	eor #$40
+	rts
+
+	!zone
+zsenddata			; a data subpacket: cnt bytes at X (bank $DE), the end zendc
+	rep #$20			; (ZCRCE ...), CRC-16
+	!al
+	stz crc
+	txa
+	clc
+	adc cnt
+	sta zsende
+	sep #$20
+	!as
+.b	cpx zsende
+	bcs .e
+	lda $de0000,x
+	jsr crc16
+	jsr zsendesc
+	inx
+	bra .b
+.e	lda #ZDLE
+	jsr tx
+	lda zendc
+	jsr tx
+	jsr crc16
+	lda crc+1
+	jsr zsendesc
+	lda crc
+	jsr zsendesc
+	lda zendc
+	cmp #ZCRCW
+	bne .r
+	lda #$11
+	jsr tx
+.r	rts
+
+	!zone
+zraw				; a byte within tmo ms, XON and XOFF dropped (as getc)
+	jsr getc
+	bcs .r
+	cmp #$11
+	beq zraw
+	cmp #$13
+	beq zraw
+	cmp #$91
+	beq zraw
+	cmp #$93
+	beq zraw
+	clc
+.r	rts
+
+	!zone
+zgetc				; a data byte, ZDLE undone, within 2 s: carry clear, A the byte and
+	+TMO 2000			; zend 0, or zend = A = the subpacket's end (ZCRCE ...);
+	jsr zraw			; carry set: A = 1 the time ran out, 2 cancelled, 3 nonsense
+	bcs .r
+	stz zend
+	cmp #ZDLE
+	beq .z
+	clc
+	rts
+.z	jsr zraw
+	bcs .r
+	cmp #ZDLE			; CAN CAN ...: five of them cancel
+	bne .nc
+	lda #3
+	sta zcc
+.cc	jsr zraw
+	bcs .r
+	cmp #ZDLE
+	bne .bad
+	dec zcc
+	bne .cc
+	lda #2
+	sec
+	rts
+.nc	cmp #ZCRCE
+	bcc .x
+	cmp #ZCRCW+1
+	bcs .x
+	sta zend
+	clc
+	rts
+.x	cmp #'l'
+	bne .nl
+	lda #$7f
+	clc
+	rts
+.nl	cmp #'m'
+	bne .nm
+	lda #$ff
+	clc
+	rts
+.nm	bit #$40
+	beq .bad
+	bit #$20
+	bne .bad
+	eor #$40
+	clc
+	rts
+.bad	lda #3
+	sec
+.r	rts
+
+	!zone
+zhexbyte			; two hex digits: carry clear and A the byte (else as zgetc)
+	jsr .dig
+	bcs .r
+	asl
+	asl
+	asl
+	asl
+	sta zhx
+	jsr .dig
+	bcs .r
+	ora zhx
+	clc
+.r	rts
+.dig	+TMO 2000
+	jsr zraw
+	bcs .r2
+	sec
+	sbc #'0'
+	cmp #10
+	bcc .ok
+	sbc #'a'-'0'
+	cmp #6
+	bcs .bad
+	adc #10
+.ok	clc
+	rts
+.bad	lda #3
+	sec
+.r2	rts
+
+	!zone
+zgethdr				; a header, each byte within tmo ms: carry clear and A its type
+	rep #$20			; (zhdr); carry set: A = 1 nothing, 2 cancelled, 3 a bad one
+	!al
+	lda tmo
+	sta zht
+	lda #1400			; (the rubbish it will pass over)
+	sta zskip
+	sep #$20
+	!as
+	stz zcans			; (CANs in a row)
+.s	jsr .raw
+	bcc .j7_2840
+	jmp .r
+.j7_2840
+.s1	cmp #ZPAD
+	beq .pad
+	cmp #CAN
+	bne .nc
+	inc zcans
+	lda zcans
+	cmp #5
+	bcc .cnt
+	lda #2
+	sec
+	rts
+.nc	stz zcans
+.cnt	rep #$20
+	!al
+	dec zskip
+	sep #$20
+	!as
+	bne .s
+	lda #1
+	sec
+	rts
+.pad	jsr .raw
+	bcc .j5_2863
+	jmp .r
+.j5_2863
+	cmp #ZPAD
+	beq .pad
+	cmp #ZDLE
+	bne .s1
+	jsr .raw
+	bcc .j3_2869
+	jmp .r
+.j3_2869
+	cmp #ZBIN
+	beq .bin
+	cmp #ZHEX
+	bne .s1
+	rep #$20			; hex: 5 bytes and the CRC, as 14 digits
+	!al
+	stz crc
+	sep #$20
+	!as
+	ldx #0
+.hb	jsr zhexbyte
+	bcs .r
+	jsr crc16
+	sta zhdr,x
+	inx
+	cpx #7
+	bcc .hb
+	lda crc
+	ora crc+1
+	bne .bad
+	+TMO 100			; then CR LF, if they've come
+	jsr zpeek
+	bcs .got
+	and #$7f
+	cmp #13
+	bne .got
+	jsr .take
+	+TMO 100
+	jsr zpeek
+	bcs .got
+	and #$7f
+	cmp #10
+	bne .got
+	jsr .take
+	bra .got
+.bin	rep #$20			; binary: 5 bytes and the CRC
+	!al
+	stz crc
+	sep #$20
+	!as
+	ldx #0
+.bb	jsr zgetc
+	bcs .r
+	pha
+	lda zend
+	bne .bbad
+	pla
+	jsr crc16
+	sta zhdr,x
+	inx
+	cpx #7
+	bcc .bb
+	lda crc
+	ora crc+1
+	bne .bad
+.got	lda zhdr
+	clc
+	rts
+.bbad	pla
+.bad	lda #3
+	sec
+.r	rts
+.raw	rep #$20
+	!al
+	lda zht
+	sta tmo
+	sep #$20
+	!as
+	jmp zraw
+.take	rep #$20			; (the byte zpeek left, taken)
+	!al
+	inc rxpos
+	sep #$20
+	!as
+	rts
+
+	!zone
+zpeek				; the next byte within tmo ms, left where it is (as getc)
+	jsr getc
+	bcs .r
+	rep #$20
+	!al
+	dec rxpos			; (it stays)
+	sep #$20
+	!as
+	clc
+.r	rts
+
+	!zone
+zrecvdata			; a data subpacket into DATABUF: cnt its length, carry clear and A
+	ldx #0				; = zrend = its end (ZCRCE ...), or as zgetc
+	rep #$20
+	!al
+	stz crc
+	sep #$20
+	!as
+.b	jsr zgetc
+	bcs .r
+	pha
+	lda zend
+	bne .end
+	pla
+	cpx #1024
+	bcs .bad
+	sta DATABUF,x
+	inx
+	jsr crc16
+	bra .b
+.end	pla
+	sta zrend
+	stx cnt
+	jsr crc16
+	jsr zgetc
+	bcs .r
+	pha
+	lda zend
+	bne .bad1
+	pla
+	jsr crc16
+	jsr zgetc
+	bcs .r
+	pha
+	lda zend
+	bne .bad1
+	pla
+	jsr crc16
+	lda crc
+	ora crc+1
+	bne .bad
+	lda zrend
+	clc
+	rts
+.bad1	pla
+.bad	lda #3
+	sec
+.r	rts
+
+; ---------------------------------------------------------------- Kermit
+
+	!zone
+ksend				; Kermit: S, F, the file in D packets, Z, B
+	jsr kdefaults
+	jsr kparams
+	lda #'S'
+	jsr kwaitack
+	bne .r
+	jsr ktheirs
+	jsr knext
+	lda XNAME			; F: the name
+	sta cnt
+	stz cnt+1
+	sta pcnt
+	ldx #0
+.n	lda XNAME+1,x
+	sta KSBUF,x
+	inx
+	dec pcnt
+	bne .n
+	lda #'F'
+	jsr kwaitack
+	bne .r
+	jsr knext
+	rep #$20
+	!al
+	stz dbpos
+	stz dblen
+	sep #$20
+	!as
+	stz xeof
+.d	jsr kfill
+	bne .r
+	ldx cnt
+	beq .z
+	lda #'D'
+	jsr kwaitack
+	bne .r
+	+ADD32 xbytes, kraw
+	jsr xprog
+	jsr knext
+	bra .d
+.z	ldx #0
+	stx cnt
+	lda #'Z'
+	jsr kwaitack
+	bne .r
+	jsr knext
+	ldx #0
+	stx cnt
+	lda #'B'
+	jmp kwaitack
+.r	rts
+
+	!zone
+krecv				; Kermit: files until B
+	jsr kdefaults
+	lda #20
+	sta xtries
+.s	+TMO 5000			; the S packet
+	jsr krpack
+	bcc .j1_3069
+	jmp .serr
+.j1_3069
+	cmp #'S'
+	bne .s
+	jsr ktheirs
+	lda krseq
+	sta kseq
+	jsr kparams
+	lda #'Y'
+	jsr kspack
+	jsr knext
+	lda #10
+	sta xtries
+.p	jsr keycancel
+	beq +
+	jmp .can
++	+TMO 5000
+	jsr krpack
+	bcc +
+	jmp .perr
++	lda krseq
+	cmp kseq
+	beq .cur
+	inc				; the last one again: acknowledge it again
+	and #63
+	cmp kseq
+	bne .p
+	lda kseq
+	pha
+	lda krseq
+	sta kseq
+	ldx #0
+	stx cnt
+	lda ktype
+	cmp #'S'
+	bne .ra
+	jsr kparams
+.ra	lda #'Y'
+	jsr kspack
+	pla
+	sta kseq
+	bra .p
+.cur	lda #10
+	sta xtries
+	lda ktype
+	cmp #'F'
+	beq .f
+	cmp #'D'
+	beq .d
+	cmp #'Z'
+	beq .z
+	cmp #'B'
+	beq .b
+	cmp #'E'
+	bne .ack
+	jmp .rfail
+.f	jsr kdecode
+	ldx n3
+	lda #0
+	sta DATABUF,x
+	jsr xclose
+	ldx #0
+	jsr cleanname
+	jsr newfile
+	bcc .j28_3150
+	jmp .nofile
+.j28_3150
+	jsr pathname
+	rep #$20
+	!al
+	stz xsize
+	stz xsize+2
+	sep #$20
+	!as
+	jsr xprog
+	bra .ack
+.d	lda xref
+	beq .ack
+	jsr kdecode
+	ldx n3
+	beq .ack
+	ldy #DATABUF & $ffff
+	jsr fwrite
+	bcs .ferr
+	+ADD32 xbytes, n3
+	jsr xprog
+	bra .ack
+.z	lda xref
+	beq .ack
+	jsr xclose
+	rep #$20
+	!al
+	inc xfiles
+	sep #$20
+	!as
+.ack	ldx #0
+	stx cnt
+	lda #'Y'
+	jsr kspack
+	jsr knext
+	jmp .p
+.b	ldx #0
+	stx cnt
+	lda #'Y'
+	jsr kspack
+	lda #0
+	rts
+.perr	cmp #2
+	beq .can
+	dec xtries
+	beq .fail
+	ldx #0
+	stx cnt
+	lda #'N'
+	jsr kspack
+	jmp .p
+.serr	cmp #2
+	beq .can
+	dec xtries
+	beq .fail
+	jmp .s
+.nofile
+.ferr	jsr kerror
+	lda #R_FILE
+	rts
+.can	jsr kerror
+	lda #R_CANCEL
+	rts
+.fail
+.rfail	lda #R_FAIL
+	rts
+
+	!zone
+kdefaults			; before the other end's parameters are known
+	stz kseq
+	lda #80
+	sta kmaxl
+	lda #13
+	sta keol
+	lda #'#'
+	sta kqctl
+	rts
+
+	!zone
+knext				; the next sequence number
+	lda kseq
+	inc
+	and #63
+	sta kseq
+	rts
+
+	!zone
+kparams				; ours in KSBUF: cnt. MAXL 94, TIME 10, no padding, EOL CR, QCTL #,
+	ldx #0				; no 8th bit quoting, the 1 character check, no repeats
+.c	lda s_kparams,x
+	beq .e
+	sta KSBUF,x
+	inx
+	bra .c
+.e	stx cnt
+	rts
+
+	!zone
+ktheirs				; the other end's, from the S packet or its ACK (PKTBUF, cnt bytes)
+	ldx cnt
+	beq .r
+	lda PKTBUF			; MAXL
+	sec
+	sbc #32
+	cmp #10
+	bcc .m
+	cmp #95
+	bcs .m
+	sta kmaxl
+.m	cpx #5
+	bcc .r
+	lda PKTBUF+4			; EOL
+	sec
+	sbc #32
+	beq .e
+	sta keol
+.e	cpx #6
+	bcc .r
+	lda PKTBUF+5			; QCTL
+	cmp #' '
+	beq .r
+	sta kqctl
+.r	rts
+
+	!zone
+kspack				; send a packet: type A, sequence kseq, cnt bytes of data at KSBUF
+	sta ktype
+	lda #SOH
+	jsr tx
+	lda cnt				; (sum: the checksum)
+	clc
+	adc #3+32
+	sta sum
+	jsr tx
+	lda kseq
+	clc
+	adc #32
+	jsr tx
+	clc
+	adc sum
+	sta sum
+	lda ktype
+	jsr tx
+	clc
+	adc sum
+	sta sum
+	ldx #0
+.b	cpx cnt
+	bcs .e
+	lda KSBUF,x
+	jsr tx
+	clc
+	adc sum
+	sta sum
+	inx
+	bra .b
+.e	lda sum
+	and #$c0
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc sum
+	and #$3f
+	clc
+	adc #32
+	jsr tx
+	lda keol
+	jmp tx
+
+	!zone
+krpack				; a packet within tmo ms: carry clear and A its type, krseq, cnt
+	rep #$20			; data bytes at PKTBUF (else as getc)
+	!al
+	lda tmo
+	sta zht
+	sep #$20
+	!as
+.soh	rep #$20
+	!al
+	lda zht
+	sta tmo
+	sep #$20
+	!as
+	jsr getc
+	bcc .j26_3337
+	jmp .r
+.j26_3337
+	cmp #SOH
+	bne .soh
+.len	+GETC 2000
+	bcc .j24_3341
+	jmp .r
+.j24_3341
+	cmp #SOH
+	beq .len
+	sta sum
+	sec
+	sbc #32
+	cmp #3
+	bcs .j22_3348
+	jmp .bad
+.j22_3348
+	cmp #95
+	bcc .j20_3350
+	jmp .bad
+.j20_3350
+	sec
+	sbc #3
+	sta cnt
+	stz cnt+1
+	+GETC 2000
+	bcs .r
+	cmp #SOH
+	beq .len
+	pha
+	clc
+	adc sum
+	sta sum
+	pla
+	sec
+	sbc #32
+	sta krseq
+	+GETC 2000
+	bcs .r
+	cmp #SOH
+	beq .len
+	sta ktype
+	clc
+	adc sum
+	sta sum
+	ldx #0
+.d	cpx cnt
+	bcs .de
+	+GETC 2000
+	bcs .r
+	cmp #SOH
+	beq .len
+	sta PKTBUF,x
+	clc
+	adc sum
+	sta sum
+	inx
+	bra .d
+.de	+GETC 2000
+	bcs .r
+	sta kchk
+	lda sum
+	and #$c0
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	lsr
+	clc
+	adc sum
+	and #$3f
+	clc
+	adc #32
+	cmp kchk
+	bne .bad
+	lda ktype
+	clc
+	rts
+.bad	lda #3
+	sec
+.r	rts
+
+	!zone
+kwaitack			; send the packet (type A, cnt bytes of KSBUF) until it's acknowledged:
+	sta ksave			; A = 0 (the ACK's data in PKTBUF, cnt) or R_...
+	rep #$20
+	!al
+	lda cnt
+	sta kslen
+	sep #$20
+	!as
+	lda #10
+	sta xtries
+.s	rep #$20
+	!al
+	lda kslen
+	sta cnt
+	sep #$20
+	!as
+	lda ksave
+	jsr kspack
+.w	+TMO 5000
+	jsr krpack
+	bcs .err
+	cmp #'Y'
+	bne .nn
+	lda krseq
+	cmp kseq
+	bne .w
+.ok	lda #0
+	rts
+.nn	cmp #'N'
+	bne .ne
+	lda kseq			; a NAK for the next one: this one arrived
+	inc
+	and #63
+	cmp krseq
+	beq .ok
+	bra .again
+.ne	cmp #'E'
+	bne .w
+	lda #R_FAIL
+	rts
+.err	cmp #2
+	beq .can
+.again	dec xtries
+	bne .s
+	lda #R_FAIL
+	rts
+.can	jsr kerror
+	lda #R_CANCEL
+	rts
+
+	!zone
+kerror				; an E packet: the other end stops
+	ldx #0
+.c	lda s_kcan,x
+	beq .e
+	sta KSBUF,x
+	inx
+	bra .c
+.e	stx cnt
+	lda #'E'
+	jmp kspack
+
+	!zone
+kfill				; KSBUF from the file, quoted: cnt its length (0 at the end), kraw the
+	ldy #0				; bytes it holds. A = 0 or R_FILE
+	rep #$20
+	!al
+	stz kraw
+	lda kmaxl
+	and #$00ff
+	sec
+	sbc #5				; (room for one more, quoted)
+	sta kroom
+	sep #$20
+	!as
+.l	cpy kroom
+	beq .go
+	bcs .r
+.go	jsr kbyte
+	bcs .end
+	sta kb
+	rep #$20
+	!al
+	inc kraw
+	sep #$20
+	!as
+	lda kb
+	and #$7f
+	cmp #32
+	bcc .ctl
+	cmp #127
+	beq .ctl
+	cmp #'#'
+	bne .p
+	lda #'#'
+	jsr .put
+	bra .p
+.ctl	lda #'#'
+	jsr .put
+	lda kb
+	eor #$40
+	sta kb
+.p	lda kb
+	jsr .put
+	bra .l
+.put	phx
+	tyx
+	sta KSBUF,x
+	plx
+	iny
+	rts
+.end	cmp #1
+	bne .ferr
+.r	sty cnt
+	lda #0
+	rts
+.ferr	sty cnt
+	lda #R_FILE
+	rts
+
+	!zone
+kbyte				; the file's next byte: carry clear and A; carry set and A = 1 at
+	phx				; its end, 3 if it can't be read. Keeps X, Y
+	phy
+	rep #$20
+	!al
+	lda dbpos
+	cmp dblen
+	sep #$20
+	!as
+	bcc .have
+	lda xeof
+	bne .end
+	lda xref
+	ldx #1024
+	ldy #DATABUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	sta kerr
+	php
+	rep #$20
+	!al
+	lda+3 PARMS+7
+	sta dblen
+	stz dbpos
+	sep #$20
+	!as
+	plp
+	bcc .have0
+	lda #$ff
+	sta xeof
+	lda kerr
+	cmp #$4c
+	beq .end
+	ply
+	plx
+	lda #3
+	sec
+	rts
+.have0	rep #$20
+	!al
+	lda dblen
+	sep #$20
+	!as
+	bne .have
+	lda #$ff
+	sta xeof
+.end	ply
+	plx
+	lda #1
+	sec
+	rts
+.have	rep #$20
+	!al
+	lda dbpos
+	inc dbpos
+	tax
+	sep #$20
+	!as
+	lda DATABUF,x
+	ply
+	plx
+	clc
+	rts
+
+	!zone
+kdecode				; PKTBUF's cnt bytes, unquoted, into DATABUF: n3 of them
+	ldx #0
+	ldy #0
+	rep #$20
+	!al
+	lda cnt
+	sta kleft
+.l	lda kleft
+	beq .r
+	dec kleft
+	sep #$20
+	!as
+	lda PKTBUF,x
+	inx
+	cmp kqctl
+	bne .s
+	rep #$20
+	!al
+	lda kleft
+	beq .r
+	dec kleft
+	sep #$20
+	!as
+	lda PKTBUF,x
+	inx
+	sta kb
+	and #$7f
+	cmp #$3f
+	bcc .s0
+	cmp #$60
+	bcs .s0
+	lda kb
+	eor #$40
+	bra .s
+.s0	lda kb
+.s	phx
+	tyx
+	sta DATABUF,x
+	plx
+	iny
+	rep #$20
+	!al
+	bra .l
+.r	sty n3
+	sep #$20
+	!as
+	rts
+
+; ---------------------------------------------------------------- the words
+
+	!zone
+s_sendp		!tx "Send a file: which protocol?",0
+s_recvp		!tx "Receive files: which protocol?",0
+s_protos	!tx "ZYXKA",0
+s_pnames	!tx "ZZMODEM",0,"YYMODEM",0,"XXMODEM",0,"KKermit",0,"AASCII",0
+t_proto		!byte 4
+		!tx "Z  ZMODEM",0
+		!byte 5
+		!tx "Y  YMODEM",0
+		!byte 6
+		!tx "X  XMODEM",0
+		!byte 7
+		!tx "K  Kermit",0
+		!byte 8
+		!tx "A  ASCII",0
+		!byte 10
+		!tx "Esc to leave.",0
+		!byte $ff
+s_bfile		!tx "Send which file?",0
+s_bdir		!tx "Receive into which directory?",0
+s_prefix	!tx "Prefix: ",0
+s_volumes	!tx "The volumes",0
+s_bkeys		!tx "Enter: open or choose   P: set the prefix   Esc: leave",0
+s_blank		!tx "                                                          ",0
+s_badpfx	!tx "That prefix can't be set. Press a key.",0
+s_here		!tx "(receive here)",0
+s_recvinto	!tx "Receive into",0
+t_recv		!byte 5
+		!tx "Enter  start",0
+		!byte 6
+		!tx "D      choose another directory",0
+		!byte 7
+		!tx "Esc    leave",0
+		!byte $ff
+s_saveas	!tx "Save as which file? ",0
+s_sending	!tx "sending",0
+s_receiving	!tx "receiving",0
+s_colon		!tx ": ",0
+s_file		!tx "File:  ",0
+s_bytes		!tx "Bytes: ",0
+s_of		!tx " of ",0
+s_pad		!tx "          ",0
+s_esccan	!tx "Esc cancels.",0
+s_rz		!tx "rz",13,0
+s_recdef	!tx "RECEIVED",0
+s_kparams	!tx "~* @-#N1 ",0
+s_kcan		!tx "Cancelled",0
+t_types		!byte $04
+		!tx "TXT"
+		!byte $06
+		!tx "BIN"
+		!byte $0f
+		!tx "DIR"
+		!byte $fc
+		!tx "BAS"
+		!byte $ff
+		!tx "SYS"
+		!byte $fa
+		!tx "INT"
+t_results	!16 s_r0, s_r1, s_r2, s_r3
+s_r0		!tx "Transfer complete.",0
+s_r1		!tx "Transfer cancelled.",0
+s_r2		!tx "Transfer failed: no answer, or too many errors.",0
+s_r3		!tx "Transfer stopped: a file couldn't be read or written.",0
+crctab				; each byte's CRC-16 ($1021), for crc16
+	!16 $0000,$1021,$2042,$3063,$4084,$50a5,$60c6,$70e7
+	!16 $8108,$9129,$a14a,$b16b,$c18c,$d1ad,$e1ce,$f1ef
+	!16 $1231,$0210,$3273,$2252,$52b5,$4294,$72f7,$62d6
+	!16 $9339,$8318,$b37b,$a35a,$d3bd,$c39c,$f3ff,$e3de
+	!16 $2462,$3443,$0420,$1401,$64e6,$74c7,$44a4,$5485
+	!16 $a56a,$b54b,$8528,$9509,$e5ee,$f5cf,$c5ac,$d58d
+	!16 $3653,$2672,$1611,$0630,$76d7,$66f6,$5695,$46b4
+	!16 $b75b,$a77a,$9719,$8738,$f7df,$e7fe,$d79d,$c7bc
+	!16 $48c4,$58e5,$6886,$78a7,$0840,$1861,$2802,$3823
+	!16 $c9cc,$d9ed,$e98e,$f9af,$8948,$9969,$a90a,$b92b
+	!16 $5af5,$4ad4,$7ab7,$6a96,$1a71,$0a50,$3a33,$2a12
+	!16 $dbfd,$cbdc,$fbbf,$eb9e,$9b79,$8b58,$bb3b,$ab1a
+	!16 $6ca6,$7c87,$4ce4,$5cc5,$2c22,$3c03,$0c60,$1c41
+	!16 $edae,$fd8f,$cdec,$ddcd,$ad2a,$bd0b,$8d68,$9d49
+	!16 $7e97,$6eb6,$5ed5,$4ef4,$3e13,$2e32,$1e51,$0e70
+	!16 $ff9f,$efbe,$dfdd,$cffc,$bf1b,$af3a,$9f59,$8f78
+	!16 $9188,$81a9,$b1ca,$a1eb,$d10c,$c12d,$f14e,$e16f
+	!16 $1080,$00a1,$30c2,$20e3,$5004,$4025,$7046,$6067
+	!16 $83b9,$9398,$a3fb,$b3da,$c33d,$d31c,$e37f,$f35e
+	!16 $02b1,$1290,$22f3,$32d2,$4235,$5214,$6277,$7256
+	!16 $b5ea,$a5cb,$95a8,$8589,$f56e,$e54f,$d52c,$c50d
+	!16 $34e2,$24c3,$14a0,$0481,$7466,$6447,$5424,$4405
+	!16 $a7db,$b7fa,$8799,$97b8,$e75f,$f77e,$c71d,$d73c
+	!16 $26d3,$36f2,$0691,$16b0,$6657,$7676,$4615,$5634
+	!16 $d94c,$c96d,$f90e,$e92f,$99c8,$89e9,$b98a,$a9ab
+	!16 $5844,$4865,$7806,$6827,$18c0,$08e1,$3882,$28a3
+	!16 $cb7d,$db5c,$eb3f,$fb1e,$8bf9,$9bd8,$abbb,$bb9a
+	!16 $4a75,$5a54,$6a37,$7a16,$0af1,$1ad0,$2ab3,$3a92
+	!16 $fd2e,$ed0f,$dd6c,$cd4d,$bdaa,$ad8b,$9de8,$8dc9
+	!16 $7c26,$6c07,$5c64,$4c45,$3ca2,$2c83,$1ce0,$0cc1
+	!16 $ef1f,$ff3e,$cf5d,$df7c,$af9b,$bfba,$8fd9,$9ff8
+	!16 $6e17,$7e36,$4e55,$5e74,$2e93,$3eb2,$0ed1,$1ef0

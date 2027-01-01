@@ -409,7 +409,9 @@ Memory (the Z80's system RAM, the only RAM outside the windows):
     $FA00-$FEFF  free
     $FF00-$FFFF  the monitor's stack (SP starts at $0000)
 
-(The screen editor uses $EE00-$F6FF, the filer's buffers, while it runs: docs/editor.md.)
+(The screen editor uses $EE00-$F6FF, the filer's buffers, while it runs: docs/editor.md.
+The serial terminal, TE, uses $EE00-$FE7F while it runs, the filer's buffers and most of
+the free part: its I/O buffers, variables and its file transfers' buffers; docs/serial.md.)
 
 The monitor clears the MLI's set-up mark at reset (not when a program returns with RET),
 so the first MLI call after a reset closes nothing and sets the boot prefix.

@@ -70,6 +70,10 @@ Implementation
           that pages the two banks in and calls the kernel's second entry ($2003). The
           core pages its other banks in at $4000 itself, as it needs them.
           Forth's registers come back changed (only SP is kept).
+    $0036 the serial terminal's file transfers (A = 'S' send or 'R' receive; xfer.z80):
+          page banks $72 and $71 in at $2000 and $4000 (the terminal's own bank, $73 at
+          $4000, is paged out meanwhile), call them and put back both banks. A comes
+          back 0, 1 (an ASCII send for the terminal to do) or 2 (an ASCII capture).
   Every register the others don't return something in is kept, the flags too. They use
   $E4F0-$E4F5 in the monitor's RAM for a moment.
 - Banks 0 and 1 ($F00000-$F03FFF), shown by default, are empty ($FF): the monitor

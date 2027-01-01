@@ -80,9 +80,6 @@ Files are on the IML's volumes (paths as in the filer; the prefix applies).
 
 ### File transfers
 
-(The 68000 terminal has these so far; the 65816 and Z80 ones are still to come, and there
-Ctrl-A S sends a file as ASCII.)
-
 Ctrl-A S and Ctrl-A R first ask for the protocol, as minicom does:
 
 | Key | Protocol |
@@ -93,10 +90,12 @@ Ctrl-A S and Ctrl-A R first ask for the protocol, as minicom does:
 | K | Kermit: 94 byte packets, a checksum, a batch |
 | A | ASCII: the bytes as they are (a TXT file's line ends go out as CR) |
 
-**Send** then opens a file window onto the prefix: the directories first, `..` (the parent,
-or at a volume's root the list of volumes), then the files with their types. Up and Down
-move, PgUp and PgDn go a window at a time, Enter opens a directory or sends the file, P
-types a new prefix, and Esc leaves. The transfer shows the file, the bytes so far of its
+**Send** then opens a file window onto the prefix: `..` (the parent, or at a volume's root
+the list of volumes), then the directory's entries in its own order, directories marked
+with a slash and files with their types. Up and Down move, PgUp and PgDn go a window (11
+entries) at a time, Enter opens a directory or sends the file, P types a new prefix, and
+Esc leaves. A directory can have any number of entries: the window reads the ones it shows
+again as it moves. The transfer shows the file, the bytes so far of its
 size, and the result; Esc (or Ctrl-A) cancels it, and the other end is told.
 
 **Receive** first shows where the files go, the prefix: Enter starts, D opens the window to
@@ -111,8 +110,17 @@ On a Linux host these go with lrzsz's `sz`/`rz`, `sb`/`rb`, `sx`/`rx` and C-Kerm
 -i -s file` and `kermit -i -r`), as minicom runs them. lrzsz and Kermit make the IML's upper
 case names lower case.
 
-Over a pty between two programs a ZMODEM receive measured 23-25 KB/s (the IML's work per
-byte, not the line); a real line at 115200 baud carries 11.5 KB/s.
+Measured over a pty between two programs (no speed limit, so this is the IML's own work),
+in seconds, for a 70,000 byte file each way (received: that file and a small one in one
+batch; XMODEM receives a 5,000 byte file). The times include the far end's start:
+
+| | ZMODEM send / receive | YMODEM | XMODEM | Kermit |
+|-|-|-|-|-|
+| 68000 | 2.8 / 3.6 | 4.8 / 4.4 | 4.6 / 1.3 | 5.3 / 5.7 |
+| 65816 | 1.4 / 1.9 | 3.9 / 3.3 | 3.5 / 1.2 | 4.5 / 4.6 |
+| Z80 | 4.7 / 6.0 | 6.6 / 9.2 | 8.8 / 1.5 | 14.7 / 10.1 |
+
+A real line at 115200 baud carries 11.5 KB/s, about 6 seconds for that file.
 
 ### Emulation
 
@@ -169,12 +177,22 @@ $FA0000 (68000), $F60000 (65816) and ROM bank $73 (Z80). Its entry is `jsr $fa00
 D0.B = the port ($FF: the first open one), `jsl $f60000` with A (8 bits) the same, and on
 the Z80 bank $73 at $4000, `call $4000` with A the same.
 
-Its memory on the 68000 and the 65816 is $DED000-$DEFFFF in bank $DE, the system's, which
-nothing else uses: the variables, the capture's and the sent file's I/O buffers, and the
-transfers' blocks, packets, file list and CRC table. The file transfers gather what they
-send and read what arrives in blocks, through the port's commands 5 and 6 (below). The
-65816's direct page is the ROM filer's at $001200 (the CPU needs it in bank 0). The Z80's
-windows reach only the lowest 2MB, so its terminal keeps its memory in the Z80's own RAM.
+The file transfers are xfer68.s, xfer816.a and xfer.z80, also routine for routine, part of
+the terminal on the 68000 and 65816. On the Z80 they are ROM banks $72 and $71: vector
+$0036 pages them in at $2000-$5FFF in place of the terminal's bank, so they carry their
+own copies of the terminal's box, key and file routines (docs/rom-map.md).
+
+Memory:
+
+* 68000 and 65816: $DED000-$DEFFFF in bank $DE, the system's, which nothing else uses. It
+  holds the capture's and the sent or received file's I/O buffers, a file block, the Kermit
+  packets, the browser's entries on show, and the send and receive buffers. On the 68000
+  the variables are there too. On the 65816 they are in the direct page, the ROM filer's at
+  $001200, because the CPU needs its direct page in bank 0.
+* Z80: its own RAM, $EE00-$FE7F, as the terminal runs from the monitor. The filer's buffers
+  are free then. The memory windows ($6000-$DFFF) aren't used.
+* All three: the CRC table is in the ROM. The transfers gather what they send and read
+  what arrives in blocks, through the port's commands 5 and 6 (below).
 
 
 BASIC

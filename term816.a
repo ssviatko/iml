@@ -112,7 +112,86 @@ idx		= $5a			; 2
 ch		= $5c
 gtmp		= $5d			; 2
 rcount		= $5f			; 2
-DPEND		= $61
+; the file transfers' (xfer816.a)
+msnow		= $61			; 2: milliseconds, counted by tick (it wraps)
+mstart		= $63			; 2: when getc began waiting
+xbytes		= $65			; 4: bytes moved
+xsize		= $69			; 4: the file's size (0: not known)
+zpos		= $6d			; 4: where in the file
+mslast		= $71			; 2
+dcount		= $73			; 2: the browser's entries,
+dsel		= $75			; 2: the one chosen,
+dtop		= $77			; 2: the first on show
+zbuflen		= $79			; 2: the ZMODEM receiver's buffer (0: streaming)
+xfiles		= $7b			; 2: files received
+dbpos		= $7d			; 2: (Kermit) DATABUF's next byte,
+dblen		= $7f			; 2: how many it holds
+kslen		= $81			; 2
+kraw		= $83			; 2
+zhdr		= $85			; 8: a ZMODEM header: the type, P0-P3 (and its CRC)
+xref		= $8d			; the file's ref_num (0: none open)
+xproto		= $8e			; Z, Y, X, K or A
+xcancel		= $8f			; Esc or Ctrl-A typed
+crcmode		= $90			; (XMODEM) a CRC, not a checksum
+blk		= $91			; the block expected or sent
+rbnum		= $92			; the block that came
+xtries		= $93
+dmode		= $94			; the browser: 0 files, else directories
+dvols		= $95			; it shows the volumes
+zflags		= $96
+xresult		= $97
+xeof		= $98
+kseq		= $99
+krseq		= $9a
+ktype		= $9b
+ksave		= $9c
+kmaxl		= $9d			; the other end's MAXL, EOL and QCTL
+keol		= $9e
+kqctl		= $9f
+rxpos		= $a0			; 2: RXBUF's next byte
+rxlen		= $a2			; 2: its end
+txpos		= $a4			; 2: TXBUF's first byte not yet sent
+txlen		= $a6			; 2: its end
+crc		= $a8			; 2: the CRC being worked out
+tmo		= $aa			; 2: getc's wait, in ms
+val		= $ac			; 4: a number being worked on
+cnt		= $b0			; 2: a block's, packet's or subpacket's length
+rdcnt		= $b2			; 2
+w1		= $b4			; 2
+w2		= $b6			; 2
+n3		= $b8			; 2
+mtmp		= $ba			; 2
+mtmp2		= $bc			; 2
+zht		= $be			; 2: zgethdr's and krpack's wait
+zskip		= $c0			; 2
+kroom		= $c2			; 2
+kleft		= $c4			; 2
+tflen		= $c6			; 2
+zsende		= $c8			; 2
+le_n		= $ca			; 2
+n4		= $cc
+n4b		= $cd
+sum		= $ce
+zend		= $cf			; zgetc: 0 a data byte, else the subpacket's end
+zendc		= $d0			; the end of the subpacket being sent
+zrend		= $d1			; the end of the one received
+zcc		= $d2
+zhx		= $d3
+zcans		= $d4
+pcnt		= $d5
+kind		= $d6
+kind2		= $d7
+le_b		= $d8
+ale_len		= $d9
+ale_type	= $da
+ftype		= $db
+bad		= $dc
+kb		= $dd
+kchk		= $de
+kerr		= $df
+rem		= $e0
+eoff		= $e1			; 2
+DPEND		= $e3
 HELPCOL		= $2d			; the boxes: yellow on dark blue
 BOXTOP		= 3			; their top row
 bx_l		= sc_n			; a box: its column,
@@ -120,7 +199,18 @@ bx_w		= tmp			; its width inside,
 bx_t		= sc_top		; its top row
 bx_b		= sc_bot		; and its bottom row
 
-; ---- and in bank $DE, in the ROM filer's COPY buffer
+; ---- and in bank $DE, in TE's $DED000-$DEFFFF
+DATABUF		= $ded000		; 1024: a block of the file, a ZMODEM subpacket, a directory block
+PKTBUF		= $ded400		; 128: a Kermit packet's data as it came
+KSBUF		= $ded480		; 128: a Kermit packet's data as it goes
+DIRBUF		= $ded500		; the browser's entries on show: LISTROWS of DIRENT bytes
+PFX		= $defa00		; 68: the prefix, counted
+XNAME		= $defa50		; 16: the file's name, counted
+DECBUF		= $defa60		; 12
+TXBUF		= $defa80		; 256: what the transfers send, gathered
+TXSIZE		= 256
+RXBUF		= $defe00		; 512: what they receive
+RXSIZE		= 512
 PATH		= $def800		; 68: counted
 PARMS		= $def850		; 16: the MLI's
 DMAB		= $def860		; 16: the DMA's
@@ -2095,7 +2185,10 @@ cmd	cmp #1				; (the key A, as a capital)
 .nl	cmp #'S'
 	bne .ns
 	jmp sendfile
-.ns	cmp #'X'
+.ns	cmp #'R'
+	bne .nrf
+	jmp recvfile
+.nrf	cmp #'X'
 	bne .nx
 	ldx #s_exit
 	jsr sure
@@ -2401,11 +2494,11 @@ t_help
 	!byte 10
 	!tx "A  add a line feed on/off        U  add a carriage return on/off",0
 	!byte 11
-	!tx "S  send a file                   L  capture to a file on/off",0
+	!tx "S  send files                    R  receive files",0
 	!byte 12
 	!tx "H  hang up (drop DTR)            X  exit (hangs up)",0
 	!byte 13
-	!tx "Q  quit (leaves the line as it is)",0
+	!tx "Q  quit (line left as it is)     L  capture to a file on/off",0
 	!byte 14
 	!tx "Ctrl-A Ctrl-A sends a Ctrl-A",0
 	!byte $ff
@@ -2837,16 +2930,20 @@ s_no	!tx "No",0
 
 	!zone
 openfile			; OPEN PATH with the I/O buffer at Y (bank $DE); A = ref_num
+	ldx #PATH & $ffff
+openpath			; (the counted path at X, bank $DE)
 	lda #3
 	sta+3 PARMS
-	jsr pathptr
 	rep #$20
 	!al
+	txa
+	sta+3 PARMS+1
 	tya
 	sta+3 PARMS+4
 	sep #$20
 	!as
 	lda #$de
+	sta+3 PARMS+3
 	sta+3 PARMS+6
 	+MLI $c8
 	bcs .r
@@ -2897,7 +2994,8 @@ askname				; ask (X) for a file name: PATH, counted. Z if none
 	jsr say2
 	lda #4				; (the name on the line below)
 	jsr at
-	lda #$80
+getline				; a line typed at the cursor into PATH (counted, 64 at most): Z if
+	lda #$80			; it's empty
 	sta+3 CURSOR
 	ldx #0
 .l	jsr getkey
@@ -2913,7 +3011,7 @@ askname				; ask (X) for a file name: PATH, counted. Z if none
 	beq .bs
 	cmp #33
 	bcc .l
-	cpx #50
+	cpx #64
 	bcs .l
 	sta+3 PATH+1,x
 	inx
@@ -2956,26 +3054,15 @@ capture				; Ctrl-A L: start or stop
 	jmp say
 .start	ldx #s_capq
 	jsr askname
-	bne .have
+	bne capopen
 	ldx #11				; Enter: CAPTURE.TXT
 .c	lda s_capdef,x
 	sta+3 PATH,x
 	dex
 	bpl .c
-.have	lda #1				; DESTROY (it may not be there)
-	sta+3 PARMS
-	jsr pathptr
-	+MLI $c1
-	lda #7				; CREATE a TXT file
-	sta+3 PARMS
-	jsr pathptr
-	ldx #0
-.p	lda createp,x
-	sta+3 PARMS+4,x
-	inx
-	cpx #8
-	bcc .p
-	+MLI $c0
+capopen				; capture to PATH (a TXT file, made afresh)
+	lda #4
+	jsr makefile
 	bcs .no
 	ldy #IOCAP & $ffff
 	jsr openfile
@@ -2986,8 +3073,6 @@ capture				; Ctrl-A L: start or stop
 	jmp back
 .no	ldx #s_nomake
 	jmp say
-	!zone
-createp	!byte $c3,$04,0,0,1,0,0,0	; access, TXT, aux, a file, date and time
 
 	!zone
 capwrite			; count bytes of INBUF to the capture file
@@ -3003,51 +3088,6 @@ capwrite			; count bytes of INBUF to the capture file
 .r	rts
 
 	!zone
-sendfile			; Ctrl-A S
-	ldx #s_sendq
-	jsr askname
-	bne .n
-	jmp back
-.n	ldy #IOSEND & $ffff
-	jsr openfile
-	bcc .open
-	ldx #s_noopen
-	jmp say
-.open	sta sref
-	jsr back
-.l	ldx px				; what comes back is shown meanwhile
-	lda+3 SERDATA,x
-	and #$01
-	beq .nr
-	jsr receive
-.nr	lda sref
-	ldx #128
-	ldy #FILEBUF & $ffff
-	jsr rwparms
-	+MLI $ca
-	bcs .end
-	rep #$20
-	!al
-	lda+3 PARMS+7
-	sta count
-	sep #$20
-	!as
-	beq .end
-	ldx #0
-.s	lda+3 FILEBUF,x
-	jsr send
-	inx
-	cpx count
-	bcc .s
-	lda+3 KEYSIZE			; Ctrl-A stops
-	beq .l
-	jsr getkey
-	cmp #1
-	bne .l
-.end	lda sref
-	jmp closeref
-
-	!zone
 s_closedc	!tx "Capture closed.",0
 	!zone
 s_capq		!tx "Capture to which file? (Enter: CAPTURE.TXT) ",0
@@ -3057,6 +3097,6 @@ s_capdef	!byte 11
 	!zone
 s_nomake	!tx "That file can't be made.",0
 	!zone
-s_sendq		!tx "Send which file? ",0
-	!zone
 s_noopen	!tx "That file can't be opened.",0
+
+	!source "xfer816.a"
