@@ -31,6 +31,7 @@
 
 struct option g_options[] = {
 	{ "exec", required_argument, NULL, 'e' },
+	{ "serial", required_argument, NULL, 'S' },	// a serial port, up to 4 times
 	{ NULL, 0, NULL, 0 }
 };
 
@@ -204,13 +205,24 @@ int main(int argc, char **argv)
 	int opt;
 	char *server = NULL;
 
-	while ((opt = getopt_long(argc, argv, "e:", g_options, NULL)) != -1) {
+	const char *l_serial[SERIAL_PORTS] = { NULL };
+	int l_serials = 0;
+
+	while ((opt = getopt_long(argc, argv, "e:S:", g_options, NULL)) != -1) {
 		switch (opt) {
 			case 'e':
 				server = optarg;
 				break;
+			case 'S':
+				if ((l_serials >= SERIAL_PORTS) || con_serial_check("tconsole", optarg)) {
+					if (l_serials >= SERIAL_PORTS)
+						fprintf(stderr, "tconsole: %d serial ports at most\n", SERIAL_PORTS);
+					exit(-1);
+				}
+				l_serial[l_serials++] = optarg;
+				break;
 			default:
-				fprintf(stderr, "usage: tconsole [-e server]\n");
+				fprintf(stderr, "usage: tconsole [-e server] [-S device]...\n");
 				exit(-1);
 		}
 	}
@@ -258,6 +270,8 @@ int main(int argc, char **argv)
 	// the CPU at its default speed; connect, asking for the console as a character stream
 	mem_driver_default_speed(msg.byte);
 	io_driver_post_backchannel(IO_CMD_CLIENTALIVE, IO_CLIENT_TEXTSTREAM);
+	for (int p = 0; p < l_serials; ++p)
+		con_serial_open(p, l_serial[p]);
 	fprintf(stderr, "tconsole: connected. Ctrl-C quits, Ctrl-Alt-End resets.\n");
 
 	raw_terminal();

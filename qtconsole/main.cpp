@@ -1,9 +1,13 @@
 // qconsole: the IML console in Qt 6 (docs: qtconsole/README.md). It opens with an empty
 // screen; Machine > Connect to server... starts a server (./m68k, ./65816 ...) and shows it.
 #include "consolewindow.h"
+#include "iml_link.h"
 
 #include <QApplication>
+#include <cstdio>
 #include <QCommandLineParser>
+#include <QStringList>
+#include <QFileInfo>
 #include <QSocketNotifier>
 #include <QTimer>
 
@@ -42,7 +46,8 @@ int main(int argc, char **argv)
     QCommandLineOption l_attach({ "a", "attach" }, "Connect to SERVER, which is running already (don't start it).", "SERVER");
     QCommandLineOption l_dev({ "d", "sound-device" }, "The ALSA device for the sound, this run only (default: the one in Preferences).", "NAME");
     QCommandLineOption l_none({ "n", "no-sound" }, "No sound device: the sounds play in silence.");
-    l_p.addOptions({ l_exec, l_attach, l_dev, l_none });
+    QCommandLineOption l_serial({ "S", "serial" }, "A serial port for this run only; up to 4 times, port 0 first (default: the ones in Preferences).", "DEVICE");
+    l_p.addOptions({ l_exec, l_attach, l_dev, l_none, l_serial });
     l_p.process(l_app);
 
     ConsoleWindow l_win;
@@ -63,6 +68,20 @@ int main(int argc, char **argv)
         sigaction(SIGINT, &l_sa, nullptr);
         sigaction(SIGTERM, &l_sa, nullptr);
         sigaction(SIGHUP, &l_sa, nullptr);
+    }
+    if (l_p.isSet(l_serial)) {
+        QStringList l_ports;
+        for (const QString &l_d : l_p.values(l_serial)) {
+            // (absolute now: connecting moves to the server's directory)
+            l_ports << QFileInfo(l_d).absoluteFilePath();
+            if (iml_serial_check(l_ports.last().toLocal8Bit().constData()))
+                return 1;
+        }
+        if (l_ports.size() > IML_SERIAL_PORTS) {
+            fprintf(stderr, "qconsole: %d serial ports at most\n", IML_SERIAL_PORTS);
+            return 1;
+        }
+        l_win.setSerialOverride(l_ports);
     }
     if (l_p.isSet(l_none))
         l_win.setSoundOverride("none");

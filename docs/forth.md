@@ -1230,6 +1230,10 @@ servers load it into ROM bank $FB; on the Z80 it's in zromx.bin at $FD0000. HELP
 every word in the kernel: make checks that each one has an entry.
 
 
+The serial words (SER-OPEN?, SER-SETUP, SER-EMIT, SER-TYPE, SER-KEY?, SER-KEY, SER-READ)
+are in docs/serial.md and HELP SERIAL.
+
+
 The 68000 and 65816
 -------------------
 

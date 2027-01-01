@@ -250,6 +250,8 @@ On the 65816:
 | 24  | MOUSE_CALLBACK  | the callback, or 0 for none: A0 / X,Y | |
 | 25  | MOUSE_SPRITE    | | the cursor's sprite: A0 / X,Y |
 | 26  | MOUSE_CURSORS   | | the ROM cursor table: A0 / X,Y |
+| 27  | SERIAL_ON       | a serial port's interrupt callback (docs/serial.md) | |
+| 28  | SERIAL_OFF      | the port: D1 / X | |
 
 Errors:
 

@@ -396,6 +396,7 @@ kwtab2:
 	!tx "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
 	!tx "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0,"NEARCOLOR",0
 	!tx "PIXAT",0,"REDCOMP",0,"GREENCOMP",0,"BLUECOMP",0
+	!tx "GET",0,"PUT",0
 	!byte 0
 
 ; the keywords in token order (from $80). A word is a keyword only if it matches exactly
@@ -900,7 +901,8 @@ tk_xst:
 	!word TX_ASSETMEM,sx_stmt	; (ASSETMEM: the sprite worker)
 	!word TX_PAGE,st_page,TX_VIEWPAGE,st_page,TX_DRAWPAGE,st_page
 	!word TX_MAKEDATA,st_makedata
-	!word TX_MOUSE,sx_mouse,TX_MOUSESHAPE,sx_mouseshape,0
+	!word TX_MOUSE,sx_mouse,TX_MOUSESHAPE,sx_mouseshape
+	!word TX_GET,st_get,TX_PUT,st_put,0
 
 stmttab:
 	!word st_end,st_for,st_next,st_data,st_input,st_dim,st_read,st_let

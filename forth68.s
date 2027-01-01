@@ -7169,6 +7169,104 @@ fzx_sstring_r:	rts
 	bra .l
 .r:	rts
 
+; ---- the serial ports (docs/serial.md; the same words on every CPU). A port is 0-3. A word
+; that waits stops for Esc, and throws -37 if the port isn't open
+fz_sport:			; D7 = a port -> A1 = its data registers. Keeps D7
+	move.w d7,d0
+	and.w #3,d0
+	lsl.w #2,d0
+	lea IO+$160,a1
+	adda.w d0,a1
+	rts
+
+fz_swait:			; one look while waiting for the port at A1
+	btst #2,(a1)
+	beq .c
+	bra fz_brk
+.c:	THROWN -37
+
+	HEAD fzx_seropen,0,"SER-OPEN?"	; ( port -- flag )
+	bsr fz_sport
+	btst #2,(a1)
+	sne d7
+	ext.w d7
+	ext.l d7
+	rts
+
+	HEAD fzx_serkeyq,0,"SER-KEY?"	; ( port -- u ) bytes waiting (0-255)
+	bsr fz_sport
+	moveq #0,d7
+	move.b 3(a1),d7
+	rts
+
+	HEAD fzx_serkey,0,"SER-KEY"	; ( port -- c ) wait for a byte
+	bsr fz_sport
+.w:	btst #0,(a1)
+	bne .g
+	bsr fz_swait
+	bra .w
+.g:	moveq #0,d7
+	move.b 1(a1),d7
+	move.b d7,1(a1)			; (taken)
+	rts
+
+	HEAD fzx_seremit,0,"SER-EMIT"	; ( c port -- )
+	bsr fz_sport
+	move.l (a5)+,d1
+.w:	btst #1,(a1)
+	bne .s
+	bsr fz_swait
+	bra .w
+.s:	move.b d1,2(a1)
+	move.l (a5)+,d7
+	rts
+
+	HEAD fzx_sertype,0,"SER-TYPE"	; ( c-addr u port -- )
+	bsr fz_sport
+	move.l (a5)+,d1
+	move.l (a5)+,a0
+.l:	tst.l d1
+	beq .r
+.w:	btst #1,(a1)
+	bne .s
+	bsr fz_swait
+	bra .w
+.s:	move.b (a0)+,2(a1)
+	subq.l #1,d1
+	bra .l
+.r:	move.l (a5)+,d7
+	rts
+
+	HEAD fzx_serread,0,"SER-READ"	; ( c-addr u port -- u2 ) what's waiting, up to u
+	bsr fz_sport
+	move.l (a5)+,d1
+	move.l (a5)+,a0
+	moveq #0,d7
+.l:	cmp.l d1,d7
+	beq .r
+	btst #0,(a1)
+	beq .r
+	move.b 1(a1),(a0)+
+	move.b d0,1(a1)
+	addq.l #1,d7
+	bra .l
+.r:	rts
+
+	HEAD fzx_sersetup,0,"SER-SETUP"	; ( baud frame flow port -- ) the codes of IO_SER_BAUD,
+	move.b IO+$170,d1		; IO_SER_FORMAT and IO_SER_FLOW
+	move.b d7,d0
+	and.b #3,d0
+	move.b d0,IO+$170
+	move.l (a5)+,d0
+	move.b d0,IO+$174
+	move.l (a5)+,d0
+	move.b d0,IO+$173
+	move.l (a5)+,d0
+	move.b d0,IO+$172
+	move.b d1,IO+$170
+	move.l (a5)+,d7
+	rts
+
 	HEAD fzx_frames,0,"FRAMES"	; ( -- u ) frames the console has shown (0-65535)
 	move.l d7,-(a5)
 	bsr fz_frames

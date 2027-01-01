@@ -19,14 +19,16 @@ At a glance
 -----------
 
     bank    68000                     65816                     Z80 (8K banks)
-    $F0-$F6 free                      free                      $00-$37: free
+    $F0-$F5 free                      free                      $00-$37: free
+    $F6     free                      serial terminal
     $F7-$F8 free                      free (next for HELP)      $38-$47: free
     $F9     free                      BASIC's HELP, part 2      $48-$4F: free
-    $FA     free                      BASIC's HELP, part 1      $50-$57: free
+    $FA     serial terminal           BASIC's HELP, part 1      $50-$57: free
     $FB     Forth's HELP              Forth's HELP              $58-$5F: free
     $FC     monitor, BASIC            monitor, BASIC and MLI    $60-$67: free
                                       headers
     $FD     BASIC (help, manual)      BASIC, MLI, filer         $68-$6E: Forth's HELP
+                                                                $73: serial terminal
     $FE     BASIC, MLI, filer,        editor, sprite worker     $74-$76: Forth
             editor
     $FF     system ROM, Forth         system ROM, Forth         $78-$7F: MLI, filer,
@@ -38,16 +40,20 @@ Z80 bank N is at $F00000 + N * $2000, so eight Z80 banks make one 64K bank.
 68000
 -----
 
-Files: mrom.bin, basic.bin, mli68.bin, edit68.bin, sys68.bin, forth68.bin,
-forthhelp.bin. Only mrom.bin is required. The server runs without any of the others, but
+Files: mrom.bin, basic.bin, mli68.bin, edit68.bin, sys68.bin, term68.bin,
+forth68.bin, forthhelp.bin. Only mrom.bin is required. The server runs without any of the others, but
 without that feature.
 
 The first four are packed one after another, each at the next $100 boundary, and each
 is assembled for the address it gets. The last three are at fixed addresses.
 
-### $F00000-$FAFFFF: free
+### $F00000-$F9FFFF: free
 
-Eleven empty 64K banks.
+Ten empty 64K banks.
+
+### $FA0000: the serial terminal
+
+term68.bin (term68.s, docs/serial.md), the monitor's TE. "IMLTERM " at +4.
 
 ### $FB0000: Forth's HELP
 
@@ -125,9 +131,13 @@ Files: 1c.o, b816data.bin, b816code.bin, mli816.bin, mli816c.bin, edit816.bin,
 b816spr.bin, sys816.bin, forth816.bin, forthhelp.bin, b816man.bin. 1c.o is required. The
 server also requires e4.o, which loads at $00E400, outside this area.
 
-### $F00000-$F8FFFF: free
+### $F60000: the serial terminal
 
-Nine empty 64K banks. $F8 and then $F7 are reserved for BASIC's HELP text if it outgrows
+term816.bin (term816.a, docs/serial.md), the monitor's TE. "IMLTERM " at +4.
+
+### The rest of $F00000-$F8FFFF: free
+
+Eight empty 64K banks. $F8 and then $F7 are reserved for BASIC's HELP text if it outgrows
 $F9 (REGIONS in b816gen.py).
 
 ### $F90000 and $FA0000: BASIC's HELP text
@@ -226,7 +236,8 @@ vectors that page the banks in, call the code and restore the banks that were th
     $00-$67  $F00000-$FCFFFF                          free
     $68-$6D  $FD0000-$FDBFFF  (DMA)     8,192      0  Forth's HELP text
     $6E      $FDC000          (DMA)     3,632  4,560  Forth's HELP text, end
-    $6F-$73  $FDE000-$FE7FFF                          free
+    $6F-$72  $FDE000-$FE5FFF                          free
+    $73      $FE6000          $4000                   serial terminal
     $74      $FE8000          $4000     1,246  6,946  Forth: reals
     $75      $FEA000          $4000     4,786  3,406  Forth: graphics
     $76      $FEC000          $4000       528  7,664  Forth: HELP and the rest
@@ -245,6 +256,7 @@ outgrows the fixed ROM.
 
 ### What each part is
 
+* **$73, the serial terminal** (term.z80): the monitor's TE pages it in at $4000.
 * **$68-$6E, Forth's HELP** (forthhelp.bin): the same file as at $FB0000 on the other
   machines. It is never paged in. Forth copies it to RAM by DMA, 256 bytes at a time.
 * **$78, the MLI** (zmli.z80): a port of the file system interface. Vector $0010, or

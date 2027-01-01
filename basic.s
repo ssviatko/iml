@@ -573,7 +573,9 @@ TX_NEARCOLOR	equ	115		; functions (in mfntab too)
 TX_PIXAT	equ	116
 TX_REDCOMP	equ	117
 TX_GREENCOMP	equ	118
-TX_BLUECOMP	equ	119		; (the last two byte token)
+TX_BLUECOMP	equ	119
+TX_GET		equ	120		; statements: GET #, PUT #
+TX_PUT		equ	121		; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of
@@ -1984,6 +1986,7 @@ kwtab2:
 	dc.b "MOUSE",0,"MOUSESHAPE",0,"MOUSEX",0,"MOUSEY",0,"MOUSEB",0,"MOUSEEVENT",0
 	dc.b "EVENTX",0,"EVENTY",0,"EVENTB",0,"SCRW",0,"SCRH",0,"NEARCOLOR",0
 	dc.b "PIXAT",0,"REDCOMP",0,"GREENCOMP",0,"BLUECOMP",0
+	dc.b "GET",0,"PUT",0
 	dc.b 0
 	even
 
@@ -2307,6 +2310,16 @@ newstmt:
 	jsr (a0)
 	bra after_stmt
 .sl:
+	cmp.b #TX_GET,d0
+	bne .np
+	jsr st_get
+	bra after_stmt
+.np:
+	cmp.b #TX_PUT,d0
+	bne .ns
+	jsr st_put
+	bra after_stmt
+.ns:
 	cmp.b #TX_SLEEP,d0
 	bne .sp
 	bsr st_sleep
@@ -9922,7 +9935,7 @@ pfile:
 	bne .r
 	bsr fileno
 	cmp.b #2,d2
-	bne .bm
+	bcs .bm				; (2 a file for output, 3 a serial port)
 	addq.b #1,d3
 	move.b d3,D_FOUT(a6)
 	bsr peek			; a comma, or nothing (PRINT #1: a new line)
@@ -10084,6 +10097,8 @@ closef:
 	clr.b (a0,d3.w)
 	lea D_FMODE(a6),a0
 	clr.b (a0,d3.w)
+	tst.b d1			; a serial port: nothing for ProDOS to close
+	bmi .r
 	subq.l #2,sp
 	move.b #1,(sp)
 	move.b d1,1(sp)
@@ -10111,6 +10126,9 @@ closeall:
 ; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
 ; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
 fwrite:
+	lea D_FMODE(a6),a1
+	cmp.b #3,(a1,d3.w)
+	beq serwrite
 	movem.l d1-d4/a0-a1,-(sp)
 	lea -10(sp),sp			; the WRITE table
 .l:
@@ -10166,6 +10184,17 @@ fwrite:
 ; Keeps all but D0-D1
 fback:
 	move.l d0,-(sp)
+	move.l a0,-(sp)
+	lea D_FMODE(a6),a0
+	moveq #3,d0
+	and.b (a0,d3.w),d0
+	move.l (sp)+,a0
+	cmp.b #3,d0
+	bne .file
+	addq.l #4,sp
+	moveq #0,d0
+	rts
+.file:
 	move.b #$cf,d0			; GET_MARK
 	bsr fcall2
 	bne .r
@@ -10192,6 +10221,11 @@ fback:
 frdline:
 	movem.l d3-d7/a1-a4,-(sp)
 	lea -10(sp),sp			; the READ table
+	lea D_FMODE(a6),a1
+	moveq #3,d0
+	and.b (a1,d3.w),d0
+	cmp.b #3,d0
+	beq serline
 	move.l #256,d5			; the buffer's size
 	move.l d5,d0
 	addq.l #1,d0
@@ -10316,6 +10350,13 @@ st_open:
 	lea -80(sp),sp			; 0: the path (65), 66: the parameter table (13)
 	move.l sp,a1
 	bsr getpath
+	move.l sp,a0
+	bsr isser
+	bcs .file
+	bsr openser
+	lea 80(sp),sp
+	rts
+.file:
 	move.b #TK_FOR,d0
 	bsr expect
 	moveq #1,d4			; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
@@ -10503,8 +10544,8 @@ st_finput:
 	bsr evalint
 	bsr fnum
 	bsr fmode
-	cmp.b #1,d2
-	bne .bm
+	btst #0,d2			; 1 or 3
+	beq .bm
 	EXPECT ','
 	lea -16(sp),sp			; 0: where it is in the line (0: no line yet), 4: the
 	clr.l (sp)			; line's end, 8: the bytes that ended it, 12: the index
@@ -10597,8 +10638,8 @@ st_flinput:
 	bsr evalint
 	bsr fnum
 	bsr fmode
-	cmp.b #1,d2
-	bne .bm
+	btst #0,d2
+	beq .bm
 	EXPECT ','
 	move.l d3,-(sp)
 	bsr target
@@ -10628,6 +10669,22 @@ fparen:
 ; EOF(n): -1 if file n is at its end (nothing more to read), else 0
 fn_eof:
 	bsr fparen
+	cmp.b #3,d2			; a serial port: -1 when nothing is waiting
+	bne .file
+	bsr serregs
+	btst #0,(a1)
+	beq .yes
+	lea D_FMODE(a6),a0		; the LF of a CR LF, after the last line, isn't data
+	btst #7,(a0,d3.w)
+	beq .no
+	cmp.b #10,1(a1)
+	bne .no
+	move.b d0,1(a1)			; (taken)
+	bclr #7,(a0,d3.w)
+	btst #0,(a1)
+	beq .yes
+	bra .no
+.file:
 	move.b #$d1,d0			; GET_EOF
 	bsr fcall2
 	bne ferr
@@ -10682,11 +10739,548 @@ fn_eof:
 ; LOF(n): the length of file n in bytes
 fn_lof:
 	bsr fparen
+	cmp.b #3,d2			; a serial port: the bytes waiting (up to 255)
+	bne .file
+	bsr serregs
+	moveq #0,d1
+	move.b 3(a1),d1
+	moveq #0,d0
+	bra setint
+.file:
 	move.b #$d1,d0			; GET_EOF
 	bsr fcall2
 	bne ferr
 	moveq #0,d0
 	bra setint
+
+; ---------------------------------------------------------------- the serial ports
+
+; OPEN "SERn:settings" [FOR ...] AS [#]n gives a file number to a serial port
+; (docs/serial.md). Its D_FREF byte is $80 + the port (a ProDOS ref_num is 1-8) and its
+; D_FMODE is 3: PRINT #, WRITE #, INPUT #, LINE INPUT #, EOF, LOF, GET # and PUT # work on it
+IO_SER		equ	IO+$160		; the data registers: 4 a port (status, rx, tx, count)
+IO_SER_SELECT	equ	IO+$170
+IO_SER_BAUD	equ	IO+$172
+IO_SER_FORMAT	equ	IO+$173
+IO_SER_FLOW	equ	IO+$174
+IO_SER_CMD	equ	IO+$178
+IO_SER_LENGTH	equ	IO+$17a		; (little endian, as every soft switch)
+IO_SER_ADDRESS	equ	IO+$17c
+
+; the path at A0 (a length byte, then the characters): "SER" and a port 0-3 and ":"? Carry
+; clear if so: D4 = the port. Keeps A0
+isser:
+	cmp.b #5,(a0)
+	bcs .no
+	moveq #$df-256,d0
+	and.b 1(a0),d0
+	cmp.b #'S',d0
+	bne .no
+	moveq #$df-256,d0
+	and.b 2(a0),d0
+	cmp.b #'E',d0
+	bne .no
+	moveq #$df-256,d0
+	and.b 3(a0),d0
+	cmp.b #'R',d0
+	bne .no
+	cmp.b #':',5(a0)
+	bne .no
+	moveq #0,d4
+	move.b 4(a0),d4
+	sub.b #'0',d4
+	cmp.b #3,d4
+	bhi .no
+	andi #$fe,ccr
+	rts
+.no:
+	ori #1,ccr
+	rts
+
+; st_open's serial half: D4 = the port, its frame (the path first) above the return address
+openser:
+	moveq #0,d0			; the settings, after "SERn:"
+	move.b 4(sp),d0
+	subq.w #5,d0			; D0: characters left
+	lea 10(sp),a0
+	moveq #-1,d5			; D5: the speed's code (-1: as it is)
+	moveq #-1,d6			; D6: the frame
+	moveq #-1,d7			; D7: the flow control
+.item:
+	tst.w d0
+	beq .set
+	move.b (a0),d1
+	cmp.b #',',d1
+	bne .w
+	addq.l #1,a0
+	subq.w #1,d0
+	bra .item
+.w:
+	move.l a0,a1			; A1: the item, D2: its length
+	moveq #0,d2
+.len:
+	tst.w d0
+	beq .got
+	cmp.b #',',(a0)
+	beq .got
+	addq.l #1,a0
+	addq.w #1,d2
+	subq.w #1,d0
+	bra .len
+.got:
+	move.w d0,-(sp)
+	move.l a0,-(sp)
+	lea serwords(pc),a2		; a word from the table: its kind and value
+.try:
+	move.b (a2)+,d1			; the word's length, 0: the table's end
+	beq .bad
+	cmp.b d1,d2
+	bne .next
+	move.l a1,a3
+	move.l a2,a4
+	subq.b #1,d1
+.cmp:
+	move.b (a3)+,d3
+	cmp.b #'a',d3
+	bcs .up
+	cmp.b #'z',d3
+	bhi .up
+	sub.b #32,d3
+.up:
+	cmp.b (a4)+,d3
+	bne .next
+	subq.b #1,d1
+	bpl .cmp
+	move.b (a4)+,d1			; the kind: 0 speed, 1 flow
+	move.b (a4),d3
+	ext.w d3
+	tst.b d1
+	bne .fl
+	move.w d3,d5
+	bra .ok
+.fl:
+	move.w d3,d7
+	bra .ok
+.next:
+	moveq #0,d1
+	move.b -1(a2),d1
+	addq.l #2,d1
+	adda.l d1,a2
+	bra .try
+.bad:
+	; not a word: a frame, as 8N1
+	cmp.b #3,d2
+	bne .fc
+	moveq #0,d3
+	move.b (a1),d3
+	sub.b #'5',d3
+	cmp.b #3,d3
+	bhi .fc
+	moveq #$df-256,d1
+	and.b 1(a1),d1
+	cmp.b #'N',d1
+	beq .par
+	addq.b #8,d3
+	cmp.b #'O',d1
+	beq .par
+	addq.b #8,d3
+	cmp.b #'E',d1
+	bne .fc
+.par:
+	cmp.b #'1',2(a1)
+	beq .fr
+	cmp.b #'2',2(a1)
+	bne .fc
+	addq.b #4,d3
+.fr:
+	move.w d3,d6
+.ok:
+	move.l (sp)+,a0
+	move.w (sp)+,d0
+	bra .item
+.fc:
+	ERROR E_FC
+.set:
+	bsr peek			; FOR INPUT|OUTPUT|APPEND: allowed, and no matter
+	cmp.b #TK_FOR,d0
+	bne .as
+	addq.l #1,a5
+	bsr peek
+	cmp.b #TK_INPUT,d0
+	bne .o
+	addq.l #1,a5
+	bra .as
+.o:
+	lea w_output(pc),a0
+	bsr isword
+	beq .as
+	lea w_append(pc),a0
+	bsr isword
+	bne .sn
+.as:
+	lea w_as(pc),a0
+	bsr isword
+	bne .sn
+	bsr peek
+	cmp.b #'#',d0
+	bne .n
+	addq.l #1,a5
+.n:
+	movem.l d4-d7,-(sp)
+	bsr evalint
+	bsr fnum
+	movem.l (sp)+,d4-d7
+	lea D_FREF(a6),a0
+	tst.b (a0,d3.w)
+	bne .ao
+	move.w d4,d0
+	lsl.w #2,d0
+	lea IO_SER,a1
+	btst #2,(a1,d0.w)		; (no device chosen for the port, or it wouldn't open)
+	beq .io
+	move.b IO_SER_SELECT,d0
+	move.b d4,IO_SER_SELECT
+	tst.w d5
+	bmi .f
+	move.b d5,IO_SER_BAUD
+.f:
+	tst.w d6
+	bmi .c
+	move.b d6,IO_SER_FORMAT
+.c:
+	tst.w d7
+	bmi .s
+	move.b d7,IO_SER_FLOW
+.s:
+	move.b d0,IO_SER_SELECT
+	bset #7,d4
+	move.b d4,(a0,d3.w)
+	lea D_FCOL(a6),a0
+	clr.b (a0,d3.w)
+	lea D_FMODE(a6),a0
+	move.b #3,(a0,d3.w)
+	rts
+.ao:
+	ERROR E_AO
+.sn:
+	ERROR E_SN
+.io:
+	ERROR E_IO
+
+; OPEN's words: the length, the word, 0 a speed / 1 flow control, the value
+serwords:
+	dc.b 2,"50",0,0, 2,"75",0,1, 3,"110",0,2, 3,"134",0,3, 3,"150",0,4, 3,"200",0,5
+	dc.b 3,"300",0,6, 3,"600",0,7, 4,"1200",0,8, 4,"1800",0,9, 4,"2400",0,10
+	dc.b 4,"4800",0,11, 4,"9600",0,12, 5,"19200",0,13, 5,"38400",0,14, 5,"57600",0,15
+	dc.b 6,"115200",0,16, 6,"230400",0,17, 6,"460800",0,18, 6,"921600",0,19
+	dc.b 4,"NONE",1,0, 3,"RTS",1,1, 3,"XON",1,2, 0
+	even
+
+; file index D3, a serial one -> A1 = its data registers. Keeps the rest
+serregs:
+	move.l d0,-(sp)
+	lea D_FREF(a6),a1
+	moveq #3,d0
+	and.b (a1,d3.w),d0
+	lsl.w #2,d0
+	lea IO_SER,a1
+	adda.w d0,a1
+	move.l (sp)+,d0
+	rts
+
+; while waiting for the port at A1: Ctrl-Z stops the program, a closed port is an error
+serwait:
+	btst #2,(a1)
+	beq .io
+	move.l d0,-(sp)
+	bsr brkkey
+	bne .brk
+	move.l (sp)+,d0
+	rts
+.brk:
+	clr.b D_FOUT(a6)		; ("Break" goes to the screen)
+	bra do_break
+.io:
+	ERROR E_IO
+
+; fwrite's serial half: D2.L bytes at A0 to file index D3. Keeps all but D0
+serwrite:
+	movem.l d1-d2/a0-a2,-(sp)
+	bsr serregs
+	lea D_FCOL(a6),a2
+.l:
+	tst.l d2
+	beq .x
+.w:
+	btst #1,(a1)			; room?
+	bne .s
+	bsr serwait
+	bra .w
+.s:
+	move.b (a0)+,d0
+	move.b d0,2(a1)
+	cmp.b #13,d0			; the column, as for a file
+	bne .c
+	clr.b (a2,d3.w)
+	bra .n
+.c:
+	cmp.b #$ff,(a2,d3.w)
+	beq .n
+	addq.b #1,(a2,d3.w)
+.n:
+	subq.l #1,d2
+	bra .l
+.x:
+	movem.l (sp)+,d1-d2/a0-a2
+	rts
+
+; frdline's serial half, entered with its registers pushed and the READ table made: wait
+; for a line (a CR or a LF ends it; the LF of a CR LF is dropped; at most 255 characters)
+serline:
+	move.l #256,d0
+	bsr talloc
+	move.l a0,a4
+	moveq #0,d4
+	bsr serregs
+.l:
+	btst #0,(a1)
+	bne .c
+	bsr serwait
+	bra .l
+.c:
+	move.b 1(a1),d0
+	move.b d0,1(a1)			; (taken)
+	lea D_FMODE(a6),a0
+	bclr #7,(a0,d3.w)
+	beq .nsk
+	cmp.b #10,d0
+	beq .l
+.nsk:
+	cmp.b #10,d0
+	beq .end
+	cmp.b #13,d0
+	bne .put
+	bset #7,(a0,d3.w)
+	bra .end
+.put:
+	move.b d0,(a4,d4.l)
+	addq.l #1,d4
+	cmp.l #255,d4
+	bcs .l
+.end:
+	clr.b (a4,d4.l)
+	move.l a4,a0
+	move.l d4,d1
+	moveq #1,d2
+	lea 10(sp),sp
+	movem.l (sp)+,d3-d7/a1-a4
+	andi #$fe,ccr
+	rts
+
+; D0.L into the 2 bytes at A0, or 4, low byte first
+serle:
+	move.b d0,(a0)+
+	lsr.l #8,d0
+	move.b d0,(a0)+
+	rts
+
+; move D5 bytes (at least 1) at address D4 through the port of file index D3: D0 = the
+; command (5 receive, 6 send) -> D2.L = the bytes moved. Keeps all but D0-D2/A0
+serblock:
+	move.l d0,d2
+	move.l d5,d1
+	cmp.l #$8000,d1
+	bls .c
+	move.l #$8000,d1
+.c:
+	lea IO_SER_LENGTH,a0
+	move.l d1,d0
+	bsr serle
+	move.l d4,d0
+	lea IO_SER_ADDRESS,a0
+	bsr serle
+	lsr.l #8,d0
+	bsr serle
+	move.b IO_SER_SELECT,d1
+	lea D_FREF(a6),a0
+	moveq #3,d0
+	and.b (a0,d3.w),d0
+	move.b d0,IO_SER_SELECT
+	move.b d2,IO_SER_CMD
+	move.b d1,IO_SER_SELECT
+	moveq #0,d2
+	move.b IO_SER_LENGTH+1,d2
+	lsl.w #8,d2
+	move.b IO_SER_LENGTH,d2
+	rts
+
+; PUT #n, address, count    GET #n, address, count [, bytes]
+; memory to a file (or a serial port), and back. Without the variable GET waits for all the
+; count (a file: Input past end if it hasn't that many); with it, it takes what's there and
+; says how many
+getput:
+	bsr peek
+	cmp.b #'#',d0
+	bne .n
+	addq.l #1,a5
+.n:
+	bsr evalint
+	bsr fnum
+	bsr fmode
+	movem.l d2-d3,-(sp)
+	EXPECT ','
+	bsr evaladdr
+	move.l d1,-(sp)
+	EXPECT ','
+	bsr evalint
+	bsr evalcount
+	move.l d1,d5			; D5: the count
+	move.l (sp)+,d4			; D4: the address
+	movem.l (sp)+,d2-d3		; D3: the file, D2: its mode
+	move.l d4,d0			; the soft switches and the ROM are out of bounds
+	add.l d5,d0
+	cmp.l #$f00000,d0
+	bhi .fc
+	cmp.l #$dffc00,d0
+	bls .ok
+	cmp.l #$e00000,d4
+	bcs .fc
+.ok:
+	rts
+.fc:
+	ERROR E_FC
+
+evalcount:
+	tst.l d0
+	bne .fc
+	cmp.l #$1000000,d1
+	bhi .fc
+	rts
+.fc:
+	ERROR E_FC
+
+st_put:
+	bsr getput
+	cmp.b #1,d2
+	beq .bm
+	tst.l d5
+	beq .r
+	cmp.b #3,d2
+	beq .ser
+	move.l d4,a0
+	move.l d5,d2
+	bra fwrite
+.ser:
+	bsr serregs
+.l:
+	moveq #6,d0
+	bsr serblock
+	add.l d2,d4
+	sub.l d2,d5
+	beq .r
+	tst.l d2
+	bne .l
+	bsr serwait
+	bra .l
+.r:
+	rts
+.bm:
+	ERROR E_BM
+
+st_get:
+	bsr getput
+	cmp.b #2,d2
+	beq .bm
+	moveq #0,d6			; D6: the bytes got
+	moveq #0,d7			; D7: 1 there's a variable for them
+	bsr peek
+	cmp.b #',',d0
+	bne .go
+	moveq #1,d7
+.go:
+	cmp.b #3,d2
+	beq .ser
+	lea -10(sp),sp			; the READ table
+	lea D_FMODE(a6),a0
+	bclr #7,(a0,d3.w)
+.f:
+	tst.l d5
+	beq .fx
+	move.l d5,d2
+	cmp.l #$8000,d2
+	bls .c
+	move.l #$8000,d2
+.c:
+	move.b #4,(sp)
+	lea D_FREF(a6),a1
+	move.b (a1,d3.w),1(sp)
+	move.l d4,d0
+	lea 2(sp),a1
+	bsr put24
+	move.b d2,5(sp)
+	move.w d2,d0
+	lsr.w #8,d0
+	move.b d0,6(sp)
+	move.l sp,a0
+	move.b #$ca,d0			; (a file open for INPUT stops at each CR: go on)
+	bsr mli
+	beq .got
+	cmp.b #$4c,d0			; the end of the file
+	bne ferr
+	bra .fx
+.got:
+	moveq #0,d0
+	move.b 8(sp),d0
+	lsl.w #8,d0
+	move.b 7(sp),d0
+	add.l d0,d4
+	add.l d0,d6
+	sub.l d0,d5
+	tst.l d0
+	bne .f
+.fx:
+	lea 10(sp),sp
+	tst.l d5
+	beq .done
+	tst.l d7
+	bne .done
+	ERROR E_IE
+.ser:
+	bsr serregs
+.s:
+	tst.l d5
+	beq .done
+	moveq #5,d0
+	bsr serblock
+	add.l d2,d4
+	add.l d2,d6
+	sub.l d2,d5
+	tst.l d2
+	bne .s
+	tst.l d7
+	bne .done
+	bsr serwait
+	bra .s
+.done:
+	tst.l d7
+	beq .r
+	addq.l #1,a5			; (the comma)
+	move.l d6,-(sp)
+	bsr target			; -> A1, D7
+	move.l (sp)+,d1
+	cmp.w #K_STR,d7
+	beq .tm
+	moveq #0,d0
+	movem.l a1/d7,-(sp)
+	bsr setint
+	movem.l (sp)+,a1/d7
+	bra assign
+.r:
+	rts
+.bm:
+	ERROR E_BM
+.tm:
+	ERROR E_TM
 
 ; MLI call D4.B with a path from A5 and a 1 parameter table: +1 the path (KILL, PREFIX)
 pathop:
@@ -12649,8 +13243,26 @@ helptab:
 	dc.b "CLOSE [[#]n, ...]   (alone: all)      PRINT #n, items    PRINT #n, USING ...",10
 	dc.b "WRITE [#n,] items   strings quoted, commas between   INPUT #n, vars",10
 	dc.b "LINE INPUT #n, a$   EOF(n) -1 at the end   LOF(n) the length in bytes",10
-	dc.b "Text files (TXT, lines end with a return). See HELP KILL, CATALOG, ERROR.",10
+	dc.b "Text files (TXT, lines end with a return). See HELP GET, SERIAL, KILL, ERROR.",10
 	dc.b "  OPEN ",34,"LOG",34," FOR APPEND AS #1: PRINT #1, TIME$: CLOSE #1",10
+	dc.b 0
+	dc.b "SERIAL",0,"SER0",0,"SER1",0,"SER2",0,"SER3",0,0
+	dc.b "Serial ports 0-3 are the devices the console was given (-S, or Preferences).",10
+	dc.b "OPEN ",34,"SERn:[speed][,frame][,flow]",34," AS [#]f    n = 0-3, f = a file number",10
+	dc.b "  speed 50-921600, frame as 8N1 (data 5-8, N O E, stop 1-2), flow NONE,",10
+	dc.b "  RTS or XON. What is left out stays as it is (at first 9600,8N1,NONE).",10
+	dc.b "PRINT #, WRITE #, INPUT #, LINE INPUT # send and read lines (they wait;",10
+	dc.b "Ctrl-Z stops). EOF(f) -1 if nothing is waiting, LOF(f) bytes (to 255).",10
+	dc.b "PUT # and GET # move memory (HELP GET). CLOSE as for a file.",10
+	dc.b "  OPEN ",34,"SER0:115200",34," AS #1: PRINT #1, ",34,"AT",34,": LINE INPUT #1, A$",10
+	dc.b 0
+	dc.b "GET",0,"PUT",0,0
+	dc.b "PUT [#]f, address, count          write memory to file or serial port f",10
+	dc.b "GET [#]f, address, count [, n]    read into memory from f",10
+	dc.b "  A file is open FOR OUTPUT or APPEND to PUT, FOR INPUT to GET.",10
+	dc.b "  Without n, GET waits for all count bytes (a file: Input past end if it",10
+	dc.b "  has fewer). With n, it takes what there is and n says how many.",10
+	dc.b "  OPEN ",34,"PIC",34," FOR OUTPUT AS 1: PUT #1, &HE00000, 130560: CLOSE",10
 	dc.b 0
 	dc.b "KILL",0,"NAME",0,"MKDIR",0,"RMDIR",0,"PREFIX",0,"CATALOG",0,"FILER",0,"TYPE",0,0
 	dc.b "KILL path$   NAME old$ AS new$   MKDIR path$   RMDIR path$",10

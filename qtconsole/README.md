@@ -98,6 +98,9 @@ a server already running (`-a`) leaves them alone, since they're that server's.
   - **Sound**: the output device, picked from ALSA's list: default, none, pipewire,
     pulse, the cards. You can also type a name that isn't listed. A new device takes
     over at once.
+  - **Serial**: the tty on each of the four serial ports (docs/serial.md): none, a device
+    found in /dev/serial/by-id, /dev/ttyUSB*, /dev/ttyACM* or /dev/ttyS*, or a path you
+    type. "Look again" rescans. A change takes over at once.
   - **Display**: the scale, smooth scaling, and the status bar.
 - **View**: Full screen (F11), and Scale (the same choice as in Preferences).
 
@@ -116,7 +119,10 @@ a server already running (`-a`) leaves them alone, since they're that server's.
 
 The settings are kept in `~/.config/IML/qconsole.conf` (a scale saved by an older
 version, which counted in 480 x 272 pictures, is halved, rounded up). The `-d` and `-n` options choose
-the sound device for one run without changing the saved setting.
+the sound device for one run without changing the saved setting, and `-S DEVICE` (up to
+four times: port 0 first) does the same for the serial ports:
+
+    ./qtconsole/build/qconsole -e ./m68k -S /dev/ttyUSB0
 
 ## Adding a setting
 

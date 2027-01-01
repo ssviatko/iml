@@ -17,6 +17,12 @@
 #define SHM_MODE 0600
 #define MSQ_MODE 0600
 #define MEMTOP 0xffffff
+// after the machine's 16MB, and no part of its address space: the serial ports' device names
+// (docs/serial.md), written by the console and read by the server
+#define SERIAL_PORTS 4
+#define SERIAL_NAME_LEN 32
+#define SHM_SERIAL_NAMES SHM_SIZE
+#define SHM_TOTAL (SHM_SIZE + SERIAL_PORTS * SERIAL_NAME_LEN)
 
 typedef struct __attribute__((packed)) {
 	long type;
@@ -141,6 +147,49 @@ const static uint32_t IO_TEMPO_BPM = 0x148;	// the tempo: 32 + this beats a minu
 const static uint32_t IO_TEMPO_PPQ = 0x149;	// pulses a quarter: 12 ($0C) or 24 ($18)
 const static uint32_t IO_TEMPO_SWING = 0x14a;	// 50-75: the first 16th's share of each 8th (%)
 const static uint32_t IO_TEMPO_QPM = 0x14b;	// quarters a measure, 1-32
+
+// Serial ports (docs/serial.md; serial.c, in the servers). $160-$16F: the data registers, 4
+// for each port n at IO_SER_STATUS + 4n
+const static uint32_t IO_SER_STATUS = 0x160;	// SER_ST_*; write 1s to clear the error bits
+const static uint32_t IO_SER_RXDATA = 0x161;	// (read) the oldest byte; (write) drop it
+const static uint32_t IO_SER_TXDATA = 0x162;	// (write) send
+const static uint32_t IO_SER_RXCOUNT = 0x163;	// (read) bytes waiting (255 = 255 or more)
+// $170-$17F: the setup registers, of the port IO_SER_SELECT says
+const static uint32_t IO_SER_SELECT = 0x170;	// 0-3
+const static uint32_t IO_SER_PORTS = 0x171;	// (read) bits 0-3 open, 4-7 interrupting
+const static uint32_t IO_SER_BAUD = 0x172;	// a code, $0C = 9600
+const static uint32_t IO_SER_FORMAT = 0x173;	// $03 = 8N1
+const static uint32_t IO_SER_FLOW = 0x174;	// 0 none, 1 RTS/CTS, 2 XON/XOFF
+const static uint32_t IO_SER_MODEM = 0x175;	// SER_MODEM_*
+const static uint32_t IO_SER_INTEN = 0x176;	// SER_INT_*: which events interrupt
+const static uint32_t IO_SER_INT = 0x177;	// SER_INT_*: which happened; write 1s to clear
+const static uint32_t IO_SER_CMD = 0x178;	// (write) SER_CMD_*
+const static uint32_t IO_SER_TXFREE = 0x179;	// (read) room to send (255 = 255 or more)
+const static uint32_t IO_SER_LENGTH = 0x17a;	// 2 bytes
+const static uint32_t IO_SER_ADDRESS = 0x17c;	// 4 bytes (24 bits used)
+#define SER_ST_RXREADY 0x01
+#define SER_ST_TXROOM 0x02
+#define SER_ST_OPEN 0x04
+#define SER_ST_IDLE 0x08
+#define SER_ST_OVERRUN 0x10
+#define SER_ST_FRAME 0x20
+#define SER_ST_BREAK 0x40
+#define SER_ST_IRQ 0x80
+#define SER_MODEM_DTR 0x01
+#define SER_MODEM_RTS 0x02
+#define SER_INT_RX 0x01
+#define SER_INT_IDLE 0x02
+#define SER_INT_MODEM 0x04
+#define SER_INT_ERROR 0x08
+#define SER_INT_PORT 0x10
+#define SER_CMD_CLEAR_RX 1
+#define SER_CMD_CLEAR_TX 2
+#define SER_CMD_BREAK 3
+#define SER_CMD_DEFAULTS 4
+#define SER_CMD_RECEIVE 5
+#define SER_CMD_SEND 6
+#define SER_CMD_NAME 7
+
 #define SND_VOICES 32
 #define SND_REGS 8		// the registers that can be written (0-7)
 #define SND_REG_POSITION 8	// the read only register: where the voice is playing
@@ -421,6 +470,10 @@ const static uint16_t IO_CMD_SND_SOLO = 0xFB2C;		// FB2C-FB2F: byte n of IO_SND_
 // console -> server: voice (byte) ended by itself
 const static uint16_t IO_CMD_SND_END = 0xFB40;
 
+// console -> server: open the serial port (byte) on the device whose name is in the shared
+// memory at SHM_SERIAL_NAMES (an empty one closes it)
+const static uint16_t IO_CMD_SERIAL_OPEN = 0xFC00;
+
 // Z80 constants
 const static uint16_t Z80_ROM_END = 0x1fff;	// the Z80's fixed ROM: the monitor (8K)
 const static uint32_t Z80_XROM = 0xf00000;	// the Z80's banked ROM (1MB): the MLI, the filer
@@ -525,6 +578,13 @@ void mouse_clear();
 // interrupts are on and there's an event in the queue). It stays up until the program
 // deals with the cause (the CPU sees a level, not an edge)
 extern volatile int g_mem_irq_line;
+void mem_irq_update(void);	// after a change to what asks for an interrupt
+// serial.c's soft switches ($160-$17F): set by serial_startup, in the servers
+extern void (*g_mem_serial_write)(uint32_t a_off, uint8_t a_byte);
+// the consoles: put port A_PORT on the device A_PATH (NULL or "": none) and tell the server
+void con_serial_open(int a_port, const char *a_path);
+// the consoles' -S: nonzero if A_PATH can't be used (and says why on stderr)
+int con_serial_check(const char *a_who, const char *a_path);
 void con_cls();
 void con_register();
 void con_cr();

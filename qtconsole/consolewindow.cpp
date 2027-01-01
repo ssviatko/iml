@@ -139,10 +139,37 @@ QString ConsoleWindow::soundDevice() const
     return m_soundOverride.isNull() ? m_prefs.sound : m_soundOverride;
 }
 
+void ConsoleWindow::setSerialOverride(const QStringList &a_devices)
+{
+    for (int i = 0; i < IML_SERIAL_PORTS && i < a_devices.size(); ++i)
+        m_serialOverride[i] = a_devices[i];
+}
+
+// a port's tty: the command line's, or the preferences'
+QString ConsoleWindow::serialDevice(int a_port) const
+{
+    return m_serialOverride[a_port].isNull() ? m_prefs.serial[a_port] : m_serialOverride[a_port];
+}
+
+// tell the server the ports: all of them (just connected), or the ones that changed
+void ConsoleWindow::openSerialPorts(bool a_all)
+{
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i) {
+        const QString l_dev = serialDevice(i);
+        if (!a_all && l_dev == m_serialOpen[i])
+            continue;
+        m_serialOpen[i] = l_dev;
+        if (iml_serial_open(i, l_dev.toLocal8Bit().constData()))
+            setStatus(tr("Serial port %1: can't use %2").arg(i).arg(l_dev));
+    }
+}
+
 void ConsoleWindow::showPreferences()
 {
     Prefs l_shown = m_prefs;
     l_shown.sound = soundDevice();
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i)
+        l_shown.serial[i] = serialDevice(i);
     PreferencesDialog l_dlg(l_shown, m_state == Connected, this);
     if (l_dlg.exec() != QDialog::Accepted)
         return;
@@ -151,6 +178,12 @@ void ConsoleWindow::showPreferences()
         m_soundOverride = QString();    // (chosen here: the command line's is done with)
     else
         l_new.sound = m_prefs.sound;    // (unchanged: keep the saved one)
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i) {
+        if (l_new.serial[i] != l_shown.serial[i])
+            m_serialOverride[i] = QString();
+        else
+            l_new.serial[i] = m_prefs.serial[i];
+    }
     m_prefs = l_new;
     m_prefs.save();
     applyPrefs();
@@ -185,6 +218,8 @@ void ConsoleWindow::applyPrefs()
         iml_set_sound(m_soundPlaying.isEmpty() ? nullptr : l_snd.constData());
         setStatus(tr("Sound: %1").arg(m_soundPlaying.isEmpty() ? tr("default") : m_soundPlaying));
     }
+    if (m_state == Connected)
+        openSerialPorts(false);
 }
 
 void ConsoleWindow::updateActions()
@@ -339,6 +374,7 @@ void ConsoleWindow::tick()
             m_screen->setConnected(true);
             m_screen->setFocus();
             setStatus(tr("Connected: %1    (F11 full screen)").arg(QDir::toNativeSeparators(m_server)));
+            openSerialPorts(true);
             updateActions();
         } else if (l_ev == IML_EV_SERVERDEAD) {
             serverGone(tr("The server stopped."), false);

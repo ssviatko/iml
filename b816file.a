@@ -166,7 +166,7 @@ pfile:
 	jsr fileno
 	lda d2
 	cmp #2
-	bne fi_bm
+	bcc fi_bm			; (2 a file for output, 3 a serial port)
 	lda d3
 	inc
 	+STDB D_FOUT
@@ -348,6 +348,8 @@ closef:
 	lda #0
 	jsr fi_st
 	pla
+	bit #$0080			; a serial port: nothing for ProDOS to close
+	bne @r
 	xba
 	ora #1
 	sta+3 FT
@@ -377,6 +379,13 @@ closeall:
 ; write D2.L bytes at A0 to file index D3 (open for output), counting its column (a CR
 ; makes it 0; it stops at 255). ProDOS errors are BASIC errors. Keeps all but D0
 fwrite:
+	lda #D_FMODE
+	jsr fi_at
+	and #3
+	cmp #3
+	bne @file
+	brl serwrite
+@file:
 	+PUSH32 d2
 	+PUSH32 d4
 	+PUSH32 a0
@@ -453,6 +462,16 @@ fwrite:
 ; CR at the end of the last line (D_FMODE bit 7) -> D0.B = the ProDOS error, Z set if none.
 ; Keeps all but D0-D1
 fback:
+	lda #D_FMODE
+	jsr fi_at
+	and #3
+	cmp #3
+	bne @file
+	stz d0
+	stz d0+2
+	lda #0
+	rts
+@file:
 	+PUSH32 d0
 	lda #$cf			; GET_MARK
 	jsr fcall2
@@ -495,6 +514,13 @@ frdline:
 	+PUSH32 d7
 	+PUSH32 a1
 	+PUSH32 a4
+	lda #D_FMODE
+	jsr fi_at
+	and #3
+	cmp #3
+	bne @file
+	brl serline
+@file:
 	lda #256
 	sta d5
 	stz d5+2
@@ -705,6 +731,10 @@ st_open:
 	tcs
 	jsr fi_sa1
 	jsr getpath
+	jsr isser
+	bcs @file
+	brl openser
+@file:
 	+EXPECT TK_FOR
 	lda #1				; the mode: 1 INPUT, 2 OUTPUT, 3 APPEND
 	sta d4
@@ -897,8 +927,8 @@ st_write:
 fi_infile:
 	jsr fileno
 	lda d2
-	cmp #1
-	beq +
+	and #1				; 1 or 3
+	bne +
 	jmp fi_bm
 +	+EXPECT ','
 	rts
@@ -1058,13 +1088,42 @@ fi_ferr:
 ; EOF(n): -1 if file n is at its end (nothing more to read), else 0
 fn_eof:
 	jsr fparen
+	lda d2				; a serial port: -1 when nothing is waiting
+	cmp #3
+	bne @file
+	jsr serport
+@se:
+	lda+3 IO_SER,x
+	and #$0001
+	bne +
+	brl @yes
++	lda #D_FMODE			; the LF of a CR LF, after the last line, isn't data
+	jsr fi_at
+	and #$0080
+	beq @sn
+	lda+3 IO_SER+1,x
+	and #$00ff
+	cmp #10
+	bne @sn
+	+A8
+	sta+3 IO_SER+1,x
+	+A16
+	jsr fi_nocr
+	bra @se
+@sn:
+	brl @no
+@file:
 	lda #$d1			; GET_EOF
 	jsr fcall2
-	bne fi_ferr
+	beq +
+	jmp ferr
++
 	+MOV32 d1, d4
 	lda #$cf			; GET_MARK
 	jsr fcall2
-	bne fi_ferr
+	beq +
+	jmp ferr
++
 	+CMP32 d4, d1
 	bcs @yes
 	lda #D_FMODE			; one byte left after a line that ended with a CR: the
@@ -1086,7 +1145,9 @@ fn_eof:
 	sta+3 FT+5
 	lda #$ca
 	jsr mli
-	bne fi_ferr
+	beq +
+	jmp ferr
++
 	lda+3 FBYTE
 	and #$00ff
 	cmp #10
@@ -1115,6 +1176,18 @@ fn_eof:
 ; LOF(n): the length of file n in bytes
 fn_lof:
 	jsr fparen
+	lda d2				; a serial port: the bytes waiting (up to 255)
+	cmp #3
+	bne @file
+	jsr serport
+	lda+3 IO_SER+3,x
+	and #$00ff
+	sta d1
+	stz d1+2
+	stz d0
+	stz d0+2
+	jmp setint
+@file:
 	lda #$d1			; GET_EOF
 	jsr fcall2
 	beq +
@@ -1122,6 +1195,704 @@ fn_lof:
 +	stz d0
 	stz d0+2
 	jmp setint
+
+; ---------------------------------------------------------------- the serial ports
+; OPEN "SERn:settings" [FOR ...] AS [#]n gives a file number to a serial port
+; (docs/serial.md), as basic.s does. Its D_FREF byte is $80 + the port and its D_FMODE 3:
+; PRINT #, WRITE #, INPUT #, LINE INPUT #, EOF, LOF, GET # and PUT # work on it
+
+IO_SER		= IO+$160		; the data registers: 4 a port (status, rx, tx, count)
+IO_SER_SELECT	= IO+$170
+IO_SER_BAUD	= IO+$172
+IO_SER_FORMAT	= IO+$173
+IO_SER_FLOW	= IO+$174
+IO_SER_CMD	= IO+$178
+IO_SER_LENGTH	= IO+$17a
+IO_SER_ADDRESS	= IO+$17c
+
+; the counted path at A1: "SER", a port 0-3 and ":"? Carry clear if so: A = the port
+isser:
+	lda [a1]
+	and #$00ff
+	cmp #5
+	bcc @no
+	ldy #1
+	lda [a1],y
+	and #$dfdf
+	cmp #$4553			; "SE"
+	bne @no
+	ldy #3
+	lda [a1],y
+	and #$00df
+	cmp #'R'
+	bne @no
+	ldy #5
+	lda [a1],y
+	and #$00ff
+	cmp #':'
+	bne @no
+	dey
+	lda [a1],y
+	and #$00ff
+	sec
+	sbc #'0'
+	cmp #4
+	rts				; (carry clear: 0-3)
+@no:
+	sec
+	rts
+
+; st_open's serial half: A = the port, the path at A1 (st_open's 66 bytes).
+; t0 = its length, t1/t2 = an item's start and end, t5 = an entry of the word table;
+; d4 = the port, d5 = the speed's code, d6 = the frame, d7 = flow control ($ffff: as it is)
+openser:
+	sta d4
+	lda #$ffff
+	sta d5
+	sta d6
+	sta d7
+	lda [a1]
+	and #$00ff
+	sta t0
+	ldy #6				; after "SERn:"
+@item:
+	cpy t0
+	beq +
+	bcc +
+	brl @set
++	lda [a1],y
+	and #$00ff
+	cmp #','
+	bne @w
+	iny
+	bra @item
+@w:
+	sty t1
+@len:
+	iny
+	cpy t0
+	beq +
+	bcs @got
++	lda [a1],y
+	and #$00ff
+	cmp #','
+	bne @len
+@got:
+	sty t2
+	tya
+	sec
+	sbc t1
+	sta t3				; the item's length
+	ldx #0
+@try:
+	stx t5
+	lda serwords,x
+	and #$00ff
+	beq @frame			; the table's end
+	cmp t3
+	bne @next
+	ldy t1
+	inx
+@cmp:
+	lda [a1],y
+	jsr serupc
+	sta t4
+	lda serwords,x
+	and #$00ff
+	cmp t4
+	bne @next
+	inx
+	iny
+	cpy t2
+	bne @cmp
+	lda serwords+1,x		; the value
+	and #$00ff
+	sta t4
+	lda serwords,x			; the kind: 0 speed, 1 flow control
+	and #$00ff
+	bne @flow
+	lda t4
+	sta d5
+	bra @ok
+@flow:
+	lda t4
+	sta d7
+@ok:
+	ldy t2
+	bra @item
+@next:
+	ldx t5				; the next entry: its length + 3
+	lda serwords,x
+	and #$00ff
+	clc
+	adc #3
+	adc t5
+	tax
+	bra @try
+@fc:
+	jmp nm_fc
+@frame:					; not a word: a frame, as 8N1
+	lda t3
+	cmp #3
+	bne @fc
+	ldy t1
+	lda [a1],y
+	and #$00ff
+	sec
+	sbc #'5'
+	cmp #4
+	bcs @fc
+	sta t4
+	iny
+	lda [a1],y
+	jsr serupc
+	cmp #'N'
+	beq @par
+	ldx #8
+	cmp #'O'
+	beq @addp
+	ldx #16
+	cmp #'E'
+	bne @fc
+@addp:
+	txa
+	clc
+	adc t4
+	sta t4
+@par:
+	iny
+	lda [a1],y
+	and #$00ff
+	cmp #'1'
+	beq @fr
+	cmp #'2'
+	bne @fc
+	lda t4
+	ora #4
+	sta t4
+@fr:
+	lda t4
+	sta d6
+	bra @ok
+@set:
+	jsr peek			; FOR INPUT|OUTPUT|APPEND: allowed, and no matter
+	cmp #TK_FOR
+	bne @as
+	+INC32 a5
+	jsr peek
+	cmp #TK_INPUT
+	bne @o
+	+INC32 a5
+	bra @as
+@o:
+	ldx #w_output
+	jsr isword
+	beq @as
+	ldx #w_append
+	jsr isword
+	beq @as
+	jmp fi_sn
+@as:
+	ldx #w_as
+	jsr isword
+	beq +
+	jmp fi_sn
++	pei (d4)
+	pei (d5)
+	pei (d6)
+	pei (d7)
+	jsr fi_hashn
+	pla
+	sta d7
+	pla
+	sta d6
+	pla
+	sta d5
+	pla
+	sta d4
+	lda #D_FREF
+	jsr fi_at
+	beq +
+	jmp fi_ao
++	lda d4
+	asl
+	asl
+	tax
+	lda+3 IO_SER,x
+	and #$0004			; no device chosen for the port, or it wouldn't open
+	bne +
+	+ERROR E_IO
++	+A8
+	lda IO_SER_SELECT
+	pha
+	lda d4
+	sta IO_SER_SELECT
+	lda d5+1
+	bmi +
+	lda d5
+	sta IO_SER_BAUD
++	lda d6+1
+	bmi +
+	lda d6
+	sta IO_SER_FORMAT
++	lda d7+1
+	bmi +
+	lda d7
+	sta IO_SER_FLOW
++	pla
+	sta IO_SER_SELECT
+	+A16
+	lda #D_FREF
+	jsr fi_at
+	lda d4
+	ora #$80
+	jsr fi_st
+	lda #D_FCOL
+	jsr fi_at
+	lda #0
+	jsr fi_st
+	lda #D_FMODE
+	jsr fi_at
+	lda #3
+	jsr fi_st
+	brl fi_drop
+
+; A = the character in A's low byte, in upper case
+serupc:
+	and #$00ff
+	cmp #'a'
+	bcc @r
+	cmp #'z'+1
+	bcs @r
+	and #$00df
+@r:
+	rts
+
+; OPEN's words: the length, the word, 0 a speed / 1 flow control, the value
+serwords:
+	!byte 2
+	!tx "50"
+	!byte 0,0,2
+	!tx "75"
+	!byte 0,1,3
+	!tx "110"
+	!byte 0,2,3
+	!tx "134"
+	!byte 0,3,3
+	!tx "150"
+	!byte 0,4,3
+	!tx "200"
+	!byte 0,5,3
+	!tx "300"
+	!byte 0,6,3
+	!tx "600"
+	!byte 0,7,4
+	!tx "1200"
+	!byte 0,8,4
+	!tx "1800"
+	!byte 0,9,4
+	!tx "2400"
+	!byte 0,10,4
+	!tx "4800"
+	!byte 0,11,4
+	!tx "9600"
+	!byte 0,12,5
+	!tx "19200"
+	!byte 0,13,5
+	!tx "38400"
+	!byte 0,14,5
+	!tx "57600"
+	!byte 0,15,6
+	!tx "115200"
+	!byte 0,16,6
+	!tx "230400"
+	!byte 0,17,6
+	!tx "460800"
+	!byte 0,18,6
+	!tx "921600"
+	!byte 0,19,4
+	!tx "NONE"
+	!byte 1,0,3
+	!tx "RTS"
+	!byte 1,1,3
+	!tx "XON"
+	!byte 1,2,0
+
+; file index D3, a serial one -> X = 4 x its port (the data registers' offset), A = the
+; port. Changes Y
+serport:
+	lda #D_FREF
+	jsr fi_at
+	and #3
+	pha
+	asl
+	asl
+	tax
+	pla
+	rts
+
+; while waiting for the port at X: Ctrl-Z stops the program, a closed port is an error.
+; Keeps X, changes D0
+serwait:
+	lda+3 IO_SER,x
+	and #$0004
+	beq @io
+	jsr brkkey
+	beq @r
+	+CLRDB D_FOUT			; ("Break" goes to the screen)
+	jmp do_break
+@r:
+	rts
+@io:
+	+ERROR E_IO
+
+; fwrite's serial half: D2.L bytes at A0 to file index D3. Keeps all but D0
+serwrite:
+	+PUSH32 d2
+	+PUSH32 a0
+	jsr serport
+	lda #D_FCOL			; Y: the column's place
+	jsr fi_at
+@l:
+	lda d2
+	ora d2+2
+	beq @x
+@w:
+	lda+3 IO_SER,x			; room?
+	and #$0002
+	bne @s
+	jsr serwait
+	bra @w
+@s:
+	+A8
+	lda [a0]
+	sta+3 IO_SER+2,x
+	cmp #13				; the column, as for a file
+	bne @c
+	lda #0
+	sta [a6],y
+	bra @n
+@c:
+	lda [a6],y
+	cmp #$ff
+	beq @n
+	inc
+	sta [a6],y
+@n:
+	+A16
+	+INC32 a0
+	+DEC32 d2
+	bra @l
+@x:
+	+POP32 a0
+	+POP32 d2
+	rts
+
+; frdline's serial half, entered with its registers pushed: wait for a line (a CR or a LF
+; ends it; the LF of a CR LF is dropped; at most 255 characters)
+serline:
+	lda #256
+	sta d0
+	stz d0+2
+	jsr talloc
+	+MOV32 a0, a4
+	stz d4
+	stz d4+2
+	jsr serport
+@l:
+	lda+3 IO_SER,x
+	and #$0001
+	bne @c
+	jsr serwait
+	bra @l
+@c:
+	lda+3 IO_SER+1,x
+	and #$00ff
+	sta t0
+	+A8
+	sta+3 IO_SER+1,x			; (taken)
+	+A16
+	lda #D_FMODE
+	jsr fi_at
+	and #$0080
+	beq @nsk
+	jsr fi_nocr
+	lda t0
+	cmp #10
+	beq @l
+@nsk:
+	lda t0
+	cmp #10
+	beq @end
+	cmp #13
+	bne @put
+	lda #D_FMODE
+	jsr fi_at
+	ora #$80
+	jsr fi_st
+	bra @end
+@put:
+	ldy d4
+	+A8
+	sta [a4],y
+	+A16
+	inc d4
+	lda d4
+	cmp #255
+	bcc @l
+@end:
+	ldy d4
+	+A8
+	lda #0
+	sta [a4],y
+	+A16
+	+MOV32 a4, a0
+	lda d4
+	sta d1
+	stz d1+2
+	lda #1
+	sta d2
+	stz d2+2
+	jsr fi_pop
+	clc
+	rts
+
+; move up to D5 bytes (at least 1) at address D4 through the port of file index D3: A = the
+; command (5 receive, 6 send) -> D2.L = the bytes moved
+serblock:
+	pha
+	lda d5+2
+	bne @big
+	lda d5
+	cmp #$8001
+	bcc @c
+@big:
+	lda #$8000
+@c:
+	sta IO_SER_LENGTH
+	lda d4
+	sta IO_SER_ADDRESS
+	lda d4+2
+	sta IO_SER_ADDRESS+2
+	jsr serport
+	ply				; the command
+	+A8
+	lda IO_SER_SELECT
+	xba
+	txa
+	lsr
+	lsr
+	sta IO_SER_SELECT
+	tya
+	sta IO_SER_CMD
+	xba
+	sta IO_SER_SELECT
+	+A16
+	lda IO_SER_LENGTH
+	sta d2
+	stz d2+2
+	rts
+
+; PUT #n, address, count    GET #n, address, count [, bytes]
+; memory to a file (or a serial port), and back. Without the variable GET waits for all the
+; count (a file: Input past end if it hasn't that many); with it, it takes what's there and
+; says how many. -> D3 = the file, D2 = its mode, D4 = the address, D5 = the count
+getput:
+	jsr peek
+	cmp #'#'
+	bne @n
+	+INC32 a5
+@n:
+	jsr evalint
+	jsr fnum
+	jsr fmode
+	pei (d3)
+	pei (d2)
+	+EXPECT ','
+	jsr evaladdr
+	pei (d1+2)
+	pei (d1)
+	+EXPECT ','
+	jsr evalint
+	lda d0
+	ora d0+2
+	bne @fc
+	lda d1+2			; at most $1000000
+	cmp #$0100
+	bcc +
+	bne @fc
+	lda d1
+	bne @fc
++	+MOV32 d1, d5
+	pla
+	sta d4
+	pla
+	sta d4+2
+	pla
+	sta d2
+	stz d2+2
+	pla
+	sta d3
+	stz d3+2
+	clc				; the soft switches and the ROM are out of bounds
+	lda d4
+	adc d5
+	sta t0
+	lda d4+2
+	adc d5+2
+	sta t0+2
+	cmp #$00f0
+	bcc @low
+	bne @fc
+	lda t0
+	bne @fc
+@low:
+	lda t0+2
+	cmp #$00df
+	bcc @ok
+	bne @high
+	lda t0
+	cmp #$fc01
+	bcc @ok
+@high:
+	lda d4+2
+	cmp #$00e0
+	bcc @fc
+@ok:
+	rts
+@fc:
+	jmp nm_fc
+
+st_put:
+	jsr getput
+	lda d2
+	cmp #1
+	bne +
+	jmp fi_bm
++	lda d5
+	ora d5+2
+	beq @r
+	lda d2
+	cmp #3
+	beq @ser
+	+MOV32 d4, a0
+	+MOV32 d5, d2
+	jmp fwrite
+@ser:
+	lda #6
+	jsr serblock
+	+ADD32 d2, d4
+	+SUB32 d2, d5
+	lda d5
+	ora d5+2
+	beq @r
+	lda d2
+	bne @ser
+	jsr serport
+	jsr serwait
+	bra @ser
+@r:
+	rts
+
+; d6 = the bytes got, d7 = nonzero: there's a variable for them
+st_get:
+	jsr getput
+	lda d2
+	cmp #2
+	bne +
+	jmp fi_bm
++	stz d6
+	stz d6+2
+	stz d7
+	jsr peek
+	cmp #','
+	bne +
+	inc d7
++	lda d2
+	cmp #3
+	bne @file
+	brl @ser
+@file:
+	jsr fi_nocr
+@f:
+	lda d5
+	ora d5+2
+	bne +
+	brl @done
++
+	lda d5+2
+	bne @big
+	lda d5
+	cmp #$8001
+	bcc @c
+@big:
+	lda #$8000
+@c:
+	sta+3 FT+5
+	lda #4
+	jsr fi_pref
+	sta+3 FT
+	lda d4
+	sta+3 FT+2
+	lda d4+1
+	sta+3 FT+3
+	lda #$ca			; (a file open for INPUT stops at each CR: go on)
+	jsr mli
+	beq @got
+	cmp #$4c			; the end of the file
+	beq @short
+	jmp ferr
+@got:
+	lda+3 FT+7
+	beq @short
+	sta d2
+	stz d2+2
+	+ADD32 d2, d4
+	+ADD32 d2, d6
+	+SUB32 d2, d5
+	bra @f
+@short:
+	lda d7
+	bne @done
+	jmp fi_ie
+@ser:
+	lda d5
+	ora d5+2
+	beq @done
+	lda #5
+	jsr serblock
+	+ADD32 d2, d4
+	+ADD32 d2, d6
+	+SUB32 d2, d5
+	lda d2
+	bne @ser
+	lda d7
+	bne @done
+	jsr serport
+	jsr serwait
+	bra @ser
+@done:
+	lda d7
+	beq @r
+	+INC32 a5			; (the comma)
+	pei (d6+2)
+	pei (d6)
+	jsr target			; -> A1, D7
+	pla
+	sta d1
+	pla
+	sta d1+2
+	stz d0
+	stz d0+2
+	lda d7
+	cmp #K_STR
+	beq @tm
+	jsr setint
+	jmp assign
+@r:
+	rts
+@tm:
+	+ERROR E_TM
 
 ; MLI call D4 with a path from A5 and a 1 parameter table: +1 the path (KILL, PREFIX)
 pathop:

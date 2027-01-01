@@ -1,4 +1,5 @@
-Status: proposal. Nothing here is built yet.
+Status: built. docs/serial.md says how it works and how to use it; not yet tried with a
+real adapter.
 
 Serial port support
 ===================
@@ -221,6 +222,12 @@ ADDRESS at a long one, so each moves in one instruction after its bytes are swap
 3. qconsole's Serial page.
 4. A terminal program as the demo, then keywords in both BASICs and words in the
    three Forths.
+editor's note: Write a terminal program, keys are compatible with minicom on Linux.
+keywords in BASIC are an extension of file architecture: user opens a serial port and then interacts
+with it using PRINT #n, INPUT #n, style keywords already used for files. This interface will be extended
+to allow writing binary data in/out of memory.
+Forth will have facility added to use serial ports.
+
 5. docs/serial.md for programmers, and a test with a real adapter.
 
 
@@ -235,7 +242,18 @@ Questions to settle before building:
 
 * Are 4 ports enough? The 32 bytes are full: 8 ports would need the data registers
   of ports 4-7 somewhere else, and a second PORTS register.
+editor's note: 4 ports are enough
 * Should -S also take a fixed speed and format (-S /dev/ttyUSB0,115200,8N1) for
   devices a program shouldn't have to configure? The proposal says no for now.
+editor's note: No, -S only opens the serial port, configuration is the responsibility of the user
 * Is a console on a serial line wanted (keys in, text out through a port)? It would
   be a separate feature on top of this one.
+editor's note: No, not needed at this point.
+
+Possible Future directions:
+
+1) Console creates a virtual serial port that external programs can connect to for whatever reason
+
+2) Virtual serial port is presented to the IML system that can connect via telnet or ssh to a remote host
+
+

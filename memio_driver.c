@@ -143,7 +143,43 @@ int ipc_clean_stale(const char *a_who)
 	return l_n;
 }
 
+int con_serial_check(const char *a_who, const char *a_path)
+{
+	char *l_real = realpath(a_path, NULL);
+	int l_bad = 1;
+	if (l_real == NULL)
+		fprintf(stderr, "%s: no serial port %s: %s\n", a_who, a_path, strerror(errno));
+	else if (strlen(l_real) >= SERIAL_NAME_LEN)
+		fprintf(stderr, "%s: the serial port's name %s is too long (%d characters at most)\n",
+			a_who, l_real, SERIAL_NAME_LEN - 1);
+	else if (access(l_real, R_OK | W_OK))
+		fprintf(stderr, "%s: can't use %s: %s (the dialout group, on Arch uucp, gives access)\n",
+			a_who, l_real, strerror(errno));
+	else
+		l_bad = 0;
+	free(l_real);
+	return l_bad;
+}
+
+void con_serial_open(int a_port, const char *a_path)
+{
+	if ((a_port < 0) || (a_port >= SERIAL_PORTS))
+		return;
+	char *l_name = (char *)mem_driver_buffer() + SHM_SERIAL_NAMES + a_port * SERIAL_NAME_LEN;
+	memset(l_name, 0, SERIAL_NAME_LEN);
+	if (a_path && a_path[0]) {
+		char *l_real = realpath(a_path, NULL);
+		const char *l_use = l_real ? l_real : a_path;	// (gone? the server says so)
+		if (strlen(l_use) < SERIAL_NAME_LEN)
+			strcpy(l_name, l_use);
+		free(l_real);
+	}
+	io_driver_post_backchannel(IO_CMD_SERIAL_OPEN, a_port);
+}
+
 // memory stuff
+
+void (*g_mem_serial_write)(uint32_t a_off, uint8_t a_byte) = NULL;
 
 static int g_shmid;
 static char *g_shm_ptr;
@@ -157,15 +193,15 @@ static int get_shm(char **a_shm_ptr)
 		fprintf(stderr, "ftok error\n");
 		exit(-1);
 	}
-	if (((l_shmid = shmget(l_key, SHM_SIZE, SHM_MODE | IPC_CREAT)) < 0) && (errno == EINVAL)) {
+	if (((l_shmid = shmget(l_key, SHM_TOTAL, SHM_MODE | IPC_CREAT)) < 0) && (errno == EINVAL)) {
 		// a segment left over from before the machine had 16MB (2MB): too small. Nothing
 		// is attached to it any more, so take it away and make a new one
 		struct shmid_ds l_ds;
 		int l_old = shmget(l_key, 0, 0);
-		if ((l_old >= 0) && (shmctl(l_old, IPC_STAT, &l_ds) == 0) && (l_ds.shm_segsz < SHM_SIZE)
+		if ((l_old >= 0) && (shmctl(l_old, IPC_STAT, &l_ds) == 0) && (l_ds.shm_segsz < SHM_TOTAL)
 		    && (l_ds.shm_nattch == 0) && (shmctl(l_old, IPC_RMID, NULL) == 0)) {
 			fprintf(stderr, "removed an old %lu byte shared memory segment\n", (unsigned long)l_ds.shm_segsz);
-			l_shmid = shmget(l_key, SHM_SIZE, SHM_MODE | IPC_CREAT);
+			l_shmid = shmget(l_key, SHM_TOTAL, SHM_MODE | IPC_CREAT);
 		}
 	}
 	if (l_shmid < 0) {
@@ -974,6 +1010,13 @@ static void mem_write_phys(uint32_t a_address, uint8_t a_byte)
 		return;
 	}
 
+	// the serial ports: $160-$17F (serial.c)
+	if ((a_address >= IOSTART + IO_SER_STATUS) && (a_address < IOSTART + IO_SER_ADDRESS + 4)) {
+		if (g_mem_serial_write)
+			g_mem_serial_write(a_address - IOSTART, a_byte);
+		return;
+	}
+
 	// the 3D hardware: $200-$2FF (g3d.c)
 	if ((a_address >= IOSTART + IO_G3_FIRST) && (a_address <= IOSTART + IO_G3_LAST)) {
 		if (g3d_write(a_address - IOSTART, a_byte))
@@ -1134,7 +1177,13 @@ static void mouse_irq_update(void)
 	uint8_t *l_io = (uint8_t *)g_shm_ptr + IOSTART;
 	g_mem_irq_line = ((g_mouse_n > 0) && (l_io[IO_MOUSEQ_INT] & 0x80))
 	    || ((l_io[IO_SND_INT] & 0x80) && (l_io[IO_SND_INT_STROBE] & 0x80))
-	    || ((l_io[IO_TEMPO_ENABLE] & 0x80) && (l_io[IO_TEMPO_PULSE_STROBE] & 0x80));
+	    || ((l_io[IO_TEMPO_ENABLE] & 0x80) && (l_io[IO_TEMPO_PULSE_STROBE] & 0x80))
+	    || (l_io[IO_SER_PORTS] & 0xf0);
+}
+
+void mem_irq_update(void)
+{
+	mouse_irq_update();
 }
 
 // ---- sound (docs/audio.md): the server's side. fconsole plays the voices and holds their

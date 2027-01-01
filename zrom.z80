@@ -198,7 +198,7 @@ cmdtab:
 	defb 'F'
 	defw cmd_f
 	defb 'T'
-	defw cmd_m
+	defw cmd_t
 	defb 'M'
 	defw cmd_mode
 	defb 'C'
@@ -562,6 +562,55 @@ setmode:			; set video mode A, cursor to the top left, clear the screen
 	ld (IO_CON_CLS),a	; any write clears the screen
 	ret
 
+; T start end dest; TE [port]: the serial terminal (term.z80, bank $73). "TE" alone or
+; with one port number, 0-3, is the terminal; anything else is a transfer
+cmd_t:
+	ld a,(hl)
+	and $df
+	cp 'E'
+	jr nz,cmd_m
+	push hl
+	inc hl
+	ld c,$ff		; no port given: the first open one
+	ld a,(hl)
+	or a
+	jr z,te_go
+	cp ' '
+	jr nz,te_no
+	call skipsp
+	ld a,(hl)
+	or a
+	jr z,te_go
+	inc hl
+	sub '0'
+	cp 4
+	jr nc,te_no
+	ld c,a
+	call skipsp
+	ld a,(hl)
+	or a
+	jr nz,te_no
+te_go:
+	pop hl
+	ld a,(IO_Z80_ROM_4)	; (the bank there was)
+	push af
+	ld a,TEBANK
+	ld (IO_Z80_ROM_4),a
+	ld a,($4004)		; is it there? ("IMLTERM ")
+	cp 'I'
+	jr nz,te_none
+	ld a,c
+	call $4000
+	jr te_out
+te_none:
+	call pstr
+	defm "No terminal",13,0
+te_out:
+	pop af
+	ld (IO_Z80_ROM_4),a
+	ret
+te_no:
+	pop hl
 cmd_m:
 	ld bc,0
 	call getse
@@ -819,6 +868,7 @@ cmd_help:
 	defm "E a b..    enter",13
 	defm "F s e b    fill",13
 	defm "T s e d    move",13
+	defm "TE [port]  serial terminal",13
 	defm "M 8|9|A    video mode",13
 	defm "C s e o    compare",13
 	defm "S s e b..  search",13
@@ -2091,6 +2141,7 @@ t_ed7:
 ; inline bytes are read here, before its bank replaces the caller's). Every register
 ; they don't return something in is kept, the flags too
 
+TEBANK: equ $73			; $fe6000: the serial terminal, at $4000
 MLIBANK: equ $78		; $ff0000: the MLI, at $2000 (IO_Z80_ROM_2)
 FIBANK: equ $79			; $ff2000: the ROM filer and CATALOG, at $4000 (IO_Z80_ROM_4)
 EDBANK: equ $7a			; $ff4000: the screen editor, at $2000
@@ -2248,4 +2299,11 @@ zfxend:
 
 	org $4000		; bank $77: (free)
 	ds $2000,$ff
+
+; ---------------------------------------------------------------- bank $73: the terminal
+
+	org $4000
+	include "term.z80"	; the serial terminal (TE, docs/serial.md)
+termend:
+	ds $6000-termend,$ff
 

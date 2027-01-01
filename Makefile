@@ -19,11 +19,11 @@ endif
 
 # the memory and I/O driver, and the 3D hardware it calls (g3d.c)
 MEMIO_OBJS = memio_driver.o g3d.o
-65816_OBJS = 65816.o 65816_engine.o $(MEMIO_OBJS) speedreport.o
+65816_OBJS = 65816.o 65816_engine.o $(MEMIO_OBJS) serial.o speedreport.o
 65816_TARGET = 65816
-Z80_OBJS = z80.o z80_engine.o $(MEMIO_OBJS) speedreport.o
+Z80_OBJS = z80.o z80_engine.o $(MEMIO_OBJS) serial.o speedreport.o
 Z80_TARGET = z80
-M68K_OBJS = m68k.o m68k_engine.o $(MEMIO_OBJS) speedreport.o
+M68K_OBJS = m68k.o m68k_engine.o $(MEMIO_OBJS) serial.o speedreport.o
 M68K_TARGET = m68k
 # vasm (Motorola syntax, 68000 backend): vasmm68k_mot when built from source, vasm.vasmm68k-mot
 # from the snap package. /snap/bin is only on PATH after logging in again, so fall back to it.
@@ -374,11 +374,12 @@ forth816.bin: forth816.a b816mac.a
 	acme -l forth816.lbl forth816.a
 	@test $$(stat -c %s forth816.bin) -le 49152 || (echo "forth816.bin is bigger than FF4000-FFFFFF"; false)
 
-$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a sys816.bin sysgfx68.i forth816.bin forthhelp.bin
+$(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a mli816.a mli816c.a edit816.a term816.a sys816.bin sysgfx68.i forth816.bin forthhelp.bin
 
 	acme -r e4.r e4.a
 	acme -r edit816.r edit816.a
 	acme -r 1c.r 1c.a
+	acme term816.a
 	python3 b816gen.py
 	acme -DBASE=$$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) )) -l b816data.lbl b816data.a
 	sed -n 's/^[[:space:]]*\([A-Za-z_][A-Za-z_0-9]*\)[[:space:]]*= \$$\([0-9a-f]*\).*/\1 = $$fc0000 + $$\2/p' b816data.lbl | grep -v '^BASE ' > b816data.sym
@@ -392,22 +393,23 @@ $(65816_TARGET): $(65816_OBJS) e4.a 1c.a basic.s BASIC_README b816gen.py b816*.a
 	@test $$(( 0xfc0000 + (($$(stat -c %s 1c.o) + 0xff) & ~0xff) + (($$(stat -c %s b816data.bin) + 0xff) & ~0xff) + $$(stat -c %s mli816.bin) )) -le $$(( 0xfd0000 )) || (echo "bank FC: BASIC's data and the MLI run past the bank"; false)
 	$(LD) $(65816_OBJS) -o $(65816_TARGET) $(LDFLAGS)
 
-$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 $(ZFSRC) zfgen.py forth816.a forthhelp.bin
+$(Z80_TARGET): $(Z80_OBJS) zrom.z80 zmli.z80 zfiler.z80 zedit.z80 term.z80 $(ZFSRC) zfgen.py forth816.a forthhelp.bin
 
 	python3 zfgen.py
 	z80asm zrom.z80 -o zrom24.bin -l 2> zrom.lst
-	@test $$(stat -c %s zrom24.bin) -eq 106496 || (echo "zrom24.bin isn't 104K (the fixed ROM, banks \$$78-\$$7F and \$$74-\$$77)"; false)
+	@test $$(stat -c %s zrom24.bin) -eq 114688 || (echo "zrom24.bin isn't 112K (the fixed ROM, banks \$$78-\$$7F, \$$74-\$$77 and \$$73)"; false)
 	@test $$(stat -c %s forthhelp.bin) -le 98304 || (echo "forthhelp.bin is bigger than FD0000-FE7FFF"; false)
-	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
+	python3 -c "import sys; d = open('zrom24.bin', 'rb').read(); h = open('forthhelp.bin', 'rb').read(); x = bytearray(b'\xff' * 0x100000); x[0xf0000:0x100000] = d[0x2000:0x12000]; x[0xe8000:0xf0000] = d[0x12000:0x1a000]; x[0xe6000:0xe8000] = d[0x1a000:0x1c000]; x[0xd0000:0xd0000 + len(h)] = h; open('zrom.bin', 'wb').write(d[:0x2000]); open('zromx.bin', 'wb').write(x)"
 	$(LD) $(Z80_OBJS) -o $(Z80_TARGET) $(LDFLAGS)
 	
-$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s forthhelp.bin
+$(M68K_TARGET): $(M68K_OBJS) mrom.s basic.s BASIC_README mli68.s edit68.s sys68.bin forth68.s term68.s forthhelp.bin
 
 	$(VASM) -quiet -Fbin -m68000 -L mrom.lst -o mrom.bin mrom.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) )) -L basic.lst -o basic.bin basic.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DMLIBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) )) -L mli68.lst -o mli68.bin mli68.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -DEDBASE=$$(( 0xfc0000 + (($$(stat -c %s mrom.bin) + 0xff) & ~0xff) + (($$(stat -c %s basic.bin) + 0xff) & ~0xff) + (($$(stat -c %s mli68.bin) + 0xff) & ~0xff) )) -L edit68.lst -o edit68.bin edit68.s
 	@test $$(stat -c %s sys68.bin) -le 16384 || (echo "sys68.bin runs into Forth at FF4000"; false)
+	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -L term68.lst -o term68.bin term68.s
 	$(VASM) -quiet -Fbin -m68000 -opt-brajmp -L forth68.lst -o forth68.bin forth68.s
 	@test $$(stat -c %s forth68.bin) -le 49152 || (echo "forth68.bin is bigger than FF4000-FFFFFF"; false)
 	$(LD) $(M68K_OBJS) -o $(M68K_TARGET) $(LDFLAGS)
@@ -436,7 +438,8 @@ bsave.o bload.o: binio.h
 
 # everything that includes memio_driver.h (the memory map, the soft switches) is built again
 # when it changes
-65816.o 65816_engine.o z80.o z80_engine.o m68k.o m68k_engine.o memio_driver.o g3d.o speedreport.o: memio_driver.h
+65816.o 65816_engine.o z80.o z80_engine.o m68k.o m68k_engine.o memio_driver.o g3d.o speedreport.o serial.o: memio_driver.h
+65816.o z80.o m68k.o serial.o: serial.h
 memio_driver.o g3d.o: g3d.h
 randvideo.o nearcolor.o kbdecho.o fastconsole.o tconsole.o nconsole.o: memio_driver.h
 # the font (and the code page 437 table for the text consoles)
@@ -474,7 +477,8 @@ clean:
 	rm -f $(FILER_TARGET)
 	rm -f $(GCONV_TARGET)
 	rm -f $(SCONV_TARGET)
-	rm -f sys68.bin sys68.lst forthhelp.bin zfstub.i zfhead.i sys816.bin syscur.i syscur.a sysgfx816.bin sysgfx816.r forth68.bin forth68.lst forth816.bin forth816.lbl
+	rm -f test/serial/sertest
+	rm -f sys68.bin sys68.lst forthhelp.bin zfstub.i zfhead.i sys816.bin syscur.i syscur.a sysgfx816.bin sysgfx816.r forth68.bin forth68.lst term68.bin term68.lst forth816.bin forth816.lbl term816.bin
 	rm -rf qtconsole/build
 	rm -f mouse/*.bin mouse/*.lst mouse/*.lbl
 	rm -f audio/*.bin audio/*.lst audio/*.lbl audio/audiosnd.i audio/audiosnd.a
@@ -488,6 +492,11 @@ clean:
 	rm -rf vinecrown/__pycache__
 	rm -f warren/warren68.bin warren/warren68.lst warren/warren816.bin warren/warren816c.bin warren/warren816.lbl warren/warrengfx.i warren/warrengfx.a warren/warren.spr warren/warrensnd.bin warren/warrensnd.i warren/warrensnd.a
 
+
+# the serial ports (docs/serial.md) against pseudo terminals
+serialtest: test/serial/sertest.c serial.o $(MEMIO_OBJS)
+	$(CC) $(CFLAGS) test/serial/sertest.c serial.o $(MEMIO_OBJS) -o test/serial/sertest $(LDFLAGS)
+	test/serial/sertest
 
 # the 65816 engine against the old one (test/e65816/README)
 E65816T = test/e65816

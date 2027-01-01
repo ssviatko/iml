@@ -30,7 +30,7 @@
 // PO command does. F10 quits nconsole (the server stops too, when it hears the console is
 // gone). When the machine powers itself off (IO_POWEROFF), nconsole says so and quits.
 //
-// usage: nconsole [-e server] [-8]
+// usage: nconsole [-e server] [-8] [-S device]...
 //   -8 (--256): use the 256 color palette even if the terminal has 24 bit color (to test
 //   how a 256 color terminal shows things)
 
@@ -71,6 +71,7 @@
 
 struct option g_options[] = {
 	{ "exec", required_argument, NULL, 'e' },
+	{ "serial", required_argument, NULL, 'S' },	// a serial port, up to 4 times
 	{ "256", no_argument, NULL, '8' },
 	{ NULL, 0, NULL, 0 }
 };
@@ -572,16 +573,27 @@ int main(int argc, char **argv)
 	char *server = NULL;
 	int l_force256 = 0;
 
-	while ((opt = getopt_long(argc, argv, "e:8", g_options, NULL)) != -1) {
+	const char *l_serial[SERIAL_PORTS] = { NULL };
+	int l_serials = 0;
+
+	while ((opt = getopt_long(argc, argv, "e:8S:", g_options, NULL)) != -1) {
 		switch (opt) {
 			case 'e':
 				server = optarg;
+				break;
+			case 'S':
+				if ((l_serials >= SERIAL_PORTS) || con_serial_check("nconsole", optarg)) {
+					if (l_serials >= SERIAL_PORTS)
+						fprintf(stderr, "nconsole: %d serial ports at most\n", SERIAL_PORTS);
+					exit(-1);
+				}
+				l_serial[l_serials++] = optarg;
 				break;
 			case '8':
 				l_force256 = 1;
 				break;
 			default:
-				fprintf(stderr, "usage: nconsole [-e server] [-8]\n");
+				fprintf(stderr, "usage: nconsole [-e server] [-8] [-S device]...\n");
 				exit(-1);
 		}
 	}
@@ -686,6 +698,8 @@ int main(int argc, char **argv)
 	// character stream
 	mem_driver_default_speed(msg.byte);
 	io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
+	for (int p = 0; p < l_serials; ++p)
+		con_serial_open(p, l_serial[p]);
 	mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;	// (this console sets IO_VIDBUSY)
 	place_area();
 

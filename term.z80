@@ -1,0 +1,2593 @@
+; term.z80 - the serial terminal in ROM: TE [port] in the monitor (docs/serial.md)
+;
+; Part of zrom.z80: ROM bank $73 ($fe6000), shown at $4000 while it runs. minicom's keys
+; (Ctrl-A, then a letter) and VT100 or PC ANSI emulation. The same as term68.s and
+; term816.a, routine for routine. The MLI's vector pages its bank in at $2000, so this
+; bank stays.
+;
+; Entry: CALL $4000 with A = the port, or $ff: the first open one. Every register can
+; change.
+
+TM_KEYSIZE:	equ $e000
+TM_KEYWAIT:	equ $e001
+TM_KEYDEQ:	equ $e002
+TM_MCELL:	equ $e006
+TM_CLS:		equ $e010
+TM_COLOR:	equ $e011
+TM_CHAROUT:	equ $e012
+TM_CHARREG:	equ $e013
+TM_CURSH:	equ $e014
+TM_CURSV:	equ $e015
+TM_CURSOR:	equ $e016
+TM_VIEWPAGE:	equ $e018
+TM_DRAWPAGE:	equ $e019
+TM_VIDMODE:	equ $e020
+TM_DMAGO:	equ $e02e
+TM_DMATAB:	equ $e09d
+TM_CLOCKMS:	equ $e0a8
+TM_CLOCKUPD:	equ $e0b2
+TM_SERDATA:	equ $e160	; 4 per port: status, rx, tx, waiting
+TM_SERSEL:	equ $e170
+TM_SERBAUD:	equ $e172
+TM_SERFMT:	equ $e173
+TM_SERFLOW:	equ $e174
+TM_SERMODEM:	equ $e175
+TM_SERCMD:	equ $e178
+TM_SERLEN:	equ $e17a
+TM_SERADDR:	equ $e17c
+
+TM_COLS:	equ 80
+TM_ROWS:	equ 34		; the screen's: the terminal uses (rows) of them
+
+; ---- the variables: in the ROM filer's buffers (nothing of the filer's runs meanwhile)
+TM_IOCAP:	equ $ee00	; the I/O buffers (1024 each) of the capture
+TM_IOSEND:	equ $f200	; and the file being sent
+TM_FILEBUF:	equ $f600	; 128
+TM_INBUF:	equ $f680	; 64
+TM_PATH:	equ $f6c0	; 68: counted
+TM_DEVNAME:	equ $f708	; 32
+TM_PARMS:	equ $f728	; 16: the MLI's
+TM_DMAB:	equ $f738	; 16: the DMA's
+
+tm_vars:	equ $f750
+tm_port:	equ $f750
+tm_pbase:	equ $f751	; the port's data registers (2)
+tm_baud:	equ $f753
+tm_databits:	equ $f754
+tm_parity:	equ $f755	; 0 none, 1 odd, 2 even
+tm_stops:	equ $f756
+tm_flow:	equ $f757	; 0 none, 1 RTS/CTS, 2 XON/XOFF
+tm_echo:	equ $f758
+tm_addlf:	equ $f759
+tm_addcr:	equ $f75a
+tm_wrap:	equ $f75b
+tm_bsdel:	equ $f75c	; Backspace sends DEL (else Ctrl-H)
+tm_done:	equ $f75d
+tm_capturing:	equ $f75e
+tm_capref:	equ $f75f
+tm_sref:	equ $f760
+tm_wrapped:	equ $f761	; (VT100) the next character goes on the next line
+tm_emul:	equ $f762	; 0 VT100, 1 PC ANSI
+tm_full:	equ $f763	; the whole screen (else 24 lines VT100, 25 PC ANSI)
+tm_rows:	equ $f764
+tm_top:		equ $f765	; the scroll region, rows from 0
+tm_bot:		equ $f766
+tm_appcur:	equ $f767	; the arrows send ESC O x
+tm_curvis:	equ $f768	; $80: the cursor shows
+tm_state:	equ $f769	; 0 text, 1 after ESC, 2 CSI, 3 (, 4 ), 5 #, 6 OSC
+tm_nargs:	equ $f76a
+tm_private:	equ $f76b	; a CSI's ? > = or intermediate byte
+tm_oldmode:	equ $f76c
+tm_oldcolor:	equ $f76d
+tm_cx:		equ $f76e
+tm_cy:		equ $f76f
+; the attributes: what ESC 7 saves (TM_ATTRS bytes)
+tm_attrs:	equ $f770
+tm_fgi:		equ $f770	; ANSI colour 0-7
+tm_bgi:		equ $f771
+tm_bold:	equ $f772
+tm_blink:	equ $f773
+tm_inverse:	equ $f774
+tm_fghi:	equ $f775	; 90-97
+tm_bghi:	equ $f776	; 100-107
+tm_gset0:	equ $f777	; nonzero: G0 is the line drawing set
+tm_gset1:	equ $f778
+tm_shift:	equ $f779	; G1 is in use (SO)
+tm_origin:	equ $f77a	; rows count from the region's top
+TM_ATTRS:	equ 11
+tm_saved:	equ $f77b	; 11, then cx, cy
+tm_args:	equ $f788	; 16
+tm_dst:		equ $f798	; DMA: the cell,
+tm_src:		equ $f79a	; the source cell,
+tm_cnt:		equ $f79c	; how many cells,
+tm_chr:		equ $f79e	; the character
+tm_sctop:	equ $f79f	; scrolling: rows and lines
+tm_scbot:	equ $f7a0
+tm_scn:		equ $f7a1
+tm_ch:		equ $f7a2
+tm_n:		equ $f7a3	; (2)
+tm_left:	equ $f7a5	; (2)
+tm_rcount:	equ $f7a7
+tm_scount:	equ $f7a8
+tm_modeval:	equ $f7a9
+TM_VARSIZE:	equ $60
+
+; ---------------------------------------------------------------- the entry
+
+tm_base:
+	jp tm_start
+	defb 0
+	defm "IMLTERM "
+
+tm_start:
+	push af
+	ld hl,tm_vars
+	ld de,tm_vars+1
+	ld bc,TM_VARSIZE-1
+	ld (hl),0
+	ldir
+	pop af
+	cp 4
+	jr c,tm_given
+	ld c,3			; the first open port, else 0
+	ld hl,TM_SERDATA+12
+	ld de,-4
+	xor a
+tm_find:
+	bit 2,(hl)
+	jr z,tm_nf
+	ld a,c
+tm_nf:	add hl,de
+	dec c
+	jp p,tm_find
+tm_given:
+	ld (tm_port),a
+	call tm_setport
+	ld a,$ff
+	ld (tm_bsdel),a
+	ld a,(TM_VIDMODE)
+	ld (tm_oldmode),a
+	ld a,(TM_COLOR)
+	ld (tm_oldcolor),a
+	xor a
+	ld (TM_VIEWPAGE),a
+	ld (TM_DRAWPAGE),a
+	ld (TM_MCELL),a
+	ld a,9
+	ld (TM_VIDMODE),a
+	call tm_setrows
+	call tm_reset
+	call tm_clear
+	call tm_getsetup
+	ld hl,tm_s_hello
+	call tm_puts
+	call tm_showport
+	ld hl,tm_s_2sp
+	call tm_puts
+	call tm_showbaud
+	ld hl,tm_s_2sp
+	call tm_puts
+	call tm_showfmt
+	call tm_crlf
+	ld de,2
+	ld hl,(tm_pbase)
+	bit 2,(hl)
+	jr nz,tm_open
+	ld hl,tm_s_closed
+	call tm_puts
+	ld de,3
+tm_open:
+	ld hl,0
+	call tm_goto
+	ld a,(tm_curvis)
+	ld (TM_CURSOR),a
+
+tm_main:
+	ld hl,(tm_pbase)
+	bit 0,(hl)
+	call nz,tm_receive
+	ld a,(TM_KEYSIZE)
+	or a
+	jr z,tm_nk
+	call tm_getkey
+	call tm_typed
+tm_nk:	ld a,(tm_done)
+	or a
+	jr z,tm_main
+
+	call tm_capclose
+	xor a
+	ld (TM_CURSOR),a
+	ld a,(tm_oldmode)
+	ld (TM_VIDMODE),a
+	ld a,(tm_oldcolor)
+	ld (TM_COLOR),a
+	call tm_clear
+	ld a,$80
+	ld (TM_CURSOR),a
+	ret
+
+tm_s_hello:	defm "IML terminal.  Ctrl-A Z for help.",13,0
+tm_s_closed:	defm "The port isn't open: start the console with -S device.",13,0
+tm_s_2sp:	defm "  ",0
+
+; ---------------------------------------------------------------- the port
+
+tm_setport:			; pbase = the port's data registers
+	ld a,(tm_port)
+	add a,a
+	add a,a
+	add a,TM_SERDATA & $ff
+	ld l,a
+	ld h,TM_SERDATA >> 8
+	ld (tm_pbase),hl
+	ret
+
+tm_select:			; IO_SER_SELECT = our port. Changes A
+	ld a,(tm_port)
+	ld (TM_SERSEL),a
+	ret
+
+tm_getsetup:			; what the port is set to now
+	call tm_select
+	ld a,(TM_SERBAUD)
+	ld (tm_baud),a
+	ld a,(TM_SERFLOW)
+	ld (tm_flow),a
+	ld a,(TM_SERFMT)
+	ld b,a
+	and 3
+	add a,5
+	ld (tm_databits),a
+	ld a,1
+	bit 2,b
+	jr z,tm_gs1
+	inc a
+tm_gs1:	ld (tm_stops),a
+	ld a,b
+	rra
+	rra
+	rra
+	and 3
+	ld (tm_parity),a
+	ret
+
+tm_setup:			; set the port up from baud, databits ..., then read it back
+	call tm_select
+	ld a,(tm_parity)
+	add a,a
+	add a,a
+	add a,a
+	ld b,a
+	ld a,(tm_stops)
+	cp 2
+	jr nz,tm_su1
+	set 2,b
+tm_su1:	ld a,(tm_databits)
+	sub 5
+	or b
+	ld b,a
+	ld a,(tm_baud)
+	ld (TM_SERBAUD),a
+	ld a,b
+	ld (TM_SERFMT),a
+	ld a,(tm_flow)
+	ld (TM_SERFLOW),a
+	jr tm_getsetup
+
+tm_send:			; send A; waits for room (Ctrl-A gives up). Keeps BC, DE, HL
+	push hl
+	push bc
+	ld b,a
+	ld hl,(tm_pbase)
+tm_sw:	ld a,(hl)
+	bit 2,a
+	jr z,tm_sr
+	bit 1,a
+	jr nz,tm_ss
+	ld a,(TM_KEYSIZE)
+	or a
+	jr z,tm_sw
+	ld a,(TM_KEYWAIT)
+	cp 1
+	jr nz,tm_sw
+	jr tm_sr
+tm_ss:	inc hl
+	inc hl
+	ld (hl),b
+tm_sr:	ld a,b
+	pop bc
+	pop hl
+	ret
+
+tm_sends:			; send the zero terminated string at HL
+	ld a,(hl)
+	or a
+	ret z
+	call tm_send
+	inc hl
+	jr tm_sends
+
+tm_csi:				; send ESC [
+	ld a,27
+	call tm_send
+	ld a,'['
+	jr tm_send
+
+tm_sendnum:			; send A (0-99) in decimal
+	ld b,'0'
+tm_sn1:	cp 10
+	jr c,tm_sn2
+	sub 10
+	inc b
+	jr tm_sn1
+tm_sn2:	ld c,a
+	ld a,b
+	cp '0'
+	call nz,tm_send
+	ld a,c
+	add a,'0'
+	jr tm_send
+
+; ---------------------------------------------------------------- the console
+
+tm_getkey:			; wait for a key: A
+	ld a,(TM_KEYSIZE)
+	or a
+	jr z,tm_getkey
+	ld a,(TM_KEYWAIT)
+	ld (TM_KEYDEQ),a
+	ret
+
+tm_upkey:			; a key, as a capital
+	call tm_getkey
+	cp 'a'
+	ret c
+	cp 'z'+1
+	ret nc
+	sub 32
+	ret
+
+tm_emit:			; A to the console (13: a new line). Keeps all
+	ld (TM_CHAROUT),a
+	ld (TM_CHARREG),a
+	ret
+
+tm_puts:			; the zero terminated string at HL. Changes A, HL
+	ld a,(hl)
+	or a
+	ret z
+	call tm_emit
+	inc hl
+	jr tm_puts
+
+tm_crlf:
+	ld a,13
+	jr tm_emit
+
+tm_clear:			; clear the page being drawn on, cursor home
+	xor a
+	ld (TM_CURSH),a
+	ld (TM_CURSV),a
+	ld a,' '
+	ld (TM_CHAROUT),a
+	ld (TM_CLS),a
+	ret
+
+; ---------------------------------------------------------------- the terminal's screen
+; Page 0, 80 columns, (rows) lines. Our own cursor (cx, cy). Scrolling, erasing and
+; inserting are DMA copies and fills of video memory; a cell is its row * 80 + column
+
+tm_rowcell:			; A = a row -> HL = its first cell. Keeps BC, DE
+	push de
+	ld l,a
+	ld h,0
+	add hl,hl
+	add hl,hl
+	add hl,hl
+	add hl,hl		; * 16
+	ld d,h
+	ld e,l
+	add hl,hl
+	add hl,hl		; * 64
+	add hl,de
+	pop de
+	ret
+
+tm_curcell:			; (dst) = HL = the cursor's cell. Changes A, DE
+	ld a,(tm_cy)
+	call tm_rowcell
+	ld a,(tm_cx)
+	ld e,a
+	ld d,0
+	add hl,de
+	ld (tm_dst),hl
+	ret
+
+tm_fillch:			; (cnt) cells from (dst) get the character (chr)
+	ld hl,(tm_cnt)
+	bit 7,h
+	ret nz
+	ld a,h
+	or l
+	ret z
+	add hl,hl
+	ld (TM_DMAB+10),hl
+	ld hl,(tm_dst)
+	add hl,hl
+	ld (TM_DMAB+6),hl
+	ld hl,$00e0
+	ld (TM_DMAB+8),hl
+	ld hl,0
+	ld (TM_DMAB+2),hl
+	ld (TM_DMAB+4),hl
+	ld (TM_DMAB+12),hl
+	ld a,(tm_chr)
+	ld (TM_DMAB+14),a
+	ld a,(TM_COLOR)
+	ld (TM_DMAB+15),a
+	ld a,3
+	jr tm_dmago
+
+tm_blank:			; (cnt) cells from (dst) are blanked
+	ld a,' '
+	ld (tm_chr),a
+	jr tm_fillch
+
+tm_copy:			; (cnt) cells from (src) to (dst)
+	ld hl,(tm_cnt)
+	bit 7,h
+	ret nz
+	ld a,h
+	or l
+	ret z
+	add hl,hl
+	ld (TM_DMAB+10),hl
+	ld hl,(tm_dst)
+	add hl,hl
+	ld (TM_DMAB+6),hl
+	ld hl,(tm_src)
+	add hl,hl
+	ld (TM_DMAB+2),hl
+	ld hl,$00e0
+	ld (TM_DMAB+4),hl
+	ld (TM_DMAB+8),hl
+	ld hl,0
+	ld (TM_DMAB+12),hl
+	ld a,1
+tm_dmago:			; A = the type of TM_DMAB
+	ld (TM_DMAB),a
+	xor a
+	ld (TM_DMAB+1),a
+	ld hl,TM_DMAB
+	ld (TM_DMATAB),hl
+	ld (TM_DMATAB+2),a
+	ld (TM_DMAGO),a
+	ret
+
+; scroll rows (sctop) to (scbot) by (scn) lines
+tm_scrclip:			; scn = at most the rows there are; (left) = the rows left
+	ld a,(tm_sctop)
+	ld b,a
+	ld a,(tm_scbot)
+	sub b
+	inc a
+	ld b,a
+	ld a,(tm_scn)
+	cp b
+	jr c,tm_sc1
+	ld a,b
+	ld (tm_scn),a
+tm_sc1:	ld c,a
+	ld a,b
+	sub c
+	ld (tm_left),a
+	ret
+
+tm_scrollup:
+	call tm_scrclip
+	ld a,(tm_sctop)		; copy from row top + n to row top
+	call tm_rowcell
+	ld (tm_dst),hl
+	ld a,(tm_scn)
+	call tm_rowcell
+	ld de,(tm_dst)
+	add hl,de
+	ld (tm_src),hl
+	ld a,(tm_left)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	call tm_copy
+	ld a,(tm_scbot)		; blank the last n
+	inc a
+	call tm_rowcell
+	ld (tm_dst),hl
+	ld a,(tm_scn)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	ex de,hl
+	ld hl,(tm_dst)
+	or a
+	sbc hl,de
+	ld (tm_dst),hl
+	jp tm_blank
+
+tm_scrolldown:
+	call tm_scrclip
+	ld a,(tm_sctop)		; copy from row top to row top + n
+	call tm_rowcell
+	ld (tm_src),hl
+	ld a,(tm_scn)
+	call tm_rowcell
+	ld de,(tm_src)
+	add hl,de
+	ld (tm_dst),hl
+	ld a,(tm_left)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	call tm_copy
+	ld a,(tm_scn)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	ld hl,(tm_src)
+	ld (tm_dst),hl
+	jp tm_blank
+
+tm_region1:			; the scroll region, one line
+	ld a,1
+	ld (tm_scn),a
+tm_region:			; (sctop), (scbot) = the scroll region
+	ld a,(tm_top)
+	ld (tm_sctop),a
+	ld a,(tm_bot)
+	ld (tm_scbot),a
+	ret
+
+tm_home:			; the console's cursor to cx, cy. Keeps all but A
+	ld a,(tm_cx)
+	ld (TM_CURSH),a
+	ld a,(tm_cy)
+	ld (TM_CURSV),a
+	ret
+
+tm_stream:			; A = 13 or 10 for a console that shows the characters as
+	ld b,a			; text (tconsole): from row 0 it scrolls nothing
+	xor a
+	ld (TM_CURSV),a
+	ld a,b
+	call tm_emit
+	jr tm_home
+
+tm_goto:			; HL = column, DE = row (signed), clipped to the terminal
+	bit 7,h
+	jr z,tm_g1
+	ld hl,0
+tm_g1:	ld a,h
+	or a
+	jr nz,tm_g2
+	ld a,l
+	cp TM_COLS
+	jr c,tm_g3
+tm_g2:	ld l,TM_COLS-1
+tm_g3:	ld a,l
+	ld (tm_cx),a
+	bit 7,d
+	jr z,tm_g4
+	ld de,0
+tm_g4:	ld a,(tm_rows)
+	ld b,a
+	ld a,d
+	or a
+	jr nz,tm_g5
+	ld a,e
+	cp b
+	jr c,tm_g6
+tm_g5:	ld a,b
+	dec a
+	ld e,a
+tm_g6:	ld a,e
+	ld (tm_cy),a
+	xor a
+	ld (tm_wrapped),a
+	jr tm_home
+
+tm_curxy:			; HL = cx, DE = cy. Changes A
+	ld a,(tm_cx)
+	ld l,a
+	ld h,0
+	ld a,(tm_cy)
+	ld e,a
+	ld d,0
+	ret
+
+tm_clearhome:			; cursor to the top left of the screen
+	ld hl,0
+	ld de,0
+	jr tm_goto
+
+tm_gohome:			; to the top left (of the region, in origin mode)
+	ld hl,0
+	ld de,0
+	ld a,(tm_origin)
+	or a
+	jr z,tm_goto
+	ld a,(tm_top)
+	ld e,a
+	jr tm_goto
+
+tm_creturn:
+	xor a
+	ld (tm_cx),a
+	ld (tm_wrapped),a
+	jr tm_home
+
+tm_index:			; down a line, scrolling the region at its bottom
+	xor a
+	ld (tm_wrapped),a
+	ld a,(tm_bot)
+	ld b,a
+	ld a,(tm_cy)
+	cp b
+	jr nz,tm_ix1
+	call tm_region1
+	call tm_scrollup
+	jp tm_home
+tm_ix1:	inc a
+	ld hl,tm_rows
+	cp (hl)
+	jp nc,tm_home
+	ld (tm_cy),a
+	jp tm_home
+
+tm_rindex:			; up a line, scrolling the region down at its top
+	xor a
+	ld (tm_wrapped),a
+	ld a,(tm_top)
+	ld b,a
+	ld a,(tm_cy)
+	cp b
+	jr nz,tm_ri1
+	call tm_region1
+	call tm_scrolldown
+	jp tm_home
+tm_ri1:	or a
+	jp z,tm_home
+	dec a
+	ld (tm_cy),a
+	jp tm_home
+
+tm_put:				; show the glyph A
+	ld (tm_ch),a
+	ld a,(tm_wrapped)
+	or a
+	jr z,tm_pt1
+	call tm_creturn
+	call tm_index
+	ld a,13
+	call tm_stream
+tm_pt1:	call tm_home
+	ld a,(tm_ch)
+	cp 32
+	jr c,tm_ptd
+	ld a,(tm_cy)
+	cp TM_ROWS-1		; the screen's corner: writing there would
+	jr nz,tm_pte		; scroll it all
+	ld a,(tm_cx)
+	cp TM_COLS-1
+	jr nz,tm_pte
+tm_ptd:	call tm_curcell		; (control codes' glyphs too)
+	ld hl,1
+	ld (tm_cnt),hl
+	ld a,(tm_ch)
+	ld (tm_chr),a
+	call tm_fillch
+	jr tm_pta
+tm_pte:	ld a,(tm_ch)
+	call tm_emit
+tm_pta:	ld a,(tm_cx)
+	cp TM_COLS-1
+	jr nc,tm_edge
+	inc a
+	ld (tm_cx),a
+	jp tm_home
+tm_edge:
+	ld a,(tm_wrap)
+	or a
+	jp z,tm_home
+	ld a,(tm_emul)		; PC ANSI wraps at once, a VT100 when the
+	or a			; next one comes
+	jr z,tm_later
+	call tm_creturn
+	call tm_index
+	ld a,13
+	jp tm_stream
+tm_later:
+	ld a,$ff
+	ld (tm_wrapped),a
+	jp tm_home
+
+; ---------------------------------------------------------------- the terminal's state
+
+tm_setrows:			; rows from full and emul
+	ld a,(tm_full)
+	or a
+	ld a,TM_ROWS
+	jr nz,tm_sr1
+	ld a,(tm_emul)
+	or a
+	ld a,24
+	jr z,tm_sr1
+	inc a
+tm_sr1:	ld (tm_rows),a
+	ret
+
+tm_reset:			; the modes and attributes as at the start (not the screen)
+	ld hl,tm_attrs
+	ld b,TM_ATTRS
+tm_rs1:	ld (hl),0
+	inc hl
+	djnz tm_rs1
+	ld a,7
+	ld (tm_fgi),a
+	xor a
+	ld (tm_top),a
+	ld (tm_appcur),a
+	ld (tm_wrapped),a
+	ld (tm_state),a
+	ld a,(tm_rows)
+	dec a
+	ld (tm_bot),a
+	ld a,$ff
+	ld (tm_wrap),a
+	ld a,$80
+	ld (tm_curvis),a
+	call tm_savecur
+	jp tm_ink
+
+tm_clearterm:			; blank the terminal's lines, cursor to the top left
+	ld a,(tm_rows)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	ld hl,0
+	ld (tm_dst),hl
+	call tm_blank
+	jp tm_clearhome
+
+tm_retype:			; the emulation or the lines have changed
+	call tm_setrows
+	call tm_reset
+	ld a,(tm_rows)		; blank what's under the terminal's lines
+	call tm_rowcell
+	ld (tm_dst),hl
+	ex de,hl
+	ld hl,TM_ROWS*TM_COLS
+	or a
+	sbc hl,de
+	ld (tm_cnt),hl
+	call tm_blank
+	call tm_curxy
+	jp tm_goto
+
+tm_ink:				; IO_CON_COLOR from the attributes (background * 16 + foreground)
+	push hl
+	push de
+	push bc
+	ld a,(tm_fgi)
+	ld e,a
+	ld d,0
+	ld a,(tm_bold)
+	ld hl,tm_fghi
+	or (hl)
+	ld hl,tm_ansi
+	jr z,tm_ik1
+	ld hl,tm_light
+tm_ik1:	add hl,de
+	ld c,(hl)		; the foreground
+	ld a,(tm_bgi)
+	ld e,a
+	ld a,(tm_emul)		; (PC ANSI: blink is a bright background)
+	or a
+	jr z,tm_ik2
+	ld a,(tm_blink)
+	or a
+	jr nz,tm_ik3
+tm_ik2:	ld a,(tm_bghi)
+	or a
+	jr nz,tm_ik3
+	ld hl,tm_ansi
+	jr tm_ik4
+tm_ik3:	ld hl,tm_light
+tm_ik4:	add hl,de
+	ld b,(hl)		; the background
+	ld a,(tm_inverse)
+	or a
+	jr z,tm_ik5
+	ld a,b
+	ld b,c
+	ld c,a
+tm_ik5:	ld a,b
+	add a,a
+	add a,a
+	add a,a
+	add a,a
+	or c
+	ld (TM_COLOR),a
+	pop bc
+	pop de
+	pop hl
+	ret
+
+tm_ansi:	defb 0,1,12,13,6,3,14,10	; ANSI's 8 colours in the console's,
+tm_light:	defb 5,11,12,13,7,3,14,15	; and bright
+
+tm_savecur:			; ESC 7: the attributes and the cursor
+	ld hl,tm_attrs
+	ld de,tm_saved
+	ld bc,TM_ATTRS
+	ldir
+	ld hl,(tm_cx)		; cx, cy
+	ld (tm_saved+TM_ATTRS),hl
+	ret
+
+tm_restcur:			; ESC 8
+	ld hl,tm_saved
+	ld de,tm_attrs
+	ld bc,TM_ATTRS
+	ldir
+	call tm_ink
+	ld a,(tm_saved+TM_ATTRS)
+	ld l,a
+	ld h,0
+	ld a,(tm_saved+TM_ATTRS+1)
+	ld e,a
+	ld d,0
+	jp tm_goto
+
+; ---------------------------------------------------------------- VT100 and PC ANSI
+
+tm_receive:			; take what has arrived (up to 64), capture it, show it
+	ld hl,(tm_pbase)
+	ld de,TM_INBUF
+	ld b,0
+tm_rv1:	bit 0,(hl)
+	jr z,tm_rv2
+	inc hl
+	ld a,(hl)
+	ld (de),a
+	ld (hl),a
+	dec hl
+	inc de
+	inc b
+	ld a,b
+	cp 64
+	jr c,tm_rv1
+tm_rv2:	ld a,b
+	ld (tm_rcount),a
+	or a
+	ret z
+	call tm_capwrite
+	xor a
+	ld (TM_CURSOR),a
+	ld hl,TM_INBUF
+	ld a,(tm_rcount)
+	ld b,a
+tm_rv3:	push bc
+	push hl
+	ld a,(hl)
+	call tm_show
+	pop hl
+	pop bc
+	inc hl
+	djnz tm_rv3
+	call tm_home
+	ld a,(tm_curvis)
+	ld (TM_CURSOR),a
+	ret
+
+tm_show:			; one received byte A
+	ld (tm_ch),a
+	ld a,(tm_state)
+	or a
+	jp z,tm_text
+	cp 6
+	jr z,tm_osc
+	ld a,(tm_ch)
+	cp 27
+	jr nz,tm_sh1
+	ld a,1
+	ld (tm_state),a
+	ret
+tm_sh1:	cp 24			; CAN and SUB give a sequence up
+	jr z,tm_off
+	cp 26
+	jr z,tm_off
+	cp 32			; other controls act in the middle of one
+	jp c,tm_text
+	ld a,(tm_state)
+	cp 1
+	jp z,tm_esc
+	cp 2
+	jp z,tm_csibyte
+	cp 5
+	jr z,tm_off		; ESC # x
+	ld hl,tm_gset0		; ESC ( x, ESC ) x
+	cp 3
+	jr z,tm_sh2
+	inc hl
+tm_sh2:	ld a,(tm_ch)
+	cp '0'
+	ld a,0
+	jr nz,tm_sh3
+	dec a
+tm_sh3:	ld (hl),a
+tm_off:	xor a
+	ld (tm_state),a
+	ret
+tm_osc:	ld a,(tm_ch)		; to BEL, or ESC and one more
+	cp 7
+	jr z,tm_off
+	cp 27
+	ret nz
+	ld a,5
+	ld (tm_state),a
+	ret
+
+tm_text:			; the byte in (ch)
+	ld a,(tm_ch)
+	cp 32
+	jp nc,tm_print
+	cp 13
+	jr nz,tm_tx1
+	call tm_creturn
+	ld a,13
+	call tm_stream
+	ld a,(tm_addlf)
+	or a
+	jp nz,tm_index
+	ret
+tm_tx1:	cp 10
+	jr nz,tm_tx2
+tm_lf:	ld a,(tm_addcr)
+	or a
+	call nz,tm_creturn
+	call tm_index
+	ld a,10
+	jp tm_stream
+tm_tx2:	cp 8
+	jr nz,tm_tx3
+	ld a,(tm_cx)
+	or a
+	ret z
+	dec a
+	ld (tm_cx),a
+	xor a
+	ld (tm_wrapped),a
+	jp tm_home
+tm_tx3:	cp 9
+	jr nz,tm_tx4
+	call tm_curxy
+	ld a,l
+	and $f8
+	add a,8
+	ld l,a
+	jp tm_goto
+tm_tx4:	cp 27
+	jr nz,tm_tx5
+	ld a,1
+	ld (tm_state),a
+	ret
+tm_tx5:	ld a,(tm_emul)
+	or a
+	jr nz,tm_pc
+	ld a,(tm_ch)
+	cp 11			; VT100: VT and FF are line feeds, SO and SI
+	jr z,tm_lf		; pick G1 or G0, the rest do nothing
+	cp 12
+	jr z,tm_lf
+	cp 14
+	jr nz,tm_tx6
+	ld a,$ff
+	ld (tm_shift),a
+	ret
+tm_tx6:	cp 15
+	ret nz
+	xor a
+	ld (tm_shift),a
+	ret
+tm_pc:	ld a,(tm_ch)		; PC ANSI: FF clears, NUL and BEL do nothing,
+	or a			; the rest are CP437's glyphs
+	ret z
+	cp 7
+	ret z
+	cp 12
+	jp z,tm_clearterm
+	jp tm_put
+tm_print:
+	ld a,(tm_emul)
+	or a
+	ld a,(tm_ch)
+	jp nz,tm_put
+	cp 127
+	ret z
+	cp $5f			; the VT100's line drawing set
+	jp c,tm_put
+	cp $7f
+	jp nc,tm_put
+	ld hl,tm_gset0
+	ld a,(tm_shift)
+	or a
+	jr z,tm_pr1
+	inc hl
+tm_pr1:	ld a,(hl)
+	or a
+	ld a,(tm_ch)
+	jp z,tm_put
+	sub $5f
+	ld e,a
+	ld d,0
+	ld hl,tm_decgfx
+	add hl,de
+	ld a,(hl)
+	jp tm_put
+
+tm_decgfx:
+	defb $20,$04,$b1,$20,$20,$20,$20,$f8,$f1,$20,$20,$d9,$bf,$da,$c0,$c5	; _ to n
+	defb $c4,$c4,$c4,$c4,$5f,$c3,$b4,$c1,$c2,$b3,$f3,$f2,$e3,$f7,$9c,$fa	; o to ~
+
+tm_esc:				; the byte after ESC
+	xor a
+	ld (tm_state),a
+	ld a,(tm_ch)
+	cp '['
+	jr nz,tm_es1
+	ld hl,tm_args
+	ld b,16
+tm_es0:	ld (hl),0
+	inc hl
+	djnz tm_es0
+	xor a
+	ld (tm_nargs),a
+	ld (tm_private),a
+	ld a,2
+	ld (tm_state),a
+	ret
+tm_es1:	ld b,6
+	cp ']'
+	jr z,tm_to
+	ld b,3
+	cp '('
+	jr z,tm_to
+	inc b
+	cp ')'
+	jr z,tm_to
+	inc b
+	cp '#'
+	jr z,tm_to
+	cp '7'
+	jp z,tm_savecur
+	cp '8'
+	jp z,tm_restcur
+	cp 'D'
+	jp z,tm_index
+	cp 'M'
+	jp z,tm_rindex
+	cp 'E'
+	jr nz,tm_es2
+	call tm_creturn
+	jp tm_index
+tm_es2:	cp 'c'
+	ret nz
+	call tm_reset
+	jp tm_clearterm
+tm_to:	ld a,b
+	ld (tm_state),a
+	ret
+
+tm_csibyte:			; a byte of ESC [
+	ld a,(tm_ch)
+	cp '0'
+	jr c,tm_cb2
+	cp '9'+1
+	jr nc,tm_cb2
+	ld a,(tm_nargs)
+	ld e,a
+	ld d,0
+	ld hl,tm_args
+	add hl,de
+	ld a,(hl)		; args = args * 10 + digit, at most 255
+	cp 26
+	jr nc,tm_cbmax
+	add a,a
+	ld b,a
+	add a,a
+	add a,a
+	add a,b
+	ld b,a
+	ld a,(tm_ch)
+	sub '0'
+	add a,b
+	jr nc,tm_cb1
+tm_cbmax:
+	ld a,255
+tm_cb1:	ld (hl),a
+	ret
+tm_cb2:	cp ';'
+	jr nz,tm_cb3
+	ld a,(tm_nargs)
+	cp 15
+	ret nc
+	inc a
+	ld (tm_nargs),a
+	ret
+tm_cb3:	cp 64
+	jr nc,tm_final
+	ld (tm_private),a	; ? > = or an intermediate
+	ret
+tm_final:
+	cp 127
+	ret nc
+	ld b,a
+	xor a
+	ld (tm_state),a
+	ld a,b
+	cp 'h'
+	jp z,tm_set
+	cp 'l'
+	jp z,tm_unset
+	ld a,(tm_private)
+	or a
+	ret nz
+	ld hl,tm_csitab
+tm_cf1:	ld a,(hl)
+	or a
+	ret z
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	cp b
+	jr nz,tm_cf1
+	ex de,hl
+	jp (hl)
+
+tm_csitab:
+	defb 'A'
+	defw tm_c_up
+	defb 'B'
+	defw tm_c_down
+	defb 'C'
+	defw tm_c_right
+	defb 'D'
+	defw tm_c_left
+	defb 'E'
+	defw tm_c_next
+	defb 'F'
+	defw tm_c_prev
+	defb 'G'
+	defw tm_c_col
+	defb 'd'
+	defw tm_c_row
+	defb 'H'
+	defw tm_c_pos
+	defb 'f'
+	defw tm_c_pos
+	defb 'J'
+	defw tm_c_ed
+	defb 'K'
+	defw tm_c_el
+	defb '@'
+	defw tm_c_ich
+	defb 'P'
+	defw tm_c_dch
+	defb 'X'
+	defw tm_c_ech
+	defb 'L'
+	defw tm_c_il
+	defb 'M'
+	defw tm_c_dl
+	defb 'S'
+	defw tm_c_su
+	defb 'T'
+	defw tm_c_sd
+	defb 'm'
+	defw tm_c_sgr
+	defb 'n'
+	defw tm_c_dsr
+	defb 'c'
+	defw tm_c_da
+	defb 'r'
+	defw tm_c_region
+	defb 's'
+	defw tm_savecur
+	defb 'u'
+	defw tm_restcur
+	defb 0
+
+tm_arg1:			; A = BC = the first argument, at least 1
+	ld a,(tm_args)
+	or a
+	jr nz,tm_a1
+	inc a
+tm_a1:	ld c,a
+	ld b,0
+	ret
+
+tm_c_up:
+	call tm_arg1
+	ld a,(tm_top)		; stops at the region's top, from inside it
+	ld l,a
+	ld a,(tm_cy)
+	cp l
+	jr nc,tm_cu1
+	ld l,0
+tm_cu1:	sub c			; cy - n, at least the limit
+	jr c,tm_cu2
+	cp l
+	jr nc,tm_cu3
+tm_cu2:	ld a,l
+tm_cu3:	ld e,a
+	ld d,0
+	ld a,(tm_cx)
+	ld l,a
+	ld h,0
+	jp tm_goto
+
+tm_c_down:
+	call tm_arg1
+	ld a,(tm_bot)
+	ld l,a
+	ld a,(tm_cy)
+	ld h,a
+	ld a,l
+	cp h
+	jr nc,tm_cd1
+	ld a,(tm_rows)
+	dec a
+	ld l,a
+tm_cd1:	ld a,h
+	add a,c			; cy + n, at most the limit
+	jr c,tm_cd2
+	cp l
+	jr c,tm_cd3
+tm_cd2:	ld a,l
+tm_cd3:	ld e,a
+	ld d,0
+	ld a,(tm_cx)
+	ld l,a
+	ld h,0
+	jp tm_goto
+
+tm_c_right:
+	call tm_arg1
+	call tm_curxy
+	add hl,bc
+	jp tm_goto
+
+tm_c_left:
+	call tm_arg1
+	call tm_curxy
+	or a
+	sbc hl,bc
+	jp tm_goto
+
+tm_c_next:
+	call tm_c_down
+	jp tm_creturn
+tm_c_prev:
+	call tm_c_up
+	jp tm_creturn
+
+tm_c_col:
+	call tm_arg1
+	call tm_curxy
+	ld h,b
+	ld l,c
+	dec hl
+	jp tm_goto
+
+tm_c_row:
+	call tm_arg1
+	call tm_curxy
+	jr tm_torow
+
+tm_c_pos:
+	call tm_arg1
+	ld hl,0
+	ld a,(tm_args+1)
+	or a
+	jr z,tm_torow
+	dec a
+	ld l,a
+tm_torow:			; column HL, row BC (from 1), counted from the region in
+	ld d,b			; origin mode and kept inside it
+	ld e,c
+	dec de
+	ld a,(tm_origin)
+	or a
+	jp z,tm_goto
+	push hl
+	ld a,(tm_top)
+	ld l,a
+	ld h,0
+	add hl,de
+	ex de,hl		; DE = top + row
+	ld a,(tm_bot)
+	ld l,a
+	ld h,0
+	or a
+	sbc hl,de
+	jr nc,tm_tr1
+	ld a,(tm_bot)
+	ld e,a
+	ld d,0
+tm_tr1:	pop hl
+	jp tm_goto
+
+tm_c_ed:
+	ld a,(tm_args)
+	cp 2
+	jr nz,tm_ed1
+	ld a,(tm_rows)
+	call tm_rowcell
+	ld (tm_cnt),hl
+	ld hl,0
+	ld (tm_dst),hl
+	call tm_blank
+	ld a,(tm_emul)		; PC ANSI homes the cursor too
+	or a
+	ret z
+	jp tm_gohome
+tm_ed1:	cp 3
+	ret nc
+	call tm_curcell
+	ld a,(tm_args)
+	cp 1
+	jr nz,tm_ed2
+	ld hl,(tm_dst)		; to the cursor
+	inc hl
+	ld (tm_cnt),hl
+	ld hl,0
+	ld (tm_dst),hl
+	jp tm_blank
+tm_ed2:	or a
+	ret nz
+	ld a,(tm_rows)		; from the cursor
+	call tm_rowcell
+	ld de,(tm_dst)
+	or a
+	sbc hl,de
+	ld (tm_cnt),hl
+	jp tm_blank
+
+tm_c_el:
+	ld a,(tm_cy)
+	call tm_rowcell
+	ld (tm_dst),hl
+	ld hl,TM_COLS
+	ld (tm_cnt),hl
+	ld a,(tm_args)
+	cp 2
+	jp z,tm_blank
+	cp 1
+	jr nz,tm_el1
+	ld a,(tm_cx)
+	inc a
+	ld (tm_cnt),a
+	jp tm_blank
+tm_el1:	or a
+	ret nz
+	ld a,(tm_cx)
+	ld e,a
+	ld d,0
+	ld hl,(tm_dst)
+	add hl,de
+	ld (tm_dst),hl
+	ld hl,TM_COLS
+	or a
+	sbc hl,de
+	ld (tm_cnt),hl
+	jp tm_blank
+
+tm_rest:			; (n) = the argument, at most what's left of the line;
+	call tm_arg1		; (left) = that rest; (dst) = the cursor's cell
+	call tm_curcell
+	ld a,(tm_cx)
+	ld e,a
+	ld a,TM_COLS
+	sub e
+	ld (tm_left),a
+	cp c
+	jr nc,tm_rt1
+	ld c,a
+tm_rt1:	ld (tm_n),bc
+	xor a
+	ld (tm_left+1),a
+	ld (tm_wrapped),a
+	ret
+
+tm_c_ech:
+	call tm_rest
+	ld hl,(tm_n)
+	ld (tm_cnt),hl
+	jp tm_blank
+
+tm_c_ich:
+	call tm_rest
+	ld hl,(tm_dst)
+	ld (tm_src),hl
+	push hl
+	ld de,(tm_n)
+	add hl,de
+	ld (tm_dst),hl
+	ld hl,(tm_left)
+	or a
+	sbc hl,de
+	ld (tm_cnt),hl
+	call tm_copy
+	pop hl
+	ld (tm_dst),hl
+	ld hl,(tm_n)
+	ld (tm_cnt),hl
+	jp tm_blank
+
+tm_c_dch:
+	call tm_rest
+	ld hl,(tm_dst)
+	ld de,(tm_n)
+	add hl,de
+	ld (tm_src),hl
+	ld hl,(tm_left)
+	or a
+	sbc hl,de
+	ld (tm_cnt),hl
+	ld de,(tm_dst)
+	add hl,de
+	push hl			; where the blanks start
+	call tm_copy
+	pop hl
+	ld (tm_dst),hl
+	ld hl,(tm_n)
+	ld (tm_cnt),hl
+	jp tm_blank
+
+tm_inregion:			; (scn) = the argument, (sctop) = the cursor's row, (scbot)
+	call tm_arg1		; = the region's bottom; carry if the cursor is outside it
+	ld (tm_scn),a
+	call tm_region
+	ld a,(tm_cy)
+	ld hl,tm_sctop
+	cp (hl)
+	ret c
+	ld b,a
+	ld a,(tm_scbot)
+	cp b
+	ret c
+	ld (hl),b
+	or a
+	ret
+
+tm_c_il:
+	call tm_inregion
+	ret c
+	call tm_scrolldown
+	jp tm_creturn
+tm_c_dl:
+	call tm_inregion
+	ret c
+	call tm_scrollup
+	jp tm_creturn
+tm_c_su:
+	call tm_arg1
+	ld (tm_scn),a
+	call tm_region
+	jp tm_scrollup
+tm_c_sd:
+	call tm_arg1
+	ld (tm_scn),a
+	call tm_region
+	jp tm_scrolldown
+
+tm_c_region:			; ESC [ top ; bottom r
+	call tm_arg1		; C = the top
+	ld a,(tm_args+1)
+	or a
+	jr nz,tm_rg1
+	ld a,(tm_rows)
+tm_rg1:	ld b,a			; the bottom
+	ld a,(tm_rows)
+	cp b
+	ret c
+	ld a,c
+	cp b
+	ret nc
+	dec a
+	ld (tm_top),a
+	ld a,b
+	dec a
+	ld (tm_bot),a
+	jp tm_gohome
+
+tm_set:
+	ld a,$ff
+	jr tm_modes
+tm_unset:
+	xor a
+tm_modes:
+	ld (tm_modeval),a
+	ld a,(tm_private)
+	cp '?'
+	jr z,tm_md0
+	cp '='
+	ret nz
+tm_md0:	ld a,(tm_nargs)
+	inc a
+	ld b,a
+	ld hl,tm_args
+tm_md1:	ld a,(tm_modeval)
+	ld c,a
+	ld a,(hl)
+	cp 1
+	jr nz,tm_md2
+	ld a,c
+	ld (tm_appcur),a
+	jr tm_mdn
+tm_md2:	cp 7
+	jr nz,tm_md3
+	ld a,c
+	ld (tm_wrap),a
+	xor a
+	ld (tm_wrapped),a
+	jr tm_mdn
+tm_md3:	cp 25
+	jr nz,tm_md4
+	ld a,c
+	and $80
+	ld (tm_curvis),a
+	jr tm_mdn
+tm_md4:	cp 6
+	jr nz,tm_mdn
+	ld a,c
+	ld (tm_origin),a
+	push bc
+	push hl
+	call tm_gohome
+	pop hl
+	pop bc
+tm_mdn:	inc hl
+	djnz tm_md1
+	ret
+
+tm_c_sgr:
+	ld a,(tm_nargs)
+	inc a
+	ld b,a
+	ld hl,tm_args
+tm_sg1:	ld a,(hl)
+	cp 38			; the 256 colour forms aren't known: stop there
+	jp z,tm_ink
+	cp 48
+	jp z,tm_ink
+	push bc
+	push hl
+	call tm_sgr1
+	pop hl
+	pop bc
+	inc hl
+	djnz tm_sg1
+	jp tm_ink
+
+tm_sgr1:			; one SGR parameter A
+	or a
+	jr nz,tm_s1
+	ld hl,tm_fgi
+	ld b,tm_bghi-tm_fgi+1
+tm_s0:	ld (hl),0
+	inc hl
+	djnz tm_s0
+	ld a,7
+	ld (tm_fgi),a
+	ret
+tm_s1:	ld c,a
+	ld hl,tm_sgrtab
+tm_s2:	ld a,(hl)
+	or a
+	jr z,tm_s4
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	cp c
+	jr nz,tm_s2
+	ld a,b
+	ld (de),a
+	ld a,c
+	cp 39
+	jr nz,tm_s3
+	xor a
+	ld (tm_fghi),a
+	ret
+tm_s3:	cp 49
+	ret nz
+	xor a
+	ld (tm_bghi),a
+	ret
+tm_s4:	ld a,c
+	sub 30
+	cp 8
+	jr nc,tm_s5
+	ld (tm_fgi),a
+	xor a
+	ld (tm_fghi),a
+	ret
+tm_s5:	sub 10
+	cp 8
+	jr nc,tm_s6
+	ld (tm_bgi),a
+	xor a
+	ld (tm_bghi),a
+	ret
+tm_s6:	sub 50			; 90-97
+	cp 8
+	jr nc,tm_s7
+	ld (tm_fgi),a
+	ld a,$ff
+	ld (tm_fghi),a
+	ret
+tm_s7:	sub 10			; 100-107
+	cp 8
+	ret nc
+	ld (tm_bgi),a
+	ld a,$ff
+	ld (tm_bghi),a
+	ret
+
+; parameter, variable, its value
+tm_sgrtab:
+	defb 1
+	defw tm_bold
+	defb 1, 2
+	defw tm_bold
+	defb 0, 22
+	defw tm_bold
+	defb 0, 5
+	defw tm_blink
+	defb 1, 6
+	defw tm_blink
+	defb 1, 25
+	defw tm_blink
+	defb 0, 7
+	defw tm_inverse
+	defb 1, 27
+	defw tm_inverse
+	defb 0, 39
+	defw tm_fgi
+	defb 7, 49
+	defw tm_bgi
+	defb 0, 0
+
+tm_c_dsr:
+	ld a,(tm_args)
+	cp 5
+	jr nz,tm_ds1
+	call tm_csi
+	ld a,'0'
+	call tm_send
+	ld a,'n'
+	jp tm_send
+tm_ds1:	cp 6			; report the cursor: ESC [ row ; column R
+	ret nz
+	call tm_csi
+	ld a,(tm_cy)
+	inc a
+	ld b,a
+	ld a,(tm_origin)
+	or a
+	ld a,b
+	jr z,tm_ds2
+	ld hl,tm_top
+	sub (hl)
+tm_ds2:	call tm_sendnum
+	ld a,';'
+	call tm_send
+	ld a,(tm_cx)
+	inc a
+	call tm_sendnum
+	ld a,'R'
+	jp tm_send
+
+tm_c_da:
+	ld a,(tm_emul)		; a VT100 says what it is
+	or a
+	ret nz
+	call tm_csi
+	ld hl,tm_s_da
+	jp tm_sends
+tm_s_da:	defm "?1;2c",0
+
+; ---------------------------------------------------------------- the keyboard
+
+tm_typed:			; the key A
+	cp 1
+	jp z,tm_command
+	cp 8			; Backspace (and Left: one code)
+	jr nz,tm_ty1
+	ld a,(tm_bsdel)
+	or a
+	ld a,8
+	jp z,tm_send
+	ld a,127
+	jp tm_send
+tm_ty1:	ld b,'A'		; up
+	cp 9
+	jr z,tm_arrow
+	inc b			; down
+	cp 10
+	jr z,tm_arrow
+	inc b			; right
+	cp 11
+	jr z,tm_arrow
+	cp 21			; the Tab key comes as Ctrl-U
+	jr nz,tm_ty2
+	ld a,9
+	jp tm_send
+tm_ty2:	cp 127			; Delete
+	jr nz,tm_ty3
+	ld a,(tm_emul)
+	or a
+	ld a,127
+	jp nz,tm_send
+	call tm_csi
+	ld a,'3'
+	call tm_send
+	ld a,'~'
+	jp tm_send
+tm_arrow:
+	ld a,27
+	call tm_send
+	ld a,(tm_appcur)
+	or a
+	ld a,'['
+	jr z,tm_ar1
+	ld a,'O'
+tm_ar1:	call tm_send
+	ld a,b
+	jp tm_send
+tm_ty3:	call tm_send
+	ld b,a
+	ld a,(tm_echo)
+	or a
+	ret z
+	ld a,b
+	call tm_show
+	jp tm_home
+
+tm_command:			; the key after Ctrl-A
+	call tm_upkey
+	cp 1
+	jp z,tm_send
+	cp 'Z'
+	jp z,tm_help
+	cp 'O'
+	jp z,tm_config
+	cp 'P'
+	jp z,tm_params
+	cp 'T'
+	jp z,tm_termset
+	cp 'C'
+	jp z,tm_clearterm
+	ld hl,tm_echo
+	cp 'E'
+	jr z,tm_tog
+	ld hl,tm_wrap
+	cp 'W'
+	jr z,tm_tog
+	ld hl,tm_addlf
+	cp 'A'
+	jr z,tm_tog
+	ld hl,tm_addcr
+	cp 'U'
+	jr z,tm_tog
+	cp 'F'
+	jr nz,tm_cm1
+	call tm_select
+	ld a,3			; send a break
+	ld (TM_SERCMD),a
+	ret
+tm_cm1:	cp 'H'
+	jp z,tm_hangup
+	cp 'L'
+	jp z,tm_capture
+	cp 'S'
+	jp z,tm_sendfile
+	cp 'X'
+	jr nz,tm_cm2
+	ld hl,tm_s_exit
+	call tm_sure
+	ret nz
+	call tm_hangup
+	jr tm_quit
+tm_cm2:	cp 'Q'
+	ret nz
+	ld hl,tm_s_quit
+	call tm_sure
+	ret nz
+tm_quit:
+	ld a,$ff
+	ld (tm_done),a
+	ret
+tm_tog:	ld a,(hl)
+	cpl
+	ld (hl),a
+	ret
+
+tm_s_exit:	defm "Leave and hang up?",0
+tm_s_quit:	defm "Quit without hanging up?",0
+
+tm_hangup:			; drop DTR for half a second
+	call tm_select
+	ld a,2
+	ld (TM_SERMODEM),a
+	ld hl,0			; milliseconds gone
+	ld (TM_CLOCKUPD),a
+	ld a,(TM_CLOCKMS)
+	ld b,a
+tm_hu1:	ld (TM_CLOCKUPD),a
+	ld a,(TM_CLOCKMS)
+	cp b
+	jr z,tm_hu1
+	ld c,a
+	sub b
+	ld b,c
+	ld e,a
+	ld d,0
+	add hl,de
+	ld de,500
+	or a
+	sbc hl,de
+	add hl,de
+	jr c,tm_hu1
+	call tm_select
+	ld a,3
+	ld (TM_SERMODEM),a
+	ret
+
+; ---------------------------------------------------------------- the menus: on page 1, so
+; the terminal's page stays as it is
+
+tm_menu:			; page 1, cleared
+	xor a
+	ld (TM_CURSOR),a
+	inc a
+	ld (TM_DRAWPAGE),a
+	ld (TM_VIEWPAGE),a
+	ld a,15
+	ld (TM_COLOR),a
+	jp tm_clear
+
+tm_back:			; to the terminal's page
+	xor a
+	ld (TM_DRAWPAGE),a
+	ld (TM_VIEWPAGE),a
+	call tm_ink
+	call tm_home
+	ld a,(tm_curvis)
+	ld (TM_CURSOR),a
+	ret
+
+tm_at:				; column 10, row A (menus)
+	ld (TM_CURSV),a
+	ld a,10
+	ld (TM_CURSH),a
+	ret
+
+tm_lines:			; (row, string, 0) ... $ff from HL, each at column 10
+	ld a,(hl)
+	cp $ff
+	ret z
+	inc hl
+	call tm_at
+	call tm_puts
+	inc hl
+	jr tm_lines
+
+tm_row:				; at row A, the label at HL
+	call tm_at
+	jp tm_puts
+
+tm_say2:			; the menu page, then the string at HL on row 2
+	push hl
+	call tm_menu
+	pop hl
+	ld a,2
+	jr tm_row
+
+tm_sure:			; ask the question at HL; Z if the answer is Y
+	call tm_say2
+	ld hl,tm_s_yn
+	call tm_puts
+	call tm_upkey
+	push af
+	call tm_back
+	pop af
+	cp 'Y'
+	ret
+tm_s_yn:	defm "  (y/n)",0
+
+tm_say:				; show the string at HL and wait for a key
+	call tm_say2
+	ld a,4
+	ld hl,tm_s_any
+	call tm_row
+	call tm_getkey
+	jr tm_back
+tm_s_any:	defm "Press a key.",0
+
+tm_help:
+	call tm_menu
+	ld hl,tm_t_help
+	call tm_lines
+	ld a,14
+	call tm_at
+	call tm_showport
+	ld hl,tm_s_2sp
+	call tm_puts
+	call tm_showbaud
+	ld hl,tm_s_2sp
+	call tm_puts
+	call tm_showfmt
+	ld a,15
+	call tm_at
+	call tm_showemul
+	ld hl,tm_s_cap
+	call tm_puts
+	ld a,(tm_capturing)
+	call tm_onoff
+	ld a,17
+	ld hl,tm_s_any
+	call tm_row
+	call tm_getkey
+	jp tm_back
+
+tm_showemul:			; "VT100" or "PC ANSI"
+	ld a,(tm_emul)
+	or a
+	ld hl,tm_s_vt
+	jp z,tm_puts
+	ld hl,tm_s_pc
+	jp tm_puts
+
+tm_onoff:			; A: nonzero "on"
+	or a
+	ld hl,tm_s_on
+	jp nz,tm_puts
+	ld hl,tm_s_off
+	jp tm_puts
+tm_s_on:	defm "on",0
+tm_s_off:	defm "off",0
+tm_s_vt:	defm "VT100",0
+tm_s_pc:	defm "PC ANSI",0
+tm_s_cap:	defm "    capture ",0
+
+tm_t_help:
+	defb 2
+	defm "IML terminal - commands follow Ctrl-A (as minicom's)",0
+	defb 4
+	defm "Z  this help                     O  port and flow control",0
+	defb 5
+	defm "P  speed and parity              T  terminal settings",0
+	defb 6
+	defm "C  clear the screen              E  local echo on/off",0
+	defb 7
+	defm "W  line wrap on/off              F  send a break",0
+	defb 8
+	defm "A  add a line feed on/off        U  add a carriage return on/off",0
+	defb 9
+	defm "S  send a file                   L  capture to a file on/off",0
+	defb 10
+	defm "H  hang up (drop DTR)            X  exit (hangs up)",0
+	defb 11
+	defm "Q  quit (leaves the line as it is)",0
+	defb 12
+	defm "Ctrl-A Ctrl-A sends a Ctrl-A",0
+	defb $ff
+
+tm_termset:			; Ctrl-A T: the terminal's settings
+	call tm_menu
+tm_ts:	call tm_clear
+	ld hl,tm_t_term
+	call tm_lines
+	ld a,4
+	ld hl,tm_s_ta
+	call tm_row
+	call tm_showemul
+	ld a,5
+	ld hl,tm_s_tb
+	call tm_row
+	ld a,(tm_bsdel)
+	or a
+	ld hl,tm_s_del
+	jr nz,tm_ts1
+	ld hl,tm_s_bs
+tm_ts1:	call tm_puts
+	ld a,6
+	ld hl,tm_s_tc
+	call tm_row
+	ld a,(tm_rows)
+	call tm_prnum
+	ld a,7
+	ld hl,tm_s_td
+	call tm_row
+	ld a,(tm_wrap)
+	call tm_onoff
+	ld a,8
+	ld hl,tm_s_te
+	call tm_row
+	ld a,(tm_echo)
+	call tm_onoff
+	ld a,9
+	ld hl,tm_s_tf
+	call tm_row
+	ld a,(tm_addlf)
+	call tm_onoff
+	ld a,10
+	ld hl,tm_s_tg
+	call tm_row
+	ld a,(tm_addcr)
+	call tm_onoff
+	call tm_upkey
+	cp 13
+	jp z,tm_back
+	cp 27
+	jp z,tm_back
+	cp 'A'
+	jr nz,tm_ts2
+	ld a,(tm_emul)
+	xor 1
+	ld (tm_emul),a
+	ld a,0			; Backspace as the other end expects it
+	jr nz,tm_ts3
+	dec a
+tm_ts3:	ld (tm_bsdel),a
+	jr tm_screen
+tm_ts2:	cp 'C'
+	jr nz,tm_ts4
+	ld a,(tm_full)
+	cpl
+	ld (tm_full),a
+tm_screen:
+	xor a			; the terminal's page, changed to suit
+	ld (TM_DRAWPAGE),a
+	call tm_retype
+	ld a,1
+	ld (TM_DRAWPAGE),a
+	ld a,15
+	ld (TM_COLOR),a
+	jp tm_ts
+tm_ts4:	ld hl,tm_bsdel
+	cp 'B'
+	jr z,tm_ts5
+	ld hl,tm_wrap
+	cp 'D'
+	jr z,tm_ts5
+	ld hl,tm_echo
+	cp 'E'
+	jr z,tm_ts5
+	ld hl,tm_addlf
+	cp 'F'
+	jr z,tm_ts5
+	ld hl,tm_addcr
+	cp 'G'
+	jp nz,tm_ts
+tm_ts5:	call tm_tog
+	jp tm_ts
+
+tm_prnum:			; A (0-99) to the console
+	ld b,'0'
+tm_pn1:	cp 10
+	jr c,tm_pn2
+	sub 10
+	inc b
+	jr tm_pn1
+tm_pn2:	ld c,a
+	ld a,b
+	call tm_emit
+	ld a,c
+	add a,'0'
+	jp tm_emit
+
+tm_t_term:
+	defb 2
+	defm "Terminal settings",0
+	defb 12
+	defm "Enter to leave.",0
+	defb $ff
+tm_s_ta:	defm "A  Emulation                  ",0
+tm_s_tb:	defm "B  Backspace sends            ",0
+tm_s_tc:	defm "C  Lines                      ",0
+tm_s_td:	defm "D  Line wrap                  ",0
+tm_s_te:	defm "E  Local echo                 ",0
+tm_s_tf:	defm "F  Add a line feed            ",0
+tm_s_tg:	defm "G  Add a carriage return      ",0
+tm_s_del:	defm "DEL",0
+tm_s_bs:	defm "BS",0
+
+tm_showport:			; "Port n " and its device
+	ld hl,tm_s_port
+	call tm_puts
+	ld a,(tm_port)
+	add a,'0'
+	call tm_emit
+	ld a,' '
+	call tm_emit
+	call tm_select
+	xor a
+	ld (TM_DEVNAME),a
+	ld (TM_SERLEN+1),a
+	ld (TM_SERADDR+2),a
+	ld (TM_SERADDR+3),a
+	ld a,32
+	ld (TM_SERLEN),a
+	ld hl,TM_DEVNAME
+	ld (TM_SERADDR),hl
+	ld a,7			; the device's name
+	ld (TM_SERCMD),a
+	ld a,(TM_DEVNAME)
+	or a
+	ld hl,TM_DEVNAME
+	jp nz,tm_puts
+	ld hl,tm_s_nodev
+	jp tm_puts
+tm_s_port:	defm "Port ",0
+tm_s_nodev:	defm "(no device)",0
+
+tm_showbaud:
+	ld a,(tm_baud)
+	cp 20
+	ret nc
+	add a,a
+	ld e,a
+	ld d,0
+	ld hl,tm_rates
+	add hl,de
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	ex de,hl
+	jp tm_puts
+tm_rates:
+	defw tm_r0,tm_r1,tm_r2,tm_r3,tm_r4,tm_r5,tm_r6,tm_r7,tm_r8,tm_r9
+	defw tm_r10,tm_r11,tm_r12,tm_r13,tm_r14,tm_r15,tm_r16,tm_r17,tm_r18,tm_r19
+tm_r0:	defm "50",0
+tm_r1:	defm "75",0
+tm_r2:	defm "110",0
+tm_r3:	defm "134",0
+tm_r4:	defm "150",0
+tm_r5:	defm "200",0
+tm_r6:	defm "300",0
+tm_r7:	defm "600",0
+tm_r8:	defm "1200",0
+tm_r9:	defm "1800",0
+tm_r10:	defm "2400",0
+tm_r11:	defm "4800",0
+tm_r12:	defm "9600",0
+tm_r13:	defm "19200",0
+tm_r14:	defm "38400",0
+tm_r15:	defm "57600",0
+tm_r16:	defm "115200",0
+tm_r17:	defm "230400",0
+tm_r18:	defm "460800",0
+tm_r19:	defm "921600",0
+
+tm_showfmt:
+	ld a,(tm_databits)
+	add a,'0'
+	call tm_emit
+	ld a,(tm_parity)
+	ld e,a
+	ld d,0
+	ld hl,tm_s_par
+	add hl,de
+	ld a,(hl)
+	call tm_emit
+	ld a,(tm_stops)
+	add a,'0'
+	jp tm_emit
+tm_s_par:	defm "NOEE"
+
+tm_params:
+	call tm_menu
+tm_pa:	call tm_clear
+	ld hl,tm_t_params
+	call tm_lines
+	ld a,2
+	ld hl,tm_s_cur
+	call tm_row
+	call tm_showbaud
+	ld hl,tm_s_2sp
+	call tm_puts
+	call tm_showfmt
+	call tm_upkey
+	cp 13
+	jp z,tm_back
+	cp 27
+	jp z,tm_back
+	ld hl,tm_baud
+	cp 'A'
+	jr nz,tm_pa1
+	ld a,(hl)
+	cp 19
+	jr nc,tm_paset
+	inc (hl)
+	jr tm_paset
+tm_pa1:	cp 'B'
+	jr nz,tm_pa2
+	ld a,(hl)
+	or a
+	jr z,tm_paset
+	dec (hl)
+	jr tm_paset
+tm_pa2:	ld c,a			; the key
+	ld hl,tm_ptab
+tm_pa3:	ld a,(hl)
+	or a
+	jr z,tm_paset
+	inc hl
+	ld e,(hl)
+	inc hl
+	ld d,(hl)
+	inc hl
+	ld b,(hl)
+	inc hl
+	cp c
+	jr nz,tm_pa3
+	ld a,b
+	ld (de),a
+	ld a,c
+	cp 'Q'
+	jr z,tm_pa81
+	cp 'R'
+	jr nz,tm_paset
+	ld a,2
+	ld (tm_parity),a
+	ld a,1
+	ld (tm_stops),a
+	jr tm_paset
+tm_pa81:
+	xor a
+	ld (tm_parity),a
+	inc a
+	ld (tm_stops),a
+tm_paset:
+	call tm_setup
+	jp tm_pa
+
+tm_ptab:
+	defb 'C'
+	defw tm_baud
+	defb 12, 'D'
+	defw tm_baud
+	defb 14, 'E'
+	defw tm_baud
+	defb 16, 'L'
+	defw tm_parity
+	defb 0, 'M'
+	defw tm_parity
+	defb 2, 'N'
+	defw tm_parity
+	defb 1, 'S'
+	defw tm_databits
+	defb 5, 'T'
+	defw tm_databits
+	defb 6, 'U'
+	defw tm_databits
+	defb 7, 'V'
+	defw tm_databits
+	defb 8, 'W'
+	defw tm_stops
+	defb 1, 'X'
+	defw tm_stops
+	defb 2, 'Q'
+	defw tm_databits
+	defb 8, 'R'
+	defw tm_databits
+	defb 7, 0
+tm_s_cur:	defm "Comm parameters - Current: ",0
+tm_t_params:
+	defb 4
+	defm "Speed:    A next        B previous    C 9600",0
+	defb 5
+	defm "          D 38400       E 115200",0
+	defb 7
+	defm "Parity:   L None        M Even        N Odd",0
+	defb 8
+	defm "Data:     S 5    T 6    U 7    V 8",0
+	defb 9
+	defm "Stopbits: W 1    X 2",0
+	defb 10
+	defm "Q 8-N-1   R 7-E-1",0
+	defb 12
+	defm "Enter to leave.",0
+	defb $ff
+
+tm_config:
+	call tm_menu
+tm_co:	call tm_clear
+	ld hl,tm_t_conf
+	call tm_lines
+	ld a,4
+	ld hl,tm_s_a
+	call tm_row
+	call tm_showport
+	ld a,5
+	ld hl,tm_s_f
+	call tm_row
+	ld c,1
+	call tm_yesno
+	ld a,6
+	ld hl,tm_s_g
+	call tm_row
+	ld c,2
+	call tm_yesno
+	call tm_upkey
+	cp 13
+	jp z,tm_back
+	cp 27
+	jp z,tm_back
+	cp 'A'
+	jr nz,tm_co1
+	ld a,(tm_port)
+	inc a
+	and 3
+	ld (tm_port),a
+	call tm_setport
+	call tm_getsetup
+	jr tm_co
+tm_co1:	ld c,1
+	cp 'F'
+	jr z,tm_coflow
+	ld c,2
+	cp 'G'
+	jr nz,tm_co
+tm_coflow:
+	ld a,(tm_flow)
+	cp c
+	ld a,c
+	jr nz,tm_co2
+	xor a
+tm_co2:	ld (tm_flow),a
+	call tm_setup
+	jr tm_co
+
+tm_yesno:			; "Yes" if flow is C
+	ld a,(tm_flow)
+	cp c
+	ld hl,tm_s_yes
+	jp z,tm_puts
+	ld hl,tm_s_no
+	jp tm_puts
+
+tm_t_conf:
+	defb 2
+	defm "Serial port setup",0
+	defb 9
+	defm "Enter to leave.",0
+	defb $ff
+tm_s_a:		defm "A  ",0
+tm_s_f:		defm "F  Hardware flow control (RTS/CTS)   ",0
+tm_s_g:		defm "G  Software flow control (XON/XOFF)  ",0
+tm_s_yes:	defm "Yes",0
+tm_s_no:	defm "No",0
+
+; ---------------------------------------------------------------- files (the MLI)
+
+tm_pathparm:			; PARMS: the count A, then PATH
+	ld (TM_PARMS),a
+	ld hl,TM_PATH
+	ld (TM_PARMS+1),hl
+	ret
+
+tm_open_file:			; OPEN PATH with the I/O buffer HL: A = ref_num; carry if not
+	ld (TM_PARMS+3),hl
+	ld a,3
+	call tm_pathparm
+	rst $10
+	defb $c8
+	defw TM_PARMS
+	ret c
+	ld a,(TM_PARMS+5)
+	ret
+
+tm_closeref:			; CLOSE A
+	ld (TM_PARMS+1),a
+	ld a,1
+	ld (TM_PARMS),a
+	rst $10
+	defb $cc
+	defw TM_PARMS
+	ret
+
+tm_rwparms:			; READ/WRITE: ref A, count BC, buffer HL
+	ld (TM_PARMS+1),a
+	ld a,4
+	ld (TM_PARMS),a
+	ld (TM_PARMS+2),hl
+	ld (TM_PARMS+4),bc
+	ld hl,0
+	ld (TM_PARMS+6),hl
+	ret
+
+tm_askname:			; ask (HL) for a file name: PATH, counted. Z if none
+	call tm_say2
+	ld a,$80
+	ld (TM_CURSOR),a
+	ld hl,TM_PATH+1
+	ld c,0			; the length
+tm_an1:	call tm_getkey
+	cp 13
+	jr z,tm_andone
+	cp 27
+	jr nz,tm_an2
+	ld c,0
+	jr tm_andone
+tm_an2:	cp 8
+	jr z,tm_anbs
+	cp 127
+	jr z,tm_anbs
+	cp 33
+	jr c,tm_an1
+	ld b,a
+	ld a,c
+	cp 50
+	jr nc,tm_an1
+	ld (hl),b
+	inc hl
+	inc c
+	ld a,b
+	call tm_emit
+	jr tm_an1
+tm_anbs:
+	ld a,c
+	or a
+	jr z,tm_an1
+	dec c
+	dec hl
+	call tm_left1
+	ld a,' '
+	call tm_emit
+	call tm_left1
+	jr tm_an1
+tm_andone:
+	xor a
+	ld (TM_CURSOR),a
+	ld a,c
+	ld (TM_PATH),a
+	or a
+	ret
+
+tm_left1:			; the console's cursor back one
+	ld a,(TM_CURSH)
+	dec a
+	ld (TM_CURSH),a
+	ret
+
+tm_capclose:
+	ld a,(tm_capturing)
+	or a
+	ret z
+	xor a
+	ld (tm_capturing),a
+	ld a,(tm_capref)
+	jp tm_closeref
+
+tm_capture:			; Ctrl-A L: start or stop
+	ld a,(tm_capturing)
+	or a
+	jr z,tm_cpstart
+	call tm_capclose
+	ld hl,tm_s_closedc
+	jp tm_say
+tm_cpstart:
+	ld hl,tm_s_capq
+	call tm_askname
+	jr nz,tm_cphave
+	ld hl,tm_s_capdef	; Enter: CAPTURE.TXT
+	ld de,TM_PATH
+	ld bc,12
+	ldir
+tm_cphave:
+	ld a,1			; DESTROY (it may not be there)
+	call tm_pathparm
+	rst $10
+	defb $c1
+	defw TM_PARMS
+	ld hl,tm_createp	; CREATE a TXT file
+	ld de,TM_PARMS+3
+	ld bc,9
+	ldir
+	ld a,7
+	call tm_pathparm
+	rst $10
+	defb $c0
+	defw TM_PARMS
+	jr c,tm_cpno
+	ld hl,TM_IOCAP
+	call tm_open_file
+	jr c,tm_cpno
+	ld (tm_capref),a
+	ld a,$ff
+	ld (tm_capturing),a
+	jp tm_back
+tm_cpno:
+	ld hl,tm_s_nomake
+	jp tm_say
+tm_createp:	defb $c3,$04,0,0,1,0,0,0,0	; access, TXT, aux, a file, date, time
+
+tm_capwrite:			; (rcount) bytes of INBUF to the capture file
+	ld a,(tm_capturing)
+	or a
+	ret z
+	ld a,(tm_rcount)
+	ld c,a
+	ld b,0
+	ld hl,TM_INBUF
+	ld a,(tm_capref)
+	call tm_rwparms
+	rst $10
+	defb $cb
+	defw TM_PARMS
+	ret nc
+	jp tm_capclose		; (the disk is full, say)
+
+tm_sendfile:			; Ctrl-A S
+	ld hl,tm_s_sendq
+	call tm_askname
+	jp z,tm_back
+	ld hl,TM_IOSEND
+	call tm_open_file
+	jr nc,tm_sfopen
+	ld hl,tm_s_noopen
+	jp tm_say
+tm_sfopen:
+	ld (tm_sref),a
+	call tm_back
+tm_sf1:	ld hl,(tm_pbase)	; what comes back is shown meanwhile
+	bit 0,(hl)
+	call nz,tm_receive
+	ld bc,128
+	ld hl,TM_FILEBUF
+	ld a,(tm_sref)
+	call tm_rwparms
+	rst $10
+	defb $ca
+	defw TM_PARMS
+	jr c,tm_sfend
+	ld a,(TM_PARMS+6)	; (at most 128)
+	or a
+	jr z,tm_sfend
+	ld b,a
+	ld hl,TM_FILEBUF
+tm_sf2:	ld a,(hl)
+	call tm_send
+	inc hl
+	djnz tm_sf2
+	ld a,(TM_KEYSIZE)	; Ctrl-A stops
+	or a
+	jr z,tm_sf1
+	call tm_getkey
+	cp 1
+	jr nz,tm_sf1
+tm_sfend:
+	ld a,(tm_sref)
+	jp tm_closeref
+
+tm_s_closedc:	defm "Capture closed.",0
+tm_s_capq:	defm "Capture to which file? (Enter: CAPTURE.TXT) ",0
+tm_s_capdef:	defb 11
+		defm "CAPTURE.TXT"
+tm_s_nomake:	defm "That file can't be made.",0
+tm_s_sendq:	defm "Send which file? ",0
+tm_s_noopen:	defm "That file can't be opened.",0

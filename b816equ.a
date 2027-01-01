@@ -550,7 +550,9 @@ TX_NEARCOLOR = 115	; functions (in mfntab too)
 TX_PIXAT = 116
 TX_REDCOMP = 117
 TX_GREENCOMP = 118
-TX_BLUECOMP = 119	; (the last two byte token)
+TX_BLUECOMP = 119
+TX_GET = 120	; statements: GET #, PUT #
+TX_PUT = 121	; (the last two byte token)
 
 ; PACK/UNPACK: a packed program starts with "IMLBPROG", then this (change it whenever
 ; keywords are renumbered, so a pack from an older BASIC isn't misread), the length of

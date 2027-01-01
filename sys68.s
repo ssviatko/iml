@@ -48,6 +48,7 @@ M_LY		equ	$107a
 M_CB		equ	$107c		; (long) the callback, 0 = none
 M_CUR		equ	$1080		; (long) the cursor: a 516 byte cursor record
 M_OWN		equ	$1088		; nonzero: the sprite table is ours (MOUSE_ON set it up)
+SER_CB		equ	$10d0		; 4 longs: each serial port's callback, 0 = none
 SPRTAB		equ	$1090		; our sprite table: count, pad, then the cursor's sprite
 SPR		equ	SPRTAB+2	; the cursor's sprite (18 bytes, little endian)
 
@@ -94,7 +95,9 @@ functab:
 	dc.l f_callback			; 24 MOUSE_CALLBACK: A0 = the callback, 0 = none
 	dc.l f_sprite			; 25 MOUSE_SPRITE: A0 = the cursor's sprite
 	dc.l f_cursors			; 26 MOUSE_CURSORS: A0 = the ROM cursor table
-	dcb.l 5,0			; 27-31
+	dc.l f_serialon			; 27 SERIAL_ON: D1 = port, D2 = events, A0 = the callback
+	dc.l f_serialoff		; 28 SERIAL_OFF: D1 = port
+	dcb.l 3,0			; 29-31
 	dc.l f_gsize			; 32 GFX_SIZE: D1 = width, D2 = height
 	dc.l f_gcls			; 33 GFX_CLS
 	dc.l f_gpen			; 34 GFX_PEN: D1.W = the colour
@@ -224,6 +227,117 @@ unclaimed:
 	dc.b "UNCLAIMED INTERRUPT",0
 	even
 
+; ---------------------------------------------------------------- the serial ports
+
+IO_SER_PORTS	equ	$dffd71		; (docs/serial.md)
+IO_SER_SELECT	equ	$dffd70
+IO_SER_INTEN	equ	$dffd76
+IO_SER_INT	equ	$dffd77
+
+; SERIAL_ON: D1 = a port 0-3, D2 = which events interrupt (IO_SER_INTEN's bits), A0 = the
+; callback. It's called in supervisor mode with D1.B = the port and D2.B = the events that
+; happened (IO_SER_INT, already cleared); it may change any register. Received data
+; interrupts for as long as bytes are waiting, so the callback takes them all. Lowers the
+; interrupt mask to 0
+f_serialon:
+	cmp.w #3,d1
+	bhi err_arg
+	tst.b d2
+	beq err_arg
+	cmp.w #0,a0
+	beq err_arg
+	movem.l d1/a0-a2,-(sp)
+	move.l a0,a2
+	lea m_serial(pc),a0
+	bsr f_irqadd
+	bcs.s .full
+	lea SER_CB,a0
+	move.w d1,a1
+	add.w a1,a1
+	add.w a1,a1
+	move.l a2,0(a0,a1.w)
+	move.b IO_SER_SELECT,-(sp)
+	move.b d1,IO_SER_SELECT
+	move.b #$1f,IO_SER_INT		; (nothing that happened before)
+	move.b d2,IO_SER_INTEN
+	move.b (sp)+,IO_SER_SELECT
+	andi.w #$f8ff,sr
+	movem.l (sp)+,d1/a0-a2
+	bra ok
+.full:
+	movem.l (sp)+,d1/a0-a2
+	moveq #E_FULL,d0
+	ori #1,ccr
+	rts
+
+; SERIAL_OFF: D1 = the port: no more interrupts from it
+f_serialoff:
+	cmp.w #3,d1
+	bhi err_arg
+	movem.l d1/a0,-(sp)
+	move.b IO_SER_SELECT,-(sp)
+	move.b d1,IO_SER_SELECT
+	clr.b IO_SER_INTEN
+	move.b (sp)+,IO_SER_SELECT
+	lea SER_CB,a0
+	add.w d1,d1
+	add.w d1,d1
+	clr.l 0(a0,d1.w)
+	tst.l (a0)+
+	bne.s .r
+	tst.l (a0)+
+	bne.s .r
+	tst.l (a0)+
+	bne.s .r
+	tst.l (a0)
+	bne.s .r
+	lea m_serial(pc),a0
+	bsr f_irqremove			; (not there: no matter)
+.r:
+	movem.l (sp)+,d1/a0
+	bra ok
+
+; the serial ports' IRQ handler: the callback of every port that's interrupting. Carry
+; clear if one of ours was, set if not
+m_serial:
+	move.b IO_SER_SELECT,-(sp)
+	moveq #0,d4			; the port
+	moveq #0,d5			; ours
+.l:
+	move.b IO_SER_PORTS,d0
+	moveq #4,d1
+	add.w d4,d1
+	btst d1,d0
+	beq.s .n
+	lea SER_CB,a0
+	move.w d4,d1
+	add.w d1,d1
+	add.w d1,d1
+	move.l 0(a0,d1.w),d0
+	beq.s .n
+	moveq #1,d5
+	move.b d4,IO_SER_SELECT
+	moveq #0,d2
+	move.b IO_SER_INT,d2
+	move.b d2,IO_SER_INT
+	move.l d0,a0
+	move.w d4,d1
+	movem.l d4-d5,-(sp)
+	jsr (a0)
+	movem.l (sp)+,d4-d5
+.n:
+	addq.w #1,d4
+	cmp.w #4,d4
+	blo.s .l
+	move.b (sp)+,IO_SER_SELECT
+	tst.w d5
+	beq.s .no
+	andi #$fe,ccr
+	rts
+.no:
+	ori #1,ccr
+	rts
+
 ; ---------------------------------------------------------------- fatal errors
 
 ; FATAL: A0 = the message (0 terminated, up to 40 characters shown). Interrupts off, the
@@ -309,6 +423,10 @@ sys_reset:
 	clr.w M_LX
 	clr.w M_LY
 	clr.l M_CB
+	clr.l SER_CB
+	clr.l SER_CB+4
+	clr.l SER_CB+8
+	clr.l SER_CB+12
 	clr.b M_OWN
 	lea SPRTAB,a0			; our sprite table: 1 sprite, the cursor (hidden)
 	move.b #1,(a0)+

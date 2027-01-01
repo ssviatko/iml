@@ -11891,6 +11891,163 @@ fzx_mbut:
 @r:	+WB
 	rtl
 
+; ---- the serial ports (docs/serial.md; the same words on every CPU). A port is 0-3. A word
+; that waits stops for Esc, and throws -37 if the port isn't open
+fz_sport:			; the top = a port -> d0 = its data registers' address
+	lda+2 0,x
+	and #3
+	asl
+	asl
+	clc
+	adc #(IO+$160) & $ffff
+	sta d0
+	lda #IO >> 16
+	sta d0+2
+	rts
+
+fz_swait:			; wait for a STATUS bit (Y) of the port at d0. Uses d1
+	sty d1
+@l:	lda [d0]
+	and #$0004
+	beq @c
+	lda [d0]
+	and d1
+	bne @r
+	jsr fz_brk
+	bra @l
+@r:	rts
+@c:	+THROWN -37
+
+	+HEAD 0, "SER-OPEN?"	; ( port -- flag )
+fzx_seropen:
+	jsr fz_sport
+	lda [d0]
+	and #$0004
+	cmp #1
+	jmp fz_flag
+
+	+HEAD 0, "SER-KEY?"	; ( port -- u ) bytes waiting (0-255)
+fzx_serkeyq:
+	jsr fz_sport
+	ldy #3
+	lda [d0],y
+	and #$00ff
+	sta+2 0,x
+	stz+2 2,x
+	rtl
+
+	+HEAD 0, "SER-KEY"	; ( port -- c ) wait for a byte
+fzx_serkey:
+	jsr fz_sport
+	ldy #$0001
+	jsr fz_swait
+	ldy #1
+	lda [d0],y
+	and #$00ff
+	sta+2 0,x
+	stz+2 2,x
+	+SB
+	sta [d0],y		; (taken)
+	+WB
+	rtl
+
+	+HEAD 0, "SER-EMIT"	; ( c port -- )
+fzx_seremit:
+	jsr fz_sport
+	+POPS
+	ldy #$0002
+	jsr fz_swait
+	ldy #2
+	+SB
+	lda+2 0,x
+	sta [d0],y
+	+WB
+	+POPS
+	rtl
+
+	+HEAD 0, "SER-TYPE"	; ( c-addr u port -- )
+fzx_sertype:
+	jsr fz_sport
+	+POPS
+	+POPR d2
+	+POPR a0
+@l:	lda d2
+	ora d2+2
+	beq @r
+	ldy #$0002
+	jsr fz_swait
+	ldy #2
+	+SB
+	lda [a0]
+	sta [d0],y
+	+WB
+	inc a0
+	bne @a
+	inc a0+2
+@a:	lda d2
+	bne @b
+	dec d2+2
+@b:	dec d2
+	bra @l
+@r:	rtl
+
+	+HEAD 0, "SER-READ"	; ( c-addr u port -- u2 ) what's waiting, up to u
+fzx_serread:
+	jsr fz_sport
+	+POPS
+	+POPR d2
+	+POPR a0
+	stz d3
+	stz d3+2
+@l:	lda d3
+	cmp d2
+	bne @m
+	lda d3+2
+	cmp d2+2
+	beq @r
+@m:	lda [d0]
+	and #$0001
+	beq @r
+	ldy #1
+	+SB
+	lda [d0],y
+	sta [a0]
+	sta [d0],y
+	+WB
+	inc a0
+	bne @a
+	inc a0+2
+@a:	inc d3
+	bne @l
+	inc d3+2
+	bra @l
+@r:	+PUSHS
+	+STOS d3
+	rtl
+
+	+HEAD 0, "SER-SETUP"	; ( baud frame flow port -- ) the codes of IO_SER_BAUD,
+fzx_sersetup:			; IO_SER_FORMAT and IO_SER_FLOW
+	+SB
+	lda IO+$170
+	sta d1
+	lda+2 0,x
+	and #3
+	sta IO+$170
+	+POPS
+	lda+2 0,x
+	sta IO+$174
+	+POPS
+	lda+2 0,x
+	sta IO+$173
+	+POPS
+	lda+2 0,x
+	sta IO+$172
+	+POPS
+	lda d1
+	sta IO+$170
+	+WB
+	rtl
+
 	+HEAD 0, "FRAMES"	; ( -- u ) frames the console has shown (0-65535)
 fzx_frames:
 	+PUSHS

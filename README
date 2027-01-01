@@ -470,6 +470,8 @@ the next ones too); ? lists the commands:
   B [W]     IML BASIC: B cold starts it, BW warm starts it (keeping the program)
   FO [path] Forth (forth816.bin at $FF4000, docs/forth.md), INCLUDEing the file
             first; BYE comes back
+  TE [port] the serial terminal, VT100 or PC ANSI (docs/serial.md), on all three
+            machines' monitors
   PO        power off (IO_POWEROFF: the server stops and the console quits)
   P         the ROM filer (volumes, prefix, catalog, RU to run a file; docs/mli.md)
   X <addr> <size>  the screen editor (docs/editor.md) on the text at addr (24 bits),

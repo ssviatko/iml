@@ -58,6 +58,7 @@ M_LY		= $107a
 M_CB		= $107c			; (4 bytes) the callback, 0 = none
 M_CUR		= $1080			; (4 bytes) the cursor: a 516 byte cursor record
 M_OWN		= $1088			; nonzero: the sprite table is ours (MOUSE_ON set it up)
+SER_CB		= $10d0			; 4 x 4 bytes: each serial port's callback, 0 = none
 SPRTAB		= $1090			; our sprite table: count, pad, then the cursor's sprite
 SPR		= SPRTAB+2		; the cursor's sprite (18 bytes, little endian)
 ; on the direct page (D = SYSDP)
@@ -129,7 +130,9 @@ functab
 	!word f_callback-1		; 24 MOUSE_CALLBACK: X/Y = the callback, 0 = none
 	!word f_sprite-1		; 25 MOUSE_SPRITE: X/Y = the cursor's sprite
 	!word f_cursors-1		; 26 MOUSE_CURSORS: X/Y = the ROM cursor table
-	!word f_bad-1,f_bad-1,f_bad-1,f_bad-1,f_bad-1	; 27-31
+	!word f_serialon-1		; 27 SERIAL_ON: X/Y = a block: callback, port, events
+	!word f_serialoff-1		; 28 SERIAL_OFF: X = the port
+	!word f_bad-1,f_bad-1,f_bad-1	; 29-31
 	; 32-48 the graphics (sysgfx816.a): X/Y = a parameter block of seven longs, the
 	; 68000's D1-D6 and A0 (results come back in it)
 	!word f_g32-1,f_g33-1,f_g34-1,f_g35-1,f_g36-1,f_g37-1,f_g38-1,f_g39-1
@@ -489,6 +492,12 @@ sys_reset
 	stz M_LY
 	stz M_CB
 	stz M_CB+2
+	ldx #14
+.s
+	stz SER_CB,x
+	dex
+	dex
+	bpl .s
 	ldx #0				; our sprite table: 1 sprite, the cursor (hidden)
 .z
 	stz SPRTAB,x
@@ -912,6 +921,194 @@ f_g48	lda #48
 f_gfx	jsl GFXLIB
 	rts
 
+
+; ---------------------------------------------------------------- the serial ports
+
+IO_SER_SELECT	= $dffd70		; (docs/serial.md)
+IO_SER_PORTS	= $dffd71
+IO_SER_INTEN	= $dffd76
+IO_SER_INT	= $dffd77
+
+	!zone f_serialon
+; SERIAL_ON: X/Y = a block: +0 the callback (4 bytes), +4 a port 0-3, +5 which events
+; interrupt (IO_SER_INTEN's bits). The callback is called (JSL) from the interrupt with
+; X = the port and A = the events that happened (IO_SER_INT, already cleared), D and DB as
+; the interrupted program had them; it may change any register. Received data interrupts
+; for as long as bytes are waiting, so it takes them all. Interrupts are enabled on return
+f_serialon
+	phx
+	phy
+	stx ptr
+	sty ptr+2
+	lda [ptr]			; the callback
+	sta t3
+	ldy #2
+	lda [ptr],y
+	sta t3+2
+	ora t3
+	beq .bad
+	ldy #4
+	lda [ptr],y			; port, events
+	sta t4
+	and #$00ff
+	cmp #4
+	bcs .bad
+	asl
+	asl
+	sta t5				; the port's slot
+	lda t4
+	and #$ff00
+	beq .bad
+	ldx #m_serial
+	ldy #SYSB
+	jsr+2 f_irqadd
+	bcs .full
+	ldx t5
+	lda t3
+	sta SER_CB,x
+	lda t3+2
+	sta SER_CB+2,x
+	+A8
+	lda IO_SER_SELECT
+	pha
+	lda t4
+	sta IO_SER_SELECT
+	lda #$1f			; (nothing that happened before)
+	sta IO_SER_INT
+	lda t4+1
+	sta IO_SER_INTEN
+	pla
+	sta IO_SER_SELECT
+	+A16
+	ply
+	plx
+	+A8
+	lda 6,s				; the caller's P (under our return address, D and
+	and #$fb			; DB): I clear when it's restored
+	sta 6,s
+	+A16
+	jmp ok
+.bad
+	ply
+	plx
+	jmp err_arg
+.full
+	ply
+	plx
+	lda #E_FULL
+	sec
+	rts
+
+	!zone f_serialoff
+; SERIAL_OFF: X = the port: no more interrupts from it
+f_serialoff
+	cpx #4
+	bcc +
+	jmp err_arg
++
+	phx
+	phy
+	+A8
+	lda IO_SER_SELECT
+	pha
+	txa
+	sta IO_SER_SELECT
+	lda #0
+	sta IO_SER_INTEN
+	pla
+	sta IO_SER_SELECT
+	+A16
+	txa
+	asl
+	asl
+	tax
+	stz SER_CB,x
+	stz SER_CB+2,x
+	lda #0
+	ldx #14
+.o
+	ora SER_CB,x
+	dex
+	dex
+	bpl .o
+	tax
+	bne .r
+	ldx #m_serial
+	ldy #SYSB
+	jsr+2 f_irqremove		; (not there: no matter)
+.r
+	ply
+	plx
+	jmp ok
+
+	!zone m_serial
+; the serial ports' IRQ handler: the callback of every port that's interrupting. Carry
+; clear if one of ours was, set if not. D and DB are the interrupted program's, so every
+; address here is long
+m_serial
+	+A8
+	lda+3 IO_SER_SELECT
+	pha
+	+A16
+	lda #0
+	pha				; 3,s: ours
+	pha				; 1,s: the port
+.l
+	lda 1,s
+	tax
+	lda+3 IO_SER_PORTS
+	and+3 SYSBASE+bits+4,x		; bits 4-7
+	and #$00ff
+	beq .n
+	txa
+	asl
+	asl
+	tax
+	lda+3 SER_CB,x
+	ora+3 SER_CB+2,x
+	beq .n
+	lda #1
+	sta 3,s
+	phk				; JSL [the callback]: the return address,
+	pea .ret-1
+	+A8
+	lda+3 SER_CB+2,x		; then the callback's, and RTL to it
+	pha
+	+A16
+	lda+3 SER_CB,x
+	dec
+	pha
+	lda 7,s				; the port (under the 6 bytes just pushed)
+	tax
+	+A8
+	sta+3 IO_SER_SELECT
+	lda+3 IO_SER_INT
+	sta+3 IO_SER_INT
+	+A16
+	and #$00ff
+	rtl
+.ret
+	rep #$30
+.n
+	lda 1,s
+	inc
+	sta 1,s
+	cmp #4
+	bcc .l
+	pla				; the port
+	pla				; ours
+	tax
+	+A8
+	pla
+	sta+3 IO_SER_SELECT
+	+A16
+	txa
+	beq .no
+	clc
+	rtl
+.no
+	sec
+	rtl
 
 bits
 	!byte $01,$02,$04,$08,$10,$20,$40,$80

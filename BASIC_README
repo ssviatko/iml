@@ -634,7 +634,7 @@ prefix, at the start the lowest numbered volume); up to 64 characters.
 The 8 files are as many as the MLI can have open: with all 8 open, SAVE,
 LOAD, SAVETEXT, LOADTEXT, TYPE, CATALOG and FILER give Too many files.
 
-OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n
+OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n       (a serial port: see below)
     INPUT: the file must be there. OUTPUT: made (TXT) if it isn't there,
     emptied if it is. APPEND: made if need be, written at its end.
 CLOSE [[#]n [, [#]n ...]]
@@ -651,6 +651,11 @@ INPUT #n, var [, var ...]
     is "" or 0. The rest of the last line stays for the next INPUT #.
 LINE INPUT #n, var$     the next line, as it is
 EOF(n), LOF(n)          -1 if file n is at its end (else 0); its length
+PUT [#]n, address, count            write memory to file n (OUTPUT, APPEND)
+GET [#]n, address, count [, got]    read into memory from file n (INPUT).
+    Without got, all count bytes are wanted (Input past end if the file has
+    fewer); with it, got says how many there were. The address may be RAM or
+    video memory, not the soft switches or the ROM. A PEEK/POKE address.
 KILL path$              delete a file (or an empty directory)
 NAME old$ AS new$       rename (in the same directory)
 MKDIR path$, RMDIR path$    make / delete an (empty) directory
@@ -719,6 +724,34 @@ IF ERR = 53 THEN PRINT "No such file". The filer utility copies files in and
 out: filer vol0 -e -s notes.txt -d NOTES -t TXT --text, filer vol0 -x -s
 SCORES -d scores.txt --text.
 
+
+Serial ports
+------------
+
+Up to 4 serial ports, the devices the console was started with (-S) or given
+in qconsole's Preferences (docs/serial.md). A port is opened as a file:
+
+OPEN "SERn:[speed][,frame][,flow]" [FOR INPUT|OUTPUT|APPEND] AS [#]f
+    n = 0-3. speed: 50, 75, 110, 134, 150, 200, 300, 600, 1200, 1800, 2400,
+    4800, 9600, 19200, 38400, 57600, 115200, 230400, 460800 or 921600.
+    frame: data bits 5-8, parity N, O or E, stop bits 1 or 2, as 8N1.
+    flow: NONE, RTS (RTS/CTS) or XON (XON/XOFF). What is left out stays as
+    it is (9600, 8N1, NONE at first). FOR makes no difference.
+
+PRINT #f, WRITE #f, INPUT #f, LINE INPUT #f, PUT #f, GET #f and CLOSE work
+as they do for a file. Lines are sent ending with a return (add CHR$(10) for
+a device that wants both); a return or a line feed ends one that comes in, and
+is at most 255 characters. INPUT # takes what it needs of a line and drops the
+rest. Reading waits for the line, and sending waits for room: Ctrl-Z stops
+either. A port that closes (the adapter unplugged) gives Device I/O error.
+
+EOF(f)      -1 if nothing is waiting, else 0
+LOF(f)      the bytes waiting, up to 255
+GET #f, address, count, got     takes what has arrived, without waiting
+
+    10 OPEN "SER0:115200,8N1" AS #1
+    20 PRINT #1, "ATI"
+    30 LINE INPUT #1, A$: PRINT A$
 
 PRINT USING formats
 -------------------

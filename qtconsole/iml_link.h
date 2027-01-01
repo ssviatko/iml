@@ -41,6 +41,12 @@ int iml_poll(void);
 void iml_client_alive(const char *a_sound_device);
 // the sound on another device while connected (the sound restarts: what's playing stops)
 void iml_set_sound(const char *a_sound_device);
+// the serial ports (docs/serial.md): A_DEVICE (a tty; "" or NULL: none) on port A_PORT
+// (0-3), after iml_client_alive. Returns nonzero if the device can't be used (the reason
+// is on stderr). iml_serial_check only looks
+#define IML_SERIAL_PORTS 4
+int iml_serial_open(int a_port, const char *a_device);
+int iml_serial_check(const char *a_device);
 // the ALSA output devices: A_FN(name, description, A_CTX) for each (none without ALSA).
 // Returns 0 when this console was built without ALSA
 int iml_list_sound_devices(void (*a_fn)(const char *, const char *, void *), void *a_ctx);

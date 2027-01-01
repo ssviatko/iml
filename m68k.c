@@ -7,6 +7,7 @@
 
 #include "memio_driver.h"
 #include "speedreport.h"
+#include "serial.h"
 #include "m68k_engine.h"
 
 void ctrlc(int)
@@ -37,6 +38,8 @@ int main(int argc, char **argv)
 	sigemptyset(&sa.sa_mask);
 	sigaddset(&sa.sa_mask, SIGINT);
 	sa.sa_flags = 0;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
 	if (sigaction(SIGINT, &sa, NULL) < 0) {
 		fprintf(stderr, "fatal error: can't catch SIGINT");
 		exit(-1);
@@ -44,6 +47,7 @@ int main(int argc, char **argv)
 
 	printf("starting up memory and io driver..\n");
 	mem_driver_startup();
+	serial_startup();
 	printf("started up memory driver, shmid = %d buffer = %016llX\n", mem_driver_shmid(), (long long)mem_driver_buffer());
 	io_driver_startup();
 	printf("started up io driver, qid_forward = %d qid_backchannel = %d\n", io_driver_qid_forward(), io_driver_qid_backchannel());
@@ -162,6 +166,19 @@ int main(int argc, char **argv)
 			printf("m68k: read $%lx bytes of Forth at $FF4000.\n", l_fsize);
 		}
 	}
+	// the serial terminal (term68.s, docs/serial.md: the monitor's TE) at $FA0000: "IMLTERM " at +4
+	FILE *term = fopen("term68.bin", "r");
+	if (term == NULL) {
+		fprintf(stderr, "m68k: no term68.bin, so no terminal.\n");
+	} else {
+		uint8_t *l_t = mem + 0xfa0000;
+		size_t l_tsize = fread(l_t, 1, 0x10000, term);
+		fclose(term);
+		if ((l_tsize < 12) || memcmp(l_t + 4, "IMLTERM ", 8)) {
+			fprintf(stderr, "m68k: term68.bin isn't the terminal (rebuild it with make), not loaded.\n");
+			memset(l_t, 0, l_tsize);
+		}
+	}
 	// Forth's HELP text (forthhelp.txt made into forthhelp.bin) at $FB0000: "IMLFHELP" at +0
 	FILE *fhelp = fopen("forthhelp.bin", "r");
 	if (fhelp == NULL) {
@@ -194,7 +211,8 @@ int main(int argc, char **argv)
 				l_dead = 1;
 				break;
 			}
-			if (mouse_message(msg.address, msg.byte) || snd_message(msg.address, msg.byte))
+			if (mouse_message(msg.address, msg.byte) || snd_message(msg.address, msg.byte)
+			    || serial_message(msg.address, msg.byte))
 				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
@@ -207,6 +225,7 @@ int main(int argc, char **argv)
 				printf("m68k: warm reset request received, resetting 68000...\n");
 				memcpy(mem, mem + M68K_ROM_BASE, M68K_VECTORS_SIZE);
 				engine_m68k_reset();
+				serial_reset();
 			}
 		}
 		if (l_dead)
@@ -221,13 +240,14 @@ int main(int argc, char **argv)
 			engine_m68k_run(1000);
 			io_throttle(engine_m68k_cycle_count()); // IO_SPEED
 			tempo_poll();
+			serial_poll();
 			speed_report_track(engine_m68k_cycle_count());
 		} else {
 			// nighty night (but not past the tempo lock's next pulse)
 			long l_tp = tempo_poll();
+			serial_poll();
 			ts.tv_sec = 0;
-			ts.tv_nsec = ((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000;
-			nanosleep(&ts, NULL);
+			serial_sleep(((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000);
 		}
 	}
 	gettimeofday(&end_time, NULL);

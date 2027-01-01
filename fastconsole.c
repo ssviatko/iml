@@ -25,6 +25,7 @@ struct option g_options[] = {
     { "no-sound", no_argument, NULL, 'n' },		// no sound device: sounds play in silence
     { "sound-dump", required_argument, NULL, 'w' },	// also write the sound to a raw file
     { "list-sound-devices", no_argument, NULL, 'L' },	// list the ALSA devices, then quit
+    { "serial", required_argument, NULL, 'S' },		// a serial port, up to 4 times (docs/serial.md)
     { "help", no_argument, NULL, 'h' },			// the usage (also -?)
     { NULL, 0, NULL, 0 }
 };
@@ -41,6 +42,7 @@ static void usage(FILE *a_f)
         "  -n, --no-sound             no sound device: the sounds play in silence\n"
         "  -w, --sound-dump FILE      also write the sound to FILE (raw: 48 kHz, 16 bit, stereo)\n"
         "  -L, --list-sound-devices   list the ALSA output devices, then quit\n"
+        "  -S, --serial DEVICE        a serial port for the machine, up to 4 times: ports 0-3\n"
         "  -?, --help                 this\n");
 }
 
@@ -340,8 +342,10 @@ int main(int argc, char **argv)
     const char *l_snd_device = NULL, *l_snd_dump = NULL;
     int l_snd_none = 0;
     const char *l_server = NULL;
+    const char *l_serial[SERIAL_PORTS] = { NULL };
+    int l_serials = 0;
     opterr = 0;				// (the errors are ours, below)
-    while ((opt = getopt_long(argc, argv, "s:e:d:nw:Lh?", g_options, NULL)) != -1) {
+    while ((opt = getopt_long(argc, argv, "s:e:d:nw:S:Lh?", g_options, NULL)) != -1) {
         switch (opt) {
             case 'h':
                 usage(stdout);
@@ -353,7 +357,7 @@ int main(int argc, char **argv)
                 }
                 if (optopt)
                     fprintf(stderr, "fconsole: -%c %s\n\n", optopt,
-                        strchr("sedw", optopt) ? "needs a value" : "isn't an option");
+                        strchr("sedwS", optopt) ? "needs a value" : "isn't an option");
                 else
                     fprintf(stderr, "fconsole: %s isn't an option, or needs a value\n\n", argv[optind - 1]);
                 usage(stderr);
@@ -375,6 +379,15 @@ int main(int argc, char **argv)
                 break;
             case 'e':
                 l_server = optarg;
+                break;
+            case 'S':
+                if (l_serials >= SERIAL_PORTS) {
+                    fprintf(stderr, "fconsole: %d serial ports at most\n", SERIAL_PORTS);
+                    exit(1);
+                }
+                if (con_serial_check("fconsole", optarg))
+                    exit(1);
+                l_serial[l_serials++] = optarg;
                 break;
         }
     }
@@ -516,6 +529,8 @@ int main(int argc, char **argv)
     // the CPU at its default speed, then CLIENTALIVE
     mem_driver_default_speed(msg.byte);
     io_driver_post_backchannel(IO_CMD_CLIENTALIVE, 0);
+    for (int p = 0; p < l_serials; ++p)
+        con_serial_open(p, l_serial[p]);
     // sound (docs/audio.md): the device (or none: --no-sound) and the sound thread
     sound_start(mem_driver_buffer(), l_snd_none ? "none" : l_snd_device, l_snd_dump);
     mem_driver_buffer()[IOSTART + IO_VIDCONSOLE] = 0x80;  // (this console sets IO_VIDBUSY)

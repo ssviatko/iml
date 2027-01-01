@@ -751,6 +751,10 @@ moncmd
 	bne .local15
 	jmp filercmd
 .local15
+	cmp #'T'				;TE [port]: the serial terminal
+	bne .local16
+	jmp termcmd
+.local16
 	cmp #'X'
 	bne .local14
 	jmp editcmd
@@ -779,6 +783,64 @@ haltmsg
 	!tx "Halting 65816 engine.."
 	!byte $0d,$00
 	
+;TE [port]: the serial terminal (term816.a at $F60000, docs/serial.md), on the port given
+;(0-3) or the first open one
+	!zone termcmd
+termcmd
+	jsr parse_getchar
+	cmp #'E'
+	bne .bad
+.sp
+	jsr parse_getchar
+	cmp #' '
+	beq .sp
+	ldx #$00ff				;no port: the first open one
+	cmp #$0d
+	beq .go
+	cmp #$00
+	beq .go
+	sec
+	sbc #'0'
+	cmp #4
+	bcs .bad
+	tax
+	!al
+	rep #$20
+	txa
+	and #$00ff
+	tax
+	sep #$20
+	!as
+.end
+	jsr parse_getchar		;nothing but spaces may follow
+	cmp #' '
+	beq .end
+	cmp #$0d
+	beq .go
+	cmp #$00
+	bne .bad
+.go
+	lda+3 $f60004			;is it there? ("IMLTERM ")
+	cmp #'I'
+	bne .none
+	lda+3 $f60005
+	cmp #'M'
+	bne .none
+	txa
+	jsl $f60000
+	jmp moncmd
+.none
+	ldx #notemsg
+	stx dpla
+	lda #$fc
+	sta dpla_h
+	jsl l_prcdpla
+	jmp moncmd
+.bad
+	jmp monerror
+notemsg
+	!tx "No terminal",$0d,0
+
 filercmd
 	lda [parseptr]			;PO: power off
 	cmp #'O'
@@ -3488,6 +3550,8 @@ helpmsg
 	!tx "P         ROM filer (volumes, catalog)"
 	!byte $0d
 	!tx "PO        Power off"
+	!byte $0d
+	!tx "TE [port] Serial terminal (docs/serial.md)"
 	!byte $0d
 	!tx "X <addr> <size>  Screen editor (docs/editor.md)"
 	!byte $0d

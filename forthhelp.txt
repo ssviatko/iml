@@ -750,6 +750,25 @@ RANDOMIZE ( u -- )
   Seed RANDOM: the same seed gives the same numbers again. 0 (the seed when
   Forth starts) takes a new seed from the hardware the next time.
 
+== SERIAL The serial ports (port 0-3; a wait stops for Esc)
+SER-OPEN? ( port -- flag )
+  Is the port open? The console chooses the device (-S, Preferences).
+SER-SETUP ( baud frame flow port -- )
+  Set the port up. baud: 12 9600, 13 19200, 14 38400, 15 57600, 16 115200
+  (the soft switch's codes). frame: 3 8N1. flow: 0 none, 1 RTS/CTS, 2 XON.
+    16 3 0 0 ser-setup      port 0 at 115200, 8N1
+SER-EMIT ( c port -- )
+  Send a byte.
+SER-TYPE ( c-addr u port -- )
+  Send u bytes from memory.
+    s" ATI" 0 ser-type  13 0 ser-emit
+SER-KEY? ( port -- u )
+  The bytes waiting (255: that many or more).
+SER-KEY ( port -- c )
+  Wait for a byte and take it.
+SER-READ ( c-addr u port -- u2 )
+  Take what has arrived, up to u bytes, into memory: u2 bytes. No waiting.
+
 == TOOLS Looking at things
 .S ( -- )
   Show the stack without changing it: <depth> then the items, the top last.

@@ -4,6 +4,8 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDialogButtonBox>
+#include <QDir>
+#include <QFileInfo>
 #include <QFormLayout>
 #include <QLabel>
 #include <QPushButton>
@@ -16,6 +18,8 @@ Prefs Prefs::load()
     QSettings s;
     Prefs p;
     p.sound = s.value("sound", QString()).toString();
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i)
+        p.serial[i] = s.value(QStringLiteral("serial%1").arg(i), QString()).toString();
     // ("scale960": times 960 x 544. The old "scale" was times 480 x 272: half, rounded up)
     int l_old = s.value("scale", 0).toInt();
     p.scale = qBound(0, s.value("scale960", l_old > 0 ? (l_old + 1) / 2 : 0).toInt(), PREFS_SCALE_MAX);
@@ -28,6 +32,8 @@ void Prefs::save() const
 {
     QSettings s;
     s.setValue("sound", sound);
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i)
+        s.setValue(QStringLiteral("serial%1").arg(i), serial[i]);
     s.setValue("scale960", scale);
     s.setValue("smooth", smooth);
     s.setValue("statusbar", statusBar);
@@ -63,6 +69,32 @@ PreferencesDialog::PreferencesDialog(const Prefs &a_prefs, bool a_connected, QWi
     }
     fillDevices(a_prefs.sound);
     l_tabs->addTab(l_page, tr("Sound"));
+
+    // Serial
+    l_page = new QWidget(l_tabs);
+    l_form = new QFormLayout(l_page);
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i) {
+        m_serial[i] = new QComboBox(l_page);
+        m_serial[i]->setEditable(true);    // (a path that isn't listed: /dev/pts/3 ...)
+        m_serial[i]->setMinimumContentsLength(32);
+        fillPort(i, a_prefs.serial[i]);
+        l_form->addRow(tr("Port %1:").arg(i), m_serial[i]);
+    }
+    l_refresh = new QPushButton(tr("Look again"), l_page);
+    connect(l_refresh, &QPushButton::clicked, this, [this]() {
+        Prefs l_now = prefs();
+        for (int i = 0; i < IML_SERIAL_PORTS; ++i)
+            fillPort(i, l_now.serial[i]);
+    });
+    l_row = new QHBoxLayout;
+    l_row->addStretch(1);
+    l_row->addWidget(l_refresh);
+    l_form->addRow(l_row);
+    auto *l_note = new QLabel(tr("The speed and format are the program's to set. Using a device "
+                                 "needs the dialout group (Arch: uucp)."), l_page);
+    l_note->setWordWrap(true);
+    l_form->addRow(l_note);
+    l_tabs->addTab(l_page, tr("Serial"));
 
     // Display
     l_page = new QWidget(l_tabs);
@@ -125,12 +157,39 @@ void PreferencesDialog::fillDevices(const QString &a_current)
     m_device->setCurrentIndex(l_i);
 }
 
+// a port's list: none, then the ttys there are; A_CURRENT chosen (added when not there)
+void PreferencesDialog::fillPort(int a_port, const QString &a_current)
+{
+    QComboBox *l_box = m_serial[a_port];
+    l_box->clear();
+    l_box->addItem(tr("none"), QString());
+    // (by-id first: those names stay the same however the adapters are plugged in)
+    const QDir::Filters l_kind = QDir::System | QDir::Files | QDir::NoDotAndDotDot;
+    for (const QFileInfo &l_f : QDir("/dev/serial/by-id").entryInfoList(l_kind, QDir::Name))
+        l_box->addItem(l_f.fileName() + "    (" + l_f.canonicalFilePath() + ")", l_f.absoluteFilePath());
+    const QStringList l_names = { "ttyUSB*", "ttyACM*", "ttyS*" };
+    for (const QString &l_pattern : l_names)
+        for (const QString &l_n : QDir("/dev").entryList({ l_pattern }, l_kind, QDir::Name))
+            l_box->addItem("/dev/" + l_n, "/dev/" + l_n);
+    int l_i = l_box->findData(a_current);
+    if (l_i < 0) {
+        l_box->addItem(a_current, a_current);
+        l_i = l_box->count() - 1;
+    }
+    l_box->setCurrentIndex(l_i);
+}
+
 Prefs PreferencesDialog::prefs() const
 {
     Prefs p;
     // a listed device: its name; anything typed: as typed
     int l_i = m_device->findText(m_device->currentText());
     p.sound = l_i >= 0 ? m_device->itemData(l_i).toString() : m_device->currentText().trimmed();
+    for (int i = 0; i < IML_SERIAL_PORTS; ++i) {
+        const QString l_text = m_serial[i]->currentText();
+        l_i = m_serial[i]->findText(l_text);
+        p.serial[i] = l_i >= 0 ? m_serial[i]->itemData(l_i).toString() : l_text.trimmed();
+    }
     p.scale = m_scale->currentData().toInt();
     p.smooth = m_smooth->isChecked();
     p.statusBar = m_statusBar->isChecked();

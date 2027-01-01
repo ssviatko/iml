@@ -9,6 +9,7 @@
 ;   F start end byte      fill memory
 ;   FO [path]             Forth (docs/forth.md), INCLUDEing the file path first
 ;   T start end dest      transfer (move) memory
+;   TE [port]             the serial terminal (term68.s, docs/serial.md)
 ;   M mode                set the video mode: 8 = 40 columns, 9 = 80, A (or 10) = 160
 ;   C start end other     compare two ranges
 ;   S start end byte...   search for bytes
@@ -75,6 +76,7 @@ EDVEC		equ	$1028		; JMP to the screen editor (docs/editor.md)
 SYSVEC		equ	$1030		; JMP to the system ROM's calls (docs/mouse.md)
 IRQVEC		equ	$1038		; JMP to the system ROM's interrupt handler
 SYSROM		equ	$ff0000		; the system ROM (sys68.s)
+TERMROM		equ	$fa0000		; the serial terminal (term68.s)
 MLIINIT		equ	$11fc		; the MLI's "set up" mark (mli68.s m_init)
 
 ; RAM variables
@@ -585,7 +587,33 @@ cmd_f:
 	bls.s .l
 	rts
 
+; T start end dest; TE [port]: the serial terminal (term68.s at $FA0000). "TE" alone or with
+; one port number, 0-3, is the terminal; anything else is a transfer
 cmd_t:
+	move.b (a0),d0
+	bsr upcase
+	cmp.b #'E',d0
+	bne.s .move
+	move.l a0,a1
+	addq.l #1,a0
+	moveq #-1,d0			; no port given: the first open one
+	tst.b (a0)
+	beq.s .te
+	cmp.b #' ',(a0)
+	bne.s .notte
+	bsr skipsp
+	tst.b (a0)
+	beq.s .te
+	move.b (a0)+,d0
+	sub.b #'0',d0
+	cmp.b #3,d0
+	bhi.s .notte
+	bsr skipsp
+	tst.b (a0)
+	beq.s .te
+.notte:
+	move.l a1,a0
+.move:
 	moveq #0,d1
 	bsr getse
 	bsr gethex
@@ -610,6 +638,13 @@ cmd_t:
 	move.b -(a2),-(a3)
 	subq.l #1,d2
 	bne.s .b
+	rts
+.te:
+	cmp.l #"IMLT",TERMROM+4		; is it there?
+	bne.s .no
+	jmp TERMROM			; its RTS comes back to the monitor's loop
+.no:
+	PUTS <"No terminal",13>
 	rts
 
 ; M mode: set the video mode (8, 9 or 10) and clear the screen
@@ -928,6 +963,7 @@ cmd_help:
 	PUTS <"F s e b    fill",13>
 	PUTS <"FO [path]  Forth",13>
 	PUTS <"T s e d    move",13>
+	PUTS <"TE [port]  serial terminal (docs/serial.md)",13>
 	PUTS <"M 8|9|A    video mode (A or 10: mode 10)",13>
 	PUTS <"C s e o    compare",13>
 	PUTS <"S s e b..  search",13>

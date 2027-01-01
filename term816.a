@@ -1,0 +1,2938 @@
+; term816.a - the serial terminal in ROM: TE [port] in the monitor (docs/serial.md)
+;
+; Assemble with acme: acme term816.a
+; Loaded at $f60000 by 65816.c. minicom's keys (Ctrl-A, then a letter) and VT100 or PC
+; ANSI emulation. The same as term68.s and term.z80, routine for routine.
+;
+; Entry: jsl $f60000 in native mode with A (8 bits) = the port, or $ff: the first open
+; one. P, D and DB come back as they were; A, X and Y can change. Inside: A 8 bits, X and
+; Y 16 bits, D = $1200 (the ROM filer's page: nothing of the filer's runs meanwhile), DB =
+; this bank.
+
+	!to "term816.bin",plain
+	!cpu 65816
+
+IO		= $dffc00
+KEYSIZE		= IO+$00
+KEYWAIT		= IO+$01
+KEYDEQ		= IO+$02
+MCELL		= IO+$06
+CLS		= IO+$10
+COLOR		= IO+$11
+CHAROUT		= IO+$12
+CHARREG		= IO+$13
+CURSH		= IO+$14
+CURSV		= IO+$15
+CURSOR		= IO+$16
+VIEWPAGE	= IO+$18
+DRAWPAGE	= IO+$19
+VIDMODE		= IO+$20
+DMAGO		= IO+$2e
+DMATAB		= IO+$9d
+CLOCKMS		= IO+$a8
+CLOCKUPD	= IO+$b2
+SERDATA		= IO+$160		; 4 per port: status, rx, tx, waiting
+SERSEL		= IO+$170
+SERBAUD		= IO+$172
+SERFMT		= IO+$173
+SERFLOW		= IO+$174
+SERMODEM	= IO+$175
+SERCMD		= IO+$178
+SERLEN		= IO+$17a
+SERADDR		= IO+$17c
+
+MLIVEC		= $001010
+
+COLS		= 80
+ROWS		= 34			; the screen's: the terminal uses rows of them
+VT100		= 0
+PCANSI		= 1
+
+; ---- the variables: in the direct page,
+port		= $00
+px		= $01			; port * 4 (2)
+baud		= $03
+databits	= $04
+parity		= $05			; 0 none, 1 odd, 2 even
+stops		= $06
+flow		= $07			; 0 none, 1 RTS/CTS, 2 XON/XOFF
+echo		= $08
+addlf		= $09
+addcr		= $0a
+wrap		= $0b
+bsdel		= $0c			; Backspace sends DEL (else Ctrl-H)
+done		= $0d
+capturing	= $0e
+capref		= $0f
+sref		= $10
+wrapped		= $11			; (VT100) the next character goes on the next line
+emul		= $12
+full		= $13			; the whole screen (else 24 lines VT100, 25 PC ANSI)
+rows		= $14
+top		= $15			; the scroll region, rows from 0
+bot		= $16
+appcur		= $17			; the arrows send ESC O x
+curvis		= $18			; $80: the cursor shows
+state		= $19			; 0 text, 1 after ESC, 2 CSI, 3 (, 4 ), 5 #, 6 OSC
+nargs		= $1a
+private		= $1b			; a CSI's ? > = or intermediate byte
+oldmode		= $1c
+oldcolor	= $1d
+cx		= $1e
+cy		= $1f
+; the attributes: what ESC 7 saves (ATTRS bytes)
+attrs		= $20
+fgi		= $20			; ANSI colour 0-7
+bgi		= $21
+bold		= $22
+blink		= $23
+inverse		= $24
+fghi		= $25			; 90-97
+bghi		= $26			; 100-107
+gset0		= $27			; nonzero: G0 is the line drawing set
+gset1		= $28
+shift		= $29			; G1 is in use (SO)
+origin		= $2a			; rows count from the region's top
+ATTRS		= 11
+saved		= $2b			; 11, then cx, cy
+args		= $38			; 16
+t_dst		= $48			; DMA: the cell,
+t_src		= $4a			; the source cell,
+t_cnt		= $4c			; how many cells,
+t_chr		= $4e			; the character
+sc_top		= $50			; scrolling: rows and lines
+sc_bot		= $51
+sc_n		= $52
+tmp		= $54			; 2
+tmp2		= $56			; 2
+count		= $58			; 2
+idx		= $5a			; 2
+ch		= $5c
+gtmp		= $5d			; 2
+rcount		= $5f			; 2
+DPEND		= $61
+
+; ---- and in bank $DE, in the ROM filer's COPY buffer
+PATH		= $dea800		; 68: counted
+PARMS		= $dea850		; 16: the MLI's
+DMAB		= $dea860		; 16: the DMA's
+DEVNAME		= $dea870		; 32
+FILEBUF		= $dea900		; 128
+INBUF		= $dea980		; 64
+IOCAP		= $dea000		; the I/O buffers (1024 each) of the capture
+IOSEND		= $dea400		; and the file being sent
+
+	*= $0000
+
+; ---------------------------------------------------------------- the entry
+
+	!zone
+base
+	!as
+	!rl
+	jmp+2 start
+	!byte 0
+	!tx "IMLTERM "
+
+	!zone
+start
+	php
+	rep #$30
+	!al
+	phd
+	phb
+	and #$00ff
+	tay				; (the port asked for)
+	lda #$1200
+	tcd
+	sep #$20
+	!as
+	phk
+	plb
+	ldx #DPEND-1
+.clr	stz $00,x
+	dex
+	bpl .clr
+	tya
+	cmp #4
+	bcc .given
+	ldx #12				; the first open port, else 0
+	lda #3
+	sta tmp
+	stz port
+.find	lda+3 SERDATA,x
+	and #$04
+	beq .nf
+	lda tmp
+	sta port
+.nf	dex
+	dex
+	dex
+	dex
+	dec tmp
+	bpl .find
+	bra .have
+.given	sta port
+.have	jsr setport
+	lda #$ff
+	sta bsdel
+	lda+3 VIDMODE
+	sta oldmode
+	lda+3 COLOR
+	sta oldcolor
+	lda #0
+	sta+3 VIEWPAGE
+	sta+3 DRAWPAGE
+	sta+3 MCELL
+	lda #9
+	sta+3 VIDMODE
+	jsr setrows
+	jsr reset
+	jsr clear
+	jsr getsetup
+	ldx #s_hello
+	jsr puts
+	jsr showport
+	ldx #s_2sp
+	jsr puts
+	jsr showbaud
+	ldx #s_2sp
+	jsr puts
+	jsr showfmt
+	jsr crlf
+	lda #2
+	sta tmp
+	ldx px
+	lda+3 SERDATA,x
+	and #$04
+	bne .open
+	ldx #s_closed
+	jsr puts
+	lda #3
+	sta tmp
+.open	stz tmp+1
+	ldy tmp
+	ldx #0
+	jsr goto
+	lda curvis
+	sta+3 CURSOR
+
+	!zone
+mainloop
+	ldx px
+	lda+3 SERDATA,x
+	and #$01
+	beq .nr
+	jsr receive
+.nr	lda+3 KEYSIZE
+	beq .nk
+	jsr getkey
+	jsr typed
+.nk	lda done
+	beq mainloop
+
+	jsr capclose
+	lda #0
+	sta+3 CURSOR
+	lda oldmode
+	sta+3 VIDMODE
+	lda oldcolor
+	sta+3 COLOR
+	jsr clear
+	lda #$80
+	sta+3 CURSOR
+	plb
+	rep #$20
+	!al
+	pld
+	sep #$20
+	!as
+	plp
+	rtl
+
+	!zone
+s_hello		!tx "IML terminal.  Ctrl-A Z for help.",13,0
+	!zone
+s_closed	!tx "The port isn't open: start the console with -S device.",13,0
+	!zone
+s_2sp		!tx "  ",0
+
+; ---------------------------------------------------------------- the port
+
+	!zone
+setport				; px = port * 4
+	lda port
+	asl
+	asl
+	sta px
+	stz px+1
+	rts
+
+	!zone
+select				; IO_SER_SELECT = our port
+	lda port
+	sta+3 SERSEL
+	rts
+
+	!zone
+getsetup			; what the port is set to now
+	jsr select
+	lda+3 SERBAUD
+	sta baud
+	lda+3 SERFLOW
+	sta flow
+	lda+3 SERFMT
+	pha
+	and #3
+	clc
+	adc #5
+	sta databits
+	lda 1,s
+	and #$04
+	beq .s1
+	lda #1
+.s1	cmp #0
+	beq .s2
+	lda #2
+	bra .s3
+.s2	lda #1
+.s3	sta stops
+	pla
+	lsr
+	lsr
+	lsr
+	and #3
+	sta parity
+	rts
+
+	!zone
+setup				; set the port up from baud, databits ..., then read it back
+	jsr select
+	lda parity
+	asl
+	asl
+	asl
+	sta tmp
+	lda databits
+	sec
+	sbc #5
+	ora tmp
+	sta tmp
+	lda stops
+	cmp #2
+	bne .s1
+	lda tmp
+	ora #$04
+	sta tmp
+.s1	lda baud
+	sta+3 SERBAUD
+	lda tmp
+	sta+3 SERFMT
+	lda flow
+	sta+3 SERFLOW
+	jmp getsetup
+
+	!zone
+send				; send A; waits for room (Ctrl-A gives up). Keeps X, Y
+	phx
+	pha
+	ldx px
+.w	lda+3 SERDATA,x
+	bit #$04
+	beq .r
+	bit #$02
+	bne .s
+	lda+3 KEYSIZE
+	beq .w
+	lda+3 KEYWAIT
+	cmp #1
+	bne .w
+.r	pla
+	plx
+	rts
+.s	lda 1,s
+	sta+3 SERDATA+2,x
+	pla
+	plx
+	rts
+
+	!zone
+sends				; send the zero terminated string at X
+.l	lda $0000,x
+	beq .r
+	jsr send
+	inx
+	bra .l
+.r	rts
+
+	!zone
+csi				; send ESC [
+	lda #27
+	jsr send
+	lda #'['
+	jmp send
+
+	!zone
+sendnum				; send A (0-99) in decimal
+	ldy #'0'
+.t	cmp #10
+	bcc .o
+	sbc #10
+	iny
+	bra .t
+.o	pha
+	cpy #'0'
+	beq .u
+	tya
+	jsr send
+.u	pla
+	clc
+	adc #'0'
+	jmp send
+
+; ---------------------------------------------------------------- the console
+
+	!zone
+getkey				; wait for a key: A
+	lda+3 KEYSIZE
+	beq getkey
+	lda+3 KEYWAIT
+	sta+3 KEYDEQ
+	rts
+
+	!zone
+upkey				; a key, as a capital
+	jsr getkey
+	cmp #'a'
+	bcc .r
+	cmp #'z'+1
+	bcs .r
+	sbc #31
+.r	rts
+
+	!zone
+emit				; A to the console (13: a new line). Keeps all
+	sta+3 CHAROUT
+	sta+3 CHARREG
+	rts
+
+	!zone
+puts				; the zero terminated string at X
+.l	lda $0000,x
+	beq .r
+	jsr emit
+	inx
+	bra .l
+.r	rts
+
+	!zone
+crlf
+	lda #13
+	jmp emit
+
+	!zone
+clear				; clear the page being drawn on, cursor home
+	lda #0
+	sta+3 CURSH
+	sta+3 CURSV
+	lda #' '
+	sta+3 CHAROUT
+	sta+3 CLS
+	rts
+
+; ---------------------------------------------------------------- the terminal's screen
+; Page 0, 80 columns, rows lines. Our own cursor (cx, cy). Scrolling, erasing and
+; inserting are DMA copies and fills of video memory; a cell is its row * 80 + column
+
+	!zone
+rowcell				; A (16 bits) = a row -> its first cell. Changes tmp
+	!al
+	asl
+	asl
+	asl
+	asl
+	sta tmp
+	asl
+	asl
+	clc
+	adc tmp
+	rts
+	!as
+
+	!zone
+curcell				; t_dst = the cursor's cell
+	rep #$20
+	!al
+	lda cy
+	and #$00ff
+	jsr rowcell
+	sta t_dst
+	lda cx
+	and #$00ff
+	clc
+	adc t_dst
+	sta t_dst
+	sep #$20
+	!as
+	rts
+
+	!zone
+fillch				; t_cnt cells from t_dst get the character t_chr
+	rep #$20
+	!al
+	lda t_cnt
+	beq .r
+	bmi .r
+	asl
+	sta+3 DMAB+10
+	lda t_dst
+	asl
+	sta+3 DMAB+6
+	lda #$00e0
+	sta+3 DMAB+8
+	lda #$0000
+	sta+3 DMAB+12
+	sta+3 DMAB+2
+	sta+3 DMAB+4
+	sep #$20
+	!as
+	lda t_chr
+	sta+3 DMAB+14
+	lda+3 COLOR
+	sta+3 DMAB+15
+	lda #3
+	jmp dmago
+	!al
+.r	sep #$20
+	!as
+	rts
+
+	!zone
+blank				; t_cnt cells from t_dst are blanked
+	lda #' '
+	sta t_chr
+	jmp fillch
+
+	!zone
+copy				; t_cnt cells from t_src to t_dst
+	rep #$20
+	!al
+	lda t_cnt
+	beq .r
+	bmi .r
+	asl
+	sta+3 DMAB+10
+	lda t_dst
+	asl
+	sta+3 DMAB+6
+	lda t_src
+	asl
+	sta+3 DMAB+2
+	lda #$00e0
+	sta+3 DMAB+4
+	sta+3 DMAB+8
+	lda #$0000
+	sta+3 DMAB+12
+	sep #$20
+	!as
+	lda #1
+	jmp dmago
+	!al
+.r	sep #$20
+	!as
+	rts
+
+	!zone
+dmago				; A = the type of DMAB
+	sta+3 DMAB
+	lda #0
+	sta+3 DMAB+1
+	lda #<DMAB
+	sta+3 DMATAB
+	lda #>DMAB
+	sta+3 DMATAB+1
+	lda #^DMAB
+	sta+3 DMATAB+2
+	sta+3 DMAGO
+	rts
+
+; scroll rows sc_top to sc_bot by sc_n lines
+	!zone
+scrclip				; sc_n = at most the rows there are; tmp2 = the rows left
+	lda sc_bot
+	sec
+	sbc sc_top
+	inc
+	cmp sc_n
+	bcs .ok
+	sta sc_n
+.ok	sec
+	sbc sc_n
+	sta tmp2
+	stz tmp2+1
+	rts
+
+	!zone
+scrollup
+	jsr scrclip
+	rep #$20
+	!al
+	lda sc_top
+	and #$00ff
+	jsr rowcell
+	sta t_dst			; copy from row top + n to row top
+	lda sc_n
+	and #$00ff
+	jsr rowcell
+	clc
+	adc t_dst
+	sta t_src
+	lda tmp2
+	jsr rowcell
+	sta t_cnt
+	sep #$20
+	!as
+	jsr copy
+	rep #$20
+	!al
+	lda sc_bot			; blank the last n
+	and #$00ff
+	inc
+	jsr rowcell
+	sta t_dst
+	lda sc_n
+	and #$00ff
+	jsr rowcell
+	sta t_cnt
+	eor #$ffff
+	sec
+	adc t_dst
+	sta t_dst
+	sep #$20
+	!as
+	jmp blank
+
+	!zone
+scrolldown
+	jsr scrclip
+	rep #$20
+	!al
+	lda sc_top
+	and #$00ff
+	jsr rowcell
+	sta t_src			; copy from row top to row top + n
+	lda sc_n
+	and #$00ff
+	jsr rowcell
+	clc
+	adc t_src
+	sta t_dst
+	lda tmp2
+	jsr rowcell
+	sta t_cnt
+	sep #$20
+	!as
+	jsr copy
+	rep #$20
+	!al
+	lda sc_n
+	and #$00ff
+	jsr rowcell
+	sta t_cnt
+	lda t_src
+	sta t_dst
+	sep #$20
+	!as
+	jmp blank
+
+	!zone
+region				; sc_top, sc_bot = the scroll region
+	lda top
+	sta sc_top
+	lda bot
+	sta sc_bot
+	rts
+
+	!zone
+region1				; the region, one line
+	jsr region
+	lda #1
+	sta sc_n
+	rts
+
+	!zone
+home				; the console's cursor to cx, cy. Keeps X, Y
+	lda cx
+	sta+3 CURSH
+	lda cy
+	sta+3 CURSV
+	rts
+
+	!zone
+stream				; A = 13 or 10 for a console that shows the characters as
+	pha				; text (tconsole): from row 0 it scrolls nothing
+	lda #0
+	sta+3 CURSV
+	pla
+	jsr emit
+	jmp home
+
+	!zone
+goto				; X = column, Y = row (signed), clipped to the terminal
+	rep #$20
+	!al
+	txa
+	bpl .x0
+	lda #0
+.x0	cmp #COLS
+	bcc .x1
+	lda #COLS-1
+.x1	sep #$20
+	!as
+	sta cx
+	rep #$20
+	!al
+	tya
+	bpl .y0
+	lda #0
+.y0	sta gtmp
+	lda rows
+	and #$00ff
+	cmp gtmp
+	beq .cl
+	bcs .y1
+.cl	dec
+	sta gtmp
+.y1	lda gtmp
+	sep #$20
+	!as
+	sta cy
+	stz wrapped
+	jmp home
+
+	!zone
+curxy				; X = cx, Y = cy
+	rep #$20
+	!al
+	lda cx
+	and #$00ff
+	tax
+	lda cy
+	and #$00ff
+	tay
+	sep #$20
+	!as
+	rts
+
+	!zone
+gohome				; to the top left (of the region, in origin mode)
+	ldx #0
+	ldy #0
+	lda origin
+	beq .g
+	rep #$20
+	!al
+	lda top
+	and #$00ff
+	tay
+	sep #$20
+	!as
+.g	jmp goto
+
+	!zone
+creturn
+	stz cx
+	stz wrapped
+	jmp home
+
+	!zone
+index				; down a line, scrolling the region at its bottom
+	stz wrapped
+	lda cy
+	cmp bot
+	bne .n
+	jsr region1
+	jsr scrollup
+	jmp home
+.n	inc
+	cmp rows
+	bcs .r
+	sta cy
+.r	jmp home
+
+	!zone
+rindex				; up a line, scrolling the region down at its top
+	stz wrapped
+	lda cy
+	cmp top
+	bne .n
+	jsr region1
+	jsr scrolldown
+	jmp home
+.n	cmp #0
+	beq .r
+	dec cy
+.r	jmp home
+
+	!zone
+put				; show the glyph A
+	sta ch
+	lda wrapped
+	beq .nw
+	jsr creturn
+	jsr index
+	lda #13
+	jsr stream
+.nw	jsr home
+	lda ch
+	cmp #32
+	bcc .direct
+	lda cy
+	cmp #ROWS-1			; the screen's corner: writing there would
+	bne .emit			; scroll it all
+	lda cx
+	cmp #COLS-1
+	bne .emit
+.direct
+	jsr curcell			; (control codes' glyphs too)
+	rep #$20
+	!al
+	lda #1
+	sta t_cnt
+	sep #$20
+	!as
+	lda ch
+	sta t_chr
+	jsr fillch
+	bra .adv
+.emit	lda ch
+	jsr emit
+.adv	lda cx
+	cmp #COLS-1
+	bcs .edge
+	inc cx
+	jmp home
+.edge	lda wrap
+	beq .h
+	lda emul			; PC ANSI wraps at once, a VT100 when the
+	beq .later			; next one comes
+	jsr creturn
+	jsr index
+	lda #13
+	jmp stream
+.later	lda #$ff
+	sta wrapped
+.h	jmp home
+
+; ---------------------------------------------------------------- the terminal's state
+
+	!zone
+setrows				; rows from full and emul
+	lda #ROWS
+	sta rows
+	lda full
+	bne .r
+	lda #24
+	sta rows
+	lda emul
+	beq .r
+	lda #25
+	sta rows
+.r	rts
+
+	!zone
+reset				; the modes and attributes as at the start (not the screen)
+	ldx #ATTRS-1
+.a	stz attrs,x
+	dex
+	bpl .a
+	lda #7
+	sta fgi
+	stz top
+	lda rows
+	dec
+	sta bot
+	stz appcur
+	stz wrapped
+	stz state
+	lda #$ff
+	sta wrap
+	lda #$80
+	sta curvis
+	jsr savecur
+	jmp ink
+
+	!zone
+clearterm			; blank the terminal's lines, cursor to the top left
+	rep #$20
+	!al
+	lda rows
+	and #$00ff
+	jsr rowcell
+	sta t_cnt
+	stz t_dst
+	sep #$20
+	!as
+	jsr blank
+	ldx #0
+	ldy #0
+	jmp goto
+
+	!zone
+retype				; the emulation or the lines have changed
+	jsr setrows
+	jsr reset
+	rep #$20
+	!al
+	lda rows			; blank what's under the terminal's lines
+	and #$00ff
+	jsr rowcell
+	sta t_dst
+	eor #$ffff
+	sec
+	adc #ROWS*COLS
+	sta t_cnt
+	sep #$20
+	!as
+	jsr blank
+	jsr curxy
+	jmp goto
+
+	!zone
+ink				; IO_CON_COLOR from the attributes (background * 16 + foreground)
+	phx
+	rep #$20
+	!al
+	lda fgi
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda bold
+	ora fghi
+	beq .d
+	lda light,x
+	bra .f
+.d	lda ansi,x
+.f	sta tmp				; the foreground
+	rep #$20
+	!al
+	lda bgi
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda emul			; (PC ANSI: blink is a bright background)
+	beq .nb
+	lda blink
+	bne .br
+.nb	lda bghi
+	bne .br
+	lda ansi,x
+	bra .b
+.br	lda light,x
+.b	sta tmp+1			; the background
+	lda inverse
+	beq .n
+	rep #$20
+	!al
+	lda tmp
+	xba
+	sta tmp
+	sep #$20
+	!as
+.n	lda tmp+1
+	asl
+	asl
+	asl
+	asl
+	ora tmp
+	sta+3 COLOR
+	plx
+	rts
+
+	!zone
+ansi	!byte 0,1,12,13,6,3,14,10	; ANSI's 8 colours in the console's,
+	!zone
+light	!byte 5,11,12,13,7,3,14,15	; and bright
+
+	!zone
+savecur				; ESC 7: the attributes and the cursor
+	ldx #ATTRS-1
+.l	lda attrs,x
+	sta saved,x
+	dex
+	bpl .l
+	lda cx
+	sta saved+ATTRS
+	lda cy
+	sta saved+ATTRS+1
+	rts
+
+	!zone
+restcur				; ESC 8
+	ldx #ATTRS-1
+.l	lda saved,x
+	sta attrs,x
+	dex
+	bpl .l
+	jsr ink
+	rep #$20
+	!al
+	lda saved+ATTRS
+	and #$00ff
+	tax
+	lda saved+ATTRS+1
+	and #$00ff
+	tay
+	sep #$20
+	!as
+	jmp goto
+
+; ---------------------------------------------------------------- VT100 and PC ANSI
+
+	!zone
+receive				; take what has arrived (up to 64), capture it, show it
+	ldy #0
+	ldx px
+.l	lda+3 SERDATA,x
+	and #$01
+	beq .got
+	lda+3 SERDATA+1,x
+	phx
+	tyx
+	sta+3 INBUF,x
+	plx
+	sta+3 SERDATA+1,x
+	iny
+	cpy #64
+	bcc .l
+.got	sty rcount
+	cpy #0
+	beq .r
+	jsr capwrite
+	lda #0
+	sta+3 CURSOR
+	ldx #0
+.s	stx idx
+	lda+3 INBUF,x
+	jsr show
+	ldx idx
+	inx
+	cpx rcount
+	bcc .s
+	jsr home
+	lda curvis
+	sta+3 CURSOR
+.r	rts
+
+	!zone
+show				; one received byte A
+	sta ch
+	lda state
+	bne .s
+	jmp textbyte
+.s	cmp #6
+	beq .osc
+	lda ch
+	cmp #27
+	bne .ne
+	lda #1
+	sta state
+	rts
+.ne	cmp #24				; CAN and SUB give a sequence up
+	beq .off
+	cmp #26
+	beq .off
+	cmp #32				; other controls act in the middle of one
+	bcs .nc
+	jmp textbyte
+.nc	lda state
+	cmp #1
+	bne .n1
+	jmp escbyte
+.n1	cmp #2
+	bne .n2
+	jmp csibyte
+.n2	cmp #5
+	beq .off			; ESC # x
+	ldx #0				; ESC ( x, ESC ) x
+	cmp #3
+	beq .set
+	inx
+.set	lda ch
+	cmp #'0'
+	beq .g
+	stz gset0,x
+	bra .off
+.g	lda #$ff
+	sta gset0,x
+.off	stz state
+	rts
+.osc	lda ch				; to BEL, or ESC and one more
+	cmp #7
+	beq .off
+	cmp #27
+	bne .r
+	lda #5
+	sta state
+.r	rts
+
+	!zone
+textbyte			; the byte in ch
+	lda ch
+	cmp #32
+	bcc .ctl
+	jmp .print
+.ctl	cmp #13
+	bne .n13
+	jsr creturn
+	lda #13
+	jsr stream
+	lda addlf
+	beq .r0
+	jmp index
+.r0	rts
+.n13	cmp #10
+	bne .n10
+.lf	lda addcr
+	beq .nocr
+	jsr creturn
+.nocr	jsr index
+	lda #10
+	jmp stream
+.n10	cmp #8
+	bne .n8
+	lda cx
+	beq .r0
+	dec cx
+	stz wrapped
+	jmp home
+.n8	cmp #9
+	bne .n9
+	jsr curxy
+	rep #$20
+	!al
+	txa
+	and #$fff8
+	clc
+	adc #8
+	tax
+	sep #$20
+	!as
+	jmp goto
+.n9	cmp #27
+	bne .n27
+	lda #1
+	sta state
+	rts
+.n27	lda emul
+	bne .pc
+	lda ch
+	cmp #11				; VT100: VT and FF are line feeds, SO and SI
+	beq .lf				; pick G1 or G0, the rest do nothing
+	cmp #12
+	beq .lf
+	cmp #14
+	bne .n14
+	lda #$ff
+	sta shift
+	rts
+.n14	cmp #15
+	bne .r
+	stz shift
+.r	rts
+.pc	lda ch				; PC ANSI: FF clears, NUL and BEL do nothing,
+	beq .r				; the rest are CP437's glyphs
+	cmp #7
+	beq .r
+	cmp #12
+	bne .gl
+	jmp clearterm
+.gl	jmp put
+.print	lda emul
+	beq .vt
+	lda ch
+	jmp put
+.vt	lda ch
+	cmp #127
+	beq .r
+	cmp #$5f			; the VT100's line drawing set
+	bcc .p
+	cmp #$7f
+	bcs .p
+	ldx #0
+	lda shift
+	beq .g
+	inx
+.g	lda gset0,x
+	beq .pl
+	rep #$20
+	!al
+	lda ch
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda decgfx-$5f,x
+	jmp put
+.pl	lda ch
+.p	jmp put
+
+	!zone
+decgfx	!byte $20,$04,$b1,$20,$20,$20,$20,$f8,$f1,$20,$20,$d9,$bf,$da,$c0,$c5	; _ to n
+	!byte $c4,$c4,$c4,$c4,$5f,$c3,$b4,$c1,$c2,$b3,$f3,$f2,$e3,$f7,$9c,$fa	; o to ~
+
+	!zone
+escbyte
+	stz state
+	lda ch
+	cmp #'['
+	bne .n1
+	ldx #15
+.z	stz args,x
+	dex
+	bpl .z
+	stz nargs
+	stz private
+	lda #2
+	sta state
+	rts
+.n1	ldx #6
+	cmp #']'
+	beq .to
+	ldx #3
+	cmp #'('
+	beq .to
+	ldx #4
+	cmp #')'
+	beq .to
+	ldx #5
+	cmp #'#'
+	beq .to
+	cmp #'7'
+	bne .n7
+	jmp savecur
+.n7	cmp #'8'
+	bne .n8
+	jmp restcur
+.n8	cmp #'D'
+	bne .nd
+	jmp index
+.nd	cmp #'M'
+	bne .nm
+	jmp rindex
+.nm	cmp #'E'
+	bne .ne
+	jsr creturn
+	jmp index
+.ne	cmp #'c'
+	bne .r
+	jsr reset
+	jmp clearterm
+.to	stx tmp
+	lda tmp
+	sta state
+.r	rts
+
+	!zone
+csibyte
+	lda ch
+	cmp #'0'
+	bcc .nd
+	cmp #'9'+1
+	bcs .nd
+	rep #$20
+	!al
+	lda nargs
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	lda args,x			; args = args * 10 + digit, at most 255
+	cmp #26
+	bcs .max
+	asl
+	sta tmp
+	asl
+	asl
+	clc
+	adc tmp
+	sta tmp
+	lda ch
+	sec
+	sbc #'0'
+	clc
+	adc tmp
+	bcc .st
+.max	lda #255
+.st	sta args,x
+	rts
+.nd	cmp #';'
+	bne .ns
+	lda nargs
+	cmp #15
+	bcs .r
+	inc nargs
+.r	rts
+.ns	cmp #64
+	bcs .final
+	sta private			; ? > = or an intermediate
+	rts
+.final	cmp #127
+	bcs .r
+	stz state
+	cmp #'h'
+	bne .nh
+	jmp c_set
+.nh	cmp #'l'
+	bne .nl
+	jmp c_reset
+.nl	lda private
+	bne .r
+	ldx #0
+.f	lda csitab,x
+	beq .r
+	cmp ch
+	beq .run
+	inx
+	inx
+	inx
+	bra .f
+.run	inx
+	jmp (csitab,x)
+
+	!zone
+csitab	!byte 'A'
+	!16 c_up
+	!byte 'B'
+	!16 c_down
+	!byte 'C'
+	!16 c_right
+	!byte 'D'
+	!16 c_left
+	!byte 'E'
+	!16 c_next
+	!byte 'F'
+	!16 c_prev
+	!byte 'G'
+	!16 c_col
+	!byte 'd'
+	!16 c_row
+	!byte 'H'
+	!16 c_pos
+	!byte 'f'
+	!16 c_pos
+	!byte 'J'
+	!16 c_ed
+	!byte 'K'
+	!16 c_el
+	!byte '@'
+	!16 c_ich
+	!byte 'P'
+	!16 c_dch
+	!byte 'X'
+	!16 c_ech
+	!byte 'L'
+	!16 c_il
+	!byte 'M'
+	!16 c_dl
+	!byte 'S'
+	!16 c_su
+	!byte 'T'
+	!16 c_sd
+	!byte 'm'
+	!16 c_sgr
+	!byte 'n'
+	!16 c_dsr
+	!byte 'c'
+	!16 c_da
+	!byte 'r'
+	!16 c_region
+	!byte 's'
+	!16 savecur
+	!byte 'u'
+	!16 restcur
+	!byte 0
+
+	!zone
+arg1				; A = the first argument, at least 1; tmp2 = it (16 bits)
+	stz tmp2+1
+	lda args
+	bne .r
+	lda #1
+.r	sta tmp2
+	rts
+
+	!zone
+c_up
+	jsr arg1
+	jsr curxy
+	stz tmp				; stops at the region's top, from inside it
+	stz tmp+1
+	lda cy
+	cmp top
+	bcc .f
+	lda top
+	sta tmp
+.f	rep #$20
+	!al
+	tya
+	sec
+	sbc tmp2
+	bmi .c
+	cmp tmp
+	bcs .g
+.c	lda tmp
+.g	tay
+	sep #$20
+	!as
+	jmp goto
+
+	!zone
+c_down
+	jsr arg1
+	jsr curxy
+	stz tmp+1
+	lda rows
+	dec
+	sta tmp
+	lda bot
+	cmp cy
+	bcc .f
+	sta tmp
+.f	rep #$20
+	!al
+	tya
+	clc
+	adc tmp2
+	cmp tmp
+	bcc .g
+	lda tmp
+.g	tay
+	sep #$20
+	!as
+	jmp goto
+
+	!zone
+c_right
+	jsr arg1
+	jsr curxy
+	rep #$20
+	!al
+	txa
+	clc
+	adc tmp2
+	tax
+	sep #$20
+	!as
+	jmp goto
+
+	!zone
+c_left
+	jsr arg1
+	jsr curxy
+	rep #$20
+	!al
+	txa
+	sec
+	sbc tmp2
+	tax
+	sep #$20
+	!as
+	jmp goto
+
+	!zone
+c_next
+	jsr c_down
+	jmp creturn
+	!zone
+c_prev
+	jsr c_up
+	jmp creturn
+
+	!zone
+c_col
+	jsr arg1
+	jsr curxy
+	rep #$20
+	!al
+	lda tmp2
+	dec
+	tax
+	sep #$20
+	!as
+	jmp goto
+
+	!zone
+c_row
+	jsr arg1
+	jsr curxy
+	bra torow
+
+	!zone
+c_pos
+	jsr arg1
+	ldx #0
+	lda args+1
+	beq torow
+	dec
+	rep #$20
+	!al
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	!zone
+torow				; column X, row tmp2 (from 1), counted from the region in
+	rep #$20			; origin mode and kept inside it
+	!al
+	lda tmp2
+	dec
+	tay
+	sep #$20
+	!as
+	lda origin
+	beq .g
+	rep #$20
+	!al
+	lda top
+	and #$00ff
+	clc
+	adc tmp2
+	dec
+	sta tmp
+	lda bot
+	and #$00ff
+	cmp tmp
+	bcs .k
+	sta tmp
+.k	ldy tmp
+	sep #$20
+	!as
+.g	jmp goto
+
+	!zone
+c_ed
+	lda args
+	cmp #2
+	bne .n2
+	rep #$20
+	!al
+	lda rows
+	and #$00ff
+	jsr rowcell
+	sta t_cnt
+	stz t_dst
+	sep #$20
+	!as
+	jsr blank
+	lda emul			; PC ANSI homes the cursor too
+	beq .r
+	jmp gohome
+.n2	cmp #3
+	bcs .r
+	jsr curcell
+	lda args
+	cmp #1
+	bne .n1
+	rep #$20
+	!al
+	lda t_dst			; to the cursor
+	inc
+	sta t_cnt
+	stz t_dst
+	sep #$20
+	!as
+	jmp blank
+.n1	cmp #0
+	bne .r
+	rep #$20
+	!al
+	lda rows			; from the cursor
+	and #$00ff
+	jsr rowcell
+	sec
+	sbc t_dst
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+.r	rts
+
+	!zone
+c_el
+	rep #$20
+	!al
+	lda cy
+	and #$00ff
+	jsr rowcell
+	sta t_dst
+	lda #COLS
+	sta t_cnt
+	sep #$20
+	!as
+	lda args
+	cmp #2
+	bne .n2
+	jmp blank
+.n2	cmp #1
+	bne .n1
+	rep #$20
+	!al
+	lda cx
+	and #$00ff
+	inc
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+.n1	cmp #0
+	bne .r
+	rep #$20
+	!al
+	lda cx
+	and #$00ff
+	sta tmp
+	clc
+	adc t_dst
+	sta t_dst
+	lda #COLS
+	sec
+	sbc tmp
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+.r	rts
+
+	!zone
+rest				; tmp2 = the argument, at most what's left of the line; count =
+	jsr arg1			; that rest; t_dst = the cursor's cell
+	jsr curcell
+	rep #$20
+	!al
+	lda cx
+	and #$00ff
+	eor #$ffff
+	sec
+	adc #COLS
+	sta count
+	cmp tmp2
+	bcs .r
+	sta tmp2
+.r	sep #$20
+	!as
+	stz wrapped
+	rts
+
+	!zone
+c_ech
+	jsr rest
+	rep #$20
+	!al
+	lda tmp2
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+
+	!zone
+c_ich
+	jsr rest
+	rep #$20
+	!al
+	lda t_dst
+	sta t_src
+	pha
+	clc
+	adc tmp2
+	sta t_dst
+	lda count
+	sec
+	sbc tmp2
+	sta t_cnt
+	sep #$20
+	!as
+	jsr copy
+	rep #$20
+	!al
+	pla
+	sta t_dst
+	lda tmp2
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+
+	!zone
+c_dch
+	jsr rest
+	rep #$20
+	!al
+	lda t_dst
+	clc
+	adc tmp2
+	sta t_src
+	lda count
+	sec
+	sbc tmp2
+	sta t_cnt
+	clc
+	adc t_dst
+	pha				; where the blanks start
+	sep #$20
+	!as
+	jsr copy
+	rep #$20
+	!al
+	pla
+	sta t_dst
+	lda tmp2
+	sta t_cnt
+	sep #$20
+	!as
+	jmp blank
+
+	!zone
+inregion			; sc_n = the argument, sc_top = the cursor's row, sc_bot = the
+	jsr arg1			; region's bottom; carry if the cursor is outside it
+	sta sc_n
+	jsr region
+	lda cy
+	cmp sc_top
+	bcc .out
+	lda sc_bot
+	cmp cy
+	bcc .out
+	lda cy
+	sta sc_top
+	clc
+	rts
+.out	sec
+	rts
+
+	!zone
+c_il
+	jsr inregion
+	bcs .r
+	jsr scrolldown
+	jmp creturn
+.r	rts
+	!zone
+c_dl
+	jsr inregion
+	bcs .r
+	jsr scrollup
+	jmp creturn
+.r	rts
+	!zone
+c_su
+	jsr arg1
+	sta sc_n
+	jsr region
+	jmp scrollup
+	!zone
+c_sd
+	jsr arg1
+	sta sc_n
+	jsr region
+	jmp scrolldown
+
+	!zone
+c_region			; ESC [ top ; bottom r
+	jsr arg1
+	lda args+1
+	bne .b
+	lda rows
+.b	sta tmp				; the bottom
+	lda rows
+	cmp tmp
+	bcc .r
+	lda tmp2
+	cmp tmp
+	bcs .r
+	dec
+	sta top
+	lda tmp
+	dec
+	sta bot
+	jmp gohome
+.r	rts
+
+	!zone
+c_set
+	lda #$ff
+	bra modes
+	!zone
+c_reset
+	lda #0
+	!zone
+modes
+	sta tmp+1
+	lda private
+	cmp #'?'
+	beq .go
+	cmp #'='
+	bne .r
+.go	rep #$20
+	!al
+	lda nargs
+	and #$00ff
+	sta count
+	sep #$20
+	!as
+	ldx #0
+.l	lda args,x
+	cmp #1
+	bne .n1
+	lda tmp+1
+	sta appcur
+	bra .nx
+.n1	cmp #7
+	bne .n7
+	lda tmp+1
+	sta wrap
+	stz wrapped
+	bra .nx
+.n7	cmp #25
+	bne .n25
+	lda tmp+1
+	and #$80
+	sta curvis
+	bra .nx
+.n25	cmp #6
+	bne .nx
+	lda tmp+1
+	sta origin
+	phx
+	jsr gohome
+	plx
+.nx	cpx count
+	inx
+	bcc .l
+.r	rts
+
+	!zone
+c_sgr
+	rep #$20
+	!al
+	lda nargs
+	and #$00ff
+	sta count
+	sep #$20
+	!as
+	ldx #0
+.l	lda args,x
+	cmp #38				; the 256 colour forms aren't known: stop there
+	beq .e
+	cmp #48
+	beq .e
+	jsr sgr1
+	cpx count
+	inx
+	bcc .l
+.e	jmp ink
+
+	!zone
+sgr1				; one SGR parameter A. Keeps X
+	sta ch
+	cmp #0
+	bne .n0
+	phx
+	ldx #bghi-fgi
+.z	stz fgi,x
+	dex
+	bpl .z
+	plx
+	lda #7
+	sta fgi
+	rts
+.n0	phx
+	ldx #0
+.f	lda sgrtab,x
+	beq .col
+	cmp ch
+	beq .got
+	inx
+	inx
+	inx
+	bra .f
+.got	lda sgrtab+2,x
+	pha
+	lda sgrtab+1,x
+	rep #$20
+	!al
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	pla
+	sta $00,x
+	plx
+	lda ch
+	cmp #39
+	bne .r
+	stz fghi
+.r	cmp #49
+	bne .r2
+	stz bghi
+.r2	rts
+.col	plx
+	lda ch
+	sec
+	sbc #30
+	cmp #8
+	bcs .nfg
+	sta fgi
+	stz fghi
+	rts
+.nfg	sec
+	sbc #10
+	cmp #8
+	bcs .nbg
+	sta bgi
+	stz bghi
+	rts
+.nbg	sec
+	sbc #50				; 90-97
+	cmp #8
+	bcs .nlf
+	sta fgi
+	lda #$ff
+	sta fghi
+	rts
+.nlf	sec
+	sbc #10				; 100-107
+	cmp #8
+	bcs .no
+	sta bgi
+	lda #$ff
+	sta bghi
+.no	rts
+
+; parameter, variable, its value
+	!zone
+sgrtab	!byte 1,bold,1, 2,bold,0, 22,bold,0, 5,blink,1, 6,blink,1, 25,blink,0
+	!byte 7,inverse,1, 27,inverse,0, 39,fgi,7, 49,bgi,0
+	!byte 0
+
+	!zone
+c_dsr
+	lda args
+	cmp #5
+	bne .n5
+	jsr csi
+	lda #'0'
+	jsr send
+	lda #'n'
+	jmp send
+.n5	cmp #6				; report the cursor: ESC [ row ; column R
+	bne .r
+	jsr csi
+	lda cy
+	inc
+	sta tmp
+	lda origin
+	beq .no
+	lda tmp
+	sec
+	sbc top
+	sta tmp
+.no	lda tmp
+	jsr sendnum
+	lda #';'
+	jsr send
+	lda cx
+	inc
+	jsr sendnum
+	lda #'R'
+	jmp send
+.r	rts
+
+	!zone
+c_da
+	lda emul			; a VT100 says what it is
+	bne .r
+	jsr csi
+	ldx #s_da
+	jmp sends
+.r	rts
+	!zone
+s_da	!tx "?1;2c",0
+
+; ---------------------------------------------------------------- the keyboard
+
+	!zone
+typed				; the key A
+	cmp #1
+	bne .n1
+	jmp command
+.n1	cmp #8				; Backspace (and Left: one code)
+	bne .n8
+	lda bsdel
+	beq .bs
+	lda #127
+	jmp send
+.bs	lda #8
+	jmp send
+.n8	ldx #'A'			; up
+	cmp #9
+	beq .arrow
+	ldx #'B'			; down
+	cmp #10
+	beq .arrow
+	ldx #'C'			; right
+	cmp #11
+	beq .arrow
+	cmp #21				; the Tab key comes as Ctrl-U
+	bne .ntab
+	lda #9
+	jmp send
+.ntab	cmp #127			; Delete
+	bne .ch
+	pha
+	lda emul
+	bne .pdel
+	pla
+	jsr csi
+	lda #'3'
+	jsr send
+	lda #'~'
+	jmp send
+.pdel	pla
+	jmp send
+.arrow	lda #27
+	jsr send
+	lda appcur
+	beq .br
+	lda #'O'
+	bra .o
+.br	lda #'['
+.o	jsr send
+	txa
+	jmp send
+.ch	jsr send
+	pha
+	lda echo
+	beq .r
+	pla
+	jsr show
+	jmp home
+.r	pla
+	rts
+
+	!zone
+command				; the key after Ctrl-A
+	jsr upkey
+	cmp #1
+	bne .n1
+	jmp send
+.n1	cmp #'Z'
+	bne .nz
+	jmp help
+.nz	cmp #'O'
+	bne .no
+	jmp configure
+.no	cmp #'P'
+	bne .np
+	jmp params
+.np	cmp #'T'
+	bne .nt
+	jmp termset
+.nt	cmp #'C'
+	bne .nc
+	jmp clearterm
+.nc	ldx #echo
+	cmp #'E'
+	beq .tog
+	ldx #wrap
+	cmp #'W'
+	beq .tog
+	ldx #addlf
+	cmp #'A'
+	beq .tog
+	ldx #addcr
+	cmp #'U'
+	beq .tog
+	cmp #'F'
+	bne .nf
+	jsr select
+	lda #3				; send a break
+	sta+3 SERCMD
+	rts
+.nf	cmp #'H'
+	bne .nh
+	jmp hangup
+.nh	cmp #'L'
+	bne .nl
+	jmp capture
+.nl	cmp #'S'
+	bne .ns
+	jmp sendfile
+.ns	cmp #'X'
+	bne .nx
+	ldx #s_exit
+	jsr sure
+	bne .r
+	jsr hangup
+	lda #$ff
+	sta done
+	rts
+.nx	cmp #'Q'
+	bne .r
+	ldx #s_quit
+	jsr sure
+	bne .r
+	lda #$ff
+	sta done
+.r	rts
+.tog	lda $00,x
+	eor #$ff
+	sta $00,x
+	rts
+
+	!zone
+s_exit	!tx "Leave and hang up?",0
+	!zone
+s_quit	!tx "Quit without hanging up?",0
+
+	!zone
+hangup				; drop DTR for half a second
+	jsr select
+	lda #2
+	sta+3 SERMODEM
+	ldx #0				; milliseconds gone
+	stz tmp2+1
+	sta+3 CLOCKUPD
+	lda+3 CLOCKMS
+	sta tmp
+.w	sta+3 CLOCKUPD
+	lda+3 CLOCKMS
+	cmp tmp
+	beq .w
+	pha
+	sec
+	sbc tmp
+	sta tmp2
+	pla
+	sta tmp
+	rep #$20
+	!al
+	txa
+	clc
+	adc tmp2
+	tax
+	sep #$20
+	!as
+	cpx #500
+	bcc .w
+	jsr select
+	lda #3
+	sta+3 SERMODEM
+	rts
+
+; ---------------------------------------------------------------- the menus: on page 1, so
+; the terminal's page stays as it is
+
+	!zone
+menu				; page 1, cleared
+	lda #0
+	sta+3 CURSOR
+	lda #1
+	sta+3 DRAWPAGE
+	sta+3 VIEWPAGE
+	lda #15
+	sta+3 COLOR
+	jmp clear
+
+	!zone
+back				; to the terminal's page
+	lda #0
+	sta+3 DRAWPAGE
+	sta+3 VIEWPAGE
+	jsr ink
+	jsr home
+	lda curvis
+	sta+3 CURSOR
+	rts
+
+	!zone
+at				; column 10, row A (menus)
+	sta+3 CURSV
+	lda #10
+	sta+3 CURSH
+	rts
+
+	!zone
+lines				; (row, string, 0) ... $ff from X, each at column 10
+.l	lda $0000,x
+	cmp #$ff
+	beq .r
+	inx
+	jsr at
+	jsr puts
+	inx
+	bra .l
+.r	rts
+
+	!zone
+say2				; menu, then the string at X on row 2
+	phx
+	jsr menu
+	lda #2
+	jsr at
+	plx
+	jmp puts
+
+	!zone
+sure				; ask the question at X; Z if the answer is Y
+	jsr say2
+	ldx #s_yn
+	jsr puts
+	jsr upkey
+	pha
+	jsr back
+	pla
+	cmp #'Y'
+	rts
+	!zone
+s_yn	!tx "  (y/n)",0
+
+	!zone
+say				; show the string at X and wait for a key
+	jsr say2
+	lda #4
+	jsr at
+	ldx #s_any
+	jsr puts
+	jsr getkey
+	jmp back
+	!zone
+s_any	!tx "Press a key.",0
+
+	!zone
+help
+	jsr menu
+	ldx #t_help
+	jsr lines
+	lda #14
+	jsr at
+	jsr showport
+	ldx #s_2sp
+	jsr puts
+	jsr showbaud
+	ldx #s_2sp
+	jsr puts
+	jsr showfmt
+	lda #15
+	jsr at
+	jsr showemul
+	ldx #s_cap
+	jsr puts
+	lda capturing
+	jsr onoff
+	lda #17
+	jsr at
+	ldx #s_any
+	jsr puts
+	jsr getkey
+	jmp back
+
+	!zone
+showemul			; "VT100" or "PC ANSI"
+	ldx #s_vt
+	lda emul
+	beq .p
+	ldx #s_pc
+.p	jmp puts
+
+	!zone
+onoff				; A: nonzero "on"
+	ldx #s_on
+	cmp #0
+	bne .p
+	ldx #s_off
+.p	jmp puts
+	!zone
+s_on	!tx "on",0
+	!zone
+s_off	!tx "off",0
+	!zone
+s_vt	!tx "VT100",0
+	!zone
+s_pc	!tx "PC ANSI",0
+	!zone
+s_cap	!tx "    capture ",0
+
+	!zone
+t_help
+	!byte 2
+	!tx "IML terminal - commands follow Ctrl-A (as minicom's)",0
+	!byte 4
+	!tx "Z  this help                     O  port and flow control",0
+	!byte 5
+	!tx "P  speed and parity              T  terminal settings",0
+	!byte 6
+	!tx "C  clear the screen              E  local echo on/off",0
+	!byte 7
+	!tx "W  line wrap on/off              F  send a break",0
+	!byte 8
+	!tx "A  add a line feed on/off        U  add a carriage return on/off",0
+	!byte 9
+	!tx "S  send a file                   L  capture to a file on/off",0
+	!byte 10
+	!tx "H  hang up (drop DTR)            X  exit (hangs up)",0
+	!byte 11
+	!tx "Q  quit (leaves the line as it is)",0
+	!byte 12
+	!tx "Ctrl-A Ctrl-A sends a Ctrl-A",0
+	!byte $ff
+
+; a row of a menu: at row .r, the label at .s
+!macro ROW .r, .s {
+	lda #.r
+	jsr at
+	ldx #.s
+	jsr puts
+}
+
+	!zone
+termset				; Ctrl-A T: the terminal's settings
+	jsr menu
+.again	jsr clear
+	ldx #t_term
+	jsr lines
+	+ROW 4, s_ta
+	jsr showemul
+	+ROW 5, s_tb
+	ldx #s_del
+	lda bsdel
+	bne .d
+	ldx #s_bs
+.d	jsr puts
+	+ROW 6, s_tc
+	lda rows
+	jsr prnum
+	+ROW 7, s_td
+	lda wrap
+	jsr onoff
+	+ROW 8, s_te
+	lda echo
+	jsr onoff
+	+ROW 9, s_tf
+	lda addlf
+	jsr onoff
+	+ROW 10, s_tg
+	lda addcr
+	jsr onoff
+	jsr upkey
+	cmp #13
+	beq .out
+	cmp #27
+	bne .key
+.out	jmp back
+.key	cmp #'A'
+	bne .na
+	lda emul
+	eor #1
+	sta emul
+	beq .vt				; Backspace as the other end expects it
+	stz bsdel
+	bra .screen
+.vt	lda #$ff
+	sta bsdel
+	bra .screen
+.na	cmp #'C'
+	bne .nc
+	lda full
+	eor #$ff
+	sta full
+.screen	lda #0				; the terminal's page, changed to suit
+	sta+3 DRAWPAGE
+	jsr retype
+	lda #1
+	sta+3 DRAWPAGE
+	lda #15
+	sta+3 COLOR
+	jmp .again
+.nc	ldx #bsdel
+	cmp #'B'
+	beq .tog
+	ldx #wrap
+	cmp #'D'
+	beq .tog
+	ldx #echo
+	cmp #'E'
+	beq .tog
+	ldx #addlf
+	cmp #'F'
+	beq .tog
+	ldx #addcr
+	cmp #'G'
+	beq .tog
+	jmp .again
+.tog	lda $00,x
+	eor #$ff
+	sta $00,x
+	jmp .again
+
+	!zone
+prnum				; A (0-99) to the console
+	ldy #'0'
+.t	cmp #10
+	bcc .o
+	sbc #10
+	iny
+	bra .t
+.o	pha
+	tya
+	jsr emit
+	pla
+	clc
+	adc #'0'
+	jmp emit
+
+	!zone
+t_term	!byte 2
+	!tx "Terminal settings",0
+	!byte 12
+	!tx "Enter to leave.",0
+	!byte $ff
+	!zone
+s_ta	!tx "A  Emulation                  ",0
+	!zone
+s_tb	!tx "B  Backspace sends            ",0
+	!zone
+s_tc	!tx "C  Lines                      ",0
+	!zone
+s_td	!tx "D  Line wrap                  ",0
+	!zone
+s_te	!tx "E  Local echo                 ",0
+	!zone
+s_tf	!tx "F  Add a line feed            ",0
+	!zone
+s_tg	!tx "G  Add a carriage return      ",0
+	!zone
+s_del	!tx "DEL",0
+	!zone
+s_bs	!tx "BS",0
+
+	!zone
+showport			; "Port n " and its device
+	ldx #s_port
+	jsr puts
+	lda port
+	clc
+	adc #'0'
+	jsr emit
+	lda #' '
+	jsr emit
+	jsr select
+	lda #0
+	sta+3 DEVNAME
+	sta+3 SERLEN+1
+	sta+3 SERADDR+3
+	lda #32
+	sta+3 SERLEN
+	lda #<DEVNAME
+	sta+3 SERADDR
+	lda #>DEVNAME
+	sta+3 SERADDR+1
+	lda #^DEVNAME
+	sta+3 SERADDR+2
+	lda #7				; the device's name
+	sta+3 SERCMD
+	lda+3 DEVNAME
+	bne .dev
+	ldx #s_nodev
+	jmp puts
+.dev	ldx #0
+.l	lda+3 DEVNAME,x
+	beq .r
+	jsr emit
+	inx
+	cpx #32
+	bcc .l
+.r	rts
+	!zone
+s_port	!tx "Port ",0
+	!zone
+s_nodev	!tx "(no device)",0
+
+	!zone
+showbaud
+	lda baud
+	cmp #20
+	bcs .r
+	rep #$20
+	!al
+	and #$00ff
+	asl
+	tax
+	lda rates,x
+	tax
+	sep #$20
+	!as
+	jmp puts
+.r	rts
+	!zone
+rates	!16 r0,r1,r2,r3,r4,r5,r6,r7,r8,r9,r10,r11,r12,r13,r14,r15,r16,r17,r18,r19
+	!zone
+r0	!tx "50",0
+	!zone
+r1	!tx "75",0
+	!zone
+r2	!tx "110",0
+	!zone
+r3	!tx "134",0
+	!zone
+r4	!tx "150",0
+	!zone
+r5	!tx "200",0
+	!zone
+r6	!tx "300",0
+	!zone
+r7	!tx "600",0
+	!zone
+r8	!tx "1200",0
+	!zone
+r9	!tx "1800",0
+	!zone
+r10	!tx "2400",0
+	!zone
+r11	!tx "4800",0
+	!zone
+r12	!tx "9600",0
+	!zone
+r13	!tx "19200",0
+	!zone
+r14	!tx "38400",0
+	!zone
+r15	!tx "57600",0
+	!zone
+r16	!tx "115200",0
+	!zone
+r17	!tx "230400",0
+	!zone
+r18	!tx "460800",0
+	!zone
+r19	!tx "921600",0
+
+	!zone
+showfmt
+	lda databits
+	clc
+	adc #'0'
+	jsr emit
+	ldx #0
+	lda parity
+	beq .p
+	inx
+	cmp #1
+	beq .p
+	inx
+.p	lda s_par,x
+	jsr emit
+	lda stops
+	clc
+	adc #'0'
+	jmp emit
+	!zone
+s_par	!tx "NOE"
+
+	!zone
+params
+	jsr menu
+.again	jsr clear
+	ldx #t_params
+	jsr lines
+	+ROW 2, s_cur
+	jsr showbaud
+	ldx #s_2sp
+	jsr puts
+	jsr showfmt
+	jsr upkey
+	cmp #13
+	beq .out
+	cmp #27
+	bne .key
+.out	jmp back
+.key	cmp #'A'
+	bne .na
+	lda baud
+	cmp #19
+	bcs .set
+	inc baud
+	bra .set
+.na	cmp #'B'
+	bne .nb
+	lda baud
+	beq .set
+	dec baud
+	bra .set
+.nb	sta tmp
+	ldx #0
+.f	lda ptab,x
+	beq .set
+	cmp tmp
+	beq .got
+	inx
+	inx
+	inx
+	bra .f
+.got	lda ptab+2,x
+	pha
+	lda ptab+1,x
+	rep #$20
+	!al
+	and #$00ff
+	tax
+	sep #$20
+	!as
+	pla
+	sta $00,x
+	lda tmp
+	cmp #'Q'
+	beq .n81
+	cmp #'R'
+	bne .set
+	lda #2
+	sta parity
+	lda #1
+	sta stops
+	bra .set
+.n81	stz parity
+	lda #1
+	sta stops
+.set	jsr setup
+	jmp .again
+
+	!zone
+ptab	!byte 'C',baud,12, 'D',baud,14, 'E',baud,16
+	!byte 'L',parity,0, 'M',parity,2, 'N',parity,1
+	!byte 'S',databits,5, 'T',databits,6, 'U',databits,7, 'V',databits,8
+	!byte 'W',stops,1, 'X',stops,2
+	!byte 'Q',databits,8, 'R',databits,7
+	!byte 0
+	!zone
+s_cur	!tx "Comm parameters - Current: ",0
+	!zone
+t_params
+	!byte 4
+	!tx "Speed:    A next        B previous    C 9600",0
+	!byte 5
+	!tx "          D 38400       E 115200",0
+	!byte 7
+	!tx "Parity:   L None        M Even        N Odd",0
+	!byte 8
+	!tx "Data:     S 5    T 6    U 7    V 8",0
+	!byte 9
+	!tx "Stopbits: W 1    X 2",0
+	!byte 10
+	!tx "Q 8-N-1   R 7-E-1",0
+	!byte 12
+	!tx "Enter to leave.",0
+	!byte $ff
+
+	!zone
+configure
+	jsr menu
+.again	jsr clear
+	ldx #t_conf
+	jsr lines
+	+ROW 4, s_a
+	jsr showport
+	+ROW 5, s_f
+	lda #1
+	jsr yesno
+	+ROW 6, s_g
+	lda #2
+	jsr yesno
+	jsr upkey
+	cmp #13
+	beq .out
+	cmp #27
+	bne .key
+.out	jmp back
+.key	cmp #'A'
+	bne .na
+	lda port
+	inc
+	and #3
+	sta port
+	jsr setport
+	jsr getsetup
+	jmp .again
+.na	ldx #1
+	cmp #'F'
+	beq .flow
+	ldx #2
+	cmp #'G'
+	beq .flow
+	jmp .again
+.flow	txa
+	cmp flow
+	bne .on
+	lda #0
+.on	sta flow
+	jsr setup
+	jmp .again
+
+	!zone
+yesno				; "Yes" if flow is A
+	ldx #s_yes
+	cmp flow
+	beq .p
+	ldx #s_no
+.p	jmp puts
+
+	!zone
+t_conf	!byte 2
+	!tx "Serial port setup",0
+	!byte 9
+	!tx "Enter to leave.",0
+	!byte $ff
+	!zone
+s_a	!tx "A  ",0
+	!zone
+s_f	!tx "F  Hardware flow control (RTS/CTS)   ",0
+	!zone
+s_g	!tx "G  Software flow control (XON/XOFF)  ",0
+	!zone
+s_yes	!tx "Yes",0
+	!zone
+s_no	!tx "No",0
+
+; ---------------------------------------------------------------- files (the MLI)
+
+; call .n with PARMS: carry set if it failed
+!macro MLI .n {
+	jsl MLIVEC
+	!byte .n
+	!24 PARMS
+}
+
+	!zone
+openfile			; OPEN PATH with the I/O buffer at Y (bank $DE); A = ref_num
+	lda #3
+	sta+3 PARMS
+	jsr pathptr
+	rep #$20
+	!al
+	tya
+	sta+3 PARMS+4
+	sep #$20
+	!as
+	lda #$de
+	sta+3 PARMS+6
+	+MLI $c8
+	bcs .r
+	lda+3 PARMS+7
+.r	rts
+
+	!zone
+pathptr				; PARMS+1 = PATH
+	rep #$20
+	!al
+	lda #PATH & $ffff
+	sta+3 PARMS+1
+	sep #$20
+	!as
+	lda #^PATH
+	sta+3 PARMS+3
+	rts
+
+	!zone
+closeref			; CLOSE A
+	sta+3 PARMS+1
+	lda #1
+	sta+3 PARMS
+	+MLI $cc
+	rts
+
+	!zone
+rwparms				; READ/WRITE: ref A, count X, buffer at Y (bank $DE)
+	sta+3 PARMS+1
+	lda #4
+	sta+3 PARMS
+	rep #$20
+	!al
+	tya
+	sta+3 PARMS+2
+	txa
+	sta+3 PARMS+5
+	lda #0
+	sta+3 PARMS+7
+	sep #$20
+	!as
+	lda #$de
+	sta+3 PARMS+4
+	rts
+
+	!zone
+askname				; ask (X) for a file name: PATH, counted. Z if none
+	jsr say2
+	lda #$80
+	sta+3 CURSOR
+	ldx #0
+.l	jsr getkey
+	cmp #13
+	beq .done
+	cmp #27
+	bne .ne
+	ldx #0
+	bra .done
+.ne	cmp #8
+	beq .bs
+	cmp #127
+	beq .bs
+	cmp #33
+	bcc .l
+	cpx #50
+	bcs .l
+	sta+3 PATH+1,x
+	inx
+	jsr emit
+	bra .l
+.bs	cpx #0
+	beq .l
+	dex
+	lda+3 CURSH
+	dec
+	sta+3 CURSH
+	lda #' '
+	jsr emit
+	lda+3 CURSH
+	dec
+	sta+3 CURSH
+	bra .l
+.done	lda #0
+	sta+3 CURSOR
+	txa
+	sta+3 PATH
+	cmp #0
+	rts
+
+	!zone
+capclose
+	lda capturing
+	beq .r
+	stz capturing
+	lda capref
+	jsr closeref
+.r	rts
+
+	!zone
+capture				; Ctrl-A L: start or stop
+	lda capturing
+	beq .start
+	jsr capclose
+	ldx #s_closedc
+	jmp say
+.start	ldx #s_capq
+	jsr askname
+	bne .have
+	ldx #11				; Enter: CAPTURE.TXT
+.c	lda s_capdef,x
+	sta+3 PATH,x
+	dex
+	bpl .c
+.have	lda #1				; DESTROY (it may not be there)
+	sta+3 PARMS
+	jsr pathptr
+	+MLI $c1
+	lda #7				; CREATE a TXT file
+	sta+3 PARMS
+	jsr pathptr
+	ldx #0
+.p	lda createp,x
+	sta+3 PARMS+4,x
+	inx
+	cpx #8
+	bcc .p
+	+MLI $c0
+	bcs .no
+	ldy #IOCAP & $ffff
+	jsr openfile
+	bcs .no
+	sta capref
+	lda #$ff
+	sta capturing
+	jmp back
+.no	ldx #s_nomake
+	jmp say
+	!zone
+createp	!byte $c3,$04,0,0,1,0,0,0	; access, TXT, aux, a file, date and time
+
+	!zone
+capwrite			; count bytes of INBUF to the capture file
+	lda capturing
+	beq .r
+	lda capref
+	ldx rcount
+	ldy #INBUF & $ffff
+	jsr rwparms
+	+MLI $cb
+	bcc .r
+	jsr capclose			; (the disk is full, say)
+.r	rts
+
+	!zone
+sendfile			; Ctrl-A S
+	ldx #s_sendq
+	jsr askname
+	bne .n
+	jmp back
+.n	ldy #IOSEND & $ffff
+	jsr openfile
+	bcc .open
+	ldx #s_noopen
+	jmp say
+.open	sta sref
+	jsr back
+.l	ldx px				; what comes back is shown meanwhile
+	lda+3 SERDATA,x
+	and #$01
+	beq .nr
+	jsr receive
+.nr	lda sref
+	ldx #128
+	ldy #FILEBUF & $ffff
+	jsr rwparms
+	+MLI $ca
+	bcs .end
+	rep #$20
+	!al
+	lda+3 PARMS+7
+	sta count
+	sep #$20
+	!as
+	beq .end
+	ldx #0
+.s	lda+3 FILEBUF,x
+	jsr send
+	inx
+	cpx count
+	bcc .s
+	lda+3 KEYSIZE			; Ctrl-A stops
+	beq .l
+	jsr getkey
+	cmp #1
+	bne .l
+.end	lda sref
+	jmp closeref
+
+	!zone
+s_closedc	!tx "Capture closed.",0
+	!zone
+s_capq		!tx "Capture to which file? (Enter: CAPTURE.TXT) ",0
+	!zone
+s_capdef	!byte 11
+		!tx "CAPTURE.TXT"
+	!zone
+s_nomake	!tx "That file can't be made.",0
+	!zone
+s_sendq		!tx "Send which file? ",0
+	!zone
+s_noopen	!tx "That file can't be opened.",0

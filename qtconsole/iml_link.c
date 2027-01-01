@@ -82,6 +82,18 @@ void iml_set_sound(const char *a_sound_device)
     sound_start(mem_driver_buffer(), a_sound_device, NULL);
 }
 
+int iml_serial_check(const char *a_device)
+{
+    return con_serial_check("qconsole", a_device);
+}
+
+int iml_serial_open(int a_port, const char *a_device)
+{
+    int l_bad = (a_device && a_device[0]) ? iml_serial_check(a_device) : 0;
+    con_serial_open(a_port, a_device ? a_device : "");  // (the server says more if it can't)
+    return l_bad;
+}
+
 int iml_list_sound_devices(void (*a_fn)(const char *, const char *, void *), void *a_ctx)
 {
 #ifdef HAVE_ALSA

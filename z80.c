@@ -7,6 +7,7 @@
 
 #include "memio_driver.h"
 #include "speedreport.h"
+#include "serial.h"
 #include "z80_engine.h"
 
 void ctrlc(int)
@@ -37,6 +38,8 @@ int main(int argc, char **argv)
 	sigemptyset(&sa.sa_mask);
 	sigaddset(&sa.sa_mask, SIGINT);
 	sa.sa_flags = 0;
+	sigaction(SIGTERM, &sa, NULL);
+	sigaction(SIGHUP, &sa, NULL);
 	if (sigaction(SIGINT, &sa, NULL) < 0) {
 		fprintf(stderr, "fatal error: can't catch SIGINT");
 		exit(-1);
@@ -44,6 +47,7 @@ int main(int argc, char **argv)
 
 	printf("starting up memory and io driver..\n");
 	mem_driver_startup();
+	serial_startup();
 	printf("started up memory driver, shmid = %d buffer = %016llX\n", mem_driver_shmid(), (long long)mem_driver_buffer());
 	io_driver_startup();
 	printf("started up io driver, qid_forward = %d qid_backchannel = %d\n", io_driver_qid_forward(), io_driver_qid_backchannel());
@@ -97,7 +101,8 @@ int main(int argc, char **argv)
 				l_dead = 1;
 				break;
 			}
-			if (mouse_message(msg.address, msg.byte) || snd_message(msg.address, msg.byte))
+			if (mouse_message(msg.address, msg.byte) || snd_message(msg.address, msg.byte)
+			    || serial_message(msg.address, msg.byte))
 				continue;
 			if (msg.address == IO_CMD_KEYPRESS) {
 				kbd_enqueue(msg.byte);
@@ -111,6 +116,7 @@ int main(int argc, char **argv)
 				// halted); the monitor puts the ROM banks back to 0 and 1
 				printf("z80: warm reset request received, resetting Z80...\n");
 				engine_z80_reset();
+				serial_reset();
 			}
 		}
 		if (l_dead)
@@ -124,13 +130,14 @@ int main(int argc, char **argv)
 			engine_z80_run(1000);
 			io_throttle(engine_z80_cycle_count()); // IO_SPEED
 			tempo_poll();
+			serial_poll();
 			speed_report_track(engine_z80_cycle_count());
 		} else {
 			// nighty night (but not past the tempo lock's next pulse)
 			long l_tp = tempo_poll();
+			serial_poll();
 			ts.tv_sec = 0;
-			ts.tv_nsec = ((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000;
-			nanosleep(&ts, NULL);
+			serial_sleep(((l_tp >= 0) && (l_tp < 10000000)) ? l_tp : 10000000);
 		}
 	}
 	gettimeofday(&end_time, NULL);

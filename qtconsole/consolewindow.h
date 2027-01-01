@@ -5,6 +5,7 @@
 
 #include <QElapsedTimer>
 #include <QMainWindow>
+#include <QStringList>
 #include <QProcess>
 #include <QTimer>
 
@@ -28,6 +29,8 @@ public:
     bool connectTo(const QString &a_server, bool a_attach);
     // the sound device for this run only (the command line's -d, -n), not saved
     void setSoundOverride(const QString &a_sound);
+    // the serial ports for this run only (the command line's -S, port 0 first), not saved
+    void setSerialOverride(const QStringList &a_devices);
 
 protected:
     void closeEvent(QCloseEvent *a_e) override;
@@ -54,6 +57,8 @@ private:
     void setStatus(const QString &a_text);
     void applyPrefs();
     QString soundDevice() const;
+    QString serialDevice(int a_port) const;
+    void openSerialPorts(bool a_all);
 
     ScreenWidget *m_screen;
     QLabel *m_status;
@@ -64,6 +69,8 @@ private:
     Prefs m_prefs;
     QString m_soundOverride;    // (null: none)
     QString m_soundPlaying;     // the device the sound was started on (while connected)
+    QString m_serialOverride[IML_SERIAL_PORTS];     // (null: none)
+    QString m_serialOpen[IML_SERIAL_PORTS];         // what the server was last given
     QElapsedTimer m_waitClock;  // since the connect started (Waiting)
     QElapsedTimer m_poweroffClock;  // since Power off was asked (invalid: not asked)
 
