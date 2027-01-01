@@ -1230,8 +1230,12 @@ servers load it into ROM bank $FB; on the Z80 it's in zromx.bin at $FD0000. HELP
 every word in the kernel: make checks that each one has an entry.
 
 
-The serial words (SER-OPEN?, SER-SETUP, SER-EMIT, SER-TYPE, SER-KEY?, SER-KEY, SER-READ)
-are in docs/serial.md and HELP SERIAL.
+**The serial ports** (HELP SERIAL, docs/serial.md). A port is 0-3: the Linux tty the
+console was given for it. SER-OPEN? ( port -- flag ), SER-SETUP ( baud frame flow port -- ),
+SER-EMIT ( c port -- ), SER-TYPE ( c-addr u port -- ), SER-KEY? ( port -- u ),
+SER-KEY ( port -- c ) and SER-READ ( c-addr u port -- u2 ). A word that waits stops for
+Esc, and throws -37 if the port isn't open. docs/examples/term.fs is a small terminal
+written with them.
 
 
 The 68000 and 65816

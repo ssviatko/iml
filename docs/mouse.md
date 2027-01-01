@@ -13,7 +13,9 @@ a Z80 program polls the queue. The system ROM provides:
 * a chain of IRQ handlers that any program can add to;
 * a fatal error screen;
 * the mouse API: mouse tracking driven by interrupts, a cursor drawn with a hardware
-  sprite, six ROM cursor shapes, custom cursors and a callback for every event.
+  sprite, six ROM cursor shapes, custom cursors and a callback for every event;
+* the graphics calls (below);
+* interrupt callbacks for the serial ports, SERIAL_ON and SERIAL_OFF (docs/serial.md).
 
 Programs that use it, each in a 68000 and a 65816 version, include the mouse
 demonstration, the sprite editor (docs/sprite-editor.md), the sound editor and the
@@ -136,7 +138,8 @@ Interrupts
 ----------
 
 The machine has one interrupt line. It's up while IO_MOUSEQ_INT is $80 and the mouse
-queue isn't empty, and also while a sound or tempo interrupt is waiting (docs/audio.md):
+queue isn't empty, while a sound or tempo interrupt is waiting (docs/audio.md), and while
+a serial port has an event its IO_SER_INTEN asks for (docs/serial.md):
 the handlers in the IRQ chain sort out which. It's a level, not an edge:
 
 * It stays up until the program empties the queue (or turns IO_MOUSEQ_INT off).
@@ -199,7 +202,8 @@ At power on and reset (Ctrl-Alt-End), the monitor checks for the signature, then
 
    On the 68000 the vectors are JMP abs.l instructions; on the 65816, JML.
 2. Calls the reset entry. Reset turns mouse interrupts off, empties the queue, removes
-   every IRQ handler and makes the cursor an arrow.
+   every IRQ handler and serial callback and makes the cursor an arrow. (The server turns
+   the serial ports' interrupts off itself at a warm reset.)
 
 Without a system ROM, the SYS vector returns error 1 for every call. The IRQ vector
 turns mouse interrupts off and returns.
@@ -394,7 +398,8 @@ IRQ handlers
 ------------
 
 IRQ_ADD puts a handler in the chain, which has up to 8 slots. Adding one that's already
-there changes nothing. IRQ_REMOVE takes it out.
+there changes nothing. IRQ_REMOVE takes it out. SERIAL_ON uses one slot, for all four
+ports, until SERIAL_OFF has turned off the last.
 
 On an interrupt, the system ROM saves every register, then calls each handler in turn
 until one says the interrupt was its device:
@@ -598,7 +603,7 @@ Memory
 | $001030-$001035 | the SYS vector |
 | $001038-$00103D | the IRQ vector |
 | $001040-$001045 | the 65816's emulation mode IRQ vector |
-| $001048-$0010FF | the system ROM's RAM: the IRQ chain, the mouse's state, and its sprite table and sprite at $001090-$0010A3 |
+| $001048-$0010FF | the system ROM's RAM: the IRQ chain, the mouse's state, its sprite table and sprite at $001090-$0010A3, and the serial ports' callbacks at $0010D0-$0010DF |
 | $000800-$0008FF | the 65816's graphics: their direct page while they draw |
 
 Leave this area alone.

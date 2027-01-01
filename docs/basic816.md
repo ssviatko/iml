@@ -55,7 +55,8 @@ in basic.s). Every routine that exists in basic.s keeps its name.
     b816num.a     nm_     numbers, strings, evaluation helpers
     b816func.a    fu_     numeric functions, time, CALL, string functions, BEEP,
                           SLEEP
-    b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls), CATALOG,
+    b816file.a    fi_     files (OPEN ... RMDIR, EOF, LOF: the MLI calls), the serial
+                          ports (OPEN "SERn:", docs/serial.md), PUT #/GET #, CATALOG,
                           FILER, TYPE, SAVE/LOAD, SAVETEXT/LOADTEXT, EDIT
     b816hlp.a     hp_     HELP (the code; the font is in bank $FC, the table and the
                           manual in b816man.bin's segments)

@@ -15,7 +15,8 @@ few MHz:
 
 They add to the blitter and the sprites of docs/advanced-graphics.md. The 3D hardware
 (command lists, the fixed point unit, the key map, relative mouse) has its own document,
-docs/3d.md. The soft switches are all at $DFFC00-$DFFFFF (the 65816 and the Z80 also
+docs/3d.md, sound in docs/audio.md, and the serial ports (with their block transfers) in
+docs/serial.md. The soft switches are all at $DFFC00-$DFFFFF (the 65816 and the Z80 also
 see them at $E000-$E3FF of bank 0; the 68000 only at $DFFC00).
 The numbers in them, and in the parameter blocks in memory, are **little endian**, the
 low byte first, on the 68000 too. A 68000 program swaps a word's bytes before storing it

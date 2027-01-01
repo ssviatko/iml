@@ -144,6 +144,15 @@ The Machine menu also has Warm reset, Power off and Speed (IO_SPEED); Edit > Pre
 sets the sound device, the scale (fit to the window, or 1x-4x), smooth scaling and the
 status bar; View has Full screen (F11).
 
+Serial ports: every console (fconsole, qconsole, nconsole, tconsole) takes -S DEVICE
+(--serial), up to 4 times, to give the machine a Linux tty as serial port 0-3: a USB
+adapter (/dev/ttyUSB0, /dev/ttyACM0), a real port (/dev/ttyS0) or a pseudo terminal.
+qconsole also has Edit > Preferences > Serial. The server opens the device; you need
+read and write access to it (the dialout group on Debian, uucp on Arch). The speed and
+format are set by the program in the machine. See "Serial ports" below.
+
+example: ./fconsole -e ./m68k -S /dev/ttyUSB0
+
 Keys in all the consoles (fconsole, qconsole, tconsole, nconsole): Ctrl-Alt-End is a warm
 reset, and Ctrl-Alt-Q powers the machine off, as the monitors' PO command does: the
 server stops, removes the shared memory and the message queues, and the console
@@ -280,6 +289,25 @@ filers' E, BASIC's EDIT and the EDIT vector ($001028; $0028 on the Z80) start it
 each key it redraws only what the key changed. A file that ^O L can't load (not
 there, or too big for the buffer) is reported on the status bar and leaves the text
 as it was; the filer's E on a file that isn't there starts a new, empty one.
+
+--- Serial ports ---
+
+Up to 4 serial ports (docs/serial.md), on all three machines:
+
+  TE [port]  in every monitor: a terminal emulator in ROM (term68.s, term816.a,
+             term.z80), TTY, VT100 or PC ANSI, with minicom's Ctrl-A keys
+             (Ctrl-A Z is help), capture to a file, and file transfers by ZMODEM,
+             YMODEM, XMODEM, Kermit and ASCII (xfer68.s, xfer816.a, xfer.z80).
+  BASIC      OPEN "SER0:115200,8N1" AS #1, then PRINT #, LINE INPUT # and the
+             other file statements, and PUT # / GET # for memory (BASIC_README).
+  Forth      SER-OPEN?, SER-SETUP, SER-EMIT, SER-TYPE, SER-KEY?, SER-KEY,
+             SER-READ (HELP SERIAL); docs/examples/term.fs is a small terminal.
+  Machine    soft switches at $DFFD60-$DFFD7F, block transfers and interrupts
+             code       (below, and SERIAL_ON / SERIAL_OFF in the 68000's and 65816's
+             system ROM).
+
+"make serialtest" checks the server's side against pseudo terminals. It hasn't been
+tried with a real adapter yet.
 
 --- Games ---
 
@@ -497,6 +525,7 @@ Its first part (entry points and the DRAWTEXT font: b816data.bin) is loaded at
 the next $100 boundary above the monitor in bank $FC, and its code (b816code.bin)
 fills bank $FD. The MLI's header (mli816.bin) follows BASIC's first part in bank $FC,
 and the MLI itself with the ROM filer (mli816c.bin) follows BASIC's code in bank $FD.
+The serial terminal (term816.bin, the monitor's TE) is at $F60000.
 The screen editor (edit816.bin) is at $FE0000, BASIC's sprite worker (b816spr.bin) at
 $FE4000, and the HELP text (b816man.bin) at $FA0000, going on at $F90000 (ROM banks are
 filled from the top down: $FB holds the Forths' HELP, forthhelp.bin, on both 16 bit CPUs).
@@ -525,7 +554,7 @@ Apple II style mini-assembler; type ? for its commands. It is built with vasm
 All numbers are hex, so a TRAP is "TRAP #$F" or "TRAP #0F".
 
 BASIC (basic.s, built into basic.bin by the same make) is loaded at the next $100
-boundary after the monitor ($FC2D00 at the moment); the Makefile works the address
+boundary after the monitor ($FC2E00 at the moment); the Makefile works the address
 out from the size of mrom.bin, and m68k checks that basic.bin was built for it. In
 the monitor, B starts BASIC (cold start) and BW goes back to it keeping the program
 (warm start); MONITOR in BASIC returns to the monitor. See BASIC_README for the
@@ -535,6 +564,8 @@ next $100 boundary above BASIC, and the screen editor (edit68.bin; X addr size i
 monitor, EDIT in BASIC, docs/editor.md) at the next one above the MLI. BASIC's ROM image ends with the font DRAWTEXT uses (label "font" in
 basic.lst, on a $100 boundary): for each character from 32 to 126, then a box
 for any other, a width byte and 9 row bytes (bit 7 is the leftmost pixel).
+The serial terminal (term68.bin, the monitor's TE [port]; docs/serial.md) is loaded
+at $FA0000.
 
 68000 memory map:
 
@@ -584,8 +615,10 @@ starts in mode 9 (80 columns; M 8 for 40, M A for 160). The MLI (zmli.z80), the 
 filer (zfiler.z80) and the screen editor (zedit.z80) are ROM banks $78, $79 and $7A
 ($FF0000, $FF2000, $FF4000), and Forth (zforth.z80 and zfh.z80 ... zfx.z80) banks
 $7B-$7F and $74-$76 ($FF6000-$FFFFFF, $FE8000-$FEDFFF), paged in by their vectors and
-put back afterwards (docs/z80-rom-enlargement.md); zrom.z80 assembles to one 104K image
-(the fixed ROM, banks $78-$7F, then banks $74-$77) that the Makefile splits into zrom.bin
+put back afterwards (docs/z80-rom-enlargement.md). The serial terminal (term.z80, the
+monitor's TE [port]) is bank $73 ($FE6000), and its file transfers (xfer.z80) banks
+$72 and $71. zrom.z80 assembles to one 128K image
+(the fixed ROM, banks $78-$7F, $74-$77, $73, $72 and $71) that the Makefile splits into zrom.bin
 and zromx.bin, with Forth's HELP text (forthhelp.bin) at $FD0000. X addr size runs the editor, P
 the filer (with RU to load and run a program, $6000 if no address, E to edit a text
 file and FO to start Forth); PO powers the machine off. There is no BASIC on the Z80:
@@ -630,7 +663,7 @@ The Z80 sees a 64K window onto the 16MB space:
 E000-E3FF - The soft switches ($DFFC00-$DFFFFF)
 E400-FFFF - System RAM: the monitor's variables (E400-E4FF), the MLI's and the
             filer's (E500-F9FF; the editor's EE00-F6FF while it runs), free
-            (FA00-FEFF), the stack (FF00-FFFF)
+            (FA00-FEFF; TE uses EE00-FE96 while it runs), the stack (FF00-FFFF)
 
 Programs started with G return to the monitor with RET. docs/mli.md describes
 calling the MLI from Z80 code.
@@ -656,23 +689,27 @@ D0/0000-DD/FFFF - Assets: graphics and sound. BASIC's sprite area (shapes, tiles
                   DD/8000 (32K); it can grow down as far as HIMEM + 1
 DE/0000-DE/FFFF - System buffers: the BASIC file buffers at DE/8000, the LOAD/SAVE
                   and LOADTEXT buffers at DE/A400 and DE/A800, the ROM filer's and the
-                  screen editor's buffers at DE/A000-DE/CFFF (DE/0000-DE/7FFF free)
+                  screen editor's buffers at DE/A000-DE/CFFF, Forth's variables and
+                  buffers at DE/6000-DE/7DFF, the graphics' state at DE/7F00, and the
+                  serial terminal's (TE) variables and buffers at DE/D000-DE/FFFF
 DF/0000-DF/EFFF - System use: the screen editors save the screen at DF/0000-DF/54FF;
                   BASIC's mouse queue is at DF/EE00-DF/EF1F (the rest is free)
 DF/F000-DF/FBFF - Reserved for more I/O
 DF/FC00-DF/FFFF - Soft switches (see guide below)
 E0/0000-EF/FFFF - Video memory: 4 pages of 256K, at E0/0000, E4/0000, E8/0000 and
                   EC/0000 (IO_VIEWPAGE and IO_DRAWPAGE, below)
-F0/0000-FB/FFFF - Reserved for ROM (on the Z80 machine, zromx.bin fills F0/0000-
-                  FF/FFFF: its ROM banks, the MLI, filer and editor at FF/0000-FF/5FFF,
-                  Forth at FF/6000-FF/FFFF and FE/8000-FE/DFFF, Forth's HELP text at
-                  FD/0000)
+F0/0000-FB/FFFF - ROM (docs/rom-map.md): the serial terminal at F6/0000 (65816) and
+                  FA/0000 (68000), BASIC's HELP text at F9/0000-FA/FFFF (65816),
+                  Forth's HELP text at FB/0000 (68000 and 65816), the rest free. On
+                  the Z80 machine zromx.bin fills F0/0000-FF/FFFF: its ROM banks, the
+                  MLI, filer and editor at FF/0000-FF/5FFF, Forth at FF/6000-FF/FFFF
+                  and FE/8000-FE/DFFF, the terminal and its file transfers at
+                  FE/2000-FE/7FFF, Forth's HELP text at FD/0000
 FC/0000-FF/FFFF - 256k ROM image: the monitor at FC/0000; on the 68000 BASIC, the MLI
                   and the editor after it; on the 65816 BASIC's data and the MLI's
                   header after it in bank FC and BASIC's code, the MLI and the filer
-                  in bank FD, the screen editor at FE/0000, BASIC's sprite worker at
-                  FE/4000 and the HELP text at FF/4000 (and FC/4000, FE/C000); the
-                  system ROM at FF/0000 on both
+                  in bank FD, the screen editor at FE/0000 and BASIC's sprite worker
+                  at FE/4000; the system ROM at FF/0000 and Forth at FF/4000 on both
 
 All of F0/0000-FF/FFFF is write protected: writes there are ignored, and DMA and the
 blitter refuse it, as they refuse the soft switches. Memory below that is ordinary RAM;
@@ -779,7 +816,34 @@ Sound (docs/audio.md), at 0xdffd00-0xdffddf: 32 voices of 8 bit samples out of m
 samples, its loop, the rate, volume, pan and filter), started, released and stopped by
 soft switches; sound on/off, a master volume, mute and solo, the mix, the voices
 playing, their play positions, and an interrupt when a voice ends. The tempo lock (above, "Sound") is at
-0xdffd40-0xdffd4b. Both share the interrupt line with the mouse.
+0xdffd40-0xdffd4b. Both share the interrupt line with the mouse and the serial ports.
+
+Serial ports (docs/serial.md has the bits, the speed codes and the interrupts), ports
+0-3, at $E160-$E17F on the Z80. Reading never changes anything. The data registers, 4 a
+port, at 0xdffd60 + 4 x port:
+
+IO_SER_STATUS = 0xdffd60 - (read) - bit 0 a byte is in RXDATA, 1 room to send, 2 the
+    port is open, 3 all sent, 4 overrun, 5 framing or parity error, 6 break, 7
+    interrupting; (write 1s) - Clear the error bits (4-6)
+IO_SER_RXDATA = 0xdffd61 - (read) the oldest byte received; (write any value) drop it
+IO_SER_TXDATA = 0xdffd62 - (write) Send a byte
+IO_SER_RXCOUNT = 0xdffd63 - (read) Bytes waiting (255 = 255 or more)
+
+The setup registers. BAUD to INT, and TXFREE, are those of the port in SELECT:
+
+IO_SER_SELECT = 0xdffd70 - (read/write) - The port, 0-3
+IO_SER_PORTS = 0xdffd71 - (read) - Bits 0-3 open, bits 4-7 interrupting
+IO_SER_BAUD = 0xdffd72 - (read/write) - The speed's code ($0C = 9600, $10 = 115200)
+IO_SER_FORMAT = 0xdffd73 - (read/write) - Data bits, stop bits, parity ($03 = 8N1)
+IO_SER_FLOW = 0xdffd74 - (read/write) - 0 none, 1 RTS/CTS, 2 XON/XOFF
+IO_SER_MODEM = 0xdffd75 - bit 0 DTR, 1 RTS (written); 4 CTS, 5 DSR, 6 DCD, 7 RI (read)
+IO_SER_INTEN = 0xdffd76 - (read/write) - Which events interrupt
+IO_SER_INT = 0xdffd77 - (read) which have happened; (write 1s) clear them
+IO_SER_CMD = 0xdffd78 - (write) 1 empty RX, 2 empty TX, 3 send a break, 4 defaults,
+    5 receive a block, 6 send a block, 7 copy the device's name
+IO_SER_TXFREE = 0xdffd79 - (read) Room to send (255 = 255 or more)
+IO_SER_LENGTH = 0xdffd7a-0xdffd7b - Bytes wanted; after a command, bytes moved
+IO_SER_ADDRESS = 0xdffd7c-0xdffd7f - The buffer's address for commands 5-7
 
 Graphics: the blitter and the sprites (docs/advanced-graphics.md). Every number here
 is little endian, on the 68000 too (it swaps the bytes of a word, e.g. ror.w #8):

@@ -633,6 +633,8 @@ return then a line feed as one end. Paths: /VOL/DIR/NAME, or partial (from the
 prefix, at the start the lowest numbered volume); up to 64 characters.
 The 8 files are as many as the MLI can have open: with all 8 open, SAVE,
 LOAD, SAVETEXT, LOADTEXT, TYPE, CATALOG and FILER give Too many files.
+Serial ports are opened by the same statements and numbers (see "Serial
+ports"), but aren't among the MLI's open files.
 
 OPEN path$ FOR INPUT|OUTPUT|APPEND AS [#]n       (a serial port: see below)
     INPUT: the file must be there. OUTPUT: made (TXT) if it isn't there,
@@ -743,7 +745,9 @@ as they do for a file. Lines are sent ending with a return (add CHR$(10) for
 a device that wants both); a return or a line feed ends one that comes in, and
 is at most 255 characters. INPUT # takes what it needs of a line and drops the
 rest. Reading waits for the line, and sending waits for room: Ctrl-Z stops
-either. A port that closes (the adapter unplugged) gives Device I/O error.
+either. OPEN of a port that isn't open (no device chosen for it, or it
+wouldn't open), or a port that closes (the adapter unplugged), gives Device
+I/O error.
 
 EOF(f)      -1 if nothing is waiting, else 0
 LOF(f)      the bytes waiting, up to 255
@@ -752,6 +756,9 @@ GET #f, address, count, got     takes what has arrived, without waiting
     10 OPEN "SER0:115200,8N1" AS #1
     20 PRINT #1, "ATI"
     30 LINE INPUT #1, A$: PRINT A$
+
+For a terminal, rather than a program, use the monitor's TE command
+(MONITOR, then TE; BW comes back).
 
 PRINT USING formats
 -------------------
@@ -1521,7 +1528,8 @@ Errors
    53  ?File not found
    54  ?Bad file mode                 PRINT # to an INPUT file, or the reverse
    55  ?File already open             (the number, or the file)
-   57  ?Device I/O error              (and other ProDOS errors: a damaged
+   57  ?Device I/O error              a serial port that isn't open (and
+                                      other ProDOS errors: a damaged
                                       volume)
    58  ?File already exists
    61  ?Disk full

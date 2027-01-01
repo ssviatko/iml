@@ -149,8 +149,8 @@ How the open points were settled
     * If several voices end together, their interrupts wait in turn.
     * Writing $00 to IO_SND_INT_STROBE takes the shown interrupt. The next waiting
       one, if any, is shown at once and interrupts again.
-    * The interrupt line is the same one the mouse uses (68000 level 1; the 65816's
-      IRQ). A handler goes in the system ROM's IRQ chain with IRQ_ADD (docs/mouse.md).
+    * The interrupt line is the same one the mouse and the serial ports use (68000
+      level 1; the 65816's IRQ). A handler goes in the system ROM's IRQ chain with IRQ_ADD (docs/mouse.md).
       It checks IO_SND_INT_STROBE bit 7, takes the interrupt and returns carry
       clear.
 * **IO_SND_ON.** $80 stops every voice and clears the voice registers (0-7), but not
@@ -271,7 +271,7 @@ At power on: 120 BPM ($58), 24 PPQ, swing 50, 4 quarters a measure, not enabled.
 
 * **The interrupt.** While ENABLE is $80, each pulse advances the position and sets the
   strobe; the strobe holds the interrupt line until the program writes $00 to it. It
-  shares the line with the mouse and the sound (a level 1 interrupt on the 68000, IRQ on
+  shares the line with the mouse, the sound and the serial ports (a level 1 interrupt on the 68000, IRQ on
   the 65816), so a program adds its handler with IRQ_ADD (docs/mouse.md): the handler
   checks the strobe, returns carry set if it's clear, and otherwise clears it and returns
   carry clear. The strobe can also be polled with interrupts masked.

@@ -17,8 +17,9 @@ Status: implemented (see Implementation below). The ROM banks as built: the MLI 
 $78 ($FF0000), the filer and CATALOG bank $79 ($FF2000), and the screen editor (zedit.z80)
 bank $7A ($FF4000), and Forth (zforth.z80 and its banks, docs/forth.md) banks $7B-$7F
 ($FF6000-$FFFFFF: the core at $2000, the rest at $4000) and $74-$76 ($FE8000-$FEDFFF),
-with Forth's HELP text at $FD0000; the rest of banks F1-FE and banks 2 and up of F0 are
-still reserved (empty, $FF).
+with Forth's HELP text at $FD0000, and the serial terminal (docs/serial.md) bank $73
+($FE6000) and its file transfers banks $72 and $71 ($FE2000-$FE5FFF); the rest of banks
+F1-FE and banks 2 and up of F0 are still reserved (empty, $FF).
 
 Todo (both done):
 
@@ -45,17 +46,19 @@ Implementation
   on, and the monitor sets them to 0 and 1 again at reset. Only the Z80 sees the banks (the
   other CPUs can write the switches, to no effect). $0000-$5FFF is ROM: writes are ignored.
   The monitor's W shows them as 2= and 4=, and W 2 bank / W 4 bank sets them.
-- The build assembles zrom.z80 once into a 104K image (zrom24.bin): the fixed ROM, then the
+- The build assembles zrom.z80 once into a 128K image (zrom24.bin): the fixed ROM, then the
   MLI assembled for $2000, then the filer and CATALOG assembled for $4000, then the screen
   editor assembled for $2000, then Forth's core for $2000 and its banks $7C-$7F for $4000,
-  then Forth's banks $74-$76 (and an empty $77) for $4000; each part is padded to 8K, and
+  then Forth's banks $74-$76 (and an empty $77) for $4000, then the serial terminal ($73)
+  for $4000, then its file transfers ($72 and $71, 16K) for $2000; each part is padded, and
   the assembler stops ("ds should have its first argument >=0") if one outgrows it
   (zfgen.py makes the stubs and the word list first). The Makefile splits it into zrom.bin
   (8K, loaded at $0000) and zromx.bin (1MB, loaded at $F00000): the MLI at $FF0000 (bank
   $78), the filer at $FF2000 (bank $79), the editor at $FF4000 (bank $7A), Forth at
-  $FF6000-$FFFFFF (banks $7B-$7F) and $FE8000-$FEFFFF (banks $74-$77), and Forth's HELP
+  $FF6000-$FFFFFF (banks $7B-$7F) and $FE8000-$FEFFFF (banks $74-$77), the terminal at
+  $FE6000 (bank $73), its file transfers at $FE2000-$FE5FFF (banks $71 and $72), and Forth's HELP
   text (forthhelp.bin) at $FD0000, everything else $FF. The z80 server needs both files.
-- The fixed ROM now holds the monitor (about 4K of the 8K) and the vectors (the same
+- The fixed ROM now holds the monitor (about 4.5K of the 8K) and the vectors (the same
   offsets as $1010/$1018/$1020/$1028 on the 68000 and 65816):
     $0010 MLI: reads the inline call number and parameter-table pointer (before the
           caller's bank is paged out), pages bank $78 in at $2000, calls the MLI and
