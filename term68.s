@@ -1359,7 +1359,7 @@ typed:				; the key D0.B
 
 command:			; the key after Ctrl-A
 		bsr	upkey
-		cmp.b	#1,d0
+cmd:		cmp.b	#1,d0		; (the key D0, as a capital)
 		beq	send
 		cmp.b	#'Z',d0
 		beq	help
@@ -1437,15 +1437,19 @@ hangup:				; drop DTR for half a second
 		move.b	#3,SERMODEM(a3)
 		rts
 
-; ---------------------------------------------------------------- the menus: on page 1, so
-; the terminal's page stays as it is
+; ---------------------------------------------------------------- the menus: boxes on page 1,
+; over a copy of the terminal's page, which stays as it is
 
-menu:				; page 1, cleared
-		clr.b	CURSOR(a3)
-		move.b	#1,DRAWPAGE(a3)
-		move.b	#1,VIEWPAGE(a3)
-		move.b	#15,COLOR(a3)
-		bra	clear
+menu:				; the box, empty, over the terminal's screen
+		bsr	overlay
+		movem.l	d4-d7,-(sp)
+		moveq	#5,d4
+		moveq	#68,d5
+		moveq	#BOXTOP,d6
+		moveq	#20,d7
+		bsr	box
+		movem.l	(sp)+,d4-d7
+		rts
 
 back:				; to the terminal's page
 		clr.b	DRAWPAGE(a3)
@@ -1455,15 +1459,25 @@ back:				; to the terminal's page
 		move.b	curvis(a4),CURSOR(a3)
 		rts
 
-at:				; column 10, row D0 (menus)
+BOXTOP		equ	3		; the boxes' top row
+
+at:				; column 10, row D0 of a menu (from the box's top - 1)
+		addq.b	#BOXTOP-1,d0
 		moveq	#10,d1
-atx:		move.b	d1,CURSH(a3)	; column D1, row D0
+atx:		move.b	d1,CURSH(a3)	; column D1, row D0 of the screen
 		move.b	d0,CURSV(a3)
 		rts
 
-lines:				; (row.b, string, 0) ... $ff from A0, each at column 10
-		moveq	#10,d1
-linesx:				; (column D1)
+lines:				; (row.b, string, 0) ... $ff from A0, each at column 10 (as at)
+.l:		move.b	(a0)+,d0
+		cmp.b	#$ff,d0
+		beq.s	.r
+		bsr.s	at
+		bsr	puts
+		bra.s	.l
+.r:		rts
+
+linesx:				; the same at column D1, rows of the screen
 .l:		move.b	(a0)+,d0
 		cmp.b	#$ff,d0
 		beq.s	.r
@@ -1549,13 +1563,8 @@ say:				; show the string at A0 and wait for a key
 s_any:		dc.b	"Press a key.",0
 		even
 
-help:				; in a box over the terminal's screen, as minicom's
-		bsr	overlay
-		moveq	#5,d4
-		moveq	#68,d5
-		moveq	#3,d6
-		moveq	#20,d7
-		bsr	box
+help:				; in a box over the terminal's screen. As minicom's, a command's
+		bsr	menu		; letter goes on to it
 		lea	t_help(pc),a0
 		moveq	#8,d1
 		bsr	linesx
@@ -1580,10 +1589,17 @@ help:				; in a box over the terminal's screen, as minicom's
 		moveq	#19,d0
 		moveq	#8,d1
 		bsr	atx
-		lea	s_any(pc),a0
+		lea	s_hkey(pc),a0
 		bsr	puts
-		bsr	getkey
-		bra	back
+		bsr	upkey
+		move.b	d0,-(sp)
+		bsr	back
+		move.b	(sp)+,d0
+		cmp.b	#'A',d0
+		bcs.s	.r
+		cmp.b	#'Z'+1,d0
+		bcs	cmd
+.r:		rts
 
 showemul:			; "VT100", "PC ANSI" or "TTY"
 		lea	s_vt(pc),a0
@@ -1606,6 +1622,7 @@ s_vt:		dc.b	"VT100",0
 s_pc:		dc.b	"PC ANSI",0
 s_tty:		dc.b	"TTY",0
 s_cap:		dc.b	"    capture ",0
+s_hkey:		dc.b	"A command's letter, or any other key to leave.",0
 
 t_help:		dc.b	4,"IML terminal - commands follow Ctrl-A (as minicom's)",0
 		dc.b	6,"Z  this help                     O  port and flow control",0
@@ -1622,8 +1639,7 @@ t_help:		dc.b	4,"IML terminal - commands follow Ctrl-A (as minicom's)",0
 
 ; Ctrl-A T: the terminal's settings
 termset:
-		bsr	menu
-.again:		bsr	clear
+.again:		bsr	menu
 		lea	t_term(pc),a0
 		bsr	lines
 		moveq	#4,d0
@@ -1807,8 +1823,7 @@ showfmt:
 s_par:		dc.b	"NOEE"
 
 params:
-		bsr	menu
-.again:		bsr	clear
+.again:		bsr	menu
 		lea	t_params(pc),a0
 		bsr	lines
 		moveq	#2,d0
@@ -1877,8 +1892,7 @@ t_params:	dc.b	4,"Speed:    A next        B previous    C 9600",0
 		even
 
 configure:
-		bsr	menu
-.again:		bsr	clear
+.again:		bsr	menu
 		lea	t_conf(pc),a0
 		bsr	lines
 		moveq	#4,d0
@@ -1996,6 +2010,8 @@ askname:			; ask (A0) for a file name: path, counted. Z if none
 		bsr	at
 		move.l	(sp)+,a0
 		bsr	puts
+		moveq	#4,d0		; (the name on the line below)
+		bsr	at
 		move.b	#$80,CURSOR(a3)
 		lea	path+1(a4),a0
 		moveq	#0,d3

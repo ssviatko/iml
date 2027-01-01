@@ -1782,7 +1782,7 @@ tm_ty3:	call tm_send
 
 tm_command:			; the key after Ctrl-A
 	call tm_upkey
-	cp 1
+tm_cmd:	cp 1			; (the key A, as a capital)
 	jp z,tm_send
 	cp 'Z'
 	jp z,tm_help
@@ -1870,18 +1870,23 @@ tm_hu1:	ld (TM_CLOCKUPD),a
 	ld (TM_SERMODEM),a
 	ret
 
-; ---------------------------------------------------------------- the menus: on page 1, so
-; the terminal's page stays as it is
+; ---------------------------------------------------------------- the menus: boxes on page 1,
+; over a copy of the terminal's page, which stays as it is
 
-tm_menu:			; page 1, cleared
-	xor a
-	ld (TM_CURSOR),a
-	inc a
-	ld (TM_DRAWPAGE),a
-	ld (TM_VIEWPAGE),a
-	ld a,15
-	ld (TM_COLOR),a
-	jp tm_clear
+TM_BOXTOP:	equ 3		; the boxes' top row
+
+tm_menu:			; the box, empty, over the terminal's screen. Changes A
+	push bc
+	push de
+	push hl
+	call tm_overlay
+	ld de,5*256+68
+	ld bc,TM_BOXTOP*256+20
+	call tm_box
+	pop hl
+	pop de
+	pop bc
+	ret
 
 tm_back:			; to the terminal's page
 	xor a
@@ -1893,16 +1898,25 @@ tm_back:			; to the terminal's page
 	ld (TM_CURSOR),a
 	ret
 
-tm_at:				; column 10, row A (menus)
+tm_at:				; column 10, row A of a menu (from the box's top - 1)
+	add a,TM_BOXTOP-1
 	ld c,10
-tm_atx:	ld (TM_CURSV),a		; column C, row A
+tm_atx:	ld (TM_CURSV),a		; column C, row A of the screen
 	ld a,c
 	ld (TM_CURSH),a
 	ret
 
-tm_lines:			; (row, string, 0) ... $ff from HL, each at column 10
-	ld c,10
-tm_linesx:			; (column C)
+tm_lines:			; (row, string, 0) ... $ff from HL, each at column 10 (as tm_at)
+	ld a,(hl)
+	cp $ff
+	ret z
+	inc hl
+	call tm_at
+	call tm_puts
+	inc hl
+	jr tm_lines
+
+tm_linesx:			; the same at column C, rows of the screen
 	ld a,(hl)
 	cp $ff
 	ret z
@@ -2000,11 +2014,8 @@ tm_say:				; show the string at HL and wait for a key
 	jp tm_back
 tm_s_any:	defm "Press a key.",0
 
-tm_help:			; in a box over the terminal's screen, as minicom's
-	call tm_overlay
-	ld de,5*256+68
-	ld bc,3*256+20
-	call tm_box
+tm_help:			; in a box over the terminal's screen. As minicom's, a command's
+	call tm_menu		; letter goes on to it
 	ld hl,tm_t_help
 	ld c,8
 	call tm_linesx
@@ -2029,10 +2040,17 @@ tm_help:			; in a box over the terminal's screen, as minicom's
 	ld a,19
 	ld c,8
 	call tm_atx
-	ld hl,tm_s_any
+	ld hl,tm_s_hkey
 	call tm_puts
-	call tm_getkey
-	jp tm_back
+	call tm_upkey
+	push af
+	call tm_back
+	pop af
+	cp 'A'
+	ret c
+	cp 'Z'+1
+	ret nc
+	jp tm_cmd
 
 tm_showemul:			; "VT100", "PC ANSI" or "TTY"
 	ld a,(tm_emul)
@@ -2057,6 +2075,7 @@ tm_s_vt:	defm "VT100",0
 tm_s_pc:	defm "PC ANSI",0
 tm_s_tty:	defm "TTY",0
 tm_s_cap:	defm "    capture ",0
+tm_s_hkey:	defm "A command's letter, or any other key to leave.",0
 
 tm_t_help:
 	defb 4
@@ -2082,8 +2101,7 @@ tm_t_help:
 	defb $ff
 
 tm_termset:			; Ctrl-A T: the terminal's settings
-	call tm_menu
-tm_ts:	call tm_clear
+tm_ts:	call tm_menu
 	ld hl,tm_t_term
 	call tm_lines
 	ld a,4
@@ -2289,8 +2307,7 @@ tm_showfmt:
 tm_s_par:	defm "NOEE"
 
 tm_params:
-	call tm_menu
-tm_pa:	call tm_clear
+tm_pa:	call tm_menu
 	ld hl,tm_t_params
 	call tm_lines
 	ld a,2
@@ -2404,8 +2421,7 @@ tm_t_params:
 	defb $ff
 
 tm_config:
-	call tm_menu
-tm_co:	call tm_clear
+tm_co:	call tm_menu
 	ld hl,tm_t_conf
 	call tm_lines
 	ld a,4
@@ -2512,6 +2528,8 @@ tm_rwparms:			; READ/WRITE: ref A, count BC, buffer HL
 
 tm_askname:			; ask (HL) for a file name: PATH, counted. Z if none
 	call tm_say2
+	ld a,4			; (the name on the line below)
+	call tm_at
 	ld a,$80
 	ld (TM_CURSOR),a
 	ld hl,TM_PATH+1

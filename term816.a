@@ -113,6 +113,12 @@ ch		= $5c
 gtmp		= $5d			; 2
 rcount		= $5f			; 2
 DPEND		= $61
+HELPCOL		= $2d			; the boxes: yellow on dark blue
+BOXTOP		= 3			; their top row
+bx_l		= sc_n			; a box: its column,
+bx_w		= tmp			; its width inside,
+bx_t		= sc_top		; its top row
+bx_b		= sc_bot		; and its bottom row
 
 ; ---- and in bank $DE, in the ROM filer's COPY buffer
 PATH		= $dea800		; 68: counted
@@ -2044,7 +2050,7 @@ typed				; the key A
 	!zone
 command				; the key after Ctrl-A
 	jsr upkey
-	cmp #1
+cmd	cmp #1				; (the key A, as a capital)
 	bne .n1
 	jmp send
 .n1	cmp #'Z'
@@ -2151,19 +2157,21 @@ hangup				; drop DTR for half a second
 	sta+3 SERMODEM
 	rts
 
-; ---------------------------------------------------------------- the menus: on page 1, so
-; the terminal's page stays as it is
+; ---------------------------------------------------------------- the menus: boxes on page 1,
+; over a copy of the terminal's page, which stays as it is
 
 	!zone
-menu				; page 1, cleared
-	lda #0
-	sta+3 CURSOR
-	lda #1
-	sta+3 DRAWPAGE
-	sta+3 VIEWPAGE
-	lda #15
-	sta+3 COLOR
-	jmp clear
+menu				; the box, empty, over the terminal's screen
+	jsr overlay
+	lda #5
+	sta bx_l
+	lda #68
+	sta bx_w
+	lda #BOXTOP
+	sta bx_t
+	lda #20
+	sta bx_b
+	jmp box
 
 	!zone
 back				; to the terminal's page
@@ -2177,17 +2185,29 @@ back				; to the terminal's page
 	rts
 
 	!zone
-at				; column 10, row A (menus)
+at				; column 10, row A of a menu (from the box's top - 1)
+	clc
+	adc #BOXTOP-1
 	ldy #10
-atx	sta+3 CURSV			; column Y, row A
+atx	sta+3 CURSV			; column Y, row A of the screen
 	tya
 	sta+3 CURSH
 	rts
 
 	!zone
-lines				; (row, string, 0) ... $ff from X, each at column 10
-	ldy #10
-linesx				; (column Y)
+lines				; (row, string, 0) ... $ff from X, each at column 10 (as at)
+.l	lda $0000,x
+	cmp #$ff
+	beq .r
+	inx
+	jsr at
+	jsr puts
+	inx
+	bra .l
+.r	rts
+
+	!zone
+linesx				; the same at column Y, rows of the screen
 .l	lda $0000,x
 	cmp #$ff
 	beq .r
@@ -2198,11 +2218,6 @@ linesx				; (column Y)
 	bra .l
 .r	rts
 
-HELPCOL		= $2d			; the help box: yellow on dark blue
-bx_l		= sc_n			; the box: its column,
-bx_w		= tmp			; its width inside,
-bx_t		= sc_top		; its top row
-bx_b		= sc_bot		; and its bottom row
 
 	!zone
 overlay				; page 1: a copy of the terminal's, shown
@@ -2299,17 +2314,8 @@ say				; show the string at X and wait for a key
 s_any	!tx "Press a key.",0
 
 	!zone
-help				; in a box over the terminal's screen, as minicom's
-	jsr overlay
-	lda #5
-	sta bx_l
-	lda #68
-	sta bx_w
-	lda #3
-	sta bx_t
-	lda #20
-	sta bx_b
-	jsr box
+help				; in a box over the terminal's screen. As minicom's, a command's
+	jsr menu			; letter goes on to it
 	ldx #t_help
 	ldy #8
 	jsr linesx
@@ -2334,10 +2340,18 @@ help				; in a box over the terminal's screen, as minicom's
 	lda #19
 	ldy #8
 	jsr atx
-	ldx #s_any
+	ldx #s_hkey
 	jsr puts
-	jsr getkey
-	jmp back
+	jsr upkey
+	pha
+	jsr back
+	pla
+	cmp #'A'
+	bcc .r
+	cmp #'Z'+1
+	bcs .r
+	jmp cmd
+.r	rts
 
 	!zone
 showemul			; "VT100", "PC ANSI" or "TTY"
@@ -2369,6 +2383,8 @@ s_pc	!tx "PC ANSI",0
 s_tty	!tx "TTY",0
 	!zone
 s_cap	!tx "    capture ",0
+	!zone
+s_hkey	!tx "A command's letter, or any other key to leave.",0
 
 	!zone
 t_help
@@ -2404,8 +2420,7 @@ t_help
 
 	!zone
 termset				; Ctrl-A T: the terminal's settings
-	jsr menu
-.again	jsr clear
+.again	jsr menu
 	ldx #t_term
 	jsr lines
 	+ROW 4, s_ta
@@ -2652,8 +2667,7 @@ s_par	!tx "NOE"
 
 	!zone
 params
-	jsr menu
-.again	jsr clear
+.again	jsr menu
 	ldx #t_params
 	jsr lines
 	+ROW 2, s_cur
@@ -2746,8 +2760,7 @@ t_params
 
 	!zone
 configure
-	jsr menu
-.again	jsr clear
+.again	jsr menu
 	ldx #t_conf
 	jsr lines
 	+ROW 4, s_a
@@ -2882,6 +2895,8 @@ rwparms				; READ/WRITE: ref A, count X, buffer at Y (bank $DE)
 	!zone
 askname				; ask (X) for a file name: PATH, counted. Z if none
 	jsr say2
+	lda #4				; (the name on the line below)
+	jsr at
 	lda #$80
 	sta+3 CURSOR
 	ldx #0

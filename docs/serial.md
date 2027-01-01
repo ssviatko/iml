@@ -51,7 +51,7 @@ Its commands are Ctrl-A, then a letter, as in minicom:
 
 | Key | What |
 |-----|------|
-| Z | help, and the port's settings: a box over the screen, which comes back after |
+| Z | help, and the port's settings; then a command's letter goes on to it (Ctrl-A Z P: the speed) |
 | O | port and flow control (RTS/CTS, XON/XOFF) |
 | P | speed, parity, data and stop bits |
 | T | terminal settings: emulation, what Backspace sends, lines, wrap, echo, CR/LF |
@@ -67,6 +67,10 @@ Its commands are Ctrl-A, then a letter, as in minicom:
 | X | leave, hanging up |
 | Q | leave, without hanging up |
 | Ctrl-A | send a Ctrl-A |
+
+The help, the menus and the questions are yellow boxes on blue over the terminal's screen,
+as minicom's are; the screen comes back as it was when they close. In a menu, a letter
+changes its item at once; Enter or Esc leaves.
 
 The port's speed and format stay as set after you leave; the terminal settings start
 fresh each time (TTY, 24 lines).
